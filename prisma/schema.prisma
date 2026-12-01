@@ -40,6 +40,7 @@ model BatchStock {
   currency      Currency
   exchangeRate  Decimal         @db.Decimal(18, 8)
   unitCostRub   Decimal         @db.Decimal(18, 6)
+  lotCostRub    Decimal         @db.Decimal(16, 2)
   StockDocument StockDocument   @relation(fields: [receiveId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ModelVariant  ModelVariant    @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   SubWarehouse  SubWarehouse    @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -49,17 +50,18 @@ model BatchStock {
 }
 
 model CashShift {
-  id                            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  storeId                       String    @db.Uuid
-  openedBy                      String    @db.Uuid
-  openedAt                      DateTime  @default(now()) @db.Timestamptz(6)
-  closedBy                      String?   @db.Uuid
-  closedAt                      DateTime? @db.Timestamptz(6)
-  openingCash                   Decimal   @default(0) @db.Decimal(16, 2)
-  User_CashShift_closedByToUser User?     @relation("CashShift_closedByToUser", fields: [closedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  User_CashShift_openedByToUser User      @relation("CashShift_openedByToUser", fields: [openedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Store                         Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId                       String          @db.Uuid
+  openedBy                      String          @db.Uuid
+  openedAt                      DateTime        @default(now()) @db.Timestamptz(6)
+  closedBy                      String?         @db.Uuid
+  closedAt                      DateTime?       @db.Timestamptz(6)
+  openingCash                   Decimal         @default(0) @db.Decimal(16, 2)
+  User_CashShift_closedByToUser User?           @relation("CashShift_closedByToUser", fields: [closedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_CashShift_openedByToUser User            @relation("CashShift_openedByToUser", fields: [openedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store                         Store           @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Receipt                       Receipt[]
+  StockDocument                 StockDocument[]
 
   @@unique([id, storeId])
 }
@@ -85,24 +87,30 @@ model Customer {
   name              String
   phone             String?             @unique @db.VarChar(12)
   discountPct       Decimal             @default(0) @db.Decimal(5, 2)
+  BonusEntry        BonusEntry[]
+  CustomerDebtEntry CustomerDebtEntry[]
   CustomerOrder     CustomerOrder[]
   ProductSerialItem ProductSerialItem[]
   Receipt           Receipt[]
   RepairOrder       RepairOrder[]
+  SerialReservation SerialReservation[]
   TradeInChecklist  TradeInChecklist[]
+  WorkflowEvidence  WorkflowEvidence[]
 }
 
 model CustomerOrder {
-  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  number      String        @unique
-  storeId     String        @db.Uuid
-  customerId  String?       @db.Uuid
-  kind        OrderKind
-  state       OrderState
-  Customer    Customer?     @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Store       Store         @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  OrderLine   OrderLine[]
-  ReceiptItem ReceiptItem[]
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number            String              @unique
+  storeId           String              @db.Uuid
+  customerId        String?             @db.Uuid
+  kind              OrderKind
+  state             OrderState
+  Advance           Advance[]
+  Customer          Customer?           @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store             Store               @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  OrderLine         OrderLine[]
+  ReceiptItem       ReceiptItem[]
+  SerialReservation SerialReservation[]
 
   @@index([storeId, state], map: "order_in_store")
 }
@@ -138,6 +146,7 @@ model FinancialTransaction {
   reversesId                 String?               @unique @db.Uuid
   reason                     String?
   ip                         String?               @db.Inet
+  amountRub                  Decimal               @default(0) @db.Decimal(16, 2)
   Encashment                 Encashment?
   StockDocument              StockDocument?        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   PaymentSplit               PaymentSplit?         @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -166,25 +175,31 @@ model LedgerEntry {
 
 /// Конкретная конфигурация товара для поиска по штрихкоду и артикулу.
 model ModelVariant {
-  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  modelId           String              @db.Uuid
-  name              String
-  sku               String?
-  barcode           String?             @unique
-  memory            String?
-  color             String?
-  attributes        Json                @default("{}")
-  retailPrice       Decimal             @db.Decimal(16, 2)
-  minStockThreshold Decimal             @default(0) @db.Decimal(14, 3)
-  active            Boolean             @default(true)
-  BatchStock        BatchStock[]
-  ProductModel      ProductModel        @relation(fields: [modelId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  OrderLine         OrderLine[]
-  ProductSerialItem ProductSerialItem[]
-  ReceiptItem       ReceiptItem[]
-  RepairLine        RepairLine[]
-  StockMovement     StockMovement[]
-  StocktakeLine     StocktakeLine[]
+  id                                                                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  modelId                                                           String              @db.Uuid
+  name                                                              String
+  sku                                                               String?
+  barcode                                                           String?             @unique
+  memory                                                            String?
+  color                                                             String?
+  attributes                                                        Json                @default("{}")
+  retailPrice                                                       Decimal             @db.Decimal(16, 2)
+  minStockThreshold                                                 Decimal             @default(0) @db.Decimal(14, 3)
+  active                                                            Boolean             @default(true)
+  laborCostRub                                                      Decimal             @default(0) @db.Decimal(16, 2)
+  BatchStock                                                        BatchStock[]
+  ConsumableRecipe_ConsumableRecipe_materialVariantIdToModelVariant ConsumableRecipe[]  @relation("ConsumableRecipe_materialVariantIdToModelVariant")
+  ConsumableRecipe_ConsumableRecipe_serviceVariantIdToModelVariant  ConsumableRecipe?   @relation("ConsumableRecipe_serviceVariantIdToModelVariant")
+  ProductModel                                                      ProductModel        @relation(fields: [modelId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  OrderBatchHold                                                    OrderBatchHold[]
+  OrderLine                                                         OrderLine[]
+  ProductSerialItem                                                 ProductSerialItem[]
+  ReceiptItem                                                       ReceiptItem[]
+  RepairLine                                                        RepairLine[]
+  StockMovement                                                     StockMovement[]
+  StocktakeLine                                                     StocktakeLine[]
+  Store                                                             Store[]
+  TradeInTariff                                                     TradeInTariff[]
 
   @@index([modelId], map: "model_variants")
   @@index([sku], map: "variant_sku")
@@ -197,6 +212,7 @@ model OrderLine {
   serialId          String?            @db.Uuid
   quantity          Decimal            @db.Decimal(14, 3)
   priceRub          Decimal            @db.Decimal(16, 2)
+  OrderBatchHold    OrderBatchHold?
   CustomerOrder     CustomerOrder      @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
   ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -211,6 +227,8 @@ model PaymentSplit {
   amountRub            Decimal                @db.Decimal(16, 2)
   feeRub               Decimal                @default(0) @db.Decimal(16, 2)
   reference            String?
+  Advance              Advance?
+  CustomerDebtEntry    CustomerDebtEntry?
   FinancialTransaction FinancialTransaction[]
   Receipt              Receipt                @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Wallet               Wallet?                @relation(fields: [walletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -231,34 +249,36 @@ model ProductModel {
 
 /// Экземпляр устройства с индивидуальной себестоимостью, состоянием и происхождением.
 model ProductSerialItem {
-  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  variantId        String             @db.Uuid
-  warehouseId      String?            @db.Uuid
-  supplierId       String?            @db.Uuid
-  sourceCustomerId String?            @db.Uuid
-  state            SerialState
-  condition        ItemCondition
-  regionSim        SimKind            @default(NA)
-  plugType         PlugKind           @default(NA)
-  batteryHealth    Int?               @db.SmallInt
-  completeness     String[]           @default([])
-  photos           String[]           @default([])
-  purchasePriceRub Decimal            @db.Decimal(16, 2)
-  sourceCurrency   Currency           @default(RUB)
-  sourceAmount     Decimal            @db.Decimal(18, 6)
-  exchangeRate     Decimal            @db.Decimal(18, 8)
-  receivedAt       DateTime           @default(now()) @db.Timestamptz(6)
-  OrderLine        OrderLine[]
-  Customer         Customer?          @relation(fields: [sourceCustomerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Supplier         Supplier?          @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  ModelVariant     ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  SubWarehouse     SubWarehouse?      @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  ReceiptItem      ReceiptItem[]
-  RepairOrder      RepairOrder[]
-  SerialIdentifier SerialIdentifier[]
-  StockMovement    StockMovement[]
-  StocktakeLine    StocktakeLine[]
-  TradeInChecklist TradeInChecklist[]
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  variantId         String             @db.Uuid
+  warehouseId       String?            @db.Uuid
+  supplierId        String?            @db.Uuid
+  sourceCustomerId  String?            @db.Uuid
+  state             SerialState
+  condition         ItemCondition
+  regionSim         SimKind            @default(NA)
+  plugType          PlugKind           @default(NA)
+  batteryHealth     Int?               @db.SmallInt
+  completeness      String[]           @default([])
+  photos            String[]           @default([])
+  purchasePriceRub  Decimal            @db.Decimal(16, 2)
+  sourceCurrency    Currency           @default(RUB)
+  sourceAmount      Decimal            @db.Decimal(18, 6)
+  exchangeRate      Decimal            @db.Decimal(18, 8)
+  receivedAt        DateTime           @default(now()) @db.Timestamptz(6)
+  OrderLine         OrderLine[]
+  Customer          Customer?          @relation(fields: [sourceCustomerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Supplier          Supplier?          @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse      SubWarehouse?      @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem       ReceiptItem[]
+  RepairOrder       RepairOrder[]
+  SerialIdentifier  SerialIdentifier[]
+  SerialReservation SerialReservation?
+  SerialTransfer    SerialTransfer?
+  StockMovement     StockMovement[]
+  StocktakeLine     StocktakeLine[]
+  TradeInChecklist  TradeInChecklist[]
 
   @@unique([id, variantId])
   @@index([warehouseId, variantId, state], map: "serial_stock")
@@ -281,6 +301,8 @@ model Receipt {
   createdAt            DateTime               @default(now()) @db.Timestamptz(6)
   reversesId           String?                @db.Uuid
   reason               String?
+  Advance              Advance[]
+  BonusEntry           BonusEntry[]
   FinancialTransaction FinancialTransaction[]
   PaymentSplit         PaymentSplit[]
   User                 User                   @relation(fields: [cashierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -293,6 +315,7 @@ model Receipt {
 
   @@unique([storeId, number])
   @@index([customerId, createdAt], map: "customer_receipts")
+  @@index([storeId, createdAt], map: "store_receipt_time")
 }
 
 /// Строка чека с исполнителем, себестоимостью и ссылкой на основание.
@@ -330,6 +353,7 @@ model ReceiptItem {
 
   @@unique([receiptId, position])
   @@index([executorId, receiptId], map: "receipt_executor")
+  @@index([originalLineId], map: "receipt_refund_line")
 }
 
 model RepairLine {
@@ -340,6 +364,7 @@ model RepairLine {
   name          String
   quantity      Decimal         @db.Decimal(14, 3)
   priceRub      Decimal         @db.Decimal(16, 2)
+  costRub       Decimal         @default(0) @db.Decimal(16, 2)
   ConsumableLog ConsumableLog[]
   User          User?           @relation(fields: [executorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   RepairOrder   RepairOrder     @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -368,12 +393,20 @@ model RepairOrder {
   closedAt          DateTime?          @db.Timestamptz(6)
   intakeChecklist   Json               @default("{}")
   issueChecklist    Json               @default("{}")
+  internal          Boolean            @default(false)
+  capitalizedAt     DateTime?          @db.Timestamptz(6)
+  componentCode     String?
+  warrantyOf        String?            @db.Uuid
+  Advance           Advance[]
+  EstimateDelivery  EstimateDelivery?
   ReceiptItem       ReceiptItem[]
   RepairLine        RepairLine[]
   Customer          Customer           @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   User              User?              @relation(fields: [masterId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ProductSerialItem ProductSerialItem? @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Store             Store              @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairOrder       RepairOrder?       @relation("RepairOrderToRepairOrder", fields: [warrantyOf], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_RepairOrder RepairOrder[]      @relation("RepairOrderToRepairOrder")
 
   @@index([customerId], map: "repair_customer")
   @@index([deviceCode], map: "repair_device_code")
@@ -415,12 +448,15 @@ model StockDocument {
   postedAt                                        DateTime?              @db.Timestamptz(6)
   reversesId                                      String?                @unique @db.Uuid
   reason                                          String?
+  shiftId                                         String?                @db.Uuid
   BatchStock                                      BatchStock[]
   FinancialTransaction                            FinancialTransaction[]
+  SerialTransfer                                  SerialTransfer?
   User                                            User                   @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   SubWarehouse_StockDocument_fromIdToSubWarehouse SubWarehouse?          @relation("StockDocument_fromIdToSubWarehouse", fields: [fromId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   StockDocument                                   StockDocument?         @relation("StockDocumentToStockDocument", fields: [reversesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   other_StockDocument                             StockDocument?         @relation("StockDocumentToStockDocument")
+  CashShift                                       CashShift?             @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Store                                           Store                  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Supplier                                        Supplier?              @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   SubWarehouse_StockDocument_toIdToSubWarehouse   SubWarehouse?          @relation("StockDocument_toIdToSubWarehouse", fields: [toId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -486,20 +522,32 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
-  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name          String          @unique
-  timeZone      String          @default("Europe/Moscow")
-  isTest        Boolean         @default(false)
-  active        Boolean         @default(true)
-  AuditLog      AuditLog[]
-  CashShift     CashShift[]
-  CustomerOrder CustomerOrder[]
-  Receipt       Receipt[]
-  RepairOrder   RepairOrder[]
-  StockDocument StockDocument[]
-  StoreRole     StoreRole[]
-  SubWarehouse  SubWarehouse[]
-  Wallet        Wallet[]
+  id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                                               String              @unique
+  timeZone                                           String              @default("Europe/Moscow")
+  isTest                                             Boolean             @default(false)
+  active                                             Boolean             @default(true)
+  discountLimitPct                                   Decimal             @default(10) @db.Decimal(5, 2)
+  adapterVariantId                                   String?             @db.Uuid
+  warrantyDays                                       Int                 @default(90)
+  AuditLog                                           AuditLog[]
+  CashShift                                          CashShift[]
+  CustomerOrder                                      CustomerOrder[]
+  Receipt                                            Receipt[]
+  RepairOrder                                        RepairOrder[]
+  SerialReservation                                  SerialReservation[]
+  SerialTransfer_SerialTransfer_sourceStoreIdToStore SerialTransfer[]    @relation("SerialTransfer_sourceStoreIdToStore")
+  SerialTransfer_SerialTransfer_targetStoreIdToStore SerialTransfer[]    @relation("SerialTransfer_targetStoreIdToStore")
+  StockDocument                                      StockDocument[]
+  ModelVariant                                       ModelVariant?       @relation(fields: [adapterVariantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StoreRole                                          StoreRole[]
+  SubWarehouse                                       SubWarehouse[]
+  TradeInTariff                                      TradeInTariff[]
+  Wallet                                             Wallet[]
+  WorkflowApproval                                   WorkflowApproval[]
+  WorkflowEvidence                                   WorkflowEvidence[]
+  WorkflowRequest                                    WorkflowRequest[]
+  WorkflowTask                                       WorkflowTask[]
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -519,6 +567,7 @@ model SubWarehouse {
   storeId                                          String              @db.Uuid
   kind                                             WarehouseKind
   BatchStock                                       BatchStock[]
+  OrderBatchHold                                   OrderBatchHold[]
   ProductSerialItem                                ProductSerialItem[]
   StockDocument_StockDocument_fromIdToSubWarehouse StockDocument[]     @relation("StockDocument_fromIdToSubWarehouse")
   StockDocument_StockDocument_toIdToSubWarehouse   StockDocument[]     @relation("StockDocument_toIdToSubWarehouse")
@@ -577,12 +626,15 @@ model User {
   ReceiptItem                                         ReceiptItem[]
   RepairLine                                          RepairLine[]
   RepairOrder                                         RepairOrder[]
+  SerialReservation                                   SerialReservation[]
   StockDocument                                       StockDocument[]
   Stocktake_Stocktake_closedByToUser                  Stocktake[]            @relation("Stocktake_closedByToUser")
   Stocktake_Stocktake_startedByToUser                 Stocktake[]            @relation("Stocktake_startedByToUser")
   StoreRole                                           StoreRole[]
   TradeInChecklist_TradeInChecklist_approvedByToUser  TradeInChecklist[]     @relation("TradeInChecklist_approvedByToUser")
   TradeInChecklist_TradeInChecklist_inspectedByToUser TradeInChecklist[]     @relation("TradeInChecklist_inspectedByToUser")
+  WorkflowApproval                                    WorkflowApproval[]
+  WorkflowRequest                                     WorkflowRequest[]
 
   @@index([phone], map: "user_phone")
 }
@@ -595,11 +647,184 @@ model Wallet {
   kind                                         WalletKind
   currency                                     Currency       @default(RUB)
   active                                       Boolean        @default(true)
+  openingBalance                               Decimal        @default(0) @db.Decimal(18, 6)
+  feeBps                                       Int            @default(0)
   Encashment_Encashment_sourceWalletIdToWallet Encashment[]   @relation("Encashment_sourceWalletIdToWallet")
   Encashment_Encashment_targetWalletIdToWallet Encashment[]   @relation("Encashment_targetWalletIdToWallet")
   LedgerEntry                                  LedgerEntry[]
   PaymentSplit                                 PaymentSplit[]
   Store                                        Store?         @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Advance {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId       String?        @db.Uuid
+  repairId      String?        @db.Uuid
+  amountRub     Decimal        @db.Decimal(16, 2)
+  paymentId     String         @unique @db.Uuid
+  usedBy        String?        @db.Uuid
+  CustomerOrder CustomerOrder? @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  PaymentSplit  PaymentSplit   @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairOrder   RepairOrder?   @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Receipt       Receipt?       @relation(fields: [usedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model BonusEntry {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId String   @db.Uuid
+  receiptId  String?  @db.Uuid
+  amount     Decimal  @db.Decimal(16, 2)
+  reason     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  Customer   Customer @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Receipt    Receipt? @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([customerId], map: "bonus_by_customer")
+}
+
+model BonusExcludedPhone {
+  phone String @id @db.VarChar(12)
+}
+
+model ConsumableRecipe {
+  serviceVariantId                                              String       @id @db.Uuid
+  materialVariantId                                             String       @db.Uuid
+  quantity                                                      Decimal      @db.Decimal(14, 3)
+  ModelVariant_ConsumableRecipe_materialVariantIdToModelVariant ModelVariant @relation("ConsumableRecipe_materialVariantIdToModelVariant", fields: [materialVariantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant_ConsumableRecipe_serviceVariantIdToModelVariant  ModelVariant @relation("ConsumableRecipe_serviceVariantIdToModelVariant", fields: [serviceVariantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model CustomerDebtEntry {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId   String       @db.Uuid
+  paymentId    String       @unique @db.Uuid
+  amountRub    Decimal      @db.Decimal(16, 2)
+  Customer     Customer     @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  PaymentSplit PaymentSplit @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model RepairTransition {
+  fromState RepairState
+  toState   RepairState
+
+  @@id([fromState, toState])
+}
+
+model SerialReservation {
+  serialId          String            @id @db.Uuid
+  storeId           String            @db.Uuid
+  orderId           String            @db.Uuid
+  customerId        String            @db.Uuid
+  reservedBy        String            @db.Uuid
+  previousState     SerialState
+  expiresAt         DateTime          @db.Timestamptz(6)
+  Customer          Customer          @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  CustomerOrder     CustomerOrder     @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User              User              @relation(fields: [reservedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem ProductSerialItem @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store             Store             @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([expiresAt], map: "reservation_expiry")
+}
+
+model SerialTransfer {
+  serialId                                  String            @id @db.Uuid
+  documentId                                String            @unique @db.Uuid
+  sourceStoreId                             String            @db.Uuid
+  targetStoreId                             String            @db.Uuid
+  previousState                             SerialState
+  StockDocument                             StockDocument     @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem                         ProductSerialItem @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store_SerialTransfer_sourceStoreIdToStore Store             @relation("SerialTransfer_sourceStoreIdToStore", fields: [sourceStoreId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store_SerialTransfer_targetStoreIdToStore Store             @relation("SerialTransfer_targetStoreIdToStore", fields: [targetStoreId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model SerialTransition {
+  fromState SerialState
+  toState   SerialState
+
+  @@id([fromState, toState])
+}
+
+model TradeInTariff {
+  storeId      String       @db.Uuid
+  variantId    String       @db.Uuid
+  baseRub      Decimal      @db.Decimal(16, 2)
+  deductions   Json         @default("{}")
+  Store        Store        @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant ModelVariant @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([storeId, variantId])
+}
+
+model WorkflowApproval {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId    String    @db.Uuid
+  approvedBy String    @db.Uuid
+  purpose    String
+  digest     String
+  expiresAt  DateTime  @db.Timestamptz(6)
+  usedAt     DateTime? @db.Timestamptz(6)
+  User       User      @relation(fields: [approvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store      Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model WorkflowEvidence {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId    String   @db.Uuid
+  customerId String   @db.Uuid
+  kind       String
+  objectKey  String   @unique
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  Customer   Customer @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store      Store    @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model WorkflowRequest {
+  id        String   @id @db.Uuid
+  storeId   String   @db.Uuid
+  userId    String   @db.Uuid
+  action    String
+  digest    String
+  result    Json
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  Store     Store    @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User      User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model WorkflowTask {
+  id       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId  String    @db.Uuid
+  key      String
+  title    String
+  detail   Json      @default("{}")
+  closedAt DateTime? @db.Timestamptz(6)
+  Store    Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([storeId, key])
+}
+
+model OrderBatchHold {
+  orderLineId  String       @id @db.Uuid
+  warehouseId  String       @db.Uuid
+  variantId    String       @db.Uuid
+  quantity     Decimal      @db.Decimal(14, 3)
+  expiresAt    DateTime     @db.Timestamptz(6)
+  OrderLine    OrderLine    @relation(fields: [orderLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant ModelVariant @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse SubWarehouse @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([warehouseId, variantId, expiresAt], map: "batch_hold_queue")
+}
+
+model EstimateDelivery {
+  repairId    String      @id @db.Uuid
+  digest      String      @unique
+  token       String?
+  amountRub   Decimal     @db.Decimal(16, 2)
+  expiresAt   DateTime    @db.Timestamptz(6)
+  acceptedAt  DateTime?   @db.Timestamptz(6)
+  RepairOrder RepairOrder @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 enum Currency {
