@@ -32,6 +32,7 @@ jobs:
       - name: Configure disposable API roles
         run: |
           psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
           echo "PGRST_JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Validate, migrate and compare the Prisma model
         run: |

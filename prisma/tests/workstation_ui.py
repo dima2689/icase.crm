@@ -50,8 +50,7 @@ def seed():
       INSERT INTO "TradeInTariff" VALUES(:'s',:'v',12000,'{"batteryBelow80":1000}');
       INSERT INTO "RepairOrder"(number,"storeId","customerId",device,problem,status,"masterId","finalRub")
         VALUES('Р-1038',:'s',:'client','Телефон','Экран','READY_FOR_PICKUP',:'actor',3500);
-      CREATE SCHEMA IF NOT EXISTS storage;
-      CREATE TABLE IF NOT EXISTS storage.objects(bucket_id text,name text,owner_id text,PRIMARY KEY(bucket_id,name));
+
     """, s=POINT, actor=actor, client=client, m=model, v=phone)
 
 
@@ -121,8 +120,9 @@ def exercise(page, site):
                 allowed = sql("""SELECT set_config('request.jwt.claims',:'claims',false);
                             SELECT public.icase_evidence_upload_allowed(:'key');""", claims=json.dumps(claims), key=key)
                 assert allowed.splitlines()[-1]=="t"
-                sql("INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'actor')",
-                    key=key, actor=actor)
+                sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);
+                    INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'actor'); COMMIT;""",
+                    key=key, actor=actor, claims=json.dumps(claims))
                 return request.fulfill(json={"Key":key})
             return request.continue_()
         return request.abort()
@@ -227,10 +227,99 @@ def exercise(page, site):
                     for step in ("cart","pay","catalog"):
                         page.locator(f'[data-act=wfStep][data-id={step}]').click()
                         expect(page.locator(".wf-pos")).to_have_attribute("data-step",step)
+    page.set_viewport_size({"width":360,"height":800})
+    navigate("stock")
+    page.locator("[data-act=wfStockFilters]").click()
+    modal=page.locator("#modal")
+    bounds=modal.bounding_box()
+    assert bounds["x"]>=0 and bounds["x"]+bounds["width"]<=361
+    modal.locator("[name=tracking]").select_option("BATCH_FIFO")
+    modal.locator("button[type=submit]").click()
+    expect(page.locator(".wf-stock-row")).to_have_count(1)
+    page.locator("[data-act=wfStockMode][data-id=folders]").click()
+    page.get_by_role("button",name="Аксессуары",exact=True).click()
+    page.get_by_role("button",name="Стёкла",exact=True).click()
+    page.get_by_role("button",name="Товары категории").click()
+    product=page.locator("[data-act=wfProduct]").filter(has_text="Стекло стенда")
+    product.click()
+    page.locator("[data-act=wfCount]").click()
+    modal.locator("[name=quantity]").fill("3")
+    modal.locator("[name=unitCost]").fill("110")
+    modal.locator("[name=reason]").fill("Пересчёт полки")
+    modal.locator("[type=submit]").click()
+    expect(product).to_contain_text("3 шт.")
+    product.click()
+    page.locator("[data-act=wfWriteOff]").click()
+    modal.locator("[name=quantity]").fill("1")
+    modal.locator("[name=reason]").fill("Скол")
+    modal.locator("[type=submit]").click()
+    expect(product).to_contain_text("2 шт.")
+    product.click()
+    page.locator("[data-act=wfPrintProduct]").click()
+    modal.locator("[name=template]").select_option("unit58")
+    modal.locator("[name=copies]").fill("2")
+    modal.locator("[type=submit]").click()
+    tags=page.frame_locator("#prv iframe").locator(".tag")
+    expect(tags).to_have_count(2)
+    assert abs(tags.first.bounding_box()["width"]-58*96/25.4)<1
+    page.locator("[data-prv=close]").click()
+    modal.locator("[data-act=close]").first.click()
+    page.locator("[data-act=wfStockFilters]").click()
+    modal.locator("[data-act=wfFilterReset]").click()
+    modal.locator("[type=submit]").click()
+    page.locator("[data-act=wfExpand]").filter(has_text="Телефон").click()
+    page.locator("[data-act=wfUnitDetail]").filter(has_text="356938035643809").click()
+    expect(modal).to_contain_text("Приёмка")
+    modal.locator("[data-act=close]").first.click()
+    navigate("pos")
+    menu=page.locator("#top-acts details.moreacts summary")
+    menu.click()
+    popup=page.locator("body > .act-portal")
+    expect(popup).to_be_visible()
+    bounds=popup.bounding_box()
+    assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
-    assert finance["revenue"]==4490 and finance["cost"]==100,finance
-    print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, 36 viewport/route checks.")
+    assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
+    check_access()
+    print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
+
+
+def check_access():
+    worker=str(uuid.uuid4())
+    old=claims["sub"]
+    try:
+        sql("""SET search_path=icase_next,pg_catalog;
+             INSERT INTO "User"(id,name) VALUES(:'id','Товаровед');
+             INSERT INTO "StoreRole" VALUES(:'id',:'s','STOREKEEPER');""",id=worker,s=POINT)
+        claims["sub"]=worker
+        def read(view,params):
+            return rpc("icase_workspace",{"p_store":POINT,"p_view":view,"p":params})
+        def command(action,params):
+            return rpc("icase_workspace_command",{"p_store":POINT,"p_action":action,"p":params,"p_request":str(uuid.uuid4())})
+        assert read("registeredCode",{"q":"356938035643809"})==(200,True)
+        assert read("finance",{})[0]>=400
+        assert command("shift_open",{})[0]>=400
+        claims["sub"]=old
+        glass=read("catalog",{"q":"2100000099100"})[1][0]["id"]
+        assert command("write_off",{"variantId":glass,"expected":100,"quantity":1,"reason":"Проверка конфликта"})[0]>=400
+        assert read("countBalance",{"id":glass})[1]["quantity"]==2
+        sql("""UPDATE icase_next."Store" SET "workflowUiEnabled"=false WHERE id=:'s'""",s=POINT)
+        assert command("shift_close",{})[0]>=400
+        assert read("context",{})[1]["enabled"] is False
+        key="/".join([POINT,client,old,str(uuid.uuid4())+".jpg"])
+        try:
+            sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);
+                INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'id'); COMMIT;""",
+                claims=json.dumps(claims),key=key,id=old)
+        except ValueError as error:
+            assert "row-level security" in str(error)
+        else:
+            raise AssertionError("Evidence upload should be refused while the store is disabled")
+    finally:
+        claims["sub"]=old
 
 
 def camera_fixture(directory):

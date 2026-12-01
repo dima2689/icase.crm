@@ -2,7 +2,7 @@
 (function(){
   const W=App.station,{esc,ACT}=App,{button,field,money}=W;
   const trackLabels={SERIALIZED:"Серийные",BATCH_FIFO:"Количественные",CONSUMABLE_SHEET:"Расходники",SERVICE:"Услуги"};
-  const docLabels={RECEIVE:"Приёмка",SALE:"Продажа",TRANSFER:"Перемещение",RETURN:"Возврат",WRITE_OFF:"Списание",ISSUE_PART:"Запчасти"};
+  const docLabels={RECEIVE:"Приёмка",STOCKTAKE:"Инвентаризация",TRADE_IN:"Выкуп",SALE:"Продажа",TRANSFER:"Перемещение",RETURN:"Возврат",WRITE_OFF:"Списание",ISSUE_PART:"Запчасти"};
   const payNames={CASH:"Наличные",ACQUIRING:"Терминал",SBP:"СБП",TRANSFER:"Перевод",BONUS:"Бонусы",CREDIT:"В долг"};
   const storeRole=(...roles)=>W.context.roles.some(role=>roles.includes(role));
   const manageStock=()=>storeRole("OWNER","MANAGER","STOREKEEPER");
@@ -40,20 +40,46 @@
   function serialRows(id){
     const page=W.data("units",{id,offset:unitsPage});return W.content(page,rows=>rows.length?`<div class="wf-serials">${rows.slice(0,50).map(u=>`<button type="button" data-act="wfUnitDetail" data-id="${u.id}"><span>${esc(u.code)}</span><small>${u.batteryHealth==null?"":"АКБ "+u.batteryHealth+"%"}</small>${W.badge(u.state)}</button>`).join("")}${W.paging(rows,unitsPage,"wfUnitsPage")}</div>`:W.empty("Экземпляров на точке нет"));
   }
-  const printLabels=list=>{
-    const template=App.tagTemplate("unit58");
+  const lastTemplate=()=>{try{return localStorage.getItem(W.key("thermal"))||"unit58"}catch{return "unit58"}};
+  const printLabels=(list,template=App.tagTemplates().find(t=>t.media==="label"&&t.id===lastTemplate())||App.tagTemplate("unit58"))=>{
     const labels=[];for(const v of list){let n=Math.ceil(v.quantity||1);
       while(n>0){const copies=Math.min(n,200);labels.push({p:{name:v.name,sku:v.sku||"",barcode:v.code||v.barcode||"",price:v.retailPrice,serial:v.code||""},copies});n-=copies}}
     if(!labels.length)return App.toast("В документе нет товаров для печати");
     App.printHtml(App.tagsHtml(labels,template),{printLabel:"Выбрать принтер и печатать"});
   };
-  ACT.wfUnitDetail=id=>{
-    const unit=W.data("units",{id:expand,offset:unitsPage}).value?.find(x=>x.id===id);const item=stockList().value?.find(x=>x.id===expand);if(!unit||!item)return;
-    W.drawer(item.name,`<dl class="wf-dl"><dt>IMEI / серийный номер</dt><dd>${esc(unit.code)}</dd><dt>Состояние</dt><dd>${W.badge(unit.state)}</dd><dt>АКБ</dt><dd>${unit.batteryHealth==null?"—":unit.batteryHealth+"%"}</dd></dl>`+button("Термоэтикетка 58×40","wfPrintUnit",id));
+  function productLabel(v){
+    const options=App.tagTemplates().filter(t=>t.media==="label");
+    W.drawer("Термоэтикетка",'<form id="wfLabel"><h3>'+esc(v.name)+'</h3>'+field("Макет",`<select name="template">${W.options(options.map(t=>[t.id,t.name]),lastTemplate())}</select>`)+
+      field("Копий",'<input name="copies" type="number" value="1" min="1" max="200" required>')+footer("Предпросмотр печати")+'</form>');
+    W.form(document.querySelector("#wfLabel"),data=>{const t=options.find(t=>t.id===data.get("template"));
+      localStorage.setItem(W.key("thermal"),t.id);printLabels([{...v,quantity:Number(data.get("copies"))}],t)});
+  }
+  ACT.wfUnitDetail=async id=>{
+    const u=await W.read("unit",{id});
+    W.drawer(u.name,`<dl class="wf-dl"><dt>IMEI / серийный номер</dt><dd>${esc(u.code)}</dd><dt>Состояние</dt><dd>${W.badge(u.state)}</dd>
+    <dt>АКБ</dt><dd>${u.battery==null?"—":u.battery+"%"}</dd><dt>Комплект</dt><dd>${esc(u.kit?.join(", ")||"—")}</dd>
+    ${u.source?"<dt>От кого принят</dt><dd>"+esc(u.source)+"</dd>":""}${u.cost!=null?"<dt>Закупка</dt><dd>"+money(u.cost)+"</dd>":""}</dl>`+
+    (u.history.length?tables(["Дата","Документ"],u.history.map(x=>[dateDisplay(x.at),(docLabels[x.kind]||x.kind)+" "+x.number])):"")+button("Термоэтикетка","wfPrintUnit",id));
   };
-  ACT.wfPrintUnit=id=>{const u=W.data("units",{id:expand,offset:unitsPage}).value?.find(v=>v.id===id);const v=stockList().value?.find(x=>x.id===expand);if(u&&v)printLabels([{...v,code:u.code}])};
-  ACT.wfProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(!v)return;W.drawer(v.name,`<dl class="wf-dl"><dt>Категория</dt><dd>${esc(v.category||"Без категории")}</dd><dt>Артикул</dt><dd>${esc(v.sku||"—")}</dd><dt>Штрихкод</dt><dd>${esc(v.barcode||"—")}</dd><dt>Цена</dt><dd>${money(v.retailPrice)}</dd></dl>`+button("Термоэтикетка 58×40","wfPrintProduct",id))};
-  ACT.wfPrintProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(v)printLabels([v])};
+  ACT.wfPrintUnit=id=>{const u=W.data("units",{id:expand,offset:unitsPage}).value?.find(v=>v.id===id);const v=stockList().value?.find(x=>x.id===expand);if(u&&v)productLabel({...v,code:u.code})};
+  ACT.wfProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(!v)return;W.drawer(v.name,`<dl class="wf-dl"><dt>Категория</dt><dd>${esc(v.category||"Без категории")}</dd><dt>Артикул</dt><dd>${esc(v.sku||"—")}</dd><dt>Штрихкод</dt><dd>${esc(v.barcode||"—")}</dd><dt>Цена</dt><dd>${money(v.retailPrice)}</dd></dl>`+button("Термоэтикетка","wfPrintProduct",id)+
+      (manageStock()&&["BATCH_FIFO","CONSUMABLE_SHEET"].includes(v.tracking)?button("Пересчитать остаток","wfCount",id)+button("Списать","wfWriteOff",id):""))};
+  ACT.wfPrintProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(v)productLabel(v)};
+  async function adjust(id,counting){
+    const item=stockList().value?.find(v=>v.id===id);if(!item)return;
+    const {quantity}=await W.read("countBalance",{id});
+    W.drawer(counting?"Пересчёт остатка":"Списание",`<form id="wfAdjust"><h3>${esc(item.name)}</h3><p>В торговом зале · ${W.fmt(quantity)} шт.</p>
+      ${field(counting?"Фактически на полке":"Количество к списанию",`<input name="quantity" min="${counting?0:item.tracking==="CONSUMABLE_SHEET"?".001":1}" step="${item.tracking==="CONSUMABLE_SHEET"?".001":1}" required type="number">`)}
+      ${counting?'<div id="wfCountCost" hidden>'+field("Закупка за единицу излишка, ₽",'<input name="unitCost" min="0" step=".01" type="number">')+'</div>':""}
+      ${field("Основание",'<input name="reason" required>')}${footer(counting?"Зафиксировать пересчёт":"Провести списание")}</form>`);
+    const form=document.querySelector("#wfAdjust"),request=crypto.randomUUID();
+    if(counting)form.elements.quantity.oninput=()=>{const extra=Number(form.elements.quantity.value)>quantity;form.querySelector("#wfCountCost").hidden=!extra;form.elements.unitCost.required=extra};
+    W.form(form,async data=>{
+      const result=await W.command(counting?"stocktake":"write_off",{variantId:id,expected:quantity,...Object.fromEntries(data)},request);
+      App.closeModal();W.refresh();App.toast("Остаток в зале · "+W.fmt(result.after)+" шт.");
+    });
+  }
+  ACT.wfCount=id=>adjust(id,true);ACT.wfWriteOff=id=>adjust(id,false);
   function folders(){
     const prefix=folder?folder+"/":"";
     const children=[...new Set(W.context.categories.filter(c=>c.startsWith(prefix)).map(c=>c.slice(prefix.length).split("/")[0]).filter(Boolean))];
@@ -104,7 +130,9 @@
     ${W.content(reader,r=>{if(!r)return W.empty("Тестовая точка исключена из отчёта","wfShowQa","Показать тестовые данные");
       if(finTab==="pulse")return metrics([["Смена",r.openShift?"Открыта":"Закрыта"],["Ремонты к прозвону",r.lateRepairs]])+'<section class="wf-panel"><h2>Деньги на счетах</h2>'+tables(["Кошелёк","Остаток"],r.wallets.map(x=>[x.name,W.fmt(x.balance)+" "+x.currency]))+"</section>";
       if(finTab==="pnl")return metrics([["Выручка после возвратов",money(r.revenue)],["Возвраты",money(r.returns)],["Себестоимость",money(r.cost)],["Валовая прибыль",money(r.gross)],["Расходы",money(r.expenses)],["Чистая прибыль",money(r.net)]]);
-      if(finTab==="goods")return r.goods.length?tables(["Товар","Выручка","Маржа","ABC"],r.goods.map(x=>[x.name,money(x.revenue),money(x.profit),x.class])):W.empty("Продаж товаров за период нет","wfChoosePeriod","Выбрать период");
+      if(finTab==="goods")return (r.goods.length?tables(["Товар","Выручка","Маржа","ABC"],r.goods.map(x=>[x.name,money(x.revenue),money(x.profit),x.class])):W.empty("Продаж товаров за период нет","wfChoosePeriod","Выбрать период"))+
+        (r.categories.length?"<h2>Маржа по категориям</h2>"+tables(["Категория","Выручка","Маржа"],r.categories.map(c=>[c.category,money(c.revenue),money(c.profit)])):"")+
+        "<h2>Без движения более 60 дней</h2>"+(r.ageing.length?tables(["Товар","Остаток","Сумма в запасах"],r.ageing.map(x=>[x.name,W.fmt(x.quantity),money(x.investment)])):"<p>Таких остатков сейчас нет.</p>");
       return metrics([["Чеков с клиентом",r.linked+" из "+r.receipts],["Повторные клиенты",r.repeatCustomers]])+tables(["Сотрудник","Чеки","Выручка","Маржа"],r.team.map(x=>[x.name,x.receipts,money(x.revenue),money(x.profit)]));
     })}</div>`;
   }

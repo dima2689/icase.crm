@@ -373,7 +373,32 @@ window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target&&e.target.matches&&e.target.matches("textarea.namearea"))e.preventDefault()});
 
 /* кнопки раздела без шума: видна главная (синяя) и одна-две частые, остальное — в «Ещё» */
-App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matches(".btn,a.btn"));
+let openActPopup=null;
+function closeActPopup(returnFocus=false){
+  if(!openActPopup)return;
+  const {details,popup}=openActPopup;openActPopup=null;details.open=false;
+  popup.classList.remove("act-portal");details.append(popup);
+  if(returnFocus&&details.isConnected)details.querySelector("summary").focus();
+}
+function placeActPopup(){
+  if(!openActPopup)return;
+  const {details,popup}=openActPopup;
+  if(!details.isConnected)return closeActPopup();
+  const a=details.getBoundingClientRect(),pad=12;
+  const available=document.documentElement.clientWidth-2*pad;
+  popup.style.setProperty("--ma-width",available+"px");
+  const height=document.documentElement.clientHeight;
+  const h=popup.offsetHeight,below=height-a.bottom-pad;
+  const above=a.top-pad;
+  const upwards=h>below&&above>below;
+  popup.style.maxHeight=Math.max(44,(upwards?above:below)-8)+"px";
+  popup.style.left=Math.max(pad,Math.min(a.right-popup.offsetWidth,available+pad-popup.offsetWidth))+"px";
+  popup.style.top=(upwards?Math.max(pad,a.top-popup.offsetHeight-8):a.bottom+8)+"px";
+}
+window.addEventListener("scroll",()=>{if(openActPopup)placeActPopup()},{capture:true,passive:true});
+window.addEventListener("resize",placeActPopup);
+document.addEventListener("keydown",e=>{if(openActPopup&&e.key==="Escape"){e.stopPropagation();e.preventDefault();closeActPopup(true)}},true);
+App.tidyActs=box=>{if(!box)return;if(openActPopup&&!openActPopup.details.isConnected)closeActPopup();const all=[...box.children].filter(e=>e.matches(".btn,a.btn"));
   const keep=matchMedia("(max-width:700px)").matches?1:3;if(all.length<=keep+1)return;
   const pri=all.filter(b=>b.classList.contains("pri"));
   const util=b=>/Печать|Экспорт|Импорт|Выписк|Скачать|Ценники|каталог|Загрузить/i.test(b.textContent);
@@ -382,11 +407,17 @@ App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matche
   const d=document.createElement("details");d.className="moreacts";d.innerHTML='<summary class="btn" aria-label="Ещё действия">Ещё</summary><div class="ma-pop"></div>';
   const pop=d.querySelector(".ma-pop");
   hid.forEach(b=>{b.classList.remove("pri","sm");pop.appendChild(b)});
-  d.addEventListener("toggle",()=>{if(d.open)fitActMenu(d)});
+  d.addEventListener("toggle",()=>{
+    if(!App.workflowPilot?.()){if(d.open)fitActMenu(d);return}
+    if(!d.open){if(openActPopup?.details===d)closeActPopup();return}
+    if(!d.isConnected)return;
+    closeActPopup();openActPopup={details:d,popup:pop};pop.classList.add("act-portal");document.body.append(pop);placeActPopup();
+    pop.querySelector("button,a")?.focus({preventScroll:true});
+  });
   d.addEventListener("keydown",e=>{if(e.key==="Escape"&&d.open){d.open=false;d.querySelector("summary").focus()}});
   box.insertBefore(d,pri[0]||null)};
 function fitActMenu(d){
-  const pop=d.querySelector(".ma-pop"),main=d.closest(".main");
+  const pop=d.querySelector(".ma-pop"),main=d.closest(".main");if(!pop)return;
   const area=main?.getBoundingClientRect();
   const left=Math.max(0,area?.left||0)+8,right=Math.min(document.documentElement.clientWidth,area?.right??Infinity)-8;
   pop.style.removeProperty("--ma-shift");
@@ -396,7 +427,8 @@ function fitActMenu(d){
   pop.style.setProperty("--ma-shift",`${shift}px`);
 }
 window.addEventListener("resize",()=>document.querySelectorAll("details.moreacts[open]").forEach(fitActMenu));
-document.addEventListener("click",e=>{document.querySelectorAll("details.moreacts[open]").forEach(d=>{if(!d.contains(e.target)||e.target.closest(".ma-pop .btn"))d.open=false})});
+document.addEventListener("click",e=>{if(openActPopup&&!openActPopup.details.contains(e.target)&&(!openActPopup.popup.contains(e.target)||e.target.closest(".btn")))closeActPopup();
+  document.querySelectorAll("details.moreacts[open]").forEach(d=>{if(!d.contains(e.target)||e.target.closest(".ma-pop .btn"))d.open=false})});
 
 /* ---------- выбор категории с поиском: над списком категорий — поле «Найти категорию» с подсказками полного пути ---------- */
 (function(){

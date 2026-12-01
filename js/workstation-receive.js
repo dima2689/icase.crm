@@ -1,7 +1,7 @@
 "use strict";
 (function(){
   const W=App.station,{esc,ACT}=App,{button,field,money}=W;
-  const empty=()=>({lines:[],invoice:"",delivery:"",destination:"SHOWROOM",query:"",chosen:null,request:null});
+  const empty=()=>({lines:[],invoice:"",delivery:"",supplierId:"",invoiceTotalRub:"",destination:"SHOWROOM",query:"",chosen:null,request:null});
   let draft=empty(),scope="",epoch=0;
   const restore=()=>{
     const key=W.key("receive");if(scope===key)return;scope=key;draft=empty();
@@ -11,27 +11,31 @@
   ACT.wfReceive=()=>{if(App.ui.view!=="receive")location.hash="receive";else App.render()};
   function pick(v,code=""){draft.chosen={...v,code};draft.query="";save();App.render()}
   ACT.wfReceivePick=async id=>pick((await W.read("catalog",{id}))[0]);
-  ACT.wfNewVariant=(barcode="")=>{
+  ACT.wfNewVariant=(barcode="",serial="",name="")=>{
+    if(typeof serial!=="string"){serial="";name=""}
     if(draft.request)throw Error("Проверьте результат приёмки");
-    W.drawer("Новый товар",'<form id="wfNewVariant">'+field("Название",'<input required name="name">')+
+    W.drawer("Новый товар",'<form id="wfNewVariant">'+field("Название",`<input required name="name" value="${esc(name)}">`)+
       field("Тип учёта",'<select name="tracking"><option value="BATCH_FIFO">Количественный</option><option value="SERIALIZED">Серийный</option><option value="CONSUMABLE_SHEET">Расходник</option></select>')+
       field("Штрихкод",`<input name="barcode" value="${esc(barcode)}">`)+field("Категория",'<input name="category">')+field("Розничная цена, ₽",'<input required name="price" type="number" min="0" step=".01">')+
       '<p role="alert" data-error></p><button class="btn pri" type="submit">Создать и выбрать</button></form>');
-    const req=crypto.randomUUID();
-    W.form(document.querySelector("#wfNewVariant"),async f=>{const v=await W.command("variant_create",Object.fromEntries(f),req);
-      const [row]=await W.read("catalog",{id:v.id});App.closeModal();W.refresh();pick(row)});
+    const req=crypto.randomUUID();if(serial){const t=document.querySelector("#wfNewVariant [name=tracking]");t.value="SERIALIZED";t.disabled=true}
+    W.form(document.querySelector("#wfNewVariant"),async f=>{const v=await W.command("variant_create",{...Object.fromEntries(f),...(serial?{tracking:"SERIALIZED"}:{})},req);
+      const [row]=await W.read("catalog",{id:v.id});App.closeModal();W.context=await W.read("context");W.refresh();pick(row,serial)});
   };
   async function search(code,scan){
     const seq=++epoch;if(!code.trim())return;
     let rows=await W.read("catalog",{q:code});if(seq!==epoch||App.ui.view!=="receive")return;
+    if(scan){const exact=rows.filter(v=>v.sku===code||v.barcode===code);if(exact.length===1)return pick(exact[0])}
     if(scan&&rows.length===1)return pick(rows[0]);
     if(scan&&!rows.length&&/^\d{15}$/.test(code)){
       if(!App.luhnOk(code))throw Error("Проверьте контрольную цифру IMEI");
+      const known=await W.read("registeredCode",{q:code});if(seq!==epoch)return;
+      if(known)throw Error("Экземпляр с таким IMEI уже зарегистрирован");
       W.drawer("Модель устройства",'<form id="wfModelFind">'+field("IMEI",`<input readonly value="${esc(code)}">`)+field("Поиск модели",'<input required name="model">')+
         '<p data-error role="alert"></p><button class="btn pri" type="submit">Найти модель</button></form><div id="wfModelResults"></div>');
       W.form(document.querySelector("#wfModelFind"),async data=>{const list=await W.read("catalog",{q:data.get("model"),tracking:"SERIALIZED"});
         const result=document.querySelector("#wfModelResults");result.replaceChildren();for(const v of list.slice(0,50)){const b=document.createElement("button");b.className="btn";b.type="button";b.textContent=v.name;b.onclick=()=>{App.closeModal();pick(v,code)};result.append(b)}
-        if(!list.length)throw Error("Модель не найдена")});return;
+        if(!list.length){const b=document.createElement("button");b.className="btn";b.type="button";b.textContent="Создать серийную модель";b.onclick=()=>ACT.wfNewVariant("",code,data.get("model"));result.append(b)}});return;
     }
     if(scan&&!rows.length)return ACT.wfNewVariant(code);
     const out=document.querySelector("#wfReceiveResults");
@@ -50,11 +54,12 @@
   }
   async function post(){
     if(!draft.request){draft.request=crypto.randomUUID();save()}
-    const result=await W.command("receive",{invoice:draft.invoice,deliveryRub:Number(draft.delivery)||0,destination:draft.destination,lines:draft.lines.map(l=>l.data)},draft.request);
+    const result=await W.command("receive",{invoice:draft.invoice,deliveryRub:Number(draft.delivery)||0,supplierId:draft.supplierId||null,invoiceTotalRub:draft.invoiceTotalRub===""?null:Number(draft.invoiceTotalRub),destination:draft.destination,lines:draft.lines.map(l=>l.data)},draft.request);
     draft=empty();save();W.refresh();W.drawer("Партия принята",`<dl class="wf-dl"><dt>Закупка</dt><dd>${money(result.goodsRub)}</dd><dt>Доставка</dt><dd>${money(result.deliveryRub)}</dd></dl>`+button("Распечатать ценники на всю партию","wfBatchLabels",result.documentId,"pri"));
   }
   W.wrap("receive",{render(){
     restore();return `<div class="wf-screen wf-receive"><section><div class="wf-panel"><h2>Накладная</h2><fieldset id="wfInvoice" ${draft.request?"disabled":""}>${field("Номер / основание",`<input name="invoice" value="${esc(draft.invoice)}">`)}
+    <div class="wf-pair">${field("Поставщик",`<select name="supplierId">${W.options([["","Не указан"],...W.context.suppliers.map(x=>[x.id,x.name])],draft.supplierId)}</select>`)}${field("Сумма по накладной, ₽",`<input name="invoiceTotalRub" min="0" type="number" step=".01" value="${esc(draft.invoiceTotalRub)}">`)}</div>
     <div class="wf-pair">${field("Склад приёмки",`<select name="destination">${W.options([["SHOWROOM","Торговый зал"],["SERVICE_PARTS","Запчасти"],["QUARANTINE_USED","Карантин"]],draft.destination)}</select>`)}${field("Доставка, ₽",`<input name="delivery" type="number" min="0" step=".01" value="${esc(draft.delivery)}">`)}</div></fieldset></div>
      ${draft.request?"":draft.chosen?editor(draft.chosen):`<div class="wf-panel"><h2>Добавить товар</h2><div class="wf-search"><input type="search" id="wfReceiveSearch" aria-label="Штрихкод или название" placeholder="Штрихкод или название" value="${esc(draft.query)}"><button class="btn" data-act="wfReceiveScan">Камера</button></div>${button("Новый товар","wfNewVariant")}<div id="wfReceiveResults"></div></div>`}</section>
      <form class="wf-panel" id="wfReceivePost"><h2>Состав партии</h2>${draft.lines.length?draft.lines.map((l,i)=>`<div class="wf-item"><span><b>${esc(l.name)}</b><small>${esc(l.data.code||"")} · ${W.fmt(l.data.qty)} шт.</small></span><strong>${money(l.data.qty*l.data.unitAmount*l.data.rate)}</strong>${draft.request?"":button("Убрать","wfReceiveRemove",i)}</div>`).join(""):'<p class="muted">Добавьте первый товар в партию.</p>'}<p data-error role="alert"></p><button class="btn pri" type="submit" ${!draft.lines.length||!W.writable()?"disabled":""}>${draft.request?"Проверить результат приёмки":"Провести приёмку"}</button></form></div>`;

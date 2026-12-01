@@ -1750,3 +1750,6 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
  .wf-period{overflow-x:auto;white-space:nowrap;scrollbar-width:none}.wf-period>*{flex:none}
  .wf-form input[type=file]{font-size:12px}.wf-scroll{overflow:visible}.wf-stock-list,.wf-screen>.wf-panel{max-width:100%}
 }
+
+.ma-pop.act-portal{position:fixed;z-index:65;display:flex;right:auto;transform:none;overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:1199px){.act-portal .btn{min-height:44px;min-width:44px}.ma-pop.act-portal{gap:8px}}
