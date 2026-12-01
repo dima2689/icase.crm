@@ -72,7 +72,7 @@ VIEWS.receive={
       ${defHtml()}
       <div class="scanbar">${scanButton("rcvQ","Сканировать камерой")}
         <input id="rcvQ" type="search" autocomplete="off" placeholder="Штрихкод или IMEI" aria-label="Сканер или поиск товара"><div class="pick" id="rcvPick" hidden></div></div>
-      <p class="muted hintline">Новый IMEI → выберите модель, и устройство создастся само. Новый штрихкод → откроется карточка нового товара.</p>
+      <p class="muted hintline">IMEI заполнит данные устройства из справочника. Новый штрихкод откроет карточку товара.</p>
       <div class="rlines">${R.lines.map((l,i)=>lineHtml(l,i,{cost,price})).join("")||`<div class="empty big">Отсканируйте товар или добавьте его вручную.</div>`}</div>
     </section>
     <aside class="card rsum">
@@ -125,22 +125,29 @@ function lineHtml(l,i,{cost,price}){
   const prices=`${cost?`<label class="mini">Закупка, ₽<input type="number" min="0" value="${num(l.cost)||""}" data-rl="${i}|cost" placeholder="0">${l.costSrc==="sup"?'<small class="muted">по прайсу поставщика</small>':l.costSrc==="last"?'<small class="muted">как в прошлый раз</small>':""}${extraK()&&num(l.cost)?`<small class="muted" data-ld="${i}">с доставкой ${money(landed(l))}</small>`:""}</label>`:""}
     ${price?`<label class="mini">Цена продажи, ₽<input type="number" min="0" value="${num(l.price)||""}" data-rl="${i}|price" placeholder="${num(p.price)||0}">${cost&&mk!=null?`<small class="${mk<0?"badc":"muted"}" data-mk="${i}">${mk<0?"ниже закупки":(l.priceSrc==="mk"?"по наценке ":"наценка ")+mk+"%"}</small>`:!pr?'<small class="badc">цена не задана</small>':""}</label>`:""}`;
   return `<div class="rline">
-    <div class="rhead"><div><b>${esc(p.name)}</b><span class="sub">${esc([App.catName(p),p.condition,p.barcode?"ШК "+p.barcode:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):""].filter(Boolean).join(" · "))}</span></div>
+    <div class="rhead"><div class="rtitle"><b>${esc(p.name)}</b><span class="sub">${esc([App.catName(p),p.condition,p.barcode?"ШК "+p.barcode:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):""].filter(Boolean).join(" · "))}</span></div>
       <div class="rq">${ser?`<span class="pill info">${App.codeLbl(p)}</span> <b>${q}</b> шт`:`<button class="btn sm" data-act="rcvQty" data-id="${i}|-1" aria-label="Меньше">−</button><input type="number" min="1" value="${q}" data-rl="${i}|qty" aria-label="Количество"><button class="btn sm" data-act="rcvQty" data-id="${i}|1" aria-label="Больше">+</button>`}</div>
-      <div class="rprices">${prices}</div>
-      <button class="btn sm ghost danger" data-act="rcvDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></div>
+      ${cost||price?`<div class="rprices">${prices}</div>`:""}
+      <button type="button" class="btn sm ghost danger rremove" data-act="rcvDel" data-id="${i}" aria-label="Убрать товар">${App.ico("x","sm")}</button></div>
     ${ser?`<div class="runits"><input class="uscan" data-rscan="${i}" placeholder="Сканируйте ${App.codeName(p)} и Enter или вставьте список" autocomplete="off" aria-label="${App.codeName(p)}">
-      ${(l.units||[]).length?`<table class="units"><thead><tr><th>${App.codeLbl(p)}</th><th>Состояние</th><th>АКБ, %</th><th>Параметры</th>${price?"<th>Цена экз., ₽</th>":""}<th></th></tr></thead><tbody>
-      ${l.units.map((u,j)=>`<tr><td><b>${esc(codeOf(u))}</b>${u.warn?`<span class="sub warn">${esc(u.warn)}</span>`:""}${u.condition&&u.condition!=="Новый"||u.attrs?`<div class="chips usum">${App.usedChips(u.attrs)}<button class="btn sm" data-act="rcvUsed" data-id="${i}|${j}">Параметры б/у</button></div>`:""}</td>
-        <td><select data-ru="${i}|${j}|condition" aria-label="Состояние">${App.CONDS.map(c=>`<option${(u.condition||p.condition)===c?" selected":""}>${c}</option>`).join("")}</select></td>
-        <td><input type="number" min="0" max="100" value="${esc(u.battery_health||"")}" data-ru="${i}|${j}|battery_health" aria-label="АКБ" style="width:70px"></td>
-        <td class="uattr">${attrSel(p,u,i,j)}</td>
-        ${price?`<td><input type="number" min="0" value="${esc(u.price||"")}" data-ru="${i}|${j}|price" placeholder="${num(l.price)||num(p.price)||""}" aria-label="Цена экземпляра" style="width:100px"></td>`:""}
-        <td><button class="btn sm ghost" data-act="rcvUnitDel" data-id="${i}|${j}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}</tbody></table>`:'<span class="muted">Отсканируйте каждое устройство</span>'}</div>`:""}
+      ${(l.units||[]).length?`<div class="runit-list">${l.units.map((u,j)=>unitHtml(p,l,u,i,j,price)).join("")}</div>`:'<span class="muted">Отсканируйте каждое устройство</span>'}</div>`:""}
   </div>`;
 }
 
-function attrSel(p,u,i,j){const a=u.attrs||{},cond=u.condition||p.condition,s=(k,opts,lbl)=>`<select data-ru="${i}|${j}|attr:${k}" aria-label="${lbl}"><option value="">${lbl}</option>${opts.map(o=>`<option${a[k]===o?" selected":""}>${o}</option>`).join("")}</select>`;
+function unitHtml(p,l,u,i,j,price){
+  return `<div class="runit">
+    <div class="runit-head"><div><span class="muted">${App.codeLbl(p)}</span> <b>${esc(codeOf(u))}</b>${u.warn?`<span class="sub warn">${esc(u.warn)}</span>`:""}</div>
+      <button type="button" class="btn sm ghost danger rremove" data-act="rcvUnitDel" data-id="${i}|${j}" aria-label="Убрать экземпляр">${App.ico("x","sm")}</button></div>
+    <div class="runit-fields">
+      <label class="mini">Состояние<select data-ru="${i}|${j}|condition">${App.CONDS.map(c=>`<option${(u.condition||p.condition)===c?" selected":""}>${c}</option>`).join("")}</select></label>
+      <label class="mini">АКБ, %<input type="number" min="0" max="100" value="${esc(u.battery_health??"")}" data-ru="${i}|${j}|battery_health"></label>
+      ${attrSel(p,u,i,j)}
+      ${price?`<label class="mini">Цена экз., ₽<input type="number" min="0" value="${esc(u.price??"")}" data-ru="${i}|${j}|price" placeholder="${num(l.price)||num(p.price)||""}"></label>`:""}
+    </div>
+    ${u.condition&&u.condition!=="Новый"||u.attrs?`<div class="chips usum">${App.usedChips(u.attrs)}<button type="button" class="btn sm" data-act="rcvUsed" data-id="${i}|${j}">Параметры б/у</button></div>`:""}
+  </div>`;
+}
+function attrSel(p,u,i,j){const a=u.attrs||{},cond=u.condition||p.condition,s=(k,opts,lbl)=>`<label class="mini">${lbl}<select data-ru="${i}|${j}|attr:${k}"><option value="">—</option>${opts.map(o=>`<option${a[k]===o?" selected":""}>${o}</option>`).join("")}</select></label>`;
   return isDyson(p)?s("plug",PLUGS,"Вилка"):(s("region",RG,"Регион")+(App.isPhone(p)?s("sim",SIMS,"SIM"):"")+(isNewC(cond)?(App.isPhone(p)?s("act",ACTS,"Активация"):""):s("grade",GRADES,"Оценка")))}
 /* ---------- добавление ---------- */
 function ensureLine(p){let i=R.lines.findIndex(l=>l.productId===p.id);

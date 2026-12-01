@@ -282,15 +282,30 @@ table.cart table.units input{text-align:right}
 .hintline{margin:6px 2px 12px;font-size:13px}
 .rlines{display:flex;flex-direction:column;gap:10px}
 .rline{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:#fff}
-.rhead{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:12px;align-items:center}
+.rhead{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"title qty remove" "prices prices prices";gap:8px 12px;align-items:start}
+.rtitle{grid-area:title;overflow-wrap:anywhere}
+.rhead>.rq{grid-area:qty}.rhead>.rprices{grid-area:prices}.rhead>.rremove{grid-area:remove}
+.rremove{min-width:36px;min-height:36px;padding:4px;justify-self:end}
 .rq{display:flex;align-items:center;gap:6px;white-space:nowrap}.rq input{width:64px;text-align:center}
-.rprices{display:flex;gap:8px}.mini{display:flex;flex-direction:column;font-size:11px;color:var(--muted,#666);gap:2px}.mini input{width:110px}
+.rprices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:360px}.mini{display:flex;flex-direction:column;font-size:11px;color:var(--muted,#666);gap:2px}.mini input{width:110px}
 .runits{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px}
 .runits input.uscan{width:100%;max-width:440px;margin-bottom:8px;font-family:"SF Mono",Menlo,Consolas,monospace}
+.runit-list{display:grid;gap:8px}
+.runit{min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2,#F5F7FA)}
+.runit-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;margin-bottom:6px;overflow-wrap:anywhere}
+.runit-head .sub{display:block}
+.runit-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px;align-items:start}
+.runit-fields .mini,.rprices .mini{min-width:0;font-size:12px;gap:4px}
+.runit-fields input,.runit-fields select,.rprices input{width:100%;min-width:0;max-width:100%}
 .empty.big{padding:40px 10px;text-align:center}
 .donebox{border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2,#F5F7FA)}
 .dpname{margin:12px 0 4px;font-size:15px}.row-f.nowrap{flex-wrap:nowrap}input.mono{font-family:"SF Mono",Menlo,Consolas,monospace}
-@media (max-width:700px){.rhead{grid-template-columns:1fr auto}.rprices{grid-column:1/-1}}
+@media (max-width:700px){
+  .rhead{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title remove" "qty qty" "prices prices"}
+  .rprices{max-width:none}
+  .runit-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rremove{min-width:44px;min-height:44px}
+}
 .rhead .sub{display:block;font-size:12px;color:var(--muted,#666);margin-top:2px}
 .row-f.nowrap select{flex:1;min-width:0}
 
@@ -1431,10 +1446,6 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .rdrafts .sub-h{margin:0 0 4px}
 .rdrafts .linklike{flex:1;min-width:0;text-align:left;font-size:13.5px}
 .rdrafts .linklike small{color:var(--muted)}
-td.uattr{white-space:nowrap}
-td.uattr select{width:auto;max-width:130px;padding:4px 6px;font-size:13px;margin-right:4px}
-.runits{overflow-x:auto}
-.runits table.units{min-width:640px}
 
 /* категории: поиск, режим настройки, окно со всем деревом */
 .catq{width:100%;margin:0 0 8px;font-size:13.5px;padding:6px 10px}
