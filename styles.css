@@ -1113,6 +1113,7 @@ h2{font-size:17px}
 /* кнопки: менее «таблетки», основная — синяя */
 .btn{border-radius:var(--r-control);border-color:var(--line2);font-weight:500;max-width:100%}
 .btn:hover{border-color:#B6C2D2;background:#F8FAFC}
+.btn:active:not(:disabled){box-shadow:inset 0 0 0 2px rgb(15 23 42 / 12%)}
 .btn.pri{background:var(--olive);border-color:var(--olive);color:#fff}
 .btn.pri:hover{background:var(--olive-d);border-color:var(--olive-d)}
 .btn.ghost{border-color:transparent;background:none}
@@ -1204,10 +1205,7 @@ details.moreacts[open]>.ma-pop{display:flex}
 .pmore>summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}
 .pmore>.form{margin-top:8px}
 
-/* =====================================================================
-   ТЕЛЕФОН: компактный размер (12.11) — мельче шрифты, ниже поля и кнопки,
-   плотнее отступы. Поля 14px: автоувеличение на iPhone отключено в viewport.
-   ===================================================================== */
+/* Компактная сетка для телефона. Поля 16px не вызывают автоувеличение в Safari. */
 @media (max-width:700px){
   body{font-size:14px;line-height:1.4}
   h1{font-size:19px}
@@ -1232,6 +1230,7 @@ details.moreacts[open]>.ma-pop{display:flex}
   .pill{font-size:11px;padding:1px 8px}
   .seg button{font-size:12.5px;padding:4px 10px}
   .tabs button,.tabs a{font-size:13.5px;padding:8px 10px}
+  .tabs .tab,.top-acts .btn,.ctree-actions .btn,.catkids .chip{min-height:44px}
   /* карточки и плитки */
   .card{padding:var(--card-padding)}
   .card-h{margin-bottom:8px}
