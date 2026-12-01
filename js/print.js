@@ -440,11 +440,11 @@ App.tagsHtml=function(list,t0){
 /* ---------- печать через скрытый фрейм ---------- */
 /* печать через окно просмотра: документ виден на экране, печать по кнопке.
    Скрытое окно печати блокируют iPhone и встроенные окна — поэтому всегда показываем документ. */
-App.printHtml=function(html){
+App.printHtml=function(html,{printLabel="Печать"}={}){
   let box=document.getElementById("prv");if(box)box.remove();
   const t=(String(html).match(/<title>([^<]*)<\/title>/i)||[])[1]||"Документ";
   box=document.createElement("div");box.id="prv";box.className="prv";box.setAttribute("role","dialog");box.setAttribute("aria-label","Просмотр: "+t);
-  box.innerHTML=`<div class="prv-bar"><b>${App.esc(t)}</b><span class="prv-sp"></span><button class="btn pri" data-prv="print">Печать</button><button class="btn" data-prv="open">Открыть отдельно</button><button class="btn" data-prv="close" aria-label="Закрыть просмотр">Закрыть</button></div>
+  box.innerHTML=`<div class="prv-bar"><b>${App.esc(t)}</b><span class="prv-sp"></span><button class="btn pri" data-prv="print">${App.esc(printLabel)}</button><button class="btn" data-prv="open">Открыть отдельно</button><button class="btn" data-prv="close" aria-label="Закрыть просмотр">Закрыть</button></div>
     <div class="prv-body"><iframe title="${App.esc(t)}"></iframe></div><p class="prv-hint" hidden>Окно печати не появилось? Нажмите «Открыть отдельно» и печатайте оттуда (Ctrl+P / «Поделиться → Напечатать» на iPhone).</p>`;
   document.body.appendChild(box);
   const f=box.querySelector("iframe"),w=f.contentWindow;w.document.open();w.document.write(html);w.document.close();

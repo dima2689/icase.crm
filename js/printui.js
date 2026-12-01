@@ -35,7 +35,12 @@ function addToQueue(ids){
 ACT.tagPick=id=>{const s=App.ui.tagPick;s.has(id)?s.delete(id):s.add(id);App.render()};
 ACT.tagPickAll=()=>{const ids=App.ui.stockShown||[],s=App.ui.tagPick,all=ids.length&&ids.every(i=>s.has(i));ids.forEach(i=>all?s.delete(i):s.add(i));App.render()};
 ACT.tagsFromPick=()=>{const n=addToQueue([...App.ui.tagPick]);App.ui.tagPick.clear();App.ui.printTab="tags";location.hash="print";if(n)App.toast("Добавлено в ценники: "+n)};
-ACT.tagOne=id=>{addToQueue([id]);App.closeModal();App.ui.printTab="tags";location.hash="print";App.toast("Товар добавлен в ценники")};
+ACT.tagOne=id=>{
+  addToQueue([id]);
+  const p=App.byId("products",id),q=App.ui.tagQueue.find(x=>x.id===id);
+  if(p?.trackSerial&&q&&!unitsForTags(p,q).length){q.perUnit=false;saveQueue()}
+  App.closeModal();App.ui.printTab="tags";location.hash="print";App.toast("Товар добавлен в ценники");
+};
 ACT.tagAdd=id=>{addToQueue([id]);App.ui.tagQ="";App.render()};
 ACT.tagAddFound=()=>{addToQueue(found().map(p=>p.id));App.ui.tagQ="";App.render()};
 ACT.tagDel=i=>{App.ui.tagQueue.splice(+i,1);saveQueue();App.render()};
@@ -44,6 +49,28 @@ ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>q.copies=Math.max(1,qtyHere(p)
 ACT.tagOnes=()=>{App.ui.tagQueue.forEach(q=>q.copies=1);saveQueue();App.render()};
 const unitsForTags=(p,q)=>{if(q&&q.unitIds&&q.unitIds.length)return q.unitIds.map(id=>App.byId("units",id)).filter(Boolean);const pt=App.point(),here=pt&&pt.cashWh?App.unitsOf(p.id,{wh:pt.cashWh}):[];return here.length?here:App.unitsOf(p.id)};
 const asUnit=(p,u)=>Object.assign({},p,{uattrs:u.attrs||{},serial:App.unitCode(u),unitBarcode:App.unitCode(u),batteryHealth:u.batteryHealth!=null&&u.batteryHealth!==""?u.batteryHealth:p.batteryHealth,condition:u.condition||p.condition,kit:u.kit||p.kit,price:App.unitPrice(u,p)});
+const thermalTemplates=()=>App.tagTemplates().filter(t=>t.media==="label");
+ACT.thermalTag=id=>{
+  const p=App.byId("products",id);if(!p)return;
+  const templates=thermalTemplates(),last=LS("icase_thermaltpl"),selected=templates.some(t=>t.id===last)?last:(p.trackSerial?"unit58":"label40");
+  const units=p.trackSerial?App.unitsOf(id):[];
+  App.openModal(App.head("Термоэтикетка")+`<p><b>${esc(p.name)}</b></p><div class="form">
+    ${App.fld("thermalTpl","Шаблон",App.sel("thermalTpl",templates.map(t=>[t.id,t.name]),selected),"full")}
+    ${units.length?App.fld("thermalUnit","Экземпляр",App.sel("thermalUnit",[["","Общая этикетка товара"],...units.map(u=>[u.id,`${App.unitCode(u)} · ${App.whName(u.whId)}`])],units.length===1?units[0].id:""),"full"):""}
+    ${App.fld("thermalCopies","Копий",App.inp("thermalCopies","1","number","",'min="1" max="200"'))}
+    </div><details><summary>Если принтер не отображается</summary>
+      <ul class="muted"><li>Wi‑Fi — подключите принтер и устройство к одной сети.</li><li>Bluetooth — подключите принтер и включите совместимую службу печати.</li><li>USB — подключите кабель и установите драйвер или службу печати производителя.</li></ul></details>
+    <div class="acts"><button type="button" class="btn" data-act="openProduct" data-id="${esc(id)}">К товару</button><button type="button" class="btn pri" data-act="thermalTagPreview" data-id="${esc(id)}">Предпросмотр печати</button></div>`);
+};
+ACT.thermalTagPreview=id=>{
+  const p=App.byId("products",id),t=thermalTemplates().find(x=>x.id===App.val("thermalTpl"));if(!p||!t)return;
+  const copies=num(App.val("thermalCopies"));
+  if(!Number.isInteger(copies)||copies<1||copies>200)return App.toast("Укажите тираж от 1 до 200 целых копий");
+  const uid=App.val("thermalUnit"),unit=uid&&App.unitsOf(id).find(u=>u.id===uid);
+  if(uid&&!unit)return App.toast("Экземпляр больше не в наличии. Откройте настройки этикетки заново");
+  LS("icase_thermaltpl",t.id);
+  App.printHtml(App.tagsHtml([{p:unit?asUnit(p,unit):p,copies}],t),{printLabel:"Выбрать принтер и печатать"});
+};
 function printList(){const out=[];queueItems().forEach(({q,p})=>{if(p.trackSerial&&q.perUnit!==false){unitsForTags(p,q).forEach(u=>out.push({p:asUnit(p,u),copies:Math.max(1,num(q.copies)||1)}))}else out.push({p,copies:q.copies})});return out}
 ACT.tagUnitMode=i=>{const q=App.ui.tagQueue[+i];if(q){q.perUnit=q.perUnit===false;saveQueue();App.render()}};
 ACT.tagPrint=()=>{const list=printList();if(!list.length)return App.toast("Добавьте товары");
