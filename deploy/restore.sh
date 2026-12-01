@@ -71,9 +71,6 @@ fi
 
 log "миграции и расписания"
 PSQL="docker exec -i supabase-db psql -U postgres -d postgres" FUNCTIONS_URL="http://functions:9000" "$HERE/migrate.sh" "$ROOT"
-if [ -f "$D/workflow-estimate-anon" ]; then
-  psql_db -qc "grant execute on function public.icase_estimate_accept(text) to anon"
-fi
 dc restart rest storage functions >/dev/null; wait_healthy 180 || true
 log "проверка строк:"
 psql_db -qAt -c "select 'rows.sales='||(select count(*) from sales)||' rows.repairs='||(select count(*) from repairs)||' rows.customers='||(select count(*) from customers)||' rows.staff='||(select count(*) from staff)"
