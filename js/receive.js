@@ -364,14 +364,16 @@ ACT.rcvDevice=(code="")=>{
   if(!S.models.length)return App.toast("Каталог моделей пуст: «Настройки → Каталог Apple»");
   const prev=DP||{};
   DP={family:prev.family||"iPhone",modelId:prev.modelId||"",mem:prev.mem||"",color:prev.color||"",opts:prev.opts||{},cond:prev.cond||R.def.cond||"Новый",price:prev.price||"",cost:prev.cost||"",priceManual:!!prev.priceManual,battery:"",code,count:0,part:"",info:null,auto:false};
-  if(!App.byId("models",DP.modelId))DP.modelId=(App.models(DP.family)[0]||{}).id||"";
+  if(code){DP.modelId="";DP.mem="";DP.color="";DP.opts={}}
+  else if(!App.byId("models",DP.modelId))DP.modelId=(App.models(DP.family)[0]||{}).id||"";
   drawDP();
   if(code)dpIdentify(code);
 };
 App.rcvDevicePart=part=>{ACT.rcvDevice("");DP.part=App.normPart(part);drawDP();dpIdentify(DP.part)};
 /* определить устройство по IMEI / артикулу и заполнить модель, память, цвет */
 async function dpIdentify(code){
-  const info=await App.deviceLookup(code);if(!DP||!document.getElementById("dpCode"))return;
+  const form=DP;
+  const info=await App.deviceLookup(code);if(DP!==form||$("#scrim").hidden||!$("#dpCode"))return;
   if(!info)return;
   const isPart=info.kind==="part",cur=isPart?DP.part:DP.code;if(App.normPart(cur)!==App.normPart(info.code)&&String(cur).trim().toUpperCase()!==info.code)return;
   DP.info=info;
@@ -401,7 +403,7 @@ function drawDP(){
   const html=App.head("Устройство Apple")+`
     <div class="chips">${App.FAMILIES.filter(f=>App.models(f).length).map(f=>`<button class="chip ${DP.family===f?"on":""}" data-act="dpFamily" data-id="${esc(f)}">${esc(f)}</button>`).join("")}</div>
     <div class="form">
-      ${App.fld("dpModel","Модель",App.sel("dpModel",App.models(DP.family).map(x=>[x.id,x.name]),DP.modelId),"full")}
+      ${App.fld("dpModel","Модель",App.sel("dpModel",[["","Выберите модель"],...App.models(DP.family).map(x=>[x.id,x.name])],DP.modelId),"full")}
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,DP.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,DP.color)}</div></div>`:m?App.fld("dpColorFree","Цвет",App.inp("dpColorFree",DP.color,"text","впишите цвет"),"full"):""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,DP.opts[k]||"")}</div></div>`).join(""):""}
@@ -410,8 +412,8 @@ function drawDP(){
       ${App.can("cost")?App.fld("dpCost","Закупка, ₽",App.inp("dpCost",DP.cost,"number")):""}
       ${App.can("price")||(!ex&&App.can("receive"))?App.fld("dpPrice",DP.cond==="Новый"?"Цена продажи, ₽":"Цена этого экземпляра, ₽",App.inp("dpPrice",DP.price,"number",ex?String(num(ex.price)):"")):""}
       ${DP.cond!=="Новый"?`<div class="fld full">${App.usedForm("dpu_",DP.ua||{})}</div>`:""}
-      ${App.fld("dpCode",DP.family==="iPhone"?"IMEI":"Серийный номер",App.inp("dpCode",DP.code,"text","сканируйте или вставьте список",'autocomplete="off" class="mono"'))}
-      ${App.fld("dpPart","Артикул с коробки",App.inp("dpPart",DP.part,"text","MTUV3ZD/A — необязательно",'autocomplete="off" class="mono"'))}
+      ${App.fld("dpCode",DP.family==="iPhone"?"IMEI":"Серийный номер",`<div class="row-f nowrap scan-entry">${App.inp("dpCode",DP.code,"text","сканируйте или вставьте список",'autocomplete="off" class="mono"')}${scanButton("dpCode","Сканировать IMEI или серийный номер")}</div>`)}
+      ${App.fld("dpPart","Артикул с коробки",`<div class="row-f nowrap scan-entry">${App.inp("dpPart",DP.part,"text","MTUV3ZD/A — необязательно",'autocomplete="off" class="mono"')}${scanButton("dpPart","Сканировать артикул с коробки")}</div>`)}
       <div class="full" id="dpInfo">${dpInfoHtml()}</div>
     </div>
     <div class="dpname">${name?`<b>${esc(name)}</b> · ${esc(DP.cond)} ${ex?'<span class="pill">товар уже есть</span>':'<span class="pill info">будет создан</span>'}`:'<span class="muted">Выберите модель, память и цвет</span>'}</div>
@@ -429,7 +431,7 @@ function drawDP(){
   const cf=$("#dpColorFree");if(cf)cf.onchange=()=>{DP.color=cf.value.trim();drawDP()};
   const pt=$("#dpPart");if(pt){pt.oninput=()=>{DP.part=App.normPart(pt.value);if(App.isPartNo(DP.part))dpIdentify(DP.part)};pt.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();const c2=$("#dpCode");if(c2)c2.focus()}}}
   const c=$("#dpCode");if(c){let tm=0;c.addEventListener("input",()=>{DP.code=c.value;clearTimeout(tm);const v=c.value.trim();if(App.looksLikeDeviceCode(v))tm=setTimeout(()=>dpIdentify(v),250);else{DP.info=null;const b=$("#dpInfo");if(b)b.innerHTML=""}});
-    c.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();DP.code=c.value;ACT.dpAdd(null,$("[data-act=dpAdd]"))}};
+    c.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();clearTimeout(tm);dpIdentify(c.value.trim())}};
     /* вставка списка IMEI: все устройства этой модели, памяти и цвета добавляются разом */
     c.addEventListener("paste",async e=>{const t=(e.clipboardData||window.clipboardData).getData("text"),codes=splitCodes(t);if(codes.length<2)return;e.preventDefault();
       const m=dpModel();if(!m)return App.toast("Выберите модель");if(m.memories.length&&!DP.mem)return App.toast("Выберите память");if(!DP.color&&m.colors.length)return App.toast("Выберите цвет");

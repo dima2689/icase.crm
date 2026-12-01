@@ -275,8 +275,8 @@ table.cart table.units input{text-align:right}
 @media (max-width:1100px){.recv{grid-template-columns:1fr}}
 .rsum{position:sticky;top:0;display:flex;flex-direction:column;gap:10px}.rsum h2{margin:0}
 .scanbar{position:relative;margin-top:16px;display:flex;align-items:center;gap:10px;border:2px solid var(--ink,var(--ink));border-radius:14px;padding:4px 12px;background:#fff}
-.scanbar svg{width:26px;height:26px;flex:none}.scanbar input{min-width:0;border:0;outline:0;font-size:18px;padding:12px 0;flex:1;background:transparent;box-shadow:none}
-.scanbar .scanbtn{flex:none;min-width:44px;min-height:44px;padding:6px;border:0}
+.scanbtn svg{width:24px;height:24px;flex:none}.scanbar input{min-width:0;border:0;outline:0;font-size:18px;padding:12px 0;flex:1;background:transparent;box-shadow:none}
+.scanbtn{flex:none;min-width:44px;min-height:44px;padding:6px}.scanbar .scanbtn{border:0}
 .scan-entry input{min-width:0;flex:1}.scan-entry .btn{flex:none}
 .scanbar .pick{position:absolute;left:0;right:0;top:100%;z-index:20}
 .hintline{margin:6px 2px 12px;font-size:13px}

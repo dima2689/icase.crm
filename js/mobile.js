@@ -187,7 +187,7 @@ document.addEventListener("keydown",e=>{
 
 /* универсальная кнопка «Скан»: в поле на экране, а если поля нет — поиск по базе */
 ACT.camScan=id=>{const el=id?document.getElementById(id):target();
-  if(vis(el)){const multi=el.matches(".uscan,[data-rscan],[data-uscan],#rcvQ,#dpCode");const key=desc(el);
+  if(vis(el)){const multi=el.matches(".uscan,[data-rscan],[data-uscan],#rcvQ");const key=desc(el);
     const inModal=!$("#scrim").hidden,root=inModal?$("#modal"):$("#view"),view=App.ui.view;
     return App.scan({title:multi?"Сканируйте подряд — каждый код добавится":"Наведите на штрихкод или IMEI",onCode:code=>{
       const sameScreen=()=>view===App.ui.view&&inModal===!$("#scrim").hidden;
