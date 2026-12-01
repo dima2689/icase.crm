@@ -56,7 +56,7 @@ ACT.dealNew=(arg)=>{const c=typeof arg==="string"&&arg?App.cust(arg):null;DL={ki
       ${App.fld("dlNote","Комментарий",App.inp("dlNote",""),"full")}</div>
     <p class="muted" id="dlHint">Выкуп: деньги выдаются из кассы сейчас, устройство становится товаром магазина. Распечатайте договор купли-продажи — клиент подписывает.</p>
     <p class="muted small">Паспортные данные — персональные данные: храните их только на сервере в РФ и только для договора.</p>
-    <div class="acts"><button class="btn pri" data-act="dealSave">Оформить и распечатать договор</button></div>`,{wide:true});
+    <div class="acts"><button class="btn pri" data-act="dealSave">Оформить и распечатать договор</button></div>`,{wide:true,drawer:true});
   App.productPicker("dlQ","dlBox",{onPick:p=>{if(!p.trackSerial)return App.toast("Выберите товар с IMEI/серийным номером");DL.productId=p.id;$("#dlPicked").textContent="Выбран: "+p.name;if(!App.val("dlDev"))$("#dlDev").value=p.name;if(!App.val("dlPrice"))$("#dlPrice").value=num(p.price)||""}});
   const ph=$("#dlPhone");ph.addEventListener("input",()=>{const c2=App.findCustomerByPhone(ph.value);if(c2&&!App.val("dlName"))$("#dlName").value=c2.name;
     const last=c2&&S.deals.filter(d=>d.customerId===c2.id).sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt))[0];if(last&&last.person){const p=last.person;[["dlDoc","doc"],["dlIss","issued"],["dlIssD","issued_date"],["dlBirth","birth"],["dlAddr","address"]].forEach(([i,k])=>{if(!App.val(i)&&p[k])$("#"+i).value=p[k]})}})};

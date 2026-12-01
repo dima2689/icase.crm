@@ -76,7 +76,7 @@ ACT.openClient=id=>{
     ${App.clientExtra?App.clientExtra(id):""}
     <div class="acts"><button class="btn" data-act="waitNew" data-id="${esc(id)}">Лист ожидания</button><button class="btn" data-act="taskNewFor" data-id="${esc(id)}">Задача</button><button class="btn" data-act="printClient" data-id="${esc(id)}">Печать</button>${App.can("del")?`<button class="btn" data-act="mergeDlg" data-id="${esc(id)}">Объединить с…</button>`:""}</div>`);
   };
-  App.openModal("",{wide:true,refresh:draw});draw();
+  App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
 };
 ACT.mergeDlg=id=>{
   const c=App.cust(id);

@@ -47,7 +47,7 @@ ACT.openUnit=id=>{
     </div>
     ${App.isUsedUnit(u,p)?App.usedForm("uu_",u.attrs,{ro:!ed}):`<details class="more"><summary>Параметры б/у</summary>${App.usedForm("uu_",u.attrs,{ro:!ed})}</details>`}
     <dl class="kv"><dt>Последний документ</dt><dd>${esc(u.lastRef||"—")}</dd>${u.partNo?`<dt>Артикул коробки</dt><dd class="mono">${esc(u.partNo)}</dd>`:""}${sale?`<dt>Продажа</dt><dd><button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">${esc(sale.num)}</button> ${App.dtt(sale.createdAt)}</dd>`:""}<dt>Принят</dt><dd>${App.dtt(u.createdAt)}</dd></dl>
-    <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(u.productId)}">Карточка товара</button>${ed?`<button class="btn pri" data-act="saveUnit" data-id="${esc(id)}">Сохранить</button>`:""}</div>`);
+    <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(u.productId)}">Карточка товара</button>${ed?`<button class="btn pri" data-act="saveUnit" data-id="${esc(id)}">Сохранить</button>`:""}</div>`,{drawer:true});
 };
 ACT.saveUnit=async(id,btn)=>{
   const V=App.val,n=v=>v===""?null:num(v);

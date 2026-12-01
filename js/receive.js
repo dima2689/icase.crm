@@ -63,11 +63,13 @@ VIEWS.receive={
       <div class="form">
         ${App.fld("rcvWh","На склад",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
         <div class="fld"><label for="rcvSup">Поставщик</label><div class="row-f nowrap">${App.sel("rcvSup",[["","—"],...S.suppliers.map(s=>[s.id,s.name])],R.supplierId,'data-rh="supplierId"')}${App.can("stock")?'<button class="btn sm" data-act="rcvSupNew" aria-label="Новый поставщик">+</button>':""}</div></div>
+        ${App.workflowPilot?.()?'</div><details class="more" id="receiptDetails"><summary>Детали накладной</summary><div class="form">':""}
         ${App.fld("rcvInv","Накладная / основание",App.inp("rcvInv",R.invoice,"text","№ и дата",'data-rh="invoice"'))}
         ${App.can("cost")?App.fld("rcvInvT","Сумма по накладной, ₽",App.inp("rcvInvT",R.invTotal,"number","для сверки",'data-rh="invTotal" min="0"')):""}
         ${App.can("cost")?App.fld("rcvExtra","Доставка и расходы, ₽",App.inp("rcvExtra",R.extra,"number","войдут в себестоимость",'data-rh="extra" min="0"')):""}
         ${App.fld("rcvNote","Комментарий",App.inp("rcvNote",R.note,"text","",'data-rh="note"'))}
       </div>
+      ${App.workflowPilot?.()?"</details>":""}
       ${!App.can("stock")?'<p class="muted">Закупочные цены подставятся из карточек товаров — управляющий проверит их по задаче. Новые товары могут потребовать подтверждения.</p>':""}
       ${defHtml()}
       <div class="scanbar">${scanButton("rcvQ","Сканировать камерой")}
@@ -258,7 +260,7 @@ ACT.rcvUnitDel=v=>{const [i,j]=v.split("|").map(Number);R.lines[i].units.splice(
 ACT.rcvClear=(_,el)=>{if(!App.confirm2(el,"Очистить список? Ещё раз"))return;R=Object.assign(blank(),{wh:R.wh,supplierId:R.supplierId});save();App.render()};
 ACT.rcvTags=()=>{if(!last)return;App.closeModal();
   const units=S.units.filter(u=>u.lastRef===last.num&&last.codes.includes(String(App.unitCode(u)).toLowerCase()));
-  App.tagsAddUnits?App.tagsAddUnits(last.productIds,units):App.tagsAdd(last.productIds);App.ui.printTab="tags";location.hash="print"};
+  if(App.workflowPilot?.()&&last.batch){App.tagsForReceipt(last.batch,units)}else App.tagsAddUnits(last.productIds,units);App.ui.printTab="tags";location.hash="print"};
 
 /* ---------- документ: черновик и проведение ---------- */
 const clean=u=>{const o={};["imei","serial_no","condition","battery_health","price","kit","part_no"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});if(u.attrs&&Object.keys(u.attrs).length)o.attrs=u.attrs;return o};
@@ -302,7 +304,7 @@ ACT.rcvPost=async(_,btn)=>{
     doc=await saveDoc(true);
     await App.api.rpc("post_doc",{p_doc:doc.id},["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts"]);
     const codes=new Set(R.lines.flatMap(l=>(l.units||[]).map(u=>String(codeOf(u)).toLowerCase())));
-    last={id:doc.id,num:doc.num,wh:R.wh,qty:R.lines.reduce((a,l)=>a+lineQty(l),0),total:grand(),paid:canPay()?paidSum():0,supplier:!!R.supplierId,productIds:R.lines.map(l=>l.productId),codes:[...codes],serial:R.lines.filter(l=>isSer(l)).reduce((a,l)=>a+lineQty(l),0)};
+    last={id:doc.id,num:doc.num,wh:R.wh,qty:R.lines.reduce((a,l)=>a+lineQty(l),0),total:grand(),paid:canPay()?paidSum():0,supplier:!!R.supplierId,productIds:R.lines.map(l=>l.productId),batch:R.lines.map(l=>({id:l.productId,qty:lineQty(l)})),codes:[...codes],serial:R.lines.filter(l=>isSer(l)).reduce((a,l)=>a+lineQty(l),0)};
     R=Object.assign(blank(),{wh:R.wh,def:R.def});save();
     await App.reload(["products","units","docs","porders"]);loadDrafts(true);App.render();postDone();
   }catch(e){
@@ -316,7 +318,7 @@ function postDone(){if(!last)return;const cost=App.can("cost"),debt=Math.max(0,M
   App.openModal(App.head("Приёмка "+esc(last.num)+" проведена")+`<div class="tiles"><div class="tile"><span>Принято</span><b>${last.qty} шт</b><small>${esc(App.whName(last.wh))}</small></div>
     ${cost?`<div class="tile"><span>Приход</span><b>${money(last.total)}</b><small>с доставкой</small></div>`:""}
     ${cost&&last.supplier?`<div class="tile"><span>${debt>0?"Долг поставщику":"Оплачено"}</span><b>${money(debt>0?debt:last.paid)}</b><small>${debt>0&&last.paid?"оплачено "+money(last.paid):debt>0?"оплатить в «Финансах → Долги»":"полностью"}</small></div>`:""}</div>
-    <p class="muted">Этикетки — на каждое принятое устройство (свой IMEI, параметры и цена) и по одной на остальные товары.</p>
+    <p class="muted">${App.workflowPilot?.()?"По одной этикетке на каждую принятую единицу. Для серийных устройств на этикетке указан IMEI или серийный номер.":"Этикетки — на каждое принятое устройство (свой IMEI, параметры и цена) и по одной на остальные товары."}</p>
     <div class="acts"><button class="btn" data-act="openDoc" data-id="${esc(last.id)}">Открыть документ</button><button class="btn" data-act="close">Закрыть</button><button class="btn pri" data-act="rcvTags">Печать этикеток</button></div>`)}
 /* ---------- новый поставщик ---------- */
 ACT.rcvSupNew=()=>{App.openModal(App.head("Новый поставщик")+`<div class="form">${App.fld("nsName","Название",App.inp("nsName"))}${App.fld("nsPhone","Телефон",App.inp("nsPhone","","tel"))}</div>

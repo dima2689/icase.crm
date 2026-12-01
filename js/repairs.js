@@ -227,7 +227,7 @@ ACT.openRepair=id=>{
     if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{wh:()=>App.serviceWhOf(r),inStock:true,showCost:cost,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };
-  App.openModal("",{wide:true,refresh:draw});draw();
+  App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
 };
 App.serviceWhOf=r=>{const p=App.byId("points",r.pointId);return p&&p.serviceWh?p.serviceWh:p&&p.cashWh?p.cashWh:App.serviceWh()};
 /* поля карточки сохраняются сразу */

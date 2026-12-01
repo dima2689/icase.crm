@@ -29,6 +29,24 @@ App.tagsAdd=ids=>addToQueue(ids);
 /* этикетки после приёмки: устройства — только принятые экземпляры, остальное — по одной */
 App.tagsAddUnits=(ids,units)=>{[...new Set(ids)].forEach(id=>{const p=App.byId("products",id);if(!p)return;const uids=p.trackSerial?units.filter(u=>u.productId===id).map(u=>u.id):null;
   const q=App.ui.tagQueue.find(x=>x.id===id),it={id,copies:1,perUnit:true};if(uids&&uids.length)it.unitIds=uids;if(q)Object.assign(q,it);else App.ui.tagQueue.push(it)});saveQueue()};
+App.tagsForReceipt=(lines,units)=>{
+  const quantities=new Map();
+  for(const line of lines)quantities.set(line.id,(quantities.get(line.id)||0)+line.qty);
+  for(const [id,qty] of quantities){
+    const p=App.byId("products",id);
+    if(!p)continue;
+    // Keep batches within the print editor's existing per-line limit.
+    App.ui.tagQueue=App.ui.tagQueue.filter(q=>q.id!==id);
+    if(p.trackSerial){
+      const ids=units.filter(u=>u.productId===id).map(u=>u.id);
+      if(ids.length)App.ui.tagQueue.push({id,copies:1,perUnit:true,unitIds:ids});
+      else App.toast("Для "+p.name+" не найдены принятые экземпляры");
+    }else{
+      for(let rest=qty;rest>0;rest-=200)App.ui.tagQueue.push({id,copies:Math.min(200,rest),perUnit:false});
+    }
+  }
+  saveQueue();
+};
 function addToQueue(ids){
   let n=0;ids.forEach(id=>{if(!App.ui.tagQueue.some(q=>q.id===id)){App.ui.tagQueue.push({id,copies:1});n++}});saveQueue();return n;
 }
@@ -100,7 +118,7 @@ function tags(){
         <td class="n"><input type="number" min="0" max="200" value="${num(q.copies)}" data-tagcopy="${i}" aria-label="Копий" style="width:70px"></td><td class="n"><button class="btn sm ghost" data-act="tagDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <div class="chips tgap"><button class="btn sm" data-act="tagByStock">Копий по остатку на точке</button><button class="btn sm" data-act="tagOnes">По одному</button><button class="btn sm danger" data-act="tagClear">Очистить</button></div></div>`
-      :'<div class="tsec"><div class="empty">Список пуст</div></div>'}
+      :'<div class="tsec"><div class="empty">Список печати пуст<br><a class="btn" href="#stock">Выбрать товары со склада</a></div></div>'}
   </section>
   <section class="card"><div class="card-h"><h2>Шаблон</h2>${canTpl()?'<button class="btn sm" data-act="printTab" data-id="tagtpl">Настроить</button>':""}</div>
     <div class="tsec">${App.sel("tagTplSel",App.tagTemplates().map(t=>[t.id,t.name+(t.builtin?"":" · свой")]),App.ui.tagTpl,'data-filter-sel="tagTpl" aria-label="Шаблон ценника"')}

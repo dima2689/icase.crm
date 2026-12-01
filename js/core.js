@@ -78,7 +78,7 @@ App.nw=(n,a,b,c)=>n+" "+App.plural(n,a,b,c);
 App.phoneKey = p=>String(p||"").replace(/\D/g,"").slice(-10);
 /* артикул для показа: служебные коды интеграций (msi-woo:…, случайные 20+ символов из МоегоСклада) не показываем — поиск по ним работает */
 App.skuShow = s=>{s=String(s||"");return /^msi-woo:/.test(s)||/^(?=.*[A-Za-z])[A-Za-z0-9_-]{20,}$/.test(s)?"":s};
-App.fmtPhone = p=>{const k=App.phoneKey(p);return k.length===10?"+7 "+k.slice(0,3)+" "+k.slice(3,6)+"-"+k.slice(6,8)+"-"+k.slice(8):(p||"")};
+App.fmtPhone = p=>{const k=App.phoneKey(p);return k.length===10?"+7 ("+k.slice(0,3)+") "+k.slice(3,6)+"-"+k.slice(6,8)+"-"+k.slice(8):(p||"")};
 /* индексы по id: строятся лениво и сбрасываются, когда коллекция заменена или изменилась её длина */
 const _ix=new WeakMap();
 App.idx = (arr,key="id")=>{let e=_ix.get(arr);if(!e)_ix.set(arr,e={});let m=e[key];
