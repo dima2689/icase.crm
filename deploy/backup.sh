@@ -23,7 +23,7 @@ if [ -n "$(psql_admin -qAt -c "select to_regnamespace('icase_next')")" ]; then
   SCHEMAS+=(-n icase_next)
   touch "$D/workflow-schema"
   # pg_dump can omit an ACL already implied by the owner's default grants.
-  if [ "$(psql_admin -qAt -c "select has_function_privilege('anon',to_regprocedure('public.icase_estimate_accept(text)'),'EXECUTE')")" = t ]; then
+  if [ "$(psql_db -qAt -c "select exists (select from pg_proc f cross join lateral aclexplode(f.proacl) a join pg_roles r on r.oid=a.grantee where f.oid=to_regprocedure('public.icase_estimate_accept(text)') and r.rolname='anon' and a.privilege_type='EXECUTE')")" = t ]; then
     touch "$D/workflow-estimate-anon"
   fi
 fi

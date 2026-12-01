@@ -63,9 +63,6 @@ if [ -f "$D/workflow-schema" ]; then
   [ "$restore_errors" = 0 ] || die "резервная копия нового учёта восстановлена с ошибками"
   [ -f "$D/storage.tar.gz" ] || die "в резервной копии нового учёта нет файлов хранилища"
   psql_admin -q -f - < "$HERE/restore-workflow-storage.sql"
-  if [ -f "$D/workflow-estimate-anon" ]; then
-    psql_admin -v ON_ERROR_STOP=1 -qc "grant execute on function public.icase_estimate_accept(text) to anon"
-  fi
 fi
 if [ -f "$D/storage.tar.gz" ]; then
   mkdir -p "$SB_DIR/volumes/storage" 2>/dev/null || sudo -n mkdir -p "$SB_DIR/volumes/storage"
@@ -74,6 +71,9 @@ fi
 
 log "миграции и расписания"
 PSQL="docker exec -i supabase-db psql -U postgres -d postgres" FUNCTIONS_URL="http://functions:9000" "$HERE/migrate.sh" "$ROOT"
+if [ -f "$D/workflow-estimate-anon" ]; then
+  psql_db -qc "grant execute on function public.icase_estimate_accept(text) to anon"
+fi
 dc restart rest storage functions >/dev/null; wait_healthy 180 || true
 log "проверка строк:"
 psql_db -qAt -c "select 'rows.sales='||(select count(*) from sales)||' rows.repairs='||(select count(*) from repairs)||' rows.customers='||(select count(*) from customers)||' rows.staff='||(select count(*) from staff)"
