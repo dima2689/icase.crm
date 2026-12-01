@@ -3,7 +3,7 @@
 (function(){
 const {S,$,esc,num,money}=App;
 
-App.toast = t=>{const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(App.toast.t);App.toast.t=setTimeout(()=>el.hidden=true,3200)};
+App.toast = t=>{const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(App.toast.t);App.toast.t=setTimeout(()=>el.hidden=true,3500)};
 App.banner = (t,cls)=>{const b=$("#banner");b.textContent=t||"";b.className="banner"+(cls?" "+cls:"")};
 
 /* ---------- навигация ---------- */
@@ -28,6 +28,7 @@ App.navAllowed = v=>{const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0]));
+  if(App.workflowPilot?.()){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
@@ -38,7 +39,12 @@ function drawNav(){
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
     <a class="whorow shift ${sh?"on":""}" href="#pos" title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>
   </div>`;
-  const ps=$("#pointSel");if(ps)ps.onchange=()=>{App.ui.pointId=ps.value;try{localStorage.setItem("icase_point",ps.value)}catch(e){}App.render()};
+  const ps=$("#pointSel");if(ps)ps.onchange=()=>{
+    const target=ps.value;
+    if(App.pos?.cart.length&&!App.ACT.posPark()){ps.value=cur.id;return}
+    try{localStorage.setItem("icase_point",target)}catch(e){ps.value=cur.id;App.toast("Браузер не смог сохранить выбранную точку");return}
+    App.ui.pointId=target;location.reload();
+  };
 }
 
 /* ---------- отрисовка ---------- */
@@ -65,7 +71,7 @@ App.render = function(){
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
   if(V&&V.after)V.after();
 };
-App.route = function(){const h=location.hash.slice(1);App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
@@ -90,10 +96,21 @@ function restoreModalFocus(){
   }
   $("#main").focus({preventScroll:true});
 }
-App.openModal = function(html,{wide=false,refresh=null,opener=document.activeElement}={}){
+let drawerStart=null;
+document.addEventListener("touchstart",e=>{
+  const head=e.target.closest(".workflow-drawer .m-h");
+  drawerStart=head&&!e.target.closest("button,input,textarea")&&!head.closest(".modal").scrollTop?e.touches[0]:null;
+},{passive:true});
+document.addEventListener("touchend",e=>{
+  const start=drawerStart;drawerStart=null;
+  if(!start||!matchMedia("(max-width:767px)").matches)return;
+  const end=e.changedTouches[0];
+  if(end.clientY-start.clientY>90&&Math.abs(end.clientX-start.clientX)<50)App.closeModal();
+},{passive:true});
+App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=document.activeElement}={}){
   const m=$("#modal"),scrim=$("#scrim");
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
-  m.className="modal"+(wide?" wide":"");m.innerHTML=html;scrim.hidden=false;App.modalRefresh=refresh;
+  m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;scrim.hidden=false;App.modalRefresh=refresh;
   $(".app").inert=true;
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));

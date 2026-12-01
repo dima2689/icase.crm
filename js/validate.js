@@ -122,6 +122,30 @@ let rq=0;const mo=new MutationObserver(()=>{if(rq)return;rq=requestAnimationFram
 document.addEventListener("DOMContentLoaded",()=>{["modal","view"].forEach(id=>{const el=document.getElementById(id);if(el)mo.observe(el,{childList:true,subtree:true})})});
 /* при вводе ошибка поля снимается, при уходе из поля — проверяется заново */
 document.addEventListener("input",e=>{const t=e.target;if(t&&t.classList&&t.classList.contains("inv"))setErr(t,"")},true);
+document.addEventListener("input",e=>{
+  const field=e.target;
+  if(!App.workflowPilot?.()||!(field instanceof HTMLInputElement)||e.isComposing)return;
+  const rule=field.dataset.vrule||"";
+  const phone=digits(field.value);
+  const complete=/^[78]\d{10}$/.test(phone)||(/^\d{10}$/.test(phone)&&(!/^[78]/.test(phone)||e.inputType==="insertFromPaste"));
+  if((field.type==="tel"||rule.split(" ").includes("phone"))&&complete){
+    const before=field.value,caret=field.selectionStart;
+    const tail=digits(before.slice(caret??before.length)).length;
+    const next=App.fmtPhone(before);
+    if(next!==before){
+      field.value=next;
+      let end=next.length,left=tail;
+      while(end>0&&left>0){if(/\d/.test(next[--end]))left--}
+      field.setSelectionRange(end,end);
+    }
+  }
+  if(/\bimei(?:Sn)?\b/.test(rule)){
+    const ok=/^\d{15}$/.test(field.value)&&App.luhnOk(field.value);
+    field.classList.toggle("imei-valid",!!ok);
+    if(ok)field.setAttribute("aria-description","Контрольная цифра IMEI верна");
+    else field.removeAttribute("aria-description");
+  }
+},true);
 document.addEventListener("focusout",e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.vrule)return;const v=String(t.value||"").trim();
   if(!v&&!t.classList.contains("inv"))return;setErr(t,check(t,t.dataset.vrule))},true);
 })();

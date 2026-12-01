@@ -174,17 +174,28 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   purchase_orders:["porders"],purchase_order_lines:["porders"],pay_rules:["payrules"],
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
+const failedLoads=new Set();
 App.reload = async function(cols){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   await loadCols();
   const res=await Promise.allSettled(cols.map(c=>L[c]()));
-  res.forEach((r,i)=>{if(r.status==="fulfilled")S[cols[i]]=r.value;else console.warn(cols[i],r.reason)});
+  res.forEach((r,i)=>{
+    const key=cols[i];
+    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
+    else{failedLoads.add(key);console.warn(key,r.reason)}
+  });
   await applyCosts(cols);
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   App.schedule();
-  const bad=res.find(r=>r.status==="rejected");if(bad)App.banner("Часть данных не загрузилась: "+bad.reason.message,"err");
+  if(failedLoads.size){
+    App.banner("Часть данных не загрузилась. ","err");
+    const retry=document.createElement("button");
+    retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
+    retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
+    document.getElementById("banner").append(retry);
+  }else if(document.querySelector("#banner.err button"))App.banner("");
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
@@ -226,9 +237,10 @@ App.enter = async function(user){
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  if(App.pickWs)App.pickWs();
-  await App.reload(Object.keys(L));
-  App.banner("");subscribe();App.route();
+  if(App.pickWs){S.points=await L.points();App.pickWs()}
+  await App.reload(Object.keys(L).filter(k=>k!=="points"));
+  if(!failedLoads.size)App.banner("");
+  subscribe();App.route();
 };
 App.claimOwner = async name=>{await q(sb.rpc("claim_owner",{p_name:name}),"claim_owner");location.reload()};
 App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:App.me.id,email:App.me.email,full_name:name}),"staff_requests")};
