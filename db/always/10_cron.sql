@@ -19,3 +19,12 @@ select cron.schedule('icase-evotor-pull', '*/10 * * * *', $cron$
   where exists (select 1 from vault.secrets where name = 'icase_evotor_token')
     and exists (select 1 from public.points where evotor_store_id is not null);
 $cron$);
+
+-- Расписание нового учёта восстанавливается вместе со штатными задачами CRM.
+do $restore_workflow_job$
+begin
+  if to_regprocedure('icase_next.wf_tick()') is not null then
+    perform cron.schedule('icase-workflow-maintenance','*/5 * * * *','select icase_next.wf_tick()');
+  end if;
+end
+$restore_workflow_job$;
