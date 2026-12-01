@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: JavaScript (синтаксис)
         run: for f in js/*.js sw.js; do node --check "$f"; done
+      - name: Восстановление подписки кассы
+        run: node --test tests/realtime-recovery.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh
       - uses: denoland/setup-deno@v2

@@ -203,9 +203,41 @@ App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||[t]));
 
 let channel=null;
 function subscribe(){
-  if(channel)sb.removeChannel(channel);
-  channel=sb.channel("icase-all").on("postgres_changes",{event:"*",schema:"public"},p=>{const c=T[p.table];if(c)queueReload(c)})
-    .subscribe(st=>{if(st==="CHANNEL_ERROR"||st==="TIMED_OUT")App.banner("Обновления в реальном времени недоступны, данные обновятся после ваших действий","warn")});
+  const previous=channel;
+  channel=null;
+  if(previous)sb.removeChannel(previous);
+  const current=channel=sb.channel("icase-all");
+  let interrupted=false;
+  const banner=document.getElementById("banner");
+  let refreshButton=null;
+  function showSyncWarning(){
+    if(refreshButton&&banner.contains(refreshButton))return;
+    if(banner.textContent.trim())return;
+    App.banner("Связь с обновлениями прервана. ","warn");
+    const button=document.createElement("button");
+    button.type="button";button.className="btn sm";button.textContent="Обновить данные";
+    button.onclick=async()=>{
+      if(button.disabled)return;
+      button.disabled=true;
+      try{await App.reload(Object.keys(L))}
+      finally{button.disabled=false}
+    };
+    banner.append(button);refreshButton=button;
+  }
+  current.on("postgres_changes",{event:"*",schema:"public"},p=>{
+    const cols=T[p.table];if(channel===current&&cols)queueReload(cols);
+  }).subscribe(status=>{
+    if(channel!==current)return;
+    if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){
+      interrupted=true;showSyncWarning();
+    }else if(status==="SUBSCRIBED"&&interrupted){
+      interrupted=false;
+      if(refreshButton&&banner.contains(refreshButton))App.banner("");
+      refreshButton=null;
+      // Realtime resumes with new events. Reread records changed during the gap.
+      queueReload(Object.keys(L));
+    }
+  });
 }
 
 /* ---------- вход ---------- */
