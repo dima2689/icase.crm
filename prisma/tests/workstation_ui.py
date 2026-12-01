@@ -284,8 +284,42 @@ def exercise(page, site):
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
     assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
+    legacy_receiving(page, site)
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
+
+
+def legacy_receiving(page, site):
+    # The old shared local draft can only be recovered at its own warehouse.
+    other=str(uuid.uuid4())
+    first_wh,second_wh=[str(uuid.uuid4()) for _ in range(2)]
+    setup=f"""
+        Object.assign(App.me,{{id:'{actor}',name:'Сотрудник',role:'owner',pointId:'{POINT}'}});
+        App.S.points=[{{id:'{POINT}',name:'ТЦ Союз',cashWh:'{first_wh}'}},{{id:'{other}',name:'Тестовая точка',cashWh:'{second_wh}'}}];
+        App.S.warehouses=[{{id:'{first_wh}',name:'Зал',pointId:'{POINT}'}},{{id:'{second_wh}',name:'Тестовый зал',pointId:'{other}'}}];
+        App.S.products=[{{id:'glass',name:'Стекло черновика',price:100,active:true}}];
+        App.ui.pointId=localStorage.getItem('icase_point')||'{POINT}';
+        App.api.rcvDrafts=async()=>[];App.reload=async()=>{{}};App.showApp();App.pickWs();App.route();
+    """
+    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=setup))
+    page.evaluate("""wh=>localStorage.setItem("icase_recv",JSON.stringify({wh,invoice:"Из прежнего черновика",
+        lines:[{productId:"glass",qty:1,cost:50,units:[]}]}))""",second_wh)
+    page.set_viewport_size({"width":1440,"height":900})
+    page.goto(site+"/?classic=1&ws=pos#receive")
+    expect(page.locator("#rcvWh")).to_have_value(first_wh)
+    expect(page.locator("#rcvInv")).to_have_value("")
+    expect(page.locator('[data-act=restoreLocalReceipt]')).to_have_count(0)
+    page.locator("#rcvInv").fill("Накладная основного зала")
+    page.locator("#rcvInv").press("Tab")
+    page.locator("#pointSel").select_option(other)
+    page.locator('[data-act=restoreLocalReceipt]').click()
+    expect(page.locator("#rcvWh")).to_have_value(second_wh)
+    expect(page.locator("#rcvInv")).to_have_value("Из прежнего черновика")
+    page.locator("#pointSel").select_option(POINT)
+    expect(page.locator("#rcvWh")).to_have_value(first_wh)
+    expect(page.locator("#rcvInv")).to_have_value("Накладная основного зала")
+    page.locator("[data-act=rcvNewItem]").click()
+    expect(page.locator("#niName")).to_have_value("")
 
 
 def check_access():

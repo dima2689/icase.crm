@@ -8,11 +8,32 @@ const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)|
 function rcvWhOpts(){const all=App.whOpts();if(App.can("stock"))return all;const pt=(App.point()||{}).id;const mine=new Set(S.warehouses.filter(w=>w.pointId===pt).map(w=>w.id));return all.filter(o=>mine.has(o[0]))}
 const DEF0=()=>({cond:"Новый",region:"",sim:"",plug:"",act:"",grade:"",batt:"",kit:[]});
 const blank=()=>({wh:"",supplierId:"",invoice:"",invTotal:"",note:"",extra:"",pays:[],poId:"",draftId:"",draftNum:"",def:DEF0(),lines:[]});
-let R=(()=>{const o=Object.assign(blank(),LS("icase_recv")||{});o.def=Object.assign(DEF0(),o.def);if(!Array.isArray(o.pays))o.pays=[];return o})();
-let last=null; // последняя проведённая приёмка
-const save=()=>LS("icase_recv",R);
+let R=blank(),last=null,draftKey="";
+function readDraft(value){
+  const draft=Object.assign(blank(),value||{});draft.def=Object.assign(DEF0(),draft.def);
+  if(!Array.isArray(draft.pays))draft.pays=[];if(!Array.isArray(draft.lines))draft.lines=[];
+  return draft;
+}
+function selectDraft(){
+  const point=App.point()?.id;if(!point||!App.me.id)return;
+  const key="icase_recv/"+App.me.id+"/"+point;if(key===draftKey)return;
+  draftKey=key;R=readDraft(LS(key));last=null;
+}
+function legacyDraft(){
+  const old=LS("icase_recv");if(!old?.lines?.length||R.lines.length||!draftKey)return null;
+  const wh=App.byId("warehouses",old.wh);
+  if(!wh||!rcvWhOpts().some(([id])=>id===old.wh))return null;
+  if(wh.pointId&&wh.pointId!==App.point()?.id)return null;
+  return old;
+}
+const save=()=>{if(draftKey)localStorage.setItem(draftKey,JSON.stringify(R))};
+ACT.restoreLocalReceipt=()=>{
+  const old=legacyDraft();if(!old)return;
+  R=readDraft(old);save();
+  localStorage.removeItem("icase_recv");App.render();
+};
 /* заполнить приёмку остатком заказа поставщику */
-App.rcvLoad=function(o){R=Object.assign(blank(),{wh:o.wh||R.wh,supplierId:o.supplierId||"",invoice:o.invoice||"",note:o.note||"",poId:o.poId||"",
+App.rcvLoad=function(o){selectDraft();R=Object.assign(blank(),{wh:o.wh||R.wh,supplierId:o.supplierId||"",invoice:o.invoice||"",note:o.note||"",poId:o.poId||"",
   lines:o.lines.map(l=>({productId:l.productId,qty:l.qty,cost:l.cost,price:"",units:[],poQty:l.qty}))});save()};
 ACT.rcvPoOff=()=>{R.poId="";save();App.render()};
 const P=id=>App.byId("products",id);
@@ -52,12 +73,14 @@ VIEWS.receive={
   ownSearch:true,
   actions:()=>`<button class="btn" data-act="rcvDevice">+ Устройство Apple</button><button class="btn pri" data-act="rcvNewItem">+ Новый товар</button>`,
   render(){
+    selectDraft();
     if(!R.wh||!App.byId("warehouses",R.wh)||!rcvWhOpts().some(o=>o[0]===R.wh))R.wh=(rcvWhOpts().find(o=>o[0]===App.cashWh())||rcvWhOpts()[0]||[""])[0];
-    R.lines=R.lines.filter(l=>P(l.productId));
+    const old=legacyDraft();
     const cost=App.can("cost"),price=App.can("price");
     const tq=R.lines.reduce((a,l)=>a+lineQty(l),0),tc=R.lines.reduce((a,l)=>a+lineQty(l)*num(l.cost),0);
     const po=R.poId?App.byId("porders",R.poId):null;if(R.poId&&!po&&S.porders.length)R.poId="";
     return `<div class="recv" data-nodirty>
+    ${old?`<div class="fbox pobar">На этом устройстве есть прежний черновик для склада «${esc(App.whName(old.wh))}». <button type="button" class="btn" data-act="restoreLocalReceipt">Восстановить черновик</button></div>`:""}
     ${po?`<div class="fbox pobar">Приёмка по заказу <b>${esc(po.num)}</b> · ${esc((App.byId("suppliers",po.supplierId)||{}).name||"")} — после проведения в заказе отметится, что пришло. <button class="btn sm ghost" data-act="rcvPoOff">Не по заказу</button></div>`:""}
     <section class="card">
       <div class="form">
@@ -122,7 +145,9 @@ function diffHtml(tc){if(R.invTotal===""||R.invTotal==null)return "";const d=Mat
   return Math.abs(d)<1?'<p class="hint ok">Сходится с накладной ✓</p>':`<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`}
 const markup=(c,pr)=>c>0&&pr>0?Math.round((pr-c)/c*100):null;
 function lineHtml(l,i,{cost,price}){
-  const p=P(l.productId),ser=p.trackSerial,q=lineQty(l);
+  const p=P(l.productId);
+  if(!p)return `<div class="rline"><p>Карточка товара недоступна. Позиция сохранена в черновике.</p><button type="button" class="btn" data-act="rcvDel" data-id="${i}">Убрать позицию</button></div>`;
+  const ser=p.trackSerial,q=lineQty(l);
   const pr=num(l.price)||num(p.price),mk=markup(num(l.cost),pr);
   const prices=`${cost?`<label class="mini">Закупка, ₽<input type="number" min="0" value="${num(l.cost)||""}" data-rl="${i}|cost" placeholder="0">${l.costSrc==="sup"?'<small class="muted">по прайсу поставщика</small>':l.costSrc==="last"?'<small class="muted">как в прошлый раз</small>':""}${extraK()&&num(l.cost)?`<small class="muted" data-ld="${i}">с доставкой ${money(landed(l))}</small>`:""}</label>`:""}
     ${price?`<label class="mini">Цена продажи, ₽<input type="number" min="0" value="${num(l.price)||""}" data-rl="${i}|price" placeholder="${num(p.price)||0}">${cost&&mk!=null?`<small class="${mk<0?"badc":"muted"}" data-mk="${i}">${mk<0?"ниже закупки":(l.priceSrc==="mk"?"по наценке ":"наценка ")+mk+"%"}</small>`:!pr?'<small class="badc">цена не задана</small>':""}</label>`:""}`;
@@ -276,7 +301,7 @@ async function saveDoc(forPost){
   try{await App.api.insertMany("stock_doc_lines",lines.map(l=>Object.assign({doc_id:doc.id},l)))}
   catch(e){if(created)try{await App.api.remove("stock_docs",doc.id)}catch(x){}throw e}
   return {id:doc.id,num:doc.num,created}}
-ACT.rcvDraft=async(_,btn)=>{if(!R.lines.length)return;if(btn.disabled)return;btn.disabled=true;
+ACT.rcvDraft=async(_,btn)=>{if(!R.lines.length)return;if(R.lines.some(l=>!P(l.productId)))return App.toast("Проверьте недоступные позиции в черновике");if(btn.disabled)return;btn.disabled=true;
   try{const d=await saveDoc(false);R.draftId=d.id;R.draftNum=d.num;save();loadDrafts(true);App.toast("Черновик "+d.num+" сохранён — его можно открыть с любого компьютера");App.render()}
   catch(e){App.toast(e.message)}finally{btn.disabled=false}};
 ACT.rcvDraftOpen=(id,el)=>{const d=(App.ui.rcvDrafts||[]).find(x=>x.id===id);if(!d)return;
@@ -290,7 +315,8 @@ ACT.rcvDraftDel=async(id,el)=>{if(!App.confirm2(el,"Удалить чернов�
 
 ACT.rcvPost=async(_,btn)=>{
   if(!App.can("receive"))return App.toast("Нет права принимать товар");
-  if(!R.wh)return App.toast("Выберите склад");
+  if(!R.wh||!rcvWhOpts().some(([id])=>id===R.wh))return App.toast("Выберите доступный склад");
+  if(R.lines.some(l=>!P(l.productId)))return App.toast("Проверьте недоступные позиции в черновике");
   for(const l of R.lines){const p=P(l.productId);if(p.trackSerial&&!(l.units||[]).length)return App.toast("Отсканируйте "+App.codeName(p)+" для «"+p.name+"»");if(!p.trackSerial&&num(l.qty)<1)return App.toast("Количество для «"+p.name+"»")}
   if(canPay()){if(R.pays.some(p=>num(p.amt)>0&&!p.acc))return App.toast("Выберите счёт для каждой оплаты");if(paidSum()>grand()+0.5)return App.toast("Оплата больше суммы прихода на "+money(paidSum()-grand()))}
   {const w=[];const noCost=App.can("cost")?R.lines.filter(l=>!(num(l.cost)>0)).length:0,noPrice=R.lines.filter(l=>!(num(l.price)||num(P(l.productId).price))&&!P(l.productId).trackSerial).length;
@@ -330,7 +356,7 @@ ACT.rcvSupSave=async(_,btn)=>{if(!App.val("nsName"))return App.toast("Укажи
 /* ---------- новый товар (аксессуар и т.п.) ---------- */
 ACT.rcvNewItem=(barcode="",name="")=>{
   if(!App.can("receive"))return App.toast("Нет права принимать товар");
-  if(typeof barcode!=="string")barcode="";
+  if(typeof barcode!=="string")barcode="";if(typeof name!=="string")name="";
   const cats=App.catOpts();
   if(App.can("settings"))cats.push(["__new","+ Новая категория…"]);
   App.openModal(App.head("Новый товар")+`<div class="form">
