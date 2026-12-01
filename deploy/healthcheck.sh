@@ -27,9 +27,29 @@ IFS='|' read -r jobs migs _ <<<"$r"
 [ "${jobs:-0}" -ge 2 ] && ok "расписания: $jobs" || bad "расписания не найдены ($r)"
 [ "${migs:-0}" -ge 1 ] && ok "миграций учтено: $migs" || bad "нет учёта миграций"
 # база достаёт до функций (так работают расписания: выгрузка на сайт, чеки Эвотора)
-rid=$(psql_db -qAt -c "select net.http_get(public.icase_functions_url()||'/site-api/catalog')" 2>/dev/null || true)
-st=""; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; st=$(psql_db -qAt -c "select status_code from net._http_response where id=${rid:-0}" 2>/dev/null || true); [ -n "$st" ] && break; done
-case "$st" in 401|503) ok "база достаёт до функций ($st)";; *) bad "база не достаёт до функций (${st:-нет ответа}) — расписания не сработают";; esac
+# После перезапуска Edge/pg_net первый запрос может завершиться сетевой ошибкой.
+# Повторяем реальный GET. Запись ответа с NULL status_code уже окончательна.
+st=""; probe_error="нет ответа"
+for attempt in 1 2 3; do
+  rid=$(psql_db -qAt -c "select net.http_get(public.icase_functions_url()||'/site-api/catalog')" 2>/dev/null || true)
+  if [[ "$rid" =~ ^[0-9]+$ ]]; then
+    for ((poll=0; poll<10; poll++)); do
+      sleep 1
+      st=$(psql_db -qAt -c "select coalesce(status_code::text,'network-error') from net._http_response where id=$rid" 2>/dev/null || true)
+      [ -n "$st" ] && break
+    done
+    case "$st" in
+      401|503) break ;;
+      network-error) probe_error="ошибка сети pg_net" ;;
+      "") probe_error="истекло ожидание pg_net" ;;
+      *) probe_error="HTTP $st"; break ;;
+    esac
+  else
+    probe_error="pg_net не принял запрос"
+  fi
+  if [ "$attempt" -lt 3 ]; then sleep 2; fi
+done
+case "$st" in 401|503) ok "база достаёт до функций ($st)";; *) bad "база не достаёт до функций ($probe_error) — расписания не сработают";; esac
 f=$(psql_db -qAt -c "select count(*) from cron.job_run_details d join cron.job j on j.jobid=d.jobid where j.jobname like 'icase-%' and d.status='failed' and d.start_time > now()-interval '1 hour'" 2>/dev/null || echo 0)
 [ "${f:-0}" -lt 5 ] && ok "сбоев фоновых задач за час: ${f:-0}" || bad "фоновые задачи падают: $f за час"
 
