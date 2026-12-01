@@ -63,6 +63,9 @@ if [ -f "$D/workflow-schema" ]; then
   [ "$restore_errors" = 0 ] || die "резервная копия нового учёта восстановлена с ошибками"
   [ -f "$D/storage.tar.gz" ] || die "в резервной копии нового учёта нет файлов хранилища"
   psql_admin -q -f - < "$HERE/restore-workflow-storage.sql"
+  if [ -f "$D/workflow-estimate-anon" ]; then
+    psql_admin -v ON_ERROR_STOP=1 -qc "grant execute on function public.icase_estimate_accept(text) to anon"
+  fi
 fi
 if [ -f "$D/storage.tar.gz" ]; then
   mkdir -p "$SB_DIR/volumes/storage" 2>/dev/null || sudo -n mkdir -p "$SB_DIR/volumes/storage"

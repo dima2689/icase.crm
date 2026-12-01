@@ -22,6 +22,10 @@ SCHEMAS=(-n public)
 if [ -n "$(psql_admin -qAt -c "select to_regnamespace('icase_next')")" ]; then
   SCHEMAS+=(-n icase_next)
   touch "$D/workflow-schema"
+  # pg_dump can omit an ACL already implied by the owner's default grants.
+  if [ "$(psql_admin -qAt -c "select has_function_privilege('anon',to_regprocedure('public.icase_estimate_accept(text)'),'EXECUTE')")" = t ]; then
+    touch "$D/workflow-estimate-anon"
+  fi
 fi
 docker exec supabase-db pg_dump -U supabase_admin -d postgres -Fc "${SCHEMAS[@]}" > "$D/public.dump"
 docker exec supabase-db pg_dump -U supabase_admin -d postgres -Fc --data-only \
