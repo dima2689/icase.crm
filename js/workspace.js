@@ -43,15 +43,24 @@ App.wsSwitch=()=>{const l=App.wsList();if(l.length<2)return "";
 /* ---------- касса: приём и выдача ремонта прямо с экрана продажи ---------- */
 const pv=App.VIEWS.pos;
 /* касса: одна строка быстрых действий — принять ремонт или предзаказ и выдать то, что ждёт клиента */
-if(pv){const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point())return html;
+if(pv){
+const a0=pv.actions.bind(pv);
+pv.actions=function(){
+  const actions=a0();
+  const point=App.point();
+  if(!point)return actions;
+  const repairs=App.can("repair")?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===point.id)).length:0;
+  const preorders=App.can("sale")&&App.pzArrived?App.pzArrived(point.id).length:0;
+  return `${App.can("repair")?`<button class="btn pos-act-repair" data-act="newRepair">Ремонт${repairs?` (${repairs})`:""}</button>`:""}${App.can("sale")&&App.pzStrip?`<button class="btn pos-act-preorder" data-act="pzNew">Предзаказ${preorders?` (${preorders})`:""}</button>`:""}${actions}`;
+};
+const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point())return html;
   const pt=(App.point()||{}).id,canR=App.can("repair"),canS=App.can("sale");
   const ready=canR?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===pt)).sort((a,b)=>String(a.readyAt||"").localeCompare(String(b.readyAt||""))):[];
   const pz=canS&&App.pzArrived?App.pzArrived(pt):[];
   const first=x=>esc((x||"").split(" ")[0]||"");
   const wait=[...ready.map(r=>`<button class="wchip" data-act="repIssue" data-id="${esc(r.id)}" title="${esc(r.device)}"><i>ремонт</i>${esc(r.num)} · ${first((App.cust(r.customerId)||{}).name)||esc(r.device)}</button>`),
     ...pz.map(o=>`<button class="wchip pz" data-act="pzOpen" data-id="${esc(o.id)}"><i>предзаказ</i>${esc(o.num)} · ${first((App.cust(o.customerId)||{}).name)}</button>`)];
-  const bar=canR||canS?`<div class="posquick"><div class="pq-b">${canR?'<button class="btn sm" data-act="newRepair">+ Ремонт</button>':""}${canS&&App.pzStrip?'<button class="btn sm" data-act="pzNew">+ Предзаказ</button>':""}</div>
-    ${wait.length?`<div class="pq-w"><span class="muted">Ждут выдачи:</span>${wait.slice(0,6).join("")}${wait.length>6?`<a class="btn sm ghost" href="#repairs">ещё ${wait.length-6}</a>`:""}</div>`:'<span class="muted pq-none">Выдавать сейчас нечего</span>'}</div>`:"";
+  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${wait.slice(0,6).join("")}${ready.length&&wait.length>6?'<a class="btn sm ghost" href="#repairs">Все ремонты</a>':""}${pz.length&&wait.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
   return (App.ws!=="crm"&&App.installCard?App.installCard():"")+bar+html}}
 const rv=App.VIEWS.repairs;
 if(rv){const r1=rv.render.bind(rv);rv.render=function(){return (App.ws==="service"&&App.installCard?App.installCard():"")+r1.apply(this,arguments)}}
