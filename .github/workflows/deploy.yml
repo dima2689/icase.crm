@@ -33,7 +33,7 @@ jobs:
         if: steps.chk.outputs.go == '1'
         run: |
           V="$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short=7 HEAD)"; echo "V=$V" >> "$GITHUB_ENV"
-          git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
+          git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase prisma/schema.prisma prisma/migrations prisma/reconcile_point.sql
           ls -la "/tmp/$V.tar.gz"
       - name: SSH
         if: steps.chk.outputs.go == '1'
