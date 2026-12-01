@@ -339,6 +339,8 @@ BEGIN
   UPDATE "ProductSerialItem" SET "sourceCustomerId"=customer,"supplierId"=null,condition='USED',"batteryHealth"=(p->>'batteryHealth')::int,photos=images,
    "purchasePriceRub"=offer,"sourceAmount"=offer,"sourceCurrency"='RUB',"exchangeRate"=1 WHERE id=unit_id;
  END IF;
+ IF jsonb_typeof(p->'completeness') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Зафиксируйте комплектность выкупа'; END IF;
+ UPDATE "ProductSerialItem" SET completeness=ARRAY(SELECT jsonb_array_elements_text(p->'completeness')) WHERE id=unit_id;
  PERFORM wf_move_serial(store_id,unit_id,'QUARANTINE',wh,'Выкуп по договору');
  INSERT INTO "TradeInChecklist"("serialId","customerId","inspectedBy","accountRemoved","deviceUnlocked","diagnosticAnswers",photos,"baseRub",deductions,"offerRub","signedDocumentRef","approvedBy")
  VALUES(unit_id,customer,wf_actor(),true,true,p->'checks',images,tariff."baseRub",defects,offer,contract,
@@ -624,8 +626,31 @@ BEGIN
  RETURN jsonb_build_object('repairId',r,'number',num,'warrantyOf',previous);
 END $$;
 
+-- Доверенный канал доставки читает очередь. Сотрудник, выпустивший смету,
+-- получает только статус отправки. Одноразовый ключ доступен получателю ссылки.
+CREATE TABLE "EstimateDelivery" (
+ "repairId" uuid PRIMARY KEY REFERENCES "RepairOrder", digest text NOT NULL UNIQUE,
+ token text, "amountRub" numeric(16,2) NOT NULL CHECK("amountRub">=0),
+ "expiresAt" timestamptz NOT NULL, "acceptedAt" timestamptz
+);
+CREATE FUNCTION public.icase_estimate_accept(p_token text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=icase_next,pg_catalog,pg_temp AS $$
+DECLARE e "EstimateDelivery"; r "RepairOrder"; ticket uuid; client_ip inet;
+BEGIN
+ IF p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'Ссылка недействительна'; END IF;
+ SELECT "repairId" INTO ticket FROM "EstimateDelivery" WHERE digest=wf_digest(to_jsonb(p_token));
+ SELECT * INTO r FROM "RepairOrder" WHERE id=ticket FOR UPDATE;
+ SELECT * INTO e FROM "EstimateDelivery" WHERE "repairId"=ticket AND digest=wf_digest(to_jsonb(p_token)) FOR UPDATE;
+ IF e."repairId" IS NULL OR e."expiresAt"<=clock_timestamp() OR e."acceptedAt" IS NOT NULL OR r.status<>'AWAITING_APPROVAL' THEN RAISE EXCEPTION 'Ссылка недействительна'; END IF;
+ client_ip:=inet_client_addr();
+ UPDATE "EstimateDelivery" SET token=null,"acceptedAt"=clock_timestamp() WHERE "repairId"=r.id;
+ UPDATE "RepairOrder" SET "approvedAt"=clock_timestamp(),"approvedRub"=e."amountRub","approvalIp"=client_ip WHERE id=r.id;
+ INSERT INTO "AuditLog"("storeId",entity,"entityId",action,ip,"afterData") VALUES(r."storeId",'RepairOrder',r.id::text,'CUSTOMER_APPROVED',client_ip,jsonb_build_object('amountRub',e."amountRub"));
+ RETURN jsonb_build_object('accepted',true,'amountRub',e."amountRub");
+END $$;
+
 CREATE FUNCTION wf_repair(store_id uuid,p jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path=icase_next,pg_catalog AS $$
-DECLARE r "RepairOrder"; target "RepairState":=(p->>'state')::"RepairState"; cost numeric; l uuid; v uuid; qty numeric; doc uuid;
+DECLARE r "RepairOrder"; target "RepairState":=(p->>'state')::"RepairState"; cost numeric; l uuid; v uuid; qty numeric; doc uuid; approval_token text;
 BEGIN
  SELECT * INTO STRICT r FROM "RepairOrder" WHERE id=(p->>'repairId')::uuid AND "storeId"=store_id FOR UPDATE;
  IF r.status IN ('DELIVERED','CANCELLED_WITHOUT_REPAIR') THEN RAISE EXCEPTION 'Ремонт закрыт'; END IF;
@@ -651,7 +676,17 @@ BEGIN
  END IF;
  IF target='DELIVERED' AND NOT r.internal THEN RAISE EXCEPTION 'Выдача клиенту доступна только через чек'; END IF;
  IF target IN ('IN_PROGRESS','AWAITING_PARTS') AND r.status='AWAITING_APPROVAL' AND r."approvedAt" IS NULL THEN RAISE EXCEPTION 'Клиент ещё не согласовал смету'; END IF;
- PERFORM wf_move_repair(store_id,r.id,target,p->>'reason');
+ IF target='AWAITING_APPROVAL' THEN
+  cost:=coalesce((p->>'estimateRub')::numeric,r."estimateRub");
+  IF r.internal OR cost IS NULL OR cost<0 OR cost<>round(cost,2) THEN RAISE EXCEPTION 'Проверьте смету для согласования'; END IF;
+  approval_token:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
+  INSERT INTO "EstimateDelivery"("repairId",digest,token,"amountRub","expiresAt") VALUES(r.id,wf_digest(to_jsonb(approval_token)),approval_token,cost,clock_timestamp()+interval '72 hours')
+  ON CONFLICT ("repairId") DO UPDATE SET digest=excluded.digest,token=excluded.token,"amountRub"=excluded."amountRub","expiresAt"=excluded."expiresAt","acceptedAt"=null;
+  UPDATE "RepairOrder" SET "estimateRub"=cost,"approvedAt"=null,"approvedRub"=null,"approvalIp"=null WHERE id=r.id;
+ END IF;
+ IF target='AWAITING_APPROVAL' AND r.status=target THEN
+  PERFORM wf_audit(store_id,'RepairOrder',r.id,'REISSUE_ESTIMATE',p->>'reason',null,jsonb_build_object('estimateRub',cost));
+ ELSE PERFORM wf_move_repair(store_id,r.id,target,p->>'reason'); END IF;
  IF target='CANCELLED_WITHOUT_REPAIR' AND NOT r.internal THEN PERFORM wf_task(store_id,'repair-feedback-'||r.id,'Отправить клиенту запрос оценки диагностики',jsonb_build_object('repairId',r.id)); END IF;
  RETURN jsonb_build_object('repairId',r.id,'state',target);
 END $$;
@@ -843,14 +878,15 @@ DO $$ BEGIN
  END IF;
 END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA icase_next FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.icase_workflow(uuid,text,jsonb,uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.icase_workflow(uuid,text,jsonb,uuid),public.icase_estimate_accept(text) FROM PUBLIC;
 DO $$ DECLARE r text; BEGIN
  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
   IF EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN
    EXECUTE format('REVOKE ALL ON SCHEMA icase_next FROM %I',r);
    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA icase_next FROM %I',r);
    EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA icase_next FROM %I',r);
-   EXECUTE format('REVOKE ALL ON FUNCTION public.icase_workflow(uuid,text,jsonb,uuid) FROM %I',r);
+   EXECUTE format('REVOKE ALL ON FUNCTION public.icase_workflow(uuid,text,jsonb,uuid),public.icase_estimate_accept(text) FROM %I',r);
+   IF r IN ('anon','authenticated') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION public.icase_estimate_accept(text) TO %I',r); END IF;
   END IF;
  END LOOP;
  IF EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN GRANT EXECUTE ON FUNCTION public.icase_workflow(uuid,text,jsonb,uuid) TO authenticated; END IF;

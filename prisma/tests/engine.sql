@@ -56,7 +56,7 @@ BEGIN
   IF prop='contract' THEN contract:=attachment; ELSE photos:=photos||jsonb_build_object(prop,attachment); END IF;
  END LOOP;
  checks:='{"mdmClear":true,"carrierClear":true,"blacklistClear":true,"biometrics":"ok","display":"ok","cameras":"ok","microphone":"ok","moisture":"ok","opened":"ok"}';
- trade:=jsonb_build_object('kind','TRADE_IN_BUYOUT','code','490154203237518','variantId',phone,'accountRemoved',true,'unlocked',true,'checks',checks,'batteryHealth',90,'photos',photos,'contractId',contract);
+ trade:=jsonb_build_object('kind','TRADE_IN_BUYOUT','code','490154203237518','variantId',phone,'accountRemoved',true,'unlocked',true,'checks',checks,'batteryHealth',90,'completeness',jsonb_build_array('Коробка'),'photos',photos,'contractId',contract);
  item:=jsonb_build_object('kind','SALE_ITEM','qty',1,'variantId',glass);
  body:=jsonb_build_object('customerId',client,'lines',jsonb_build_array(jsonb_build_object('kind','REPAIR_PAYOUT','repairId',repair),item,trade),'payments',jsonb_build_array(pg_temp.tender(cash,-7510)));
  PERFORM pg_temp.sign_in(master);
@@ -200,6 +200,18 @@ BEGIN
  PERFORM pg_temp.denied(s,'checkout',jsonb_build_object('lines',jsonb_build_array(item||jsonb_build_object('variantId',film,'qty',1)),'payments',jsonb_build_array(pg_temp.tender(cash,100))),'Недостаточно свободного%');
  PERFORM pg_temp.api(s,'checkout',jsonb_build_object('customerId',client,'lines',jsonb_build_array(jsonb_build_object('kind','SITE_ORDER_COMPLETE','orderId',hold)),'payments',jsonb_build_array(pg_temp.tender(cash,400))));
  ASSERT NOT EXISTS(SELECT FROM "OrderBatchHold" WHERE "orderLineId"=ol);
+ result:=pg_temp.api(s,'repair_intake',jsonb_build_object('customerId',client,'code','ESTIMATE-SAMPLE','device','Ноутбук','problem','Дисплей','component','display'));
+ int_repair:=(result->>'repairId')::uuid;
+ PERFORM pg_temp.api(s,'repair',jsonb_build_object('repairId',int_repair,'state','DIAGNOSTICS'));
+ result:=pg_temp.api(s,'repair',jsonb_build_object('repairId',int_repair,'state','AWAITING_APPROVAL','estimateRub',4500));
+ ASSERT NOT (result?'token');
+ PERFORM pg_temp.denied(s,'repair',jsonb_build_object('repairId',int_repair,'state','IN_PROGRESS'),'Клиент ещё не согласовал%');
+ SELECT token INTO prop FROM "EstimateDelivery" WHERE "repairId"=int_repair;
+ result:=public.icase_estimate_accept(prop);
+ ASSERT (result->>'amountRub')::numeric=4500;
+ BEGIN PERFORM public.icase_estimate_accept(prop); RAISE EXCEPTION 'Повторное согласование';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Ссылка недействительна' THEN RAISE; END IF; END;
+ PERFORM pg_temp.api(s,'repair',jsonb_build_object('repairId',int_repair,'state','IN_PROGRESS'));
  RAISE NOTICE 'OK Бонусы и долг, межточечное перемещение и резерв, TTL, переходник Dyson';
 END $$;
 ROLLBACK;

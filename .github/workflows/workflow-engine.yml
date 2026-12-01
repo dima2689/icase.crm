@@ -16,9 +16,10 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: local-workflow-test
+          PGUSER: postgres
         ports:
           - 5432:5432
-        options: --health-cmd 'pg_isready -U postgres' --health-interval 2s --health-timeout 4s --health-retries 15
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 4s --health-retries 15
     env:
       TEST_PG_URL: postgresql://postgres:local-workflow-test@127.0.0.1:5432/postgres
       DATABASE_URL: postgresql://postgres:local-workflow-test@127.0.0.1:5432/postgres?schema=icase_next

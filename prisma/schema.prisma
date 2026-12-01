@@ -398,6 +398,7 @@ model RepairOrder {
   componentCode     String?
   warrantyOf        String?            @db.Uuid
   Advance           Advance[]
+  EstimateDelivery  EstimateDelivery?
   ReceiptItem       ReceiptItem[]
   RepairLine        RepairLine[]
   Customer          Customer           @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -814,6 +815,16 @@ model OrderBatchHold {
   SubWarehouse SubWarehouse @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([warehouseId, variantId, expiresAt], map: "batch_hold_queue")
+}
+
+model EstimateDelivery {
+  repairId    String      @id @db.Uuid
+  digest      String      @unique
+  token       String?
+  amountRub   Decimal     @db.Decimal(16, 2)
+  expiresAt   DateTime    @db.Timestamptz(6)
+  acceptedAt  DateTime?   @db.Timestamptz(6)
+  RepairOrder RepairOrder @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 enum Currency {
