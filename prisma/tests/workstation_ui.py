@@ -162,10 +162,15 @@ def exercise(page, site):
     page.locator("#wfModelResults button").click()
     expect(page.locator("#wfReceiveCode")).to_have_value(code)
     page.locator("#wfReceivingLine [name=unitAmount]").fill("8000")
+    page.locator("#wfReceivingLine [name=unitRetail]").fill("15999.50")
     page.locator("#wfReceivingLine [type=submit]").click()
     page.locator("#wfReceivePost [type=submit]").click()
     expect(page.locator("#modal")).to_contain_text("Партия принята")
-    page.locator("#modal [data-act=close]").click()
+    page.locator("#modal [data-act=wfBatchLabels]").click()
+    expect(page.frame_locator("#prv iframe").locator(".tag").first).to_contain_text("15 999,5")
+    page.locator("[data-prv=close]").click()
+    if page.locator("#scrim").is_visible():
+        page.locator("#modal [data-act=close]").first.click()
     navigate("pos")
     page.locator("[data-act=wfShift]:visible").click()
     page.locator("#modal button[type=submit]").click()
@@ -284,6 +289,15 @@ def exercise(page, site):
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
     assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
+    page.set_viewport_size({"width":1440,"height":900})
+    scan.fill("356938035643809")
+    scan.press("Enter")
+    expect(page.locator(".wf-cart")).to_contain_text("15 999,5")
+    page.keyboard.press("F8")
+    page.locator("#wfTender [type=submit]").click()
+    expect(page.locator("#modal")).to_contain_text("Чек проведён")
+    assert sql("""SET search_path=icase_next,pg_catalog;
+        SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="15999.50"
     legacy_receiving(page, site)
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
@@ -338,12 +352,53 @@ def check_access():
         assert read("finance",{})[0]>=400
         assert command("shift_open",{})[0]>=400
         claims["sub"]=old
+        seller=str(uuid.uuid4())
+        sql("""CREATE TABLE public.settings(id integer PRIMARY KEY,approvals jsonb);
+            INSERT INTO public.settings VALUES(1,'{"sellerReceive":true,"productCreate":true}');
+            SET search_path=icase_next,pg_catalog;
+            INSERT INTO "User"(id,name) VALUES(:'id','Продавец');
+            INSERT INTO "StoreRole" VALUES(:'id',:'s','SELLER');""",id=seller,s=POINT)
+        claims["sub"]=seller
+        assert read("context",{})[1]["receiving"]=="seller"
+        item=command("variant_create",{"name":"Новый кабель продавца","price":200,"tracking":"BATCH_FIFO"})[1]["id"]
+        assert read("catalog",{"id":item})[1][0]["awaitingApproval"] is True
+        doc=command("seller_receive",{"destination":"SHOWROOM","lines":[{"variantId":item,"qty":1,"unitAmount":999}]})
+        assert doc[0]==200 and set(doc[1])=={"documentId"},doc
+        assert read("receivingDefaults",{"id":item})[1]["cost"] is None
+        assert read("receivedCosts",{"id":doc[1]["documentId"]})[0]>=400
+        wallet=read("context",{})[1]["wallets"][0]["id"]
+        sale={"lines":[{"kind":"SALE_ITEM","qty":1,"variantId":item}],"payments":[{"method":"CASH","walletId":wallet,"amount":200}]}
+        assert command("checkout",sale)[0]>=400
+        assert command("approve_variant",{"id":item})[0]>=400
+        claims["sub"]=old
+        assert read("receivedCosts",{"id":doc[1]["documentId"]})[1][0]["cost"]==0
+        tasks=read("tasks",{})[1]
+        task=next(t for t in tasks if t["detail"].get("documentId")==doc[1]["documentId"])
+        assert command("task_close",{"id":task["id"]})[0]==200
+        assert command("approve_variant",{"id":item})[0]==200
+        claims["sub"]=seller
+        request={"p_store":POINT,"p_action":"checkout","p":sale,"p_request":str(uuid.uuid4())}
+        posted=rpc("icase_workspace_command",request)
+        assert posted[0]==200,posted
+        sql("""UPDATE public.settings SET approvals='{"sellerReceive":false}' WHERE id=1""")
+        assert read("context",{})[1]["receiving"]=="none"
+        assert command("seller_receive",{"lines":[]})[0]>=400
+        claims["sub"]=old
         glass=read("catalog",{"q":"2100000099100"})[1][0]["id"]
         assert command("write_off",{"variantId":glass,"expected":100,"quantity":1,"reason":"Проверка конфликта"})[0]>=400
         assert read("countBalance",{"id":glass})[1]["quantity"]==2
+        assert command("set_price",{"variantId":glass,"expected":990,"price":1050,"reason":"Переоценка"})[0]==200
+        assert command("set_price",{"variantId":glass,"expected":990,"price":1000,"reason":"Старая карточка"})[0]>=400
+        assert command("checkout",{"lines":[{"kind":"SALE_ITEM","qty":1,"variantId":glass,"expectedPriceRub":990}],
+                    "payments":[{"method":"CASH","walletId":wallet,"amount":990}]})[0]>=400
         sql("""UPDATE icase_next."Store" SET "workflowUiEnabled"=false WHERE id=:'s'""",s=POINT)
         assert command("shift_close",{})[0]>=400
         assert read("context",{})[1]["enabled"] is False
+        assert rpc("icase_workspace_command",request)[0]>=400
+        claims["sub"]=seller
+        assert rpc("icase_workspace_command",request)==posted
+        assert rpc("icase_workspace_command",{**request,"p":{}})[0]>=400
+        claims["sub"]=old
         key="/".join([POINT,client,old,str(uuid.uuid4())+".jpg"])
         try:
             sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);

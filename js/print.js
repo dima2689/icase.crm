@@ -359,7 +359,7 @@ App.tagQrUrl=(p,t)=>{const site=String(App.settings().siteUrl||"").replace(/\/+$
   const sku=p.sku||p.barcode||("CRM-"+String(p.id||"").slice(0,8));
   return pat.replace(/\{slug\}/g,App.siteSlug(p.name,sku)).replace(/\{sku\}/g,encodeURIComponent(sku)).replace(/\{id\}/g,encodeURIComponent(p.id||""))};
 App.tagWarranty=p=>num(p.warrantyMonths)||(App.isDevice&&App.isDevice(p)?num(App.settings().deviceWarrantyMonths):0);
-const trub=v=>Math.round(num(v)).toLocaleString("ru-RU");
+const trub=v=>num(v).toLocaleString("ru-RU",{maximumFractionDigits:2});
 App.tagCredit=(p,t)=>{const m=Math.max(1,num(t.creditMonths)||12);return Math.ceil(num(p.price)*(1+num(t.creditRate)/100)/m)};
 App.tagDiscount=p=>{const o=num(p.oldPrice),pr=num(p.price);return o>pr&&pr>0?Math.round((1-pr/o)*100):0};
 

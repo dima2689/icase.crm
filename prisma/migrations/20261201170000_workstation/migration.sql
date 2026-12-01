@@ -2,6 +2,174 @@ BEGIN;
 SET LOCAL search_path=icase_next,pg_catalog;
 ALTER TABLE "Store" ADD COLUMN "workflowUiEnabled" boolean NOT NULL DEFAULT false;
 
+ALTER TABLE "ProductSerialItem" ADD COLUMN "retailPriceRub" numeric(16,2) CHECK ("retailPriceRub">=0 AND "retailPriceRub"<'Infinity'::numeric);
+ALTER TABLE "ModelVariant" ADD COLUMN "awaitingApproval" boolean NOT NULL DEFAULT false;
+
+-- During coexistence the owner continues to control these options in Settings.
+CREATE FUNCTION wf_receiving_policy() RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=icase_next,pg_catalog AS $$
+DECLARE configured jsonb;
+BEGIN
+ IF to_regclass('public.settings') IS NOT NULL THEN
+  EXECUTE 'SELECT approvals FROM public.settings WHERE id=1' INTO configured;
+ END IF;
+ RETURN '{"sellerReceive":false,"productCreate":true}'::jsonb || coalesce(configured,'{}');
+END $$;
+CREATE FUNCTION wf_receiving_price(s uuid,v uuid) RETURNS numeric LANGUAGE sql STABLE SET search_path=icase_next,pg_catalog AS $$
+ SELECT unit_cost FROM (
+  SELECT b."sourceAmount"*b."exchangeRate"/b."receivedQty" unit_cost,b."receivedAt" received,b.id FROM "BatchStock" b
+   JOIN "SubWarehouse" w ON w.id=b."warehouseId" AND w."storeId"=s WHERE b."variantId"=v
+  UNION ALL SELECT u."sourceAmount"*u."exchangeRate",u."receivedAt",u.id FROM "ProductSerialItem" u
+   JOIN "StockMovement" m ON m."serialId"=u.id JOIN "StockDocument" d ON d.id=m."documentId" AND d.kind='RECEIVE' AND d."storeId"=s
+   WHERE u."variantId"=v AND m.quantity>0) costs ORDER BY received DESC,id DESC LIMIT 1;
+$$;
+CREATE OR REPLACE FUNCTION wf_checkout(store_id uuid,req uuid,p jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path=icase_next,pg_catalog AS $$
+DECLARE t uuid; doc uuid; customer uuid:=(p->>'customerId')::uuid; sh uuid; line jsonb; tender jsonb; pos int:=0; first_position int; row_id uuid;
+ k "ReceiptLineKind"; worker uuid; v "ModelVariant"; r "RepairOrder"; o "CustomerOrder"; ol record; price numeric; qty numeric; disc numeric; advance numeric;
+ gross numeric:=0; buy_total numeric:=0; net numeric:=0; cost numeric; sale_gross numeric; ti jsonb; num text;
+ refund_source uuid; orig "ReceiptItem"; rv_qty numeric; rv_cost numeric; prior_qty numeric; prior_cost numeric; physical uuid; batch uuid;
+ paid_advance numeric; original_amount numeric; prev_refunds numeric; track "Tracking"; original_tender numeric; expected_tender numeric; refund_method "PaymentMethod"; return_mode boolean:=p?'refundReceiptId';
+BEGIN
+ IF jsonb_typeof(p->'lines') IS DISTINCT FROM 'array' OR jsonb_array_length(p->'lines')=0 OR jsonb_typeof(p->'payments') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Пустой чек или отсутствует распределение оплаты'; END IF;
+ SELECT id INTO STRICT sh FROM "CashShift" WHERE "storeId"=store_id AND "closedAt" IS NULL FOR SHARE;
+ IF customer IS NOT NULL THEN PERFORM 1 FROM "Customer" WHERE id=customer FOR UPDATE; IF NOT FOUND THEN RAISE EXCEPTION 'Клиент не найден'; END IF; END IF;
+ IF return_mode THEN
+  SELECT id INTO STRICT refund_source FROM "Receipt" WHERE id=(p->>'refundReceiptId')::uuid AND "storeId"=store_id AND kind='CHECKOUT' AND state='POSTED' AND "customerId" IS NOT DISTINCT FROM customer FOR UPDATE;
+  IF nullif(trim(p->>'reason'),'') IS NULL THEN RAISE EXCEPTION 'Для возврата нужна причина'; END IF;
+  IF EXISTS(SELECT FROM jsonb_array_elements(p->'payments') x WHERE x->>'method'='CASH') THEN
+   PERFORM wf_evidence(store_id,customer,(p->>'statementId')::uuid,'return_statement'); PERFORM wf_approval(store_id,'CASH_REFUND',p);
+  END IF;
+ END IF;
+ INSERT INTO "Receipt"("storeId","shiftId",number,"cashierId","customerId",kind,total,"requestKey","requestHash","reversesId",reason)
+ VALUES(store_id,sh,wf_number('Ч'),wf_actor(),customer,CASE WHEN return_mode THEN 'RETURN' ELSE 'CHECKOUT' END::"ReceiptKind",0,req,wf_digest(p),refund_source,p->>'reason') RETURNING id,number INTO t,num;
+ INSERT INTO "StockDocument"("storeId",number,kind,"createdBy","shiftId") VALUES(store_id,wf_number('Д'),CASE WHEN return_mode THEN 'RETURN' ELSE 'SALE' END::"StockDocKind",wf_actor(),sh) RETURNING id INTO doc;
+ FOR line IN SELECT value FROM jsonb_array_elements(p->'lines') LOOP
+  k:=(line->>'kind')::"ReceiptLineKind"; pos:=pos+1; first_position:=pos; worker:=coalesce((line->>'executorId')::uuid,wf_actor());
+  IF NOT EXISTS(SELECT FROM "User" eu JOIN "StoreRole" er ON er."userId"=eu.id WHERE eu.id=worker AND eu.active AND er."storeId"=store_id)
+   THEN RAISE EXCEPTION 'Исполнитель недоступен на этой точке'; END IF;
+  IF return_mode<>(k='REFUND') THEN RAISE EXCEPTION 'Возврат оформляется со ссылкой на исходный чек'; END IF;
+  IF k='SALE_ITEM' THEN
+   SELECT * INTO STRICT v FROM "ModelVariant" WHERE id=(line->>'variantId')::uuid AND active FOR SHARE;
+   qty:=(line->>'qty')::numeric; price:=v."retailPrice";
+   IF nullif(line->>'code','') IS NOT NULL AND EXISTS(SELECT FROM "ProductModel" m WHERE m.id=v."modelId" AND m.tracking='SERIALIZED') THEN
+    SELECT coalesce(u."retailPriceRub",v."retailPrice") INTO STRICT price FROM "SerialIdentifier" c JOIN "ProductSerialItem" u ON u.id=c."serialId"
+     WHERE c.value=wf_identifier(line->>'code') AND u."variantId"=v.id FOR UPDATE OF u;
+   END IF;
+   IF line ? 'expectedPriceRub' AND price IS DISTINCT FROM (line->>'expectedPriceRub')::numeric THEN RAISE EXCEPTION 'Цена изменилась. Обновите позицию перед оплатой'; END IF;
+   disc:=coalesce((line->>'discountRub')::numeric,0);
+   IF disc<0 OR disc<>round(disc,2) OR disc>price*qty THEN RAISE EXCEPTION 'Некорректная скидка'; END IF;
+   IF disc*100>price*qty*(SELECT "discountLimitPct" FROM "Store" WHERE id=store_id) THEN PERFORM wf_approval(store_id,'DISCOUNT',line||jsonb_build_object('customerId',customer)); END IF;
+   sale_gross:=round(price*qty-disc,2);
+   INSERT INTO "ReceiptItem"("receiptId",position,kind,name,"executorId","variantId",quantity,"unitPriceRub","netRub","discountRub",comment)
+   VALUES(t,pos,k,v.name,worker,v.id,qty,price,sale_gross,disc,line->>'comment') RETURNING id INTO row_id;
+   cost:=wf_sell_stock(store_id,doc,row_id,v.id,qty,line->>'code'); UPDATE "ReceiptItem" SET "costRub"=cost WHERE id=row_id;
+   gross:=gross+sale_gross;
+  ELSIF k='TRADE_IN_BUYOUT' THEN
+   ti:=wf_tradein(store_id,customer,line||jsonb_build_object('customerId',customer)); price:=(ti->>'amount')::numeric;
+   INSERT INTO "ReceiptItem"("receiptId",position,kind,name,"executorId","variantId","serialId","tradeInId",quantity,"unitPriceRub","netRub")
+    SELECT t,pos,k,vv.name,worker,vv.id,(ti->>'serialId')::uuid,(ti->>'checklistId')::uuid,1,price,-price FROM "ModelVariant" vv WHERE vv.id=(line->>'variantId')::uuid RETURNING id INTO row_id;
+   INSERT INTO "StockMovement"("documentId","warehouseId","variantId","serialId","receiptLineId",quantity,"costRub")
+    VALUES(doc,wf_wh(store_id,'QUARANTINE_USED'),(line->>'variantId')::uuid,(ti->>'serialId')::uuid,row_id,1,price);
+   buy_total:=buy_total+price;
+  ELSIF k='REPAIR_PAYOUT' THEN
+   SELECT * INTO STRICT r FROM "RepairOrder" WHERE id=(line->>'repairId')::uuid AND "storeId"=store_id AND "customerId"=customer AND status='READY_FOR_PICKUP' AND NOT internal FOR UPDATE;
+   SELECT coalesce(r."finalRub",r."approvedRub",nullif(sum(rl.quantity*rl."priceRub"),0),r."estimateRub",0),coalesce(sum(rl."costRub"),0) INTO price,cost FROM "RepairLine" rl WHERE rl."repairId"=r.id;
+   SELECT coalesce(sum(a."amountRub"),0) INTO advance FROM "Advance" a WHERE a."repairId"=r.id AND a."usedBy" IS NULL;
+   IF r."warrantyOf" IS NOT NULL THEN price:=0; END IF;
+   IF advance>price THEN RAISE EXCEPTION 'Аванс превышает стоимость ремонта'; END IF;
+   INSERT INTO "ReceiptItem"("receiptId",position,kind,name,"executorId","repairId",quantity,"unitPriceRub","netRub","prepaidRub","costRub")
+   VALUES(t,pos,k,'Выдача ремонта '||r.number,coalesce((line->>'executorId')::uuid,r."masterId",worker),r.id,1,price,price-advance,advance,cost);
+   UPDATE "Advance" SET "usedBy"=t WHERE "repairId"=r.id AND "usedBy" IS NULL;
+   UPDATE "RepairOrder" SET "issueChecklist"=coalesce(line->'checklist',"issueChecklist"),"finalRub"=price WHERE id=r.id;
+   PERFORM wf_move_repair(store_id,r.id,'DELIVERED','Выдача по чеку '||num); gross:=gross+price;
+  ELSIF k IN ('PREORDER_COMPLETE','SITE_ORDER_COMPLETE') THEN
+   SELECT * INTO STRICT o FROM "CustomerOrder" WHERE id=(line->>'orderId')::uuid AND ("storeId"=store_id OR EXISTS(SELECT FROM "SerialReservation" sr WHERE sr."orderId"="CustomerOrder".id AND sr."storeId"=store_id AND sr."expiresAt">clock_timestamp()))
+     AND "customerId" IS NOT DISTINCT FROM customer AND state IN ('READY','RESERVED') FOR UPDATE;
+   IF (o.kind='WEB')<>(k='SITE_ORDER_COMPLETE') THEN RAISE EXCEPTION 'Вид заказа не соответствует строке'; END IF;
+   SELECT coalesce(sum(a."amountRub"),0) INTO advance FROM "Advance" a WHERE a."orderId"=o.id AND a."usedBy" IS NULL;
+   IF NOT EXISTS(SELECT FROM "OrderLine" WHERE "orderId"=o.id) THEN RAISE EXCEPTION 'Заказ пуст'; END IF;
+   FOR ol IN SELECT l.*,vv.name,m.tracking FROM "OrderLine" l JOIN "ModelVariant" vv ON vv.id=l."variantId" JOIN "ProductModel" m ON m.id=vv."modelId" WHERE l."orderId"=o.id ORDER BY l.id LOOP
+    sale_gross:=round(ol.quantity*ol."priceRub",2); paid_advance:=least(advance,sale_gross); advance:=advance-paid_advance;
+    IF ol.tracking='SERIALIZED' AND NOT EXISTS(SELECT FROM "SerialIdentifier" WHERE "serialId"=ol."serialId" AND value=wf_identifier(line->'scans'->>ol.id::text)) THEN RAISE EXCEPTION 'Сверьте код зарезервированного устройства'; END IF;
+    INSERT INTO "ReceiptItem"("receiptId",position,kind,name,"executorId","orderId","variantId",quantity,"unitPriceRub","prepaidRub","netRub")
+    VALUES(t,pos,k,ol.name,worker,o.id,ol."variantId",ol.quantity,ol."priceRub",paid_advance,sale_gross-paid_advance) RETURNING id INTO row_id;
+    IF ol.tracking IN ('BATCH_FIFO','CONSUMABLE_SHEET') THEN
+     PERFORM wf_lock_variant(wf_wh(store_id,'SHOWROOM'),ol."variantId");
+     DELETE FROM "OrderBatchHold" WHERE "orderLineId"=ol.id AND "warehouseId"=wf_wh(store_id,'SHOWROOM') AND "expiresAt">clock_timestamp() AND quantity=ol.quantity;
+     IF NOT FOUND AND o.kind='WEB' THEN RAISE EXCEPTION 'Нет действующего количественного резерва для выдачи'; END IF;
+    END IF;
+    cost:=wf_sell_stock(store_id,doc,row_id,ol."variantId",ol.quantity,line->'scans'->>ol.id::text,o.id);
+    UPDATE "ReceiptItem" SET "costRub"=cost WHERE id=row_id;
+    pos:=pos+1; gross:=gross+sale_gross;
+   END LOOP;
+   pos:=pos-1;
+   IF advance>0 THEN RAISE EXCEPTION 'Аванс превышает стоимость заказа'; END IF;
+   UPDATE "Advance" SET "usedBy"=t WHERE "orderId"=o.id AND "usedBy" IS NULL;
+   UPDATE "CustomerOrder" SET state='COMPLETED' WHERE id=o.id;
+  ELSIF k='REFUND' THEN
+   SELECT * INTO STRICT orig FROM "ReceiptItem" WHERE id=(line->>'originalLineId')::uuid AND "receiptId"=refund_source AND kind IN ('SALE_ITEM','PREORDER_COMPLETE','SITE_ORDER_COMPLETE') FOR UPDATE;
+   SELECT coalesce(sum(i.quantity),0),coalesce(sum(i."costRub"),0),coalesce(-sum(i."netRub"),0) INTO prior_qty,prior_cost,prev_refunds FROM "ReceiptItem" i WHERE i."originalLineId"=orig.id;
+   SELECT m.tracking INTO track FROM "ModelVariant" vv JOIN "ProductModel" m ON m.id=vv."modelId" WHERE vv.id=orig."variantId";
+   rv_qty:=(line->>'qty')::numeric; IF rv_qty IS NULL OR rv_qty<=0 OR rv_qty<>round(rv_qty,3) OR (track<>'CONSUMABLE_SHEET' AND rv_qty<>trunc(rv_qty)) OR prior_qty+rv_qty>orig.quantity THEN RAISE EXCEPTION 'Превышено возвращаемое количество'; END IF;
+   original_amount:=orig."netRub"+orig."prepaidRub";
+   price:=round(original_amount*(prior_qty+rv_qty)/orig.quantity,2)-prev_refunds;
+   rv_cost:=round(orig."costRub"*(prior_qty+rv_qty)/orig.quantity,2)-prior_cost;
+   INSERT INTO "ReceiptItem"("receiptId",position,kind,name,"executorId","variantId","serialId","originalLineId",quantity,"unitPriceRub","netRub","costRub")
+    VALUES(t,pos,k,orig.name,worker,orig."variantId",orig."serialId",orig.id,rv_qty,orig."unitPriceRub",-price,rv_cost) RETURNING id INTO row_id;
+   physical:=wf_wh(store_id,CASE WHEN track='SERIALIZED' THEN 'QUARANTINE_USED' ELSE 'SHOWROOM' END::"WarehouseKind"); batch:=null;
+   IF orig."serialId" IS NOT NULL THEN
+    IF NOT EXISTS(SELECT FROM "SerialIdentifier" WHERE "serialId"=orig."serialId" AND value=wf_identifier(line->>'code')) THEN RAISE EXCEPTION 'IMEI возврата не совпадает с продажей'; END IF;
+    PERFORM wf_move_serial(store_id,orig."serialId",'RETURNED',physical,'Возврат по чеку');
+    PERFORM wf_move_serial(store_id,orig."serialId",'QUARANTINE',physical,'Проверка возврата');
+   ELSIF track IN ('BATCH_FIFO','CONSUMABLE_SHEET') THEN
+    PERFORM wf_lock_variant(physical,orig."variantId");
+    INSERT INTO "BatchStock"("variantId","warehouseId","receiveId","receivedAt","receivedQty",remaining,"sourceAmount",currency,"exchangeRate","unitCostRub","lotCostRub")
+     VALUES(orig."variantId",physical,doc,clock_timestamp(),rv_qty,rv_qty,rv_cost,'RUB',1,rv_cost/rv_qty,rv_cost) RETURNING id INTO batch;
+   END IF;
+   IF track<>'SERVICE' THEN INSERT INTO "StockMovement"("documentId","warehouseId","variantId","serialId","batchId","receiptLineId",quantity,"costRub")
+    VALUES(doc,physical,orig."variantId",orig."serialId",batch,row_id,rv_qty,rv_cost); END IF;
+   gross:=gross-price;
+  ELSE RAISE EXCEPTION 'Для аванса используйте операцию advance'; END IF;
+  IF k<>'SALE_ITEM' AND nullif(line->>'comment','') IS NOT NULL THEN
+   UPDATE "ReceiptItem" SET comment=left(line->>'comment',400) WHERE "receiptId"=t AND position BETWEEN first_position AND pos;
+  END IF;
+ END LOOP;
+ SELECT sum("netRub") INTO net FROM "ReceiptItem" WHERE "receiptId"=t;
+ IF return_mode THEN
+  -- Доля бонусов/долга возвращается исходным способом. Накопительное округление
+  -- распределяет копейки между несколькими частичными возвратами одного чека.
+  SELECT coalesce(sum("netRub"+"prepaidRub"),0) INTO original_amount FROM "ReceiptItem" WHERE "receiptId"=refund_source AND "netRub">=0;
+  SELECT coalesce(-sum(total),0) INTO prev_refunds FROM "Receipt" WHERE "reversesId"=refund_source AND state='POSTED';
+  FOR refund_method IN SELECT unnest(ARRAY['BONUS','CREDIT']::"PaymentMethod"[]) LOOP
+   SELECT coalesce(sum("amountRub"),0) INTO original_tender FROM "PaymentSplit" WHERE "receiptId"=refund_source AND method=refund_method;
+   expected_tender:=CASE WHEN original_amount=0 THEN 0 ELSE round(original_tender*(prev_refunds-net)/original_amount,2)-round(original_tender*prev_refunds/original_amount,2) END;
+   IF expected_tender<>(SELECT coalesce(-sum((x->>'amount')::numeric),0) FROM jsonb_array_elements(p->'payments') x WHERE x->>'method'=refund_method::text)
+   THEN RAISE EXCEPTION 'Проверьте возврат способом %: %',refund_method,expected_tender; END IF;
+  END LOOP;
+ END IF;
+ FOR tender IN SELECT value FROM jsonb_array_elements(p->'payments') LOOP
+  IF sign((tender->>'amount')::numeric)<>sign(net) THEN RAISE EXCEPTION 'Оплата имеет неверное направление'; END IF;
+  IF NOT return_mode AND (tender->>'amount')::numeric<0 AND tender->>'method' IN ('BONUS','CREDIT') THEN RAISE EXCEPTION 'Выдача по выкупу требует денежного кошелька'; END IF;
+  PERFORM wf_payment(store_id,t,customer,tender);
+ END LOOP;
+ IF gross<>0 THEN INSERT INTO "FinancialTransaction"(kind,"receiptId","documentId","userId","amountRub")
+  VALUES(CASE WHEN return_mode THEN 'REFUND' ELSE 'REVENUE' END::"LedgerKind",t,doc,wf_actor(),gross); END IF;
+ IF buy_total>0 THEN INSERT INTO "FinancialTransaction"(kind,"receiptId","documentId","userId","amountRub")
+  VALUES('BUYOUT',t,doc,wf_actor(),-buy_total); END IF;
+ UPDATE "StockDocument" SET state='POSTED',"postedAt"=now() WHERE id=doc;
+ UPDATE "Receipt" SET total=net,state='POSTED' WHERE id=t;
+ PERFORM wf_audit(store_id,'Receipt',t,'POST',p->>'reason',null,jsonb_build_object('grossRub',gross,'buyoutRub',buy_total,'netRub',net));
+ RETURN jsonb_build_object('receiptId',t,'number',num,'stockDocumentId',doc,'totalRub',net,'grossRub',gross,'buyoutRub',buy_total);
+END $$;
+
+CREATE FUNCTION wf_approve_before_sale() RETURNS trigger LANGUAGE plpgsql SET search_path=icase_next,pg_catalog AS $$
+BEGIN
+ IF EXISTS(SELECT FROM "ModelVariant" WHERE id=NEW."variantId" AND "awaitingApproval") THEN RAISE EXCEPTION 'Товар ожидает подтверждения управляющего'; END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER approve_before_sale BEFORE INSERT ON "ReceiptItem" FOR EACH ROW
+ WHEN(NEW.kind IN ('SALE_ITEM','PREORDER_COMPLETE','SITE_ORDER_COMPLETE')) EXECUTE FUNCTION wf_approve_before_sale();
+REVOKE ALL ON FUNCTION wf_receiving_policy(),wf_receiving_price(uuid,uuid),wf_approve_before_sale() FROM PUBLIC;
+
 -- The signed user and store membership are checked by the public reader. Keep cost data in the manager-only report.
 CREATE FUNCTION wf_ui_finance(s uuid, p jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=icase_next,pg_catalog AS $$
 DECLARE first_day date; last_day date; local_zone text; lo timestamptz; hi timestamptz; hide_qa boolean:=coalesce((p->>'excludeQa')::boolean,true); amount_exp numeric; report jsonb;
@@ -51,21 +219,22 @@ END $$;
 
 CREATE FUNCTION public.icase_workspace(p_store uuid,p_view text,p jsonb DEFAULT '{}') RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=icase_next,pg_catalog,pg_temp AS $$
-DECLARE roles "Role"[]; cash boolean; manager boolean; stock boolean; service boolean; result jsonb; key uuid; q text:=left(trim(coalesce(p->>'q','')),160);
+DECLARE roles "Role"[]; cash boolean; manager boolean; stock boolean; service boolean; seller_intake boolean; result jsonb; key uuid; q text:=left(trim(coalesce(p->>'q','')),160);
  page_start integer:=greatest(0,coalesce((p->>'offset')::integer,0)); o "CustomerOrder";
 BEGIN
  SELECT array_agg(sr.role) INTO roles FROM "StoreRole" sr JOIN "Store" st ON st.id=sr."storeId" AND st.active JOIN "User" u ON u.id=sr."userId" AND u.active WHERE st.id=p_store AND sr."userId"=wf_actor();
  IF roles IS NULL THEN RAISE EXCEPTION 'Нет доступа к точке' USING ERRCODE='42501'; END IF;
  manager:=roles && ARRAY['OWNER','MANAGER']::"Role"[]; cash:=manager OR 'SELLER'=ANY(roles); stock:=manager OR 'STOREKEEPER'=ANY(roles); service:=manager OR 'MASTER'=ANY(roles);
+ seller_intake:='SELLER'=ANY(roles) AND coalesce((wf_receiving_policy()->>'sellerReceive')::boolean,false);
  key:=(p->>'id')::uuid;
  IF p_view='context' THEN
-  SELECT jsonb_build_object('enabled',s."workflowUiEnabled",'testStore',s."isTest",'roles',roles,'point',s.name,'zone',s."timeZone",'shift',(SELECT id FROM "CashShift" WHERE "storeId"=p_store AND "closedAt" IS NULL),
+  SELECT jsonb_build_object('enabled',s."workflowUiEnabled",'receiving',CASE WHEN stock THEN 'full' WHEN seller_intake THEN 'seller' ELSE 'none' END,'testStore',s."isTest",'roles',roles,'point',s.name,'zone',s."timeZone",'shift',(SELECT id FROM "CashShift" WHERE "storeId"=p_store AND "closedAt" IS NULL),
    'wallets',CASE WHEN cash THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id',w.id,'name',w.name,'kind',w.kind) ORDER BY w.name),'[]') FROM "Wallet" w WHERE w."storeId"=p_store AND w.active AND w.currency='RUB' AND w.kind IN ('KKT_CASH','ACQUIRING','SBP','BANK_ACCOUNT')) ELSE '[]' END,
    'staff',(SELECT coalesce(jsonb_agg(x ORDER BY x.name),'[]') FROM (SELECT DISTINCT u.id,u.name FROM "User" u JOIN "StoreRole" sr ON sr."userId"=u.id WHERE sr."storeId"=p_store AND u.active)x),
-   'suppliers',CASE WHEN stock THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY name),'[]') FROM "Supplier" WHERE active) ELSE '[]'::jsonb END,
+   'suppliers',CASE WHEN stock OR seller_intake THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY name),'[]') FROM "Supplier" WHERE active) ELSE '[]'::jsonb END,
    'categories',(SELECT coalesce(jsonb_agg(DISTINCT category ORDER BY category),'[]') FROM "ProductModel" WHERE nullif(category,'') IS NOT NULL)) INTO result FROM "Store" s WHERE s.id=p_store;
  ELSIF p_view='catalog' AND (cash OR stock OR service) THEN
-  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.id,v.name,v.barcode,v.sku,v."retailPrice",v.attributes,v.memory,v.color,m.category,m.tracking,
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.id,v.name,v.barcode,v.sku,v."retailPrice",v.attributes,v.memory,v.color,v."awaitingApproval",m.category,m.tracking,
     CASE WHEN m.tracking='SERIALIZED' THEN (SELECT count(*) FROM "ProductSerialItem" u WHERE u."variantId"=v.id AND u."warehouseId"=wf_wh(p_store,'SHOWROOM') AND u.state IN ('IN_STOCK_NEW','IN_STOCK_USED','OPEN_BOX'))
     WHEN m.tracking='SERVICE' THEN null ELSE (SELECT coalesce(sum(remaining),0) FROM "BatchStock" b WHERE b."variantId"=v.id AND b."warehouseId"=wf_wh(p_store,'SHOWROOM'))-(SELECT coalesce(sum(quantity),0) FROM "OrderBatchHold" h WHERE h."variantId"=v.id AND h."warehouseId"=wf_wh(p_store,'SHOWROOM') AND h."expiresAt">now()) END available
    FROM "ModelVariant" v JOIN "ProductModel" m ON m.id=v."modelId" WHERE v.active AND (key IS NULL OR v.id=key)
@@ -74,17 +243,30 @@ BEGIN
     AND (NOT coalesce((p->>'used')::boolean,false) OR EXISTS(SELECT FROM "ProductSerialItem" u WHERE u."variantId"=v.id AND u.condition='USED' AND u."warehouseId"=wf_wh(p_store,'SHOWROOM')))
     AND (nullif(p->>'min','') IS NULL OR v."retailPrice">=(p->>'min')::numeric) AND (nullif(p->>'max','') IS NULL OR v."retailPrice"<=(p->>'max')::numeric) AND (coalesce(p->>'tracking','')='' OR m.tracking::text=p->>'tracking')
    ORDER BY v.name,v.id LIMIT 51 OFFSET page_start)x;
- ELSIF p_view='registeredCode' AND stock THEN
+ ELSIF p_view='receivingDefaults' AND (stock OR seller_intake) THEN
+  SELECT jsonb_build_object('cost',CASE WHEN stock THEN round(wf_receiving_price(p_store,key),2) END) INTO result;
+ ELSIF p_view='registeredCode' AND (stock OR seller_intake) THEN
   SELECT to_jsonb(EXISTS(SELECT FROM "SerialIdentifier" WHERE value=upper(q))) INTO result;
- ELSIF p_view='countBalance' AND stock THEN
+ ELSIF p_view='tasks' THEN
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT t.id,t.title,t.key,t.detail FROM "WorkflowTask" t
+   WHERE t."storeId"=p_store AND t."closedAt" IS NULL AND (manager OR t.key LIKE 'call-%' OR t.key LIKE 'repair-feedback-%' OR t.key LIKE 'overdue-%')
+   ORDER BY t.title,t.id LIMIT 51 OFFSET page_start)x;
+ ELSIF p_view='receivedCosts' AND manager THEN
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.name,m.quantity,m."costRub" cost FROM "StockMovement" m
+   JOIN "StockDocument" d ON d.id=m."documentId" AND d."storeId"=p_store AND d.kind='RECEIVE' AND d.state='POSTED'
+   JOIN "ModelVariant" v ON v.id=m."variantId" WHERE d.id=key AND m.quantity>0 ORDER BY v.name,m.id)x;
+ ELSIF p_view='pendingVariants'  AND manager THEN
+  SELECT coalesce(jsonb_agg(x ORDER BY x.name),'[]') INTO result FROM (SELECT v.id,v.name FROM "ModelVariant" v
+   JOIN "WorkflowTask" t ON t.key='approve-variant-'||v.id AND t."storeId"=p_store AND t."closedAt" IS NULL WHERE v."awaitingApproval")x;
+ ELSIF p_view='countBalance'  AND stock THEN
   SELECT jsonb_build_object('quantity',coalesce(sum(remaining),0)) INTO result FROM "BatchStock"
   WHERE "warehouseId"=wf_wh(p_store,'SHOWROOM') AND "variantId"=key;
  ELSIF p_view='units' AND (stock OR cash OR service) THEN
-  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT u.id,u."variantId",u.state,u.condition,u."batteryHealth",w.kind warehouse,c.value code FROM "ProductSerialItem" u JOIN "SubWarehouse" w ON w.id=u."warehouseId" AND w."storeId"=p_store
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT u.id,u."variantId",u.state,u.condition,u."retailPriceRub",u."batteryHealth",w.kind warehouse,c.value code FROM "ProductSerialItem" u JOIN "SubWarehouse" w ON w.id=u."warehouseId" AND w."storeId"=p_store
   LEFT JOIN LATERAL (SELECT value FROM "SerialIdentifier" ci WHERE ci."serialId"=u.id ORDER BY kind LIMIT 1)c ON true WHERE u."variantId"=key ORDER BY c.value,u.id LIMIT 51 OFFSET page_start)x;
  ELSIF p_view='unit' AND (stock OR cash OR service) THEN
   SELECT jsonb_build_object('id',u.id,'code',(SELECT string_agg(value,' · ' ORDER BY kind) FROM "SerialIdentifier" WHERE "serialId"=u.id),
-    'name',v.name,'state',u.state,'battery',u."batteryHealth",'kit',u.completeness,'sim',u."regionSim",'plug',u."plugType",
+    'name',v.name,'state',u.state,'battery',u."batteryHealth",'kit',u.completeness,'variantId',v.id,'unitPrice',u."retailPriceRub",'price',coalesce(u."retailPriceRub",v."retailPrice"),'sim',u."regionSim",'plug',u."plugType",
     'source',CASE WHEN stock THEN coalesce(sup.name,c.name) END,'cost',CASE WHEN manager THEN u."purchasePriceRub" END,
     'history',(SELECT coalesce(jsonb_agg(x ORDER BY x.at DESC),'[]') FROM (SELECT DISTINCT d."postedAt" at,d.kind,d.number FROM "StockMovement" m
       JOIN "StockDocument" d ON d.id=m."documentId" WHERE m."serialId"=u.id AND d."storeId"=p_store AND d.state='POSTED')x))
@@ -116,9 +298,9 @@ BEGIN
   FROM "Receipt" r JOIN "Store" st ON st.id=r."storeId" JOIN "User" u ON u.id=r."cashierId" LEFT JOIN "Customer" c ON c.id=r."customerId" WHERE r.id=key AND r."storeId"=p_store AND r.state='POSTED';
  ELSIF p_view='documents' AND stock THEN
   SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT d.id,d.number,d.kind,d.invoice,d."postedAt" FROM "StockDocument" d WHERE d."storeId"=p_store AND d.state='POSTED' ORDER BY d."postedAt" DESC,d.id LIMIT 51 OFFSET page_start)x;
- ELSIF p_view='batchLabels' AND stock THEN
-  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.name,v.barcode,v.sku,v."retailPrice",c.value code,m.quantity FROM "StockDocument" d JOIN "StockMovement" m ON m."documentId"=d.id JOIN "ModelVariant" v ON v.id=m."variantId"
-   LEFT JOIN LATERAL (SELECT value FROM "SerialIdentifier" ci WHERE ci."serialId"=m."serialId" ORDER BY ci.kind LIMIT 1)c ON true WHERE d.id=key AND d.state='POSTED' AND d.kind='RECEIVE' AND d."storeId"=p_store AND m.quantity>0 ORDER BY v.name,m.id)x;
+ ELSIF p_view='batchLabels' AND (stock OR seller_intake) THEN
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.name,v.barcode,v.sku,coalesce(u."retailPriceRub",v."retailPrice") "retailPrice",c.value code,m.quantity FROM "StockDocument" d JOIN "StockMovement" m ON m."documentId"=d.id JOIN "ModelVariant" v ON v.id=m."variantId"
+   LEFT JOIN "ProductSerialItem" u ON u.id=m."serialId" LEFT JOIN LATERAL (SELECT value FROM "SerialIdentifier" ci WHERE ci."serialId"=m."serialId" ORDER BY ci.kind LIMIT 1)c ON true WHERE d.id=key AND d.state='POSTED' AND d.kind='RECEIVE' AND d."storeId"=p_store AND (stock OR d."createdBy"=wf_actor()) AND m.quantity>0 ORDER BY v.name,m.id)x;
  ELSIF p_view='ready' AND cash THEN
   SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT number,'repair' kind FROM "RepairOrder" WHERE "storeId"=p_store AND NOT internal AND status='READY_FOR_PICKUP'
   UNION ALL SELECT number,'order' kind FROM "CustomerOrder" WHERE "storeId"=p_store AND state IN ('READY','RESERVED') ORDER BY number LIMIT 50)x;
@@ -172,12 +354,24 @@ END $$;
 REVOKE ALL ON FUNCTION wf_adjust_batch(uuid,text,jsonb) FROM PUBLIC;
 CREATE FUNCTION public.icase_workspace_command(p_store uuid,p_action text,p jsonb,p_request uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=icase_next,pg_catalog,pg_temp AS $$
-DECLARE actor uuid:=wf_actor(); id uuid; required_roles "Role"[]; prior "WorkflowRequest"; result jsonb; code text; method "Tracking"; fingerprint text:=wf_digest(p);
+DECLARE actor uuid:=wf_actor(); id uuid; required_roles "Role"[]; prior "WorkflowRequest"; result jsonb; code text; method "Tracking"; is_manager boolean; is_stock boolean; queued boolean; body jsonb; fingerprint text:=wf_digest(p);
 BEGIN
- IF NOT EXISTS(SELECT FROM "Store" st WHERE st.id=p_store AND st.active AND ("workflowUiEnabled" OR "isTest")) THEN RAISE EXCEPTION 'Рабочая точка ещё не переведена на новый учёт'; END IF;
- IF p_action NOT IN ('shift_open','shift_close','customer_create','variant_create','stocktake','write_off') THEN RETURN public.icase_workflow(p_store,p_action,p,p_request); END IF;
- required_roles:=CASE WHEN p_action IN ('variant_create','stocktake','write_off') THEN ARRAY['OWNER','MANAGER','STOREKEEPER']::"Role"[] WHEN p_action='customer_create' THEN ARRAY['OWNER','MANAGER','SELLER','MASTER']::"Role"[] ELSE ARRAY['OWNER','MANAGER','SELLER']::"Role"[] END;
+ IF NOT EXISTS(SELECT FROM "Store" st WHERE st.id=p_store AND st.active AND ("workflowUiEnabled" OR "isTest")) THEN
+  -- A response may have been lost just before the pilot was paused. Replay only the same actor's committed result.
+  SELECT r.result INTO result FROM "WorkflowRequest" r JOIN "Store" st ON st.id=r."storeId" AND st.active
+   JOIN "User" u ON u.id=r."userId" AND u.active WHERE r.id=p_request AND r."userId"=actor AND r."storeId"=p_store
+   AND r.action=p_action AND r.digest=fingerprint AND EXISTS(SELECT FROM "StoreRole" sr WHERE sr."userId"=actor AND sr."storeId"=p_store);
+  IF FOUND THEN RETURN result; END IF;
+  RAISE EXCEPTION 'Рабочая точка ещё не переведена на новый учёт';
+ END IF;
+ IF p_action NOT IN ('shift_open','shift_close','customer_create','variant_create','stocktake','write_off','seller_receive','approve_variant','task_close','set_price','receive') THEN RETURN public.icase_workflow(p_store,p_action,p,p_request); END IF;
+ required_roles:=CASE WHEN p_action='task_close' THEN ARRAY['OWNER','MANAGER','SELLER','MASTER','STOREKEEPER']::"Role"[] WHEN p_action IN ('approve_variant','set_price')  THEN ARRAY['OWNER','MANAGER']::"Role"[] WHEN p_action='variant_create' THEN ARRAY['OWNER','MANAGER','STOREKEEPER','SELLER']::"Role"[] WHEN p_action IN ('stocktake','write_off','receive') THEN ARRAY['OWNER','MANAGER','STOREKEEPER']::"Role"[] WHEN p_action='customer_create' THEN ARRAY['OWNER','MANAGER','SELLER','MASTER']::"Role"[] ELSE ARRAY['OWNER','MANAGER','SELLER']::"Role"[] END;
  IF NOT EXISTS(SELECT FROM "StoreRole" sr JOIN "User" u ON u.id=sr."userId" AND u.active WHERE u.id=actor AND sr."storeId"=p_store AND sr.role=ANY(required_roles)) THEN RAISE EXCEPTION 'Нет доступа к операции' USING ERRCODE='42501'; END IF;
+ SELECT bool_or(sr.role IN ('OWNER','MANAGER')),bool_or(sr.role IN ('OWNER','MANAGER','STOREKEEPER'))
+  INTO is_manager,is_stock FROM "StoreRole" sr WHERE sr."storeId"=p_store AND sr."userId"=actor;
+ IF p_action IN ('variant_create','seller_receive') AND NOT is_stock AND NOT coalesce((wf_receiving_policy()->>'sellerReceive')::boolean,false) THEN
+  RAISE EXCEPTION 'Приёмка продавцом отключена в настройках' USING ERRCODE='42501';
+ END IF;
  IF p_request IS NULL OR jsonb_typeof(p) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Неверный запрос'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_request::text,0));
  SELECT * INTO prior FROM "WorkflowRequest" WHERE "WorkflowRequest".id=p_request;
@@ -187,6 +381,39 @@ BEGIN
  END IF;
  PERFORM set_config('icase.workflow_request',p_request::text,true);
  CASE p_action
+ WHEN 'set_price' THEN
+  IF NOT (p ? 'expected') OR NOT (p ? 'price') OR (p->>'price' IS NULL AND NOT p ? 'serialId') OR ((p->>'price')::numeric>='Infinity'::numeric OR (p->>'price')::numeric<0 OR (p->>'price')::numeric<>round((p->>'price')::numeric,2)) THEN RAISE EXCEPTION 'Проверьте цену'; END IF;
+  IF p ? 'serialId' THEN
+   UPDATE "ProductSerialItem" u SET "retailPriceRub"=(p->>'price')::numeric FROM "SubWarehouse" w
+    WHERE u.id=(p->>'serialId')::uuid AND w.id=u."warehouseId" AND w."storeId"=p_store AND u."retailPriceRub" IS NOT DISTINCT FROM (p->>'expected')::numeric RETURNING u.id INTO id;
+  ELSE
+   UPDATE "ModelVariant" v SET "retailPrice"=(p->>'price')::numeric WHERE v.id=(p->>'variantId')::uuid AND v.active
+    AND v."retailPrice"=(p->>'expected')::numeric AND (p->>'price') IS NOT NULL RETURNING v.id INTO id;
+  END IF;
+  IF id IS NULL THEN RAISE EXCEPTION 'Цена или остаток изменились. Откройте карточку повторно'; END IF;
+  PERFORM wf_audit(p_store,CASE WHEN p ? 'serialId' THEN 'ProductSerialItem' ELSE 'ModelVariant' END,id,'REPRICE',p->>'reason',
+    jsonb_build_object('price',p->'expected'),jsonb_build_object('price',p->'price'));
+ WHEN 'receive' THEN
+  result:=wf_receive(p_store,p);
+  UPDATE "ProductSerialItem" u SET "retailPriceRub"=(line->>'unitRetail')::numeric FROM jsonb_array_elements(p->'lines') line,"SerialIdentifier" c,"StockMovement" m
+   WHERE line ? 'unitRetail' AND c.value=wf_identifier(line->>'code') AND c."serialId"=u.id AND m."serialId"=u.id AND m."documentId"=(result->>'documentId')::uuid;
+ WHEN 'seller_receive' THEN
+  IF jsonb_typeof(p->'lines') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Выберите товары'; END IF;
+  -- Only descriptive inputs are accepted; purchases, exchange rates and expenses are server-owned.
+  SELECT jsonb_build_object('invoice',p->>'invoice','supplierId',p->>'supplierId','destination',p->>'destination','lines',
+   jsonb_agg((line-'unitAmount'-'currency'-'rate')||jsonb_build_object('unitAmount',coalesce(round(wf_receiving_price(p_store,(line->>'variantId')::uuid),6),0),'currency','RUB','rate',1) ORDER BY position))
+   INTO body FROM jsonb_array_elements(p->'lines') WITH ORDINALITY AS x(line,position);
+  result:=wf_receive(p_store,body);
+  PERFORM wf_task(p_store,'review-receive-'||(result->>'documentId'),'Проверить закупочные цены в приёмке',jsonb_build_object('documentId',result->>'documentId'));
+  result:=jsonb_build_object('documentId',result->>'documentId');
+ WHEN 'task_close' THEN
+  UPDATE "WorkflowTask" t SET "closedAt"=clock_timestamp() WHERE t.id=(p->>'id')::uuid AND t."storeId"=p_store AND t."closedAt" IS NULL
+   AND t.key NOT LIKE 'approve-variant-%' AND (is_manager OR t.key LIKE 'call-%' OR t.key LIKE 'repair-feedback-%' OR t.key LIKE 'overdue-%')
+   RETURNING t.id INTO STRICT id;
+ WHEN 'approve_variant' THEN
+  UPDATE "WorkflowTask" SET "closedAt"=now() WHERE "storeId"=p_store AND key='approve-variant-'||(p->>'id') AND "closedAt" IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'На этой точке нет такого товара на подтверждении'; END IF;
+  UPDATE "ModelVariant" SET "awaitingApproval"=false WHERE "ModelVariant".id=(p->>'id')::uuid RETURNING "ModelVariant".id INTO STRICT id;
  WHEN 'stocktake','write_off' THEN
   result:=wf_adjust_batch(p_store,p_action,p);
  WHEN 'shift_open' THEN
@@ -200,9 +427,12 @@ BEGIN
   IF id IS NULL THEN SELECT c.id INTO STRICT id FROM "Customer" c WHERE c.phone='+7'||right(code,10); END IF;
  WHEN 'variant_create' THEN
   method:=(p->>'tracking')::"Tracking";
+  IF method='SERVICE' THEN RAISE EXCEPTION 'Приёмка предназначена для физических товаров'; END IF;
+  queued:=NOT is_manager AND coalesce((wf_receiving_policy()->>'productCreate')::boolean,true);
   IF nullif(trim(p->>'name'),'') IS NULL OR (p->>'price')::numeric<0 OR method IS NULL THEN RAISE EXCEPTION 'Укажите название, тип учёта и цену'; END IF;
   INSERT INTO "ProductModel"(name,category,tracking) VALUES(trim(p->>'name'),nullif(trim(p->>'category'),''),method) RETURNING "ProductModel".id INTO id;
-  INSERT INTO "ModelVariant"("modelId",name,barcode,"retailPrice") VALUES(id,trim(p->>'name'),nullif(trim(p->>'barcode'),''),(p->>'price')::numeric) RETURNING "ModelVariant".id INTO id;
+  INSERT INTO "ModelVariant"("modelId",name,barcode,"retailPrice","awaitingApproval") VALUES(id,trim(p->>'name'),nullif(trim(p->>'barcode'),''),(p->>'price')::numeric,queued) RETURNING "ModelVariant".id INTO id;
+  IF queued THEN PERFORM wf_task(p_store,'approve-variant-'||id,'Подтвердить новый товар',jsonb_build_object('variantId',id)); END IF;
  END CASE;
  result:=coalesce(result,jsonb_build_object('id',id));
  INSERT INTO "WorkflowRequest"(id,"storeId","userId",action,digest,result) VALUES(p_request,p_store,actor,p_action,fingerprint,result);

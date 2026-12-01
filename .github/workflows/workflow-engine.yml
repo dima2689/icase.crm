@@ -56,3 +56,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/workstation-qa"
           "$RUNNER_TEMP/workstation-qa/bin/pip" install playwright==1.55.0
           TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
+          "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_reconciliation.py

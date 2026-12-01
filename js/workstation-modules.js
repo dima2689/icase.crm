@@ -59,12 +59,21 @@
     W.drawer(u.name,`<dl class="wf-dl"><dt>IMEI / серийный номер</dt><dd>${esc(u.code)}</dd><dt>Состояние</dt><dd>${W.badge(u.state)}</dd>
     <dt>АКБ</dt><dd>${u.battery==null?"—":u.battery+"%"}</dd><dt>Комплект</dt><dd>${esc(u.kit?.join(", ")||"—")}</dd>
     ${u.source?"<dt>От кого принят</dt><dd>"+esc(u.source)+"</dd>":""}${u.cost!=null?"<dt>Закупка</dt><dd>"+money(u.cost)+"</dd>":""}</dl>`+
-    (u.history.length?tables(["Дата","Документ"],u.history.map(x=>[dateDisplay(x.at),(docLabels[x.kind]||x.kind)+" "+x.number])):"")+button("Термоэтикетка","wfPrintUnit",id));
+    (u.history.length?tables(["Дата","Документ"],u.history.map(x=>[dateDisplay(x.at),(docLabels[x.kind]||x.kind)+" "+x.number])):"")+button("Термоэтикетка","wfPrintUnit",id)+(storeRole("OWNER","MANAGER")?button("Цена экземпляра","wfPriceUnit",id):""));
   };
-  ACT.wfPrintUnit=id=>{const u=W.data("units",{id:expand,offset:unitsPage}).value?.find(v=>v.id===id);const v=stockList().value?.find(x=>x.id===expand);if(u&&v)productLabel({...v,code:u.code})};
-  ACT.wfProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(!v)return;W.drawer(v.name,`<dl class="wf-dl"><dt>Категория</dt><dd>${esc(v.category||"Без категории")}</dd><dt>Артикул</dt><dd>${esc(v.sku||"—")}</dd><dt>Штрихкод</dt><dd>${esc(v.barcode||"—")}</dd><dt>Цена</dt><dd>${money(v.retailPrice)}</dd></dl>`+button("Термоэтикетка","wfPrintProduct",id)+
+  ACT.wfPrintUnit=id=>{const u=W.data("units",{id:expand,offset:unitsPage}).value?.find(v=>v.id===id);const v=stockList().value?.find(x=>x.id===expand);if(u&&v)productLabel({...v,code:u.code,retailPrice:u.retailPriceRub??v.retailPrice})};
+  ACT.wfProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(!v)return;W.drawer(v.name,`<dl class="wf-dl"><dt>Категория</dt><dd>${esc(v.category||"Без категории")}</dd><dt>Артикул</dt><dd>${esc(v.sku||"—")}</dd><dt>Штрихкод</dt><dd>${esc(v.barcode||"—")}</dd><dt>Цена</dt><dd>${money(v.retailPrice)}</dd></dl>`+button("Термоэтикетка","wfPrintProduct",id)+(storeRole("OWNER","MANAGER")?button("Цена каталога","wfPriceProduct",id):"")+
       (manageStock()&&["BATCH_FIFO","CONSUMABLE_SHEET"].includes(v.tracking)?button("Пересчитать остаток","wfCount",id)+button("Списать","wfWriteOff",id):""))};
   ACT.wfPrintProduct=id=>{const v=stockList().value?.find(x=>x.id===id);if(v)productLabel(v)};
+  function editPrice(name,current,identity,serial){
+    W.drawer(name,'<form id="wfPrice">'+field(serial?"Цена экземпляра, ₽":"Цена каталога для всех точек, ₽",`<input type="number" name="price" min="0" step=".01" ${serial?"":"required"} value="${esc(current??"")}" placeholder="Цена модели">`)+field("Основание переоценки",'<input name="reason" required>')+footer("Сохранить цену")+'</form>');
+    const req=crypto.randomUUID();W.form(document.querySelector("#wfPrice"),async data=>{
+      await W.command("set_price",{...identity,expected:current,price:data.get("price")===""?null:Number(data.get("price")),reason:data.get("reason")},req);
+      App.closeModal();W.refresh();App.toast("Цена обновлена");
+    });
+  }
+  ACT.wfPriceUnit=async id=>{const u=await W.read("unit",{id});editPrice(u.name,u.unitPrice,{serialId:id},true)};
+  ACT.wfPriceProduct=async id=>{const [v]=await W.read("catalog",{id});editPrice(v.name,v.retailPrice,{variantId:id},false)};
   async function adjust(id,counting){
     const item=stockList().value?.find(v=>v.id===id);if(!item)return;
     const {quantity}=await W.read("countBalance",{id});
@@ -80,6 +89,13 @@
     });
   }
   ACT.wfCount=id=>adjust(id,true);ACT.wfWriteOff=id=>adjust(id,false);
+  ACT.wfPendingVariants=async()=>{
+    const rows=await W.read("pendingVariants");W.drawer("Подтверждение товаров",rows.length?rows.map(v=>button(v.name,"wfReviewVariant",v.id)).join(""):W.empty("Все товары подтверждены"));
+  };
+  ACT.wfReviewVariant=async id=>{
+    const [v]=await W.read("catalog",{id});W.drawer(v.name,`<form id="wfApproveVariant"><p>${esc(v.barcode||v.sku||"")} · ${money(v.retailPrice)}</p>${footer("Разрешить продажу")}</form>`);
+    const req=crypto.randomUUID();W.form(document.querySelector("#wfApproveVariant"),async()=>{await W.command("approve_variant",{id},req);App.closeModal();W.refresh()});
+  };
   function folders(){
     const prefix=folder?folder+"/":"";
     const children=[...new Set(W.context.categories.filter(c=>c.startsWith(prefix)).map(c=>c.slice(prefix.length).split("/")[0]).filter(Boolean))];
@@ -90,7 +106,7 @@
   W.wrap("stock",{render(){
     const toolbar=`<div class="wf-toolbar"><input id="wfStockQ" type="search" placeholder="Название, артикул, штрихкод" aria-label="Поиск по каталогу" value="${esc(stockQ)}">${tabs([["goods","Товары"],["folders","Категории"]],stockMode,"wfStockMode")}<button class="btn wf-icon" data-act="wfStockFilters" aria-label="Фильтры каталога">${App.ico("filter")||"≡"}</button></div>`;
     return `<div class="wf-screen">${toolbar}${stockMode==="folders"?folders():W.content(stockList(),rows=>rows.length?`<div class="wf-stock-list"><div class="wf-stock-head"><span>Товар</span><span>Остаток</span><span>Цена</span></div>${rows.slice(0,50).map(v=>`<div class="wf-stock-row"><button data-act="${v.tracking==="SERIALIZED"?"wfExpand":"wfProduct"}" data-id="${v.id}" ${v.tracking==="SERIALIZED"?'aria-expanded="'+(expand===v.id)+'"':""}><span><b>${v.tracking==="SERIALIZED"?(expand===v.id?"▾ ":"▸ "):""}${esc(v.name)}</b><small>${esc([v.category,v.sku,v.barcode].filter(Boolean).join(" · "))}</small></span><span class="wf-count" data-empty="${v.available===0}">${v.available===null?"Услуга":W.fmt(v.available)+" шт."}</span><strong>${money(v.retailPrice)}</strong></button>${expand===v.id?serialRows(v.id):""}</div>`).join("")}</div>${W.paging(rows,stockPage,"wfStockPage")}`:W.empty("Товары не найдены","wfStockReset","Сбросить фильтры"))}</div>`;
-  },actions:()=>manageStock()?button("+ Приёмка","wfReceive"):"",after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
   let repairQ="",repairStatus="",repairPage=0;
   const repairList=()=>W.data("repairs",{q:repairQ,state:repairStatus,offset:repairPage});
   ACT.wfRepairState=k=>{repairStatus=k;repairPage=0;App.schedule()};
@@ -140,6 +156,21 @@
   ACT.wfShowQa=()=>{exclude=false;App.schedule()};
   for(const view of ["dashboard","finance","analytics","reports"])W.wrap(view,{render:finance,after(){const check=document.querySelector("#wfExclude");check.onchange=()=>{exclude=check.checked;App.schedule()};
     for(const id of ["wfFrom","wfTo"]){const el=document.getElementById(id);if(el)el.onchange=refreshDates}}});
+  let taskPage=0;
+  ACT.wfTaskPage=v=>{taskPage=Number(v);App.schedule()};
+  ACT.wfTask=async id=>{
+    const t=W.data("tasks",{offset:taskPage}).value?.find(row=>row.id===id);if(!t)return;
+    if(t.key.startsWith("approve-variant-"))return ACT.wfReviewVariant(t.detail.variantId);
+    const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];
+    W.drawer(t.title,(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
+      '<form id="wfTaskDone">'+footer("Отметить выполненной")+'</form>');
+    const req=crypto.randomUUID();W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
+  };
+  const legacyTasks=App.VIEWS.tasks;
+  if(legacyTasks)W.wrap("tasks",{actions:()=>legacyTasks.actions?.()||"",after:()=>legacyTasks.after?.(),render:()=>{
+    const added=W.content(W.data("tasks",{offset:taskPage}),rows=>rows.length?`<section class="wf-panel"><h2>Задачи по документам</h2>${rows.slice(0,50).map(t=>button(t.title,"wfTask",t.id)).join("")}${W.paging(rows,taskPage,"wfTaskPage")}</section>`:"");
+    return added+legacyTasks.render.call(legacyTasks);
+  }});
   let salesPage=0,docsPage=0;
   ACT.wfSalesPage=v=>{salesPage=+v;App.schedule()};ACT.wfDocsPage=v=>{docsPage=+v;App.schedule()};
   ACT.wfBatchLabels=async id=>printLabels(await W.read("batchLabels",{id}));

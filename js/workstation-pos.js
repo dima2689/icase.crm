@@ -29,10 +29,11 @@
   const pickRows=()=>W.data("catalog",{q:query,category,offset});
   function addVariant(v,code=""){
     if(!v)throw Error("Товар не найден");
+    if(v.awaitingApproval)throw Error("Товар ожидает подтверждения управляющего");
     if(v.tracking==="SERIALIZED"&&!code)return ACT.wfPickUnit(v.id);
     if(v.available!==null&&Number(v.available)<=0)throw Error("Нет свободного остатка");
     add({key:code||v.id,name:v.name,price:Number(v.retailPrice),bulk:v.tracking!=="SERIALIZED",available:v.available??Number.MAX_SAFE_INTEGER,
-      payload:{kind:"SALE_ITEM",variantId:v.id,...(code?{code}:{})}});
+      payload:{kind:"SALE_ITEM",variantId:v.id,expectedPriceRub:Number(v.retailPrice),...(code?{code}:{})}});
   }
   ACT.wfAdd=async id=>{
     const hit=pickRows().value?.find(v=>v.id===id)||(await W.read("catalog",{id}))[0];return addVariant(hit);
@@ -47,7 +48,7 @@
   async function selectUnit(id,code){
     const hit=await W.lookup(code);
     if(!hit?.result?.canSell||hit.result.variantId!==id)throw Error("Этот экземпляр недоступен или относится к другой модели");
-    const rows=await W.read("catalog",{id});addVariant(rows[0],code);App.closeModal();
+    await selectScanned(id,code,hit.result.serialId);App.closeModal();
   }
   ACT.wfUnitTyped=id=>selectUnit(id,document.querySelector("#wfUnitCode").value.trim());
   ACT.wfUnitChoice=value=>{const i=value.indexOf("|");return selectUnit(value.slice(0,i),value.slice(i+1))};
@@ -80,14 +81,17 @@
     const r=hit.result;
     if(hit.kind==="serial"){
       if(!r.canSell)throw Error([W.stateLabel[r.state]||r.state,r.store].filter(Boolean).join(" · "));
-      await selectScanned(r.variantId,code);
+      await selectScanned(r.variantId,code,r.serialId);
     }else if(hit.kind==="repair"||hit.kind==="order")await attachDocument(hit.kind,r,code);
     else if(hit.kind==="customer")await setClient(await W.read("customer",{id:r.customerId}));
     else if(r.length===1){const v=(await W.read("catalog",{id:r[0].id}))[0];await addVariant(v)}
     else{query=code;offset=0;App.schedule();return}
     query="";offset=0;App.schedule();
   }
-  async function selectScanned(id,code){const v=(await W.read("catalog",{id}))[0];addVariant(v,code.toUpperCase())}
+  async function selectScanned(id,code,serialId){
+    const [catalog,unit]=await Promise.all([W.read("catalog",{id}),W.read("unit",{id:serialId})]);
+    addVariant({...catalog[0],retailPrice:unit.price},code.toUpperCase());
+  }
   async function setClient(client){
     if(!client)throw Error("Клиент с таким телефоном не найден");
     if(locked())throw Error("Чек уже отправлен");
