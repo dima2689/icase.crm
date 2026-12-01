@@ -74,6 +74,7 @@ jobs:
           docker exec supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "insert into icase_next.\"Store\" (name) values ('Проверка резервной копии')"
           sudo mkdir -p "$SB_DIR/volumes/storage"
           printf '%s\n' 'storage restore fixture' | sudo tee "$SB_DIR/volumes/storage/icase-restore-fixture.txt" >/dev/null
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-before.fingerprint"
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
@@ -87,11 +88,15 @@ jobs:
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from icase_next.\"Store\" where name='Проверка резервной копии'")" = 1
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='icase_workflow_upload' and cmd='INSERT'")" = 1
           test "$(sudo cat "$SB_DIR/volumes/storage/icase-restore-fixture.txt")" = 'storage restore fixture'
-          tests/ci-run.sh compare2 db/tests/compare.sh
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-restored.fingerprint"
+          diff -u "$RUNNER_TEMP/icase-before.fingerprint" "$RUNNER_TEMP/icase-restored.fingerprint"
           tests/ci-run.sh health deploy/healthcheck.sh --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
       - name: Повторная выкладка поверх (идемпотентность)
-        run: ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci && tests/ci-run.sh compare3 db/tests/compare.sh
+        run: |
+          ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-redeployed.fingerprint"
+          diff -u "$RUNNER_TEMP/icase-before.fingerprint" "$RUNNER_TEMP/icase-redeployed.fingerprint"
       - name: Логи при ошибке
         if: failure()
         run: |
