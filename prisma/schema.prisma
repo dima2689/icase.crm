@@ -1,0 +1,772 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Добавляемые события. Изменение, удаление и очистка блокируются на уровне PostgreSQL.
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  userId     String?  @db.Uuid
+  storeId    String?  @db.Uuid
+  recordedAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  ip         String?  @db.Inet
+  entity     String
+  entityId   String
+  action     String
+  reason     String?
+  beforeData Json?
+  afterData  Json?
+  requestId  String?  @db.Uuid
+  Store      Store?   @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User       User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([entity, entityId, recordedAt], map: "audit_lookup")
+}
+
+/// Партия. Частичный индекс по складу, варианту, дате и UUID упорядочивает выборку FIFO.
+model BatchStock {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  variantId     String          @db.Uuid
+  warehouseId   String          @db.Uuid
+  receiveId     String          @db.Uuid
+  receivedAt    DateTime        @db.Timestamptz(6)
+  receivedQty   Decimal         @db.Decimal(14, 3)
+  remaining     Decimal         @db.Decimal(14, 3)
+  sourceAmount  Decimal         @db.Decimal(18, 6)
+  currency      Currency
+  exchangeRate  Decimal         @db.Decimal(18, 8)
+  unitCostRub   Decimal         @db.Decimal(18, 6)
+  StockDocument StockDocument   @relation(fields: [receiveId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant  ModelVariant    @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse  SubWarehouse    @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockMovement StockMovement[]
+
+  @@unique([id, variantId])
+}
+
+model CashShift {
+  id                            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId                       String    @db.Uuid
+  openedBy                      String    @db.Uuid
+  openedAt                      DateTime  @default(now()) @db.Timestamptz(6)
+  closedBy                      String?   @db.Uuid
+  closedAt                      DateTime? @db.Timestamptz(6)
+  openingCash                   Decimal   @default(0) @db.Decimal(16, 2)
+  User_CashShift_closedByToUser User?     @relation("CashShift_closedByToUser", fields: [closedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_CashShift_openedByToUser User      @relation("CashShift_openedByToUser", fields: [openedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store                         Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Receipt                       Receipt[]
+
+  @@unique([id, storeId])
+}
+
+/// Расход материала с основанием, сотрудником и причиной брака.
+model ConsumableLog {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  movementId    String        @unique @db.Uuid
+  receiptLineId String?       @db.Uuid
+  repairLineId  String?       @db.Uuid
+  spoiled       Boolean       @default(false)
+  reason        String?
+  userId        String        @db.Uuid
+  StockMovement StockMovement @relation(fields: [movementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem   ReceiptItem?  @relation(fields: [receiptLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairLine    RepairLine?   @relation(fields: [repairLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User          User          @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Клиент. Уникальный нормализованный телефон используется при поиске и привязке чека.
+model Customer {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String
+  phone             String?             @unique @db.VarChar(12)
+  discountPct       Decimal             @default(0) @db.Decimal(5, 2)
+  CustomerOrder     CustomerOrder[]
+  ProductSerialItem ProductSerialItem[]
+  Receipt           Receipt[]
+  RepairOrder       RepairOrder[]
+  TradeInChecklist  TradeInChecklist[]
+}
+
+model CustomerOrder {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number      String        @unique
+  storeId     String        @db.Uuid
+  customerId  String?       @db.Uuid
+  kind        OrderKind
+  state       OrderState
+  Customer    Customer?     @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store       Store         @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  OrderLine   OrderLine[]
+  ReceiptItem ReceiptItem[]
+
+  @@index([storeId, state], map: "order_in_store")
+}
+
+/// Передача между кошельками с раздельной фиксацией сдачи и подтверждения.
+model Encashment {
+  id                                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sourceWalletId                           String                @db.Uuid
+  targetWalletId                           String                @db.Uuid
+  offeredBy                                String                @db.Uuid
+  confirmedBy                              String?               @db.Uuid
+  amount                                   Decimal               @db.Decimal(16, 2)
+  state                                    SettlementState       @default(PENDING)
+  offeredAt                                DateTime              @default(now()) @db.Timestamptz(6)
+  confirmedAt                              DateTime?             @db.Timestamptz(6)
+  transactionId                            String?               @unique @db.Uuid
+  User_Encashment_confirmedByToUser        User?                 @relation("Encashment_confirmedByToUser", fields: [confirmedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_Encashment_offeredByToUser          User                  @relation("Encashment_offeredByToUser", fields: [offeredBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Wallet_Encashment_sourceWalletIdToWallet Wallet                @relation("Encashment_sourceWalletIdToWallet", fields: [sourceWalletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Wallet_Encashment_targetWalletIdToWallet Wallet                @relation("Encashment_targetWalletIdToWallet", fields: [targetWalletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  FinancialTransaction                     FinancialTransaction? @relation(fields: [transactionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Основание денежных проводок. Сторно ссылается на исходную транзакцию.
+model FinancialTransaction {
+  id                         String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind                       LedgerKind
+  receiptId                  String?               @db.Uuid
+  documentId                 String?               @db.Uuid
+  paymentId                  String?               @db.Uuid
+  userId                     String                @db.Uuid
+  postedAt                   DateTime              @default(now()) @db.Timestamptz(6)
+  reversesId                 String?               @unique @db.Uuid
+  reason                     String?
+  ip                         String?               @db.Inet
+  Encashment                 Encashment?
+  StockDocument              StockDocument?        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  PaymentSplit               PaymentSplit?         @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Receipt                    Receipt?              @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  FinancialTransaction       FinancialTransaction? @relation("FinancialTransactionToFinancialTransaction", fields: [reversesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_FinancialTransaction FinancialTransaction? @relation("FinancialTransactionToFinancialTransaction")
+  User                       User                  @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  LedgerEntry                LedgerEntry[]
+
+  @@index([receiptId], map: "transaction_receipt")
+}
+
+/// Движение в валюте кошелька с денежной оценкой в рублях на момент операции.
+model LedgerEntry {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transactionId        String               @db.Uuid
+  walletId             String               @db.Uuid
+  amount               Decimal              @db.Decimal(18, 6)
+  exchangeRate         Decimal              @db.Decimal(18, 8)
+  amountRub            Decimal              @db.Decimal(16, 2)
+  FinancialTransaction FinancialTransaction @relation(fields: [transactionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Wallet               Wallet               @relation(fields: [walletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([walletId, transactionId], map: "wallet_ledger")
+}
+
+/// Конкретная конфигурация товара для поиска по штрихкоду и артикулу.
+model ModelVariant {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  modelId           String              @db.Uuid
+  name              String
+  sku               String?
+  barcode           String?             @unique
+  memory            String?
+  color             String?
+  attributes        Json                @default("{}")
+  retailPrice       Decimal             @db.Decimal(16, 2)
+  minStockThreshold Decimal             @default(0) @db.Decimal(14, 3)
+  active            Boolean             @default(true)
+  BatchStock        BatchStock[]
+  ProductModel      ProductModel        @relation(fields: [modelId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  OrderLine         OrderLine[]
+  ProductSerialItem ProductSerialItem[]
+  ReceiptItem       ReceiptItem[]
+  RepairLine        RepairLine[]
+  StockMovement     StockMovement[]
+  StocktakeLine     StocktakeLine[]
+
+  @@index([modelId], map: "model_variants")
+  @@index([sku], map: "variant_sku")
+}
+
+model OrderLine {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId           String             @db.Uuid
+  variantId         String             @db.Uuid
+  serialId          String?            @db.Uuid
+  quantity          Decimal            @db.Decimal(14, 3)
+  priceRub          Decimal            @db.Decimal(16, 2)
+  CustomerOrder     CustomerOrder      @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Часть расчёта одним способом. Отрицательная сумма означает выплату клиенту.
+model PaymentSplit {
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  receiptId            String                 @db.Uuid
+  method               PaymentMethod
+  walletId             String?                @db.Uuid
+  amountRub            Decimal                @db.Decimal(16, 2)
+  feeRub               Decimal                @default(0) @db.Decimal(16, 2)
+  reference            String?
+  FinancialTransaction FinancialTransaction[]
+  Receipt              Receipt                @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Wallet               Wallet?                @relation(fields: [walletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([receiptId], map: "payment_receipt")
+}
+
+/// Модель номенклатуры. Tracking определяет способ учёта вариантов.
+model ProductModel {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  brand        String?
+  category     String?
+  tracking     Tracking
+  isTest       Boolean        @default(false)
+  ModelVariant ModelVariant[]
+}
+
+/// Экземпляр устройства с индивидуальной себестоимостью, состоянием и происхождением.
+model ProductSerialItem {
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  variantId        String             @db.Uuid
+  warehouseId      String?            @db.Uuid
+  supplierId       String?            @db.Uuid
+  sourceCustomerId String?            @db.Uuid
+  state            SerialState
+  condition        ItemCondition
+  regionSim        SimKind            @default(NA)
+  plugType         PlugKind           @default(NA)
+  batteryHealth    Int?               @db.SmallInt
+  completeness     String[]           @default([])
+  photos           String[]           @default([])
+  purchasePriceRub Decimal            @db.Decimal(16, 2)
+  sourceCurrency   Currency           @default(RUB)
+  sourceAmount     Decimal            @db.Decimal(18, 6)
+  exchangeRate     Decimal            @db.Decimal(18, 8)
+  receivedAt       DateTime           @default(now()) @db.Timestamptz(6)
+  OrderLine        OrderLine[]
+  Customer         Customer?          @relation(fields: [sourceCustomerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Supplier         Supplier?          @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant     ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse     SubWarehouse?      @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem      ReceiptItem[]
+  RepairOrder      RepairOrder[]
+  SerialIdentifier SerialIdentifier[]
+  StockMovement    StockMovement[]
+  StocktakeLine    StocktakeLine[]
+  TradeInChecklist TradeInChecklist[]
+
+  @@unique([id, variantId])
+  @@index([warehouseId, variantId, state], map: "serial_stock")
+  @@index([supplierId, receivedAt], map: "serial_supplier")
+}
+
+/// Заголовок чека. Проведение сверяет сумму строк с распределением оплат.
+model Receipt {
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestKey           String                 @unique @db.Uuid
+  requestHash          String
+  storeId              String                 @db.Uuid
+  shiftId              String                 @db.Uuid
+  number               String
+  cashierId            String                 @db.Uuid
+  customerId           String?                @db.Uuid
+  kind                 ReceiptKind
+  state                DocState               @default(DRAFT)
+  total                Decimal                @db.Decimal(16, 2)
+  createdAt            DateTime               @default(now()) @db.Timestamptz(6)
+  reversesId           String?                @db.Uuid
+  reason               String?
+  FinancialTransaction FinancialTransaction[]
+  PaymentSplit         PaymentSplit[]
+  User                 User                   @relation(fields: [cashierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Customer             Customer?              @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Receipt              Receipt?               @relation("ReceiptToReceipt", fields: [reversesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_Receipt        Receipt[]              @relation("ReceiptToReceipt")
+  CashShift            CashShift              @relation(fields: [shiftId, storeId], references: [id, storeId], onDelete: NoAction, onUpdate: NoAction)
+  Store                Store                  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem          ReceiptItem[]
+
+  @@unique([storeId, number])
+  @@index([customerId, createdAt], map: "customer_receipts")
+}
+
+/// Строка чека с исполнителем, себестоимостью и ссылкой на основание.
+model ReceiptItem {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  receiptId         String             @db.Uuid
+  position          Int
+  kind              ReceiptLineKind
+  name              String
+  executorId        String             @db.Uuid
+  variantId         String?            @db.Uuid
+  serialId          String?            @db.Uuid
+  repairId          String?            @db.Uuid
+  orderId           String?            @db.Uuid
+  tradeInId         String?            @db.Uuid
+  quantity          Decimal            @db.Decimal(14, 3)
+  unitPriceRub      Decimal            @db.Decimal(16, 2)
+  discountRub       Decimal            @default(0) @db.Decimal(16, 2)
+  prepaidRub        Decimal            @default(0) @db.Decimal(16, 2)
+  netRub            Decimal            @db.Decimal(16, 2)
+  costRub           Decimal            @default(0) @db.Decimal(16, 2)
+  comment           String?
+  originalLineId    String?            @db.Uuid
+  ConsumableLog     ConsumableLog[]
+  User              User               @relation(fields: [executorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  CustomerOrder     CustomerOrder?     @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem       ReceiptItem?       @relation("ReceiptItemToReceiptItem", fields: [originalLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_ReceiptItem ReceiptItem[]      @relation("ReceiptItemToReceiptItem")
+  Receipt           Receipt            @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairOrder       RepairOrder?       @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  TradeInChecklist  TradeInChecklist?  @relation(fields: [tradeInId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant      ModelVariant?      @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockMovement     StockMovement[]
+
+  @@unique([receiptId, position])
+  @@index([executorId, receiptId], map: "receipt_executor")
+}
+
+model RepairLine {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairId      String          @db.Uuid
+  variantId     String?         @db.Uuid
+  executorId    String?         @db.Uuid
+  name          String
+  quantity      Decimal         @db.Decimal(14, 3)
+  priceRub      Decimal         @db.Decimal(16, 2)
+  ConsumableLog ConsumableLog[]
+  User          User?           @relation(fields: [executorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairOrder   RepairOrder     @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant  ModelVariant?   @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockMovement StockMovement[]
+}
+
+/// Заказ ремонта с исторической привязкой к клиенту, устройству, точке и мастеру.
+model RepairOrder {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number            String             @unique
+  storeId           String             @db.Uuid
+  customerId        String             @db.Uuid
+  serialId          String?            @db.Uuid
+  device            String
+  deviceCode        String?
+  problem           String
+  status            RepairState
+  masterId          String?            @db.Uuid
+  estimateRub       Decimal?           @db.Decimal(16, 2)
+  approvedRub       Decimal?           @db.Decimal(16, 2)
+  finalRub          Decimal?           @db.Decimal(16, 2)
+  approvedAt        DateTime?          @db.Timestamptz(6)
+  approvalIp        String?            @db.Inet
+  readyAt           DateTime?          @db.Timestamptz(6)
+  closedAt          DateTime?          @db.Timestamptz(6)
+  intakeChecklist   Json               @default("{}")
+  issueChecklist    Json               @default("{}")
+  ReceiptItem       ReceiptItem[]
+  RepairLine        RepairLine[]
+  Customer          Customer           @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User              User?              @relation(fields: [masterId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem ProductSerialItem? @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store             Store              @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([customerId], map: "repair_customer")
+  @@index([deviceCode], map: "repair_device_code")
+  @@index([storeId, status], map: "repair_queue")
+}
+
+/// Разрешение роли для последующей серверной проверки операций.
+model RolePermission {
+  role       Role
+  permission String
+
+  @@id([role, permission])
+}
+
+/// Общий уникальный индекс кодов IMEI, IMEI2 и серийных номеров.
+model SerialIdentifier {
+  value             String            @id
+  serialId          String            @db.Uuid
+  kind              IdentifierKind
+  ProductSerialItem ProductSerialItem @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([serialId, kind])
+}
+
+model StockDocument {
+  id                                              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId                                         String                 @db.Uuid
+  number                                          String
+  kind                                            StockDocKind
+  state                                           DocState               @default(DRAFT)
+  fromId                                          String?                @db.Uuid
+  toId                                            String?                @db.Uuid
+  supplierId                                      String?                @db.Uuid
+  invoice                                         String?
+  invoiceTotalRub                                 Decimal?               @db.Decimal(16, 2)
+  deliveryRub                                     Decimal                @default(0) @db.Decimal(16, 2)
+  createdBy                                       String                 @db.Uuid
+  createdAt                                       DateTime               @default(now()) @db.Timestamptz(6)
+  postedAt                                        DateTime?              @db.Timestamptz(6)
+  reversesId                                      String?                @unique @db.Uuid
+  reason                                          String?
+  BatchStock                                      BatchStock[]
+  FinancialTransaction                            FinancialTransaction[]
+  User                                            User                   @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse_StockDocument_fromIdToSubWarehouse SubWarehouse?          @relation("StockDocument_fromIdToSubWarehouse", fields: [fromId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockDocument                                   StockDocument?         @relation("StockDocumentToStockDocument", fields: [reversesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_StockDocument                             StockDocument?         @relation("StockDocumentToStockDocument")
+  Store                                           Store                  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Supplier                                        Supplier?              @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse_StockDocument_toIdToSubWarehouse   SubWarehouse?          @relation("StockDocument_toIdToSubWarehouse", fields: [toId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockMovement                                   StockMovement[]
+  Stocktake                                       Stocktake?
+
+  @@unique([storeId, number])
+}
+
+/// Количественное движение по складу с идентичностью партии или серийного экземпляра.
+model StockMovement {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentId        String             @db.Uuid
+  warehouseId       String             @db.Uuid
+  variantId         String             @db.Uuid
+  serialId          String?            @db.Uuid
+  batchId           String?            @db.Uuid
+  receiptLineId     String?            @db.Uuid
+  repairLineId      String?            @db.Uuid
+  quantity          Decimal            @db.Decimal(14, 3)
+  costRub           Decimal            @db.Decimal(16, 2)
+  createdAt         DateTime           @default(now()) @db.Timestamptz(6)
+  ConsumableLog     ConsumableLog?
+  BatchStock        BatchStock?        @relation(fields: [batchId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  StockDocument     StockDocument      @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiptItem       ReceiptItem?       @relation(fields: [receiptLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RepairLine        RepairLine?        @relation(fields: [repairLineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse      SubWarehouse       @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([documentId], map: "movements_by_document")
+  @@index([variantId, warehouseId, createdAt], map: "movements_by_variant")
+}
+
+/// Пересчёт одного склада. Расхождения связываются с документом движения.
+model Stocktake {
+  id                             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  warehouseId                    String          @db.Uuid
+  startedBy                      String          @db.Uuid
+  startedAt                      DateTime        @default(now()) @db.Timestamptz(6)
+  closedBy                       String?         @db.Uuid
+  closedAt                       DateTime?       @db.Timestamptz(6)
+  documentId                     String?         @unique @db.Uuid
+  User_Stocktake_closedByToUser  User?           @relation("Stocktake_closedByToUser", fields: [closedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockDocument                  StockDocument?  @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_Stocktake_startedByToUser User            @relation("Stocktake_startedByToUser", fields: [startedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubWarehouse                   SubWarehouse    @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StocktakeLine                  StocktakeLine[]
+}
+
+model StocktakeLine {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  stocktakeId       String             @db.Uuid
+  variantId         String             @db.Uuid
+  serialId          String?            @db.Uuid
+  expected          Decimal            @db.Decimal(14, 3)
+  counted           Decimal?           @db.Decimal(14, 3)
+  ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  Stocktake         Stocktake          @relation(fields: [stocktakeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
+model Store {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String          @unique
+  timeZone      String          @default("Europe/Moscow")
+  isTest        Boolean         @default(false)
+  active        Boolean         @default(true)
+  AuditLog      AuditLog[]
+  CashShift     CashShift[]
+  CustomerOrder CustomerOrder[]
+  Receipt       Receipt[]
+  RepairOrder   RepairOrder[]
+  StockDocument StockDocument[]
+  StoreRole     StoreRole[]
+  SubWarehouse  SubWarehouse[]
+  Wallet        Wallet[]
+}
+
+/// Назначение роли сотруднику в конкретной точке.
+model StoreRole {
+  userId  String @db.Uuid
+  storeId String @db.Uuid
+  role    Role
+  Store   Store  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User    User   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([userId, storeId, role])
+}
+
+/// Логический склад точки. Назначение уникально в пределах точки.
+model SubWarehouse {
+  id                                               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId                                          String              @db.Uuid
+  kind                                             WarehouseKind
+  BatchStock                                       BatchStock[]
+  ProductSerialItem                                ProductSerialItem[]
+  StockDocument_StockDocument_fromIdToSubWarehouse StockDocument[]     @relation("StockDocument_fromIdToSubWarehouse")
+  StockDocument_StockDocument_toIdToSubWarehouse   StockDocument[]     @relation("StockDocument_toIdToSubWarehouse")
+  StockMovement                                    StockMovement[]
+  Stocktake                                        Stocktake[]
+  Store                                            Store               @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([id, storeId])
+  @@unique([storeId, kind])
+}
+
+model Supplier {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String
+  active            Boolean             @default(true)
+  ProductSerialItem ProductSerialItem[]
+  StockDocument     StockDocument[]
+}
+
+/// Состояние и комплект выкупаемого экземпляра, результаты проверок и обоснование цены.
+model TradeInChecklist {
+  id                                      String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  serialId                                String            @db.Uuid
+  customerId                              String            @db.Uuid
+  inspectedBy                             String            @db.Uuid
+  accountRemoved                          Boolean
+  deviceUnlocked                          Boolean
+  diagnosticAnswers                       Json
+  photos                                  String[]          @default([])
+  baseRub                                 Decimal           @db.Decimal(16, 2)
+  deductions                              Json
+  offerRub                                Decimal           @db.Decimal(16, 2)
+  approvedBy                              String?           @db.Uuid
+  signedDocumentRef                       String?
+  ReceiptItem                             ReceiptItem[]
+  User_TradeInChecklist_approvedByToUser  User?             @relation("TradeInChecklist_approvedByToUser", fields: [approvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Customer                                Customer          @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_TradeInChecklist_inspectedByToUser User              @relation("TradeInChecklist_inspectedByToUser", fields: [inspectedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductSerialItem                       ProductSerialItem @relation(fields: [serialId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Сотрудник. UUID сохраняется при связывании с действующей учётной записью.
+model User {
+  id                                                  String                 @id @db.Uuid
+  name                                                String
+  phone                                               String?
+  active                                              Boolean                @default(true)
+  AuditLog                                            AuditLog[]
+  CashShift_CashShift_closedByToUser                  CashShift[]            @relation("CashShift_closedByToUser")
+  CashShift_CashShift_openedByToUser                  CashShift[]            @relation("CashShift_openedByToUser")
+  ConsumableLog                                       ConsumableLog[]
+  Encashment_Encashment_confirmedByToUser             Encashment[]           @relation("Encashment_confirmedByToUser")
+  Encashment_Encashment_offeredByToUser               Encashment[]           @relation("Encashment_offeredByToUser")
+  FinancialTransaction                                FinancialTransaction[]
+  Receipt                                             Receipt[]
+  ReceiptItem                                         ReceiptItem[]
+  RepairLine                                          RepairLine[]
+  RepairOrder                                         RepairOrder[]
+  StockDocument                                       StockDocument[]
+  Stocktake_Stocktake_closedByToUser                  Stocktake[]            @relation("Stocktake_closedByToUser")
+  Stocktake_Stocktake_startedByToUser                 Stocktake[]            @relation("Stocktake_startedByToUser")
+  StoreRole                                           StoreRole[]
+  TradeInChecklist_TradeInChecklist_approvedByToUser  TradeInChecklist[]     @relation("TradeInChecklist_approvedByToUser")
+  TradeInChecklist_TradeInChecklist_inspectedByToUser TradeInChecklist[]     @relation("TradeInChecklist_inspectedByToUser")
+
+  @@index([phone], map: "user_phone")
+}
+
+/// Денежный счёт с собственной валютой и назначением.
+model Wallet {
+  id                                           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId                                      String?        @db.Uuid
+  name                                         String
+  kind                                         WalletKind
+  currency                                     Currency       @default(RUB)
+  active                                       Boolean        @default(true)
+  Encashment_Encashment_sourceWalletIdToWallet Encashment[]   @relation("Encashment_sourceWalletIdToWallet")
+  Encashment_Encashment_targetWalletIdToWallet Encashment[]   @relation("Encashment_targetWalletIdToWallet")
+  LedgerEntry                                  LedgerEntry[]
+  PaymentSplit                                 PaymentSplit[]
+  Store                                        Store?         @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+enum Currency {
+  RUB
+  USD
+  USDT
+}
+
+enum DocState {
+  DRAFT
+  POSTED
+  REVERSED
+}
+
+enum IdentifierKind {
+  IMEI
+  IMEI2
+  SERIAL
+}
+
+enum ItemCondition {
+  NEW
+  OPEN_BOX
+  USED
+}
+
+enum LedgerKind {
+  REVENUE
+  BUYOUT
+  REFUND
+  EXPENSE
+  TRANSFER
+  PREPAYMENT
+  STORNO
+}
+
+enum OrderKind {
+  PREORDER
+  WEB
+}
+
+enum OrderState {
+  WAITING
+  RESERVED
+  READY
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  ACQUIRING
+  SBP
+  TRANSFER
+  BONUS
+  PREPAID
+  TRADE_IN_OFFSET
+  CREDIT
+}
+
+enum PlugKind {
+  EU
+  UK
+  US
+  NA
+}
+
+enum ReceiptKind {
+  CHECKOUT
+  RETURN
+  STORNO
+}
+
+enum ReceiptLineKind {
+  SALE_ITEM
+  REPAIR_PAYOUT
+  PREORDER_COMPLETE
+  SITE_ORDER_COMPLETE
+  TRADE_IN_BUYOUT
+  PREPAYMENT
+  REFUND
+}
+
+enum RepairState {
+  ACCEPTED
+  DIAGNOSTICS
+  AWAITING_APPROVAL
+  AWAITING_PARTS
+  IN_PROGRESS
+  READY_FOR_PICKUP
+  DELIVERED
+  CANCELLED_WITHOUT_REPAIR
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  SELLER
+  MASTER
+  STOREKEEPER
+}
+
+enum SerialState {
+  ORDERED
+  IN_TRANSIT
+  IN_STOCK_NEW
+  OPEN_BOX
+  RESERVED
+  SOLD
+  RETURNED
+  TRADE_IN_BOUGHT
+  QUARANTINE
+  REFURBISHING
+  IN_STOCK_USED
+  DONOR_SCRAP
+  IN_REPAIR
+  DEFECTIVE
+  WRITTEN_OFF
+  RETURNED_TO_SUPPLIER
+}
+
+enum SettlementState {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+enum SimKind {
+  ESIM
+  NANO_ESIM
+  DUAL_NANO
+  NA
+}
+
+enum StockDocKind {
+  RECEIVE
+  TRANSFER
+  SALE
+  RETURN
+  TRADE_IN
+  ISSUE_PART
+  WRITE_OFF
+  STOCKTAKE
+  STORNO
+}
+
+enum Tracking {
+  SERIALIZED
+  BATCH_FIFO
+  CONSUMABLE_SHEET
+  SERVICE
+}
+
+enum WalletKind {
+  KKT_CASH
+  ACQUIRING
+  SBP
+  SAFE_CASH
+  BANK_ACCOUNT
+  CRYPTO_USD
+}
+
+enum WarehouseKind {
+  SHOWROOM
+  SERVICE_PARTS
+  RESERVED
+  QUARANTINE_USED
+  IN_TRANSIT
+  DEFECT_WARRANTY
+}
