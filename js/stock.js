@@ -64,13 +64,13 @@ function catTree(modal){
     :`<li><div class="ctn${!f.cat?" on":""}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl" data-act="${pick}" data-id="">Все товары</button><small>${base.length}</small></div></li>
     ${App.catChildren("").map(c=>node(c,0)).join("")}
     ${none?`<li><div class="ctn${f.cat==="__none"?" on":""}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl warnc" data-act="${pick}" data-id="__none">Без категории</button><small>${none}</small></div></li>`:""}`;
-  const head=`<div class="ctree-h"><b>Категории</b><span class="row-f nowrap">${S.categories.length>1?`<button type="button" class="btn sm ghost" data-act="catAll" data-id="${modal?"m":""}" title="Раскрыть или свернуть всё">${open.size?"Свернуть":"Раскрыть"}</button>`:""}${ed?`<button type="button" class="btn sm ${edit?"pri":"ghost"}" data-act="catEditToggle">${edit?"Готово":"Настроить"}</button>`:""}</span></div>
+  const head=`<div class="ctree-h">${modal?"":"<b>Категории</b>"}<span class="ctree-actions">${S.categories.length>1?`<button type="button" class="btn sm ghost" data-act="catAll" data-id="${modal?"m":""}" title="Раскрыть или свернуть всё">${open.size?"Свернуть":"Раскрыть"}</button>`:""}${ed?`<button type="button" class="btn sm ${edit?"pri":"ghost"}" data-act="catEditToggle">${edit?"Готово":"Настроить"}</button>`:""}</span></div>
     <input type="search" id="catQ${modal?"M":""}" class="catq" placeholder="Найти категорию" value="${esc(App.ui.catQ||"")}" data-catq="1" aria-label="Найти категорию" autocomplete="off">
     ${edit?`<div class="cedit-h"><button type="button" class="btn sm" data-act="catForm">+ Категория верхнего уровня</button><small class="muted">+ — подкатегория, ✎ — переименовать или переложить, ⇄ — объединить</small></div>`:""}`;
   if(modal)return head+`<ul class="ctree-l">${list}</ul>`;
   return `<aside class="card ctree${edit?" editing":""}" aria-label="Категории">${head}<ul class="ctree-l">${list}</ul>${catManage()}</aside>`}
 function catManage(){const f=App.ui.sf,c=App.cat(f.cat),pick=App.ui.tagPick.size;
-  if(!App.can("settings")&&!(App.can("stock")&&pick))return "";
+  if(!(App.can("settings")&&c)&&!(App.can("stock")&&pick))return "";
   return `<div class="ctree-m">${c?`<small class="muted">${esc(App.catPath(c.id))}</small>`:""}<div class="row-f wrap">
     ${App.can("settings")&&c?`<button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(c.id)}">+ Подкатегория</button><button type="button" class="btn sm ghost" data-act="catForm" data-id="${esc(c.id)}">Изменить</button>`:""}
     ${App.can("stock")&&pick?`<button type="button" class="btn sm pri" data-act="catMoveDlg">Перенести выбранные (${pick})</button>`:""}</div></div>`}
