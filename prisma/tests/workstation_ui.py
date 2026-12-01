@@ -234,6 +234,7 @@ def exercise(page, site):
     bounds=modal.bounding_box()
     assert bounds["x"]>=0 and bounds["x"]+bounds["width"]<=361
     modal.locator("[name=tracking]").select_option("BATCH_FIFO")
+    modal.locator("[name=category]").select_option("Аксессуары/Стёкла")
     modal.locator("button[type=submit]").click()
     expect(page.locator(".wf-stock-row")).to_have_count(1)
     page.locator("[data-act=wfStockMode][data-id=folders]").click()
