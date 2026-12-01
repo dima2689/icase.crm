@@ -330,7 +330,7 @@ window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});
 
 /* ---------- таблицы на телефоне: каждая строка — карточка «подпись: значение» ---------- */
 (function(){
-  const SKIP="table.kv,table.stbl,table.sitbl,table.nostack,table.it,table.tagtbl";
+  const SKIP="table.kv,table.stbl,table.sitbl,table.nostack,table.it";
   App.stackTables=root=>{(root||document).querySelectorAll("table:not([data-st])").forEach(t=>{
     if(t.matches(SKIP)||t.closest("#prv"))return;t.dataset.st="1";
     const hr=t.tHead?t.tHead.rows[0]:(t.rows[0]&&[...t.rows[0].cells].every(c=>c.tagName==="TH")?t.rows[0]:null);

@@ -45,7 +45,10 @@ ACT.tagAdd=id=>{addToQueue([id]);App.ui.tagQ="";App.render()};
 ACT.tagAddFound=()=>{addToQueue(found().map(p=>p.id));App.ui.tagQ="";App.render()};
 ACT.tagDel=i=>{App.ui.tagQueue.splice(+i,1);saveQueue();App.render()};
 ACT.tagClear=()=>{App.ui.tagQueue=[];saveQueue();App.render()};
-ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>q.copies=Math.max(1,qtyHere(p)));saveQueue();App.render()};
+const copyCount=v=>Math.max(0,Math.min(200,Math.floor(num(v))));
+ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>{
+  const qty=copyCount(qtyHere(p));q.copies=p.trackSerial&&q.perUnit!==false?Math.min(qty,1):qty;
+});saveQueue();App.render()};
 ACT.tagOnes=()=>{App.ui.tagQueue.forEach(q=>q.copies=1);saveQueue();App.render()};
 const unitsForTags=(p,q)=>{if(q&&q.unitIds&&q.unitIds.length)return q.unitIds.map(id=>App.byId("units",id)).filter(Boolean);const pt=App.point(),here=pt&&pt.cashWh?App.unitsOf(p.id,{wh:pt.cashWh}):[];return here.length?here:App.unitsOf(p.id)};
 const asUnit=(p,u)=>Object.assign({},p,{uattrs:u.attrs||{},serial:App.unitCode(u),unitBarcode:App.unitCode(u),batteryHealth:u.batteryHealth!=null&&u.batteryHealth!==""?u.batteryHealth:p.batteryHealth,condition:u.condition||p.condition,kit:u.kit||p.kit,price:App.unitPrice(u,p)});
@@ -71,13 +74,17 @@ ACT.thermalTagPreview=id=>{
   LS("icase_thermaltpl",t.id);
   App.printHtml(App.tagsHtml([{p:unit?asUnit(p,unit):p,copies}],t),{printLabel:"Выбрать принтер и печатать"});
 };
-function printList(){const out=[];queueItems().forEach(({q,p})=>{if(p.trackSerial&&q.perUnit!==false){unitsForTags(p,q).forEach(u=>out.push({p:asUnit(p,u),copies:Math.max(1,num(q.copies)||1)}))}else out.push({p,copies:q.copies})});return out}
+function printList(){return queueItems().flatMap(({q,p})=>{
+  const copies=copyCount(q.copies);if(!copies)return [];
+  return p.trackSerial&&q.perUnit!==false?unitsForTags(p,q).map(u=>({p:asUnit(p,u),copies})):[{p,copies}];
+})}
 ACT.tagUnitMode=i=>{const q=App.ui.tagQueue[+i];if(q){q.perUnit=q.perUnit===false;saveQueue();App.render()}};
-ACT.tagPrint=()=>{const list=printList();if(!list.length)return App.toast("Добавьте товары");
-  App.printHtml(App.tagsHtml(list,App.tagTemplate(App.ui.tagTpl)))};
+ACT.tagPrint=()=>{const list=printList();if(!list.length)return App.toast("Нет этикеток для печати");
+  const t=App.tagTemplate(App.ui.tagTpl),error=sizeError(t);if(error)return App.toast(error);
+  App.printHtml(App.tagsHtml(list,t))};
 function found(){
   const q=App.ui.tagQ.trim().toLowerCase();if(!q)return [];const w=q.split(/\s+/);
-  return S.products.filter(p=>!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,App.catName(p)].join(" ").toLowerCase().includes(x)));
+  return S.products.filter(p=>!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
 }
 const plural=n=>{const a=n%10,b=n%100;return a===1&&b!==11?"ценник":a>=2&&a<=4&&(b<12||b>14)?"ценника":"ценников"};
 function tags(){
@@ -121,10 +128,14 @@ const swatches=(attr,cur,none)=>`<div class="sw">${none?`<button class="swb none
 const sizeChips=(list,t)=>list.map(([w,h])=>`<button class="btn sm ${num(t.w)===w&&num(t.h)===h?"pri":""}" data-act="tagSize" data-id="${w}x${h}">${sizeTxt(w)}×${sizeTxt(h)}</button>`).join("");
 const mySizes=()=>{const all=[...SIZES.tags,...SIZES.labels].map(s=>s.join("x")),out=[];
   for(const x of (App.settings().tagTemplates||[])){const k=num(x.w)+"x"+num(x.h);if(num(x.w)&&num(x.h)&&!all.includes(k)&&!out.some(o=>o.join("x")===k))out.push([num(x.w),num(x.h)])}return out};
-function sizeWarn(t){const w=num(t.w),h=num(t.h);
+function sizeError(t){const w=num(t.w),h=num(t.h);
   if(w<LIM.min||h<LIM.min)return `Минимум ${LIM.min} мм по каждой стороне`;
   if(w>LIM.max||h>LIM.max)return `Максимум ${LIM.max} мм по каждой стороне`;
-  if(t.media==="sheet"){if(w>SHEET.w||h>SHEET.h)return `Не помещается на лист A4 (до ${SHEET.w}×${SHEET.h} мм). Уменьшите размер или выберите печать на термопринтере`;
+  if(t.media==="sheet"&&(w>SHEET.w||h>SHEET.h))return `Не помещается на лист A4 (до ${SHEET.w}×${SHEET.h} мм). Уменьшите размер или выберите термопринтер`;
+  return "";
+}
+function sizeWarn(t){const error=sizeError(t);if(error)return esc(error);const w=num(t.w),h=num(t.h);
+  if(t.media==="sheet"){
     const g=t.gap==null?1:num(t.gap),n=Math.max(1,Math.floor((SHEET.w+g)/(w+g)))*Math.max(1,Math.floor((SHEET.h+g)/(h+g)));return `<span class="ok">На листе A4: ${n} шт.</span>`}
   return `<span class="ok">В настройках термопринтера задайте этикетку ${sizeTxt(w)}×${sizeTxt(h)} мм</span>`}
 function tagtpl(){
@@ -261,7 +272,7 @@ document.addEventListener("keydown",e=>{
   else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();ACT.tbHide()}
   else if(e.key==="Escape"){App.ui.tagSel=null;drawEd()}
 });
-window.addEventListener("resize",()=>{if(App.ui.view==="print"&&App.ui.printTab==="tagtpl")drawCanvas()});
+window.addEventListener("resize",()=>{if(App.ui.view!=="print")return;if(App.ui.printTab==="tagtpl")drawCanvas();if(App.ui.printTab==="receipt")fitReceipt()});
 /* логотип: уменьшаем до 600 px, чтобы шаблон оставался лёгким */
 document.addEventListener("change",e=>{const t=e.target;if(t.id!=="tcLogo"||!t.files||!t.files[0])return;
   const file=t.files[0];if(file.size>5e6){App.toast("Файл больше 5 МБ");return}
@@ -282,13 +293,13 @@ function relayoutIfUntouched(t){if(!Object.values(t.blocks||{}).some(b=>b.m))t.b
 async function saveTagTemplates(list){await App.api.update("settings",1,{tag_templates:list});await App.reload(["settings"])}
 const custom=()=>(App.settings().tagTemplates||[]).slice();
 const clean=t=>{const c=JSON.parse(JSON.stringify(t));delete c.builtin;delete c._w;delete c._h;c.w=Math.min(LIM.max,Math.max(LIM.min,num(c.w)));c.h=Math.min(LIM.max,Math.max(LIM.min,num(c.h)));return c};
-ACT.tagTplSaveNew=(_,btn)=>run(btn,async()=>{const t=clean(tagDraft());t.id="t"+Date.now().toString(36);
+ACT.tagTplSaveNew=(_,btn)=>run(btn,async()=>{const error=sizeError(tagDraft());if(error)return App.toast(error);const t=clean(tagDraft());t.id="t"+Date.now().toString(36);
   if(!t.name||App.TAG_PRESETS.some(p=>p.name===t.name))t.name=(t.name||"Шаблон")+" (свой)";
   await saveTagTemplates([...custom(),t]);App.ui.tagEdit=App.tagNorm(t);App.ui.tagTpl=t.id;LS("icase_tagtpl",t.id);App.render();App.toast("Шаблон сохранён")});
-ACT.tagTplSave=(_,btn)=>run(btn,async()=>{const t=clean(tagDraft());await saveTagTemplates(custom().map(x=>x.id===t.id?t:x));App.render();App.toast("Шаблон сохранён")});
+ACT.tagTplSave=(_,btn)=>run(btn,async()=>{const error=sizeError(tagDraft());if(error)return App.toast(error);const t=clean(tagDraft());await saveTagTemplates(custom().map(x=>x.id===t.id?t:x));App.render();App.toast("Шаблон сохранён")});
 ACT.tagTplDel=(_,btn)=>run(btn,async()=>{const id=tagDraft().id;if(!confirm("Удалить шаблон «"+tagDraft().name+"»?"))return;
   await saveTagTemplates(custom().filter(x=>x.id!==id));App.ui.tagEdit=null;if(App.ui.tagTpl===id){App.ui.tagTpl="dev70";LS("icase_tagtpl","dev70")}App.render();App.toast("Шаблон удалён")});
-ACT.tagTplUse=()=>{App.ui.tagTpl=tagDraft().id;LS("icase_tagtpl",App.ui.tagTpl);App.ui.printTab="tags";App.render()};
+ACT.tagTplUse=()=>{const t=tagDraft(),error=sizeError(t);if(error)return App.toast(error);App.ui.tagTpl=t.id;LS("icase_tagtpl",t.id);App.ui.printTab="tags";App.render()};
 
 /* ---------- редактор товарного чека ---------- */
 function docDraft(){if(!App.ui.docEdit)App.ui.docEdit=App.docCfg();return App.ui.docEdit}
@@ -327,7 +338,7 @@ ACT.receiptTemplateSave=(_,btn)=>run(btn,async()=>{const d=Object.assign({},docD
 
 /* ---------- живые изменения без перерисовки ---------- */
 document.addEventListener("input",e=>{const t=e.target;
-  if(t.dataset.tagcopy!=null){const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=Math.max(0,Math.min(200,num(t.value)));saveQueue();
+  if(t.dataset.tagcopy!=null){const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=copyCount(t.value);saveQueue();
     const total=printList().reduce((a,x)=>a+num(x.copies),0);document.querySelectorAll('[data-act="tagPrint"]').forEach(b=>{b.textContent="Печать"+(total?" · "+total+" шт.":"");b.disabled=!total})}return}
   if(t.dataset.tcfg){const d=tagDraft(),k=t.dataset.tcfg,v=t.type==="checkbox"?t.checked:(t.type==="number"?num(t.value):t.value);
     const okSize=x=>num(x)>=LIM.min&&num(x)<=LIM.max;
@@ -345,16 +356,27 @@ document.addEventListener("input",e=>{const t=e.target;
   if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
-  if(t.dataset&&t.dataset.tbn){drawEd();return}
+  if(t.dataset&&t.dataset.tagcopy!=null){t.value=copyCount(t.value);return}
+  if(t.dataset&&t.dataset.tbn){const b=selB();if(b)t.value=b[t.dataset.tbn];drawCanvas();return}
   if(t.type==="checkbox"&&(t.dataset.tcfg||t.dataset.tfield||t.dataset.dcfg))t.dispatchEvent(new Event("input",{bubbles:true}));
   if(t.tagName==="SELECT"&&t.dataset.tcfg){t.dispatchEvent(new Event("input",{bubbles:true}));if(t.dataset.tcfg==="media")App.render()}});
 let pv=0;const previewSoon=()=>{clearTimeout(pv);pv=setTimeout(updatePreview,150)};
 function setFrame(id,html){const f=document.getElementById(id);if(f&&f.dataset.html!==html){f.srcdoc=html;f.dataset.html=html}}
+function fitReceipt(){
+  const frame=$("#docPrev");if(!frame)return;
+  const box=frame.parentElement,tape=box.classList.contains("tape"),w=tape?302:794,h=tape?1100:1123;
+  const scale=Math.min(tape?1:.75,Math.max(1,box.clientWidth-16)/w);
+  box.style.setProperty("--doc-scale",scale);
+  box.style.height=`${Math.ceil(h*scale)+16}px`;
+}
 function updatePreview(){
   if(App.ui.view!=="print")return;
-  if(App.ui.printTab==="receipt"){const s=App.demoSale(),d=docDraft();setFrame("docPrev",App.ui.docPrev==="80"?App.receipt80(s,d):App.receiptA4(s,d))}
+  if(App.ui.printTab==="receipt"){const s=App.demoSale(),d=docDraft();setFrame("docPrev",App.ui.docPrev==="80"?App.receipt80(s,d):App.receiptA4(s,d));fitReceipt()}
   else if(App.ui.printTab==="tagtpl")drawEd();
-  else if(App.ui.printTab==="tags"){const list=printList().slice(0,8).map(x=>({p:x.p,copies:1}));
-    setFrame("tagPrev",list.length?App.tagsHtml(list,Object.assign({},App.tagTemplate(App.ui.tagTpl),{media:"sheet"})):'<p style="font:14px Arial;color:#888;padding:20px">Добавьте товары — здесь появятся ценники</p>')}
+  else if(App.ui.printTab==="tags"){
+    const list=printList().slice(0,8).map(x=>({p:x.p,copies:1})),t=App.tagTemplate(App.ui.tagTpl);
+    const message=sizeError(t)||(list.length?"":"Здесь появятся этикетки с положительным тиражом");
+    setFrame("tagPrev",message?`<p style="font:14px Arial;color:#475569;padding:16px">${esc(message)}</p>`:App.tagsHtml(list,t));
+  }
 }
 })();
