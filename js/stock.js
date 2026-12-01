@@ -9,7 +9,7 @@ Object.assign(App.ui,{stockQ:"",stockWh:"",docWh:""});
 const SF_KEY="icase_sf";
 const isMob=()=>window.matchMedia&&matchMedia("(max-width:760px)").matches;
 const isNarrow=()=>window.matchMedia&&matchMedia("(max-width:860px)").matches;
-const SF0=()=>({cat:"",brands:[],avail:"all",conds:[],mems:[],colors:[],track:"",chan:"",pmin:"",pmax:"",arch:false,sort:"name",group:"cat",open:{},ub:{batt:"",repair:"",box:false,never:false,icloud:false},
+const SF0=()=>({cat:"",view:"products",brands:[],avail:"all",conds:[],mems:[],colors:[],track:"",chan:"",pmin:"",pmax:"",arch:false,sort:"name",group:"cat",open:{},ub:{batt:"",repair:"",box:false,never:false,icloud:false},
   sec:isMob()?{cat:false,brand:false,avail:false,params:false}:{cat:true,brand:false,avail:true,params:false}});
 App.ui.sf=(()=>{try{const o=Object.assign(SF0(),JSON.parse(localStorage.getItem(SF_KEY)||"{}"));o.ub=Object.assign(SF0().ub,o.ub);o.sec=Object.assign({used:false},o.sec);return o}catch(e){return SF0()}})();
 const sfSave=()=>{try{localStorage.setItem(SF_KEY,JSON.stringify(App.ui.sf))}catch(e){}};
@@ -74,13 +74,32 @@ function catManage(){const f=App.ui.sf,c=App.cat(f.cat),pick=App.ui.tagPick.size
   return `<div class="ctree-m">${c?`<small class="muted">${esc(App.catPath(c.id))}</small>`:""}<div class="row-f wrap">
     ${App.can("settings")&&c?`<button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(c.id)}">+ Подкатегория</button><button type="button" class="btn sm ghost" data-act="catForm" data-id="${esc(c.id)}">Изменить</button>`:""}
     ${App.can("stock")&&pick?`<button type="button" class="btn sm pri" data-act="catMoveDlg">Перенести выбранные (${pick})</button>`:""}</div></div>`}
-function catBar(){
-  const f=App.ui.sf,{base,cnt,none}=catCounts(),ed=App.can("settings"),cur=App.cat(f.cat),anc=App.catAnc(f.cat);
-  const kids=App.catChildren(cur?cur.id:"").filter(k=>ed||cnt.get(k.id));
-  const chip=(id,label,n,on)=>`<button class="chip ${on?"on":""}" data-act="sfCat" data-id="${esc(id)}">${esc(label)}<b>${n}</b></button>`;
-  return `<div class="catbar"><div class="row-f nowrap catbar-top"><button type="button" class="btn sm" data-act="catTreeDlg">Все категории</button></div><nav class="crumbs" aria-label="Категория"><button type="button" data-act="sfCat" data-id=""${!f.cat?' aria-current="true"':""}>Все товары</button>${f.cat==="__none"?'<span>›</span><b>Без категории</b>':anc.map((c,i)=>`<span>›</span>${i===anc.length-1?`<b>${esc(c.name)}</b>`:`<button type="button" data-act="sfCat" data-id="${esc(c.id)}">${esc(c.name)}</button>`}`).join("")}<small>${cur?(cnt.get(cur.id)||0):f.cat==="__none"?none:base.length} поз.</small></nav>
-    ${kids.length||(!cur&&none)||(ed&&cur)?`<div class="chips catkids">${kids.map(k=>chip(k.id,k.name,cnt.get(k.id)||0,false)).join("")}${!cur&&f.cat!=="__none"&&none?chip("__none","Без категории",none,false):""}${ed&&cur?`<button class="chip add" data-act="subCatNew" data-id="${esc(cur.id)}">+ подкатегория</button><button class="chip add" data-act="catForm" data-id="${esc(cur.id)}">изменить</button>`:""}${ed&&!cur&&f.cat!=="__none"?'<button class="chip add" data-act="catForm">+ категория</button>':""}</div>`:""}
-    ${App.can("stock")&&App.ui.tagPick.size?`<div class="row-f"><button type="button" class="btn sm pri" data-act="catMoveDlg">Перенести выбранные в категорию (${App.ui.tagPick.size})</button></div>`:""}</div>`}
+function stockMode(view){
+  return `<div class="seg stock-mode" role="group" aria-label="Отображение каталога">${[["categories","Категории"],["products","Товары"]].map(([id,label])=>`<button type="button" class="${view===id?"on":""}" data-act="sfMode" data-id="${id}" aria-pressed="${view===id}">${label}</button>`).join("")}</div>`;
+}
+function stockPath(count){
+  const {cat}=App.ui.sf,parents=App.catAnc(cat);
+  const part=(id,label,current)=>current?`<b aria-current="location">${esc(label)}</b>`:`<button type="button" data-act="sfCat" data-id="${esc(id)}">${esc(label)}</button>`;
+  const path=[part("","Все товары",!cat),...parents.map((c,i)=>part(c.id,c.name,i===parents.length-1))];
+  if(cat==="__none")path.push(part(cat,"Без категории",true));
+  return `<nav class="crumbs" aria-label="Текущая категория">${path.join('<span aria-hidden="true">›</span>')}<small>${count} поз.</small></nav>`;
+}
+function stockCategoryView(narrow){
+  const {cat}=App.ui.sf,{base,cnt,none}=catCounts(),cur=App.cat(cat),ed=App.can("settings");
+  const children=cat==="__none"?[]:App.catChildren(cur?.id||"");
+  const folders=children.map(c=>[c.id,c.name,cnt.get(c.id)||0]);
+  if(!cat&&none)folders.push(["__none","Без категории",none]);
+  const count=cat==="__none"?none:cur?cnt.get(cur.id)||0:base.length;
+  const action=cur?`<button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(cur.id)}">+ Подкатегория</button>`:cat?"":'<button type="button" class="btn sm" data-act="catForm">+ Категория</button>';
+  return `<div class="sgrid${narrow?" nar":""}" data-nodirty>${narrow?"":catTree()}<div class="smain">
+    <div class="stock-modebar">${stockMode("categories")}${narrow?'<button type="button" class="btn sm" data-act="catTreeDlg">Дерево категорий</button>':""}</div>
+    ${stockPath(count)}
+    <section class="card stock-folders"><div class="card-h"><h2 id="stockFolderHeading" tabindex="-1">${cat?"Подкатегории":"Категории"}</h2>${ed?action:""}</div>
+      ${folders.length?`<div class="stock-folder-grid">${folders.map(([id,name,n])=>`<button type="button" class="stock-folder" data-act="sfCat" data-id="${esc(id)}"><span>${esc(name)}</span><small>${n} поз.</small></button>`).join("")}</div>`:`<p class="muted">${cat?"Подкатегорий нет":"Категорий пока нет"}</p>`}
+    </section>
+    <div class="stock-modebar"><button type="button" class="btn pri" data-act="sfMode" data-id="products">Показать товары${count?` (${count})`:""}</button></div>
+    </div></div>`;
+}
 const secSum=(...a)=>a.filter(Boolean).join(", ");
 function fsec(key,title,summary,body){const open=!!(App.ui.sf.sec||{})[key];
   return `<div class="fsec ${open?"open":""}"><button class="fsh" data-act="sfSec" data-id="${key}" aria-expanded="${open}"><span class="ft">${title}</span><span class="fsum">${esc(summary||"")}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span></button>${open?`<div class="fsb">${body}</div>`:""}</div>`}
@@ -88,7 +107,9 @@ VIEWS.stock={
   ownSearch:true,
   actions:()=>(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")+`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`+(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")+(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
   render(){
-    const u=App.ui,f=u.sf,showCost=App.can("cost");
+    const u=App.ui,f=u.sf,showCost=App.can("cost"),mob=isNarrow();
+    if(f.cat&&f.cat!=="__none"&&!App.cat(f.cat)){f.cat="";sfSave()}
+    if(f.view==="categories"){u.stockShown=[];return stockCategoryView(mob)}
     const qty=p=>u.stockWh?App.qtyIn(p,u.stockWh):App.qtyTotal(p);
     const list=stockBase("");
     let whs=App.whs().filter(w=>list.some(p=>App.qtyIn(p,w.id)));if(!whs.length)whs=App.whs().slice(0,1);
@@ -109,7 +130,7 @@ VIEWS.stock={
       ...(f.chan?[["chan","",{site:"На сайте",avito:"На Авито",none:"Нигде не выставлен"}[f.chan]]]:[]),...(f.pmin!==""||f.pmax!==""?[["price","","Цена "+(f.pmin!==""?"от "+num(f.pmin):"")+(f.pmax!==""?" до "+num(f.pmax):"")]]:[]),
       ...(f.arch?[["arch","","Архив"]]:[]),...(ubOn(f)?[["ub","","Б/у параметры"]]:[])];
     // строки с группировкой
-    const mob=isNarrow();let rows="",g=null;
+    let rows="",g=null;
     shown.forEach(p=>{const k=gkey(p);
       if(f.group!=="none"&&k!==g&&mob){g=k;const inG=list.filter(x=>gkey(x)===k);rows+=`<div class="mgrow"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт</span></div>`}
       if(mob){const q=qty(p),mk=num(p.price)-num(p.cost);
@@ -127,7 +148,6 @@ VIEWS.stock={
         <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",f.group!=="brand"&&p.brand?p.brand:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span></td>
       ${u.stockWh?`<td class="n">${qtyCell(App.qtyIn(p,u.stockWh),p)}</td>`:`<td class="n">${qtyCell(App.qtyTotal(p),p)}</td>`}
       ${showCost?`<td class="n">${money(p.cost)}</td>`:""}<td class="n"><b>${money(p.price)}</b></td></tr>`});
-    const curCat=App.cat(f.cat),catLabel=f.cat==="__none"?"Без категории":curCat?App.catName({categoryId:curCat.id}):"";
     const nOn=(ubOn(f)?1:0)+f.brands.length+(f.avail!=="all"?1:0)+f.conds.length+f.mems.length+f.colors.length+(f.track?1:0)+(f.chan?1:0)+(f.pmin!==""||f.pmax!==""?1:0)+(f.arch?1:0);
     const allOpen=["brand","avail","used","params"].every(k=>(f.sec||{})[k]);
     const filtersBody=()=>`
@@ -148,14 +168,15 @@ VIEWS.stock={
             <label class="chk"><input type="checkbox" data-sf="arch" ${f.arch?"checked":""}> Архив</label></div></div>`)}
     `;
     const pOpen=!!(f.sec||{}).panel;
-    return `<div class="sgrid${mob?" nar":""}" data-nodirty>${mob?"":catTree()}<div class="smain">
+    return `<div class="smain" data-nodirty>
+      <div class="stock-modebar">${stockMode("products")}<button type="button" class="btn sm" data-act="catTreeDlg">Выбрать категорию</button>${App.can("stock")&&u.tagPick.size?`<button type="button" class="btn sm" data-act="catMoveDlg">Перенести выбранные (${u.tagPick.size})</button>`:""}</div>
       <div class="row-f stop">
         <input id="stockQ" type="search" placeholder="Название, штрихкод, IMEI" value="${esc(u.stockQ)}" data-filter="stockQ" aria-label="Поиск товара">
         ${App.sel("stockWh",[["","Все склады"],...App.whOpts()],u.stockWh,'data-filter-sel="stockWh" aria-label="Склад"')}
         <select data-sf="sort" aria-label="Сортировка">${SORTS.map(([v,l])=>`<option value="${v}"${f.sort===v?" selected":""}>${l}</option>`).join("")}</select>
         <select data-sf="group" aria-label="Группировка">${GROUPS.map(([v,l])=>`<option value="${v}"${f.group===v?" selected":""}>${l}</option>`).join("")}</select>
       </div>
-      ${mob?catBar():`<div class="catbar wide"><nav class="crumbs" aria-label="Категория"><b>${esc(f.cat==="__none"?"Без категории":App.catPath(f.cat)||"Все товары")}</b><small>${list.length} поз.</small></nav></div>`}
+      ${stockPath(list.length)}
       <div class="fpanel ${pOpen?"open":"closed"}">
         <div class="fhead"><button class="fsh fmain" data-act="sfSec" data-id="panel" aria-expanded="${pOpen}"><span class="ft">Фильтры</span>${nOn?`<span class="pill dark">${nOn}</span>`:""}<span class="fsum">${esc(nOn?active.map(a=>a[2]).join(", "):"не выбраны")}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${pOpen?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${pOpen?"Свернуть":"Развернуть"}</span></button>${pOpen?`<button class="btn sm ghost" data-act="sfSecAll">${allOpen?"Свернуть все":"Развернуть все"}</button>`:""}</div>
         ${pOpen?filtersBody():""}
@@ -167,10 +188,14 @@ VIEWS.stock={
       <section class="card"><div class="tbl-wrap"><table><thead><tr><th class="tagsel"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все для ценников" ${shown.length&&shown.every(p=>App.ui.tagPick.has(p.id))?"checked":""}></th><th>Товар</th>${u.stockWh?"<th class=\"n\">Остаток</th>":'<th class="n">Остаток</th>'}${showCost?'<th class="n">Закупка</th>':""}<th class="n">Цена</th></tr></thead><tbody>
       ${rows||`<tr><td colspan="${cols}" class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки» или «Из каталога Apple»"}</td></tr>`}
       </tbody></table></div>${list.length>shown.length?`<div class="acts" style="justify-content:center;margin-top:10px"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}</section>`}
-    </div></div>`;
+    </div>`;
   }
 };
-ACT.sfCat=id=>{App.ui.sf.cat=id;App.catAnc(id).forEach(c=>App.ui.catOpen.add(c.id));coSave();App.ui.stockLimit=0;sfSave();App.render()};
+ACT.sfMode=id=>{
+  if(id!=="products"&&id!=="categories")return;
+  App.ui.sf.view=id;sfSave();App.render();$(`.stock-mode [data-id="${id}"]`)?.focus({preventScroll:true});
+};
+ACT.sfCat=(id,btn)=>{App.ui.sf.cat=id;App.catAnc(id).forEach(c=>App.ui.catOpen.add(c.id));coSave();App.ui.stockLimit=0;sfSave();App.render();if(btn?.matches(".stock-folder"))$("#stockFolderHeading")?.focus({preventScroll:true})};
 ACT.catToggle=id=>{const o=App.ui.catOpen;o.has(id)?o.delete(id):o.add(id);coSave();App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()};
 ACT.catAll=m=>{const o=App.ui.catOpen;if(o.size)o.clear();else S.categories.forEach(c=>{if(App.catChildren(c.id).length)o.add(c.id)});coSave();App.render();if(m&&App.modalRefresh)App.modalRefresh()};
 ACT.catEditToggle=()=>{App.ui.catEdit=!App.ui.catEdit;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()};

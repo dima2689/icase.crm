@@ -1228,7 +1228,7 @@ details.moreacts[open]>.ma-pop{display:flex}
   .pill{font-size:11px;padding:1px 8px}
   .seg button{font-size:12.5px;padding:4px 10px}
   .tabs button,.tabs a{font-size:13.5px;padding:8px 10px}
-  .tabs .tab,.top-acts .btn,.ctree-actions .btn,.catkids .chip{min-height:44px}
+  .tabs .tab,.top-acts .btn,.ctree-actions .btn{min-height:44px}
   /* карточки и плитки */
   .card{padding:var(--card-padding)}
   .card-h{margin-bottom:8px}
@@ -1392,6 +1392,15 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .sgrid{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
 .sgrid.nar{display:block}
 .sgrid>.smain{min-width:0}
+.stock-modebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stock-mode{background:var(--surface)}
+.stock-mode button{min-height:36px;padding:6px 14px}
+.stock-folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:8px}
+.stock-folder{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-control);background:var(--surface);text-align:left;cursor:pointer}
+.stock-folder:hover{background:var(--sage-soft);border-color:var(--sage)}
+.stock-folder>span{min-width:0;overflow-wrap:anywhere}
+.stock-folder>small{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(max-width:700px){.stock-mode button,.stock-modebar>.btn{min-height:44px}}
 .ctree{position:sticky;top:0;max-height:calc(100vh - 120px);overflow:auto;padding:12px 8px}
 .ctree-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:0 4px 8px}
 .ctree-actions{display:flex;flex-wrap:wrap;gap:4px}
@@ -1408,14 +1417,11 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .ctl.warnc{color:var(--warn)}
 .ctn small{color:var(--muted);font-size:12px;padding-right:8px;font-variant-numeric:tabular-nums}
 .ctree-m{border-top:1px solid var(--line);margin-top:10px;padding:10px 4px 0;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
-.catbar{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
 .crumbs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px}
 .crumbs button{border:0;background:none;font:inherit;color:var(--olive);cursor:pointer;padding:2px 0}
 .crumbs span{color:var(--faint,#94A3B8)}
 .crumbs small{color:var(--muted);margin-left:4px}
-.catbar.wide .crumbs b{font-size:15px}
-.catkids{flex-wrap:wrap}
-.catkids .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.smain>.crumbs>*{min-width:0;overflow-wrap:anywhere}
 
 /* приёмка: значения для партии, оплата с нескольких счетов, черновики, параметры экземпляра */
 .rdef{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:4px 0 12px;background:var(--bg)}
@@ -1446,7 +1452,6 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .cedit-h{display:flex;flex-direction:column;gap:4px;margin:0 6px 8px}
 .cedit-h small{font-size:11.5px}
 .ctree-m-dlg{position:static;max-height:60vh;overflow:auto;box-shadow:none;border:0;padding:0}
-.catbar-top{gap:8px}
 @media (min-width:1100px){.sgrid:has(.ctree.editing){grid-template-columns:330px minmax(0,1fr)}}
 /* выбор категории с поиском */
 .cpick{position:relative;margin-bottom:6px}
