@@ -66,6 +66,14 @@ jobs:
           set -o pipefail
           tests/ci-run.sh owner deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI" --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
+      - name: Подготовить новый учёт в копии базы
+        run: |
+          for f in prisma/migrations/*/migration.sql; do
+            docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q < "$f"
+          done
+          docker exec supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "insert into icase_next.\"Store\" (name) values ('Проверка резервной копии')"
+          sudo mkdir -p "$SB_DIR/volumes/storage"
+          printf '%s\n' 'storage restore fixture' | sudo tee "$SB_DIR/volumes/storage/icase-restore-fixture.txt" >/dev/null
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
@@ -76,6 +84,9 @@ jobs:
           [ "$before" = "$after" ] && echo "секреты Vault восстановлены" || { echo "секреты Vault не совпали: $before / $after"; exit 1; }
       - name: После восстановления — схема и вход
         run: |
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from icase_next.\"Store\" where name='Проверка резервной копии'")" = 1
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='icase_workflow_upload' and cmd='INSERT'")" = 1
+          test "$(sudo cat "$SB_DIR/volumes/storage/icase-restore-fixture.txt")" = 'storage restore fixture'
           tests/ci-run.sh compare2 db/tests/compare.sh
           tests/ci-run.sh health deploy/healthcheck.sh --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
