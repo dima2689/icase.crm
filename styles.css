@@ -333,7 +333,6 @@ table.cart table.units input{text-align:right}
 .seg.wrap{flex-wrap:wrap}.frow .seg button,.fsb .seg button{padding:6px 12px}
 .activef{margin-bottom:8px}
 tr.grow td{background:var(--surface-2,#F1F5F9);padding:8px 12px;font-size:14px}tr.grow td span{margin-left:10px;color:var(--muted,#666);font-size:12px}
-.smain table td:nth-child(2){min-width:200px}
 .mlist{display:flex;flex-direction:column;gap:8px;padding:10px}
 .mgrow{display:flex;justify-content:space-between;gap:8px;padding:8px 4px 2px;font-size:14px}.mgrow span{color:var(--muted,#666);font-size:12px}
 .pcard{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px;background:#fff;cursor:pointer}
@@ -1390,11 +1389,40 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 
 /* товары: дерево категорий слева, строка пути сверху */
 .sgrid{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.sgrid.stock-products{grid-template-columns:clamp(174px,17vw,224px) minmax(0,1fr);gap:12px}
 .sgrid.nar{display:block}
 .sgrid>.smain{min-width:0}
+.stock-products>.smain,.stock-tools{display:grid;gap:8px;min-width:0}
+.stock-tools-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.stock-tools-row select:not(#stockQuickSort){max-width:min(100%,210px)}
+.stock-tools-row select,.stock-tools-row .stock-mode button,.stock-tools-row .stock-filter-btn{min-height:34px;padding-block:5px;font-size:13px}
+.stock-tools-row .stock-mode{margin-inline-start:auto}
+.stock-tools #stockQ,.stock-toolbar #stockQ{width:100%;padding-inline-start:34px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23526176' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='5.5'/%3E%3Cpath d='m15 15 4 4'/%3E%3C/svg%3E") no-repeat 10px center/17px}
+.stock-sort{position:relative;display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line2);border-radius:var(--r-control);background:var(--surface)}
+.stock-sort select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.stock-sort:focus-within{outline:2px solid var(--olive);outline-offset:2px}
+.stock-title-count{display:inline-block;vertical-align:middle;border-radius:6px;padding:2px 6px;background:#E9EDF3;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.main:has(.stock-products) #top-acts>.btn.pri{background:var(--brand);border-color:var(--brand)}
+.stock-summary{background:#E9EDF3;border-radius:var(--r-control);color:var(--ink);font-size:13px}
+.stock-summary-line{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap;padding:6px 10px;font-variant-numeric:tabular-nums}
+.stock-summary-line>span+span::before{content:"·";margin-right:8px;color:var(--muted)}
+.stock-summary summary{cursor:pointer;list-style:none}
+.stock-summary summary::-webkit-details-marker{display:none}
+.stock-summary summary::after{content:"";width:6px;height:6px;margin-inline-start:auto;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg);align-self:center}
+.stock-summary[open] summary::after{transform:rotate(225deg)}
+.stock-summary>div{padding:0 10px 6px;color:var(--muted)}
+.stock-table-card{padding:4px 10px}
+.stock-table th,.stock-table td{padding:8px 6px}
+.stock-table th.tagsel,.stock-table td.tagsel{width:28px}
+.stock-table tbody tr:last-child td{border-bottom:0}
+.stock-table td:nth-child(2),.stock-table .stock-cat-cell{overflow-wrap:anywhere}
+.stock-table td:nth-child(2){min-width:110px}
+.stock-table td .sub{font-size:12px;line-height:1.35}
+.stock-cat-cell{width:18%}
+.stock-cat-cell .pill{white-space:normal;line-height:1.25;font-size:11px}
+.stock-qty{font-variant-numeric:tabular-nums}
 .stock-modebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .stock-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
-.stock-toolbar #stockQ{width:100%}
 .stock-filter-btn{min-width:40px;min-height:40px;padding:6px 9px}
 .stock-filter-btn span{display:grid;place-items:center;min-width:18px;height:18px;padding:0 3px;border-radius:5px;background:var(--sage-soft);color:var(--olive-d);font-size:11px}
 .stock-modebar .stock-filter-btn{margin-inline-start:auto}
