@@ -45,10 +45,12 @@ const canPay=()=>App.can("finance")&&!!R.supplierId;
 const payList=()=>canPay()?R.pays.filter(p=>p.acc&&num(p.amt)>0).map(p=>({account_id:p.acc,amount:Math.round(num(p.amt)*100)/100})):[];
 /* разделить вставленный список кодов: строки, пробелы, запятые */
 const splitCodes=v=>String(v||"").split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
+const scanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>';
+const scanButton=(id,label)=>`<button type="button" class="btn scanbtn" data-act="camScan" data-id="${id}" aria-label="${label}">${scanIcon}</button>`;
 
 VIEWS.receive={
   ownSearch:true,
-  actions:()=>`<button class="btn" data-act="rcvNewItem">+ Новый товар</button><button class="btn pri" data-act="rcvDevice">+ Устройство Apple</button>`,
+  actions:()=>`<button class="btn" data-act="rcvDevice">+ Устройство Apple</button><button class="btn pri" data-act="rcvNewItem">+ Новый товар</button>`,
   render(){
     if(!R.wh||!App.byId("warehouses",R.wh)||!rcvWhOpts().some(o=>o[0]===R.wh))R.wh=(rcvWhOpts().find(o=>o[0]===App.cashWh())||rcvWhOpts()[0]||[""])[0];
     R.lines=R.lines.filter(l=>P(l.productId));
@@ -68,10 +70,10 @@ VIEWS.receive={
       </div>
       ${!App.can("stock")?'<p class="muted">Закупочные цены подставятся из карточек товаров — управляющий проверит их по задаче. Новые товары могут потребовать подтверждения.</p>':""}
       ${defHtml()}
-      <div class="scanbar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>
+      <div class="scanbar">${scanButton("rcvQ","Сканировать камерой")}
         <input id="rcvQ" type="search" autocomplete="off" placeholder="Штрихкод или IMEI" aria-label="Сканер или поиск товара"><div class="pick" id="rcvPick" hidden></div></div>
       <p class="muted hintline">Новый IMEI → выберите модель, и устройство создастся само. Новый штрихкод → откроется карточка нового товара.</p>
-      <div class="rlines">${R.lines.map((l,i)=>lineHtml(l,i,{cost,price})).join("")||`<div class="empty big">Пока пусто. Отсканируйте первый товар или нажмите «+ Устройство Apple»</div>`}</div>
+      <div class="rlines">${R.lines.map((l,i)=>lineHtml(l,i,{cost,price})).join("")||`<div class="empty big">Отсканируйте товар или добавьте его вручную.</div>`}</div>
     </section>
     <aside class="card rsum">
       <h2>Итого</h2>
@@ -187,9 +189,9 @@ function handleCode(raw){
   const digits=v.replace(/\s/g,"");
   if(/^\d{15}$/.test(digits))return ACT.rcvDevice(digits);           // новый IMEI → выбрать модель
   if(App.isPartNo(digits))return App.rcvDevicePart(digits);           // артикул Apple с коробки → модель, память, цвет
+  if(/^\d{8,14}$/.test(digits))return ACT.rcvNewItem(digits);         // новый штрихкод → новый товар
   const found=App.searchProducts(v,{limit:2});
   if(found.length===1)return addProduct(found[0]);
-  if(/^\d{8,14}$/.test(digits))return ACT.rcvNewItem(digits);         // новый штрихкод → новый товар
   if(/^[A-Z0-9]{8,14}$/i.test(digits)&&/\d/.test(digits)&&/[A-Z]/i.test(digits))return ACT.rcvDevice(digits.toUpperCase()); // похоже на серийный номер Apple
   App.toast(found.length?"Найдено несколько — выберите из списка":"Не найдено. Создайте товар кнопкой «+ Новый товар»");
 }
@@ -318,31 +320,39 @@ ACT.rcvSupSave=async(_,btn)=>{if(!App.val("nsName"))return App.toast("Укажи
 
 /* ---------- новый товар (аксессуар и т.п.) ---------- */
 ACT.rcvNewItem=(barcode="",name="")=>{
+  if(!App.can("receive"))return App.toast("Нет права принимать товар");
   if(typeof barcode!=="string")barcode="";
-  const cats=App.catOpts(false);
+  const cats=App.catOpts();
+  if(App.can("settings"))cats.push(["__new","+ Новая категория…"]);
   App.openModal(App.head("Новый товар")+`<div class="form">
     ${App.fld("niName","Название",App.inp("niName",name,"text","Чехол MagSafe iPhone 16 Pro, прозрачный"),"full")}
-    ${App.fld("niCat","Категория",`<select id="niCat">${cats.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join("")}<option value="__new">+ новая категория…</option></select>`)}
-    ${App.fld("niCatNew","Новая категория",App.inp("niCatNew","","text","если выбрали «новая»"))}
-    ${App.fld("niBar","Штрихкод",App.inp("niBar",barcode,"text","отсканируйте"))}${App.fld("niSku","Артикул",App.inp("niSku"))}
+    ${App.fld("niCat","Категория",App.sel("niCat",cats,""))}
+    ${App.can("settings")?`<div id="niCatNewField" hidden>${App.fld("niCatNew","Новая категория",App.inp("niCatNew"))}</div>`:""}
+    ${App.fld("niBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("niBar",barcode,"text","отсканируйте")}${scanButton("niBar","Сканировать штрихкод")}</div>`)}${App.fld("niSku","Артикул",App.inp("niSku"))}
     ${App.can("cost")?App.fld("niCost","Закупка, ₽",App.inp("niCost","","number")):""}${App.can("price")||App.can("receive")?App.fld("niPrice","Цена продажи, ₽",App.inp("niPrice","","number")):""}
     ${App.fld("niQty","Количество",App.inp("niQty","1","number"))}${App.fld("niCond","Состояние",App.sel("niCond",App.CONDS,"Новый"))}
     <div class="fld full">${App.chk("niSer","Поштучный учёт (IMEI у телефонов, серийный номер у остальной техники)",false)}</div></div>
     <div class="acts"><button class="btn pri" data-act="rcvNewItemSave">Создать и добавить</button></div>`);
-  if(!cats.length){const s=$("#niCat");if(s)s.value="__new"}
-  setTimeout(()=>focus(name?"#niCost":"#niName"),0);
+  $("#niCat").addEventListener("change",e=>{const field=$("#niCatNewField");if(field)field.hidden=e.target.value!=="__new"});
+  setTimeout(()=>focus(name&&$("#niCost")?"#niCost":"#niName"),0);
 };
 ACT.rcvNewItemSave=async(_,btn)=>{
+  if(btn.disabled||!App.can("receive"))return;
   const V=App.val;if(!V("niName"))return App.toast("Укажите название");
   if(V("niBar")&&S.products.some(p=>p.barcode===V("niBar")))return App.toast("Такой штрихкод уже у другого товара");
+  const select=$("#niCat"),categoryName=V("niCatNew");
+  const data={name:V("niName"),category_id:select.value||null,barcode:V("niBar")||null,sku:V("niSku")||null,
+    condition:V("niCond"),price:num(V("niPrice")),track_serial:App.checked("niSer"),on_site:false};
+  if(data.category_id==="__new"&&(!App.can("settings")||!categoryName))return App.toast("Введите название новой категории");
   btn.disabled=true;const qty=Math.max(1,num(V("niQty"))),cost=num(V("niCost"))||"";
   try{
-    let cat=V("niCat");
-    if(cat==="__new"||!cat){if(!V("niCatNew")){btn.disabled=false;return App.toast("Название новой категории")}const c=await App.api.insert("categories",{name:V("niCatNew")});await App.reload(["categories"]);cat=c.id}
-    const p=await App.api.insert("products",{name:V("niName"),category_id:cat,barcode:V("niBar")||null,sku:V("niSku")||null,condition:V("niCond"),
-      price:App.can("price")||App.can("receive")?num(V("niPrice")):0,track_serial:App.checked("niSer"),on_site:false});
-    await App.reload(["products"]);App.closeModal();
-    const prod=P(p.id),i=ensureLine(prod);R.lines[i].cost=cost;if(!prod.trackSerial)R.lines[i].qty=qty;
+    if(data.category_id==="__new"){
+      const c=await App.api.insertAndCache("categories",{name:categoryName});data.category_id=c.id;
+      if(select.isConnected){select.add(new Option(c.name,c.id));select.value=c.id;$("#niCatNewField").hidden=true}
+    }
+    const prod=await App.api.insertAndCache("products",data);
+    const i=ensureLine(prod);R.lines[i].cost=cost;if(!prod.trackSerial)R.lines[i].qty=qty;
+    if(btn.isConnected)App.closeModal();
     save();App.render();setTimeout(()=>focus(prod.trackSerial?`[data-rscan="${i}"]`:"#rcvQ"),0);App.toast("Товар создан");
   }catch(e){btn.disabled=false;App.toast(e.message)}
 };

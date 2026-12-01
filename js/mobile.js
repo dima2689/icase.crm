@@ -51,10 +51,10 @@ App.makeDecoder=async()=>{
   hints.set(Z.DecodeHintType.TRY_HARDER,true);
   const reader=new Z.MultiFormatReader();reader.setHints(hints);
   return {kind:"zxing",decode:async canvas=>{try{const lum=new Z.HTMLCanvasElementLuminanceSource(canvas);const bmp=new Z.BinaryBitmap(new Z.HybridBinarizer(lum));
-    return reader.decode(bmp).getText()}catch(e){return null}finally{reader.reset()}}}};
+    return reader.decodeWithState(bmp).getText()}catch(e){return null}finally{reader.reset()}}}};
 
 /* куда отдать код: поле сканирования на экране, иначе — поиск по базе */
-const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#poQ,#ppQ,#wQ,#lQ,#repQ,#mQ";
+const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#niBar,#poQ,#ppQ,#wQ,#lQ,#repQ,#mQ";
 let lastFocus=null;
 document.addEventListener("focusin",e=>{const t=e.target;if(t.matches&&t.matches("input")&&t.matches(SCAN_SEL))lastFocus=desc(t)});
 function desc(el){return el.id?"#"+el.id:el.dataset.rscan!=null?`[data-rscan="${el.dataset.rscan}"]`:el.dataset.uscan!=null?`[data-uscan="${el.dataset.uscan}"]`:null}
@@ -80,57 +80,121 @@ function beep(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A
 /* opts: {onCode(code)→true чтобы продолжать, title} */
 App.scan=async(opts={})=>{
   if(cam)return;
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){App.toast("Камера недоступна в этом браузере");return}
-  const box=document.createElement("div");box.className="camscrim";box.innerHTML=`<div class="cam">
+  const box=document.createElement("div");box.className="camscrim";box.innerHTML=`<div class="cam" role="dialog" aria-modal="true" aria-label="Сканер">
     <video playsinline muted autoplay></video><div class="camframe"><i></i></div>
     <div class="camtop"><b>${esc(opts.title||"Наведите на штрихкод, IMEI или QR")}</b><button class="btn ghost" data-cam="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>
+    <p class="camstatus" role="status" hidden></p>
     <div class="camlast" hidden></div>
-    <div class="camtype" hidden><input type="text" inputmode="text" autocomplete="off" placeholder="Код, IMEI или серийный номер" aria-label="Код вручную"><button class="btn pri" data-cam="ok">OK</button></div>
-    <div class="cambot"><button class="btn" data-cam="torch" hidden>Фонарик</button><button class="btn" data-cam="flip">Сменить камеру</button><button class="btn" data-cam="type">Ввести вручную</button></div></div>`;
+    <div class="cambot"><div class="camtype" hidden><input type="text" autocomplete="off" placeholder="Код, IMEI или серийный номер" aria-label="Код вручную"><button class="btn pri" data-cam="ok">Ввести</button></div>
+    <div class="camactions"><button class="btn" data-cam="torch" hidden>Фонарик</button><button class="btn" data-cam="flip" hidden>Сменить камеру</button><button class="btn" data-cam="retry" hidden>Повторить запуск</button><button class="btn" data-cam="type">Ввести вручную</button></div></div></div>`;
+  const session=cam={box,stream:null,facing:"environment",timer:0,last:"",lastAt:0,focus:document.activeElement};
   document.body.appendChild(box);
-  cam={box,stream:null,facing:"environment",timer:0,last:"",lastAt:0,opts,busy:false};
+  const video=box.querySelector("video"),canvas=document.createElement("canvas");
+  const message=box.querySelector(".camstatus"),manual=box.querySelector(".camtype"),input=manual.querySelector("input");
+  const button=k=>box.querySelector(`[data-cam="${k}"]`);
+  let decoder,ctx,attempt=0;
+  function status(text){message.textContent=text;message.hidden=!text}
+  function failed(text,retry=true){
+    clearTimeout(session.timer);
+    stopStream(session);
+    video.srcObject=null;
+    button("flip").hidden=button("torch").hidden=true;
+    button("retry").hidden=!retry;
+    status(text);
+    manual.hidden=false;
+  }
   box.addEventListener("click",e=>{const b=e.target.closest("[data-cam]");if(!b)return;const k=b.dataset.cam;
     if(k==="close")return App.scanStop();
-    if(k==="flip"){cam.facing=cam.facing==="environment"?"user":"environment";return start()}
-    if(k==="torch"){const t=cam.stream&&cam.stream.getVideoTracks()[0];cam.torch=!cam.torch;t&&t.applyConstraints({advanced:[{torch:cam.torch}]}).catch(()=>{});b.classList.toggle("on",cam.torch);return}
-    if(k==="type"){const f=box.querySelector(".camtype");f.hidden=!f.hidden;if(!f.hidden)f.querySelector("input").focus();return}
-    if(k==="ok"){const i=box.querySelector(".camtype input"),v=i.value.trim();i.value="";if(v)got(v,true)}});
-  box.querySelector(".camtype input").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();box.querySelector('[data-cam="ok"]').click()}});
-  const video=box.querySelector("video"),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
-  let dec;try{dec=await App.makeDecoder()}catch(e){App.scanStop();App.toast(e.message);return}
+    if(k==="flip"){session.facing=session.facing==="environment"?"user":"environment";return start()}
+    if(k==="retry")return start();
+    if(k==="torch"){const t=session.stream?.getVideoTracks()[0],on=!b.classList.contains("on");
+      t?.applyConstraints({advanced:[{torch:on}]}).then(()=>b.classList.toggle("on",on)).catch(()=>{});return}
+    if(k==="type"){manual.hidden=false;input.focus();return}
+    if(k==="ok"){const v=input.value.trim();input.value="";if(v)got(v,true)}});
+  input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();button("ok").click()}});
+  button("close").focus();
   async function start(){
-    if(cam.stream)cam.stream.getTracks().forEach(t=>t.stop());
-    let st;try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:cam.facing},width:{ideal:1280},height:{ideal:720}}})}
-    catch(e){App.scanStop();App.toast(e.name==="NotAllowedError"?"Нет доступа к камере — разрешите его в настройках браузера":"Камера не запустилась: "+(e.message||e.name));return}
-    if(!cam){st.getTracks().forEach(t=>t.stop());return}
-    cam.stream=st;video.srcObject=st;await video.play().catch(()=>{});
-    const t=cam.stream.getVideoTracks()[0],caps=t.getCapabilities?t.getCapabilities():{};box.querySelector('[data-cam="torch"]').hidden=!caps.torch}
+    const current=++attempt;
+    const active=()=>cam===session&&current===attempt;
+    if(!navigator.mediaDevices?.getUserMedia){failed("Камера недоступна в этом браузере. Введите код вручную.",false);return}
+    clearTimeout(session.timer);
+    stopStream(session);
+    button("flip").hidden=button("torch").hidden=button("retry").hidden=true;
+    button("torch").classList.remove("on");
+    status("Запускаем камеру…");
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:session.facing}}});
+      if(!active()){stream.getTracks().forEach(t=>t.stop());return}
+      session.stream=stream;
+      video.srcObject=stream;
+      await video.play();
+      if(!active())return;
+      decoder=decoder||await App.makeDecoder();
+      if(!active())return;
+      if(decoder.kind!=="native")ctx=canvas.getContext("2d",{willReadFrequently:true});
+      const track=stream.getVideoTracks()[0];
+      button("torch").hidden=!track?.getCapabilities?.().torch;
+      button("flip").hidden=false;
+      status("");
+      tick(current);
+    }catch(error){
+      if(!active())return;
+      if(error.name==="NotAllowedError"||error.name==="SecurityError")failed("Разрешите CRM доступ к камере в настройках браузера. Затем повторите запуск.");
+      else if(error.name==="NotFoundError")failed("Камера на устройстве не найдена. Введите код вручную.");
+      else if(error.name==="NotReadableError")failed("Камера занята. Закройте приложение, которое её использует, и повторите запуск.");
+      else failed(error.message||"Камера не запустилась. Повторите запуск или введите код вручную.");
+    }
+  }
   function got(code,manual){
-    const now=Date.now();if(!manual&&code===cam.last&&now-cam.lastAt<2500)return;cam.last=code;cam.lastAt=now;
+    const now=Date.now();if(!manual&&code===session.last&&now-session.lastAt<2500)return;session.last=code;session.lastAt=now;
     if(navigator.vibrate)navigator.vibrate(60);beep();
     const more=opts.onCode?opts.onCode(code):false;
     const l=box.querySelector(".camlast");l.hidden=false;l.textContent="✓ "+code;
-    if(!more)App.scanStop()}
-  async function tick(){if(!cam)return;
-    if(!cam.busy&&video.readyState>=2&&video.videoWidth){cam.busy=true;
+    if(!more&&cam===session)App.scanStop()}
+  async function tick(current){
+    if(cam!==session||attempt!==current)return;
+    if(video.readyState>=2&&video.videoWidth){
       try{let code;
-        if(dec.kind==="native")code=await dec.decode(video);
-        else{/* центральная полоса кадра — быстрее и точнее для линейных кодов */
-          const vw=video.videoWidth,vh=video.videoHeight,w=Math.min(vw,960),h=Math.round(w*vh/vw);canvas.width=w;canvas.height=h;ctx.drawImage(video,0,0,w,h);code=await dec.decode(canvas)}
-        if(code&&cam)got(String(code).trim())}catch(e){}
-      if(cam)cam.busy=false}
-    if(cam)cam.timer=setTimeout(tick,dec.kind==="native"?120:200)}
-  await start();if(cam)tick();
+        if(decoder.kind==="native")code=await decoder.decode(video);
+        else{
+          const vw=video.videoWidth,vh=video.videoHeight,w=Math.min(vw,960),h=Math.round(w*vh/vw);canvas.width=w;canvas.height=h;ctx.drawImage(video,0,0,w,h);code=await decoder.decode(canvas)}
+        if(code&&cam===session&&attempt===current)got(String(code).trim());
+      }catch(e){}
+    }
+    if(cam===session&&attempt===current)session.timer=setTimeout(()=>tick(current),decoder.kind==="native"?120:200);
+  }
+  await start();
 };
-App.scanStop=()=>{if(!cam)return;clearTimeout(cam.timer);if(cam.stream)cam.stream.getTracks().forEach(t=>t.stop());try{cam.audio&&cam.audio.close()}catch(e){}cam.box.remove();cam=null};
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&cam){e.stopImmediatePropagation();App.scanStop()}},true);
+function stopStream(session){session.stream?.getTracks().forEach(t=>t.stop());session.stream=null}
+App.scanStop=()=>{
+  if(!cam)return;
+  const {box,focus,audio,timer}=cam;
+  const restore=box.contains(document.activeElement)||document.activeElement===document.body;
+  clearTimeout(timer);stopStream(cam);audio?.close().catch(()=>{});box.remove();cam=null;
+  if(restore&&vis(focus)&&!focus.closest("[inert]"))focus.focus({preventScroll:true});
+};
+window.addEventListener("pagehide",App.scanStop);
+document.addEventListener("keydown",e=>{
+  if(!cam)return;
+  if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();App.scanStop()}
+  if(e.key==="Tab"){
+    const stops=[...cam.box.querySelectorAll("button,input")].filter(vis),end=e.shiftKey?stops[0]:stops.at(-1);
+    if(document.activeElement===end||!stops.includes(document.activeElement)){
+      e.preventDefault();(e.shiftKey?stops.at(-1):stops[0]).focus();
+    }
+  }
+},true);
 
 /* универсальная кнопка «Скан»: в поле на экране, а если поля нет — поиск по базе */
-ACT.camScan=()=>{const el=target();
-  if(el){const multi=el.matches(".uscan,[data-rscan],[data-uscan],#rcvQ,#dpCode");const key=desc(el);
+ACT.camScan=id=>{const el=id?document.getElementById(id):target();
+  if(vis(el)){const multi=el.matches(".uscan,[data-rscan],[data-uscan],#rcvQ,#dpCode");const key=desc(el);
+    const inModal=!$("#scrim").hidden,root=inModal?$("#modal"):$("#view"),view=App.ui.view;
     return App.scan({title:multi?"Сканируйте подряд — каждый код добавится":"Наведите на штрихкод или IMEI",onCode:code=>{
-      const cur=(key&&(($("#scrim").hidden?$("#view"):$("#modal")).querySelector(key)))||target();if(!cur){App.lookupCode(code);return false}
-      feed(cur,code);return multi}})}
+      const sameScreen=()=>view===App.ui.view&&inModal===!$("#scrim").hidden;
+      const cur=key?root.querySelector(key):el;
+      if(!sameScreen()||!vis(cur))return false;
+      feed(cur,code);
+      return multi&&sameScreen()&&(!key||vis(root.querySelector(key)));}})}
   App.scan({onCode:code=>{App.lookupCode(code);return false}})};
 
 /* ---------- нижняя панель на телефоне ---------- */

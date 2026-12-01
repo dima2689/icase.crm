@@ -240,6 +240,7 @@ App.api = {
   tasksAuto:async rows=>{if(!rows.length)return;await q(sb.from("tasks").upsert(rows,{onConflict:"auto_key",ignoreDuplicates:true}),"tasks");App.refresh("tasks")},
   upsertRule:async row=>{await q(sb.from("pay_rules").upsert(row,{onConflict:"staff_id"}).select(),"pay_rules");App.refresh("pay_rules")},
   insert:async(table,row)=>{const d=await q(sb.from(table).insert(snake(row)).select(sel(table)).single(),table);App.refresh(table);return d},
+  insertAndCache:async(table,row)=>{const d=M[table](await App.api.insert(table,row));App.ensureLocal(table,d);return d},
   insertMany:async(table,rows)=>{if(!rows.length)return[];const d=await q(sb.from(table).insert(rows.map(snake)).select(sel(table)),table);App.refresh(table);return d},
   update:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");App.refresh(table);return d[0]},
   /* черновики приёмки (видны и там, где раздел «Склад» не загружается) */

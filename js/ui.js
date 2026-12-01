@@ -360,8 +360,22 @@ App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matche
   const rest=all.filter(b=>!b.classList.contains("pri")).sort((a,b)=>util(a)-util(b));
   const vis=rest.slice(0,Math.max(0,keep-pri.length)),hid=rest.slice(vis.length);if(hid.length<2)return;
   const d=document.createElement("details");d.className="moreacts";d.innerHTML='<summary class="btn" aria-label="Ещё действия">Ещё</summary><div class="ma-pop"></div>';
-  hid.forEach(b=>{b.classList.remove("pri","sm");d.querySelector(".ma-pop").appendChild(b)});
+  const pop=d.querySelector(".ma-pop");
+  hid.forEach(b=>{b.classList.remove("pri","sm");pop.appendChild(b)});
+  d.addEventListener("toggle",()=>{if(d.open)fitActMenu(d)});
+  d.addEventListener("keydown",e=>{if(e.key==="Escape"&&d.open){d.open=false;d.querySelector("summary").focus()}});
   box.insertBefore(d,pri[0]||null)};
+function fitActMenu(d){
+  const pop=d.querySelector(".ma-pop"),main=d.closest(".main");
+  const area=main?.getBoundingClientRect();
+  const left=Math.max(0,area?.left||0)+8,right=Math.min(document.documentElement.clientWidth,area?.right??Infinity)-8;
+  pop.style.removeProperty("--ma-shift");
+  pop.style.setProperty("--ma-width",`${right-left}px`);
+  const rect=pop.getBoundingClientRect();
+  const shift=Math.max(left-rect.left,Math.min(0,right-rect.right));
+  pop.style.setProperty("--ma-shift",`${shift}px`);
+}
+window.addEventListener("resize",()=>document.querySelectorAll("details.moreacts[open]").forEach(fitActMenu));
 document.addEventListener("click",e=>{document.querySelectorAll("details.moreacts[open]").forEach(d=>{if(!d.contains(e.target)||e.target.closest(".ma-pop .btn"))d.open=false})});
 
 /* ---------- выбор категории с поиском: над списком категорий — поле «Найти категорию» с подсказками полного пути ---------- */
