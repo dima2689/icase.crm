@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'prisma/**'
+      - 'js/**'
+      - 'index.html'
+      - 'styles.css'
+      - 'sw.js'
       - '.github/workflows/workflow-engine.yml'
   workflow_dispatch:
 permissions:
@@ -46,3 +50,8 @@ jobs:
             -e PGRST_DB_URI='postgresql://authenticator:local-api@127.0.0.1:5432/postgres' \
             -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon postgrest/postgrest:v12.2.3
           python3 prisma/tests/http_smoke.py
+      - name: Exercise the cashier, receiving camera and thermal previews in Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/workstation-qa"
+          "$RUNNER_TEMP/workstation-qa/bin/pip" install playwright==1.55.0
+          TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py

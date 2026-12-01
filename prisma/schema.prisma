@@ -522,6 +522,7 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                                               String              @unique
   timeZone                                           String              @default("Europe/Moscow")

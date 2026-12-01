@@ -30,14 +30,15 @@ function drawNav(){
   const items=App.NAV.filter(n=>App.navAllowed(n[0]));
   if(App.workflowPilot?.()){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
-  const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
+  const station=App.station?.active()&&App.station.context;
+  const sh=station?station.shift:App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
   const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   $("#who").innerHTML=(App.wsSwitch?App.wsSwitch():"")+`<div class="whocard">
     <div class="whotop"><button type="button" class="whobtn" data-act="profile" title="Мой профиль"><span class="ava" aria-hidden="true">${esc(ini)}</span><span class="whonm"><b>${esc(App.me.name)}</b><small>${esc((App.ROLES[App.me.role]||"")!==App.me.name?App.ROLES[App.me.role]||"":"Мой профиль")}</small></span></button>
       <button type="button" class="iconbtn" data-act="logout" title="Выйти" aria-label="Выйти">${ico('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>')}</button></div>
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
-    <a class="whorow shift ${sh?"on":""}" href="#pos" title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>
+    <a class="whorow shift ${sh?"on":""}" href="#pos" title="${sh?(station?"Смена открыта":"Смена открыта "+esc(App.dtt(sh.openedAt))):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?(station?"Смена открыта":"Смена "+esc(sh.num)):"Смена закрыта"}</span><small>${sh?(station?"":"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}))):"открыть"}</small></a>
   </div>`;
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
     const target=ps.value;
@@ -134,7 +135,9 @@ App.redrawModal = function(html,after){
 };
 App.head = (t,extra="")=>`<div class="m-h"><h2>${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
 /* линейные иконки: один набор, одна толщина линии; цвет — от текста */
-App.ICO={receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z"/><path d="M9 9h6M9 13h6"/>',
+App.ICO={scan:'<path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4M7 8v8m3-8v8m4-8v8m3-8v8"/>',
+  box:'<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10"/>',
+  filter:'<path d="M3 6h6m4 0h8M3 17h11m4 0h3"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="17" r="2"/>',receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z"/><path d="M9 9h6M9 13h6"/>',
   bank:'<path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-6 10 6z"/>',
   cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   card:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',

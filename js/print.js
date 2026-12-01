@@ -385,11 +385,11 @@ function blockText(k,p,t){
 const PH={shop:"Магазин",name:"Название товара",model:"Модель",kit:"Комплект: …",used:"Б/у: ремонт",imei:"IMEI / S/N",sku:"Артикул",note:"Своя надпись",price:"0",oldprice:"Старая цена",discount:"−0%",credit:"от … ₽/мес",logo:"Логотип",qr:"QR",barcode:"Штрихкод",pills:"Плашки"};
 const ONE_LINE=["shop","model","kit","used","imei","sku","price","oldprice","discount","credit"];
 function blockHtml(k,b,p,t,o){
-  const f=t.fields||{},edit=o&&o.edit;
+  const f=t.fields||{},edit=o&&o.edit,thermal=t.media==="label";
   const al={l:"left",c:"center",r:"right"}[b.al]||"left",jc={l:"flex-start",c:"center",r:"flex-end"}[b.al]||"flex-start";
   let fs=num(b.fs)||2,inner="",lh=1.12,empty=false;
   const box=`position:absolute;left:${b.x}mm;top:${b.y}mm;width:${b.w}mm;height:${b.h}mm;overflow:hidden;`;
-  const look=`color:${b.c||"#000"};${b.bg?`background:${b.bg};border-radius:${Math.min(b.h/2,1.2).toFixed(2)}mm;`:""}font-weight:${b.b?800:400};${b.i?"font-style:italic;":""}${b.up?"text-transform:uppercase;letter-spacing:.02em;":""}`;
+  const look=`color:${thermal?"#000":b.c||"#000"};${thermal&&b.bg?"background:white;border:1px solid #000;":b.bg?`background:${b.bg};border-radius:${Math.min(b.h/2,1.2).toFixed(2)}mm;`:""}font-weight:${b.b?800:400};${b.i?"font-style:italic;":""}${b.up?"text-transform:uppercase;letter-spacing:.02em;":""}`;
   const padX=b.bg?Math.min(1.2,b.w*.06):0,iw=b.w-2*padX;
   if(k==="logo"){
     if(t.logo)inner=`<img src="${t.logo}" alt="" style="max-width:100%;max-height:100%;object-fit:contain;display:block;${t.logoBw?"filter:grayscale(1) contrast(1.4);":""}">`;
@@ -400,9 +400,9 @@ function blockHtml(k,b,p,t,o){
     const ua=p.uattrs||{};const cs=[f.chips&&p.memory,f.chips&&p.color,f.chips&&ua.region,f.chips&&ua.sim,f.chips&&ua.plug&&"вилка "+ua.plug,f.cond&&p.condition,f.cond&&ua.grade&&"оценка "+ua.grade].filter(Boolean).map(x=>[esc(x),0]);
     if(f.battery&&p.batteryHealth!=null&&p.batteryHealth!=="")cs.push(["АКБ "+num(p.batteryHealth)+"%",0]);
     if(f.warranty&&App.tagWarranty(p))cs.push(["гарантия "+App.tagWarranty(p)+" мес.",1]);
-    const ink=b.c||"#000",paper=t.bg||"#fff";
+    const ink=thermal?"#000":b.c||"#000",paper=t.bg||"#fff";
     const wrapOk=b.h>=fs*3.6;
-    inner=cs.length?`<div style="display:flex;flex-wrap:${wrapOk?"wrap":"nowrap"};gap:${(fs*.4).toFixed(2)}mm;justify-content:${jc}">${cs.map(([x,d])=>`<span style="border:.25mm solid ${ink};border-radius:99px;padding:${(fs*.18).toFixed(2)}mm ${(fs*.55).toFixed(2)}mm;white-space:nowrap;line-height:1.1;${d?`background:${ink};color:${paper};`:""}">${x}</span>`).join("")}</div>`:"";
+    inner=cs.length?`<div style="display:flex;flex-wrap:${wrapOk?"wrap":"nowrap"};gap:${(fs*.4).toFixed(2)}mm;justify-content:${jc}">${cs.map(([x,d])=>`<span style="border:.25mm solid ${ink};border-radius:99px;padding:${(fs*.18).toFixed(2)}mm ${(fs*.55).toFixed(2)}mm;white-space:nowrap;line-height:1.1;${d&&!thermal?`background:${ink};color:${paper};`:""}">${x}</span>`).join("")}</div>`:"";
     if(!inner)empty=true;
   }else{
     const txt=blockText(k,p,t);if(!txt)empty=true;
@@ -423,7 +423,7 @@ function blockHtml(k,b,p,t,o){
 function tagHtml(p,t0,o){
   const t=t0.blocks?t0:normTpl(t0),w=num(t.w)||60,h=num(t.h)||40,base=Math.min(h,w*.75);
   const bl=(t.order||BKEYS).filter(k=>blockOn(t,k)&&t.blocks[k]).map(k=>blockHtml(k,t.blocks[k],p,t,o)).join("");
-  return `<div class="tag${t.border?"":" nb"}" style="position:relative;flex:none;width:${w}mm;height:${h}mm;overflow:hidden;background:${t.bg||"#fff"};color:#000;font-family:${fontOf(t)};${t.border?`border:.3mm solid ${t.borderColor||"#000"};`:""}${t.round&&t.border?`border-radius:${(base*.08).toFixed(2)}mm;`:""}">${bl}</div>`;
+  return `<div class="tag${t.border?"":" nb"}" style="position:relative;flex:none;width:${w}mm;height:${h}mm;overflow:hidden;background:${t.media==="label"?"#fff":t.bg||"#fff"};color:#000;font-family:${fontOf(t)};${t.border?`border:.3mm solid ${t.borderColor||"#000"};`:""}${t.round&&t.border?`border-radius:${(base*.08).toFixed(2)}mm;`:""}">${bl}</div>`;
 }
 App.tagHtml=tagHtml;
 const tagCss=t=>{const w=num(t.w)||60,h=num(t.h)||40,g=Math.max(0,Math.min(10,t.gap==null?1:num(t.gap)));

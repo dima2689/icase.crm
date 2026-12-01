@@ -237,7 +237,7 @@ App.enter = async function(user){
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  if(App.pickWs){S.points=await L.points();App.pickWs()}
+  if(App.pickWs){S.points=await L.points();App.pickWs();if(App.station)await App.station.initialize()}
   await App.reload(Object.keys(L).filter(k=>k!=="points"));
   if(!failedLoads.size)App.banner("");
   subscribe();App.route();
