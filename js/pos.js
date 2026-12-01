@@ -446,10 +446,10 @@ ACT.openShift=id=>{const sh=App.byId("shifts",id);if(sh)App.shiftModal(sh,(sh.st
 TITLES.sales="Продажи";
 App.ui.salesPeriod="month";App.ui.salesQ="";App.ui.salesPay="";App.ui.salesBy="";App.ui.salesTab="sales";
 App.periodRange=function(p,from,to){
-  const d0=new Date(new Date().toDateString()),tom=new Date(+d0+864e5);
-  switch(p){case"today":return[d0,tom];case"yesterday":return[new Date(+d0-864e5),d0];case"7d":return[new Date(+d0-6*864e5),tom];
+  const d0=new Date();d0.setHours(0,0,0,0);const tom=App.shiftCalendarDays(d0,1);
+  switch(p){case"today":return[d0,tom];case"yesterday":return[App.shiftCalendarDays(d0,-1),d0];case"7d":return[App.shiftCalendarDays(d0,-6),tom];
     case"month":return[new Date(d0.getFullYear(),d0.getMonth(),1),tom];case"prev":return[new Date(d0.getFullYear(),d0.getMonth()-1,1),new Date(d0.getFullYear(),d0.getMonth(),1)];
-    case"custom":return[from?new Date(from):new Date(0),to?new Date(+new Date(to)+864e5):tom];default:return[new Date(0),tom]}
+    case"custom":return App.customPeriod(from,to,new Date(0),tom);default:return[new Date(0),tom]}
 };
 App.PERIODS=[["today","Сегодня"],["yesterday","Вчера"],["7d","7 дней"],["month","Этот месяц"],["prev","Прошлый месяц"],["all","Всё время"]];
 VIEWS.sales={

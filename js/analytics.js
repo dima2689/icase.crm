@@ -24,12 +24,15 @@ const plural=(n,a,b,c)=>{const x=n%10,y=n%100;return x===1&&y!==11?a:x>=2&&x<=4&
 const PERS=[["7","7 дней"],["30","30 дней"],["90","90 дней"],["180","Полгода"],["365","Год"],["month","Этот месяц"],["prev","Прошлый месяц"],["all","Всё время"],["custom","Свой период"]];
 App.anRange=p=>range(p);App.anHbars=(r,f)=>hbars(r,f);App.anProdStats=(d,p)=>prodStats(d,p);
 function range(p){
-  const t=d0(Date.now()),tom=new Date(+t+DAY);
+  const t=d0(Date.now()),tom=App.shiftCalendarDays(t,1);
   if(p==="month")return [new Date(t.getFullYear(),t.getMonth(),1),tom];
   if(p==="prev")return [new Date(t.getFullYear(),t.getMonth()-1,1),new Date(t.getFullYear(),t.getMonth(),1)];
-  if(p==="custom"){const a=App.ui.anFrom?d0(App.ui.anFrom+"T12:00"):new Date(+tom-30*DAY),b=App.ui.anTo?new Date(+d0(App.ui.anTo+"T12:00")+DAY):tom;return a<b?[a,b]:[new Date(+b-DAY),b]}
+  if(p==="custom"){
+    const [from,to]=App.customPeriod(App.ui.anFrom,App.ui.anTo,App.shiftCalendarDays(tom,-30),tom);
+    return !App.ui.anFrom&&from>=to?[App.shiftCalendarDays(to,-1),to]:[from,to];
+  }
   if(p==="all"){const f=S.sales.reduce((m,s)=>Math.min(m,+new Date(s.createdAt)),+t);return [d0(f),tom]}
-  return [new Date(+tom-num(p)*DAY),tom];
+  return [App.shiftCalendarDays(tom,-num(p)),tom];
 }
 
 /* ---------- факты: строки продаж и возвратов ---------- */
@@ -152,21 +155,28 @@ function forecast(pt){
 
 /* ---------- экран ---------- */
 const TABS=[["over","Обзор"],["fc","Прогноз"],["prod","Товары"],["cat","Категории"],["cust","Клиенты"],["time","Время"],["team","Сотрудники и точки"],["stock","Склад"]];
+const hasPeriod=tab=>!["fc","stock","ext_noper"].includes(tab);
 VIEWS.analytics={
   ownSearch:true,
-  actions:()=>`<button class="btn" data-act="printView">Печать</button><button class="btn" data-act="anExport">Скачать таблицу товаров</button>`,
+  actions(){
+    const error=App.periodError(...range(App.ui.anPer));
+    return `<button class="btn" data-act="printView"${error&&hasPeriod(App.ui.anTab)?" disabled":""}>Печать</button><button class="btn" data-act="anExport"${error?" disabled":""}>Скачать таблицу товаров</button>`;
+  },
   render(){
     const u=App.ui,t=u.anTab,pts=App.points(true);
-    const per=t==="fc"||t==="stock"||t==="ext_noper"?"":App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"');
+    const bounds=range(u.anPer),error=hasPeriod(t)?App.periodError(...bounds):"";
+    const invalid=error?' aria-invalid="true" aria-describedby="anPeriodError"':"";
+    const per=hasPeriod(t)?App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"'):"";
     const pt=pts.length>1&&t!=="stock"?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
     const TB=[...TABS,...(App.AN_TABS||[]).map(x=>[x[0],x[1]])];
-    return `<div class="tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
-      ${per||pt?`<div class="anbar">${per}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom||"","date","",'data-filter-sel="anFrom" aria-label="С"')+App.inp("anTo",u.anTo||"","date","",'data-filter-sel="anTo" aria-label="По"'):""}${pt}${per?`<span class="muted">${perText()}</span>`:""}</div>`:""}
-      <div class="an" data-nodirty>${S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
+    const controls=`<div class="tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
+      ${per||pt?`<div class="anbar">${per}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
+    if(error)return controls;
+    return controls+`<div class="an" data-nodirty>${S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
   }
 };
 ACT.anTab=k=>{App.ui.anTab=k;App.render()};
-function perText(){const [f,t]=range(App.ui.anPer);return `${f.toLocaleDateString("ru-RU")} — ${new Date(+t-DAY).toLocaleDateString("ru-RU")}, сравнение с таким же периодом до него`}
+function perText([f,t]){return `${f.toLocaleDateString("ru-RU")} — ${new Date(+t-1).toLocaleDateString("ru-RU")}, сравнение с таким же периодом до него`}
 const prevRange=(f,t)=>[new Date(+f-(t-f)),f];
 
 /* --- обзор --- */
@@ -340,7 +350,8 @@ function prod(){
     </tbody></table></div></section>
     <p class="muted"><b>ABC</b>: A — товары, которые вместе дают 80% выручки, B — следующие 15%, C — остальные${cost?" (вторая буква — то же по прибыли)":""}. <b>XYZ</b>: X — продаётся ровно каждую неделю, Y — с колебаниями, Z — редко и непредсказуемо. «Хватит на» — сколько дней продержится остаток при текущем спросе с учётом тренда; «Заказать» — чтобы хватило на 30 дней плюс неделя на поставку.</p>`;
 }
-ACT.anExport=()=>{const [f,t]=range(App.ui.anPer),days=Math.max(7,Math.round((t-f)/DAY)),cost=App.can("cost");
+ACT.anExport=()=>{const [f,t]=range(App.ui.anPer),error=App.periodError(f,t);if(error)return App.toast(error);
+  const days=Math.max(7,Math.round((t-f)/DAY)),cost=App.can("cost");
   const rows=[["Товар","Категория","Продано, шт","Выручка",...(cost?["Прибыль","Маржа, %"]:[]),"ABC","ABC по прибыли","XYZ","Тренд, %","Остаток","Хватит на, дней","Спрос 30 дней","Заказать","Совет"],
     ...prodStats(days,App.ui.anPoint).filter(r=>r.qty||r.stock>0).sort((a,b)=>b.rev-a.rev).map(r=>[r.p.name,r.cat.sub,r.qty,Math.round(r.rev),...(cost?[Math.round(r.profit),Math.round(r.margin*100)]:[]),r.abc,r.abcP,r.xyz,Math.round((r.trend-1)*100),r.stock,isFinite(r.cover)?Math.round(r.cover):"",r.f30,r.need,r.tip[1]])];
   App.download(`icase-analytics-${new Date().toISOString().slice(0,10)}.csv`,App.toCSV(rows))};

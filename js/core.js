@@ -25,6 +25,7 @@ App.MOVE = {in:"Приход", sale:"Продажа", return:"Возврат о�
   writeoff:"Списание", transfer_out:"Перемещение (расход)", transfer_in:"Перемещение (приход)", inventory:"Инвентаризация",
   tradein:"Trade-in", supret:"Возврат поставщику", cancel:"Отмена документа", import:"Импорт"};
 App.WRITEOFF_REASONS = ["Брак","Повреждён","Недостача","Для себя / демо","Истёк срок / устарел","Другое"];
+App.docWarehouse = d=>["transfer","writeoff","supret"].includes(d.type)?d.whFrom||d.whTo:d.whTo||d.whFrom;
 App.RETURN_REASONS = ["Не подошёл","Брак","Передумал","Ошибка продавца","Гарантийный случай","Другое"];
 App.CASHOP = {sale:"Продажа", refund:"Возврат", repair:"Оплата ремонта", prepay:"Предоплата ремонта", cashin:"Внесение", cashout:"Изъятие"};
 App.ROLES = {owner:"Владелец", manager:"Управляющий", seller:"Продавец", master:"Мастер", storekeeper:"Кладовщик"};
@@ -64,6 +65,13 @@ App.ts = v=>{if(v==null||v==="")return NaN;if(typeof v==="number")return v;if(v 
 const _fmt=(f,iso)=>{if(!iso)return "—";const t=App.ts(iso);return isNaN(t)?"—":f.format(t)};
 App.dt = iso=>_fmt(_df,iso);
 App.dtt = iso=>_fmt(_dtf,iso).replace(", ",",\u00a0");
+App.shiftCalendarDays = (date,days)=>{const d=new Date(date);d.setDate(d.getDate()+days);return d};
+/* Даты из фильтра — местные календарные дни. Верхняя граница выборки исключается. */
+App.customPeriod = (from,to,defaultFrom,defaultTo)=>[
+  from?new Date(from+"T00:00:00"):defaultFrom,
+  to?App.shiftCalendarDays(new Date(to+"T00:00:00"),1):defaultTo
+];
+App.periodError = (from,to)=>from>=to?"Дата начала должна быть не позже даты окончания":"";
 /* склонение: plural(5,"чек","чека","чеков") */
 App.plural=(n,a,b,c)=>{n=Math.abs(Math.trunc(n))%100;const k=n%10;return n>10&&n<20?c:k===1?a:k>=2&&k<=4?b:c};
 App.nw=(n,a,b,c)=>n+" "+App.plural(n,a,b,c);

@@ -69,11 +69,42 @@ App.route = function(){const h=location.hash.slice(1);App.ui.view=App.VIEWS[h]&&
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
-App.openModal = function(html,{wide=false,refresh=null}={}){
-  const m=$("#modal");m.className="modal"+(wide?" wide":"");m.innerHTML=html;$("#scrim").hidden=false;App.modalRefresh=refresh;
-  if(!refresh){const f=m.querySelector("input:not([type=checkbox]):not([disabled]),select,textarea");if(f)f.focus()}
+let modalOpener=null;
+const focusVisible=el=>el?.isConnected&&!el.matches(":disabled")&&el.getClientRects().length>0&&getComputedStyle(el).visibility==="visible";
+const modalStops=m=>[...m.querySelectorAll('a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable="true"]')]
+  .filter(el=>el.tabIndex>=0&&focusVisible(el));
+function restoreModalFocus(){
+  const saved=modalOpener;modalOpener=null;
+  if(saved?.el&&saved.view===App.ui.view){
+    let target=saved.el;
+    if(!target.isConnected){
+      target=target.id?document.getElementById(target.id):null;
+      // Заголовок раздела и его кнопки могут быть перерисованы, пока окно открыто.
+      if(!target&&saved.el.dataset.act){
+        const {act,id}=saved.el.dataset;
+        const matches=[...$(".app").querySelectorAll("[data-act]")].filter(el=>el.dataset.act===act&&el.dataset.id===id&&focusVisible(el));
+        if(matches.length===1)target=matches[0];
+      }
+    }
+    if(target!==document.body&&focusVisible(target)){target.focus({preventScroll:true});return}
+  }
+  $("#main").focus({preventScroll:true});
+}
+App.openModal = function(html,{wide=false,refresh=null,opener=document.activeElement}={}){
+  const m=$("#modal"),scrim=$("#scrim");
+  if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
+  m.className="modal"+(wide?" wide":"");m.innerHTML=html;scrim.hidden=false;App.modalRefresh=refresh;
+  $(".app").inert=true;
+  const stops=modalStops(m);
+  const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));
+  (firstField||stops[0]||m).focus();
 };
-App.closeModal = ()=>{$("#scrim").hidden=true;$("#modal").innerHTML="";App.modalRefresh=null};
+App.closeModal = ()=>{
+  const scrim=$("#scrim"),wasOpen=!scrim.hidden;
+  scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
+  $(".app").inert=false;
+  if(wasOpen)restoreModalFocus();
+};
 /* перерисовка окна без потери введённых значений */
 App.redrawModal = function(html,after){
   const m=$("#modal"),keep={};
@@ -281,7 +312,17 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.filterSel){App.ui[t.dataset.filterSel]=t.type==="checkbox"?t.checked:t.value;App.render()}});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&!$("#scrim").hidden)App.closeModal();
+  if(!$("#scrim").hidden){
+    if($("#prv")||$(".camscrim"))return;
+    if(e.key==="Escape"){e.preventDefault();App.closeModal()}
+    if(e.key==="Tab"&&!e.defaultPrevented){
+      const m=$("#modal"),stops=modalStops(m),first=stops[0],last=stops[stops.length-1],active=document.activeElement;
+      if(!stops.includes(active)||active===(e.shiftKey?first:last)){
+        e.preventDefault();(e.shiftKey?last||m:first||m).focus();
+      }
+    }
+    return;
+  }
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();const own=$("#view input[type=search]");(own&&own.offsetParent?own:$("#gsearch")).focus()}
 });
 window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});

@@ -4,12 +4,22 @@
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.reports="Отчёты";
 Object.assign(App.ui,{repPeriod:"month",repFrom:"",repTo:"",repPoint:""});
+const reportRange=()=>App.periodRange(App.ui.repPeriod,App.ui.repFrom,App.ui.repTo);
 function bars(rows,fmt=money){const max=Math.max(1,...rows.map(r=>Math.abs(r[1])));
   return `<div class="hbars">${rows.map(([l,v,sub])=>`<div class="hb"><span class="hb-l">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="hb-t"><i style="width:${Math.max(1,Math.abs(v)/max*100)}%"></i></span><b>${fmt(v)}</b></div>`).join("")||'<div class="empty sm">Нет данных</div>'}</div>`}
 VIEWS.reports={
-  actions:()=>'<button class="btn" data-act="printView">Печать</button>'+(App.can("io")?'<button class="btn" data-act="exportDlg">Экспорт данных</button>':""),
+  actions(){
+    const disabled=App.periodError(...reportRange())?" disabled":"";
+    return `<button class="btn" data-act="printView"${disabled}>Печать</button>`+(App.can("io")?`<button class="btn" data-act="exportDlg"${disabled}>Экспорт данных</button>`:"");
+  },
   render(){
-    const u=App.ui,[from,to]=App.periodRange(u.repPeriod,u.repFrom,u.repTo),st=App.periodStats(from,to,u.repPoint||null),cost=App.can("cost");
+    const u=App.ui,[from,to]=reportRange(),error=App.periodError(from,to);
+    const invalid=error?' aria-invalid="true" aria-describedby="repPeriodError"':"";
+    const filters=`<div class="row-f">${App.sel("repPoint",[["","Все точки"],...App.points(true).map(p=>[p.id,p.name])],u.repPoint,'data-filter-sel="repPoint" aria-label="Точка"')}${App.sel("repPeriod",[...App.PERIODS,["custom","Свой период"]],u.repPeriod,'data-filter-sel="repPeriod" aria-label="Период"')}
+      ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"'+invalid)+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'+invalid):""}
+      ${error?`<span class="hint bad" id="repPeriodError" role="alert">${error}</span>`:`<span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span>`}</div>`;
+    if(error)return filters;
+    const st=App.periodStats(from,to,u.repPoint||null),cost=App.can("cost");
     const byPoint=App.points(true).map(p=>[p.name,App.periodStats(from,to,p.id).rev]);
     // по категориям и товарам
     const byCat={},byProd={},bySeller={},byPay={};
@@ -26,9 +36,7 @@ VIEWS.reports={
     const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at));
     const woSum=wo.reduce((a,m)=>{const p=App.byId("products",m.productId);return a+(p?-num(m.qty)*num(p.cost):0)},0);
     const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt));
-    return `<div class="row-f">${App.sel("repPoint",[["","Все точки"],...App.points(true).map(p=>[p.id,p.name])],u.repPoint,'data-filter-sel="repPoint" aria-label="Точка"')}${App.sel("repPeriod",[...App.PERIODS,["custom","Свой период"]],u.repPeriod,'data-filter-sel="repPeriod" aria-label="Период"')}
-      ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"')+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'):""}
-      <span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span></div>
+    return `${filters}
     <div class="tiles">
       <div class="tile"><span>Выручка</span><b>${money(st.rev)}</b><small>продажи ${money(st.saleRev)} · ремонт ${money(st.repRev)}</small></div>
       ${cost?`<div class="tile"><span>Валовая прибыль</span><b>${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small></div>`:""}

@@ -285,7 +285,7 @@ function receipt(){
         ${ck("words","Сумма прописью")}${ck("ack","Отметка покупателя")}${ck("legal","Юридические строки")}${ck("qrSite","QR на сайт")}${ck("qrReview","QR на отзывы")}</div></div>
     </div>
     <p class="szhint">Реквизиты ИП, адрес и ссылки для QR-кодов — в «Настройки → Магазин». QR без ссылки не печатается.</p></div>
-    <div class="acts"><button class="btn" data-act="docReset">Стандартные настройки</button><button class="btn pri" data-act="docSave">Сохранить</button></div>
+    <div class="acts"><button class="btn" data-act="docReset">Стандартные настройки</button><button class="btn pri" data-act="receiptTemplateSave">Сохранить</button></div>
   </section>
   <section class="card"><div class="card-h"><h2>Предпросмотр</h2><div class="seg"><button class="${App.ui.docPrev==="a4"?"on":""}" data-act="docPrev" data-id="a4">A4</button><button class="${App.ui.docPrev==="80"?"on":""}" data-act="docPrev" data-id="80">80 мм</button></div></div>
     <div class="tsec"><div class="prevbox doc ${App.ui.docPrev==="80"?"tape":""}"><iframe id="docPrev" title="Предпросмотр товарного чека"></iframe></div>
@@ -294,7 +294,7 @@ function receipt(){
 ACT.docTpl=k=>{docDraft().template=k;App.render()};
 ACT.docPrev=k=>{App.ui.docPrev=k;App.render()};
 ACT.docReset=()=>{App.ui.docEdit=Object.assign({},App.DOC_DEFAULT,{ackText:App.DEFAULTS.receiptAck,thanks:App.DEFAULTS.receiptFooter});App.render()};
-ACT.docSave=(_,btn)=>run(btn,async()=>{const d=Object.assign({},docDraft());const ack=d.ackText,thanks=d.thanks;delete d.ackText;delete d.thanks;
+ACT.receiptTemplateSave=(_,btn)=>run(btn,async()=>{const d=Object.assign({},docDraft());const ack=d.ackText,thanks=d.thanks;delete d.ackText;delete d.thanks;
   await App.api.update("settings",1,{doc_config:d,receipt_ack:ack||App.DEFAULTS.receiptAck,receipt_footer:thanks||null});
   await App.api.audit("Шаблон товарного чека изменён","","");await App.reload(["settings"]);App.ui.docEdit=null;App.render();App.toast("Шаблон чека сохранён")});
 

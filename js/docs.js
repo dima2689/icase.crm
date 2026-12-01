@@ -69,8 +69,10 @@ ACT.printStockDoc=id=>{const d=App.byId("docs",id);if(!d)return App.toast("Со�
   else{const sq=d.lines.reduce((a,l)=>a+num(l.qty),0),sc=d.lines.reduce((a,l)=>a+num(l.qty)*num(l.cost),0);
     tbl=table([["№"],["Товар"],["Кол-во","n"],...(cost?[[d.type==="in"?"Цена закупки":"Себестоимость","n"],["Сумма","n"]]:[])],d.lines.map((l,k)=>[k+1,nm(l),qn(l.qty),...(cost?[rub(l.cost),rub(num(l.qty)*num(l.cost))]:[])]),["","Итого",qn(sq),...(cost?["",rub(sc)]:[])])+(cost?words(sc):"")}
   const status=d.status==="posted"?"проведён "+D(d.postedAt):d.status==="cancelled"?"отменён":"черновик";
-  print(title+" "+d.num,head(title,d.num,D(d.createdAt),(App.byId("warehouses",d.whTo||d.whFrom)||{}).pointId)
-    +meta([["Откуда",d.whFrom?App.whName(d.whFrom):""],["Куда",d.whTo?App.whName(d.whTo):""],["Поставщик",sup],["Накладная поставщика",d.invoice],["Причина",d.reason],["Статус",status],["Составил",who(d.by)],["Комментарий",d.note]])
+  const warehouse=App.docWarehouse(d);
+  const warehouseMeta=d.type==="transfer"?[["Откуда",App.whName(d.whFrom)],["Куда",App.whName(d.whTo)]]:[["Склад",App.whName(warehouse)]];
+  print(title+" "+d.num,head(title,d.num,D(d.createdAt),(App.byId("warehouses",d.type==="transfer"?d.whTo||warehouse:warehouse)||{}).pointId)
+    +meta([...warehouseMeta,["Поставщик",sup],["Накладная поставщика",d.invoice],["Причина",d.reason],["Статус",status],["Составил",who(d.by)],["Комментарий",d.note]])
     +tbl+signs(d.type==="transfer"?["Сдал: подпись / ФИО","Принял: подпись / ФИО"]:d.type==="inventory"?["Материально ответственное лицо","Проверил"]:d.type==="writeoff"?["Составил: подпись / ФИО","Утвердил: подпись / ФИО"]:["Сдал (поставщик)","Принял: подпись / ФИО"]))};
 
 /* ---------- X/Z-отчёт смены ---------- */
