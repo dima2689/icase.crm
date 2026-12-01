@@ -1393,6 +1393,16 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .sgrid.nar{display:block}
 .sgrid>.smain{min-width:0}
 .stock-modebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stock-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
+.stock-toolbar #stockQ{width:100%}
+.stock-filter-btn{min-width:40px;min-height:40px;padding:6px 9px}
+.stock-filter-btn span{display:grid;place-items:center;min-width:18px;height:18px;padding:0 3px;border-radius:5px;background:var(--sage-soft);color:var(--olive-d);font-size:11px}
+.stock-modebar .stock-filter-btn{margin-inline-start:auto}
+.stock-filter-form{display:grid;gap:10px;min-width:0}
+.stock-filter-group{border-top:1px solid var(--line);padding-top:8px}
+.stock-filter-group summary{cursor:pointer;font-weight:500;padding-block:4px}
+.stock-filter-group[open]>*:not(summary){margin-top:8px}
+.stock-filter-form .chk span{min-width:0;overflow-wrap:anywhere}
 .stock-mode{background:var(--surface)}
 .stock-mode button{min-height:36px;padding:6px 14px}
 .stock-folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:8px}
@@ -1400,7 +1410,16 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .stock-folder:hover{background:var(--sage-soft);border-color:var(--sage)}
 .stock-folder>span{min-width:0;overflow-wrap:anywhere}
 .stock-folder>small{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-@media(max-width:700px){.stock-mode button,.stock-modebar>.btn{min-height:44px}}
+@media(max-width:700px){
+  .stock-toolbar{grid-template-columns:minmax(0,1fr) auto}
+  .stock-toolbar .stock-mode{grid-column:1/-1;justify-self:start}
+  .stock-mode button,.stock-modebar>.btn,.stock-filter-btn{min-height:44px}
+  .stock-filter-btn{min-width:44px}
+}
+@media(min-width:360px) and (max-width:760px){
+  .stock-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stock-filter-grid>.fld:has(#sf_cat){grid-column:1/-1}
+}
 .ctree{position:sticky;top:0;max-height:calc(100vh - 120px);overflow:auto;padding:12px 8px}
 .ctree-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:0 4px 8px}
 .ctree-actions{display:flex;flex-wrap:wrap;gap:4px}
