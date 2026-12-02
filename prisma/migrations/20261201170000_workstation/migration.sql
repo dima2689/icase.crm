@@ -297,7 +297,7 @@ BEGIN
    'payments',(SELECT coalesce(jsonb_agg(jsonb_build_object('method',t.method,'amount',t."amountRub")),'[]') FROM "PaymentSplit" t WHERE t."receiptId"=r.id)) INTO STRICT result
   FROM "Receipt" r JOIN "Store" st ON st.id=r."storeId" JOIN "User" u ON u.id=r."cashierId" LEFT JOIN "Customer" c ON c.id=r."customerId" WHERE r.id=key AND r."storeId"=p_store AND r.state='POSTED';
  ELSIF p_view='documents' AND stock THEN
-  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT d.id,d.number,d.kind,d.invoice,d."postedAt" FROM "StockDocument" d WHERE d."storeId"=p_store AND d.state='POSTED' ORDER BY d."postedAt" DESC,d.id LIMIT 51 OFFSET page_start)x;
+  SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT d.id,d.number,d.kind,d.invoice,d.reason,d."postedAt" FROM "StockDocument" d WHERE d."storeId"=p_store AND d.state='POSTED' ORDER BY d."postedAt" DESC,d.id LIMIT 51 OFFSET page_start)x;
  ELSIF p_view='batchLabels' AND (stock OR seller_intake) THEN
   SELECT coalesce(jsonb_agg(x),'[]') INTO result FROM (SELECT v.name,v.barcode,v.sku,coalesce(u."retailPriceRub",v."retailPrice") "retailPrice",c.value code,m.quantity FROM "StockDocument" d JOIN "StockMovement" m ON m."documentId"=d.id JOIN "ModelVariant" v ON v.id=m."variantId"
    LEFT JOIN "ProductSerialItem" u ON u.id=m."serialId" LEFT JOIN LATERAL (SELECT value FROM "SerialIdentifier" ci WHERE ci."serialId"=m."serialId" ORDER BY ci.kind LIMIT 1)c ON true WHERE d.id=key AND d.state='POSTED' AND d.kind='RECEIVE' AND d."storeId"=p_store AND (stock OR d."createdBy"=wf_actor()) AND m.quantity>0 ORDER BY v.name,m.id)x;
