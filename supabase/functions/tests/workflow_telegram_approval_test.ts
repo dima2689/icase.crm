@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { handle } from "../workflow-telegram-approval/handler.ts";
+import { dispatch } from "../workflow-telegram-approval/dispatch.ts";
 
 const requestId = "bedb590f-01c5-43cf-823c-2f2fd9168553";
 const payload = { callback_query: { id: "cb", from: { id: 1234 }, data: "ta:a:" + requestId,
@@ -26,3 +27,29 @@ assert.deepEqual(await result.json(), {
 });
 assert.equal(actions, 1);
 console.log("Telegram approval: verified webhook, private chat and original Telegram user");
+const internal = new Request("http://localhost/dispatch", { method:"POST", headers: { "x-cron-token":"test" } });
+for (const fail of [false,true]) {
+  let pending = true;
+  let outcome: unknown;
+  await dispatch(internal, async (name,args) => {
+    if (name === "site_check_cron") return true;
+    if (name === "bot_workflow_approval_sender_token") return "123:test";
+    if (name === "bot_workflow_approval_claim") {
+      if (!pending) return null;
+      pending=false;
+      return {id:requestId,attempt:"fixture",chatId:"1234",point:"Тест",employee:"Кассир",
+        summary:{product:"Кабель",quantity:1,discountRub:20,totalRub:80}};
+    }
+    assert.equal(name,"bot_workflow_approval_finish");
+    outcome=args?.p_state;
+    return true;
+  }, async (_url,options) => {
+    const message=JSON.parse(String(options?.body));
+    assert.equal(message.chat_id,"1234");
+    assert.deepEqual(message.reply_markup.inline_keyboard[0].map((b:{callback_data:string})=>b.callback_data),
+      ["ta:a:"+requestId,"ta:y:"+requestId]);
+    if (fail) throw new Error("No response");
+    return Response.json({ok:true,result:{message_id:1}});
+  });
+  assert.equal(outcome,fail?"UNKNOWN":"SENT");
+}

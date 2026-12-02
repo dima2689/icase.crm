@@ -1039,6 +1039,12 @@ model TelegramApprovalRequest {
   accepted    Boolean?
   approvalId  String? @unique @db.Uuid
   summary     Json
+  notificationState String @default("PENDING")
+  notifyAfter DateTime @default(now()) @db.Timestamptz(6)
+  notificationAttempt String? @db.Uuid
+  notificationStartedAt DateTime? @db.Timestamptz(6)
+
+  @@index([notificationState, notifyAfter], map: "telegram_approval_notify")
   Store       Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
   Requester   User @relation("TelegramRequested",fields:[requestedBy], references:[id], onDelete:NoAction, onUpdate:NoAction)
   Assignee    User @relation("TelegramAssigned",fields:[assignedTo], references:[id], onDelete:NoAction, onUpdate:NoAction)

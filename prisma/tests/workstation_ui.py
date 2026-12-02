@@ -55,7 +55,8 @@ def seed():
 
 
 def rpc(name, args):
-    assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow")
+    assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -69,14 +70,20 @@ def rpc(name, args):
         except HTTPError as exc:
             return exc.code, json.load(exc)
     # Standalone run without a PostgREST daemon. Pass the same authenticated role and claims.
-    signature = ":'s'::uuid,:'op',:'body'::jsonb" + (",:'req'::uuid" if args.get("p_request") else "")
+    signature = {
+        "icase_telegram_discount_managers": ":'s'::uuid",
+        "icase_telegram_approval_status": ":'req'::uuid",
+        "icase_request_telegram_discount": ":'s'::uuid,:'manager'::uuid,:'req'::uuid,:'body'::jsonb,nullif(:'customer','')::uuid",
+    }.get(name)
+    if signature is None:
+        signature = ":'s'::uuid,:'op',:'body'::jsonb" + (",:'req'::uuid" if args.get("p_request") else "")
     try:
         output = sql(f"""BEGIN; SET LOCAL ROLE authenticated;
             SELECT set_config('request.jwt.claims',:'claims',true);
-            SELECT public.{name}({signature}); COMMIT;""", claims=json.dumps(claims),
-                     s=args["p_store"], op=args.get("p_action",args.get("p_view")), body=json.dumps(args["p"]),
-                     req=args.get("p_request",""))
-        return 200, json.loads(output.splitlines()[-1] or "null")
+            SELECT coalesce(to_jsonb(public.{name}({signature})), 'null'::jsonb); COMMIT;""", claims=json.dumps(claims),
+                     s=args.get("p_store",""), op=args.get("p_action",args.get("p_view","")), body=json.dumps(args.get("p",args.get("p_line"))),
+                     req=args.get("p_request",""),manager=args.get("p_manager",""),customer=args.get("p_customer") or "")
+        return 200, json.loads(output.splitlines()[-1])
     except ValueError as exc:
         return 400, {"message": str(exc)}
 
@@ -308,11 +315,33 @@ def exercise(page, site):
     scan.fill("356938035643809")
     scan.press("Enter")
     expect(page.locator(".wf-cart")).to_contain_text("15 999,5")
+    manager=str(uuid.uuid4())
+    sql("""SET search_path=icase_next,pg_catalog;
+      INSERT INTO "User"(id,name) VALUES(:'manager','Управляющий стенда');
+      INSERT INTO "StoreRole" VALUES(:'manager',:'point','MANAGER');
+      INSERT INTO "TelegramApprover"("userId","telegramUserId") VALUES(:'manager','123456777');""",
+        manager=manager,point=POINT)
+    page.locator(".wf-line-name").click()
+    page.locator("#wfLineForm [name=discount]").fill("2000")
+    page.locator("#wfLineForm [type=submit]").click()
+    page.locator(".wf-line-name").click()
+    page.locator("[data-act=wfRequestDiscount]").click()
+    expect(page.locator("#wfDiscountApproval")).to_contain_text("Управляющий стенда")
+    page.locator("#wfDiscountApproval [type=submit]").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    page.keyboard.press("F8")
+    page.locator("#wfTender [type=submit]").click()
+    expect(page.locator("#wfTender [data-error]")).to_contain_text("Дождитесь согласования скидки")
+    page.locator("#modal [data-act=close]").first.click()
+    notification=json.loads(sql("SELECT public.bot_workflow_approval_claim()"))
+    assert notification["chatId"]=="123456777" and notification["summary"]["discountRub"]==2000
+    assert sql("SELECT public.bot_workflow_approval_finish(:'id',:'attempt','SENT')",id=notification["id"],attempt=notification["attempt"])=="t"
+    assert sql("SELECT public.bot_workflow_approval_decide(:'id','123456777',true)",id=notification["id"])=="approved"
     page.keyboard.press("F8")
     page.locator("#wfTender [type=submit]").click()
     expect(page.locator("#modal")).to_contain_text("Чек проведён")
     assert sql("""SET search_path=icase_next,pg_catalog;
-        SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="15999.50"
+        SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="13999.50"
     legacy_receiving(page, site)
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")

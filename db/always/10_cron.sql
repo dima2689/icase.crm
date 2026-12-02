@@ -46,3 +46,20 @@ BEGIN
   END IF;
 END
 $z_scheduler$;
+
+-- The approval bot is separate from the store's existing Telegram bot.
+DO $approval_scheduler$
+BEGIN
+  IF to_regprocedure('public.bot_workflow_approval_claim()') IS NOT NULL THEN
+    PERFORM cron.schedule('icase-telegram-approval-notify','* * * * *',$notify$
+      SELECT net.http_post(
+        url := public.icase_functions_url() || '/workflow-telegram-approval/dispatch',
+        headers := jsonb_build_object('Content-Type','application/json',
+          'x-cron-token',(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name='icase_site_cron_token')),
+        body := '{}'::jsonb, timeout_milliseconds := 40000)
+      WHERE (SELECT count(DISTINCT name) FROM vault.secrets WHERE name IN (
+        'icase_site_cron_token','icase_telegram_approval_bot_token','icase_telegram_approval_webhook_secret'))=3;
+    $notify$);
+  END IF;
+END
+$approval_scheduler$;
