@@ -62,6 +62,10 @@ def verify():
        INSERT INTO "SerialIdentifier" VALUES('SN-FIXTURE',:'unit','SERIAL');""",**params)
     assert reconcile(point)["pointBalancesMatch"]
     assert report_from("check_pilot_source.sql",point)["inventoryChecksPassed"]
+    sql("UPDATE public.units SET status='reserved' WHERE id=:'unit'",**params)
+    source=report_from("check_pilot_source.sql",point)
+    assert source["inventoryChecksPassed"] and source["serialStates"][0]["state"]=="reserved",source
+    sql("UPDATE public.units SET status='in_stock' WHERE id=:'unit'",**params)
     sql("""UPDATE public.stock SET qty=2 WHERE product_id=:'sv';
            UPDATE public.units SET imei='invalid' WHERE id=:'unit'""",**params)
     source=report_from("check_pilot_source.sql",point)

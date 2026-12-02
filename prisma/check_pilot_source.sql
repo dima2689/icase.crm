@@ -22,7 +22,7 @@ WITH point AS (
   FROM location l JOIN public.units u ON u.warehouse_id = l.id
   WHERE l.valid AND u.status IN ('in_stock', 'reserved', 'in_repair')
 ), unit_counts AS (
-  SELECT area, product_id, count(*) FILTER (WHERE state = 'in_stock') qty
+  SELECT area, product_id, count(*) FILTER (WHERE state IN ('in_stock', 'reserved')) qty
   FROM units GROUP BY area, product_id
 ), codes AS (
   SELECT u.id, c.kind, nullif(upper(btrim(c.value)), '') value
