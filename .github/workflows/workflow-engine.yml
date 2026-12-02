@@ -104,3 +104,24 @@ jobs:
           path: ${{ runner.temp }}/thermal-samples/*.pdf
           if-no-files-found: error
           retention-days: 30
+
+      - name: Assemble acceptance evidence for the point
+        env:
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          bundle="$RUNNER_TEMP/soyuz-acceptance"
+          mkdir -p "$bundle/screens" "$bundle/test-prints"
+          cp docs/pilot-field-acceptance.md "$bundle/pilot-field-acceptance.md"
+          cp "$RUNNER_TEMP/workstation-visual/"*.png "$bundle/screens/"
+          cp "$RUNNER_TEMP/thermal-samples/"*.pdf "$bundle/test-prints/"
+          printf '%s\n' "Кандидат: $CANDIDATE_HEAD" "Проверенный коммит: $(git rev-parse HEAD)" \
+            "Прогон: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "Проверено на тестовых данных. Приёмка на точке не подтверждена." > "$bundle/evidence.txt"
+      - name: Publish the Soyuz acceptance pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: soyuz-acceptance
+          path: ${{ runner.temp }}/soyuz-acceptance/
+          if-no-files-found: error
+          retention-days: 30
