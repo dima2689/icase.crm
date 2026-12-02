@@ -56,7 +56,7 @@ def seed():
 
 def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
-                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount", "icase_shift_cash")
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -384,6 +384,27 @@ def exercise(page, site):
     expect(page.locator("#modal")).to_contain_text("Чек проведён")
     assert sql("""SET search_path=icase_next,pg_catalog;
         SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="13999.50"
+    page.locator("#modal [data-act=close]").first.click()
+    context=rpc("icase_workspace",{"p_store":POINT,"p_view":"context","p":{}})[1]
+    stale={"p_store":POINT,"p_action":"close","p":{"id":context["shift"],"expected":-1,"counted":6489},
+           "p_request":str(uuid.uuid4())}
+    status, result=rpc("icase_shift_cash",stale)
+    assert status>=400 and "откройте сверку заново" in result["message"].lower(), result
+    assert rpc("icase_workspace",{"p_store":POINT,"p_view":"context","p":{}})[1]["shift"]==context["shift"]
+    page.locator("[data-act=wfShift]:visible").click()
+    shift=page.locator("#wfShiftForm")
+    expect(shift).to_contain_text("Ожидается по чекам")
+    shift.locator("[name=cash]").fill("6489")
+    expect(shift.locator("output")).to_contain_text("Недостача")
+    expect(shift.locator("[name=reason]")).to_have_attribute("required","")
+    shift.locator("[name=reason]").fill("Проверка расхождения на стенде")
+    capture_workstation(page, "1440-shift-reconciliation")
+    shift.locator("[type=submit]").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    expect(page.locator("[data-act=wfShift]:visible")).to_have_text("Открыть смену")
+    saved=sql("""SELECT jsonb_build_array(result->'expected',result->'counted',result->'difference',result->>'reason')
+        FROM icase_next."WorkflowRequest" WHERE "storeId"=:'point' AND action='shift_close';""",point=POINT)
+    assert json.loads(saved)==[6489.5,6489,-0.5,"Проверка расхождения на стенде"],saved
     legacy_receiving(page, site)
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
