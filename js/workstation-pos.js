@@ -52,21 +52,42 @@
   }
   ACT.wfUnitTyped=id=>selectUnit(id,document.querySelector("#wfUnitCode").value.trim());
   ACT.wfUnitChoice=value=>{const i=value.indexOf("|");return selectUnit(value.slice(0,i),value.slice(i+1))};
-  async function attachDocument(type,result,number){
+  async function attachDocument(type,result,number,{goToPos=false}={}){
+    const store=W.store();
+    const navigate=()=>{if(goToPos&&App.ui.view!=="pos")location.hash="pos"};
+    if(type==="order"&&result.kind==="PREORDER"){
+      const state=await W.call("icase_preorder_status",{p_store:store,p_order:result.orderId});
+      if(store!==W.store())return;
+      if(state.managed&&!state.held.ready)throw Error("Нет действующего резерва. Откройте карточку предзаказа и обновите резерв");
+      if(state.managed&&state.active)result={...result,dueRub:state.due};
+    }
     if(type==="repair"&&!result.ready)throw Error("Ремонт ещё не готов к выдаче");
     if(type==="order"&&!["READY","RESERVED"].includes(result.state))throw Error("Заказ ещё не готов к выдаче");
     const client=result.customerId?await W.read("customer",{id:result.customerId}):null;
+    if(store!==W.store())return;
     const id=type==="repair"?result.repairId:result.orderId;
     const row={key:id,name:(type==="repair"?"Ремонт ":"Заказ ")+number,price:Number(result.dueRub),payload:type==="repair"?{kind:"REPAIR_PAYOUT",repairId:id}:{kind:result.kind==="WEB"?"SITE_ORDER_COMPLETE":"PREORDER_COMPLETE",orderId:id}};
     if(type==="order"){
       const details=await W.read("order",{id});const scans=details.lines.filter(l=>l.scan);
+      if(store!==W.store())return;
       if(scans.length){
-        W.drawer("Сверка экземпляров",'<form id="wfOrderScan">'+scans.map(l=>field(l.name,`<input required autocomplete="off" name="${esc(l.id)}">`)).join("")+'<p data-error role="alert"></p><button class="btn pri" type="submit">Добавить заказ в чек</button></form>');
-        W.form(document.querySelector("#wfOrderScan"),data=>{row.payload.scans=Object.fromEntries(data);add(row,client);App.closeModal()});return;
+        W.drawer("Сверка экземпляров",'<form id="wfOrderScan">'+scans.map((l,i)=>field(l.name+" · экземпляр "+(i+1),`<input required autocomplete="off" name="${esc(l.id)}">`)+button("Сканировать","wfIssueOrderScan",l.id)).join("")+'<p data-error role="alert"></p><button class="btn pri" type="submit">Добавить заказ в чек</button></form>');
+        W.form(document.querySelector("#wfOrderScan"),data=>{if(store!==W.store())throw Error("Точка изменилась. Откройте выдачу заново");row.payload.scans=Object.fromEntries(data);add(row,client);App.closeModal();navigate()});return;
       }
     }
     add(row,client);
+    if(goToPos){App.closeModal();navigate()}
   }
+  ACT.wfIssuePreorder=async number=>{
+    const store=W.store(),hit=await W.lookup(number);
+    if(store!==W.store())return;
+    if(hit?.kind!=="order"||hit.result?.kind!=="PREORDER")throw Error("Предзаказ не найден на этой точке");
+    restore();await attachDocument("order",hit.result,number,{goToPos:true});
+  };
+  ACT.wfIssueOrderScan=name=>App.scan({title:"Сверка экземпляра перед выдачей",onCode:code=>{
+    const input=document.getElementById("wfOrderScan")?.elements.namedItem(name);if(input)input.value=code;
+    return false;
+  }});
   // Try the text exactly as entered first. Only retry an unmatched scanner code on the physical EN layout.
   const ru="ёйцукенгшщзхъфывапролджэячсмитьбю",en="`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
   const latin=text=>Array.from(text,c=>{const i=ru.indexOf(c.toLowerCase());return i<0?c:(c!==c.toLowerCase()?en[i].toUpperCase():en[i])}).join("");
