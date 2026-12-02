@@ -482,6 +482,8 @@ model StockDocument {
   warehouseDispatch WarehouseTransfer? @relation("WarehouseTransferDispatch")
   warehouseReceipt WarehouseTransfer? @relation("WarehouseTransferReceipt")
 
+  serialCountResolutions SerialCountResolution[]
+
   @@unique([storeId, number])
 }
 
@@ -542,6 +544,8 @@ model StocktakeLine {
   Stocktake         Stocktake          @relation(fields: [stocktakeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   unitCost Decimal? @db.Decimal(16, 2)
+  serialResolution SerialCountResolution?
+
   @@index([stocktakeId], map: "stocktake_lines_header")
 }
 
@@ -677,6 +681,8 @@ model User {
   WorkflowRequest                                     WorkflowRequest[]
 
   purchaseDrafts PurchaseDraft[]
+
+  serialCountResolutions SerialCountResolution[]
 
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
@@ -1211,4 +1217,16 @@ model WarehouseTransfer {
   serial        ProductSerialItem? @relation("WarehouseTransferSerial", fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
   @@index([sourceStoreId], map: "warehouse_transfer_source")
   @@index([targetStoreId], map: "warehouse_transfer_target")
+}
+
+model SerialCountResolution {
+  lineId     String        @id @db.Uuid
+  decision   String
+  documentId String?       @db.Uuid
+  resolvedBy String        @db.Uuid
+  resolvedAt DateTime      @default(now()) @db.Timestamptz(6)
+  reason     String
+  line       StocktakeLine @relation(fields: [lineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  document   StockDocument? @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  operator   User          @relation(fields: [resolvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
