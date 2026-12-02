@@ -594,8 +594,8 @@
     after:()=>legacyPreorders.after?.call(legacyPreorders)
   });
   let finTab="pulse",exclude=true,from="",to="",finPoint="",finAnchor="";
-  const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["cash","Деньги"],["goods","Товары"],["team","Команда и клиенты"]];
-  const finViews={pulse:"managementPulse",pnl:"managementPnl",cash:"managementCash",goods:"managementGoods",team:"managementTeam"};
+  const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["cash","Деньги"],["calendar","Календарь"],["goods","Товары"],["team","Команда и клиенты"]];
+  const finViews={pulse:"managementPulse",pnl:"managementPnl",cash:"managementCash",calendar:"calendarForecast",goods:"managementGoods",team:"managementTeam"};
   ACT.wfFinTab=t=>{if(finViews[t]){finTab=t;App.schedule()}};
   const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
   const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date());
@@ -610,13 +610,14 @@
   const truncated=(count,noun)=>count>100?'<p class="muted">Показано 100 из '+esc(count)+' '+esc(noun)+'. Уточните период или точку.</p>':"";
   ACT.wfFinFilters=()=>{
     const store=W.store(),today=day();
-    W.drawer("Период и данные",`<form id="wfFinFilters"><div class="wf-pair">${field("Начало",`<input name="from" type="date" value="${esc(from||today)}" required>`)}
-      ${field("Конец",`<input name="to" type="date" value="${esc(to||today)}" required>`)}</div>
+    const calendar=finTab==="calendar";
+    W.drawer(calendar?"Данные календаря":"Период и данные",`<form id="wfFinFilters">${calendar?"":`<div class="wf-pair">${field("Начало",`<input name="from" type="date" value="${esc(from||today)}" required>`)}
+      ${field("Конец",`<input name="to" type="date" value="${esc(to||today)}" required>`)}</div>`}
       <label class="wf-check"><input name="exclude" type="checkbox" ${exclude?"checked":""}> Не включать тестовые данные</label>${footer("Применить")}</form>`);
     W.form(document.getElementById("wfFinFilters"),data=>{
       if(store!==W.store())throw Error("Точка изменилась");
-      const a=data.get("from"),b=data.get("to");if(b<a||(Date.parse(b)-Date.parse(a))/86400000>366)throw Error("Выберите период до одного года");
-      from=a;to=b;exclude=data.has("exclude");App.closeModal();App.schedule();
+      if(!calendar){const a=data.get("from"),b=data.get("to");if(b<a||(Date.parse(b)-Date.parse(a))/86400000>366)throw Error("Выберите период до одного года");from=a;to=b}
+      exclude=data.has("exclude");calPage=0;App.closeModal();App.schedule();
     });
   };
   const cashNames={KKT_CASH:"Касса",SAFE_CASH:"Сейф",BANK_ACCOUNT:"Расчётный счёт",ACQUIRING:"Эквайринг",SBP:"СБП",CRYPTO_USD:"Криптосчёт"};
@@ -663,23 +664,175 @@
       (r.team.length?finSection("По сотрудникам и точкам",finTable(["Сотрудник","Точка","Чеки","Выручка","Маржа"],
         r.team.map(x=>[x.name,x.point,x.receipts,money(x.revenue),money(x.profit)]),[2,3,4])):W.empty("Продаж по сотрудникам за период нет"));
   }
+  let calSpan=30,calWallet="",calStatus="open",calPage=0,calWallets=[],calChartRows=new Map(),calPlan=null,calFactRows=new Map(),calBusy=false;
+  const calKey=()=>W.key("calendar-create");
+  const calPending=()=>{try{return JSON.parse(localStorage.getItem(calKey())||"null")}catch{return null}};
+  const calStep=c=>c==="USDT"?"0.000001":"0.01";
+  const calDirection=d=>d==="IN"?"Поступление":"Выплата";
+  const calSign=(d,n,c)=>(d==="IN"?"+":"−")+fmtCurrency(n,c);
+  const calStatusLabel=r=>r.cancelledAt?"Отменён":Number(r.remaining)===0?"Совпало с фактом":
+    r.dueDate<r.today?"Просрочен":Number(r.matched)>0?"Частично связан":"Запланирован";
+  const calDo=(store,action,p,request)=>W.call("icase_calendar_command",{p_store:store,p_action:action,p,p_request:request});
+  ACT.wfCalPage=n=>{calPage=Number(n);App.schedule()};
+  function calendarForm(id,store,action,body,after){
+    const anchor=W.store();let request=crypto.randomUUID(),prior="";
+    W.form(document.getElementById(id),async data=>{
+      if(W.store()!==anchor)throw Error("Точка изменилась. Откройте форму заново");
+      const p=body(data),fingerprint=JSON.stringify(p);
+      if(prior&&prior!==fingerprint)request=crypto.randomUUID();prior=fingerprint;
+      await calDo(store,action,p,request);
+      if(W.store()!==anchor)return;
+      App.closeModal();W.refresh();await after();
+    });
+  }
+  async function sendCalendarCreate(w,p){
+    if(calBusy)throw Error("Платёж уже создаётся");
+    const anchor=W.store(),key=calKey();
+    let entry=calPending();
+    if(entry&&p&&JSON.stringify(p)!==JSON.stringify(entry.p))throw Error("Сначала проверьте результат сохранения");
+    if(!entry){
+      if(!p||!w)throw Error("Нет незавершённого создания");
+      entry={store:w.storeId,request:crypto.randomUUID(),p};
+      try{localStorage.setItem(key,JSON.stringify(entry))}catch{throw Error("Не удалось сохранить номер операции в браузере")}
+    }
+    calBusy=true;let result;
+    try{
+      result=await calDo(entry.store,"create",entry.p,entry.request);
+      localStorage.removeItem(key);
+    }catch(e){if(e.uncertain===false)localStorage.removeItem(key);throw e}
+    finally{calBusy=false}
+    if(W.store()!==anchor)return;
+    App.closeModal();W.refresh();App.toast("Платёж запланирован");await ACT.wfCalOpen(result.id);
+  }
+  ACT.wfCalRetry=()=>sendCalendarCreate();
+  const planFields=(p={},c="RUB")=>field("Назначение платежа",`<input name="title" maxlength="160" required value="${esc(p.title||"")}">`)+
+    '<div class="wf-pair">'+field("Дата",`<input name="dueDate" type="date" value="${esc(p.dueDate||day())}" required>`)+
+    field("Сумма",`<input name="amount" type="number" min="${calStep(c)}" step="${calStep(c)}" inputmode="decimal" value="${esc(p.amount??"")}" required>`)+'</div>'+
+    field("Комментарий",`<textarea name="note" maxlength="500" rows="2">${esc(p.note||"")}</textarea>`);
+  ACT.wfCalNew=()=>{
+    if(calPending())return sendCalendarCreate();
+    const anchor=W.store(),wallets=calWallets.filter(w=>w.active);
+    if(!wallets.length){W.drawer("Новый платёж",W.empty("У выбранных точек нет активных счетов"));return;}
+    const first=wallets.find(w=>w.id===calWallet)||wallets[0];
+    W.drawer("Новый платёж",`<form id="wfCalNew">${field("Счёт",`<select name="walletId" required>${W.options(wallets.map(w=>[w.id,w.point+" · "+w.name+" · "+w.currency]),first.id)}</select>`)}
+      ${field("Направление",`<select name="direction">${W.options([["OUT","Выплата"],["IN","Поступление"]],"OUT")}</select>`)}
+      ${planFields({dueDate:first.today},first.currency)}<p>План не списывает и не зачисляет деньги.</p>${footer("Добавить в календарь")}</form>`);
+    const form=document.getElementById("wfCalNew");let dateEdited=false;
+    form.elements.dueDate.oninput=()=>{dateEdited=true};
+    form.elements.walletId.onchange=()=>{
+      const w=wallets.find(x=>x.id===form.elements.walletId.value);if(!w)return;
+      form.elements.amount.min=form.elements.amount.step=calStep(w.currency);
+      if(!dateEdited)form.elements.dueDate.value=w.today||day();
+    };
+    W.form(form,data=>{
+      if(anchor!==W.store())throw Error("Точка изменилась. Откройте форму заново");
+      const wallet=wallets.find(w=>w.id===data.get("walletId"));if(!wallet)throw Error("Выберите счёт");
+      return sendCalendarCreate(wallet,Object.fromEntries(data));
+    });
+  };
+  ACT.wfCalWalletChart=id=>{
+    const w=calChartRows.get(id);if(!w)return;
+    W.drawer("Прогноз · "+w.name,`<p>${esc(w.point)} · ${esc(w.currency)} · по учёту ${fmtCurrency(w.balance,w.currency)}</p>`+
+      finTable(["Дата","Поступит","Выбыло по плану","На конец дня","Без поступлений"],w.days.map(d=>[ruDay(d.date),fmtCurrency(d.inflow,w.currency),
+        fmtCurrency(d.outflow,w.currency),fmtCurrency(d.forecast,w.currency),fmtCurrency(d.cautious,w.currency)]),[1,2,3,4]));
+  };
+  ACT.wfCalOpen=async id=>{
+    const anchor=W.store(),p=await W.read("calendarPlan",{id});if(anchor!==W.store())return;
+    calPlan={...p,anchor};const open=!p.cancelledAt&&Number(p.remaining)>0;
+    W.drawer(p.title,`<dl class="wf-dl"><dt>Счёт</dt><dd>${esc(p.wallet)} · ${esc(p.currency)}</dd><dt>Дата</dt><dd>${esc(ruDay(p.dueDate))}</dd>
+      <dt>План</dt><dd>${calSign(p.direction,p.amount,p.currency)}</dd><dt>Связано с фактом</dt><dd>${fmtCurrency(p.matched,p.currency)}</dd>
+      <dt>${p.cancelledAt?"Отменённый остаток":"Осталось"}</dt><dd>${fmtCurrency(p.remaining,p.currency)}</dd></dl>`+
+      (p.note?`<p>${esc(p.note)}</p>`:"")+(p.cancelReason?`<p>Причина отмены: ${esc(p.cancelReason)}</p>`:"")+
+      (open?button("Связать с фактом","wfCalFacts",0,"pri")+button("Изменить план","wfCalEdit",id)+button("Отменить остаток","wfCalCancel",id):"")+
+      (p.matches.length?"<h3>Связанные операции</h3>"+p.matches.map(m=>`<div class="wf-item"><span><b>${esc(m.memo)} · ${fmtCurrency(m.amount,p.currency)}</b>
+        <small>${esc(ruDay(m.actualDate))}${m.voidedAt?" · связь снята":""}${m.voidReason?" · "+esc(m.voidReason):""}</small></span>
+        ${m.voidedAt?"":button("Снять связь","wfCalUnlink",m.id)}</div>`).join(""):""));
+  };
+  const calPlanAt=()=>calPlan?.anchor===W.store()?calPlan:null;
+  ACT.wfCalEdit=id=>{
+    const p=calPlanAt();if(p?.id!==id)return;
+    W.drawer("Изменить план",'<form id="wfCalEdit">'+planFields(p,p.currency)+footer("Сохранить план")+"</form>");
+    calendarForm("wfCalEdit",p.storeId,"edit",data=>({id,revision:p.revision,...Object.fromEntries(data)}),()=>ACT.wfCalOpen(id));
+  };
+  ACT.wfCalCancel=id=>{
+    const p=calPlanAt();if(p?.id!==id)return;
+    W.drawer("Отменить остаток плана",'<form id="wfCalCancel"><p>Связанные фактические движения останутся в учёте.</p>'+
+      field("Причина",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Отменить остаток")+"</form>");
+    calendarForm("wfCalCancel",p.storeId,"cancel",data=>({id,revision:p.revision,reason:data.get("reason")}),()=>ACT.wfCalOpen(id));
+  };
+  ACT.wfCalUnlink=matchId=>{
+    const p=calPlanAt();if(!p?.matches.some(x=>x.id===matchId&&!x.voidedAt))return;
+    W.drawer("Снять связь с фактом",'<form id="wfCalUnlink"><p>Денежный документ не изменится. Если план открыт, остаток вернётся в прогноз.</p>'+
+      field("Причина",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Снять связь")+"</form>");
+    calendarForm("wfCalUnlink",p.storeId,"unmatch",data=>({id:p.id,revision:p.revision,matchId,reason:data.get("reason")}),()=>ACT.wfCalOpen(p.id));
+  };
+  ACT.wfCalFacts=async n=>{
+    const p=calPlanAt();if(!p)return;
+    const offset=Number(n)||0,rows=await W.read("calendarFacts",{id:p.id,offset});
+    if(p!==calPlanAt())return;
+    calFactRows=new Map(rows.slice(0,50).map(x=>[x.id,x]));
+    W.drawer("Выбрать факт · "+p.wallet,(rows.length?rows.slice(0,50).map(x=>`<button class="wf-item" data-act="wfCalMatch" data-id="${esc(x.id)}">
+      <span><b>${esc(x.memo)}</b><small>${esc(ruDay(x.localDate))}</small></span><strong>${fmtCurrency(x.available,p.currency)}</strong></button>`).join("")+
+      W.paging(rows,offset,"wfCalFacts"):W.empty("На этом счёте нет свободного движения подходящего направления"))+
+      button("К платежу","wfCalOpen",p.id));
+  };
+  ACT.wfCalMatch=ledgerId=>{
+    const p=calPlanAt(),x=calFactRows.get(ledgerId);if(!p||!x)return;
+    const max=Math.min(Number(x.available),Number(p.remaining));
+    W.drawer("Связать с движением",`<form id="wfCalMatch"><p>${esc(x.memo)} · ${esc(ruDay(x.localDate))}</p>
+      <p>Доступно связать до ${fmtCurrency(max,p.currency)}.</p>${field("Сумма",`<input name="amount" type="number" min="${calStep(p.currency)}"
+        max="${esc(max)}" step="${calStep(p.currency)}" value="${esc(max)}" required>`)}
+      ${footer("Связать с фактом")}</form>`);
+    calendarForm("wfCalMatch",p.storeId,"match",data=>({id:p.id,revision:p.revision,ledgerId,amount:data.get("amount")}),()=>ACT.wfCalOpen(p.id));
+  };
+  function renderCalendar(filter){
+    const common={selected:filter.selected,excludeQa:filter.excludeQa};
+    return W.content(W.data("calendarWallets",common),wallets=>{
+      calWallets=wallets;if(calWallet&&!wallets.some(x=>x.id===calWallet))calWallet="";
+      const p={...common,wallet:calWallet,span:calSpan};
+      return `<div class="wf-toolbar"><select id="wfCalWallet" aria-label="Счёт">
+        ${W.options([["","Все счета"],...wallets.map(w=>[w.id,w.point+" · "+w.name+(w.active?"":" · неактивен")])],calWallet)}</select>
+        <select id="wfCalSpan" aria-label="Горизонт прогноза">${W.options([7,14,30,60,90].map(d=>[d,d+" дней"]),calSpan)}</select>
+        ${calPending()?button("Проверить создание","wfCalRetry","","pri"):wallets.some(w=>w.active)?button("+ Платёж","wfCalNew","","pri"):""}</div>`+
+      W.content(W.data("calendarForecast",p),rows=>{
+        calChartRows=new Map(rows.map(x=>[x.id,x]));
+        return finSection("Прогноз по счетам",rows.length?rows.map(w=>`<div class="wf-item"><span><b>${esc(w.point)} · ${esc(w.name)}</b>
+          <small>Сейчас ${fmtCurrency(w.balance,w.currency)} · на конец периода ${fmtCurrency(w.closing,w.currency)}</small>
+          <small>${w.firstGap?"Первый минус "+esc(ruDay(w.firstGap))+" · минимум "+fmtCurrency(w.lowest,w.currency):"По плану минуса нет"}
+          ${w.firstCautiousGap?" · без поступлений минус "+esc(ruDay(w.firstCautiousGap)):""}</small>
+          ${Number(w.lateIncoming)>0||Number(w.lateOutgoing)>0?`<small>Просрочено: поступления ${fmtCurrency(w.lateIncoming,w.currency)} · выплаты ${fmtCurrency(w.lateOutgoing,w.currency)}</small>`:""}
+          </span>${button("По дням","wfCalWalletChart",w.id)}</div>`).join("")+
+          "<p>Прогноз начинается с текущего остатка. Просроченные выплаты ставятся на сегодня, а просроченные поступления не учитываются до уточнения даты.</p>":
+          W.empty("Нет активных счетов для прогноза"));
+      })+`<div class="wf-toolbar"><select id="wfCalStatus" aria-label="Статус платежей">${W.options([
+        ["open","Открытые"],["paid","Связанные с фактом"],["cancelled","Отменённые"],["all","Все платежи"]],calStatus)}</select></div>`+
+      W.content(W.data("calendarPlans",{...p,status:calStatus,offset:calPage}),rows=>finSection("Календарь платежей",rows.length?rows.slice(0,50).map(r=>
+        `<button class="wf-item" data-act="wfCalOpen" data-id="${esc(r.id)}"><span><b>${esc(r.title)}</b><small>${esc(ruDay(r.dueDate))} · ${esc(r.point)} · ${esc(r.wallet)}</small>
+         <small>${esc(calDirection(r.direction))} · ${esc(calStatusLabel(r))}${r.active?"":" · счёт неактивен"}</small></span>
+         <strong>${calSign(r.direction,r.cancelledAt||Number(r.remaining)===0?r.amount:r.remaining,r.currency)}</strong></button>`).join("")+
+         W.paging(rows,calPage,"wfCalPage"):W.empty("В этом списке платежей нет")));
+    });
+  }
   const managementRender={pulse:managementPulse,pnl:managementPnl,cash:managementCash,goods:managementGoods,team:managementTeam};
   function finance(){
     if(!storeRole("OWNER","MANAGER"))return W.empty("Управление доступно владельцу и управляющему");
-    if(finAnchor!==W.store()){finAnchor=W.store();finPoint="";from=to=""}
+    if(finAnchor!==W.store()){finAnchor=W.store();finPoint=calWallet="";calPage=0;from=to=""}
     const today=day();
     return `<div class="wf-screen">${tabs(finTabs,finTab,"wfFinTab")}`+W.content(W.data("managementScope",{excludeQa:exclude}),points=>{
       if(finPoint&&!points.some(x=>x.id===finPoint))finPoint="";
       const filter={selected:finPoint,from:from||today,to:to||today,excludeQa:exclude};
-      const dateNote=finTab==="pulse"?"Остатки сейчас":ruDay(filter.from)+(filter.from!==filter.to?" — "+ruDay(filter.to):"");
+      const dateNote=finTab==="calendar"?"Прогноз от текущего остатка":finTab==="pulse"?"Остатки сейчас":ruDay(filter.from)+(filter.from!==filter.to?" — "+ruDay(filter.to):"");
       return `<div class="wf-toolbar"><select id="wfFinPoint" aria-label="Точка">${W.options([["","Все доступные точки"],...points.map(s=>[s.id,s.name])],finPoint)}</select>
-        ${button("Период и данные","wfFinFilters")}<small>${esc(dateNote)}</small></div>`+
+        ${button(finTab==="calendar"?"Данные":"Период и данные","wfFinFilters")}<small>${esc(dateNote)}</small></div>`+
         (!points.length?W.empty("Нет доступных точек с новым учётом по этому фильтру","wfFinFilters","Изменить фильтр"):
-          W.content(W.data(finViews[finTab],filter),r=>managementRender[finTab](r)));
+          finTab==="calendar"?renderCalendar(filter):W.content(W.data(finViews[finTab],filter),r=>managementRender[finTab](r)));
     })+"</div>";
   }
   for(const view of ["dashboard","finance","analytics","reports"])W.wrap(view,{render:finance,after(){
-    const point=document.getElementById("wfFinPoint");if(point)point.onchange=()=>{finPoint=point.value;App.schedule()};
+    const point=document.getElementById("wfFinPoint");if(point)point.onchange=()=>{finPoint=point.value;calWallet="";calPage=0;App.schedule()};
+    const wallet=document.getElementById("wfCalWallet");if(wallet)wallet.onchange=()=>{calWallet=wallet.value;calPage=0;App.schedule()};
+    const span=document.getElementById("wfCalSpan");if(span)span.onchange=()=>{calSpan=Number(span.value);App.schedule()};
+    const status=document.getElementById("wfCalStatus");if(status)status.onchange=()=>{calStatus=status.value;calPage=0;App.schedule()};
   }});
   let taskPage=0;
   ACT.wfTaskPage=v=>{taskPage=Number(v);App.schedule()};
