@@ -552,6 +552,7 @@ model Store {
   WorkflowRequest                                    WorkflowRequest[]
   WorkflowTask                                       WorkflowTask[]
   ZDigestDelivery ZDigestDelivery[]
+  TelegramApprovalRequest TelegramApprovalRequest[]
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -641,6 +642,9 @@ model User {
   WorkflowRequest                                     WorkflowRequest[]
 
   @@index([phone], map: "user_phone")
+  TelegramApprover TelegramApprover?
+  TelegramRequested TelegramApprovalRequest[] @relation("TelegramRequested")
+  TelegramAssigned TelegramApprovalRequest[] @relation("TelegramAssigned")
 }
 
 /// Денежный счёт с собственной валютой и назначением.
@@ -771,6 +775,7 @@ model WorkflowApproval {
   usedAt     DateTime? @db.Timestamptz(6)
   User       User      @relation(fields: [approvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Store      Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  TelegramApprovalRequest TelegramApprovalRequest?
 }
 
 model WorkflowEvidence {
@@ -1013,4 +1018,35 @@ model ZDigestDelivery {
 
   @@id([storeId, day])
   @@index([status, retryAt], map: "z_digest_due")
+}
+
+model TelegramApprover {
+  userId         String @id @db.Uuid
+  telegramUserId String @unique
+  active         Boolean @default(true)
+  User           User @relation(fields:[userId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model TelegramApprovalRequest {
+  id          String @id @db.Uuid
+  storeId     String @db.Uuid
+  requestedBy String @db.Uuid
+  assignedTo  String @db.Uuid
+  purpose     String
+  digest      String
+  expiresAt   DateTime @db.Timestamptz(6)
+  decidedAt   DateTime? @db.Timestamptz(6)
+  accepted    Boolean?
+  approvalId  String? @unique @db.Uuid
+  summary     Json
+  notificationState String @default("PENDING")
+  notifyAfter DateTime @default(now()) @db.Timestamptz(6)
+  notificationAttempt String? @db.Uuid
+  notificationStartedAt DateTime? @db.Timestamptz(6)
+
+  @@index([notificationState, notifyAfter], map: "telegram_approval_notify")
+  Store       Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Requester   User @relation("TelegramRequested",fields:[requestedBy], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Assignee    User @relation("TelegramAssigned",fields:[assignedTo], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Approval    WorkflowApproval? @relation(fields:[approvalId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 }

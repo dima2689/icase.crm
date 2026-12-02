@@ -122,13 +122,54 @@
     W.drawer(row.name,`<form id="wfLineForm">${row.bulk?field("Количество",`<input required name="qty" type="number" min="1" max="${row.available}" value="${row.qty}">`):""}
       ${field("Исполнитель",`<select name="executor">${W.options([["","По документу"],...W.context.staff.map(s=>[s.id,s.name])],row.payload.executorId||"")}</select>`)}
       ${row.payload.kind==="SALE_ITEM"?field("Скидка на строку, ₽",`<input name="discount" type="number" value="${row.payload.discountRub||0}" min="0" step="0.01">`):""}
-      ${field("Комментарий",`<input name="comment" value="${esc(row.payload.comment||"")}" maxlength="400">`)}<p data-error role="alert"></p><button type="submit" class="btn pri">Сохранить</button></form>`);
+      ${field("Комментарий",`<input name="comment" value="${esc(row.payload.comment||"")}" maxlength="400">`)}<p data-error role="alert"></p><button type="submit" class="btn pri">Сохранить</button></form>${row.payload.kind==="SALE_ITEM"&&row.payload.discountRub>0?button(currentRequest(row)?.submitted?"Проверить согласование":"Согласовать сохранённую скидку","wfRequestDiscount",i):""}`);
     W.form(document.querySelector("#wfLineForm"),data=>{
       const qty=Number(data.get("qty")||1),discount=Number(data.get("discount")||0);
       if(discount>row.price*qty&&row.payload.kind==="SALE_ITEM")throw Error("Скидка больше суммы строки");
       row.qty=qty;if(row.payload.kind==="SALE_ITEM")row.payload.discountRub=discount;
       if(data.get("executor"))row.payload.executorId=data.get("executor");else delete row.payload.executorId;
       row.payload.comment=data.get("comment");save();App.closeModal();
+    });
+  };
+
+  const saleLine=l=>({...l.payload,qty:l.qty});
+  const approvalSignature=l=>JSON.stringify([draft.customer?.id||null,saleLine(l)]);
+  const currentRequest=l=>l.discountRequest?.signature===approvalSignature(l)?l.discountRequest:null;
+  async function confirmationFor(l){
+    const ticket=currentRequest(l);
+    if(!ticket)return null;
+    const state=await W.call("icase_telegram_approval_status",{p_request:ticket.id});
+    if(!state?.approvalId){
+      if(state?.status==="REJECTED")throw Error("Управляющий отклонил скидку");
+      if(state?.status==="EXPIRED")throw Error("Согласование скидки истекло");
+      if(state?.notification==="FAILED")throw Error("Бот не смог отправить заявку");
+      if(state?.notification==="UNKNOWN")throw Error("Статус доставки неизвестен. Проверьте заявку у управляющего");
+      throw Error("Дождитесь согласования скидки");
+    }
+    return state.approvalId;
+  }
+  ACT.wfRequestDiscount=async i=>{
+    const row=draft.lines[Number(i)];
+    if(!row||locked()||!W.writable()||row.payload.kind!=="SALE_ITEM"||!(row.payload.discountRub>0))return;
+    const point=W.store(), signature=approvalSignature(row), prior=currentRequest(row);
+    if(prior?.submitted){
+      try{await confirmationFor(row);return App.toast("Скидка согласована")}
+      catch(error){if(!/истекло|отклонил|не смог отправить/.test(error.message))return App.toast(error.message)}
+    }
+    const managers=await W.call("icase_telegram_discount_managers",{p_store:point});
+    if(!managers.length)return App.toast("На точке нет управляющего с подключённым Telegram");
+    if(W.store()!==point||!draft.lines.includes(row)||approvalSignature(row)!==signature)return;
+    W.drawer("Согласовать скидку",'<form id="wfDiscountApproval">'+
+      field("Управляющий",`<select name="manager" required>${W.options(managers.map(m=>[m.id,m.name]),prior?.manager||"")}</select>`)+
+      '<p data-error role="alert"></p><button class="btn pri" type="submit">Отправить заявку</button></form>');
+    W.form(document.querySelector("#wfDiscountApproval"),async data=>{
+      if(W.store()!==point||!draft.lines.includes(row)||approvalSignature(row)!==signature)throw Error("Параметры чека изменились");
+      const manager=data.get("manager");
+      const ticket=prior&&!prior.submitted&&prior.manager===manager?prior:{id:crypto.randomUUID(),manager,signature};
+      row.discountRequest=ticket;save();
+      await W.call("icase_request_telegram_discount",{p_store:point,p_manager:manager,p_request:ticket.id,
+        p_line:saleLine(row),p_customer:draft.customer?.id||null});
+      ticket.submitted=true;save();App.closeModal();App.toast("Заявка поставлена в очередь Telegram");
     });
   };
   const tenderNames={CASH:"Наличные",ACQUIRING:"Терминал",SBP:"СБП / QR",TRANSFER:"Перевод",BONUS:"Бонусы",CREDIT:"В долг"};
@@ -153,7 +194,15 @@
     W.form(document.querySelector("#wfTender"),async data=>{
       const payments=methods.map(method=>({method,amount:rounded(Number(data.get(method)||0)*Math.sign(due)),...(data.get("wallet_"+method)?{walletId:data.get("wallet_"+method)}:{})})).filter(p=>p.amount);
       if(Math.round(payments.reduce((s,p)=>s+p.amount,0)*100)!==Math.round(due*100))throw Error("Распределите сумму до копейки");
-      const body={customerId:draft.customer?.id||null,lines:draft.lines.map(l=>({...l.payload,...(l.payload.kind==="SALE_ITEM"?{qty:l.qty}:{})})),payments};
+      const checkDraft=draft, customerId=draft.customer?.id||null;
+      const signatures=draft.lines.map(approvalSignature);
+      const lines=await Promise.all(draft.lines.map(async l=>{
+        if(l.payload.kind!=="SALE_ITEM")return {...l.payload};
+        const line=saleLine(l), approvalId=await confirmationFor(l);
+        return approvalId?{...line,approvalId}:line;
+      }));
+      if(draft!==checkDraft||customerId!==(draft.customer?.id||null)||JSON.stringify(signatures)!==JSON.stringify(draft.lines.map(approvalSignature)))throw Error("Чек изменился, откройте оплату снова");
+      const body={customerId,lines,payments};
       try{await finish(body)}catch(e){if(locked()){App.closeModal();App.schedule();App.toast("Результат не получен. Повторите запрос с тем же номером операции.");return}throw e}
     });
   };

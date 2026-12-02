@@ -31,6 +31,7 @@ jobs:
           deno run supabase/functions/tests/site_link_test.ts
           deno run supabase/functions/tests/bot_api_test.ts
           deno run supabase/functions/tests/workflow_z_send_test.ts
+          deno run supabase/functions/tests/workflow_telegram_approval_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
