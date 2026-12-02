@@ -106,7 +106,157 @@
   W.wrap("stock",{render(){
     const toolbar=`<div class="wf-toolbar"><input id="wfStockQ" type="search" placeholder="Название, артикул, штрихкод" aria-label="Поиск по каталогу" value="${esc(stockQ)}">${tabs([["goods","Товары"],["folders","Категории"]],stockMode,"wfStockMode")}<button class="btn wf-icon" data-act="wfStockFilters" aria-label="Фильтры каталога">${App.ico("filter")||"≡"}</button></div>`;
     return `<div class="wf-screen">${toolbar}${stockMode==="folders"?folders():W.content(stockList(),rows=>rows.length?`<div class="wf-stock-list"><div class="wf-stock-head"><span>Товар</span><span>Остаток</span><span>Цена</span></div>${rows.slice(0,50).map(v=>`<div class="wf-stock-row"><button data-act="${v.tracking==="SERIALIZED"?"wfExpand":"wfProduct"}" data-id="${v.id}" ${v.tracking==="SERIALIZED"?'aria-expanded="'+(expand===v.id)+'"':""}><span><b>${v.tracking==="SERIALIZED"?(expand===v.id?"▾ ":"▸ "):""}${esc(v.name)}</b><small>${esc([v.category,v.sku,v.barcode].filter(Boolean).join(" · "))}</small></span><span class="wf-count" data-empty="${v.available===0}">${v.available===null?"Услуга":W.fmt(v.available)+" шт."}</span><strong>${money(v.retailPrice)}</strong></button>${expand===v.id?serialRows(v.id):""}</div>`).join("")}</div>${W.paging(rows,stockPage,"wfStockPage")}`:W.empty("Товары не найдены","wfStockReset","Сбросить фильтры"))}</div>`;
-  },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):"")+(pricingRole()?button("Переоценка","wfPricing"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  // Catalog prices are shared by all stores. Serial overrides stay in the unit card.
+  const pricingRole=()=>storeRole("OWNER","MANAGER");
+  let pricing=null;
+  const priceCell=' style="text-align:right;font-variant-numeric:tabular-nums"';
+  function pricingTable(lines){
+    return '<table class="wf-table"><thead><tr><th>Товар</th><th'+priceCell+'>Было</th><th'+priceCell+'>Стало</th></tr></thead><tbody>'+
+      lines.map(x=>'<tr><td data-label="Товар">'+esc(x.name)+'</td><td data-label="Было"'+priceCell+'>'+money(x.old)+
+        '</td><td data-label="Стало"'+priceCell+'>'+money(x.price)+'</td></tr>').join("")+'</tbody></table>';
+  }
+  function pricingScope(d){
+    if(!d||pricing!==d||W.store()!==d.store)throw Error("Точка изменилась. Откройте переоценку заново");
+  }
+  ACT.wfPricing=()=>{
+    pricing={store:W.store(),selected:new Map(),q:"",offset:0,histPage:0,sequence:0};
+    if(W.writable())pricingPicker(pricing);
+    else ACT.wfPriceHistory(0);
+  };
+  function pricingPicker(d){
+    pricingScope(d);
+    W.drawer("Переоценка каталога",button("Журнал переоценок","wfPriceHistory",0)+
+      '<p>Цены меняются во всех точках нового учёта. Индивидуальные цены экземпляров IMEI не меняются.</p>'+
+      '<form id="wfPriceSearch">'+field("Найти товар",'<input type="search" name="q" maxlength="160" value="'+esc(d.q)+'" placeholder="Название, артикул или штрихкод">')+
+      '<button class="btn" type="submit">Найти</button></form><section id="wfPricingRows" aria-live="polite"></section>'+
+      '<div id="wfPriceSelected"></div>');
+    const f=document.getElementById("wfPriceSearch");
+    f.addEventListener("submit",event=>{event.preventDefault();d.q=f.elements.q.value.trim();pricingSearch(d,0)});
+    pricingSearch(d,d.offset);
+  }
+  function pricingSelection(d){
+    const summary=document.getElementById("wfPriceSelected");
+    if(summary)summary.innerHTML='<p>Выбрано · '+d.selected.size+' из 100</p>'+
+      (d.selected.size?button("Указать новые цены","wfPriceEdit","","pri")+button("Очистить выбор","wfPriceClear"):"");
+  }
+  async function pricingSearch(d,offset){
+    pricingScope(d);d.offset=Number(offset);const seq=++d.sequence;
+    const out=document.getElementById("wfPricingRows");if(!out)return;
+    out.innerHTML=W.skeleton();pricingSelection(d);
+    try{
+      const rows=await W.read("pricingSearch",{q:d.q,offset:d.offset});
+      if(!out.isConnected||seq!==d.sequence)return;
+      pricingScope(d);
+      out.innerHTML=(rows.length?'<div class="wf-panel">'+rows.slice(0,50).map(v=>
+        '<label class="wf-check" style="min-height:44px;overflow-wrap:anywhere"><input type="checkbox" data-price-select value="'+esc(v.id)+'" '+
+        (d.selected.has(v.id)?"checked":"")+'><span><b>'+esc(v.name)+'</b> · '+money(v.retailPrice)+
+        (v.sku||v.barcode?'<small> · '+esc(v.sku||v.barcode)+'</small>':"")+'</span></label>').join("")+'</div>':W.empty("Товары не найдены"))+
+        W.paging(rows,d.offset,"wfPricePage");
+      out.onchange=event=>{
+        const input=event.target.closest("[data-price-select]");if(!input)return;
+        if(input.checked){
+          if(d.selected.size>=100){input.checked=false;App.toast("До 100 товаров за одну переоценку");return}
+          const v=rows.find(row=>row.id===input.value);
+          d.selected.set(v.id,{id:v.id,name:v.name,old:v.retailPrice,price:v.retailPrice.toString()});
+        }else d.selected.delete(input.value);
+        pricingSelection(d);
+      };
+    }catch(e){if(out.isConnected&&seq===d.sequence)out.innerHTML='<div class="wf-error" role="alert">'+esc(e.message)+button("Повторить","wfPricePage",offset)+'</div>'}
+  }
+  ACT.wfPricePage=offset=>pricingSearch(pricing,offset);
+  ACT.wfPriceClear=()=>{pricingScope(pricing);pricing.selected.clear();pricingPicker(pricing)};
+  ACT.wfPricePick=()=>pricingPicker(pricing);
+  ACT.wfPriceEdit=()=>{
+    const d=pricing;pricingScope(d);if(!W.writable()||!d.selected.size)return;
+    W.drawer("Новые цены",button("Вернуться к выбору","wfPricePick")+
+      '<form id="wfPriceEdit">'+
+      '<div class="wf-panel">'+field("Изменить все цены, %",'<input name="pct" type="text" inputmode="decimal" maxlength="8" placeholder="Например, 5 или −10">')+
+      '<p>Процент считается от исходных цен. Затем любую сумму можно поправить вручную.</p>'+
+      button("Применить процент","wfPricePercent")+'<p data-percent-error class="wf-error-text" role="alert"></p></div>'+
+      [...d.selected.values()].map(x=>'<div class="wf-panel"><p><b>'+esc(x.name)+'</b> · '+money(x.old)+'</p>'+
+        field("Новая цена, ₽",'<input name="'+esc(x.id)+'" type="text" inputmode="decimal" maxlength="13" required value="'+esc(x.price)+'"'+priceCell+'>')+
+        button("Исключить","wfPriceRemove",x.id)+'</div>').join("")+
+      field("Основание",'<input name="reason" maxlength="500" required value="'+esc(d.reason||"")+'">')+footer("Проверить изменения")+'</form>');
+    W.form(document.getElementById("wfPriceEdit"),data=>{
+      pricingScope(d);d.reason=(data.get("reason")||"").trim();if(!d.reason)throw Error("Укажите основание переоценки");
+      for(const x of d.selected.values())x.price=String(data.get(x.id)).trim().replace(",",".");
+      for(const x of d.selected.values()){
+        if(!/^\d{1,10}(\.\d{1,2})?$/.test(x.price))throw Error("Проверьте цену: "+x.name);
+      }
+      d.lines=[...d.selected.values()].filter(x=>Number(x.price)!==Number(x.old)).map(x=>({...x}));
+      if(!d.lines.length)throw Error("Нет изменений цен");
+      pricingConfirm(d);
+    });
+  };
+  ACT.wfPricePercent=()=>{
+    const d=pricing;pricingScope(d);const f=document.getElementById("wfPriceEdit");if(!f)return;
+    const error=f.querySelector("[data-percent-error]"),raw=f.elements.pct.value.trim().replace(",",".").replace("−","-");
+    error.textContent="";
+    if(!/^[+-]?\d{1,3}(\.\d{1,2})?$/.test(raw)||Number(raw)<-100){
+      error.textContent="Укажите процент от −100 до 999,99 с точностью до двух знаков";return;
+    }
+    const factor=10000n+BigInt(Math.round(Number(raw)*100));
+    const calculate=old=>(BigInt(Math.round(Number(old)*100))*factor+5000n)/10000n;
+    const prices=[...d.selected.values()].map(x=>[x.id,calculate(x.old)]);
+    if(prices.some(([,k])=>k>999999999999n)){error.textContent="Одна из цен превышает допустимый предел";return}
+    for(const [id,k] of prices)f.elements.namedItem(id).value=(k/100n)+"."+String(k%100n).padStart(2,"0");
+  };
+  ACT.wfPriceRemove=id=>{
+    const d=pricing;pricingScope(d);
+    const f=document.getElementById("wfPriceEdit");
+    if(f){d.reason=f.elements.reason.value;for(const x of d.selected.values())x.price=f.elements.namedItem(x.id).value}
+    d.selected.delete(id);if(d.selected.size)ACT.wfPriceEdit();else pricingPicker(d);
+  };
+  function pricingConfirm(d){
+    const payload={lines:d.lines.map(({id,old,price})=>({id,old,price})),reason:d.reason,confirmed:true};
+    const key=JSON.stringify(payload);
+    if(d.key!==key){d.key=key;d.request=crypto.randomUUID()}
+    W.drawer("Проверка переоценки",button("Вернуться к ценам","wfPriceEdit")+
+      '<p>'+esc(d.reason)+'</p>'+pricingTable(d.lines)+'<form id="wfPriceConfirm">'+
+      '<label class="wf-check" style="min-height:44px"><input type="checkbox" required> Подтверждаю изменение цен во всех точках нового учёта</label>'+
+      footer("Сохранить цены")+'</form>');
+    W.form(document.getElementById("wfPriceConfirm"),async()=>{
+      pricingScope(d);
+      const result=await W.call("icase_batch_reprice",{p_store:d.store,p:payload,p_request:d.request});
+      W.refresh();App.toast("Обновлено цен · "+result.updated);
+      if(pricing!==d||W.store()!==d.store||!document.getElementById("wfPriceConfirm"))return;
+      W.drawer("Цены сохранены",'<p>Обновлено товаров · '+result.updated+'</p>'+
+        button("Распечатать актуальные ценники","wfPriceLabels",result.id,"pri")+
+        button("Открыть запись журнала","wfPriceDetail",result.id)+button("Журнал переоценок","wfPriceHistory",0));
+    });
+  }
+  ACT.wfPriceHistory=async offset=>{
+    const d=pricing;pricingScope(d);d.histPage=Number(offset);
+    W.drawer("Журнал переоценок",W.skeleton());
+    const offsetAtRequest=d.histPage,sequence=++d.sequence;
+    let rows;
+    try{rows=await W.read("pricingHistory",{offset:offsetAtRequest})}
+    catch(e){
+      if(pricing===d&&W.store()===d.store&&sequence===d.sequence)
+        W.drawer("Журнал переоценок",'<div class="wf-error" role="alert">'+esc(e.message)+button("Повторить","wfPriceHistory",offsetAtRequest)+'</div>');
+      return;
+    }
+    if(sequence!==d.sequence)return;
+    pricingScope(d);
+    W.drawer("Журнал переоценок",(W.writable()?button("Новая переоценка","wfPricePick"):"")+
+      (rows.length?'<div class="wf-panel">'+rows.slice(0,50).map(x=>'<button class="wf-item" data-act="wfPriceDetail" data-id="'+esc(x.id)+'"><span>'+
+        esc(dateDisplay(x.recordedAt))+' · '+esc(x.actor||"—")+'<small>'+esc(x.reason)+'</small></span><strong>'+esc(x.count)+'</strong></button>').join("")+
+        '</div>'+W.paging(rows,d.histPage,"wfPriceHistory"):W.empty("Переоценок в этой точке пока нет")));
+  };
+  ACT.wfPriceDetail=async id=>{
+    const d=pricing;pricingScope(d);
+    const x=await W.read("pricingDetail",{id});pricingScope(d);
+    W.drawer("Переоценка · "+dateDisplay(x.recordedAt),button("Журнал переоценок","wfPriceHistory",d.histPage)+
+      '<p>'+esc(x.actor||"—")+' · '+esc(x.reason)+'</p>'+pricingTable(x.lines)+
+      '<p>Печать использует текущие цены моделей. Архивные товары не печатаются, индивидуальные этикетки IMEI доступны в карточках экземпляров.</p>'+
+      button("Распечатать актуальные ценники","wfPriceLabels",x.id,"pri"));
+  };
+  ACT.wfPriceLabels=async id=>{
+    const d=pricing;pricingScope(d);
+    const rows=await W.read("pricingLabels",{id});pricingScope(d);
+    printLabels(rows);
+  };
   // Procurement stays in the warehouse contour. All drafts are point-scoped and do not change stock.
   let purchaseTab="needs",purchaseQ="",purchasePage=0,purchaseDraftPage=0,purchaseStore="";
   const purchaseWrite=(store,action,p,request)=>{
