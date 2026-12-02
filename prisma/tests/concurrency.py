@@ -19,7 +19,7 @@ def uid():
 store, actor, model, variant, serial, wallet = (uid() for _ in range(6))
 sql(f"""
 SET search_path=icase_next,pg_catalog;
-INSERT INTO "Store"(id,name) VALUES('{store}','QA-{store}');
+INSERT INTO "Store"(id,name,"isTest") VALUES('{store}','QA-{store}',true);
 INSERT INTO "User"(id,name) VALUES('{actor}','QA');
 INSERT INTO "StoreRole" VALUES('{actor}','{store}','MANAGER');
 INSERT INTO "ProductModel"(id,name,tracking) VALUES('{model}','QA','SERIALIZED');
