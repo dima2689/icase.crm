@@ -94,6 +94,20 @@ jobs:
           diff -u "$RUNNER_TEMP/icase-before.fingerprint" "$RUNNER_TEMP/icase-restored.fingerprint"
           tests/ci-run.sh health deploy/healthcheck.sh --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
+      - name: Складская репетиция на отдельной базе
+        run: |
+          point=5a558925-6126-4c7c-9180-6fc5ce966ebb
+          actor=$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select id from public.staff where is_active and role='owner' limit 1")
+          test -n "$actor"
+          docker exec -i supabase-db psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v point="$point" <<'SQL'
+          INSERT INTO public.points(id,name) VALUES (:'point','Тест копии склада');
+          INSERT INTO public.warehouses(id,name,point_id) VALUES ('1afbd260-e0e7-4a01-b174-e8438a64e10a','Зал теста копии',:'point');
+          UPDATE public.points SET cash_wh='1afbd260-e0e7-4a01-b174-e8438a64e10a' WHERE id=:'point';
+          INSERT INTO public.products(id,name,price,cost) VALUES ('23fb8e0a-f96b-4fc8-85e1-aee1cd690a56','Кабель теста копии',500,150);
+          INSERT INTO public.stock(warehouse_id,product_id,qty) VALUES ('1afbd260-e0e7-4a01-b174-e8438a64e10a','23fb8e0a-f96b-4fc8-85e1-aee1cd690a56',5);
+          SQL
+          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["inventoryMatched"] and r["rolledBack"] and r["quantity"]==5, r'
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select count(*) from pg_database where left(datname,26)='icase_inventory_rehearsal_'")" = 0
       - name: Повторная выкладка поверх (идемпотентность)
         run: |
           ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci
