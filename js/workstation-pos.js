@@ -266,25 +266,35 @@
   }
   ACT.wfShift=async()=>{
     if(pendingClose())return sendShiftClose();
-    const closing=!!W.context.shift,store=W.store();
+    restore();const activeShift=W.context.shift,closing=!!activeShift,store=W.store();
     if(closing&&(draft.lines.length||locked()))throw Error("Завершите или отложите открытый чек");
     const account=closing?await W.call("icase_shift_cash_snapshot",{p_store:store}):null;
-    if(store!==W.store())return;
+    if(store!==W.store()||App.ui.view!=="pos"||W.context?.shift!==activeShift)return;
     const expected=account?.expected,hasCash=closing&&expected!=null;
-    W.drawer(closing?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm">'+
-      (hasCash?`<dl class="wf-dl"><dt>Наличные по учёту</dt><dd>${money(expected)}</dd></dl>`+
-        field("Фактически в кассе, ₽",'<input name="counted" type="number" min="0" step=".01" inputmode="decimal" required>')+
-        field("Причина расхождения",'<textarea name="reason" maxlength="500" rows="2"></textarea>'):
+    W.drawer(closing?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm"'+(closing?' class="wf-shift-close"':'')+'>'+
+      (hasCash?`<dl class="wf-shift-summary"><div class="wf-shift-expected"><dt>Наличные по учёту</dt><dd>${money(expected)}</dd></div></dl>`+
+        '<p class="wf-shift-note">Пересчитайте наличные по всем активным рублёвым кассам точки.</p>'+
+        field("Фактически в кассе, ₽",'<input name="counted" type="number" min="0" max="999999999999.99" step=".01" inputmode="decimal" required>')+
+        '<output id="wfCashDifference" aria-live="polite"></output><div id="wfCashReason" hidden>'+
+        field("Причина расхождения",'<textarea name="reason" maxlength="500" rows="2"></textarea>')+'</div>':
         closing?"<p>Активного счёта наличных нет. Смена будет закрыта без пересчёта кассы.</p>":
         field("Наличные при открытии, ₽",'<input name="cash" type="number" required min="0" step=".01" value="0">'))+
       '<p data-error role="alert"></p><button type="submit" class="btn pri">'+
       (closing?hasCash?"Закрыть со сверкой":"Закрыть без сверки":"Открыть смену")+'</button></form>');
     const form=document.querySelector("#wfShiftForm"),req=crypto.randomUUID();
-    if(hasCash)form.elements.counted.oninput=()=>{form.elements.reason.required=Number(form.elements.counted.value)!==Number(expected)};
+    if(hasCash){
+      const input=form.elements.counted,reason=form.elements.reason,box=form.querySelector("#wfCashReason"),output=form.querySelector("#wfCashDifference");
+      input.oninput=()=>{
+        const cents=Number.isFinite(input.valueAsNumber)&&input.validity.valid?Math.round(input.valueAsNumber*100)-Math.round(Number(expected)*100):null;
+        const differs=cents!==null&&cents!==0;
+        box.hidden=!differs;reason.required=differs;output.dataset.variance=String(differs);
+        output.textContent=cents===null?"":cents===0?"Наличные сошлись":(cents<0?"Недостача: ":"Излишек: ")+money(Math.abs(cents)/100);
+      };
+    }
     W.form(form,async data=>{
-      if(store!==W.store())throw Error("Точка изменилась. Откройте смену заново");
+      if(store!==W.store()||W.context?.shift!==activeShift)throw Error("Точка или смена изменилась. Откройте форму заново");
       if(closing&&(draft.lines.length||locked()))throw Error("Завершите открытый чек");
-      if(hasCash)return sendShiftClose({id:account.id,counted:data.get("counted"),expected,reason:String(data.get("reason")||"").trim()});
+      if(hasCash)return sendShiftClose({id:account.id,counted:form.elements.counted.valueAsNumber.toFixed(2),expected,reason:form.elements.reason.required?String(data.get("reason")||"").trim():""});
       await W.command(closing?"shift_close":"shift_open",closing?{id:account.id}:{openingCash:Number(data.get("cash")||0)},req);
       if(store!==W.store())return;
       W.context=await W.read("context");W.refresh();App.closeModal();
@@ -295,6 +305,7 @@
     const cart=draft.lines.map((l,i)=>`<div class="wf-line"><button class="wf-line-name" data-act="wfLine" data-id="${i}"><b>${esc(l.name)}</b><small>${esc(l.payload.code||"")}${l.qty>1?" · "+l.qty+" шт.":""}${l.payload.comment?" · "+esc(l.payload.comment):""}</small></button><strong>${money(lineSum(l))}</strong><button class="btn wf-icon" aria-label="Удалить позицию" data-act="wfRemove" data-id="${i}">×</button></div>`).join("");
     return `<div class="wf-screen wf-pos" data-step="${esc(draft.step)}"><nav class="wf-steps" aria-label="Шаг продажи">${[["catalog","Каталог"],["cart","Чек · "+draft.lines.length],["pay","Расчёт"]].map(([k,l])=>`<button class="btn" data-act="wfStep" data-id="${k}" aria-pressed="${k===draft.step}">${l}</button>`).join("")}</nav>
       <section class="wf-panel wf-catalog"><h2>Каталог</h2><div class="wf-search"><input id="wfScan" type="search" autocomplete="off" value="${esc(query)}" placeholder="Товар, IMEI, заказ или телефон" aria-label="Товар, IMEI, заказ или телефон"><button class="btn wf-icon" data-act="wfCamera" aria-label="Открыть камеру">${App.ico("scan")}</button></div>
+      <nav class="wf-tabs wf-cash-actions" aria-label="Быстрые действия кассира">${button("Выдача","wfReady")}${button("Чеки","wfReceiptFinder")}${button("Отложенные","wfParked")}</nav>
       <nav class="wf-tabs" aria-label="Категории каталога">${[["","Все"],...W.context.categories.map(x=>[x,x])].map(([k,l])=>`<button class="btn" aria-pressed="${category===k}" data-act="wfCategory" data-id="${esc(k)}">${esc(l)}</button>`).join("")}</nav>
       <div class="wf-scroll">${W.content(rows,list=>{const quick=list.filter(v=>v.tracking==="SERVICE").slice(0,4);return (!query&&!category&&offset===0&&quick.length?`<div class="wf-quick" aria-label="Быстрые услуги">${quick.map(v=>button(v.name,"wfAdd",v.id)).join("")}</div>`:"")+ (list.length?list.slice(0,50).map(v=>`<button class="wf-item" data-act="wfAdd" data-id="${esc(v.id)}"><span><b>${esc(v.name)}</b><small>${v.tracking==="SERVICE"?"Услуга":W.fmt(v.available)+" шт."}</small></span><strong>${money(v.retailPrice)}</strong><i aria-hidden="true">+</i></button>`).join("")+W.paging(list,offset,"wfCatalogPage"):W.empty("Товары не найдены","wfClearSearch","Сбросить поиск"))})}</div></section>
       <section class="wf-panel wf-cart"><div class="wf-title"><h2>Чек</h2>${draft.lines.length?button("Отложить","wfPark"):""}${button("Trade-in","wfTrade","","wf-secondary")}</div><div class="wf-scroll">${cart||W.empty("В чеке пока нет позиций","wfFocusSearch","Выбрать товар")}</div></section>
@@ -304,7 +315,7 @@
       ${!W.writable()?'<small>Просмотр до сверки учёта точки</small>':!W.context.shift?'<small>Смена закрыта</small>':""}</section></div>`;
   }
   ACT.wfClearSearch=()=>{query="";category="";offset=0;App.schedule()};
-  W.wrap("pos",{render,actions:()=>button("Готовы к выдаче","wfReady")+button("Предзаказ","wfPreorderNew")+button("Отложенные","wfParked")+button(pendingClose()?"Проверить закрытие смены":W.context.shift?"Закрыть смену":"Открыть смену","wfShift"),after(){
+  W.wrap("pos",{render,actions:()=>button("Предзаказ","wfPreorderNew")+button(pendingClose()?"Проверить закрытие смены":W.context.shift?"Закрыть смену":"Открыть смену","wfShift"),after(){
     const input=document.querySelector("#wfScan");if(!input)return;
     input.addEventListener("input",()=>{++searchEpoch;query=input.value;offset=0;clearTimeout(timer);timer=setTimeout(()=>App.schedule(),180)});
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();chooseCode(input.value).catch(err=>App.toast(err.message))}});
