@@ -219,6 +219,8 @@ model ModelVariant {
 
   warehouseTransfers WarehouseTransfer[]
 
+  repairPartRequests RepairPartRequest[]
+
   @@index([modelId], map: "model_variants")
   @@index([sku], map: "variant_sku")
 }
@@ -396,6 +398,10 @@ model RepairLine {
   RepairOrder   RepairOrder     @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ModelVariant  ModelVariant?   @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   StockMovement StockMovement[]
+  partRequestId String? @db.Uuid
+  partRequest RepairPartRequest? @relation(fields: [partRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([partRequestId], map: "repair_line_part_request")
 }
 
 /// Заказ ремонта с исторической привязкой к клиенту, устройству, точке и мастеру.
@@ -433,6 +439,10 @@ model RepairOrder {
   Store             Store              @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   RepairOrder       RepairOrder?       @relation("RepairOrderToRepairOrder", fields: [warrantyOf], references: [id], onDelete: NoAction, onUpdate: NoAction)
   other_RepairOrder RepairOrder[]      @relation("RepairOrderToRepairOrder")
+
+  acceptedAt DateTime? @default(now()) @db.Timestamptz(6)
+  diagnosis String?
+  partRequests RepairPartRequest[]
 
   @@index([customerId], map: "repair_customer")
   @@index([deviceCode], map: "repair_device_code")
@@ -705,6 +715,8 @@ model User {
   plannedPayments PlannedPayment[]
   createdPaymentMatches PlannedPaymentMatch[] @relation("PaymentMatchAuthor")
   voidedPaymentMatches PlannedPaymentMatch[] @relation("PaymentMatchVoider")
+
+  requestedRepairParts RepairPartRequest[]
 
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
@@ -1346,4 +1358,22 @@ model PlannedPaymentMatch {
   voider     User?          @relation("PaymentMatchVoider",fields: [voidedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   @@index([planId], map: "payment_calendar_match_plan")
   @@index([ledgerId], map: "payment_calendar_match_ledger")
+}
+
+model RepairPartRequest {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairId    String        @db.Uuid
+  variantId   String        @db.Uuid
+  requestedBy String        @db.Uuid
+  requestedAt DateTime      @default(now()) @db.Timestamptz(6)
+  quantity    Int
+  note        String?
+  state       String        @default("OPEN")
+  closedAt    DateTime?     @db.Timestamptz(6)
+  closeReason String?
+  repair      RepairOrder   @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variant     ModelVariant  @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  requester   User          @relation(fields: [requestedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lines       RepairLine[]
+  @@index([repairId, requestedAt], map: "service_part_repair")
 }
