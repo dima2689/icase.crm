@@ -229,13 +229,38 @@
     W.drawer("Готовы к выдаче",rows.map(r=>button(r.number,"wfChooseReady",r.number)).join("")||W.empty("Готовых к выдаче документов нет"));
   };
   ACT.wfChooseReady=n=>{App.closeModal();return chooseCode(n)};
-  ACT.wfShift=()=>{
-    const closing=!!W.context.shift;
-    if(closing&&(draft.lines.length||locked()))throw Error("Завершите или отложите открытый чек");
-    W.drawer(closing?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm">'+(closing?'<p>Завершить смену на этой точке?</p>':field("Наличные при открытии, ₽",'<input name="cash" type="number" required min="0" step=".01" value="0">'))+'<p data-error role="alert"></p><button type="submit" class="btn pri">'+(closing?"Закрыть смену":"Открыть смену")+'</button></form>');
-    const req=crypto.randomUUID();W.form(document.querySelector("#wfShiftForm"),async data=>{
-      await W.command(closing?"shift_close":"shift_open",closing?{id:W.context.shift}:{openingCash:Number(data.get("cash"))},req);
-      W.context=await W.read("context");W.refresh();App.closeModal();
+  ACT.wfShift=async()=>{
+    restore();const point=W.store(),shift=W.context.shift;
+    if(!W.writable())throw Error("Точка открыта для просмотра до сверки учёта");
+    if(shift&&(draft.lines.length||locked()))throw Error("Завершите или отложите открытый чек");
+    let summary=null;
+    const call=(p_action,p,p_request)=>W.call("icase_shift_cash",{p_store:point,p_action,p,p_request});
+    if(shift){
+      summary=await call("preview",{id:shift},null);
+      if(W.store()!==point||App.ui.view!=="pos"||W.context?.shift!==shift)return;
+    }
+    const breakdown=summary?`<dl class="wf-metrics"><div><dt>На открытии</dt><dd>${money(summary.opening)}</dd></div><div><dt>По наличным чекам</dt><dd>${money(summary.cashReceipts)}</dd></div><div><dt>Ожидается по чекам</dt><dd>${money(summary.expected)}</dd></div></dl>
+      <p class="muted">Внесения и изъятия вне чеков не входят в расчёт. Укажите их в причине расхождения.</p>`:"";
+    W.drawer(shift?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm">'+breakdown+(shift
+      ?field("Пересчитано наличными, ₽",'<input name="cash" type="number" inputmode="decimal" required min="0" step=".01">')+
+        '<output id="wfCashDifference" aria-live="polite"></output><div id="wfCashReason" hidden>'+field("Причина расхождения",'<textarea name="reason" maxlength="300" rows="2"></textarea>')+'</div>'
+      :field("Наличные при открытии, ₽",'<input name="cash" type="number" inputmode="decimal" required min="0" step=".01" value="0">'))+
+      '<p data-error role="alert"></p><button type="submit" class="btn pri">'+(shift?"Закрыть смену":"Открыть смену")+'</button></form>');
+    const form=document.querySelector("#wfShiftForm"),cash=form.elements.cash;
+    if(summary){
+      const reason=form.elements.reason,wrap=form.querySelector("#wfCashReason"),out=form.querySelector("#wfCashDifference");
+      cash.addEventListener("input",()=>{
+        const difference=Number.isFinite(cash.valueAsNumber)?Math.round(cash.valueAsNumber*100)-Math.round(Number(summary.expected)*100):null;
+        wrap.hidden=difference===null||difference===0;reason.required=!wrap.hidden;
+        out.textContent=difference===null?"":difference===0?"Наличные сошлись":(difference>0?"Излишек: ":"Недостача: ")+money(Math.abs(difference)/100);
+      });
+    }
+    const req=crypto.randomUUID();W.form(form,async data=>{
+      if(W.store()!==point||W.context?.shift!==shift)throw Error("Точка или смена изменилась. Откройте форму снова.");
+      if(shift&&(draft.lines.length||locked()))throw Error("Завершите или отложите открытый чек");
+      if(shift)await call("close",{id:shift,expected:summary.expected,counted:cash.valueAsNumber,reason:data.get("reason")?.trim()||""},req);
+      else await W.command("shift_open",{openingCash:cash.valueAsNumber},req);
+      if(W.store()===point){W.context=await W.read("context");W.refresh();App.closeModal();App.toast(shift?"Смена закрыта":"Смена открыта");}
     });
   };
   function render(){
