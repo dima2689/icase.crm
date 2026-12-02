@@ -233,9 +233,10 @@ def exercise(page, site):
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
+    glass=page.locator(".wf-catalog [data-act=wfAdd]").filter(has_text="Стекло стенда")
+    expect(glass).to_be_visible()
     capture_workstation(page, "1440-scanner-ready")
-    scan.fill("2100000099100")
-    scan.press("Enter")
+    glass.click()
     expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
     page.locator("[data-act=wfReceiptFinder]:visible").click()
     finder=page.locator("#wfReceiptFinder")
