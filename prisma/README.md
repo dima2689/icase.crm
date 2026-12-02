@@ -29,6 +29,12 @@ psql "$TEST_PG_URL" -XAt -v point="$PILOT_STORE_ID" -f prisma/check_pilot_source
 psql "$TEST_PG_URL" -XAt -v point="$PILOT_STORE_ID" -v actor="$PILOT_ACTOR_ID" -f prisma/rehearse_pilot_inventory.sql
 ```
 
+Снимок начальных сумм исходной кассы и авансов доступен отдельно и работает без новой схемы.
+```sh
+psql "$TEST_PG_URL" -XAt -v point="$PILOT_STORE_ID" -f prisma/check_pilot_finance.sql
+```
+Он сверяет расчётный остаток кассы, группирует открытые авансы с учётом возвратов и выявляет счета, куда поступает безнал всей сети. Общие счета выводятся отдельно. Расчётный остаток подтверждается фактическим пересчётом наличных. Отчёт суммирует исходные данные и не создаёт записи в новой схеме.
+
 После подготовки начальных данных запустите сверку на этой же копии. Используйте адрес PostgreSQL без параметра Prisma `schema`.
 
 ```sh

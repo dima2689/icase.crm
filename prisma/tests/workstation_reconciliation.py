@@ -30,7 +30,7 @@ def verify():
        min_qty int DEFAULT 0, cost numeric DEFAULT 100, condition text DEFAULT 'Новый', is_archived boolean DEFAULT false);
      CREATE TABLE public.stock(warehouse_id uuid,product_id uuid,qty int);
      CREATE TABLE public.units(id uuid PRIMARY KEY,warehouse_id uuid,product_id uuid,status text,cost numeric,price numeric,battery_health int,imei text,imei2 text,serial_no text, condition text, kit text, created_at timestamptz DEFAULT now());
-     CREATE TABLE public.preorders(id uuid PRIMARY KEY,num text,point_id uuid,status text);
+     CREATE TABLE public.preorders(id uuid PRIMARY KEY,num text,point_id uuid,status text,price numeric DEFAULT 100);
      CREATE TABLE public.repairs(id uuid PRIMARY KEY,num text,point_id uuid,status text);
      CREATE TABLE public.cash_ops(shift_id uuid,ref text,type text,method text,amount numeric,created_at timestamptz);
      CREATE TABLE public.shifts(id uuid PRIMARY KEY,point_id uuid,status text,open_cash numeric,counted_cash numeric,opened_at timestamptz);
@@ -92,6 +92,19 @@ def verify():
     report=reconcile(point)
     assert {v["kind"] for v in report["discrepancies"]}=={"stock","wallet","advance"},report
     assert not reconcile(str(uuid.uuid4()))["pointBalancesMatch"]
+    # Legacy opening cash: 150 + 250 cash; a cancelled finance operation on a shared bank stays outside the point.
+    sql("""INSERT INTO public.fin_accounts VALUES(gen_random_uuid(),null,'bank',500,true,now(),true);
+           INSERT INTO public.cash_ops VALUES(null,'ПЗ-СВЕРКА','refund','card',-5,now());""")
+    finance=report_from("check_pilot_finance.sql",point)
+    assert finance["sourceChecksPassed"] and finance["sharedWalletsOutsidePoint"]==1,finance
+    assert finance["cashShift"]=={"status":"open","accountingBalanceRub":400},finance
+    assert finance["wallets"]==[{"kind":"drawer","openingRub":400,"usesSharedNoncash":False}],finance
+    assert finance["advanceSummary"]==[{"kind":"PREORDER","openDocuments":1,"withAdvance":1,"positiveRub":70,"negativeRub":0}],finance
+    sql("""UPDATE public.preorders SET price=50 WHERE point_id=:'s';
+           INSERT INTO public.fin_accounts VALUES(gen_random_uuid(),:'s','bank',0,true,now(),true);""",**params)
+    finance=report_from("check_pilot_finance.sql",point)
+    assert not finance["sourceChecksPassed"] and set(finance["issues"])=={"preorderOverpaid","noncashAccountRequiresAllocation"},finance
+    assert report_from("check_pilot_finance.sql",str(uuid.uuid4()))["issues"]==["pointMissingOrInactive"]
     print("OK: shared stock stays separate, mismatched SKU, unapplied advance, wallet and missing store detected")
 
 def rehearse_inventory():
