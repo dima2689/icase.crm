@@ -56,7 +56,9 @@ def seed():
 
 def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
-                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount",
+                    "icase_customer_desk", "icase_management", "icase_procurement",
+                    "icase_inventory_ops", "icase_stocktake"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -212,8 +214,18 @@ def exercise(page, site):
     form.locator("button[type=submit]").click()
     expect(page.locator(".wf-cart")).to_contain_text("Выкуп")
     page.keyboard.press("F4")
-    expect(page.locator("#wfClientForm")).to_be_visible()
-    page.locator("#modal [data-act=close]").first.click()
+    chooser=page.locator("#wfCommonClientSearch")
+    expect(chooser).to_be_visible()
+    chooser.get_by_role("textbox",name="Телефон").fill("+79000000415")
+    chooser.get_by_role("button",name="Найти клиента").click()
+    pick=page.locator("#wfCommonClientPick")
+    expect(pick).to_be_visible()
+    expect(page.locator("#modal")).to_contain_text("Клиент стенда")
+    pick.get_by_role("button",name="Привязать к чеку").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    expect(page.locator(".wf-settlement [data-act=wfCustomer]")).to_have_text("Клиент стенда")
+    for line in ("Стекло стенда","1038","Выкуп"):
+        expect(page.locator(".wf-cart")).to_contain_text(line)
     page.keyboard.press("F10")
     expect(page.locator("#wfTender [name=SBP]")).to_be_visible()
     expect(page.locator("#wfTender [name=CASH]")).to_have_count(0)

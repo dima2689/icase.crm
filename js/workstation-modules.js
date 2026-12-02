@@ -251,25 +251,140 @@
   ACT.wfRepairDetail=async id=>{
     const [r]=await W.read("repairs",{id});if(!r)return;
     const canEdit=storeRole("MASTER","OWNER","MANAGER")&&W.writable();
-    W.drawer("Ремонт "+r.number,`<h3>${esc(r.device)}</h3><p>${esc(r.problem)}</p><dl class="wf-dl"><dt>Клиент</dt><dd>${esc(r.customer)}</dd><dt>IMEI / S/N</dt><dd>${esc(r.deviceCode||"—")}</dd><dt>Статус</dt><dd>${W.badge(r.status)}</dd></dl>
+    W.drawer("Ремонт "+r.number,`<h3>${esc(r.device)}</h3><p>${esc(r.problem)}</p><dl class="wf-dl"><dt>Клиент</dt><dd>${esc(r.customer)}</dd><dt>IMEI / S/N</dt><dd>${esc(r.deviceCode||"—")}</dd><dt>Статус</dt><dd>${W.badge(r.status)}</dd></dl>${r.customerId?button("Карточка клиента","wfClientById",r.customerId):""}
     ${canEdit&&r.transitions?.length?`<form id="wfRepairChange">${field("Новый статус",`<select name="state" required>${W.options([["","Выберите статус"],...r.transitions.map(s=>[s,W.stateLabel[s]])],"")}</select>`)}
     ${field("Сумма сметы, ₽",`<input name="estimate" type="number" min="0" step=".01" value="${r.price}">`)}${field("Комментарий",'<input name="reason">')}${footer("Сохранить статус")}</form>`:""}`);
     const form=document.querySelector("#wfRepairChange");if(form)W.form(form,async data=>{await W.command("repair",{repairId:id,state:data.get("state"),estimateRub:Number(data.get("estimate")),reason:data.get("reason")});App.closeModal();W.refresh()});
   };
-  ACT.wfIntake=()=>{
-    W.drawer("Принять устройство",'<form id="wfIntake">'+field("Телефон клиента",'<input type="tel" required name="phone">')+field("Имя клиента",'<input name="client" placeholder="Для нового клиента">')+
-      field("IMEI или серийный номер",'<input name="code"><output></output>')+field("Устройство",'<input name="device" required>')+field("Неисправность",'<textarea name="problem" required></textarea>')+footer("Оформить приём")+"</form>");
-    const form=document.querySelector("#wfIntake");W.maskPhone(form.elements.phone);W.checkCode(form.elements.code);
-    let request=crypto.randomUUID();
+  let repairForm=null;
+  function showRepairIntake(d){
+    if(d.store!==W.store()||repairForm!==d)return;
+    W.drawer("Принять устройство",`<form id="wfIntake"><p><b>${esc(d.customer.name)}</b> · ${esc(d.customer.phone||"")}</p>
+      ${button("Сменить клиента","wfIntakeChangeClient")}${button("Карточка клиента","wfIntakeClientCard")}
+      ${field("IMEI или серийный номер",`<input name="code" value="${esc(d.values.code||"")}"><output></output>`)}
+      ${field("Устройство",`<input name="device" value="${esc(d.values.device||"")}" required>`)}
+      ${field("Неисправность",`<textarea name="problem" required>${esc(d.values.problem||"")}</textarea>`)}${footer("Оформить приём")}</form>`);
+    const form=document.querySelector("#wfIntake");W.checkCode(form.elements.code);
+    form.addEventListener("input",()=>{d.values=Object.fromEntries(new FormData(form))});
     W.form(form,async data=>{
-      let c=await W.read("customer",{q:data.get("phone")});
-      if(!c)c=await W.command("customer_create",{name:data.get("client"),phone:data.get("phone")});
-      const r=await W.command("repair_intake",{device:data.get("device"),problem:data.get("problem"),code:data.get("code"),customerId:c.id},request);
-      App.closeModal();W.refresh();App.toast("Ремонт "+r.number+" принят");
+      if(d.store!==W.store())throw Error("Точка изменилась. Откройте приёмку заново");
+      const payload={...Object.fromEntries(data),customerId:d.customer.id},fingerprint=JSON.stringify(payload);
+      if(d.fingerprint&&d.fingerprint!==fingerprint)d.request=crypto.randomUUID();d.fingerprint=fingerprint;
+      const r=await W.command("repair_intake",payload,d.request);
+      if(d.store!==W.store())return;
+      repairForm=null;App.closeModal();W.refresh();App.toast("Ремонт "+r.number+" принят");
     });
+  }
+  function chooseRepairClient(d){
+    W.chooseClient({action:"Выбрать для ремонта",onPick:c=>{d.customer=c;showRepairIntake(d)}});
+  }
+  ACT.wfIntake=()=>{
+    repairForm={store:W.store(),values:{},request:crypto.randomUUID()};chooseRepairClient(repairForm);
+  };
+  ACT.wfIntakeChangeClient=()=>{if(repairForm?.store===W.store())chooseRepairClient(repairForm)};
+  ACT.wfIntakeBack=()=>{if(repairForm?.store===W.store())showRepairIntake(repairForm)};
+  ACT.wfIntakeClientCard=async()=>{
+    const d=repairForm;if(d?.store!==W.store())return;
+    const c=await W.read("clientContext",{id:d.customer.id});
+    if(d===repairForm&&d.store===W.store()&&c)W.clientDrawer(c,button("К приёмке ремонта","wfIntakeBack"));
   };
   W.wrap("repairs",{actions:()=>button("+ Принять устройство","wfIntake"),render:()=>`<div class="wf-screen"><div class="wf-toolbar"><input id="wfRepairQ" type="search" aria-label="Поиск ремонта" placeholder="Номер, устройство, клиент" value="${esc(repairQ)}"><select id="wfRepairState" aria-label="Статус ремонта">${W.options([["","Все статусы"],...["ACCEPTED","DIAGNOSTICS","AWAITING_APPROVAL","AWAITING_PARTS","IN_PROGRESS","READY_FOR_PICKUP","DELIVERED","CANCELLED_WITHOUT_REPAIR"].map(k=>[k,W.stateLabel[k]])],repairStatus)}</select></div>
     ${W.content(repairList(),rs=>rs.length?`<div class="wf-panel">${rs.slice(0,50).map(r=>`<button class="wf-item" data-act="wfRepairDetail" data-id="${r.id}"><span><b>${esc(r.number)} · ${esc(r.device)}</b><small>${esc(r.customer)}</small></span>${W.badge(r.status)}</button>`).join("")}</div>${W.paging(rs,repairPage,"wfRepairPage")}`:W.empty("Ремонтов по этому запросу нет","wfIntake","Принять устройство"))}</div>`,after(){filteredInput("wfRepairQ",repairQ,v=>{repairQ=v;repairPage=0;App.schedule()});document.querySelector("#wfRepairState").onchange=e=>ACT.wfRepairState(e.target.value)}});
+  let preorderForm=null,preorderPage=0,preorderStore="";
+  const preorderRole=()=>storeRole("OWNER","MANAGER","SELLER");
+  const preorderGoods=rows=>rows.filter(v=>!v.awaitingApproval&&["SERIALIZED","BATCH_FIFO"].includes(v.tracking));
+  function showPreorderForm(d){
+    if(d.store!==W.store()||d!==preorderForm)return;
+    W.drawer("Новый предзаказ",`<p><b>${esc(d.customer.name)}</b> · ${esc(d.customer.phone||"")}</p>
+      ${button("Сменить клиента","wfPreorderChangeClient")}${button("Карточка клиента","wfPreorderClientCard")}`+
+      (d.product?`<p><b>${esc(d.product.name)}</b> · ${money(d.product.retailPrice)} за ед.</p>`:"<p>Выберите товар из каталога.</p>")+
+      button(d.product?"Сменить товар":"Выбрать товар","wfPreorderFindProduct")+
+      `<form id="wfPreorderCreate">
+      ${field("Количество",`<input name="quantity" type="number" min="1" max="100" step="1" required value="${esc(d.values.quantity||"1")}">`)}
+      ${field("Ожидаемая дата",`<input name="dueDate" type="date" value="${esc(d.values.dueDate||"")}">`)}
+      ${field("Комментарий",`<textarea name="note" maxlength="500">${esc(d.values.note||"")}</textarea>`)}
+      <p>Создание предзаказа не принимает оплату и не резервирует товар.</p>
+      <p data-error role="alert"></p><button class="btn pri" type="submit" ${d.product?"":"disabled"}>Создать предзаказ</button></form>`);
+    const form=document.getElementById("wfPreorderCreate");
+    form.addEventListener("input",()=>{d.values=Object.fromEntries(new FormData(form))});
+    W.form(form,async data=>{
+      if(d.store!==W.store()||d!==preorderForm||!d.product)throw Error("Откройте предзаказ заново");
+      const p={...Object.fromEntries(data),customerId:d.customer.id,variantId:d.product.id,expectedPrice:d.product.retailPrice};
+      const fingerprint=JSON.stringify(p);if(d.previous&&d.previous!==fingerprint)d.request=crypto.randomUUID();d.previous=fingerprint;
+      const r=await W.call("icase_preorder_create",{p_store:d.store,p,p_request:d.request});
+      if(d.store!==W.store())return;
+      preorderForm=null;preorderPage=0;W.refresh();App.toast("Предзаказ "+r.number+" создан");
+      App.closeModal();await ACT.wfPreorderDetail(r.id);
+    });
+  }
+  const pickPreorderClient=d=>W.chooseClient({action:"Выбрать для предзаказа",onPick:c=>{d.customer=c;showPreorderForm(d)}});
+  ACT.wfPreorderNew=()=>{
+    if(!preorderRole()||!W.writable())return;
+    preorderForm={store:W.store(),values:{},request:crypto.randomUUID()};pickPreorderClient(preorderForm);
+  };
+  ACT.wfPreorderChangeClient=()=>{if(preorderForm?.store===W.store())pickPreorderClient(preorderForm)};
+  ACT.wfPreorderBack=()=>{if(preorderForm?.store===W.store())showPreorderForm(preorderForm)};
+  ACT.wfPreorderClientCard=async()=>{
+    const d=preorderForm;if(d?.store!==W.store())return;
+    const c=await W.read("clientContext",{id:d.customer.id});
+    if(d===preorderForm&&d.store===W.store()&&c)W.clientDrawer(c,button("К предзаказу","wfPreorderBack"));
+  };
+  ACT.wfPreorderFindProduct=()=>{
+    const d=preorderForm;if(d?.store!==W.store())return;
+    W.drawer("Товар для предзаказа",'<form id="wfPreorderSearch">'+field("Название, артикул или штрихкод",'<input type="search" name="q" required maxlength="160">')+
+     footer("Найти товар")+'</form><div id="wfPreorderResults"></div>'+button("Назад","wfPreorderBack"));
+    W.form(document.getElementById("wfPreorderSearch"),async data=>{
+      const q=String(data.get("q")||"").trim();if(!q)throw Error("Введите название, артикул или штрихкод");
+      const rows=preorderGoods(await W.read("catalog",{q})),out=document.getElementById("wfPreorderResults");
+      if(!out||d!==preorderForm||d.store!==W.store())return;
+      out.innerHTML=rows.length?rows.slice(0,50).map(r=>`<button type="button" class="wf-item" data-act="wfPreorderPick" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><strong>${money(r.retailPrice)}</strong></button>`).join(""):
+        W.empty("Подходящих товаров не найдено");
+    });
+  };
+  ACT.wfPreorderPick=async id=>{
+    const d=preorderForm;if(d?.store!==W.store())return;
+    const [v]=preorderGoods(await W.read("catalog",{id}));
+    if(!v||d!==preorderForm||d.store!==W.store())return;
+    d.product=v;showPreorderForm(d);
+  };
+  const dateOnly=d=>d?d.split("-").reverse().join("."):"—";
+  ACT.wfPreorderDetail=async id=>{
+    const store=W.store(),d=await W.read("clientPreorderDetail",{id});if(store!==W.store())return;
+    W.drawer("Предзаказ "+d.number,`<dl class="wf-dl"><dt>Статус</dt><dd>${esc(W.orderLabel[d.state]||d.state)}</dd>
+      <dt>Клиент</dt><dd>${esc(d.customer||"—")}</dd><dt>Ожидаемая дата</dt><dd>${esc(dateOnly(d.dueDate))}</dd>
+      <dt>Сумма</dt><dd>${money(d.total)}</dd></dl>`+ (d.customerId?button("Карточка клиента","wfClientById",d.customerId):"")+
+      tables(["Товар","Количество","Цена за единицу"],d.lines.map(x=>[x.name,W.fmt(x.quantity),money(x.price)]))+
+      (d.note?`<p>${esc(d.note)}</p>`:"")+(d.cancelReason?`<p>Причина отмены: ${esc(d.cancelReason)}</p>`:"")+
+      (d.canCancel&&W.writable()?button("Отменить предзаказ","wfPreorderCancel",id):""));
+  };
+  ACT.wfPreorderCancel=id=>{
+    const store=W.store();let request=crypto.randomUUID(),previous="";
+    W.drawer("Отменить предзаказ",'<form id="wfPreorderCancel"><p>Отмена уберёт потребность из закупок. Деньги и остатки не изменятся.</p>'+
+      field("Причина отмены",'<textarea maxlength="500" name="reason" required></textarea>')+footer("Подтвердить отмену")+'</form>');
+    W.form(document.getElementById("wfPreorderCancel"),async data=>{
+      if(W.store()!==store)throw Error("Точка изменилась. Откройте предзаказ заново");
+      const reason=String(data.get("reason")||"").trim();
+      if(previous&&previous!==reason)request=crypto.randomUUID();previous=reason;
+      await W.call("icase_preorder_cancel",{p_store:store,p:{id,reason},p_request:request});
+      if(W.store()!==store)return;
+      App.closeModal();W.refresh();App.toast("Предзаказ отменён");await ACT.wfPreorderDetail(id);
+    });
+  };
+  ACT.wfPreorderPage=n=>{preorderPage=Number(n);App.schedule()};
+  const legacyPreorders=App.VIEWS.preorders;
+  if(legacyPreorders)W.wrap("preorders",{
+    actions:()=>preorderRole()&&W.writable()?button("+ Предзаказ","wfPreorderNew","","pri"):"",
+    render(){
+      if(!preorderRole())return W.empty("Предзаказы доступны сотрудникам торгового зала");
+      if(preorderStore!==W.store()){preorderStore=W.store();preorderPage=0}
+      return `<div class="wf-screen">${W.content(W.data("clientPreorders",{offset:preorderPage}),rows=>rows.length?
+        '<section class="wf-panel">'+rows.slice(0,50).map(o=>`<button class="wf-item" data-act="wfPreorderDetail" data-id="${esc(o.id)}">
+         <span><b>${esc(o.number)} · ${esc(o.customer||"—")}</b><small>${esc(W.orderLabel[o.state]||o.state)}${o.dueDate?" · "+esc(dateOnly(o.dueDate)):""}</small></span><strong>${money(o.total)}</strong></button>`).join("")+"</section>"+W.paging(rows,preorderPage,"wfPreorderPage"):
+         W.empty("Предзаказов нового учёта пока нет",W.writable()?"wfPreorderNew":"","+ Предзаказ"))}
+       <details><summary>Предзаказы прежнего учёта</summary>${legacyPreorders.render.call(legacyPreorders)}</details></div>`;
+    },
+    after:()=>legacyPreorders.after?.call(legacyPreorders)
+  });
   let finTab="pulse",exclude=true,from="",to="";
   const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["goods","Товары"],["team","Персонал и клиенты"]];
   ACT.wfFinTab=t=>{finTab=t;App.schedule()};

@@ -83,7 +83,7 @@
       if(!r.canSell)throw Error([W.stateLabel[r.state]||r.state,r.store].filter(Boolean).join(" · "));
       await selectScanned(r.variantId,code,r.serialId);
     }else if(hit.kind==="repair"||hit.kind==="order")await attachDocument(hit.kind,r,code);
-    else if(hit.kind==="customer")await setClient(await W.read("customer",{id:r.customerId}));
+    else if(hit.kind==="customer"){const c=await W.read("clientContext",{id:r.customerId});await setClient(c);W.clientDrawer(c,button("Сменить клиента","wfFindCustomer"));}
     else if(r.length===1){const v=(await W.read("catalog",{id:r[0].id}))[0];await addVariant(v)}
     else{query=code;offset=0;App.schedule();return}
     query="";offset=0;App.schedule();
@@ -98,23 +98,12 @@
     if(draft.lines.some(l=>l.payload.kind!=="SALE_ITEM")&&draft.customer?.id!==client.id)throw Error("Сначала уберите из чека документы другого клиента");
     draft.customer=client;save();
   }
-  W.clientDrawer=c=>W.drawer(c.name,`<p>${esc(c.phone||"Телефон не указан")}</p><dl class="wf-dl"><dt>Бонусы</dt><dd>${W.fmt(c.bonusRub)}</dd><dt>Скидка</dt><dd>${W.fmt(c.discountPct)} %</dd></dl>`+
-    [["Устройства",c.devices],["Ремонты",c.repairs],["Заказы",c.orders]].map(([title,items])=>`<h3>${title}</h3><p>${items?.length?items.map(esc).join(" · "):"Нет записей"}</p>`).join(""));
-  ACT.wfCustomer=()=>{if(draft.customer)return W.clientDrawer(draft.customer);return ACT.wfFindCustomer()};
-  ACT.wfNewClient=()=>{
-    W.drawer("Новый клиент",'<form id="wfNewClient">'+field("Имя",'<input name="name" required>')+field("Телефон",'<input name="phone" type="tel" required>')+'<p data-error role="alert"></p><button class="btn pri" type="submit">Создать и привязать</button></form>');
-    const form=document.querySelector("#wfNewClient");W.maskPhone(form.elements.phone);const req=crypto.randomUUID();
-    W.form(form,async data=>{const c=await W.command("customer_create",Object.fromEntries(data),req);await setClient(await W.read("customer",{id:c.id}));App.closeModal()});
+  ACT.wfCustomer=async()=>{
+    if(!draft.customer)return ACT.wfFindCustomer();
+    const store=W.store(),c=await W.read("clientContext",{id:draft.customer.id});
+    if(store===W.store()&&c)W.clientDrawer(c,button("Сменить клиента","wfFindCustomer"));
   };
-  ACT.wfFindCustomer=()=>{
-    W.drawer("Клиент",'<form id="wfClientForm">'+field("Номер телефона",'<input name="phone" type="tel" autocomplete="tel" required placeholder="+7 (999) 999-99-99">')+'<p data-error role="alert"></p><button type="submit" class="btn pri">Привязать к чеку</button></form>'+button("Новый клиент","wfNewClient"));
-    const form=document.querySelector("#wfClientForm");W.maskPhone(form.elements.phone);
-    W.form(form,async data=>{await setClient(await W.read("customer",{q:data.get("phone")}));App.closeModal()});
-  };
-  W.maskPhone=input=>{input.addEventListener("input",()=>{if(input.selectionStart!==input.value.length)return;let d=input.value.replace(/\D/g,"");
-    if(d[0]==="7"||d[0]==="8")d=d.slice(1);d=d.slice(0,10);
-    input.value=d?"+7 ("+d.slice(0,3)+(d.length>3?") "+d.slice(3,6):"")+(d.length>6?"-"+d.slice(6,8):"")+(d.length>8?"-"+d.slice(8):""):"";
-  })};
+  ACT.wfFindCustomer=()=>W.chooseClient({action:"Привязать к чеку",onPick:async c=>{await setClient(c);App.closeModal()}});
   ACT.wfStep=v=>{draft.step=v;save()};
   ACT.wfRemove=i=>{if(locked())return;draft.lines.splice(Number(i),1);save()};
   ACT.wfLine=i=>{
@@ -252,7 +241,7 @@
       ${!W.writable()?'<small>Просмотр до сверки учёта точки</small>':!W.context.shift?'<small>Смена закрыта</small>':""}</section></div>`;
   }
   ACT.wfClearSearch=()=>{query="";category="";offset=0;App.schedule()};
-  W.wrap("pos",{render,actions:()=>button("Готовы к выдаче","wfReady")+button("Отложенные","wfParked")+button(W.context.shift?"Закрыть смену":"Открыть смену","wfShift"),after(){
+  W.wrap("pos",{render,actions:()=>button("Готовы к выдаче","wfReady")+button("Предзаказ","wfPreorderNew")+button("Отложенные","wfParked")+button(W.context.shift?"Закрыть смену":"Открыть смену","wfShift"),after(){
     const input=document.querySelector("#wfScan");if(!input)return;
     input.addEventListener("input",()=>{++searchEpoch;query=input.value;offset=0;clearTimeout(timer);timer=setTimeout(()=>App.schedule(),180)});
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();chooseCode(input.value).catch(err=>App.toast(err.message))}});
