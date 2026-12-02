@@ -177,7 +177,13 @@
         const pickup=await W.call("icase_woo_pickup_refund_lines",{p_store:W.store(),p_task:id});
         if(pickup?.unsupported){
           W.drawer(t.title,tables(["Поле","Значение"],facts)+
-            '<p>Чек уже возвращён, смешанный или не подходит для полного возврата в этой форме.</p>');
+            '<p>Чек уже возвращён, смешанный или не подходит для полного возврата в этой форме.</p>'+
+            '<p>Отметка закрывает только задачу сверки. Она не меняет заказ, деньги или остатки.</p>'+
+            '<form id="wfTaskDone">'+footer("Отметить проверенной")+'</form>');
+          const closeRequest=crypto.randomUUID();
+          W.form(document.querySelector("#wfTaskDone"),async()=>{
+            await W.command("task_close",{id},closeRequest);App.closeModal();W.refresh();
+          });
           return;
         }
         const lines=pickup?.lines||[];
