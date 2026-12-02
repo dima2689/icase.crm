@@ -62,7 +62,8 @@ COPY (
     )),
     'points', (SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'cash_wh',cash_wh,'service_wh',service_wh,'is_active',is_active)) FROM point),
     'warehouses', (SELECT jsonb_agg(jsonb_build_object('id',id,'point_id',point_id,'is_active',is_active)) FROM warehouses),
-    'staff', (SELECT jsonb_agg(jsonb_build_object('id',id,'full_name',full_name,'point_id',point_id,'role',role,'is_active',is_active)) FROM public.staff WHERE id = :'actor'::uuid),
+    'staff', (SELECT jsonb_agg(jsonb_build_object('id',id,'full_name',full_name,'point_id',point_id,'role',role,'is_active',is_active)) FROM public.staff s
+       WHERE s.is_active AND (s.point_id IN (SELECT id FROM point) OR (s.point_id IS NULL AND s.role IN ('owner','manager')))),
     'categories', (SELECT jsonb_agg(jsonb_build_object('id',id,'parent_id',parent_id,'name',name)) FROM public.categories),
     'products', (SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'category_id',category_id,'brand',brand,
       'track_serial',track_serial,'condition',condition,'ownership',ownership,'is_archived',is_archived,'sku',sku,'barcode',barcode,
@@ -103,4 +104,8 @@ SQL
     printf "INSERT INTO public.%s SELECT r.* FROM source_snapshot s CROSS JOIN LATERAL jsonb_populate_recordset(NULL::public.%s, nullif(s.body->'%s', 'null'::jsonb)) r;\n" "$table" "$table" "$table"
   done
 } | psql_db "$copy_db" -f -
-psql_db "$copy_db" -v point="$point" -v actor="$actor" -v with_finance=1 -f - < "$here/rehearse_pilot_inventory.sql"
+psql_db "$copy_db" -v point="$point" -v actor="$actor" -v with_finance=1 -v persist_trial=1 -f - < "$here/rehearse_pilot_inventory.sql" > "$work/import.json"
+psql_db "$copy_db" -v point="$point" -v actor="$actor" -f - < "$here/verify_pilot_copy.sql" > "$work/verify.json"
+psql_db postgres -c "DROP DATABASE \"$copy_db\""
+created=0
+cat "$work/import.json" "$work/verify.json"

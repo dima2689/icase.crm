@@ -110,7 +110,7 @@ jobs:
           INSERT INTO public.cash_ops(shift_id,point_id,type,method,amount)
             SELECT id,point_id,'sale','cash',590 FROM public.shifts WHERE point_id=:'point';
           SQL
-          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["inventoryMatched"] and r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r'
+          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r,v=map(json.loads,sys.stdin); assert r["inventoryMatched"] and not r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r; assert v=={"persistedOnCopy":True,"secondConnectionVerified":True,"writeModeEnabled":False},v'
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select count(*) from pg_database where left(datname,26)='icase_inventory_rehearsal_'")" = 0
       - name: Повторная выкладка поверх (идемпотентность)
         run: |
