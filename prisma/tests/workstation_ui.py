@@ -58,7 +58,8 @@ def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
                     "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount",
                     "icase_customer_desk", "icase_management", "icase_procurement",
-                    "icase_inventory_ops", "icase_stocktake", "icase_shift_cash_snapshot", "icase_shift_close_counted"), f"Unexpected fixture RPC: {name}"
+                    "icase_inventory_ops", "icase_stocktake", "icase_service_desk", "icase_service_command",
+                    "icase_shift_cash_snapshot", "icase_shift_close_counted", "icase_calendar"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -310,7 +311,7 @@ def exercise(page, site):
     assert json.loads(state)==[1,-7510,"DELIVERED",1,"QUARANTINE",-7510],state
     for width in (360,767,768,1199,1200,1440):
         page.set_viewport_size({"width":width,"height":850})
-        for view in ("stock","repairs","receive","sales","dashboard","pos"):
+        for view in ("stock","suppliers","repairs","receive","preorders","sales","dashboard","pos"):
             navigate(view)
             page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
             assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
@@ -448,6 +449,14 @@ def exercise(page, site):
     saved=sql("""SELECT jsonb_build_array(expected,counted,counted-expected,note)
         FROM icase_next."CashShiftCount" WHERE "shiftId"=:'shift';""",shift=snapshot["id"])
     assert json.loads(saved)==[snapshot["expected"],float(counted),-5,reason],saved
+    navigate("dashboard")
+    expect(page.locator("#wfFinPoint")).to_be_visible()
+    page.locator("#view [data-act=wfFinTab][data-id=cash]").click()
+    expect(page.locator("#view")).to_contain_text(reason)
+    page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
+    expect(page.locator("#wfCalSpan")).to_be_visible()
+    assert page.locator("#view .wf-error").count()==0
+    assert not errors,errors
     legacy_receiving(page, site)
     status, opened=rpc("icase_workspace_command",{"p_store":POINT,"p_action":"shift_open",
                       "p":{"openingCash":0},"p_request":str(uuid.uuid4())})
