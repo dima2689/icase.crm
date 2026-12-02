@@ -394,10 +394,12 @@ BEGIN
   PERFORM wf_audit(p_store,CASE WHEN p ? 'serialId' THEN 'ProductSerialItem' ELSE 'ModelVariant' END,id,'REPRICE',p->>'reason',
     jsonb_build_object('price',p->'expected'),jsonb_build_object('price',p->'price'));
  WHEN 'receive' THEN
+  IF length(p->>'comment')>500 THEN RAISE EXCEPTION 'Комментарий должен быть не длиннее 500 символов'; END IF;
   result:=wf_receive(p_store,p);
   UPDATE "ProductSerialItem" u SET "retailPriceRub"=(line->>'unitRetail')::numeric FROM jsonb_array_elements(p->'lines') line,"SerialIdentifier" c,"StockMovement" m
    WHERE line ? 'unitRetail' AND c.value=wf_identifier(line->>'code') AND c."serialId"=u.id AND m."serialId"=u.id AND m."documentId"=(result->>'documentId')::uuid;
  WHEN 'seller_receive' THEN
+  IF length(p->>'comment')>500 THEN RAISE EXCEPTION 'Комментарий должен быть не длиннее 500 символов'; END IF;
   IF jsonb_typeof(p->'lines') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Выберите товары'; END IF;
   -- Only descriptive inputs are accepted; purchases, exchange rates and expenses are server-owned.
   SELECT jsonb_build_object('invoice',p->>'invoice','supplierId',p->>'supplierId','destination',p->>'destination','lines',
@@ -434,6 +436,9 @@ BEGIN
   INSERT INTO "ModelVariant"("modelId",name,barcode,"retailPrice","awaitingApproval") VALUES(id,trim(p->>'name'),nullif(trim(p->>'barcode'),''),(p->>'price')::numeric,queued) RETURNING "ModelVariant".id INTO id;
   IF queued THEN PERFORM wf_task(p_store,'approve-variant-'||id,'Подтвердить новый товар',jsonb_build_object('variantId',id)); END IF;
  END CASE;
+ IF p_action IN ('receive','seller_receive') AND nullif(btrim(p->>'comment'),'') IS NOT NULL THEN
+  UPDATE "StockDocument" SET reason=btrim(p->>'comment') WHERE "StockDocument".id=(result->>'documentId')::uuid;
+ END IF;
  result:=coalesce(result,jsonb_build_object('id',id));
  INSERT INTO "WorkflowRequest"(id,"storeId","userId",action,digest,result) VALUES(p_request,p_store,actor,p_action,fingerprint,result);
  PERFORM wf_audit(p_store,'WorkflowRequest',p_request,upper(p_action),null,null,result); RETURN result;

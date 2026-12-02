@@ -43,7 +43,7 @@ def seed():
       INSERT INTO "Store"(id,name,"workflowUiEnabled") VALUES(:'s','ТЦ Союз — стенд',true);
       INSERT INTO "User"(id,name) VALUES(:'actor','Сотрудник стенда');
       INSERT INTO "StoreRole" VALUES(:'actor',:'s','OWNER');
-      INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(:'s','Касса','KKT_CASH',20000);
+      INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(:'s','Касса','KKT_CASH',20000),(:'s','СБП','SBP',0);
       INSERT INTO "Customer"(id,name,phone) VALUES(:'client','Клиент стенда','+79000000415');
       INSERT INTO "ProductModel"(id,name,category,tracking) VALUES(:'m','Телефон','Apple/iPhone','SERIALIZED');
       INSERT INTO "ModelVariant"(id,"modelId",name,"retailPrice") VALUES(:'v',:'m','Телефон',14000);
@@ -142,6 +142,10 @@ def exercise(page, site):
     line.locator("[name=qty]").fill("2")
     line.locator("[name=unitAmount]").fill("100")
     line.locator("[type=submit]").click()
+    details=page.locator("#wfInvoiceDetails")
+    expect(details.locator("[name=invoice]")).to_be_hidden()
+    details.locator("summary").click()
+    details.locator("[name=comment]").fill("Проверка накладной")
     page.locator("#wfReceivePost [type=submit]").click()
     expect(page.locator("#modal")).to_contain_text("Партия принята")
     page.locator("#modal [data-act=wfBatchLabels]").click()
@@ -199,6 +203,14 @@ def exercise(page, site):
                               "buffer":b"%PDF-1.7\n" if pdf else bytes.fromhex("ffd8ffe000104a4649460001ffd9")})
     form.locator("button[type=submit]").click()
     expect(page.locator(".wf-cart")).to_contain_text("Выкуп")
+    page.keyboard.press("F4")
+    expect(page.locator("#wfClientForm")).to_be_visible()
+    page.locator("#modal [data-act=close]").first.click()
+    page.keyboard.press("F10")
+    expect(page.locator("#wfTender [name=SBP]")).to_be_visible()
+    expect(page.locator("#wfTender [name=CASH]")).to_have_count(0)
+    page.locator("#modal [data-act=close]").first.click()
+    assert sql("""SELECT count(*) FROM icase_next."StockDocument" WHERE "storeId"=:'point' AND reason='Проверка накладной'""",point=POINT)=="1"
     page.keyboard.press("F8")
     page.locator("#wfTender [type=submit]").click()
     expect(page.locator("[data-act=wfRetryReceipt]")).to_be_visible()

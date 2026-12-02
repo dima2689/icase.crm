@@ -2,7 +2,7 @@
 (function(){
   const W=App.station,{esc,ACT}=App,{button,field,money}=W;
   const full=()=>W.context?.receiving==="full";
-  const empty=()=>({lines:[],invoice:"",delivery:"",supplierId:"",invoiceTotalRub:"",destination:"SHOWROOM",query:"",chosen:null,request:null});
+  const empty=()=>({lines:[],invoice:"",comment:"",delivery:"",supplierId:"",invoiceTotalRub:"",destination:"SHOWROOM",query:"",chosen:null,request:null});
   let draft=empty(),scope="",epoch=0;
   const restore=()=>{
     const key=W.key("receive");if(scope===key)return;scope=key;draft=empty();
@@ -58,14 +58,19 @@
   }
   async function post(){
     if(!draft.request){draft.request=crypto.randomUUID();save()}
-    const result=await W.command(full()?"receive":"seller_receive",{invoice:draft.invoice,deliveryRub:Number(draft.delivery)||0,supplierId:draft.supplierId||null,invoiceTotalRub:draft.invoiceTotalRub===""?null:Number(draft.invoiceTotalRub),destination:draft.destination,lines:draft.lines.map(l=>l.data)},draft.request);
+    const result=await W.command(full()?"receive":"seller_receive",{invoice:draft.invoice,comment:draft.comment,deliveryRub:Number(draft.delivery)||0,supplierId:draft.supplierId||null,invoiceTotalRub:draft.invoiceTotalRub===""?null:Number(draft.invoiceTotalRub),destination:draft.destination,lines:draft.lines.map(l=>l.data)},draft.request);
     draft=empty();save();W.refresh();W.drawer("Партия принята",(full()?`<dl class="wf-dl"><dt>Закупка</dt><dd>${money(result.goodsRub)}</dd><dt>Доставка</dt><dd>${money(result.deliveryRub)}</dd></dl>`:"<p>Управляющему поставлена задача проверить закупочные цены.</p>")+button("Распечатать ценники на всю партию","wfBatchLabels",result.documentId,"pri"));
   }
   W.wrap("receive",{render(){
     restore();if(W.context.receiving==="none")return W.empty("На этой точке приёмка для вашей роли отключена");
-    return `<div class="wf-screen wf-receive"><section><div class="wf-panel"><h2>Накладная</h2><fieldset id="wfInvoice" ${draft.request?"disabled":""}>${field("Номер / основание",`<input name="invoice" value="${esc(draft.invoice)}">`)}
-    <div class="wf-pair">${field("Поставщик",`<select name="supplierId">${W.options([["","Не указан"],...W.context.suppliers.map(x=>[x.id,x.name])],draft.supplierId)}</select>`)}${full()?field("Сумма по накладной, ₽",`<input name="invoiceTotalRub" min="0" type="number" step=".01" value="${esc(draft.invoiceTotalRub)}">`):""}</div>
-    <div class="wf-pair">${field("Склад приёмки",`<select name="destination">${W.options([["SHOWROOM","Торговый зал"],["SERVICE_PARTS","Запчасти"],["QUARANTINE_USED","Карантин"]],draft.destination)}</select>`)}${full()?field("Доставка, ₽",`<input name="delivery" type="number" min="0" step=".01" value="${esc(draft.delivery)}">`):""}</div></fieldset></div>
+    return `<div class="wf-screen wf-receive"><section><div class="wf-panel"><h2>Накладная</h2><fieldset id="wfInvoice" ${draft.request?"disabled":""}>
+    <div class="wf-pair">${field("Склад приёмки",`<select name="destination">${W.options([["SHOWROOM","Торговый зал"],["SERVICE_PARTS","Запчасти"],["QUARANTINE_USED","Карантин"]],draft.destination)}</select>`)}
+    ${field("Поставщик",`<select name="supplierId">${W.options([["","Не указан"],...W.context.suppliers.map(x=>[x.id,x.name])],draft.supplierId)}</select>`)}</div>
+    <details class="wf-invoice-details" id="wfInvoiceDetails"><summary>Детали накладной</summary><div class="wf-invoice-fields">
+    ${field("Номер / основание",`<input name="invoice" value="${esc(draft.invoice)}">`)}
+    ${full()?`<div class="wf-pair">${field("Сумма по накладной, ₽",`<input name="invoiceTotalRub" min="0" type="number" step=".01" value="${esc(draft.invoiceTotalRub)}">`)}
+    ${field("Доставка, ₽",`<input name="delivery" type="number" min="0" step=".01" value="${esc(draft.delivery)}">`)}</div>`:""}
+    ${field("Комментарий",`<textarea name="comment" maxlength="500" rows="2">${esc(draft.comment)}</textarea>`)}</div></details></fieldset></div>
      ${draft.request?"":draft.chosen?editor(draft.chosen):`<div class="wf-panel"><h2>Добавить товар</h2><div class="wf-search"><input type="search" id="wfReceiveSearch" aria-label="Штрихкод или название" placeholder="Штрихкод или название" value="${esc(draft.query)}"><button class="btn" data-act="wfReceiveScan">Камера</button></div>${button("Новый товар","wfNewVariant")}<div id="wfReceiveResults"></div></div>`}</section>
      <form class="wf-panel" id="wfReceivePost"><h2>Состав партии</h2>${draft.lines.length?draft.lines.map((l,i)=>`<div class="wf-item"><span><b>${esc(l.name)}</b><small>${esc(l.data.code||"")} · ${W.fmt(l.data.qty)} шт.</small></span>${full()?`<strong>${money(l.data.qty*l.data.unitAmount*l.data.rate)}</strong>`:""}${draft.request?"":button("Убрать","wfReceiveRemove",i)}</div>`).join(""):'<p class="muted">Добавьте первый товар в партию.</p>'}<p data-error role="alert"></p><button class="btn pri" type="submit" ${!draft.lines.length||!W.writable()?"disabled":""}>${draft.request?"Проверить результат приёмки":"Провести приёмку"}</button></form></div>`;
   },after(){

@@ -144,7 +144,7 @@
     if(!W.context.shift)return App.toast("Для проведения нужна открытая смена");
     const due=total(),wallets=W.context.wallets;
     const methods=Object.keys(tenderNames).filter(m=>(m==="BONUS"||m==="CREDIT")?due>0&&draft.customer:wallets.some(w=>w.kind===walletKind[m]));
-    const selected=mode==="cash"?"CASH":mode==="card"?"ACQUIRING":null;
+    const selected={cash:"CASH",card:"ACQUIRING",sbp:"SBP"}[mode]||null;
     if(selected&&!methods.includes(selected))return App.toast("Для этого способа нет кошелька на точке");
     W.drawer(due<0?"Выплата клиенту":"Оплата чека",`<form id="wfTender"><div class="wf-total"><span>Итого</span><strong>${money(Math.abs(due))}</strong></div>
      ${due===0?'<p>Встречные суммы полностью зачтены.</p>':methods.filter(m=>!selected||m===selected).map(m=>`<div class="wf-tender">${field(tenderNames[m],`<input type="number" name="${m}" min="0" max="${Math.abs(due)}" step=".01" value="${m===selected?Math.abs(due):""}" inputmode="decimal">`)}
@@ -199,7 +199,7 @@
       <section class="wf-panel wf-cart"><div class="wf-title"><h2>Чек</h2>${draft.lines.length?button("Отложить","wfPark"):""}${button("Trade-in","wfTrade","","wf-secondary")}</div><div class="wf-scroll">${cart||W.empty("В чеке пока нет позиций","wfFocusSearch","Выбрать товар")}</div></section>
       <section class="wf-panel wf-settlement"><h2>Клиент и расчёт</h2>${button(c?c.name:"Привязать клиента","wfCustomer")}${c?`<small>${esc(c.phone)} · ${W.fmt(c.bonusRub)} бонусов</small>`:""}
       <div class="wf-paybox"><div class="wf-total"><span>${total()<0?"К выдаче":"К оплате"}</span><strong>${money(Math.abs(total()))}</strong></div>
-      ${pending?button("Проверить результат оплаты","wfRetryReceipt","","pri"):`<fieldset ${!draft.lines.length||!W.context.shift||!W.writable()?"disabled":""}>${button("Наличные · F8","wfPay","cash","pri")}${button("Терминал · F9","wfPay","card")}${button("Другие способы и смешанная оплата","wfPay","split")}</fieldset>`}</div>
+      ${pending?button("Проверить результат оплаты","wfRetryReceipt","","pri"):`<fieldset ${!draft.lines.length||!W.context.shift||!W.writable()?"disabled":""}>${button("Наличные · F8","wfPay","cash","pri")}${button("Терминал · F9","wfPay","card")}${W.context.wallets.some(w=>w.kind==="SBP")?button("СБП · F10","wfPay","sbp"):""}${button("Другие способы и смешанная оплата","wfPay","split")}</fieldset>`}</div>
       ${!W.writable()?'<small>Просмотр до сверки учёта точки</small>':!W.context.shift?'<small>Смена закрыта</small>':""}</section></div>`;
   }
   ACT.wfClearSearch=()=>{query="";category="";offset=0;App.schedule()};
@@ -208,11 +208,13 @@
     input.addEventListener("input",()=>{++searchEpoch;query=input.value;offset=0;clearTimeout(timer);timer=setTimeout(()=>App.schedule(),180)});
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();chooseCode(input.value).catch(err=>App.toast(err.message))}});
   }});
+  const shortcuts={F2:ACT.wfFocusSearch,F4:ACT.wfFindCustomer,F8:()=>ACT.wfPay("cash"),F9:()=>ACT.wfPay("card"),F10:()=>ACT.wfPay("sbp")};
   document.addEventListener("keydown",e=>{
-    if(!W.active()||App.ui.view!=="pos"||!document.querySelector("#scrim")?.hidden||document.querySelector(".camscrim")||!["F2","F4","F8","F9"].includes(e.key))return;
+    const action=shortcuts[e.key];
+    if(!action||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!W.active()||
+      App.ui.view!=="pos"||!document.querySelector("#scrim")?.hidden||document.querySelector(".camscrim"))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(e.key==="F2")ACT.wfFocusSearch();if(e.key==="F8")ACT.wfPay("cash");if(e.key==="F9")ACT.wfPay("card");
-    if(e.key==="F4"){try{ACT.wfPark()}catch(err){App.toast(err.message)}}
+    if(!e.repeat)action();
   },true);
   const legacyScan=ACT.camScan;
   ACT.camScan=(id,...args)=>!id&&W.active()&&App.ui.view==="pos"&&document.querySelector("#scrim")?.hidden?ACT.wfCamera():legacyScan(id,...args);
