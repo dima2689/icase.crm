@@ -173,6 +173,26 @@
         ["Итого заказа в CRM",d.expectedRub==null?"—":money(d.expectedRub)]];
       if(d.paidAtUtc) facts.push(["Время оплаты по данным сайта",dateDisplay(d.paidAtUtc)]);
       if(d.refundCount) facts.push(["Возвратов в сообщении сайта",d.refundCount]);
+      if(d.kind==="refund_reported"&&d.crmOrderNumber){
+        W.drawer(t.title,"<p>"+esc(reasons.refund_reported)+"</p>"+tables(["Поле","Значение"],facts)+
+          '<p>Укажите подтверждённый у провайдера полный возврат аванса. CRM не отправляет деньги.</p>'+
+          '<form id="wfWooRefund">'+field("Идентификатор возврата",
+            '<input required name="ref" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false">')+
+          field("Возвращённая сумма, ₽",'<input required type="number" name="amount" min="0.01" step="0.01" inputmode="decimal">')+
+          '<label><input type="checkbox" name="checked" required> Сверил успешный возврат и точную сумму у провайдера</label>'+
+          footer("Отразить возврат аванса")+'</form>');
+        let req=crypto.randomUUID(), previous="";
+        W.form(document.querySelector("#wfWooRefund"),async data=>{
+          const reference=String(data.get("ref")||"").trim(),amount=String(data.get("amount")||"");
+          if(!data.get("checked"))throw Error("Подтвердите сверку возврата у провайдера");
+          const signature=JSON.stringify([reference,amount]);
+          if(previous&&previous!==signature)req=crypto.randomUUID();
+          previous=signature;
+          await W.call("icase_woo_refund_advance",{p_store:W.store(),p_task:id,p_request:req,p_reference:reference,p_amount:amount});
+          App.closeModal();W.refresh();App.toast("Возврат аванса отражён, резерв снят");
+        });
+        return;
+      }
       const eligible=d.kind==="payment_reported"&&d.reason==="matches_order";
       W.drawer(t.title,"<p>"+esc(reasons[d.reason]||"Требуется сверка заказа.")+"</p>"+
         tables(["Поле","Значение"],facts)+

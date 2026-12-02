@@ -292,6 +292,7 @@ model ProductSerialItem {
 
 /// Заголовок чека. Проведение сверяет сумму строк с распределением оплат.
 model Receipt {
+  WooAdvanceRefund WooAdvanceRefund?
   id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   requestKey           String                 @unique @db.Uuid
   requestHash          String
@@ -1077,6 +1078,7 @@ model WooPaymentObservation {
 }
 
 model WooPaymentConfirmation {
+  WooAdvanceRefund WooAdvanceRefund?
   orderId       String @id @db.Uuid
   storeId       String @db.Uuid
   referenceHash String @unique
@@ -1086,4 +1088,14 @@ model WooPaymentConfirmation {
   Store         Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
   CustomerOrder CustomerOrder @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
   Advance       Advance? @relation(fields:[advanceId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooAdvanceRefund {
+  orderId                String @id @db.Uuid
+  referenceHash          String @unique
+  requestId              String @unique @db.Uuid
+  receiptId              String @unique @db.Uuid
+  recordedAt             DateTime @default(now()) @db.Timestamptz(6)
+  WooPaymentConfirmation WooPaymentConfirmation @relation(fields:[orderId], references:[orderId], onDelete:NoAction, onUpdate:NoAction)
+  Receipt                Receipt @relation(fields:[receiptId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 }
