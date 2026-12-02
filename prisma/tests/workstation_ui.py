@@ -262,6 +262,9 @@ def exercise(page, site):
         if width == 360:
             page.locator(".wf-steps [data-id=catalog]").click()
             capture_workstation(page, "360-scanner-ready")
+        actions=page.locator(".wf-cash-actions")
+        expect(actions).to_be_visible()
+        assert actions.evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
         page.locator("[data-act=wfReceiptFinder]:visible").click()
         expect(recent).to_have_count(1)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
