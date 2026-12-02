@@ -248,14 +248,142 @@
   const repairList=()=>W.data("repairs",{q:repairQ,state:repairStatus,offset:repairPage});
   ACT.wfRepairState=k=>{repairStatus=k;repairPage=0;App.schedule()};
   ACT.wfRepairPage=k=>{repairPage=Number(k);App.schedule()};
+  const serviceStages=["ACCEPTED","DIAGNOSTICS","AWAITING_APPROVAL","AWAITING_PARTS","IN_PROGRESS","READY_FOR_PICKUP","DELIVERED","CANCELLED_WITHOUT_REPAIR"];
+  const serviceWrite=(action,p,req,store)=>W.call("icase_service_command",{p_store:store,p_action:action,p,p_request:req});
+  const serviceLabels={TRANSITION:"Статус изменён",SERVICE_STATUS:"Этап записан",SERVICE_DIAGNOSE:"Диагностика",SERVICE_ASSIGN:"Мастер назначен",
+    SERVICE_APPROVE:"Смета согласована",SERVICE_REQUEST:"Заявка на запчасть",SERVICE_ISSUE:"Выданы запчасти",SERVICE_CANCEL_PART:"Заявка закрыта",
+    SERVICE_LABOR:"Работа добавлена",SERVICE_CONTACT:"Связь с клиентом",REISSUE_ESTIMATE:"Обновлена смета",SERVICE_INTAKE:"Устройство принято"};
+  const partLabels={OPEN:"Открыта",ISSUED:"Выдано",CANCELLED:"Закрыта"};
+  let serviceCard=null,servicePick=null,partQueuePage=0;
+  function serviceForm(id,action,body,after){
+    const store=W.store();let req=crypto.randomUUID(),prev="";
+    W.form(document.getElementById(id),async data=>{
+      if(store!==W.store())throw Error("Точка изменилась. Откройте ремонт заново");
+      const p=body(data),next=JSON.stringify(p);
+      if(prev&&prev!==next)req=crypto.randomUUID();prev=next;
+      const r=await serviceWrite(action,p,req,store);
+      if(store!==W.store())return;
+      App.closeModal();W.refresh();await after(r);
+    });
+  }
+  const svcButton=(title,act,id,type)=>button(title,act,id,type);
+  const currentService=id=>serviceCard?.id===id&&serviceCard.store===W.store()?serviceCard:null;
   ACT.wfRepairDetail=async id=>{
-    const [r]=await W.read("repairs",{id});if(!r)return;
-    const canEdit=storeRole("MASTER","OWNER","MANAGER")&&W.writable();
-    W.drawer("Ремонт "+r.number,`<h3>${esc(r.device)}</h3><p>${esc(r.problem)}</p><dl class="wf-dl"><dt>Клиент</dt><dd>${esc(r.customer)}</dd><dt>IMEI / S/N</dt><dd>${esc(r.deviceCode||"—")}</dd><dt>Статус</dt><dd>${W.badge(r.status)}</dd></dl>${r.customerId?button("Карточка клиента","wfClientById",r.customerId):""}
-    ${canEdit&&r.transitions?.length?`<form id="wfRepairChange">${field("Новый статус",`<select name="state" required>${W.options([["","Выберите статус"],...r.transitions.map(s=>[s,W.stateLabel[s]])],"")}</select>`)}
-    ${field("Сумма сметы, ₽",`<input name="estimate" type="number" min="0" step=".01" value="${r.price}">`)}${field("Комментарий",'<input name="reason">')}${footer("Сохранить статус")}</form>`:""}`);
-    const form=document.querySelector("#wfRepairChange");if(form)W.form(form,async data=>{await W.command("repair",{repairId:id,state:data.get("state"),estimateRub:Number(data.get("estimate")),reason:data.get("reason")});App.closeModal();W.refresh()});
+    const store=W.store(),r=await W.read("serviceRepair",{id});
+    if(store!==W.store())return;
+    serviceCard={...r,store};
+    const editable=r.canWork&&W.writable()&&!["DELIVERED","CANCELLED_WITHOUT_REPAIR"].includes(r.status);
+    const workTotal=r.lines.reduce((sum,l)=>sum+Number(l.quantity)*Number(l.price),0);
+    W.drawer("Ремонт "+r.number,`<h3>${esc(r.device)}</h3><p>${esc(r.problem)}</p><dl class="wf-dl">
+      <dt>Клиент</dt><dd>${esc(r.customer)}</dd><dt>IMEI / S/N</dt><dd>${esc(r.code||"—")}</dd><dt>Статус</dt><dd>${W.badge(r.status)}</dd>
+      <dt>Мастер</dt><dd>${esc(r.master||"Не назначен")}</dd><dt>Смета</dt><dd>${r.estimate==null?"—":money(r.estimate)}</dd>
+      <dt>Согласовано</dt><dd>${r.approved==null?"—":money(r.approved)}</dd></dl>`+
+      (r.customerId?button("Карточка клиента","wfClientById",r.customerId):"")+
+      (editable&&r.canAssign?button("Назначить мастера","wfServiceAssign",id):"")+
+      (editable?button("Записать диагностику","wfServiceDiagnose",id):"")+
+      (r.diagnosis?"<h3>Диагностика</h3><p>"+esc(r.diagnosis)+"</p>":"")+
+      ((r.checklist?.condition||r.checklist?.kit)?
+        tables(["При приёмке","Описание"],[["Внешний вид",r.checklist.condition||"—"],["Комплект",r.checklist.kit||"—"]]):"")+
+      (editable&&r.transitions.length?button("Следующий этап","wfServiceStage",id,"pri"):"")+
+      (editable&&r.status==="AWAITING_APPROVAL"&&!r.approvedAt?button("Записать согласие клиента","wfServiceApprove",id):"")+
+      (editable&&r.status==="IN_PROGRESS"?button("Добавить работу","wfServiceFind","labor"):"")+
+      (editable&&["AWAITING_PARTS","IN_PROGRESS"].includes(r.status)?button("Запросить запчасть","wfServiceFind","part"):"")+
+      (r.lines.length?"<h3>Работы и запчасти</h3>"+tables(["Позиция","Количество","Цена за ед."],
+        r.lines.map(x=>[x.name,W.fmt(x.quantity),money(x.price)]))+"<p>По позициям "+money(workTotal)+"</p>":"")+
+      (r.parts.length?"<h3>Заявки на запчасти</h3>"+r.parts.map(p=>`<div class="wf-item"><span><b>${esc(p.name)}</b><small>${esc(partLabels[p.state])} · осталось ${W.fmt(p.remaining)} из ${W.fmt(p.quantity)}
+        ${p.note?" · "+esc(p.note):""}${p.closeReason?" · "+esc(p.closeReason):""}</small></span>
+        ${editable&&p.state==="OPEN"?(Number(p.available)>0?svcButton("Выдать","wfServiceIssue",p.id):"")+button("Закрыть заявку","wfServicePartCancel",p.id):""}</div>`).join(""):"")+
+      (r.canContact&&W.writable()?button("Записать звонок клиенту","wfServiceContact",id):"")+
+      (r.status==="READY_FOR_PICKUP"&&!r.internal&&storeRole("SELLER","OWNER","MANAGER")&&W.writable()?button("Добавить выдачу в чек","wfIssueRepair",r.number,"pri"):"")+
+      (r.history.length?"<details><summary>История ремонта</summary>"+tables(["Когда","Действие","Сотрудник","Комментарий"],r.history.map(h=>[
+        dateDisplay(h.recordedAt),h.action==="TRANSITION"?W.stateLabel[h.data]||h.data:serviceLabels[h.action]||h.action,h.actor||"—",h.reason||"—"]))+"</details>":""));
   };
+  ACT.wfServiceAssign=id=>{
+    const r=currentService(id);if(!r)return;
+    const options=[...(storeRole("OWNER","MANAGER")?[["","Не назначен"]]:[]),...r.masters.map(x=>[x.id,x.name])];
+    W.drawer("Назначить мастера",'<form id="wfSvcAssign">'+field("Мастер",`<select name="masterId">${W.options(options,r.masterId||options[0]?.[0])}</select>`)+footer("Сохранить мастера")+'</form>');
+    serviceForm("wfSvcAssign","assign",data=>({id,masterId:data.get("masterId")||null}),()=>ACT.wfRepairDetail(id));
+  };
+  ACT.wfServiceDiagnose=id=>{
+    const r=currentService(id);if(!r)return;
+    W.drawer("Диагностика",'<form id="wfSvcDiagnosis">'+field("Результат диагностики",`<textarea name="reason" required maxlength="2000">${esc(r.diagnosis||"")}</textarea>`)+
+      footer("Сохранить результат")+'</form>');
+    serviceForm("wfSvcDiagnosis","diagnose",data=>({id,reason:data.get("reason")}),()=>ACT.wfRepairDetail(id));
+  };
+  ACT.wfServiceStage=id=>{
+    const r=currentService(id);if(!r)return;
+    const choices=r.status==="AWAITING_APPROVAL"?[...new Set([...r.transitions,"AWAITING_APPROVAL"])]:r.transitions;
+    W.drawer("Следующий этап · "+r.number,'<form id="wfSvcStage">'+field("Этап",`<select name="state" required>${W.options([["","Выберите этап"],...choices.map(s=>[s,
+      s===r.status?"Обновить смету":W.stateLabel[s]||s])],"")}</select>`)+
+      '<div id="wfSvcEstimate" hidden>'+field("Сумма сметы, ₽",`<input name="estimateRub" type="number" min="0" step=".01" value="${esc(r.estimate??"")}">`)+'</div>'+
+      field("Комментарий",'<textarea name="reason" maxlength="500"></textarea>')+footer("Сохранить этап")+'</form>');
+    const form=document.getElementById("wfSvcStage"),estimate=document.getElementById("wfSvcEstimate");
+    form.elements.state.onchange=()=>{estimate.hidden=form.elements.state.value!=="AWAITING_APPROVAL";form.elements.estimateRub.disabled=estimate.hidden;form.elements.estimateRub.required=!estimate.hidden};
+    form.elements.state.onchange();
+    serviceForm("wfSvcStage","status",data=>({id,expected:r.status,...Object.fromEntries(data)}),()=>ACT.wfRepairDetail(id));
+  };
+  ACT.wfServiceApprove=id=>{
+    const r=currentService(id);if(!r)return;
+    W.drawer("Согласие на смету",'<form id="wfSvcApprove"><p>Смета '+money(r.estimate)+'. Зафиксируйте только уже полученное согласие клиента.</p>'+
+      field("Как клиент согласился",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Зафиксировать согласие")+'</form>');
+    serviceForm("wfSvcApprove","approve",data=>({id,expected:r.estimate,reason:data.get("reason")}),()=>ACT.wfRepairDetail(id));
+  };
+  ACT.wfServiceFind=kind=>{
+    const r=serviceCard;if(!r||r.store!==W.store()||!["labor","part"].includes(kind))return;
+    servicePick={r,kind,rows:new Map()};
+    W.drawer(kind==="part"?"Запчасть для ремонта":"Работа для ремонта",'<form id="wfSvcFind">'+
+      field("Название, артикул или штрихкод",'<input type="search" name="q" required maxlength="160">')+footer("Найти")+'</form><div id="wfSvcFindRows"></div>'+
+      button("Назад","wfRepairDetail",r.id));
+    W.form(document.getElementById("wfSvcFind"),async data=>{
+      const p=servicePick,out=document.getElementById("wfSvcFindRows"),rows=await W.read("serviceCatalog",{kind,q:data.get("q")});
+      if(!out?.isConnected||p!==servicePick||r.store!==W.store())return;
+      p.rows=new Map(rows.slice(0,50).map(x=>[x.id,x]));
+      out.innerHTML=rows.length?rows.slice(0,50).map(x=>`<button class="wf-item" data-act="wfServicePick" data-id="${esc(x.id)}">
+       <span><b>${esc(x.name)}</b>${kind==="part"?`<small>На складе «Запчасти» ${W.fmt(x.available)}</small>`:""}</span><strong>${money(x.price)}</strong></button>`).join(""):W.empty("Подходящих позиций нет");
+    });
+  };
+  ACT.wfServicePick=variantId=>{
+    const p=servicePick,x=p?.rows.get(variantId);if(!x||p.r.store!==W.store())return;
+    const isPart=p.kind==="part";
+    W.drawer(x.name,'<form id="wfSvcAdd">'+field("Количество",'<input type="number" name="qty" required min="1" max="100" value="1">')+
+      (isPart?field("Комментарий",' <input name="reason" maxlength="500">')+"<p>Откроется заявка складу. Списание произойдёт только при выдаче запчасти.</p>":"")+
+      footer(isPart?"Отправить заявку":"Добавить работу")+'</form>');
+    serviceForm("wfSvcAdd",isPart?"request":"labor",data=>({id:p.r.id,variantId,...Object.fromEntries(data)}),()=>ACT.wfRepairDetail(p.r.id));
+  };
+  function serviceIssue(p,after){
+    const max=Math.min(Number(p.available),Number(p.remaining));
+    W.drawer("Запчасть · "+p.name,`<p>Осталось выдать ${W.fmt(p.remaining)} · доступно на складе ${W.fmt(p.available)}</p>`+
+     (max>0?'<form id="wfSvcIssue">'+field("Фактически выдать",`<input type="number" name="qty" min="1" max="${esc(max)}" value="${esc(max)}" required>`)+
+        footer("Списать в ремонт")+'</form>':W.empty("Оформите приёмку на склад «Запчасти»","wfReceive","Открыть приёмку")));
+    if(max>0)serviceForm("wfSvcIssue","issue",data=>({partRequestId:p.id,qty:data.get("qty")}),after);
+  }
+  ACT.wfServiceIssue=id=>{
+    const r=serviceCard,p=r?.parts.find(x=>x.id===id);if(!p||r.store!==W.store())return;
+    serviceIssue(p,()=>ACT.wfRepairDetail(r.id));
+  };
+  ACT.wfServicePartCancel=id=>{
+    const r=serviceCard;if(!r?.parts.some(p=>p.id===id&&p.state==="OPEN")||r.store!==W.store())return;
+    W.drawer("Закрыть заявку",'<form id="wfSvcCancelPart"><p>Уже выданные запчасти останутся в наряде.</p>'+
+      field("Причина",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Закрыть остаток заявки")+'</form>');
+    serviceForm("wfSvcCancelPart","cancel_part",data=>({partRequestId:id,reason:data.get("reason")}),()=>ACT.wfRepairDetail(r.id));
+  };
+  ACT.wfServiceContact=id=>{
+    const r=currentService(id);if(!r)return;
+    W.drawer("Связь с клиентом",`<p>${esc(r.customer)} · ${esc(r.phone||"Без телефона")}</p><form id="wfSvcContact">`+
+      field("Результат",'<select name="outcome"><option value="REACHED">Клиенту сообщили</option><option value="NO_ANSWER">Не дозвонились</option></select>')+
+      field("Комментарий",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Записать звонок")+'</form>');
+    serviceForm("wfSvcContact","contact",data=>({id,...Object.fromEntries(data)}),()=>ACT.wfRepairDetail(id));
+  };
+  ACT.wfServiceQueueItem=async id=>{
+    const store=W.store(),[p]=await W.read("servicePartQueue",{id});if(store!==W.store()||!p)return;
+    serviceIssue(p,()=>App.toast("Запчасть выдана в ремонт "+p.number));
+  };
+  ACT.wfServiceQueuePage=n=>{partQueuePage=Number(n);App.schedule()};
+  function servicePartQueue(rows){
+    return rows.length?'<section class="wf-panel">'+rows.slice(0,50).map(p=>`<button class="wf-item" data-act="wfServiceQueueItem" data-id="${esc(p.id)}">
+      <span><b>${esc(p.name)}</b><small>${esc(p.number)} · нужно ${W.fmt(p.remaining)} · в наличии ${W.fmt(p.available)}</small></span></button>`).join("")+
+      "</section>"+W.paging(rows,partQueuePage,"wfServiceQueuePage"):W.empty("Открытых заявок на запчасти нет");
+  }
   let repairForm=null;
   function showRepairIntake(d){
     if(d.store!==W.store()||repairForm!==d)return;
@@ -263,12 +391,14 @@
       ${button("Сменить клиента","wfIntakeChangeClient")}${button("Карточка клиента","wfIntakeClientCard")}
       ${field("IMEI или серийный номер",`<input name="code" value="${esc(d.values.code||"")}"><output></output>`)}
       ${field("Устройство",`<input name="device" value="${esc(d.values.device||"")}" required>`)}
+      ${field("Внешнее состояние",`<input name="condition" maxlength="500" value="${esc(d.values.condition||"")}">`)}
+      ${field("Комплект",`<input name="kit" maxlength="500" value="${esc(d.values.kit||"")}">`)}
       ${field("Неисправность",`<textarea name="problem" required>${esc(d.values.problem||"")}</textarea>`)}${footer("Оформить приём")}</form>`);
     const form=document.querySelector("#wfIntake");W.checkCode(form.elements.code);
     form.addEventListener("input",()=>{d.values=Object.fromEntries(new FormData(form))});
     W.form(form,async data=>{
       if(d.store!==W.store())throw Error("Точка изменилась. Откройте приёмку заново");
-      const payload={...Object.fromEntries(data),customerId:d.customer.id},fingerprint=JSON.stringify(payload);
+      const {condition,kit,...fields}=Object.fromEntries(data);const payload={...fields,customerId:d.customer.id,checklist:{condition,kit}},fingerprint=JSON.stringify(payload);
       if(d.fingerprint&&d.fingerprint!==fingerprint)d.request=crypto.randomUUID();d.fingerprint=fingerprint;
       const r=await W.command("repair_intake",payload,d.request);
       if(d.store!==W.store())return;
@@ -288,8 +418,13 @@
     const c=await W.read("clientContext",{id:d.customer.id});
     if(d===repairForm&&d.store===W.store()&&c)W.clientDrawer(c,button("К приёмке ремонта","wfIntakeBack"));
   };
-  W.wrap("repairs",{actions:()=>button("+ Принять устройство","wfIntake"),render:()=>`<div class="wf-screen"><div class="wf-toolbar"><input id="wfRepairQ" type="search" aria-label="Поиск ремонта" placeholder="Номер, устройство, клиент" value="${esc(repairQ)}"><select id="wfRepairState" aria-label="Статус ремонта">${W.options([["","Все статусы"],...["ACCEPTED","DIAGNOSTICS","AWAITING_APPROVAL","AWAITING_PARTS","IN_PROGRESS","READY_FOR_PICKUP","DELIVERED","CANCELLED_WITHOUT_REPAIR"].map(k=>[k,W.stateLabel[k]])],repairStatus)}</select></div>
-    ${W.content(repairList(),rs=>rs.length?`<div class="wf-panel">${rs.slice(0,50).map(r=>`<button class="wf-item" data-act="wfRepairDetail" data-id="${r.id}"><span><b>${esc(r.number)} · ${esc(r.device)}</b><small>${esc(r.customer)}</small></span>${W.badge(r.status)}</button>`).join("")}</div>${W.paging(rs,repairPage,"wfRepairPage")}`:W.empty("Ремонтов по этому запросу нет","wfIntake","Принять устройство"))}</div>`,after(){filteredInput("wfRepairQ",repairQ,v=>{repairQ=v;repairPage=0;App.schedule()});document.querySelector("#wfRepairState").onchange=e=>ACT.wfRepairState(e.target.value)}});
+  W.wrap("repairs",{actions:()=>W.writable()?button("+ Принять устройство","wfIntake"):"",render:()=>`<div class="wf-screen"><div class="wf-toolbar">
+    <input id="wfRepairQ" type="search" aria-label="Поиск ремонта" placeholder="Номер, устройство, клиент" value="${esc(repairQ)}"></div>
+    ${W.content(W.data("serviceStages",{q:repairQ}),counts=>tabs([["","Все ремонты"],...serviceStages.map(k=>[k,(W.stateLabel[k]||k)+" · "+(counts[k]||0)])],repairStatus,"wfRepairState"))}
+    ${W.content(repairList(),rs=>rs.length?`<div class="wf-panel">${rs.slice(0,50).map(r=>`<button class="wf-item" data-act="wfRepairDetail" data-id="${esc(r.id)}">
+      <span><b>${esc(r.number)} · ${esc(r.device)}</b><small>${esc(r.customer)}</small></span>${W.badge(r.status)}</button>`).join("")}</div>`+
+      W.paging(rs,repairPage,"wfRepairPage"):W.empty("Ремонтов по этому запросу нет",W.writable()?"wfIntake":"","Принять устройство"))}</div>`,
+    after(){filteredInput("wfRepairQ",repairQ,v=>{repairQ=v;repairPage=0;App.schedule()})}});
   let preorderForm=null,preorderPage=0,preorderStore="";
   const preorderRole=()=>storeRole("OWNER","MANAGER","SELLER");
   const preorderGoods=rows=>rows.filter(v=>!v.awaitingApproval&&["SERIALIZED","BATCH_FIFO"].includes(v.tracking));
@@ -930,6 +1065,8 @@
       }
       return;
     }
+    if(t.key.startsWith("service-part-"))return ACT.wfServiceQueueItem(t.detail.partRequestId);
+    if(t.key.startsWith("call-"))return ACT.wfRepairDetail(t.key.slice(5));
     if(t.key.startsWith("stocktake-serial-"))return ACT.wfSerialReview(t.detail.documentId);
     const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];
     W.drawer(t.title,(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
@@ -989,7 +1126,7 @@
   const qtyText=n=>stockQuantity.format(Number(n)||0);
   let moveTab="journal",movePage=0,kindFilter="",docStore="";
   let visibleTransfers=new Map();
-  ACT.wfDocTab=k=>{moveTab=k;movePage=docsPage=0;App.schedule()};
+  ACT.wfDocTab=k=>{moveTab=k;movePage=docsPage=partQueuePage=0;App.schedule()};
   ACT.wfMovePage=n=>{movePage=+n;App.schedule()};
   const stockDocKinds=[["","Все документы"],...Object.entries(docLabels)];
   const moveStatus=r=>r.receiptId?"Принято":r.incoming?"Ожидает приёмки":"В пути";
@@ -1267,10 +1404,10 @@
     render(){
       if(!manageStock())return W.empty("Журнал доступен сотрудникам склада");
       if(docStore!==W.store()){docStore=W.store();moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear();activeCount=null;countRows.clear();countPage=0;countQ=countFilter=""}
-      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"],["count","Инвентаризация"]],moveTab,"wfDocTab")}
+      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"],["count","Инвентаризация"],["parts","Запчасти"]],moveTab,"wfDocTab")}
        ${moveTab==="journal"?`<select id="wfDocKind" aria-label="Тип документа">${W.options(stockDocKinds,kindFilter)}</select>`:""}</div>
        ${moveTab==="moves"?W.content(W.data("inventoryTransfers",{offset:movePage}),transfers):
-         moveTab==="count"?W.content(W.data("fullcountDraft"),countDraft):W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
+         moveTab==="count"?W.content(W.data("fullcountDraft"),countDraft):moveTab==="parts"?W.content(W.data("servicePartQueue",{offset:partQueuePage}),servicePartQueue):W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
     },after(){
       const filter=document.getElementById("wfDocKind");if(filter)filter.onchange=()=>{kindFilter=filter.value;docsPage=0;App.schedule()};
       const count=document.getElementById("wfCountFilter");if(count)count.onchange=()=>{countFilter=count.value;countPage=0;App.schedule()};
