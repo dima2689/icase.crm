@@ -173,12 +173,30 @@
         ["Итого заказа в CRM",d.expectedRub==null?"—":money(d.expectedRub)]];
       if(d.paidAtUtc) facts.push(["Время оплаты по данным сайта",dateDisplay(d.paidAtUtc)]);
       if(d.refundCount) facts.push(["Возвратов в сообщении сайта",d.refundCount]);
+      const eligible=d.kind==="payment_reported"&&d.reason==="matches_order";
       W.drawer(t.title,"<p>"+esc(reasons[d.reason]||"Требуется сверка заказа.")+"</p>"+
         tables(["Поле","Значение"],facts)+
-        '<p>Отметка о проверке закрывает только задачу. Платёж, возврат и выдача здесь не проводятся.</p>'+
-        '<form id="wfTaskDone">'+footer("Отметить проверенной")+'</form>');
-      const req=crypto.randomUUID();
-      W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
+        (eligible?
+          '<p>Подтвердите операцию в кабинете платёжного провайдера. После отражения аванса заказ можно выдать без повторной оплаты.</p>'+
+          '<form id="wfWooConfirm">'+field("Идентификатор операции провайдера",
+            '<input required name="ref" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false">')+
+          '<label><input type="checkbox" name="checked" required> Сверил заказ, сумму и успешную операцию у провайдера</label>'+
+          footer("Отразить онлайн-аванс")+'</form>':
+          '<p>Отметка о проверке закрывает только задачу. Платёж, возврат и выдача здесь не проводятся.</p>'+
+          '<form id="wfTaskDone">'+footer("Отметить проверенной")+'</form>'));
+      let req=crypto.randomUUID(), previous="";
+      if(eligible){
+        W.form(document.querySelector("#wfWooConfirm"),async data=>{
+          const reference=String(data.get("ref")||"").trim();
+          if(!data.get("checked"))throw Error("Подтвердите сверку у провайдера");
+          if(previous&&previous!==reference)req=crypto.randomUUID();
+          previous=reference;
+          await W.call("icase_woo_confirm_payment",{p_store:W.store(),p_task:id,p_request:req,p_reference:reference});
+          App.closeModal();W.refresh();App.toast("Онлайн-аванс отражён");
+        });
+      }else{
+        W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
+      }
       return;
     }
     const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];

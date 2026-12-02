@@ -99,6 +99,7 @@ model Customer {
 }
 
 model CustomerOrder {
+  WooPaymentConfirmation WooPaymentConfirmation?
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   number            String              @unique
   storeId           String              @db.Uuid
@@ -526,6 +527,7 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  WooPaymentConfirmation WooPaymentConfirmation[]
   workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                                               String              @unique
@@ -668,6 +670,7 @@ model Wallet {
 }
 
 model Advance {
+  WooPaymentConfirmation WooPaymentConfirmation?
   id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId       String?        @db.Uuid
   repairId      String?        @db.Uuid
@@ -1071,4 +1074,16 @@ model WooPaymentObservation {
   Store      Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 
   @@id([storeId, externalId, digest])
+}
+
+model WooPaymentConfirmation {
+  orderId       String @id @db.Uuid
+  storeId       String @db.Uuid
+  referenceHash String @unique
+  requestId     String @unique @db.Uuid
+  advanceId     String? @unique @db.Uuid
+  confirmedAt   DateTime @default(now()) @db.Timestamptz(6)
+  Store         Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  CustomerOrder CustomerOrder @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Advance       Advance? @relation(fields:[advanceId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 }
