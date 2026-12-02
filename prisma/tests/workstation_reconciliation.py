@@ -6,10 +6,14 @@ import uuid
 from workstation_ui import DB, ROOT, sql
 
 
-def reconcile(point):
+def report_from(script, point):
     response = subprocess.check_output(["psql",DB,"-XqAt","-v","ON_ERROR_STOP=1","-v",f"point={point}",
-                                        "-f",str(ROOT/"prisma/reconcile_point.sql")],text=True)
+                                        "-f",str(ROOT/"prisma"/script)],text=True)
     return json.loads(response)
+
+
+def reconcile(point):
+    return report_from("reconcile_point.sql", point)
 
 
 def verify():
@@ -17,8 +21,9 @@ def verify():
     point,hall,shared,test_wallet,actor,variant,model = (str(uuid.uuid4()) for _ in range(7))
     params=dict(s=point,wh=hall,shared=shared,wallet=test_wallet,actor=actor,v=variant,m=model)
     sql("""
-     CREATE TABLE public.points(id uuid PRIMARY KEY,cash_wh uuid,service_wh uuid);
-     CREATE TABLE public.warehouses(id uuid PRIMARY KEY,name text,point_id uuid);
+     CREATE TABLE public.points(id uuid PRIMARY KEY,cash_wh uuid,service_wh uuid,is_active boolean DEFAULT true);
+     CREATE TABLE public.warehouses(id uuid PRIMARY KEY,name text,point_id uuid,is_active boolean DEFAULT true);
+     CREATE TABLE public.products(id uuid PRIMARY KEY,track_serial boolean,ownership text);
      CREATE TABLE public.stock(warehouse_id uuid,product_id uuid,qty int);
      CREATE TABLE public.units(id uuid PRIMARY KEY,warehouse_id uuid,product_id uuid,status text,cost numeric,price numeric,battery_health int,imei text,imei2 text,serial_no text);
      CREATE TABLE public.preorders(id uuid PRIMARY KEY,num text,point_id uuid,status text);
@@ -29,6 +34,7 @@ def verify():
      CREATE TABLE public.fin_ops(account_id uuid,to_account_id uuid,kind text,amount numeric,cancelled_at timestamptz);
      INSERT INTO public.points VALUES(:'s',:'wh',null);
      INSERT INTO public.warehouses VALUES(:'wh','Зал',:'s'),(:'shared','Общий',null);
+     INSERT INTO public.products VALUES(:'v',false,'own');
      INSERT INTO public.stock VALUES(:'shared',:'v',10);
      INSERT INTO public.fin_accounts VALUES(:'wallet',:'s','drawer',0,false,now(),true);
      INSERT INTO public.shifts VALUES(gen_random_uuid(),:'s','open',150,null,now());
@@ -39,11 +45,14 @@ def verify():
      INSERT INTO "ProductModel"(id,name,tracking) VALUES(:'m','Кабель сверки','BATCH_FIFO');
      INSERT INTO "ModelVariant"(id,"modelId",name,"retailPrice") VALUES(:'v',:'m','Кабель сверки',100);
      """,**params)
+    source=report_from("check_pilot_source.sql",point)
+    assert source["inventoryChecksPassed"] and source["sharedStockOutsidePoint"][0]["quantity"]==10,source
     report=reconcile(point)
     assert report["pointBalancesMatch"] and report["sharedWarehousesOutsidePoint"]==[{"name":"Общий","qty":10}],report
     # Equal quantities and retail totals must still detect a swapped serial, cost or unit-specific price.
     params.update(unit=str(uuid.uuid4()),sv=str(uuid.uuid4()),sm=str(uuid.uuid4()))
     sql("""INSERT INTO public.stock VALUES(:'wh',:'sv',1);
+       INSERT INTO public.products VALUES(:'sv',true,'own');
        INSERT INTO public.units VALUES(:'unit',:'wh',:'sv','in_stock',150,249.50,97,null,null,'SN-FIXTURE');
        SET search_path=icase_next,pg_catalog;
        INSERT INTO "ProductModel"(id,name,tracking) VALUES(:'sm','Телефон сверки','SERIALIZED');
@@ -52,6 +61,14 @@ def verify():
          VALUES(:'unit',:'sv',wf_wh(:'s','SHOWROOM'),'IN_STOCK_USED','USED',150,249.50,150,1,97);
        INSERT INTO "SerialIdentifier" VALUES('SN-FIXTURE',:'unit','SERIAL');""",**params)
     assert reconcile(point)["pointBalancesMatch"]
+    assert report_from("check_pilot_source.sql",point)["inventoryChecksPassed"]
+    sql("""UPDATE public.stock SET qty=2 WHERE product_id=:'sv';
+           UPDATE public.units SET imei='invalid' WHERE id=:'unit'""",**params)
+    source=report_from("check_pilot_source.sql",point)
+    assert {r["reason"] for r in source["inventoryIssues"]}=={"serialCountMismatch","invalidImei"},source
+    assert "invalid" not in [r["key"] for r in source["inventoryIssues"]]
+    sql("""UPDATE public.stock SET qty=1 WHERE product_id=:'sv';
+           UPDATE public.units SET imei=null WHERE id=:'unit'""",**params)
     sql("""UPDATE public.units SET serial_no='SN-OTHER',cost=149,price=250 WHERE id=:'unit'""",**params)
     report=reconcile(point)
     assert not report["pointBalancesMatch"] and not report["discrepancies"],report

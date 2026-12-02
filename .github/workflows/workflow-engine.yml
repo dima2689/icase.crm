@@ -33,8 +33,9 @@ jobs:
       - name: Extract the database files shipped with the release
         run: |
           mkdir -p "$RUNNER_TEMP/icase-pilot"
-          git archive HEAD -- prisma/schema.prisma prisma/migrations prisma/reconcile_point.sql | tar -x -C "$RUNNER_TEMP/icase-pilot"
+          git archive HEAD -- prisma/schema.prisma prisma/migrations prisma/reconcile_point.sql prisma/check_pilot_source.sql | tar -x -C "$RUNNER_TEMP/icase-pilot"
           test -s "$RUNNER_TEMP/icase-pilot/prisma/reconcile_point.sql"
+          test -s "$RUNNER_TEMP/icase-pilot/prisma/check_pilot_source.sql"
       - name: Configure disposable API roles
         run: |
           psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
