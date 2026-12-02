@@ -1759,3 +1759,29 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
 
 .ma-pop.act-portal{position:fixed;z-index:65;display:flex;right:auto;transform:none;overflow-y:auto;overscroll-behavior:contain}
 @media(max-width:1199px){.act-portal .btn{min-height:44px;min-width:44px}.ma-pop.act-portal{gap:8px}}
+/* Receipt lookup and shift reconciliation: scoped to the cashier drawers. */
+.wf-receipt-query{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.wf-receipt-query input,.wf-receipt-query>.btn{height:44px}
+.wf-receipt-results{display:grid;gap:8px}
+.wf-receipt-results>h3{font:600 13px/1.4 Inter,system-ui,sans-serif;color:#475569}
+.wf-receipt-results .wf-panel{padding:0;gap:0;overflow:hidden;box-shadow:none}
+.wf-receipt-results .wf-item{min-height:56px;padding:10px 12px}
+.wf-receipt-results .wf-item:last-child{border-bottom:0}
+.wf-receipt-results .wf-item:focus-visible{outline-offset:-3px}
+.wf-receipt-results .wf-item:hover{background:#f8fafc}
+.wf-shift-summary{margin:0;padding:6px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}
+.wf-shift-summary>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:baseline;gap:12px;padding-block:9px}
+.wf-shift-summary dt{color:#475569}
+.wf-shift-summary dd{margin:0;text-align:right;font-weight:650;overflow-wrap:anywhere}
+.wf-shift-summary .wf-shift-expected{border-top:1px solid #dbe4ef;padding-top:12px}
+.wf-shift-expected dt{font-weight:650;color:#0f172a}
+.wf-shift-expected dd{font-size:22px;line-height:1.2}
+.wf-shift-note{margin:0;color:#475569;font-size:12px;line-height:1.5}
+#wfCashDifference{padding:8px 10px;border-radius:6px;background:#f1f5f9;font-weight:600}
+#wfCashDifference:empty{display:none}
+#wfCashDifference[data-variance=true]{background:#fffbeb;color:#92400e}
+@media(max-width:767px){
+ [data-workflows] .workflow-drawer:has(:is(.wf-receipt-finder,.wf-shift-close)){
+   min-height:0;max-height:calc(100dvh - 12px);padding:12px 14px calc(16px + env(safe-area-inset-bottom));
+ }
+}
