@@ -18,7 +18,8 @@ BEGIN
  IF public.bot_workflow_z_claim() IS NOT NULL THEN RAISE EXCEPTION 'Очередь выдана до срока повтора'; END IF;
  UPDATE "ZDigestDelivery" SET status='SENDING',"attemptedAt"=statement_timestamp()-interval '11 minutes'
  WHERE "storeId"=s AND day='2024-01-02';
- IF public.bot_workflow_z_claim() IS NOT NULL OR NOT EXISTS (
+ report:=public.bot_workflow_z_claim();
+ IF report IS NOT NULL OR NOT EXISTS (
    SELECT FROM "ZDigestDelivery" WHERE "storeId"=s AND day='2024-01-02' AND status='UNKNOWN'
  ) THEN RAISE EXCEPTION 'Неопределённый результат нельзя повторять'; END IF;
  IF has_function_privilege('authenticated','public.bot_workflow_z_settings()','EXECUTE')
