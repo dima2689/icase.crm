@@ -1800,7 +1800,7 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
  font-size:12px;font-weight:550;letter-spacing:0
 }
 .wf-pos .wf-cash-actions{
- display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(94px,100%),1fr));gap:6px
 }
 .wf-pos .wf-cash-actions>.btn{
  justify-content:center;padding-inline:4px;border-color:#e2e8f0;background:#f8fafc
