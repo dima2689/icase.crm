@@ -732,7 +732,7 @@
   const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["cash","Деньги"],["calendar","Календарь"],["goods","Товары"],["team","Команда и клиенты"]];
   const finViews={pulse:"managementPulse",pnl:"managementPnl",cash:"managementCash",calendar:"calendarForecast",goods:"managementGoods",team:"managementTeam"};
   ACT.wfFinTab=t=>{if(finViews[t]){finTab=t;App.schedule()}};
-  const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd data-measure="${/^-?[\d\s,.]+(?:\s*(?:₽|RUB|USD|EUR|%))?$/.test(String(v))?"number":"text"}">${esc(v)}</dd></div>`).join("")}</dl>`;
   const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date());
   const ruDay=v=>v?.split("-").reverse().join(".")||"—";
   const fmtCurrency=(n,c)=>n==null?"—":c==="RUB"?money(n):new Intl.NumberFormat("ru-RU",{maximumFractionDigits:6}).format(Number(n))+" "+c;
