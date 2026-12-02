@@ -68,8 +68,8 @@ BEGIN
 
  UPDATE "OrderBatchHold" SET "expiresAt"=clock_timestamp()+interval '2 minutes' WHERE "orderLineId" IN (SELECT id FROM "OrderLine" WHERE "orderId"=o2);
  PERFORM wf_woo_receive(s,actor,'{"externalId":"948202","operation":"cancel"}');
- ASSERT EXISTS(SELECT FROM "WooPaymentObservation" WHERE "storeId"=s AND "externalId"='948202'
-  AND "report"->>'kind'='cancel_after_payment');
+ ASSERT EXISTS(SELECT FROM "WooPaymentObservation" e WHERE e."storeId"=s AND e."externalId"='948202'
+  AND e."report"->>'kind'='cancel_after_payment');
  BEGIN
   PERFORM wf_woo_confirm(s,t2,gen_random_uuid(),'TEST-PROVIDER-948202',wallet);
   RAISE EXCEPTION 'Accepted cancellation without timestamp after payment';
