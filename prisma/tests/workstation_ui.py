@@ -413,6 +413,10 @@ def exercise(page, site):
         FROM icase_next."WorkflowRequest" WHERE "storeId"=:'point' AND action='shift_close';""",point=POINT)
     assert json.loads(saved)==[6489.5,6489,-0.5,"Проверка расхождения на стенде"],saved
     legacy_receiving(page, site)
+    # The independent permission scenario needs a fresh shift after the close test.
+    status, opened=rpc("icase_workspace_command",{"p_store":POINT,"p_action":"shift_open",
+                      "p":{"openingCash":0},"p_request":str(uuid.uuid4())})
+    assert status==200 and opened["id"]!=context["shift"],opened
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
 
