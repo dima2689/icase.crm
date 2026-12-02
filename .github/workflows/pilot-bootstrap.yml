@@ -1,0 +1,46 @@
+name: Pilot schema bootstrap
+on:
+  pull_request:
+    paths:
+      - 'prisma/bootstrap_fresh_schema.py'
+      - 'prisma/migrations/**'
+      - '.github/workflows/pilot-bootstrap.yml'
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fresh-workflow-test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 4s --health-retries 15
+    env:
+      TEST_PG_URL: postgresql://postgres:fresh-workflow-test@127.0.0.1:5432/postgres
+      DATABASE_URL: postgresql://postgres:fresh-workflow-test@127.0.0.1:5432/postgres?schema=icase_next
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate and install the fresh schema
+        run: |
+          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role; create table public.legacy_fixture(value int); insert into public.legacy_fixture values (990)"
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
+          python3 prisma/bootstrap_fresh_schema.py prisma/migrations > "$RUNNER_TEMP/bootstrap.sql"
+          psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/bootstrap.sql"
+          test "$(psql "$TEST_PG_URL" -XqAt -c 'select value from public.legacy_fixture')" = 990
+          test "$(psql "$TEST_PG_URL" -XqAt -c 'select count(*) from icase_next."Store"')" = 0
+          if psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/bootstrap.sql"; then exit 1; fi
+      - name: Verify Prisma recognizes all migrations
+        run: |
+          npx -y prisma@6.19.0 migrate deploy --schema prisma/schema.prisma | tee "$RUNNER_TEMP/prisma-result"
+          grep -F 'No pending migrations to apply' "$RUNNER_TEMP/prisma-result"
+          npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-workflow-schema
+          path: ${{ runner.temp }}/bootstrap.sql
+          if-no-files-found: error
