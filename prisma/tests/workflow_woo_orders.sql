@@ -3,7 +3,7 @@ SET LOCAL search_path=icase_next,pg_catalog;
 SET LOCAL plpgsql.check_asserts=on;
 DO $test$
 DECLARE s uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid();
- b uuid:=gen_random_uuid(); v uuid:=gen_random_uuid(); serial uuid; o uuid; result jsonb; saved jsonb; payload jsonb;
+ b uuid:=gen_random_uuid(); v uuid:=gen_random_uuid(); serial uuid; o uuid; client uuid; serial_line uuid; wallet uuid; result jsonb; saved jsonb; payload jsonb;
 BEGIN
  INSERT INTO "Store"(id,name,"workflowUiEnabled") VALUES(s,'Витрина теста WooCommerce',true);
  INSERT INTO "User"(id,name) VALUES(actor,'Учётная запись интеграции');
@@ -54,6 +54,27 @@ BEGIN
  ASSERT result->>'state'='CANCELLED' AND result->>'orderId' IS NULL;
  ASSERT NOT EXISTS(SELECT FROM "CustomerOrder" WHERE number='С-879233');
  ASSERT NOT EXISTS(SELECT FROM "Receipt" WHERE "storeId"=s);
+ -- Cashier lookup and actual mixed-order checkout against the imported order.
+ result:=wf_woo_intake(s,actor,payload||'{"externalId":"879234"}'::jsonb);
+ o:=(result->>'orderId')::uuid;
+ SELECT "customerId" INTO STRICT client FROM "CustomerOrder" WHERE id=o;
+ SELECT id INTO STRICT serial_line FROM "OrderLine" WHERE "orderId"=o AND "serialId"=serial;
+ INSERT INTO "CashShift"("storeId","openedBy") VALUES(s,actor);
+ INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(s,'Касса теста','KKT_CASH',0) RETURNING id INTO wallet;
+ result:=public.icase_workflow(s,'lookup','{"query":"С-879234"}',gen_random_uuid());
+ ASSERT (result#>>'{result,dueRub}')::numeric=400;
+ result:=public.icase_workflow(s,'checkout',jsonb_build_object('customerId',client,
+  'lines',jsonb_build_array(jsonb_build_object('kind','SITE_ORDER_COMPLETE','orderId',o,'scans',jsonb_build_object(serial_line,'WOO-TEST-SN'))),
+  'payments',jsonb_build_array(jsonb_build_object('method','CASH','walletId',wallet,'amount',400))),gen_random_uuid());
+ ASSERT (result->>'totalRub')::numeric=400;
+ ASSERT (SELECT state='COMPLETED' FROM "CustomerOrder" WHERE id=o);
+ ASSERT (SELECT state='SOLD' FROM "ProductSerialItem" WHERE id=serial);
+ ASSERT (SELECT sum(remaining)=3 FROM "BatchStock" WHERE "variantId"=b);
+ BEGIN
+  PERFORM wf_woo_intake(s,actor,'{"externalId":"879234","operation":"cancel"}');
+  RAISE EXCEPTION 'Completed order accepted for cancellation';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
  ASSERT NOT has_function_privilege('anon','public.workflow_woo_config()','EXECUTE');
  ASSERT NOT has_function_privilege('authenticated','public.workflow_woo_ingest(jsonb)','EXECUTE');
 END $test$;
