@@ -197,6 +197,16 @@ def exercise(page, site):
     page.locator("[data-act=wfShift]:visible").click()
     page.locator("#modal button[type=submit]").click()
     expect(page.locator("#scrim")).to_be_hidden()
+    if os.getenv("TEST_VISUAL_OUTPUT"):
+        navigate("repairs")
+        repair=page.locator("#view [data-act=wfRepairDetail]").filter(has_text="1038")
+        expect(repair).to_be_visible()
+        capture_workstation(page, "foundation-02-repair")
+        repair.click()
+        expect(page.locator("#modal")).to_contain_text("Экран")
+        capture_workstation(page, "foundation-03-repair-details")
+        page.locator("#modal [data-act=close]").first.click()
+        navigate("pos")
     scan=page.locator("#wfScan")
     scan.fill("2100000099100")
     scan.press("Enter")
@@ -317,6 +327,8 @@ def exercise(page, site):
             page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
             assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,view)
+            if width==1440 and view in ("stock","suppliers","preorders","sales","dashboard"):
+                capture_workstation(page, "foundation-04-"+view)
             if view=="pos":
                 assert page.locator(".wf-steps").is_visible()==(width<768)
                 if width>=1200:
@@ -454,6 +466,7 @@ def exercise(page, site):
     expect(page.locator("#wfFinPoint")).to_be_visible()
     page.locator("#view [data-act=wfFinTab][data-id=cash]").click()
     expect(page.locator("#view")).to_contain_text(reason)
+    capture_workstation(page, "foundation-06-finance")
     page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
     expect(page.locator("#wfCalSpan")).to_be_visible()
     assert page.locator("#view .wf-error").count()==0
