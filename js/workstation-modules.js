@@ -410,5 +410,113 @@
   };
   W.wrap("sales",{render:()=>W.content(W.data("sales",{offset:salesPage}),rows=>rows.length?`<section class="wf-panel">${rows.slice(0,50).map(r=>`<button class="wf-item" data-act="wfReceipt" data-id="${r.id}"><span>${esc(r.number)}<small>${esc(dateDisplay(r.createdAt))} · ${esc(r.customer||"Без клиента")}</small></span><strong>${money(r.total)}</strong></button>`).join("")}</section>${W.paging(rows,salesPage,"wfSalesPage")}`:W.empty("Проведённых чеков пока нет","wfGoPos","Открыть кассу"))});
   ACT.wfGoPos=()=>{location.hash="pos"};
-  W.wrap("docs",{actions:()=>button("+ Приёмка","wfReceive"),render:()=>W.content(W.data("documents",{offset:docsPage}),rows=>rows.length?`<section class="wf-panel">${rows.slice(0,50).map(d=>`<div class="wf-item"><span>${esc(d.number)} · ${esc(docLabels[d.kind]||d.kind)}<small>${esc(dateDisplay(d.postedAt))}</small>${d.kind==="RECEIVE"&&d.reason?`<small class="muted">${esc(d.reason)}</small>`:""}</span>${d.kind==="RECEIVE"?button("Ценники","wfBatchLabels",d.id):""}</div>`).join("")}</section>${W.paging(rows,docsPage,"wfDocsPage")}`:W.empty("Складских документов пока нет","wfReceive","Принять товар"))});
+  const stockQuantity=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:3});
+  const qtyText=n=>stockQuantity.format(Number(n)||0);
+  let moveTab="journal",movePage=0,kindFilter="",docStore="";
+  let visibleTransfers=new Map();
+  ACT.wfDocTab=k=>{moveTab=k;movePage=docsPage=0;App.schedule()};
+  ACT.wfMovePage=n=>{movePage=+n;App.schedule()};
+  const stockDocKinds=[["","Все документы"],...Object.entries(docLabels)];
+  const moveStatus=r=>r.receiptId?"Принято":r.incoming?"Ожидает приёмки":"В пути";
+  function moveForm(id,action,body,done){
+    const store=W.store();let request=crypto.randomUUID(),fingerprint="";
+    W.form(document.getElementById(id),async data=>{
+      if(store!==W.store())throw Error("Точка изменилась. Откройте операцию заново");
+      const p=body(data),next=JSON.stringify(p);
+      if(fingerprint&&fingerprint!==next)request=crypto.randomUUID();
+      fingerprint=next;
+      const r=await W.call("icase_inventory_move",{p_store:store,p_action:action,p,p_request:request});
+      App.closeModal();W.refresh();done(r);
+    });
+  }
+  ACT.wfMoveNew=async()=>{
+    const store=W.store(),destinations=await W.read("inventoryDestinations");
+    if(W.store()!==store)return;
+    if(!destinations.length){W.drawer("Перемещение",W.empty("Нет другой точки с включённым новым учётом"));return}
+    W.drawer("Отправить перемещение",`<form id="wfMoveNew">
+      ${field("Точка назначения",`<select name="targetStoreId" required>${W.options([["","Выберите точку"],...destinations.map(d=>[d.id,d.name])],"")}</select>`)}
+      ${field("Тип товара",'<select name="tracking"><option value="SERIALIZED">Серийный товар</option><option value="BATCH_FIFO">Количественный товар</option></select>')}
+      <fieldset id="wfMoveSerial">${field("IMEI или серийный номер",'<input name="code" autocomplete="off" required maxlength="100">')}
+        ${button("Сканировать","wfMoveScan","dispatch")}</fieldset>
+      <fieldset id="wfMoveQty" hidden disabled>
+        <label class="wf-field"><span>Название, артикул или штрихкод</span><input name="query" type="search" maxlength="160"></label>
+        ${button("Найти","wfMoveFind")}
+        <p id="wfMoveFindMsg" role="status"></p>
+        ${field("Товар",'<select name="variantId" required><option value="">Найдите товар</option></select>')}
+        ${field("Количество",'<input name="quantity" type="number" min="1" max="1000000" step="1" required>')}
+      </fieldset>
+      ${field("Комментарий",'<textarea name="reason" maxlength="500" rows="2"></textarea>')}
+      <p>Товар уйдёт из свободного остатка. На другой точке он станет доступен после приёмки.</p>
+      ${footer("Отправить")}</form>`);
+    const form=document.getElementById("wfMoveNew"),serial=document.getElementById("wfMoveSerial"),qty=document.getElementById("wfMoveQty");
+    form.elements.tracking.onchange=()=>{const isSerial=form.elements.tracking.value==="SERIALIZED";serial.hidden=serial.disabled=!isSerial;qty.hidden=qty.disabled=isSerial};
+    form.elements.query.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();ACT.wfMoveFind().catch(err=>App.toast(err.message))}};
+    form.elements.variantId.onchange=()=>{
+      const option=form.elements.variantId.selectedOptions[0];
+      const quantity=form.elements.quantity;
+      quantity.step=quantity.min=option?.dataset.track==="CONSUMABLE_SHEET"?"0.001":"1";
+      quantity.max=option?.dataset.available||"1000000";
+    };
+    moveForm("wfMoveNew","dispatch",data=>{
+      const {query,...p}=Object.fromEntries(data);
+      return p;
+    },r=>{moveTab="moves";movePage=0;App.schedule();App.toast("Отправлено · "+r.number)});
+  };
+  ACT.wfMoveScan=context=>App.scan({title:"Код перемещаемого устройства",onCode:code=>{
+    const form=document.getElementById(context==="dispatch"?"wfMoveNew":"wfMoveAccept");
+    if(form?.elements.code)form.elements.code.value=code;
+    return false;
+  }});
+  ACT.wfMoveFind=async()=>{
+    const form=document.getElementById("wfMoveNew");if(!form)return;
+    const q=form.elements.query.value.trim(),store=W.store(),select=form.elements.variantId;
+    select.replaceChildren(new Option("Найдите товар",""));select.dispatchEvent(new Event("change"));
+    const status=document.getElementById("wfMoveFindMsg");if(!q){status.textContent="Введите запрос";return}
+    status.textContent="Поиск…";
+    try{
+      const rows=await W.read("catalog",{q});
+      if(store!==W.store()||!form.isConnected||q!==form.elements.query.value.trim())return;
+      const goods=rows.filter(r=>["BATCH_FIFO","CONSUMABLE_SHEET"].includes(r.tracking)&&Number(r.available)>0).slice(0,50);
+      for(const r of goods){const option=new Option(r.name+" · "+qtyText(r.available)+" свободно",r.id);option.dataset.track=r.tracking;option.dataset.available=r.available;select.add(option)}
+      if(goods.length===1)select.value=goods[0].id;
+      select.dispatchEvent(new Event("change"));status.textContent=goods.length?"":"Нет подходящего товара со свободным остатком";
+    }catch(e){if(form.isConnected)status.textContent=e.message}
+  };
+  ACT.wfMoveOpen=id=>{
+    const r=visibleTransfers.get(id);if(!r)return;
+    const canAccept=r.incoming&&!r.receiptId&&W.writable();
+    W.drawer("Перемещение "+r.number,
+      `<dl class="wf-dl"><dt>Откуда</dt><dd>${esc(r.source)}</dd><dt>Куда</dt><dd>${esc(r.target)}</dd>
+      <dt>Товар</dt><dd>${esc(r.name)} · ${esc(qtyText(r.quantity))}</dd><dt>Состояние</dt><dd>${esc(moveStatus(r))}</dd>
+      ${r.receiptNumber?`<dt>Документ приёмки</dt><dd>${esc(r.receiptNumber)}</dd>`:""}
+      ${r.code?`<dt>Серийный номер</dt><dd>${esc(r.code)}</dd>`:""}</dl>`+
+      (canAccept?`<form id="wfMoveAccept">${r.code?field("Введите или отсканируйте фактический код",'<input name="code" autocomplete="off" required maxlength="100">')+
+       button("Сканировать","wfMoveScan","receive"):field("Фактически получено",'<input name="counted" type="number" min="0" max="1000000" step=".001" required>')}${footer("Принять перемещение")}</form>`:""));
+    if(canAccept)moveForm("wfMoveAccept","receive",data=>({id,...Object.fromEntries(data)}),r=>App.toast("Принято · "+r.number));
+  };
+  ACT.wfOpenCount=async id=>{
+    const store=W.store(),r=await W.read("inventoryCount",{id});if(W.store()!==store)return;
+    W.drawer("Сверка "+r.number,`<p>${esc(dateDisplay(r.postedAt))}${r.reason?" · "+esc(r.reason):""}</p>`+
+      tables(["Товар","По учёту","Фактически","Разница"],r.lines.map(x=>[x.name,qtyText(x.expected),x.counted==null?"—":qtyText(x.counted),
+        x.difference==null?"—":(Number(x.difference)>0?"+":"")+qtyText(x.difference)])));
+  };
+  function transfers(rows){
+    visibleTransfers=new Map(rows.slice(0,50).map(r=>[r.id,r]));
+    return rows.length?`<section class="wf-panel">${rows.slice(0,50).map(r=>`<button class="wf-item" data-act="wfMoveOpen" data-id="${esc(r.id)}"><span><b>${esc(r.number)} · ${esc(r.name)}</b><small>${esc(r.source)} → ${esc(r.target)} · ${esc(qtyText(r.quantity))}</small></span>${W.badge(moveStatus(r))}</button>`).join("")}</section>${W.paging(rows,movePage,"wfMovePage")}`:
+      W.empty("Перемещений пока нет",W.writable()?"wfMoveNew":"","+ Перемещение");
+  }
+  function journal(rows){
+    return rows.length?`<section class="wf-panel">${rows.slice(0,50).map(d=>`<div class="wf-item"><span>${esc(d.number)} · ${esc(docLabels[d.kind]||d.kind)}<small>${esc(dateDisplay(d.postedAt))}</small>${d.reason?`<small class="muted">${esc(d.reason)}</small>`:""}</span>${d.kind==="RECEIVE"?button("Ценники","wfBatchLabels",d.id):d.kind==="STOCKTAKE"?button("Сверка","wfOpenCount",d.id):""}</div>`).join("")}</section>${W.paging(rows,docsPage,"wfDocsPage")}`:
+      W.empty("Документов по этому фильтру нет");
+  }
+  W.wrap("docs",{actions:()=>W.context.receiving!=="none"?button("+ Приёмка","wfReceive")+
+    (manageStock()&&W.writable()?button("+ Перемещение","wfMoveNew","","pri"):""):"",
+    render(){
+      if(!manageStock())return W.empty("Журнал доступен сотрудникам склада");
+      if(docStore!==W.store()){docStore=W.store();moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear()}
+      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"]],moveTab,"wfDocTab")}
+       ${moveTab==="journal"?`<select id="wfDocKind" aria-label="Тип документа">${W.options(stockDocKinds,kindFilter)}</select>`:""}</div>
+       ${moveTab==="moves"?W.content(W.data("inventoryTransfers",{offset:movePage}),transfers):
+         W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
+    },after(){const filter=document.getElementById("wfDocKind");if(filter)filter.onchange=()=>{kindFilter=filter.value;docsPage=0;App.schedule()}}});
 })();

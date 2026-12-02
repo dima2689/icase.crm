@@ -11,7 +11,7 @@
   W.key=part=>["icase-workstation",App.me.id,App.point()?.id,part].join("/");
   W.store=()=>App.point()?.id;
   W.read=async function(view,p={}){
-    return W.call(view.startsWith("purchase")?"icase_procurement":"icase_workspace",{p_store:W.store(),p_view:view,p});
+    return W.call(view.startsWith("purchase")?"icase_procurement":view.startsWith("inventory")?"icase_inventory_ops":"icase_workspace",{p_store:W.store(),p_view:view,p});
   };
   W.call=async function(name,args){
     const {data,error,status}=await App.sb.rpc(name,args);

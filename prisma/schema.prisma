@@ -209,6 +209,8 @@ model ModelVariant {
   supplierPrices SupplierPrice[]
   purchaseDraftLines PurchaseDraftLine[]
 
+  warehouseTransfers WarehouseTransfer[]
+
   @@index([modelId], map: "model_variants")
   @@index([sku], map: "variant_sku")
 }
@@ -288,6 +290,8 @@ model ProductSerialItem {
   StockMovement     StockMovement[]
   StocktakeLine     StocktakeLine[]
   TradeInChecklist  TradeInChecklist[]
+
+  warehouseTransfers WarehouseTransfer[] @relation("WarehouseTransferSerial")
 
   @@unique([id, variantId])
   @@index([warehouseId, variantId, state], map: "serial_stock")
@@ -475,6 +479,9 @@ model StockDocument {
 
   purchaseReceipt PurchaseReceipt?
 
+  warehouseDispatch WarehouseTransfer? @relation("WarehouseTransferDispatch")
+  warehouseReceipt WarehouseTransfer? @relation("WarehouseTransferReceipt")
+
   @@unique([storeId, number])
 }
 
@@ -568,6 +575,9 @@ model Store {
   purchaseTargets PurchaseTarget[]
   supplierPrices SupplierPrice[]
   purchaseDrafts PurchaseDraft[]
+
+  warehouseTransfersOut WarehouseTransfer[] @relation("WarehouseTransferSource")
+  warehouseTransfersIn WarehouseTransfer[] @relation("WarehouseTransferTarget")
 
 }
 
@@ -1176,4 +1186,23 @@ model PurchaseReceipt {
   document   StockDocument @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   draft      PurchaseDraft  @relation(fields: [draftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   @@index([draftId], map: "purchase_receipt_draft")
+}
+
+model WarehouseTransfer {
+  dispatchId    String      @id @db.Uuid
+  receiptId     String?     @unique @db.Uuid
+  sourceStoreId String      @db.Uuid
+  targetStoreId String      @db.Uuid
+  variantId     String      @db.Uuid
+  serialId      String?     @db.Uuid
+  previousState SerialState?
+  quantity      Decimal     @db.Decimal(14, 3)
+  dispatch      StockDocument @relation("WarehouseTransferDispatch", fields: [dispatchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  receipt       StockDocument? @relation("WarehouseTransferReceipt", fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  source        Store @relation("WarehouseTransferSource", fields: [sourceStoreId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  target        Store @relation("WarehouseTransferTarget", fields: [targetStoreId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variant       ModelVariant @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  serial        ProductSerialItem? @relation("WarehouseTransferSerial", fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
+  @@index([sourceStoreId], map: "warehouse_transfer_source")
+  @@index([targetStoreId], map: "warehouse_transfer_target")
 }
