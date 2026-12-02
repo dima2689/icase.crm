@@ -6,15 +6,15 @@ SET LOCAL search_path = icase_next, pg_catalog;
 CREATE FUNCTION wf_z_digest(p_day date, p_now timestamptz) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=icase_next,pg_catalog AS $$
 WITH dates AS (
-  SELECT s.id,s.name,s."timeZone" zone,coalesce(p_day,(p_now AT TIME ZONE s."timeZone")::date) day
+  SELECT s.id,s.name,s."timeZone" zone,coalesce(p_day,(p_now AT TIME ZONE s."timeZone")::date) AS business_day
   FROM "Store" s
   WHERE s.active AND s."workflowUiEnabled" AND NOT s."isTest" AND s.name !~* '^QA-'
 ), windows AS (
-  SELECT d.*,d.day::timestamp AT TIME ZONE d.zone starts_at,(d.day+1)::timestamp AT TIME ZONE d.zone ends_at
+  SELECT d.*,d.business_day::timestamp AT TIME ZONE d.zone starts_at,(d.business_day+1)::timestamp AT TIME ZONE d.zone ends_at
   FROM dates d
 ), eligible AS (
   SELECT w.* FROM windows w
-  WHERE p_now >= (w.day + time '21:15') AT TIME ZONE w.zone
+  WHERE p_now >= (w.business_day + time '21:15') AT TIME ZONE w.zone
   AND EXISTS (SELECT FROM "CashShift" s WHERE s."storeId"=w.id
     AND s."openedAt"<w.ends_at AND s."closedAt">w.starts_at AND s."closedAt"<=p_now)
   AND NOT EXISTS (SELECT FROM "CashShift" s WHERE s."storeId"=w.id
@@ -34,7 +34,7 @@ WITH dates AS (
   WHERE NOT r.contains_test GROUP BY r."storeId"
 )
 SELECT coalesce(jsonb_agg(jsonb_build_object(
-  'storeId',e.id,'name',e.name,'day',e.day,
+  'storeId',e.id,'name',e.name,'day',e.business_day,
   'revenueRub',finance.report->'revenue','grossRub',finance.report->'gross','returnsRub',finance.report->'returns',
   'cashMovementRub',coalesce(s.cash,0),'cardMovementRub',coalesce(s.card,0),'sbpMovementRub',coalesce(s.sbp,0),
   'receiptsExcludedFromPayments',(SELECT count(*) FROM receipts r WHERE r."storeId"=e.id AND r.contains_test),
@@ -46,7 +46,7 @@ SELECT coalesce(jsonb_agg(jsonb_build_object(
     WHERE r."storeId"=e.id AND NOT r.contains_test AND l.kind='TRADE_IN_BUYOUT')
 ) ORDER BY e.name,e.id),'[]'::jsonb)
 FROM eligible e LEFT JOIN settlements s ON s."storeId"=e.id
-CROSS JOIN LATERAL (SELECT wf_ui_finance(e.id,jsonb_build_object('from',e.day,'to',e.day,'excludeQa',true)) AS report) finance;
+CROSS JOIN LATERAL (SELECT wf_ui_finance(e.id,jsonb_build_object('from',e.business_day,'to',e.business_day,'excludeQa',true)) AS report) finance;
 $$;
 
 CREATE FUNCTION public.bot_workflow_z_digest(p_day date DEFAULT NULL) RETURNS jsonb
