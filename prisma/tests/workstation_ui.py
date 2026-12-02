@@ -56,7 +56,7 @@ def seed():
 
 def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
-                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount", "icase_shift_cash")
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -233,6 +233,57 @@ def exercise(page, site):
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
+    glass=page.locator(".wf-catalog [data-act=wfAdd]").filter(has_text="Стекло стенда")
+    expect(glass).to_be_visible()
+    capture_workstation(page, "1440-scanner-ready")
+    glass.click()
+    expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    page.locator("[data-act=wfReceiptFinder]:visible").click()
+    finder=page.locator("#wfReceiptFinder")
+    expect(finder.locator("[name=q]")).to_be_focused()
+    recent=page.locator("#wfReceiptMatches [data-act=wfReceiptFromFinder]")
+    expect(recent).to_have_count(1)
+    number=recent.evaluate("(button)=>button.firstElementChild.firstChild.textContent.trim()")
+    finder.locator("[name=q]").fill("NOT-A-RECEIPT")
+    finder.get_by_role("button",name="Найти",exact=True).click()
+    expect(page.locator("#wfReceiptMatches")).to_contain_text("Чек с таким номером не найден")
+    finder.locator("[name=q]").fill(number)
+    finder.locator("[name=q]").press("Enter")
+    expect(recent).to_have_count(1)
+    recent.click()
+    expect(page.locator("#modal")).to_contain_text(number)
+    expect(page.locator("#modal")).to_contain_text("Наличные")
+    page.locator("#modal [data-act=wfReceiptFinder]").click()
+    expect(finder.locator("[name=q]")).to_have_value(number)
+    page.locator("#modal [data-act=close]").first.click()
+    expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    capture_workstation(page, "1440-basket")
+    for width in (1440, 768, 360):
+        page.set_viewport_size({"width":width,"height":900 if width == 1440 else 800})
+        if width == 360:
+            page.locator(".wf-steps [data-id=catalog]").click()
+            capture_workstation(page, "360-scanner-ready")
+        actions=page.locator(".wf-cash-actions")
+        expect(actions).to_be_visible()
+        assert actions.evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        if width == 360:
+            sizes=actions.locator("button").evaluate_all("(buttons)=>buttons.map(b=>[b.offsetTop,b.offsetHeight,parseFloat(getComputedStyle(b).fontSize)])")
+            assert len({size[0] for size in sizes})==1 and all(h>=44 and f<=13 for _,h,f in sizes),sizes
+        page.locator("[data-act=wfReceiptFinder]:visible").click()
+        expect(recent).to_have_count(1)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
+        assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        if width == 360:
+            assert page.locator("#modal").bounding_box()["height"] < 520
+        capture_workstation(page, f"{width}-receipt-finder")
+        page.locator("#modal [data-act=close]").first.click()
+        if width == 360:
+            page.locator(".wf-steps [data-id=cart]").click()
+            expect(page.locator(".wf-cart")).to_be_visible()
+            capture_workstation(page, "360-basket")
+        expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    page.set_viewport_size({"width":1440,"height":900})
+    page.locator(".wf-cart [data-act=wfRemove]").click()
     state=sql("""SET search_path=icase_next,pg_catalog;
       SELECT json_build_array((SELECT count(*) FROM "Receipt" WHERE "storeId"=:'s'),(SELECT total FROM "Receipt" WHERE "storeId"=:'s'),
         (SELECT status FROM "RepairOrder" WHERE number='Р-1038'),(SELECT sum(remaining) FROM "BatchStock" WHERE "variantId"=(SELECT id FROM "ModelVariant" WHERE barcode='2100000099100')),
@@ -301,13 +352,17 @@ def exercise(page, site):
     modal.locator("[data-act=close]").first.click()
     navigate("pos")
     menu=page.locator("#top-acts details.moreacts summary")
-    menu.click()
-    popup=page.locator("body > .act-portal")
-    expect(popup).to_be_visible()
-    bounds=popup.bounding_box()
-    assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
-    page.keyboard.press("Escape")
-    expect(popup).to_have_count(0)
+    if menu.is_visible():
+        menu.click()
+        popup=page.locator("body > .act-portal")
+        expect(popup).to_be_visible()
+        expect(popup.locator("[data-act=wfShift]")).to_be_visible()
+        bounds=popup.bounding_box()
+        assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
+        page.keyboard.press("Escape")
+        expect(popup).to_have_count(0)
+    else:
+        expect(page.locator("#top-acts [data-act=wfShift]")).to_be_visible()
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
     assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
@@ -342,7 +397,39 @@ def exercise(page, site):
     expect(page.locator("#modal")).to_contain_text("Чек проведён")
     assert sql("""SET search_path=icase_next,pg_catalog;
         SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="13999.50"
+    page.locator("#modal [data-act=close]").first.click()
+    context=rpc("icase_workspace",{"p_store":POINT,"p_view":"context","p":{}})[1]
+    stale={"p_store":POINT,"p_action":"close","p":{"id":context["shift"],"expected":-1,"counted":6489},
+           "p_request":str(uuid.uuid4())}
+    status, result=rpc("icase_shift_cash",stale)
+    assert status>=400 and "откройте сверку заново" in result["message"].lower(), result
+    assert rpc("icase_workspace",{"p_store":POINT,"p_view":"context","p":{}})[1]["shift"]==context["shift"]
+    page.locator("[data-act=wfShift]:visible").click()
+    shift=page.locator("#wfShiftForm")
+    expect(shift).to_contain_text("Ожидается по чекам")
+    shift.locator("[name=cash]").fill("6489")
+    expect(shift.locator("output")).to_contain_text("Недостача")
+    expect(shift.locator("[name=reason]")).to_have_attribute("required","")
+    shift.locator("[name=reason]").fill("Проверка расхождения на стенде")
+    capture_workstation(page, "1440-shift-reconciliation")
+    page.set_viewport_size({"width":360,"height":800})
+    assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1")
+    expect(shift.locator("[type=submit]")).to_be_in_viewport()
+    assert shift.locator(".wf-shift-expected dd").evaluate("(node)=>parseFloat(getComputedStyle(node).fontSize)")<=18
+    assert shift.locator("[type=submit]").bounding_box()["height"]>=44
+    capture_workstation(page, "360-shift-reconciliation")
+    page.set_viewport_size({"width":1440,"height":900})
+    shift.locator("[type=submit]").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    expect(page.locator("[data-act=wfShift]:visible")).to_have_text("Открыть смену")
+    saved=sql("""SELECT jsonb_build_array(result->'expected',result->'counted',result->'difference',result->>'reason')
+        FROM icase_next."WorkflowRequest" WHERE "storeId"=:'point' AND action='shift_close';""",point=POINT)
+    assert json.loads(saved)==[6489.5,6489,-0.5,"Проверка расхождения на стенде"],saved
     legacy_receiving(page, site)
+    # The independent permission scenario needs a fresh shift after the close test.
+    status, opened=rpc("icase_workspace_command",{"p_store":POINT,"p_action":"shift_open",
+                      "p":{"openingCash":0},"p_request":str(uuid.uuid4())})
+    assert status==200 and opened["id"]!=context["shift"],opened
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
 
@@ -454,6 +541,17 @@ def check_access():
             raise AssertionError("Evidence upload should be refused while the store is disabled")
     finally:
         claims["sub"]=old
+
+
+def capture_workstation(page, name, mask=None):
+    destination = os.getenv("TEST_VISUAL_OUTPUT")
+    if not destination:
+        return
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=True)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=str(output / f"{name}.png"), animations="disabled",
+                    caret="hide", scale="css", mask=mask or [], mask_color="#d1d5db")
 
 
 def export_thermal_sample(page, name, width, height=None):

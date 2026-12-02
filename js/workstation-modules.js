@@ -265,9 +265,42 @@
   let salesPage=0,docsPage=0;
   ACT.wfSalesPage=v=>{salesPage=+v;App.schedule()};ACT.wfDocsPage=v=>{docsPage=+v;App.schedule()};
   ACT.wfBatchLabels=async id=>printLabels(await W.read("batchLabels",{id}));
-  ACT.wfReceipt=async id=>{
-    const r=await W.read("receipt",{id});W.drawer("Чек "+r.number,`<p>${esc(dateDisplay(r.createdAt))} · ${esc(r.cashier)}</p>${tables(["Позиция","Количество","Сумма"],r.lines.map(l=>[l.name,l.qty,money(l.amount)]))}<div class="wf-total"><span>Итого</span><strong>${money(r.total)}</strong></div>${button("Распечатать 80 мм","wfPrintReceipt",id)}`);
+  const receiptRows=(rows,act)=>rows.map(r=>`<button type="button" class="wf-item" data-act="${act}" data-id="${esc(r.id)}"><span>${esc(r.number)}<small>${esc(dateDisplay(r.createdAt))} · ${esc(r.customer||"Без клиента")}</small></span><strong>${money(r.total)}</strong></button>`).join("");
+  ACT.wfReceiptFinder=(initialQuery="")=>{
+    const point=W.store();
+    W.drawer("Найти чек",'<form id="wfReceiptFinder" class="wf-receipt-finder"><div class="wf-receipt-query">'+field("Номер чека",'<input name="q" type="search" maxlength="80" autocomplete="off" placeholder="Номер или его часть">')+'<button class="btn pri" type="submit">Найти</button></div><p data-error role="alert"></p></form><div id="wfReceiptMatches" class="wf-receipt-results" aria-live="polite"></div>');
+    const form=document.querySelector("#wfReceiptFinder"),matches=document.querySelector("#wfReceiptMatches");
+    const input=form.elements.q;
+    input.value=initialQuery;
+    let epoch=0;
+    async function search(query){
+      const current=++epoch;
+      matches.innerHTML=W.skeleton();
+      try{
+        const rows=await W.read("sales",{q:query,offset:0});
+        if(current!==epoch||!form.isConnected||W.store()!==point)return;
+        matches.innerHTML=rows.length
+          ? '<h3>'+(query?"Результаты поиска":"Недавние чеки")+'</h3><div class="wf-panel">'+receiptRows(rows.slice(0,10),"wfReceiptFromFinder")+'</div>'+
+            (rows.length>10?'<small>Показаны первые 10. Уточните номер чека.</small>':"")
+          : W.empty(query?"Чек с таким номером не найден":"Проведённых чеков пока нет");
+      }catch(e){
+        if(current===epoch&&form.isConnected&&W.store()===point){
+          matches.replaceChildren();
+          form.querySelector("[data-error]").textContent=e.message;
+        }
+      }
+    }
+    W.form(form,data=>search(String(data.get("q")||"").trim()));
+    input.focus();
+    void search(initialQuery);
   };
+  async function showReceipt(id,fromFinder=false){
+    const point=W.store(),finder=fromFinder?document.querySelector("#wfReceiptFinder"):null;
+    const query=finder?.elements.q.value.trim()||"";
+    const r=await W.read("receipt",{id});if(W.store()!==point||(finder&&!finder.isConnected))return;W.drawer("Чек "+r.number,`<p>${esc(dateDisplay(r.createdAt))} · ${esc(r.cashier)}</p>${tables(["Позиция","Количество","Сумма"],r.lines.map(l=>[l.name,l.qty,money(l.amount)]))}<div class="wf-total"><span>Итого</span><strong>${money(r.total)}</strong></div>${r.payments.length?tables(["Способ оплаты","Сумма"],r.payments.map(p=>[payNames[p.method]||p.method,money(p.amount)])):""}${button("Распечатать 80 мм","wfPrintReceipt",id)}${fromFinder?button("К поиску чеков","wfReceiptFinder",query):""}`);
+  }
+  ACT.wfReceipt=id=>showReceipt(id);
+  ACT.wfReceiptFromFinder=id=>showReceipt(id,true);
   ACT.wfPrintReceipt=async id=>{
     const r=await W.read("receipt",{id});App.printHtml(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Чек ${esc(r.number)}</title><style>@page{size:auto;margin:0}html,body{background:white;color:black}body{box-sizing:border-box;width:80mm;margin:0;padding:3mm 4mm;font:10pt/1.35 Arial,sans-serif;font-variant-numeric:tabular-nums}h1{font-size:13pt;border:1px solid #000;padding:2mm;text-align:center}.row{display:flex;justify-content:space-between;gap:2mm}.row b{text-align:right;white-space:nowrap}</style><h1>${esc(r.store)}</h1><p>Товарный чек ${esc(r.number)}<br>${esc(dateDisplay(r.createdAt))}</p>${r.lines.map(l=>`<div class="row"><span>${esc(l.name)} × ${esc(l.qty)}</span><b>${money(l.amount)}</b></div>`).join("")}<hr><div class="row"><span>${r.total<0?"К выдаче":"Итого"}</span><b>${money(Math.abs(r.total))}</b></div>${r.payments.map(p=>`<div class="row"><span>${esc(payNames[p.method]||p.method)}</span><b>${money(p.amount)}</b></div>`).join("")}</html>`,{printLabel:"Выбрать принтер и печатать"});
   };
