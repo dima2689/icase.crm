@@ -21,11 +21,15 @@ def verify():
     point,hall,shared,test_wallet,actor,variant,model = (str(uuid.uuid4()) for _ in range(7))
     params=dict(s=point,wh=hall,shared=shared,wallet=test_wallet,actor=actor,v=variant,m=model)
     sql("""
-     CREATE TABLE public.points(id uuid PRIMARY KEY,cash_wh uuid,service_wh uuid,is_active boolean DEFAULT true);
+     CREATE TABLE public.staff(id uuid PRIMARY KEY, full_name text, point_id uuid, role text, is_active boolean);
+     CREATE TABLE public.categories(id uuid PRIMARY KEY, name text, parent_id uuid);
+     CREATE TABLE public.points(id uuid PRIMARY KEY,cash_wh uuid,service_wh uuid,is_active boolean DEFAULT true,name text DEFAULT 'Точка источника');
      CREATE TABLE public.warehouses(id uuid PRIMARY KEY,name text,point_id uuid,is_active boolean DEFAULT true);
-     CREATE TABLE public.products(id uuid PRIMARY KEY,track_serial boolean,ownership text);
+     CREATE TABLE public.products(id uuid PRIMARY KEY,track_serial boolean,ownership text, name text DEFAULT 'Товар', brand text, category_id uuid,
+       sku text, barcode text, memory text, color text, attrs jsonb DEFAULT '{}', price numeric DEFAULT 250,
+       min_qty int DEFAULT 0, cost numeric DEFAULT 100, condition text DEFAULT 'Новый', is_archived boolean DEFAULT false);
      CREATE TABLE public.stock(warehouse_id uuid,product_id uuid,qty int);
-     CREATE TABLE public.units(id uuid PRIMARY KEY,warehouse_id uuid,product_id uuid,status text,cost numeric,price numeric,battery_health int,imei text,imei2 text,serial_no text);
+     CREATE TABLE public.units(id uuid PRIMARY KEY,warehouse_id uuid,product_id uuid,status text,cost numeric,price numeric,battery_health int,imei text,imei2 text,serial_no text, condition text, kit text, created_at timestamptz DEFAULT now());
      CREATE TABLE public.preorders(id uuid PRIMARY KEY,num text,point_id uuid,status text);
      CREATE TABLE public.repairs(id uuid PRIMARY KEY,num text,point_id uuid,status text);
      CREATE TABLE public.cash_ops(shift_id uuid,ref text,type text,method text,amount numeric,created_at timestamptz);
@@ -90,6 +94,32 @@ def verify():
     assert not reconcile(str(uuid.uuid4()))["pointBalancesMatch"]
     print("OK: shared stock stays separate, mismatched SKU, unapplied advance, wallet and missing store detected")
 
+def rehearse_inventory():
+    ids = {name: str(uuid.uuid4()) for name in ("point", "hall", "actor", "batch", "serial", "unit", "shared")}
+    sql("""
+      INSERT INTO public.points VALUES(:'point',:'hall',null);
+      INSERT INTO public.warehouses VALUES(:'hall','Зал репетиции',:'point'),(:'shared','Внешний склад репетиции',null);
+      INSERT INTO public.staff VALUES(:'actor','Владелец репетиции',null,'owner',true);
+      INSERT INTO public.products(id,track_serial,ownership) VALUES(:'batch',false,'own'),(:'serial',true,'own');
+      INSERT INTO public.stock VALUES(:'hall',:'batch',5),(:'hall',:'serial',1),(:'shared',:'batch',671);
+      INSERT INTO public.units(id,warehouse_id,product_id,status,cost,price,battery_health,serial_no,condition)
+        VALUES(:'unit',:'hall',:'serial','in_stock',123.45,239.50,88,'fixture-serial','Б/у');
+      """,**ids)
+    # The real PostgreSQL transaction builds the opening entries, checks them and rolls them back.
+    def run():
+        return subprocess.run(["psql",DB,"-XqAt","-v",f"point={ids['point']}","-v",f"actor={ids['actor']}",
+                              "-f",str(ROOT/"prisma/rehearse_pilot_inventory.sql")],text=True,capture_output=True)
+    result=run()
+    assert result.returncode==0,result.stderr
+    report=json.loads(result.stdout)
+    assert report=={"point":ids["point"],"inventoryMatched":True,"quantity":6,"serialItems":1,"openingDocuments":1,"rolledBack":True},report
+    assert sql("""SELECT count(*) FROM icase_next."Store" WHERE id=:'point'""",**ids)=="0"
+    sql("UPDATE public.units SET status='reserved' WHERE id=:'unit'",**ids)
+    result=run()
+    assert result.returncode!=0 and "Резерв" in result.stderr,result
+    assert sql("""SELECT count(*) FROM icase_next."Store" WHERE id=:'point'""",**ids)=="0"
+
 
 if __name__=="__main__":
     verify()
+    rehearse_inventory()
