@@ -30,7 +30,19 @@ jobs:
           deno run supabase/functions/tests/moysklad_test.ts
           deno run supabase/functions/tests/site_link_test.ts
           deno run supabase/functions/tests/bot_api_test.ts
+          deno run supabase/functions/tests/workflow_z_send_test.ts
+          deno run supabase/functions/tests/workflow_telegram_approval_test.ts
+          deno run supabase/functions/tests/workflow_woo_order_test.ts
+          deno run supabase/functions/tests/workflow_woo_status_test.ts
+          deno run supabase/functions/tests/workflow_web_stock_test.ts
+          deno run --allow-env=ICASE_WEB_STOCK_URL,ICASE_WEB_STOCK_SECRET integrations/nextjs/tests/stock_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
+      - name: Виджет статуса выдачи WooCommerce
+        run: |
+          php -l integrations/woocommerce/icase-fulfillment/icase-fulfillment.php
+          php integrations/woocommerce/tests/fulfillment_test.php
+          php -l integrations/woocommerce/icase-stock/icase-stock.php
+          php integrations/woocommerce/tests/stock_test.php
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
           for s in https http; do
@@ -68,6 +80,16 @@ jobs:
           set -o pipefail
           tests/ci-run.sh owner deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI" --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
+      - name: Подготовить новый учёт в копии базы
+        run: |
+          for f in prisma/migrations/*/migration.sql; do
+            docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q < "$f"
+          done
+          docker exec supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "insert into icase_next.\"Store\" (name) values ('Проверка резервной копии')"
+          sudo mkdir -p "$SB_DIR/volumes/storage"
+          printf '%s\n' 'storage restore fixture' | sudo tee "$SB_DIR/volumes/storage/icase-restore-fixture.txt" >/dev/null
+          docker exec -i supabase-db psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 < db/always/10_cron.sql >/dev/null
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-before.fingerprint"
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
@@ -78,11 +100,36 @@ jobs:
           [ "$before" = "$after" ] && echo "секреты Vault восстановлены" || { echo "секреты Vault не совпали: $before / $after"; exit 1; }
       - name: После восстановления — схема и вход
         run: |
-          tests/ci-run.sh compare2 db/tests/compare.sh
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from icase_next.\"Store\" where name='Проверка резервной копии'")" = 1
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='icase_workflow_upload' and cmd='INSERT'")" = 1
+          test "$(sudo cat "$SB_DIR/volumes/storage/icase-restore-fixture.txt")" = 'storage restore fixture'
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-restored.fingerprint"
+          diff -u "$RUNNER_TEMP/icase-before.fingerprint" "$RUNNER_TEMP/icase-restored.fingerprint"
           tests/ci-run.sh health deploy/healthcheck.sh --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
+      - name: Складская репетиция на отдельной базе
+        run: |
+          point=5a558925-6126-4c7c-9180-6fc5ce966ebb
+          actor=$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select id from public.staff where is_active and role='owner' limit 1")
+          test -n "$actor"
+          docker exec -i supabase-db psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v point="$point" <<'SQL'
+          INSERT INTO public.points(id,name) VALUES (:'point','Тест копии склада');
+          INSERT INTO public.warehouses(id,name,point_id) VALUES ('1afbd260-e0e7-4a01-b174-e8438a64e10a','Зал теста копии',:'point');
+          UPDATE public.points SET cash_wh='1afbd260-e0e7-4a01-b174-e8438a64e10a' WHERE id=:'point';
+          INSERT INTO public.products(id,name,price,cost) VALUES ('23fb8e0a-f96b-4fc8-85e1-aee1cd690a56','Кабель теста копии',500,150);
+          INSERT INTO public.stock(warehouse_id,product_id,qty) VALUES ('1afbd260-e0e7-4a01-b174-e8438a64e10a','23fb8e0a-f96b-4fc8-85e1-aee1cd690a56',5);
+          INSERT INTO public.fin_accounts(name,kind,point_id) VALUES ('Касса теста копии','drawer',:'point');
+          INSERT INTO public.shifts(point_id,open_cash) VALUES (:'point',400);
+          INSERT INTO public.cash_ops(shift_id,point_id,type,method,amount)
+            SELECT id,point_id,'sale','cash',590 FROM public.shifts WHERE point_id=:'point';
+          SQL
+          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r,v=map(json.loads,sys.stdin); assert r["inventoryMatched"] and not r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r; assert v=={"persistedOnCopy":True,"secondConnectionVerified":True,"writeModeEnabled":False},v'
+          test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select count(*) from pg_database where left(datname,26)='icase_inventory_rehearsal_'")" = 0
       - name: Повторная выкладка поверх (идемпотентность)
-        run: ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci && tests/ci-run.sh compare3 db/tests/compare.sh
+        run: |
+          ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-redeployed.fingerprint"
+          diff -u "$RUNNER_TEMP/icase-before.fingerprint" "$RUNNER_TEMP/icase-redeployed.fingerprint"
       - name: Логи при ошибке
         if: failure()
         run: |

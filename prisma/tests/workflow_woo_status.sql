@@ -1,0 +1,32 @@
+BEGIN;
+SET LOCAL search_path=icase_next,pg_catalog;
+SET LOCAL plpgsql.check_asserts=on;
+DO $test$
+DECLARE s uuid; other uuid; actor uuid:=gen_random_uuid(); m uuid; v uuid; o uuid;
+BEGIN
+ INSERT INTO "Store"(name,"workflowUiEnabled") VALUES('Витрина теста статусов',true) RETURNING id INTO s;
+ INSERT INTO "Store"(name,"workflowUiEnabled") VALUES('Другая витрина теста статусов',true) RETURNING id INTO other;
+ INSERT INTO "User"(id,name) VALUES(actor,'Интеграция статусов');
+ INSERT INTO "StoreRole" VALUES(actor,s,'MANAGER');
+ INSERT INTO "ProductModel"(name,tracking) VALUES('Модель теста статуса','BATCH_FIFO') RETURNING id INTO m;
+ INSERT INTO "ModelVariant"("modelId",name,sku,"retailPrice") VALUES(m,'Товар теста статуса','WOO-STATUS-BATCH',100) RETURNING id INTO v;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor)::text,true);
+ PERFORM wf_receive(s,jsonb_build_object('lines',jsonb_build_array(jsonb_build_object('variantId',v,'qty',1,'unitAmount',30,'currency','RUB','rate',1))));
+ o:=(wf_woo_intake(s,actor,'{"externalId":"892313","operation":"reserve","phone":"+79000001404","name":"Скрыто","items":[{"sku":"WOO-STATUS-BATCH","quantity":1,"unitPriceRub":"100.00"}]}')->>'orderId')::uuid;
+ ASSERT wf_woo_status(s,'892313') IS NOT DISTINCT FROM '{"id":"892313","fulfillment":"reserved"}'::jsonb;
+ ASSERT wf_woo_status(other,'892313') IS NULL;
+ ASSERT wf_woo_status(s,'99999') IS NULL;
+ UPDATE "CustomerOrder" SET state='READY' WHERE id=o;
+ ASSERT wf_woo_status(s,'892313')->>'fulfillment'='ready';
+ UPDATE "OrderBatchHold" SET "expiresAt"=statement_timestamp()-interval '1 second' WHERE "variantId"=v;
+ ASSERT wf_woo_status(s,'892313')->>'fulfillment'='awaiting_confirmation';
+ UPDATE "CustomerOrder" SET state='COMPLETED' WHERE id=o;
+ ASSERT wf_woo_status(s,'892313')->>'fulfillment'='collected';
+ UPDATE "CustomerOrder" SET state='CANCELLED' WHERE id=o;
+ ASSERT wf_woo_status(s,'892313')->>'fulfillment'='cancelled';
+ UPDATE "Store" SET "workflowUiEnabled"=false WHERE id=s;
+ ASSERT wf_woo_status(s,'892313') IS NULL;
+ ASSERT NOT has_function_privilege('anon','public.workflow_woo_status(text)','EXECUTE');
+ ASSERT NOT has_function_privilege('authenticated','public.workflow_woo_status_config()','EXECUTE');
+END $test$;
+ROLLBACK;

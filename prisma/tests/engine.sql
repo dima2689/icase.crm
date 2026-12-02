@@ -31,8 +31,8 @@ DECLARE s uuid; other uuid; seller uuid:=gen_random_uuid(); manager uuid:=gen_ra
  result jsonb; body jsonb; item jsonb; checks jsonb; trade jsonb; photos jsonb:='{}'; prop text; attachment uuid; contract uuid; before_docs int; before_wallet numeric;
  q numeric; refund jsonb; approved jsonb; due jsonb; int_repair uuid; co uuid; cost numeric; tmp uuid;
 BEGIN
- INSERT INTO "Store"(name) VALUES('QA Этап 2') RETURNING id INTO s;
- INSERT INTO "Store"(name) VALUES('QA Другая точка') RETURNING id INTO other;
+ INSERT INTO "Store"(name,"isTest") VALUES('QA Этап 2',true) RETURNING id INTO s;
+ INSERT INTO "Store"(name,"isTest") VALUES('QA Другая точка',true) RETURNING id INTO other;
  INSERT INTO "User"(id,name) VALUES(seller,'Кассир'),(manager,'Управляющий'),(master,'Мастер');
  INSERT INTO "StoreRole" VALUES(seller,s,'SELLER'),(manager,s,'MANAGER'),(master,s,'MASTER');
  INSERT INTO "Customer"(name,phone) VALUES('Тестовый клиент','+79000000338') RETURNING id INTO client;

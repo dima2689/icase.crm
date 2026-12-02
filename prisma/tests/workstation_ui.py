@@ -1,0 +1,514 @@
+"""Exercise the shipped application against an isolated PostgreSQL fixture and Chromium."""
+import base64
+import functools
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[2]
+DB = os.environ["TEST_PG_URL"]
+assert urlparse(DB).hostname in {"127.0.0.1", "localhost"}, "Disposable loopback database required"
+POINT = "69cd3890-5578-4228-bde5-6428708b4f48"
+actor, client, phone, model = (str(uuid.uuid4()) for _ in range(4))
+claims = {"sub": actor, "role": "authenticated", "exp": int(time.time()) + 1200}
+
+
+def sql(query, **params):
+    command = ["psql", DB, "-XqAt", "-v", "ON_ERROR_STOP=1"]
+    for key, value in params.items():
+        command += ["-v", f"{key}={value}"]
+    result = subprocess.run(command, input=query, text=True, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return result.stdout.strip()
+
+
+def seed():
+    sql("""
+      SET search_path=icase_next,pg_catalog;
+      INSERT INTO "Store"(id,name,"workflowUiEnabled") VALUES(:'s','ТЦ Союз — стенд',true);
+      INSERT INTO "User"(id,name) VALUES(:'actor','Сотрудник стенда');
+      INSERT INTO "StoreRole" VALUES(:'actor',:'s','OWNER');
+      INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(:'s','Касса','KKT_CASH',20000),(:'s','СБП','SBP',0);
+      INSERT INTO "Customer"(id,name,phone) VALUES(:'client','Клиент стенда','+79000000415');
+      INSERT INTO "ProductModel"(id,name,category,tracking) VALUES(:'m','Телефон','Apple/iPhone','SERIALIZED');
+      INSERT INTO "ModelVariant"(id,"modelId",name,"retailPrice") VALUES(:'v',:'m','Телефон',14000);
+      INSERT INTO "TradeInTariff" VALUES(:'s',:'v',12000,'{"batteryBelow80":1000}');
+      INSERT INTO "RepairOrder"(number,"storeId","customerId",device,problem,status,"masterId","finalRub")
+        VALUES('Р-1038',:'s',:'client','Телефон','Экран','READY_FOR_PICKUP',:'actor',3500);
+
+    """, s=POINT, actor=actor, client=client, m=model, v=phone)
+
+
+def rpc(name, args):
+    assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
+    if os.getenv("PGRST_JWT_SECRET"):
+        def encode(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=")
+        payload = encode(b'{"alg":"HS256","typ":"JWT"}') + b"." + encode(json.dumps(claims).encode())
+        sig = hmac.digest(os.environ["PGRST_JWT_SECRET"].encode(), payload, hashlib.sha256)
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + (payload+b"."+encode(sig)).decode()}
+        req = Request("http://127.0.0.1:39101/rpc/" + name, json.dumps(args).encode(), headers)
+        try:
+            with urlopen(req, timeout=8) as response:
+                return response.status, json.load(response)
+        except HTTPError as exc:
+            return exc.code, json.load(exc)
+    # Standalone run without a PostgREST daemon. Pass the same authenticated role and claims.
+    signature = {
+        "icase_telegram_discount_managers": ":'s'::uuid",
+        "icase_telegram_approval_status": ":'req'::uuid",
+        "icase_request_telegram_discount": ":'s'::uuid,:'manager'::uuid,:'req'::uuid,:'body'::jsonb,nullif(:'customer','')::uuid",
+    }.get(name)
+    if signature is None:
+        signature = ":'s'::uuid,:'op',:'body'::jsonb" + (",:'req'::uuid" if args.get("p_request") else "")
+    try:
+        output = sql(f"""BEGIN; SET LOCAL ROLE authenticated;
+            SELECT set_config('request.jwt.claims',:'claims',true);
+            SELECT coalesce(to_jsonb(public.{name}({signature})), 'null'::jsonb); COMMIT;""", claims=json.dumps(claims),
+                     s=args.get("p_store",""), op=args.get("p_action",args.get("p_view","")), body=json.dumps(args.get("p",args.get("p_line"))),
+                     req=args.get("p_request",""),manager=args.get("p_manager",""),customer=args.get("p_customer") or "")
+        return 200, json.loads(output.splitlines()[-1])
+    except ValueError as exc:
+        return 400, {"message": str(exc)}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def exercise(page, site):
+    errors, issued = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.set_default_timeout(6500)
+    boot = f"""
+      Object.assign(App.me,{{id:'{actor}',name:'Сотрудник',role:'owner',pointId:'{POINT}'}});
+      App.S.points=[{{id:'{POINT}',name:'ТЦ Союз',active:true}}];
+      App.reload=async()=>{{}}; App.showApp();App.pickWs();App.station.initialize().then(()=>App.route());
+    """
+
+    def route(request):
+        url = urlparse(request.request.url)
+        if url.hostname == "127.0.0.1":
+            if url.path == "/js/app.js":
+                return request.fulfill(content_type="application/javascript", body=boot)
+            if url.path == "/js/config.js":
+                return request.fulfill(content_type="application/javascript",
+                    body=f'window.ICASE_CONFIG={{supabaseUrl:"{site}",supabaseKey:"public-test-key"}};')
+            if url.path.startswith("/rest/v1/rpc/"):
+                args = request.request.post_data_json
+                status, result = rpc(url.path.rsplit("/", 1)[-1], args)
+                if status >= 400:
+                    print("RPC", args.get("p_action",args.get("p_view")), result, flush=True)
+                if args.get("p_action") == "checkout" and status == 200:
+                    issued.append(args["p_request"])
+                    if len(issued) == 1:
+                        status, result = 503, {"message": "Потеряно подтверждение"}
+                return request.fulfill(status=status, json=result)
+            if url.path.startswith("/storage/v1/object/icase-workflow-evidence/"):
+                key = url.path.split("/icase-workflow-evidence/")[1]
+                assert request.request.post_data_buffer
+                allowed = sql("""SELECT set_config('request.jwt.claims',:'claims',false);
+                            SELECT public.icase_evidence_upload_allowed(:'key');""", claims=json.dumps(claims), key=key)
+                assert allowed.splitlines()[-1]=="t"
+                sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);
+                    INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'actor'); COMMIT;""",
+                    key=key, actor=actor, claims=json.dumps(claims))
+                return request.fulfill(json={"Key":key})
+            return request.continue_()
+        return request.abort()
+
+    page.route("**/*",route)
+    page.goto(site+"/?ws=inventory&workstation=1#receive")
+    search=page.locator("#wfReceiveSearch")
+    search.fill("2100000099100")
+    search.press("Enter")
+    form=page.locator("#wfNewVariant")
+    expect(form.locator("[name=barcode]")).to_have_value("2100000099100")
+    form.locator("[name=name]").fill("Стекло стенда")
+    form.locator("[name=category]").fill("Аксессуары/Стёкла")
+    form.locator("[name=price]").fill("990")
+    form.locator("button[type=submit]").click()
+    line=page.locator("#wfReceivingLine")
+    line.locator("[name=qty]").fill("2")
+    line.locator("[name=unitAmount]").fill("100")
+    line.locator("[type=submit]").click()
+    details=page.locator("#wfInvoiceDetails")
+    expect(details.locator("[name=invoice]")).to_be_hidden()
+    details.locator("summary").click()
+    details.locator("[name=comment]").fill("Проверка накладной")
+    page.locator("#wfReceivePost [type=submit]").click()
+    expect(page.locator("#modal")).to_contain_text("Партия принята")
+    page.locator("#modal [data-act=wfBatchLabels]").click()
+    expect(page.get_by_text("Выбрать принтер и печатать",exact=True).first).to_be_visible()
+    page.locator("[data-prv=close]").click()
+    if page.locator("#scrim").is_visible():
+        page.locator("#modal [data-act=close]").first.click()
+    # Navigate using the same hash router as the application links.
+    def navigate(view):
+        page.evaluate("(v)=>location.hash=v",view)
+        page.wait_for_function("(v)=>App.ui.view===v",arg=view)
+    page.locator("[data-act=wfReceiveScan]").click()
+    code = "356938035643809"
+    finder = page.locator("#wfModelFind")
+    expect(finder.locator("input[readonly]")).to_have_value(code,timeout=15000)
+    finder.locator("[name=model]").fill("Телефон")
+    finder.locator("[type=submit]").click()
+    page.locator("#wfModelResults button").click()
+    expect(page.locator("#wfReceiveCode")).to_have_value(code)
+    page.locator("#wfReceivingLine [name=unitAmount]").fill("8000")
+    page.locator("#wfReceivingLine [name=unitRetail]").fill("15999.50")
+    page.locator("#wfReceivingLine [type=submit]").click()
+    page.locator("#wfReceivePost [type=submit]").click()
+    expect(page.locator("#modal")).to_contain_text("Партия принята")
+    page.locator("#modal [data-act=wfBatchLabels]").click()
+    expect(page.frame_locator("#prv iframe").locator(".tag").first).to_contain_text("15 999,5")
+    export_thermal_sample(page, "icase-label-58x40mm.pdf", "58mm", "40mm")
+    page.locator("[data-prv=close]").click()
+    if page.locator("#scrim").is_visible():
+        page.locator("#modal [data-act=close]").first.click()
+    navigate("pos")
+    page.locator("[data-act=wfShift]:visible").click()
+    page.locator("#modal button[type=submit]").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    scan=page.locator("#wfScan")
+    scan.fill("2100000099100")
+    scan.press("Enter")
+    expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    scan.fill("Р-1038")
+    scan.press("Enter")
+    expect(page.locator(".wf-cart")).to_contain_text("1038")
+    page.locator("[data-act=wfTrade]").click()
+    form=page.locator("#wfTradeForm")
+    form.locator("[name=variant]").select_option(phone)
+    form.locator("[name=code]").fill("490154203237518")
+    form.locator("[name=battery]").fill("92")
+    form.locator("[name=kit]").fill("Коробка")
+    for check in form.locator("[type=checkbox]").all():
+        check.check()
+    for select in form.locator("select:not([name=variant])").all():
+        select.select_option("ok")
+    for file in form.locator("[type=file]").all():
+        pdf = file.get_attribute("name")=="contract"
+        file.set_input_files({"name":"fixture.pdf" if pdf else "fixture.jpg",
+                              "mimeType":"application/pdf" if pdf else "image/jpeg",
+                              "buffer":b"%PDF-1.7\n" if pdf else bytes.fromhex("ffd8ffe000104a4649460001ffd9")})
+    form.locator("button[type=submit]").click()
+    expect(page.locator(".wf-cart")).to_contain_text("Выкуп")
+    page.keyboard.press("F4")
+    expect(page.locator("#wfClientForm")).to_be_visible()
+    page.locator("#modal [data-act=close]").first.click()
+    page.keyboard.press("F10")
+    expect(page.locator("#wfTender [name=SBP]")).to_be_visible()
+    expect(page.locator("#wfTender [name=CASH]")).to_have_count(0)
+    page.locator("#modal [data-act=close]").first.click()
+    assert sql("""SELECT count(*) FROM icase_next."StockDocument" WHERE "storeId"=:'point' AND reason='Проверка накладной'""",point=POINT)=="1"
+    page.keyboard.press("F8")
+    page.locator("#wfTender [type=submit]").click()
+    expect(page.locator("[data-act=wfRetryReceipt]")).to_be_visible()
+    page.reload()
+    page.locator("[data-act=wfRetryReceipt]:visible").click()
+    expect(page.locator("#modal")).to_contain_text("Чек проведён")
+    assert len(issued)==2 and issued[0]==issued[1]
+    page.locator("[data-act=wfPrintReceipt]").click()
+    expect(page.get_by_text("Выбрать принтер и печатать",exact=True).first).to_be_visible()
+    expect(page.frame_locator("#prv iframe").locator("h1")).to_have_text("ТЦ Союз — стенд")
+    export_thermal_sample(page, "icase-receipt-80mm.pdf", "80mm")
+    page.locator("[data-prv=close]").click()
+    if page.locator("#scrim").is_visible():
+        page.locator("#modal [data-act=close]").first.click()
+    state=sql("""SET search_path=icase_next,pg_catalog;
+      SELECT json_build_array((SELECT count(*) FROM "Receipt" WHERE "storeId"=:'s'),(SELECT total FROM "Receipt" WHERE "storeId"=:'s'),
+        (SELECT status FROM "RepairOrder" WHERE number='Р-1038'),(SELECT sum(remaining) FROM "BatchStock" WHERE "variantId"=(SELECT id FROM "ModelVariant" WHERE barcode='2100000099100')),
+        (SELECT state FROM "ProductSerialItem" WHERE id=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='490154203237518')),
+        (SELECT sum(le.amount) FROM "LedgerEntry" le JOIN "Wallet" w ON w.id=le."walletId" WHERE w."storeId"=:'s'));""",s=POINT)
+    assert json.loads(state)==[1,-7510,"DELIVERED",1,"QUARANTINE",-7510],state
+    for width in (360,767,768,1199,1200,1440):
+        page.set_viewport_size({"width":width,"height":850})
+        for view in ("stock","repairs","receive","sales","dashboard","pos"):
+            navigate(view)
+            page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
+            assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,view)
+            if view=="pos":
+                assert page.locator(".wf-steps").is_visible()==(width<768)
+                if width>=1200:
+                    assert page.locator(".wf-cart").bounding_box()["x"]>page.locator(".wf-catalog").bounding_box()["x"]
+                if width<768:
+                    for step in ("cart","pay","catalog"):
+                        page.locator(f'[data-act=wfStep][data-id={step}]').click()
+                        expect(page.locator(".wf-pos")).to_have_attribute("data-step",step)
+    page.set_viewport_size({"width":360,"height":800})
+    navigate("stock")
+    page.locator("[data-act=wfStockFilters]").click()
+    modal=page.locator("#modal")
+    bounds=modal.bounding_box()
+    assert bounds["x"]>=0 and bounds["x"]+bounds["width"]<=361
+    modal.locator("[name=tracking]").select_option("BATCH_FIFO")
+    modal.locator("[name=category]").select_option("Аксессуары/Стёкла")
+    modal.locator("button[type=submit]").click()
+    expect(page.locator(".wf-stock-row")).to_have_count(1)
+    page.locator("[data-act=wfStockMode][data-id=folders]").click()
+    page.get_by_role("button",name="Аксессуары",exact=True).click()
+    page.get_by_role("button",name="Стёкла",exact=True).click()
+    page.get_by_role("button",name="Товары категории").click()
+    product=page.locator("[data-act=wfProduct]").filter(has_text="Стекло стенда")
+    product.click()
+    page.locator("[data-act=wfCount]").click()
+    modal.locator("[name=quantity]").fill("3")
+    modal.locator("[name=unitCost]").fill("110")
+    modal.locator("[name=reason]").fill("Пересчёт полки")
+    modal.locator("[type=submit]").click()
+    expect(product).to_contain_text("3 шт.")
+    product.click()
+    page.locator("[data-act=wfWriteOff]").click()
+    modal.locator("[name=quantity]").fill("1")
+    modal.locator("[name=reason]").fill("Скол")
+    modal.locator("[type=submit]").click()
+    expect(product).to_contain_text("2 шт.")
+    product.click()
+    page.locator("[data-act=wfPrintProduct]").click()
+    modal.locator("[name=template]").select_option("unit58")
+    modal.locator("[name=copies]").fill("2")
+    modal.locator("[type=submit]").click()
+    tags=page.frame_locator("#prv iframe").locator(".tag")
+    expect(tags).to_have_count(2)
+    assert abs(tags.first.bounding_box()["width"]-58*96/25.4)<1
+    page.locator("[data-prv=close]").click()
+    modal.locator("[data-act=close]").first.click()
+    page.locator("[data-act=wfStockFilters]").click()
+    modal.locator("[data-act=wfFilterReset]").click()
+    modal.locator("[type=submit]").click()
+    page.locator("[data-act=wfExpand]").filter(has_text="Телефон").click()
+    page.locator("[data-act=wfUnitDetail]").filter(has_text="356938035643809").click()
+    expect(modal).to_contain_text("Приёмка")
+    modal.locator("[data-act=close]").first.click()
+    navigate("pos")
+    menu=page.locator("#top-acts details.moreacts summary")
+    menu.click()
+    popup=page.locator("body > .act-portal")
+    expect(popup).to_be_visible()
+    bounds=popup.bounding_box()
+    assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    assert not errors, errors
+    finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
+    assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
+    page.set_viewport_size({"width":1440,"height":900})
+    scan.fill("356938035643809")
+    scan.press("Enter")
+    expect(page.locator(".wf-cart")).to_contain_text("15 999,5")
+    manager=str(uuid.uuid4())
+    sql("""SET search_path=icase_next,pg_catalog;
+      INSERT INTO "User"(id,name) VALUES(:'manager','Управляющий стенда');
+      INSERT INTO "StoreRole" VALUES(:'manager',:'point','MANAGER');
+      INSERT INTO "TelegramApprover"("userId","telegramUserId") VALUES(:'manager','123456777');""",
+        manager=manager,point=POINT)
+    page.locator(".wf-line-name").click()
+    page.locator("#wfLineForm [name=discount]").fill("2000")
+    page.locator("#wfLineForm [type=submit]").click()
+    page.locator(".wf-line-name").click()
+    page.locator("[data-act=wfRequestDiscount]").click()
+    expect(page.locator("#wfDiscountApproval")).to_contain_text("Управляющий стенда")
+    page.locator("#wfDiscountApproval [type=submit]").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    page.keyboard.press("F8")
+    page.locator("#wfTender [type=submit]").click()
+    expect(page.locator("#wfTender [data-error]")).to_contain_text("Дождитесь согласования скидки")
+    page.locator("#modal [data-act=close]").first.click()
+    notification=json.loads(sql("SELECT public.bot_workflow_approval_claim()"))
+    assert notification["chatId"]=="123456777" and notification["summary"]["discountRub"]==2000
+    assert sql("SELECT public.bot_workflow_approval_finish(:'id',:'attempt','SENT')",id=notification["id"],attempt=notification["attempt"])=="t"
+    assert sql("SELECT public.bot_workflow_approval_decide(:'id','123456777',true)",id=notification["id"])=="approved"
+    page.keyboard.press("F8")
+    page.locator("#wfTender [type=submit]").click()
+    expect(page.locator("#modal")).to_contain_text("Чек проведён")
+    assert sql("""SET search_path=icase_next,pg_catalog;
+        SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="13999.50"
+    legacy_receiving(page, site)
+    check_access()
+    print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
+
+
+def legacy_receiving(page, site):
+    # The old shared local draft can only be recovered at its own warehouse.
+    other=str(uuid.uuid4())
+    first_wh,second_wh=[str(uuid.uuid4()) for _ in range(2)]
+    setup=f"""
+        Object.assign(App.me,{{id:'{actor}',name:'Сотрудник',role:'owner',pointId:'{POINT}'}});
+        App.S.points=[{{id:'{POINT}',name:'ТЦ Союз',cashWh:'{first_wh}'}},{{id:'{other}',name:'Тестовая точка',cashWh:'{second_wh}'}}];
+        App.S.warehouses=[{{id:'{first_wh}',name:'Зал',pointId:'{POINT}'}},{{id:'{second_wh}',name:'Тестовый зал',pointId:'{other}'}}];
+        App.S.products=[{{id:'glass',name:'Стекло черновика',price:100,active:true}}];
+        App.ui.pointId=localStorage.getItem('icase_point')||'{POINT}';
+        App.api.rcvDrafts=async()=>[];App.reload=async()=>{{}};App.showApp();App.pickWs();App.route();
+    """
+    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=setup))
+    page.evaluate("""wh=>localStorage.setItem("icase_recv",JSON.stringify({wh,invoice:"Из прежнего черновика",
+        lines:[{productId:"glass",qty:1,cost:50,units:[]}]}))""",second_wh)
+    page.set_viewport_size({"width":1440,"height":900})
+    page.goto(site+"/?classic=1&ws=pos#receive")
+    expect(page.locator("#rcvWh")).to_have_value(first_wh)
+    expect(page.locator("#rcvInv")).to_have_value("")
+    expect(page.locator('[data-act=restoreLocalReceipt]')).to_have_count(0)
+    page.locator("#rcvInv").fill("Накладная основного зала")
+    page.locator("#rcvInv").press("Tab")
+    page.locator("#pointSel").select_option(other)
+    page.locator('[data-act=restoreLocalReceipt]').click()
+    expect(page.locator("#rcvWh")).to_have_value(second_wh)
+    expect(page.locator("#rcvInv")).to_have_value("Из прежнего черновика")
+    page.locator("#pointSel").select_option(POINT)
+    expect(page.locator("#rcvWh")).to_have_value(first_wh)
+    expect(page.locator("#rcvInv")).to_have_value("Накладная основного зала")
+    page.locator("[data-act=rcvNewItem]").click()
+    expect(page.locator("#niName")).to_have_value("")
+
+
+def check_access():
+    worker=str(uuid.uuid4())
+    old=claims["sub"]
+    try:
+        sql("""SET search_path=icase_next,pg_catalog;
+             INSERT INTO "User"(id,name) VALUES(:'id','Товаровед');
+             INSERT INTO "StoreRole" VALUES(:'id',:'s','STOREKEEPER');""",id=worker,s=POINT)
+        claims["sub"]=worker
+        def read(view,params):
+            return rpc("icase_workspace",{"p_store":POINT,"p_view":view,"p":params})
+        def command(action,params):
+            return rpc("icase_workspace_command",{"p_store":POINT,"p_action":action,"p":params,"p_request":str(uuid.uuid4())})
+        assert read("registeredCode",{"q":"356938035643809"})==(200,True)
+        assert read("finance",{})[0]>=400
+        assert command("shift_open",{})[0]>=400
+        claims["sub"]=old
+        seller=str(uuid.uuid4())
+        sql("""CREATE TABLE public.settings(id integer PRIMARY KEY,approvals jsonb);
+            INSERT INTO public.settings VALUES(1,'{"sellerReceive":true,"productCreate":true}');
+            SET search_path=icase_next,pg_catalog;
+            INSERT INTO "User"(id,name) VALUES(:'id','Продавец');
+            INSERT INTO "StoreRole" VALUES(:'id',:'s','SELLER');""",id=seller,s=POINT)
+        claims["sub"]=seller
+        assert read("context",{})[1]["receiving"]=="seller"
+        item=command("variant_create",{"name":"Новый кабель продавца","price":200,"tracking":"BATCH_FIFO"})[1]["id"]
+        assert read("catalog",{"id":item})[1][0]["awaitingApproval"] is True
+        doc=command("seller_receive",{"destination":"SHOWROOM","lines":[{"variantId":item,"qty":1,"unitAmount":999}]})
+        assert doc[0]==200 and set(doc[1])=={"documentId"},doc
+        assert read("receivingDefaults",{"id":item})[1]["cost"] is None
+        assert read("receivedCosts",{"id":doc[1]["documentId"]})[0]>=400
+        wallet=read("context",{})[1]["wallets"][0]["id"]
+        sale={"lines":[{"kind":"SALE_ITEM","qty":1,"variantId":item}],"payments":[{"method":"CASH","walletId":wallet,"amount":200}]}
+        assert command("checkout",sale)[0]>=400
+        assert command("approve_variant",{"id":item})[0]>=400
+        claims["sub"]=old
+        assert read("receivedCosts",{"id":doc[1]["documentId"]})[1][0]["cost"]==0
+        tasks=read("tasks",{})[1]
+        task=next(t for t in tasks if t["detail"].get("documentId")==doc[1]["documentId"])
+        assert command("task_close",{"id":task["id"]})[0]==200
+        assert command("approve_variant",{"id":item})[0]==200
+        claims["sub"]=seller
+        request={"p_store":POINT,"p_action":"checkout","p":sale,"p_request":str(uuid.uuid4())}
+        posted=rpc("icase_workspace_command",request)
+        assert posted[0]==200,posted
+        sql("""UPDATE public.settings SET approvals='{"sellerReceive":false}' WHERE id=1""")
+        assert read("context",{})[1]["receiving"]=="none"
+        assert command("seller_receive",{"lines":[]})[0]>=400
+        claims["sub"]=old
+        glass=read("catalog",{"q":"2100000099100"})[1][0]["id"]
+        assert command("write_off",{"variantId":glass,"expected":100,"quantity":1,"reason":"Проверка конфликта"})[0]>=400
+        assert read("countBalance",{"id":glass})[1]["quantity"]==2
+        assert command("set_price",{"variantId":glass,"expected":990,"price":1050,"reason":"Переоценка"})[0]==200
+        assert command("set_price",{"variantId":glass,"expected":990,"price":1000,"reason":"Старая карточка"})[0]>=400
+        assert command("checkout",{"lines":[{"kind":"SALE_ITEM","qty":1,"variantId":glass,"expectedPriceRub":990}],
+                    "payments":[{"method":"CASH","walletId":wallet,"amount":990}]})[0]>=400
+        sql("""UPDATE icase_next."Store" SET "workflowUiEnabled"=false WHERE id=:'s'""",s=POINT)
+        assert command("shift_close",{})[0]>=400
+        assert read("context",{})[1]["enabled"] is False
+        assert rpc("icase_workspace_command",request)[0]>=400
+        claims["sub"]=seller
+        assert rpc("icase_workspace_command",request)==posted
+        assert rpc("icase_workspace_command",{**request,"p":{}})[0]>=400
+        claims["sub"]=old
+        key="/".join([POINT,client,old,str(uuid.uuid4())+".jpg"])
+        try:
+            sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);
+                INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'id'); COMMIT;""",
+                claims=json.dumps(claims),key=key,id=old)
+        except ValueError as error:
+            assert "row-level security" in str(error)
+        else:
+            raise AssertionError("Evidence upload should be refused while the store is disabled")
+    finally:
+        claims["sub"]=old
+
+
+def export_thermal_sample(page, name, width, height=None):
+    destination = os.getenv("TEST_THERMAL_OUTPUT")
+    if not destination:
+        return
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=True)
+    html = page.locator("#prv iframe").evaluate(
+        "frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML"
+    )
+    preview = page.context.browser.new_page(service_workers="block")
+    try:
+        preview.set_content(html, wait_until="load")
+        preview.emulate_media(media="print")
+        if height is None:
+            body_height = preview.locator("body").evaluate("body => Math.ceil(body.getBoundingClientRect().height)")
+            height = f"{body_height + 2}px"
+        preview.pdf(path=str(output / name), width=width, height=height, print_background=True,
+                    prefer_css_page_size=True)
+    finally:
+        preview.close()
+
+
+def camera_fixture(directory):
+    # Encode a real QR label and let Chromium present its pixels as a camera.
+    code = """const q=require('./js/vendor/qrcode.js')(0,'M');
+    q.addData('356938035643809'); q.make(); const n=q.getModuleCount();
+    console.log(JSON.stringify(Array.from({length:n},(_,y)=>Array.from({length:n},(_,x)=>q.isDark(y,x)))));"""
+    qr=json.loads(subprocess.check_output(["node","-e",code],cwd=ROOT))
+    width,height,scale=640,480,10
+    luminance=bytearray([235])*width*height
+    for y,row in enumerate(qr):
+        for x,dark in enumerate(row):
+            if dark:
+                left=(width-len(row)*scale)//2+x*scale
+                top=(height-len(qr)*scale)//2+y*scale
+                for line in range(top,top+scale):
+                    start=line*width+left
+                    luminance[start:start+scale]=bytes([16])*scale
+    path=Path(directory)/"label.y4m"
+    frame=b"FRAME\n"+luminance+bytes([128])*(width*height//2)
+    path.write_bytes(b"YUV4MPEG2 W640 H480 F10:1 Ip A1:1 C420jpeg\n"+frame*3)
+    return path
+
+
+if __name__=="__main__":
+    seed()
+    handler=functools.partial(Handler,directory=str(ROOT))
+    with ThreadingHTTPServer(("127.0.0.1",0),handler) as httpd, sync_playwright() as playwright, tempfile.TemporaryDirectory() as directory:
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        browser=playwright.chromium.launch(executable_path=os.getenv("TEST_CHROME") or shutil.which("google-chrome"),
+                                          args=["--no-sandbox","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",f"--use-file-for-fake-video-capture={camera_fixture(directory)}"])
+        try:
+            exercise(browser.new_page(viewport={"width":1440,"height":900},service_workers="block"),f"http://127.0.0.1:{httpd.server_port}")
+        finally:
+            browser.close()
+            httpd.shutdown()

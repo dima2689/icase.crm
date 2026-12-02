@@ -15,7 +15,7 @@ secret = os.environ["PGRST_JWT_SECRET"].encode()
 actor, store, variant, model = [str(uuid.uuid4()) for _ in range(4)]
 subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", db, "-c", f"""
 SET search_path=icase_next,pg_catalog;
-INSERT INTO "Store"(id,name) VALUES('{store}','QA HTTP {store}');
+INSERT INTO "Store"(id,name,"isTest") VALUES('{store}','QA HTTP {store}',true);
 INSERT INTO "User"(id,name) VALUES('{actor}','QA HTTP');
 INSERT INTO "StoreRole" VALUES('{actor}','{store}','MANAGER');
 INSERT INTO "ProductModel"(id,name,tracking) VALUES('{model}','QA HTTP','BATCH_FIFO');

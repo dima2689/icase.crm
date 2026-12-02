@@ -1,0 +1,99 @@
+BEGIN;
+SET LOCAL search_path=icase_next,pg_catalog;
+SET LOCAL plpgsql.check_asserts=on;
+DO $test$
+DECLARE s uuid; a uuid:=gen_random_uuid(); seller uuid:=gen_random_uuid(); req uuid:=gen_random_uuid();
+ m1 uuid; m2 uuid; b uuid; v uuid; o uuid; o2 uuid; cid uuid; wallet uuid; cash uuid; t uuid; rtask uuid;
+ advance_doc uuid; refund_doc uuid; serial uuid; payload jsonb; result jsonb; saved jsonb; before_moves int;
+ report jsonb:='{"externalId":"957201","operation":"observe_payment","kind":"payment_reported","currency":"RUB",
+ "total":"300.00","paidAtUtc":"2026-12-02T08:11:00Z","refundCount":0}';
+BEGIN
+ INSERT INTO "Store"(name,"workflowUiEnabled") VALUES('Витрина теста возврата онлайн-аванса',true) RETURNING id INTO s;
+ INSERT INTO "User"(id,name) VALUES(a,'Управляющий'),(seller,'Кассир');
+ INSERT INTO "StoreRole" VALUES(a,s,'MANAGER'),(seller,s,'SELLER');
+ INSERT INTO "CashShift"("storeId","openedBy") VALUES(s,seller);
+ INSERT INTO "Wallet"("storeId",name,kind) VALUES(s,'Онлайн-клиринг тест','ACQUIRING') RETURNING id INTO wallet;
+ -- The isolated PostgreSQL runner has no Vault extension; emulate its configured read view.
+ IF to_regclass('vault.decrypted_secrets') IS NULL THEN
+  CREATE SCHEMA IF NOT EXISTS vault;
+  CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+  INSERT INTO vault.decrypted_secrets VALUES('icase_workflow_woo_online_wallet',wallet::text);
+ END IF;
+ INSERT INTO "Wallet"("storeId",name,kind) VALUES(s,'Касса тест','KKT_CASH') RETURNING id INTO cash;
+ INSERT INTO "ProductModel"(name,tracking) VALUES('Аксессуар возврата','BATCH_FIFO') RETURNING id INTO m1;
+ INSERT INTO "ProductModel"(name,tracking) VALUES('Устройство возврата','SERIALIZED') RETURNING id INTO m2;
+ INSERT INTO "ModelVariant"("modelId",name,sku,"retailPrice") VALUES(m1,'Аксессуар','WEB-REFUND-BATCH',100) RETURNING id INTO b;
+ INSERT INTO "ModelVariant"("modelId",name,sku,"retailPrice") VALUES(m2,'Устройство','WEB-REFUND-SERIAL',200) RETURNING id INTO v;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+ PERFORM wf_receive(s,jsonb_build_object('lines',jsonb_build_array(
+   jsonb_build_object('variantId',b,'qty',3,'unitAmount',30,'currency','RUB','rate',1),
+   jsonb_build_object('variantId',v,'qty',1,'unitAmount',50,'currency','RUB','rate',1,'code','WEB-REFUND-SN','condition','NEW'))));
+ SELECT "serialId" INTO STRICT serial FROM "SerialIdentifier" WHERE value='WEB-REFUND-SN';
+ payload:='{"externalId":"957201","operation":"reserve","name":"Покупатель теста","phone":"+79000001713","items":[
+  {"sku":"WEB-REFUND-BATCH","quantity":1,"unitPriceRub":"100.00"},{"sku":"WEB-REFUND-SERIAL","quantity":1,"unitPriceRub":"200.00"}]}';
+ o:=(wf_woo_receive(s,a,payload)->>'orderId')::uuid;
+ PERFORM wf_woo_receive(s,a,report);
+ SELECT id INTO STRICT t FROM "WorkflowTask" WHERE "storeId"=s AND key='woo-payment-payment_reported-957201';
+ advance_doc:=(wf_woo_confirm(s,t,gen_random_uuid(),'PAY-957201',wallet)->>'receiptId')::uuid;
+ PERFORM wf_woo_receive(s,a,report||'{"kind":"refund_reported","refundCount":1}'::jsonb);
+ SELECT id INTO STRICT rtask FROM "WorkflowTask" WHERE "storeId"=s AND key='woo-payment-refund_reported-957201';
+ SELECT count(*) INTO before_moves FROM "StockMovement" WHERE "variantId" IN (b,v);
+ BEGIN
+  PERFORM public.icase_woo_refund_advance(s,rtask,req,'REFUND-957201',200);
+  RAISE EXCEPTION 'Accepted partial refund';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',seller,'aal','aal2')::text,true);
+ BEGIN
+  PERFORM public.icase_woo_refund_advance(s,rtask,req,'REFUND-957201',300);
+  RAISE EXCEPTION 'Accepted unauthorized seller';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+ saved:=public.icase_woo_refund_advance(s,rtask,req,'REFUND-957201',300);
+ refund_doc:=(saved->>'receiptId')::uuid;
+ ASSERT refund_doc IS NOT NULL AND saved->>'state'='CANCELLED';
+ ASSERT public.icase_woo_refund_advance(s,rtask,req,'REFUND-957201',300.00)=saved;
+ BEGIN
+  PERFORM public.icase_woo_refund_advance(s,rtask,gen_random_uuid(),'OTHER-957201',300);
+  RAISE EXCEPTION 'Second refund accepted';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ ASSERT (SELECT count(*)=1 FROM "WooAdvanceRefund" WHERE "orderId"=o);
+ ASSERT (SELECT "usedBy"=refund_doc FROM "Advance" WHERE "orderId"=o);
+ ASSERT (SELECT state='CANCELLED' FROM "CustomerOrder" WHERE id=o);
+ ASSERT (SELECT state='IN_STOCK_NEW' AND "warehouseId"=wf_wh(s,'SHOWROOM') FROM "ProductSerialItem" WHERE id=serial);
+ ASSERT NOT EXISTS(SELECT FROM "SerialReservation" WHERE "orderId"=o);
+ ASSERT NOT EXISTS(SELECT FROM "OrderBatchHold" WHERE "variantId"=b);
+ ASSERT (SELECT sum(remaining)=3 FROM "BatchStock" WHERE "variantId"=b);
+ ASSERT (SELECT count(*)=before_moves FROM "StockMovement" WHERE "variantId" IN (b,v));
+ ASSERT (SELECT count(*)=2 AND sum("amountRub")=0 FROM "LedgerEntry" WHERE "walletId"=wallet);
+ ASSERT NOT EXISTS(SELECT FROM "LedgerEntry" WHERE "walletId"=cash);
+ ASSERT (SELECT "reversesId"=advance_doc AND kind='RETURN' AND state='POSTED' AND total=-300 FROM "Receipt" WHERE id=refund_doc);
+ ASSERT (SELECT kind='PREPAYMENT' AND "netRub"=-300 FROM "ReceiptItem" WHERE "receiptId"=refund_doc);
+ ASSERT NOT EXISTS(SELECT FROM "FinancialTransaction" WHERE "receiptId"=refund_doc AND kind IN ('REVENUE','REFUND'));
+ ASSERT (SELECT "closedAt" IS NOT NULL FROM "WorkflowTask" WHERE id=rtask);
+ ASSERT wf_woo_status(s,'957201')->>'fulfillment'='cancelled';
+
+ -- A delivered order must remain outside the advance-only refund path.
+ payload:=jsonb_set(payload||'{"externalId":"957202"}'::jsonb,'{items}',(payload->'items')-1);
+ o2:=(wf_woo_receive(s,a,payload)->>'orderId')::uuid;
+ SELECT "customerId" INTO STRICT cid FROM "CustomerOrder" WHERE id=o2;
+ report:=report||'{"externalId":"957202","total":"100.00"}'::jsonb;
+ PERFORM wf_woo_receive(s,a,report);
+ SELECT id INTO STRICT t FROM "WorkflowTask" WHERE "storeId"=s AND key='woo-payment-payment_reported-957202';
+ PERFORM wf_woo_confirm(s,t,gen_random_uuid(),'PAY-957202',wallet);
+ result:=public.icase_workflow(s,'checkout',jsonb_build_object('customerId',cid,'lines',jsonb_build_array(
+  jsonb_build_object('kind','SITE_ORDER_COMPLETE','orderId',o2)),'payments','[]'::jsonb),gen_random_uuid());
+ ASSERT (result->>'totalRub')::numeric=0;
+ PERFORM wf_woo_receive(s,a,report||'{"kind":"refund_reported","refundCount":1}'::jsonb);
+ SELECT id INTO STRICT rtask FROM "WorkflowTask" WHERE "storeId"=s AND key='woo-payment-refund_reported-957202';
+ BEGIN
+  PERFORM public.icase_woo_refund_advance(s,rtask,gen_random_uuid(),'REFUND-957202',100);
+  RAISE EXCEPTION 'Advance refund accepted on delivered order';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ ASSERT (SELECT state='COMPLETED' FROM "CustomerOrder" WHERE id=o2);
+ ASSERT NOT has_function_privilege('anon','public.icase_woo_refund_advance(uuid,uuid,uuid,text,numeric)','EXECUTE');
+END $test$;
+ROLLBACK;

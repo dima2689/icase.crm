@@ -18,7 +18,12 @@ STAMP=$(date +%Y%m%d-%H%M%S); NAME="icase-$STAMP-$TAG"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; mkdir "$W/$NAME"; D="$W/$NAME"
 
 log "дамп базы"
-docker exec supabase-db pg_dump -U supabase_admin -d postgres -Fc -n public > "$D/public.dump"
+SCHEMAS=(-n public)
+if [ -n "$(psql_admin -qAt -c "select to_regnamespace('icase_next')")" ]; then
+  SCHEMAS+=(-n icase_next)
+  touch "$D/workflow-schema"
+fi
+docker exec supabase-db pg_dump -U supabase_admin -d postgres -Fc "${SCHEMAS[@]}" > "$D/public.dump"
 docker exec supabase-db pg_dump -U supabase_admin -d postgres -Fc --data-only \
   -t auth.users -t auth.identities -t auth.mfa_factors -t storage.buckets -t storage.objects -t vault.secrets > "$D/sys.dump"
 docker exec supabase-db sh -c 'cat /etc/postgresql-custom/pgsodium_root.key 2>/dev/null' > "$D/pgsodium_root.key" || true

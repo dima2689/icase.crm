@@ -99,6 +99,7 @@ model Customer {
 }
 
 model CustomerOrder {
+  WooPaymentConfirmation WooPaymentConfirmation?
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   number            String              @unique
   storeId           String              @db.Uuid
@@ -111,6 +112,8 @@ model CustomerOrder {
   OrderLine         OrderLine[]
   ReceiptItem       ReceiptItem[]
   SerialReservation SerialReservation[]
+
+  WooOrderLink       WooOrderLink?
 
   @@index([storeId, state], map: "order_in_store")
 }
@@ -175,6 +178,7 @@ model LedgerEntry {
 
 /// Конкретная конфигурация товара для поиска по штрихкоду и артикулу.
 model ModelVariant {
+  awaitingApproval Boolean @default(false)
   id                                                                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   modelId                                                           String              @db.Uuid
   name                                                              String
@@ -249,6 +253,7 @@ model ProductModel {
 
 /// Экземпляр устройства с индивидуальной себестоимостью, состоянием и происхождением.
 model ProductSerialItem {
+  retailPriceRub Decimal? @db.Decimal(16, 2)
   id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   variantId         String             @db.Uuid
   warehouseId       String?            @db.Uuid
@@ -287,6 +292,7 @@ model ProductSerialItem {
 
 /// Заголовок чека. Проведение сверяет сумму строк с распределением оплат.
 model Receipt {
+  WooAdvanceRefund WooAdvanceRefund?
   id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   requestKey           String                 @unique @db.Uuid
   requestHash          String
@@ -522,6 +528,8 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  WooPaymentConfirmation WooPaymentConfirmation[]
+  workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                                               String              @unique
   timeZone                                           String              @default("Europe/Moscow")
@@ -548,6 +556,9 @@ model Store {
   WorkflowEvidence                                   WorkflowEvidence[]
   WorkflowRequest                                    WorkflowRequest[]
   WorkflowTask                                       WorkflowTask[]
+  ZDigestDelivery ZDigestDelivery[]
+  TelegramApprovalRequest TelegramApprovalRequest[]
+  WooPaymentObservation WooPaymentObservation[]
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -637,6 +648,9 @@ model User {
   WorkflowRequest                                     WorkflowRequest[]
 
   @@index([phone], map: "user_phone")
+  TelegramApprover TelegramApprover?
+  TelegramRequested TelegramApprovalRequest[] @relation("TelegramRequested")
+  TelegramAssigned TelegramApprovalRequest[] @relation("TelegramAssigned")
 }
 
 /// Денежный счёт с собственной валютой и назначением.
@@ -657,6 +671,7 @@ model Wallet {
 }
 
 model Advance {
+  WooPaymentConfirmation WooPaymentConfirmation?
   id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId       String?        @db.Uuid
   repairId      String?        @db.Uuid
@@ -767,6 +782,7 @@ model WorkflowApproval {
   usedAt     DateTime? @db.Timestamptz(6)
   User       User      @relation(fields: [approvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Store      Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  TelegramApprovalRequest TelegramApprovalRequest?
 }
 
 model WorkflowEvidence {
@@ -994,4 +1010,94 @@ enum WarehouseKind {
   QUARANTINE_USED
   IN_TRANSIT
   DEFECT_WARRANTY
+}
+
+model ZDigestDelivery {
+  storeId     String    @db.Uuid
+  day         DateTime  @db.Date
+  payload     Json
+  status      String    @default("PENDING")
+  attemptId   String?   @db.Uuid
+  attemptedAt DateTime? @db.Timestamptz(6)
+  retryAt     DateTime  @default(now()) @db.Timestamptz(6)
+  messageId   String?
+  Store       Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([storeId, day])
+  @@index([status, retryAt], map: "z_digest_due")
+}
+
+model TelegramApprover {
+  userId         String @id @db.Uuid
+  telegramUserId String @unique
+  active         Boolean @default(true)
+  User           User @relation(fields:[userId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model TelegramApprovalRequest {
+  id          String @id @db.Uuid
+  storeId     String @db.Uuid
+  requestedBy String @db.Uuid
+  assignedTo  String @db.Uuid
+  purpose     String
+  digest      String
+  expiresAt   DateTime @db.Timestamptz(6)
+  decidedAt   DateTime? @db.Timestamptz(6)
+  accepted    Boolean?
+  approvalId  String? @unique @db.Uuid
+  summary     Json
+  notificationState String @default("PENDING")
+  notifyAfter DateTime @default(now()) @db.Timestamptz(6)
+  notificationAttempt String? @db.Uuid
+  notificationStartedAt DateTime? @db.Timestamptz(6)
+
+  @@index([notificationState, notifyAfter], map: "telegram_approval_notify")
+  Store       Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Requester   User @relation("TelegramRequested",fields:[requestedBy], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Assignee    User @relation("TelegramAssigned",fields:[assignedTo], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Approval    WorkflowApproval? @relation(fields:[approvalId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooOrderLink {
+  externalId    String @id
+  orderId       String? @unique @db.Uuid
+  digest        String?
+  cancelled     Boolean @default(false)
+  CustomerOrder CustomerOrder? @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooPaymentObservation {
+  storeId    String @db.Uuid
+  externalId String
+  digest     String
+  report     Json
+  seenAt     DateTime @default(now()) @db.Timestamptz(6)
+  Store      Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+
+  @@id([storeId, externalId, digest])
+}
+
+model WooPaymentConfirmation {
+  WooAdvanceRefund WooAdvanceRefund[]
+  orderId       String @id @db.Uuid
+  storeId       String @db.Uuid
+  referenceHash String @unique
+  requestId     String @unique @db.Uuid
+  advanceId     String? @unique @db.Uuid
+  confirmedAt   DateTime @default(now()) @db.Timestamptz(6)
+  Store         Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  CustomerOrder CustomerOrder @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+  Advance       Advance? @relation(fields:[advanceId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooAdvanceRefund {
+  orderId                String @db.Uuid
+  referenceHash          String @unique
+  requestId              String @unique @db.Uuid
+  receiptId              String @id @db.Uuid
+  recordedAt             DateTime @default(now()) @db.Timestamptz(6)
+  WooPaymentConfirmation WooPaymentConfirmation @relation(fields:[orderId], references:[orderId], onDelete:NoAction, onUpdate:NoAction)
+  Receipt                Receipt @relation(fields:[receiptId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+
+  @@index([orderId], map: "woo_refund_order")
 }

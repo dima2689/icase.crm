@@ -3,7 +3,12 @@ on:
   pull_request:
     paths:
       - 'prisma/**'
+      - 'js/**'
+      - 'index.html'
+      - 'styles.css'
+      - 'sw.js'
       - '.github/workflows/workflow-engine.yml'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,20 +30,40 @@ jobs:
       DATABASE_URL: postgresql://postgres:local-workflow-test@127.0.0.1:5432/postgres?schema=icase_next
     steps:
       - uses: actions/checkout@v4
+      - name: Extract the database files shipped with the release
+        run: |
+          mkdir -p "$RUNNER_TEMP/icase-pilot"
+          git archive HEAD -- prisma/schema.prisma prisma/migrations prisma/reconcile_point.sql prisma/check_pilot_source.sql prisma/check_pilot_finance.sql | tar -x -C "$RUNNER_TEMP/icase-pilot"
+          test -s "$RUNNER_TEMP/icase-pilot/prisma/reconcile_point.sql"
+          test -s "$RUNNER_TEMP/icase-pilot/prisma/check_pilot_source.sql"
+          test -s "$RUNNER_TEMP/icase-pilot/prisma/check_pilot_finance.sql"
       - name: Configure disposable API roles
         run: |
-          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
+          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
           echo "PGRST_JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Validate, migrate and compare the Prisma model
         run: |
-          npx -y prisma@6.19.0 validate --schema prisma/schema.prisma
-          npx -y prisma@6.19.0 migrate deploy --schema prisma/schema.prisma
-          npx -y prisma@6.19.0 migrate deploy --schema prisma/schema.prisma
-          npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          npx -y prisma@6.19.0 validate --schema "$RUNNER_TEMP/icase-pilot/prisma/schema.prisma"
+          npx -y prisma@6.19.0 migrate deploy --schema "$RUNNER_TEMP/icase-pilot/prisma/schema.prisma"
+          npx -y prisma@6.19.0 migrate deploy --schema "$RUNNER_TEMP/icase-pilot/prisma/schema.prisma"
+          npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$RUNNER_TEMP/icase-pilot/prisma/schema.prisma" --exit-code
       - name: Check accounting and concurrent sales
         run: |
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/guardrails.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/engine.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_z_digest.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_z_delivery.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/telegram_approval.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_orders.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_status.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_web_stock.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_payment_review.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_confirm.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_advance_refund.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_pickup_refund.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_partial_refund.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
           DATABASE_URL="$TEST_PG_URL" python3 prisma/tests/concurrency.py
       - name: Test the authenticated HTTP endpoint
         run: |
@@ -46,3 +71,16 @@ jobs:
             -e PGRST_DB_URI='postgresql://authenticator:local-api@127.0.0.1:5432/postgres' \
             -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon postgrest/postgrest:v12.2.3
           python3 prisma/tests/http_smoke.py
+      - name: Exercise the cashier, receiving camera and thermal previews in Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/workstation-qa"
+          "$RUNNER_TEMP/workstation-qa/bin/pip" install playwright==1.55.0
+          TEST_THERMAL_OUTPUT="$RUNNER_TEMP/thermal-samples" TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
+          "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_reconciliation.py
+      - name: Publish test prints
+        uses: actions/upload-artifact@v4
+        with:
+          name: icase-thermal-test-prints
+          path: ${{ runner.temp }}/thermal-samples/*.pdf
+          if-no-files-found: error
+          retention-days: 30

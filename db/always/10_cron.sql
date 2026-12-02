@@ -19,3 +19,47 @@ select cron.schedule('icase-evotor-pull', '*/10 * * * *', $cron$
   where exists (select 1 from vault.secrets where name = 'icase_evotor_token')
     and exists (select 1 from public.points where evotor_store_id is not null);
 $cron$);
+
+-- Расписание нового учёта восстанавливается вместе со штатными задачами CRM.
+do $restore_workflow_job$
+begin
+  if to_regprocedure('icase_next.wf_tick()') is not null then
+    perform cron.schedule('icase-workflow-maintenance','*/5 * * * *','select icase_next.wf_tick()');
+  end if;
+end
+$restore_workflow_job$;
+
+-- Только для установленного нового учёта и настроенного закрытого канала.
+DO $z_scheduler$
+BEGIN
+  IF to_regprocedure('public.bot_workflow_z_claim()') IS NOT NULL THEN
+    PERFORM cron.schedule('icase-workflow-z-send','*/5 * * * *',$z_job$
+      SELECT net.http_post(
+        url := public.icase_functions_url() || '/workflow-z-send',
+        headers := jsonb_build_object('Content-Type','application/json',
+          'x-cron-token',(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name='icase_site_cron_token')),
+        body := '{}'::jsonb,
+        timeout_milliseconds := 40000)
+      WHERE (SELECT count(DISTINCT name) FROM vault.secrets
+        WHERE name IN ('icase_z_telegram_token','icase_z_telegram_chat_id','icase_site_cron_token'))=3;
+    $z_job$);
+  END IF;
+END
+$z_scheduler$;
+
+-- The approval bot is separate from the store's existing Telegram bot.
+DO $approval_scheduler$
+BEGIN
+  IF to_regprocedure('public.bot_workflow_approval_claim()') IS NOT NULL THEN
+    PERFORM cron.schedule('icase-telegram-approval-notify','* * * * *',$notify$
+      SELECT net.http_post(
+        url := public.icase_functions_url() || '/workflow-telegram-approval/dispatch',
+        headers := jsonb_build_object('Content-Type','application/json',
+          'x-cron-token',(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name='icase_site_cron_token')),
+        body := '{}'::jsonb, timeout_milliseconds := 40000)
+      WHERE (SELECT count(DISTINCT name) FROM vault.secrets WHERE name IN (
+        'icase_site_cron_token','icase_telegram_approval_bot_token','icase_telegram_approval_webhook_secret'))=3;
+    $notify$);
+  END IF;
+END
+$approval_scheduler$;
