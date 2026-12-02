@@ -436,7 +436,7 @@ def export_thermal_sample(page, name, width, height=None):
     html = page.locator("#prv iframe").evaluate(
         "frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML"
     )
-    preview = page.context.new_page()
+    preview = page.context.browser.new_page(service_workers="block")
     try:
         preview.set_content(html, wait_until="load")
         preview.emulate_media(media="print")
