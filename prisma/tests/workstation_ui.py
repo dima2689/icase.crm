@@ -242,7 +242,7 @@ def exercise(page, site):
     expect(finder.locator("[name=q]")).to_be_focused()
     recent=page.locator("#wfReceiptMatches [data-act=wfReceiptFromFinder]")
     expect(recent).to_have_count(1)
-    number=recent.locator("span").evaluate("(node)=>node.firstChild.textContent")
+    number=recent.evaluate("(button)=>button.firstElementChild.firstChild.textContent.trim()")
     finder.locator("[name=q]").fill("NOT-A-RECEIPT")
     finder.get_by_role("button",name="Найти",exact=True).click()
     expect(page.locator("#wfReceiptMatches")).to_contain_text("Чек с таким номером не найден")
