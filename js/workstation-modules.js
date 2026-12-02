@@ -107,6 +107,119 @@
     const toolbar=`<div class="wf-toolbar"><input id="wfStockQ" type="search" placeholder="Название, артикул, штрихкод" aria-label="Поиск по каталогу" value="${esc(stockQ)}">${tabs([["goods","Товары"],["folders","Категории"]],stockMode,"wfStockMode")}<button class="btn wf-icon" data-act="wfStockFilters" aria-label="Фильтры каталога">${App.ico("filter")||"≡"}</button></div>`;
     return `<div class="wf-screen">${toolbar}${stockMode==="folders"?folders():W.content(stockList(),rows=>rows.length?`<div class="wf-stock-list"><div class="wf-stock-head"><span>Товар</span><span>Остаток</span><span>Цена</span></div>${rows.slice(0,50).map(v=>`<div class="wf-stock-row"><button data-act="${v.tracking==="SERIALIZED"?"wfExpand":"wfProduct"}" data-id="${v.id}" ${v.tracking==="SERIALIZED"?'aria-expanded="'+(expand===v.id)+'"':""}><span><b>${v.tracking==="SERIALIZED"?(expand===v.id?"▾ ":"▸ "):""}${esc(v.name)}</b><small>${esc([v.category,v.sku,v.barcode].filter(Boolean).join(" · "))}</small></span><span class="wf-count" data-empty="${v.available===0}">${v.available===null?"Услуга":W.fmt(v.available)+" шт."}</span><strong>${money(v.retailPrice)}</strong></button>${expand===v.id?serialRows(v.id):""}</div>`).join("")}</div>${W.paging(rows,stockPage,"wfStockPage")}`:W.empty("Товары не найдены","wfStockReset","Сбросить фильтры"))}</div>`;
   },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  // Procurement stays in the warehouse contour. All drafts are point-scoped and do not change stock.
+  let purchaseTab="needs",purchaseQ="",purchasePage=0,purchaseDraftPage=0,purchaseStore="";
+  const purchaseWrite=(store,action,p,request)=>{
+    if(W.store()!==store)throw Error("Точка изменилась. Откройте форму заново");
+    return W.call("icase_procurement_command",{p_store:store,p_action:action,p,p_request:request});
+  };
+  function purchaseForm(id,action,body,done){
+    const store=W.store();
+    let request=crypto.randomUUID(),previous="";
+    W.form(document.getElementById(id),async data=>{
+      const p=await body(data),fingerprint=JSON.stringify(p);
+      if(previous&&fingerprint!==previous)request=crypto.randomUUID();
+      previous=fingerprint;
+      const result=await purchaseWrite(store,action,p,request);
+      App.closeModal();W.refresh();done?.(result);
+    });
+  }
+  function parseSupplierPrices(raw){
+    const source=raw.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n");
+    const header=source.split("\n",1)[0],sep=header.includes(";")?";":header.includes("\t")?"\t":",";
+    const rows=[];let row=[],cell="",quoted=false,closed=false;
+    const addCell=()=>{row.push(cell.trim());cell="";closed=false};
+    const addRow=()=>{addCell();if(row.some(Boolean))rows.push(row);row=[]};
+    for(let i=0;i<source.length;i++){
+      const ch=source[i];
+      if(quoted){if(ch==='"'){if(source[i+1]==='"'){cell+='"';i++}else{quoted=false;closed=true}}else cell+=ch;continue}
+      if(ch===sep){addCell();continue}
+      if(ch==="\n"){addRow();continue}
+      if(closed){if(ch!==" ")throw Error("Проверьте кавычки в CSV");continue}
+      if(ch==='"'){if(cell.trim())throw Error("Проверьте кавычки в CSV");quoted=true;cell="";continue}
+      cell+=ch;
+    }
+    if(quoted)throw Error("В CSV не закрыта кавычка");
+    addRow();
+    const keys=(rows.shift()||[]).map(v=>v.toLowerCase()).join("|");
+    if(!["код|цена|наличие","code|price|quantity"].includes(keys))throw Error("Первая строка CSV: код;цена;наличие");
+    if(!rows.length||rows.length>300)throw Error("В файле должно быть от 1 до 300 позиций");
+    return rows.map(([code,price,quantity,...extra],i)=>{
+      price=price?.replace(",",".");quantity=quantity?.replace(",",".");
+      if(!code||extra.length||!/^\d{1,7}(\.\d{1,2})?$/.test(price)||!/^\d{1,7}(\.\d{1,3})?$/.test(quantity))
+        throw Error("Позиция "+(i+1)+": проверьте код, цену и наличие");
+      return {code,price,quantity};
+    });
+  }
+  W.parseSupplierPrices=parseSupplierPrices;
+  ACT.wfPurchaseTab=t=>{purchaseTab=t;App.schedule()};
+  ACT.wfPurchasePage=v=>{purchasePage=Number(v);App.schedule()};
+  ACT.wfPurchaseDraftPage=v=>{purchaseDraftPage=Number(v);App.schedule()};
+  ACT.wfPurchaseImport=()=>{
+    if(!manageStock()||!W.writable())return;
+    const vendors=W.context.suppliers||[];
+    if(!vendors.length){W.drawer("Загрузка прайса",W.empty("Нет активных поставщиков"));return}
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date());
+    W.drawer("Загрузить прайс",`<form id="wfPurchaseImport">
+      ${field("Поставщик",`<select name="supplierId" required>${W.options([["","Выберите поставщика"],...vendors.map(s=>[s.id,s.name])],"")}</select>`)}
+      ${field("Прайс действует до (включительно)",`<input type="date" name="validThrough" min="${today}" value="${today}" required>`)}
+      ${field("CSV в UTF-8",'<input type="file" name="priceFile" accept=".csv,.tsv,text/csv,text/tab-separated-values" required>')}
+      <p>Первая строка — <code>код;цена;наличие</code>. В коде укажите артикул или штрихкод из каталога. Цена в рублях. Загруженные позиции обновят цены этого поставщика, остальные не изменятся.</p>
+      ${footer("Сохранить прайс")}</form>`);
+    purchaseForm("wfPurchaseImport","import",async data=>{
+      const file=data.get("priceFile");
+      if(!file?.size||file.size>256000)throw Error("Выберите CSV до 256 КБ");
+      return {supplierId:data.get("supplierId"),validThrough:data.get("validThrough"),rows:parseSupplierPrices(await file.text())};
+    },r=>App.toast("Прайс обновлён · "+r.count+" поз."));
+  };
+  ACT.wfPurchaseCompare=async id=>{
+    const store=W.store(),[rows,offers]=await Promise.all([W.read("catalog",{id}),W.read("purchaseOffers",{id})]);
+    if(store!==W.store())return;
+    const [item]=rows;if(!item)return;
+    W.drawer(item.name,(offers.length?tables(["Поставщик","Цена","В наличии","До","Статус"],
+      offers.map(o=>[o.supplier,money(o.unitRub),W.fmt(o.available),o.validThrough,o.usable?"Действует":"Недоступен"])):W.empty("Предложений по этому товару нет"))+
+      (W.writable()?'<form id="wfPurchaseMinimum">'+field("Минимальный свободный остаток для этой точки",'<input type="number" name="minimum" min="0" max="1000000" step="'+(item.tracking==="CONSUMABLE_SHEET"?".001":"1")+'" required>')+footer("Сохранить минимум")+'</form>':""));
+    if(W.writable())purchaseForm("wfPurchaseMinimum","minimum",data=>({id,minimum:data.get("minimum")}),()=>App.toast("Минимальный остаток обновлён"));
+  };
+  ACT.wfPurchaseOpen=async id=>{
+    const store=W.store(),d=await W.read("purchaseDraft",{id});if(store!==W.store())return;
+    W.drawer("Черновик · "+d.supplier,tables(["Товар","Артикул","Количество","Цена за ед."],
+      d.lines.map(l=>[l.name,l.sku||"—",W.fmt(l.quantity),money(l.unitRub)]))+
+      (W.writable()&&d.state==="DRAFT"?'<form id="wfPurchaseCancel"><p>После отмены позиции снова попадут в расчёт потребности.</p>'+footer("Отменить черновик")+'</form>':""));
+    if(document.getElementById("wfPurchaseCancel"))purchaseForm("wfPurchaseCancel","cancel",()=>({id}),()=>App.toast("Черновик отменён"));
+  };
+  function purchaseNeeds(rs){
+    if(!rs.length)return W.empty(purchaseQ?"Ничего не найдено":"Нет позиций к закупке. Найдите товар, чтобы задать минимум.");
+    const selectable=W.writable()&&rs.slice(0,50).some(v=>v.needed>0&&v.best);
+    const list=rs.slice(0,50).map(v=>`<div class="wf-item">
+      <div><b>${esc(v.name)}</b><small>Свободно ${W.fmt(v.available)} · минимум ${W.fmt(v.minimum)} · ждут по предзаказам ${W.fmt(v.preorders)} · в черновиках ${W.fmt(v.drafted)}</small>
+      <small>${v.needed>0?"К закупке "+W.fmt(v.needed)+" · "+(v.best?esc(v.best.supplier)+" · "+money(v.best.unitRub)+" за ед.":"Нет актуального предложения на весь объём"):"Закупка не требуется"}</small>
+      ${button("Прайсы и минимум","wfPurchaseCompare",v.id)}</div>
+      ${selectable&&v.needed>0&&v.best?`<label class="wf-check"><input type="checkbox" name="variant" value="${esc(v.id)}" data-quote="${esc(JSON.stringify({supplier:v.best.supplierId,price:v.best.unitRub,quantity:v.needed}))}" aria-label="В закупку · ${esc(v.name)}"></label>`:""}</div>`).join("");
+    return `<form class="wf-panel" id="wfPurchaseDraftForm">${list}${selectable?footer("Создать черновики по выбранным позициям"):""}</form>${W.paging(rs,purchasePage,"wfPurchasePage")}`;
+  }
+  W.wrap("suppliers",{actions:()=>manageStock()&&W.writable()?button("Загрузить прайс","wfPurchaseImport","","pri"):"",
+    render(){
+      if(!manageStock())return W.empty("Закупки доступны владельцу, управляющему и товароведу");
+      if(purchaseStore!==W.store()){purchaseStore=W.store();purchaseTab="needs";purchasePage=purchaseDraftPage=0;purchaseQ=""}
+      return `<div class="wf-screen"><div class="wf-toolbar">
+        ${purchaseTab==="needs"?`<input id="wfPurchaseQ" type="search" aria-label="Поиск товаров" placeholder="Товар, артикул, штрихкод" value="${esc(purchaseQ)}">`:""}
+        ${tabs([["needs","К закупке"],["drafts","Черновики"]],purchaseTab,"wfPurchaseTab")}
+      </div>${purchaseTab==="needs"?W.content(W.data("purchaseNeeds",{q:purchaseQ,offset:purchasePage}),purchaseNeeds):
+        W.content(W.data("purchaseDrafts",{offset:purchaseDraftPage}),rs=>rs.length?'<div class="wf-panel">'+rs.slice(0,50).map(d=>`<button class="wf-item" data-act="wfPurchaseOpen" data-id="${esc(d.id)}"><span>${esc(d.supplier)}<small>${esc(dateDisplay(d.createdAt))} · ${d.positions} поз. · ${d.state==="DRAFT"?"Черновик":"Отменён"}</small></span><strong>${money(d.total)}</strong></button>`).join("")+'</div>'+W.paging(rs,purchaseDraftPage,"wfPurchaseDraftPage"):W.empty("Черновиков закупки пока нет"))}</div>`;
+    },
+    after(){
+      filteredInput("wfPurchaseQ",purchaseQ,q=>{purchaseQ=q;purchasePage=0;App.schedule()});
+      if(document.querySelector("#wfPurchaseDraftForm button[type=submit]")){
+        purchaseForm("wfPurchaseDraftForm","draft",data=>{
+          const ids=data.getAll("variant");if(!ids.length)throw Error("Выберите товары для закупки");
+          const expected=Object.fromEntries([...document.querySelectorAll("#wfPurchaseDraftForm input:checked")].map(el=>[el.value,JSON.parse(el.dataset.quote)]));
+          return {ids,expected};
+        },r=>{purchaseTab="drafts";purchaseDraftPage=0;App.schedule();App.toast("Создано черновиков: "+r.count)});
+      }
+    }
+  });
+
   let repairQ="",repairStatus="",repairPage=0;
   const repairList=()=>W.data("repairs",{q:repairQ,state:repairStatus,offset:repairPage});
   ACT.wfRepairState=k=>{repairStatus=k;repairPage=0;App.schedule()};

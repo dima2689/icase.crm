@@ -64,6 +64,8 @@ jobs:
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_pickup_refund.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_partial_refund.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_procurement.sql
+          node prisma/tests/workflow_procurement.test.cjs
           DATABASE_URL="$TEST_PG_URL" python3 prisma/tests/concurrency.py
       - name: Test the authenticated HTTP endpoint
         run: |
