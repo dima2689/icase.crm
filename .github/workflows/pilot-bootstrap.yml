@@ -4,6 +4,8 @@ on:
     paths:
       - 'prisma/bootstrap_fresh_schema.py'
       - 'prisma/migrations/**'
+      - 'db/migrations/0012_pilot_legacy_fence.sql'
+      - 'prisma/tests/workflow_legacy_fence.sql'
       - '.github/workflows/pilot-bootstrap.yml'
 permissions:
   contents: read
@@ -39,6 +41,7 @@ jobs:
           grep -F 'No pending migrations to apply' "$RUNNER_TEMP/prisma-result"
           npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_legacy_fence.sql
       - uses: actions/upload-artifact@v4
         with:
           name: fresh-workflow-schema

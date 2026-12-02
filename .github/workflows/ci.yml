@@ -72,8 +72,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Supabase + схема iCase с нуля (deploy.sh --ci)
         run: ICASE_VERSION=ci-${GITHUB_SHA::7} tests/ci-run.sh deploy deploy/deploy.sh --ci
-      - name: Схема совпадает с рабочей базой
-        run: tests/ci-run.sh compare db/tests/compare.sh
+      - name: Схема совпадает с рабочим отпечатком и ожидаемой миграцией пилота
+        run: ICASE_EXPECT_PENDING_PILOT=1 tests/ci-run.sh compare db/tests/compare.sh
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
