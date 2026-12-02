@@ -177,7 +177,7 @@
         const pickup=await W.call("icase_woo_pickup_refund_lines",{p_store:W.store(),p_task:id});
         if(pickup?.unsupported){
           W.drawer(t.title,tables(["Поле","Значение"],facts)+
-            '<p>Чек уже возвращён, смешанный или не подходит для полного возврата в этой форме.</p>'+
+            '<p>Чек уже возвращён или его состав и способ расчёта требуют отдельной сверки.</p>'+
             '<p>Отметка закрывает только задачу сверки. Она не меняет заказ, деньги или остатки.</p>'+
             '<form id="wfTaskDone">'+footer("Отметить проверенной")+'</form>');
           const closeRequest=crypto.randomUUID();
@@ -188,6 +188,7 @@
         }
         const lines=pickup?.lines||[];
         const received=pickup?'<p>Исходный чек '+esc(pickup.receiptNumber)+'. Серийные устройства поступят в карантин.</p>'+
+          (pickup.mixed?'<p>В возврат войдут только перечисленные позиции интернет-заказа. Остальные покупки в чеке останутся без изменений.</p>':"")+
           lines.map(l=>'<p>'+esc(l.name)+' · '+esc(W.fmt(l.quantity))+' шт.</p>'+
             (l.serial?field("IMEI или серийный номер возвращённого устройства",
               '<input required name="serial_'+esc(l.id)+'" maxlength="80" autocomplete="off">'):"")).join(""):"";
