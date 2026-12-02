@@ -1859,6 +1859,7 @@ body{font-size:14px;font-weight:400}
   background:var(--rail-bg);border-color:transparent;color:var(--rail-text);
   --muted:var(--rail-muted);--faint:var(--rail-muted);
   --surface:#25392f;--line:#3d5547;--line2:#577062;--ink:#edf5ef;--bg:#25392f;
+  --ok:#93d2ac;--ok-soft:#315747;--warn:#ffd596;--bad:#ffb4ad;
   padding:16px 12px 12px;
 }
 .rail .brand{min-height:44px;padding:0 8px 14px;gap:10px}
@@ -1935,10 +1936,10 @@ body{font-size:14px;font-weight:400}
 .wf-pos .wf-title h2{margin-inline-end:auto}
 .wf-pos .wf-title .btn{padding-inline:8px}
 .wf-pos .wf-cash-actions{
-  grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:4px;background:var(--inset);
+  grid-template-columns:repeat(auto-fit,minmax(min(91px,100%),1fr));gap:5px;padding:4px;background:var(--inset);
   border:1px solid var(--line);border-radius:var(--r);
 }
-.wf-pos .wf-cash-actions .btn{border-color:transparent;background:var(--paper);font-size:12px;min-height:36px}
+.wf-pos .wf-cash-actions .btn{border-color:transparent;background:var(--paper);font-size:12px;min-height:36px;min-width:0;padding-inline:4px;overflow-wrap:anywhere}
 .wf-pos .wf-cash-actions .btn:hover{background:var(--sage-soft)}
 .wf-pos .wf-catalog>.wf-tabs:not(.wf-cash-actions){
   padding:0 0 6px;gap:6px;border-bottom:1px solid var(--line);
