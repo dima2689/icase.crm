@@ -112,6 +112,8 @@ model CustomerOrder {
   ReceiptItem       ReceiptItem[]
   SerialReservation SerialReservation[]
 
+  WooOrderLink       WooOrderLink?
+
   @@index([storeId, state], map: "order_in_store")
 }
 
@@ -1049,4 +1051,12 @@ model TelegramApprovalRequest {
   Requester   User @relation("TelegramRequested",fields:[requestedBy], references:[id], onDelete:NoAction, onUpdate:NoAction)
   Assignee    User @relation("TelegramAssigned",fields:[assignedTo], references:[id], onDelete:NoAction, onUpdate:NoAction)
   Approval    WorkflowApproval? @relation(fields:[approvalId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooOrderLink {
+  externalId    String @id
+  orderId       String? @unique @db.Uuid
+  digest        String?
+  cancelled     Boolean @default(false)
+  CustomerOrder CustomerOrder? @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 }
