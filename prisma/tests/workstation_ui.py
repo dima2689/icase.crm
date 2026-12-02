@@ -197,6 +197,15 @@ def exercise(page, site):
     page.locator("[data-act=wfShift]:visible").click()
     page.locator("#modal button[type=submit]").click()
     expect(page.locator("#scrim")).to_be_hidden()
+    if os.getenv("TEST_VISUAL_OUTPUT"):
+        navigate("repairs")
+        repair=page.locator("#view [data-act=wfRepairDetail]").filter(has_text="1038")
+        expect(repair).to_be_visible()
+        repair.click()
+        expect(page.locator("#modal")).to_contain_text("Экран")
+        capture_workstation(page, "design-repair")
+        page.locator("#modal [data-act=close]").first.click()
+        navigate("pos")
     scan=page.locator("#wfScan")
     scan.fill("2100000099100")
     scan.press("Enter")
@@ -310,13 +319,19 @@ def exercise(page, site):
         (SELECT state FROM "ProductSerialItem" WHERE id=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='490154203237518')),
         (SELECT sum(le.amount) FROM "LedgerEntry" le JOIN "Wallet" w ON w.id=le."walletId" WHERE w."storeId"=:'s'));""",s=POINT)
     assert json.loads(state)==[1,-7510,"DELIVERED",1,"QUARANTINE",-7510],state
-    for width in (360,767,768,1199,1200,1440):
+    for width in (320,360,390,767,768,1024,1199,1200,1440):
         page.set_viewport_size({"width":width,"height":850})
         for view in ("stock","suppliers","repairs","receive","preorders","sales","dashboard","pos"):
             navigate(view)
             page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
             assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,view)
+            if view=="dashboard":
+                metrics=page.locator("#view .wf-metrics dd")
+                expect(metrics.first).to_be_visible()
+                assert metrics.evaluate_all("(ns)=>ns.every(n=>n.scrollWidth<=n.clientWidth+1)"),width
+            if width in (390,768,1024,1440) and view in ("stock","suppliers","repairs","preorders","sales","dashboard"):
+                capture_workstation(page, f"design-{width}-{view}")
             if view=="pos":
                 assert page.locator(".wf-steps").is_visible()==(width<768)
                 if width>=1200:
@@ -454,6 +469,7 @@ def exercise(page, site):
     expect(page.locator("#wfFinPoint")).to_be_visible()
     page.locator("#view [data-act=wfFinTab][data-id=cash]").click()
     expect(page.locator("#view")).to_contain_text(reason)
+    capture_workstation(page, "design-finance")
     page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
     expect(page.locator("#wfCalSpan")).to_be_visible()
     assert page.locator("#view .wf-error").count()==0
