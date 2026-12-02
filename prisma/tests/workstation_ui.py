@@ -265,6 +265,9 @@ def exercise(page, site):
         actions=page.locator(".wf-cash-actions")
         expect(actions).to_be_visible()
         assert actions.evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        if width == 360:
+            sizes=actions.locator("button").evaluate_all("(buttons)=>buttons.map(b=>[b.offsetTop,b.offsetHeight,parseFloat(getComputedStyle(b).fontSize)])")
+            assert len({size[0] for size in sizes})==1 and all(h>=44 and f<=13 for _,h,f in sizes),sizes
         page.locator("[data-act=wfReceiptFinder]:visible").click()
         expect(recent).to_have_count(1)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
@@ -411,6 +414,8 @@ def exercise(page, site):
     page.set_viewport_size({"width":360,"height":800})
     assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1")
     expect(shift.locator("[type=submit]")).to_be_in_viewport()
+    assert shift.locator(".wf-shift-expected dd").evaluate("(node)=>parseFloat(getComputedStyle(node).fontSize)")<=18
+    assert shift.locator("[type=submit]").bounding_box()["height"]>=44
     capture_workstation(page, "360-shift-reconciliation")
     page.set_viewport_size({"width":1440,"height":900})
     shift.locator("[type=submit]").click()
