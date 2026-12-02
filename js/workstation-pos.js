@@ -185,12 +185,12 @@
     if(!W.context.shift)return App.toast("Для проведения нужна открытая смена");
     const due=total(),wallets=W.context.wallets;
     const methods=Object.keys(tenderNames).filter(m=>(m==="BONUS"||m==="CREDIT")?due>0&&draft.customer:wallets.some(w=>w.kind===walletKind[m]));
-    const selected={cash:"CASH",card:"ACQUIRING",sbp:"SBP"}[mode]||null;
+    const selected=due===0?null:({cash:"CASH",card:"ACQUIRING",sbp:"SBP"}[mode]||null);
     if(selected&&!methods.includes(selected))return App.toast("Для этого способа нет кошелька на точке");
-    W.drawer(due<0?"Выплата клиенту":"Оплата чека",`<form id="wfTender"><div class="wf-total"><span>Итого</span><strong>${money(Math.abs(due))}</strong></div>
-     ${due===0?'<p>Встречные суммы полностью зачтены.</p>':methods.filter(m=>!selected||m===selected).map(m=>`<div class="wf-tender">${field(tenderNames[m],`<input type="number" name="${m}" min="0" max="${Math.abs(due)}" step=".01" value="${m===selected?Math.abs(due):""}" inputmode="decimal">`)}
+    W.drawer(due<0?"Выплата клиенту":due===0?"Чек без доплаты":"Оплата чека",`<form id="wfTender"><div class="wf-total"><span>Итого</span><strong>${money(Math.abs(due))}</strong></div>
+     ${due===0?'<p>Доплата не требуется.</p>':methods.filter(m=>!selected||m===selected).map(m=>`<div class="wf-tender">${field(tenderNames[m],`<input type="number" name="${m}" min="0" max="${Math.abs(due)}" step=".01" value="${m===selected?Math.abs(due):""}" inputmode="decimal">`)}
      ${walletKind[m]?field("Кошелёк",`<select name="wallet_${m}">${W.options(wallets.filter(w=>w.kind===walletKind[m]).map(w=>[w.id,w.name]),"")}</select>`):""}</div>`).join("")}
-     <p data-error role="alert"></p><button class="btn pri" type="submit">${due<0?"Провести выплату":"Провести чек"}</button></form>`);
+     <p data-error role="alert"></p><button class="btn pri" type="submit">${due<0?"Провести выплату":due===0?"Провести без доплаты":"Провести чек"}</button></form>`);
     W.form(document.querySelector("#wfTender"),async data=>{
       const payments=methods.map(method=>({method,amount:rounded(Number(data.get(method)||0)*Math.sign(due)),...(data.get("wallet_"+method)?{walletId:data.get("wallet_"+method)}:{})})).filter(p=>p.amount);
       if(Math.round(payments.reduce((s,p)=>s+p.amount,0)*100)!==Math.round(due*100))throw Error("Распределите сумму до копейки");
@@ -248,7 +248,7 @@
       <section class="wf-panel wf-cart"><div class="wf-title"><h2>Чек</h2>${draft.lines.length?button("Отложить","wfPark"):""}${button("Trade-in","wfTrade","","wf-secondary")}</div><div class="wf-scroll">${cart||W.empty("В чеке пока нет позиций","wfFocusSearch","Выбрать товар")}</div></section>
       <section class="wf-panel wf-settlement"><h2>Клиент и расчёт</h2>${button(c?c.name:"Привязать клиента","wfCustomer")}${c?`<small>${esc(c.phone)} · ${W.fmt(c.bonusRub)} бонусов</small>`:""}
       <div class="wf-paybox"><div class="wf-total"><span>${total()<0?"К выдаче":"К оплате"}</span><strong>${money(Math.abs(total()))}</strong></div>
-      ${pending?button("Проверить результат оплаты","wfRetryReceipt","","pri"):`<fieldset ${!draft.lines.length||!W.context.shift||!W.writable()?"disabled":""}>${button("Наличные · F8","wfPay","cash","pri")}${button("Терминал · F9","wfPay","card")}${W.context.wallets.some(w=>w.kind==="SBP")?button("СБП · F10","wfPay","sbp"):""}${button("Другие способы и смешанная оплата","wfPay","split")}</fieldset>`}</div>
+      ${pending?button("Проверить результат оплаты","wfRetryReceipt","","pri"):`<fieldset ${!draft.lines.length||!W.context.shift||!W.writable()?"disabled":""}>${draft.lines.length&&total()===0?button("Провести без доплаты","wfPay","split","pri"):`${button("Наличные · F8","wfPay","cash","pri")}${button("Терминал · F9","wfPay","card")}${W.context.wallets.some(w=>w.kind==="SBP")?button("СБП · F10","wfPay","sbp"):""}${button("Другие способы и смешанная оплата","wfPay","split")}`}</fieldset>`}</div>
       ${!W.writable()?'<small>Просмотр до сверки учёта точки</small>':!W.context.shift?'<small>Смена закрыта</small>':""}</section></div>`;
   }
   ACT.wfClearSearch=()=>{query="";category="";offset=0;App.schedule()};
