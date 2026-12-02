@@ -205,6 +205,10 @@ model ModelVariant {
   Store                                                             Store[]
   TradeInTariff                                                     TradeInTariff[]
 
+  purchaseTargets PurchaseTarget[]
+  supplierPrices SupplierPrice[]
+  purchaseDraftLines PurchaseDraftLine[]
+
   @@index([modelId], map: "model_variants")
   @@index([sku], map: "variant_sku")
 }
@@ -559,6 +563,10 @@ model Store {
   ZDigestDelivery ZDigestDelivery[]
   TelegramApprovalRequest TelegramApprovalRequest[]
   WooPaymentObservation WooPaymentObservation[]
+  purchaseTargets PurchaseTarget[]
+  supplierPrices SupplierPrice[]
+  purchaseDrafts PurchaseDraft[]
+
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -596,6 +604,9 @@ model Supplier {
   active            Boolean             @default(true)
   ProductSerialItem ProductSerialItem[]
   StockDocument     StockDocument[]
+  supplierPrices SupplierPrice[]
+  purchaseDrafts PurchaseDraft[]
+
 }
 
 /// Состояние и комплект выкупаемого экземпляра, результаты проверок и обоснование цены.
@@ -646,6 +657,8 @@ model User {
   TradeInChecklist_TradeInChecklist_inspectedByToUser TradeInChecklist[]     @relation("TradeInChecklist_inspectedByToUser")
   WorkflowApproval                                    WorkflowApproval[]
   WorkflowRequest                                     WorkflowRequest[]
+
+  purchaseDrafts PurchaseDraft[]
 
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
@@ -1100,4 +1113,52 @@ model WooAdvanceRefund {
   Receipt                Receipt @relation(fields:[receiptId], references:[id], onDelete:NoAction, onUpdate:NoAction)
 
   @@index([orderId], map: "woo_refund_order")
+}
+
+model PurchaseTarget {
+  storeId   String       @db.Uuid
+  variantId String       @db.Uuid
+  minimum   Decimal      @db.Decimal(14, 3)
+  store     Store        @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variant   ModelVariant @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@id([storeId, variantId])
+}
+
+model SupplierPrice {
+  storeId      String       @db.Uuid
+  supplierId   String       @db.Uuid
+  variantId    String       @db.Uuid
+  unitRub      Decimal      @db.Decimal(12, 2)
+  available    Decimal      @db.Decimal(14, 3)
+  validThrough DateTime     @db.Date
+  store        Store        @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supplier     Supplier     @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variant      ModelVariant @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@id([storeId, supplierId, variantId])
+  @@index([storeId, variantId, unitRub], map: "supplier_price_variant")
+}
+
+model PurchaseDraft {
+  id         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId    String              @db.Uuid
+  supplierId String              @db.Uuid
+  createdBy  String              @db.Uuid
+  createdAt  DateTime            @default(now()) @db.Timestamptz(6)
+  closedAt   DateTime?           @db.Timestamptz(6)
+  state      String              @default("DRAFT")
+  store      Store               @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supplier   Supplier            @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  creator    User                @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lines      PurchaseDraftLine[]
+  @@index([storeId, createdAt(sort: Desc), id], map: "purchase_draft_store")
+}
+
+model PurchaseDraftLine {
+  draftId   String        @db.Uuid
+  variantId String        @db.Uuid
+  quantity  Decimal       @db.Decimal(14, 3)
+  unitRub   Decimal       @db.Decimal(12, 2)
+  draft     PurchaseDraft @relation(fields: [draftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variant   ModelVariant  @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@id([draftId, variantId])
 }
