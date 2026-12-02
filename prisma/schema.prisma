@@ -115,7 +115,10 @@ model CustomerOrder {
 
   WooOrderLink       WooOrderLink?
 
+  preorderIntake PreorderIntake?
+
   @@index([storeId, state], map: "order_in_store")
+  @@index([storeId, customerId], map: "crm_customer_order_point")
 }
 
 /// Передача между кошельками с раздельной фиксацией сдачи и подтверждения.
@@ -330,6 +333,7 @@ model Receipt {
   @@unique([storeId, number])
   @@index([customerId, createdAt], map: "customer_receipts")
   @@index([storeId, createdAt], map: "store_receipt_time")
+  @@index([storeId, customerId], map: "crm_customer_receipt_point")
 }
 
 /// Строка чека с исполнителем, себестоимостью и ссылкой на основание.
@@ -683,6 +687,8 @@ model User {
   purchaseDrafts PurchaseDraft[]
 
   serialCountResolutions SerialCountResolution[]
+
+  preorderIntakes PreorderIntake[]
 
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
@@ -1229,4 +1235,15 @@ model SerialCountResolution {
   line       StocktakeLine @relation(fields: [lineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   document   StockDocument? @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   operator   User          @relation(fields: [resolvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model PreorderIntake {
+  orderId   String        @id @db.Uuid
+  createdBy String        @db.Uuid
+  createdAt DateTime      @default(now()) @db.Timestamptz(6)
+  dueDate   DateTime?     @db.Date
+  note      String?
+  cancelReason String?
+  order     CustomerOrder @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  creator   User          @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
