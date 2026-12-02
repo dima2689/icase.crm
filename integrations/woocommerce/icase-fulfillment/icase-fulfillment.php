@@ -41,6 +41,7 @@ function icase_crm_fulfillment_show($order) {
         'reserved' => 'Товар зарезервирован',
         'ready' => 'Готов к выдаче',
         'collected' => 'Выдан в магазине',
+        'refunded' => 'Возврат оформлен',
         'cancelled' => 'Отменён',
     );
     if (isset($labels[$status['fulfillment']])) {
