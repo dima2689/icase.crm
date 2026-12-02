@@ -1785,3 +1785,40 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
    min-height:0;max-height:calc(100dvh - 12px);padding:12px 14px calc(16px + env(safe-area-inset-bottom));
  }
 }
+/* Compact type and quiet surfaces for the cashier; don't change other CRM screens. */
+.wf-pos,.wf-form:has(:is(.wf-receipt-finder,.wf-shift-close)){
+ font-size:13px;line-height:1.45;font-weight:400
+}
+[data-workflows] #main:has(.wf-pos) .top h1,
+[data-workflows] .workflow-drawer:has(:is(.wf-receipt-finder,.wf-shift-close)) .m-h h2{
+ font:650 16px/1.35 Inter,system-ui,sans-serif;letter-spacing:0
+}
+.wf-pos>.wf-panel{gap:9px;border-color:#e5e9ef;box-shadow:none}
+.wf-pos h2{font:600 14px/1.35 Inter,system-ui,sans-serif}
+.wf-pos .btn,[data-workflows] #main:has(.wf-pos) .top-acts .btn,
+.wf-form:has(:is(.wf-receipt-finder,.wf-shift-close)) .btn{
+ font-size:12px;font-weight:550;letter-spacing:0
+}
+.wf-pos .wf-cash-actions{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px
+}
+.wf-pos .wf-cash-actions>.btn{
+ justify-content:center;padding-inline:4px;border-color:#e2e8f0;background:#f8fafc
+}
+.wf-pos .wf-cash-actions>.btn:hover{background:#eef2f7}
+.wf-pos .wf-total strong{font-size:18px;line-height:1.25;font-weight:650}
+.wf-pos .wf-item b,.wf-pos .wf-line-name b,.wf-receipt-results .wf-item strong{font-weight:600}
+.wf-pos .wf-item,.wf-pos .wf-line,.wf-receipt-results .wf-item{border-color:#eef0f4}
+.wf-receipt-results>.wf-panel{border-color:#e5e9ef}
+.wf-shift-summary{padding:4px 12px;border-color:#e5e9ef;background:#fafbfc}
+.wf-shift-summary>div{padding-block:7px}
+.wf-shift-summary dd,.wf-shift-expected dt{font-weight:600}
+.wf-shift-expected dd{font-size:17px;font-weight:650}
+#wfCashDifference{font-size:12px;font-weight:600}
+@media(max-width:767px){
+ .wf-pos>.wf-panel{padding:10px}
+ .wf-pos .wf-steps{gap:6px}
+ .wf-pos .wf-steps>.btn{padding-inline:6px}
+ .wf-pos #wfScan,.wf-receipt-query input,.wf-shift-close input,.wf-shift-close textarea{font-size:16px}
+ .wf-pos .wf-cash-actions>.btn,.wf-receipt-query>.btn,.wf-shift-close>.btn{min-height:44px}
+}
