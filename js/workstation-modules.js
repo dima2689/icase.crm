@@ -389,8 +389,9 @@
       }
       return;
     }
+    if(t.key.startsWith("stocktake-serial-"))return ACT.wfSerialReview(t.detail.documentId);
     const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];
-    W.drawer(t.title,(t.key.startsWith("stocktake-serial-")?button("Открыть ведомость","wfOpenCount",t.detail.documentId):"")+(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
+    W.drawer(t.title,(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
       '<form id="wfTaskDone">'+footer("Отметить выполненной")+'</form>');
     const req=crypto.randomUUID();W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
   };
@@ -494,11 +495,72 @@
        button("Сканировать","wfMoveScan","receive"):field("Фактически получено",'<input name="counted" type="number" min="0" max="1000000" step=".001" required>')}${footer("Принять перемещение")}</form>`:""));
     if(canAccept)moveForm("wfMoveAccept","receive",data=>({id,...Object.fromEntries(data)}),r=>App.toast("Принято · "+r.number));
   };
+  let serialReview=null;
+  const reviewLabels={FOUND:"Найден",ACCOUNTED:"Движение учтено",WRITTEN_OFF:"Списан"};
+  async function openSerialReview(id,offset=0){
+    const store=W.store(),r=await W.call("icase_stocktake_review",{p_store:store,p:{id,offset}});
+    if(W.store()!==store)return;
+    const page=r.rows.slice(0,50);
+    serialReview={...r,store,offset,rows:new Map(page.map(x=>[x.id,x]))};
+    W.drawer("Серийная недостача · "+r.number,`<p>${r.open?"Осталось разобрать: "+r.open:"Все расхождения разобраны"}</p>`+
+      (page.length?page.map(x=>{
+        const can=r.editable&&(x.canFind||x.canWriteOff||x.movement);
+        return `<div class="wf-item"><span><b>${esc(x.name)}</b><small>${esc(x.code||"Нет кода")} · ${esc(reviewLabels[x.decision]||"Ждёт проверки")}</small>
+          ${x.resolvedNumber?`<small>Документ ${esc(x.resolvedNumber)}</small>`:""}
+          ${x.reason?`<small>${esc(x.reason)}</small>`:""}
+          ${!x.decision&&!can&&r.editable?"<small>Сначала проверьте резерв, ремонт или текущее местонахождение.</small>":""}</span>
+          ${!x.decision&&can?button("Разобрать","wfSerialReviewItem",x.id):""}</div>`;
+      }).join(""):W.empty("Серийных расхождений нет"))+
+      W.paging(r.rows,offset,"wfSerialReviewPage")+button("К ведомости","wfOpenCount",id));
+  }
+  ACT.wfSerialReview=id=>openSerialReview(id);
+  ACT.wfSerialReviewPage=n=>serialReview?.store===W.store()?openSerialReview(serialReview.id,Number(n)):undefined;
+  ACT.wfSerialReviewItem=id=>{
+    const review=serialReview,x=review?.rows.get(id);
+    if(!x||x.decision||!review.editable||review.store!==W.store())return;
+    const options=[...(x.canFind?[["FOUND","Найден при проверке"]]:[]),...(x.movement?[["ACCOUNTED","Уже есть движение · "+x.movement.number]]:[]),
+      ...(x.canWriteOff?[["WRITTEN_OFF","Подтверждена недостача — списать"]]:[])];
+    W.drawer(x.name,`<p>${esc(x.code||"Нет кода")}</p><form id="wfSerialReviewForm">
+      ${field("Решение",`<select name="decision" required>${W.options([["","Выберите решение"],...options],"")}</select>`)}
+      <div id="wfSerialReviewCode" hidden>${field("IMEI или серийный номер",'<input name="code" autocomplete="off" maxlength="100">')}
+        ${button("Сканировать найденный экземпляр","wfSerialReviewScan")}</div>
+      <div id="wfSerialReviewConfirm" hidden><p>CRM проведёт отдельное списание по себестоимости. Исходная ведомость не изменится.</p>
+        <label class="wf-check"><input type="checkbox" name="confirm"> Подтверждаю списание</label></div>
+      ${field("Результат проверки или причина",'<textarea name="reason" maxlength="500" required></textarea>')}${footer("Сохранить решение")}</form>`+
+      button("Назад","wfSerialReviewPage",review.offset));
+    const form=document.getElementById("wfSerialReviewForm"),code=document.getElementById("wfSerialReviewCode"),confirm=document.getElementById("wfSerialReviewConfirm");
+    form.elements.decision.onchange=()=>{
+      const d=form.elements.decision.value;
+      code.hidden=!(d==="WRITTEN_OFF"||d==="FOUND");form.elements.code.disabled=code.hidden;form.elements.code.required=!code.hidden;
+      code.querySelector("button").hidden=d!=="FOUND";
+      confirm.hidden=d!=="WRITTEN_OFF";form.elements.confirm.disabled=confirm.hidden;form.elements.confirm.required=!confirm.hidden;
+    };
+    form.elements.decision.onchange();
+    let request=crypto.randomUUID(),previous="";
+    W.form(form,async data=>{
+      if(review.store!==W.store())throw Error("Точка изменилась. Откройте форму заново");
+      const decision=data.get("decision");
+      const p={id:review.id,lineId:id,decision,reason:String(data.get("reason")||"").trim(),
+        ...(decision==="ACCOUNTED"?{movementId:x.movement?.id}:{code:String(data.get("code")||"").trim()}),
+        ...(decision==="WRITTEN_OFF"?{confirm:data.has("confirm")}:{})};
+      const current=JSON.stringify(p);if(previous&&previous!==current)request=crypto.randomUUID();previous=current;
+      const r=await W.call("icase_stocktake_resolve_serial",{p_store:review.store,p,p_request:request});
+      if(review.store!==W.store())return;
+      W.refresh();App.toast(r.decision==="WRITTEN_OFF"?"Списание проведено · "+r.number:"Решение сохранено");
+      App.closeModal();await openSerialReview(review.id);
+    });
+  };
+  ACT.wfSerialReviewScan=()=>App.scan({title:"Серийный номер найденного экземпляра",onCode:code=>{
+    const input=document.querySelector("#wfSerialReviewForm input[name=code]");
+    if(input&&!input.disabled)input.value=code;
+    return false;
+  }});
   ACT.wfOpenCount=async id=>{
     const store=W.store(),r=await W.read("inventoryCount",{id});if(W.store()!==store)return;
     W.drawer("Сверка "+r.number,`<p>${esc(dateDisplay(r.postedAt))}${r.reason?" · "+esc(r.reason):""}</p>`+
       tables(["Товар","По учёту","Фактически","Разница"],r.lines.map(x=>[x.name+(x.code?" · "+x.code:""),qtyText(x.expected),x.counted==null?"—":qtyText(x.counted),
-        x.difference==null?"—":(Number(x.difference)>0?"+":"")+qtyText(x.difference)])));
+        x.difference==null?"—":(Number(x.difference)>0?"+":"")+qtyText(x.difference)]))+
+      (r.lines.some(x=>x.code&&Number(x.difference)<0)?button("Разобрать серийную недостачу","wfSerialReview",id,"pri"):""));
   };
   function transfers(rows){
     visibleTransfers=new Map(rows.slice(0,50).map(r=>[r.id,r]));
