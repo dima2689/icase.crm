@@ -84,6 +84,12 @@
     if(hit?.kind!=="order"||hit.result?.kind!=="PREORDER")throw Error("Предзаказ не найден на этой точке");
     restore();await attachDocument("order",hit.result,number,{goToPos:true});
   };
+  ACT.wfIssueRepair=async number=>{
+    const store=W.store(),hit=await W.lookup(number);
+    if(store!==W.store())return;
+    if(hit?.kind!=="repair"||!hit.result)throw Error("Ремонт не найден на этой точке");
+    restore();await attachDocument("repair",hit.result,number,{goToPos:true});
+  };
   ACT.wfIssueOrderScan=name=>App.scan({title:"Сверка экземпляра перед выдачей",onCode:code=>{
     const input=document.getElementById("wfOrderScan")?.elements.namedItem(name);if(input)input.value=code;
     return false;
