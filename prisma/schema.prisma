@@ -330,6 +330,8 @@ model Receipt {
   Store                Store                  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ReceiptItem          ReceiptItem[]
 
+  preorderAdvanceRefund PreorderAdvanceRefund?
+
   @@unique([storeId, number])
   @@index([customerId, createdAt], map: "customer_receipts")
   @@index([storeId, createdAt], map: "store_receipt_time")
@@ -690,6 +692,8 @@ model User {
 
   preorderIntakes PreorderIntake[]
 
+  preorderCancellations PreorderCancellation[]
+
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
   TelegramRequested TelegramApprovalRequest[] @relation("TelegramRequested")
@@ -725,6 +729,8 @@ model Advance {
   PaymentSplit  PaymentSplit   @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   RepairOrder   RepairOrder?   @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Receipt       Receipt?       @relation(fields: [usedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  preorderRefund PreorderAdvanceRefund?
+
 }
 
 model BonusEntry {
@@ -837,6 +843,8 @@ model WorkflowEvidence {
   createdAt  DateTime @default(now()) @db.Timestamptz(6)
   Customer   Customer @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Store      Store    @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  preorderRefundStatement PreorderAdvanceRefund?
+
 }
 
 model WorkflowRequest {
@@ -1246,4 +1254,34 @@ model PreorderIntake {
   cancelReason String?
   order     CustomerOrder @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   creator   User          @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cancellations PreorderCancellation[]
+
+}
+
+model PreorderCancellation {
+  id          String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId     String                  @db.Uuid
+  openedBy    String                  @db.Uuid
+  openedAt    DateTime                @default(now()) @db.Timestamptz(6)
+  reason      String
+  state       String                  @default("OPEN")
+  finishedAt  DateTime?               @db.Timestamptz(6)
+  abortReason String?
+  order       PreorderIntake          @relation(fields: [orderId], references: [orderId], onDelete: NoAction, onUpdate: NoAction)
+  opener      User                   @relation(fields: [openedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  refunds     PreorderAdvanceRefund[]
+  @@index([orderId, openedAt(sort: Desc)], map: "preorder_cancellation_order")
+}
+
+model PreorderAdvanceRefund {
+  advanceId     String               @id @db.Uuid
+  caseId        String               @db.Uuid
+  receiptId     String               @unique @db.Uuid
+  statementId   String?              @unique @db.Uuid
+  referenceHash String?              @unique
+  advance       Advance              @relation(fields: [advanceId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cancellation  PreorderCancellation @relation(fields: [caseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  receipt       Receipt              @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  statement     WorkflowEvidence?    @relation(fields: [statementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@index([caseId], map: "preorder_refund_case")
 }

@@ -433,17 +433,126 @@
       footer("Снять резерв")+'</form>'+button("Назад","wfPreorderDetail",id));
     preorderReserveForm("wfPreorderRelease",store,id,"release",()=>({}),"Резерв снят");
   };
+  const readCancellation=(id,store=W.store())=>W.call("icase_preorder_cancellation_status",{p_store:store,p_order:id});
+  const refundLabels={CASH:"Наличные",ACQUIRING:"Терминал",SBP:"СБП",TRANSFER:"Перевод"};
+  const refundKey=(id,advance)=>W.key("preorder-refund/"+id+"/"+advance);
+  const refundBusy=new Set();
+  let refundView=null;
+  function refundPending(id,advance){try{return JSON.parse(localStorage.getItem(refundKey(id,advance))||"null")}catch{return null}}
+  function refundForm(formId,action,store,payload,after){
+    let request=crypto.randomUUID(),prior="";
+    W.form(document.getElementById(formId),async data=>{
+      if(store!==W.store())throw Error("Точка изменилась. Откройте операцию заново");
+      const p=payload(data),body=JSON.stringify(p);
+      if(prior&&prior!==body)request=crypto.randomUUID();prior=body;
+      const result=await W.call("icase_preorder_advance_refund",{p_store:store,p_action:action,p,p_request:request});
+      if(store!==W.store())return;
+      App.closeModal();W.refresh();await after(result);
+    });
+  }
+  ACT.wfPreorderRefundStart=id=>{
+    const store=W.store();
+    W.drawer("Начать возврат аванса",'<form id="wfPreorderRefundStart"><p>Предзаказ исчезнет из выдачи. Новые оплаты и резервы будут недоступны до завершения разбора.</p>'+
+      field("Причина отмены",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Начать возврат")+'</form>'+button("Назад","wfPreorderDetail",id));
+    refundForm("wfPreorderRefundStart","start",store,data=>({id,reason:data.get("reason")}),()=>ACT.wfPreorderRefundCase(id));
+  };
+  ACT.wfPreorderRefundCase=async id=>{
+    const store=W.store(),r=await readCancellation(id,store);if(store!==W.store())return;
+    if(!r.id)return ACT.wfPreorderDetail(id);
+    refundView={...r,order:id,store};
+    const isOpen=r.state==="OPEN";
+    W.drawer(isOpen?"Возврат аванса":"Возврат завершён",`<p>Причина: ${esc(r.reason)}</p><p>Осталось вернуть · ${money(r.left)}</p>`+
+      r.rows.map(x=>{
+        const pending=refundPending(id,x.id);
+        return `<div class="wf-item"><span><b>${esc(x.number)} · ${money(x.amountRub)}</b><small>${esc(refundLabels[x.method]||x.method)}
+          ${x.wallet?" · "+esc(x.wallet):""}</small>${!x.refundReceipt&&!x.sourceReady?"<small>Нужна сверка исходного счёта</small>":""}</span>
+          ${pending?button("Проверить результат","wfPreorderRefundRetry",x.id):x.refundReceipt?button(x.refundNumber,"wfReceipt",x.refundReceipt):
+            (x.canApprove?button("Согласовать","wfPreorderRefundApprove",x.id):"")+
+            (x.canRecord?button("Учесть выплату","wfPreorderRefundRecord",x.id):!x.canApprove&&x.method==="CASH"?"<small>Требуется согласование</small>":"")}</div>`;
+      }).join("")+
+      (r.canAbort?button("Закрыть заявку без выплат","wfPreorderRefundAbort",id):"")+(isOpen?button("Обновить","wfPreorderRefundCase",id):"")+button("К предзаказу","wfPreorderDetail",id));
+  };
+  ACT.wfPreorderRefundAbort=id=>{
+    const r=refundView;if(r?.order!==id||r.store!==W.store()||!r.canAbort)return;
+    W.drawer("Закрыть заявку без выплат",'<form id="wfPreorderRefundAbort">'+field("Причина",'<textarea name="reason" maxlength="500" required></textarea>')+
+      '<label class="wf-check"><input name="noPayment" type="checkbox" required> Возвратов клиенту не было</label>'+footer("Вернуть предзаказ в работу")+'</form>');
+    refundForm("wfPreorderRefundAbort","abort",r.store,data=>({id,caseId:r.id,reason:data.get("reason"),noPaymentMade:data.has("noPayment")}),()=>ACT.wfPreorderDetail(id));
+  };
+  ACT.wfPreorderRefundApprove=advanceId=>{
+    const r=refundView,x=r?.rows.find(l=>l.id===advanceId);
+    if(!x?.canApprove||r.store!==W.store())return;
+    W.drawer("Согласовать возврат наличными",'<form id="wfPreorderRefundApprove"><p>Аванс '+esc(x.number)+' · '+money(x.amountRub)+
+      '. После согласования выплату отражает другой сотрудник.</p>'+footer("Согласовать на 10 минут")+'</form>'+button("Назад","wfPreorderRefundCase",r.order));
+    refundForm("wfPreorderRefundApprove","approve",r.store,()=>({id:r.order,caseId:r.id,advanceId}),()=>ACT.wfPreorderRefundCase(r.order));
+  };
+  async function sendRecordedRefund(r,advanceId,p){
+    const key=refundKey(r.order,advanceId);
+    if(r.store!==W.store())throw Error("Точка изменилась. Откройте возврат заново");
+    if(refundBusy.has(key))throw Error("Возврат уже проводится");
+    let record=refundPending(r.order,advanceId);
+    if(!record){
+      if(!p)throw Error("Нет незавершённого возврата");
+      record={id:crypto.randomUUID(),p};
+      try{localStorage.setItem(key,JSON.stringify(record))}catch{throw Error("Не удалось сохранить операцию для безопасного повтора")}
+    }
+    refundBusy.add(key);
+    let result;
+    try{
+      result=await W.call("icase_preorder_advance_refund",{p_store:r.store,p_action:"record",p:record.p,p_request:record.id});
+      localStorage.removeItem(key);
+    }catch(e){if(e.uncertain===false)localStorage.removeItem(key);throw e}
+    finally{refundBusy.delete(key)}
+    if(r.store!==W.store())return;
+    App.closeModal();W.refresh();App.toast("Возврат учтён · "+result.number);await ACT.wfPreorderRefundCase(r.order);
+  }
+  ACT.wfPreorderRefundRetry=advanceId=>refundView&&sendRecordedRefund(refundView,advanceId);
+  ACT.wfPreorderRefundRecord=advanceId=>{
+    const r=refundView,x=r?.rows.find(l=>l.id===advanceId);
+    if(!x||r.store!==W.store())return;
+    if(refundPending(r.order,advanceId))return sendRecordedRefund(r,advanceId);
+    if(!x.canRecord)return;
+    const cash=x.method==="CASH",note=cash?"Приложите подтверждение выплаты.":"Введите номер операции, выполненной на исходном способе оплаты. CRM не запускает возврат денег.";
+    W.drawer("Учесть возврат · "+x.number,`<p>${esc(refundLabels[x.method]||x.method)} · ${money(x.amountRub)}</p><p>${note}</p><form id="wfPreorderRefundRecord">`+
+      (cash?field("Подтверждение выплаты (JPEG или PNG)",'<input name="statement" type="file" accept="image/jpeg,image/png" required>'):
+        field("Номер выполненной операции",'<input name="reference" maxlength="120" autocomplete="off" required>'))+
+      '<label class="wf-check"><input name="confirm" type="checkbox" required> Деньги уже возвращены клиенту</label>'+
+      footer("Учесть возврат")+'</form>'+button("Назад","wfPreorderRefundCase",r.order));
+    let memo;
+    W.form(document.getElementById("wfPreorderRefundRecord"),async data=>{
+      if(r.store!==W.store())throw Error("Точка изменилась. Откройте возврат заново");
+      if(refundPending(r.order,advanceId))return sendRecordedRefund(r,advanceId);
+      const p={id:r.order,caseId:r.id,advanceId,confirm:data.has("confirm")};
+      if(cash){
+        const file=data.get("statement"),ext=({"image/jpeg":"jpg","image/png":"png"})[file?.type];
+        if(!ext||!file.size||file.size>15728640)throw Error("Загрузите JPEG или PNG до 15 МБ");
+        const fingerprint=[file.name,file.size,file.lastModified,file.type].join("/");
+        if(!memo||memo.fingerprint!==fingerprint){
+          const objectKey=[r.store,r.customerId,App.me.id,crypto.randomUUID()+"."+ext].join("/");
+          memo={fingerprint,objectKey,request:crypto.randomUUID()};
+        }
+        if(!memo.uploaded){
+          const fileResult=await App.sb.storage.from("icase-workflow-evidence").upload(memo.objectKey,file,{upsert:false,contentType:file.type});
+          if(fileResult.error&&String(fileResult.error.statusCode)!=="409")throw Error("Не удалось загрузить подтверждение: "+fileResult.error.message);
+          memo.uploaded=true;
+        }
+        if(r.store!==W.store())throw Error("Точка изменилась");
+        if(!memo.id)memo.id=(await W.command("evidence",{customerId:r.customerId,kind:"return_statement",objectKey:memo.objectKey},memo.request)).evidenceId;
+        p.statementId=memo.id;
+      }else p.reference=String(data.get("reference")||"").trim();
+      return sendRecordedRefund(r,advanceId,p);
+    });
+  };
   ACT.wfPreorderDetail=async id=>{
-    const store=W.store(),[d,f]=await Promise.all([W.read("clientPreorderDetail",{id}),readPreorderStatus(id,store)]);
+    const store=W.store(),[d,f,cancel]=await Promise.all([W.read("clientPreorderDetail",{id}),readPreorderStatus(id,store),readCancellation(id,store)]);
     if(store!==W.store())return;
     const held=f.held,pending=pendingPreorderAdvance(id);
-    const status=f.managed&&f.active?held.ready?"В резерве":held.hasAssignments?"Резерв истёк или неполный":"Ожидается":W.orderLabel[d.state]||d.state;
+    const status=cancel.state==="OPEN"?"Возврат аванса":f.managed&&f.active?held.ready?"В резерве":held.hasAssignments?"Резерв истёк или неполный":"Ожидается":W.orderLabel[d.state]||d.state;
     W.drawer("Предзаказ "+d.number,`<dl class="wf-dl"><dt>Статус</dt><dd>${esc(status)}</dd>
       <dt>Клиент</dt><dd>${esc(d.customer||"—")}</dd><dt>Ожидаемая дата</dt><dd>${esc(dateOnly(d.dueDate))}</dd>
-      <dt>Сумма</dt><dd>${money(d.total)}</dd><dt>Учтён аванс</dt><dd>${money(f.paid)}</dd>
-      ${f.active?`<dt>Осталось оплатить</dt><dd>${money(f.due)}</dd>`:""}${f.active&&held.ready&&held.until?`<dt>Резерв до</dt><dd>${esc(dateDisplay(held.until))}</dd>`:""}</dl>`+
+      <dt>Сумма</dt><dd>${money(d.total)}</dd><dt>Учтён аванс</dt><dd>${money(cancel.id?cancel.rows.reduce((n,x)=>n+Number(x.amountRub),0):f.paid)}</dd>
+      ${cancel.state==="OPEN"?`<dt>Осталось вернуть</dt><dd>${money(cancel.left)}</dd>`:f.active?`<dt>Осталось оплатить</dt><dd>${money(f.due)}</dd>`:""}${f.active&&held.ready&&held.until?`<dt>Резерв до</dt><dd>${esc(dateDisplay(held.until))}</dd>`:""}</dl>`+
       (pending?button("Проверить результат аванса","wfPreorderRetryAdvance",id,"pri"):"")+
-      (f.managed&&f.active&&f.canEdit?
+      (f.managed&&f.active&&f.canEdit&&cancel.state!=="OPEN"?
         (!pending&&Number(f.due)>0?button("Внести аванс","wfPreorderAdvance",id):"")+
         button(held.ready?"Продлить резерв":"Поставить в резерв","wfPreorderReserve",id)+
         (held.hasAssignments?button("Снять резерв","wfPreorderRelease",id):"")+
@@ -452,7 +561,9 @@
       tables(["Товар","Количество","Цена за единицу"],d.lines.map(x=>[x.name,W.fmt(x.quantity),money(x.price)]))+
       (f.advances.length?"<h3>Авансы</h3>"+f.advances.map(a=>button(a.number+" · "+money(a.amount),"wfReceipt",a.receiptId)).join(""):"")+
       (d.note?`<p>${esc(d.note)}</p>`:"")+(d.cancelReason?`<p>Причина отмены: ${esc(d.cancelReason)}</p>`:"")+
-      (d.canCancel&&!pending&&W.writable()?button("Отменить предзаказ","wfPreorderCancel",id):""));
+      (cancel.id?button(cancel.state==="OPEN"?"Открыть возврат аванса":"Документы возврата","wfPreorderRefundCase",id,"pri"):
+        !pending&&cancel.canStart?button("Отменить с возвратом","wfPreorderRefundStart",id):"")+
+      (d.canCancel&&!pending&&W.writable()&&cancel.state!=="OPEN"?button("Отменить предзаказ","wfPreorderCancel",id):""));
   };
   ACT.wfPreorderCancel=id=>{
     const store=W.store();let request=crypto.randomUUID(),previous="";
@@ -476,7 +587,7 @@
       if(preorderStore!==W.store()){preorderStore=W.store();preorderPage=0}
       return `<div class="wf-screen">${W.content(W.data("clientPreorders",{offset:preorderPage}),rows=>rows.length?
         '<section class="wf-panel">'+rows.slice(0,50).map(o=>`<button class="wf-item" data-act="wfPreorderDetail" data-id="${esc(o.id)}">
-         <span><b>${esc(o.number)} · ${esc(o.customer||"—")}</b><small>${esc(W.orderLabel[o.state]||o.state)}${o.dueDate?" · "+esc(dateOnly(o.dueDate)):""}</small></span><strong>${money(o.total)}</strong></button>`).join("")+"</section>"+W.paging(rows,preorderPage,"wfPreorderPage"):
+         <span><b>${esc(o.number)} · ${esc(o.customer||"—")}</b><small>${esc(o.refundOpen?"Возврат аванса":W.orderLabel[o.state]||o.state)}${o.dueDate?" · "+esc(dateOnly(o.dueDate)):""}</small></span><strong>${money(o.total)}</strong></button>`).join("")+"</section>"+W.paging(rows,preorderPage,"wfPreorderPage"):
          W.empty("Предзаказов нового учёта пока нет",W.writable()?"wfPreorderNew":"","+ Предзаказ"))}
        <details><summary>Предзаказы прежнего учёта</summary>${legacyPreorders.render.call(legacyPreorders)}</details></div>`;
     },
