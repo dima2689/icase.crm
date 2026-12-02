@@ -175,6 +175,7 @@ model LedgerEntry {
 
 /// Конкретная конфигурация товара для поиска по штрихкоду и артикулу.
 model ModelVariant {
+  awaitingApproval Boolean @default(false)
   id                                                                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   modelId                                                           String              @db.Uuid
   name                                                              String
@@ -249,6 +250,7 @@ model ProductModel {
 
 /// Экземпляр устройства с индивидуальной себестоимостью, состоянием и происхождением.
 model ProductSerialItem {
+  retailPriceRub Decimal? @db.Decimal(16, 2)
   id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   variantId         String             @db.Uuid
   warehouseId       String?            @db.Uuid
@@ -522,6 +524,7 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                                               String              @unique
   timeZone                                           String              @default("Europe/Moscow")

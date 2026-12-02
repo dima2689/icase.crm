@@ -53,10 +53,17 @@ DEFP="tables functions sequences"
 for k in $DEFP; do psql_admin -qc "alter default privileges for role supabase_admin in schema public revoke all on $k from anon, authenticated, service_role"; done
 docker exec -i supabase-db pg_restore -U supabase_admin -d postgres < "$D/public.dump" 2> "$W/pub.err" || true
 for k in $DEFP; do psql_admin -qc "alter default privileges for role supabase_admin in schema public grant all on $k to anon, authenticated, service_role"; done
+restore_errors=0
 for e in sys pub; do
   n=$(grep '^pg_restore: error' "$W/$e.err" | grep -vc 'schema "public" already exists' || true)
+  restore_errors=$((restore_errors+n))
   if [ "$n" != 0 ]; then warn "$e: ошибок $n"; { grep '^pg_restore: error' "$W/$e.err" | grep -v 'schema "public" already exists' || true; } | head -20 >&2; fi
 done
+if [ -f "$D/workflow-schema" ]; then
+  [ "$restore_errors" = 0 ] || die "резервная копия нового учёта восстановлена с ошибками"
+  [ -f "$D/storage.tar.gz" ] || die "в резервной копии нового учёта нет файлов хранилища"
+  psql_admin -q -f - < "$HERE/restore-workflow-storage.sql"
+fi
 if [ -f "$D/storage.tar.gz" ]; then
   mkdir -p "$SB_DIR/volumes/storage" 2>/dev/null || sudo -n mkdir -p "$SB_DIR/volumes/storage"
   tar -C "$SB_DIR/volumes/storage" -xzf "$D/storage.tar.gz" 2>/dev/null || sudo -n tar -C "$SB_DIR/volumes/storage" -xzf "$D/storage.tar.gz"
