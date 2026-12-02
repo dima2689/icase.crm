@@ -63,6 +63,26 @@ BEGIN
  RETURN answer;
 END $$;
 
+CREATE OR REPLACE FUNCTION wf_woo_guard_wallet() RETURNS trigger
+LANGUAGE plpgsql SET search_path=icase_next,pg_catalog,pg_temp AS $$
+DECLARE dedicated boolean:=false;
+BEGIN
+ IF NEW."walletId" IS NOT NULL AND to_regclass('vault.decrypted_secrets') IS NOT NULL THEN
+   EXECUTE $q$SELECT EXISTS(SELECT FROM vault.decrypted_secrets WHERE name='icase_workflow_woo_online_wallet' AND decrypted_secret=$1)$q$
+   INTO dedicated USING NEW."walletId"::text;
+ END IF;
+ IF dedicated AND NOT EXISTS(SELECT FROM "Receipt" r JOIN "WooPaymentConfirmation" c ON c."requestId"=r."requestKey"
+   WHERE r.id=NEW."receiptId" AND r."storeId"=c."storeId" AND c."advanceId" IS NULL)
+ AND NOT EXISTS(SELECT FROM "WooAdvanceRefund" x JOIN "WooPaymentConfirmation" c ON c."orderId"=x."orderId"
+   JOIN "Advance" a ON a.id=c."advanceId" JOIN "PaymentSplit" source ON source.id=a."paymentId"
+   JOIN "Receipt" r ON r.id=x."receiptId" AND r."storeId"=c."storeId"
+   WHERE r.id=NEW."receiptId" AND r.kind='RETURN' AND r."requestKey"=x."requestId"
+    AND source."walletId"=NEW."walletId" AND source.method=NEW.method
+    AND NEW."amountRub"=r.total AND NEW."amountRub"<0 AND NEW."amountRub">=-a."amountRub")
+ THEN RAISE EXCEPTION 'Этот кошелёк используется только для сверенных онлайн-авансов.' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+
 CREATE FUNCTION public.icase_woo_refund_selected(p_store uuid,p_task uuid,p_request uuid,p_reference text,p_amount numeric,p_selection jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=icase_next,pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=wf_actor(); task "WorkflowTask"; o "CustomerOrder"; conf "WooPaymentConfirmation"; a "Advance"; pay "PaymentSplit";
