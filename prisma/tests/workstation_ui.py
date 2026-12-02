@@ -346,13 +346,17 @@ def exercise(page, site):
     modal.locator("[data-act=close]").first.click()
     navigate("pos")
     menu=page.locator("#top-acts details.moreacts summary")
-    menu.click()
-    popup=page.locator("body > .act-portal")
-    expect(popup).to_be_visible()
-    bounds=popup.bounding_box()
-    assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
-    page.keyboard.press("Escape")
-    expect(popup).to_have_count(0)
+    if menu.is_visible():
+        menu.click()
+        popup=page.locator("body > .act-portal")
+        expect(popup).to_be_visible()
+        expect(popup.locator("[data-act=wfShift]")).to_be_visible()
+        bounds=popup.bounding_box()
+        assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
+        page.keyboard.press("Escape")
+        expect(popup).to_have_count(0)
+    else:
+        expect(page.locator("#top-acts [data-act=wfShift]")).to_be_visible()
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
     assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
