@@ -105,8 +105,12 @@ jobs:
           UPDATE public.points SET cash_wh='1afbd260-e0e7-4a01-b174-e8438a64e10a' WHERE id=:'point';
           INSERT INTO public.products(id,name,price,cost) VALUES ('23fb8e0a-f96b-4fc8-85e1-aee1cd690a56','Кабель теста копии',500,150);
           INSERT INTO public.stock(warehouse_id,product_id,qty) VALUES ('1afbd260-e0e7-4a01-b174-e8438a64e10a','23fb8e0a-f96b-4fc8-85e1-aee1cd690a56',5);
+          INSERT INTO public.fin_accounts(name,kind,point_id) VALUES ('Касса теста копии','drawer',:'point');
+          INSERT INTO public.shifts(point_id,open_cash) VALUES (:'point',400);
+          INSERT INTO public.cash_ops(shift_id,point_id,type,method,amount)
+            SELECT id,point_id,'sale','cash',590 FROM public.shifts WHERE point_id=:'point';
           SQL
-          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["inventoryMatched"] and r["rolledBack"] and r["quantity"]==5, r'
+          bash prisma/rehearse_pilot_copy.sh "$point" "$actor" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["inventoryMatched"] and r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r'
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -c "select count(*) from pg_database where left(datname,26)='icase_inventory_rehearsal_'")" = 0
       - name: Повторная выкладка поверх (идемпотентность)
         run: |

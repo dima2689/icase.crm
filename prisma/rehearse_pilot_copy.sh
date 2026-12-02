@@ -22,7 +22,7 @@ trap cleanup EXIT
 [[ $copy_db =~ ^icase_inventory_rehearsal_[a-zA-Z0-9]+$ ]] || exit 2
 umask 077
 
-# Build the full point snapshot in one read-only transaction. Customers, sales and finances are outside this trial.
+# Read stock and opening cash at the same instant. Do not copy customers or transaction history.
 psql_db postgres -v point="$point" -v actor="$actor" > "$work/source.csv" <<'SQL'
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '60s';
@@ -36,7 +36,30 @@ COPY (
   products AS (
     SELECT p.* FROM public.products p WHERE p.id IN (SELECT product_id FROM stock UNION SELECT product_id FROM units)
   )
+  , last_shift AS (
+    SELECT s.id, s.status, CASE WHEN s.status = 'open' THEN s.open_cash + coalesce((
+      SELECT sum(c.amount) FROM public.cash_ops c WHERE c.shift_id = s.id AND c.method = 'cash'
+    ),0) ELSE s.counted_cash END amount
+    FROM public.shifts s JOIN point p ON p.id = s.point_id
+    ORDER BY (s.status = 'open') DESC, s.opened_at DESC, s.id LIMIT 1
+  ), local_accounts AS (
+    SELECT a.id,a.name,a.kind,a.noncash FROM public.fin_accounts a JOIN point p ON p.id = a.point_id WHERE a.is_active
+  ), unapplied AS (
+    SELECT o.id, public.preorder_paid(o.num) amount FROM public.preorders o JOIN point p ON p.id = o.point_id
+      WHERE o.status IN ('waiting','arrived')
+    UNION ALL
+    SELECT r.id, public.repair_paid(r.id) FROM public.repairs r JOIN point p ON p.id = r.point_id
+      WHERE r.status NOT IN ('done','cancel')
+  )
   SELECT jsonb_build_object(
+    'pilot_finance',jsonb_build_array(jsonb_build_object(
+      'account_id',(SELECT id FROM local_accounts WHERE kind='drawer' ORDER BY id LIMIT 1),
+      'account_name',(SELECT name FROM local_accounts WHERE kind='drawer' ORDER BY id LIMIT 1),
+      'account_count',(SELECT count(*) FROM local_accounts),
+      'opening_rub',CASE WHEN EXISTS (SELECT FROM last_shift) THEN (SELECT amount FROM last_shift) ELSE 0 END,
+      'nonzero_advances',(SELECT count(*) FROM unapplied WHERE amount <> 0),
+      'shared_accounts',(SELECT count(*) FROM public.fin_accounts WHERE point_id IS NULL AND is_active)
+    )),
     'points', (SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'cash_wh',cash_wh,'service_wh',service_wh,'is_active',is_active)) FROM point),
     'warehouses', (SELECT jsonb_agg(jsonb_build_object('id',id,'point_id',point_id,'is_active',is_active)) FROM warehouses),
     'staff', (SELECT jsonb_agg(jsonb_build_object('id',id,'full_name',full_name,'point_id',point_id,'role',role,'is_active',is_active)) FROM public.staff WHERE id = :'actor'::uuid),
@@ -70,13 +93,14 @@ CREATE TABLE public.products(id uuid, name text, category_id uuid, brand text, t
 CREATE TABLE public.stock(warehouse_id uuid,product_id uuid,qty int);
 CREATE TABLE public.units(id uuid,warehouse_id uuid,product_id uuid,status text,condition text,imei text,imei2 text,serial_no text,
   cost numeric,price numeric,battery_health int,kit text,created_at timestamptz);
+CREATE TABLE public.pilot_finance(account_id uuid,account_name text,account_count int,opening_rub numeric,nonzero_advances int,shared_accounts int);
 CREATE TEMP TABLE source_snapshot(body jsonb);
 COPY source_snapshot FROM STDIN WITH (FORMAT csv);
 SQL
   cat "$work/source.csv"
   printf '\\.\n'
-  for table in points warehouses staff categories products stock units; do
+  for table in points warehouses staff categories products stock units pilot_finance; do
     printf "INSERT INTO public.%s SELECT r.* FROM source_snapshot s CROSS JOIN LATERAL jsonb_populate_recordset(NULL::public.%s, nullif(s.body->'%s', 'null'::jsonb)) r;\n" "$table" "$table" "$table"
   done
 } | psql_db "$copy_db" -f -
-psql_db "$copy_db" -v point="$point" -v actor="$actor" -f - < "$here/rehearse_pilot_inventory.sql"
+psql_db "$copy_db" -v point="$point" -v actor="$actor" -v with_finance=1 -f - < "$here/rehearse_pilot_inventory.sql"

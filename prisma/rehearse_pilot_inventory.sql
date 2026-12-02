@@ -138,9 +138,45 @@ BEGIN
 END
 $reconcile$;
 
+\if :{?with_finance}
+DO $finance$
+BEGIN
+  IF (SELECT count(*) FROM public.pilot_finance) <> 1 OR EXISTS (
+    SELECT FROM public.pilot_finance WHERE account_count <> 1 OR account_id IS NULL OR opening_rub IS NULL OR opening_rub < 0
+  ) THEN
+    RAISE EXCEPTION 'Для этой репетиции нужен один локальный счёт кассы и подтверждённый расчётный остаток';
+  END IF;
+  IF EXISTS (SELECT FROM public.pilot_finance WHERE nonzero_advances <> 0) THEN
+    RAISE EXCEPTION 'Есть авансы с остатком. Перед начальным переносом нужно связать их с заказами и оплатой';
+  END IF;
+END
+$finance$;
+INSERT INTO "Wallet"(id,"storeId",name,kind,currency,"openingBalance")
+SELECT f.account_id,p.id,f.account_name,'KKT_CASH','RUB',f.opening_rub
+FROM public.pilot_finance f CROSS JOIN opening_point p;
+
+DO $balance$
+BEGIN
+  IF EXISTS (
+    SELECT FROM public.pilot_finance f LEFT JOIN "Wallet" w ON w.id=f.account_id
+    WHERE w."openingBalance" IS DISTINCT FROM f.opening_rub OR EXISTS (
+      SELECT FROM "LedgerEntry" l WHERE l."walletId"=w.id
+    )
+  ) THEN
+    RAISE EXCEPTION 'Начальный остаток кассы не совпал или создал проводки';
+  END IF;
+END
+$balance$;
+CREATE TEMP TABLE opening_finance_result ON COMMIT DROP AS
+SELECT jsonb_build_object('openingCashRub',opening_rub,'nonzeroAdvances',nonzero_advances,
+  'sharedAccountsExcluded',shared_accounts,'financeMatched',true) extra FROM public.pilot_finance;
+\else
+CREATE TEMP TABLE opening_finance_result ON COMMIT DROP AS SELECT '{}'::jsonb extra;
+\endif
+
 SELECT jsonb_build_object('point',p.id,'inventoryMatched',true,
   'quantity',coalesce((SELECT sum(qty) FROM opening_stock),0),
   'serialItems',(SELECT count(*) FROM opening_units),
   'openingDocuments',(SELECT count(*) FROM opening_documents),
-  'rolledBack',true) FROM opening_point p;
+  'rolledBack',true) || f.extra FROM opening_point p CROSS JOIN opening_finance_result f;
 ROLLBACK;
