@@ -1,0 +1,60 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+test("cashier catches up after losing a subscription without hiding another data error", async () => {
+  let active, pending, button;
+  const banner = {
+    textContent: "",
+    append(el) { button = el; },
+    contains(el) { return button === el; },
+  };
+  const reloads = [];
+  const document = {getElementById: () => banner, createElement: () => ({})};
+  const staff = {select() { return this; }, eq() { return this; }, async maybeSingle() { return {data:{role:"seller"}}; }};
+  const sb = {
+    from() { return staff; },
+    async rpc() { return {data: null}; },
+    removeChannel(old) { old.notify("CLOSED"); },
+    channel() {
+      const channel = {on() { return this; }, subscribe(fn) { this.notify = fn; return this; }};
+      active = channel;
+      return channel;
+    },
+  };
+  const App = {S:{},me:{},ui:{},showApp(){},route(){},banner(text) { banner.textContent=text; button=null; }};
+  const context = {App, document, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../js/db.js"),"utf8"),context);
+  App.reload=async cols=>{reloads.push(Array.from(cols));};
+  await App.enter({id:"a",email:"test@example.invalid"});
+  reloads.length=0;
+  active.notify("SUBSCRIBED");
+  assert.equal(pending,undefined);
+  active.notify("TIMED_OUT");
+  const original=button;
+  active.notify("CHANNEL_ERROR");
+  assert.equal(button,original);
+  await button.onclick();
+  assert.equal(reloads.length,1);
+  active.notify("SUBSCRIBED");
+  assert.equal(banner.textContent,"");
+  assert.ok(pending);
+  pending();pending=null;
+  assert.ok(reloads[1].includes("sales") && reloads[1].includes("products"));
+  active.notify("SUBSCRIBED");
+  assert.equal(pending,null);
+
+  active.notify("CHANNEL_ERROR");
+  App.banner("Часть данных не загрузилась.");
+  active.notify("TIMED_OUT");
+  active.notify("SUBSCRIBED");
+  assert.equal(banner.textContent,"Часть данных не загрузилась.");
+  pending();pending=null;
+  const previous=active;
+  await App.enter({id:"a",email:"test@example.invalid"});
+  previous.notify("TIMED_OUT");
+  assert.equal(button,null);
+  assert.equal(pending,null);
+});
