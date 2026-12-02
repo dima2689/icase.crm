@@ -179,6 +179,8 @@ model LedgerEntry {
   FinancialTransaction FinancialTransaction @relation(fields: [transactionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Wallet               Wallet               @relation(fields: [walletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  plannedMatches PlannedPaymentMatch[]
+
   @@index([walletId, transactionId], map: "wallet_ledger")
 }
 
@@ -599,6 +601,8 @@ model Store {
   warehouseTransfersOut WarehouseTransfer[] @relation("WarehouseTransferSource")
   warehouseTransfersIn WarehouseTransfer[] @relation("WarehouseTransferTarget")
 
+  plannedPayments PlannedPayment[]
+
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -698,6 +702,10 @@ model User {
 
   preorderCancellations PreorderCancellation[]
 
+  plannedPayments PlannedPayment[]
+  createdPaymentMatches PlannedPaymentMatch[] @relation("PaymentMatchAuthor")
+  voidedPaymentMatches PlannedPaymentMatch[] @relation("PaymentMatchVoider")
+
   @@index([phone], map: "user_phone")
   TelegramApprover TelegramApprover?
   TelegramRequested TelegramApprovalRequest[] @relation("TelegramRequested")
@@ -719,6 +727,8 @@ model Wallet {
   LedgerEntry                                  LedgerEntry[]
   PaymentSplit                                 PaymentSplit[]
   Store                                        Store?         @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  plannedPayments PlannedPayment[]
+
 }
 
 model Advance {
@@ -1296,4 +1306,44 @@ model CashShiftCount {
   counted  Decimal   @db.Decimal(16, 2)
   note     String?
   shift    CashShift @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model PlannedPayment {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId      String                @db.Uuid
+  walletId     String                @db.Uuid
+  createdBy    String                @db.Uuid
+  createdAt    DateTime              @default(now()) @db.Timestamptz(6)
+  title        String
+  note         String?
+  direction    String
+  amount       Decimal               @db.Decimal(18, 6)
+  dueDate      DateTime              @db.Date
+  revision     Int                   @default(0)
+  cancelledAt  DateTime?             @db.Timestamptz(6)
+  cancelReason String?
+  store        Store                 @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  wallet       Wallet                @relation(fields: [walletId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  creator      User                  @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  matches      PlannedPaymentMatch[]
+  @@index([storeId, dueDate, id], map: "payment_calendar_point_date")
+  @@index([walletId, dueDate], map: "payment_calendar_wallet_date")
+}
+
+model PlannedPaymentMatch {
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  planId     String         @db.Uuid
+  ledgerId   String         @db.Uuid
+  matchedBy  String         @db.Uuid
+  amount     Decimal        @db.Decimal(18, 6)
+  matchedAt  DateTime       @default(now()) @db.Timestamptz(6)
+  voidedAt   DateTime?      @db.Timestamptz(6)
+  voidedBy   String?        @db.Uuid
+  voidReason String?
+  plan       PlannedPayment @relation(fields: [planId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ledger     LedgerEntry    @relation(fields: [ledgerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  author     User           @relation("PaymentMatchAuthor",fields: [matchedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  voider     User?          @relation("PaymentMatchVoider",fields: [voidedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@index([planId], map: "payment_calendar_match_plan")
+  @@index([ledgerId], map: "payment_calendar_match_ledger")
 }
