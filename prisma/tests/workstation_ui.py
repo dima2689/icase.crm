@@ -58,7 +58,8 @@ def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
                     "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount",
                     "icase_customer_desk", "icase_management", "icase_procurement",
-                    "icase_inventory_ops", "icase_stocktake"), f"Unexpected fixture RPC: {name}"
+                    "icase_inventory_ops", "icase_stocktake", "icase_service_desk",
+                    "icase_service_command"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
