@@ -1703,6 +1703,8 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
 .wf-field>span{font-size:12px;color:#475569}
 .wf-check,.wf-search,.wf-title,.wf-toolbar,.wf-total,.wf-pages,.wf-tabs,.wf-quick,.wf-steps{display:flex;align-items:center;gap:8px}
 .wf-check input{width:auto;flex:0 0 auto}.wf-check{cursor:pointer}
+.wf-return-line{display:grid;gap:8px;margin:0;padding:8px 12px 12px;border:1px solid #e2e8f0;border-radius:9px}
+.wf-return-line legend{max-width:100%;overflow-wrap:anywhere;padding-inline:4px;font-weight:600}
 .wf-toolbar{height:48px;margin-bottom:8px}.wf-toolbar>input{flex:1}.wf-toolbar select{width:auto;max-width:48%}
 .wf-tabs,.wf-steps,.wf-quick{overflow-x:auto;white-space:nowrap;scrollbar-width:none;overscroll-behavior-x:contain}
 .wf-tabs .btn,.wf-quick .btn,.wf-steps .btn{flex:none}
