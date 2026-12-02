@@ -269,7 +269,9 @@ def exercise(page, site):
         expect(recent).to_have_count(1)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
         assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
-        capture_workstation(page, f"{width}-receipt-finder", mask=[recent.locator("small")])
+        if width == 360:
+            assert page.locator("#modal").bounding_box()["height"] < 520
+        capture_workstation(page, f"{width}-receipt-finder")
         page.locator("#modal [data-act=close]").first.click()
         if width == 360:
             page.locator(".wf-steps [data-id=cart]").click()
@@ -406,6 +408,11 @@ def exercise(page, site):
     expect(shift.locator("[name=reason]")).to_have_attribute("required","")
     shift.locator("[name=reason]").fill("Проверка расхождения на стенде")
     capture_workstation(page, "1440-shift-reconciliation")
+    page.set_viewport_size({"width":360,"height":800})
+    assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1")
+    expect(shift.locator("[type=submit]")).to_be_in_viewport()
+    capture_workstation(page, "360-shift-reconciliation")
+    page.set_viewport_size({"width":1440,"height":900})
     shift.locator("[type=submit]").click()
     expect(page.locator("#scrim")).to_be_hidden()
     expect(page.locator("[data-act=wfShift]:visible")).to_have_text("Открыть смену")
