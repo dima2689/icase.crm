@@ -551,6 +551,7 @@ model Store {
   WorkflowEvidence                                   WorkflowEvidence[]
   WorkflowRequest                                    WorkflowRequest[]
   WorkflowTask                                       WorkflowTask[]
+  ZDigestDelivery ZDigestDelivery[]
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -997,4 +998,19 @@ enum WarehouseKind {
   QUARANTINE_USED
   IN_TRANSIT
   DEFECT_WARRANTY
+}
+
+model ZDigestDelivery {
+  storeId     String    @db.Uuid
+  day         DateTime  @db.Date
+  payload     Json
+  status      String    @default("PENDING")
+  attemptId   String?   @db.Uuid
+  attemptedAt DateTime? @db.Timestamptz(6)
+  retryAt     DateTime  @default(now()) @db.Timestamptz(6)
+  messageId   String?
+  Store       Store     @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([storeId, day])
+  @@index([status, retryAt], map: "z_digest_due")
 }

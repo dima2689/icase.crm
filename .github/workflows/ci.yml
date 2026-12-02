@@ -30,6 +30,7 @@ jobs:
           deno run supabase/functions/tests/moysklad_test.ts
           deno run supabase/functions/tests/site_link_test.ts
           deno run supabase/functions/tests/bot_api_test.ts
+          deno run supabase/functions/tests/workflow_z_send_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
@@ -76,6 +77,7 @@ jobs:
           docker exec supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "insert into icase_next.\"Store\" (name) values ('Проверка резервной копии')"
           sudo mkdir -p "$SB_DIR/volumes/storage"
           printf '%s\n' 'storage restore fixture' | sudo tee "$SB_DIR/volumes/storage/icase-restore-fixture.txt" >/dev/null
+          docker exec -i supabase-db psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 < db/always/10_cron.sql >/dev/null
           docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-before.fingerprint"
       - name: Бэкап → полный сброс → восстановление
         run: |
