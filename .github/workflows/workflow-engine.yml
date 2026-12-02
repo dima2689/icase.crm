@@ -39,7 +39,7 @@ jobs:
           test -s "$RUNNER_TEMP/icase-pilot/prisma/check_pilot_finance.sql"
       - name: Configure disposable API roles
         run: |
-          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
+          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role; create role authenticator login password 'local-api'; grant anon, authenticated to authenticator;"
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
           echo "PGRST_JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Validate, migrate and compare the Prisma model
@@ -52,6 +52,7 @@ jobs:
         run: |
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/guardrails.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/engine.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_z_digest.sql
           DATABASE_URL="$TEST_PG_URL" python3 prisma/tests/concurrency.py
       - name: Test the authenticated HTTP endpoint
         run: |
