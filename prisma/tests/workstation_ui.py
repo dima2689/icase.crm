@@ -233,6 +233,7 @@ def exercise(page, site):
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
+    capture_workstation(page, "1440-scanner-ready")
     scan.fill("2100000099100")
     scan.press("Enter")
     expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
@@ -255,6 +256,24 @@ def exercise(page, site):
     expect(finder.locator("[name=q]")).to_have_value(number)
     page.locator("#modal [data-act=close]").first.click()
     expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    capture_workstation(page, "1440-basket")
+    for width in (1440, 768, 360):
+        page.set_viewport_size({"width":width,"height":900 if width == 1440 else 800})
+        if width == 360:
+            page.locator(".wf-steps [data-id=catalog]").click()
+            capture_workstation(page, "360-scanner-ready")
+        page.locator("[data-act=wfReceiptFinder]:visible").click()
+        expect(recent).to_have_count(1)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
+        assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        capture_workstation(page, f"{width}-receipt-finder", mask=[recent.locator("small")])
+        page.locator("#modal [data-act=close]").first.click()
+        if width == 360:
+            page.locator(".wf-steps [data-id=cart]").click()
+            expect(page.locator(".wf-cart")).to_be_visible()
+            capture_workstation(page, "360-basket")
+        expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    page.set_viewport_size({"width":1440,"height":900})
     page.locator(".wf-cart [data-act=wfRemove]").click()
     state=sql("""SET search_path=icase_next,pg_catalog;
       SELECT json_build_array((SELECT count(*) FROM "Receipt" WHERE "storeId"=:'s'),(SELECT total FROM "Receipt" WHERE "storeId"=:'s'),
@@ -477,6 +496,17 @@ def check_access():
             raise AssertionError("Evidence upload should be refused while the store is disabled")
     finally:
         claims["sub"]=old
+
+
+def capture_workstation(page, name, mask=None):
+    destination = os.getenv("TEST_VISUAL_OUTPUT")
+    if not destination:
+        return
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=True)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=str(output / f"{name}.png"), animations="disabled",
+                    caret="hide", scale="css", mask=mask or [], mask_color="#d1d5db")
 
 
 def export_thermal_sample(page, name, width, height=None):
