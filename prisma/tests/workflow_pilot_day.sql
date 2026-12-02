@@ -39,7 +39,7 @@ BEGIN
  sh:=(result->>'id')::uuid;
  result:=public.icase_workspace_command(s,'customer_create','{"name":"Покупатель стенда","phone":"8 (900) 000-83-01"}',gen_random_uuid());
  customer:=(result->>'id')::uuid;
- ASSERT (public.icase_customer_desk(s,'clientSearch','{"q":"79000008301"}')->0->>'id')::uuid=customer;
+ ASSERT (public.icase_customer_desk(s,'clientContext','{"phone":"+79000008301"}')->>'id')::uuid=customer;
  result:=public.icase_workspace_command(s,'repair_intake',jsonb_build_object('customerId',customer,'device','Тестовое устройство','problem','Диагностика',
   'checklist',jsonb_build_object('condition','Без повреждений','kit','Без аксессуаров')),gen_random_uuid());
  repair:=(result->>'repairId')::uuid;
