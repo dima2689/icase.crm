@@ -509,6 +509,7 @@ model StockMovement {
 
   @@index([documentId], map: "movements_by_document")
   @@index([variantId, warehouseId, createdAt], map: "movements_by_variant")
+  @@index([warehouseId], map: "stocktake_movement_warehouse")
 }
 
 /// Пересчёт одного склада. Расхождения связываются с документом движения.
@@ -525,6 +526,9 @@ model Stocktake {
   User_Stocktake_startedByToUser User            @relation("Stocktake_startedByToUser", fields: [startedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   SubWarehouse                   SubWarehouse    @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   StocktakeLine                  StocktakeLine[]
+  fullSnapshot String?
+  cancelledAt DateTime? @db.Timestamptz(6)
+  revision Int @default(0)
 }
 
 model StocktakeLine {
@@ -537,6 +541,8 @@ model StocktakeLine {
   ProductSerialItem ProductSerialItem? @relation(fields: [serialId, variantId], references: [id, variantId], onDelete: NoAction, onUpdate: NoAction)
   Stocktake         Stocktake          @relation(fields: [stocktakeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ModelVariant      ModelVariant       @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unitCost Decimal? @db.Decimal(16, 2)
+  @@index([stocktakeId], map: "stocktake_lines_header")
 }
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
