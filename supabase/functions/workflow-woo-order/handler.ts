@@ -18,7 +18,30 @@ function normalize(value: unknown) {
   const order = object(value);
   if (!order || !Number.isSafeInteger(order.id) || Number(order.id) <= 0) throw Error("Неверный номер заказа WooCommerce");
   const externalId = String(order.id);
-  if (order.date_paid || order.date_paid_gmt) throw Error("Оплаченные заказы требуют отдельной сверки");
+  const paidInGmt = order.date_paid_gmt;
+  const paidLocally = order.date_paid;
+  let paidAtUtc: string | null = null;
+  for (const date of [paidInGmt, paidLocally]) {
+    if (date != null && date !== "" && (typeof date !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ?$/.test(date)))
+      throw Error("Неверная дата оплаты WooCommerce");
+  }
+  if (typeof paidInGmt === "string" && paidInGmt) {
+    const canonical = paidInGmt.replace(/Z?$/, "Z");
+    const actual = new Date(canonical);
+    if (!Number.isFinite(actual.getTime()) || actual.toISOString().replace(".000Z", "Z") !== canonical)
+      throw Error("Неверная дата оплаты WooCommerce");
+    paidAtUtc = canonical;
+  }
+  const paid = Boolean(paidInGmt || paidLocally);
+  const refundCount = Array.isArray(order.refunds) ? order.refunds.length : 0;
+  const kind = order.status === "refunded" || refundCount > 0 ? "refund_reported"
+    : paid ? order.status === "cancelled" ? "cancel_after_payment" : "payment_reported" : null;
+  if (kind) {
+    if (typeof order.currency !== "string" || !/^[A-Z]{3}$/.test(order.currency) || refundCount > 9999)
+      throw Error("Неверные параметры оплаты WooCommerce");
+    return { externalId, operation: "observe_payment", kind, currency: order.currency,
+      total: (minor(order.total) / 100).toFixed(2), paidAtUtc, refundCount };
+  }
   if (order.status === "cancelled") return { externalId, operation: "cancel" };
   if (!["pending", "on-hold"].includes(String(order.status))) throw Error("Статус заказа пока не поддерживается");
   if (order.currency !== "RUB" || !Array.isArray(order.line_items) || order.line_items.length < 1 || order.line_items.length > 50)

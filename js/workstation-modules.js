@@ -161,6 +161,26 @@
   ACT.wfTask=async id=>{
     const t=W.data("tasks",{offset:taskPage}).value?.find(row=>row.id===id);if(!t)return;
     if(t.key.startsWith("approve-variant-"))return ACT.wfReviewVariant(t.detail.variantId);
+    if(t.key.startsWith("woo-payment-")){
+      const d=t.detail||{};
+      const reasons={matches_order:"Сумма заказа совпадает. Оплату нужно подтвердить отдельно по выписке.",
+        amount_mismatch:"Сумма на сайте отличается от суммы в CRM.",currency_mismatch:"Валюта заказа отличается от валюты кассы.",
+        order_missing:"В новом учёте нет связанного заказа.",order_closed:"Заказ уже закрыт в CRM.",
+        refund_reported:"Сайт сообщил о возврате. Сумму возврата нужно сверить отдельно.",
+        cancel_after_payment:"Сайт отменил заказ с отметкой об оплате."};
+      const facts=[["Заказ WooCommerce",d.externalId],["Заказ в CRM",d.crmOrderNumber??"—"],
+        ["Итого заказа на сайте",W.fmt(d.siteOrderTotal)+" "+d.currency],
+        ["Итого заказа в CRM",d.expectedRub==null?"—":money(d.expectedRub)]];
+      if(d.paidAtUtc) facts.push(["Время оплаты по данным сайта",dateDisplay(d.paidAtUtc)]);
+      if(d.refundCount) facts.push(["Возвратов в сообщении сайта",d.refundCount]);
+      W.drawer(t.title,"<p>"+esc(reasons[d.reason]||"Требуется сверка заказа.")+"</p>"+
+        tables(["Поле","Значение"],facts)+
+        '<p>Отметка о проверке закрывает только задачу. Платёж, возврат и выдача здесь не проводятся.</p>'+
+        '<form id="wfTaskDone">'+footer("Отметить проверенной")+'</form>');
+      const req=crypto.randomUUID();
+      W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
+      return;
+    }
     const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];
     W.drawer(t.title,(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
       '<form id="wfTaskDone">'+footer("Отметить выполненной")+'</form>');

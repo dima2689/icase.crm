@@ -555,6 +555,7 @@ model Store {
   WorkflowTask                                       WorkflowTask[]
   ZDigestDelivery ZDigestDelivery[]
   TelegramApprovalRequest TelegramApprovalRequest[]
+  WooPaymentObservation WooPaymentObservation[]
 }
 
 /// Назначение роли сотруднику в конкретной точке.
@@ -1059,4 +1060,15 @@ model WooOrderLink {
   digest        String?
   cancelled     Boolean @default(false)
   CustomerOrder CustomerOrder? @relation(fields:[orderId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+}
+
+model WooPaymentObservation {
+  storeId    String @db.Uuid
+  externalId String
+  digest     String
+  report     Json
+  seenAt     DateTime @default(now()) @db.Timestamptz(6)
+  Store      Store @relation(fields:[storeId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+
+  @@id([storeId, externalId, digest])
 }
