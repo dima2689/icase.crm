@@ -268,7 +268,7 @@
   const receiptRows=(rows,act)=>rows.map(r=>`<button type="button" class="wf-item" data-act="${act}" data-id="${esc(r.id)}"><span>${esc(r.number)}<small>${esc(dateDisplay(r.createdAt))} · ${esc(r.customer||"Без клиента")}</small></span><strong>${money(r.total)}</strong></button>`).join("");
   ACT.wfReceiptFinder=(initialQuery="")=>{
     const point=W.store();
-    W.drawer("Найти чек",'<form id="wfReceiptFinder">'+field("Номер чека",'<input name="q" type="search" maxlength="80" autocomplete="off" placeholder="Введите номер или его часть">')+'<button class="btn pri" type="submit">Найти</button><p data-error role="alert"></p></form><div id="wfReceiptMatches" aria-live="polite"></div>');
+    W.drawer("Найти чек",'<form id="wfReceiptFinder" class="wf-receipt-finder"><div class="wf-receipt-query">'+field("Номер чека",'<input name="q" type="search" maxlength="80" autocomplete="off" placeholder="Номер или его часть">')+'<button class="btn pri" type="submit">Найти</button></div><p data-error role="alert"></p></form><div id="wfReceiptMatches" class="wf-receipt-results" aria-live="polite"></div>');
     const form=document.querySelector("#wfReceiptFinder"),matches=document.querySelector("#wfReceiptMatches");
     const input=form.elements.q;
     input.value=initialQuery;
@@ -280,7 +280,7 @@
         const rows=await W.read("sales",{q:query,offset:0});
         if(current!==epoch||!form.isConnected||W.store()!==point)return;
         matches.innerHTML=rows.length
-          ? '<div class="wf-panel">'+receiptRows(rows.slice(0,10),"wfReceiptFromFinder")+'</div>'+
+          ? '<h3>'+(query?"Результаты поиска":"Недавние чеки")+'</h3><div class="wf-panel">'+receiptRows(rows.slice(0,10),"wfReceiptFromFinder")+'</div>'+
             (rows.length>10?'<small>Показаны первые 10. Уточните номер чека.</small>':"")
           : W.empty(query?"Чек с таким номером не найден":"Проведённых чеков пока нет");
       }catch(e){
