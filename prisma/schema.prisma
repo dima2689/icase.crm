@@ -1078,7 +1078,7 @@ model WooPaymentObservation {
 }
 
 model WooPaymentConfirmation {
-  WooAdvanceRefund WooAdvanceRefund?
+  WooAdvanceRefund WooAdvanceRefund[]
   orderId       String @id @db.Uuid
   storeId       String @db.Uuid
   referenceHash String @unique
@@ -1091,11 +1091,13 @@ model WooPaymentConfirmation {
 }
 
 model WooAdvanceRefund {
-  orderId                String @id @db.Uuid
+  orderId                String @db.Uuid
   referenceHash          String @unique
   requestId              String @unique @db.Uuid
-  receiptId              String @unique @db.Uuid
+  receiptId              String @id @db.Uuid
   recordedAt             DateTime @default(now()) @db.Timestamptz(6)
   WooPaymentConfirmation WooPaymentConfirmation @relation(fields:[orderId], references:[orderId], onDelete:NoAction, onUpdate:NoAction)
   Receipt                Receipt @relation(fields:[receiptId], references:[id], onDelete:NoAction, onUpdate:NoAction)
+
+  @@index([orderId], map: "woo_refund_order")
 }

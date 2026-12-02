@@ -189,29 +189,39 @@
         const lines=pickup?.lines||[];
         const received=pickup?'<p>Исходный чек '+esc(pickup.receiptNumber)+'. Серийные устройства поступят в карантин.</p>'+
           (pickup.mixed?'<p>В возврат войдут только перечисленные позиции интернет-заказа. Остальные покупки в чеке останутся без изменений.</p>':"")+
-          lines.map(l=>'<p>'+esc(l.name)+' · '+esc(W.fmt(l.quantity))+' шт.</p>'+
-            (l.serial?field("IMEI или серийный номер возвращённого устройства",
-              '<input required name="serial_'+esc(l.id)+'" maxlength="80" autocomplete="off">'):"")).join(""):"";
+          lines.map(l=>'<p>'+esc(l.name)+' · доступно к возврату '+esc(W.fmt(l.quantity))+' шт.</p>'+
+            field("Количество к возврату",'<input type="number" name="qty_'+esc(l.id)+'" min="0" max="'+esc(l.quantity)+'" step="1" value="0" inputmode="numeric">')+
+            (l.serial?field("IMEI или серийный номер выбранного устройства",
+              '<input name="serial_'+esc(l.id)+'" maxlength="80" autocomplete="off">'):"")).join(""):"";
 
         W.drawer(t.title,"<p>"+esc(reasons.refund_reported)+"</p>"+tables(["Поле","Значение"],facts)+
-          '<p>Укажите подтверждённый у провайдера полный возврат. CRM не отправляет деньги.</p>'+
+          (pickup?'<p>Выберите принятые позиции и введите сумму подтверждённого возврата. CRM не отправляет деньги.</p>':
+            '<p>Укажите подтверждённый у провайдера полный возврат аванса. CRM не отправляет деньги.</p>')+
           '<form id="wfWooRefund">'+received+field("Идентификатор возврата",
             '<input required name="ref" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false">')+
           field("Возвращённая сумма, ₽",'<input required type="number" name="amount" min="0.01" step="0.01" inputmode="decimal">')+
           '<label><input type="checkbox" name="checked" required> Сверил успешный возврат и точную сумму у провайдера</label>'+
-          (pickup?'<label><input type="checkbox" name="received" required> Принял все позиции и проверил количество и состояние</label>':"")+
+          (pickup?'<label><input type="checkbox" name="received" required> Принял выбранные позиции и проверил их количество и состояние</label>':"")+
           footer(pickup?"Провести возврат заказа":"Отразить возврат аванса")+'</form>');
         let req=crypto.randomUUID(), previous="";
         W.form(document.querySelector("#wfWooRefund"),async data=>{
           const reference=String(data.get("ref")||"").trim(),amount=String(data.get("amount")||"");
           if(!data.get("checked"))throw Error("Подтвердите сверку возврата у провайдера");
-          if(pickup&&!data.get("received"))throw Error("Подтвердите приём всех возвращённых позиций");
-          const codes=Object.fromEntries(lines.filter(l=>l.serial).map(l=>[l.id,String(data.get("serial_"+l.id)||"").trim()]));
-          const signature=JSON.stringify([reference,amount,codes]);
+          if(pickup&&!data.get("received"))throw Error("Подтвердите приём выбранных возвращённых позиций");
+          const selection=Object.fromEntries(lines.flatMap(l=>{
+            const quantity=Number(data.get("qty_"+l.id)||0);
+            if(!quantity)return [];
+            if(!Number.isInteger(quantity)||quantity<1||quantity>l.quantity)throw Error("Проверьте количество к возврату");
+            const code=String(data.get("serial_"+l.id)||"").trim();
+            if(l.serial&&!code)throw Error("Укажите IMEI или серийный номер выбранного устройства");
+            return [[l.id,{quantity,...(l.serial?{code}:{})}]];
+          }));
+          if(pickup&&!Object.keys(selection).length)throw Error("Выберите хотя бы одну позицию");
+          const signature=JSON.stringify([reference,amount,selection]);
           if(previous&&previous!==signature)req=crypto.randomUUID();
           previous=signature;
-          await W.call(pickup?"icase_woo_refund_pickup":"icase_woo_refund_advance",
-            {p_store:W.store(),p_task:id,p_request:req,p_reference:reference,p_amount:amount,...(pickup?{p_codes:codes}:{})});
+          await W.call(pickup?"icase_woo_refund_selected":"icase_woo_refund_advance",
+            {p_store:W.store(),p_task:id,p_request:req,p_reference:reference,p_amount:amount,...(pickup?{p_selection:selection}:{})});
           App.closeModal();W.refresh();App.toast(pickup?"Возврат проведён, товар принят":"Возврат аванса отражён, резерв снят");
         });
         return;
