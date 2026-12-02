@@ -3,6 +3,7 @@
 //   GET  /bot-api/ping                 — проверка ключа
 //   GET  /bot-api/lookup?q=            — IMEI / серийный / штрихкод / номер ремонта / слова названия
 //   GET  /bot-api/summary?day=ГГГГ-ММ-ДД — сводка за день
+//   GET  /bot-api/workflow-z?day=ГГГГ-ММ-ДД — закрытые смены нового учёта для отчёта владельца
 //   GET  /bot-api/events?limit=        — новые события (ремонты, предзаказы) для сообщений сотрудникам
 //   POST /bot-api/events/done {ids}    — события отправлены
 //   POST /bot-api/tradein {id, model, …} — заявка на оценку trade-in → задача в CRM
@@ -48,6 +49,18 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     const day = P.get("day") || "";
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return json({ error: "Дата в формате ГГГГ-ММ-ДД" }, 400);
     return json(await rpc("bot_summary", { p_day: day || null }));
+  }
+  if (req.method === "GET" && route === "workflow-z") {
+    const day = P.get("day");
+    if (day !== null) {
+      const date = DAY.test(day) ? new Date(day + "T00:00:00Z") : new Date(NaN);
+      if (Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== day || day.startsWith("0000")) {
+        return json({ error: "Укажите существующую дату в формате ГГГГ-ММ-ДД" }, 400);
+      }
+    }
+    const response = json(await rpc("bot_workflow_z_digest", { p_day: day }));
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   }
   if (req.method === "GET" && route === "events") return json(await rpc("bot_events_take", { p_limit: Number(P.get("limit") || 50) }));
   if (req.method === "POST" && route === "events/done") {

@@ -20,6 +20,12 @@ await r("lookup?q=" + encodeURIComponent("17 pro max"), { headers: K });
 ok(calls.at(-1)![0] === "bot_lookup" && calls.at(-1)![1].p_q === "17 pro max", "lookup → bot_lookup");
 ok((await r("summary?day=2026-1-1", { headers: K })).status === 400, "плохая дата — 400");
 await r("summary", { headers: K }); ok(calls.at(-1)![1].p_day === null, "сводка за сегодня");
+ok((await r("workflow-z")).status === 401, "Z отчёт требует ключ бота");
+ok((await r("workflow-z?day=2026-02-30", { headers: K })).status === 400, "Z отчёт отклоняет невозможную дату");
+const z = await r("workflow-z?day=2026-12-01", { headers: K });
+ok(z.status === 200 && z.headers.get("cache-control") === "no-store" &&
+  calls.at(-1)![0] === "bot_workflow_z_digest" && calls.at(-1)![1].p_day === "2026-12-01",
+  "Z отчёт вызывает закрытый RPC и не кэшируется");
 const d = await (await r("events/done", { method: "POST", headers: K, body: JSON.stringify({ ids: [1, "2", -3, "x", 1.5] }) })).json();
 ok(d.done === 2 && JSON.stringify(calls.at(-1)![1].p_ids) === "[1,2]", "events/done берёт только целые id");
 ok((await r("tradein", { method: "POST", headers: K, body: JSON.stringify({ model: "iPhone" }) })).status === 400, "trade-in без id — 400");

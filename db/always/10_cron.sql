@@ -28,3 +28,21 @@ begin
   end if;
 end
 $restore_workflow_job$;
+
+-- Только для установленного нового учёта и настроенного закрытого канала.
+DO $z_scheduler$
+BEGIN
+  IF to_regprocedure('public.bot_workflow_z_claim()') IS NOT NULL THEN
+    PERFORM cron.schedule('icase-workflow-z-send','*/5 * * * *',$z_job$
+      SELECT net.http_post(
+        url := public.icase_functions_url() || '/workflow-z-send',
+        headers := jsonb_build_object('Content-Type','application/json',
+          'x-cron-token',(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name='icase_site_cron_token')),
+        body := '{}'::jsonb,
+        timeout_milliseconds := 40000)
+      WHERE (SELECT count(DISTINCT name) FROM vault.secrets
+        WHERE name IN ('icase_z_telegram_token','icase_z_telegram_chat_id','icase_site_cron_token'))=3;
+    $z_job$);
+  END IF;
+END
+$z_scheduler$;
