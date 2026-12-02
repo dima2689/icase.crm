@@ -172,6 +172,7 @@ def exercise(page, site):
     expect(page.locator("#modal")).to_contain_text("Партия принята")
     page.locator("#modal [data-act=wfBatchLabels]").click()
     expect(page.frame_locator("#prv iframe").locator(".tag").first).to_contain_text("15 999,5")
+    export_thermal_sample(page, "icase-label-58x40mm.pdf", "58mm", "40mm")
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
@@ -220,6 +221,8 @@ def exercise(page, site):
     assert len(issued)==2 and issued[0]==issued[1]
     page.locator("[data-act=wfPrintReceipt]").click()
     expect(page.get_by_text("Выбрать принтер и печатать",exact=True).first).to_be_visible()
+    expect(page.frame_locator("#prv iframe").locator("h1")).to_have_text("ТЦ Союз — стенд")
+    export_thermal_sample(page, "icase-receipt-80mm.pdf", "80mm")
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
@@ -422,6 +425,28 @@ def check_access():
             raise AssertionError("Evidence upload should be refused while the store is disabled")
     finally:
         claims["sub"]=old
+
+
+def export_thermal_sample(page, name, width, height=None):
+    destination = os.getenv("TEST_THERMAL_OUTPUT")
+    if not destination:
+        return
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=True)
+    html = page.locator("#prv iframe").evaluate(
+        "frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML"
+    )
+    preview = page.context.new_page()
+    try:
+        preview.set_content(html, wait_until="load")
+        preview.emulate_media(media="print")
+        if height is None:
+            body_height = preview.locator("body").evaluate("body => Math.ceil(body.getBoundingClientRect().height)")
+            height = f"{body_height + 2}px"
+        preview.pdf(path=str(output / name), width=width, height=height, print_background=True,
+                    prefer_css_page_size=True)
+    finally:
+        preview.close()
 
 
 def camera_fixture(directory):
