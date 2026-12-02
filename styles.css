@@ -1730,7 +1730,8 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
 .wf-metrics{margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}
 .wf-metrics>div{padding:14px;display:grid;gap:8px}.wf-metrics dt{color:#475569}.wf-metrics dd{margin:0}
 .wf-period>.wf-field{display:flex;align-items:center;gap:4px}.wf-period input[type=date]{width:135px}.wf-table{width:100%;border-collapse:collapse}.wf-table th,.wf-table td{padding:6px 10px;text-align:right;border-bottom:1px solid #e2e8f0;height:44px}.wf-table th:first-child,.wf-table td:first-child{text-align:left}
-.wf-steps{display:none}.wf-settlement{display:flex;flex-direction:column}.wf-paybox{margin-top:auto}.wf-paybox fieldset{gap:8px}
+.wf-steps{display:none}.wf-settlement{display:flex;flex-direction:column}.wf-paybox{margin-top:auto}.wf-paybox fieldset{gap:8px;grid-template-columns:minmax(0,1fr)}
+.wf-paybox fieldset>.btn{height:auto;min-height:36px;white-space:normal;text-align:center}
 @media(min-width:1200px){
  [data-workflows] .app:has(.wf-pos){height:100dvh;overflow:hidden}
  [data-workflows] #main:has(.wf-pos){display:flex;flex-direction:column;height:100%;overflow:hidden;padding-inline:20px}
@@ -1756,3 +1757,72 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
 
 .ma-pop.act-portal{position:fixed;z-index:65;display:flex;right:auto;transform:none;overflow-y:auto;overscroll-behavior:contain}
 @media(max-width:1199px){.act-portal .btn{min-height:44px;min-width:44px}.ma-pop.act-portal{gap:8px}}
+
+.wf-tabs.wf-cash-actions{flex-wrap:wrap;overflow:visible}
+.wf-cash-actions>.btn{max-width:100%;white-space:normal;text-align:center}
+/* Receipt lookup and shift reconciliation: scoped to the cashier drawers. */
+.wf-receipt-query{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.wf-receipt-query input,.wf-receipt-query>.btn{height:44px}
+.wf-receipt-results{display:grid;gap:8px}
+.wf-receipt-results>h3{font:600 13px/1.4 Inter,system-ui,sans-serif;color:#475569}
+.wf-receipt-results .wf-panel{padding:0;gap:0;overflow:hidden;box-shadow:none}
+.wf-receipt-results .wf-item{min-height:56px;padding:10px 12px}
+.wf-receipt-results .wf-item:last-child{border-bottom:0}
+.wf-receipt-results .wf-item:focus-visible{outline-offset:-3px}
+.wf-receipt-results .wf-item:hover{background:#f8fafc}
+.wf-shift-summary{margin:0;padding:6px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}
+.wf-shift-summary>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:baseline;gap:12px;padding-block:9px}
+.wf-shift-summary dt{color:#475569}
+.wf-shift-summary dd{margin:0;text-align:right;font-weight:650;overflow-wrap:anywhere}
+.wf-shift-summary .wf-shift-expected{border-top:1px solid #dbe4ef;padding-top:12px}
+.wf-shift-expected dt{font-weight:650;color:#0f172a}
+.wf-shift-expected dd{font-size:22px;line-height:1.2}
+.wf-shift-note{margin:0;color:#475569;font-size:12px;line-height:1.5}
+#wfCashDifference{padding:8px 10px;border-radius:6px;background:#f1f5f9;font-weight:600}
+#wfCashDifference:empty{display:none}
+#wfCashDifference[data-variance=true]{background:#fffbeb;color:#92400e}
+@media(max-width:767px){
+ [data-workflows] .workflow-drawer:has(:is(.wf-receipt-finder,.wf-shift-close)){
+   min-height:0;max-height:calc(100dvh - 12px);padding:12px 14px calc(16px + env(safe-area-inset-bottom));
+ }
+}
+/* Compact type and quiet surfaces for the cashier; don't change other CRM screens. */
+.wf-pos,.wf-form:has(:is(.wf-receipt-finder,.wf-shift-close)){
+ font-size:13px;line-height:1.45;font-weight:400
+}
+[data-workflows] #main:has(.wf-pos) .top h1,
+[data-workflows] .workflow-drawer:has(:is(.wf-receipt-finder,.wf-shift-close)) .m-h h2{
+ font:650 16px/1.35 Inter,system-ui,sans-serif;letter-spacing:0
+}
+.wf-pos>.wf-panel{gap:9px;border-color:#e5e9ef;box-shadow:none}
+.wf-pos h2{font:600 14px/1.35 Inter,system-ui,sans-serif}
+.wf-pos .btn,[data-workflows] #main:has(.wf-pos) .top-acts .btn,
+.wf-form:has(:is(.wf-receipt-finder,.wf-shift-close)) .btn{
+ font-size:12px;font-weight:550;letter-spacing:0
+}
+.wf-pos .wf-cash-actions{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(94px,100%),1fr));gap:6px
+}
+.wf-pos .wf-cash-actions>.btn{
+ justify-content:center;padding-inline:4px;border-color:#e2e8f0;background:#f8fafc
+}
+.wf-pos .wf-cash-actions>.btn:hover{background:#eef2f7}
+.wf-pos .wf-total strong{font-size:18px;line-height:1.25;font-weight:650}
+.wf-pos .wf-item b,.wf-pos .wf-line-name b,.wf-receipt-results .wf-item strong{font-weight:600}
+.wf-pos .wf-item,.wf-pos .wf-line,.wf-receipt-results .wf-item{border-color:#eef0f4}
+.wf-receipt-results>.wf-panel{border-color:#e5e9ef}
+.wf-shift-summary{padding:4px 12px;border-color:#e5e9ef;background:#fafbfc}
+.wf-shift-summary>div{padding-block:7px}
+.wf-shift-summary dd,.wf-shift-expected dt{font-weight:600}
+.wf-shift-expected dd{font-size:17px;font-weight:650}
+#wfCashDifference{font-size:12px;font-weight:600}
+@media(max-width:767px){
+ .wf-pos>.wf-panel{padding:10px}
+ .wf-pos .wf-steps{gap:6px}
+ .wf-pos .wf-steps>.btn{padding-inline:6px}
+ .wf-pos #wfScan,.wf-receipt-query input,.wf-shift-close input,.wf-shift-close textarea{font-size:16px}
+ .wf-pos .wf-cash-actions>.btn,.wf-receipt-query>.btn,.wf-shift-close>.btn{min-height:44px}
+}
+
+.wf-shift-summary .wf-shift-expected:only-child{border-top:0;padding-block:7px}
+#wfCashReason[hidden]{display:none}

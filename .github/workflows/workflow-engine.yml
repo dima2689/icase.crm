@@ -86,8 +86,15 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/workstation-qa"
           "$RUNNER_TEMP/workstation-qa/bin/pip" install playwright==1.55.0
-          TEST_THERMAL_OUTPUT="$RUNNER_TEMP/thermal-samples" TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
+          TEST_VISUAL_OUTPUT="$RUNNER_TEMP/workstation-visual" TEST_THERMAL_OUTPUT="$RUNNER_TEMP/thermal-samples" TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
           "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_reconciliation.py
+      - name: Publish cashier screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: icase-cashier-visual-checks
+          path: ${{ runner.temp }}/workstation-visual/*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish test prints
         uses: actions/upload-artifact@v4
         with:

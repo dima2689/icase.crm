@@ -13,7 +13,7 @@ BEGIN
  INSERT INTO "StoreRole" VALUES(manager,a,'OWNER'),(manager,b,'MANAGER'),(manager,qa,'OWNER'),(clerk,b,'SELLER');
  PERFORM set_config('request.jwt.claim.sub',manager::text,true);
  INSERT INTO "Customer"(name,phone) VALUES('Повторный клиент','+79006660000') RETURNING id INTO c;
- INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(a,'Касса А','KKT_CASH',100) RETURNING id INTO cash_a;
+ INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(a,'Касса А','KKT_CASH',120) RETURNING id INTO cash_a;
  INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(b,'Касса Б','KKT_CASH',20) RETURNING id INTO cash_b;
  INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(a,'Счёт А','BANK_ACCOUNT',0) RETURNING id INTO bank_a;
  INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(b,'Счёт Б','BANK_ACCOUNT',0) RETURNING id INTO bank_b;
@@ -41,11 +41,16 @@ BEGIN
  INSERT INTO "LedgerEntry"("transactionId","walletId",amount,"exchangeRate","amountRub") VALUES(tid,bank_b,-5,1,-5);
  INSERT INTO "FinancialTransaction"(kind,"userId","amountRub",reason) VALUES('EXPENSE',manager,-7,'Неоднозначный расход') RETURNING id INTO tid;
  INSERT INTO "LedgerEntry"("transactionId","walletId",amount,"exchangeRate","amountRub") VALUES(tid,bank_a,-3,1,-3),(tid,bank_b,-4,1,-4);
- 
+
+ -- Opening count is not the opening wallet balance; transfers are not receipts.
+ INSERT INTO "FinancialTransaction"(kind,"userId","amountRub",reason) VALUES('TRANSFER',manager,0,'Инкассация стенда') RETURNING id INTO tid;
+ INSERT INTO "LedgerEntry"("transactionId","walletId",amount,"exchangeRate","amountRub") VALUES(tid,cash_a,-50,1,-50),(tid,bank_a,50,1,50);
+
  snapshot:=public.icase_shift_cash_snapshot(a);
- IF snapshot->>'id' IS DISTINCT FROM sh::text OR (snapshot->>'expected')::numeric IS DISTINCT FROM 350::numeric
+ IF snapshot->>'id' IS DISTINCT FROM sh::text OR (snapshot->>'expected')::numeric IS DISTINCT FROM 320::numeric
+ OR (snapshot->>'opening')::numeric IS DISTINCT FROM 100::numeric
  THEN RAISE EXCEPTION 'Cash snapshot not reconciled: %',snapshot; END IF;
- body:=jsonb_build_object('id',sh,'counted',345,'expected',350,'reason','Расхождение теста');
+ body:=jsonb_build_object('id',sh,'counted',315,'expected',320,'reason','Расхождение теста');
  BEGIN
   PERFORM public.icase_shift_close_counted(a,body||'{"expected":200}',gen_random_uuid());
   RAISE EXCEPTION 'Stale bookkeeping snapshot accepted' USING ERRCODE='XX000';
@@ -57,7 +62,8 @@ BEGIN
  request_key:=gen_random_uuid();
  r:=public.icase_shift_close_counted(a,body,request_key);
  IF (r->>'difference')::numeric IS DISTINCT FROM -5::numeric OR r<>public.icase_shift_close_counted(a,body,request_key)
-  OR (SELECT sum("amountRub") FROM "LedgerEntry" WHERE "walletId"=cash_a) IS DISTINCT FROM 250::numeric
+  OR (SELECT sum("amountRub") FROM "LedgerEntry" WHERE "walletId"=cash_a) IS DISTINCT FROM 200::numeric
+  OR (SELECT count(*) FROM "CashShiftCount" WHERE "shiftId"=sh AND note='Расхождение теста')<>1
  THEN RAISE EXCEPTION 'Counted shift affected ledger or is not replayable'; END IF;
  PERFORM public.icase_workspace_command(b,'shift_close',jsonb_build_object('id',(public.icase_shift_cash_snapshot(b)->>'id')::uuid),gen_random_uuid());
 
@@ -77,7 +83,7 @@ BEGIN
  IF (r->>'revenue')::numeric IS DISTINCT FROM 100::numeric OR (r->>'net')::numeric IS DISTINCT FROM 55::numeric THEN
   RAISE EXCEPTION 'Point filter applied incorrectly: %',r; END IF;
  r:=public.icase_management(a,'managementPulse');
- IF NOT EXISTS(SELECT FROM jsonb_array_elements(r->'totals') x WHERE x->>'currency'='RUB' AND (x->>'cash')::numeric=470)
+ IF NOT EXISTS(SELECT FROM jsonb_array_elements(r->'totals') x WHERE x->>'currency'='RUB' AND (x->>'cash')::numeric=440)
  OR NOT EXISTS(SELECT FROM jsonb_array_elements(r->'totals') x WHERE x->>'currency'='USD' AND (x->>'noncash')::numeric=10)
  OR NOT EXISTS(SELECT FROM jsonb_array_elements(r->'points') x WHERE x->>'id'=a::text AND (x->>'lowStock')::integer=1 AND (x->'lastCount'->>'difference')::numeric=-5)
  THEN RAISE EXCEPTION 'Incorrect pulse or currencies mixed: %',r; END IF;
