@@ -63,6 +63,8 @@ model CashShift {
   Receipt                       Receipt[]
   StockDocument                 StockDocument[]
 
+  cashCount CashShiftCount?
+
   @@unique([id, storeId])
 }
 
@@ -163,6 +165,7 @@ model FinancialTransaction {
   LedgerEntry                LedgerEntry[]
 
   @@index([receiptId], map: "transaction_receipt")
+  @@index([postedAt], map: "finance_transaction_period")
 }
 
 /// Движение в валюте кошелька с денежной оценкой в рублях на момент операции.
@@ -336,6 +339,7 @@ model Receipt {
   @@index([customerId, createdAt], map: "customer_receipts")
   @@index([storeId, createdAt], map: "store_receipt_time")
   @@index([storeId, customerId], map: "crm_customer_receipt_point")
+  @@index([storeId, createdAt], map: "finance_receipt_store_period")
 }
 
 /// Строка чека с исполнителем, себестоимостью и ссылкой на основание.
@@ -1284,4 +1288,12 @@ model PreorderAdvanceRefund {
   receipt       Receipt              @relation(fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   statement     WorkflowEvidence?    @relation(fields: [statementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   @@index([caseId], map: "preorder_refund_case")
+}
+
+model CashShiftCount {
+  shiftId  String    @id @db.Uuid
+  expected Decimal   @db.Decimal(16, 2)
+  counted  Decimal   @db.Decimal(16, 2)
+  note     String?
+  shift    CashShift @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
