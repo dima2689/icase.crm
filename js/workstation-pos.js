@@ -239,11 +239,11 @@
       summary=await call("preview",{id:shift},null);
       if(W.store()!==point||App.ui.view!=="pos"||W.context?.shift!==shift)return;
     }
-    const breakdown=summary?`<dl class="wf-metrics"><div><dt>На открытии</dt><dd>${money(summary.opening)}</dd></div><div><dt>По наличным чекам</dt><dd>${money(summary.cashReceipts)}</dd></div><div><dt>Ожидается по чекам</dt><dd>${money(summary.expected)}</dd></div></dl>
-      <p class="muted">Внесения и изъятия вне чеков не входят в расчёт. Укажите их в причине расхождения.</p>`:"";
-    W.drawer(shift?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm">'+breakdown+(shift
+    const breakdown=summary?`<dl class="wf-shift-summary"><div><dt>На открытии</dt><dd>${money(summary.opening)}</dd></div><div><dt>По наличным чекам</dt><dd>${money(summary.cashReceipts)}</dd></div><div class="wf-shift-expected"><dt>Ожидается по чекам</dt><dd>${money(summary.expected)}</dd></div></dl>`:"";
+    W.drawer(shift?"Закрыть смену":"Открыть смену",'<form id="wfShiftForm"'+(shift?' class="wf-shift-close"':'')+'>'+breakdown+(shift
       ?field("Пересчитано наличными, ₽",'<input name="cash" type="number" inputmode="decimal" required min="0" step=".01">')+
-        '<output id="wfCashDifference" aria-live="polite"></output><div id="wfCashReason" hidden>'+field("Причина расхождения",'<textarea name="reason" maxlength="300" rows="2"></textarea>')+'</div>'
+        '<output id="wfCashDifference" aria-live="polite"></output><div id="wfCashReason" hidden>'+field("Причина расхождения",'<textarea name="reason" maxlength="300" rows="2"></textarea>')+
+        '<p class="wf-shift-note">Внесения и изъятия вне чеков не входят в расчёт. При расхождении укажите их здесь.</p></div>'
       :field("Наличные при открытии, ₽",'<input name="cash" type="number" inputmode="decimal" required min="0" step=".01" value="0">'))+
       '<p data-error role="alert"></p><button type="submit" class="btn pri">'+(shift?"Закрыть смену":"Открыть смену")+'</button></form>');
     const form=document.querySelector("#wfShiftForm"),cash=form.elements.cash;
@@ -252,6 +252,7 @@
       cash.addEventListener("input",()=>{
         const difference=Number.isFinite(cash.valueAsNumber)?Math.round(cash.valueAsNumber*100)-Math.round(Number(summary.expected)*100):null;
         wrap.hidden=difference===null||difference===0;reason.required=!wrap.hidden;
+        out.dataset.variance=String(!wrap.hidden);
         out.textContent=difference===null?"":difference===0?"Наличные сошлись":(difference>0?"Излишек: ":"Недостача: ")+money(Math.abs(difference)/100);
       });
     }
