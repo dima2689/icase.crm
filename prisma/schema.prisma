@@ -473,6 +473,8 @@ model StockDocument {
   StockMovement                                   StockMovement[]
   Stocktake                                       Stocktake?
 
+  purchaseReceipt PurchaseReceipt?
+
   @@unique([storeId, number])
 }
 
@@ -1150,6 +1152,11 @@ model PurchaseDraft {
   supplier   Supplier            @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   creator    User                @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
   lines      PurchaseDraftLine[]
+  supplierReference String?
+  orderedAt DateTime? @db.Timestamptz(6)
+  closeReason String?
+  receipts PurchaseReceipt[]
+
   @@index([storeId, createdAt(sort: Desc), id], map: "purchase_draft_store")
 }
 
@@ -1161,4 +1168,12 @@ model PurchaseDraftLine {
   draft     PurchaseDraft @relation(fields: [draftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   variant   ModelVariant  @relation(fields: [variantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   @@id([draftId, variantId])
+}
+
+model PurchaseReceipt {
+  documentId String        @id @db.Uuid
+  draftId    String        @db.Uuid
+  document   StockDocument @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  draft      PurchaseDraft  @relation(fields: [draftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  @@index([draftId], map: "purchase_receipt_draft")
 }

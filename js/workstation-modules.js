@@ -111,7 +111,7 @@
   let purchaseTab="needs",purchaseQ="",purchasePage=0,purchaseDraftPage=0,purchaseStore="";
   const purchaseWrite=(store,action,p,request)=>{
     if(W.store()!==store)throw Error("Точка изменилась. Откройте форму заново");
-    return W.call("icase_procurement_command",{p_store:store,p_action:action,p,p_request:request});
+    return W.call(["place","close_short"].includes(action)?"icase_procurement_fulfil":"icase_procurement_command",{p_store:store,p_action:action,p,p_request:request});
   };
   function purchaseForm(id,action,body,done){
     const store=W.store();
@@ -181,18 +181,42 @@
       (W.writable()?'<form id="wfPurchaseMinimum">'+field("Минимальный свободный остаток для этой точки",'<input type="number" name="minimum" min="0" max="1000000" step="'+(item.tracking==="CONSUMABLE_SHEET"?".001":"1")+'" required>')+footer("Сохранить минимум")+'</form>':""));
     if(W.writable())purchaseForm("wfPurchaseMinimum","minimum",data=>({id,minimum:data.get("minimum")}),()=>App.toast("Минимальный остаток обновлён"));
   };
+  const purchaseStates={DRAFT:"Черновик",ORDERED:"Заказан",PARTIAL:"Частично получен",RECEIVED:"Получен",CLOSED_SHORT:"Закрыт с недопоставкой",CANCELLED:"Отменён"};
+  const canReceivePurchase=d=>d.state==="ORDERED"||d.state==="PARTIAL";
   ACT.wfPurchaseOpen=async id=>{
     const store=W.store(),d=await W.read("purchaseDraft",{id});if(store!==W.store())return;
-    W.drawer("Черновик · "+d.supplier,tables(["Товар","Артикул","Количество","Цена за ед."],
-      d.lines.map(l=>[l.name,l.sku||"—",W.fmt(l.quantity),money(l.unitRub)]))+
-      (W.writable()&&d.state==="DRAFT"?'<form id="wfPurchaseCancel"><p>После отмены позиции снова попадут в расчёт потребности.</p>'+footer("Отменить черновик")+'</form>':""));
-    if(document.getElementById("wfPurchaseCancel"))purchaseForm("wfPurchaseCancel","cancel",()=>({id}),()=>App.toast("Черновик отменён"));
+    const editable=W.writable(),pending=canReceivePurchase(d);
+    W.drawer("Заказ поставщику · "+d.supplier,
+      `<p><b>${esc(purchaseStates[d.state])}</b>${d.reference?" · № "+esc(d.reference):""}</p>`+
+      tables(["Товар","Заказано","Принято",d.state==="CLOSED_SHORT"?"Недопоставлено":"Осталось","Цена за ед."],
+        d.lines.map(l=>[l.name,W.fmt(l.quantity),W.fmt(l.received),W.fmt(l.remaining),money(l.unitRub)]))+
+      (d.receipts.length?"<h3>Приёмки по заказу</h3>"+d.receipts.map(r=>`<div class="wf-item"><span>${esc(r.number)}<small>${esc(dateDisplay(r.postedAt))}${r.invoice?" · накладная "+esc(r.invoice):""}</small></span>${button("Ценники","wfBatchLabels",r.id)}</div>`).join(""):"")+
+      (d.closeReason?"<p>Причина недопоставки: "+esc(d.closeReason)+"</p>":"")+
+      (editable&&d.state==="DRAFT"?'<form id="wfPurchasePlace">'+field("Номер заказа у поставщика (необязательно)",'<input name="reference" maxlength="120">')+
+        '<p>Отметьте заказ, который уже согласовали с поставщиком. CRM ничего не отправит сама.</p>'+footer("Отметить как заказанный")+'</form>'+button("Отменить черновик","wfPurchaseCancelDrawer",id):"")+
+      (editable&&pending?button("Принять поставку","wfPurchaseReceive",id,"pri")+button("Закрыть с недопоставкой","wfPurchaseCloseShort",id):""));
+    if(document.getElementById("wfPurchasePlace"))purchaseForm("wfPurchasePlace","place",data=>({id,reference:data.get("reference")}),()=>App.toast("Заказ отмечен в CRM"));
+  };
+  ACT.wfPurchaseCancelDrawer=id=>{
+    W.drawer("Отменить черновик",'<form id="wfPurchaseCancel"><p>Позиции снова попадут в расчёт потребности.</p>'+footer("Отменить черновик")+'</form>');
+    purchaseForm("wfPurchaseCancel","cancel",()=>({id}),()=>App.toast("Черновик отменён"));
+  };
+  ACT.wfPurchaseCloseShort=id=>{
+    W.drawer("Закрыть с недопоставкой",'<form id="wfPurchaseCloseShort"><p>Проведённые приёмки останутся в учёте. Неполученное количество вернётся в расчёт потребности.</p>'+
+      field("Причина",'<textarea name="reason" maxlength="500" required></textarea>')+footer("Зафиксировать недопоставку")+'</form>');
+    purchaseForm("wfPurchaseCloseShort","close_short",data=>({id,reason:data.get("reason")}),()=>App.toast("Недопоставка зафиксирована"));
+  };
+  ACT.wfPurchaseReceive=async id=>{
+    const store=W.store(),d=await W.read("purchaseDraft",{id});
+    if(store!==W.store())return;
+    if(!canReceivePurchase(d))throw Error("Заказ больше не открыт для приёмки");
+    W.startPurchaseReceipt(d);
   };
   function purchaseNeeds(rs){
     if(!rs.length)return W.empty(purchaseQ?"Ничего не найдено":"Нет позиций к закупке. Найдите товар, чтобы задать минимум.");
     const selectable=W.writable()&&rs.slice(0,50).some(v=>v.needed>0&&v.best);
     const list=rs.slice(0,50).map(v=>`<div class="wf-item">
-      <div><b>${esc(v.name)}</b><small>Свободно ${W.fmt(v.available)} · минимум ${W.fmt(v.minimum)} · ждут по предзаказам ${W.fmt(v.preorders)} · в черновиках ${W.fmt(v.drafted)}</small>
+      <div><b>${esc(v.name)}</b><small>Свободно ${W.fmt(v.available)} · минимум ${W.fmt(v.minimum)} · ждут по предзаказам ${W.fmt(v.preorders)} · в закупках ${W.fmt(v.drafted)}</small>
       <small>${v.needed>0?"К закупке "+W.fmt(v.needed)+" · "+(v.best?esc(v.best.supplier)+" · "+money(v.best.unitRub)+" за ед.":"Нет актуального предложения на весь объём"):"Закупка не требуется"}</small>
       ${button("Прайсы и минимум","wfPurchaseCompare",v.id)}</div>
       ${selectable&&v.needed>0&&v.best?`<label class="wf-check"><input type="checkbox" name="variant" value="${esc(v.id)}" data-quote="${esc(JSON.stringify({supplier:v.best.supplierId,price:v.best.unitRub,quantity:v.needed}))}" aria-label="В закупку · ${esc(v.name)}"></label>`:""}</div>`).join("");
@@ -204,9 +228,9 @@
       if(purchaseStore!==W.store()){purchaseStore=W.store();purchaseTab="needs";purchasePage=purchaseDraftPage=0;purchaseQ=""}
       return `<div class="wf-screen"><div class="wf-toolbar">
         ${purchaseTab==="needs"?`<input id="wfPurchaseQ" type="search" aria-label="Поиск товаров" placeholder="Товар, артикул, штрихкод" value="${esc(purchaseQ)}">`:""}
-        ${tabs([["needs","К закупке"],["drafts","Черновики"]],purchaseTab,"wfPurchaseTab")}
+        ${tabs([["needs","К закупке"],["drafts","Заказы"]],purchaseTab,"wfPurchaseTab")}
       </div>${purchaseTab==="needs"?W.content(W.data("purchaseNeeds",{q:purchaseQ,offset:purchasePage}),purchaseNeeds):
-        W.content(W.data("purchaseDrafts",{offset:purchaseDraftPage}),rs=>rs.length?'<div class="wf-panel">'+rs.slice(0,50).map(d=>`<button class="wf-item" data-act="wfPurchaseOpen" data-id="${esc(d.id)}"><span>${esc(d.supplier)}<small>${esc(dateDisplay(d.createdAt))} · ${d.positions} поз. · ${d.state==="DRAFT"?"Черновик":"Отменён"}</small></span><strong>${money(d.total)}</strong></button>`).join("")+'</div>'+W.paging(rs,purchaseDraftPage,"wfPurchaseDraftPage"):W.empty("Черновиков закупки пока нет"))}</div>`;
+        W.content(W.data("purchaseDrafts",{offset:purchaseDraftPage}),rs=>rs.length?'<div class="wf-panel">'+rs.slice(0,50).map(d=>`<button class="wf-item" data-act="wfPurchaseOpen" data-id="${esc(d.id)}"><span>${esc(d.supplier)}<small>${esc(dateDisplay(d.createdAt))} · ${d.positions} поз. · ${esc(purchaseStates[d.state])}</small></span><strong>${money(d.total)}</strong></button>`).join("")+'</div>'+W.paging(rs,purchaseDraftPage,"wfPurchaseDraftPage"):W.empty("Заказов поставщикам пока нет"))}</div>`;
     },
     after(){
       filteredInput("wfPurchaseQ",purchaseQ,q=>{purchaseQ=q;purchasePage=0;App.schedule()});
