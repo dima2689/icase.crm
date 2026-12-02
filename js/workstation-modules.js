@@ -13,7 +13,7 @@
     const input=document.getElementById(id);if(!input)return;
     let timer;input.addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(()=>callback(input.value),160)});
   }
-  const tabs=(pairs,current,act)=>`<nav class="wf-tabs" aria-label="Отображение">${pairs.map(([k,l])=>`<button class="btn" data-act="${act}" data-id="${esc(k)}" aria-pressed="${current===k}">${esc(l)}</button>`).join("")}</nav>`;
+  const tabs=(pairs,current,act,fit=false)=>`<nav class="wf-tabs" aria-label="Отображение"${fit?' style="min-width:0;overflow-x:auto"':""}>${pairs.map(([k,l])=>`<button class="btn" data-act="${act}" data-id="${esc(k)}" aria-pressed="${current===k}">${esc(l)}</button>`).join("")}</nav>`;
   // Stock catalogue and its expandable serial rows use the same store-scoped reader as checkout.
   let stockMode="goods",stockQ="",stockPage=0,folder="",expand="",unitsPage=0;
   let filters={category:"",tracking:"",used:false,min:"",max:""};
@@ -1366,19 +1366,71 @@
          ${writable&&!d.stale?button(r.tracking==="SERIALIZED"?"Проверить":"Ввести факт","wfFullCountItem",r.id):""}</div>`).join("")}</section>${W.paging(rs,countPage,"wfFullCountPage")}`;
       })}`;
   }
+  let bridgeTab="stock",bridgePage=0,bridgeFilter="different",bridgeOwner=null;
+  const bridgeCatalogState={ready:"Можно перенести",same:"Уже в новом учёте",kept:"Сохранены данные нового учёта",review:"Нужна проверка"};
+  const bridgeIssues={invalidProduct:"Проверьте название, цену или минимум",commissionNeedsReview:"Комиссия переносится отдельно",
+    trackingMismatch:"Разный тип учёта",categoryWithoutPath:"Не найден путь категории",occupiedModelId:"ID модели занят",
+    duplicateSourceCode:"Код повторяется в исходном каталоге",codeAlreadyUsed:"Код есть у другой карточки нового учёта"};
+  const bridgeAreas={SHOWROOM:"Торговый зал",SERVICE_PARTS:"Запчасти"};
+  ACT.wfBridgeTab=t=>{bridgeTab=t;bridgePage=0;bridgeFilter=t==="catalog"?"":"different";App.schedule()};
+  ACT.wfBridgePage=n=>{bridgePage=Number(n);App.schedule()};
+  ACT.wfBridgeImport=()=>{
+    const store=W.store(),r=bridgeOwner;if(!r?.ready||!W.writable())return;
+    W.drawer("Перенести справочник товаров",`<form id="wfBridgeImport"><p>Будет создано карточек: ${r.ready}. Существующие карточки и остатки не изменятся. Конфликты останутся в списке проверки.</p>`+
+      footer("Создать карточки")+"</form>");
+    const req=crypto.randomUUID();
+    W.form(document.getElementById("wfBridgeImport"),async()=>{
+      if(store!==W.store())throw Error("Точка изменилась. Обновите сверку");
+      const done=await W.call("icase_legacy_catalog_import",{p_store:store,p:{fingerprint:r.fingerprint},p_request:req});
+      if(store!==W.store())return;
+      App.closeModal();bridgePage=0;W.refresh();App.toast("Создано карточек · "+done.created);
+    });
+  };
+  function legacyBridge(){
+    if(!storeRole("OWNER","MANAGER"))return W.empty("Сверка доступна владельцу и управляющему");
+    const catalog=bridgeTab==="catalog",options=catalog?[["","Все карточки"],["ready","К переносу"],["review","На проверку"],["kept","Сохранены новые данные"]]:
+      [["different","С расхождениями"],["","Все позиции"]];
+    const load=W.data(catalog?"legacyCatalog":"legacyBalances",{offset:bridgePage,filter:bridgeFilter});
+    return `<div class="wf-toolbar" style="min-width:0;max-width:100%;overflow:hidden">${tabs([["stock","Остатки и коды"],["catalog","Справочник товаров"]],bridgeTab,"wfBridgeTab",true)}
+     <select id="wfBridgeFilter" aria-label="Фильтр сверки">${W.options(options,bridgeFilter)}</select>${button("Обновить","wfRetry")}</div>`+
+     W.content(load,r=>{
+      if(!r.sourceReady)return W.empty("Старый учёт недоступен на этом сервере");
+      if(r.ownerRequired)return W.empty("Перенос общего справочника доступен владельцу компании");
+      if(catalog){
+        bridgeOwner=r;
+        return metrics([["Карточек в источнике",r.total],["К переносу",r.ready],["Сопоставлено",r.matched],["На проверку",r.review]])+
+          (r.ready&&W.writable()?button("Перенести карточки","wfBridgeImport","","pri"):"")+
+          "<p>Источник — каталог прежней CRM, включая уже загруженные в неё позиции «МойСклад». Существующие карточки не перезаписываются.</p>"+
+          (r.rows.length?'<section class="wf-panel">'+r.rows.slice(0,50).map(x=>`<div class="wf-item"><span><b>${esc(x.name)}</b>
+           <small>${esc([x.sku,x.barcode].filter(Boolean).join(" · "))}</small><small>${esc(bridgeIssues[x.issue]||bridgeCatalogState[x.state])}</small></span></div>`).join("")+
+           "</section>"+W.paging(r.rows,bridgePage,"wfBridgePage"):W.empty("Нет карточек по этому фильтру"));
+      }
+      return "<p>Сверка сравнивает остатки прежней CRM и нового учёта. Продажи и движения после переключения могут объяснять разницу. Сверка ничего не проводит.</p>"+
+        (!r.mappingValid?'<div class="wf-error" role="alert">Не все склады точки сопоставлены. Сравниваются только склады с подтверждённой привязкой.</div>':"")+
+        (r.areas.length?finSection("Сопоставленные склады",finTable(["Склад","Прежний учёт","Новый учёт","Расхождений"],
+          r.areas.map(a=>[bridgeAreas[a.area]||a.area,qtyText(a.source),qtyText(a.target),a.discrepancies]),[1,2,3])):"")+
+        (r.unmapped.length?finSection("Склады вне сверки",finTable(["Склад","Принадлежность","Остаток"],
+          r.unmapped.map(a=>[a.name,a.shared?"Общий склад":"Склад точки без привязки",qtyText(a.quantity)]),[2])):"")+
+        (r.rows.length?finSection("Позиции",finTable(["Товар","Склад","Было в прежнем учёте","В новом учёте","Серийные расхождения"],
+          r.rows.slice(0,50).map(x=>[x.name,bridgeAreas[x.area]||x.area,qtyText(x.source_qty),qtyText(x.target_qty),
+           "Только в прежнем "+x.source_only_codes+" · только в новом "+x.target_only_codes+" · без кода "+x.missing_codes]),[2,3]))+
+          W.paging(r.rows,bridgePage,"wfBridgePage"):W.empty("Нет позиций по этому фильтру"));
+    });
+  }
   W.wrap("docs",{actions:()=>W.context.receiving!=="none"?button("+ Приёмка","wfReceive")+
     (manageStock()&&W.writable()?button("+ Перемещение","wfMoveNew","","pri"):""):"",
     render(){
       if(!manageStock())return W.empty("Журнал доступен сотрудникам склада");
-      if(docStore!==W.store()){docStore=W.store();moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear();activeCount=null;countRows.clear();countPage=0;countQ=countFilter=""}
-      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"],["count","Инвентаризация"],["parts","Запчасти"]],moveTab,"wfDocTab")}
+      if(docStore!==W.store()){docStore=W.store();bridgeOwner=null;bridgePage=0;moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear();activeCount=null;countRows.clear();countPage=0;countQ=countFilter=""}
+      return `<div class="wf-screen"><div class="wf-toolbar" style="min-width:0;max-width:100%;overflow:hidden">${tabs([["journal","Документы"],["moves","Перемещения"],["count","Инвентаризация"],["parts","Запчасти"],...(storeRole("OWNER","MANAGER")?[["bridge","Сверка переноса"]]:[])],moveTab,"wfDocTab",true)}
        ${moveTab==="journal"?`<select id="wfDocKind" aria-label="Тип документа">${W.options(stockDocKinds,kindFilter)}</select>`:""}</div>
        ${moveTab==="moves"?W.content(W.data("inventoryTransfers",{offset:movePage}),transfers):
-         moveTab==="count"?W.content(W.data("fullcountDraft"),countDraft):moveTab==="parts"?W.content(W.data("servicePartQueue",{offset:partQueuePage}),servicePartQueue):W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
+         moveTab==="bridge"?legacyBridge():moveTab==="count"?W.content(W.data("fullcountDraft"),countDraft):moveTab==="parts"?W.content(W.data("servicePartQueue",{offset:partQueuePage}),servicePartQueue):W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
     },after(){
       const filter=document.getElementById("wfDocKind");if(filter)filter.onchange=()=>{kindFilter=filter.value;docsPage=0;App.schedule()};
       const count=document.getElementById("wfCountFilter");if(count)count.onchange=()=>{countFilter=count.value;countPage=0;App.schedule()};
       filteredInput("wfCountQuery",countQ,q=>{countQ=q;countPage=0;App.schedule()});
+      const bridge=document.getElementById("wfBridgeFilter");if(bridge)bridge.onchange=()=>{bridgeFilter=bridge.value;bridgePage=0;App.schedule()};
       const scan=document.getElementById("wfCountScanForm");
       if(scan)countForm("wfCountScanForm","scan",data=>({code:String(data.get("code")).trim()}),r=>App.toast(r.already?"Этот экземпляр уже отмечен":"Экземпляр найден"));
     }});
