@@ -36,6 +36,7 @@ BEGIN
     IF TG_TABLE_NAME='cash_ops' THEN
       ref_no:=doc->>'ref';
       IF ref_no IS NOT NULL THEN
+        sold:=sold || ARRAY(SELECT id FROM public.sales WHERE num=ref_no);
         points:=points || ARRAY(
           SELECT point_id FROM public.repairs WHERE num=ref_no
           UNION SELECT point_id FROM public.preorders WHERE num=ref_no
@@ -52,6 +53,8 @@ BEGIN
     UNION SELECT point_id FROM public.fin_accounts WHERE id=ANY(accounts)
     UNION SELECT point_id FROM public.sales WHERE id=ANY(sold)
     UNION SELECT w.point_id FROM public.sales sale JOIN public.warehouses w ON w.id=sale.warehouse_id WHERE sale.id=ANY(sold)
+    UNION SELECT p.id FROM public.sales sale JOIN public.points p ON sale.warehouse_id IN (p.cash_wh,p.service_wh)
+      WHERE sale.id=ANY(sold)
   );
   -- Take the same row lock as the new register. A cutover UPDATE waits for legacy
   -- transactions already on that point, and new legacy writes wait for the decision.

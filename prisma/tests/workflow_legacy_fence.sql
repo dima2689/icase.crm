@@ -25,7 +25,7 @@ BEGIN
  INSERT INTO public.warehouses VALUES(hall,p),(annex,NULL),(shared,NULL);
  INSERT INTO icase_next."Store"(id,name) VALUES(p,'Пилотная точка');
  INSERT INTO public.shifts VALUES(old_shift,p,'closed');
- INSERT INTO public.sales VALUES(previous_sale,NULL,hall,old_shift,'П-РЕПЕТИЦИЯ');
+ INSERT INTO public.sales VALUES(previous_sale,NULL,annex,NULL,'П-РЕПЕТИЦИЯ');
  INSERT INTO public.stock VALUES(hall,5),(annex,2),(shared,671);
  INSERT INTO public.fin_accounts VALUES(root_account,p),(ext_account,other);
  INSERT INTO public.units VALUES(unit,hall);
@@ -64,6 +64,10 @@ BEGIN
  BEGIN
    INSERT INTO public.cash_ops VALUES(gen_random_uuid(),NULL,'Р-РЕПЕТИЦИЯ');
    RAISE EXCEPTION 'Existing repair reference bypassed the fence';
+ EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
+ BEGIN
+   INSERT INTO public.cash_ops VALUES(gen_random_uuid(),NULL,'П-РЕПЕТИЦИЯ');
+   RAISE EXCEPTION 'Legacy receipt number bypassed the fence';
  EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
  BEGIN
    INSERT INTO public.cash_ops VALUES(gen_random_uuid(),old_shift,NULL);
