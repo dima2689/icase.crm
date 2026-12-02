@@ -7,7 +7,7 @@
   const storeRole=(...roles)=>W.context.roles.some(role=>roles.includes(role));
   const manageStock=()=>storeRole("OWNER","MANAGER","STOREKEEPER");
   const footer=label=>`<p data-error role="alert"></p><button class="btn pri" type="submit">${esc(label)}</button>`;
-  function dateDisplay(date){return new Date(date).toLocaleString("ru-RU",{timeZone:W.context.zone,dateStyle:"short",timeStyle:"short"})}
+  function dateDisplay(date,zone=W.context.zone){return new Date(date).toLocaleString("ru-RU",{timeZone:zone,dateStyle:"short",timeStyle:"short"})}
   const tables=(headers,rows)=>`<table class="wf-table"><thead><tr>${headers.map(v=>`<th>${esc(v)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((v,i)=>`<td data-label="${esc(headers[i])}">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   function filteredInput(id,value,callback){
     const input=document.getElementById(id);if(!input)return;
@@ -593,29 +593,94 @@
     },
     after:()=>legacyPreorders.after?.call(legacyPreorders)
   });
-  let finTab="pulse",exclude=true,from="",to="";
-  const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["goods","Товары"],["team","Персонал и клиенты"]];
-  ACT.wfFinTab=t=>{finTab=t;App.schedule()};
+  let finTab="pulse",exclude=true,from="",to="",finPoint="",finAnchor="";
+  const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["cash","Деньги"],["goods","Товары"],["team","Команда и клиенты"]];
+  const finViews={pulse:"managementPulse",pnl:"managementPnl",cash:"managementCash",goods:"managementGoods",team:"managementTeam"};
+  ACT.wfFinTab=t=>{if(finViews[t]){finTab=t;App.schedule()}};
   const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
-  const refreshDates=()=>{from=document.querySelector("#wfFrom").value;to=document.querySelector("#wfTo").value;exclude=document.querySelector("#wfExclude").checked;App.schedule()};
-  function day(){return new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date())}
-  function finance(){
-    const values={from:from||day(),to:to||day(),excludeQa:exclude};const reader=W.data(finTab==="pulse"?"pulse":"finance",values);
-    const actions=finTab==="pulse"?"":field("С",`<input id="wfFrom" type="date" value="${values.from}">`)+field("По",`<input id="wfTo" type="date" value="${values.to}">`);
-    return `<div class="wf-screen">${tabs(finTabs,finTab,"wfFinTab")}<div class="wf-toolbar wf-period">${actions}<label class="wf-check"><input id="wfExclude" type="checkbox" ${exclude?"checked":""}>Исключить QA-</label></div>
-    ${W.content(reader,r=>{if(!r)return W.empty("Тестовая точка исключена из отчёта","wfShowQa","Показать тестовые данные");
-      if(finTab==="pulse")return metrics([["Смена",r.openShift?"Открыта":"Закрыта"],["Ремонты к прозвону",r.lateRepairs]])+'<section class="wf-panel"><h2>Деньги на счетах</h2>'+tables(["Кошелёк","Остаток"],r.wallets.map(x=>[x.name,W.fmt(x.balance)+" "+x.currency]))+"</section>";
-      if(finTab==="pnl")return metrics([["Выручка после возвратов",money(r.revenue)],["Возвраты",money(r.returns)],["Себестоимость",money(r.cost)],["Валовая прибыль",money(r.gross)],["Расходы",money(r.expenses)],["Чистая прибыль",money(r.net)]]);
-      if(finTab==="goods")return (r.goods.length?tables(["Товар","Выручка","Маржа","ABC"],r.goods.map(x=>[x.name,money(x.revenue),money(x.profit),x.class])):W.empty("Продаж товаров за период нет","wfChoosePeriod","Выбрать период"))+
-        (r.categories.length?"<h2>Маржа по категориям</h2>"+tables(["Категория","Выручка","Маржа"],r.categories.map(c=>[c.category,money(c.revenue),money(c.profit)])):"")+
-        "<h2>Без движения более 60 дней</h2>"+(r.ageing.length?tables(["Товар","Остаток","Сумма в запасах"],r.ageing.map(x=>[x.name,W.fmt(x.quantity),money(x.investment)])):"<p>Таких остатков сейчас нет.</p>");
-      return metrics([["Чеков с клиентом",r.linked+" из "+r.receipts],["Повторные клиенты",r.repeatCustomers]])+tables(["Сотрудник","Чеки","Выручка","Маржа"],r.team.map(x=>[x.name,x.receipts,money(x.revenue),money(x.profit)]));
-    })}</div>`;
+  const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date());
+  const ruDay=v=>v?.split("-").reverse().join(".")||"—";
+  const fmtCurrency=(n,c)=>n==null?"—":c==="RUB"?money(n):new Intl.NumberFormat("ru-RU",{maximumFractionDigits:6}).format(Number(n))+" "+c;
+  const numCss=' style="text-align:right;font-variant-numeric:tabular-nums"';
+  function finTable(head,rows,numbers=[]){
+    return `<table class="wf-table"><thead><tr>${head.map((h,i)=>`<th${numbers.includes(i)?numCss:""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map(row=>`<tr>${row.map((x,i)=>`<td data-label="${esc(head[i])}"${numbers.includes(i)?numCss:""}>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
-  ACT.wfChoosePeriod=()=>document.querySelector("#wfFrom")?.focus();
-  ACT.wfShowQa=()=>{exclude=false;App.schedule()};
-  for(const view of ["dashboard","finance","analytics","reports"])W.wrap(view,{render:finance,after(){const check=document.querySelector("#wfExclude");check.onchange=()=>{exclude=check.checked;App.schedule()};
-    for(const id of ["wfFrom","wfTo"]){const el=document.getElementById(id);if(el)el.onchange=refreshDates}}});
+  const finSection=(title,content)=>'<section class="wf-panel"><h2>'+esc(title)+'</h2>'+content+'</section>';
+  const truncated=(count,noun)=>count>100?'<p class="muted">Показано 100 из '+esc(count)+' '+esc(noun)+'. Уточните период или точку.</p>':"";
+  ACT.wfFinFilters=()=>{
+    const store=W.store(),today=day();
+    W.drawer("Период и данные",`<form id="wfFinFilters"><div class="wf-pair">${field("Начало",`<input name="from" type="date" value="${esc(from||today)}" required>`)}
+      ${field("Конец",`<input name="to" type="date" value="${esc(to||today)}" required>`)}</div>
+      <label class="wf-check"><input name="exclude" type="checkbox" ${exclude?"checked":""}> Не включать тестовые данные</label>${footer("Применить")}</form>`);
+    W.form(document.getElementById("wfFinFilters"),data=>{
+      if(store!==W.store())throw Error("Точка изменилась");
+      const a=data.get("from"),b=data.get("to");if(b<a||(Date.parse(b)-Date.parse(a))/86400000>366)throw Error("Выберите период до одного года");
+      from=a;to=b;exclude=data.has("exclude");App.closeModal();App.schedule();
+    });
+  };
+  const cashNames={KKT_CASH:"Касса",SAFE_CASH:"Сейф",BANK_ACCOUNT:"Расчётный счёт",ACQUIRING:"Эквайринг",SBP:"СБП",CRYPTO_USD:"Криптосчёт"};
+  function managementPulse(r){
+    if(!r.points.length)return W.empty("Нет точек с данными для этого фильтра");
+    return r.totals.map(x=>finSection("Остатки · "+x.currency,metrics([
+       ["Наличные",fmtCurrency(x.cash,x.currency)],["Остальные счета",fmtCurrency(x.noncash,x.currency)],["Счетов с минусом",x.negative]
+     ]))).join("")+r.points.map(p=>finSection(p.name,metrics([
+       ["Смена",p.openShift?"Открыта":"Закрыта"],["Готовые ремонты ждут больше двух дней",p.lateRepairs],
+       ["Позиций ниже минимума",p.lowStock],["Последняя сверка",p.lastCount?.counted==null?"Нет фактического пересчёта":money(p.lastCount.difference)]
+     ])+(p.wallets.length?finTable(["Счёт","Тип","По учёту"],p.wallets.map(w=>[w.name,cashNames[w.kind]||w.kind,fmtCurrency(w.balance,w.currency)]),[2]):
+       W.empty("Активных счетов нет")))).join("")+"<p>Фактическая сверка берётся из последней закрытой смены. Остатки по счетам показаны по учёту на текущий момент.</p>";
+  }
+  function managementPnl(r){
+    return metrics([["Выручка после возвратов",money(r.revenue)],["Возвраты",money(r.returns)],["Себестоимость продаж",money(r.cost)],
+      ["Валовая прибыль",money(r.gross)],["Учтённые расходы",money(r.expenses)],["Результат по учёту",money(r.net)]])+
+      finSection("По точкам",finTable(["Точка","Выручка","Валовая прибыль","Расходы","Результат"],
+       r.points.map(p=>[p.name,money(p.revenue),money(p.gross),money(p.expenses),money(p.net)]),[1,2,3,4]))+
+      (r.reasons.length?finSection("Расходы по основаниям",finTable(["Основание","Сумма"],r.reasons.map(x=>[x.reason,money(x.amount)]),[1])):"")+
+      "<p>Это результат по проведённым документам. Авансы, перемещения между счетами и расходы без однозначной привязки к точке не входят в расчёт.</p>";
+  }
+  function managementCash(r){
+    return metrics([["Закрытых смен",r.closureCount],["С расхождением",r.varianceCount],["Без пересчёта",r.missingCount]])+
+     finSection("Движение по счетам за период",r.totals.length?finTable(["Валюта","Поступило","Выбыло","Изменение"],
+       r.totals.map(x=>[x.currency,fmtCurrency(x.inflow,x.currency),fmtCurrency(x.outflow,x.currency),fmtCurrency(x.net,x.currency)]),[1,2,3]):
+       W.empty("Движений за этот период нет"))+
+     finSection("Сверка закрытых смен",r.closures.length?truncated(r.closureCount,"смен")+finTable(["Точка","Дата","Сотрудник","По учёту","Факт","Разница","Причина"],
+       r.closures.map(x=>[x.point,dateDisplay(x.closedAt,x.zone),x.cashier||"—",fmtCurrency(x.expected,"RUB"),fmtCurrency(x.counted,"RUB"),fmtCurrency(x.difference,"RUB"),x.note||"—"]),[3,4,5]):
+       W.empty("Закрытых смен за этот период нет"))+
+     (r.days.length?finSection("По дням и точкам",truncated(r.dayCount,"строк")+finTable(["День","Точка","Поступило","Выбыло","Изменение"],
+       r.days.map(x=>[ruDay(x.day),x.point,fmtCurrency(x.inflow,x.currency),fmtCurrency(x.outflow,x.currency),fmtCurrency(x.net,x.currency)]),[2,3,4])):"")+
+      "<p>Переводы между счетами входят в оборот, но не в выручку. Валюты не складываются. Здесь только фактические движения, без прогноза.</p>";
+  }
+  function managementGoods(r){
+    return finSection("ABC по валовой прибыли",r.goods.length?truncated(r.goodsCount,"позиций")+finTable(["Товар","Выручка","Маржа","ABC"],
+      r.goods.map(x=>[x.name,money(x.revenue),money(x.profit),x.class]),[1,2]):W.empty("Продаж товаров за период нет","wfFinFilters","Выбрать период"))+
+      (r.categories.length?finSection("Маржа по категориям",finTable(["Категория","Выручка","Маржа"],
+        r.categories.map(c=>[c.category,money(c.revenue),money(c.profit)]),[1,2])):"")+
+      finSection("Без движения более 60 дней",r.ageing.length?finTable(["Точка","Товар","Остаток","Сумма в запасах"],
+        r.ageing.map(x=>[x.point,x.name,qtyText(x.quantity),money(x.investment)]),[2,3]):W.empty("Таких остатков сейчас нет"));
+  }
+  function managementTeam(r){
+    return metrics([["Чеков с клиентом",r.linked+" из "+r.receipts],["Клиентов",r.clients],["Повторные клиенты",r.repeatCustomers]])+
+      (r.team.length?finSection("По сотрудникам и точкам",finTable(["Сотрудник","Точка","Чеки","Выручка","Маржа"],
+        r.team.map(x=>[x.name,x.point,x.receipts,money(x.revenue),money(x.profit)]),[2,3,4])):W.empty("Продаж по сотрудникам за период нет"));
+  }
+  const managementRender={pulse:managementPulse,pnl:managementPnl,cash:managementCash,goods:managementGoods,team:managementTeam};
+  function finance(){
+    if(!storeRole("OWNER","MANAGER"))return W.empty("Управление доступно владельцу и управляющему");
+    if(finAnchor!==W.store()){finAnchor=W.store();finPoint="";from=to=""}
+    const today=day();
+    return `<div class="wf-screen">${tabs(finTabs,finTab,"wfFinTab")}`+W.content(W.data("managementScope",{excludeQa:exclude}),points=>{
+      if(finPoint&&!points.some(x=>x.id===finPoint))finPoint="";
+      const filter={selected:finPoint,from:from||today,to:to||today,excludeQa:exclude};
+      const dateNote=finTab==="pulse"?"Остатки сейчас":ruDay(filter.from)+(filter.from!==filter.to?" — "+ruDay(filter.to):"");
+      return `<div class="wf-toolbar"><select id="wfFinPoint" aria-label="Точка">${W.options([["","Все доступные точки"],...points.map(s=>[s.id,s.name])],finPoint)}</select>
+        ${button("Период и данные","wfFinFilters")}<small>${esc(dateNote)}</small></div>`+
+        (!points.length?W.empty("Нет доступных точек с новым учётом по этому фильтру","wfFinFilters","Изменить фильтр"):
+          W.content(W.data(finViews[finTab],filter),r=>managementRender[finTab](r)));
+    })+"</div>";
+  }
+  for(const view of ["dashboard","finance","analytics","reports"])W.wrap(view,{render:finance,after(){
+    const point=document.getElementById("wfFinPoint");if(point)point.onchange=()=>{finPoint=point.value;App.schedule()};
+  }});
   let taskPage=0;
   ACT.wfTaskPage=v=>{taskPage=Number(v);App.schedule()};
   ACT.wfTask=async id=>{
