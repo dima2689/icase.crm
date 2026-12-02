@@ -390,7 +390,7 @@
       return;
     }
     const lines=t.key.startsWith("review-receive-")?await W.read("receivedCosts",{id:t.detail.documentId}):[];
-    W.drawer(t.title,(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
+    W.drawer(t.title,(t.key.startsWith("stocktake-serial-")?button("Открыть ведомость","wfOpenCount",t.detail.documentId):"")+(lines.length?tables(["Позиция","Количество","Закупка с расходами"],lines.map(l=>[l.name,W.fmt(l.quantity),money(l.cost)])):"")+
       '<form id="wfTaskDone">'+footer("Отметить выполненной")+'</form>');
     const req=crypto.randomUUID();W.form(document.querySelector("#wfTaskDone"),async()=>{await W.command("task_close",{id},req);App.closeModal();W.refresh()});
   };
@@ -497,7 +497,7 @@
   ACT.wfOpenCount=async id=>{
     const store=W.store(),r=await W.read("inventoryCount",{id});if(W.store()!==store)return;
     W.drawer("Сверка "+r.number,`<p>${esc(dateDisplay(r.postedAt))}${r.reason?" · "+esc(r.reason):""}</p>`+
-      tables(["Товар","По учёту","Фактически","Разница"],r.lines.map(x=>[x.name,qtyText(x.expected),x.counted==null?"—":qtyText(x.counted),
+      tables(["Товар","По учёту","Фактически","Разница"],r.lines.map(x=>[x.name+(x.code?" · "+x.code:""),qtyText(x.expected),x.counted==null?"—":qtyText(x.counted),
         x.difference==null?"—":(Number(x.difference)>0?"+":"")+qtyText(x.difference)])));
   };
   function transfers(rows){
@@ -509,14 +509,137 @@
     return rows.length?`<section class="wf-panel">${rows.slice(0,50).map(d=>`<div class="wf-item"><span>${esc(d.number)} · ${esc(docLabels[d.kind]||d.kind)}<small>${esc(dateDisplay(d.postedAt))}</small>${d.reason?`<small class="muted">${esc(d.reason)}</small>`:""}</span>${d.kind==="RECEIVE"?button("Ценники","wfBatchLabels",d.id):d.kind==="STOCKTAKE"?button("Сверка","wfOpenCount",d.id):""}</div>`).join("")}</section>${W.paging(rows,docsPage,"wfDocsPage")}`:
       W.empty("Документов по этому фильтру нет");
   }
+  let activeCount=null,countPage=0,countQ="",countFilter="",countRows=new Map();
+  const countText=x=>x==null?"Не считали":qtyText(x);
+  const countStatus=x=>x.counted==null?"Не считали":x.tracking==="SERIALIZED"?(Number(x.counted)>0?"Найден":"Не найден"):qtyText(x.counted);
+  function countCommand(action,p,request=crypto.randomUUID(),store=W.store()){
+    return W.call("icase_stocktake_command",{p_store:store,p_action:action,p,p_request:request});
+  }
+  function countForm(id,action,body,done,draft=activeCount){
+    const store=W.store();let request=crypto.randomUUID(),previous="";
+    W.form(document.getElementById(id),async data=>{
+      if(W.store()!==store)throw Error("Точка изменилась. Откройте форму заново");
+      const p={...(draft?{id:draft.id,revision:draft.revision}:{}),...body(data)},next=JSON.stringify(p);
+      if(previous&&previous!==next)request=crypto.randomUUID();
+      previous=next;
+      const r=await countCommand(action,p,request,store);
+      if(W.store()!==store)return;
+      App.closeModal();W.refresh();done?.(r);
+    });
+  }
+  ACT.wfFullCountStart=()=>{
+    W.drawer("Инвентаризация торгового зала",'<form id="wfCountStart"><p>CRM зафиксирует остатки торгового зала. Резерв, товары в пути и другие склады не входят в пересчёт. Черновик сохранится на сервере.</p>'+footer("Создать черновик")+'</form>');
+    countForm("wfCountStart","start",()=>({}),()=>{countPage=0;countQ=countFilter="";App.toast("Пересчёт открыт")},null);
+  };
+  ACT.wfFullCountPage=n=>{countPage=Number(n);App.schedule()};
+  ACT.wfFullCountScan=()=>{
+    const el=document.querySelector("#wfCountScanForm input[name=code]");
+    if(!el)return;
+    return App.scan({title:"Серийный номер при инвентаризации",onCode:code=>{
+      if(!el.isConnected)return false;
+      el.value=code;el.form.requestSubmit();return false;
+    }});
+  };
+  ACT.wfFullCountItem=id=>{
+    const row=countRows.get(id);if(!row||!activeCount||!W.writable())return;
+    if(row.tracking==="SERIALIZED"){
+      W.drawer(row.name,'<p>'+esc(row.code||"Нет кода")+' · '+esc(countStatus(row))+'</p>'+
+        (row.counted===0?"<p>Если экземпляр нашёлся, отсканируйте его, чтобы исправить отметку.</p>":
+          '<form id="wfCountMissing"><p>Недостача попадёт в ведомость. Серийный товар не будет списан автоматически.</p>'+footer("Отметить «Не найден»")+'</form>'));
+      if(document.getElementById("wfCountMissing"))countForm("wfCountMissing","missing",()=>({lineId:id}),()=>App.toast("Недостача отмечена"));
+    }else countQuantity(row);
+  };
+  function countQuantity(row,found=false){
+    const expected=Number(row.expected)||0,step=row.tracking==="CONSUMABLE_SHEET"?".001":"1";
+    W.drawer(row.name,`<form id="wfCountQuantity"><p>По учёту: ${esc(qtyText(expected))}</p>
+     ${field("Фактическое количество",`<input name="quantity" type="number" min="${found?step:"0"}" max="1000000" step="${step}" required value="${esc(row.counted??"")}">`)}
+     <div id="wfCountUnitCost" hidden>${field("Себестоимость единицы излишка, ₽",`<input name="unitCost" type="number" min="0" max="999999999.99" step=".01" value="${esc(row.unitCost??"")}">`)}</div>
+     ${footer("Сохранить количество")}</form>`);
+    const form=document.getElementById("wfCountQuantity"),cost=document.getElementById("wfCountUnitCost");
+    const sync=()=>{const need=Number(form.elements.quantity.value)>expected||found;cost.hidden=!need;form.elements.unitCost.required=need};
+    form.elements.quantity.oninput=sync;sync();
+    countForm("wfCountQuantity","quantity",data=>({...Object.fromEntries(data),...(found?{variantId:row.id}:{lineId:row.id})}),()=>App.toast("Количество сохранено"));
+  }
+  ACT.wfFullCountFind=()=>{
+    const store=W.store();
+    W.drawer("Добавить обнаруженный товар",'<form id="wfCountFind">'+field("Название, артикул или штрихкод",'<input name="q" type="search" maxlength="160" required>')+footer("Найти в каталоге")+'</form><div id="wfCountFindResults"></div>');
+    W.form(document.getElementById("wfCountFind"),async data=>{
+      const rows=await W.read("catalog",{q:data.get("q")});
+      if(store!==W.store())return;
+      const out=document.getElementById("wfCountFindResults");if(!out)return;
+      const goods=rows.filter(r=>r.tracking==="BATCH_FIFO"||r.tracking==="CONSUMABLE_SHEET");
+      out.innerHTML=goods.length?goods.map(r=>button(r.name,"wfFullCountFound",r.id)).join(""):W.empty("Подходящих товаров нет");
+    });
+  };
+  ACT.wfFullCountFound=async id=>{
+    const store=W.store(),[row]=await W.read("catalog",{id});
+    if(!row||store!==W.store()||!activeCount)return;
+    countQuantity(row,true);
+  };
+  ACT.wfFullCountPost=()=>{
+    const d=activeCount;if(!d||d.stale||d.pending)return;
+    W.drawer("Провести инвентаризацию",'<form id="wfCountPost">'+field("Основание",'<textarea name="reason" maxlength="500" required></textarea>')+
+      '<p>Количественные расхождения изменят остатки торгового зала.</p>'+
+      (d.serialMissing?'<label class="wf-check"><input type="checkbox" name="confirmSerialReview" required> Серийную недостачу проверим отдельно. Автоматического списания не будет.</label>':"")+
+      footer("Провести одним документом")+'</form>');
+    countForm("wfCountPost","post",data=>({reason:data.get("reason"),confirmSerialReview:data.has("confirmSerialReview")}),r=>{
+      kindFilter="STOCKTAKE";moveTab="journal";docsPage=0;App.schedule();App.toast("Инвентаризация проведена · "+r.number);
+    },d);
+  };
+  ACT.wfFullCountCancel=()=>{
+    W.drawer("Отменить пересчёт",'<form id="wfCountCancel"><p>Остатки не изменятся. Если нужно сохранить результаты, сначала выгрузите ведомость из черновика.</p>'+footer("Отменить пересчёт")+'</form>');
+    countForm("wfCountCancel","cancel",()=>({}),()=>{App.toast("Пересчёт отменён");countPage=0});
+  };
+  ACT.wfFullCountExport=async()=>{
+    const store=W.store(),draft=activeCount;if(!draft)return;
+    const rows=[];
+    for(let offset=0;offset<draft.total;offset+=50){
+      if(W.store()!==store)throw Error("Точка изменилась. Повторите выгрузку");
+      const part=await W.read("fullcountLines",{id:draft.id,offset});
+      rows.push(...part.slice(0,50));
+    }
+    const current=await W.read("fullcountDraft");
+    if(W.store()!==store||current?.id!==draft.id||current.revision!==draft.revision||rows.length!==draft.total)
+      throw Error("Черновик изменился. Обновите список и повторите выгрузку");
+    const csvCell=x=>{const s=String(x??"");return '"'+(/^[=+@\-\s]/u.test(s)?"'":"")+s.replaceAll('"','""')+'"'};
+    const output=[["Товар","Артикул","Серийный номер","По учёту","Фактически"],
+      ...rows.map(r=>[r.name,r.sku,r.code?"'"+r.code:"",qtyText(r.expected),countText(r.counted)])].map(row=>row.map(csvCell).join(";")).join("\r\n");
+    const url=URL.createObjectURL(new Blob(["\uFEFF",output],{type:"text/csv;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download="inventory-draft.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+  };
+  function countDraft(d){
+    activeCount=d;
+    if(!d)return W.empty("Нет открытой инвентаризации торгового зала",W.writable()?"wfFullCountStart":"","Начать пересчёт");
+    const writable=W.writable();
+    return `<section class="wf-panel"><h2>Пересчёт торгового зала</h2><p>Начат ${esc(dateDisplay(d.startedAt))} · посчитано ${d.total-d.pending} из ${d.total} · расхождений ${d.diff}</p>
+      ${d.stale?'<p class="wf-error" role="alert">После начала пересчёта остатки изменились. Выгрузите результаты для сверки и начните новый пересчёт.</p>':""}
+      ${writable&&!d.stale?`<form id="wfCountScanForm"><div class="wf-pair">${field("IMEI или серийный номер",'<input name="code" required maxlength="100" autocomplete="off">')}
+        ${button("Камера","wfFullCountScan")}</div>${footer("Отметить найденным")}</form>`:""}
+      <div class="wf-toolbar">${writable&&!d.stale?button("Добавить излишек","wfFullCountFind"):""}${button("Выгрузить черновик","wfFullCountExport")}
+        ${writable&&!d.stale&&!d.pending?button("Провести","wfFullCountPost","","pri"):""}${writable?button("Отменить пересчёт","wfFullCountCancel"):""}</div></section>
+      <div class="wf-toolbar"><input id="wfCountQuery" type="search" aria-label="Поиск по ведомости" placeholder="Товар, артикул или серийный номер" value="${esc(countQ)}">
+      <select id="wfCountFilter" aria-label="Фильтр ведомости">${W.options([["","Все позиции"],["pending","Не считали"],["diff","С расхождениями"]],countFilter)}</select></div>
+      ${W.content(W.data("fullcountLines",{id:d.id,revision:d.revision,q:countQ,filter:countFilter,offset:countPage}),rs=>{
+        countRows=new Map(rs.slice(0,50).map(x=>[x.id,x]));
+        if(!rs.length)return W.empty("В этом списке нет позиций");
+        return `<section class="wf-panel">${rs.slice(0,50).map(r=>`<div class="wf-item"><span><b>${esc(r.name)}</b><small>${r.code?esc(r.code)+" · ":""}По учёту ${esc(qtyText(r.expected))} · ${esc(countStatus(r))}</small></span>
+         ${writable&&!d.stale?button(r.tracking==="SERIALIZED"?"Проверить":"Ввести факт","wfFullCountItem",r.id):""}</div>`).join("")}</section>${W.paging(rs,countPage,"wfFullCountPage")}`;
+      })}`;
+  }
   W.wrap("docs",{actions:()=>W.context.receiving!=="none"?button("+ Приёмка","wfReceive")+
     (manageStock()&&W.writable()?button("+ Перемещение","wfMoveNew","","pri"):""):"",
     render(){
       if(!manageStock())return W.empty("Журнал доступен сотрудникам склада");
-      if(docStore!==W.store()){docStore=W.store();moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear()}
-      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"]],moveTab,"wfDocTab")}
+      if(docStore!==W.store()){docStore=W.store();moveTab="journal";movePage=docsPage=0;kindFilter="";visibleTransfers.clear();activeCount=null;countRows.clear();countPage=0;countQ=countFilter=""}
+      return `<div class="wf-screen"><div class="wf-toolbar">${tabs([["journal","Документы"],["moves","Перемещения"],["count","Инвентаризация"]],moveTab,"wfDocTab")}
        ${moveTab==="journal"?`<select id="wfDocKind" aria-label="Тип документа">${W.options(stockDocKinds,kindFilter)}</select>`:""}</div>
        ${moveTab==="moves"?W.content(W.data("inventoryTransfers",{offset:movePage}),transfers):
-         W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
-    },after(){const filter=document.getElementById("wfDocKind");if(filter)filter.onchange=()=>{kindFilter=filter.value;docsPage=0;App.schedule()}}});
+         moveTab==="count"?W.content(W.data("fullcountDraft"),countDraft):W.content(W.data("inventoryJournal",{offset:docsPage,kind:kindFilter}),journal)}</div>`;
+    },after(){
+      const filter=document.getElementById("wfDocKind");if(filter)filter.onchange=()=>{kindFilter=filter.value;docsPage=0;App.schedule()};
+      const count=document.getElementById("wfCountFilter");if(count)count.onchange=()=>{countFilter=count.value;countPage=0;App.schedule()};
+      filteredInput("wfCountQuery",countQ,q=>{countQ=q;countPage=0;App.schedule()});
+      const scan=document.getElementById("wfCountScanForm");
+      if(scan)countForm("wfCountScanForm","scan",data=>({code:String(data.get("code")).trim()}),r=>App.toast(r.already?"Этот экземпляр уже отмечен":"Экземпляр найден"));
+    }});
 })();
