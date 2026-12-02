@@ -94,6 +94,7 @@ BEGIN
  UPDATE public.stock SET qty=7 WHERE warehouse_id=hall;
  ASSERT (SELECT qty=7 FROM public.stock WHERE warehouse_id=hall);
  ASSERT NOT has_function_privilege('anon','public.icase_fence_legacy_ledger()','EXECUTE');
+ ASSERT NOT has_function_privilege('service_role','public.icase_fence_legacy_ledger()','EXECUTE');
  RAISE NOTICE 'Legacy protection: sales, shifts, warehouse changes, refunds, cash, finance, and other points verified';
 END
 $test$;

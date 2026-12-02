@@ -71,7 +71,7 @@ BEGIN
   RETURN NEW;
 END
 $guard$;
-REVOKE ALL ON FUNCTION public.icase_fence_legacy_ledger() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.icase_fence_legacy_ledger() FROM PUBLIC, anon, authenticated, service_role;
 
 DO $triggers$
 DECLARE tab text;
