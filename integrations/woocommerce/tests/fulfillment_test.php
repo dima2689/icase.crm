@@ -46,6 +46,8 @@ $endpoint = false;
 check(render(10) === '' && $calls === 0);
 $endpoint = true;
 check(strpos(render(10), 'Выдан в магазине') !== false && $calls === 1);
+$result['body'] = '{"id":"803","fulfillment":"refunded"}';
+check(strpos(render(10), 'Возврат оформлен') !== false);
 $result['body'] = '{"id":"804","fulfillment":"collected"}';
 check(render(10) === '');
 $result['body'] = '{"id":"803","fulfillment":"<script>"}';
