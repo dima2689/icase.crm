@@ -1,3 +1,4 @@
+import re
 """Exercise the shipped application against an isolated PostgreSQL fixture and Chromium."""
 import base64
 import functools
@@ -59,7 +60,7 @@ def rpc(name, args):
                     "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount",
                     "icase_customer_desk", "icase_management", "icase_procurement",
                     "icase_inventory_ops", "icase_stocktake", "icase_service_desk", "icase_service_command",
-                    "icase_shift_cash_snapshot", "icase_shift_close_counted", "icase_calendar"), f"Unexpected fixture RPC: {name}"
+                    "icase_shift_cash_snapshot", "icase_shift_close_counted", "icase_calendar", "icase_legacy_inventory"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -456,6 +457,11 @@ def exercise(page, site):
     page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
     expect(page.locator("#wfCalSpan")).to_be_visible()
     assert page.locator("#view .wf-error").count()==0
+    navigate("docs")
+    page.locator("#view [data-act=wfDocTab][data-id=bridge]").click()
+    expect(page.locator("#wfBridgeFilter")).to_be_visible()
+    page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
+    expect(page.locator("#view")).to_contain_text(re.compile(r"Старый учёт недоступен|Сверка сравнивает остатки"))
     assert not errors,errors
     legacy_receiving(page, site)
     status, opened=rpc("icase_workspace_command",{"p_store":POINT,"p_action":"shift_open",
