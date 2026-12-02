@@ -34,11 +34,15 @@ jobs:
           deno run supabase/functions/tests/workflow_telegram_approval_test.ts
           deno run supabase/functions/tests/workflow_woo_order_test.ts
           deno run supabase/functions/tests/workflow_woo_status_test.ts
+          deno run supabase/functions/tests/workflow_web_stock_test.ts
+          deno run --allow-env=ICASE_WEB_STOCK_URL,ICASE_WEB_STOCK_SECRET integrations/nextjs/tests/stock_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
       - name: Виджет статуса выдачи WooCommerce
         run: |
           php -l integrations/woocommerce/icase-fulfillment/icase-fulfillment.php
           php integrations/woocommerce/tests/fulfillment_test.php
+          php -l integrations/woocommerce/icase-stock/icase-stock.php
+          php integrations/woocommerce/tests/stock_test.php
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
           for s in https http; do
