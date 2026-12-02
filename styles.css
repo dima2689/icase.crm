@@ -1967,7 +1967,7 @@ body{font-size:14px;font-weight:400}
 .wf-form .wf-receipt-results h3,.wf-shift-note{color:var(--muted)}
 .wf-receipt-results .wf-panel{border-color:var(--line)}
 .wf-shift-summary{background:var(--inset);border-color:var(--line)}
-.wf-form .btn.pri[type=submit]{min-height:42px}
+.wf-form .btn.pri[type=submit]{min-height:44px}
 @media(min-width:1200px){
   [data-workflows] .app{grid-template-columns:204px minmax(0,1fr)}
   [data-workflows] #main:has(.wf-pos){padding-inline:var(--page-gutter)}
