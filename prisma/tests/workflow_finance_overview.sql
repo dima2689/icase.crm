@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path=icase_next,public,pg_catalog;
 DO $$
-DECLARE a uuid; b uuid; qa uuid; hidden uuid; manager uuid:=gen_random_uuid(); clerk uuid:=gen_random_uuid(); c uuid;
+DECLARE a uuid; b uuid; qa uuid; hidden uuid; manager uuid:=gen_random_uuid(); clerk uuid:=gen_random_uuid(); approver uuid:=gen_random_uuid(); c uuid; return_case uuid; proof text;
  cash_a uuid; cash_b uuid; usd uuid; bank_a uuid; bank_b uuid; v uuid; m uuid; tid uuid; ra uuid; sh uuid;
  req uuid; request_key uuid; body jsonb; r jsonb; snapshot jsonb; report_arg jsonb;
 BEGIN
@@ -9,7 +9,8 @@ BEGIN
  INSERT INTO "Store"(name,"workflowUiEnabled") VALUES('Вторая точка',true) RETURNING id INTO b;
  INSERT INTO "Store"(name,"workflowUiEnabled") VALUES('Без роли',true) RETURNING id INTO hidden;
  INSERT INTO "Store"(name,"isTest") VALUES('QA-Отчёт',true) RETURNING id INTO qa;
- INSERT INTO "User"(id,name) VALUES(manager,'Владелец'),(clerk,'Кассир второй точки');
+ INSERT INTO "User"(id,name) VALUES(manager,'Владелец'),(clerk,'Кассир второй точки'),(approver,'Управляющий возвратами');
+ INSERT INTO "StoreRole" VALUES(approver,a,'MANAGER');
  INSERT INTO "StoreRole" VALUES(manager,a,'OWNER'),(manager,b,'MANAGER'),(manager,qa,'OWNER'),(clerk,b,'SELLER');
  PERFORM set_config('request.jwt.claim.sub',manager::text,true);
  INSERT INTO "Customer"(name,phone) VALUES('Повторный клиент','+79006660000') RETURNING id INTO c;
@@ -101,9 +102,17 @@ BEGIN
  -- A sale return reduces revenue and reverses its original inventory cost.
  PERFORM public.icase_workspace_command(a,'shift_open','{"openingCash":345}',gen_random_uuid());
  req:=(SELECT id FROM "ReceiptItem" WHERE "receiptId"=ra AND kind='SALE_ITEM');
- PERFORM public.icase_workflow(a,'checkout',jsonb_build_object('customerId',c,'refundReceiptId',ra,'reason','Возврат теста',
-  'lines',jsonb_build_array(jsonb_build_object('kind','REFUND','originalLineId',req,'qty',1)),
-  'payments',jsonb_build_array(jsonb_build_object('method','TRANSFER','walletId',bank_a,'amount',-100))),gen_random_uuid());
+ return_case:=(public.icase_retail_return_case_command(a,'start',jsonb_build_object('id',ra,'reason','Возврат теста',
+  'lines',jsonb_build_array(jsonb_build_object('id',req,'qty',1)),
+  'allocation',jsonb_build_array(jsonb_build_object('walletId',cash_a,'amount',100))),gen_random_uuid())->>'caseId')::uuid;
+ proof:=a::text||'/retail-'||return_case::text||'/'||manager::text||'/'||gen_random_uuid()::text||'.png';
+ INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',proof,manager::text);
+ body:=jsonb_build_object('id',ra,'caseId',return_case);
+ PERFORM public.icase_retail_return_case_command(a,'attach',body||jsonb_build_object('proofKey',proof),gen_random_uuid());
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',approver,'aal','aal2')::text,true);
+ PERFORM public.icase_retail_return_case_command(a,'approve',body||'{"reviewed":true}',gen_random_uuid());
+ PERFORM set_config('request.jwt.claims','',true);
+ PERFORM public.icase_retail_return_case_command(a,'record',body||jsonb_build_object('paid',jsonb_build_object(cash_a,100),'references','{}'::jsonb,'confirmed',true),gen_random_uuid());
  r:=public.icase_management(a,'managementPnl',report_arg);
  IF (r->>'revenue')::numeric IS DISTINCT FROM 200::numeric OR (r->>'returns')::numeric IS DISTINCT FROM 100::numeric
  OR (r->>'cost')::numeric IS DISTINCT FROM 70::numeric OR (r->>'net')::numeric IS DISTINCT FROM 110::numeric THEN

@@ -79,6 +79,7 @@ jobs:
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_legacy_catalog_reconcile.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_batch_reprice.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_retail_return.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_cash_mixed_return.sql
           DATABASE_URL="$TEST_PG_URL" python3 prisma/tests/concurrency.py
       - name: Test the authenticated HTTP endpoint
         run: |
@@ -104,5 +105,26 @@ jobs:
         with:
           name: icase-thermal-test-prints
           path: ${{ runner.temp }}/thermal-samples/*.pdf
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Assemble acceptance evidence for the point
+        env:
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          bundle="$RUNNER_TEMP/soyuz-acceptance"
+          mkdir -p "$bundle/screens" "$bundle/test-prints"
+          cp docs/pilot-field-acceptance.md "$bundle/pilot-field-acceptance.md"
+          cp "$RUNNER_TEMP/workstation-visual/"*.png "$bundle/screens/"
+          cp "$RUNNER_TEMP/thermal-samples/"*.pdf "$bundle/test-prints/"
+          printf '%s\n' "Кандидат: $CANDIDATE_HEAD" "Проверенный коммит: $(git rev-parse HEAD)" \
+            "Прогон: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "Проверено на тестовых данных. Приёмка на точке не подтверждена." > "$bundle/evidence.txt"
+      - name: Publish the Soyuz acceptance pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: soyuz-acceptance
+          path: ${{ runner.temp }}/soyuz-acceptance/
           if-no-files-found: error
           retention-days: 30

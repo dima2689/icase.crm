@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'prisma/bootstrap_fresh_schema.py'
+      - 'prisma/check_workflow_release.py'
       - 'prisma/migrations/**'
       - 'db/migrations/0012_pilot_legacy_fence.sql'
       - 'prisma/tests/workflow_legacy_fence.sql'
@@ -28,6 +29,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Generate and install the fresh schema
         run: |
+          set -o pipefail
+          python3 prisma/check_workflow_release.py prisma/migrations > "$RUNNER_TEMP/release-preflight.sql"
+          psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/release-preflight.sql" | jq -e '.schemaReady == false and .workflowSchemaPresent == false'
           psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role; create table public.legacy_fixture(value int); insert into public.legacy_fixture values (990)"
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
           python3 prisma/bootstrap_fresh_schema.py prisma/migrations > "$RUNNER_TEMP/bootstrap.sql"
@@ -42,6 +46,26 @@ jobs:
           npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_legacy_fence.sql
+      - name: Verify release preflight on an isolated legacy database
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 prisma/check_workflow_release.py prisma/migrations > "$RUNNER_TEMP/release-preflight.sql"
+          check() { psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/release-preflight.sql"; }
+          query() { psql "$TEST_PG_URL" -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+          check | jq -e '.schemaReady == false and .legacyFencePresent == false'
+          awk '/^\\ir / {exit} {print}' prisma/tests/workflow_legacy_fence.sql > "$RUNNER_TEMP/legacy-shape.sql"
+          printf '%s\n' 'COMMIT;' >> "$RUNNER_TEMP/legacy-shape.sql"
+          psql "$TEST_PG_URL" -Xq -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/legacy-shape.sql"
+          psql "$TEST_PG_URL" -Xq -v ON_ERROR_STOP=1 -f db/migrations/0012_pilot_legacy_fence.sql
+          check | jq -e '.schemaReady and .activeStores == 0 and .activeWorkflowStores == 0 and .fieldAcceptanceVerified == false'
+          query 'ALTER TABLE public.sales DISABLE TRIGGER trg_icase_legacy_ledger'
+          check | jq -e '.schemaReady == false and .legacyFencePresent == false'
+          query 'ALTER TABLE public.sales ENABLE TRIGGER trg_icase_legacy_ledger'
+          query "UPDATE icase_next._prisma_migrations SET checksum='drift' WHERE migration_name=(SELECT min(migration_name) FROM icase_next._prisma_migrations)"
+          check | jq -e '.schemaReady == false and (.changedMigrations|length)==1'
+          query 'DELETE FROM icase_next._prisma_migrations WHERE migration_name=(SELECT min(migration_name) FROM icase_next._prisma_migrations)'
+          check | jq -e '.schemaReady == false and (.missingMigrations|length)==1'
       - uses: actions/upload-artifact@v4
         with:
           name: fresh-workflow-schema

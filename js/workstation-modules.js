@@ -882,7 +882,7 @@
   const finTabs=[["pulse","Пульс дня"],["pnl","P&L"],["cash","Деньги"],["calendar","Календарь"],["goods","Товары"],["team","Команда и клиенты"]];
   const finViews={pulse:"managementPulse",pnl:"managementPnl",cash:"managementCash",calendar:"calendarForecast",goods:"managementGoods",team:"managementTeam"};
   ACT.wfFinTab=t=>{if(finViews[t]){finTab=t;App.schedule()}};
-  const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  const metrics=rows=>`<dl class="wf-metrics">${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd data-measure="${/^-?[\d\s,.]+(?:\s*(?:₽|RUB|USD|EUR|%))?$/.test(String(v))?"number":"text"}">${esc(v)}</dd></div>`).join("")}</dl>`;
   const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:W.context.zone}).format(new Date());
   const ruDay=v=>v?.split("-").reverse().join(".")||"—";
   const fmtCurrency=(n,c)=>n==null?"—":c==="RUB"?money(n):new Intl.NumberFormat("ru-RU",{maximumFractionDigits:6}).format(Number(n))+" "+c;
@@ -1271,7 +1271,10 @@
     const query=finder?.elements.q.value.trim()||"";
     const r=await W.read("receipt",{id});
     if(!r||W.store()!==point||epoch!==receiptEpoch||(finder&&!finder.isConnected))return;
-    const returnAction=storeRole("OWNER","MANAGER")&&r.total>0&&r.payments?.length===1&&electronicReturn.has(r.payments[0].method)
+    const moneyOnly=r.payments?.length&&r.payments.every(p=>p.method==="CASH"||electronicReturn.has(p.method));
+    const usesCase=moneyOnly&&(r.payments.length>1||r.payments[0].method==="CASH");
+    const returnAction=r.total>0&&usesCase&&storeRole("OWNER","MANAGER","SELLER")
+      ?button("Возврат товара","wfRetailCase",id):storeRole("OWNER","MANAGER")&&r.total>0&&r.payments?.length===1&&electronicReturn.has(r.payments[0].method)
       ?button("Безналичный возврат","wfRetailReturn",id):"";
     W.drawer("Чек "+r.number,`<p>${esc(dateDisplay(r.createdAt))} · ${esc(r.cashier)}</p>${tables(["Позиция","Количество","Сумма"],r.lines.map(l=>[l.name,l.qty,money(l.amount)]))}<div class="wf-total"><span>Итого</span><strong>${money(r.total)}</strong></div>${r.payments?.length?tables(["Способ оплаты","Сумма"],r.payments.map(p=>[payNames[p.method]||p.method,money(p.amount)])):""}${button("Распечатать 80 мм","wfPrintReceipt",id)}${returnAction}${fromFinder?button("К поиску чеков","wfReceiptFinder",query):""}`);
   }

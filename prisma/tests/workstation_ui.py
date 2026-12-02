@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DB = os.environ["TEST_PG_URL"]
 assert urlparse(DB).hostname in {"127.0.0.1", "localhost"}, "Disposable loopback database required"
 POINT = "69cd3890-5578-4228-bde5-6428708b4f48"
-actor, client, phone, model = (str(uuid.uuid4()) for _ in range(4))
+actor, client, phone, model, second_manager = (str(uuid.uuid4()) for _ in range(5))
 claims = {"sub": actor, "role": "authenticated", "exp": int(time.time()) + 1200}
 
 
@@ -42,8 +42,8 @@ def seed():
     sql("""
       SET search_path=icase_next,pg_catalog;
       INSERT INTO "Store"(id,name,"workflowUiEnabled") VALUES(:'s','ТЦ Союз — стенд',true);
-      INSERT INTO "User"(id,name) VALUES(:'actor','Сотрудник стенда');
-      INSERT INTO "StoreRole" VALUES(:'actor',:'s','OWNER');
+      INSERT INTO "User"(id,name) VALUES(:'actor','Сотрудник стенда'),(:'second','Управляющий стенда');
+      INSERT INTO "StoreRole" VALUES(:'actor',:'s','OWNER'),(:'second',:'s','MANAGER');
       INSERT INTO "Wallet"("storeId",name,kind,"openingBalance") VALUES(:'s','Касса','KKT_CASH',20000),(:'s','СБП','SBP',0);
       INSERT INTO "Customer"(id,name,phone) VALUES(:'client','Клиент стенда','+79000000415');
       INSERT INTO "ProductModel"(id,name,category,tracking) VALUES(:'m','Телефон','Apple/iPhone','SERIALIZED');
@@ -52,7 +52,7 @@ def seed():
       INSERT INTO "RepairOrder"(number,"storeId","customerId",device,problem,status,"masterId","finalRub")
         VALUES('Р-1038',:'s',:'client','Телефон','Экран','READY_FOR_PICKUP',:'actor',3500);
 
-    """, s=POINT, actor=actor, client=client, m=model, v=phone)
+    """, s=POINT, actor=actor, second=second_manager, client=client, m=model, v=phone)
 
 
 def rpc(name, args):
@@ -61,7 +61,8 @@ def rpc(name, args):
                     "icase_customer_desk", "icase_management", "icase_procurement",
                     "icase_inventory_ops", "icase_stocktake", "icase_service_desk", "icase_service_command",
                     "icase_shift_cash_snapshot", "icase_shift_close_counted", "icase_calendar", "icase_legacy_inventory",
-                    "icase_repricing", "icase_batch_reprice", "icase_retail_return", "icase_record_retail_return"), f"Unexpected fixture RPC: {name}"
+                    "icase_repricing", "icase_batch_reprice", "icase_retail_return", "icase_record_retail_return",
+                    "icase_retail_return_case", "icase_retail_return_case_command"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -103,7 +104,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def exercise(page, site):
-    errors, issued, shift_closes, refund_requests = [], [], [], []
+    errors, issued, shift_closes, refund_requests, cash_requests = [], [], [], [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_default_timeout(6500)
     boot = f"""
@@ -116,7 +117,7 @@ def exercise(page, site):
         url = urlparse(request.request.url)
         if url.hostname == "127.0.0.1":
             if url.path == "/js/app.js":
-                return request.fulfill(content_type="application/javascript", body=boot)
+                return request.fulfill(content_type="application/javascript", body=boot.replace(actor, claims["sub"]))
             if url.path == "/js/config.js":
                 return request.fulfill(content_type="application/javascript",
                     body=f'window.ICASE_CONFIG={{supabaseUrl:"{site}",supabaseKey:"public-test-key"}};')
@@ -137,16 +138,28 @@ def exercise(page, site):
                     refund_requests.append(args["p_request"])
                     if len(refund_requests) == 1:
                         status, result = 503, {"message": "Потеряно подтверждение возврата"}
+                if url.path.endswith("/icase_retail_return_case_command") and args.get("p_action") == "record" and status == 200:
+                    cash_requests.append(args["p_request"])
+                    if len(cash_requests) == 1:
+                        status, result = 503, {"message": "Ответ на запись смешанного возврата потерян"}
                 return request.fulfill(status=status, json=result)
-            if url.path.startswith("/storage/v1/object/icase-workflow-evidence/"):
+            if url.path.startswith("/storage/v1/object/") and "/icase-workflow-evidence/" in url.path:
                 key = url.path.split("/icase-workflow-evidence/")[1]
-                assert request.request.post_data_buffer
-                allowed = sql("""SELECT set_config('request.jwt.claims',:'claims',false);
+                writing = request.request.method == "POST"
+                if "retail-" in key:
+                    allowed = sql("""SELECT set_config('request.jwt.claims',:'claims',false);
+                            SELECT public.icase_retail_proof_allowed(:'key',:'writing'::boolean);""",
+                            claims=json.dumps(claims), key=key, writing=str(writing).lower())
+                else:
+                    allowed = sql("""SELECT set_config('request.jwt.claims',:'claims',false);
                             SELECT public.icase_evidence_upload_allowed(:'key');""", claims=json.dumps(claims), key=key)
                 assert allowed.splitlines()[-1]=="t"
+                if not writing:
+                    return request.fulfill(content_type="image/png", body=PROOF_PNG)
+                assert request.request.post_data_buffer
                 sql("""BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims',:'claims',true);
                     INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('icase-workflow-evidence',:'key',:'actor'); COMMIT;""",
-                    key=key, actor=actor, claims=json.dumps(claims))
+                    key=key, actor=claims["sub"], claims=json.dumps(claims))
                 return request.fulfill(json={"Key":key})
             return request.continue_()
         return request.abort()
@@ -204,6 +217,15 @@ def exercise(page, site):
     page.locator("[data-act=wfShift]:visible").click()
     page.locator("#modal button[type=submit]").click()
     expect(page.locator("#scrim")).to_be_hidden()
+    if os.getenv("TEST_VISUAL_OUTPUT"):
+        navigate("repairs")
+        repair=page.locator("#view [data-act=wfRepairDetail]").filter(has_text="1038")
+        expect(repair).to_be_visible()
+        repair.click()
+        expect(page.locator("#modal")).to_contain_text("Экран")
+        capture_workstation(page, "design-repair")
+        page.locator("#modal [data-act=close]").first.click()
+        navigate("pos")
     scan=page.locator("#wfScan")
     scan.fill("2100000099100")
     scan.press("Enter")
@@ -317,13 +339,19 @@ def exercise(page, site):
         (SELECT state FROM "ProductSerialItem" WHERE id=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='490154203237518')),
         (SELECT sum(le.amount) FROM "LedgerEntry" le JOIN "Wallet" w ON w.id=le."walletId" WHERE w."storeId"=:'s'));""",s=POINT)
     assert json.loads(state)==[1,-7510,"DELIVERED",1,"QUARANTINE",-7510],state
-    for width in (360,767,768,1199,1200,1440):
+    for width in (320,360,390,767,768,1024,1199,1200,1440):
         page.set_viewport_size({"width":width,"height":850})
         for view in ("stock","suppliers","repairs","receive","preorders","sales","dashboard","pos"):
             navigate(view)
             page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
             assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,view)
+            if view=="dashboard":
+                metrics=page.locator("#view .wf-metrics dd")
+                expect(metrics.first).to_be_visible()
+                assert metrics.evaluate_all("(ns)=>ns.every(n=>n.scrollWidth<=n.clientWidth+1)"),width
+            if width in (390,768,1024,1440) and view in ("stock","suppliers","repairs","preorders","sales","dashboard"):
+                capture_workstation(page, f"design-{width}-{view}")
             if view=="pos":
                 assert page.locator(".wf-steps").is_visible()==(width<768)
                 if width>=1200:
@@ -461,6 +489,7 @@ def exercise(page, site):
     expect(page.locator("#wfFinPoint")).to_be_visible()
     page.locator("#view [data-act=wfFinTab][data-id=cash]").click()
     expect(page.locator("#view")).to_contain_text(reason)
+    capture_workstation(page, "design-finance")
     page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
     expect(page.locator("#wfCalSpan")).to_be_visible()
     assert page.locator("#view .wf-error").count()==0
@@ -473,6 +502,7 @@ def exercise(page, site):
                       "p":{"openingCash":0},"p_request":str(uuid.uuid4())})
     assert status==200 and opened["id"]!=snapshot["id"],opened
     retail_return_and_repricing(page, navigate, refund_requests)
+    cash_mixed_return(page, site, cash_requests)
     assert not errors,errors
     legacy_receiving(page, site)
     check_access()
@@ -552,6 +582,104 @@ def retail_return_and_repricing(page, navigate, refund_requests):
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
     print("OK: partial retail return, lost response, same request and original SBP wallet; repricing and current-price labels.")
+
+
+PROOF_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9d0AAAAASUVORK5CYII=")
+
+
+def cash_mixed_return(page, site, requests):
+    variant, cash, sbp = json.loads(sql("""
+      SET search_path=icase_next,pg_catalog;
+      WITH m AS (INSERT INTO "ProductModel"(name,tracking) VALUES('Адаптер смешанного возврата','BATCH_FIFO') RETURNING id),
+      v AS (INSERT INTO "ModelVariant"("modelId",name,"retailPrice") SELECT id,'Адаптер смешанного возврата',125 FROM m RETURNING id)
+      SELECT jsonb_build_array(v.id,x.id,y.id) FROM v,"Wallet" x,"Wallet" y
+      WHERE x."storeId"=:'s' AND y."storeId"=:'s' AND x.kind='KKT_CASH' AND y.kind='SBP';
+      """, s=POINT))
+
+    def command(action, body):
+        status, data = rpc("icase_workspace_command", {"p_store":POINT,"p_action":action,"p":body,"p_request":str(uuid.uuid4())})
+        assert status==200,data
+        return data
+
+    command("receive",{"destination":"SHOWROOM","lines":[{"variantId":variant,"qty":2,"unitAmount":25,"currency":"RUB","rate":1}]})
+    sale=command("checkout",{"lines":[{"kind":"SALE_ITEM","variantId":variant,"qty":2}],
+      "payments":[{"method":"CASH","walletId":cash,"amount":100},{"method":"SBP","walletId":sbp,"amount":150}]})
+
+    def open_case():
+        page.goto(site+f"/?ws=pos&workstation=1&fixture={uuid.uuid4()}#pos")
+        page.locator("[data-act=wfReceiptFinder]:visible").click()
+        page.locator("#wfReceiptFinder [name=q]").fill(sale["number"])
+        page.locator("#wfReceiptFinder [type=submit]").click()
+        page.locator("#wfReceiptMatches [data-act=wfReceiptFromFinder]").click()
+        page.get_by_role("button",name="Возврат товара",exact=True).click()
+
+    page.set_viewport_size({"width":360,"height":800})
+    open_case()
+    select=page.locator("#wfRetailCaseSelect")
+    select.get_by_role("spinbutton").fill("1")
+    select.get_by_role("button",name="Рассчитать сумму").click()
+    alloc=page.locator("#wfRetailCaseStart")
+    alloc.locator(f"[name=wallet_{cash}]").fill("50")
+    alloc.locator(f"[name=wallet_{sbp}]").fill("75")
+    alloc.locator("[name=reason]").fill("Частичный возврат на стенде")
+    alloc.get_by_role("button",name="Создать заявку").click()
+    proof=page.locator("#wfRetailProof")
+    proof.locator("[name=file]").set_input_files({"name":"test-evidence.png","mimeType":"image/png","buffer":PROOF_PNG})
+    proof.get_by_role("button",name="Приложить заявление").click()
+    expect(page.locator("#modal")).to_contain_text("Нужно согласование другого управляющего")
+    expect(page.locator("#wfRetailApprove")).to_have_count(0)
+    expect(page.locator("#wfRetailCaseRecord")).to_have_count(0)
+
+    calls=[]
+    def verify_mfa(factor,code):
+        assert claims["sub"]==second_manager and factor=="fixture-totp" and code=="123456"
+        calls.append(code)
+        claims["aal"]="aal2"
+
+    page.expose_function("verifyRetailTestMfa", verify_mfa)
+    claims["sub"]=second_manager
+    claims["aal"]="aal1"
+    try:
+        open_case()
+        page.evaluate("""() => {
+          App.sb.auth.mfa.listFactors = async () => ({data:{totp:[{id:'fixture-totp'}]},error:null});
+          App.sb.auth.mfa.challengeAndVerify = async ({factorId,code}) => {
+            await window.verifyRetailTestMfa(factorId,code); return {error:null};
+          };
+        }""")
+        page.get_by_role("button",name="Показать заявление").click()
+        expect(page.locator("#wfRetailProofPreview img")).to_be_visible()
+        approve=page.locator("#wfRetailApprove")
+        approve.locator("[name=reviewed]").check()
+        approve.locator("[name=otp]").fill("123456")
+        approve.get_by_role("button",name="Согласовать наличный возврат на 10 минут").click()
+        expect(page.locator("#modal")).to_contain_text("согласован до")
+        expect(page.locator("#wfRetailCaseRecord")).to_have_count(0)
+        assert len(calls)==1
+    finally:
+        claims["sub"]=actor
+        claims.pop("aal", None)
+
+    open_case()
+    record=page.locator("#wfRetailCaseRecord")
+    record.locator(f"[name=paid_{cash}]").fill("50")
+    record.locator(f"[name=paid_{sbp}]").fill("75")
+    record.locator(f"[name=ref_{sbp}]").fill("BROWSER-MIXED-REFUND-001")
+    record.locator("[name=confirmed]").check()
+    for width in (360,390,768,1280):
+        page.set_viewport_size({"width":width,"height":800})
+        assert page.locator("#modal").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+    page.set_viewport_size({"width":360,"height":800})
+    capture_workstation(page,"360-cash-mixed-return")
+    record.get_by_role("button",name="Учесть возврат").click()
+    record.get_by_role("button",name="Проверить результат").click()
+    expect(page.locator("#modal .wf-total")).to_contain_text("-125 ₽")
+    assert len(requests)==2 and requests[0]==requests[1]
+    saved=sql("""SELECT jsonb_object_agg(p.method,p."amountRub") FROM icase_next."PaymentSplit" p
+      JOIN icase_next."Receipt" r ON r.id=p."receiptId" WHERE r."reversesId"=:'id'""",id=sale["receiptId"])
+    assert json.loads(saved)=={"CASH":-50,"SBP":-75},saved
+    page.locator("#modal [data-act=close]").first.click()
+    print("OK: split CASH/SBP allocation, private statement, distinct manager with MFA, original wallets and recovery.")
 
 
 def legacy_receiving(page, site):
