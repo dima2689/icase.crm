@@ -33,6 +33,10 @@ sb_set STUDIO_DEFAULT_PROJECT iCase
 if [ $CI_MODE = 1 ]; then
   sb_set ENABLE_EMAIL_AUTOCONFIRM true
   sb_set DISABLE_SIGNUP false
+  # Supavisor sets ulimit -n 100000 on startup. Match the production hard limit
+  # on the disposable runner, without importing Caddy or production settings.
+  cp "$HERE/docker-compose.ci.yml" "$SB_DIR/"
+  sb_set COMPOSE_FILE docker-compose.yml:docker-compose.ci.yml
   exit 0
 fi
 

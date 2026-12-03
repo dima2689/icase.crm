@@ -1801,6 +1801,96 @@ body{font-size:14px;font-weight:400}
   :where(.app,.modal,.login-card) :is(button.btn,a.btn,summary.btn):not(:disabled):active{transform:none}
 }
 
+/* Действующая касса: расположение панелей не зависит от пилотного учёта. */
+.app .pos-steps-standard,.pos-checkout-standard .pos-cart-next{display:none}
+.app .pos-checkout-standard>.pos-catalog{
+  min-width:0;padding:var(--card-padding);background:var(--paper);
+  border:1px solid var(--line);border-radius:var(--r);
+}
+.pos-checkout-standard .pos-panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px}
+.pos-panel-head h2{font:650 15px/1.3 var(--f-display)}
+.pos-panel-head span{font-size:12px;color:var(--muted);text-align:right}
+.app .pos-checkout-standard>.cartcard{min-height:0;position:static}
+.app .pos-checkout-standard>.settlement{display:grid;gap:10px;min-width:0}
+.pos-checkout-standard .settlement .form{grid-template-columns:minmax(0,1fr)}
+.app .pos-checkout-standard .settlement .pos-payment-buttons{grid-template-columns:minmax(0,1fr)}
+@media(min-width:961px){
+  .app .pos-checkout-standard{
+    grid-template-columns:minmax(0,1fr) clamp(294px,30vw,392px);
+    grid-template-areas:"catalog cart" "catalog settlement";
+  }
+  .pos-checkout-standard>.pos-catalog{grid-area:catalog}
+  .pos-checkout-standard>.cartcard{grid-area:cart}
+  .pos-checkout-standard>.settlement{grid-area:settlement}
+}
+@media(min-width:1280px){
+  .app .pos-checkout-standard{
+    grid-template-columns:minmax(0,1.35fr) minmax(265px,1fr) minmax(265px,.95fr);
+    grid-template-areas:"catalog cart settlement";
+  }
+  .app .pos-checkout-standard>:is(.cartcard,.settlement){position:sticky;top:10px}
+}
+@media(max-width:960px){
+  .app .pos-steps-standard{
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+    position:sticky;top:0;z-index:12;padding-block:4px;background:var(--canvas);
+  }
+  .app .pos-steps-standard .btn{min-height:44px;min-width:0;justify-content:center;padding-inline:5px;font-size:13px}
+  .app .pos-checkout-standard{grid-template-columns:minmax(0,1fr)}
+  .app .pos-checkout-standard:not([data-step=catalog])>.pos-catalog,
+  .app .pos-checkout-standard:not([data-step=cart])>.cartcard,
+  .app .pos-checkout-standard:not([data-step=pay])>.settlement{display:none}
+  .app .pos-checkout-standard>:is(.pos-catalog,.cartcard,.settlement){padding:12px;scroll-margin-top:54px}
+  .pos-checkout-standard .pos-cart-next{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    margin-top:12px;padding-top:12px;border-top:1px solid var(--line);
+  }
+  .pos-cart-next span{display:grid;gap:2px;color:var(--muted);line-height:1.2}
+  .pos-cart-next b{color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums}
+  .pos-cart-next .btn{min-height:44px}
+  .app .pos-checkout-standard :is(.cl-q .btn.sm,.cl-q input,.pos-line-actions>.btn){min-width:44px;min-height:44px}
+  .app .pos-checkout-standard .cl-q input{font-size:16px}
+  .app .pos-checkout-standard .pos-search .pos-custom{white-space:normal}
+}
+
+/* The blocked payment area offers the next valid cashier action. */
+.app .pos-checkout-standard .pos-shift-block{
+  display:grid;gap:12px;padding:12px;border:1px solid #d5bd8a;
+  border-radius:var(--r-control);background:#faf4e5;color:#523c1e;
+}
+.pos-shift-block strong{display:block;font-weight:650;line-height:1.35}
+.pos-shift-block p{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
+.app .pos-checkout-standard .pos-shift-block .btn{min-height:44px;justify-content:center;white-space:normal}
+.app .pos-shift-notice{
+  margin:0 0 12px;padding:8px 11px;border:1px solid #e1cc9f;
+  border-radius:var(--r-control);background:#faf4e5;color:#523c1e;font-size:13px;
+}
+.pos-shift-notice b{font-weight:650}
+
+/* Held receipts stay discoverable without crowding the live basket. */
+.app .pos-steps-standard .btn:has(small){flex-direction:column;gap:2px;line-height:1.13}
+.pos-steps-standard small{font-size:11px;font-weight:500;color:var(--muted)}
+.pos-drafts{display:grid;gap:6px;margin-block:0 10px;min-width:0}
+.pos-drafts h3{margin:0;font-size:13px;font-weight:650;display:flex;align-items:center;gap:6px}
+.pos-drafts h3 span{color:var(--muted);font-variant-numeric:tabular-nums}
+.pos-drafts ul{display:grid;list-style:none;padding:0;margin:0;gap:4px;max-height:230px;overflow:auto;scrollbar-width:thin}
+.pos-drafts li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:2px;border:1px solid var(--line);border-radius:var(--r-control);background:var(--paper)}
+.pos-draft-restore{display:flex;min-width:0;gap:8px;align-items:center;justify-content:space-between;text-align:left;background:transparent;border:0;padding:6px 9px;color:var(--ink);font:inherit;cursor:pointer}
+.pos-draft-restore span{display:grid;min-width:0;gap:2px;overflow-wrap:anywhere}
+.pos-draft-restore small{color:var(--muted);font-size:11px}
+.pos-draft-restore strong{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}
+.pos-draft-restore:hover{background:var(--inset)}
+.pos-drafts .pos-draft-delete{padding:0;justify-content:center;min-width:34px}
+.pos-drafts :focus-visible{outline-offset:-2px}
+.pos-draft-note{margin:0;padding:7px 9px;background:#faf4e5;color:#523c1e;border:1px solid #e1cc9f;border-radius:var(--r-control)}
+@media(max-width:960px){.pos-draft-restore,.pos-drafts .pos-draft-delete{min-height:44px}.pos-drafts .pos-draft-delete{min-width:44px}}
+@media(max-width:700px){
+  body:has(.pos-checkout-standard) #toast{
+    top:auto;bottom:calc(16px + env(safe-area-inset-bottom,0px));
+    max-width:min(420px,calc(100% - 32px));pointer-events:none;
+  }
+}
+
 /* Цены конкурентов */
 .market-intro{margin:0 0 12px}
 .market-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}

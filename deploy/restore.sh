@@ -33,13 +33,13 @@ if [ $FRESH = 1 ]; then
 fi
 
 log "запуск базы"
-dc up -d db; wait_healthy 180 && wait_db 180 || die "база не поднялась"
+dc up -d db; wait_healthy 180 db && wait_db 180 || die "база не поднялась"
 [ -z "$(psql_db -qAt -c "select to_regclass('public.settings')")" ] || die "база не пустая: восстанавливать можно только на чистый стек (используйте --fresh)"
 if [ -s "$D/pgsodium_root.key" ]; then
   log "ключ шифрования Vault"
   docker cp "$D/pgsodium_root.key" supabase-db:/etc/postgresql-custom/pgsodium_root.key
   docker exec -u root supabase-db sh -c 'chown postgres:postgres /etc/postgresql-custom/pgsodium_root.key; chmod 600 /etc/postgresql-custom/pgsodium_root.key'
-  dc restart db; wait_healthy 180 && wait_db 180 || die "база не поднялась после смены ключа"
+  dc restart db; wait_healthy 180 db && wait_db 180 || die "база не поднялась после смены ключа"
 fi
 log "запуск остальных сервисов (создают свои схемы)"
 dc up -d; wait_healthy 420 && wait_db 120 || die "сервисы не поднялись"
@@ -64,7 +64,11 @@ fi
 
 log "миграции и расписания"
 PSQL="docker exec -i supabase-db psql -U postgres -d postgres" FUNCTIONS_URL="http://functions:9000" "$HERE/migrate.sh" "$ROOT"
-dc restart rest storage functions >/dev/null; wait_healthy 180 || true
+dc restart rest storage functions >/dev/null
+if ! wait_healthy 180 || ! wait_edge 12; then
+  dc ps --all --orphans=false api-gw functions rest storage supavisor >&2 || true
+  die "после восстановления API не готов"
+fi
 log "проверка строк:"
 psql_db -qAt -c "select 'rows.sales='||(select count(*) from sales)||' rows.repairs='||(select count(*) from repairs)||' rows.customers='||(select count(*) from customers)||' rows.staff='||(select count(*) from staff)"
 log "восстановлено. Если менялся сервер — запустите deploy/deploy.sh, чтобы заново выложить CRM и прокси."
