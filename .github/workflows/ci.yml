@@ -25,11 +25,12 @@ jobs:
         with: { deno-version: v2.x }
       - name: Edge-функции (типы и тесты без сети)
         run: |
-          deno check supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts
+          deno check supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts supabase/functions/market-refresh/index.ts
           deno run supabase/functions/tests/staff_admin_test.ts
           deno run supabase/functions/tests/moysklad_test.ts
           deno run supabase/functions/tests/site_link_test.ts
           deno run supabase/functions/tests/bot_api_test.ts
+          deno run supabase/functions/tests/market_refresh_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
@@ -84,7 +85,9 @@ jobs:
       - name: Схема совпадает с рабочей базой
         run: tests/ci-run.sh compare db/tests/compare.sh
       - name: Срез цен конкурентов и права сотрудников
-        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
+        run: |
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_collector.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
