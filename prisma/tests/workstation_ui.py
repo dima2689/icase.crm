@@ -518,6 +518,25 @@ def legacy_receiving(page, site):
     expect(page.locator("#rcvInv")).to_have_value("Накладная основного зала")
     page.locator("[data-act=rcvNewItem]").click()
     expect(page.locator("#niName")).to_have_value("")
+    legacy_checkout_design(page, site)
+
+
+def legacy_checkout_design(page, site):
+    # Reload through the classic entry point; no sale or payment is submitted.
+    page.goto(site+"/?classic=1&ws=pos#pos")
+    checkout=page.locator("#view .pos-checkout")
+    expect(checkout).to_be_visible()
+    expect(page.locator("#view .wf-pos")).to_have_count(0)
+    expect(checkout.locator(".pos-cash")).to_have_css("background-color","rgb(20, 104, 85)")
+    expect(checkout.locator(".pos-noncash")).to_have_css("background-color","rgb(32, 60, 51)")
+    expect(checkout.locator(".pos-payment")).to_have_css("background-color","rgb(237, 243, 237)")
+    expect(checkout.locator(".pos-cash")).to_be_disabled()
+    for width in (360,768,1440):
+        page.set_viewport_size({"width":width,"height":900})
+        expect(checkout.locator("#posQ")).to_be_visible()
+        expect(checkout.locator(".pos-cash")).to_have_css("min-height","44px" if width==360 else "40px")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), f"classic POS overflows at {width}px"
+        capture_workstation(page,f"design-classic-pos-{width}")
 
 
 def check_access():

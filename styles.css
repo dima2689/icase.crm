@@ -2026,3 +2026,47 @@ body{font-size:14px;font-weight:400}
 @media(max-width:767px){
   .wf-screen>.wf-tabs>.btn,.wf-screen .wf-toolbar>.wf-tabs>.btn{min-height:44px}
 }
+
+/* То же оформление для действующей кассы, независимо от флага пилота. */
+.app .pos-checkout{gap:var(--section-gap)}
+.app .pos-checkout :is(.cartcard,.settlement,.pos-favorites){padding:var(--card-padding);border-radius:var(--r)}
+.app .pos-checkout :is(.cartcard .card-h h2,.pos-favorites h2,.settlement h2){
+  font:650 15px/1.3 var(--f-display);letter-spacing:-.01em;
+}
+.app .pos-search{border-radius:var(--r);border-color:var(--line2)}
+.app .pos-search:focus-within{border-color:var(--focus)}
+.app .pos-search .pos-search-field input{border-color:transparent}
+.app .pos-search .pos-search-field input:focus-visible{border-color:var(--focus)}
+.app .pos-checkout :is(.pl-trig,.pl-pop,.pl-head,.pl-row,.pl-add){border-radius:var(--r-control)}
+.app .pos-checkout :is(.pl-head,.pl-gh){background:var(--inset)}
+.app .pos-checkout :is(.pl-head .chip.on,.pl-add,.pos-favorite-grid .btn:hover){
+  background:var(--sage-soft);border-color:#a6c5b4;color:var(--olive-d);
+}
+.app .pos-checkout .pl-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.app .pos-checkout .pl-pr{font-variant-numeric:tabular-nums}
+.app .pos-checkout .clist>.empty{
+  background:#f8faf7;border:1px dashed var(--line2);border-radius:var(--r-control);
+}
+.app .pos-checkout .cl-top{flex-wrap:wrap}
+.app .pos-checkout .pos-line-actions{margin-left:auto}
+.app .pos-checkout .pos-payment,.app .pos-checkout>.settlement{
+  background:#edf3ed;border:1px solid #c2d3c5;border-radius:var(--r);
+}
+.app .pos-checkout .pos-payment{padding:10px;margin-top:10px}
+.app .pos-checkout>.settlement .pos-payment{padding:0;border:0;margin-top:0}
+.app .pos-checkout .pos-total-row{border-top:1px solid #b5cabc;padding-top:9px}
+.app .pos-checkout .pos-total-row b{font-weight:650;letter-spacing:-.025em}
+.app .pos-checkout .pos-payment-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}
+.app .pos-checkout .pos-payment-buttons .btn{min-height:40px;white-space:normal;overflow-wrap:anywhere}
+.app .pos-checkout .pos-payment-buttons .pos-cash{background:var(--olive);border-color:var(--olive)}
+.app .pos-checkout .pos-payment-buttons .pos-cash:hover:not(:disabled){background:var(--olive-d);border-color:var(--olive-d)}
+.app .pos-checkout .pos-payment-buttons .pos-noncash{background:#203c33;border-color:#203c33}
+.app .pos-checkout .pos-payment-buttons .pos-noncash:hover:not(:disabled){background:#172d25;border-color:#172d25}
+.app .pos-steps .btn[aria-pressed=true]{background:var(--sage-soft);border-color:#a6c5b4;color:var(--olive-d)}
+.app .top-acts .pos-act-preorder{background:var(--olive);border-color:var(--olive)}
+@media(max-width:700px){
+  .app .pos-checkout{gap:12px}
+  .app .pos-checkout :is(.cartcard,.settlement,.pos-favorites){padding:12px}
+  .app .pos-checkout .pos-payment-buttons .btn,.app .pos-search .btn{min-height:44px}
+  .app .pos-search .pos-scan{width:44px}
+}
