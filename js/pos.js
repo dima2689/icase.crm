@@ -153,7 +153,7 @@ function posQuickPick(products){
 TITLES.pos="Касса";
 VIEWS.pos={
   ownSearch:true,
-  actions(){const sh=App.openShift();return sh?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
+  actions(){const sh=App.openShift();return sh||(!App.workflowPilot?.()&&!App.can("shift"))?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
   render(){
     const sh=App.openShift(),wh=posWh(),t=posTotals(),c=App.findCustomerByPhone(P.phone);
     const st=App.settings();
@@ -166,6 +166,7 @@ VIEWS.pos={
 
     const pilot=App.workflowPilot?.();
     const step=App.ui.posStep||"catalog";
+    const shiftBlocksPayment=!pilot&&!sh&&st.requireShift;
     const steps=[["catalog","Каталог"],["cart","Чек"+(nPos?" · "+nPos:"")],["pay","Расчёт"]];
     const clientPanel=`<div class="posclient">
           <div class="pos-customer-search">${posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Поиск клиента",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
@@ -178,7 +179,7 @@ VIEWS.pos={
           ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&o.pointId===App.point()?.id).map(o=>`<button class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
           ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===App.point()?.id).map(r=>`<button class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}`:""}
         </div>`;
-    return `${sh?"":shiftBar}
+    return `${sh?"":shiftBlocksPayment?'<div class="pos-shift-notice"><b>Смена закрыта.</b> Чек можно собрать.</div>':shiftBar}
     <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}</button>`).join("")}</nav>
     <div class="pos pos-checkout${pilot?"":" pos-checkout-standard"}" data-step="${step}">
       <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
@@ -236,11 +237,14 @@ VIEWS.pos={
           </div></details>
         ${t.disc||num(P.tiAmt)?`<div class="sumlines"><span>Товары</span><span>${money(t.sub)}</span>${t.disc?`<span>Скидка</span><span>−${money(t.disc)}</span>`:""}${num(P.tiAmt)?`<span>Trade-in</span><span>−${money(P.tiAmt)}</span>`:""}</div>`:""}
         <div class="pos-total-row"><span>Итого к оплате</span><b id="posTotal">${money(t.total)}</b><small>${App.nw(nPos,"товар","товара","товаров")}</small></div>
-        <div class="pos-payment-buttons">
+        ${shiftBlocksPayment?`<div class="pos-shift-block">
+          <div><strong>Оплата после открытия смены</strong><p>${App.can("shift")?"Позиции и данные клиента останутся в чеке.":"Попросите ответственного открыть смену."}</p></div>
+          ${App.can("shift")?'<button type="button" class="btn pri" data-act="openShiftDlg">Открыть смену</button>':""}
+        </div>`:`<div class="pos-payment-buttons">
           <button class="btn pri pos-cash" data-act="posPay" data-id="cash" ${P.cart.length?"":"disabled"}>Наличные <kbd>F8</kbd></button>
           <button class="btn pri pos-noncash" data-act="posPay" data-id="noncash" ${P.cart.length?"":"disabled"}>Карта / СБП <kbd>F9</kbd></button>
           <button class="btn pos-split" data-act="posPay" data-id="split" ${P.cart.length?"":"disabled"}>Смешанная оплата</button>
-        </div>
+        </div>`}
         </div>
       </section>
     </div>

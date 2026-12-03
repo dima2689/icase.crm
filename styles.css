@@ -1852,3 +1852,17 @@ body{font-size:14px;font-weight:400}
   .app .pos-checkout-standard .cl-q input{font-size:16px}
   .app .pos-checkout-standard .pos-search .pos-custom{white-space:normal}
 }
+
+/* The blocked payment area offers the next valid cashier action. */
+.app .pos-checkout-standard .pos-shift-block{
+  display:grid;gap:12px;padding:12px;border:1px solid #d5bd8a;
+  border-radius:var(--r-control);background:#faf4e5;color:#523c1e;
+}
+.pos-shift-block strong{display:block;font-weight:650;line-height:1.35}
+.pos-shift-block p{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
+.app .pos-checkout-standard .pos-shift-block .btn{min-height:44px;justify-content:center;white-space:normal}
+.app .pos-shift-notice{
+  margin:0 0 12px;padding:8px 11px;border:1px solid #e1cc9f;
+  border-radius:var(--r-control);background:#faf4e5;color:#523c1e;font-size:13px;
+}
+.pos-shift-notice b{font-weight:650}
