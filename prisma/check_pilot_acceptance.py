@@ -10,7 +10,7 @@ from check_workflow_release import manifest, render as release_preflight
 HERE = Path(__file__).resolve().parent
 
 
-def render(point, commit):
+def render(point, commit, *, capture=False):
     # Values used in psql metacommands have a strictly bounded alphabet.
     point = str(uuid.UUID(str(point)))
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -19,12 +19,13 @@ def render(point, commit):
 \set point {point}
 \set pilot_commit {commit}
 \set pilot_acceptance true
-BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+"""
+    if not capture:
+        header += """BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '20s';
 """
-    capabilities = r"""SET LOCAL statement_timeout = '60s';
-SELECT NOT EXISTS (
+    capabilities = ("SET LOCAL statement_timeout = '60s';\n" if not capture else "") + r"""SELECT NOT EXISTS (
  SELECT FROM unnest(ARRAY['points','warehouses','stock','units','products','shifts','cash_ops',
                           'fin_accounts','fin_ops','preorders','repairs']) AS x(name)
  WHERE to_regclass(format('public.%I',x.name)) IS NULL
@@ -116,9 +117,12 @@ SELECT jsonb_build_object(
     'newWritesEnabled',writable,'legacySwitchRecorded',cutover,'privateReturnStorageConfigured',proof),
  'dataChecksPassed',release_ok AND inventory_ok AND finance_ok AND match_ok AND drawer_matches AND proof AND NOT writable AND NOT cutover,
  'fieldAcceptanceVerified',false
-) FROM checks;
-ROLLBACK;
+) AS report FROM checks
 """
+    if capture:
+        aggregate += r"\gset pilot_acceptance_" + "\n"
+    else:
+        aggregate += ";\nROLLBACK;\n"
     # Equal numeric balances are not enough if the copied cash drawer is
     # connected to a different wallet or has become a non-cash account.
     drawer = r"""SELECT count(*)=1 AND coalesce(bool_and(EXISTS(

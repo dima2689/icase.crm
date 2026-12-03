@@ -45,7 +45,7 @@ def report(point=POINT):
     return result
 
 
-def run():
+def prepare():
     empty = report()
     assert not empty["release"]["workflowSchemaPresent"] and not empty["inventory"]["checked"], empty
     assert not empty["reconciliation"]["checked"] and not empty["dataChecksPassed"], empty
@@ -87,6 +87,10 @@ def run():
     fence_missing = report()
     assert fence_missing["reconciliation"]["matched"] and not fence_missing["dataChecksPassed"], fence_missing
     psql(include("db/migrations/0012_pilot_legacy_fence.sql"))
+
+
+def run():
+    prepare()
     ready = report()
     assert ready["dataChecksPassed"] and ready["release"]["schemaReady"], ready
     assert ready["inventory"]["sharedWarehousesOutsidePoint"] == 1 and ready["finance"]["passed"], ready
