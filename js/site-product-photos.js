@@ -39,6 +39,13 @@ App.mountProductPhotos=p=>{
   const root=document.getElementById("productPhotoEditor");if(!root||!App.can("stock"))return;
   let original=stored(p), rows=original.map(url=>({url})), notice="", failed=false, busy=false;
   const files=App.sb?.storage?.from(BUCKET);
+  const settings=App.settings?.()||{}, config=settings.siteFields||{};
+  const transfer=p.onSite===false?"Товар пока не отмечен для сайта."
+    : settings.siteMode==="woocommerce"
+      ? config.update?.photos===true?"У связанных карточек WooCommerce включено обновление фото."
+        :"Фото существующих карточек WooCommerce не меняются, пока это не включено в «Настройки → Сайт»."
+      : config.create?.photos===false?"Передача фото отключена в «Настройки → Сайт»."
+      :"Фото попадут в полный каталог CRM, если сайт его использует.";
   const discard=row=>{if(row?.preview)URL.revokeObjectURL(row.preview)};
   const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();rows.forEach(discard)}});
   if(root.parentElement)observer.observe(document.getElementById("scrim")||document.body,{childList:true,subtree:true});
@@ -47,7 +54,7 @@ App.mountProductPhotos=p=>{
     if(!root.isConnected)return;
     const disabled=busy?" disabled":"", full=rows.length>=MAX;
     root.innerHTML=`<h3>Фото для сайта <span class="muted">${rows.length}/${MAX}</span></h3>
-      <p class="muted">Первое фото — главное. Загружайте только фото товара: файлы доступны по публичной ссылке.</p>
+      <p class="muted">Первое фото — главное. Загружайте только фото товара: файлы доступны по публичной ссылке.</p><p class="muted">${App.esc(transfer)}</p>
       ${rows.length?`<ul class="product-photo-list">${rows.map((r,i)=>`<li>${thumb(r.preview||safe(r.url),i)}<span class="photo-label">${i?"Фото "+(i+1):"Главное"}</span>
         <div class="photo-actions">${i?`<button type="button" class="btn sm" data-photo="up:${i}" aria-label="Переместить фото ${i+1} раньше"${disabled}>↑</button>`:""}
         ${i<rows.length-1?`<button type="button" class="btn sm" data-photo="down:${i}" aria-label="Переместить фото ${i+1} позже"${disabled}>↓</button>`:""}

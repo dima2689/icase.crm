@@ -38,7 +38,7 @@ export function normalizeOrder(o: any) {
   if (o && Array.isArray(o.line_items)) return o; // уже формат WooCommerce
   const c = o.customer || {};
   const [first, ...rest] = String(c.name || "").trim().split(/\s+/);
-  const items = (o.items || []).map((i: any, k: number) => ({ id: k + 1, sku: i.sku || "", product_id: 0, quantity: Number(i.qty || i.quantity || 1),
+  const items = (o.items || []).map((i: any, k: number) => ({ id: k + 1, sku: i.sku || "", product_id: 0, quantity: Number(i.qty ?? i.quantity ?? 1),
     total: String(Number(i.price || 0) * Number(i.qty || i.quantity || 1)), name: i.name || i.sku || "Товар" }));
   const total = o.total != null ? Number(o.total) : items.reduce((a: number, i: any) => a + Number(i.total), 0);
   // id заказа на сайте: число или строка; для строки берём устойчивый числовой хэш
@@ -165,13 +165,21 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
       || [order.date_paid_gmt, order.date_paid].some((value) =>
         typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value.trim()) && Number.isFinite(Date.parse(value)));
     if (route === "order") {
+      if (!Array.isArray(order.line_items) && (!Array.isArray(order.items) || order.items.some((i: unknown) => !i || typeof i !== "object"))) {
+        return json({ error: "Нужен список товаров (items)" }, 400);
+      }
       order = normalizeOrder(order);
       if (!order.line_items.length) return json({ error: "В заказе нет товаров (items)" }, 400);
-      if (String(order.billing.phone).replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
+      if (String(order.billing?.phone || "").replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
     }
+    const terminal = ["cancelled","refunded","failed","trash","checkout-draft"].includes(order.status);
+    if (!terminal && (!Array.isArray(order.line_items) || order.line_items.some((i: any) => {
+      const q = Number(i?.quantity);
+      return !i || !Number.isSafeInteger(q) || q <= 0;
+    }))) return json({error:"Некорректное количество товара в заказе"},400);
     // Overwrite any similarly named field from the source with verified input evidence.
     const id = await rpc("site_order_upsert", { p: { ...order, icase_payment_confirmed: confirmedPayment } });
-    const st = id ? await rpc("site_order_public", { p_num: "С-" + order.number, p_phone4: String(order.billing?.phone || "") }) : null;
+    const st = id ? await rpc("site_order_public", { p_num: "С-" + (order.number || order.id), p_phone4: String(order.billing?.phone || "") }) : null;
     return json({ ok: true, crm_order: id, num: st ? st.num : null, status: st ? st.status : null });
   }
   return json({ error: "Неизвестный адрес. Доступно: GET catalog, product, categories, order-status, repair-status, repair-quote, feed, provider-lookups, provider-catalog, provider-stock; POST order, woo-order, repair-decide" }, 404);

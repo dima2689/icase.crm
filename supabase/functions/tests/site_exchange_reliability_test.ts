@@ -10,7 +10,7 @@ const rpc = async (fn: string, args: any = {}) => {
   throw new Error(fn);
 };
 const woo = async (value: Record<string, unknown>, valid = true) => {
-  const body = JSON.stringify({ id: 700001, number: "700001", status: "processing", payment_method: "cod", ...value });
+  const body = JSON.stringify({ id: 700001, number: "700001", status: "processing", payment_method: "cod", line_items: [{ id: 1,quantity: 1 }], ...value });
   const sign = valid ? await hmacBase64(key, body) : "invalid";
   return handle(new Request("http://mock/site-api/woo-order", {method:"POST",body,headers:{"X-WC-Webhook-Signature":sign}}),rpc);
 };
@@ -59,4 +59,30 @@ Deno.test("Partial batch never discards unacknowledged catalogue jobs",async()=>
   const out=await syncRun(mockedRpc,()=>mockedWoo);
   check("failed" in out && out.failed===2 && JSON.stringify(finished[0].p_done)==="[2]","only confirmed job is done");
   check(JSON.stringify(finished[0].p_failed.map((x:any)=>x.id))==="[1,3]","lost rows will be retried");
+});
+
+Deno.test("Malformed baskets cannot reach the reservation RPC",async()=>{
+  const send=(value:unknown)=>handle(new Request("http://mock/site-api/order",{method:"POST",body:JSON.stringify(value),headers:{"X-Api-Key":key}}),rpc);
+  const count=seen.length;
+  check((await send({id:900003,customer:{phone:"+79000000011"},items:{}})).status===400,"malformed items");
+  check((await send({id:900004,customer:{phone:"+79000000011"},items:[{sku:"X",qty:0}]})).status===400,"zero not converted to one");
+  check((await woo({line_items:[{quantity:-1}]})).status===400 && seen.length===count,"bad quantities stopped at the edge");
+});
+Deno.test("Ambiguous SKU never gets linked or written",async()=>{
+  const done: any[]=[];
+  const cfg = {sync:true,mode:"woocommerce",fields:{create:{categories:false,attributes:false}}};
+  const item = {kind:"product",crm_id:"test",product_id:"test",woo_id:null,sku:"ONE",name:"Тест",price:10,qty:1,visible:true};
+  const r=await syncRun(async(fn,args)=>{
+    if(fn==="site_config")return cfg;
+    if(fn==="site_jobs_take")return [{id:12,action:"sync_product",payload:{product_id:"test"}}];
+    if(fn==="site_feed")return [item];
+    if(fn==="site_jobs_finish"){done.push(args);return}
+    if(fn==="site_sync_log")return;
+    throw new Error("Ambiguous SKU attempted "+fn);
+  },()=>async(method,path)=>{
+    if(method==="GET"&&path.startsWith("products?sku="))return [{id:1,sku:"ONE"},{id:2,sku:"ONE"}];
+    if(method==="GET"&&path.startsWith("products/attributes"))return [];
+    throw new Error("Ambiguous SKU attempted "+method+" "+path);
+  });
+  check("failed" in r && r.failed===1 && done[0].p_done.length===0 && done[0].p_failed[0].id===12,"held for correction, not arbitrary link");
 });

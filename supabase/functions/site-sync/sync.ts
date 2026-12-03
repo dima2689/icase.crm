@@ -175,7 +175,10 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
           let wooId = it.woo_id;
           if (!wooId) {
             const found: any[] = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}`);
-            if (found && found.length) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
+            if (!Array.isArray(found) || found.length > 1 || (found.length === 1 && (!Number.isSafeInteger(found[0]?.id) || found[0].id <= 0 || (typeof found[0].sku === "string" && found[0].sku !== it.sku)))) {
+              throw new Error(`${it.sku}: не удалось однозначно определить карточку сайта`);
+            }
+            if (found.length === 1) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
           }
           if (wooId) updates.push({ it, body: { id: wooId, ...(await updatePayload(it, f, ctx)) } });
           else if (it.visible && (it.kind === "product" || it.qty > 0)) creates.push({ it, body: await createPayload(it, cfg.new_status || "draft", f, ctx) });
