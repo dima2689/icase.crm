@@ -1,0 +1,11 @@
+# Expected isolated schema delta; the observed production baseline is unchanged.
+# site_order_upsert: original definition -> payment evidence and delivery lock.
+-2e8a2f1119
++450fd0dabe
+# The new gallery compare-and-set RPC and its authenticated-only grant.
++ef2a863d69
++cfdca54ee9
+# Public product bucket and distinct staff read/upload storage policies.
++28b5ad8ac7
++39e7792933
++6e411b460c

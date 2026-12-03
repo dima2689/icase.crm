@@ -45,7 +45,7 @@ export function normalizeOrder(o: any) {
   let id = Number(o.id);
   if (!Number.isSafeInteger(id) || id <= 0) { let h = 0; for (const ch of String(o.id || o.number || Date.now())) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740; id = h || Date.now(); }
   return {
-    id, number: String(o.number || o.id || id), status: o.paid ? "processing" : (o.status || "pending"),
+    id, number: String(o.number || o.id || id), status: o.paid === true ? "processing" : (o.status || "pending"),
     billing: { first_name: first || "", last_name: rest.join(" "), phone: c.phone || "", email: c.email || "" },
     shipping: { city: o.city || "", address_1: o.address || "" }, shipping_lines: o.delivery ? [{ method_title: o.delivery }] : [],
     payment_method_title: o.payment || "", customer_note: o.comment || "", total: String(total), line_items: items,
@@ -160,12 +160,17 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     let order: any;
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }
     if (!order || (!order.id && !order.number)) return json({ error: "В заказе нет id или number" }, 400);
+    if (route === "woo-order" && (!Number.isSafeInteger(Number(order.id)) || Number(order.id) <= 0)) return json({ error: "Нужен ID заказа WooCommerce" },400);
+    const confirmedPayment = route === "order" && order.paid === true
+      || [order.date_paid_gmt, order.date_paid].some((value) =>
+        typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value.trim()) && Number.isFinite(Date.parse(value)));
     if (route === "order") {
       order = normalizeOrder(order);
       if (!order.line_items.length) return json({ error: "В заказе нет товаров (items)" }, 400);
       if (String(order.billing.phone).replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
     }
-    const id = await rpc("site_order_upsert", { p: order });
+    // Overwrite any similarly named field from the source with verified input evidence.
+    const id = await rpc("site_order_upsert", { p: { ...order, icase_payment_confirmed: confirmedPayment } });
     const st = id ? await rpc("site_order_public", { p_num: "С-" + order.number, p_phone4: String(order.billing?.phone || "") }) : null;
     return json({ ok: true, crm_order: id, num: st ? st.num : null, status: st ? st.status : null });
   }

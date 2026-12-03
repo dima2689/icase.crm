@@ -31,6 +31,7 @@ jobs:
           deno run supabase/functions/tests/site_link_test.ts
           deno run supabase/functions/tests/bot_api_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
+          deno test supabase/functions/tests/site_exchange_reliability_test.ts
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
           for s in https http; do
@@ -56,6 +57,7 @@ jobs:
           "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
           CHROMIUM_BIN="$(command -v google-chrome)" CASHIER_VISUAL_OUTPUT="$RUNNER_TEMP/cashier-screens" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/cashier_checkout.py
+          CHROMIUM_BIN="$(command -v google-chrome)" "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/product_photos.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
       - uses: actions/upload-artifact@v4
@@ -91,6 +93,8 @@ jobs:
           set -o pipefail
           tests/ci-run.sh owner deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI" --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
+      - name: Фото каталога и оплата заказов на тестовой базе
+        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/site-media.sql
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")

@@ -1918,3 +1918,17 @@ body{font-size:14px;font-weight:400}
 .market-offer-price{text-align:right;font-variant-numeric:tabular-nums}
 .market-offer-price .pill{white-space:normal;justify-self:end}
 @media(max-width:700px){.market-search input{font-size:16px}}
+
+.product-photos{display:grid;gap:8px;margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.product-photos h3,.product-photos p{margin:0}
+.product-photos .photo-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.product-photo-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(126px,100%),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.product-photo-list li{min-width:0;display:grid;gap:5px;border:1px solid var(--line);border-radius:var(--r-control);padding:5px;background:var(--bg)}
+.product-photo-list img,.product-photo-missing{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:white;border-radius:4px}
+.product-photo-missing{display:grid;place-items:center;padding:6px;color:var(--muted)}
+.product-photo-list .photo-label{font-size:12px;padding-inline:3px;color:var(--muted)}
+.product-photo-list .photo-actions{display:flex;flex-wrap:wrap;gap:4px}
+.photo-actions .btn{min-width:34px;min-height:34px;justify-content:center;padding-inline:7px}
+.product-photos [role=status]{min-height:1.35em;font-size:13px;color:var(--muted)}
+.product-photos [role=status].bad{color:var(--bad)}
+@media(max-width:700px){.product-photos .btn{min-height:44px}.photo-actions .btn{min-width:44px}}

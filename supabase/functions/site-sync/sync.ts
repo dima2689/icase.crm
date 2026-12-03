@@ -185,15 +185,20 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
         const c = creates.slice(i, i + 50), u = updates.slice(i, i + 50);
         if (!c.length && !u.length) continue;
         const res = await woo("POST", "products/batch", { create: c.map((x) => x.body), update: u.map((x) => x.body) });
-        for (let k = 0; k < (res.create || []).length; k++) {
-          const r = res.create[k], it = c[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`);
-          else if (r.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id }); stat.created++; }
+        for (const [k, item] of c.entries()) {
+          const r = Array.isArray(res?.create) ? res.create[k] : undefined;
+          if (!Number.isSafeInteger(r?.id) || r.id <= 0 || r?.error || (typeof r.sku === "string" && r.sku !== item.it.sku)) {
+            errByProduct.set(item.it.product_id, `${item.it.sku}: ${r?.error?.message || "WooCommerce не подтвердил создание карточки"}`);
+          } else {
+            await rpc("site_set_woo", { p_kind: item.it.kind, p_id: item.it.crm_id, p_woo: r.id }); stat.created++;
+          }
         }
-        (res.update || []).forEach((r: any, k: number) => {
-          const it = u[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`); else stat.updated++;
-        });
+        for (const [k, item] of u.entries()) {
+          const r = Array.isArray(res?.update) ? res.update[k] : undefined;
+          if (r?.id !== item.body.id || r?.error) {
+            errByProduct.set(item.it.product_id, `${item.it.sku}: ${r?.error?.message || "WooCommerce не подтвердил обновление карточки"}`);
+          } else stat.updated++;
+        }
       }
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }
     for (const j of pj) { const err = errByProduct.get(j.payload.product_id); if (err) failed.push({ id: j.id, error: err }); else done.push(j.id); }
