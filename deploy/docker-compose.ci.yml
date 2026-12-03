@@ -1,0 +1,5 @@
+# Изолированный CI: тот же порог Supavisor, что в docker-compose.icase.yml.
+services:
+  supavisor:
+    ulimits:
+      nofile: { soft: 100000, hard: 100000 }
