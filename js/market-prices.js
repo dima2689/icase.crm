@@ -1,7 +1,7 @@
 /* Розничные цены из среза Telegram-бота. Только чтение. */
 "use strict";
 (function(){
-const {ACT,esc}=App;
+const {VIEWS,TITLES,esc}=App;
 const rub=new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",minimumFractionDigits:0,maximumFractionDigits:2});
 const DAY=86400000;
 const fresh=(stamp,now)=>{
@@ -36,54 +36,69 @@ function cards(items,now,snapshotFresh){
     </details>`;
   }).join("");
 }
-ACT.marketPrices=()=>{
-  if(!App.can("marketPrices"))return;
-  App.openModal(App.head("Цены конкурентов")+`
-    <p class="muted market-intro">Розничные предложения из Telegram-бота. Сравнивай одинаковые модели, память и версию.</p>
-    <form class="market-search" id="marketPriceForm">
-      <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
-      <input id="marketPriceQuery" type="search" maxlength="100" placeholder="Например, iPhone 17 Pro 256" autocomplete="off">
-      <button class="btn pri" type="submit">Найти</button>
-    </form>
-    <div class="market-status muted" id="marketPriceStatus" role="status"></div>
-    <div class="market-results" id="marketPriceResults"></div>`,{wide:true});
-  const form=document.getElementById("marketPriceForm"),input=document.getElementById("marketPriceQuery");
-  const status=document.getElementById("marketPriceStatus"),result=document.getElementById("marketPriceResults");
-  let version=0;
-  const run=async query=>{
-    const request=++version;
-    status.textContent=query?"Ищем предложения…":"Проверяем обновление из бота…";
-    result.replaceChildren();result.setAttribute("aria-busy","true");
-    try{
-      const state=await App.api.rpc("market_prices_search",{p_query:query});
-      if(version!==request||!form.isConnected)return;
-      if(!state?.sourceAt){
-        status.textContent="Бот ещё не передал цены в CRM. Попробуй после следующего обновления.";
-        return;
-      }
-      const now=Date.now(),items=state.items||[];
-      const parts=[`Срез от ${stamp(state.sourceAt)}`];
-      if(!fresh(state.sourceAt,now))parts.push("данные устарели");
-      if(state.failedSources)parts.push(`источников с ошибками — ${state.failedSources}`);
-      if(query)parts.push(items.length?`вариантов ${items.length}${state.more?"+ (уточни поиск)":""}`:"ничего не найдено");
-      else parts.push("введи модель для поиска");
-      status.textContent=parts.join(" · ");
-      result.innerHTML=cards(items,now,fresh(state.sourceAt,now));
-    }catch{
-      if(version===request&&form.isConnected)status.textContent="Не удалось загрузить цены. Попробуй ещё раз.";
-    }finally{
-      if(version===request&&form.isConnected)result.removeAttribute("aria-busy");
-    }
-  };
-  form.addEventListener("submit",e=>{
-    e.preventDefault();
-    const query=input.value.trim();
-    if(query.length===1){
-      ++version;result.replaceChildren();result.removeAttribute("aria-busy");
-      status.textContent="Введи хотя бы два символа.";input.focus();return;
-    }
-    run(query);
-  });
-  run("");
+const VIEW="market";
+let current,version=0;
+function data(){
+  if(!current||current.user!==App.me.id){++version;current={user:App.me.id,draft:"",query:null,loading:false,response:null,error:""};}
+  return current;
+}
+function results(state,now){
+  if(state.error)return {status:state.error,html:""};
+  if(state.loading)return {status:state.query?"Ищем предложения…":"Проверяем обновление из бота…",html:""};
+  const res=state.response;
+  if(!res?.sourceAt)return {status:state.query===null?"":"Бот ещё не передал цены в CRM. Попробуй после следующего обновления.",html:""};
+  const isFresh=fresh(res.sourceAt,now),items=res.items||[];
+  const parts=[`Срез от ${stamp(res.sourceAt)}`];
+  if(!isFresh)parts.push("данные устарели");
+  if(res.failedSources)parts.push(`источников с ошибками — ${res.failedSources}`);
+  if(state.query)parts.push(items.length?`вариантов ${items.length}${res.more?"+ (уточни поиск)":""}`:"ничего не найдено");
+  else parts.push("введи модель для поиска");
+  return {status:parts.join(" · "),html:cards(items,now,isFresh)};
+}
+function repaint(){
+  const status=document.getElementById("marketPriceStatus"),block=document.getElementById("marketPriceResults");
+  if(!status||!block)return;
+  const state=data(),view=results(state,Date.now());
+  status.textContent=view.status;block.innerHTML=view.html;
+  block.setAttribute("aria-busy",String(state.loading));
+}
+async function search(query){
+  const state=data(),request=++version;
+  state.query=query;state.response=null;state.error="";
+  if(query.length===1){state.loading=false;state.error="Введи хотя бы два символа.";repaint();return;}
+  state.loading=true;repaint();
+  try{
+    const response=await App.api.rpc("market_prices_search",{p_query:query});
+    if(version===request&&state.user===App.me.id)state.response=response;
+  }catch{
+    if(version===request&&state.user===App.me.id)state.error="Не удалось загрузить цены. Попробуй ещё раз.";
+  }finally{
+    if(version===request&&state.user===App.me.id){state.loading=false;repaint();}
+  }
+}
+TITLES[VIEW]="Цены конкурентов";
+VIEWS[VIEW]={
+  ownSearch:true,
+  render(){
+    const state=data(),view=results(state,Date.now());
+    return `<section class="market-page" aria-label="Розничные цены конкурентов">
+      <div class="card market-search-panel">
+      <p class="muted market-intro">Розничные предложения из Telegram-бота. Сравнивай одинаковые модели, память и версию.</p>
+      <form class="market-search" id="marketPriceForm">
+        <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
+        <input id="marketPriceQuery" type="search" maxlength="100" placeholder="Например, iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
+        <button class="btn pri" type="submit">Найти</button>
+      </form>
+      <p class="market-status muted" id="marketPriceStatus" role="status">${esc(view.status)}</p>
+      </div>
+      <div class="market-results" id="marketPriceResults" aria-busy="${state.loading}">${view.html}</div>
+    </section>`;
+  },
+  after(){
+    const state=data(),form=document.getElementById("marketPriceForm"),input=document.getElementById("marketPriceQuery");
+    input.addEventListener("input",()=>{state.draft=input.value});
+    form.addEventListener("submit",e=>{e.preventDefault();search(input.value.trim());});
+    if(state.query===null)search("");
+  }
 };
 })();

@@ -170,7 +170,7 @@ VIEWS.stock={
   ownSearch:true,
   after(){const count=$("[data-stock-count]")?.dataset.stockCount;if(count==null)return;
     const badge=document.createElement("span");badge.className="stock-title-count";badge.textContent=count;$("#title").append(" ",badge)},
-  actions:()=>(App.can("marketPrices")?'<button class="btn" data-act="marketPrices">Цены конкурентов</button>':"")+(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")+`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`+(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")+(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
+  actions:()=>(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")+`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`+(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")+(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
   render(){
     const u=App.ui,f=u.sf,showCost=App.can("cost"),mob=isNarrow();
     if(f.cat&&f.cat!=="__none"&&!App.cat(f.cat)){f.cat="";sfSave()}

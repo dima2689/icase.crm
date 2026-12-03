@@ -1,4 +1,4 @@
-"""Playwright smoke test: open market prices from checkout without modifying the draft."""
+"""Playwright smoke test: the separate competitor-prices section leaves checkout unchanged."""
 import os
 import re
 from pathlib import Path
@@ -70,8 +70,12 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
             draft = page.locator("#posTotal")
-            open_button = page.get_by_role("button", name="Цены конкурентов", exact=True)
-            open_button.click()
+            expect(page.locator("#top-acts").get_by_role("button", name="Цены конкурентов")).to_have_count(0)
+            if width <= 760:
+                page.locator(".menu-btn").click()
+            page.get_by_role("link", name="Цены конкурентов", exact=True).click()
+            expect(page.get_by_role("heading", name="Цены конкурентов")).to_be_visible()
+            expect(page.get_by_role("dialog")).to_be_hidden()
             status = page.locator("#marketPriceStatus")
             expect(status).to_contain_text("Бот ещё не передал")
             query = page.get_by_role("searchbox", name="Модель, память или версия")
@@ -89,10 +93,11 @@ def main():
             summary.click()
             expect(page.locator(".market-offers .pill.warn").first).to_be_visible()
             expect(page.locator(".market-ours")).to_contain_text(re.compile(r"10\s000.*дороже"))
-            assert page.locator("#modal").evaluate("e => e.scrollWidth <= e.clientWidth+1")
-            page.keyboard.press("Escape")
+            assert page.locator("#main").evaluate("e => e.scrollWidth <= e.clientWidth+1")
+            if width <= 760:
+                page.locator(".menu-btn").click()
+            page.get_by_role("link", name="Касса", exact=True).click()
             expect(draft).to_have_text(re.compile(r"200\s*₽"))
-            expect(open_button).to_be_focused()
             assert not errors, errors
             context.close()
             print(f"{width}px: prices, stale offers, exact currency and intact checkout OK", flush=True)

@@ -1892,11 +1892,13 @@ body{font-size:14px;font-weight:400}
 }
 
 /* Цены конкурентов */
-.market-intro{margin:0 0 12px}
+.market-page{width:min(100%,1020px);display:grid;gap:12px}
+.market-search-panel{display:grid;gap:12px}
+.market-intro{margin:0}
 .market-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .market-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .market-search :is(input,button){min-height:44px}
-.market-status{min-height:1.5em;margin-block:8px 12px;font-size:12px}
+.market-status{min-height:1.5em;margin:0;font-size:12px}
 .market-results{display:grid;gap:6px}
 .market-card{min-width:0;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 .market-card summary{display:flex;align-items:center;gap:10px;min-height:50px;padding:8px 12px;cursor:pointer;list-style:none}
