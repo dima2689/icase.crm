@@ -65,6 +65,26 @@ returns void language sql security definer set search_path = public, pg_catalog 
   select public.site_order_release_internal(p_id,p_reason,true)
 $$;
 
+-- An open reserve cannot be moved just by changing a warehouse setting.
+-- Intake locks the same settings row until its stock movements are committed.
+create or replace function public.site_protect_open_reserve()
+returns trigger language plpgsql security definer set search_path = public, pg_catalog as $guard$
+begin
+  if new.site_reserve_wh is distinct from old.site_reserve_wh and exists (
+    select from public.site_orders o cross join lateral jsonb_array_elements(o.items) item
+    where o.status in ('new','confirmed')
+      and jsonb_typeof(item->'from')='array'
+      and item->'from' <> '[]'::jsonb
+  ) then
+    raise exception 'Нельзя менять склад резерва, пока есть открытые заказы с зарезервированным товаром' using errcode='23514';
+  end if;
+  return new;
+end;
+$guard$;
+revoke all on function public.site_protect_open_reserve() from public, anon, authenticated, service_role;
+create trigger trg_site_protect_open_reserve before update of site_reserve_wh on public.settings
+for each row execute function public.site_protect_open_reserve();
+
 -- An order being packed (Woo processing) is not a payment receipt.
 create or replace function site_order_upsert(p jsonb) returns uuid language plpgsql security definer set search_path = public as $$
 declare st settings; o site_orders; v_id uuid; li jsonb; items jsonb := '[]'; r record; need int; take int; w record; fr jsonb; prob text;
@@ -76,7 +96,8 @@ begin
   if coalesce((p->>'id')::bigint,0)<=0 then raise exception 'Нужен ID заказа с сайта'; end if;
   -- Delivery retries for the same order share a transaction lock before reserving stock.
   perform pg_advisory_xact_lock(hashtextextended('icase-site-order:'||(p->>'id')::bigint::text,0));
-  select * into st from settings where id = 1;
+  select * into st from settings where id = 1 for share;
+  if not found or not st.site_orders then raise exception 'Приём заказов выключен в CRM'; end if;
   select * into o from site_orders where woo_id = v_woo_id for update;
   if v_is_woo then
     if v_wst = 'checkout-draft' then return o.id; end if;
@@ -110,6 +131,15 @@ begin
     return o.id;
   end if;
   if v_wst in ('cancelled','refunded','failed','trash','checkout-draft') then return null; end if;
+  perform 1 from warehouses wh where wh.id=st.site_reserve_wh or wh.id=any(st.site_warehouses)
+  order by wh.id for share;
+  if st.site_reserve_wh is null or coalesce(cardinality(st.site_warehouses),0)=0
+     or not exists (select from warehouses dest where dest.id=st.site_reserve_wh and dest.is_active)
+     or exists (select from unnest(st.site_warehouses) as source(id)
+       left join warehouses source_wh on source_wh.id=source.id
+       where source_wh.id is null or not source_wh.is_active or source_wh.id=st.site_reserve_wh) then
+    raise exception 'Для приёма заказов нужны активные склады сайта и отдельный склад резерва' using errcode='23514';
+  end if;
   v_num := 'С-' || coalesce(p->>'number', p->>'id');
   v_phone := right(regexp_replace(coalesce(p#>>'{billing,phone}',''),'\D','','g'),10);
   if length(v_phone) = 10 then

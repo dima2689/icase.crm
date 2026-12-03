@@ -4,7 +4,7 @@ insert into public.warehouses(id,name) values
  ('b4b90127-2624-4dcf-80a6-9761351a21d3','Тестовый склад сайта'),
  ('5a1f19b8-bae4-41bf-977a-c3ead92e0d1b','Тестовый резерв сайта');
 update public.settings set site_warehouses=array['b4b90127-2624-4dcf-80a6-9761351a21d3']::uuid[],
- site_reserve_wh='5a1f19b8-bae4-41bf-977a-c3ead92e0d1b' where id=1;
+ site_reserve_wh='5a1f19b8-bae4-41bf-977a-c3ead92e0d1b', site_orders=true where id=1;
 insert into public.products(id,name,sku,price,on_site)
 values ('73a74a44-cd57-465a-9327-d51aae68e588','Фото товара стенда','CI-PHOTO-001',100,true);
 insert into public.stock(product_id,warehouse_id,qty) values
@@ -86,5 +86,44 @@ begin
        and payload->>'woo_id'='9999123404' and payload->>'status'='cancelled') <> 1 then
     raise exception 'CRM-origin cancellation must still notify the site once';
   end if;
+end $$;
+-- Bad site configuration must not create orders or stock movements. An
+-- already reserved order can still be cancelled even if a source is archived.
+do $$
+declare src uuid := 'b4b90127-2624-4dcf-80a6-9761351a21d3';
+        res uuid := '5a1f19b8-bae4-41bf-977a-c3ead92e0d1b';
+        merch uuid := '73a74a44-cd57-465a-9327-d51aae68e588';
+        order_json jsonb := '{"id":9999123405,"number":"CI-WOO-WAREHOUSE","status":"processing","line_items":[{"id":1,"sku":"CI-PHOTO-001","quantity":1,"total":"100"}],"icase_woo_event":true}';
+begin
+  update public.settings set site_warehouses=array[src,res] where id=1;
+  begin
+    perform public.site_order_upsert(order_json);
+    raise exception 'Reserve was accepted as site source';
+  exception when check_violation then null;
+  end;
+  if exists(select from public.site_orders where woo_id=9999123405)
+     or exists(select from public.site_woo_order_observations where woo_id=9999123405)
+     or exists(select from public.stock_movements where ref='С-CI-WOO-WAREHOUSE') then
+    raise exception 'Invalid setup left an order observation, order or movement';
+  end if;
+  update public.settings set site_warehouses=array[src] where id=1;
+  perform public.site_order_upsert(order_json);
+  begin
+    update public.settings set site_reserve_wh=src where id=1;
+    raise exception 'Open order allowed a reserve warehouse change';
+  exception when check_violation then null;
+  end;
+  update public.warehouses set is_active=false where id=src;
+  perform public.site_order_upsert(order_json || '{"status":"cancelled"}');
+  if (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 5
+     or (select count(*) from public.stock_movements where ref='С-CI-WOO-WAREHOUSE') <> 4 then
+    raise exception 'Cancellation could not restore original stock';
+  end if;
+  begin
+    perform public.site_order_upsert(order_json || '{"id":9999123406}');
+    raise exception 'An archived source warehouse was accepted';
+  exception when check_violation then null;
+  end;
+  update public.settings set site_reserve_wh=src where id=1;
 end $$;
 rollback;
