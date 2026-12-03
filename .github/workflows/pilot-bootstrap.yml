@@ -6,6 +6,8 @@ on:
       - 'prisma/check_workflow_release.py'
       - 'prisma/check_pilot_acceptance.py'
       - 'prisma/pilot_switch.py'
+      - 'prisma/check_pilot_handover.sql'
+      - 'prisma/tests/pilot_handover.py'
       - 'prisma/tests/pilot_switch.py'
       - 'prisma/check_pilot_source.sql'
       - 'prisma/check_pilot_finance.sql'
@@ -83,6 +85,10 @@ jobs:
         run: |
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pilot_switch_fixture'
           TEST_PG_URL=${TEST_PG_URL%/*}/pilot_switch_fixture python3 -B prisma/tests/pilot_switch.py
+      - name: Reconcile point activity against an activation checkpoint
+        run: |
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pilot_handover_fixture'
+          TEST_PG_URL=${TEST_PG_URL%/*}/pilot_handover_fixture python3 -B prisma/tests/pilot_handover.py
       - uses: actions/upload-artifact@v4
         with:
           name: fresh-workflow-schema

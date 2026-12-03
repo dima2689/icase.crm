@@ -575,6 +575,7 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  pilotHandoverBaselines PilotHandoverBaseline[]
   WooPaymentConfirmation WooPaymentConfirmation[]
   workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -922,6 +923,28 @@ model EstimateDelivery {
   expiresAt   DateTime    @db.Timestamptz(6)
   acceptedAt  DateTime?   @db.Timestamptz(6)
   RepairOrder RepairOrder @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Контрольная точка нового учёта на момент атомарного включения.
+model PilotHandoverBaseline {
+  id         String             @id @db.Uuid
+  storeId    String             @db.Uuid
+  version    Int                @default(1)
+  capturedAt DateTime           @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  store      Store              @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rows       PilotHandoverRow[]
+
+  @@index([storeId, capturedAt], map: "pilot_handover_store")
+}
+
+model PilotHandoverRow {
+  baselineId  String                @db.Uuid
+  area        String
+  rowKey      String
+  fingerprint Bytes
+  baseline    PilotHandoverBaseline @relation(fields: [baselineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([baselineId, area, rowKey])
 }
 
 /// Заявка привязана к исходному чеку и подтверждённым долям оплаты.

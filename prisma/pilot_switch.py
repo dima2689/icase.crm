@@ -111,6 +111,8 @@ DECLARE args jsonb := current_setting('icase.pilot_intent')::jsonb;
  before_mode text;
  goal text;
  verification jsonb;
+ checkpoint_at timestamptz;
+ checkpoint_rows bigint;
 BEGIN
  IF current_setting('icase.pilot_replayed')::boolean THEN RETURN; END IF;
  before_mode := CASE op WHEN 'activate' THEN 'LEGACY' WHEN 'pause' THEN 'ACTIVE' ELSE 'PAUSED' END;
@@ -132,7 +134,12 @@ BEGIN
   IF EXISTS(SELECT FROM icase_next."CashShift" WHERE "storeId"=p AND "closedAt" IS NULL) THEN
    RAISE EXCEPTION 'В новом учёте уже есть открытая смена';
   END IF;
-  INSERT INTO public.icase_legacy_cutover(point_id) VALUES(p);
+  checkpoint_at := clock_timestamp();
+  INSERT INTO icase_next."PilotHandoverBaseline"(id,"storeId","capturedAt") VALUES(req,p,checkpoint_at);
+  INSERT INTO icase_next."PilotHandoverRow"("baselineId",area,"rowKey",fingerprint)
+   SELECT req,r.area,r."rowKey",r.fingerprint FROM icase_next.wf_pilot_handover_rows_v1(p) r;
+  GET DIAGNOSTICS checkpoint_rows = ROW_COUNT;
+  INSERT INTO public.icase_legacy_cutover(point_id,locked_at) VALUES(p,checkpoint_at);
  END IF;
 
  UPDATE icase_next."Store" SET "workflowUiEnabled"=(goal='ACTIVE') WHERE id=p;
@@ -140,7 +147,7 @@ BEGIN
  VALUES(p,who,'PilotCutover',p::text,upper(op),args->>'reason',
   jsonb_build_object('mode',before_mode),
   jsonb_build_object('mode',goal,'candidateCommit',args->>'commit',
-   'fieldAcceptanceRef',nullif(args->>'approvalRef',''),'intentDigest',icase_next.wf_digest(args)),req);
+   'fieldAcceptanceRef',nullif(args->>'approvalRef',''),'baselineRows',checkpoint_rows,'intentDigest',icase_next.wf_digest(args)),req);
 END
 $transition$;
 
