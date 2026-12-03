@@ -52,6 +52,16 @@ export function normalizeOrder(o: any) {
   };
 }
 
+// WooCommerce date_modified_gmt is UTC even when its string has no suffix.
+function wooModifiedAt(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z?$/.test(value)) return null;
+  const utc = value.replace(/Z$/, "");
+  const timestamp = Date.parse(utc + "Z");
+  if (!Number.isFinite(timestamp)) return null;
+  const canonical = new Date(timestamp).toISOString();
+  return canonical.slice(0, 19) === utc ? canonical : null;
+}
+
 export async function handle(req: Request, rpc: Rpc): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const url = new URL(req.url);
@@ -180,8 +190,14 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
       const q = Number(i?.quantity);
       return !i || !Number.isSafeInteger(q) || q <= 0;
     }))) return json({error:"Некорректное количество товара в заказе"},400);
-    // Overwrite any similarly named field from the source with verified input evidence.
-    const id = await rpc("site_order_upsert", { p: { ...order, icase_payment_confirmed: confirmedPayment } });
+    // Populate internal fields here, not from caller-provided metadata.
+    const wooEvent = route === "woo-order";
+    const id = await rpc("site_order_upsert", { p: {
+      ...order,
+      icase_payment_confirmed: confirmedPayment,
+      icase_woo_event: wooEvent,
+      icase_source_modified_at: wooEvent ? wooModifiedAt(order.date_modified_gmt) : null,
+    } });
     const st = id ? await rpc("site_order_public", { p_num: "С-" + (order.number || order.id), p_phone4: String(order.billing?.phone || "") }) : null;
     return json({ ok: true, crm_order: id, num: st ? st.num : null, status: st ? st.status : null });
   }

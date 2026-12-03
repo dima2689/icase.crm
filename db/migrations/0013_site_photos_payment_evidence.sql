@@ -28,19 +28,58 @@ end $$;
 revoke all on function public.site_set_product_photos(uuid,text[],text[]) from public,anon,authenticated,service_role;
 grant execute on function public.site_set_product_photos(uuid,text[],text[]) to authenticated;
 
+-- An inactive order can be observed before the original create webhook.
+-- Keep only Woo ID, source revision and terminal state; no customer data.
+create table public.site_woo_order_observations (
+  woo_id bigint primary key,
+  modified_at timestamptz,
+  terminal boolean not null
+);
+alter table public.site_woo_order_observations enable row level security;
+revoke all on public.site_woo_order_observations from public, anon, authenticated, service_role;
+
 -- An order being packed (Woo processing) is not a payment receipt.
 create or replace function site_order_upsert(p jsonb) returns uuid language plpgsql security definer set search_path = public as $$
 declare st settings; o site_orders; v_id uuid; li jsonb; items jsonb := '[]'; r record; need int; take int; w record; fr jsonb; prob text;
         v_phone text; v_cust uuid; v_paid boolean := coalesce(p->'icase_payment_confirmed' = 'true'::jsonb, false); v_wst text := p->>'status'; v_num text; it jsonb; probs text[] := '{}'; u units;
+        v_is_woo boolean := coalesce(p->'icase_woo_event' = 'true'::jsonb, false);
+        v_modified timestamptz; observed site_woo_order_observations; v_woo_id bigint := (p->>'id')::bigint;
+        v_terminal boolean := coalesce(v_wst in ('cancelled','refunded','failed','trash'), false);
 begin
   if coalesce((p->>'id')::bigint,0)<=0 then raise exception 'Нужен ID заказа с сайта'; end if;
   -- Delivery retries for the same order share a transaction lock before reserving stock.
   perform pg_advisory_xact_lock(hashtextextended('icase-site-order:'||(p->>'id')::bigint::text,0));
   select * into st from settings where id = 1;
-  select * into o from site_orders where woo_id = (p->>'id')::bigint for update;
+  select * into o from site_orders where woo_id = v_woo_id for update;
+  if v_is_woo then
+    if v_wst = 'checkout-draft' then return o.id; end if;
+    v_modified := (p->>'icase_source_modified_at')::timestamptz;
+    select * into observed from site_woo_order_observations where woo_id = v_woo_id;
+    if found then
+      if (observed.modified_at is not null and (v_modified is null or v_modified < observed.modified_at))
+         or (observed.terminal and (observed.modified_at is null or v_modified = observed.modified_at)) then
+        return o.id;
+      end if;
+      if not v_terminal and v_modified = observed.modified_at then
+        -- Woo revisions have second precision. Equal active events can supply
+        -- payment evidence, but can't replace the same-second source status.
+        if o.id is not null and v_paid and not o.paid then
+          update site_orders set paid=true, updated_at=now() where id=o.id;
+        end if;
+        return o.id;
+      end if;
+    elsif o.status = 'cancelled' and o.woo_status in ('cancelled','refunded','failed','trash') and not v_terminal then
+      -- A cancellation known to the previous version has no source revision.
+      return o.id;
+    end if;
+    insert into site_woo_order_observations(woo_id,modified_at,terminal) values(v_woo_id,v_modified,v_terminal)
+    on conflict (woo_id) do update set modified_at=excluded.modified_at, terminal=excluded.terminal;
+  end if;
   if o.id is not null then
     update site_orders set woo_status = v_wst, paid = paid or v_paid, updated_at = now() where id = o.id;
-    if v_wst in ('cancelled','refunded','failed') and o.status in ('new','confirmed') then perform site_order_release(o.id, 'Отменён на сайте'); end if;
+    if (v_wst in ('cancelled','refunded','failed') or (v_is_woo and v_wst='trash')) and o.status in ('new','confirmed') then
+      perform site_order_release(o.id, 'Отменён на сайте');
+    end if;
     return o.id;
   end if;
   if v_wst in ('cancelled','refunded','failed','trash','checkout-draft') then return null; end if;

@@ -41,4 +41,39 @@ begin
     raise exception 'Cancellation did not restore stock';
   end if;
 end $$;
+-- Woo may deliver creation and updates in reverse order.
+do $$
+declare oid uuid;
+        order_json jsonb := '{"id":9999123402,"number":"CI-WOO-LATE","status":"processing","line_items":[{"id":1,"sku":"CI-PHOTO-001","quantity":1,"total":"100"}],"icase_woo_event":true}';
+begin
+  if public.site_order_upsert(order_json || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:01:00Z"}') is not null then
+    raise exception 'Cancellation-only event created an order';
+  end if;
+  if public.site_order_upsert(order_json || '{"icase_source_modified_at":"2026-12-03T11:00:00Z"}') is not null
+     or public.site_order_upsert(order_json || '{"icase_source_modified_at":"2026-12-03T11:01:00Z"}') is not null
+     or public.site_order_upsert(order_json) is not null
+     or exists(select 1 from public.site_orders where woo_id=9999123402)
+     or exists(select 1 from public.stock_movements where ref='С-CI-WOO-LATE') then
+    raise exception 'Late, equal or undated active event created order or stock movements after cancellation';
+  end if;
+  if has_table_privilege('anon','public.site_woo_order_observations','SELECT')
+     or has_table_privilege('authenticated','public.site_woo_order_observations','SELECT')
+     or has_table_privilege('service_role','public.site_woo_order_observations','INSERT') then
+    raise exception 'Woo source observations must be private to the definer function';
+  end if;
+
+  order_json := order_json || '{"id":9999123403,"number":"CI-WOO-EXISTING"}';
+  oid := public.site_order_upsert(order_json || '{"icase_source_modified_at":"2026-12-03T11:02:00Z"}');
+  if oid is null then raise exception 'Expected a new order'; end if;
+  perform public.site_order_upsert(order_json || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:01:00Z"}');
+  if (select woo_status from public.site_orders where id=oid) is distinct from 'processing' then raise exception 'Stale cancellation applied'; end if;
+  perform public.site_order_upsert(order_json || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:02:00Z"}');
+  perform public.site_order_upsert(order_json || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:02:00Z"}');
+  perform public.site_order_upsert(order_json || '{"icase_source_modified_at":"2026-12-03T11:02:00Z","icase_payment_confirmed":true}');
+  if not exists(select 1 from public.site_orders where id=oid and woo_status='cancelled' and status='cancelled' and not paid)
+     or (select count(*) from public.stock_movements where ref='С-CI-WOO-EXISTING') <> 4
+     or (select qty from public.stock where product_id='73a74a44-cd57-465a-9327-d51aae68e588' and warehouse_id='b4b90127-2624-4dcf-80a6-9761351a21d3') is distinct from 5 then
+    raise exception 'Cancellation status or exact reservation/release movements changed after retry or stale event';
+  end if;
+end $$;
 rollback;

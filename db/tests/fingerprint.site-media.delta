@@ -1,7 +1,12 @@
 # Expected isolated schema delta; the observed production baseline is unchanged.
-# site_order_upsert: original definition -> payment evidence and delivery lock.
+# site_order_upsert: payment evidence, delivery lock and Woo source revision.
 -2e8a2f1119
-+450fd0dabe
++70443f396e
+# Private high-water observations (table, ACL, RLS and primary key).
++018f388bfc
++2d29d65d0f
++b052622987
++03669188c3
 # The new gallery compare-and-set RPC and its authenticated-only grant.
 +ef2a863d69
 +cfdca54ee9

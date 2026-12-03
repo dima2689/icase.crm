@@ -28,8 +28,14 @@ Deno.test("Custom API requires an explicit boolean or the observed paid date",as
   for (const [paid, expected] of [["false",false],[true,true],[false,false]] as const) {
     const body=JSON.stringify({id:900002,paid,customer:{name:"Стенд",phone:"+79000000011"},items:[{sku:"TEST",qty:1,price:100}]});
     check((await handle(new Request("http://mock/site-api/order",{method:"POST",body,headers:{"X-Api-Key":key}}),rpc)).ok,"test order accepted");
-    check(seen.at(-1)?.icase_payment_confirmed===expected,"payment evidence typed");
+    check(seen.at(-1)?.icase_payment_confirmed===expected && seen.at(-1)?.icase_woo_event===false,"payment evidence typed; custom route remains independent");
   }
+});
+Deno.test("Woo source revision uses modification time in UTC, not delivery time",async()=>{
+  check((await woo({date_modified_gmt:"2026-12-03T11:01:00",icase_source_modified_at:"ignored"})).ok,"timestamped event accepted");
+  check(seen.at(-1)?.icase_woo_event===true && seen.at(-1)?.icase_source_modified_at==="2026-12-03T11:01:00.000Z","GMT normalized and internal metadata overwritten");
+  await woo({date_modified_gmt:"2026-02-30T11:00:00",date_modified:"2026-12-03T14:01:00"});
+  check(seen.at(-1)?.icase_source_modified_at===null,"invalid GMT and unzoned local time never become a revision");
 });
 Deno.test("Partial batch never discards unacknowledged catalogue jobs",async()=>{
   const finished: any[]=[];
