@@ -26,7 +26,7 @@ def serve(route):
     if path == ORIGIN+"/styles.css": return route.fulfill(path=ROOT/"styles.css",content_type="text/css")
     return route.abort()
 
-def exercise(page):
+def exercise(page, width):
     page.route("**/*",serve)
     page.goto(ORIGIN+"/")
     page.add_script_tag(content=INIT)
@@ -38,15 +38,28 @@ def exercise(page):
     inp.set_input_files({"name":"bad.svg","mimeType":"image/svg+xml","buffer":b"<svg/>"})
     expect(panel.get_by_role("status")).to_contain_text("Выберите JPG, PNG или WebP")
     assert page.evaluate("calls.length")==0
-    pngs=page.evaluate("""() => ['#c5dacf','#6e806d'].map(color=>{
-        const c=document.createElement('canvas');c.width=128;c.height=64;
-        const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,128,64);
+    pngs=page.evaluate("""() => ['#718678','#7886a0'].map((color,index)=>{
+        const c=document.createElement('canvas');c.width=256;c.height=176;
+        const x=c.getContext('2d');x.fillStyle=index?'#e1e6ef':'#e4e9e3';x.fillRect(0,0,c.width,c.height);
+        x.save();x.translate(128,88);x.rotate(index ? 0.20 : -0.20);
+        x.shadowColor='#18201e45';x.shadowBlur=14;x.shadowOffsetY=6;
+        x.beginPath();x.roundRect(-38,-67,76,134,12);x.fillStyle=color;x.fill();
+        x.shadowColor='transparent';x.fillStyle='#28302f';
+        x.beginPath();x.roundRect(-28,-58,30,30,7);x.fill();
+        for(const [a,b] of [[-21,-50],[-7,-50],[-21,-36]]){
+            x.beginPath();x.arc(a,b,4,0,Math.PI*2);x.fillStyle='#cdd3d5';x.fill();
+        }
+        x.restore();
         return c.toDataURL('image/png').split(',')[1];
     })""")
     import base64
     inp.set_input_files([{"name":f"test{i}.png","mimeType":"image/png","buffer":base64.b64decode(b)} for i,b in enumerate(pngs)])
     expect(panel.locator(".product-photo-list li")).to_have_count(2)
     assert page.evaluate("calls.length")==0 # preview does not publish
+    if output := os.getenv("SITE_VISUAL_OUTPUT"):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        page.wait_for_function("[...document.querySelectorAll('#productPhotoEditor img')].every(i => i.complete && i.naturalWidth > 0)")
+        panel.screenshot(path=Path(output) / f"product-photos-{width}.png", animations="disabled")
     first=panel.locator("img").first.get_attribute("src")
     panel.get_by_role("button",name="Переместить фото 2 раньше").click()
     assert panel.locator("img").last.get_attribute("src")==first
@@ -73,7 +86,7 @@ if __name__=="__main__":
             page=browser.new_page(viewport={"width":width,"height":920},service_workers="block")
             errors=[]
             page.on("pageerror",lambda e: errors.append(str(e)))
-            exercise(page)
+            exercise(page,width)
             assert not errors,errors
             page.close()
             print(f"{width}px product photos: OK")

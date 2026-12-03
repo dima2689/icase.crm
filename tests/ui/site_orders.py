@@ -28,7 +28,7 @@ def serve(route):
     if url==ORIGIN+"/styles.css": return route.fulfill(path=ROOT/"styles.css",content_type="text/css")
     return route.abort()
 
-def check(page):
+def check(page, width):
     page.route("**/*",serve)
     page.goto(ORIGIN+"/")
     page.add_script_tag(content=INIT)
@@ -40,6 +40,9 @@ def check(page):
     expect(page.get_by_role("button",name="Настроить приём")).to_have_count(0)
     expect(page.get_by_text("Включён",exact=True)).to_be_visible()
     expect(page.get_by_text("Оплата не подтверждена",exact=True)).to_be_visible()
+    if output := os.getenv("SITE_VISUAL_OUTPUT"):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        page.locator("#view").screenshot(path=Path(output) / f"orders-{width}.png", animations="disabled")
     page.get_by_role("button",name="Требуют проверки").click()
     expect(page.locator(".sorow")).to_have_count(1)
     expect(page.locator(".sorow")).to_contain_text("С-822")
@@ -67,7 +70,7 @@ if __name__=="__main__":
         browser=browser_test.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN"))
         for width in (360,768,1440):
             page=browser.new_page(viewport={"width":width,"height":900},service_workers="block")
-            check(page)
+            check(page,width)
             page.close()
             print(f"{width}px site orders: OK")
         browser.close()
