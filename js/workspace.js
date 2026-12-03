@@ -6,7 +6,7 @@
 const {S,$,esc,ACT}=App;
 const WS={
   pos:{title:"Касса",home:"pos",need:"sale",
-    nav:["pos","repairs","preorders","receive","sales","orders","stock","clients","tasks","print"],
+    nav:["pos","repairs","preorders","receive","sales","orders","stock","market","clients","tasks","print"],
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["clients","Клиенты"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
   service:{title:"Сервис",home:"repairs",need:"repair",
@@ -16,12 +16,12 @@ const WS={
   crm:{title:"CRM",home:"dashboard",need:null,nav:null,
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],skip:[]}
 };
-const catalogNav=["stock","receive","docs","suppliers","print","tasks","help"];
+const catalogNav=["stock","market","receive","docs","suppliers","print","tasks","help"];
 const workspaces={
-  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","tasks","print","help"],skip:WS.pos.skip},
+  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","market","tasks","print","help"],skip:WS.pos.skip},
   service:{...WS.service,title:"Сервис",nav:[...WS.service.nav,"help"],skip:WS.service.skip.filter(k=>k!=="bonusops")},
   inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
-  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","finance","reports","settings","tasks","clients","help"],skip:[]}
+  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","market","finance","reports","settings","tasks","clients","help"],skip:[]}
 };
 const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);

@@ -6,12 +6,15 @@
 //   GET  /bot-api/events?limit=        — новые события (ремонты, предзаказы) для сообщений сотрудникам
 //   POST /bot-api/events/done {ids}    — события отправлены
 //   POST /bot-api/tradein {id, model, …} — заявка на оценку trade-in → задача в CRM
+//   POST /bot-api/market-prices        — срез розничных цен, собранных ботом
 //   Режим CRM_MODE в боте (каталог, продажи, клиенты, правка карточек — из CRM):
 //   GET  /bot-api/catalog              — все товары с остатками и категории
 //   GET  /bot-api/product?id=          — карточка для редактора; POST /bot-api/product {id, expect, fields{name,description,price}, actor}
 //   GET  /bot-api/sales?kind=sale|return&from=&to=&offset=; GET /bot-api/finance?from=&to=
 //   GET  /bot-api/customers?q=&offset=; GET /bot-api/customer?id=; GET /bot-api/customer-history?id=&kind=&offset=
 //   POST /bot-api/customer {id?, updated?, name, phone, email, actor}
+import { readMarketPrices } from "./market_prices.ts";
+
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
 
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -39,6 +42,13 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
   const body = async () => { try { return await req.json(); } catch { return {}; } };
 
   if (req.method === "GET" && route === "ping") return json({ ok: true });
+  if (req.method === "POST" && route === "market-prices") {
+    const snapshot = await readMarketPrices(req);
+    if (snapshot.status !== 200) return json({ error: snapshot.error }, snapshot.status);
+    return json(await rpc("bot_market_prices_publish", {
+      p_source_at: snapshot.sourceAt, p_failed_sources: snapshot.failedSources, p_variants: snapshot.variants,
+    }));
+  }
   if (req.method === "GET" && route === "lookup") {
     const q = (P.get("q") || "").trim().slice(0, 120);
     if (q.length < 2) return json({ error: "Слишком короткий запрос" }, 400);

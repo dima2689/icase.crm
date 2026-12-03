@@ -56,6 +56,8 @@ jobs:
           "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
           CHROMIUM_BIN="$(command -v google-chrome)" CASHIER_VISUAL_OUTPUT="$RUNNER_TEMP/cashier-screens" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/cashier_checkout.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
       - uses: actions/upload-artifact@v4
         with:
           name: cashier-interface-screens
@@ -81,6 +83,8 @@ jobs:
         run: ICASE_VERSION=ci-${GITHUB_SHA::7} tests/ci-run.sh deploy deploy/deploy.sh --ci
       - name: Схема совпадает с рабочей базой
         run: tests/ci-run.sh compare db/tests/compare.sh
+      - name: Срез цен конкурентов и права сотрудников
+        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
