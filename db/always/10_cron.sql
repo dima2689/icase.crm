@@ -19,3 +19,16 @@ select cron.schedule('icase-evotor-pull', '*/10 * * * *', $cron$
   where exists (select 1 from vault.secrets where name = 'icase_evotor_token')
     and exists (select 1 from public.points where evotor_store_id is not null);
 $cron$);
+
+select cron.unschedule('icase-market-refresh') where exists (select 1 from cron.job where jobname = 'icase-market-refresh');
+select cron.schedule('icase-market-refresh', '* * * * *', $cron$
+  select net.http_post(
+    url := public.icase_functions_url() || '/market-refresh',
+    headers := jsonb_build_object('Content-Type','application/json','x-cron-token',(select decrypted_secret from vault.decrypted_secrets where name = 'icase_site_cron_token')),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 55000)
+  where (select started_at is null or started_at <= now() - interval '1 hour'
+    from public.market_collector_state where singleton)
+    and exists (select 1 from public.icase_migrations
+      where name='0013_standalone_market_collector' and applied_at < now() - interval '2 minutes');
+$cron$);
