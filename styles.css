@@ -1800,3 +1800,29 @@ body{font-size:14px;font-weight:400}
   :where(.app,.modal,.login-card) :is(button.btn,a.btn,summary.btn){transition:none}
   :where(.app,.modal,.login-card) :is(button.btn,a.btn,summary.btn):not(:disabled):active{transform:none}
 }
+
+/* Цены конкурентов */
+.market-intro{margin:0 0 12px}
+.market-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.market-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.market-search :is(input,button){min-height:44px}
+.market-status{min-height:1.5em;margin-block:8px 12px;font-size:12px}
+.market-results{display:grid;gap:6px}
+.market-card{min-width:0;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.market-card summary{display:flex;align-items:center;gap:10px;min-height:50px;padding:8px 12px;cursor:pointer;list-style:none}
+.market-card summary::-webkit-details-marker{display:none}
+.market-card summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.market-card[open] summary::before{transform:rotate(45deg)}
+.market-card summary:hover{background:var(--sage-soft)}
+.market-card :is(.market-name,.market-best){display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.market-card small{color:var(--muted);font-size:12px}
+.market-best{margin-inline-start:auto;text-align:right}
+.market-best strong{color:var(--olive-d);font-variant-numeric:tabular-nums}
+.market-ours{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;margin:0;padding:8px 12px;background:var(--inset)}
+.market-ours small{margin-inline-start:auto}
+.market-offers{margin:0;padding:0 12px;list-style:none}
+.market-offers li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.market-offers li>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.market-offer-price{text-align:right;font-variant-numeric:tabular-nums}
+.market-offer-price .pill{white-space:normal;justify-self:end}
+@media(max-width:700px){.market-search input{font-size:16px}}

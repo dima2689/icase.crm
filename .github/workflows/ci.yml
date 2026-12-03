@@ -62,6 +62,8 @@ jobs:
         run: ICASE_VERSION=ci-${GITHUB_SHA::7} tests/ci-run.sh deploy deploy/deploy.sh --ci
       - name: Схема совпадает с рабочей базой
         run: tests/ci-run.sh compare db/tests/compare.sh
+      - name: Срез цен конкурентов и права сотрудников
+        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
