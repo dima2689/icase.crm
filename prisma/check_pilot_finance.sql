@@ -1,8 +1,11 @@
 -- Read-only snapshot of opening cash and unapplied advances in the legacy ledger.
 -- psql -XAt -v point=<legacy-point-uuid> -f prisma/check_pilot_finance.sql
 \set ON_ERROR_STOP on
+\if :{?pilot_acceptance}
+\else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '60s';
+\endif
 
 WITH point AS (
   SELECT id FROM public.points WHERE id = :'point'::uuid AND is_active
@@ -57,5 +60,10 @@ SELECT jsonb_build_object(
   ) x),'[]'),
   'issues', coalesce((SELECT jsonb_agg(issue ORDER BY issue) FROM issues),'[]'),
   'sourceChecksPassed', NOT EXISTS (SELECT FROM issues)
-);
+) AS report
+\if :{?pilot_acceptance}
+\gset pilot_finance_
+\else
+\g
 ROLLBACK;
+\endif
