@@ -9,31 +9,52 @@ const soSt=o=>{const s=App.SO_ST[o.status]||[o.status,""];return `<span class="p
 
 /* ======================= заказы с сайта ======================= */
 TITLES.orders="Заказы с сайта";
-Object.assign(App.ui,{soSt:"open",soQ:""});
+Object.assign(App.ui,{soSt:"open",soQ:"",soReloading:false,soUpdated:"",soLoadError:""});
+const soOpen=o=>["new","confirmed"].includes(o.status);
+const soFilter=(o,key)=>key==="open"?soOpen(o):key==="review"?soOpen(o)&&!!o.problems:key==="all"||o.status===key;
+function soMatches(o,raw){
+  const q=String(raw||"").trim().toLowerCase();if(!q)return true;
+  const searchable=[o.num,o.wooId,o.name,o.phone,o.email,...(o.items||[]).flatMap(i=>[i.name,i.sku])].join(" ").toLowerCase();
+  const digits=q.replace(/\D/g,"").replace(/^8(?=\d{10}$)/,"7");
+  return searchable.includes(q)||(/^[0-9+()\s-]+$/.test(q)&&digits.length>=4&&("7"+String(o.phone||"").replace(/\D/g,"").replace(/^7(?=\d{10}$)/,"")).includes(digits));
+}
 VIEWS.orders={
   ownSearch:true,
   render(){
-    const u=App.ui,q=u.soQ.toLowerCase();
-    const st=App.settings();
-    const list=App.sortDesc(S.siteorders).filter(o=>(u.soSt==="all"||(u.soSt==="open"?["new","confirmed"].includes(o.status):o.status===u.soSt))
-      &&(!q||[o.num,o.name,o.phone,o.email,(o.items||[]).map(i=>i.name).join(" ")].join(" ").toLowerCase().includes(q)));
-    const cnt=k=>S.siteorders.filter(o=>k==="open"?["new","confirmed"].includes(o.status):k==="all"||o.status===k).length;
-    return `${!st.siteOrders?`<div class="banner info">Приём заказов с сайта выключен. Включить: «Настройки → Сайт».${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Открыть</button>':""}</div>`:""}
-    <div class="chips">${[["open","В работе"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.soSt===k?"on":""}" data-act="soSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
-    <div class="row-f"><input id="soQ" type="search" placeholder="№ заказа, имя, телефон, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
-    <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
+    const u=App.ui, st=App.settings(), all=App.sortDesc(S.siteorders);
+    const list=all.filter(o=>soFilter(o,u.soSt)&&soMatches(o,u.soQ));
+    const cnt=k=>all.filter(o=>soFilter(o,k)).length;
+    const last=all[0]?.createdAt;
+    return `<section class="card so-inbox" aria-label="Приём заказов с сайта">
+      <div class="so-inbox-top"><div><h2>Приём с сайта</h2><p class="muted">${st.siteOrders?(last?`Последний заказ в CRM: ${esc(App.dtt(last))}.`:"Приём включён. Полученных заказов пока нет."):"Приём заказов выключен."}</p></div>
+        <div class="row-f"><span class="pill ${st.siteOrders?"ok":"warn"}">${st.siteOrders?"Включён":"Выключен"}</span>
+        ${App.can("settings")?'<button type="button" class="btn" data-act="settingsTab" data-id="site">Настроить приём</button>':""}
+        <button type="button" class="btn" data-act="soRefresh" ${u.soReloading?"disabled":""}>${u.soReloading?"Обновляю…":"Обновить"}</button></div>
+      </div>
+      ${u.soLoadError?`<p class="bad" role="alert">${esc(u.soLoadError)}</p>`:u.soUpdated?`<p class="muted" role="status">Список обновлён в ${esc(u.soUpdated)}.</p>`:""}
+    </section>
+    <div class="chips so-filters" aria-label="Фильтры заказов">${[["open","В работе"],["new","Новые"],["review","Требуют проверки"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button type="button" class="chip ${u.soSt===k?"on":""}" aria-pressed="${u.soSt===k}" data-act="soSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
+    <div class="row-f so-search"><input id="soQ" type="search" placeholder="№ заказа, телефон или артикул" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа"></div>
+    <section class="card crow-list so-list" aria-label="Список заказов">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
         <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
-        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">оплачен</span>':""}</span><small>${App.dtt(o.createdAt)} · ${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
-        <span class="csum">${money(o.total)}</span></button>`).join("")||'<div class="empty">Заказов нет. Они появятся здесь, когда покупатель оформит заказ на сайте.</div>'}</section>`;
+        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">Оплата отмечена</span>':' <span class="pill mute">Оплата не подтверждена</span>'}</span><small>${App.dtt(o.createdAt)} · ${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
+        <span class="csum">${money(o.total)}</span></button>`).join("")||`<div class="empty">${u.soQ||all.length?"По этим фильтрам заказов нет.":st.siteOrders?"Заказов с сайта пока нет.":"Заказы появятся после настройки приёма."}</div>`}</section>`;
   }
 };
-ACT.soSt=k=>{App.ui.soSt=k;App.render()};
+ACT.soSt=k=>{if(!["open","new","review","done","cancelled","all"].includes(k))return;App.ui.soSt=k;App.render();$("#view [data-act=soSt][data-id="+k+"]")?.focus({preventScroll:true})};
+ACT.soRefresh=async()=>{
+  const u=App.ui;if(u.soReloading||!App.can("sale"))return;
+  u.soReloading=true;u.soLoadError="";App.render();
+  try{await App.api.reloadSiteOrders();u.soUpdated=new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}
+  catch(e){u.soLoadError="Не удалось обновить список. Повторите запрос."}
+  finally{u.soReloading=false;if(App.ui.view==="orders"){App.render();$("#view [data-act=soRefresh]")?.focus({preventScroll:true})}}
+};
 ACT.openSO=id=>{
   const draw=()=>{
     const o=App.byId("siteorders",id);if(!o)return App.closeModal();
     const open=["new","confirmed"].includes(o.status),can=App.can("sale");
     const c=o.customerId?App.cust(o.customerId):null,sale=o.saleId?App.byId("sales",o.saleId):null;
-    App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">оплачен на сайте</span>':""))+`
+    App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">В CRM отмечена оплата</span>':' <span class="pill mute">Оплата не подтверждена</span>'))+`
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
       <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?"+7 "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</small></div>
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}</small></div>
@@ -68,7 +89,7 @@ ACT.soPayOk=(id,btn)=>run(btn,async()=>{
 App.siteTab=()=>{
   const s=App.settings(),own=App.can("staff"),ed=App.can("settings"),st=App.ui.siteStatus,custom=s.siteMode!=="woocommerce";
   if(!st&&!App.ui.siteStatusLoading){App.ui.siteStatusLoading=true;App.api.rpc("site_status",{}).then(r=>{App.ui.siteStatus=r||{};App.ui.siteStatusLoading=false;App.render()}).catch(e=>{App.ui.siteStatus={error:e.message};App.ui.siteStatusLoading=false;App.render()})}
-  const whs=App.whs(true).filter(w=>w.id!==s.siteReserveWh);
+  const whs=App.whs(true).filter(w=>w.id!==s.siteReserveWh&&w.active!==false);
   const api=FN()+"site-api",hook=FN()+"site-api/woo-order";
   const copy=(label,val,id)=>`<div class="kvcopy"><span>${label}</span><code${id?` id="${id}"`:""}>${esc(val)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(val)}">Копировать</button></div>`;
   const secret=(label,key,act,actNew)=>`<div class="kvcopy"><span>${label}</span><code>${App.ui[key]?esc(App.ui[key]):"••••••••••••"}</code>${App.ui[key]?`<button class="btn sm" data-act="copyTxt" data-id="${esc(App.ui[key])}">Копировать</button><button class="btn sm ghost" data-act="${actNew}">Новый</button>`:`<button class="btn sm" data-act="${act}">Показать</button>`}</div>`;
@@ -131,8 +152,11 @@ App.siteTab=()=>{
 };
 ACT.siteSave=(_,btn)=>run(btn,async()=>{
   const wh=[...document.querySelectorAll(".sswh:checked")].map(x=>x.value);
-  if(App.checked("ssSync")&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
-  await App.api.update("settings",1,{site_mode:App.val("ssMode"),site_sync:App.checked("ssSync"),site_orders:App.checked("ssOrders"),site_new_status:App.val("ssNew")||App.settings().siteNewStatus||"draft",site_warehouses:wh});
+  const orders=App.checked("ssOrders"),sync=App.checked("ssSync"),settings=App.settings();
+  if(orders&&window.ICASE_CONFIG?.testDb)return App.toast("Настоящие заказы нельзя принимать в тестовую CRM");
+  if((sync||orders)&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
+  if(orders&&(!settings.siteReserveWh||wh.includes(settings.siteReserveWh)||!App.whs(true).some(w=>w.id===settings.siteReserveWh&&w.active!==false)))return App.toast("Для заказов нужен отдельный склад «Резерв · сайт»");
+  await App.api.update("settings",1,{site_mode:App.val("ssMode"),site_sync:sync,site_orders:orders,site_new_status:App.val("ssNew")||App.settings().siteNewStatus||"draft",site_warehouses:wh});
   App.ui.siteStatus=null;App.toast("Сохранено");
 });
 ACT.siteKeys=(_,btn)=>run(btn,async()=>{

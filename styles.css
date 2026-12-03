@@ -1932,3 +1932,15 @@ body{font-size:14px;font-weight:400}
 .product-photos [role=status]{min-height:1.35em;font-size:13px;color:var(--muted)}
 .product-photos [role=status].bad{color:var(--bad)}
 @media(max-width:700px){.product-photos .btn{min-height:44px}.photo-actions .btn{min-width:44px}}
+
+.so-inbox{margin-block:0 12px}
+.so-inbox-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.so-inbox h2,.so-inbox p{margin:0}.so-inbox h2{font-size:16px;margin-bottom:4px}
+.so-inbox .row-f,.so-filters{flex-wrap:wrap;gap:6px}
+.so-inbox [role=status],.so-inbox [role=alert]{margin-top:8px}
+.so-search{margin-block:9px 12px}.so-search input{flex:1;min-width:0;width:100%}
+.so-list .sorow,.so-list .cnm{min-width:0}
+.so-list .cnm :is(b,small){overflow-wrap:anywhere}
+.so-list .cpills{display:flex;flex-wrap:wrap;gap:4px}
+.so-list .csum{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.so-inbox .btn,.so-filters .chip{min-height:44px}.so-list .sorow{align-items:flex-start}.so-search input{min-height:44px}}

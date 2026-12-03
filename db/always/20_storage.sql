@@ -25,6 +25,6 @@ do $$ begin
     execute 'create policy product_photos_upload on storage.objects for insert to authenticated with check (
       bucket_id = ''product-photos'' and (select public.has_role(''owner'',''manager'',''storekeeper''))
       and name ~ ''^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[.]jpg$''
-      and exists (select 1 from public.products p where p.id::text = split_part(name, ''/'', 1)))';
+      and exists (select 1 from public.products p where p.id::text = split_part(objects.name, ''/'', 1)))';
   end if;
 end $$;

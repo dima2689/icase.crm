@@ -280,6 +280,7 @@ App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:Ap
 /* ---------- запись ---------- */
 const snake=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined));
 App.api = {
+  reloadSiteOrders:async()=>{if(!App.can("sale"))throw new Error("Нет доступа к заказам");S.siteorders=await L.siteorders();App.schedule()},
   // автозадачи: повторно с тем же auto_key не создаются
   tasksAuto:async rows=>{if(!rows.length)return;await q(sb.from("tasks").upsert(rows,{onConflict:"auto_key",ignoreDuplicates:true}),"tasks");App.refresh("tasks")},
   upsertRule:async row=>{await q(sb.from("pay_rules").upsert(row,{onConflict:"staff_id"}).select(),"pay_rules");App.refresh("pay_rules")},
