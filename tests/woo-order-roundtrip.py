@@ -9,6 +9,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import uuid
 
 API = "http://127.0.0.1:8000/functions/v1/site-api"
 KEY = b"synthetic-ci-order-key-not-a-production-credential"
@@ -17,6 +18,7 @@ RESERVE = "15632050-9273-4f4d-8130-33e4ca544a80"
 PRODUCT = "1b523bec-ad5c-42d7-a255-f8dbd2905dc1"
 ACTIVE = 999970501
 CANCEL_FIRST = 999970502
+CANCEL_IN_CRM = 999970503
 PHONE = "+79000000731"
 
 
@@ -125,6 +127,32 @@ def before():
     print("Signed Woo events: cancellation-before-create blocked; unpaid order and one reserve persisted")
 
 
+def outbound_statuses(order_id):
+    return json.loads(psql(f"""
+SELECT coalesce(jsonb_agg(payload->>'status' ORDER BY id),'[]')
+FROM public.integration_jobs WHERE target='woocommerce' AND action='order_status'
+  AND payload->>'woo_id'='{order_id}';
+"""))
+
+
+def crm_cancellation():
+    local = send(CANCEL_IN_CRM, "processing", "2026-01-02T09:10:00", created=True)
+    oid = local.get("crm_order")
+    ensure(isinstance(oid, str) and len(oid) == 36, "Expected an order for the CRM cancellation")
+    # Use the same authenticated operator function as the CRM, on this fixture only.
+    oid = str(uuid.UUID(oid))
+    psql(f"""
+BEGIN;
+SELECT set_config('request.jwt.claim.sub',(
+    SELECT id::text FROM public.staff WHERE email='owner@ci.icase.test' AND role='owner' LIMIT 1
+),true);
+SET LOCAL ROLE authenticated;
+SELECT public.site_order_cancel('{oid}'::uuid);
+COMMIT;
+""")
+    ensure(outbound_statuses(CANCEL_IN_CRM) == ["cancelled"], "CRM cancellation must notify Woo once")
+
+
 def after():
     saved = state()
     ensure(saved["source"] == 5 and saved["reserve"] == 1 and saved["movements"] == 2
@@ -138,16 +166,18 @@ def after():
     ensure(send(ACTIVE, "processing", "2026-01-02T09:02:00", paid=True)["crm_order"] == oid,
            "Payment event did not reach the existing order")
     ensure(state()["order"]["paid"] is True, "Explicit payment evidence was not persisted")
-    send(ACTIVE, "cancelled", "2026-01-02T09:03:00", no_lines=True)
-    send(ACTIVE, "cancelled", "2026-01-02T09:03:00", no_lines=True)
+    send(ACTIVE, "refunded", "2026-01-02T09:03:00", no_lines=True)
+    send(ACTIVE, "refunded", "2026-01-02T09:03:00", no_lines=True)
     send(ACTIVE, "processing", "2026-01-02T09:02:00", paid=True)
     done = state()
     ensure(done["source"] == 6 and done["reserve"] == 0 and done["movements"] == 4
            and done["cancelledFirst"] == 0 and done["order"] == {
-               "id": oid, "paid": True, "status": "cancelled", "sourceStatus": "cancelled",
+               "id": oid, "paid": True, "status": "cancelled", "sourceStatus": "refunded",
            }, "Reserve was not released exactly once, or stale data overwrote cancellation")
+    ensure(outbound_statuses(ACTIVE) == [], "Woo refund must not be sent back as a new cancellation")
+    crm_cancellation()
     psql("UPDATE public.settings SET site_orders=false WHERE id=1;")
-    print("Restored Woo orders: retries preserve ID and reserve; payment applied; cancellation released once")
+    print("Restored orders: payment and stock correct; Woo refund does not echo; CRM cancellation notifies once")
 
 
 if __name__ == "__main__":

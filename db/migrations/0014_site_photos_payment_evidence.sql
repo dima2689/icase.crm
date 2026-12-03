@@ -38,6 +38,33 @@ create table public.site_woo_order_observations (
 alter table public.site_woo_order_observations enable row level security;
 revoke all on public.site_woo_order_observations from public, anon, authenticated, service_role;
 
+-- Site-originated terminal events release stock without sending a status
+-- back to the source. A cancellation initiated in CRM still goes to the site.
+create or replace function public.site_order_release_internal(p_id uuid, p_reason text, p_report_to_site boolean) returns void language plpgsql security definer set search_path = public as $$
+declare o site_orders; st settings; it jsonb; f jsonb;
+begin
+  select * into st from settings where id = 1;
+  select * into o from site_orders where id = p_id for update;
+  if o.status not in ('new','confirmed') then raise exception 'Заказ уже %', case o.status when 'done' then 'проведён' else 'отменён' end; end if;
+  for it in select * from jsonb_array_elements(o.items) loop
+    for f in select * from jsonb_array_elements(coalesce(it->'from','[]')) loop
+      insert into stock_movements(product_id,warehouse_id,type,qty,ref,note) values ((it->>'product_id')::uuid,st.site_reserve_wh,'transfer_out',-(f->>'qty')::int,o.num,'Снятие резерва');
+      insert into stock_movements(product_id,warehouse_id,type,qty,ref,note) values ((it->>'product_id')::uuid,(f->>'wh')::uuid,'transfer_in',(f->>'qty')::int,o.num,'Снятие резерва');
+      if coalesce(f->>'unit', it->>'unit_id') is not null then
+        update units set status = 'in_stock', warehouse_id = (f->>'wh')::uuid, last_ref = o.num where id = coalesce(f->>'unit', it->>'unit_id')::uuid and status = 'reserved';
+      end if;
+    end loop;
+  end loop;
+  update site_orders set status = 'cancelled', note = concat_ws(' · ', note, p_reason), updated_at = now() where id = p_id;
+  if p_report_to_site AND o.woo_id is not null then perform site_enqueue('order_status', jsonb_build_object('woo_id',o.woo_id,'status','cancelled')); end if;
+end $$;
+revoke all on function public.site_order_release_internal(uuid,text,boolean) from public, anon, authenticated, service_role;
+
+create or replace function public.site_order_release(p_id uuid, p_reason text default null)
+returns void language sql security definer set search_path = public, pg_catalog as $$
+  select public.site_order_release_internal(p_id,p_reason,true)
+$$;
+
 -- An order being packed (Woo processing) is not a payment receipt.
 create or replace function site_order_upsert(p jsonb) returns uuid language plpgsql security definer set search_path = public as $$
 declare st settings; o site_orders; v_id uuid; li jsonb; items jsonb := '[]'; r record; need int; take int; w record; fr jsonb; prob text;
@@ -78,7 +105,7 @@ begin
   if o.id is not null then
     update site_orders set woo_status = v_wst, paid = paid or v_paid, updated_at = now() where id = o.id;
     if (v_wst in ('cancelled','refunded','failed') or (v_is_woo and v_wst='trash')) and o.status in ('new','confirmed') then
-      perform site_order_release(o.id, 'Отменён на сайте');
+      perform public.site_order_release_internal(o.id, 'Отменён на сайте', false);
     end if;
     return o.id;
   end if;

@@ -1,7 +1,12 @@
 # Expected isolated schema delta; the observed production baseline is unchanged.
 # site_order_upsert: payment evidence, delivery lock and Woo source revision.
 -2e8a2f1119
-+70443f396e
++a1e625e99a
+# Release keeps its stable API; internal stock release can skip outbound status.
+-b85beab351
++65ab701f10
++ad516eb37b
++2e53cedc17
 # Private high-water observations (table, ACL, RLS and primary key).
 +018f388bfc
 +2d29d65d0f

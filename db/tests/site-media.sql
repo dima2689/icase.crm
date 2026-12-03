@@ -75,5 +75,16 @@ begin
      or (select qty from public.stock where product_id='73a74a44-cd57-465a-9327-d51aae68e588' and warehouse_id='b4b90127-2624-4dcf-80a6-9761351a21d3') is distinct from 5 then
     raise exception 'Cancellation status or exact reservation/release movements changed after retry or stale event';
   end if;
+  if exists(select from public.integration_jobs where target='woocommerce' and action='order_status'
+       and payload->>'woo_id' in ('9999123402','9999123403')) then
+    raise exception 'Woo-origin cancellation must not notify Woo again';
+  end if;
+  order_json := order_json || '{"id":9999123404,"number":"CI-WOO-LOCAL-CANCEL","icase_source_modified_at":"2026-12-03T11:03:00Z"}';
+  oid := public.site_order_upsert(order_json);
+  perform public.site_order_cancel(oid);
+  if (select count(*) from public.integration_jobs where target='woocommerce' and action='order_status'
+       and payload->>'woo_id'='9999123404' and payload->>'status'='cancelled') <> 1 then
+    raise exception 'CRM-origin cancellation must still notify the site once';
+  end if;
 end $$;
 rollback;
