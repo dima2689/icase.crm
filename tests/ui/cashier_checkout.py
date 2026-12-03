@@ -84,9 +84,23 @@ def mobile(page):
     expect(pay).to_be_focused()
     expect(cart).to_be_hidden()
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s980\s*₽"))
-    pay.get_by_role("button", name="Наличные", exact=False).click()
+    expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
+    expect(pay.locator("[data-act=posPay]")).to_have_count(0)
+    pay.get_by_role("button", name="Открыть смену", exact=True).click()
+    expect(page.locator("#shCash")).to_be_visible()
+    page.get_by_role("button", name="Отмена", exact=True).click()
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s980\s*₽"))
+    page.keyboard.press("F8")
     expect(page.locator("#toast")).to_have_text("Сначала откройте смену")
-    page.evaluate("App.S.settings[0].requireShift = false")
+    page.evaluate("""() => {
+        const can = App.can;
+        App.can = key => key !== 'shift' && can(key);
+        App.render();
+    }""")
+    expect(pay.get_by_text("Попросите ответственного открыть смену.")).to_be_visible()
+    expect(page.locator("[data-act=openShiftDlg]")).to_have_count(0)
+    page.evaluate("App.S.settings[0].requireShift = false; App.render()")
+    expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
     pay.get_by_role("button", name="Смешанная оплата").click()
     expect(page.get_by_role("dialog").locator("#paySplit")).to_have_attribute("open", "")
     page.get_by_role("button", name="Назад", exact=True).click()
@@ -128,6 +142,15 @@ def desktop(page, width):
     query.press("Enter")
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
     expect(query).to_have_value("")
+    expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
+    expect(pay.locator("[data-act=posPay]")).to_have_count(0)
+    page.evaluate("""() => {
+        App.S.shifts.push({id:"test-shift", pointId:"point", status:"open",
+                           num:"42", openedAt:new Date().toISOString(), openedBy:"seller", openCash:100});
+        App.render();
+    }""")
+    expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
+    expect(pay.get_by_role("button", name="Наличные")).to_be_enabled()
     page.locator(".pl-head button[data-plg=Чехлы]").click()
     page.evaluate("App.S.products.find(p=>p.id==='cover').stock.wh=0; App.render()")
     expect(page.locator('.pl-head button[data-plg=""]')).to_have_attribute("aria-pressed", "true")
