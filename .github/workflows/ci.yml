@@ -85,7 +85,15 @@ jobs:
           for f in prisma/migrations/*/migration.sql; do
             docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q < "$f"
           done
-          docker exec supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "insert into icase_next.\"Store\" (name) values ('Проверка резервной копии')"
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          WITH s AS (
+            INSERT INTO icase_next."Store"(name) VALUES('Проверка резервной копии') RETURNING id
+          ), b AS (
+            INSERT INTO icase_next."PilotHandoverBaseline"(id,"storeId") SELECT gen_random_uuid(),s.id FROM s RETURNING id
+          )
+          INSERT INTO icase_next."PilotHandoverRow"("baselineId",area,"rowKey",fingerprint)
+           SELECT b.id,'receipts','backup-fixture',sha256(convert_to('checkpoint-fixture','UTF8')) FROM b;
+          SQL
           sudo mkdir -p "$SB_DIR/volumes/storage"
           printf '%s\n' 'storage restore fixture' | sudo tee "$SB_DIR/volumes/storage/icase-restore-fixture.txt" >/dev/null
           docker exec -i supabase-db psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 < db/always/10_cron.sql >/dev/null
@@ -101,6 +109,13 @@ jobs:
       - name: После восстановления — схема и вход
         run: |
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from icase_next.\"Store\" where name='Проверка резервной копии'")" = 1
+          docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 <<'SQL' | grep -x '1'
+          SELECT count(*) FROM icase_next."PilotHandoverRow" h
+          JOIN icase_next."PilotHandoverBaseline" b ON b.id=h."baselineId"
+          JOIN icase_next."Store" s ON s.id=b."storeId"
+          WHERE s.name='Проверка резервной копии' AND h.area='receipts' AND h."rowKey"='backup-fixture'
+            AND h.fingerprint=sha256(convert_to('checkpoint-fixture','UTF8'));
+          SQL
           test "$(docker exec supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='icase_workflow_upload' and cmd='INSERT'")" = 1
           test "$(sudo cat "$SB_DIR/volumes/storage/icase-restore-fixture.txt")" = 'storage restore fixture'
           docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/fingerprint.sql | sort > "$RUNNER_TEMP/icase-restored.fingerprint"

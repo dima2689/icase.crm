@@ -1,8 +1,11 @@
 -- Compare a snapshot on one connection; no customer names, phones or serial values in the report.
 -- psql "$DATABASE_URL" -XAt -v point=<store-uuid> -f prisma/reconcile_point.sql
 \set ON_ERROR_STOP on
+\if :{?pilot_acceptance}
+\else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout='60s';
+\endif
 WITH point AS (
  SELECT id,cash_wh,service_wh FROM public.points WHERE id=:'point'::uuid
 ), areas AS (
@@ -87,5 +90,10 @@ SELECT jsonb_build_object(
  'unmappedPointWarehouses',coalesce((SELECT jsonb_agg(unmapped ORDER BY id) FROM unmapped),'[]'),
  'sharedWarehousesOutsidePoint',coalesce((SELECT jsonb_agg(shared_warehouses ORDER BY name) FROM shared_warehouses),'[]'),
  'pointBalancesMatch',EXISTS(SELECT FROM point WHERE cash_wh IS NOT NULL) AND EXISTS(SELECT FROM icase_next."Store" WHERE id=:'point'::uuid AND active)
-  AND EXISTS(SELECT FROM old_wallet) AND NOT EXISTS(SELECT FROM mismatches) AND NOT EXISTS(SELECT FROM unit_differences) AND NOT EXISTS(SELECT FROM unmapped));
+  AND EXISTS(SELECT FROM old_wallet) AND NOT EXISTS(SELECT FROM mismatches) AND NOT EXISTS(SELECT FROM unit_differences) AND NOT EXISTS(SELECT FROM unmapped)) AS report
+\if :{?pilot_acceptance}
+\gset pilot_match_
+\else
+\g
 ROLLBACK;
+\endif

@@ -20,13 +20,14 @@ def manifest(directory):
     return result
 
 
-def render(records):
+def render(records, *, capture=False):
     values = ",\n ".join(f"('{name}','{checksum}')" for name, checksum in records)
-    return r"""\set ON_ERROR_STOP on
+    header = r"""\set ON_ERROR_STOP on
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '20s';
-SELECT (to_regclass('icase_next._prisma_migrations') IS NOT NULL
+"""
+    checks = r"""SELECT (to_regclass('icase_next._prisma_migrations') IS NOT NULL
  AND to_regclass('icase_next."Store"') IS NOT NULL) AS has_schema \gset
 \if :has_schema
 WITH expected(name, checksum) AS (VALUES
@@ -78,14 +79,18 @@ SELECT jsonb_build_object(
  'unfinishedMigrations',coalesce((SELECT jsonb_agg(name ORDER BY name) FROM unfinished),'[]'),
  'unknownMigrations',coalesce((SELECT jsonb_agg(name ORDER BY name) FROM unknown),'[]'),
  'fieldAcceptanceVerified',false
-) FROM counts c CROSS JOIN gates g;
+) AS report FROM counts c CROSS JOIN gates g
+@REPORT@
 \else
 SELECT jsonb_build_object('schemaReady',false,'workflowSchemaPresent',false,
  'legacyFencePresent',to_regclass('public.icase_legacy_cutover') IS NOT NULL,
- 'fieldAcceptanceVerified',false);
+ 'fieldAcceptanceVerified',false) AS report
+@REPORT@
 \endif
-ROLLBACK;
 """
+    if capture:
+        return checks.replace('@REPORT@', r'\gset pilot_release_')
+    return header + checks.replace('@REPORT@', ';') + 'ROLLBACK;\n'
 
 
 if __name__ == "__main__":

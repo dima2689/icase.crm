@@ -310,6 +310,8 @@ model ProductSerialItem {
 
 /// Заголовок чека. Проведение сверяет сумму строк с распределением оплат.
 model Receipt {
+  retailReturnCases RetailReturnCase[] @relation("RetailReturnOriginal")
+  postedRetailReturn RetailReturnCase? @relation("RetailReturnPosted")
   WooAdvanceRefund WooAdvanceRefund?
   id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   requestKey           String                 @unique @db.Uuid
@@ -573,6 +575,7 @@ model StocktakeLine {
 
 /// Физическая точка. Триггер создаёт шесть складов при добавлении записи.
 model Store {
+  pilotHandoverBaselines PilotHandoverBaseline[]
   WooPaymentConfirmation WooPaymentConfirmation[]
   workflowUiEnabled Boolean @default(false)
   id                                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -679,6 +682,8 @@ model TradeInChecklist {
 
 /// Сотрудник. UUID сохраняется при связывании с действующей учётной записью.
 model User {
+  openedRetailReturns RetailReturnCase[] @relation("RetailReturnOpened")
+  approvedRetailReturns RetailReturnCase[] @relation("RetailReturnApproved")
   id                                                  String                 @id @db.Uuid
   name                                                String
   phone                                               String?
@@ -918,6 +923,51 @@ model EstimateDelivery {
   expiresAt   DateTime    @db.Timestamptz(6)
   acceptedAt  DateTime?   @db.Timestamptz(6)
   RepairOrder RepairOrder @relation(fields: [repairId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// Контрольная точка нового учёта на момент атомарного включения.
+model PilotHandoverBaseline {
+  id         String             @id @db.Uuid
+  storeId    String             @db.Uuid
+  version    Int                @default(1)
+  capturedAt DateTime           @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  store      Store              @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rows       PilotHandoverRow[]
+
+  @@index([storeId, capturedAt], map: "pilot_handover_store")
+}
+
+model PilotHandoverRow {
+  baselineId  String                @db.Uuid
+  area        String
+  rowKey      String
+  fingerprint Bytes
+  baseline    PilotHandoverBaseline @relation(fields: [baselineId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([baselineId, area, rowKey])
+}
+
+/// Заявка привязана к исходному чеку и подтверждённым долям оплаты.
+model RetailReturnCase {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  receiptId     String    @db.Uuid
+  openedBy      String    @db.Uuid
+  openedAt      DateTime  @default(now()) @db.Timestamptz(6)
+  state         String    @default("OPEN")
+  reason        String
+  selection     Json
+  allocation    Json
+  amountRub     Decimal   @db.Decimal(16, 2)
+  proofKey      String?   @unique
+  approvedBy    String?   @db.Uuid
+  approvedUntil DateTime? @db.Timestamptz(6)
+  postedId      String?   @unique @db.Uuid
+  receipt       Receipt   @relation("RetailReturnOriginal", fields: [receiptId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  posted        Receipt?  @relation("RetailReturnPosted", fields: [postedId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  operator      User      @relation("RetailReturnOpened", fields: [openedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  manager       User?     @relation("RetailReturnApproved", fields: [approvedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([receiptId, openedAt], map: "retail_return_case_history")
 }
 
 enum Currency {

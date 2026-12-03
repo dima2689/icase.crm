@@ -1,8 +1,11 @@
 -- Read-only check before building the opening balances. Works on the legacy database.
 -- psql "$DATABASE_URL" -XAt -v point=<store-uuid> -f prisma/check_pilot_source.sql
 \set ON_ERROR_STOP on
+\if :{?pilot_acceptance}
+\else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '60s';
+\endif
 
 WITH point AS (
   SELECT id, cash_wh, service_wh, is_active FROM public.points WHERE id = :'point'::uuid
@@ -67,5 +70,10 @@ SELECT jsonb_build_object(
   ) x), '[]'),
   'inventoryChecksPassed', NOT EXISTS (SELECT FROM blockers),
   'inventoryIssues', coalesce((SELECT jsonb_agg(b ORDER BY b.reason, b.key) FROM blockers b), '[]')
-);
+) AS report
+\if :{?pilot_acceptance}
+\gset pilot_inventory_
+\else
+\g
 ROLLBACK;
+\endif

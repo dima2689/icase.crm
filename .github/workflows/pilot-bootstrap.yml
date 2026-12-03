@@ -4,6 +4,17 @@ on:
     paths:
       - 'prisma/bootstrap_fresh_schema.py'
       - 'prisma/check_workflow_release.py'
+      - 'prisma/check_pilot_acceptance.py'
+      - 'prisma/pilot_switch.py'
+      - 'prisma/check_pilot_handover.sql'
+      - 'prisma/tests/pilot_handover.py'
+      - 'prisma/tests/pilot_switch.py'
+      - 'prisma/check_pilot_source.sql'
+      - 'prisma/check_pilot_finance.sql'
+      - 'prisma/reconcile_point.sql'
+      - 'prisma/tests/pilot_acceptance.py'
+      - 'prisma/tests/workstation_storage.sql'
+      - 'deploy/restore-workflow-storage.sql'
       - 'prisma/migrations/**'
       - 'db/migrations/0012_pilot_legacy_fence.sql'
       - 'prisma/tests/workflow_legacy_fence.sql'
@@ -66,6 +77,18 @@ jobs:
           check | jq -e '.schemaReady == false and (.changedMigrations|length)==1'
           query 'DELETE FROM icase_next._prisma_migrations WHERE migration_name=(SELECT min(migration_name) FROM icase_next._prisma_migrations)'
           check | jq -e '.schemaReady == false and (.missingMigrations|length)==1'
+      - name: Verify a shareable snapshot against a disposable point
+        run: |
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pilot_copy_fixture'
+          TEST_PG_URL=${TEST_PG_URL%/*}/pilot_copy_fixture python3 -B prisma/tests/pilot_acceptance.py
+      - name: Rehearse activation, stale legacy writes and pause during a checkout
+        run: |
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pilot_switch_fixture'
+          TEST_PG_URL=${TEST_PG_URL%/*}/pilot_switch_fixture python3 -B prisma/tests/pilot_switch.py
+      - name: Reconcile point activity against an activation checkpoint
+        run: |
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pilot_handover_fixture'
+          TEST_PG_URL=${TEST_PG_URL%/*}/pilot_handover_fixture python3 -B prisma/tests/pilot_handover.py
       - uses: actions/upload-artifact@v4
         with:
           name: fresh-workflow-schema

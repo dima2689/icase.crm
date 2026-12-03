@@ -106,7 +106,157 @@
   W.wrap("stock",{render(){
     const toolbar=`<div class="wf-toolbar"><input id="wfStockQ" type="search" placeholder="Название, артикул, штрихкод" aria-label="Поиск по каталогу" value="${esc(stockQ)}">${tabs([["goods","Товары"],["folders","Категории"]],stockMode,"wfStockMode")}<button class="btn wf-icon" data-act="wfStockFilters" aria-label="Фильтры каталога">${App.ico("filter")||"≡"}</button></div>`;
     return `<div class="wf-screen">${toolbar}${stockMode==="folders"?folders():W.content(stockList(),rows=>rows.length?`<div class="wf-stock-list"><div class="wf-stock-head"><span>Товар</span><span>Остаток</span><span>Цена</span></div>${rows.slice(0,50).map(v=>`<div class="wf-stock-row"><button data-act="${v.tracking==="SERIALIZED"?"wfExpand":"wfProduct"}" data-id="${v.id}" ${v.tracking==="SERIALIZED"?'aria-expanded="'+(expand===v.id)+'"':""}><span><b>${v.tracking==="SERIALIZED"?(expand===v.id?"▾ ":"▸ "):""}${esc(v.name)}</b><small>${esc([v.category,v.sku,v.barcode].filter(Boolean).join(" · "))}</small></span><span class="wf-count" data-empty="${v.available===0}">${v.available===null?"Услуга":W.fmt(v.available)+" шт."}</span><strong>${money(v.retailPrice)}</strong></button>${expand===v.id?serialRows(v.id):""}</div>`).join("")}</div>${W.paging(rows,stockPage,"wfStockPage")}`:W.empty("Товары не найдены","wfStockReset","Сбросить фильтры"))}</div>`;
-  },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  },actions:()=> (W.context.receiving!=="none"?button("+ Приёмка","wfReceive"):"")+(storeRole("OWNER","MANAGER")?button("На подтверждении","wfPendingVariants"):"")+(pricingRole()?button("Переоценка","wfPricing"):""),after(){filteredInput("wfStockQ",stockQ,v=>{stockQ=v;stockPage=0;stockMode="goods";App.schedule()})}});
+  // Catalog prices are shared by all stores. Serial overrides stay in the unit card.
+  const pricingRole=()=>storeRole("OWNER","MANAGER");
+  let pricing=null;
+  const priceCell=' style="text-align:right;font-variant-numeric:tabular-nums"';
+  function pricingTable(lines){
+    return '<table class="wf-table"><thead><tr><th>Товар</th><th'+priceCell+'>Было</th><th'+priceCell+'>Стало</th></tr></thead><tbody>'+
+      lines.map(x=>'<tr><td data-label="Товар">'+esc(x.name)+'</td><td data-label="Было"'+priceCell+'>'+money(x.old)+
+        '</td><td data-label="Стало"'+priceCell+'>'+money(x.price)+'</td></tr>').join("")+'</tbody></table>';
+  }
+  function pricingScope(d){
+    if(!d||pricing!==d||W.store()!==d.store)throw Error("Точка изменилась. Откройте переоценку заново");
+  }
+  ACT.wfPricing=()=>{
+    pricing={store:W.store(),selected:new Map(),q:"",offset:0,histPage:0,sequence:0};
+    if(W.writable())pricingPicker(pricing);
+    else ACT.wfPriceHistory(0);
+  };
+  function pricingPicker(d){
+    pricingScope(d);
+    W.drawer("Переоценка каталога",button("Журнал переоценок","wfPriceHistory",0)+
+      '<p>Цены меняются во всех точках нового учёта. Индивидуальные цены экземпляров IMEI не меняются.</p>'+
+      '<form id="wfPriceSearch">'+field("Найти товар",'<input type="search" name="q" maxlength="160" value="'+esc(d.q)+'" placeholder="Название, артикул или штрихкод">')+
+      '<button class="btn" type="submit">Найти</button></form><section id="wfPricingRows" aria-live="polite"></section>'+
+      '<div id="wfPriceSelected"></div>');
+    const f=document.getElementById("wfPriceSearch");
+    f.addEventListener("submit",event=>{event.preventDefault();d.q=f.elements.q.value.trim();pricingSearch(d,0)});
+    pricingSearch(d,d.offset);
+  }
+  function pricingSelection(d){
+    const summary=document.getElementById("wfPriceSelected");
+    if(summary)summary.innerHTML='<p>Выбрано · '+d.selected.size+' из 100</p>'+
+      (d.selected.size?button("Указать новые цены","wfPriceEdit","","pri")+button("Очистить выбор","wfPriceClear"):"");
+  }
+  async function pricingSearch(d,offset){
+    pricingScope(d);d.offset=Number(offset);const seq=++d.sequence;
+    const out=document.getElementById("wfPricingRows");if(!out)return;
+    out.innerHTML=W.skeleton();pricingSelection(d);
+    try{
+      const rows=await W.read("pricingSearch",{q:d.q,offset:d.offset});
+      if(!out.isConnected||seq!==d.sequence)return;
+      pricingScope(d);
+      out.innerHTML=(rows.length?'<div class="wf-panel">'+rows.slice(0,50).map(v=>
+        '<label class="wf-check" style="min-height:44px;overflow-wrap:anywhere"><input type="checkbox" data-price-select value="'+esc(v.id)+'" '+
+        (d.selected.has(v.id)?"checked":"")+'><span><b>'+esc(v.name)+'</b> · '+money(v.retailPrice)+
+        (v.sku||v.barcode?'<small> · '+esc(v.sku||v.barcode)+'</small>':"")+'</span></label>').join("")+'</div>':W.empty("Товары не найдены"))+
+        W.paging(rows,d.offset,"wfPricePage");
+      out.onchange=event=>{
+        const input=event.target.closest("[data-price-select]");if(!input)return;
+        if(input.checked){
+          if(d.selected.size>=100){input.checked=false;App.toast("До 100 товаров за одну переоценку");return}
+          const v=rows.find(row=>row.id===input.value);
+          d.selected.set(v.id,{id:v.id,name:v.name,old:v.retailPrice,price:v.retailPrice.toString()});
+        }else d.selected.delete(input.value);
+        pricingSelection(d);
+      };
+    }catch(e){if(out.isConnected&&seq===d.sequence)out.innerHTML='<div class="wf-error" role="alert">'+esc(e.message)+button("Повторить","wfPricePage",offset)+'</div>'}
+  }
+  ACT.wfPricePage=offset=>pricingSearch(pricing,offset);
+  ACT.wfPriceClear=()=>{pricingScope(pricing);pricing.selected.clear();pricingPicker(pricing)};
+  ACT.wfPricePick=()=>pricingPicker(pricing);
+  ACT.wfPriceEdit=()=>{
+    const d=pricing;pricingScope(d);if(!W.writable()||!d.selected.size)return;
+    W.drawer("Новые цены",button("Вернуться к выбору","wfPricePick")+
+      '<form id="wfPriceEdit">'+
+      '<div class="wf-panel">'+field("Изменить все цены, %",'<input name="pct" type="text" inputmode="decimal" maxlength="8" placeholder="Например, 5 или −10">')+
+      '<p>Процент считается от исходных цен. Затем любую сумму можно поправить вручную.</p>'+
+      button("Применить процент","wfPricePercent")+'<p data-percent-error class="wf-error-text" role="alert"></p></div>'+
+      [...d.selected.values()].map(x=>'<div class="wf-panel"><p><b>'+esc(x.name)+'</b> · '+money(x.old)+'</p>'+
+        field("Новая цена, ₽",'<input name="'+esc(x.id)+'" type="text" inputmode="decimal" maxlength="13" required value="'+esc(x.price)+'"'+priceCell+'>')+
+        button("Исключить","wfPriceRemove",x.id)+'</div>').join("")+
+      field("Основание",'<input name="reason" maxlength="500" required value="'+esc(d.reason||"")+'">')+footer("Проверить изменения")+'</form>');
+    W.form(document.getElementById("wfPriceEdit"),data=>{
+      pricingScope(d);d.reason=(data.get("reason")||"").trim();if(!d.reason)throw Error("Укажите основание переоценки");
+      for(const x of d.selected.values())x.price=String(data.get(x.id)).trim().replace(",",".");
+      for(const x of d.selected.values()){
+        if(!/^\d{1,10}(\.\d{1,2})?$/.test(x.price))throw Error("Проверьте цену: "+x.name);
+      }
+      d.lines=[...d.selected.values()].filter(x=>Number(x.price)!==Number(x.old)).map(x=>({...x}));
+      if(!d.lines.length)throw Error("Нет изменений цен");
+      pricingConfirm(d);
+    });
+  };
+  ACT.wfPricePercent=()=>{
+    const d=pricing;pricingScope(d);const f=document.getElementById("wfPriceEdit");if(!f)return;
+    const error=f.querySelector("[data-percent-error]"),raw=f.elements.pct.value.trim().replace(",",".").replace("−","-");
+    error.textContent="";
+    if(!/^[+-]?\d{1,3}(\.\d{1,2})?$/.test(raw)||Number(raw)<-100){
+      error.textContent="Укажите процент от −100 до 999,99 с точностью до двух знаков";return;
+    }
+    const factor=10000n+BigInt(Math.round(Number(raw)*100));
+    const calculate=old=>(BigInt(Math.round(Number(old)*100))*factor+5000n)/10000n;
+    const prices=[...d.selected.values()].map(x=>[x.id,calculate(x.old)]);
+    if(prices.some(([,k])=>k>999999999999n)){error.textContent="Одна из цен превышает допустимый предел";return}
+    for(const [id,k] of prices)f.elements.namedItem(id).value=(k/100n)+"."+String(k%100n).padStart(2,"0");
+  };
+  ACT.wfPriceRemove=id=>{
+    const d=pricing;pricingScope(d);
+    const f=document.getElementById("wfPriceEdit");
+    if(f){d.reason=f.elements.reason.value;for(const x of d.selected.values())x.price=f.elements.namedItem(x.id).value}
+    d.selected.delete(id);if(d.selected.size)ACT.wfPriceEdit();else pricingPicker(d);
+  };
+  function pricingConfirm(d){
+    const payload={lines:d.lines.map(({id,old,price})=>({id,old,price})),reason:d.reason,confirmed:true};
+    const key=JSON.stringify(payload);
+    if(d.key!==key){d.key=key;d.request=crypto.randomUUID()}
+    W.drawer("Проверка переоценки",button("Вернуться к ценам","wfPriceEdit")+
+      '<p>'+esc(d.reason)+'</p>'+pricingTable(d.lines)+'<form id="wfPriceConfirm">'+
+      '<label class="wf-check" style="min-height:44px"><input type="checkbox" required> Подтверждаю изменение цен во всех точках нового учёта</label>'+
+      footer("Сохранить цены")+'</form>');
+    W.form(document.getElementById("wfPriceConfirm"),async()=>{
+      pricingScope(d);
+      const result=await W.call("icase_batch_reprice",{p_store:d.store,p:payload,p_request:d.request});
+      W.refresh();App.toast("Обновлено цен · "+result.updated);
+      if(pricing!==d||W.store()!==d.store||!document.getElementById("wfPriceConfirm"))return;
+      W.drawer("Цены сохранены",'<p>Обновлено товаров · '+result.updated+'</p>'+
+        button("Распечатать актуальные ценники","wfPriceLabels",result.id,"pri")+
+        button("Открыть запись журнала","wfPriceDetail",result.id)+button("Журнал переоценок","wfPriceHistory",0));
+    });
+  }
+  ACT.wfPriceHistory=async offset=>{
+    const d=pricing;pricingScope(d);d.histPage=Number(offset);
+    W.drawer("Журнал переоценок",W.skeleton());
+    const offsetAtRequest=d.histPage,sequence=++d.sequence;
+    let rows;
+    try{rows=await W.read("pricingHistory",{offset:offsetAtRequest})}
+    catch(e){
+      if(pricing===d&&W.store()===d.store&&sequence===d.sequence)
+        W.drawer("Журнал переоценок",'<div class="wf-error" role="alert">'+esc(e.message)+button("Повторить","wfPriceHistory",offsetAtRequest)+'</div>');
+      return;
+    }
+    if(sequence!==d.sequence)return;
+    pricingScope(d);
+    W.drawer("Журнал переоценок",(W.writable()?button("Новая переоценка","wfPricePick"):"")+
+      (rows.length?'<div class="wf-panel">'+rows.slice(0,50).map(x=>'<button class="wf-item" data-act="wfPriceDetail" data-id="'+esc(x.id)+'"><span>'+
+        esc(dateDisplay(x.recordedAt))+' · '+esc(x.actor||"—")+'<small>'+esc(x.reason)+'</small></span><strong>'+esc(x.count)+'</strong></button>').join("")+
+        '</div>'+W.paging(rows,d.histPage,"wfPriceHistory"):W.empty("Переоценок в этой точке пока нет")));
+  };
+  ACT.wfPriceDetail=async id=>{
+    const d=pricing;pricingScope(d);
+    const x=await W.read("pricingDetail",{id});pricingScope(d);
+    W.drawer("Переоценка · "+dateDisplay(x.recordedAt),button("Журнал переоценок","wfPriceHistory",d.histPage)+
+      '<p>'+esc(x.actor||"—")+' · '+esc(x.reason)+'</p>'+pricingTable(x.lines)+
+      '<p>Печать использует текущие цены моделей. Архивные товары не печатаются, индивидуальные этикетки IMEI доступны в карточках экземпляров.</p>'+
+      button("Распечатать актуальные ценники","wfPriceLabels",x.id,"pri"));
+  };
+  ACT.wfPriceLabels=async id=>{
+    const d=pricing;pricingScope(d);
+    const rows=await W.read("pricingLabels",{id});pricingScope(d);
+    printLabels(rows);
+  };
   // Procurement stays in the warehouse contour. All drafts are point-scoped and do not change stock.
   let purchaseTab="needs",purchaseQ="",purchasePage=0,purchaseDraftPage=0,purchaseStore="";
   const purchaseWrite=(store,action,p,request)=>{
@@ -1110,13 +1260,103 @@
     input.focus();
     void search(initialQuery);
   };
+  let receiptEpoch=0;
+  const electronicReturn=new Set(["ACQUIRING","SBP","TRANSFER"]);
+  const pendingRetailReturns=new Map();
+  function retailReturnRpc(store,view,p){
+    return W.call("icase_retail_return",{p_store:store,p_view:view,p});
+  }
   async function showReceipt(id,fromFinder=false){
-    const point=W.store(),finder=fromFinder?document.querySelector("#wfReceiptFinder"):null;
+    const point=W.store(),epoch=++receiptEpoch,finder=fromFinder?document.querySelector("#wfReceiptFinder"):null;
     const query=finder?.elements.q.value.trim()||"";
-    const r=await W.read("receipt",{id});if(!r||W.store()!==point||(finder&&!finder.isConnected))return;W.drawer("Чек "+r.number,`<p>${esc(dateDisplay(r.createdAt))} · ${esc(r.cashier)}</p>${tables(["Позиция","Количество","Сумма"],r.lines.map(l=>[l.name,l.qty,money(l.amount)]))}<div class="wf-total"><span>Итого</span><strong>${money(r.total)}</strong></div>${r.payments?.length?tables(["Способ оплаты","Сумма"],r.payments.map(p=>[payNames[p.method]||p.method,money(p.amount)])):""}${button("Распечатать 80 мм","wfPrintReceipt",id)}${fromFinder?button("К поиску чеков","wfReceiptFinder",query):""}`);
+    const r=await W.read("receipt",{id});
+    if(!r||W.store()!==point||epoch!==receiptEpoch||(finder&&!finder.isConnected))return;
+    const moneyOnly=r.payments?.length&&r.payments.every(p=>p.method==="CASH"||electronicReturn.has(p.method));
+    const usesCase=moneyOnly&&(r.payments.length>1||r.payments[0].method==="CASH");
+    const returnAction=r.total>0&&usesCase&&storeRole("OWNER","MANAGER","SELLER")
+      ?button("Возврат товара","wfRetailCase",id):storeRole("OWNER","MANAGER")&&r.total>0&&r.payments?.length===1&&electronicReturn.has(r.payments[0].method)
+      ?button("Безналичный возврат","wfRetailReturn",id):"";
+    W.drawer("Чек "+r.number,`<p>${esc(dateDisplay(r.createdAt))} · ${esc(r.cashier)}</p>${tables(["Позиция","Количество","Сумма"],r.lines.map(l=>[l.name,l.qty,money(l.amount)]))}<div class="wf-total"><span>Итого</span><strong>${money(r.total)}</strong></div>${r.payments?.length?tables(["Способ оплаты","Сумма"],r.payments.map(p=>[payNames[p.method]||p.method,money(p.amount)])):""}${button("Распечатать 80 мм","wfPrintReceipt",id)}${returnAction}${fromFinder?button("К поиску чеков","wfReceiptFinder",query):""}`);
   }
   ACT.wfReceipt=id=>showReceipt(id);
   ACT.wfReceiptFromFinder=id=>showReceipt(id,true);
+  ACT.wfRetailReturn=async id=>{
+    const store=W.store(),epoch=++receiptEpoch,key=W.key("retail-return/"+id);
+    W.drawer("Безналичный возврат",W.skeleton()+button("К исходному чеку","wfReceipt",id));
+    const modal=document.querySelector("#modal .wf-form"),current=()=>epoch===receiptEpoch&&store===W.store()&&modal?.isConnected;
+    const back=button("К исходному чеку","wfReceipt",id);
+    let data;
+    try{data=await retailReturnRpc(store,"retailReturn",{id});}
+    catch(e){
+      if(current())W.drawer("Безналичный возврат",'<p class="wf-error" role="alert">'+esc(e.message)+'</p>'+button("Повторить","wfRetailReturn",id)+back);
+      return;
+    }
+    if(!current())return;
+    if(!data){
+      W.drawer("Безналичный возврат","<p>Здесь можно учесть возврат обычной продажи физических товаров, оплаченной одним безналичным способом. Для заказов и смешанных чеков этот сценарий недоступен.</p>"+back);
+      return;
+    }
+    const existing=data.returns.length?"<h3>Учтённые возвраты</h3>"+data.returns.map(x=>button(x.number+" · "+money(x.amount),"wfReceipt",x.id)).join(""):"";
+    const pending=pendingRetailReturns.get(key);
+    if(pending){return retailReturnConfirm({id,store,key,lines:pending.body.lines,quote:pending.quote,existing,back});}
+    const eligible=data.lines.length&&data.writable;
+    W.drawer("Возврат по чеку "+data.number,`<p>${esc(payNames[data.method])}${data.wallet?" · "+esc(data.wallet):""}</p>`+existing+
+      (eligible?'<form id="wfRetailSelect"><p>Выберите принятый товар. Для техники сверьте код устройства.</p>'+
+        data.lines.map(l=>`<fieldset class="wf-return-line"><legend>${esc(l.name)}</legend>${field("Количество к возврату (доступно "+W.fmt(l.available)+")",`<input type="number" inputmode="numeric" name="qty_${esc(l.id)}" value="0" min="0" max="${esc(l.available)}" step="1">`)}
+          ${l.scan?field("IMEI или серийный номер",`<input name="code_${esc(l.id)}" autocomplete="off" maxlength="100" spellcheck="false">`):""}</fieldset>`).join("")+footer("Рассчитать сумму")+"</form>"
+        :data.lines.length?"<p>Для учёта нужна открытая смена и действующий исходный счёт оплаты на этой точке.</p>":"<p>Все позиции уже возвращены.</p>")+back);
+    if(!eligible)return;
+    const form=document.getElementById("wfRetailSelect");
+    W.form(form,async f=>{
+      if(W.store()!==store)throw Error("Точка изменилась. Откройте чек заново");
+      const lines=data.lines.flatMap(l=>{
+        const qty=Number(f.get("qty_"+l.id)),code=String(f.get("code_"+l.id)||"").trim();
+        if(!qty)return [];
+        if(l.scan&&!code)throw Error("Сканируйте IMEI или серийный номер для позиции «"+l.name+"»");
+        return [{id:l.id,qty,...(code?{code}:{})}];
+      });
+      if(!lines.length)throw Error("Укажите количество хотя бы одной позиции");
+      const quote=await retailReturnRpc(store,"retailReturnEstimate",{id,lines});
+      if(form.isConnected&&W.store()===store&&quote)retailReturnConfirm({id,store,key,lines,quote,existing,back});
+    });
+  };
+  function retailReturnConfirm({id,store,key,lines,quote,existing,back}){
+    const pending=pendingRetailReturns.get(key);
+    W.drawer("Учесть безналичный возврат",`<div class="wf-total"><span>Сумма по исходному чеку</span><strong>${money(quote.amount)}</strong></div>
+      <p>${esc(payNames[quote.method])} · ${esc(quote.wallet||"")}</p>
+      <p>CRM не возвращает деньги и не пробивает фискальный чек. Укажите номер и фактическую сумму возврата, который уже выполнили исходным способом.</p>`+
+      '<form id="wfRetailConfirm">'+(pending?'<p>Ответ от CRM не получен. Проверьте ту же запись повторным запросом. Повторно возвращать деньги не нужно.</p>':
+        field("Причина",'<textarea name="reason" required maxlength="500"></textarea>')+
+        field("Номер операции возврата",'<input name="reference" maxlength="100" required autocomplete="off">')+
+        field("Фактически возвращено, ₽",'<input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal">')+
+        '<label class="wf-check"><input name="confirmed" type="checkbox" required> Сверил операцию и сумму по исходному способу оплаты</label>')+
+      footer(pending?"Проверить результат":"Учесть возврат")+"</form>"+existing+
+      (pending?back:button("Изменить выбор","wfRetailReturn",id)+back));
+    const form=document.getElementById("wfRetailConfirm");
+    W.form(form,async f=>{
+      if(W.store()!==store)throw Error("Точка изменилась. Откройте чек заново");
+      let record=pendingRetailReturns.get(key);
+      if(record?.busy)throw Error("Идёт запись возврата");
+      if(!record){
+        const amount=Number(f.get("amount"));
+        if(amount!==Number(quote.amount))throw Error("Фактическая сумма не совпадает с суммой по чеку");
+        const reason=String(f.get("reason")||"").trim(),reference=String(f.get("reference")||"").trim();
+        if(!reason||!reference||!f.has("confirmed"))throw Error("Укажите основание и подтвердите выполненный возврат");
+        record={request:crypto.randomUUID(),quote,body:{id,lines,amount,reason,reference,confirmed:true}};
+        pendingRetailReturns.set(key,record);
+      }
+      let result;
+      record.busy=true;
+      try{result=await W.call("icase_record_retail_return",{p_store:store,p:record.body,p_request:record.request});}
+      catch(e){
+        if(e.uncertain===false)pendingRetailReturns.delete(key);
+        else if(form.isConnected&&W.store()===store)retailReturnConfirm({id,store,key,lines,quote,existing,back});
+        throw e;
+      }finally{record.busy=false}
+      pendingRetailReturns.delete(key);W.refresh();
+      if(form.isConnected&&W.store()===store){App.toast("Возврат учтён · "+result.number);await showReceipt(result.receiptId);}
+    });
+  }
   ACT.wfPrintReceipt=async id=>{
     const r=await W.read("receipt",{id});App.printHtml(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Чек ${esc(r.number)}</title><style>@page{size:auto;margin:0}html,body{background:white;color:black}body{box-sizing:border-box;width:80mm;margin:0;padding:3mm 4mm;font:10pt/1.35 Arial,sans-serif;font-variant-numeric:tabular-nums}h1{font-size:13pt;border:1px solid #000;padding:2mm;text-align:center}.row{display:flex;justify-content:space-between;gap:2mm}.row b{text-align:right;white-space:nowrap}</style><h1>${esc(r.store)}</h1><p>Товарный чек ${esc(r.number)}<br>${esc(dateDisplay(r.createdAt))}</p>${r.lines.map(l=>`<div class="row"><span>${esc(l.name)} × ${esc(l.qty)}</span><b>${money(l.amount)}</b></div>`).join("")}<hr><div class="row"><span>${r.total<0?"К выдаче":"Итого"}</span><b>${money(Math.abs(r.total))}</b></div>${r.payments.map(p=>`<div class="row"><span>${esc(payNames[p.method]||p.method)}</span><b>${money(p.amount)}</b></div>`).join("")}</html>`,{printLabel:"Выбрать принтер и печатать"});
   };
