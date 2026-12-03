@@ -1944,3 +1944,7 @@ body{font-size:14px;font-weight:400}
 .so-list .cpills{display:flex;flex-wrap:wrap;gap:4px}
 .so-list .csum{font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:600px){.so-inbox .btn,.so-filters .chip{min-height:44px}.so-list .sorow{align-items:flex-start}.so-search input{min-height:44px}}
+
+.so-checklist{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px}
+.so-checklist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.so-checklist li>span:first-child{min-width:0;overflow-wrap:anywhere}

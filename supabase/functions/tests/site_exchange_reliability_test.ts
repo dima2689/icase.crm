@@ -1,5 +1,5 @@
 import { handle, hmacBase64 } from "../site-api/handler.ts";
-import { syncRun } from "../site-sync/sync.ts";
+import { intakeReadiness, syncRun } from "../site-sync/sync.ts";
 
 function check(value: unknown, detail: string) { if (!value) throw new Error(detail); }
 const key = "test-fixture";
@@ -85,4 +85,15 @@ Deno.test("Ambiguous SKU never gets linked or written",async()=>{
     throw new Error("Ambiguous SKU attempted "+method+" "+path);
   });
   check("failed" in r && r.failed===1 && done[0].p_done.length===0 && done[0].p_failed[0].id===12,"held for correction, not arbitrary link");
+});
+
+Deno.test("intake readiness separates CRM prerequisites from webhook delivery and hides keys",()=>{
+  const cfg={mode:"woocommerce",orders:false,api_key:"synthetic-key-never-project"};
+  const wh=[{id:"source",is_active:true},{id:"reserve",is_active:true},{id:"archived",is_active:false}];
+  const ready=intakeReadiness(cfg,{site_warehouses:["source","source"],site_reserve_wh:"reserve"},wh);
+  check(ready.ready_in_crm && !ready.enabled && ready.sources===1,"complete config can remain disabled");
+  check(!JSON.stringify(ready).includes(cfg.api_key)&&!Object.hasOwn(ready,"api_key"),"secret is not projected");
+  check(!intakeReadiness(cfg,{site_warehouses:["source","archived"],site_reserve_wh:"reserve"},wh).ready_in_crm,"inactive warehouse blocks readiness");
+  check(!intakeReadiness(cfg,{site_warehouses:["source","reserve"],site_reserve_wh:"reserve"},wh).ready_in_crm,"reserve is never a source");
+  check(!intakeReadiness({...cfg,api_key:""},{site_warehouses:["source"],site_reserve_wh:"reserve"},wh).ready_in_crm,"key required");
 });

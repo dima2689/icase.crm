@@ -266,6 +266,28 @@ export async function preview(rpc: Rpc, productId: string) {
     create: await createPayload(it, cfg.new_status || "draft", f, ctx), update: await updatePayload(it, f, ctx) });
   return { fields: f, items: out };
 }
+/** Read-only intake readiness. None of the site's credentials leave the function. */
+export function intakeReadiness(
+  cfg: { mode?: string; orders?: boolean; api_key?: string },
+  settings: { site_warehouses?: string[] | null; site_reserve_wh?: string | null },
+  warehouses: { id: string; is_active?: boolean }[],
+) {
+  const ids = [...new Set(settings.site_warehouses || [])];
+  const reserve = settings.site_reserve_wh || "";
+  const active = new Set(warehouses.filter((w) => w.is_active !== false).map((w) => w.id));
+  const validSources = ids.filter((id) => id !== reserve && active.has(id)).length;
+  const reserveReady = Boolean(reserve && active.has(reserve) && !ids.includes(reserve));
+  const hasKey = typeof cfg.api_key === "string" && cfg.api_key.trim().length > 0;
+  return {
+    mode: cfg.mode === "woocommerce" ? "woocommerce" : "custom",
+    enabled: cfg.orders === true,
+    has_key: hasKey,
+    sources: validSources,
+    reserve_ready: reserveReady,
+    ready_in_crm: hasKey && validSources > 0 && validSources === ids.length && reserveReady,
+  };
+}
+
 /** Проверка подключения к WooCommerce. */
 export async function testConnection(woo: Woo) {
   const products: any[] = await woo("GET", "products?per_page=1");

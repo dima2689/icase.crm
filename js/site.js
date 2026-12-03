@@ -89,6 +89,7 @@ ACT.soPayOk=(id,btn)=>run(btn,async()=>{
 App.siteTab=()=>{
   const s=App.settings(),own=App.can("staff"),ed=App.can("settings"),st=App.ui.siteStatus,custom=s.siteMode!=="woocommerce";
   if(!st&&!App.ui.siteStatusLoading){App.ui.siteStatusLoading=true;App.api.rpc("site_status",{}).then(r=>{App.ui.siteStatus=r||{};App.ui.siteStatusLoading=false;App.render()}).catch(e=>{App.ui.siteStatus={error:e.message};App.ui.siteStatusLoading=false;App.render()})}
+  const ready=App.ui.siteIntakeCheck;
   const whs=App.whs(true).filter(w=>w.id!==s.siteReserveWh&&w.active!==false);
   const api=FN()+"site-api",hook=FN()+"site-api/woo-order";
   const copy=(label,val,id)=>`<div class="kvcopy"><span>${label}</span><code${id?` id="${id}"`:""}>${esc(val)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(val)}">Копировать</button></div>`;
@@ -106,6 +107,16 @@ App.siteTab=()=>{
     </div>
     <div class="acts">${ed?'<button class="btn pri" data-act="siteSave">Сохранить</button>':""}</div></section>
 
+  <section class="card so-inbox" aria-label="Как подключён приём заказов">
+    <div class="so-inbox-top"><div><h2>Приём заказов с сайта</h2><p class="muted">Проверка читает только настройки CRM. Она не отправляет заказ и не проверяет доставку вебхука.</p></div>
+    ${ed?'<button type="button" class="btn" data-act="siteCheckIntake">Проверить настройки приёма</button>':""}</div>
+    ${ready?.error?`<p class="bad" role="alert">${esc(ready.error)}</p>`:ready?`<ul class="so-checklist" aria-label="Параметры приёма">
+      <li><span>Ключ вебхука</span><span class="pill ${ready.has_key?"ok":"warn"}">${ready.has_key?"Есть":"Не настроен"}</span></li>
+      <li><span>Склады сайта</span><span class="pill ${ready.sources?"ok":"warn"}">${ready.sources||0} активных</span></li>
+      <li><span>Отдельный резерв</span><span class="pill ${ready.reserve_ready?"ok":"warn"}">${ready.reserve_ready?"Готов":"Проверьте склад"}</span></li>
+      <li><span>Приём заказов</span><span class="pill ${ready.enabled?"ok":"mute"}">${ready.enabled?"Включён":"Выключен"}</span></li></ul>
+      <p class="muted" role="status">${ready.ready_in_crm?"Настройки CRM заполнены. Проверьте доставку события на тестовом сайте.":"Исправьте отмеченные параметры перед включением приёма."}</p>`:""}
+  </section>
   ${App.siteFieldsCard()}
   ${custom?`<section class="card"><div class="card-h"><h2>Подключение сайта (API)</h2></div>
     <ol class="steps">
@@ -157,7 +168,7 @@ ACT.siteSave=(_,btn)=>run(btn,async()=>{
   if((sync||orders)&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
   if(orders&&(!settings.siteReserveWh||wh.includes(settings.siteReserveWh)||!App.whs(true).some(w=>w.id===settings.siteReserveWh&&w.active!==false)))return App.toast("Для заказов нужен отдельный склад «Резерв · сайт»");
   await App.api.update("settings",1,{site_mode:App.val("ssMode"),site_sync:sync,site_orders:orders,site_new_status:App.val("ssNew")||App.settings().siteNewStatus||"draft",site_warehouses:wh});
-  App.ui.siteStatus=null;App.toast("Сохранено");
+  App.ui.siteStatus=null;App.ui.siteIntakeCheck=null;App.toast("Сохранено");
 });
 ACT.siteKeys=(_,btn)=>run(btn,async()=>{
   const url=App.val("ssUrl");if(url&&!/^https:\/\//.test(url))return App.toast("Адрес сайта должен начинаться с https://");
@@ -188,6 +199,11 @@ App.siteFieldsCard=()=>{const f=sfNow(),ed=App.can("settings"),custom=App.settin
 ACT.siteFieldsSave=(_,btn)=>run(btn,async()=>{const f=sfNow();
   document.querySelectorAll("[data-sitef]").forEach(x=>{const [g,k]=x.dataset.sitef.split(".");if(k)f[g][k]=x.checked;else f[g]=x.checked});
   await App.api.update("settings",1,{site_fields:f});App.toast("Сохранено")});
+ACT.siteCheckIntake=(_,btn)=>run(btn,async()=>{
+  try{App.ui.siteIntakeCheck=await App.api.invoke("site-sync",{intake:true})}
+  catch(e){App.ui.siteIntakeCheck={error:"Не удалось проверить параметры приёма. Попробуйте снова."}}
+  App.render();
+});
 ACT.siteTest=(_,btn)=>run(btn,async()=>{App.ui.siteTest=await App.api.invoke("site-sync",{test:true});App.render()});
 /* предпросмотр: как товар уйдёт на сайт */
 ACT.sitePreview=(id,btn)=>run(btn,async()=>{
