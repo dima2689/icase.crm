@@ -169,6 +169,93 @@ def pilot_mobile(page):
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"400\s*₽"))
 
 
+def parked_checkout(page):
+    catalog, cart, pay = (page.locator("#pos-panel-" + key) for key in ("catalog", "cart", "pay"))
+    query=page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    page.locator("#pos-step-pay").click()
+    pay.locator("#posPhone").fill("89123456789")
+    page.keyboard.press("F4")
+    expect(query).to_be_focused()
+    expect(page.locator("#pos-step-cart")).to_contain_text("Отложено: 1")
+    if page.viewport_size["width"] <= 700:
+        expect(page.locator("#toast")).to_have_css("top","auto")
+        expect(page.locator("#toast")).to_have_css("pointer-events","none")
+    page.locator("[data-act=posQuickService]").click()
+    page.locator("#pos-step-cart").click()
+    expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
+    draft=cart.locator("[data-act=posAskResume]").first
+    draft.click()
+    expect(page.locator("#posResumeCancel")).to_be_focused()
+    page.locator("#posResumeCancel").click()
+    expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
+
+    # A rejected browser storage write leaves both the active and held draft intact.
+    page.evaluate("""() => {
+        window.originalSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key.startsWith('icase_parked_')) throw new Error('test storage quota');
+            return window.originalSetItem.call(this,key,value);
+        };
+    }""")
+    draft.click()
+    page.get_by_role("button", name="Вернуть чек", exact=True).click()
+    expect(page.locator("#toast")).to_have_text("Не удалось сохранить отложенный чек в браузере")
+    expect(page.get_by_role("dialog")).to_be_visible()
+    expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
+    page.evaluate("() => { Storage.prototype.setItem = window.originalSetItem; }")
+    page.get_by_role("button", name="Вернуть чек", exact=True).click()
+    expect(cart).to_be_focused()
+    expect(cart.locator(".clist")).to_contain_text("противоударный чехол")
+    expect(cart.locator(".pos-drafts li")).to_have_count(1)
+    page.locator("#pos-step-pay").click()
+    expect(pay.locator("#posPhone")).to_have_value("89123456789")
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+
+    page.locator("#pos-step-cart").click()
+    delete=cart.get_by_role("button",name="Удалить отложенный чек")
+    delete.click()
+    expect(page.locator("#posDeleteCancel")).to_be_focused()
+    page.locator("#posDeleteCancel").click()
+    expect(delete).to_be_visible()
+    delete.click()
+    page.get_by_role("button",name="Удалить чек",exact=True).click()
+    expect(cart.locator(".pos-drafts li")).to_have_count(0)
+    expect(cart.locator(".clist")).to_contain_text("противоударный чехол")
+
+    # Removed catalogue items are explained persistently, not only in a toast.
+    page.keyboard.press("F4")
+    page.evaluate("App.S.products.splice(App.S.products.findIndex(x=>x.id==='cover'),1); App.render()")
+    page.locator("#pos-step-cart").click()
+    cart.locator("[data-act=posAskResume]").first.click()
+    expect(cart.get_by_role("status")).to_contain_text("отсутствующих позиций — 1")
+    expect(cart.locator(".clist")).not_to_contain_text("противоударный чехол")
+    no_overflow(page)
+
+
+def capture_reference(browser, directory):
+    path=Path(directory)
+    path.mkdir(parents=True,exist_ok=True)
+    for width in (360,768,1440):
+        ctx=browser.new_context(viewport={"width":width,"height":920},has_touch=width<=760,service_workers="block")
+        ctx.route("**/*",fixture)
+        page=ctx.new_page()
+        page.goto(ORIGIN+"/#pos")
+        page.evaluate("() => { App.tm=()=>'12:30'; }")
+        page.locator("#posQ").fill("123456")
+        page.locator("#posQ").press("Enter")
+        page.keyboard.press("F4")
+        if width<=960: page.locator("#pos-step-cart").click()
+        expect(page.locator("#toast")).to_be_hidden(timeout=5000)
+        no_overflow(page)
+        page.screenshot(path=str(path/f"cashier-held-{width}.png"),animations="disabled")
+        if width<=960: page.locator("#pos-step-pay").click()
+        no_overflow(page)
+        page.screenshot(path=str(path/f"cashier-shift-{width}.png"),animations="disabled")
+        ctx.close()
+
+
 def main():
     with sync_playwright() as p:
         executable = os.environ.get("CHROMIUM_BIN")
@@ -191,6 +278,18 @@ def main():
             assert not errors, errors
             ctx.close()
             print(f"{width}px {'pilot' if pilot else 'checkout'}: OK", flush=True)
+        for width in (360,768):
+            ctx=browser.new_context(viewport={"width":width,"height":900},has_touch=width<=760,service_workers="block")
+            ctx.route("**/*",fixture)
+            page=ctx.new_page()
+            errors=[]
+            page.on("pageerror",lambda error: errors.append(str(error)))
+            page.goto(ORIGIN+"/#pos")
+            parked_checkout(page)
+            assert not errors,errors
+            ctx.close()
+            print(f"{width}px held receipts: OK",flush=True)
+        if os.getenv("CASHIER_VISUAL_OUTPUT"): capture_reference(browser,os.environ["CASHIER_VISUAL_OUTPUT"])
         browser.close()
 
 

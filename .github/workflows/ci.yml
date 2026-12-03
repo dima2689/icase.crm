@@ -44,6 +44,25 @@ jobs:
       - name: Секреты не попали в код
         run: python3 tests/secrets.py
 
+  cashier-browser:
+    name: Касса на телефоне и компьютере
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверить кассу в Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cashier-qa"
+          "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
+          CHROMIUM_BIN="$(command -v google-chrome)" CASHIER_VISUAL_OUTPUT="$RUNNER_TEMP/cashier-screens" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/cashier_checkout.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cashier-interface-screens
+          path: ${{ runner.temp }}/cashier-screens/*.png
+          if-no-files-found: error
+          retention-days: 14
+
   stack:
     name: Чистая установка + бэкап/восстановление
     runs-on: ubuntu-24.04

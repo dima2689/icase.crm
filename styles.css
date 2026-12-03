@@ -1866,3 +1866,27 @@ body{font-size:14px;font-weight:400}
   border-radius:var(--r-control);background:#faf4e5;color:#523c1e;font-size:13px;
 }
 .pos-shift-notice b{font-weight:650}
+
+/* Held receipts stay discoverable without crowding the live basket. */
+.app .pos-steps-standard .btn:has(small){flex-direction:column;gap:2px;line-height:1.13}
+.pos-steps-standard small{font-size:11px;font-weight:500;color:var(--muted)}
+.pos-drafts{display:grid;gap:6px;margin-block:0 10px;min-width:0}
+.pos-drafts h3{margin:0;font-size:13px;font-weight:650;display:flex;align-items:center;gap:6px}
+.pos-drafts h3 span{color:var(--muted);font-variant-numeric:tabular-nums}
+.pos-drafts ul{display:grid;list-style:none;padding:0;margin:0;gap:4px;max-height:230px;overflow:auto;scrollbar-width:thin}
+.pos-drafts li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:2px;border:1px solid var(--line);border-radius:var(--r-control);background:var(--paper)}
+.pos-draft-restore{display:flex;min-width:0;gap:8px;align-items:center;justify-content:space-between;text-align:left;background:transparent;border:0;padding:6px 9px;color:var(--ink);font:inherit;cursor:pointer}
+.pos-draft-restore span{display:grid;min-width:0;gap:2px;overflow-wrap:anywhere}
+.pos-draft-restore small{color:var(--muted);font-size:11px}
+.pos-draft-restore strong{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}
+.pos-draft-restore:hover{background:var(--inset)}
+.pos-drafts .pos-draft-delete{padding:0;justify-content:center;min-width:34px}
+.pos-drafts :focus-visible{outline-offset:-2px}
+.pos-draft-note{margin:0;padding:7px 9px;background:#faf4e5;color:#523c1e;border:1px solid #e1cc9f;border-radius:var(--r-control)}
+@media(max-width:960px){.pos-draft-restore,.pos-drafts .pos-draft-delete{min-height:44px}.pos-drafts .pos-draft-delete{min-width:44px}}
+@media(max-width:700px){
+  body:has(.pos-checkout-standard) #toast{
+    top:auto;bottom:calc(16px + env(safe-area-inset-bottom,0px));
+    max-width:min(420px,calc(100% - 32px));pointer-events:none;
+  }
+}
