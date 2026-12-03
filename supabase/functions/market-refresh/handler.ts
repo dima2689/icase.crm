@@ -2,8 +2,8 @@ import { collectSource, makeRead, SOURCES, type Read, type Source } from "./sour
 import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
-type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean>; reader?:(source:Source)=>Read;
-  now?:()=>number; uuid?:()=>string; log?:(text:string)=>void};
+type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron">; reader?:(source:Source)=>Read;
+  now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void};
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS",
   "Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-cron-token"};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -11,13 +11,27 @@ export async function refresh(req:Request,d:Depends):Promise<Response>{
   if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
   if(req.method!=="POST")return json({error:"Только POST"},405);
   try{
-    if(!await d.allowed(req))return json({error:"Нет доступа"},403);
+    const caller=await d.allowed(req);
+    if(!caller)return json({error:"Нет доступа"},403);
     const now=d.now??Date.now;
     const run=(d.uuid??(()=>crypto.randomUUID()))();
     const seeded=await d.rpc("market_collect_begin",{p_id:run});
     if(seeded===null)return json({busy:true,message:"Уже обновляем или недавно обновляли. Повтори через несколько минут."});
     if(!Array.isArray(seeded))throw Error("Некорректное состояние сборщика");
-    const previous=new Map((seeded as SourceState[]).map(s=>[s.id,s]));
+    const task=collect(d,run,now,seeded as SourceState[]).catch(()=>failedJob(d));
+    if(caller==="cron"&&d.defer){
+      d.defer(task);
+      return json({queued:true},202);
+    }
+    return await task;
+  }catch{return failedJob(d);}
+}
+function failedJob(d:Depends){
+  d.log?.("market refresh: cannot complete job");
+  return json({error:"Не удалось сохранить обновление цен"},500);
+}
+async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
+    const previous=new Map(seeded.map(s=>[s.id,s]));
     const outcomes:SourceState[]=await Promise.all(SOURCES.map(async source=>{
       const checkedAt=new Date(now()).toISOString();
       try{
@@ -37,8 +51,4 @@ export async function refresh(req:Request,d:Depends):Promise<Response>{
     const saved=await d.rpc("market_collect_finish",{p_id:run,p_sources:outcomes,p_variants:variants,p_failed:failed});
     if(saved!==true)return json({busy:true,message:"Результат устарел во время обновления"});
     return json({ok:failed<SOURCES.length,updated:SOURCES.length-failed,failed,variants:variants.length});
-  }catch{
-    d.log?.("market refresh: cannot complete job");
-    return json({error:"Не удалось сохранить обновление цен"},500);
-  }
 }

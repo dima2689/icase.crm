@@ -94,3 +94,21 @@ const groups=combine([50_000,129_000,132_000].map((price,j)=>({
  id:String(j),name:String(j),status:"ok",checkedAt:stamp,error:null,rows:[product(title,price,true,stamp)!]
 })),now);
 check(groups[0].offers.filter(o=>o.eligible).length===2,"явный ценовой выброс отмечается отдельно");
+
+let unblock:()=>void=()=>{};
+const gate=new Promise<void>(resolve=>{unblock=resolve;});
+let task:Promise<unknown>|undefined, finished=false;
+const cronResponse=await refresh(new Request("https://crm.test/market-refresh",{method:"POST"}),{
+  allowed:()=>Promise.resolve("cron"),
+  rpc:(name)=>{
+    if(name==="market_collect_begin")return Promise.resolve([]);
+    finished=true;
+    return Promise.resolve(true);
+  },
+  reader:()=>async()=>{await gate;throw Error("Источник недоступен");},
+  defer:work=>{task=work;},
+});
+check(cronResponse.status===202&&!finished&&!!task,"плановый запрос освобождает HTTP-очередь до окончания обхода");
+unblock();
+await task;
+check(finished,"плановый сбор сохраняет результат после HTTP-ответа");
