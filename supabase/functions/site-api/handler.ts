@@ -173,6 +173,9 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
       if (String(order.billing?.phone || "").replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
     }
     const terminal = ["cancelled","refunded","failed","trash","checkout-draft"].includes(order.status);
+    // A signed but empty Woo event is not an order. Terminal updates can
+    // release an existing reserve by ID without repeating the original basket.
+    if (!terminal && Array.isArray(order.line_items) && !order.line_items.length) return json({ error: "В заказе нет товаров (line_items)" }, 400);
     if (!terminal && (!Array.isArray(order.line_items) || order.line_items.some((i: any) => {
       const q = Number(i?.quantity);
       return !i || !Number.isSafeInteger(q) || q <= 0;

@@ -68,6 +68,13 @@ Deno.test("Malformed baskets cannot reach the reservation RPC",async()=>{
   check((await send({id:900004,customer:{phone:"+79000000011"},items:[{sku:"X",qty:0}]})).status===400,"zero not converted to one");
   check((await woo({line_items:[{quantity:-1}]})).status===400 && seen.length===count,"bad quantities stopped at the edge");
 });
+Deno.test("Woo empty basket cannot create a CRM order; cancellation does not require items",async()=>{
+  const count=seen.length;
+  const empty=await woo({line_items:[]});
+  check(empty.status===400 && seen.length===count,"empty active basket must not be stored");
+  const cancelled=await woo({status:"cancelled",line_items:[]});
+  check(cancelled.ok && seen.length===count+1 && seen.at(-1)?.status==="cancelled","existing order can release its reserve without incoming lines");
+});
 Deno.test("Ambiguous SKU never gets linked or written",async()=>{
   const done: any[]=[];
   const cfg = {sync:true,mode:"woocommerce",fields:{create:{categories:false,attributes:false}}};
