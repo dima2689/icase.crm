@@ -30,6 +30,7 @@ App.ui.view = "pos";
 document.documentElement.dataset.ws = "pos";
 App.testHasSnapshot = false;
 App.api = {rpc:async (name,{p_query:q})=>{
+  if(name==="market_collect_status")return {sources:[{name:"iPhoriya",status:"ok",checkedAt:now,count:1}]};
   if(name!=="market_prices_search")throw new Error("Unexpected RPC: "+name);
   if(!App.testHasSnapshot)return {sourceAt:null,items:[]};
   const items = q.toLowerCase().includes("iphone")?[{
@@ -42,6 +43,10 @@ App.api = {rpc:async (name,{p_query:q})=>{
     ]
   }]:[];
   return {sourceAt:now,failedSources:1,items,more:false};
+},invoke:async name=>{
+  if(name!=="market-refresh")throw new Error("Unexpected function: "+name);
+  App.testHasSnapshot=true;
+  return {updated:3,failed:1};
 }};
 App.showApp();App.render();
 </script></body>""")
@@ -77,7 +82,10 @@ def main():
             expect(page.get_by_role("heading", name="Цены конкурентов")).to_be_visible()
             expect(page.get_by_role("dialog")).to_be_hidden()
             status = page.locator("#marketPriceStatus")
-            expect(status).to_contain_text("Бот ещё не передал")
+            expect(status).to_contain_text("Цены ещё не собраны")
+            page.get_by_text("Источники цен", exact=True).click()
+            expect(page.locator(".market-sources")).to_contain_text("iPhoriya")
+            expect(page.get_by_role("button", name="Обновить цены")).to_have_count(0)
             query = page.get_by_role("searchbox", name="Модель, память или версия")
             page.evaluate("App.testHasSnapshot = true")
             query.fill("Samsung")
@@ -98,6 +106,13 @@ def main():
                 page.locator(".menu-btn").click()
             page.get_by_role("link", name="Касса", exact=True).click()
             expect(draft).to_have_text(re.compile(r"200\s*₽"))
+            if width == 1440:
+                page.evaluate("App.me.role='manager'; App.render()")
+                page.get_by_role("link", name="Цены конкурентов", exact=True).click()
+                if not page.locator("#marketRefresh").is_visible():
+                    page.get_by_text("Источники цен", exact=True).click()
+                page.get_by_role("button", name="Обновить цены").click()
+                expect(page.locator("#marketRefreshStatus")).to_have_text("Обновлено источников — 3. Не обновилось — 1.")
             assert not errors, errors
             context.close()
             print(f"{width}px: prices, stale offers, exact currency and intact checkout OK", flush=True)
