@@ -39,15 +39,50 @@ alert() {
   curl -fsS -m 10 "https://api.telegram.org/bot$ALERT_TG_TOKEN/sendMessage" \
     --data-urlencode "chat_id=$ALERT_TG_CHAT" --data-urlencode "text=iCase $(hostname): $*" >/dev/null || true
 }
-wait_healthy() {  # дождаться, пока все контейнеры проекта станут healthy/running
-  local t=0 lim="${1:-300}" bad
-  while [ $t -lt "$lim" ]; do
-    bad=$(docker ps -a --filter "label=com.docker.compose.project=$(basename "$SB_DIR")" --format '{{.Names}} {{.Status}}' \
-          | grep -E 'starting|unhealthy|Restarting|Exited|Created' || true)
-    [ -z "$bad" ] && return 0
+wait_healthy() {  # Compose сам знает имя проекта, оно может не совпадать с именем папки.
+  local t=0 lim="${1:-300}" state bad
+  [ "$#" -eq 0 ] || shift
+  while [ "$t" -lt "$lim" ]; do
+    if state=$(dc ps --all --orphans=false --format '{{.Name}} {{.State}} {{.Health}}' "$@") && [ -n "$state" ]; then
+      bad=$(grep -Ev '^[^[:space:]]+ running( healthy)?[[:space:]]*$' <<<"$state" || true)
+      [ -z "$bad" ] && return 0
+    else
+      bad="нет сведений о контейнерах Compose"
+    fi
     sleep 5; t=$((t+5))
   done
-  echo "$bad" >&2; return 1
+  printf '%s\n' "${bad:-не дождались готовности контейнеров}" >&2
+  return 1
+}
+wait_edge() {  # Проверяем шлюз и саму Edge-функцию без доступа к данным сотрудников.
+  local attempt poll rid reply last="нет ответа" target
+  case "${2:-gateway}" in
+    gateway) target="'http://api-gw:8000/functions/v1/staff-admin'" ;;
+    configured) target="rtrim(public.icase_functions_url(), '/') || '/staff-admin'" ;;
+    *) return 2 ;;
+  esac
+  for ((attempt=1; attempt<=${1:-6}; attempt++)); do
+    rid=$(psql_db -qAt -c "select net.http_post(
+      url := $target,
+      body := '{\"action\":\"list\"}'::jsonb,
+      timeout_milliseconds := 2000)" 2>/dev/null || true)
+    if [[ "$rid" =~ ^[0-9]+$ ]]; then
+      for ((poll=0; poll<5; poll++)); do
+        reply=$(psql_db -qAt -c "select case
+          when status_code=401 and position('Нужно войти' in coalesce(content,''))>0 then 'ready'
+          else coalesce(status_code::text,'сетевая ошибка') end
+          from net._http_response where id=$rid" 2>/dev/null || true)
+        [ "$reply" = ready ] && return 0
+        [ -z "$reply" ] || { last="$reply"; break; }
+        sleep 1
+      done
+    else
+      last="pg_net не принял запрос"
+    fi
+    sleep 2
+  done
+  warn "Edge API (${2:-gateway}) не готов: $last"
+  return 1
 }
 wait_db() {  # база принимает запросы (образ Supabase после первого старта ещё раз перезапускает Postgres)
   local t=0 ok=0
