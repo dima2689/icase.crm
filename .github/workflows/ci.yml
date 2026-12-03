@@ -99,6 +99,8 @@ jobs:
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
       - name: Фото каталога и оплата заказов на тестовой базе
         run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/site-media.sql
+      - name: Подписанный заказ WooCommerce через Edge API до бэкапа
+        run: tests/ci-run.sh woo-before python3 tests/woo-order-roundtrip.py before
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
@@ -112,6 +114,8 @@ jobs:
           tests/ci-run.sh compare2 db/tests/compare.sh
           tests/ci-run.sh health deploy/healthcheck.sh --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
+      - name: После восстановления повтор и отмена заказа WooCommerce
+        run: tests/ci-run.sh woo-after python3 tests/woo-order-roundtrip.py after
       - name: Повторная выкладка поверх (идемпотентность)
         run: ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci && tests/ci-run.sh compare3 db/tests/compare.sh
       - name: Логи при ошибке
