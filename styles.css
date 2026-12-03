@@ -1607,7 +1607,7 @@ html[data-workflows]{
   --f-display:Montserrat,system-ui,sans-serif;--f-body:Inter,system-ui,sans-serif;
   overflow-x:hidden;font-variant-numeric:tabular-nums
 }
-html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:tabular-nums}
+html[data-workflows] body{font:400 14px/1.45 var(--f-body);font-variant-numeric:tabular-nums}
 [data-workflows] :is(button,.btn,.nav,h1,h2,h3,summary){font-family:var(--f-display)}
 [data-workflows] h1{font-size:22px;font-weight:700}
 [data-workflows] :is(h2,.card-h h2,.pos-favorites h2){font-size:16px;font-weight:600}
@@ -1620,8 +1620,8 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
 [data-workflows] :is(.pill.warn,.stock-qty.warn,.chip.warn){background:#FFFBEB;color:#92400E;border-color:#FDE68A}
 [data-workflows] :is(.pill.bad,.stock-qty.bad){background:#FEF2F2;color:#991B1B;border-color:#FECACA}
 [data-workflows] :is(.pill.mute,.pill.neutral){background:#F1F5F9;color:#475569;border-color:#CBD5E1}
-[data-workflows] :is(.btn.pri,.pos-payment-buttons .pos-cash,.pos-payment-buttons .pos-noncash){background:#2563EB;color:white;border-color:#2563EB}
-[data-workflows] .btn.pri:hover:not(:disabled){background:#1D4ED8;border-color:#1D4ED8}
+[data-workflows] :is(.btn.pri,.pos-payment-buttons .pos-cash,.pos-payment-buttons .pos-noncash){background:var(--olive);color:white;border-color:var(--olive)}
+[data-workflows] .btn.pri:hover:not(:disabled){background:var(--olive-d);border-color:var(--olive-d)}
 [data-workflows] :is(.tabs,.chips){display:flex;flex-flow:row nowrap;overflow-x:auto;max-width:100%;min-width:0;scrollbar-width:none;gap:8px}
 [data-workflows] :is(.tabs,.chips)>*{flex:none;white-space:nowrap}
 [data-workflows] :is(.tabs,.chips)::-webkit-scrollbar{display:none}
@@ -1667,7 +1667,7 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
   [data-workflows] h1{font-size:20px}
   [data-workflows] .pos-checkout{grid-template-columns:minmax(0,1fr)}
   [data-workflows] .pos-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
-  [data-workflows] .pos-steps [aria-pressed=true]{color:white;background:#2563EB;border-color:#2563EB}
+  [data-workflows] .pos-steps [aria-pressed=true]{color:white;background:var(--olive);border-color:var(--olive)}
   [data-workflows] .pos-checkout:not([data-step=catalog])>.pos-catalog,[data-workflows] .pos-checkout:not([data-step=cart])>.cartcard,[data-workflows] .pos-checkout:not([data-step=pay])>.settlement,[data-workflows] .pos-checkout+.paybar{display:none}
   [data-workflows] .pos-checkout .cl-top{flex-wrap:wrap}
   [data-workflows] .pos-checkout .pos-line-actions{margin-left:auto}
