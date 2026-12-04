@@ -90,8 +90,10 @@ jobs:
         run: |
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_collector.sql
-      - name: Создание точки и общего склада
-        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
+      - name: Торговые точки и склады кассы
+        run: |
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_warehouse.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |

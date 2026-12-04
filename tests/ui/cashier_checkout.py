@@ -169,6 +169,58 @@ def pilot_mobile(page):
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"400\s*₽"))
 
 
+def warehouse_checkout(page):
+    page.evaluate("""() => {
+        App.S.shifts.push({id:"shift", pointId:"point", status:"open", openedAt:new Date().toISOString()});
+        App.S.warehouses.push({id:"foreign", pointId:"another-point", name:"Чужой склад"},
+                             {id:"second", pointId:"point", name:"Другой склад точки"});
+        App.testSales = [];
+        App.api = {rpc: async (name, args) => {App.testSales.push({name, args}); return "sale";}};
+        App.reload = async () => {};
+        App.render();
+    }""")
+    query = page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    if page.viewport_size["width"] <= 960:
+        page.locator("#pos-step-pay").click()
+    pay = page.locator("#pos-panel-pay")
+    card = pay.get_by_role("button", name="Карта / СБП")
+    dialog = page.get_by_role("dialog")
+    notice = page.get_by_text("Для точки нужен действующий склад кассы.", exact=False)
+    expect(card).to_be_enabled()
+
+    for change in ('App.S.warehouses[0].active = false', 'App.S.points[0].cashWh = "foreign"',
+                   'App.S.points[0].cashWh = null'):
+        page.evaluate(f"{change}; App.render()")
+        expect(notice).to_be_visible(timeout=2000)
+        expect(card).to_be_disabled()
+        expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+        page.keyboard.press("F9")
+        expect(dialog).to_be_hidden()
+
+    page.evaluate('App.S.warehouses[0].active = true; App.S.points[0].cashWh = "wh"; App.render()')
+    card.click()
+    dialog.get_by_role("button", name="Карта", exact=True).click()
+    page.evaluate('App.S.points[0].cashWh = "second"; App.render()')
+    dialog.get_by_role("button", name="Провести продажу").click()
+    expect(dialog).to_be_hidden(timeout=2000)
+    expect(page.locator("#toast")).to_contain_text("Откройте оплату заново")
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+    assert page.evaluate("App.testSales.length") == 0
+
+    page.evaluate('App.S.points[0].cashWh = "wh"; App.render()')
+    card.click()
+    dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.get_by_role("button", name="Провести продажу").click()
+    expect(dialog).to_be_hidden()
+    call, = page.evaluate("App.testSales")
+    assert call["name"] == "create_pos_sale"
+    assert call["args"]["p_point"] == "point"
+    assert call["args"]["p"]["p_wh"] == "wh"
+    assert call["args"]["p"]["p_payments"] == [{"method": "card", "amount": 990}]
+
+
 def parked_checkout(page):
     catalog, cart, pay = (page.locator("#pos-panel-" + key) for key in ("catalog", "cart", "pay"))
     query=page.locator("#posQ")
@@ -289,6 +341,14 @@ def main():
             assert not errors,errors
             ctx.close()
             print(f"{width}px held receipts: OK",flush=True)
+        for width in (390,1440):
+            ctx=browser.new_context(viewport={"width":width,"height":900},service_workers="block")
+            ctx.route("**/*",fixture)
+            page=ctx.new_page()
+            page.goto(ORIGIN+"/#pos")
+            warehouse_checkout(page)
+            ctx.close()
+            print(f"{width}px warehouse guard: OK",flush=True)
         if os.getenv("CASHIER_VISUAL_OUTPUT"): capture_reference(browser,os.environ["CASHIER_VISUAL_OUTPUT"])
         browser.close()
 
