@@ -43,13 +43,19 @@ ACT.saveSettings=(_,btn)=>run(btn,async()=>{
 });
 
 /* ---------- точки и склады ---------- */
+const sharedPointWarehouse=p=>Boolean(p.cashWh&&p.cashWh===p.serviceWh);
+
 function points(){
   const ed=App.can("settings");
   const pts=App.points(true);
   return `<section class="card"><div class="card-h"><h2>Торговые точки</h2>${ed?'<button class="btn pri sm" data-act="pointForm">+ Точка</button>':""}</div>
-  <p class="muted">У каждой точки своя касса и смены. Склад кассы — откуда продаём на этой точке, склад сервиса — откуда берём запчасти.</p>
-  <div class="tbl-wrap"><table><thead><tr><th>Точка</th><th>Адрес</th><th>Склад кассы</th><th>Склад сервиса</th><th>Смена</th><th>Сотрудников</th></tr></thead><tbody>
-  ${pts.map(p=>{const sh=App.openShift(p.id);return `<tr class="rowlink" data-act="pointForm" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.active===false?' <span class="pill mute">закрыта</span>':""}${p.patentNo?`<span class="sub">патент ${esc(p.patentNo)}</span>`:""}</td><td>${esc(p.address)}</td><td>${esc(App.whName(p.cashWh))}</td><td>${esc(App.whName(p.serviceWh))}</td><td>${sh?'<span class="pill ok">'+esc(sh.num)+'</span>':'<span class="pill mute">закрыта</span>'}</td><td class="n">${S.staff.filter(s=>s.pointId===p.id).length}</td></tr>`}).join("")||'<tr><td colspan="6" class="empty">Точек нет. Добавьте первую</td></tr>'}
+  <div class="tbl-wrap"><table><thead><tr><th>Точка</th><th>Адрес</th><th>Склад точки</th><th>Смена</th><th>Сотрудников</th></tr></thead><tbody>
+  ${pts.map(p=>{
+    const sh=App.openShift(p.id);
+    const warehouses=sharedPointWarehouse(p)?esc(App.whName(p.cashWh)):
+      `Касса: ${esc(App.whName(p.cashWh))}<span class="sub">Сервис: ${esc(App.whName(p.serviceWh))}</span>`;
+    return `<tr class="rowlink" data-act="pointForm" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.active===false?' <span class="pill mute">закрыта</span>':""}${p.patentNo?`<span class="sub">патент ${esc(p.patentNo)}</span>`:""}</td><td>${esc(p.address)}</td><td>${warehouses}</td><td>${sh?'<span class="pill ok">'+esc(sh.num)+'</span>':'<span class="pill mute">закрыта</span>'}</td><td class="n">${S.staff.filter(s=>s.pointId===p.id).length}</td></tr>`;
+  }).join("")||'<tr><td colspan="5" class="empty">Точек нет. Добавьте первую</td></tr>'}
   </tbody></table></div></section>
   <section class="card"><div class="card-h"><h2>Склады</h2>${ed?'<button class="btn pri sm" data-act="whForm">+ Склад</button>':""}</div>
   <div class="tbl-wrap"><table><thead><tr><th>Склад</th><th>Точка</th><th>Тип</th><th class="n">Позиций</th><th class="n">Штук</th><th>Статус</th></tr></thead><tbody>
@@ -59,30 +65,51 @@ function points(){
 ACT.pointForm=id=>{
   if(!App.can("settings"))return;
   const p=id?App.byId("points",id):{active:true};
-  const whs=[["","— не выбран —"],...App.whs().map(w=>[w.id,w.name+(w.pointId&&w.pointId!==id?" ("+App.pointName(w.pointId)+")":"")])];
+  if(!p)return;
+  let warehouseFields='<p class="muted full">Касса и сервис будут использовать один склад с названием точки.</p>';
+  if(id){
+    const whs=App.whs(true).filter(w=>w.active!==false||w.id===p.cashWh||w.id===p.serviceWh)
+      .map(w=>[w.id,w.name+(w.pointId&&w.pointId!==id?" ("+App.pointName(w.pointId)+")":"")]);
+    const optionsFor=(current,options)=>current&&!options.some(([key])=>key===current)?
+      [...options,[current,"Текущий склад (данные не загружены)"]]:options;
+    if(sharedPointWarehouse(p)){
+      warehouseFields=App.fld("ptSharedWh","Склад точки",App.sel("ptSharedWh",optionsFor(p.cashWh,whs),p.cashWh));
+    }else{
+      const optional=[["","— не выбран —"],...whs];
+      warehouseFields=App.fld("ptCash","Склад кассы",App.sel("ptCash",optionsFor(p.cashWh,optional),p.cashWh||""))+
+        App.fld("ptSrv","Склад сервиса",App.sel("ptSrv",optionsFor(p.serviceWh,optional),p.serviceWh||""));
+    }
+  }
   App.openModal(App.head(id?"Точка "+esc(p.name):"Новая точка")+`<div class="form">
     ${App.fld("ptName","Название",App.inp("ptName",p.name,"text","iCase ТЦ «Октябрь»"))}${App.fld("ptPhone","Телефон",App.inp("ptPhone",p.phone,"tel"))}
     ${App.fld("ptAddr","Адрес",App.inp("ptAddr",p.address),"full")}
     ${App.fld("ptPatent","Номер патента (ПСН)",App.inp("ptPatent",p.patentNo))}${App.fld("ptEvo","Магазин в Эвоторе (ID)",App.inp("ptEvo",p.evotorStoreId,"text","понадобится для чеков"))}
-    ${id?App.fld("ptCash","Склад кассы",App.sel("ptCash",whs,p.cashWh||""))+App.fld("ptSrv","Склад сервиса",App.sel("ptSrv",whs,p.serviceWh||"")):`<div class="fld full">${App.chk("ptMkWh","Создать склады «Зал» и «Сервис» для этой точки",true)}</div>`}
+    ${warehouseFields}
     <div class="fld">${App.chk("ptAct","Работает",p.active!==false)}</div>
   </div><div class="acts"><button class="btn pri" data-act="pointSave" data-id="${esc(id||"")}">Сохранить</button></div>`);
 };
 ACT.pointSave=(id,btn)=>run(btn,async()=>{
-  const V=App.val;if(!V("ptName"))return App.toast("Укажите название");
-  const data={name:V("ptName"),phone:V("ptPhone")||null,address:V("ptAddr")||null,patent_no:V("ptPatent")||null,evotor_store_id:V("ptEvo")||null,is_active:App.checked("ptAct")};
-  if(id){data.cash_wh=V("ptCash")||null;data.service_wh=V("ptSrv")||null;
-    if(!data.is_active&&App.openShift(id))return App.toast("На точке открыта смена. Закройте её перед закрытием точки");
-    await App.api.update("points",id,data)}
-  else{
-    const p=await App.api.insert("points",data);
-    if(App.checked("ptMkWh")){
-      const hall=await App.api.insert("warehouses",{name:data.name+" · зал",kind:"Торговый зал",point_id:p.id});
-      const srv=await App.api.insert("warehouses",{name:data.name+" · сервис",kind:"Сервис",point_id:p.id});
-      await App.api.update("points",p.id,{cash_wh:hall.id,service_wh:srv.id});
-    }
+  const V=App.val,name=V("ptName");
+  if(!name)return App.toast("Укажите название");
+  const data={name,phone:V("ptPhone")||null,address:V("ptAddr")||null,patent_no:V("ptPatent")||null,evotor_store_id:V("ptEvo")||null,is_active:App.checked("ptAct")};
+  if(!id){
+    const pointId=btn.dataset.pointId||=crypto.randomUUID();
+    const created=await App.api.rpc("create_point_with_warehouse",{
+      p_id:pointId,p_name:data.name,p_address:data.address,p_phone:data.phone,
+      p_patent_no:data.patent_no,p_evotor_store_id:data.evotor_store_id,p_is_active:data.is_active
+    },["points","warehouses","audit_log"]);
+    if(btn.isConnected)App.closeModal();
+    App.toast(created?"Точка и склад созданы":"Точка уже создана. Проверьте её настройки");
+    return;
   }
-  await App.api.audit(id?"Точка изменена":"Новая точка",data.name,"");App.closeModal();App.toast("Сохранено");
+  const warehouse=V("ptSharedWh");
+  data.cash_wh=warehouse||V("ptCash")||null;
+  data.service_wh=warehouse||V("ptSrv")||null;
+  if(!data.is_active&&App.openShift(id))return App.toast("На точке открыта смена. Закройте её перед закрытием точки");
+  await App.api.update("points",id,data);
+  await App.api.audit("Точка изменена",data.name,"");
+  if(btn.isConnected)App.closeModal();
+  App.toast("Сохранено");
 });
 ACT.whForm=id=>{
   if(!App.can("settings"))return;

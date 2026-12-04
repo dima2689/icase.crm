@@ -36,6 +36,23 @@ ok((await r("nope", { headers: K })).status === 404, "неизвестный м�
 await r("catalog", { headers: K }); ok(calls.at(-1)![0] === "bot_catalog", "каталог");
 ok((await r("product?id=1", { headers: K })).status === 400, "карточка: плохой id — 400");
 const U = "11111111-2222-3333-4444-555555555555";
+const sourceAt = new Date(Date.now() - 3_600_000).toISOString();
+const variant = { model: "iPhone 17 Pro", memory: "256 ГБ", variant: "eSIM", cost: 80000,
+  offers: [{ shop: "Магазин", price: 99000, eligible: true, inStock: true, checkedAt: sourceAt,
+    url: "https://example.test/not-stored", extra: "не сохраняем" }] };
+const market = (snapshot: unknown, headers: HeadersInit = K) =>
+  r("market-prices", { method: "POST", headers, body: JSON.stringify(snapshot) });
+const snapshot = { sourceAt, failedSources: 1, variants: [variant] };
+ok((await market(snapshot, {})).status === 401, "срез цен без ключа — 401");
+ok((await market({ ...snapshot, sourceAt: "не дата" })).status === 400, "срез цен с плохой датой — 400");
+ok((await market({ ...snapshot, variants: [null] })).status === 400, "невалидный вариант — 400");
+ok((await market({ ...snapshot, variants: [variant], badData: "x".repeat(4 * 1024 * 1024) })).status === 413, "лимит размера без Content-Length — 413");
+ok((await market(snapshot)).status === 200, "бот может передать срез");
+const [marketRpc, marketArgs] = calls.at(-1)!;
+const sanitized = marketArgs.p_variants[0];
+ok(marketRpc === "bot_market_prices_publish" && sanitized.offers[0].price === 99000 &&
+  !("cost" in sanitized) && !("url" in sanitized.offers[0]) && !("extra" in sanitized.offers[0]),
+  "приём цен сохраняет только разрешённые поля");
 await r("product", { method: "POST", headers: K, body: JSON.stringify({ id: U, expect: "t", fields: { price: 990, cost: 1, name: "X" }, actor: "Дима" }) });
 ok(calls.at(-1)![0] === "bot_product_update" && !("cost" in calls.at(-1)![1].p_fields) && calls.at(-1)![1].p_fields.price === "990", "правка карточки: только название, описание, цена");
 ok((await r("sales?from=2026-1-1", { headers: K })).status === 400, "продажи: плохая дата — 400");

@@ -98,25 +98,87 @@ function posCheck(){
 
 /* отложенные чеки: хранятся в этом браузере, по точке */
 const parkKey=()=>"icase_parked_"+((App.point()||{}).id||"");
-const parked=()=>{try{return JSON.parse(localStorage.getItem(parkKey())||"[]")}catch(e){return []}};
+const parked=()=>{try{const list=JSON.parse(localStorage.getItem(parkKey())||"[]");return Array.isArray(list)?list:[]}catch(e){return []}};
 const parkSave=l=>{try{localStorage.setItem(parkKey(),JSON.stringify(l));return true}catch(e){App.toast("Не удалось сохранить отложенный чек в браузере");return false}};
-function parkedHtml(){const l=parked();if(!l.length)return "";
+function pilotParkedHtml(){const l=parked();if(!l.length)return "";
   return `<div class="parked"><span class="muted">Отложены:</span>${l.map(x=>`<span class="chip"><button type="button" class="linklike" data-act="posResume" data-id="${esc(x.id)}" title="Вернуть в кассу">${esc(x.name||x.phone||"чек")} · ${money(x.total)} · ${App.tm?App.tm(x.at):new Date(x.at).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}</button><button type="button" class="linklike" data-act="posParkDel" data-id="${esc(x.id)}" aria-label="Удалить отложенный чек">×</button></span>`).join("")}</div>`}
-ACT.posPark=()=>{if(!P.cart.length)return;const l=parked();
-  l.unshift({id:String(Date.now()),at:Date.now(),by:App.me.id,name:P.name,phone:P.phone,total:posTotals().total,state:JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct}))});
-  if(!parkSave(l))return false;
-  ACT.posClear();App.toast("Чек отложен — вернуть можно кнопкой в блоке «Чек»");setTimeout(()=>{const q=document.getElementById("posQ");if(q)q.focus()},0);return true};
-ACT.posResume=id=>{const l=parked(),x=l.find(y=>y.id===id);if(!x)return;
-  if(P.cart.length&&!ACT.posPark())return;
-  const rest=parked().filter(y=>y.id!==id);if(!parkSave(rest))return;
+function parkSnapshot(){
+  const at=Date.now();
+  const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct}));
+  return {id:App.uid("park"),at,by:App.me.id,name:P.name,phone:P.phone,total:posTotals().total,state};
+}
+function parkedHtml(){
+  const l=parked(),notice=App.ui.posParkNotice;
+  if(!l.length&&notice?.scope!==parkKey())return "";
+  return `<div class="pos-drafts">
+    ${notice?.scope===parkKey()?`<p class="pos-draft-note" role="status">${esc(notice.text)}</p>`:""}
+    ${l.length?`<h3>Отложенные чеки <span>${l.length}</span></h3><ul aria-label="Отложенные чеки">${l.map(x=>`<li>
+      <button type="button" class="pos-draft-restore" data-act="posAskResume" data-id="${esc(x.id)}">
+        <span><b>${esc(x.name||x.phone||"Без клиента")}</b><small>Вернуть · ${App.tm?App.tm(x.at):new Date(x.at).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}</small></span><strong>${money(x.total)}</strong>
+      </button>
+      <button type="button" class="btn ghost danger pos-draft-delete" data-act="posAskParkDel" data-id="${esc(x.id)}" aria-label="Удалить отложенный чек">${App.ico("x","sm")}</button>
+    </li>`).join("")}</ul>`:""}
+  </div>`;
+}
+ACT.posPark=()=>{
+  if(!P.cart.length)return;
+  if(!parkSave([parkSnapshot(),...parked()]))return false;
+  ACT.posClear();App.toast("Чек отложен. Его можно вернуть в разделе «Чек»");
+  requestAnimationFrame(()=>{if(App.ui.view==="pos")$("#posQ")?.focus({preventScroll:true})});
+  return true;
+};
+ACT.posAskResume=id=>{
+  if(!parked().some(x=>x.id===id))return;
+  if(!P.cart.length){ACT.posResume(id);return}
+  const scope=parkKey();
+  App.openModal(App.head("Вернуть отложенный чек?")+`<p>Текущий чек останется в списке отложенных.</p>
+    <div class="acts"><button type="button" class="btn" id="posResumeCancel" data-act="close">Отмена</button>
+    <button type="button" class="btn pri" data-act="posConfirmResume" data-id="${esc(id)}" data-scope="${esc(scope)}">Вернуть чек</button></div>`);
+  $("#posResumeCancel")?.focus();
+};
+ACT.posConfirmResume=(id,button)=>{
+  if(button?.dataset.scope!==parkKey()){App.closeModal();return App.toast("Точка изменилась. Выберите чек заново")}
+  if(ACT.posResume(id))App.closeModal();
+};
+ACT.posResume=id=>{
+  const l=parked(),x=l.find(y=>y.id===id);
+  if(!x||!Array.isArray(x.state?.cart))return false;
+  const rest=l.filter(y=>y.id!==id);
+  if(P.cart.length)rest.unshift(parkSnapshot());
   const st=x.state;let lost=0;
   st.cart=st.cart.filter(i=>{if(i.unitId){const u=App.byId("units",i.unitId);if(!u||u.status!=="in_stock"){lost++;return false}}if(i.productId&&!App.byId("products",i.productId)){lost++;return false}return true});
-  Object.assign(P,st);App.schedule();App.toast(lost?"Чек возвращён, но "+lost+" поз. уже нет в наличии — убраны":"Чек возвращён в кассу")};
+  if(!parkSave(rest))return false;
+  Object.assign(P,st);App.ui.posCustQ="";
+  const message=lost?"Чек восстановлен частично: отсутствующих позиций — "+lost+". Проверьте сумму.":"";
+  App.ui.posParkNotice=message?{scope:parkKey(),text:message}:null;
+  if(!App.workflowPilot?.())App.ui.posStep="cart";
+  App.schedule();App.toast(message||"Чек возвращён в кассу");
+  if(!App.workflowPilot?.())requestAnimationFrame(()=>{if(App.ui.view==="pos")$("#pos-panel-cart")?.focus({preventScroll:true})});
+  return true;
+};
+ACT.posAskParkDel=id=>{
+  if(!parked().some(x=>x.id===id))return;
+  const scope=parkKey();
+  App.openModal(App.head("Удалить отложенный чек?")+`<p>Текущий чек не изменится.</p>
+    <div class="acts"><button type="button" class="btn" id="posDeleteCancel" data-act="close">Отмена</button>
+    <button type="button" class="btn danger" data-act="posConfirmParkDel" data-id="${esc(id)}" data-scope="${esc(scope)}">Удалить чек</button></div>`);
+  $("#posDeleteCancel")?.focus();
+};
+ACT.posConfirmParkDel=(id,button)=>{
+  if(button?.dataset.scope!==parkKey()){App.closeModal();return App.toast("Точка изменилась. Выберите чек заново")}
+  if(!parkSave(parked().filter(y=>y.id!==id)))return;
+  App.closeModal();App.schedule();
+  requestAnimationFrame(()=>{if(App.ui.view==="pos")($("#pos-panel-cart [data-act=posAskResume]")||$("#pos-panel-cart"))?.focus({preventScroll:true})});
+};
 /* F2 — поиск, F4 — отложить чек, F8 — наличные, F9 — карта / СБП */
 document.addEventListener("keydown",e=>{
   if(App.ui.view!=="pos"||!["F2","F4","F8","F9"].includes(e.key)||!$("#scrim").hidden||document.querySelector(".camscrim"))return;
   e.preventDefault();
-  if(e.key==="F2")$("#posQ")?.focus();
+  if(e.key==="F2"){
+    const q=$("#posQ");
+    if(q&&!q.getClientRects().length)ACT.posStep("catalog");
+    $("#posQ")?.focus();
+  }
   if(e.key==="F4")ACT.posPark();
   if(e.key==="F8")ACT.posPay("cash");
   if(e.key==="F9")ACT.posPay("noncash");
@@ -149,7 +211,7 @@ function posQuickPick(products){
 TITLES.pos="Касса";
 VIEWS.pos={
   ownSearch:true,
-  actions(){const sh=App.openShift();return sh?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
+  actions(){const sh=App.openShift();return sh||(!App.workflowPilot?.()&&!App.can("shift"))?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
   render(){
     const sh=App.openShift(),wh=posWh(),t=posTotals(),c=App.findCustomerByPhone(P.phone);
     const st=App.settings();
@@ -162,6 +224,9 @@ VIEWS.pos={
 
     const pilot=App.workflowPilot?.();
     const step=App.ui.posStep||"catalog";
+    const shiftBlocksPayment=!pilot&&!sh&&st.requireShift;
+    const parkedCount=pilot?0:parked().length;
+    const steps=[["catalog","Каталог"],["cart","Чек"+(nPos?" · "+nPos:"")],["pay","Расчёт"]];
     const clientPanel=`<div class="posclient">
           <div class="pos-customer-search">${posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Поиск клиента",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
           ${App.inp("posPhone",P.phone,"tel","Телефон клиента",'data-pos="phone" aria-label="Телефон клиента" autocomplete="off"')}
@@ -173,12 +238,13 @@ VIEWS.pos={
           ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&o.pointId===App.point()?.id).map(o=>`<button class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
           ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===App.point()?.id).map(r=>`<button class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}`:""}
         </div>`;
-    return `${sh?"":shiftBar}
-    ${pilot?`<nav class="pos-steps" aria-label="Шаги продажи">${[["catalog","Каталог"],["cart","Чек · "+nPos],["pay","Расчёт"]].map(([key,title])=>`<button class="btn" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}</button>`).join("")}</nav>`:""}
-    <div class="pos pos-checkout" data-step="${step}">
-      <section class="pos-catalog" aria-label="Товары и услуги">
+    return `${sh?"":shiftBlocksPayment?'<div class="pos-shift-notice"><b>Смена закрыта.</b> Чек можно собрать.</div>':shiftBar}
+    <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}${key==="cart"&&parkedCount?`<small>Отложено: ${parkedCount}</small>`:""}</button>`).join("")}</nav>
+    <div class="pos pos-checkout${pilot?"":" pos-checkout-standard"}" data-step="${step}">
+      <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
+        ${pilot?"":`<div class="pos-panel-head"><h2>Каталог</h2><span>${inStock.length} в наличии</span></div>`}
         <div class="pos-search">
-          <div class="pos-search-field">${posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${pilot?"Товар, IMEI, заказ, телефон":"Штрихкод, IMEI, название"}" value="${esc(App.ui.posSearch||"")}" aria-label="Товар или сканер" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>
+          <div class="pos-search-field">${posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${pilot?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>
           <button type="button" class="btn pos-custom" data-act="posCustom">+ Своя услуга</button>
           <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI">${posScanIcon}</button>
         </div>
@@ -195,10 +261,9 @@ VIEWS.pos={
         </div>
 
       </section>
-      <section class="card cartcard ${P.cart.length?"":"is-empty"}" aria-label="Чек">
-        <div class="card-h"><h2>Чек</h2><span class="row-f">${P.cart.length?'<button class="btn sm ghost" data-act="posPark" title="Отложить чек (F4)">Отложить</button><button class="btn sm ghost danger" data-act="posClear" aria-label="Очистить чек" title="Очистить чек">'+App.ico("x","sm")+'</button>':""}</span></div>
-        ${pilot?"":clientPanel}
-        ${parkedHtml()}
+      <section class="card cartcard ${P.cart.length?"":"is-empty"}" id="pos-panel-cart" aria-label="Чек" tabindex="-1">
+        <div class="card-h"><h2>Чек</h2><span class="row-f">${P.cart.length?`<button class="btn sm ghost" data-act="posPark" title="Отложить чек (F4)">Отложить</button><button class="btn sm ghost danger" data-act="${pilot?"posClear":"posAskClear"}" aria-label="Очистить чек" title="Очистить чек">${App.ico("x","sm")}</button>`:""}</span></div>
+        ${pilot?pilotParkedHtml():parkedHtml()}
         <div class="clist">
         ${P.cart.length?P.cart.map((i,k)=>{const p=App.byId("products",i.productId);const below=p&&num(i.price)-num(i.disc)/Math.max(1,num(i.qty))<num(i.unitId?i.cost:p.cost);
           return `<div class="cline ${num(i.price)>0?"":"noprice"}"><div class="cl-top">
@@ -213,7 +278,13 @@ VIEWS.pos={
             <label>Скидка, ₽<input type="number" min="0" value="${num(i.disc)||""}" data-cart="${k}" data-f="disc" id="cd${k}" placeholder="0"></label></div>
           </details><b class="pos-line-total">${money(num(i.qty)*num(i.price)-num(i.disc))}</b></div></div>`}).join(""):'<div class="empty">Чек пуст</div>'}
         </div>
-        ${pilot?`</section><section class="card settlement" aria-label="Клиент и расчёт"><h2>Клиент и расчёт</h2>${clientPanel}`: ""}
+        ${pilot?"":`<div class="pos-cart-next">
+          ${nPos?`<span>Итого <b>${money(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
+        </div>`}
+      </section>
+      <section class="card settlement" id="pos-panel-pay" aria-label="Клиент и расчёт" tabindex="-1">
+        <h2>Клиент и расчёт</h2>
+        ${clientPanel}
         <div class="pos-payment">
                 <details class="more" id="posMore" ${P.discPct||P.discSum||P.tiDev||P.tiImei||P.tiAmt?"open":""}><summary>Скидка на чек и trade-in</summary>
           <div class="form">
@@ -225,15 +296,18 @@ VIEWS.pos={
           </div></details>
         ${t.disc||num(P.tiAmt)?`<div class="sumlines"><span>Товары</span><span>${money(t.sub)}</span>${t.disc?`<span>Скидка</span><span>−${money(t.disc)}</span>`:""}${num(P.tiAmt)?`<span>Trade-in</span><span>−${money(P.tiAmt)}</span>`:""}</div>`:""}
         <div class="pos-total-row"><span>Итого к оплате</span><b id="posTotal">${money(t.total)}</b><small>${App.nw(nPos,"товар","товара","товаров")}</small></div>
-        <div class="pos-payment-buttons">
+        ${shiftBlocksPayment?`<div class="pos-shift-block">
+          <div><strong>Оплата после открытия смены</strong><p>${App.can("shift")?"Позиции и данные клиента останутся в чеке.":"Попросите ответственного открыть смену."}</p></div>
+          ${App.can("shift")?'<button type="button" class="btn pri" data-act="openShiftDlg">Открыть смену</button>':""}
+        </div>`:`<div class="pos-payment-buttons">
           <button class="btn pri pos-cash" data-act="posPay" data-id="cash" ${P.cart.length?"":"disabled"}>Наличные <kbd>F8</kbd></button>
           <button class="btn pri pos-noncash" data-act="posPay" data-id="noncash" ${P.cart.length?"":"disabled"}>Карта / СБП <kbd>F9</kbd></button>
           <button class="btn pos-split" data-act="posPay" data-id="split" ${P.cart.length?"":"disabled"}>Смешанная оплата</button>
-        </div>
+        </div>`}
         </div>
       </section>
     </div>
-    ${P.cart.length?`<div class="paybar"><span class="pb-n">${App.nw(nPos,"товар","товара","товаров")}</span><b>${money(t.total)}</b><button class="btn pri" data-act="posPay">Оплата</button></div>`:""}
+    ${pilot&&P.cart.length?`<div class="paybar"><span class="pb-n">${App.nw(nPos,"товар","товара","товаров")}</span><b>${money(t.total)}</b><button class="btn pri" data-act="posPay">Оплата</button></div>`:""}
     ${pilot?'<details class="shift-tools" id="shiftTools"><summary class="btn">Операции смены и итоги</summary><div>':""}
     ${posToday()}
     ${sh?`<div class="shiftbottom">${shiftBar}<div class="sb-acts"><button class="btn" data-act="cashMove" data-id="in">Внесение</button>${App.can("cashout")?'<button class="btn" data-act="cashMove" data-id="out">Изъятие</button>':""}<button class="btn" data-act="xReport">X-отчёт</button><button class="btn" data-act="closeShift">Закрыть смену</button></div></div>`:""}${pilot?"</div></details>":""}`;
@@ -271,6 +345,7 @@ VIEWS.pos={
         if(empty&&box.querySelector(".pl-grp"))empty.hidden=any;
       };
       const chips=box.querySelectorAll("[data-plg]");
+      if(grp&&![...chips].some(c=>c.dataset.plg===grp))grp=App.ui.plGrp="";
       const syncChips=()=>chips.forEach(c=>{
         const active=c.dataset.plg===grp;
         c.classList.toggle("on",active);
@@ -378,7 +453,7 @@ function posAdd(pid,unit){
 }
 ACT.posAdd=id=>posAdd(id);
 ACT.posListT=()=>{App.ui.posListOpen=!App.ui.posListOpen;App.ui._plFocus=0;App.render()};
-ACT.posPickL=id=>{if(!App.posWide()){App.ui.posListOpen=false;App.render()}posAdd(id)};
+ACT.posPickL=id=>{if(App.workflowPilot?.()&&!App.posWide()){App.ui.posListOpen=false;App.render()}posAdd(id)};
 /* произвольная позиция: услуга или товар, которого нет в справочнике (без списания со склада) */
 const PC={kind:"service"};
 ACT.posCustom=()=>{
@@ -409,14 +484,36 @@ ACT.pcAdd=()=>{
 ACT.posDel=k=>{P.cart.splice(+k,1);App.schedule()};
 ACT.posQty=v=>{const [k,d]=v.split("|"),i=P.cart[+k];if(!i)return;let q=num(i.qty)+ +d;if(q<1)return ACT.posDel(k);
   if(i.productId){const max=App.qtyIn(App.byId("products",i.productId),posWh());if(q>max){App.toast("На складе только "+max);q=max}}i.qty=q;App.schedule()};
-ACT.posClear=()=>{App.ui.posStep="catalog";App.ui.posCustQ="";Object.assign(P,{cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",manualPct:false});App.schedule()};
+ACT.posClear=()=>{App.ui.posStep="catalog";App.ui.posCustQ="";App.ui.posParkNotice=null;Object.assign(P,{cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",manualPct:false});App.schedule()};
+ACT.posAskClear=()=>{
+  if(!P.cart.length)return;
+  App.openModal(App.head("Очистить чек?")+`
+    <p>Позиции, данные покупателя и скидки будут удалены из текущего чека.</p>
+    <div class="acts"><button class="btn" id="posKeepDraft" data-act="close">Оставить чек</button><button class="btn danger" data-act="posClearConfirmed">Очистить</button></div>`);
+  $("#posKeepDraft")?.focus();
+};
+ACT.posClearConfirmed=()=>{
+  App.closeModal();
+  ACT.posClear();
+  requestAnimationFrame(()=>{
+    if(App.ui.view!=="pos")return;
+    $("#main").scrollTop=0;
+    $("#posQ")?.focus();
+  });
+};
 ACT.posQuickService=id=>{
   const svc=App.byId("services",id);
   if(!svc||num(svc.price)<=0)return;
   P.cart.push({line:App.uid("ln"),productId:null,kind:"service",name:svc.name,qty:1,price:num(svc.price),cost:0,disc:0,warranty:0});
   App.schedule();
 };
-ACT.posStep=key=>{App.ui.posStep=key;App.render();$("#main").scrollTop=0};
+ACT.posStep=(key,trigger)=>{
+  if(!["catalog","cart","pay"].includes(key)||App.ui.view!=="pos")return;
+  App.ui.posStep=key;
+  App.render();
+  $("#main").scrollTop=0;
+  if(trigger)$(trigger.closest(".pos-steps")?"#pos-step-"+key:"#pos-panel-"+key)?.focus({preventScroll:true});
+};
 ACT.posCat=id=>{App.ui.posCat=id;App.render()};
 ACT.saleFor=id=>{const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
 

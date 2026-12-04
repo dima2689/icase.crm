@@ -25,7 +25,7 @@ jobs:
         with: { deno-version: v2.x }
       - name: Edge-функции (типы и тесты без сети)
         run: |
-          deno check supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts
+          deno check supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts supabase/functions/market-refresh/index.ts
           deno run supabase/functions/tests/staff_admin_test.ts
           deno run supabase/functions/tests/moysklad_test.ts
           deno run supabase/functions/tests/site_link_test.ts
@@ -36,6 +36,7 @@ jobs:
           deno run supabase/functions/tests/workflow_woo_status_test.ts
           deno run supabase/functions/tests/workflow_web_stock_test.ts
           deno run --allow-env=ICASE_WEB_STOCK_URL,ICASE_WEB_STOCK_SECRET integrations/nextjs/tests/stock_test.ts
+          deno run supabase/functions/tests/market_refresh_test.ts
           deno run supabase/functions/tests/site_provider_test.ts
       - name: Виджет статуса выдачи WooCommerce
         run: |
@@ -56,6 +57,29 @@ jobs:
       - name: Секреты не попали в код
         run: python3 tests/secrets.py
 
+  cashier-browser:
+    name: Касса на телефоне и компьютере
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверить кассу в Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cashier-qa"
+          "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
+          CHROMIUM_BIN="$(command -v google-chrome)" CASHIER_VISUAL_OUTPUT="$RUNNER_TEMP/cashier-screens" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/cashier_checkout.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cashier-interface-screens
+          path: ${{ runner.temp }}/cashier-screens/*.png
+          if-no-files-found: error
+          retention-days: 14
+
   stack:
     name: Чистая установка + бэкап/восстановление
     runs-on: ubuntu-24.04
@@ -74,6 +98,12 @@ jobs:
         run: ICASE_VERSION=ci-${GITHUB_SHA::7} tests/ci-run.sh deploy deploy/deploy.sh --ci
       - name: Схема совпадает с рабочим отпечатком и ожидаемой миграцией пилота
         run: ICASE_EXPECT_PENDING_PILOT=1 tests/ci-run.sh compare db/tests/compare.sh
+      - name: Срез цен конкурентов и права сотрудников
+        run: |
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_collector.sql
+      - name: Создание точки и общего склада
+        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |

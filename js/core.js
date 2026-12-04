@@ -31,6 +31,7 @@ App.CASHOP = {sale:"Продажа", refund:"Возврат", repair:"Оплат
 App.ROLES = {owner:"Владелец", manager:"Управляющий", seller:"Продавец", master:"Мастер", storekeeper:"Кладовщик"};
 const PERMS = {
   sale:["owner","manager","seller"], ret:["owner","manager","seller"], shift:["owner","manager","seller"],
+  marketPrices:["owner","manager","seller","storekeeper"],
   cashout:["owner","manager"], belowCost:["owner","manager"],
   repair:["owner","manager","seller","master"], repairWork:["owner","manager","master"],
   stock:["owner","manager","storekeeper"], docPost:["owner","manager","storekeeper"], docCancel:["owner","manager"],

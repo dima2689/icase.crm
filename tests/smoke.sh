@@ -14,7 +14,17 @@ H=(-H "apikey: $ANON" -H "Authorization: Bearer $TOK")
 r=$(curl -fsS "${H[@]}" "$API/rest/v1/staff?select=role"); [[ "$r" == *owner* ]] && ok "владелец видит сотрудников" || bad "staff: $r"
 c=$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -X POST -H "Content-Type: application/json" -d '{}' "$API/rest/v1/rpc/staff_touch"); [[ "$c" == 20* ]] && ok "RPC staff_touch $c" || bad "RPC staff_touch $c"
 r=$(curl -fsS "${H[@]}" "$API/rest/v1/settings?select=shop_name"); [[ "$r" == *iCase* ]] && ok "настройки читаются" || bad "settings: $r"
-r=$(curl -s "${H[@]}" -X POST -H "Content-Type: application/json" -d "{\"name\":\"Smoke-точка-$RANDOM$RANDOM\"}" -H "Prefer: return=representation" "$API/rest/v1/points"); [[ "$r" == *Smoke* ]] && ok "запись (точка) создаётся" || bad "points insert: $r"
+point_id=$(python3 -c 'import uuid; print(uuid.uuid4())')
+point_args=$(printf '{"p_id":"%s","p_name":"Smoke-точка-%s","p_address":null,"p_phone":null,"p_patent_no":null,"p_evotor_store_id":null,"p_is_active":true}' "$point_id" "$point_id")
+point_rpc="$API/rest/v1/rpc/create_point_with_warehouse"
+created=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d "$point_args" "$point_rpc")
+replayed=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d "$point_args" "$point_rpc")
+[[ "$created" == true && "$replayed" == false ]] && ok "RPC создаёт точку и подтверждает повтор" || bad "RPC создания точки: $created/$replayed"
+assigned=$(curl -fsS "${H[@]}" "$API/rest/v1/points?id=eq.$point_id&select=cash_wh,service_wh" |
+  j 'd[0]["cash_wh"] if len(d) == 1 and d[0]["cash_wh"] == d[0]["service_wh"] else None')
+warehouse=$(curl -fsS "${H[@]}" "$API/rest/v1/warehouses?point_id=eq.$point_id&select=id" |
+  j 'd[0]["id"] if len(d) == 1 else None')
+[[ "$assigned" != None && "$assigned" == "$warehouse" ]] && ok "у точки один склад для кассы и сервиса" || bad "склад точки не совпал"
 
 printf '\xff\xd8\xff\xe0smoke' > /tmp/smoke.jpg
 c=$(curl -s -o /tmp/st.out -w '%{http_code}' "${H[@]}" -H "Content-Type: image/jpeg" --data-binary @/tmp/smoke.jpg "$API/storage/v1/object/repair-photos/smoke/test-$RANDOM$RANDOM.jpg")
