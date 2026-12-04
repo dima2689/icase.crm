@@ -2,15 +2,46 @@
 # Read a restored source copy and write only inside a fresh, offline container.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-if [[ $# != 3 ]]; then
-  printf >&2 'Usage: %s <restored-source-container> <point-uuid> <actor-uuid>\n' "$0"
-  exit 2
+usage() {
+  printf >&2 'Usage: %s --check-source <restored-source-container>\n' "$0"
+  printf >&2 '       %s <restored-source-container> <point-uuid> <actor-uuid>\n' "$0"
+}
+deny_source() { printf >&2 'Rehearsal source refused: %s\n' "$1"; return 3; }
+check_source() {
+  local ref=$1 info id running network networks none ports publish_all label privileged pid inherited mounts type volume dest volume_info users
+  [[ $ref =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || { deny_source 'invalid container reference'; return 3; }
+  info=$(docker container inspect --format '{{.Id}}|{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{len .NetworkSettings.Networks}}|{{if index .NetworkSettings.Networks "none"}}yes{{end}}|{{len .HostConfig.PortBindings}}|{{.HostConfig.PublishAllPorts}}|{{index .Config.Labels "icase.rehearsal"}}|{{.HostConfig.Privileged}}|{{.HostConfig.PidMode}}|{{len .HostConfig.VolumesFrom}}|{{len .Mounts}}|{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{end}}' "$ref") ||
+    { deny_source 'cannot inspect container'; return 3; }
+  IFS='|' read -r id running network networks none ports publish_all label privileged pid inherited mounts type volume dest <<< "$info"
+  if [[ ! $id =~ ^[0-9a-f]{64}$ || $running != true || $network != none || $networks != 1 || $none != yes ||
+        $ports != 0 || $publish_all != false || $label != source || $privileged != false || -n $pid || $inherited != 0 ||
+        $mounts != 1 || $type != volume || ! $volume =~ ^[[:alnum:]][[:alnum:]_.-]*$ ||
+        $dest != /var/lib/postgresql/data ]]; then
+    deny_source 'use a running labelled offline source with one dedicated PostgreSQL data volume'
+    return 3
+  fi
+  volume_info=$(docker volume inspect --format '{{.Driver}}|{{len .Options}}|{{index .Labels "icase.rehearsal"}}' "$volume") ||
+    { deny_source 'cannot inspect source volume'; return 3; }
+  [[ $volume_info == 'local|0|source' ]] ||
+    { deny_source 'source volume must be a separately labelled local volume without driver options'; return 3; }
+  users=$(docker ps --all --quiet --no-trunc --filter "volume=$volume") ||
+    { deny_source 'cannot verify source volume users'; return 3; }
+  [[ $users == "$id" ]] || { deny_source 'source volume is shared with another container'; return 3; }
+  printf '%s\n' "$id"
+}
+
+if [[ $# == 2 && $1 == --check-source ]]; then
+  check_source "$2" >/dev/null || exit 3
+  printf '%s\n' 'Offline rehearsal source topology verified; archive scope and freshness are separate checks.'
+  exit 0
 fi
-source_container=$1
+if [[ $# != 3 ]]; then usage; exit 2; fi
 point=$2
 actor=$3
 uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-[[ $source_container =~ ^[[:alnum:]][[:alnum:]_.-]*$ && $point =~ $uuid && $actor =~ $uuid ]] || exit 2
+[[ $point =~ $uuid && $actor =~ $uuid ]] || exit 2
+# Pin the inspected identity, never a name that could be reused after inspection.
+source_container=$(check_source "$1") || exit 3
 umask 077
 work=$(mktemp -d)
 copy_container=

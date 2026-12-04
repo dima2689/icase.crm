@@ -37,6 +37,12 @@ psql "$TEST_PG_URL" -XAt -v point="$PILOT_STORE_ID" -f prisma/check_pilot_financ
 
 Для проверки сохранённых записей передайте **контейнер восстановленной приватной копии**, не боевой `supabase-db`. Запускайте на отдельном стенде без маршрутов к боевым интеграциям. Для репетиции требуется Docker и образ `postgres:17`.
 
+Источник создаёт ответственный на закрытом стенде: работающий контейнер с `--network none`, без портов и bind-mount, с меткой `icase.rehearsal=source` и выделенным локальным томом PostgreSQL в `/var/lib/postgresql/data`. Том создают отдельно через `docker volume create --label icase.rehearsal=source <имя-нового-тома>`; его нельзя подключать к другим контейнерам, в том числе остановленным. Не маркируйте и не переиспользуйте рабочие тома. Не копируйте рабочую конфигурацию, auth, Vault, хранилище или ключи в этот контейнер; восстановление нужных схем выполняют на закрытом стенде по утверждённому процессу. Метки и сетевые проверки не подтверждают дату или состав архива. Проверка без чтения PostgreSQL:
+
+```sh
+bash prisma/rehearse_pilot_copy.sh --check-source "$RESTORED_SOURCE_CONTAINER"
+```
+
 ```sh
 bash prisma/rehearse_pilot_copy.sh "$RESTORED_SOURCE_CONTAINER" "$PILOT_STORE_ID" "$PILOT_ACTOR_ID"
 ```
