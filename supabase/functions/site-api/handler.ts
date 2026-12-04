@@ -38,18 +38,28 @@ export function normalizeOrder(o: any) {
   if (o && Array.isArray(o.line_items)) return o; // уже формат WooCommerce
   const c = o.customer || {};
   const [first, ...rest] = String(c.name || "").trim().split(/\s+/);
-  const items = (o.items || []).map((i: any, k: number) => ({ id: k + 1, sku: i.sku || "", product_id: 0, quantity: Number(i.qty || i.quantity || 1),
+  const items = (o.items || []).map((i: any, k: number) => ({ id: k + 1, sku: i.sku || "", product_id: 0, quantity: Number(i.qty ?? i.quantity ?? 1),
     total: String(Number(i.price || 0) * Number(i.qty || i.quantity || 1)), name: i.name || i.sku || "Товар" }));
   const total = o.total != null ? Number(o.total) : items.reduce((a: number, i: any) => a + Number(i.total), 0);
   // id заказа на сайте: число или строка; для строки берём устойчивый числовой хэш
   let id = Number(o.id);
   if (!Number.isSafeInteger(id) || id <= 0) { let h = 0; for (const ch of String(o.id || o.number || Date.now())) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740; id = h || Date.now(); }
   return {
-    id, number: String(o.number || o.id || id), status: o.paid ? "processing" : (o.status || "pending"),
+    id, number: String(o.number || o.id || id), status: o.paid === true ? "processing" : (o.status || "pending"),
     billing: { first_name: first || "", last_name: rest.join(" "), phone: c.phone || "", email: c.email || "" },
     shipping: { city: o.city || "", address_1: o.address || "" }, shipping_lines: o.delivery ? [{ method_title: o.delivery }] : [],
     payment_method_title: o.payment || "", customer_note: o.comment || "", total: String(total), line_items: items,
   };
+}
+
+// WooCommerce date_modified_gmt is UTC even when its string has no suffix.
+function wooModifiedAt(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z?$/.test(value)) return null;
+  const utc = value.replace(/Z$/, "");
+  const timestamp = Date.parse(utc + "Z");
+  if (!Number.isFinite(timestamp)) return null;
+  const canonical = new Date(timestamp).toISOString();
+  return canonical.slice(0, 19) === utc ? canonical : null;
 }
 
 export async function handle(req: Request, rpc: Rpc): Promise<Response> {
@@ -160,13 +170,35 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     let order: any;
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }
     if (!order || (!order.id && !order.number)) return json({ error: "В заказе нет id или number" }, 400);
+    if (route === "woo-order" && (!Number.isSafeInteger(Number(order.id)) || Number(order.id) <= 0)) return json({ error: "Нужен ID заказа WooCommerce" },400);
+    const confirmedPayment = route === "order" && order.paid === true
+      || [order.date_paid_gmt, order.date_paid].some((value) =>
+        typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value.trim()) && Number.isFinite(Date.parse(value)));
     if (route === "order") {
+      if (!Array.isArray(order.line_items) && (!Array.isArray(order.items) || order.items.some((i: unknown) => !i || typeof i !== "object"))) {
+        return json({ error: "Нужен список товаров (items)" }, 400);
+      }
       order = normalizeOrder(order);
       if (!order.line_items.length) return json({ error: "В заказе нет товаров (items)" }, 400);
-      if (String(order.billing.phone).replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
+      if (String(order.billing?.phone || "").replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
     }
-    const id = await rpc("site_order_upsert", { p: order });
-    const st = id ? await rpc("site_order_public", { p_num: "С-" + order.number, p_phone4: String(order.billing?.phone || "") }) : null;
+    const terminal = ["cancelled","refunded","failed","trash","checkout-draft"].includes(order.status);
+    // A signed but empty Woo event is not an order. Terminal updates can
+    // release an existing reserve by ID without repeating the original basket.
+    if (!terminal && Array.isArray(order.line_items) && !order.line_items.length) return json({ error: "В заказе нет товаров (line_items)" }, 400);
+    if (!terminal && (!Array.isArray(order.line_items) || order.line_items.some((i: any) => {
+      const q = Number(i?.quantity);
+      return !i || !Number.isSafeInteger(q) || q <= 0;
+    }))) return json({error:"Некорректное количество товара в заказе"},400);
+    // Populate internal fields here, not from caller-provided metadata.
+    const wooEvent = route === "woo-order";
+    const id = await rpc("site_order_upsert", { p: {
+      ...order,
+      icase_payment_confirmed: confirmedPayment,
+      icase_woo_event: wooEvent,
+      icase_source_modified_at: wooEvent ? wooModifiedAt(order.date_modified_gmt) : null,
+    } });
+    const st = id ? await rpc("site_order_public", { p_num: "С-" + (order.number || order.id), p_phone4: String(order.billing?.phone || "") }) : null;
     return json({ ok: true, crm_order: id, num: st ? st.num : null, status: st ? st.status : null });
   }
   return json({ error: "Неизвестный адрес. Доступно: GET catalog, product, categories, order-status, repair-status, repair-quote, feed, provider-lookups, provider-catalog, provider-stock; POST order, woo-order, repair-decide" }, 404);

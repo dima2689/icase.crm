@@ -1,0 +1,33 @@
+# Expected isolated schema delta; the observed production baseline is unchanged.
+# site_order_upsert: payment evidence, delivery lock and Woo source revision.
+-2e8a2f1119
++0b077f55d5
+# Guard the configured reservation warehouse while there are active reserves.
++9983b92e9d
++e7ed821617
++dfa97f7305
+# Release keeps its stable API; internal stock release can skip outbound status.
+-b85beab351
++65ab701f10
++ad516eb37b
++2e53cedc17
+# Private high-water observations (table, ACL, RLS and primary key).
++018f388bfc
++2d29d65d0f
++b052622987
++03669188c3
+# The new gallery compare-and-set RPC and its authenticated-only grant.
++ef2a863d69
++cfdca54ee9
+# Public product bucket and distinct staff read/upload storage policies.
++28b5ad8ac7
++79520ab56c
++43738e413c
+
+# Woo cart edits retain the reserve and guard confirm and complete.
+-edc6fdf11a
++0b3bfc98e9
+-139dede47e
++2738cc5211
+-87418ff79f
++bc9d27eb50

@@ -1925,3 +1925,33 @@ body{font-size:14px;font-weight:400}
 .market-offer-price{text-align:right;font-variant-numeric:tabular-nums}
 .market-offer-price .pill{white-space:normal;justify-self:end}
 @media(max-width:700px){.market-search input{font-size:16px}}
+
+.product-photos{display:grid;gap:8px;margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.product-photos h3,.product-photos p{margin:0}
+.product-photos .photo-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.product-photo-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(126px,100%),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.product-photo-list li{min-width:0;display:grid;gap:5px;border:1px solid var(--line);border-radius:var(--r-control);padding:5px;background:var(--bg)}
+.product-photo-list img,.product-photo-missing{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:white;border-radius:4px}
+.product-photo-missing{display:grid;place-items:center;padding:6px;color:var(--muted)}
+.product-photo-list .photo-label{font-size:12px;padding-inline:3px;color:var(--muted)}
+.product-photo-list .photo-actions{display:flex;flex-wrap:wrap;gap:4px}
+.photo-actions .btn{min-width:34px;min-height:34px;justify-content:center;padding-inline:7px}
+.product-photos [role=status]{min-height:1.35em;font-size:13px;color:var(--muted)}
+.product-photos [role=status].bad{color:var(--bad)}
+@media(max-width:700px){.product-photos .btn{min-height:44px}.photo-actions .btn{min-width:44px}}
+
+.so-inbox{margin-block:0 12px}
+.so-inbox-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.so-inbox h2,.so-inbox p{margin:0}.so-inbox h2{font-size:16px;margin-bottom:4px}
+.so-inbox .row-f,.so-filters{flex-wrap:wrap;gap:6px}
+.so-inbox [role=status],.so-inbox [role=alert]{margin-top:8px}
+.so-search{margin-block:9px 12px}.so-search input{flex:1;min-width:0;width:100%}
+.so-list .sorow,.so-list .cnm{min-width:0}
+.so-list .cnm :is(b,small){overflow-wrap:anywhere}
+.so-list .cpills{display:flex;flex-wrap:wrap;gap:4px}
+.so-list .csum{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.so-inbox .btn,.so-filters .chip{min-height:44px}.so-list .sorow{align-items:flex-start}.so-search input{min-height:44px}}
+
+.so-checklist{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px}
+.so-checklist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.so-checklist li>span:first-child{min-width:0;overflow-wrap:anywhere}

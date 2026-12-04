@@ -1,7 +1,7 @@
 // Edge-функция site-sync: запускается по расписанию (pg_cron, заголовок x-cron-token)
 // или вручную из CRM владельцем/управляющим (кнопка «Выгрузить сейчас»).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
+import { intakeReadiness, linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -31,6 +31,17 @@ Deno.serve(async (req) => {
   let body: any = {};
   try { body = await req.json(); } catch { body = {}; }
   try {
+    if (body && body.intake === true) {
+      const cfg = await rpc("site_config");
+      const { data: settings, error } = await db.from("settings").select("site_warehouses,site_reserve_wh").eq("id", 1).single();
+      if (error || !settings) return json({ error: "Не удалось прочитать настройки приёма" }, 500);
+      const ids = [...new Set([...(settings.site_warehouses || []), settings.site_reserve_wh].filter(Boolean))];
+      const { data: warehouses, error: whError } = ids.length
+        ? await db.from("warehouses").select("id,is_active").in("id", ids)
+        : { data: [], error: null };
+      if (whError) return json({ error: "Не удалось проверить склады для сайта" }, 500);
+      return json(intakeReadiness(cfg, settings, warehouses || []));
+    }
     if (body && body.preview) return json(await preview(rpc, String(body.preview)));
     if (body && body.link) {
       const cfg = await rpc("site_config");

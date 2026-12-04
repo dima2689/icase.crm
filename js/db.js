@@ -94,7 +94,7 @@ const M={
   products:r=>({id:r.id,name:r.name,categoryId:r.category_id||"",brand:r.brand||"",condition:r.condition,sku:r.sku||"",barcode:r.barcode||"",serial:r.serial||"",
     cost:num(r.cost),lastCost:num(r.last_cost),price:num(r.price),oldPrice:r.old_price==null?null:num(r.old_price),minQty:r.min_qty,warrantyMonths:r.warranty_months,batteryHealth:r.battery_health,diagnostics:r.diagnostics||"",
     kit:r.kit||"",trackSerial:!!r.track_serial,attrs:r.attrs||{},catalogId:r.catalog_id||"",model:r.model||"",memory:r.memory||"",color:r.color||"",avitoPrice:r.avito_price==null?"":num(r.avito_price),ownership:r.ownership,onSite:r.on_site,onAvito:r.on_avito,archived:r.is_archived,note:r.description||"",approval:r.approval||"",approvalBy:r.approval_by||"",approvalAt:r.approval_at||"",approvalNote:r.approval_note||"",
-    createdAt:r.created_at,stock:{}}),
+    photos:Array.isArray(r.photos)?r.photos:("photos" in r?[]:undefined),createdAt:r.created_at,stock:{}}),
   sales:r=>({id:r.id,num:r.num,pointId:r.point_id,whId:r.warehouse_id,shiftId:r.shift_id,customerId:r.customer_id,channel:r.channel,subtotal:num(r.subtotal),discount:num(r.discount),
     tradeIn:r.tradein_device?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
     items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
@@ -114,7 +114,7 @@ const M={
   cashops:r=>({id:r.id,shiftId:r.shift_id,pointId:r.point_id,type:r.type,method:r.method,amount:num(r.amount),ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
   staff:r=>({id:r.id,fullName:r.full_name,role:r.role,pointId:r.point_id,phone:r.phone||"",active:r.is_active,email:r.email||"",mustChange:!!r.must_change_password,lastSeen:r.last_seen_at||"",blockedAt:r.blocked_at||""}),
   staffreq:r=>({id:r.id,email:r.email||"",fullName:r.full_name||"",at:r.created_at}),
-  siteorders:r=>({id:r.id,wooId:r.woo_id,num:r.num,status:r.status,wooStatus:r.woo_status||"",customerId:r.customer_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",address:r.address||"",delivery:r.delivery||"",payment:r.payment||"",paid:!!r.paid,total:num(r.total),note:r.note||"",problems:r.problems||"",saleId:r.sale_id||"",createdAt:r.created_at,
+  siteorders:r=>({id:r.id,wooId:r.woo_id,num:r.num,status:r.status,wooStatus:r.woo_status||"",customerId:r.customer_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",address:r.address||"",delivery:r.delivery||"",payment:r.payment||"",paid:!!r.paid,total:num(r.total),note:r.note||"",problems:r.problems||"",wooReview:!!r.woo_review,saleId:r.sale_id||"",createdAt:r.created_at,
     items:(r.items||[]).map(i=>({productId:i.product_id||"",unitId:i.unit_id||"",name:i.name||"",sku:i.sku||"",qty:num(i.qty),price:num(i.price),from:i.from||[],problem:i.problem||""}))}),
   finaccounts:r=>({id:r.id,name:r.name,kind:r.kind,pointId:r.point_id||"",opening:num(r.opening),noncash:!!r.noncash,active:r.is_active!==false,sort:r.sort||0,createdAt:r.created_at}),
   fincats:r=>({id:r.id,name:r.name,kind:r.kind,inPnl:r.in_pnl!==false,active:r.is_active!==false,sort:r.sort||0}),
@@ -224,7 +224,7 @@ const posTransactionData=["settings","shifts","cashops","customers","bonusops","
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
-function reportLoadFailures(){
+function syncLoadBanner(){
   if(failedLoads.size){
     App.banner("Часть данных не загрузилась. ","err");
     const retry=document.createElement("button");
@@ -235,6 +235,17 @@ function reportLoadFailures(){
 }
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
+function claimLoadVersion(col,version){
+  if(loadedVersions.get(col)>version)return false;
+  loadedVersions.set(col,version);
+  return true;
+}
+function publishLoad(col,result,version){
+  if(!claimLoadVersion(col,version))return false;
+  if(result.status==="fulfilled"){S[col]=result.value;failedLoads.delete(col)}
+  else{failedLoads.add(col);console.warn(col,result.reason)}
+  return true;
+}
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
@@ -247,14 +258,8 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   }));
   const pendingCosts=fields.then(()=>loadCosts(reads));
   const res=await Promise.allSettled(reads.values());
-  res.forEach((r,i)=>{
-    const key=cols[i];
-    if(loadedVersions.get(key)>version)return;
-    loadedVersions.set(key,version);
-    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
-    else{failedLoads.add(key);console.warn(key,r.reason)}
-  });
-  reportLoadFailures();
+  res.forEach((r,i)=>publishLoad(cols[i],r,version));
+  syncLoadBanner();
   if(render&&App.posStartup==="search"&&cols.some(col=>posCatalogue.includes(col)))App.schedule();
   const loadedRows={...S};
   const [costs]=await Promise.all([pendingCosts,afterRows?.()]);
@@ -479,6 +484,21 @@ App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:Ap
 /* ---------- запись ---------- */
 const snake=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined));
 App.api = {
+  reloadSiteOrders:async()=>{
+    if(!App.can("sale"))throw new Error("Нет доступа к заказам");
+    const col="siteorders",version=++reloadVersion;
+    let value;
+    try{value=await L.siteorders()}
+    catch(error){
+      // A failed manual refresh keeps the last good list and must not let
+      // an older in-flight read replace it. The Orders screen owns its error.
+      claimLoadVersion(col,version);throw error;
+    }
+    const hadLoadError=failedLoads.has(col);
+    const published=publishLoad(col,{status:"fulfilled",value},version);
+    if(published){App.schedule();if(hadLoadError)syncLoadBanner()}
+    return published;
+  },
   // автозадачи: повторно с тем же auto_key не создаются
   tasksAuto:async rows=>{if(!rows.length)return;await q(sb.from("tasks").upsert(rows,{onConflict:"auto_key",ignoreDuplicates:true}),"tasks");App.refresh("tasks")},
   upsertRule:async row=>{await q(sb.from("pay_rules").upsert(row,{onConflict:"staff_id"}).select(),"pay_rules");App.refresh("pay_rules")},

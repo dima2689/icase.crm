@@ -153,6 +153,55 @@ test("медленный ответ по ценам не перезаписыв�
   assert.equal(f.App.S.products[0].cost,70);
 });
 
+test("ручное обновление и фоновые ответы заказов используют одну версию", async () => {
+  const responses=[];
+  let renders=0;
+  const App={S:{siteorders:[]},num:Number,me:{},can:permission=>permission==="sale",schedule(){renders++},banner(){}};
+  const sb={
+    rpc:async()=>({data:null}),
+    from(table){
+      assert.equal(table,"site_orders");
+      const response=new Promise(resolve=>responses.push(resolve));
+      return {select(){return this},order(){return this},range(){return this},
+        then(resolve,reject){return response.then(resolve,reject)}};
+
+    }
+  };
+  vm.runInNewContext(source,{
+    App,window:{supabase:{createClient:()=>sb}},document:{querySelector:()=>null,getElementById:()=>({})}
+  });
+  const order=(woo_review,woo_status="processing")=>({id:"order",woo_id:425,num:"С-425",total:100,status:"new",items:[],woo_review,woo_status});
+  const older=App.reload(["siteorders"],{render:false});
+  const manual=App.api.reloadSiteOrders();
+  assert.equal(responses.length,2);
+  responses[1]({data:[order(true)]});
+  assert.equal(await manual,true);
+  const reviewed=App.S.siteorders;
+  const renderedAfterManual=renders;
+  assert.equal(reviewed[0].wooReview,true);
+  responses[0]({data:[order(false)]});
+  await older;
+  assert.equal(renders,renderedAfterManual,"фоновый ответ не должен перерисовать рабочий чек");
+  assert.equal(App.S.siteorders,reviewed,"старый фоновый ответ не должен убирать пометку");
+
+  const olderAgain=App.reload(["siteorders"]);
+  const failingManual=App.api.reloadSiteOrders();
+  responses[3]({error:{message:"synthetic network error"}});
+  await assert.rejects(failingManual,/Нет связи с базой/);
+  responses[2]({data:[order(false)]});
+  await olderAgain;
+  assert.equal(App.S.siteorders,reviewed,"ошибка ручного запроса не должна заменять предыдущий список");
+
+  const slowManual=App.api.reloadSiteOrders();
+  const newer=App.reload(["siteorders"]);
+  responses[5]({data:[order(true,"on-hold")]});
+  await newer;
+  responses[4]({data:[order(false)]});
+  assert.equal(await slowManual,false,"вытесненный ручной ответ не подтверждает обновление");
+  assert.equal(App.S.siteorders[0].wooStatus,"on-hold");
+  assert.equal(App.S.siteorders[0].wooReview,true);
+});
+
 test("касса запускает каталог первым и открывается перед загрузкой истории Эвотора", async () => {
   const f = fixture("owner", ["api_cols","stock","evotor_receipts"], "#pos");
   const entered = f.enter();

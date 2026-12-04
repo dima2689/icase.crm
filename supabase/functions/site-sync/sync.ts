@@ -175,7 +175,10 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
           let wooId = it.woo_id;
           if (!wooId) {
             const found: any[] = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}`);
-            if (found && found.length) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
+            if (!Array.isArray(found) || found.length > 1 || (found.length === 1 && (!Number.isSafeInteger(found[0]?.id) || found[0].id <= 0 || (typeof found[0].sku === "string" && found[0].sku !== it.sku)))) {
+              throw new Error(`${it.sku}: не удалось однозначно определить карточку сайта`);
+            }
+            if (found.length === 1) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
           }
           if (wooId) updates.push({ it, body: { id: wooId, ...(await updatePayload(it, f, ctx)) } });
           else if (it.visible && (it.kind === "product" || it.qty > 0)) creates.push({ it, body: await createPayload(it, cfg.new_status || "draft", f, ctx) });
@@ -185,15 +188,20 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
         const c = creates.slice(i, i + 50), u = updates.slice(i, i + 50);
         if (!c.length && !u.length) continue;
         const res = await woo("POST", "products/batch", { create: c.map((x) => x.body), update: u.map((x) => x.body) });
-        for (let k = 0; k < (res.create || []).length; k++) {
-          const r = res.create[k], it = c[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`);
-          else if (r.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id }); stat.created++; }
+        for (const [k, item] of c.entries()) {
+          const r = Array.isArray(res?.create) ? res.create[k] : undefined;
+          if (!Number.isSafeInteger(r?.id) || r.id <= 0 || r?.error || (typeof r.sku === "string" && r.sku !== item.it.sku)) {
+            errByProduct.set(item.it.product_id, `${item.it.sku}: ${r?.error?.message || "WooCommerce не подтвердил создание карточки"}`);
+          } else {
+            await rpc("site_set_woo", { p_kind: item.it.kind, p_id: item.it.crm_id, p_woo: r.id }); stat.created++;
+          }
         }
-        (res.update || []).forEach((r: any, k: number) => {
-          const it = u[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`); else stat.updated++;
-        });
+        for (const [k, item] of u.entries()) {
+          const r = Array.isArray(res?.update) ? res.update[k] : undefined;
+          if (r?.id !== item.body.id || r?.error) {
+            errByProduct.set(item.it.product_id, `${item.it.sku}: ${r?.error?.message || "WooCommerce не подтвердил обновление карточки"}`);
+          } else stat.updated++;
+        }
       }
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }
     for (const j of pj) { const err = errByProduct.get(j.payload.product_id); if (err) failed.push({ id: j.id, error: err }); else done.push(j.id); }
@@ -258,6 +266,28 @@ export async function preview(rpc: Rpc, productId: string) {
     create: await createPayload(it, cfg.new_status || "draft", f, ctx), update: await updatePayload(it, f, ctx) });
   return { fields: f, items: out };
 }
+/** Read-only intake readiness. None of the site's credentials leave the function. */
+export function intakeReadiness(
+  cfg: { mode?: string; orders?: boolean; api_key?: string },
+  settings: { site_warehouses?: string[] | null; site_reserve_wh?: string | null },
+  warehouses: { id: string; is_active?: boolean }[],
+) {
+  const ids = [...new Set(settings.site_warehouses || [])];
+  const reserve = settings.site_reserve_wh || "";
+  const active = new Set(warehouses.filter((w) => w.is_active !== false).map((w) => w.id));
+  const validSources = ids.filter((id) => id !== reserve && active.has(id)).length;
+  const reserveReady = Boolean(reserve && active.has(reserve) && !ids.includes(reserve));
+  const hasKey = typeof cfg.api_key === "string" && cfg.api_key.trim().length > 0;
+  return {
+    mode: cfg.mode === "woocommerce" ? "woocommerce" : "custom",
+    enabled: cfg.orders === true,
+    has_key: hasKey,
+    sources: validSources,
+    reserve_ready: reserveReady,
+    ready_in_crm: hasKey && validSources > 0 && validSources === ids.length && reserveReady,
+  };
+}
+
 /** Проверка подключения к WooCommerce. */
 export async function testConnection(woo: Woo) {
   const products: any[] = await woo("GET", "products?per_page=1");

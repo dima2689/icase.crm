@@ -7,7 +7,7 @@ const {S,$,esc,ACT}=App;
 const WS={
   pos:{title:"Касса",home:"pos",need:"sale",
     nav:["pos","repairs","preorders","receive","sales","orders","stock","market","clients","tasks","print"],
-    tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["clients","Клиенты"],["__more","Ещё"]],
+    tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["orders","Заказы"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
   service:{title:"Сервис",home:"repairs",need:"repair",
     nav:["repairs","stock","clients","tasks","print"],
