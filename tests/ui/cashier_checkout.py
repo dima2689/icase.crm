@@ -182,6 +182,10 @@ def warehouse_checkout(page):
             return "sale";
         }};
         App.reload = async cols => { App.testReloads.push(cols); };
+        App.readPosReceipt = async (id,point) => {
+            App.testReceiptRequest = {id,point};
+            return {id,pointId:point,num:"П-СКЛАД",total:990,items:[],payments:[{method:"card",amount:990}]};
+        };
         App.render();
     }""")
     query = page.locator("#posQ")
@@ -238,6 +242,11 @@ def warehouse_checkout(page):
     card.click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.get_by_role("button", name="Провести продажу").click()
+    expect(dialog.get_by_role("heading", name="Продано · П-СКЛАД", exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Провести продажу")).to_have_count(0)
+    assert page.evaluate("App.testReceiptRequest") == {"id":"sale","point":"point"}
+    assert page.evaluate("App.pos.cart.length") == 0
+    dialog.get_by_role("button", name="Следующий покупатель").click()
     expect(dialog).to_be_hidden()
     stale, call = page.evaluate("App.testSales")
     assert stale == call
@@ -340,7 +349,11 @@ def payment_fields(page):
     page.keyboard.press("F8")
     expect(page.locator("#toast")).to_contain_text("Количество")
     expect(page.get_by_role("dialog")).to_have_count(0)
-    page.locator("[data-f=qty]").fill("1")
+    page.get_by_role("button", name="Уменьшить количество").click()
+    expect(page.locator("[data-f=qty]")).to_have_count(0)
+    page.locator("#posQ").fill("123456")
+    page.locator("#posQ").press("Enter")
+    expect(page.locator("[data-f=qty]")).to_have_value("1")
     page.locator("#posClientMore summary").click()
     page.locator("#posName").fill("Тестовый клиент")
     page.locator("#posPhone").fill("89123456789")

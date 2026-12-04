@@ -487,6 +487,19 @@ App.enter = async function(user){
 App.claimOwner = async name=>{await q(sb.rpc("claim_owner",{p_name:name}),"claim_owner");location.reload()};
 App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:App.me.id,email:App.me.email,full_name:name}),"staff_requests")};
 
+// Read only the committed receipt the current point is allowed to see.
+App.readPosReceipt=async(id,point)=>{
+  if(!id||!point||App.point()?.id!==point)return null;
+  const abort=new AbortController(),deadline=setTimeout(()=>abort.abort(),5000);
+  try{
+    const row=await q(sb.from("sales").select(
+      "id,num,point_id,customer_id,staff_id,created_at,discount,tradein_device,tradein_amount,total,status,"+
+      "sale_items(id,product_id,name,kind,serial,qty,price,line_discount,warranty_months,model,memory,color,condition,battery_health,kit),"+
+      "sale_payments(method,amount)").eq("id",id).eq("point_id",point).abortSignal(abort.signal).maybeSingle(),"sales");
+    return row?.id===id&&row.point_id===point&&App.point()?.id===point&&row.num&&row.sale_items?.length?M.sales(row):null;
+  }finally{clearTimeout(deadline)}
+};
+
 /* ---------- запись ---------- */
 const snake=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined));
 App.api = {

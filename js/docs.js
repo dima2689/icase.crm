@@ -45,7 +45,7 @@ ACT.printReturn=id=>{const r=App.byId("returns",id);if(!r)return;const s=App.byI
     +signs(["Покупатель: подпись / ФИО","Продавец: подпись / "+who(r.by)]))};
 
 /* ---------- гарантийный талон (на устройства с IMEI/серийным номером и всё с гарантией) ---------- */
-ACT.printWarranty=id=>{const s=App.byId("sales",id);if(!s)return;const c=App.cust(s.customerId)||{},st=App.settings();
+ACT.printWarranty=id=>{const s=App.printableSale?.(id)||App.byId("sales",id);if(!s)return;const c=App.cust(s.customerId)||{},st=App.settings();
   const items=(s.items||[]).filter(i=>num(i.warranty)>0||i.serial);
   if(!items.length)return App.toast("В чеке нет товаров с гарантией");
   const till=m=>{const d=new Date(s.createdAt);d.setMonth(d.getMonth()+num(m));return App.dt(d.toISOString())};

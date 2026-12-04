@@ -25,7 +25,9 @@ window.supabase={createClient(){
   let session=params.has("signedOut")?null:active;
   let authListener;
   let contextReads=0, productReads=0, stockReads=0, shiftReads=0;
-  window.cashierReads=[];
+  window.cashierReads=[];window.receiptReads=[];window.saleWrites=0;
+  const salesWaiters=[];
+  let receipt;
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
     staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
@@ -43,9 +45,17 @@ window.supabase={createClient(){
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
-    select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
+    select(){return this},eq(k,v){(this.filters??={})[k]=v;return this},range(){return this},order(){return this},limit(){return this},
     abortSignal(signal){this.signal=signal;return this},
     maybeSingle(){
+      if(name==="sales"&&params.has("holdReceipt")){
+        window.receiptReads.push(this.filters);
+        if(this.filters?.id!==receipt?.id||this.filters?.point_id!==point)return Promise.resolve({data:null});
+        if(window.receiptReads.length===1)return new Promise(release=>{
+          window.failReceipt=()=>release({error:{message:"Synthetic receipt read failed"}});
+        });
+        return Promise.resolve({data:receipt});
+      }
       if(name==="staff"&&params.has("recoverPassword"))return new Promise(resolve=>{
         window.finishRecovery=()=>{
           authListener("PASSWORD_RECOVERY",active);
@@ -86,8 +96,19 @@ window.supabase={createClient(){
       if(name==="shifts"&&params.has("flakyShifts")&&shiftReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения смен"}}).then(resolve);
       }
+      if(name==="create_pos_sale"&&params.has("holdReceipt")){
+        window.saleWrites++;
+        receipt={id:"00000000-0000-4000-8000-000000000123",num:"П-ТЕСТ",total:500,status:"done",
+          point_id:point,staff_id:"owner",created_at:new Date().toISOString(),
+          sale_items:[{id:1,product_id:"product",name:"Чехол для кассы",qty:1,price:500}],
+          sale_payments:[{method:"cash",amount:500}]};
+        return Promise.resolve({data:receipt.id}).then(resolve);
+      }
       if(name==="sales"&&params.has("holdSales")){
-        return new Promise(release=>window.releaseSales=()=>release({data:[]})).then(resolve);
+        return new Promise(release=>{
+          salesWaiters.push(release);
+          window.releaseSales=()=>salesWaiters.splice(0).forEach(next=>next({data:receipt?[receipt]:[]}));
+        }).then(resolve);
       }
       if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
         return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
@@ -287,6 +308,35 @@ async def check_browser(origin, assets, directory, server):
         await expect(slow_data.get_by_text("Загружаем данные раздела…")).to_have_count(0)
         await slow_data.close()
 
+        completed = await browser.new_page(service_workers="block")
+        await completed.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await completed.goto(origin + "/?ws=pos&holdSales&checkoutReady&holdReceipt#pos", wait_until="commit")
+        await completed.wait_for_function("typeof releaseSales === 'function'")
+        await expect(completed.locator("#pos-panel-cart")).to_be_visible()
+        await completed.locator("#posQ").fill("Чехол")
+        await completed.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы")).click()
+        await completed.locator("[data-act=posPay][data-id=cash]").click()
+        await completed.locator("#payOk").click()
+        await expect(completed.get_by_role("heading", name="Продажа проведена", exact=True)).to_be_visible()
+        await expect(completed.locator("#sdReceiptStatus")).to_have_text("Загружаем чек…")
+        await expect(completed.get_by_role("button", name="Чек 80 мм")).to_have_count(0)
+        assert await completed.evaluate("saleWrites === 1 && App.pos.cart.length === 0 && !App.posSalesReady()")
+        await completed.evaluate("failReceipt()")
+        await expect(completed.locator("#sdReceiptStatus")).to_contain_text("повторно проводить продажу не нужно")
+        await completed.get_by_role("button", name="Загрузить чек снова").click()
+        await expect(completed.get_by_role("heading", name="Продано · П-ТЕСТ", exact=True)).to_be_visible()
+        await expect(completed.get_by_role("button", name="Подробнее", exact=True)).to_have_count(0)
+        await completed.evaluate("App.printHtml=html=>window.receiptPreview=html")
+        await completed.get_by_role("button", name="Чек 80 мм").click()
+        assert await completed.evaluate("receiptPreview.includes('П-ТЕСТ') && receiptPreview.includes('Чехол для кассы')")
+        assert await completed.evaluate("""saleWrites === 1 && !App.posSalesReady() && receiptReads.length === 2 &&
+          receiptReads.every(r => r.id==='00000000-0000-4000-8000-000000000123' &&
+            r.point_id==='69cd3890-5578-4228-bde5-6428708b4f48')""")
+        await completed.get_by_role("button", name="Следующий покупатель").click()
+        await expect(completed.get_by_role("dialog")).to_have_count(0)
+        await completed.evaluate("releaseSales()")
+        await completed.close()
+
         stock_error = await browser.new_page(service_workers="block")
         await stock_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await stock_error.goto(origin + "/?ws=pos&flakyStock&holdSales#pos", wait_until="commit")
@@ -377,6 +427,11 @@ async def check_browser(origin, assets, directory, server):
             assert server.requests[retry_path] == 2, server.requests
             await retry.close()
 
+        # The cache/upgrade checks above use an active service worker. Checkout scenarios use a fresh context.
+        await page.close()
+        page = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+        page.context.set_default_timeout(8000)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
         await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
