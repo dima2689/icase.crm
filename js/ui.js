@@ -50,8 +50,30 @@ function drawNav(){
 }
 
 /* ---------- отрисовка ---------- */
-let rq=0,lastView=null;
-App.schedule = ()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()})};
+let rq=0,lastView=null,stationCatalogPress=null,stationRenderDeferred=false;
+// Фоновый ответ между pointerdown и click не должен удалить нажатую строку кассы.
+document.addEventListener("pointerdown",e=>{
+  if(stationCatalogPress!==null||!e.isPrimary||e.button!==0||
+      !e.target.closest("#view .wf-catalog [data-act=wfAdd]"))return;
+  stationCatalogPress=e.pointerId;
+},true);
+function releaseStationCatalogPress(e){
+  if(stationCatalogPress===null||(e.type!=="blur"&&e.pointerId!==stationCatalogPress))return;
+  stationCatalogPress=null;
+  if(stationRenderDeferred){stationRenderDeferred=false;App.schedule()}
+}
+window.addEventListener("pointerup",releaseStationCatalogPress,true);
+window.addEventListener("pointercancel",releaseStationCatalogPress,true);
+window.addEventListener("blur",releaseStationCatalogPress);
+App.schedule = ()=>{
+  if(rq)return;
+  rq=requestAnimationFrame(()=>{
+    rq=0;
+    if(stationCatalogPress!==null&&App.ui.view==="pos"){stationRenderDeferred=true;return}
+    App.render();
+    if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh();
+  });
+};
 App.render = function(){
   if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
   drawNav();

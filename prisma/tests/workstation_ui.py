@@ -265,8 +265,13 @@ def exercise(page, site):
     glass=page.locator(".wf-catalog [data-act=wfAdd]").filter(has_text="Стекло стенда")
     expect(glass).to_be_visible()
     capture_workstation(page, "1440-scanner-ready")
-    glass.click()
+    # A background redraw between pressing and releasing must not eat the first click.
+    glass.hover()
+    page.mouse.down()
+    page.evaluate("() => { App.schedule(); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }")
+    page.mouse.up()
     expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    assert page.evaluate("JSON.parse(sessionStorage.getItem(App.station.key('draft'))).lines.map(line => line.qty)") == [1]
     page.locator("[data-act=wfReceiptFinder]:visible").click()
     finder=page.locator("#wfReceiptFinder")
     expect(finder.locator("[name=q]")).to_be_focused()
