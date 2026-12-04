@@ -206,10 +206,24 @@ const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
-const posPriority=["products","units","warehouses","settings","shifts","cashops"];
+const posCatalogue=["products","units","warehouses","categories"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
+App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
+App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
+  !failedLoads.has("warehouses")&&!failedLoads.has("categories")&&posTransactionData.every(col=>!failedLoads.has(col));
+function reportLoadFailures(){
+  if(failedLoads.size){
+    const stockOnly=[...failedLoads].every(group=>group==="products"||group==="units");
+    App.banner("Часть данных не загрузилась. ",stockOnly?"err stock-only-load-error":"err");
+    const retry=document.createElement("button");
+    retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
+    retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
+    document.getElementById("banner").append(retry);
+  }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
+}
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
-App.reload = async function(cols,{render=true}={}){
+App.reload = async function(cols,{render=true,afterRows}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
@@ -223,8 +237,11 @@ App.reload = async function(cols,{render=true}={}){
     if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
     else{failedLoads.add(key);console.warn(key,r.reason)}
   });
+  reportLoadFailures();
+  if(render&&App.posStartup==="search"&&cols.some(col=>posCatalogue.includes(col)))App.schedule();
   const loadedRows={...S};
-  for(const [group,byId] of await pendingCosts){
+  const [costs]=await Promise.all([pendingCosts,afterRows?.()]);
+  for(const [group,byId] of costs){
     if(!byId.size)continue;
     for(const col of group){
       const rows=loadedRows[col];
@@ -237,14 +254,6 @@ App.reload = async function(cols,{render=true}={}){
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule();
-  if(failedLoads.size){
-    const stockOnly=[...failedLoads].every(group=>group==="products"||group==="units");
-    App.banner("Часть данных не загрузилась. ",stockOnly?"err stock-only-load-error":"err");
-    const retry=document.createElement("button");
-    retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
-    retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
-    document.getElementById("banner").append(retry);
-  }else if(document.querySelector("#banner.err button"))App.banner("");
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
@@ -300,17 +309,30 @@ App.auth = {
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
-async function readStartupData(){
+function openingPos(){return !location.hash||location.hash==="#pos"}
+async function readStartupData(subscribeOnce){
   if(App.pickWs){
     loadCols();
     S.points=await L.points();
     App.pickWs();
   }
   const cols=Object.keys(L).filter(k=>k!=="points");
-  const posOpening=App.ws==="pos"&&(!location.hash||location.hash==="#pos");
-  const background=posOpening?cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col)):[];
-  const first=posOpening?[...new Set([...posPriority,...cols.filter(col=>!posDeferred.has(col))])]:cols;
-  await App.reload(first,{render:false});
+  if(App.ws!=="pos"||!openingPos()){
+    await Promise.all([App.reload(cols,{render:false}),App.loadApplication?.()]);
+    return [];
+  }
+  const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
+  const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
+  await App.reload(posCatalogue,{render:false,afterRows:()=>{
+    if(recovering)return;
+    if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
+      App.posStartup="search";
+      if(!failedLoads.size)App.banner("Загружаем данные для продажи…");
+      App.render();
+      subscribeOnce();
+    }
+    return Promise.all([App.reload(operations,{render:false}),App.loadApplication?.()]);
+  }});
   return background;
 }
 let recovering=false;
@@ -342,11 +364,23 @@ App.enter = async function(user){
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  const [background]=await Promise.all([readStartupData(),App.loadApplication?.()]);
+  let subscribed=false;
+  const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
+  const deferApplication=App.posHomeRequested?.()&&openingPos();
+  let background;
+  try{
+    [background]=await Promise.all([readStartupData(subscribeOnce),deferApplication?null:App.loadApplication?.()]);
+  }catch(e){
+    if(recovering)return;
+    if(App.posStartup!=="search")throw e;
+    console.error(e);
+    App.banner("Не удалось загрузить операции кассы. Обновите страницу.","err");
+    return;
+  }
   if(recovering)return;
   App.posStartup=background.length?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribe();App.route();App.registerWorker?.();
+  subscribeOnce();App.route();App.registerWorker?.();
   if(background.length){
     try{await App.reload(background,{render:false})}
     catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
