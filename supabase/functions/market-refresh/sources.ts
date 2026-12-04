@@ -1,5 +1,6 @@
 import { parse, content, entities, first, has, walk, type Element } from "./html.ts";
 import { product, type Offer } from "./model.ts";
+import { publicStoreFetch } from "./public-store.ts";
 
 export const SOURCES = [
   { id: "iphoriya", name: "iPhoriya", origin: "https://iphoriya.ru" },
@@ -7,19 +8,20 @@ export const SOURCES = [
   { id: "histore", name: "Hi Store (Самара)", origin: "https://hi-stores.ru" },
   { id: "gstore52", name: "GStore52", origin: "https://t.me" },
 ] as const;
-export type Source = typeof SOURCES[number];
+export type Source = typeof SOURCES[number]|{id:string;name:string;origin:string;kind:"woo-store"};
 type Reply = { text:string; headers:Headers };
 export type Read = (path:string)=>Promise<Reply>;
 const MAX_BYTES=2*1024*1024,MAX_PAGES=30,MAX_ROWS=2_000;
 
-export function makeRead(source:Source,fetcher:typeof fetch=fetch):Read{
+export function makeRead(source:Source,fetcher?:typeof fetch):Read{
+  const get=fetcher??("kind" in source?publicStoreFetch(source.origin):fetch);
   const until=Date.now()+38_000;
   return async path=>{
     const url=new URL(path,source.origin);
     if(url.origin!==source.origin||url.username||url.password||url.protocol!=="https:")throw Error("Некорректный адрес источника");
     const remain=until-Date.now();
     if(remain<1)throw Error("Истёк лимит времени сбора");
-    const response=await fetcher(url,{
+    const response=await get(url,{
       redirect:"error",signal:AbortSignal.timeout(Math.min(remain,8000)),
       headers:{Accept:"application/json,text/html;q=0.9","User-Agent":"iCase-CRM-Market/1.0"},
     }).catch(()=>{throw Error("Не удалось открыть источник");});
@@ -61,16 +63,16 @@ export function wooRows(products:WooProduct[],at:string):Offer[]{
     return offer?[offer]:[];
   });
 }
-async function wooList(read:Read,extra:string,variation=false){
+async function wooList(read:Read,extra:string,variation=false,maxPages=MAX_PAGES){
   const all:WooProduct[]=[];const seen=new Set<number>();
-  for(let page=1;page<=MAX_PAGES;page++){
+  for(let page=1;page<=maxPages;page++){
     const {text,headers}=await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra);
     let items:WooProduct[];
     try{items=JSON.parse(text);}catch{throw Error("Вместо JSON-каталога получена другая страница");}
-    if(!Array.isArray(items)||items.some(p=>!p||!Number.isInteger(p.id)||variation&&p.type!=="variation"))
+    if(!Array.isArray(items)||items.length>60||items.some(p=>!p||!Number.isInteger(p.id)||variation&&p.type!=="variation"))
       throw Error("Изменился формат Store API");
     const pages=Number(headers.get("x-wp-totalpages")??0);
-    if(!Number.isInteger(pages)||pages<0||pages>MAX_PAGES||items.some(p=>seen.has(p.id)))
+    if(!Number.isInteger(pages)||pages<0||pages>maxPages||items.some(p=>seen.has(p.id)))
       throw Error("Не удалось полностью прочитать каталог");
     for(const i of items){seen.add(i.id);all.push(i);}
     if(pages?page>=pages:items.length<60)return all;
@@ -78,9 +80,10 @@ async function wooList(read:Read,extra:string,variation=false){
   }
   throw Error("Превышен лимит страниц");
 }
-async function woo(read:Read,at:string){
-  // Категория iPhone магазина, подтверждённая его публичным списком категорий.
-  const products=await wooList(read,"&category=15");
+async function woo(read:Read,at:string,custom=false){
+  // Для iPhoriya используем известную категорию. У новых магазинов категории отличаются.
+  const products=custom?[...new Map((await Promise.all(["iPhone","Galaxy"].map(q=>wooList(read,"&search="+q,false,10))))
+    .flat().map(p=>[p.id,p])).values()]:await wooList(read,"&category=15");
   const rows=wooRows(products,at);
   const wanted=[...new Set(products.filter(p=>p.type==="variable").flatMap(p=>p.variations??[])
     .map(v=>v?.id).filter(id=>Number.isSafeInteger(id)&&id>0))];
@@ -247,7 +250,7 @@ async function telegram(read:Read){
   return rows;
 }
 export async function collectSource(source:Source,read:Read,checkedAt:string):Promise<Offer[]>{
-  const rows=await (source.id==="iphoriya"?woo(read,checkedAt):source.id==="upgrade"?
+  const rows=await ("kind" in source?woo(read,checkedAt,true):source.id==="iphoriya"?woo(read,checkedAt):source.id==="upgrade"?
     paged(read,miniPath,"page",html=>miniPage(html,checkedAt)):source.id==="histore"?hi(read,checkedAt):telegram(read));
   if(!rows.length)throw Error("Не найден читаемый прайс на новые смартфоны");
   if(rows.length>MAX_ROWS)throw Error("Слишком большой каталог");

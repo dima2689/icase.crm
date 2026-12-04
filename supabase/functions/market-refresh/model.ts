@@ -2,7 +2,7 @@ export type Offer = {
   model:string; memory:string; variant:string; color:string; price:number;
   inStock:boolean; eligible:boolean; checkedAt:string;
 };
-export type ShopOffer = Omit<Offer,"model"|"memory"|"variant"|"color"> & {shop:string; sourceError:boolean};
+export type ShopOffer = Omit<Offer,"model"|"memory"|"variant"|"color"> & {shop:string; sourceId:string; sourceError:boolean};
 export type Variant = {model:string; memory:string; variant:string; color:string; offers:ShopOffer[]};
 export type SourceState = {id:string; name:string; status:"ok"|"error"; checkedAt:string|null; error:string|null; rows:Offer[]};
 
@@ -91,8 +91,8 @@ export function combine(sources:SourceState[],now:number):Variant[]{
     const {model,memory,variant,color,price,inStock,checkedAt}=r, key=JSON.stringify([model,memory,variant,color]);
     const g=groups.get(key)??{model,memory,variant,color,offers:[]};
     groups.set(key,g);
-    const o={shop:s.name,price,inStock,checkedAt,eligible:s.status==="ok"&&r.eligible,sourceError:s.status==="error"};
-    const old=g.offers.findIndex(x=>x.shop===s.name);
+    const o={shop:s.name,sourceId:s.id,price,inStock,checkedAt,eligible:s.status==="ok"&&r.eligible,sourceError:s.status==="error"};
+    const old=g.offers.findIndex(x=>x.sourceId===s.id);
     if(old<0)g.offers.push(o);
     else if((usable(o,now)&&!usable(g.offers[old],now))||(usable(o,now)===usable(g.offers[old],now)&&o.price<g.offers[old].price))g.offers[old]=o;
   }

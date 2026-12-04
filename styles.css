@@ -1903,8 +1903,15 @@ body{font-size:14px;font-weight:400}
 .market-sources-panel #marketRefresh{margin-block:8px;min-height:44px}
 .market-status:empty{display:none}
 .market-sources{margin:0 0 8px;padding:0;list-style:none}
-.market-sources li{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.market-sources li small{flex:1 0 100%;color:var(--muted)}
+.market-sources li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.market-source-info{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;overflow-wrap:anywhere}
+.market-source-info small{flex:1 0 100%;color:var(--muted)}
+.market-source-action{min-height:44px;flex:none}
+.market-add{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.market-add p{font-size:13px;margin:0 0 12px}
+.market-add-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:8px}
+.market-add-form label{display:grid;gap:4px;min-width:0;font-size:13px}
+.market-add-form :is(input,button){min-height:44px}
 .market-results{display:grid;gap:6px}
 .market-card{min-width:0;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 .market-card summary{display:flex;align-items:center;gap:10px;min-height:50px;padding:8px 12px;cursor:pointer;list-style:none}
@@ -1923,4 +1930,8 @@ body{font-size:14px;font-weight:400}
 .market-offers li>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
 .market-offer-price{text-align:right;font-variant-numeric:tabular-nums}
 .market-offer-price .pill{white-space:normal;justify-self:end}
-@media(max-width:700px){.market-search input{font-size:16px}}
+@media(max-width:700px){
+  .market-search input,.market-add-form input{font-size:16px}
+  .market-add-form{grid-template-columns:1fr}
+  .market-add-form button{justify-self:start}
+}

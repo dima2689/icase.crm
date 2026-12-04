@@ -11,11 +11,11 @@ do $$
 declare saved jsonb;
 begin
   saved := public.bot_market_prices_publish(now(), 1, '[
-    {"model":"iPhone 17 Pro","memory":"256GB","variant":"eSIM","color":"Синий","offers":[]},
-    {"model":"iPhone 17 Pro","memory":"256GB","variant":"SIM+eSIM","color":"Синий","offers":[]},
-    {"model":"iPhone 17 Pro","memory":"1 ТБ","variant":"SIM+eSIM","color":"Синий","offers":[]},
-    {"model":"iPhone 17 Pro","memory":"1 ГБ","variant":"SIM+eSIM","color":"Синий","offers":[]},
-    {"model":"Pixel 10","memory":"256GB","variant":"eSIM","color":"Белый","offers":[]}
+    {"model":"iPhone 17 Pro","memory":"256GB","variant":"eSIM","color":"Синий","offers":[{"shop":"iPhoriya","price":100000}]},
+    {"model":"iPhone 17 Pro","memory":"256GB","variant":"SIM+eSIM","color":"Синий","offers":[{"shop":"iPhoriya","price":100000}]},
+    {"model":"iPhone 17 Pro","memory":"1 ТБ","variant":"SIM+eSIM","color":"Синий","offers":[{"shop":"iPhoriya","price":100000}]},
+    {"model":"iPhone 17 Pro","memory":"1 ГБ","variant":"SIM+eSIM","color":"Синий","offers":[{"shop":"iPhoriya","price":100000}]},
+    {"model":"Pixel 10","memory":"256GB","variant":"eSIM","color":"Белый","offers":[{"shop":"iPhoriya","price":100000}]}
   ]');
   if saved->>'saved' <> 'true' then raise exception 'Срез не принят'; end if;
   saved := public.bot_market_prices_publish(now() - interval '1 minute', 0, '[]');
