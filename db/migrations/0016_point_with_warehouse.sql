@@ -25,9 +25,12 @@ begin
 
   insert into public.points(id, name, address, phone, patent_no, evotor_store_id, is_active)
   values (p_id, point_name, p_address, p_phone, p_patent_no, p_evotor_store_id, p_is_active)
-  on conflict (id) do nothing;
+  on conflict do nothing;
   if not found then
-    return false;
+    if exists (select 1 from public.points where id = p_id) then
+      return false;
+    end if;
+    raise exception 'Точка с таким названием уже есть' using errcode = '23505';
   end if;
 
   insert into public.warehouses(point_id, name, kind, address)
@@ -40,9 +43,7 @@ begin
   return true;
 exception when unique_violation then
   get stacked diagnostics conflicting_key = constraint_name;
-  if conflicting_key = 'points_name_key' then
-    raise exception 'Точка с таким названием уже есть' using errcode = '23505';
-  elsif conflicting_key = 'warehouses_name_key' then
+  if conflicting_key = 'warehouses_name_key' then
     raise exception 'Склад с таким названием уже есть' using errcode = '23505';
   end if;
   raise;

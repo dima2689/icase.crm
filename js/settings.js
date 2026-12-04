@@ -70,12 +70,14 @@ ACT.pointForm=id=>{
   if(id){
     const whs=App.whs(true).filter(w=>w.active!==false||w.id===p.cashWh||w.id===p.serviceWh)
       .map(w=>[w.id,w.name+(w.pointId&&w.pointId!==id?" ("+App.pointName(w.pointId)+")":"")]);
+    const optionsFor=(current,options)=>current&&!options.some(([key])=>key===current)?
+      [...options,[current,"Текущий склад (данные не загружены)"]]:options;
     if(sharedPointWarehouse(p)){
-      warehouseFields=App.fld("ptSharedWh","Склад точки",App.sel("ptSharedWh",whs,p.cashWh));
+      warehouseFields=App.fld("ptSharedWh","Склад точки",App.sel("ptSharedWh",optionsFor(p.cashWh,whs),p.cashWh));
     }else{
       const optional=[["","— не выбран —"],...whs];
-      warehouseFields=App.fld("ptCash","Склад кассы",App.sel("ptCash",optional,p.cashWh||""))+
-        App.fld("ptSrv","Склад сервиса",App.sel("ptSrv",optional,p.serviceWh||""));
+      warehouseFields=App.fld("ptCash","Склад кассы",App.sel("ptCash",optionsFor(p.cashWh,optional),p.cashWh||""))+
+        App.fld("ptSrv","Склад сервиса",App.sel("ptSrv",optionsFor(p.serviceWh,optional),p.serviceWh||""));
     }
   }
   App.openModal(App.head(id?"Точка "+esc(p.name):"Новая точка")+`<div class="form">

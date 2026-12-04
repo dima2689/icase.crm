@@ -43,6 +43,14 @@ begin
   end if;
 
   begin
+    perform public.create_point_with_warehouse('b1040000-0000-4000-8000-000000000014',
+      'Тест: новая точка', null, null, null, null, true);
+    raise exception 'Запрос для другой точки должен вернуть ошибку занятого имени';
+  exception when unique_violation then
+    if sqlerrm <> 'Точка с таким названием уже есть' then raise; end if;
+  end;
+
+  begin
     perform public.create_point_with_warehouse('b1040000-0000-4000-8000-000000000011',
       'Тест: занятый склад', null, null, null, null, true);
     raise exception 'Создание должно завершиться ошибкой при занятом имени склада';

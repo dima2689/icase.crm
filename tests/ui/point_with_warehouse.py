@@ -103,6 +103,22 @@ def check_settings(page):
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
 
+    page.evaluate('App.S.warehouses = App.S.warehouses.filter(w => w.id === "hall")')
+    page.locator('tr[data-act="pointForm"]').filter(has_text="Новая точка").click()
+    expect(dialog.get_by_label("Склад точки")).to_have_value("new-wh")
+    dialog.get_by_label("Адрес").fill("Новый адрес")
+    dialog.get_by_role("button", name="Сохранить", exact=True).click()
+    expect(dialog).to_be_hidden()
+    saved = page.evaluate("App.testPointEdits.at(-1).data")
+    assert saved["address"] == "Новый адрес"
+    assert saved["cash_wh"] == saved["service_wh"] == "new-wh"
+
+    page.locator('tr[data-act="pointForm"][data-id="legacy"]').click()
+    expect(dialog.get_by_label("Склад кассы")).to_have_value("hall")
+    expect(dialog.get_by_label("Склад сервиса")).to_have_value("service")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
 
 def main():
     expect.set_options(timeout=2200)
