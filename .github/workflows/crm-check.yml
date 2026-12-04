@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Проверить страницу входа и её файлы без SSH
+      - name: Проверить страницу и службу входа без SSH
         run: python3 deploy/check_public.py
   internal:
     if: inputs.stage == 'counts' || inputs.stage == 'imei' || inputs.stage == 'cats' || inputs.stage == 'caddy'

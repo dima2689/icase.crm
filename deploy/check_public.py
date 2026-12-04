@@ -1,7 +1,10 @@
-"""Verify the public CRM login shell, without credentials or data requests."""
+"""Check the public CRM shell and auth health without signing in."""
 import argparse
+import base64
+import binascii
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+import json
 import re
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -11,6 +14,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 SCRIPT = re.compile(r"js/(?:[\w-]+/)*[\w.-]+\.js(?:\?v=[A-Za-z0-9.-]+)?", re.ASCII)
 STYLES = re.compile(r"styles\.css(?:\?v=[A-Za-z0-9.-]+)?", re.ASCII)
 JS_MIME = {"text/javascript", "application/javascript", "application/x-javascript"}
+CRM_ORIGIN = "https://crm.icase-dzr.ru"
+API_ORIGIN = "https://api.icase-dzr.ru"
+CONFIG_URL = re.compile(r'^\s*supabaseUrl:\s*"([^"\r\n]+)"\s*,?\s*$', re.M)
+CONFIG_KEY = re.compile(r'^\s*supabaseKey:\s*"([A-Za-z0-9_.-]{1,2048})"\s*,?\s*$', re.M)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -39,10 +46,10 @@ class LoginShell(HTMLParser):
                     self.scripts.add(path)
 
 
-def request(base, path, mime, method="HEAD"):
+def request(base, path, mime, method="HEAD", headers=None):
     try:
         with build_opener(NoRedirect()).open(
-            Request(base + "/" + path, method=method), timeout=8
+            Request(base + "/" + path, method=method, headers=headers or {}), timeout=8
         ) as response:
             if response.status != 200:
                 raise RuntimeError(f"/{path}: HTTP {response.status}")
@@ -90,17 +97,74 @@ def check(base):
     return version, len(plan)
 
 
+class AuthNotChecked(RuntimeError):
+    """Public config missing or not safe to use."""
+
+
+def browser_key(config, api):
+    urls = CONFIG_URL.findall(config)
+    keys = CONFIG_KEY.findall(config)
+    if urls != [api] or len(keys) != 1:
+        raise AuthNotChecked("публичная конфигурация не указывает на ожидаемый API")
+    key = keys[0]
+    if re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
+        return key
+    try:
+        _, payload, _ = key.split(".")
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if isinstance(claims, dict) and claims.get("role") == "anon":
+            return key
+    except (ValueError, binascii.Error):
+        pass
+    raise AuthNotChecked("в конфигурации нет публичного ключа браузера")
+
+
+def check_auth(crm, api):
+    try:
+        config = request(crm, "js/config.js", JS_MIME, "GET").decode("utf-8", errors="replace")
+    except RuntimeError as error:
+        raise AuthNotChecked(f"конфигурация недоступна ({error})") from None
+    key = browser_key(config, api)
+    raw = request(api, "auth/v1/health", {"application/json"}, "GET", {"apikey": key})
+    try:
+        health = json.loads(raw)
+    except ValueError:
+        raise RuntimeError("auth/v1/health: некорректный ответ службы входа") from None
+    if not isinstance(health, dict) or health.get("name") != "GoTrue" or not health.get("version"):
+        raise RuntimeError("auth/v1/health: нет ожидаемого ответа службы входа")
+
+
+def report(origin, api=None):
+    failed = False
+    try:
+        version, count = check(origin)
+        print(f"Страница входа и её файлы: доступны ({count}), версия {version}.")
+    except RuntimeError as error:
+        print(f"Страница входа и её файлы: ошибка. {error}")
+        failed = True
+    if api is not None:
+        try:
+            check_auth(origin, api)
+            print("Служба входа: отвечает (HTTP 200).")
+        except AuthNotChecked as error:
+            print(f"Служба входа: не проверена. {error}")
+            failed = True
+        except RuntimeError as error:
+            print(f"Служба входа: ошибка. {error}")
+            failed = True
+    print("Вход сотрудника, внутренние проверки по SSH, база и операции кассы не проверялись.")
+    return int(failed)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--origin", default="https://crm.icase-dzr.ru")
+    parser.add_argument("--origin", default=CRM_ORIGIN)
+    parser.add_argument("--shell-only", action="store_true")
     args = parser.parse_args()
-    try:
-        version, count = check(args.origin)
-    except RuntimeError as error:
-        parser.exit(1, f"Публичная CRM: {error}\n")
-    print(f"Публичная CRM: версия {version}, доступны страница входа и файлы интерфейса ({count}).")
-    print("Вход под сотрудником, база и операции кассы не проверялись.")
+    # Only the default, pinned site may supply a key to the pinned API in CLI use.
+    api = API_ORIGIN if args.origin.rstrip("/") == CRM_ORIGIN and not args.shell_only else None
+    return report(args.origin, api)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
