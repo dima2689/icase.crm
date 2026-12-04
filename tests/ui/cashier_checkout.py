@@ -312,6 +312,80 @@ def parked_checkout(page):
     no_overflow(page)
 
 
+def payment_fields(page):
+    page.evaluate("""() => {
+      App.api={insert:async(table,row)=>{window.shiftRecord={table,row};return {num:'1'}},
+               audit:async(...args)=>{window.shiftAudit=args}};
+      App.reload=async()=>{};
+    }""")
+    page.locator("#top-acts").get_by_role("button", name="Открыть смену").click()
+    page.locator("#shCash").fill("350")
+    page.locator("#shNote").fill("Размен получен")
+    page.get_by_role("dialog").get_by_role("button", name="Открыть", exact=True).click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    assert page.evaluate("window.shiftRecord") == {"table":"shifts","row":{"point_id":"point","open_cash":350}}
+    assert "Размен получен" in page.evaluate("window.shiftAudit[2]")
+    page.evaluate("""() => {
+      App.S.shifts.push({id:'shift',num:'1',pointId:'point',status:'open',openedAt:new Date().toISOString()});
+      window.saleRequests=0;
+      App.api={
+        customer:async(phone,name)=>{window.checkoutCustomer={phone,name};return 'client'},
+        rpc:async(name,args)=>{window.saleRequests++;window.checkoutRequest={name,args};throw new Error('fixture')}
+      };
+      App.render();
+    }""")
+    page.locator("#posQ").fill("123456")
+    page.locator("#posQ").press("Enter")
+    page.locator("[data-f=qty]").fill("1.5")
+    page.keyboard.press("F8")
+    expect(page.locator("#toast")).to_contain_text("Количество")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.locator("[data-f=qty]").fill("1")
+    page.locator("#posClientMore summary").click()
+    page.locator("#posName").fill("Тестовый клиент")
+    page.locator("#posPhone").fill("89123456789")
+    page.locator("#posMore summary").click()
+    page.locator("#posPct").fill("-5")
+    page.keyboard.press("F8")
+    expect(page.locator("#toast")).to_contain_text("Скидка")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.locator("#posPct").fill("10")
+    page.locator("#posDsum").fill("11")
+    page.locator("#posTiI").fill("ABC1234567")
+    page.locator("#posTi").fill("Тестовый телефон")
+    page.locator("#posTiA").fill("80")
+    expect(page.locator("#posTotal")).to_contain_text("800")
+    page.keyboard.press("F8")
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("#pay_cash")).to_have_value("800")
+    dialog.locator("#payGot").fill("700")
+    expect(dialog.locator("#payChange")).to_contain_text("не хватает")
+    dialog.locator("#payOk").click()
+    assert page.evaluate("window.saleRequests") == 0
+    expect(dialog).to_be_visible()
+    dialog.locator("#payGot").fill("1000")
+    expect(dialog.locator("#payChange")).to_contain_text("200")
+    dialog.locator("#paySplit summary").click()
+    dialog.locator("#pay_cash").fill("500")
+    dialog.locator("#pay_card").fill("200")
+    dialog.locator("#pay_debt").fill("100")
+    dialog.locator("#payDue").fill("2027-01-15")
+    expect(dialog.locator("#payDue")).to_have_value("2027-01-15")
+    expect(dialog.locator("#payLeftL")).to_contain_text("Оплата распределена")
+    dialog.locator("#payOk").click()
+    assert page.evaluate("window.checkoutCustomer") == {"phone":"89123456789","name":"Тестовый клиент"}
+    request=page.evaluate("window.checkoutRequest")
+    assert request["name"] == "create_pos_sale"
+    sale=request["args"]["p"]
+    assert sale["p_wh"] == "wh"
+    assert sale["p_discount"] == 110
+    assert sale["p_tradein_device"] == "Тестовый телефон"
+    assert sale["p_tradein_amount"] == 80
+    assert sale["p_tradein_imei"] == "ABC1234567"
+    assert sale["p_due"] == "2027-01-15"
+    assert {p["method"]:p["amount"] for p in sale["p_payments"]} == {"cash":500,"card":200,"debt":100}
+
+
 def capture_reference(browser, directory):
     path=Path(directory)
     path.mkdir(parents=True,exist_ok=True)
@@ -338,6 +412,13 @@ def main():
     with sync_playwright() as p:
         executable = os.environ.get("CHROMIUM_BIN")
         browser = p.chromium.launch(executable_path=executable)
+        fields = browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
+        fields.route("**/*", fixture)
+        fields_page=fields.new_page()
+        fields_page.goto(ORIGIN+"/#pos")
+        payment_fields(fields_page)
+        fields.close()
+        print("Поля клиента, скидки, trade-in и оплаты: OK", flush=True)
         for width, pilot in ((360, False), (390, False), (768, False), (960, False),
                              (961, False), (1280, False), (1440, False), (390, True)):
             ctx = browser.new_context(viewport={"width": width, "height": 900},

@@ -51,7 +51,7 @@ const R=App.FORM_RULES={
   supSave:{uName:"req",uInn:"inn",uPhone:"phone"},
   rcvSupSave:{nsName:"req",nsPhone:"phone"},
   rcvNewItemSave:{niName:"req",niCost:"money",niPrice:"money",niQty:"posint"},
-  saveClient:{cName:"req",cPhone:"phone",cPhone2:"phone",cEmail:"email",cBirth:"past",cDisc:"pct"},
+  saveClient:{cName:"req",cPhone:"req phone",cPhone2:"phone",cEmail:"email",cBirth:"past",cDisc:"pct"},
   waitSave:{wPhone:"req phone",wReq:"req",wQty:"posint",wMax:"money"},
   cashMoveOk:{cmSum:"req pos",cmNote:"req"},
   openShiftOk:{shCash:"req money"},

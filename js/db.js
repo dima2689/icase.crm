@@ -201,8 +201,9 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+const posHistory=["sales","returns"];
 const posDeferred=new Set([
-  "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  ...posHistory,"docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
@@ -220,7 +221,7 @@ const posCatalogueFields=new Map([
     "created_at","updated_at","on_site","woo_id","origin_ref"
   ].join(",")]
 ]);
-const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
@@ -233,7 +234,10 @@ function reportLoadFailures(){
     document.getElementById("banner").append(retry);
   }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
-const loadedVersions=new Map(),costVersions=new Map();
+const loadedVersions=new Map(),costVersions=new Map(),historyVersions=new Map();
+App.posSalesFailed=()=>posHistory.some(col=>failedLoads.has(col));
+App.posSalesReady=()=>!App.posSalesFailed()&&posHistory.every(col=>
+  historyVersions.has(col)&&historyVersions.get(col)===loadedVersions.get(col));
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
@@ -269,6 +273,9 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   }
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
+  for(const col of cols){
+    if(posHistory.includes(col)&&loadedVersions.get(col)===version&&!failedLoads.has(col))historyVersions.set(col,version);
+  }
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule();
 };
@@ -404,7 +411,8 @@ async function readStartupData(subscribeOnce,startupPoints){
   }
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  await readPosCatalogue(()=>{
+  const checkoutCode=App.loadApplication?.();
+  const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
@@ -412,8 +420,9 @@ async function readStartupData(subscribeOnce,startupPoints){
       App.render();
       subscribeOnce();
     }
-    return Promise.all([App.reload(operations,{render:false}),App.loadApplication?.()]);
+    return App.reload(operations,{render:false});
   });
+  await Promise.all([catalogue,checkoutCode]);
   return background;
 }
 let recovering=false;
@@ -467,7 +476,9 @@ App.enter = async function(user){
   if(!failedLoads.size)App.banner("");
   subscribeOnce();App.route();App.registerWorker?.();
   if(background.length){
-    try{await App.reload(background,{render:false})}
+    const history=background.filter(col=>posHistory.includes(col));
+    const other=background.filter(col=>!posHistory.includes(col));
+    try{await Promise.all([history.length&&App.reload(history),other.length&&App.reload(other,{render:false})])}
     catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
     finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
   }

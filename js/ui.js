@@ -60,14 +60,15 @@ App.render = function(){
     drawNav();
   }
   const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
+  const salesUnavailable=!waiting&&App.ui.view==="sales"&&App.posSalesReady?.()===false;
   const searchOnly=App.ui.view==="pos"&&(openingSearch||App.posOperationsReady?.()===false);
   const catalogueFailed=App.ui.view==="pos"&&!App.posOpeningLookup&&
     (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
-  const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
+  const V=waiting||catalogueFailed||salesUnavailable?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   // один поиск на экране: где у раздела свой поиск, общий скрываем
-  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
+  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||salesUnavailable||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   // сохраняем фокус и курсор в полях фильтров
   const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos=null;try{pos=fid?a.selectionStart:null}catch(e){}
   const reopenPosPick=!waiting&&App.ui.view==="pos"&&lastView==="pos"&&fid==="posQ"&&$("#posPick")?.hidden===false;
@@ -76,7 +77,9 @@ App.render = function(){
   // раскрытые блоки <details id> остаются раскрытыми: иначе поле внутри теряет фокус на первом же символе
   const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;
-  $("#view").innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
+  const viewStatus=catalogueFailed?"Не удалось загрузить каталог кассы.":salesUnavailable&&App.posSalesFailed()?
+    "Не удалось загрузить продажи и возвраты.":waiting||salesUnavailable?"Загружаем данные раздела…":"";
+  $("#view").innerHTML=viewStatus?`<div class="card empty" role="status">${viewStatus}</div>`:V?V.render():"";
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}

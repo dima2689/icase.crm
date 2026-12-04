@@ -30,6 +30,7 @@ window.supabase={createClient(){
   const data={
     staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
     settings:[{require_shift:true}],
+    shifts:params.has("checkoutReady")?[{id:'shift',num:'1',point_id:point,status:'open',opened_at:new Date().toISOString()}]:[],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point}],
     products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101'}],
@@ -106,10 +107,7 @@ window.supabase={createClient(){
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.server.requests[self.path] += 1
-        if self.path in self.server.fail_once:
-            self.server.fail_once.remove(self.path)
-            self.send_error(503)
-        elif self.path in self.server.unavailable:
+        if self.path in self.server.unavailable:
             self.send_error(503)
         else:
             try:
@@ -271,16 +269,22 @@ async def check_browser(origin, assets, directory, server):
         await recovery.close()
         slow_data = await browser.new_page(service_workers="block")
         await slow_data.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        await slow_data.goto(origin + "/?ws=pos&holdSales#pos", wait_until="commit")
+        await slow_data.goto(origin + "/?ws=pos&holdSales&checkoutReady#pos", wait_until="commit")
         await slow_data.wait_for_function("typeof window.releaseSales === 'function'")
-        await slow_data.wait_for_function("typeof App.ACT.posPay === 'function'")
+        await expect(slow_data.locator("#pos-panel-cart")).to_be_visible(timeout=3500)
         await slow_data.locator("#posQ").fill("Чехол")
         await expect(slow_data.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await slow_data.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы")).click()
+        await expect(slow_data.locator("#pos-panel-cart")).to_contain_text("Чехол для кассы")
         await slow_data.keyboard.press("F9")
-        await expect(slow_data.get_by_role("dialog")).to_have_count(0)
-        await expect(slow_data.locator("#pos-panel-cart")).to_have_count(0)
+        await expect(slow_data.get_by_role("dialog")).to_contain_text("Оплата", timeout=3000)
+        await expect(slow_data.locator("#payOk")).to_be_visible()
+        await slow_data.keyboard.press("Escape")
+        await slow_data.get_by_role("link", name="Продажи", exact=True).click()
+        await expect(slow_data.get_by_text("Загружаем данные раздела…")).to_be_visible()
         await slow_data.evaluate("window.releaseSales()")
-        await expect(slow_data.locator("#pos-panel-cart")).to_be_visible()
+        await expect(slow_data.get_by_role("heading", name="Продажи", exact=True)).to_be_visible()
+        await expect(slow_data.get_by_text("Загружаем данные раздела…")).to_have_count(0)
         await slow_data.close()
 
         stock_error = await browser.new_page(service_workers="block")
@@ -291,7 +295,7 @@ async def check_browser(origin, assets, directory, server):
         await stock_error.get_by_role("button", name="Повторить запрос").click()
         await stock_error.locator("#posQ").fill("Чехол")
         await expect(stock_error.locator("#posPick")).to_contain_text("в наличии: 2 шт")
-        await expect(stock_error.locator("#pos-panel-cart")).to_have_count(0)
+        await expect(stock_error.locator("#pos-panel-cart")).to_be_visible()
         await stock_error.evaluate("window.releaseSales()")
         await expect(stock_error.locator("#pos-panel-cart")).to_be_visible()
         await stock_error.close()
@@ -364,8 +368,8 @@ async def check_browser(origin, assets, directory, server):
 
         printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
         for number, src in enumerate((next_assets[-1], printing_vendor)):
-            server.fail_once.add("/" + src)
             retry = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+            await retry.route(origin + "/" + src, lambda route: route.fulfill(status=503), times=1)
             await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
             retry_path = f"/?ws=pos&test=shell-retry-{number}"
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
@@ -423,7 +427,6 @@ def main():
         with ThreadingHTTPServer(("127.0.0.1",0), partial(Handler, directory=directory)) as server:
             server.requests = Counter()
             server.unavailable = set()
-            server.fail_once = set()
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 asyncio.run(check_browser(f"http://localhost:{server.server_port}", scripts, directory, server))
