@@ -94,7 +94,7 @@ const M={
   products:r=>({id:r.id,name:r.name,categoryId:r.category_id||"",brand:r.brand||"",condition:r.condition,sku:r.sku||"",barcode:r.barcode||"",serial:r.serial||"",
     cost:num(r.cost),lastCost:num(r.last_cost),price:num(r.price),oldPrice:r.old_price==null?null:num(r.old_price),minQty:r.min_qty,warrantyMonths:r.warranty_months,batteryHealth:r.battery_health,diagnostics:r.diagnostics||"",
     kit:r.kit||"",trackSerial:!!r.track_serial,attrs:r.attrs||{},catalogId:r.catalog_id||"",model:r.model||"",memory:r.memory||"",color:r.color||"",avitoPrice:r.avito_price==null?"":num(r.avito_price),ownership:r.ownership,onSite:r.on_site,onAvito:r.on_avito,archived:r.is_archived,note:r.description||"",approval:r.approval||"",approvalBy:r.approval_by||"",approvalAt:r.approval_at||"",approvalNote:r.approval_note||"",
-    photos:Array.isArray(r.photos)?r.photos:[],createdAt:r.created_at,stock:{}}),
+    photos:Array.isArray(r.photos)?r.photos:("photos" in r?[]:undefined),createdAt:r.created_at,stock:{}}),
   sales:r=>({id:r.id,num:r.num,pointId:r.point_id,whId:r.warehouse_id,shiftId:r.shift_id,customerId:r.customer_id,channel:r.channel,subtotal:num(r.subtotal),discount:num(r.discount),
     tradeIn:r.tradein_device?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
     items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
@@ -158,7 +158,7 @@ const L={
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async()=>{const [ps,st]=await Promise.all([all("products",sel("products")),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -168,7 +168,7 @@ const L={
   cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
   staff:async()=>(await all("staff")).map(M.staff),
   staffreq:async()=>(await all("staff_requests")).map(M.staffreq),
-  units:async()=>(await all("units",sel("units"))).map(M.units),
+  units:async(select=sel("units"))=>(await all("units",select)).map(M.units),
   models:async()=>(await all("apple_models","*",r=>r.order("sort"))).map(M.models),
   siteorders:async()=>(await all("site_orders","*",r=>r.order("created_at",{ascending:false}))).map(M.siteorders),
   sprices:async()=>App.can("cost")?(await all("supplier_prices")).map(M.sprices):[],
@@ -206,6 +206,20 @@ const posDeferred=new Set([
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
+// Поля M.products и M.units, доступные через API. Себестоимость приходит отдельно через costs_*.
+const posCatalogueFields=new Map([
+  ["products",[
+    "id","name","category_id","brand","condition","sku","barcode","serial","price","old_price","min_qty",
+    "warranty_months","battery_health","diagnostics","kit","track_serial","attrs","catalog_id",
+    "model","memory","color","avito_price","ownership","on_site","on_avito","is_archived","description",
+    "approval","approval_by","approval_at","approval_note","created_at"
+  ].join(",")],
+  ["units",[
+    "id","product_id","imei","imei2","serial_no","part_no","warehouse_id","status","condition",
+    "battery_health","diagnostics","kit","price","note","sale_item_id","last_ref","attrs",
+    "created_at","updated_at","on_site","woo_id","origin_ref"
+  ].join(",")]
+]);
 const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
@@ -232,11 +246,16 @@ function publishLoad(col,result,version){
   else{failedLoads.add(col);console.warn(col,result.reason)}
   return true;
 }
-App.reload = async function(cols,{render=true,afterRows}={}){
+App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
-  const reads=new Map(cols.map(col=>[col,protectedReads.has(col)?fields.then(L[col]):L[col]()]));
+  const useCatalogueFields=startupCatalogue||App.posStartup==="search";
+  const reads=new Map(cols.map(col=>{
+    const select=useCatalogueFields&&posCatalogueFields.get(col);
+    if(select)return [col,L[col](select)];
+    return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
+  }));
   const pendingCosts=fields.then(()=>loadCosts(reads));
   const res=await Promise.allSettled(reads.values());
   res.forEach((r,i)=>publishLoad(cols[i],r,version));
@@ -326,7 +345,7 @@ async function readStartupData(subscribeOnce){
   }
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  await App.reload(posCatalogue,{render:false,afterRows:()=>{
+  await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
     if(recovering)return;
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";

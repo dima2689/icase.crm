@@ -28,11 +28,11 @@ window.supabase={createClient(){
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
-    staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
+    staff:{id:'owner',role:params.has('gallerySeller')?'seller':'owner',point_id:point,full_name:'Сотрудник'},
     settings:[{require_shift:true}],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point}],
-    products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101'}],
+    products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101',photos:[]}],
     stock:[{product_id:'product',warehouse_id:'wh',qty:2}],
     units:[{id:'unit',product_id:'product',warehouse_id:'wh',status:'in_stock',imei:'123456789012347'}],
     categories:[{id:'case',name:'Чехлы'}],
@@ -40,9 +40,21 @@ window.supabase={createClient(){
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
   let orderReads=0;
+  window.galleryReads=[];
+  window.galleryWrites=[];
+  window.galleryStored=params.has("gallery")?["one","two"].map(x=>location.origin+"/test-photo-"+x+".png"):[];
+  if(params.has("gallery")&&!params.has("gallerySeller"))window.galleryFailOnce=true;
   const query=name=>({
-    select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
+    select(fields){this.fields=fields;return this},eq(key,value){this.key=key;this.value=value;return this},range(){return this},order(){return this},limit(){return this},
     maybeSingle(){
+      if(name==="products"&&this.fields==="photos"&&this.key==="id"&&this.value==="product"){
+        window.galleryReads.push({fields:this.fields,id:this.value});
+        if(window.galleryFailOnce){window.galleryFailOnce=false;return Promise.resolve({error:{message:"synthetic read failure"}})}
+        if(params.has("gallery"))return new Promise(resolve=>{
+          window.releaseGallery=()=>resolve({data:{photos:[...window.galleryStored]}});
+        });
+        return Promise.resolve({data:{photos:[]}});
+      }
       if(name==="staff"&&params.has("recoverPassword"))return new Promise(resolve=>{
         window.finishRecovery=()=>{
           authListener("PASSWORD_RECOVERY",active);
@@ -54,6 +66,9 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(name==="api_cols"&&params.has("holdColumnMap")){
+        return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
+      }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
       }
@@ -71,13 +86,22 @@ window.supabase={createClient(){
           items:[],total:100,woo_review:++orderReads>1};
         return Promise.resolve({data:[order]}).then(resolve);
       }
+      if(name==="products"){
+        const hasPhotos=this.fields==="*"||this.fields?.split(",").includes("photos");
+        return Promise.resolve({data:data.products.map(({photos,...row})=>hasPhotos?{...row,photos:[...window.galleryStored]}:row)}).then(resolve);
+      }
       return Promise.resolve({data:name==='staff'?[]:data[name]||[]}).then(resolve)
     }
   });
   return {
     auth:{getSession:async()=>({data:{session}}),onAuthStateChange(fn){authListener=fn},
       signInWithPassword:async()=>{session=active;return {error:null}}},
-    from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
+    from:query,rpc(name,p){
+      if(name!=="site_set_product_photos")return query(name);
+      window.galleryWrites.push(p);
+      if(JSON.stringify(p.p_previous)!==JSON.stringify(window.galleryStored))return Promise.resolve({data:"conflict"});
+      window.galleryStored=[...p.p_photos];return Promise.resolve({data:"saved"});
+    },storage:{from(){return {}}},channel:()=>({on(){return this},subscribe(){}})
   };
 }};
 """
@@ -169,10 +193,82 @@ async def check_cold_start(browser, origin, assets):
             await page.close()
 
 
+async def check_cold_gallery(browser, origin):
+    for width, seller in ((360,True),(768,False),(1440,False)):
+        page = await browser.new_page(service_workers="block",viewport={"width":width,"height":900})
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await page.route("**/test-photo-*.png", lambda route: route.fulfill(content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#dce5dd"/><rect x="96" y="24" width="48" height="112" rx="7" fill="#28382a"/></svg>'))
+        try:
+            await page.goto(origin + "/?ws=pos&gallery&holdColumnMap" + ("&gallerySeller" if seller else "") + "#pos",wait_until="commit")
+            await page.locator("#posQ").fill("Чехол")
+            await expect(page.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+            assert await page.evaluate("window.galleryReads.length === 0 && App.byId('products','product').photos === undefined")
+            await page.wait_for_function("typeof window.releaseColumnMap === 'function'")
+            await page.evaluate("window.releaseColumnMap()")
+            await expect(page.locator("#pos-panel-cart")).to_have_count(1)
+            await page.evaluate("location.hash='stock'")
+            await page.locator('#view [data-act="openProduct"][data-id="product"]').first.click()
+            card = page.get_by_role("region",name="Фото товара",exact=True)
+            if not seller:
+                await expect(card.get_by_role("status")).to_contain_text("Не удалось загрузить фото товара")
+                await expect(card.get_by_role("button",name="Сохранить фото")).to_have_count(0)
+                await card.get_by_role("button",name="Повторить загрузку фото").click()
+            await expect(card.get_by_role("status")).to_contain_text("Загружаем фото")
+            await expect(card.get_by_text("У товара ещё нет фото.",exact=True)).to_have_count(0)
+            await expect(card.get_by_role("button",name="Сохранить фото")).to_have_count(0)
+            if not seller:
+                await page.locator("#pName").fill("Несохранённое название")
+            await page.wait_for_function("typeof window.releaseGallery === 'function'")
+            await page.evaluate("window.releaseGallery()")
+            pictures = card.get_by_role("img")
+            first, second = [origin + "/test-photo-" + x + ".png" for x in ("one","two")]
+            await expect(pictures).to_have_count(2)
+            await expect(pictures.first).to_have_attribute("src",first)
+            await expect(card.get_by_text("Главное",exact=True)).to_be_visible()
+            if seller:
+                assert await page.evaluate("window.galleryReads.length") == 1
+                await expect(card.get_by_role("button", name="Сохранить фото")).to_have_count(0)
+                assert await page.evaluate("window.galleryWrites.length") == 0
+            else:
+                assert await page.evaluate("window.galleryReads.length") == 2
+                await expect(page.locator("#pName")).to_have_value("Несохранённое название")
+                await card.get_by_role("button",name="Переместить фото 2 раньше").click()
+                await expect(pictures.first).to_have_attribute("src",second)
+                await card.get_by_role("button",name="Сохранить фото").click()
+                await expect(card.get_by_role("status")).to_contain_text("Фото сохранены в CRM")
+                assert await page.evaluate("window.galleryWrites[0].p_previous") == [first,second]
+                assert await page.evaluate("window.galleryStored") == [second,first]
+                newer = origin + "/test-photo-newer.png"
+                await page.evaluate("(value)=>window.galleryStored=[value]",newer)
+                await card.get_by_role("button",name="Переместить фото 2 раньше").click()
+                await card.get_by_role("button",name="Сохранить фото").click()
+                await expect(card.get_by_role("status")).to_contain_text("Фото уже изменили")
+                await expect(pictures.first).to_have_attribute("src",first)
+                assert await page.evaluate("window.galleryStored") == [newer]
+            print(f"{width}px cold gallery: OK")
+        finally:
+            await page.close()
+
+
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_cold_start(browser, origin, assets)
+        await check_cold_gallery(browser, origin)
+        slow_setup = await browser.new_page(service_workers="block")
+        await slow_setup.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await slow_setup.goto(origin + "/?ws=pos&holdColumnMap#pos", wait_until="commit")
+        await slow_setup.wait_for_function(
+            """['points', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
+              .every(name => window.cashierReads?.includes(name))""", timeout=4500
+        )
+        await slow_setup.locator("#posQ").fill("123456789012347")
+        await expect(slow_setup.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await expect(slow_setup.locator("#pos-panel-cart")).to_have_count(0)
+        await slow_setup.evaluate("window.releaseColumnMap()")
+        await expect(slow_setup.locator("#pos-panel-cart")).to_be_visible()
+        await slow_setup.close()
         recovery = await browser.new_page(service_workers="block")
         await recovery.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await recovery.goto(origin + "/?ws=pos&recoverPassword#pos", wait_until="commit")

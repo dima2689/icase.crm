@@ -19,10 +19,12 @@ const uuid=()=>{
 const stored=p=>Array.isArray(p.photos)?p.photos.filter(x=>typeof x==="string"):[];
 function thumb(src, i){return src?`<img src="${App.esc(src)}" alt="Фото товара ${i+1}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'<span class="product-photo-missing">Фото недоступно</span>'};
 App.productPhotoCard=(p, edit)=>{
+  const id=edit?"productPhotoEditor":"productPhotoViewer";
+  if(p.photos===undefined)return `<section class="product-photos" id="${id}" aria-label="Фото товара"><h3>Фото товара</h3><p class="muted" role="status">Загружаем фото…</p></section>`;
   const list=stored(p);
   if(!edit&&!list.length)return "";
   const initial=`<h3>Фото товара</h3>${list.length?`<ul class="product-photo-list">${list.map((url,i)=>`<li>${thumb(safe(url),i)}<span class="photo-label">${i?"Фото "+(i+1):"Главное"}</span></li>`).join("")}</ul>`:""} `;
-  return `<section class="product-photos" ${edit?'id="productPhotoEditor"':""} aria-label="Фото товара">${initial}</section>`;
+  return `<section class="product-photos" id="${id}" aria-label="Фото товара">${initial}</section>`;
 };
 async function jpeg(file){
   const apple=appleType(file);
@@ -46,8 +48,30 @@ async function jpeg(file){
     return blob;
   }finally{if(url)URL.revokeObjectURL(url);image?.close?.()}
 }
+App.loadProductPhotoCard=(p,edit)=>{
+  const root=document.getElementById(edit?"productPhotoEditor":"productPhotoViewer");
+  if(!root||p.photos!==undefined)return;
+  const load=async()=>{
+    root.innerHTML='<h3>Фото товара</h3><p class="muted" role="status">Загружаем фото…</p>';
+    try{
+      const {data,error}=await App.sb.from("products").select("photos").eq("id",p.id).maybeSingle();
+      if(error||!data||!Array.isArray(data.photos))throw new Error("Фото недоступны");
+      if(!root.isConnected)return;
+      const loaded={...p,photos:data.photos};
+      if(edit)App.mountProductPhotos(loaded);
+      else if(data.photos.length)root.outerHTML=App.productPhotoCard(loaded,false);
+      else root.remove();
+    }catch(e){
+      if(!root.isConnected)return;
+      root.innerHTML='<h3>Фото товара</h3><p class="muted" role="status">Не удалось загрузить фото товара.</p><button class="btn sm" type="button">Повторить загрузку фото</button>';
+      root.querySelector("button").addEventListener("click",load,{once:true});
+    }
+  };
+  void load();
+};
 App.mountProductPhotos=p=>{
   const root=document.getElementById("productPhotoEditor");if(!root||!App.can("stock"))return;
+  if(p.photos===undefined){App.loadProductPhotoCard(p,true);return}
   let original=stored(p), rows=original.map(url=>({url})), notice="", failed=false, busy=false;
   const files=App.sb?.storage?.from(BUCKET);
   const settings=App.settings?.()||{}, config=settings.siteFields||{};
