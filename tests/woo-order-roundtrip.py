@@ -19,6 +19,7 @@ PRODUCT = "1b523bec-ad5c-42d7-a255-f8dbd2905dc1"
 ACTIVE = 999970501
 CANCEL_FIRST = 999970502
 CANCEL_IN_CRM = 999970503
+PICKUP = 999970504
 PHONE = "+79000000731"
 
 
@@ -153,6 +154,55 @@ COMMIT;
     ensure(outbound_statuses(CANCEL_IN_CRM) == ["cancelled"], "CRM cancellation must notify Woo once")
 
 
+def complete_pickup():
+    before_pickup = state()
+    result = send(PICKUP, "processing", "2026-01-02T09:20:00", created=True)
+    oid = str(uuid.UUID(result.get("crm_order")))
+    reserved = state()
+    ensure(reserved["source"] == before_pickup["source"] - 1
+           and reserved["reserve"] == before_pickup["reserve"] + 1,
+           "Unpaid pickup did not reserve stock in the dedicated warehouse")
+    ensure(psql(f"SELECT paid FROM public.site_orders WHERE id='{oid}'") == "f",
+           "Unpaid pickup was marked paid before delivery")
+    psql(f"""
+BEGIN;
+SELECT set_config('request.jwt.claim.sub',(
+  SELECT id::text FROM public.staff WHERE email='owner@ci.icase.test' AND role='owner' LIMIT 1
+),true);
+SET LOCAL ROLE authenticated;
+SELECT public.site_order_confirm('{oid}'::uuid);
+SELECT public.site_order_complete('{oid}'::uuid,'[{{"method":"card","amount":100}}]'::jsonb);
+DO $assert$
+BEGIN
+  BEGIN
+    PERFORM public.site_order_complete('{oid}'::uuid,'[{{"method":"card","amount":100}}]'::jsonb);
+    RAISE EXCEPTION 'A second site sale was created';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Заказ уже проведён' THEN RAISE; END IF;
+  END;
+END
+$assert$;
+COMMIT;
+""")
+    completed = state()
+    ensure(completed["source"] == reserved["source"] and completed["reserve"] == before_pickup["reserve"]
+           and completed["movements"] == before_pickup["movements"] + 3,
+           "Pickup should deduct from the dedicated reserve once")
+    rows = json.loads(psql(f"""
+SELECT jsonb_build_object('status',o.status,'paid',o.paid,'warehouse',s.warehouse_id,'channel',s.channel,'total',s.total,
+  'lines',(SELECT count(*) FROM public.sale_items i WHERE i.sale_id=s.id AND i.product_id='{PRODUCT}'),
+  'payments',(SELECT count(*) FROM public.sale_payments q WHERE q.sale_id=s.id AND q.method='card' AND q.amount=100))
+FROM public.site_orders o JOIN public.sales s ON s.id=o.sale_id WHERE o.id='{oid}';
+"""))
+    ensure(rows == {"status":"done","paid":True,"warehouse":RESERVE,"channel":"site",
+                     "total":100,"lines":1,"payments":1}, "Unexpected site receipt, stock or payment")
+    ensure(outbound_statuses(PICKUP) == ["completed"], "Site should get one final status")
+    send(PICKUP, "completed", "2026-01-02T09:21:00", paid=True)
+    ensure(state() == completed and outbound_statuses(PICKUP) == ["completed"],
+           "Woo confirmation echoed back or created a second sale")
+    print("Site pickup: unpaid order, one dedicated reserve, one sale and payment, one outbound completion")
+
+
 def review_changed_order(oid, saved):
     oid = str(uuid.UUID(oid))
     def review():
@@ -218,6 +268,7 @@ def after():
            }, "Reserve was not released exactly once, or stale data overwrote cancellation")
     ensure(outbound_statuses(ACTIVE) == [], "Woo refund must not be sent back as a new cancellation")
     crm_cancellation()
+    complete_pickup()
     psql("UPDATE public.settings SET site_orders=false WHERE id=1;")
     print("Restored orders: payment and stock correct; Woo refund does not echo; CRM cancellation notifies once")
 
