@@ -175,14 +175,20 @@ def warehouse_checkout(page):
         App.S.warehouses.push({id:"foreign", pointId:"another-point", name:"Чужой склад"},
                              {id:"second", pointId:"point", name:"Другой склад точки"});
         App.testSales = [];
-        App.api = {rpc: async (name, args) => {App.testSales.push({name, args}); return "sale";}};
-        App.reload = async () => {};
+        App.testReloads = [];
+        App.api = {rpc: async (name, args) => {
+            App.testSales.push({name, args});
+            if (App.testStaleSale) throw new Error("Для точки нужен действующий склад кассы");
+            return "sale";
+        }};
+        App.reload = async cols => { App.testReloads.push(cols); };
         App.render();
     }""")
     query = page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
-    if page.viewport_size["width"] <= 960:
+    narrow = page.viewport_size["width"] <= 960
+    if narrow:
         page.locator("#pos-step-pay").click()
     pay = page.locator("#pos-panel-pay")
     card = pay.get_by_role("button", name="Карта / СБП")
@@ -199,6 +205,16 @@ def warehouse_checkout(page):
         page.keyboard.press("F9")
         expect(dialog).to_be_hidden()
 
+    if narrow:
+        page.locator("#pos-step-cart").click()
+    cart = page.locator("#pos-panel-cart")
+    expect(cart.get_by_role("button", name="Увеличить количество")).to_be_disabled(timeout=2000)
+    expect(cart.locator('[data-f="qty"]')).to_be_disabled()
+    page.evaluate('App.ACT.posQty("0|1")')
+    assert page.evaluate("App.pos.cart[0].qty") == 1
+    if narrow:
+        page.locator("#pos-step-pay").click()
+
     page.evaluate('App.S.warehouses[0].active = true; App.S.points[0].cashWh = "wh"; App.render()')
     card.click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
@@ -210,11 +226,21 @@ def warehouse_checkout(page):
     assert page.evaluate("App.testSales.length") == 0
 
     page.evaluate('App.S.points[0].cashWh = "wh"; App.render()')
+    page.evaluate('App.testStaleSale = true')
+    card.click()
+    dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.get_by_role("button", name="Провести продажу").click()
+    expect(dialog).to_be_hidden(timeout=2000)
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+    assert page.evaluate("App.testReloads[0]") == ["points", "warehouses"]
+
+    page.evaluate('App.testStaleSale = false')
     card.click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden()
-    call, = page.evaluate("App.testSales")
+    stale, call = page.evaluate("App.testSales")
+    assert stale == call
     assert call["name"] == "create_pos_sale"
     assert call["args"]["p_point"] == "point"
     assert call["args"]["p"]["p_wh"] == "wh"
