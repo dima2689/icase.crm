@@ -39,6 +39,14 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  const checkStock=new URLSearchParams(location.search).get("check")==="stock-outage";
+  if(checkStock){
+    window.stockFixture="failed";window.unitsFixture=false;window.salePosts=0;
+    data.shifts=[{id:"shift",num:"1",point_id:point,status:"open",opened_at:new Date().toISOString(),opened_by:"owner",open_cash:0}];
+    data.products.push({id:"device",name:"Телефон с серийным номером",price:800,track_serial:true,category_id:"case"});
+    data.stock.push({product_id:"device",warehouse_id:"wh",qty:1});
+    data.units=[{id:"unit",product_id:"device",warehouse_id:"wh",status:"in_stock",serial_no:"SYNTH001"}];
+  }
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
@@ -72,7 +80,7 @@ window.supabase={createClient(){
       }
       if(name==="pos_opening_search"){
         const p=data.products[0];
-        const matched=[p.name,p.barcode,data.units[0].imei].some(value=>value.toLowerCase().includes(args.p_query.toLowerCase()));
+        const matched=[p.name,p.barcode,data.units[0]?.imei].some(value=>value&&value.toLowerCase().includes(args.p_query.toLowerCase()));
         const rows=matched?[{id:p.id,name:p.name,category:"Чехлы",qty:data.stock[0].qty,price:p.price}]:[];
         return Promise.resolve({data:rows}).then(resolve);
       }
@@ -80,7 +88,9 @@ window.supabase={createClient(){
         return new Promise(release=>window.releaseCatalogue=()=>release({data:data.products})).then(resolve);
       }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
-        return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
+        const failed={error:{message:"Тестовая ошибка чтения склада"}};
+        if(params.has("holdCatalogue"))return new Promise(release=>window.rejectStock=()=>release(failed)).then(resolve);
+        return Promise.resolve(failed).then(resolve);
       }
       if(name==="shifts"&&params.has("flakyShifts")&&shiftReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения смен"}}).then(resolve);
@@ -91,13 +101,20 @@ window.supabase={createClient(){
       if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
         return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
       }
+      if(checkStock&&name==="stock"){
+        if(window.stockFixture==="failed")return Promise.resolve({error:{message:"synthetic stock read failed"}}).then(resolve);
+        if(window.stockFixture==="zero")return Promise.resolve({data:[]}).then(resolve);
+      }
+      if(checkStock&&name==="units"&&window.unitsFixture)
+        return Promise.resolve({error:{message:"synthetic units read failed"}}).then(resolve);
       return Promise.resolve({data:name==='staff'?[]:data[name]||[]}).then(resolve)
     }
   });
   return {
     auth:{getSession:async()=>({data:{session}}),onAuthStateChange(fn){authListener=fn},
       signInWithPassword:async()=>{session=active;return {error:null}}},
-    from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
+    from:query,rpc(name,args){if(checkStock&&name==="create_pos_sale")window.salePosts++;return query(name,args)},
+    channel:()=>({on(){return this},subscribe(){}})
   };
 }};
 """
@@ -285,11 +302,18 @@ async def check_browser(origin, assets, directory, server):
 
         stock_error = await browser.new_page(service_workers="block")
         await stock_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        await stock_error.goto(origin + "/?ws=pos&flakyStock&holdSales#pos", wait_until="commit")
+        await stock_error.goto(origin + "/?ws=pos&flakyStock&holdCatalogue&holdSales#pos", wait_until="commit")
+        await stock_error.wait_for_function("typeof releaseCatalogue === 'function' && typeof rejectStock === 'function'")
+        await stock_error.locator("#posQ").fill("Чехол")
+        await expect(stock_error.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await expect(stock_error.locator("#posPick button")).to_have_count(0)
+        await expect(stock_error.locator("#pos-panel-cart")).to_have_count(0)
+        await stock_error.evaluate("releaseCatalogue(); rejectStock()")
         await expect(stock_error.get_by_text("Не удалось загрузить каталог кассы.")).to_be_visible()
         await expect(stock_error.locator("#posQ")).to_have_count(0)
         await stock_error.get_by_role("button", name="Повторить запрос").click()
-        await stock_error.locator("#posQ").fill("Чехол")
+        await expect(stock_error.locator("#posQ")).to_have_value("Чехол")
+        await stock_error.locator("#posQ").focus()
         await expect(stock_error.locator("#posPick")).to_contain_text("в наличии: 2 шт")
         await expect(stock_error.locator("#pos-panel-cart")).to_have_count(0)
         await stock_error.evaluate("window.releaseSales()")
@@ -373,6 +397,12 @@ async def check_browser(origin, assets, directory, server):
             assert server.requests[retry_path] == 2, server.requests
             await retry.close()
 
+        # The cache and upgrade checks above deliberately leave failed old asset
+        # requests. None of the behavior scenarios below needs that worker.
+        await page.close()
+        page = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+        page.context.set_default_timeout(8000)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
         await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
@@ -408,6 +438,89 @@ async def check_browser(origin, assets, directory, server):
         await expect(query).to_have_value("Чехол")
         assert await query.evaluate("(el) => el.selectionStart") == 2
         await expect(page.locator("#posPick")).to_be_visible()
+        stock = await browser.new_page(viewport={"width":1440,"height":900}, service_workers="block")
+        await stock.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await stock.goto(origin + "/?ws=pos&classic=1&holdHistory&check=stock-outage#pos", wait_until="commit")
+        outage = stock.locator("#posStockNotice")
+        retry_stock = stock.get_by_role("button", name="Проверить остатки снова", exact=True)
+        await expect(outage).to_contain_text("Не удалось проверить остатки.")
+        await expect(stock.locator("#banner")).to_be_hidden()
+        await expect(stock.locator("#view").get_by_text("0 в наличии", exact=True)).to_have_count(0)
+        await expect(stock.locator("#posQ")).to_be_disabled()
+        await stock.get_by_role("button", name="+ Своя услуга", exact=True).click()
+        await expect(stock.get_by_role("dialog").get_by_text("Позиция вне каталога",exact=True)).to_be_visible()
+        await stock.keyboard.press("Escape")
+        assert await stock.evaluate("App.posStartup") == "background"
+
+        await stock.evaluate("window.stockFixture='zero'")
+        await retry_stock.click()
+        await expect(outage).to_have_count(0)
+        await expect(stock.get_by_text("На этом складе нет товаров в наличии", exact=True)).to_be_visible()
+        await expect(stock.locator("#posQ")).to_be_focused()
+
+        await stock.evaluate("window.stockFixture='normal'; App.reload(['products'])")
+        product = stock.locator("#plist").get_by_role("button", name=re.compile("Чехол для кассы"))
+        await product.click()
+        ticket = stock.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
+        await expect(ticket).to_be_visible()
+        await stock.locator("[data-act=posPay][data-id=cash]").click()
+        await expect(stock.locator("#payOk")).to_be_visible()
+        await stock.evaluate("window.stockFixture='failed'; App.reload(['products'])")
+        await stock.locator("#payOk").click()
+        assert await stock.evaluate("window.salePosts") == 0
+        await expect(stock.locator("#payOk")).to_be_visible()
+        # A successful retry that now returns zero stock must not confirm the old payment.
+        await stock.evaluate("window.stockFixture='zero'; App.reload(['products'])")
+        await stock.locator("#payOk").click()
+        await expect(stock.locator(".toast")).to_contain_text("Чехол для кассы")
+        assert await stock.evaluate("window.salePosts") == 0
+        await stock.evaluate("window.stockFixture='failed'; App.reload(['products'])")
+        await stock.keyboard.press("Escape")
+        await expect(ticket).to_be_visible()
+        await expect(outage).to_contain_text("Позиции остались в чеке")
+        await expect(product).to_have_count(0)
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_disabled()
+        output = os.getenv("CASHIER_VISUAL_OUTPUT")
+        if output:
+            Path(output).mkdir(parents=True, exist_ok=True)
+            await expect(stock.locator(".toast")).to_be_hidden(timeout=5000)
+        for width in (360,768,1440):
+            await stock.set_viewport_size({"width":width,"height":920})
+            if width < 960:
+                await stock.locator("#pos-step-cart").click()
+            await expect(ticket).to_be_visible()
+            assert await stock.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if output:
+                await stock.screenshot(path=Path(output)/f"cashier-stock-outage-{width}.png", animations="disabled")
+        await stock.set_viewport_size({"width":1440,"height":900})
+        await stock.get_by_role("button", name="Отложить", exact=True).click()
+        parked = stock.locator(".pos-draft-restore")
+        await expect(parked).to_have_count(1)
+        await parked.click()
+        await expect(parked).to_have_count(1)
+        await expect(ticket).to_have_count(0)
+        await stock.evaluate("window.stockFixture='normal'")
+        await retry_stock.click()
+        await parked.click()
+        await expect(ticket).to_be_visible()
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_enabled()
+
+        await stock.evaluate("window.unitsFixture=true; App.reload(['units'])")
+        await expect(outage).to_contain_text("Не удалось проверить серийные номера.")
+        await expect(product).to_be_visible()
+        await expect(stock.locator("#plist").get_by_text("Телефон с серийным номером", exact=True)).to_have_count(0)
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_enabled()
+        await stock.evaluate("window.unitsFixture=false")
+        await retry_stock.click()
+        await expect(outage).to_have_count(0)
+        await expect(stock.locator("#plist").get_by_text("Телефон с серийным номером", exact=True)).to_be_visible()
+        await stock.locator("#posQ").fill("SYNTH001")
+        await stock.locator("#posQ").press("Enter")
+        await expect(stock.locator("#pos-panel-cart").get_by_text("Телефон с серийным номером", exact=True)).to_be_visible()
+        await stock.evaluate("window.unitsFixture=true; App.reload(['units'])")
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_disabled()
+        assert await stock.evaluate("window.salePosts") == 0
+        await stock.evaluate("window.releaseHistory()")
         await browser.close()
 
 

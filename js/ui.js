@@ -61,8 +61,8 @@ App.render = function(){
   }
   const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
   const searchOnly=App.ui.view==="pos"&&(openingSearch||App.posOperationsReady?.()===false);
-  const catalogueFailed=App.ui.view==="pos"&&!App.posOpeningLookup&&
-    (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
+  const catalogueFailed=searchOnly&&!App.posOpeningLookup&&
+    (App.posCatalogueReady?.()===false||!App.posWarehouse());
   const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
@@ -268,10 +268,10 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
-App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
+App.posSearchField=(extra=false,disabled=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара" ${disabled?"disabled":""}><div class="pick" id="posPick" hidden></div></div>`;
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
-  if(!query)return;
+  if(!query||query.disabled)return;
   const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
   App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
