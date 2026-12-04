@@ -108,6 +108,9 @@ for ((attempt=0; attempt<60; attempt++)); do
 done
 [[ $ready == 1 ]] || { printf >&2 'Disposable PostgreSQL did not start.\n'; exit 1; }
 copy_psql postgres -c "CREATE DATABASE $copy_db TEMPLATE template0"
+# Plain PostgreSQL has no Supabase roles. Migrations grant the verification RPC
+# to this role when it exists; it cannot log in or connect over a network.
+copy_psql "$copy_db" -c "CREATE ROLE authenticated NOLOGIN"
 for migration in "$here"/migrations/*/migration.sql; do
   copy_psql "$copy_db" -f - < "$migration" >/dev/null
 done
