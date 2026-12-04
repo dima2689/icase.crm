@@ -1,11 +1,24 @@
 """Synthetic browser smoke for catalogue photo selection and save. No website requests."""
+import base64
 import os
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 
 ROOT=Path(__file__).resolve().parents[2]
 ORIGIN="http://127.0.0.1:17823"
 PRODUCT="11111111-1111-4111-8111-111111111111"
+# Original synthetic 32×48 HEIC (libheif; no customer photo).
+HEIC=base64.b64decode(
+    "AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAWltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAA"
+    "AAAAAAAAAAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAGNAAEAAAAAAAAAgQAAACNpaW5mAAAA"
+    "AAABAAAAFWluZmUCAAAAAAEAAGh2YzEAAAAA6WlwcnAAAADKaXBjbwAAAHZodmNDAQNwAAAAAAAAAAAAHvAA/P34"
+    "+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQAqQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbq5Ka5"
+    "uAhoMCAAAAMAIAAAAwAhYgABAAZEAcFzwIkAAAAUaXNwZQAAAAAAAABAAAAAQAAAAChjbGFwAAAAIAAAAAEAAAAw"
+    "AAAAAf///+AAAAAC////8AAAAAIAAAAQcGl4aQAAAAADCAgIAAAAF2lwbWEAAAAAAAAAAQABBIECBIMAAACJbWRh"
+    "dAAAAH0oAa8fgGz4KqypAq6kHlYEzoCKlkipwc7DMJxt6lUCScQP//91zZBlvHWMeUhClCclykzZxEvmqnxJx5om"
+    "4fudiWC62XjGOqjp5IY+RZ2xDBDZRUZJ4roHly9sriJ4B/dfEyuv0mERCtLT2Q69L+QFHfiMucYHNVCWZxhLPA=="
+)
 INIT=r"""
 window.calls=[];
 window.previous=[];
@@ -36,7 +49,30 @@ def exercise(page, width):
     expect(panel.get_by_role("button",name="Сохранить фото")).to_be_disabled()
     inp=panel.locator('[data-photo-input="files"]')
     inp.set_input_files({"name":"bad.svg","mimeType":"image/svg+xml","buffer":b"<svg/>"})
-    expect(panel.get_by_role("status")).to_contain_text("Выберите JPG, PNG или WebP")
+    expect(panel.get_by_role("status")).to_contain_text("Выберите JPG, PNG, WebP или HEIC/HEIF")
+    for kind in ("camera","files"):
+        expect(panel.locator(f'[data-photo-input="{kind}"]')).to_have_attribute("accept",
+            "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif")
+    camera=panel.locator('[data-photo-input="camera"]')
+    expect(camera).to_have_attribute("capture","environment")
+    camera.set_input_files({"name":"broken.HEIF","mimeType":"application/octet-stream","buffer":b"not an image"})
+    expect(panel.get_by_role("status")).to_contain_text("Экспортируйте снимок в JPG")
+    assert page.evaluate("calls.length")==0
+    # Actual HEIC: either decode and preserve portrait geometry or provide
+    # the explicit JPG fallback. Chromium does not emulate an iPhone picker.
+    inp.set_input_files({"name":"stock.HEIC","mimeType":"image/heic","buffer":HEIC})
+    expect(panel.get_by_role("status")).to_have_text(
+        re.compile(r"Добавлено к предпросмотру: 1|Экспортируйте снимок в JPG"))
+    preview=panel.locator(".product-photo-list img")
+    print(f"{width}px HEIC: "+("native decode" if preview.count() else "JPG fallback"))
+    if preview.count():
+        page.wait_for_function("document.querySelector('#productPhotoEditor img')?.naturalHeight>0")
+        assert preview.evaluate("img=>[img.naturalWidth,img.naturalHeight]")==[32,48]
+        panel.get_by_role("button",name="Сохранить фото").click()
+        expect(panel.get_by_role("status")).to_contain_text("Фото сохранены в CRM")
+        assert page.evaluate("calls[0].type")=="image/jpeg"
+        page.evaluate("calls=[]; product.photos=[]; document.getElementById('scrim').innerHTML=App.productPhotoCard(product,true); App.mountProductPhotos(product)")
+    expect(panel.locator(".product-photo-list img")).to_have_count(0)
     assert page.evaluate("calls.length")==0
     pngs=page.evaluate("""() => ['#718678','#7886a0'].map((color,index)=>{
         const c=document.createElement('canvas');c.width=256;c.height=176;
@@ -52,7 +88,6 @@ def exercise(page, width):
         x.restore();
         return c.toDataURL('image/png').split(',')[1];
     })""")
-    import base64
     inp.set_input_files([{"name":f"test{i}.png","mimeType":"image/png","buffer":base64.b64decode(b)} for i,b in enumerate(pngs)])
     expect(panel.locator(".product-photo-list li")).to_have_count(2)
     assert page.evaluate("calls.length")==0 # preview does not publish

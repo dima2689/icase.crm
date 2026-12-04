@@ -8,13 +8,14 @@ ORIGIN="http://127.0.0.1:17829"
 HTML='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><main id="view"></main><section id="fixtureModal" role="dialog" hidden></section>'
 INIT=r"""
 const App=window.App={S:{siteorders:[
- {id:"new",wooId:821,num:"С-821",name:"Тестовый покупатель",phone:"9000000721",status:"new",paid:false,total:1290,createdAt:"2026-12-03T10:00:00Z",items:[{name:"Чехол",sku:"QA001",qty:1}]},
+ {id:"new",wooId:821,num:"С-821",name:"Тестовый покупатель",phone:"9000000721",status:"new",paid:false,total:1290,createdAt:"2026-12-03T10:00:00Z",items:[{name:"Чехол",sku:"QA001",qty:1,price:1290,productId:"fixture-product",from:[{wh:"fixture-reserve",qty:1}]}]},
  {id:"review",wooId:822,num:"С-822",name:"Второй тест",phone:"9000000700",status:"confirmed",paid:true,total:490,createdAt:"2026-12-03T11:00:00Z",problems:"Нет свободного остатка",items:[]},
  {id:"done",wooId:823,num:"С-823",name:"Завершённый тест",status:"done",paid:true,total:400,createdAt:"2026-12-03T09:00:00Z",items:[]},
-]}, $:q=>document.querySelector(q), esc:x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),num:Number,
+],products:[{id:"fixture-product"}]}, $:q=>document.querySelector(q), esc:x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),num:Number,
  money:x=>x+" ₽",ico:()=>"",dtt:()=>"3 декабря, 12:00",sortDesc:v=>[...v].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)),
  ACT:{},VIEWS:{},TITLES:{},ui:{view:"orders"},ordersEnabled:false,manager:true,can:key=>key==="sale"||(key==="settings"&&App.manager),
  settings:()=>({siteOrders:App.ordersEnabled}),
+ catName:()=>"Аксессуары", whName:()=>"Резерв сайта",
  byId:(kind,id)=>App.S[kind]?.find(row=>row.id===id), head:s=>"<h2>"+s+"</h2>",
  closeModal:()=>document.querySelector("#fixtureModal").hidden=true,
  openModal:()=>document.querySelector("#fixtureModal").hidden=false,
@@ -73,6 +74,8 @@ def check(page, width):
     page.get_by_role("button",name="С-821",exact=False).click()
     modal=page.get_by_role("dialog")
     expect(modal.get_by_role("alert")).to_contain_text("Ниже прежний состав")
+    expect(modal.locator(".whr-p")).to_have_text("1290 ₽")
+    expect(modal.locator(".whr-main")).to_contain_text("Резерв сайта")
     expect(modal.get_by_role("button",name="Провести продажу")).to_have_count(0)
     expect(modal.get_by_role("button",name="Подтвердить")).to_have_count(0)
     expect(modal.get_by_role("button",name="Отменить заказ")).to_be_visible()

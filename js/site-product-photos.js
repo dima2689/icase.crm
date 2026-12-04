@@ -3,6 +3,12 @@
 (function(){
 const MAX=8, MAX_INPUT=12*1024*1024, BUCKET="product-photos";
 const TYPES=["image/jpeg","image/png","image/webp"];
+const APPLE_TYPES=["image/heic","image/heif"];
+const ACCEPT=[...TYPES,...APPLE_TYPES,".heic",".heif"].join(",");
+const PHOTO_FALLBACK="Не удалось открыть HEIC/HEIF в этом браузере. Экспортируйте снимок в JPG и выберите его снова.";
+const appleType=file=>APPLE_TYPES.includes(file.type)?file.type
+  : (!file.type||file.type==="application/octet-stream")&&/\.hei[cf]$/i.test(file.name)
+    ? (/\.heif$/i.test(file.name)?"image/heif":"image/heic"):"";
 const safe=value=>{try{const u=new URL(value);return (u.protocol==="https:"||(u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname)))&&!u.username&&!u.password?u.href:""}catch(e){return ""}};
 const uuid=()=>{
   if(crypto.randomUUID)return crypto.randomUUID();
@@ -19,12 +25,17 @@ App.productPhotoCard=(p, edit)=>{
   return `<section class="product-photos" ${edit?'id="productPhotoEditor"':""} aria-label="Фото товара">${initial}</section>`;
 };
 async function jpeg(file){
-  if(!TYPES.includes(file.type))throw new Error("Выберите JPG, PNG или WebP.");
+  const apple=appleType(file);
+  if(!TYPES.includes(file.type)&&!apple)throw new Error("Выберите JPG, PNG, WebP или HEIC/HEIF.");
+  const source=apple&&file.type!==apple?file.slice(0,file.size,apple):file;
   if(!file.size||file.size>MAX_INPUT)throw new Error("Размер исходного фото: до 12 МБ.");
   let image, url;
   try{
-    if(typeof createImageBitmap==="function"){try{image=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){/* fallback for phones */}}
-    if(!image){url=URL.createObjectURL(file);image=new Image();image.src=url;await image.decode()}
+    if(typeof createImageBitmap==="function"){try{image=await createImageBitmap(source,{imageOrientation:"from-image"})}catch(e){/* fallback for phones */}}
+    if(!image){
+      url=URL.createObjectURL(source);image=new Image();image.src=url;
+      try{await image.decode()}catch(e){throw new Error(apple?PHOTO_FALLBACK:"Не удалось открыть изображение. Выберите другой файл.")}
+    }
     const w=image.width,h=image.height;
     if(!w||!h||w*h>36000000)throw new Error("Слишком большое разрешение фото (до 36 Мп).");
     const ratio=Math.min(1,1600/Math.max(w,h)), canvas=document.createElement("canvas");
@@ -59,7 +70,7 @@ App.mountProductPhotos=p=>{
         <div class="photo-actions">${i?`<button type="button" class="btn sm" data-photo="up:${i}" aria-label="Переместить фото ${i+1} раньше"${disabled}>↑</button>`:""}
         ${i<rows.length-1?`<button type="button" class="btn sm" data-photo="down:${i}" aria-label="Переместить фото ${i+1} позже"${disabled}>↓</button>`:""}
         <button type="button" class="btn sm ghost danger" data-photo="remove:${i}" aria-label="Убрать фото ${i+1}"${disabled}>×</button></div></li>`).join("")}</ul>`:'<p class="muted">У товара ещё нет фото.</p>'}
-      <div class="photo-tools"><input type="file" data-photo-input="files" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" data-photo-input="camera" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+      <div class="photo-tools"><input type="file" data-photo-input="files" accept="${ACCEPT}" multiple hidden><input type="file" data-photo-input="camera" accept="${ACCEPT}" capture="environment" hidden>
         <button type="button" class="btn" data-photo="files"${full||busy?" disabled":""}>Выбрать файлы</button><button type="button" class="btn" data-photo="camera"${full||busy?" disabled":""}>Снять фото</button>
         <button type="button" class="btn pri" data-photo="save"${!dirty()||busy?" disabled":""}>${busy?"Подожди…":"Сохранить фото"}</button></div>
       <div role="status" class="${failed?"bad":""}">${App.esc(notice)}</div>`;
