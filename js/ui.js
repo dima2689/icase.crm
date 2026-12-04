@@ -54,23 +54,26 @@ App.schedule = ()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;App.render()
 App.render = function(){
   if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
   drawNav();
-  const V=App.VIEWS[App.ui.view];
+  const waiting=App.ws==="pos"&&(App.posStartup==="core"||(App.posStartup==="background"&&App.ui.view!=="pos"));
+  const V=waiting?null:App.VIEWS[App.ui.view];
   $("#title").textContent=App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   // один поиск на экране: где у раздела свой поиск, общий скрываем
-  const gs=document.querySelector(".top .search");if(gs){gs.style.display=V&&V.ownSearch?"none":"";if(V&&V.ownSearch)$("#gresults").hidden=true}
+  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||V?.ownSearch;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   // сохраняем фокус и курсор в полях фильтров
   const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos=null;try{pos=fid?a.selectionStart:null}catch(e){}
+  const reopenPosPick=!waiting&&App.ui.view==="pos"&&lastView==="pos"&&fid==="posQ"&&$("#posPick")?.hidden===false;
   // формы в разделе (настройки и т.п.) не теряют введённое при обновлении данных
   const dirty={};if(lastView===App.ui.view)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
   // раскрытые блоки <details id> остаются раскрытыми: иначе поле внутри теряет фокус на первом же символе
   const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;
-  $("#view").innerHTML=V?V.render():"";
+  $("#view").innerHTML=waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
   if(V&&V.after)V.after();
+  if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
 App.route = function(){const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
 

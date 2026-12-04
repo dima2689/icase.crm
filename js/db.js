@@ -201,6 +201,11 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+const posDeferred=new Set([
+  "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
+]);
+const posPriority=["products","units","warehouses","settings","shifts","cashops"];
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
 function claimLoadVersion(col,version){
@@ -214,7 +219,7 @@ function publishLoad(col,result,version){
   else{failedLoads.add(col);console.warn(col,result.reason)}
   return true;
 }
-App.reload = async function(cols){
+App.reload = async function(cols,{render=true}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
@@ -235,7 +240,7 @@ App.reload = async function(cols){
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
-  App.schedule();
+  if(render)App.schedule();
   syncLoadBanner();
 };
 function syncLoadBanner(){
@@ -308,6 +313,7 @@ App.start = async function(){
   await App.enter(data.session.user);
 };
 App.enter = async function(user){
+  App.posStartup="core";
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
   App.showApp();App.banner("Загружаем данные…");
   const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
@@ -324,9 +330,20 @@ App.enter = async function(user){
     S.points=await L.points();
     App.pickWs();
   }
-  await App.reload(Object.keys(L).filter(k=>k!=="points"));
+  const cols=Object.keys(L).filter(k=>k!=="points");
+  const posOpening=App.ws==="pos"&&(!location.hash||location.hash==="#pos");
+  const background=posOpening?cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col)):[];
+  const first=posOpening?[...new Set([...posPriority,...cols.filter(col=>!posDeferred.has(col))])]:cols;
+  await App.reload(first);
+  App.posStartup=background.length?"background":null;
   if(!failedLoads.size)App.banner("");
   subscribe();App.route();
+  if(background.length){
+    try{await App.reload(background,{render:false})}
+    catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
+    finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
+  }
+  if(!failedLoads.has("tasks")&&!failedLoads.has("waitlist"))App.autoTasks?.();
 };
 App.claimOwner = async name=>{await q(sb.rpc("claim_owner",{p_name:name}),"claim_owner");location.reload()};
 App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:App.me.id,email:App.me.email,full_name:name}),"staff_requests")};

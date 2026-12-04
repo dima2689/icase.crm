@@ -28,12 +28,25 @@ window.supabase={createClient(){
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point}],
     products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case'}],
     stock:[{product_id:'product',warehouse_id:'wh',qty:2}],
-    categories:[{id:'case',name:'Чехлы'}]
+    categories:[{id:'case',name:'Чехлы'}],
+    customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
+    tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  let orderReads=0;
   const query=name=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
     maybeSingle(){return Promise.resolve({data:data[name]||null})},
-    then(resolve){return Promise.resolve({data:name==='staff'?[]:data[name]||[]}).then(resolve)}
+    then(resolve){
+      if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
+        return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
+      }
+      if(name==="site_orders"&&new URLSearchParams(location.search).get("check")==="orders"){
+        const order={id:"web-order",num:"С-425",woo_id:425,status:"new",created_at:"2026-12-04T10:00:00Z",
+          items:[],total:100,woo_review:++orderReads>1};
+        return Promise.resolve({data:[order]}).then(resolve);
+      }
+      return Promise.resolve({data:name==='staff'?[]:data[name]||[]}).then(resolve)
+    }
   });
   return {
     auth:{getSession:async()=>({data:{session:{user:{id:'owner'}}}}),onAuthStateChange(){}},
@@ -151,6 +164,51 @@ async def check_browser(origin, assets, directory, server):
         await retry.goto(origin + retry_path + "#pos", wait_until="commit")
         await expect(retry.locator("#posQ")).to_be_visible(timeout=10000)
         assert server.requests[retry_path] == 2, server.requests
+
+        await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
+        await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
+        await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
+        draft = page.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
+        await expect(draft).to_be_visible()
+        await page.get_by_role("link",name="Продажи",exact=True).click()
+        await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_be_visible()
+        await page.evaluate("window.releaseHistory()")
+        await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_have_count(0)
+        await expect(page.get_by_role("heading",name="Продажи",exact=True)).to_be_visible()
+        await page.get_by_role("link",name="Касса",exact=True).click()
+        await expect(draft).to_be_visible()
+
+        await page.goto(origin + "/?ws=pos&holdHistory&check=orders#pos", wait_until="commit")
+        await expect(page.locator("#posQ")).to_be_visible()
+        await page.evaluate("location.hash='orders'")
+        await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_be_visible()
+        await page.evaluate("window.releaseHistory()")
+        await expect(page.locator("#view").get_by_text("С-425 · Без имени", exact=True)).to_be_visible()
+        await page.get_by_role("button", name="Обновить", exact=True).click()
+        await expect(page.locator("#view").get_by_text("Заказ изменён на сайте", exact=True)).to_be_visible()
+        await expect(page.get_by_role("status").filter(has_text="Список обновлён")).to_be_visible()
+
+        await page.goto(origin + "/?ws=pos&holdHistory&check=client#pos", wait_until="commit")
+        await expect(page.locator("#posQ")).to_be_visible()
+        await page.locator("#posPhone").fill("9000000000")
+        await page.get_by_role("button",name="Карточка клиента",exact=True).click()
+        dialog = page.get_by_role("dialog")
+        await expect(dialog.get_by_text("Загружаем напоминания…",exact=True)).to_be_visible()
+        await page.evaluate("window.releaseHistory()")
+        await expect(dialog.get_by_text("Контрольный звонок",exact=True)).to_be_visible()
+
+        await page.goto(origin + "/?ws=pos&holdHistory&check=search#pos", wait_until="commit")
+        query = page.locator("#posQ")
+        await query.fill("Чехол")
+        await query.evaluate("(el) => { el.dataset.beforeBackground='yes'; el.setSelectionRange(2,2); }")
+        await expect(page.locator("#posPick")).to_be_visible()
+        await page.evaluate("window.releaseHistory()")
+        await page.wait_for_function("App.posStartup === null")
+        await expect(query).not_to_have_attribute("data-before-background","yes")
+        await expect(query).to_be_focused()
+        await expect(query).to_have_value("Чехол")
+        assert await query.evaluate("(el) => el.selectionStart") == 2
+        await expect(page.locator("#posPick")).to_be_visible()
         await browser.close()
 
 
