@@ -112,3 +112,20 @@ check(cronResponse.status===202&&!finished&&!!task,"плановый запро�
 unblock();
 await task;
 check(finished,"плановый сбор сохраняет результат после HTTP-ответа");
+
+const messages:string[]=[],steps:[string,Record<string,unknown>|undefined][]=[];
+const failing=await refresh(new Request("https://crm.test/market-refresh",{method:"POST"}),{
+  allowed:()=>Promise.resolve(true),now:()=>now,uuid:()=>"failed-run",log:m=>messages.push(m),
+  reader:()=>()=>Promise.reject(Error("Источник недоступен")),
+  rpc:(name,args)=>{
+    steps.push([name,args]);
+    if(name==="market_collect_begin")return Promise.resolve([]);
+    if(name==="market_collect_finish")return Promise.reject(Object.assign(Error("private payload"),{code:"PGRST202"}));
+    return Promise.resolve(true);
+  },
+});
+check(failing.status===500&&(await failing.json()).error==="Не удалось сохранить обновление цен",
+  "при сбое сохранения интерфейс получает безопасное сообщение");
+check(steps.at(-1)?.[0]==="market_collect_abort"&&steps.at(-1)?.[1]?.p_stage==="save"&&
+  steps.at(-1)?.[1]?.p_id==="failed-run"&&messages.join("")==="market refresh: failed at save (PGRST202)",
+  "закрываем именно упавшую попытку и пишем в журнал только этап и код ошибки");

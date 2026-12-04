@@ -2,6 +2,7 @@ import { collectSource, makeRead, SOURCES, type Read, type Source } from "./sour
 import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
+type Stage="access"|"start"|"collect"|"save";
 type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron">; reader?:(source:Source)=>Read;
   now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void};
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS",
@@ -10,27 +11,41 @@ const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,
 export async function refresh(req:Request,d:Depends):Promise<Response>{
   if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
   if(req.method!=="POST")return json({error:"Только POST"},405);
+  let stage:Stage="access";
   try{
     const caller=await d.allowed(req);
     if(!caller)return json({error:"Нет доступа"},403);
+    stage="start";
     const now=d.now??Date.now;
     const run=(d.uuid??(()=>crypto.randomUUID()))();
     const seeded=await d.rpc("market_collect_begin",{p_id:run});
     if(seeded===null)return json({busy:true,message:"Уже обновляем или недавно обновляли. Повтори через несколько минут."});
     if(!Array.isArray(seeded))throw Error("Некорректное состояние сборщика");
-    const task=collect(d,run,now,seeded as SourceState[]).catch(()=>failedJob(d));
+    const task=collect(d,run,now,seeded as SourceState[]);
     if(caller==="cron"&&d.defer){
       d.defer(task);
       return json({queued:true},202);
     }
     return await task;
-  }catch{return failedJob(d);}
+  }catch(error){return failedJob(d,stage,error);}
 }
-function failedJob(d:Depends){
-  d.log?.("market refresh: cannot complete job");
-  return json({error:"Не удалось сохранить обновление цен"},500);
+const stageError:Record<Stage,string>={
+  access:"Не удалось проверить доступ к сборщику цен",
+  start:"Не удалось запустить сбор цен",
+  collect:"Не удалось обработать собранные цены",
+  save:"Не удалось сохранить обновление цен",
+};
+function safeCode(error:unknown){
+  const code=(error as {code?:unknown}|null)?.code;
+  return typeof code==="string"&&/^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(code)?` (${code})`:"";
+}
+function failedJob(d:Depends,stage:Stage,error:unknown){
+  d.log?.(`market refresh: failed at ${stage}${safeCode(error)}`);
+  return json({error:stageError[stage]},500);
 }
 async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
+  let stage:"collect"|"save"="collect";
+  try{
     const previous=new Map(seeded.map(s=>[s.id,s]));
     const outcomes:SourceState[]=await Promise.all(SOURCES.map(async source=>{
       const checkedAt=new Date(now()).toISOString();
@@ -48,7 +63,13 @@ async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[])
     }));
     const failed=outcomes.filter(s=>s.status==="error").length;
     const variants=combine(outcomes,now());
+    stage="save";
     const saved=await d.rpc("market_collect_finish",{p_id:run,p_sources:outcomes,p_variants:variants,p_failed:failed});
     if(saved!==true)return json({busy:true,message:"Результат устарел во время обновления"});
     return json({ok:failed<SOURCES.length,updated:SOURCES.length-failed,failed,variants:variants.length});
+  }catch(error){
+    try { await d.rpc("market_collect_abort",{p_id:run,p_stage:stage}); }
+    catch(abortError){ d.log?.(`market refresh: cannot mark failure${safeCode(abortError)}`); }
+    return failedJob(d,stage,error);
+  }
 }
