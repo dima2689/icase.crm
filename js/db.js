@@ -201,6 +201,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+App.dataLoadFailed=key=>failedLoads.has(key);
 const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
@@ -237,7 +238,8 @@ App.reload = async function(cols,{render=true}={}){
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule();
   if(failedLoads.size){
-    App.banner("Часть данных не загрузилась. ","err");
+    const stockOnly=[...failedLoads].every(group=>group==="products"||group==="units");
+    App.banner("Часть данных не загрузилась. ",stockOnly?"err stock-only-load-error":"err");
     const retry=document.createElement("button");
     retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
     retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};

@@ -32,6 +32,14 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  const checkStock=new URLSearchParams(location.search).get("check")==="stock-outage";
+  if(checkStock){
+    window.stockFixture="failed";window.unitsFixture=false;window.salePosts=0;
+    data.shifts=[{id:"shift",num:"1",point_id:point,status:"open",opened_at:new Date().toISOString(),opened_by:"owner",open_cash:0}];
+    data.products.push({id:"device",name:"Телефон с серийным номером",price:800,track_serial:true,category_id:"case"});
+    data.stock.push({product_id:"device",warehouse_id:"wh",qty:1});
+    data.units=[{id:"unit",product_id:"device",warehouse_id:"wh",status:"in_stock",serial_no:"SYNTH001"}];
+  }
   const query=name=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
     maybeSingle(){return Promise.resolve({data:data[name]||null})},
@@ -39,12 +47,19 @@ window.supabase={createClient(){
       if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
         return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
       }
+      if(checkStock&&name==="stock"){
+        if(window.stockFixture==="failed")return Promise.resolve({error:{message:"synthetic stock read failed"}}).then(resolve);
+        if(window.stockFixture==="zero")return Promise.resolve({data:[]}).then(resolve);
+      }
+      if(checkStock&&name==="units"&&window.unitsFixture)
+        return Promise.resolve({error:{message:"synthetic units read failed"}}).then(resolve);
       return Promise.resolve({data:name==='staff'?[]:data[name]||[]}).then(resolve)
     }
   });
   return {
     auth:{getSession:async()=>({data:{session:{user:{id:'owner'}}}}),onAuthStateChange(){}},
-    from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
+    from:query,rpc(name){if(checkStock&&name==="create_pos_sale")window.salePosts++;return query(name)},
+    channel:()=>({on(){return this},subscribe(){}})
   };
 }};
 """
@@ -182,6 +197,78 @@ async def check_browser(origin, assets, directory, server):
         await expect(query).to_have_value("Чехол")
         assert await query.evaluate("(el) => el.selectionStart") == 2
         await expect(page.locator("#posPick")).to_be_visible()
+        stock = await browser.new_page(viewport={"width":1440,"height":900}, service_workers="block")
+        await stock.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await stock.goto(origin + "/?ws=pos&classic=1&holdHistory&check=stock-outage#pos", wait_until="commit")
+        outage = stock.locator("#posStockNotice")
+        retry_stock = stock.get_by_role("button", name="Проверить остатки снова", exact=True)
+        await expect(outage).to_contain_text("Не удалось проверить остатки.")
+        await expect(stock.locator("#banner")).to_be_hidden()
+        await expect(stock.locator("#view").get_by_text("0 в наличии", exact=True)).to_have_count(0)
+        await expect(stock.locator("#posQ")).to_be_disabled()
+        await stock.get_by_role("button", name="+ Своя услуга", exact=True).click()
+        await expect(stock.get_by_role("dialog").get_by_text("Позиция вне каталога",exact=True)).to_be_visible()
+        await stock.keyboard.press("Escape")
+        assert await stock.evaluate("App.posStartup") == "background"
+
+        await stock.evaluate("window.stockFixture='zero'")
+        await retry_stock.click()
+        await expect(outage).to_have_count(0)
+        await expect(stock.get_by_text("На этом складе нет товаров в наличии", exact=True)).to_be_visible()
+        await expect(stock.locator("#posQ")).to_be_focused()
+
+        await stock.evaluate("window.stockFixture='normal'; App.reload(['products'])")
+        product = stock.locator("#plist").get_by_role("button", name=re.compile("Чехол для кассы"))
+        await product.click()
+        ticket = stock.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
+        await expect(ticket).to_be_visible()
+        await stock.locator("[data-act=posPay][data-id=cash]").click()
+        await expect(stock.locator("#payOk")).to_be_visible()
+        await stock.evaluate("window.stockFixture='failed'; App.reload(['products'])")
+        await stock.locator("#payOk").click()
+        assert await stock.evaluate("window.salePosts") == 0
+        await expect(stock.locator("#payOk")).to_be_visible()
+        await stock.keyboard.press("Escape")
+        await expect(ticket).to_be_visible()
+        await expect(outage).to_contain_text("Позиции остались в чеке")
+        await expect(product).to_have_count(0)
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_disabled()
+        if output := os.getenv("CASHIER_VISUAL_OUTPUT"):
+            Path(output).mkdir(parents=True, exist_ok=True)
+            await expect(stock.locator(".toast")).to_be_hidden(timeout=5000)
+            for width in (360,768,1440):
+                await stock.set_viewport_size({"width":width,"height":920})
+                assert await stock.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                await stock.screenshot(path=Path(output)/f"cashier-stock-outage-{width}.png", animations="disabled")
+        await stock.set_viewport_size({"width":1440,"height":900})
+        await stock.get_by_role("button", name="Отложить", exact=True).click()
+        parked = stock.locator(".pos-draft-restore")
+        await expect(parked).to_have_count(1)
+        await parked.click()
+        await expect(parked).to_have_count(1)
+        await expect(ticket).to_have_count(0)
+        await stock.evaluate("window.stockFixture='normal'")
+        await retry_stock.click()
+        await parked.click()
+        await expect(ticket).to_be_visible()
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_enabled()
+
+        await stock.evaluate("window.unitsFixture=true; App.reload(['units'])")
+        await expect(outage).to_contain_text("Не удалось проверить серийные номера.")
+        await expect(product).to_be_visible()
+        await expect(stock.locator("#plist").get_by_text("Телефон с серийным номером", exact=True)).to_have_count(0)
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_enabled()
+        await stock.evaluate("window.unitsFixture=false")
+        await retry_stock.click()
+        await expect(outage).to_have_count(0)
+        await expect(stock.locator("#plist").get_by_text("Телефон с серийным номером", exact=True)).to_be_visible()
+        await stock.locator("#posQ").fill("SYNTH001")
+        await stock.locator("#posQ").press("Enter")
+        await expect(stock.locator("#pos-panel-cart").get_by_text("Телефон с серийным номером", exact=True)).to_be_visible()
+        await stock.evaluate("window.unitsFixture=true; App.reload(['units'])")
+        await expect(stock.locator("[data-act=posPay][data-id=cash]")).to_be_disabled()
+        assert await stock.evaluate("window.salePosts") == 0
+        await stock.evaluate("window.releaseHistory()")
         await browser.close()
 
 
