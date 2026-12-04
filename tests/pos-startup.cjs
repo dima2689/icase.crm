@@ -190,12 +190,15 @@ test("касса запускает каталог первым и открыв�
   const entered = f.enter();
   try {
     await tick();
-    assert.equal(f.called("stock"),false,"остатки запрашиваются вместе с товарами после метаданных");
-    assert.equal(f.called("products"),false);
+    assert.ok(f.called("products") && f.called("stock") && f.called("units"),
+      "каталог запрашивается вместе с остатками и экземплярами до ответа с метаданными");
+    const productFields=f.calls.find(call=>call.key==="products").fields.split(",");
+    const unitFields=f.calls.find(call=>call.key==="units").fields.split(",");
+    assert.ok(productFields.includes("barcode") && unitFields.includes("imei"));
+    assert.ok(!productFields.includes("cost") && !productFields.includes("last_cost") && !unitFields.includes("cost"));
     assert.equal(f.called("evotor_receipts"),false);
     f.release("api_cols");
     await tick();
-    assert.ok(f.called("products") && f.called("stock") && f.called("units"));
     assert.deepEqual(f.rendered,[]);
     f.release("stock");
     await tick();

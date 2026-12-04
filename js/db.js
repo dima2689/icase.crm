@@ -158,7 +158,7 @@ const L={
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async()=>{const [ps,st]=await Promise.all([all("products",sel("products")),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -168,7 +168,7 @@ const L={
   cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
   staff:async()=>(await all("staff")).map(M.staff),
   staffreq:async()=>(await all("staff_requests")).map(M.staffreq),
-  units:async()=>(await all("units",sel("units"))).map(M.units),
+  units:async(select=sel("units"))=>(await all("units",select)).map(M.units),
   models:async()=>(await all("apple_models","*",r=>r.order("sort"))).map(M.models),
   siteorders:async()=>(await all("site_orders","*",r=>r.order("created_at",{ascending:false}))).map(M.siteorders),
   sprices:async()=>App.can("cost")?(await all("supplier_prices")).map(M.sprices):[],
@@ -206,6 +206,20 @@ const posDeferred=new Set([
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
+// Поля M.products и M.units, доступные через API. Себестоимость приходит отдельно через costs_*.
+const posCatalogueFields=new Map([
+  ["products",[
+    "id","name","category_id","brand","condition","sku","barcode","serial","price","old_price","min_qty",
+    "warranty_months","battery_health","diagnostics","kit","track_serial","attrs","catalog_id",
+    "model","memory","color","avito_price","ownership","on_site","on_avito","is_archived","description",
+    "approval","approval_by","approval_at","approval_note","created_at"
+  ].join(",")],
+  ["units",[
+    "id","product_id","imei","imei2","serial_no","part_no","warehouse_id","status","condition",
+    "battery_health","diagnostics","kit","price","note","sale_item_id","last_ref","attrs",
+    "created_at","updated_at","on_site","woo_id","origin_ref"
+  ].join(",")]
+]);
 const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
@@ -221,11 +235,16 @@ function reportLoadFailures(){
 }
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
-App.reload = async function(cols,{render=true,afterRows}={}){
+App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
-  const reads=new Map(cols.map(col=>[col,protectedReads.has(col)?fields.then(L[col]):L[col]()]));
+  const useCatalogueFields=startupCatalogue||App.posStartup==="search";
+  const reads=new Map(cols.map(col=>{
+    const select=useCatalogueFields&&posCatalogueFields.get(col);
+    if(select)return [col,L[col](select)];
+    return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
+  }));
   const pendingCosts=fields.then(()=>loadCosts(reads));
   const res=await Promise.allSettled(reads.values());
   res.forEach((r,i)=>{
@@ -308,10 +327,35 @@ App.auth = {
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
-async function readStartupData(subscribeOnce){
+async function requestPosContext(){
+  const controller=new AbortController();
+  let deadline;
+  const timeout=new Promise(resolve=>{
+    deadline=setTimeout(()=>{
+      resolve({timedOut:true});
+      controller.abort();
+    },6000);
+  });
+  try{return await Promise.race([sb.rpc("pos_startup_context").abortSignal(controller.signal),timeout])}
+  finally{clearTimeout(deadline)}
+}
+async function readPosContext(){
+  let response=await requestPosContext();
+  if(response.timedOut||response.status===0||[502,503,504].includes(response.status)){
+    response=await requestPosContext();
+  }
+  const {data,error,timedOut}=response;
+  if(timedOut)throw new Error("База не ответила при открытии кассы. Повторите попытку.");
+  if(error?.code==="PGRST202")return null;
+  if(error)throw err(error,"pos_startup_context");
+  return data;
+}
+async function readStartupData(subscribeOnce,startupPoints){
   if(App.pickWs){
     loadCols();
-    S.points=await L.points();
+    const points=startupPoints?startupPoints.map(M.points):await L.points();
+    if(recovering)return [];
+    S.points=points;
     App.pickWs();
   }
   const pilotPoint=App.workflowPilot?.();
@@ -322,9 +366,10 @@ async function readStartupData(subscribeOnce){
     await Promise.all([App.reload(cols,{render:false}),application||App.loadApplication?.()]);
     return [];
   }
+  App.banner("Загружаем каталог кассы…");
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  const catalogue=App.reload(posCatalogue,{render:false,afterRows:()=>{
+  const catalogue=App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
     if(recovering)return;
     if(!pilotPoint&&openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
@@ -354,8 +399,10 @@ App.enter = async function(user){
   if(recovering)return;
   App.posStartup="core";
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
-  App.showApp();App.banner("Загружаем данные…");
-  const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
+  App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
+  const context=cashierHome?await readPosContext():null;
+  const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
@@ -368,10 +415,10 @@ App.enter = async function(user){
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
   let subscribed=false;
   const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
-  const deferApplication=App.posHomeRequested?.()&&openingPos();
+  const deferApplication=App.posWorkspaceRequested?.()&&openingPos()&&App.can("sale");
   let background;
   try{
-    [background]=await Promise.all([readStartupData(subscribeOnce),deferApplication?null:App.loadApplication?.()]);
+    [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),deferApplication?null:App.loadApplication?.()]);
   }catch(e){
     if(recovering)return;
     if(App.posStartup!=="search")throw e;
