@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = readFileSync(join(__dirname, "../js/db.js"), "utf8");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(role, held = []) {
+function fixture(role, held = [], hash = null) {
   const gates = new Map(held.map(key => {
     let release;
     const wait = new Promise(resolve => { release = resolve; });
@@ -52,13 +52,13 @@ function fixture(role, held = []) {
   const App = {
     S:{movements:[],docs:[]},me:{},ui:{},num:x=>Number(x)||0,
     showApp(){},banner(){},schedule(){},
-    can:permission=>permission==="cost"&&role==="owner",
-    pickWs(){},
+    can:permission=>permission==="sale"||(permission==="cost"&&role==="owner"),
+    pickWs(){if(hash!==null)App.ws="pos"},
     byId:(key,id)=>App.S[key]?.find(row=>row.id===id),
     route(){rendered.push(App.S.products?.[0]?.cost);}
   };
   const context = {
-    App,window:{supabase:{createClient:()=>sb}},document:{querySelector:()=>null,getElementById:()=>({})},
+    App,location:{hash},window:{supabase:{createClient:()=>sb}},document:{querySelector:()=>null,getElementById:()=>({})},
     console:{warn:(...args)=>warnings.push(args)}
   };
   vm.runInNewContext(source, context);
@@ -151,4 +151,40 @@ test("медленный ответ по ценам не перезаписыв�
   }
   assert.equal(f.App.S.products[0].stock.wh,9);
   assert.equal(f.App.S.products[0].cost,70);
+});
+
+test("касса запускает каталог первым и открывается перед загрузкой истории Эвотора", async () => {
+  const f = fixture("owner", ["api_cols","stock","evotor_receipts"], "#pos");
+  const entered = f.enter();
+  try {
+    await tick();
+    assert.equal(f.called("stock"),false,"остатки запрашиваются вместе с товарами после метаданных");
+    assert.equal(f.called("products"),false);
+    assert.equal(f.called("evotor_receipts"),false);
+    f.release("api_cols");
+    await tick();
+    assert.ok(f.called("products") && f.called("stock") && f.called("units"));
+    assert.deepEqual(f.rendered,[]);
+    f.release("stock");
+    await tick();
+    assert.deepEqual(f.rendered,[50], "касса открылась, пока история Эвотора ждёт ответа");
+    assert.ok(f.called("evotor_receipts"));
+  } finally {
+    f.releaseAll();
+    await entered;
+  }
+});
+
+test("прямой вход в продажи дожидается истории Эвотора", async () => {
+  const f = fixture("owner", ["evotor_receipts"], "#sales");
+  const entered = f.enter();
+  try {
+    await tick();
+    assert.ok(f.called("evotor_receipts"));
+    assert.deepEqual(f.rendered,[]);
+  } finally {
+    f.releaseAll();
+    await entered;
+  }
+  assert.deepEqual(f.rendered,[50]);
 });
