@@ -6,9 +6,9 @@ from shutil import copyfile
 import sys
 
 
-SCRIPT = re.compile(r'^<script src="(js/[^"?#]+\.js)(?:\?[^"]*)?"></script>\n', re.MULTILINE)
+SCRIPT = re.compile(r'^<script (src|data-src)="(js/[^"?#]+\.js)(?:\?[^"]*)?"></script>\n', re.MULTILINE)
 STRICT = re.compile(r"""(?:\s+|//[^\n]*\n|/\*[\s\S]*?\*/)*(?:"use strict"|'use strict')\s*;""")
-RUNTIME = re.compile(r"js/runtime-\d+-[A-Za-z0-9._-]+\.js")
+RUNTIME = re.compile(r"js/runtime-(?:boot-)?\d+-[A-Za-z0-9._-]+\.js")
 
 
 def replace_once(pattern, replacement, text):
@@ -18,7 +18,7 @@ def replace_once(pattern, replacement, text):
     return text
 
 
-def bundle_scripts(stage, paths, version):
+def bundle_scripts(stage, paths, version, prefix):
     output = []
     sources = []
     number = 0
@@ -29,7 +29,7 @@ def bundle_scripts(stage, paths, version):
             output.append(sources[0][0])
         if len(sources) > 1:
             number += 1
-            target = f"js/runtime-{number}-{version}.js"
+            target = f"js/{prefix}-{number}-{version}.js"
             body = "\n;\n".join(f"// {path}\n{code}" for path, code in sources)
             (stage / target).write_text(body + "\n", encoding="utf-8")
             output.append(target)
@@ -49,7 +49,7 @@ def bundle_scripts(stage, paths, version):
 def keep_previous_bundles(stage, previous):
     if previous is None or not (previous / "index.html").is_file():
         return
-    for path in SCRIPT.findall((previous / "index.html").read_text(encoding="utf-8")):
+    for _, path in SCRIPT.findall((previous / "index.html").read_text(encoding="utf-8")):
         if RUNTIME.fullmatch(path) and (previous / path).is_file() and not (stage / path).exists():
             copyfile(previous / path, stage / path)
 
@@ -63,13 +63,19 @@ def prepare(stage, version, previous=None):
     matches = list(SCRIPT.finditer(html))
     if not matches or any(html[a.end():b.start()].strip() for a, b in zip(matches, matches[1:])):
         raise ValueError("Ожидался непрерывный блок скриптов приложения")
-    paths = [match[1] for match in matches]
-    if paths[-1] != "js/app.js" or paths.count("js/config.js") != 1:
-        raise ValueError("Блок должен содержать конфигурацию и завершаться запуском CRM")
+    startup = [path for attribute, path in (match.groups() for match in matches) if attribute == "src"]
+    runtime = [path for attribute, path in (match.groups() for match in matches) if attribute == "data-src"]
+    if not runtime or startup[-1:] != ["js/app.js"] or startup.count("js/config.js") != 1:
+        raise ValueError("Ожидались запуск CRM и отдельные скрипты рабочих экранов")
+    if [match[1] for match in matches] != ["src"] * len(startup) + ["data-src"] * len(runtime):
+        raise ValueError("Скрипты запуска должны быть перед скриптами рабочих экранов")
 
-    scripts = [f"{path}?v={version}" for path in bundle_scripts(stage, paths, version)]
+    startup_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, startup, version, "runtime-boot")]
+    runtime_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, runtime, version, "runtime")]
+    scripts = startup_urls + runtime_urls
     styles = f"styles.css?v={version}"
-    tags = "".join(f'<script src="{src}"></script>\n' for src in scripts)
+    tags = "".join(f'<script src="{src}"></script>\n' for src in startup_urls)
+    tags += "".join(f'<script data-src="{src}"></script>\n' for src in runtime_urls)
     html = html[:matches[0].start()] + tags + html[matches[-1].end():]
     html = replace_once(r'href="styles\.css(?:\?[^"]*)?"', f'href="{styles}"', html)
 
@@ -78,7 +84,7 @@ def prepare(stage, version, previous=None):
     shell = re.search(r"^const SHELL=(\[.*\]);$", sw, re.MULTILINE)
     if not shell:
         raise ValueError("В service worker отсутствует перечень оболочки")
-    replaced = {*paths, "styles.css"}
+    replaced = {*startup, *runtime, "styles.css"}
     assets = [asset for asset in json.loads(shell[1]) if asset.split("?")[0] not in replaced]
     assets.extend([styles, *scripts])
     cached = [styles, *(src for src in scripts if not src.startswith("js/config.js?"))]

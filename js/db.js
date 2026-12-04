@@ -298,25 +298,7 @@ App.auth = {
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
-App.start = async function(){
-  const {data}=await sb.auth.getSession();
-  sb.auth.onAuthStateChange((ev,sess)=>{if(ev==="SIGNED_OUT")location.reload();if(ev==="PASSWORD_RECOVERY")App.showLogin("newpass")});
-  if(!data.session){App.showLogin();return}
-  await App.enter(data.session.user);
-};
-App.enter = async function(user){
-  App.posStartup="core";
-  App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
-  App.showApp();App.banner("Загружаем данные…");
-  const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
-  if(!st||st.is_active===false){
-    const exists=await q(sb.rpc("staff_exists"),"staff_exists");
-    App.showPending(!exists,st&&st.is_active===false);return;
-  }
-  App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
-  if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
-  sb.rpc("staff_touch").then(()=>{},()=>{});
-  try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
+async function readStartupData(){
   if(App.pickWs){
     loadCols();
     S.points=await L.points();
@@ -326,10 +308,43 @@ App.enter = async function(user){
   const posOpening=App.ws==="pos"&&(!location.hash||location.hash==="#pos");
   const background=posOpening?cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col)):[];
   const first=posOpening?[...new Set([...posPriority,...cols.filter(col=>!posDeferred.has(col))])]:cols;
-  await App.reload(first);
+  await App.reload(first,{render:false});
+  return background;
+}
+let recovering=false;
+App.start = async function(){
+  sb.auth.onAuthStateChange(ev=>{
+    if(ev==="SIGNED_OUT")location.reload();
+    if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
+  });
+  try{
+    const {data}=await sb.auth.getSession();
+    if(recovering)return;
+    if(!data.session){App.showLogin();return}
+    await App.enter(data.session.user);
+  }catch(e){if(!recovering)throw e}
+};
+App.enter = async function(user){
+  if(recovering)return;
+  App.posStartup="core";
+  App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
+  App.showApp();App.banner("Загружаем данные…");
+  const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  if(recovering)return;
+  if(!st||st.is_active===false){
+    const exists=await q(sb.rpc("staff_exists"),"staff_exists");
+    if(!recovering)App.showPending(!exists,st&&st.is_active===false);
+    return;
+  }
+  App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
+  if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
+  sb.rpc("staff_touch").then(()=>{},()=>{});
+  try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
+  const [background]=await Promise.all([readStartupData(),App.loadApplication?.()]);
+  if(recovering)return;
   App.posStartup=background.length?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribe();App.route();
+  subscribe();App.route();App.registerWorker?.();
   if(background.length){
     try{await App.reload(background,{render:false})}
     catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}

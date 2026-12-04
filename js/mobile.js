@@ -9,12 +9,14 @@ App.isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform=
 let deferred=null;
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;App.schedule&&App.schedule()});
 window.addEventListener("appinstalled",()=>{deferred=null;App.toast("Приложение установлено");App.schedule()});
-if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
-  window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js").then(reg=>{
+App.registerWorker=()=>{
+  if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
+    navigator.serviceWorker.register("sw.js").then(reg=>{
     reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
       if(w.state==="installed"&&navigator.serviceWorker.controller)App.banner("Вышло обновление приложения — оно применится при следующем открытии","")})});
-  }).catch(()=>{})});
-}
+    }).catch(()=>{});
+  }
+};
 const dismissed=()=>{try{return localStorage.getItem("icase_install_hide")==="1"}catch(e){return false}};
 App.installCard=()=>{if(App.standalone()||dismissed()||!window.matchMedia("(max-width:760px), (pointer:coarse)").matches)return "";
   if(!deferred&&!App.isIOS())return "";

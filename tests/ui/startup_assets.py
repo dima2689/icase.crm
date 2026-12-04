@@ -17,9 +17,14 @@ from playwright.async_api import async_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "ci-cashier-assets"
-SCRIPTS = re.compile(r'<script src="(js/[^"]+)"></script>')
+SCRIPTS = re.compile(r'<script (?:src|data-src)="(js/[^"]+)"></script>')
 MOCK_DB = """
 window.supabase={createClient(){
+  const params=new URLSearchParams(location.search);
+  const active={user:{id:'owner'}};
+  let session=params.has("signedOut")?null:active;
+  let authListener;
+  window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
     staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
@@ -34,8 +39,18 @@ window.supabase={createClient(){
   };
   const query=name=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
-    maybeSingle(){return Promise.resolve({data:data[name]||null})},
+    maybeSingle(){
+      if(name==="staff"&&params.has("recoverPassword"))return new Promise(resolve=>{
+        window.finishRecovery=()=>{
+          authListener("PASSWORD_RECOVERY",active);
+          resolve({error:{message:"Failed to fetch"}});
+          return new Promise(requestAnimationFrame);
+        };
+      });
+      return Promise.resolve({data:data[name]||null});
+    },
     then(resolve){
+      window.cashierReads.push(name);
       if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
         return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
       }
@@ -43,7 +58,8 @@ window.supabase={createClient(){
     }
   });
   return {
-    auth:{getSession:async()=>({data:{session:{user:{id:'owner'}}}}),onAuthStateChange(){}},
+    auth:{getSession:async()=>({data:{session}}),onAuthStateChange(fn){authListener=fn},
+      signInWithPassword:async()=>{session=active;return {error:null}}},
     from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
   };
 }};
@@ -59,7 +75,10 @@ class Handler(SimpleHTTPRequestHandler):
         elif self.path in self.server.unavailable:
             self.send_error(503)
         else:
-            super().do_GET()
+            try:
+                super().do_GET()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -82,9 +101,52 @@ def stage(directory, version, previous=None):
     return SCRIPTS.findall((directory / "index.html").read_text(encoding="utf-8"))
 
 
+async def check_cold_start(browser, origin, assets):
+    runtime = "/" + urlsplit(assets[-1]).path
+    for signed_out in (False, True):
+        page = await browser.new_page()
+        release = asyncio.Event()
+        requested = asyncio.Event()
+
+        async def hold_runtime(route):
+            requested.set()
+            await release.wait()
+            await route.continue_()
+
+        await page.route("**" + runtime + "?*", hold_runtime)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        url = origin + "/?ws=pos" + ("&signedOut" if signed_out else "") + "#pos"
+        try:
+            await page.goto(url, wait_until="commit")
+            if signed_out:
+                await expect(page.locator("#lgPass")).to_be_visible(timeout=4500)
+                assert not requested.is_set(), "Пакет рабочих экранов запрошен до входа"
+                await page.locator("#lgEmail").fill("seller@example.invalid")
+                await page.locator("#lgPass").fill("test-only-password")
+                await page.get_by_role("button", name="Войти", exact=True).click()
+            await asyncio.wait_for(requested.wait(), timeout=4)
+            await page.wait_for_function("window.cashierReads?.includes('products')", timeout=4500)
+            await expect(page.locator("#posQ")).to_have_count(0)
+            assert await page.evaluate("navigator.serviceWorker.getRegistration().then(reg => !reg)")
+            release.set()
+            await expect(page.locator("#posQ")).to_be_visible(timeout=8000)
+            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=12000)
+        finally:
+            release.set()
+            await page.close()
+
+
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
+        await check_cold_start(browser, origin, assets)
+        recovery = await browser.new_page(service_workers="block")
+        await recovery.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await recovery.goto(origin + "/?ws=pos&recoverPassword#pos", wait_until="commit")
+        await recovery.wait_for_function("typeof window.finishRecovery === 'function'")
+        await recovery.evaluate("window.finishRecovery()")
+        await expect(recovery.locator("#lgPass2")).to_be_visible(timeout=3000)
+        await recovery.close()
         page = await browser.new_page(viewport={"width":1440,"height":900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -139,14 +201,16 @@ async def check_browser(origin, assets, directory, server):
                 assert server.requests["/" + path] >= 1, server.requests
         assert not errors, errors
 
-        runtime = next(path for path in next_assets if path.startswith("js/runtime-"))
-        server.fail_once.add("/" + runtime)
-        retry = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
-        await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        retry_path = "/?ws=pos&test=shell-retry"
-        await retry.goto(origin + retry_path + "#pos", wait_until="commit")
-        await expect(retry.locator("#posQ")).to_be_visible(timeout=10000)
-        assert server.requests[retry_path] == 2, server.requests
+        printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
+        for number, src in enumerate((next_assets[-1], printing_vendor)):
+            server.fail_once.add("/" + src)
+            retry = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+            await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+            retry_path = f"/?ws=pos&test=shell-retry-{number}"
+            await retry.goto(origin + retry_path + "#pos", wait_until="commit")
+            await expect(retry.locator("#posQ")).to_be_visible(timeout=10000)
+            assert server.requests[retry_path] == 2, server.requests
+            await retry.close()
 
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
         await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
