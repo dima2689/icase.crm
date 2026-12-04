@@ -84,7 +84,9 @@ App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=p.amount;else if(p.method==="debt")r.debt+=p.amount;else r.non+=p.amount})});
   S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=x.amount;if(x.method==="cash")r.cash-=x.amount;else r.non-=x.amount});
   r.total=r.cash+r.non;return r};
-function posToday(){const pt=App.point();if(!pt)return "";const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
+function posToday(){const pt=App.point();if(!pt)return "";
+  if(App.posSalesReady?.()===false)return `<div class="totbox" role="status">${App.posStartup==="background"?"Загружаем итоги за сегодня…":"Не удалось загрузить итоги за сегодня."}</div>`;
+  const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
   const nw=t.n%10===1&&t.n%100!==11?"чек":t.n%10>=2&&t.n%10<=4&&(t.n%100<10||t.n%100>=20)?"чека":"чеков";
   return `<div class="totbox todaybox ${open?"open":""}"><button class="fsh" data-act="posTodayT" aria-expanded="${open}"><span class="ft">Сегодня</span><span class="fsum">получено ${money(t.total)} · нал. ${money(t.cash)} · безнал ${money(t.non)}${t.debt?" · в долг "+money(t.debt):""}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>
     ${open?`<div class="tb-body"><div class="tb-h muted">${esc(pt.name)} · ${t.n} ${nw}${t.ret?" · возвраты "+money(t.ret):""}${t.debt?" · продано в долг "+money(t.debt):""}</div>
@@ -92,6 +94,8 @@ function posToday(){const pt=App.point();if(!pt)return "";const t=App.posToday(p
 ACT.posTodayT=()=>{App.ui.posTodayOpen=!App.ui.posTodayOpen;App.render()};
 /* проверки чека перед оплатой: цена, trade-in */
 function posCheck(){
+  if(P.cart.some(i=>!Number.isInteger(num(i.qty))||num(i.qty)<1))return "Количество в чеке должно быть целым и больше нуля";
+  if(num(P.discPct)<0||num(P.discPct)>100||num(P.discSum)<0)return "Скидка должна быть неотрицательной, процент — от 0 до 100";
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
   const ti=num(P.tiAmt),dev=String(P.tiDev||"").trim(),code=String(P.tiImei||"").trim();
   if(ti<0)return "Зачёт trade-in не может быть меньше нуля";
@@ -242,7 +246,7 @@ VIEWS.pos={
             ${App.fld("posName","Имя",App.inp("posName",P.name,"text","Как обращаться",'data-pos="name" autocomplete="off"'))}
           </details>
           ${c?`<div class="hint ${c.blacklisted?"bad":"ok"}">${c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":""}${esc(c.name)}${num(c.discount)?" · скидка "+num(c.discount)+"%":""}${App.bonusOn&&App.bonusOn()?" · бонусов "+App.bonusBal(c.id):""}</div>`:App.phoneKey(P.phone).length===10?'<div class="hint">Новый клиент добавится при продаже</div>':""}
-        ${pilot&&c?`<button class="btn" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>
+        ${pilot&&c?`${App.posSalesReady?.()===false?`<span class="muted" role="status">${App.posStartup==="background"?"Загружаем историю клиента…":"История покупок недоступна."}</span>`:`<button class="btn" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`}
           ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&o.pointId===App.point()?.id).map(o=>`<button class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
           ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===App.point()?.id).map(r=>`<button class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}`:""}
         </div>`;
@@ -597,11 +601,14 @@ ACT.posConfirm=async(_,btn)=>{
     App.closeModal();
     return App.toast(wh?POS_WAREHOUSE_CHANGED:POS_WAREHOUSE_ERROR);
   }
+  {const bad=posCheck();if(bad)return App.toast(bad)}
   const t=posTotals();
   const payments=PAYK().map(m=>({method:m,amount:num(App.val("pay_"+m))})).filter(p=>p.amount);
   const paid=payments.reduce((a,p)=>a+p.amount,0),debt=payments.filter(p=>p.method==="debt").reduce((a,p)=>a+p.amount,0);
   const bonus=Math.max(0,Math.round(num(App.val("pay_bonus"))));
   if(payments.some(p=>p.amount<0))return App.toast("Суммы оплат не могут быть отрицательными");
+  const cashPaid=payments.find(p=>p.method==="cash")?.amount||0,got=App.val("payGot");
+  if(cashPaid&&got!==""&&num(got)<cashPaid)return App.toast("Внесённых наличных меньше суммы оплаты наличными");
   if(debt&&App.phoneKey(P.phone).length!==10)return App.toast("Для продажи в долг укажите телефон покупателя");
   if(!paid&&!bonus&&t.total>0)return App.toast("Выберите, как платит клиент: наличные, карта, QR или перевод");
   if(Math.abs(paid+bonus-t.total)>=0.5)return App.toast("Сумма оплат ("+money(paid+bonus)+") не равна сумме чека ("+money(t.total)+")");
@@ -619,8 +626,7 @@ ACT.posConfirm=async(_,btn)=>{
     const id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
     if(bonus)App.toast("Списано бонусов: "+bonus);
     if(debt)App.toast("В долг: "+money(debt));
-    const cashPaid=payments.filter(p=>p.method==="cash").reduce((a,p)=>a+p.amount,0),got=num(App.val("payGot"));
-    const change=cashPaid&&got>cashPaid?got-cashPaid:0;
+    const change=cashPaid&&num(got)>cashPaid?num(got)-cashPaid:0;
     ACT.posClear();App.closeModal();
     await App.reload(["sales","products","cashops","units","debts","bonusops","deals"]);
     if(App.byId("sales",id))App.saleDone(id,change);else App.toast("Продажа проведена");
@@ -668,8 +674,9 @@ ACT.openShiftDlg=()=>{
 ACT.openShiftOk=async(_,btn)=>{
   if(!canOperatePos())return;
   const p=App.point();if(!p)return App.toast("Выберите точку");if(btn.disabled)return;btn.disabled=true;
-  try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:num(App.val("shCash"))});
-    await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+money(App.val("shCash")));
+  const cash=num(App.val("shCash")),note=App.val("shNote").trim();
+  try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:cash});
+    await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+money(cash)+(note?" · "+note:""));
     App.closeModal();App.toast("Смена "+d.num+" открыта");App.reload(["shifts"]);
   }catch(e){btn.disabled=false;App.toast(e.message)}
 };

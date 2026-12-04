@@ -55,7 +55,7 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,PZ.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,PZ.color)}</div></div>`:""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
-    :`<div class="fld full"><input id="pzQ2" type="search" autocomplete="off" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
+    :`<div class="fld full"><input id="pzQ2" type="search" autocomplete="off" aria-label="Поиск товара по названию или артикулу" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
     <div class="full dpname">${name?`<b>${esc(name)}</b> ${ex?(stock?`<span class="pill ok">в наличии ${stock} — сразу забронируем</span>`:'<span class="pill warn">нет в наличии — ждём поставку</span>'):'<span class="pill info">карточка будет создана</span>'}`:'<span class="muted">Выберите устройство</span>'}</div>
     ${App.fld("pzPrice","Цена для клиента, ₽",App.inp("pzPrice",PZ.price,"number","0"))}${App.fld("pzDue","Ожидаемая дата",App.inp("pzDue",PZ.due,"date"))}
     ${App.fld("pzDep","Предоплата, ₽",App.inp("pzDep",PZ.deposit,"number","0")+App.shiftNote())}${App.fld("pzMethod","Способ оплаты",App.sel("pzMethod",payOpts(),PZ.method))}

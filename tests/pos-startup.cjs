@@ -154,12 +154,16 @@ test("медленный ответ по ценам не перезаписыв�
 });
 
 test("касса запускает каталог первым и открывается перед загрузкой истории Эвотора", async () => {
-  const f = fixture("owner", ["api_cols","stock","evotor_receipts"], "#pos");
+  const f = fixture("owner", ["api_cols","stock","sales","evotor_receipts"], "#pos");
+  let codeRequested=false;
+  f.App.loadApplication=()=>{codeRequested=true};
   const entered = f.enter();
   try {
     await tick();
     assert.ok(f.called("products") && f.called("stock") && f.called("units"),
       "каталог запрашивается вместе с остатками и экземплярами до ответа с метаданными");
+    assert.equal(codeRequested,true,"код кассы запрошен до получения складских данных");
+    assert.equal(f.called("shifts"),false,"состояние смены читается после каталога");
     const productFields=f.calls.find(call=>call.key==="products").fields.split(",");
     const unitFields=f.calls.find(call=>call.key==="units").fields.split(",");
     assert.ok(productFields.includes("barcode") && unitFields.includes("imei"));
@@ -172,6 +176,7 @@ test("касса запускает каталог первым и открыв�
     await tick();
     assert.deepEqual(f.rendered,[50], "касса открылась, пока история Эвотора ждёт ответа");
     assert.ok(f.called("evotor_receipts"));
+    assert.equal(f.App.posSalesReady(),false);
   } finally {
     f.releaseAll();
     await entered;

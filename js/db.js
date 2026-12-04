@@ -202,7 +202,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
 
 const failedLoads=new Set();
 const posDeferred=new Set([
-  "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  "sales","returns","docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
@@ -220,7 +220,7 @@ const posCatalogueFields=new Map([
     "created_at","updated_at","on_site","woo_id","origin_ref"
   ].join(",")]
 ]);
-const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
@@ -234,6 +234,7 @@ function reportLoadFailures(){
   }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
 const loadedVersions=new Map(),costVersions=new Map();
+App.posSalesReady=()=>["sales","returns"].every(col=>loadedVersions.has(col)&&!failedLoads.has(col));
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
@@ -404,7 +405,8 @@ async function readStartupData(subscribeOnce,startupPoints){
   }
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  await readPosCatalogue(()=>{
+  const checkoutCode=App.loadApplication?.();
+  const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
@@ -412,8 +414,9 @@ async function readStartupData(subscribeOnce,startupPoints){
       App.render();
       subscribeOnce();
     }
-    return Promise.all([App.reload(operations,{render:false}),App.loadApplication?.()]);
+    return App.reload(operations,{render:false});
   });
+  await Promise.all([catalogue,checkoutCode]);
   return background;
 }
 let recovering=false;
