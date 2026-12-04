@@ -27,7 +27,8 @@ select cron.schedule('icase-market-refresh', '* * * * *', $cron$
     headers := jsonb_build_object('Content-Type','application/json','x-cron-token',(select decrypted_secret from vault.decrypted_secrets where name = 'icase_site_cron_token')),
     body := '{}'::jsonb,
     timeout_milliseconds := 55000)
-  where (select started_at is null or started_at <= now() - interval '1 hour'
+  where (select started_at is null or started_at <= now() - case
+      when failure_stage is not null or run_id is not null then interval '10 minutes' else interval '1 hour' end
     from public.market_collector_state where singleton)
     and exists (select 1 from public.icase_migrations
       where name='0013_standalone_market_collector' and applied_at < now() - interval '2 minutes');

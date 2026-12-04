@@ -94,6 +94,8 @@ jobs:
           set -o pipefail
           tests/ci-run.sh owner deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI" --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
+      - name: Сборщик цен через реальный HTTP-шлюз
+        run: API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh market-smoke bash tests/market-smoke.sh
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")

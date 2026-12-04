@@ -10,6 +10,7 @@ do $$
 begin
   if has_table_privilege('authenticated','public.market_collector_state','select')
     or has_function_privilege('authenticated','public.market_collect_begin(uuid)','execute')
+    or has_function_privilege('authenticated','public.market_collect_abort(uuid,text)','execute')
     or has_function_privilege('anon','public.market_collect_status()','execute') then
     raise exception 'У сборщика лишние права';
   end if;
@@ -46,6 +47,19 @@ begin
 end $$;
 reset role;
 
+update public.market_collector_state set started_at=now()-interval '6 minutes';
+set local role service_role;
+do $$
+declare job uuid := 'b1030000-0000-4000-8000-000000000006';
+begin
+  if public.market_collect_begin(job) is null then raise exception 'Не начался пробный сбор'; end if;
+  if public.market_collect_abort('b1030000-0000-4000-8000-000000000007','save') then
+    raise exception 'Чужой сбор отменён';
+  end if;
+  if not public.market_collect_abort(job,'save') then raise exception 'Ошибка не сохранена'; end if;
+end $$;
+reset role;
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b1030000-0000-4000-8000-000000000001',true);
 do $$
@@ -53,7 +67,8 @@ declare state jsonb; snapshot jsonb;
 begin
   state:=public.market_collect_status();
   snapshot:=public.market_prices_search('iPhone 17 Pro');
-  if state #>> '{sources,0,status}'<>'error' or state #> '{sources,0,rows}' is not null
+  if state->>'failureStage' is distinct from 'save' or (state->>'running')::boolean is distinct from false
+    or state #>> '{sources,0,status}'<>'error' or state #> '{sources,0,rows}' is not null
     or snapshot->>'failedSources'<>'4' or jsonb_array_length(snapshot->'items')<>1
     or snapshot #>> '{items,0,offers,0,eligible}'<>'false' then
     raise exception 'Старая цена потеряна, признана новой или раскрыты сырые данные';

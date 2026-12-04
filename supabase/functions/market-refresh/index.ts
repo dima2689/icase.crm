@@ -5,7 +5,7 @@ const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVI
 const runtime=(globalThis as typeof globalThis & {EdgeRuntime?:{waitUntil(task:Promise<unknown>):void}}).EdgeRuntime;
 async function rpc(name:string,args:Record<string,unknown>={}){
   const {data,error}=await db.rpc(name,args);
-  if(error)throw new Error(name);
+  if(error)throw Object.assign(new Error(name),{code:error.code});
   return data;
 }
 Deno.serve(req=>refresh(req,{
@@ -18,7 +18,8 @@ Deno.serve(req=>refresh(req,{
     if(!jwt)return false;
     const {data:{user},error}=await db.auth.getUser(jwt);
     if(error||!user)return false;
-    const {data:staff}=await db.from("staff").select("role,is_active").eq("id",user.id).maybeSingle();
+    const {data:staff,error:staffError}=await db.from("staff").select("role,is_active").eq("id",user.id).maybeSingle();
+    if(staffError)throw Object.assign(new Error("staff role"),{code:staffError.code});
     return !!staff?.is_active&&["owner","manager"].includes(staff.role);
   },
 }));

@@ -41,14 +41,14 @@ const VIEW="market";
 let current,version=0;
 function data(){
   if(!current||current.user!==App.me.id){++version;current={user:App.me.id,draft:"",query:null,loading:false,response:null,error:"",
-    sources:[],refreshing:false,refreshMessage:""};}
+    collector:null,collectorUnavailable:false,refreshing:false,refreshMessage:""};}
   return current;
 }
 function results(state,now){
   if(state.error)return {status:state.error,html:""};
   if(state.loading)return {status:state.query?"Ищем предложения…":"Проверяем последнее обновление…",html:""};
   const res=state.response;
-  if(!res?.sourceAt)return {status:state.query===null?"":"Цены ещё не собраны. Проверь статус источников или запусти обновление.",html:""};
+  if(!res?.sourceAt)return {status:state.query===null?"":state.collector?.running?"Идёт первый сбор цен.":"Цены ещё не собраны. Проверь статус источников или запусти обновление.",html:""};
   const isFresh=fresh(res.sourceAt,now),items=res.items||[];
   const parts=[`Срез от ${stamp(res.sourceAt)}`];
   if(!isFresh)parts.push("данные устарели");
@@ -64,13 +64,28 @@ function sourceList(sources){
     <small>${s.checkedAt?`Последний успешный сбор ${esc(stamp(s.checkedAt))} · предложений ${Number(s.count)||0}`:"Успешного сбора ещё не было"}${s.error?` · ${esc(s.error)}`:""}</small>
   </li>`).join("")}</ul>`;
 }
+const collectorIssues={collect:"Не удалось обработать собранные цены.",save:"Не удалось сохранить обновление цен.",interrupted:"Предыдущий сбор прервался до сохранения."};
+function progressText(state){
+  const c=state.collector;
+  if(state.collectorUnavailable)return "Статус сборщика временно недоступен.";
+  if(!c)return "Проверяем статус сборщика…";
+  if(!c?.startedAt)return "Сбор ещё не запускался.";
+  if(c.running)return `Сбор запущен ${stamp(c.startedAt)} и ещё выполняется.`;
+  const issue=Object.hasOwn(collectorIssues,c.failureStage)?collectorIssues[c.failureStage]:"";
+  const keep=issue&&c.collectedAt?" Показан последний сохранённый прайс.":"";
+  return `Последняя попытка ${stamp(c.startedAt)}.${issue?` ${issue}${keep}`:""}`;
+}
+function setProgress(state,value){state.collector=value;state.collectorUnavailable=false;}
+const safeRefreshErrors=new Set(["Нет доступа","Не удалось проверить доступ к сборщику цен","Не удалось запустить сбор цен",
+  "Не удалось обработать собранные цены","Не удалось сохранить обновление цен"]);
 function repaint(){
   const status=document.getElementById("marketPriceStatus"),block=document.getElementById("marketPriceResults");
   if(!status||!block)return;
   const state=data(),view=results(state,Date.now());
   status.textContent=view.status;block.innerHTML=view.html;
   block.setAttribute("aria-busy",String(state.loading));
-  document.getElementById("marketSourcesBody").innerHTML=sourceList(state.sources);
+  document.getElementById("marketSourcesBody").innerHTML=sourceList(state.collector?.sources||[]);
+  document.getElementById("marketCollectorProgress").textContent=progressText(state);
   const button=document.getElementById("marketRefresh");
   if(button){button.disabled=state.refreshing;button.textContent=state.refreshing?"Собираем цены…":"Обновить цены";}
   document.getElementById("marketRefreshStatus").textContent=state.refreshMessage;
@@ -84,11 +99,12 @@ async function search(query){
     App.api.rpc("market_prices_search",{p_query:query}),
     App.api.rpc("market_collect_status",{}),
   ]);
-  if(version!==request||state.user!==App.me.id)return;
+  if(version!==request||state.user!==App.me?.id)return;
   state.loading=false;
   if(values.status==="fulfilled")state.response=values.value;
   else state.error="Не удалось загрузить цены. Попробуй ещё раз.";
-  if(progress.status==="fulfilled")state.sources=progress.value?.sources||[];
+  if(progress.status==="fulfilled")setProgress(state,progress.value);
+  else state.collectorUnavailable=true;
   repaint();
 }
 async function refreshMarket(){
@@ -97,12 +113,16 @@ async function refreshMarket(){
   state.refreshing=true;state.refreshMessage="Сбор может занять до минуты.";repaint();
   try{
     const r=await App.api.invoke("market-refresh",{});
-    if(state.user!==App.me.id)return;
+    if(state.user!==App.me?.id)return;
     state.refreshMessage=r.busy?"Цены уже собираются или недавно обновлялись.":r.updated?
       `Обновлено источников — ${r.updated}. Не обновилось — ${r.failed}.`:"Источники не обновились. Последние цены сохранены.";
     await search(state.draft.trim().length===1?(state.query||""):state.draft.trim());
-  }catch{state.refreshMessage="Не удалось обновить цены. Попробуй позже.";}
-  finally{if(state.user===App.me.id){state.refreshing=false;repaint();}}
+  }catch(error){
+    state.refreshMessage=safeRefreshErrors.has(error?.message)?error.message+".":"Не удалось связаться со сборщиком. Попробуй ещё раз.";
+    try { setProgress(state,await App.api.rpc("market_collect_status",{})); }
+    catch { state.collectorUnavailable=true; }
+  }
+  finally{if(state.user===App.me?.id){state.refreshing=false;repaint();}}
 }
 TITLES[VIEW]="Цены конкурентов";
 VIEWS[VIEW]={
@@ -119,12 +139,15 @@ VIEWS[VIEW]={
       </form>
       <p class="market-status muted" id="marketPriceStatus" role="status">${esc(view.status)}</p>
       </div>
-      <details class="card market-sources-panel" id="marketSources">
-        <summary>Источники цен</summary>
-        <div id="marketSourcesBody">${sourceList(state.sources)}</div>
+      <div class="card market-sources-panel">
+        <p id="marketCollectorProgress" class="market-status muted" role="status">${esc(progressText(state))}</p>
         ${App.can("reports")?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
         <p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>
-      </details>
+        <details id="marketSources">
+          <summary>Источники цен</summary>
+          <div id="marketSourcesBody">${sourceList(state.collector?.sources||[])}</div>
+        </details>
+      </div>
       <div class="market-results" id="marketPriceResults" aria-busy="${state.loading}">${view.html}</div>
     </section>`;
   },

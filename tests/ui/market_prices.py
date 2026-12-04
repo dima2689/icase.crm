@@ -29,8 +29,10 @@ App.pos.cart.push({line:"keep",name:"Тестовый товар",kind:"service"
 App.ui.view = "pos";
 document.documentElement.dataset.ws = "pos";
 App.testHasSnapshot = false;
+App.testFailure = false;
 App.api = {rpc:async (name,{p_query:q})=>{
-  if(name==="market_collect_status")return {sources:[{name:"iPhoriya",status:"ok",checkedAt:now,count:1}]};
+  if(name==="market_collect_status")return {startedAt:now,collectedAt:now,running:false,failureStage:App.testFailure?"save":null,
+    sources:[{name:"iPhoriya",status:"ok",checkedAt:now,count:1}]};
   if(name!=="market_prices_search")throw new Error("Unexpected RPC: "+name);
   if(!App.testHasSnapshot)return {sourceAt:null,items:[]};
   const items = q.toLowerCase().includes("iphone")?[{
@@ -45,6 +47,7 @@ App.api = {rpc:async (name,{p_query:q})=>{
   return {sourceAt:now,failedSources:1,items,more:false};
 },invoke:async name=>{
   if(name!=="market-refresh")throw new Error("Unexpected function: "+name);
+  if(App.testFailure)throw new Error("Не удалось сохранить обновление цен");
   App.testHasSnapshot=true;
   return {updated:3,failed:1};
 }};
@@ -109,10 +112,17 @@ def main():
             if width == 1440:
                 page.evaluate("App.me.role='manager'; App.render()")
                 page.get_by_role("link", name="Цены конкурентов", exact=True).click()
-                if not page.locator("#marketRefresh").is_visible():
-                    page.get_by_text("Источники цен", exact=True).click()
-                page.get_by_role("button", name="Обновить цены").click()
-                expect(page.locator("#marketRefreshStatus")).to_have_text("Обновлено источников — 3. Не обновилось — 1.")
+                button = page.get_by_role("button", name="Обновить цены")
+                expect(button).to_be_visible()
+                button.click()
+                refresh_message = page.locator("#marketRefreshStatus")
+                expect(refresh_message).to_have_text("Обновлено источников — 3. Не обновилось — 1.")
+                page.evaluate("App.testFailure = true")
+                button.click()
+                expect(refresh_message).to_have_text("Не удалось сохранить обновление цен.")
+                expect(page.locator("#marketCollectorProgress")).to_contain_text("Показан последний сохранённый прайс.")
+                expect(query).to_have_value("iPhone 17 Pro 256")
+                expect(summary).to_contain_text(re.compile(r"130\s000"))
             assert not errors, errors
             context.close()
             print(f"{width}px: prices, stale offers, exact currency and intact checkout OK", flush=True)
