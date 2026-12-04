@@ -64,6 +64,8 @@ jobs:
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/site_orders.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
       - uses: actions/upload-artifact@v4
         with:
           name: cashier-interface-screens
@@ -99,6 +101,8 @@ jobs:
         run: |
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_collector.sql
+      - name: Создание точки и общего склада
+        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
