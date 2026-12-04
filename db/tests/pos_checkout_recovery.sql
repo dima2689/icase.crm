@@ -1,4 +1,4 @@
--- Disposable CI only. Roll back all synthetic ledger entries at the end.
+-- Disposable CI only. Roll back unless the backup test explicitly keeps this fixture.
 begin;
 insert into auth.users(id) values ('e0180000-0000-4000-8000-000000000001'),('e0180000-0000-4000-8000-000000000002');
 insert into public.staff(id,full_name,role) values
@@ -84,4 +84,12 @@ begin
   end if;
 end;
 $assert$;
-rollback;
+\if :{?keep_recovery_fixture}
+  \if :keep_recovery_fixture
+    commit;
+  \else
+    rollback;
+  \endif
+\else
+  rollback;
+\endif

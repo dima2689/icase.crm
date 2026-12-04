@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: JavaScript (синтаксис)
         run: for f in js/*.js sw.js; do node --check "$f"; done
-      - name: Восстановление подписки кассы
-        run: node --test tests/realtime-recovery.cjs
+      - name: Загрузка кассы и восстановление подписки
+        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh
       - uses: denoland/setup-deno@v2
@@ -61,6 +61,8 @@ jobs:
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/startup_assets.py
       - uses: actions/upload-artifact@v4
         with:
           name: cashier-interface-screens
@@ -104,11 +106,16 @@ jobs:
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v keep_recovery_fixture=true < db/tests/pos_checkout_recovery.sql
+          recovery_before=$(docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/pos_checkout_restored.sql)
+          [[ "$recovery_before" =~ ^[0-9a-f-]{36}$ ]]
           tests/ci-run.sh backup deploy/backup.sh --local --tag ci
           f=$(ls -t "$BACKUP_DIR"/*.tar.gpg | head -1); ls -la "$f"
           tests/ci-run.sh restore deploy/restore.sh "$f" --fresh --yes
           after=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
           [ "$before" = "$after" ] && echo "секреты Vault восстановлены" || { echo "секреты Vault не совпали: $before / $after"; exit 1; }
+          recovery_after=$(docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/pos_checkout_restored.sql)
+          [ "$recovery_before" = "$recovery_after" ] || { echo "::error::Восстановилась не та кассовая попытка"; exit 1; }
       - name: После восстановления — схема и вход
         run: |
           tests/ci-run.sh compare2 db/tests/compare.sh
