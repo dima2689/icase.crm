@@ -16,8 +16,8 @@ def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
     scripts = {"js/core.js", "js/ui.js", "js/pos.js", "js/market-prices.js"}
-    html = re.sub(r'<script src="([^"]+)"></script>',
-                  lambda m: m[0] if m[1].split("?")[0] in scripts else "", html)
+    html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
+                  lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
 <script>
 const now = new Date().toISOString();

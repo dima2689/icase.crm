@@ -119,7 +119,7 @@ function decorate(root){
   root.querySelectorAll("input,textarea").forEach(el=>{if(el.hasAttribute("maxlength"))return;const m=LEN[el.tagName==="TEXTAREA"?"textarea":el.type];if(m)el.setAttribute("maxlength",m)});
 }
 let rq=0;const mo=new MutationObserver(()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;const m=document.getElementById("modal"),v=document.getElementById("view");if(m)decorate(m);if(v)decorate(v)})});
-document.addEventListener("DOMContentLoaded",()=>{["modal","view"].forEach(id=>{const el=document.getElementById(id);if(el)mo.observe(el,{childList:true,subtree:true})})});
+for(const id of ["modal","view"]){const el=document.getElementById(id);if(el)mo.observe(el,{childList:true,subtree:true})}
 /* при вводе ошибка поля снимается, при уходе из поля — проверяется заново */
 document.addEventListener("input",e=>{const t=e.target;if(t&&t.classList&&t.classList.contains("inv"))setErr(t,"")},true);
 document.addEventListener("input",e=>{
