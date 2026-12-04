@@ -61,7 +61,8 @@ App.render = function(){
   }
   const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
   const searchOnly=App.ui.view==="pos"&&(openingSearch||App.posOperationsReady?.()===false);
-  const catalogueFailed=App.ui.view==="pos"&&(App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
+  const catalogueFailed=App.ui.view==="pos"&&!App.posOpeningLookup&&
+    (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
   const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
@@ -213,44 +214,86 @@ App.bindCustomer = function(prefix,onFound){
 };
 
 /* ---------- выбор товара (поиск + сканер) ---------- */
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,exactUnits=false}){
+App.pickerMatches=(text,wh,inStock=false)=>{
+  const qty=p=>wh?App.qtyIn(p,wh):App.qtyTotal(p);
+  return App.searchProducts(text,{wh,inStock,limit:12}).map((p,i)=>[p,i])
+    .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
+};
+App.posUnitHit=(text,wh)=>{
+  const unit=App.findUnit(text);if(!unit)return null;
+  const code=String(text).trim().toLowerCase();
+  if(S.units.some(other=>other.id!==unit.id&&[other.imei,other.imei2,other.serialNo]
+    .some(x=>x&&String(x).toLowerCase()===code)))return {row:{ambiguous:true}};
+  const product=App.byId("products",unit.productId),warehouse=App.byId("warehouses",unit.whId);
+  const local=!!wh&&unit.whId===wh;
+  const available=!!product&&!product.archived&&product.trackSerial&&unit.status==="in_stock"&&local;
+  return {unit,product,available,row:{unit_id:unit.id,id:product?.id,status:unit.status,local,
+    warehouse_id:unit.whId||null,warehouse_name:warehouse?.name??null,
+    name:product&&!product.archived?product.name:null,price:product&&!product.archived?App.unitPrice(unit,product):null}};
+};
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup,exactUnits=false}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q)return;
   const currentWarehouse=()=>typeof wh==="function"?wh():wh;
-  const exact=()=>{
-    const unit=exactUnits?App.findUnit(q.value):null;
-    if(!unit)return null;
-    const product=App.byId("products",unit.productId);
-    const warehouse=App.byId("warehouses",unit.whId),here=currentWarehouse();
-    const local=!!here&&unit.whId===here;
-    const available=!!product&&!product.archived&&product.trackSerial&&unit.status==="in_stock"&&local;
-    return {unit,product,warehouse,local,available};
-  };
+  const exact=()=>exactUnits?App.posUnitHit(q.value,currentWarehouse()):null;
   const choose=(p,u)=>{q.value="";box.hidden=true;onPick(p,u)};
-  const draw=()=>{const s=q.value.trim();if(!s){box.hidden=true;return}
-    const hit=exact();
-    if(hit){
-      const {unit,product,warehouse,local,available}=hit;
-      if(!product||product.archived){
-        box.innerHTML='<div class="empty">Товар для этого экземпляра недоступен</div>';
-      }else{
-        const status=App.UNIT_ST[unit.status]?.[0]||"Статус неизвестен";
-        const location=local?"На складе кассы":warehouse?"Другой склад: "+warehouse.name:
-          unit.whId?"Склад недоступен":"Склад не указан";
-        const detail=unit.status==="in_stock"?location:warehouse?warehouse.name:"";
-        const result=`<span>${esc(product.name)}<small>${esc(s)} · ${esc(status)}${detail?" · "+esc(detail):""}</small></span><b>${money(App.unitPrice(unit,product))}</b>`;
-        box.innerHTML=onPick&&available?`<button type="button" class="pick-unit" data-unit-pick="${esc(unit.id)}">${result}</button>`:
-          `<div class="pick-result pick-unit">${result}</div>`;
-      }
-      box.hidden=false;return;
+  const paintUnit=(row,s,pickable)=>{
+    if(row.ambiguous){
+      box.innerHTML='<div class="empty" role="status">Код относится к нескольким экземплярам. Уточните код.</div>';
+    }else if(!row.name){
+      box.innerHTML='<div class="empty">Товар для этого экземпляра недоступен</div>';
+    }else{
+      const status=App.UNIT_ST[row.status]?.[0]||"Статус неизвестен";
+      const location=row.local?"На складе кассы":row.warehouse_name?"Другой склад: "+row.warehouse_name:
+        row.warehouse_id?"Склад недоступен":"Склад не указан";
+      const detail=row.status==="in_stock"?location:row.warehouse_name;
+      const result=`<span>${esc(row.name)}<small>${esc(s)} · ${esc(status)}${detail?" · "+esc(detail):""}</small></span><b>${money(row.price)}</b>`;
+      box.innerHTML=pickable?`<button type="button" class="pick-unit" data-unit-pick="${esc(row.unit_id)}">${result}</button>`:
+        `<div class="pick-result pick-unit">${result}</div>`;
     }
-    const whv=currentWarehouse();
-    const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
-    const list=App.searchProducts(s,{wh:whv,inStock,limit:12}).map((p,i)=>[p,i]).sort((a,b)=>(hereOf(b[0])>0)-(hereOf(a[0])>0)||a[1]-b[1]).map(x=>x[0]).slice(0,10);
-    box.innerHTML=list.length?list.map(p=>{const here=hereOf(p);const other=whv&&here<=0?App.whereElse(p,whv):"";
-      const result=`<span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.serial?" · "+esc(p.serial):""} · ${whv?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
+    box.hidden=false;
+  };
+  const paint=(list,details,warehouse)=>{
+    box.innerHTML=list.length?list.map(p=>{const {here,other,category}=details(p);
+      const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${warehouse?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
       const cls=here<=0&&!p.serviceKind?"zero":"";
       return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
     box.hidden=false};
+  let timer,request=0,pending;
+  const draw=()=>{
+    clearTimeout(timer);
+    pending?.abort();
+    const current=++request,s=q.value.trim();
+    if(!s){box.hidden=true;return}
+    if(lookup){
+      box.innerHTML='<div class="empty" role="status">Ищем товар…</div>';
+      box.hidden=false;
+      const show=()=>q.isConnected&&current===request&&!box.hidden;
+      timer=setTimeout(async()=>{
+        if(!show())return;
+        const controller=pending=new AbortController();
+        try{
+          const list=await lookup(s,controller.signal);
+          if(!show())return;
+          if(list===null){box.innerHTML='<div class="empty" role="status">Загружаем каталог кассы…</div>';return}
+          if(list[0]?.unit_id||list[0]?.ambiguous){paintUnit(list[0],s,false);return}
+          paint(list,p=>({here:p.qty,other:p.other,category:p.category}),true);
+        }catch(e){
+          if(!show())return;
+          box.innerHTML='<div class="empty">Поиск не ответил. <button type="button" class="btn sm">Повторить поиск</button></div>';
+          box.querySelector("button").addEventListener("click",()=>{q.focus();draw()});
+        }finally{
+          if(pending===controller)pending=null;
+        }
+      },120);
+      return;
+    }
+    const hit=exact();
+    if(hit){paintUnit(hit.row,s,!!onPick&&hit.available);return}
+    const whv=currentWarehouse();
+    const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
+    const list=App.pickerMatches(s,whv,inStock);
+    paint(list,p=>({here:hereOf(p),other:whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);
+  };
   q.addEventListener("input",draw);
   if(!onPick)return;
   q.addEventListener("keydown",e=>{
@@ -266,7 +309,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
     const b=e.target.closest("[data-pick],[data-unit-pick]");if(!b)return;
     e.preventDefault();e.stopPropagation();
     const hit=exact();
-    if(hit||b.dataset.unitPick){if(hit?.available&&hit.unit.id===b.dataset.unitPick)choose(hit.product,hit.unit);else draw()}
+    if(hit||b.dataset.unitPick){if(hit?.available&&hit.row.unit_id===b.dataset.unitPick)choose(hit.product,hit.unit);else draw()}
     else{const p=App.byId("products",b.dataset.pick);if(p)choose(p)}
     q.focus();
   });
@@ -277,7 +320,8 @@ App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearch
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,exactUnits:true,onPick:onPick&&((product,unit)=>{
+  const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,exactUnits:true,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);

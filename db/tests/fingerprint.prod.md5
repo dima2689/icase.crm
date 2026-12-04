@@ -1068,3 +1068,12 @@ f5c6847a4c
 # 0017_guard_pos_warehouse: кассовая операция и право вызова.
 a3d5e12ff4
 aa186483a4
+# 0018_pos_startup_context: контекст кассы и право вызова.
+3c28a8dcde
+4e956d65d9
+# 0019_pos_opening_search: поиск кассы и право вызова.
+db671c9a28
+f93b77f9c1
+# 0020_pos_opening_exact_unit: точный экземпляр и право вызова.
+eaf557f36a
+b9ddf4160b

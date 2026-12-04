@@ -24,7 +24,7 @@ window.supabase={createClient(){
   const active={user:{id:'owner'}};
   let session=params.has("signedOut")?null:active;
   let authListener;
-  let stockReads=0, shiftReads=0;
+  let contextReads=0, productReads=0, stockReads=0, shiftReads=0;
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
@@ -48,8 +48,11 @@ window.supabase={createClient(){
       ['reserved','wh','reserved','333333333333337',33000],['sold',null,'sold','444444444444446',34000]
     ]) data.units.push({id,product_id:'phone',warehouse_id,status,imei,price,serial_no:id==='local'?'LOCAL-SERIAL-TEST':''});
   }
-  const query=name=>({
+  window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
+  window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
+  const query=(name,args)=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
+    abortSignal(signal){this.signal=signal;return this},
     maybeSingle(){
       if(name==="staff"&&params.has("recoverPassword"))return new Promise(resolve=>{
         window.finishRecovery=()=>{
@@ -62,6 +65,39 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(name==="api_cols"&&params.has("holdColumnMap")){
+        return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
+      }
+      if(name==="pos_startup_context"){
+        if(params.has("recoverPassword"))return Promise.resolve({error:{code:"PGRST202"}}).then(resolve);
+        const context={data:{employee:data.staff,points:data.points}};
+        if(params.has("stallContext")&&contextReads++===0){
+          return new Promise(()=>this.signal.addEventListener("abort",()=>{
+            window.startupRequestAborted=true;
+          },{once:true})).then(resolve);
+        }
+        if(params.has("holdContext"))return new Promise(release=>window.releaseContext=()=>release(context)).then(resolve);
+        return Promise.resolve(context).then(resolve);
+      }
+      if(name==="pos_opening_search_exact"){
+        const term=args.p_query.trim().toLowerCase();
+        const units=data.units.filter(u=>[u.imei,u.imei2,u.serial_no].some(code=>code&&code.toLowerCase()===term));
+        if(units.length>1)return Promise.resolve({data:[{ambiguous:true}]}).then(resolve);
+        if(units.length===1){
+          const u=units[0],p=data.products.find(p=>p.id===u.product_id);
+          const warehouse=data.warehouses.find(w=>w.id===u.warehouse_id);
+          return Promise.resolve({data:[{id:p.id,name:p.name,unit_id:u.id,status:u.status,
+            warehouse_id:u.warehouse_id,warehouse_name:warehouse?.name??null,local:u.warehouse_id==="wh",
+            price:u.price??p.price}]}).then(resolve);
+        }
+        const rows=data.products.filter(p=>[p.name,p.barcode].some(value=>value.toLowerCase().includes(term)))
+          .map(p=>({id:p.id,name:p.name,category:p.id==="phone"?"Без категории":"Чехлы",
+            qty:data.stock.find(s=>s.warehouse_id==="wh"&&s.product_id===p.id)?.qty??0,price:p.price}));
+        return Promise.resolve({data:rows}).then(resolve);
+      }
+      if(name==="products"&&params.has("holdCatalogue")&&productReads++===0){
+        return new Promise(release=>window.releaseCatalogue=()=>release({data:data.products})).then(resolve);
+      }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
       }
@@ -178,15 +214,17 @@ async def check_exact_unit(browser, origin):
         page = await browser.new_page(service_workers="block", viewport={"width":width,"height":900})
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         try:
-            await page.goto(origin + "/?ws=pos&holdSales&exactUnits#pos", wait_until="commit")
+            await page.goto(origin + "/?ws=pos&holdCatalogue&holdSales&exactUnits#pos", wait_until="commit")
             query, result = page.locator("#posQ"), page.locator("#posPick")
             for name in ("iPhone тестовая модель","500505"):
                 await query.fill(name)
                 await expect(result).to_contain_text("в наличии: 1 шт")
-            for code, status in ((local,"На складе кассы"),(reserved,"В резерве"),(sold,"Продан"),(remote,"Другой склад: Склад на Ленина")):
+            for code, status, price in ((local,"На складе кассы",31),(reserved,"В резерве",33),
+                                        (sold,"Продан",34),(remote,"Другой склад: Склад на Ленина",32)):
                 await query.fill(code)
                 await expect(result).to_contain_text(status)
                 await expect(result).to_contain_text(code)
+                await expect(result).to_contain_text(re.compile(rf"{price}\s?000"))
                 await expect(result).not_to_contain_text("в наличии:")
                 await expect(result.get_by_role("button")).to_have_count(0)
             await query.press("Enter")
@@ -194,7 +232,10 @@ async def check_exact_unit(browser, origin):
             await expect(page.locator("#pos-panel-cart")).to_have_count(0)
             if output := os.getenv("CASHIER_VISUAL_OUTPUT"):
                 await page.screenshot(path=Path(output)/f"cashier-unit-other-warehouse-{width}.png", animations="disabled")
+            assert await page.evaluate("window.cashierReads.includes('pos_opening_search_exact')")
             await query.evaluate("(el) => el.setSelectionRange(4,4)")
+            await page.wait_for_function("typeof window.releaseCatalogue === 'function'")
+            await page.evaluate("window.releaseCatalogue()")
             await page.wait_for_function("typeof window.releaseSales === 'function'")
             await page.evaluate("window.releaseSales()")
             await expect(page.locator("#pos-panel-cart")).to_have_count(1)
@@ -202,6 +243,7 @@ async def check_exact_unit(browser, origin):
             await expect(query).to_have_value(remote)
             assert await query.evaluate("(el) => el.selectionStart") == 4
             await expect(result).to_contain_text("Другой склад: Склад на Ленина")
+            await expect(result).to_contain_text(re.compile(r"32\s?000"))
             for code, status in ((remote,"Другой склад"),(reserved,"В резерве"),(sold,"Продан")):
                 await query.fill(code)
                 await query.press("Enter")
@@ -236,6 +278,77 @@ async def check_browser(origin, assets, directory, server):
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_cold_start(browser, origin, assets)
         await check_exact_unit(browser, origin)
+        remote_search = await browser.new_page(service_workers="block")
+        await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await remote_search.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
+        await remote_search.wait_for_function(
+            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('stock')""", timeout=4500
+        )
+        live_query = remote_search.locator("#posQ")
+        for search in ("Чехол", "100101"):
+            await live_query.fill(search, timeout=3500)
+            await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 2 шт")
+        await live_query.fill("123456789012347")
+        await expect(remote_search.locator("#posPick")).to_contain_text("На складе кассы")
+        assert await remote_search.evaluate("window.cashierReads.includes('pos_opening_search_exact')")
+        await expect(remote_search.locator("#pos-panel-cart")).to_have_count(0)
+        await remote_search.evaluate("window.changeStock(1)")
+        await live_query.fill("Чехол")
+        await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 1 шт")
+        await remote_search.evaluate("window.releaseCatalogue()")
+        await expect(remote_search.locator("#pos-panel-cart")).to_be_visible()
+        await expect(live_query).to_have_value("Чехол")
+        await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 1 шт")
+        assert await remote_search.evaluate("window.cashierReads.filter(name => name === 'stock').length === 2")
+        await remote_search.close()
+        changed_imei = await browser.new_page(service_workers="block")
+        await changed_imei.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await changed_imei.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
+        await changed_imei.wait_for_function(
+            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('units')""", timeout=4500
+        )
+        await changed_imei.evaluate("window.changeImei('123456789012348')")
+        await changed_imei.locator("#posQ").fill("123456789012347")
+        await expect(changed_imei.locator("#posPick")).to_have_text("Не найдено")
+        await changed_imei.evaluate("window.releaseCatalogue()")
+        await expect(changed_imei.locator("#pos-panel-cart")).to_be_visible()
+        await expect(changed_imei.locator("#posPick")).to_have_text("Не найдено")
+        await changed_imei.close()
+        slow_context = await browser.new_page(service_workers="block")
+        await slow_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await slow_context.goto(origin + "/?ws=pos&holdContext#pos", wait_until="commit")
+        await slow_context.wait_for_function(
+            """typeof window.releaseContext === 'function' && window.cashierReads?.includes('pos_startup_context')""", timeout=4500
+        )
+        assert not await slow_context.evaluate("window.cashierReads.some(name => ['points', 'products'].includes(name))")
+        await expect(slow_context.locator("#posQ")).to_have_count(0)
+        await slow_context.evaluate("window.releaseContext()")
+        await slow_context.locator("#posQ").fill("100101")
+        await expect(slow_context.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        assert not await slow_context.evaluate("window.cashierReads.includes('points')")
+        await slow_context.close()
+        retry_context = await browser.new_page(service_workers="block")
+        await retry_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await retry_context.goto(origin + "/?ws=pos&stallContext#pos", wait_until="commit")
+        await retry_context.locator("#posQ").fill("100101", timeout=12000)
+        await expect(retry_context.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        assert await retry_context.evaluate(
+            "window.startupRequestAborted && window.cashierReads.filter(name => name === 'pos_startup_context').length === 2"
+        )
+        await retry_context.close()
+        slow_setup = await browser.new_page(service_workers="block")
+        await slow_setup.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await slow_setup.goto(origin + "/?ws=pos&holdColumnMap#pos", wait_until="commit")
+        await slow_setup.wait_for_function(
+            """['pos_startup_context', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
+              .every(name => window.cashierReads?.includes(name))""", timeout=4500
+        )
+        await slow_setup.locator("#posQ").fill("123456789012347")
+        await expect(slow_setup.locator("#posPick")).to_contain_text("На складе кассы")
+        await expect(slow_setup.locator("#pos-panel-cart")).to_have_count(0)
+        await slow_setup.evaluate("window.releaseColumnMap()")
+        await expect(slow_setup.locator("#pos-panel-cart")).to_be_visible()
+        await slow_setup.close()
         recovery = await browser.new_page(service_workers="block")
         await recovery.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await recovery.goto(origin + "/?ws=pos&recoverPassword#pos", wait_until="commit")
