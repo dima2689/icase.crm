@@ -201,8 +201,9 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+const posHistory=["sales","returns"];
 const posDeferred=new Set([
-  "sales","returns","docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  ...posHistory,"docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
@@ -234,7 +235,7 @@ function reportLoadFailures(){
   }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
 const loadedVersions=new Map(),costVersions=new Map();
-App.posSalesReady=()=>["sales","returns"].every(col=>loadedVersions.has(col)&&!failedLoads.has(col));
+App.posSalesReady=()=>posHistory.every(col=>loadedVersions.has(col)&&!failedLoads.has(col));
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
@@ -470,7 +471,9 @@ App.enter = async function(user){
   if(!failedLoads.size)App.banner("");
   subscribeOnce();App.route();App.registerWorker?.();
   if(background.length){
-    try{await App.reload(background,{render:false})}
+    const history=background.filter(col=>posHistory.includes(col));
+    const other=background.filter(col=>!posHistory.includes(col));
+    try{await Promise.all([history.length&&App.reload(history),other.length&&App.reload(other,{render:false})])}
     catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
     finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
   }
