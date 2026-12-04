@@ -49,6 +49,7 @@ window.supabase={createClient(){
     ]) data.units.push({id,product_id:'phone',warehouse_id,status,imei,price,serial_no:id==='local'?'LOCAL-SERIAL-TEST':''});
   }
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
+  window.changeUnitWarehouse=(id,warehouse_id)=>{data.units=data.units.map(u=>u.id===id?{...u,warehouse_id}:u)};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
@@ -95,8 +96,9 @@ window.supabase={createClient(){
             qty:data.stock.find(s=>s.warehouse_id==="wh"&&s.product_id===p.id)?.qty??0,price:p.price}));
         return Promise.resolve({data:rows}).then(resolve);
       }
-      if(name==="products"&&params.has("holdCatalogue")&&productReads++===0){
-        return new Promise(release=>window.releaseCatalogue=()=>release({data:data.products})).then(resolve);
+      if(name==="products"&&params.has("holdCatalogue")){
+        if(productReads++===0)return new Promise(release=>window.releaseCatalogue=()=>release({data:data.products})).then(resolve);
+        if(params.has("holdReconcile"))return new Promise(release=>window.releaseReconcile=()=>release({data:data.products})).then(resolve);
       }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
@@ -273,11 +275,47 @@ async def check_exact_unit(browser, origin):
             await page.close()
 
 
+async def check_bounded_reconciliation(browser, origin):
+    page = await browser.new_page(service_workers="block")
+    try:
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await page.goto(origin + "/?ws=pos&holdCatalogue&holdReconcile&holdSales&exactUnits#pos", wait_until="commit")
+        await page.wait_for_function("typeof releaseCatalogue === 'function' && cashierReads.includes('units')", timeout=4500)
+        query, pick = page.locator("#posQ"), page.locator("#posPick")
+        await page.evaluate("changeUnitWarehouse('local','remote')")
+        await query.fill("111111111111119")
+        await expect(pick).to_contain_text("Другой склад")
+        await page.evaluate("releaseCatalogue()")
+        await page.wait_for_function("typeof releaseReconcile === 'function' && cashierReads.filter(n=>n==='units').length===2")
+        await page.evaluate("changeUnitWarehouse('remote','wh')")
+        for serial in ("222222222222228", "111111111111119", "222222222222228"):
+            await query.fill(serial)
+            await expect(pick).to_contain_text("Загружаем каталог кассы")
+            await expect(query).to_be_focused()
+        assert await page.evaluate("cashierReads.filter(n=>n==='pos_opening_search_exact').length === 1")
+        await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+        await page.evaluate("releaseReconcile()")
+        await page.wait_for_function("typeof releaseSales === 'function'")
+        await expect(query).to_have_value("222222222222228")
+        await expect(query).to_be_focused()
+        await expect(pick).to_contain_text("Другой склад")
+        await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+        await page.evaluate("releaseSales()")
+        await expect(page.locator("#pos-panel-cart")).to_be_visible()
+        await expect(pick).to_contain_text("Другой склад")
+        await query.press("Enter")
+        assert await page.evaluate("App.pos.cart.length === 0 && cashierReads.filter(n=>n==='products').length===2")
+        print("Repeated scans: one reconciliation, no add before full load or from another warehouse: OK")
+    finally:
+        await page.close()
+
+
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_cold_start(browser, origin, assets)
         await check_exact_unit(browser, origin)
+        await check_bounded_reconciliation(browser, origin)
         remote_search = await browser.new_page(service_workers="block")
         await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await remote_search.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
