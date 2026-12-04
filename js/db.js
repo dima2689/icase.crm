@@ -25,21 +25,47 @@ function err(e,ctx){
 }
 /* закупочные цены закрыты в базе: читаем разрешённые колонки, а себестоимость — функциями costs_* (если есть право) */
 const SECURED=["products","units","sale_items","stock_doc_lines","repair_parts"];
-let COLSEL=null;
-async function loadCols(){if(COLSEL)return COLSEL;try{const {data,error}=await sb.rpc("api_cols",{p_tables:SECURED});COLSEL=!error&&data&&Object.keys(data).length?data:{}}catch(e){COLSEL={}}return COLSEL}
+const protectedReads=new Set(["products","units","sales","returns","docs","repairs"]);
+let COLSEL=null,columnsRequest;
+async function readCols(){try{const {data,error}=await sb.rpc("api_cols",{p_tables:SECURED});COLSEL=!error&&data&&Object.keys(data).length?data:{}}catch(e){COLSEL={}}return COLSEL}
+const loadCols=()=>columnsRequest??=readCols();
 const sel=t=>(COLSEL&&COLSEL[t])||"*";
 const secured=()=>!!(COLSEL&&Object.keys(COLSEL).length);
 async function allRpc(fn){const out=[];for(let from=0;from<200000;from+=1000){const {data,error}=await sb.rpc(fn).range(from,from+999);if(error)throw err(error,fn);out.push(...data);if(data.length<1000)break}return out}
-async function applyCosts(cols){if(!secured()||!App.can("cost"))return;
-  const need=c=>cols.includes(c);
+const costGroups={
+  costs_products:["products"],costs_units:["units"],costs_sale_items:["sales","returns"],
+  costs_doc_lines:["docs"],costs_repair_parts:["repairs"]
+};
+async function readCosts(fn){
   try{
-    if(need("products")){const m=new Map((await allRpc("costs_products")).map(r=>[r.id,r]));S.products.forEach(p=>{const r=m.get(p.id);if(r){p.cost=num(r.cost);p.lastCost=num(r.last_cost)}})}
-    if(need("units")){const m=new Map((await allRpc("costs_units")).map(r=>[r.id,num(r.cost)]));S.units.forEach(u=>{if(m.has(u.id))u.cost=m.get(u.id)})}
-    if(need("sales")||need("returns")){const m=new Map((await allRpc("costs_sale_items")).map(r=>[r.id,num(r.cost)]));
-      S.sales.forEach(s=>(s.items||[]).forEach(i=>{if(m.has(i.line))i.cost=m.get(i.line)}));S.returns.forEach(r=>(r.items||[]).forEach(i=>{if(m.has(i.line))i.cost=m.get(i.line)}))}
-    if(need("docs")){const m=new Map((await allRpc("costs_doc_lines")).map(r=>[r.id,num(r.cost)]));S.docs.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}
-    if(need("repairs")){const m=new Map((await allRpc("costs_repair_parts")).map(r=>[r.id,num(r.cost)]));S.repairs.forEach(r=>(r.parts||[]).forEach(p=>{if(m.has(p.id))p.cost=m.get(p.id)}))}
-  }catch(e){console.warn("costs",e)}}
+    return new Map((await allRpc(fn)).map(row=>[row.id,row]));
+  }catch(e){console.warn(fn,e);return new Map()}
+}
+async function loadCosts(reads){
+  if(!secured()||!App.can("cost"))return [];
+  const groups=Object.entries(costGroups).filter(([,cols])=>cols.some(col=>reads.has(col)));
+  return Promise.all(groups.map(async ([fn,cols])=>{
+    await Promise.allSettled(cols.map(col=>reads.get(col)));
+    return [cols,await readCosts(fn)];
+  }));
+}
+function applyCosts(col,rows,prices){
+  if(col==="products"||col==="units"){
+    for(const row of rows){
+      const price=prices.get(row.id);if(!price)continue;
+      row.cost=num(price.cost);
+      if(col==="products")row.lastCost=num(price.last_cost);
+    }
+    return;
+  }
+  const lines=col==="docs"?"lines":col==="repairs"?"parts":"items";
+  const key=lines==="items"?"line":"id";
+  for(const row of rows){
+    for(const line of row[lines]||[]){
+      const price=prices.get(line[key]);if(price)line.cost=num(price.cost);
+    }
+  }
+}
 async function q(promise,ctx){const {data,error}=await promise;if(error)throw err(error,ctx);return data}
 /* выборка всех строк с постраничной загрузкой (у Supabase лимит 1000 строк на запрос) */
 async function all(table,select="*",mod){
@@ -175,20 +201,44 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+const loadedVersions=new Map(),costVersions=new Map();
+let reloadVersion=0;
+function claimLoadVersion(col,version){
+  if(loadedVersions.get(col)>version)return false;
+  loadedVersions.set(col,version);
+  return true;
+}
+function publishLoad(col,result,version){
+  if(!claimLoadVersion(col,version))return false;
+  if(result.status==="fulfilled"){S[col]=result.value;failedLoads.delete(col)}
+  else{failedLoads.add(col);console.warn(col,result.reason)}
+  return true;
+}
 App.reload = async function(cols){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
-  await loadCols();
-  const res=await Promise.allSettled(cols.map(c=>L[c]()));
-  res.forEach((r,i)=>{
-    const key=cols[i];
-    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
-    else{failedLoads.add(key);console.warn(key,r.reason)}
-  });
-  await applyCosts(cols);
+  const version=++reloadVersion;
+  const fields=loadCols();
+  const reads=new Map(cols.map(col=>[col,protectedReads.has(col)?fields.then(L[col]):L[col]()]));
+  const pendingCosts=fields.then(()=>loadCosts(reads));
+  const res=await Promise.allSettled(reads.values());
+  res.forEach((r,i)=>publishLoad(cols[i],r,version));
+  const loadedRows={...S};
+  for(const [group,byId] of await pendingCosts){
+    if(!byId.size)continue;
+    for(const col of group){
+      const rows=loadedRows[col];
+      if(!rows||S[col]!==rows||loadedVersions.get(col)>version||costVersions.get(col)>version)continue;
+      applyCosts(col,rows,byId);
+      costVersions.set(col,version);
+    }
+  }
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   App.schedule();
+  syncLoadBanner();
+};
+function syncLoadBanner(){
   if(failedLoads.size){
     App.banner("Часть данных не загрузилась. ","err");
     const retry=document.createElement("button");
@@ -196,7 +246,7 @@ App.reload = async function(cols){
     retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
     document.getElementById("banner").append(retry);
   }else if(document.querySelector("#banner.err button"))App.banner("");
-};
+}
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
 App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||[t]));
@@ -269,7 +319,11 @@ App.enter = async function(user){
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  if(App.pickWs){S.points=await L.points();App.pickWs()}
+  if(App.pickWs){
+    loadCols();
+    S.points=await L.points();
+    App.pickWs();
+  }
   await App.reload(Object.keys(L).filter(k=>k!=="points"));
   if(!failedLoads.size)App.banner("");
   subscribe();App.route();
@@ -280,7 +334,21 @@ App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:Ap
 /* ---------- запись ---------- */
 const snake=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined));
 App.api = {
-  reloadSiteOrders:async()=>{if(!App.can("sale"))throw new Error("Нет доступа к заказам");S.siteorders=await L.siteorders();App.schedule()},
+  reloadSiteOrders:async()=>{
+    if(!App.can("sale"))throw new Error("Нет доступа к заказам");
+    const col="siteorders",version=++reloadVersion;
+    let value;
+    try{value=await L.siteorders()}
+    catch(error){
+      // A failed manual refresh keeps the last good list and must not let
+      // an older in-flight read replace it. The Orders screen owns its error.
+      claimLoadVersion(col,version);throw error;
+    }
+    const hadLoadError=failedLoads.has(col);
+    const published=publishLoad(col,{status:"fulfilled",value},version);
+    if(published){App.schedule();if(hadLoadError)syncLoadBanner()}
+    return published;
+  },
   // автозадачи: повторно с тем же auto_key не создаются
   tasksAuto:async rows=>{if(!rows.length)return;await q(sb.from("tasks").upsert(rows,{onConflict:"auto_key",ignoreDuplicates:true}),"tasks");App.refresh("tasks")},
   upsertRule:async row=>{await q(sb.from("pay_rules").upsert(row,{onConflict:"staff_id"}).select(),"pay_rules");App.refresh("pay_rules")},

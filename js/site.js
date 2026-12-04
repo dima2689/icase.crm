@@ -47,7 +47,7 @@ ACT.soSt=k=>{if(!["open","new","review","done","cancelled","all"].includes(k))re
 ACT.soRefresh=async()=>{
   const u=App.ui;if(u.soReloading||!App.can("sale"))return;
   u.soReloading=true;u.soLoadError="";App.render();
-  try{await App.api.reloadSiteOrders();u.soUpdated=new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}
+  try{if(await App.api.reloadSiteOrders())u.soUpdated=new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}
   catch(e){u.soLoadError="Не удалось обновить список. Повторите запрос."}
   finally{u.soReloading=false;if(App.ui.view==="orders"){App.render();$("#view [data-act=soRefresh]")?.focus({preventScroll:true})}}
 };

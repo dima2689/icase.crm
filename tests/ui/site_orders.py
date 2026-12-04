@@ -20,7 +20,7 @@ const App=window.App={S:{siteorders:[
  closeModal:()=>document.querySelector("#fixtureModal").hidden=true,
  openModal:()=>document.querySelector("#fixtureModal").hidden=false,
  redrawModal:html=>document.querySelector("#fixtureModal").innerHTML=html,
- api:{reloadSiteOrders:async()=>{if(App.failReload) throw Error("synthetic transport error");App.S.siteorders.push({id:"fresh",wooId:824,num:"С-824",name:"Новый с сайта",status:"new",paid:false,total:300,createdAt:"2026-12-03T12:00:00Z",items:[]});}},
+ api:{reloadSiteOrders:async()=>{if(App.failReload) throw Error("synthetic transport error");App.S.siteorders.push({id:"fresh",wooId:824,num:"С-824",name:"Новый с сайта",status:"new",paid:false,total:300,createdAt:"2026-12-03T12:00:00Z",items:[]});return true;}},
  render(){const root=document.getElementById("view");root.innerHTML=App.VIEWS.orders.render();},
 };
 document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(b)App.ACT[b.dataset.act]?.(b.dataset.id,b)});
@@ -67,6 +67,13 @@ def check(page, width):
     page.evaluate("App.failReload=false")
     page.get_by_role("button",name="Обновить",exact=True).click()
     expect(page.get_by_role("status")).to_contain_text("Список обновлён")
+    expect(page.locator(".sorow").first).to_contain_text("С-824")
+    stamp=page.evaluate("App.ui.soUpdated")
+    assert stamp
+    page.evaluate("App.failReload=true")
+    page.get_by_role("button",name="Обновить",exact=True).click()
+    expect(page.get_by_role("alert")).to_contain_text("Не удалось обновить список")
+    assert page.evaluate("App.ui.soUpdated")==stamp
     expect(page.locator(".sorow").first).to_contain_text("С-824")
     page.evaluate("App.S.siteorders.find(o=>o.id==='new').wooReview=true; App.render()")
     page.get_by_role("button",name="Требуют проверки").click()
