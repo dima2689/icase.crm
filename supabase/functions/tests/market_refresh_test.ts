@@ -1,6 +1,7 @@
 import { combine, product, type SourceState } from "../market-refresh/model.ts";
 import { collectSource, hiDetail, hiPage, makeRead, miniPage, SOURCES, telegramPage, wooRows } from "../market-refresh/sources.ts";
 import { refresh } from "../market-refresh/handler.ts";
+import { publicAddress, publicIPv4, publicStoreFetch, storeURL } from "../market-refresh/public-store.ts";
 
 const now=Date.now(),stamp=new Date(now).toISOString();
 const title="Apple iPhone 17 Pro 256GB Cosmic Orange SIM+eSIM";
@@ -64,13 +65,36 @@ let touched=false;
 try{await makeRead(SOURCES[0],(()=>{touched=true;throw Error("unexpected");}) as typeof fetch)("https://else.test/");}catch{/* expected */}
 check(!touched,"сборщик не запрашивает внешние перенаправления и произвольные домены");
 
+const custom={id:"custom-test",name:"Тестовый магазин",origin:"https://phones-shop.ru",kind:"woo-store"} as const;
+const customPaths:string[]=[];
+const customRows=await collectSource(custom,path=>{
+  customPaths.push(path);
+  return reply(JSON.stringify([{id:19,type:"simple",name:title,prices:wooPrices,is_in_stock:true}]));
+},stamp);
+check(customRows.length===1&&customRows[0].eligible&&customPaths.length===2&&
+  customPaths.some(p=>p.includes("search=iPhone"))&&customPaths.some(p=>p.includes("search=Galaxy")),
+  "новый магазин читается по открытым каталогам без привязки к категории iPhoriya");
+check(publicIPv4("1.1.1.1")&&["127.0.0.1","10.0.0.1","169.254.169.254","192.168.2.4","100.64.0.1","224.0.0.1",
+  "198.18.0.1","192.0.2.1","0.0.0.0","::ffff:127.0.0.1","0177.0.0.1"].every(ip=>!publicIPv4(ip)),"служебные, локальные и нестандартные адреса закрыты");
+let dnsRejected=false;
+try{await publicAddress("phones-shop.ru",()=>Promise.resolve(["1.1.1.1","172.16.0.1"]));}catch{dnsRejected=true;}
+check(dnsRejected&&await publicAddress("phones-shop.ru",()=>Promise.resolve(["1.1.1.1"]))==="1.1.1.1","DNS с приватным адресом не допускается");
+for(const origin of ["https://2130706433","https://x.local","https://localhost","https://user@phones-shop.ru","https://[::1]","https://phones-shop.ru:8443"]){
+  let blocked=false;try{storeURL(origin);}catch{blocked=true;}
+  check(blocked,"блокируется неверный адрес "+origin);
+}
+let pathRejected=false;
+try{await publicStoreFetch(custom.origin)("https://phones-shop.ru/wp-admin/");}catch{pathRejected=true;}
+check(pathRejected,"за пределами публичного каталога пользовательский магазин не запрашивается");
+
 const oldRow=product(title,73000,true,stamp)!;
 const previous:SourceState[]=[{id:"iphoriya",name:"iPhoriya",status:"ok",checkedAt:stamp,error:null,rows:[oldRow]}];
+const seed={sources:previous,competitors:SOURCES.map(source=>({...source,kind:"builtin"}))};
 const runs:[string,Record<string,unknown>|undefined][]=[];
 let allowed=false,busy=false;
 const invoke=()=>refresh(new Request("https://crm.test/market-refresh",{method:"POST"}),{
   allowed:()=>Promise.resolve(allowed), now:()=>now,uuid:()=>"test-run",
-  rpc:(name,args)=>{runs.push([name,args]);return Promise.resolve(name==="market_collect_begin"?busy?null:previous:true);},
+  rpc:(name,args)=>{runs.push([name,args]);return Promise.resolve(name==="market_collect_begin"?busy?null:seed:true);},
   reader:s=>async path=>{
     if(s.id==="iphoriya")throw Error("Источник ответил HTTP 403");
     if(s.id==="upgrade")return reply(upgrade);
@@ -101,7 +125,7 @@ let task:Promise<unknown>|undefined, finished=false;
 const cronResponse=await refresh(new Request("https://crm.test/market-refresh",{method:"POST"}),{
   allowed:()=>Promise.resolve("cron"),
   rpc:(name)=>{
-    if(name==="market_collect_begin")return Promise.resolve([]);
+    if(name==="market_collect_begin")return Promise.resolve({...seed,sources:[]});
     finished=true;
     return Promise.resolve(true);
   },
@@ -119,7 +143,7 @@ const failing=await refresh(new Request("https://crm.test/market-refresh",{metho
   reader:()=>()=>Promise.reject(Error("Источник недоступен")),
   rpc:(name,args)=>{
     steps.push([name,args]);
-    if(name==="market_collect_begin")return Promise.resolve([]);
+    if(name==="market_collect_begin")return Promise.resolve({...seed,sources:[]});
     if(name==="market_collect_finish")return Promise.reject(Object.assign(Error("private payload"),{code:"PGRST202"}));
     return Promise.resolve(true);
   },
@@ -129,3 +153,15 @@ check(failing.status===500&&(await failing.json()).error==="Не удалось 
 check(steps.at(-1)?.[0]==="market_collect_abort"&&steps.at(-1)?.[1]?.p_stage==="save"&&
   steps.at(-1)?.[1]?.p_id==="failed-run"&&messages.join("")==="market refresh: failed at save (PGRST202)",
   "закрываем именно упавшую попытку и пишем в журнал только этап и код ошибки");
+
+let requested:string[]=[];
+const runSelected=async(competitors:unknown[])=>await (await refresh(new Request("https://crm.test/market-refresh",{method:"POST"}),{
+  allowed:()=>Promise.resolve(true), now:()=>now,uuid:()=>"selected-run",
+  rpc:name=>Promise.resolve(name==="market_collect_begin"?{competitors,sources:previous}:true),
+  reader:source=>()=>{requested.push(source.id);return reply(JSON.stringify([{id:19,type:"simple",name:title,prices:wooPrices,is_in_stock:true}]))},
+})).json();
+const selected=await runSelected([custom]);
+check(selected.updated===1&&selected.failed===0&&requested.every(id=>id===custom.id)&&requested.length===2,
+  "отключённые источники не запрашиваются, добавленный источник собирается автоматически");
+requested=[];
+check((await runSelected([])).noSources===true&&!requested.length,"пустой список не делает внешних запросов");

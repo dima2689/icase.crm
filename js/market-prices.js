@@ -41,13 +41,15 @@ const VIEW="market";
 let current,version=0;
 function data(){
   if(!current||current.user!==App.me.id){++version;current={user:App.me.id,draft:"",query:null,loading:false,response:null,error:"",
-    collector:null,collectorUnavailable:false,refreshing:false,refreshMessage:""};}
+    collector:null,collectorUnavailable:false,refreshing:false,refreshMessage:"",
+    changing:false,competitorMessage:"",competitorName:"",competitorAddress:""};}
   return current;
 }
 function results(state,now){
   if(state.error)return {status:state.error,html:""};
   if(state.loading)return {status:state.query?"Ищем предложения…":"Проверяем последнее обновление…",html:""};
   const res=state.response;
+  if(res?.noSources)return {status:"Нет активных конкурентов. Включи магазин в списке источников, чтобы начать сбор.",html:""};
   if(!res?.sourceAt)return {status:state.query===null?"":state.collector?.running?"Идёт первый сбор цен.":"Цены ещё не собраны. Проверь статус источников или запусти обновление.",html:""};
   const isFresh=fresh(res.sourceAt,now),items=res.items||[];
   const parts=[`Срез от ${stamp(res.sourceAt)}`];
@@ -57,19 +59,29 @@ function results(state,now){
   else parts.push("введи модель для поиска");
   return {status:parts.join(" · "),html:cards(items,now,isFresh)};
 }
-function sourceList(sources){
-  if(!sources.length)return '<p class="muted">Статусы появятся после первой попытки сбора.</p>';
-  return `<ul class="market-sources">${sources.map(s=>`<li><strong>${esc(s.name)}</strong>
-    <span class="pill ${s.status==="ok"?"ok":"warn"}">${s.status==="ok"?"Обновлён":"Ошибка источника"}</span>
-    <small>${s.checkedAt?`Последний успешный сбор ${esc(stamp(s.checkedAt))} · предложений ${Number(s.count)||0}`:"Успешного сбора ещё не было"}${s.error?` · ${esc(s.error)}`:""}</small>
-  </li>`).join("")}</ul>`;
+function sourceList(state){
+  if(!state.collector)return '<p class="muted">'+esc(progressText(state))+'</p>';
+  const sources=state.collector.sources||[];
+  const row=s=>{
+    const enabled=s.enabled!==false;
+    const [label,tone]=!enabled?["Не отслеживается","mute"]:s.status==="ok"?["Обновлён","ok"]:
+      s.status==="error"?["Ошибка источника","warn"]:["Ждёт сбора","mute"];
+    const action=enabled?"Отключить":"Включить";
+    const detail=enabled&&s.status?(s.checkedAt?`Последний успешный сбор ${stamp(s.checkedAt)} · предложений ${Number(s.count)||0}`:"Успешного сбора ещё не было")+(s.error?` · ${s.error}`:""):"";
+    return `<li><div class="market-source-info"><strong>${esc(s.name)}</strong><span class="pill ${tone}">${label}</span>
+      ${s.kind==="woo-store"?`<small>${esc(s.origin.replace(/^https:\/\//,""))}</small>`:""}${detail?`<small>${esc(detail)}</small>`:""}</div>
+      ${App.can("reports")?`<button class="btn market-source-action" type="button" aria-label="${esc(`${action} · ${s.name}`)}" data-source="${esc(s.id)}" data-enable="${!enabled}" ${state.changing?"disabled":""}>${action}</button>`:""}</li>`;
+  };
+  const list=(items,label)=>items.length?`<ul class="market-sources" aria-label="${label}">${items.map(row).join("")}</ul>`:"";
+  return list(sources.filter(s=>s.enabled!==false),"Отслеживаемые конкуренты")+
+    list(sources.filter(s=>s.enabled===false),"Отключённые конкуренты");
 }
 const collectorIssues={collect:"Не удалось обработать собранные цены.",save:"Не удалось сохранить обновление цен.",interrupted:"Предыдущий сбор прервался до сохранения."};
 function progressText(state){
   const c=state.collector;
   if(state.collectorUnavailable)return "Статус сборщика временно недоступен.";
   if(!c)return "Проверяем статус сборщика…";
-  if(!c?.startedAt)return "Сбор ещё не запускался.";
+  if(!c.startedAt)return c.collectedAt?"Ждём следующего сбора по обновлённому списку.":"Сбор ещё не запускался.";
   if(c.running)return `Сбор запущен ${stamp(c.startedAt)} и ещё выполняется.`;
   const issue=Object.hasOwn(collectorIssues,c.failureStage)?collectorIssues[c.failureStage]:"";
   const keep=issue&&c.collectedAt?" Показан последний сохранённый прайс.":"";
@@ -84,10 +96,19 @@ function repaint(){
   const state=data(),view=results(state,Date.now());
   status.textContent=view.status;block.innerHTML=view.html;
   block.setAttribute("aria-busy",String(state.loading));
-  document.getElementById("marketSourcesBody").innerHTML=sourceList(state.collector?.sources||[]);
+  const sourceBlock=document.getElementById("marketSourcesBody"),sourceHtml=sourceList(state);
+  const focusId=document.activeElement?.dataset?.source;
+  if(sourceBlock.marketHtml!==sourceHtml){sourceBlock.innerHTML=sourceHtml;sourceBlock.marketHtml=sourceHtml;
+    if(focusId)[...sourceBlock.querySelectorAll("[data-source]")].find(b=>b.dataset.source===focusId)?.focus();}
+  const count=state.collector?.sources?.filter(s=>s.enabled!==false).length;
+  document.getElementById("marketSourceCount").textContent=Number.isFinite(count)?` · ${count} активных`:"";
+  document.getElementById("marketCompetitorMessage").textContent=state.competitorMessage;
+  const addForm=document.getElementById("marketCompetitorForm");
+  if(addForm){addForm.querySelector('button[type="submit"]').disabled=state.changing||!state.collector;
+    addForm.querySelector('button[type="submit"]').textContent=state.changing?"Сохраняем…":"Добавить";}
   document.getElementById("marketCollectorProgress").textContent=progressText(state);
   const button=document.getElementById("marketRefresh");
-  if(button){button.disabled=state.refreshing;button.textContent=state.refreshing?"Собираем цены…":"Обновить цены";}
+  if(button){button.disabled=state.refreshing||count===0;button.textContent=state.refreshing?"Собираем цены…":"Обновить цены";}
   document.getElementById("marketRefreshStatus").textContent=state.refreshMessage;
 }
 async function search(query){
@@ -114,7 +135,7 @@ async function refreshMarket(){
   try{
     const r=await App.api.invoke("market-refresh",{});
     if(state.user!==App.me?.id)return;
-    state.refreshMessage=r.busy?"Цены уже собираются или недавно обновлялись.":r.updated?
+    state.refreshMessage=r.noSources?"Нет активных конкурентов.":r.busy?"Цены уже собираются или недавно обновлялись.":r.updated?
       `Обновлено источников — ${r.updated}. Не обновилось — ${r.failed}.`:"Источники не обновились. Последние цены сохранены.";
     await search(state.draft.trim().length===1?(state.query||""):state.draft.trim());
   }catch(error){
@@ -123,6 +144,23 @@ async function refreshMarket(){
     catch { state.collectorUnavailable=true; }
   }
   finally{if(state.user===App.me?.id){state.refreshing=false;repaint();}}
+}
+const safeSettingsErrors=new Set(["Нет доступа к настройке конкурентов","Укажи название от 2 до 60 символов","Укажи публичный HTTPS-адрес магазина",
+  "Магазин с таким названием или адресом уже есть","Можно отслеживать до трёх добавленных магазинов одновременно","Конкурент не найден"]);
+async function saveCompetitor(name,args,message,onSaved){
+  const state=data();
+  if(state.changing||!App.can("reports"))return;
+  state.changing=true;state.competitorMessage="";repaint();
+  try{
+    await App.api.rpc(name,args);
+    if(state.user!==App.me?.id)return;
+    onSaved?.();
+    state.refreshMessage="";
+    state.competitorMessage=message;
+    await search(state.query?.length>=2?state.query:"");
+  }catch(error){
+    state.competitorMessage=safeSettingsErrors.has(error?.message)?error.message+".":"Не удалось сохранить список конкурентов. Попробуй ещё раз.";
+  }finally{if(state.user===App.me?.id){state.changing=false;repaint();}}
 }
 TITLES[VIEW]="Цены конкурентов";
 VIEWS[VIEW]={
@@ -144,8 +182,18 @@ VIEWS[VIEW]={
         ${App.can("reports")?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
         <p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>
         <details id="marketSources">
-          <summary>Источники цен</summary>
-          <div id="marketSourcesBody">${sourceList(state.collector?.sources||[])}</div>
+          <summary><span>Источники цен</span><span id="marketSourceCount" class="muted"></span></summary>
+          <div id="marketSourcesBody">${sourceList(state)}</div>
+          <p id="marketCompetitorMessage" class="market-status" role="status">${esc(state.competitorMessage)}</p>
+          ${App.can("reports")?`<details class="market-add">
+            <summary>Добавить конкурента</summary>
+            <p class="muted" id="marketAddHint">Поддерживаются магазины с открытым каталогом WooCommerce. Настройка общая для CRM.</p>
+            <form class="market-add-form" id="marketCompetitorForm" aria-describedby="marketAddHint">
+              <label>Название магазина<input name="name" required minlength="2" maxlength="60" value="${esc(state.competitorName)}"></label>
+              <label>Сайт магазина<input name="site" required maxlength="500" inputmode="url" autocomplete="url" placeholder="https://magazin.ru" value="${esc(state.competitorAddress)}"></label>
+              <button class="btn pri" type="submit" ${!state.collector||state.changing?"disabled":""}>Добавить</button>
+            </form>
+          </details>`:""}
         </details>
       </div>
       <div class="market-results" id="marketPriceResults" aria-busy="${state.loading}">${view.html}</div>
@@ -156,7 +204,32 @@ VIEWS[VIEW]={
     input.addEventListener("input",()=>{state.draft=input.value});
     form.addEventListener("submit",e=>{e.preventDefault();search(input.value.trim());});
     document.getElementById("marketRefresh")?.addEventListener("click",refreshMarket);
+    document.getElementById("marketSourcesBody").addEventListener("click",e=>{
+      const button=e.target.closest("button[data-source]");if(!button)return;
+      const enabled=button.dataset.enable==="true";
+      saveCompetitor("market_competitor_set_enabled",{p_id:button.dataset.source,p_enabled:enabled},enabled?
+        "Конкурент включён. Цены появятся после следующего сбора.":"Конкурент отключён. Его цены больше не участвуют в сравнении.");
+    });
+    const add=document.getElementById("marketCompetitorForm");
+    if(add){
+      const name=add.elements.namedItem("name"),site=add.elements.namedItem("site");
+      add.addEventListener("input",()=>{state.competitorName=name.value;state.competitorAddress=site.value;});
+      add.addEventListener("submit",e=>{
+        e.preventDefault();
+        let origin;
+        try{
+          const address=site.value.trim(),u=new URL(address.includes("://")?address:`https://${address}`);
+          if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error();
+          origin=u.origin;
+        }catch{state.competitorMessage="Укажи публичный HTTPS-адрес магазина.";repaint();return;}
+        saveCompetitor("market_competitor_add",{p_name:name.value.trim(),p_origin:origin},"Конкурент добавлен. Проверим каталог при следующем сборе.",()=>{
+          state.competitorName=state.competitorAddress="";
+          add.reset();name.value=site.value="";
+        });
+      });
+    }
     if(state.query===null)search("");
+    else repaint();
   }
 };
 })();

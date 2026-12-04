@@ -3,6 +3,7 @@ import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
 type Stage="access"|"start"|"collect"|"save";
+type Seed={sources:SourceState[];competitors:{id:string;name:string;origin:string;kind:string}[]};
 type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron">; reader?:(source:Source)=>Read;
   now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void};
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS",
@@ -20,8 +21,9 @@ export async function refresh(req:Request,d:Depends):Promise<Response>{
     const run=(d.uuid??(()=>crypto.randomUUID()))();
     const seeded=await d.rpc("market_collect_begin",{p_id:run});
     if(seeded===null)return json({busy:true,message:"Уже обновляем или недавно обновляли. Повтори через несколько минут."});
-    if(!Array.isArray(seeded))throw Error("Некорректное состояние сборщика");
-    const task=collect(d,run,now,seeded as SourceState[]);
+    const state=seeded as Seed|undefined;
+    if(!Array.isArray(state?.sources)||!Array.isArray(state.competitors))throw Error("Некорректное состояние сборщика");
+    const task=collect(d,run,now,state);
     if(caller==="cron"&&d.defer){
       d.defer(task);
       return json({queued:true},202);
@@ -43,11 +45,17 @@ function failedJob(d:Depends,stage:Stage,error:unknown){
   d.log?.(`market refresh: failed at ${stage}${safeCode(error)}`);
   return json({error:stageError[stage]},500);
 }
-async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
+async function collect(d:Depends,run:string,now:()=>number,seed:Seed){
   let stage:"collect"|"save"="collect";
   try{
-    const previous=new Map(seeded.map(s=>[s.id,s]));
-    const outcomes:SourceState[]=await Promise.all(SOURCES.map(async source=>{
+    const previous=new Map(seed.sources.map(s=>[s.id,s]));
+    const sources=seed.competitors.map((config):Source=>{
+      if(config.kind==="woo-store")return {...config,kind:"woo-store"};
+      const builtin=SOURCES.find(source=>source.id===config.id);
+      if(!builtin)throw Error("Неизвестный встроенный источник");
+      return builtin;
+    });
+    const outcomes:SourceState[]=await Promise.all(sources.map(async source=>{
       const checkedAt=new Date(now()).toISOString();
       try{
         const rows=await collectSource(source,(d.reader??makeRead)(source),checkedAt);
@@ -66,7 +74,7 @@ async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[])
     stage="save";
     const saved=await d.rpc("market_collect_finish",{p_id:run,p_sources:outcomes,p_variants:variants,p_failed:failed});
     if(saved!==true)return json({busy:true,message:"Результат устарел во время обновления"});
-    return json({ok:failed<SOURCES.length,updated:SOURCES.length-failed,failed,variants:variants.length});
+    return json({ok:failed<sources.length,updated:sources.length-failed,failed,variants:variants.length,noSources:!sources.length});
   }catch(error){
     try { await d.rpc("market_collect_abort",{p_id:run,p_stage:stage}); }
     catch(abortError){ d.log?.(`market refresh: cannot mark failure${safeCode(abortError)}`); }

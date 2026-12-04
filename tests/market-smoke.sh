@@ -9,6 +9,8 @@ endpoint="$API/functions/v1/market-refresh"
 code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$endpoint")
 [[ "$code" == 403 ]] || { echo "Без входа: HTTP $code вместо 403"; exit 1; }
 auth=(-H "apikey: $ANON" -H "Authorization: Bearer $tok" -H 'Content-Type: application/json')
+curl -fsS -m 15 "${auth[@]}" -d '{"p_id":"gstore52","p_enabled":false}' "$API/rest/v1/rpc/market_competitor_set_enabled" >/dev/null
+curl -fsS -m 15 "${auth[@]}" -d '{"p_name":"CI Test Store","p_origin":"https://market-fixture.example.com"}' "$API/rest/v1/rpc/market_competitor_add" >/dev/null
 result=$(curl -sS -m 55 "${auth[@]}" -d '{}' "$endpoint")
 python3 -c '
 import json,sys
@@ -23,10 +25,14 @@ import json,sys
 d=json.load(sys.stdin)
 if d.get("failureStage"):
     print("Сбор остановился на этапе", d["failureStage"], file=sys.stderr)
+sources=d.get("sources",[])
+enabled=[s for s in sources if s["enabled"]]
 sys.exit(not (d.get("startedAt") and not d.get("running") and not d.get("failureStage")
-    and len(d.get("sources",[])) == 4 and all(s["status"] in {"ok","error"} for s in d["sources"])))
+    and len(sources) == 5 and len(enabled) == 4 and all(s["status"] in {"ok","error"} for s in enabled)
+    and any(s["name"]=="CI Test Store" and s["kind"]=="woo-store" for s in enabled)
+    and any(s["id"]=="gstore52" and not s["enabled"] and s["status"] is None for s in sources)))
 ' <<<"$state"; then
-    echo 'Ручной или уже запущенный плановый обход сохранил статусы всех четырёх источников'
+    echo 'Обход сохранил статусы активных источников, включая добавленный, и пропустил отключённый'
     exit 0
   fi
   sleep 2
