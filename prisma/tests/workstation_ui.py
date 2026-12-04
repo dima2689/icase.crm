@@ -523,12 +523,16 @@ def legacy_receiving(page, site):
     expect(page.locator("#rcvInv")).to_have_value("Накладная основного зала")
     page.locator("[data-act=rcvNewItem]").click()
     expect(page.locator("#niName")).to_have_value("")
+    # A hash change is not a reload; close the receiving dialog before switching views.
+    page.keyboard.press("Escape")
+    expect(page.locator("#scrim")).to_be_hidden()
     legacy_checkout_design(page, site)
 
 
 def legacy_checkout_design(page, site):
-    # Reload the classic entry point; no real shift, sale or payment is submitted.
+    # Navigate in classic mode; no real shift, sale or payment is submitted.
     page.goto(site+"/?classic=1&ws=pos#pos")
+    expect(page.locator("#scrim")).to_be_hidden()
     checkout=page.locator("#view .pos-checkout-standard")
     pay=checkout.locator("#pos-panel-pay")
     expect(checkout).to_be_visible()
