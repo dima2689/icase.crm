@@ -85,7 +85,8 @@ App.render = function(){
   const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
   const legacyPos=App.ui.view==="pos"&&!App.station?.active();
   const searchOnly=legacyPos&&(openingSearch||App.posOperationsReady?.()===false);
-  const catalogueFailed=legacyPos&&(App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
+  const catalogueFailed=legacyPos&&!App.posOpeningLookup&&
+    (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
   const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
@@ -239,17 +240,52 @@ App.bindCustomer = function(prefix,onFound){
 };
 
 /* ---------- выбор товара (поиск + сканер) ---------- */
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false}){
+App.pickerMatches=(text,wh,inStock=false)=>{
+  const qty=p=>wh?App.qtyIn(p,wh):App.qtyTotal(p);
+  return App.searchProducts(text,{wh,inStock,limit:12}).map((p,i)=>[p,i])
+    .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
+};
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q)return;
-  const draw=()=>{const s=q.value.trim();if(!s){box.hidden=true;return}
-    const whv=typeof wh==="function"?wh():wh;
-    const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
-    const list=App.searchProducts(s,{wh:whv,inStock,limit:12}).map((p,i)=>[p,i]).sort((a,b)=>(hereOf(b[0])>0)-(hereOf(a[0])>0)||a[1]-b[1]).map(x=>x[0]).slice(0,10);
-    box.innerHTML=list.length?list.map(p=>{const here=hereOf(p);const other=whv&&here<=0?App.whereElse(p,whv):"";
-      const result=`<span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.serial?" · "+esc(p.serial):""} · ${whv?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
+  const paint=(list,details,warehouse)=>{
+    box.innerHTML=list.length?list.map(p=>{const {here,other,category}=details(p);
+      const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${warehouse?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
       const cls=here<=0&&!p.serviceKind?"zero":"";
       return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
     box.hidden=false};
+  let timer,request=0,pending;
+  const draw=()=>{
+    clearTimeout(timer);
+    pending?.abort();
+    const current=++request,s=q.value.trim();
+    if(!s){box.hidden=true;return}
+    if(lookup){
+      box.innerHTML='<div class="empty" role="status">Ищем товар…</div>';
+      box.hidden=false;
+      const show=()=>q.isConnected&&current===request&&!box.hidden;
+      timer=setTimeout(async()=>{
+        if(!show())return;
+        const controller=pending=new AbortController();
+        try{
+          const list=await lookup(s,controller.signal);
+          if(!show())return;
+          if(list===null){box.innerHTML='<div class="empty" role="status">Загружаем каталог кассы…</div>';return}
+          paint(list,p=>({here:p.qty,other:p.other,category:p.category}),true);
+        }catch(e){
+          if(!show())return;
+          box.innerHTML='<div class="empty">Поиск не ответил. <button type="button" class="btn sm">Повторить поиск</button></div>';
+          box.querySelector("button").addEventListener("click",()=>{q.focus();draw()});
+        }finally{
+          if(pending===controller)pending=null;
+        }
+      },120);
+      return;
+    }
+    const whv=typeof wh==="function"?wh():wh;
+    const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
+    const list=App.pickerMatches(s,whv,inStock);
+    paint(list,p=>({here:hereOf(p),other:whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);
+  };
   q.addEventListener("input",draw);
   if(!onPick)return;
   q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
@@ -262,7 +298,8 @@ App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearch
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,onPick:onPick&&((product,unit)=>{
+  const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);

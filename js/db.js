@@ -327,28 +327,61 @@ App.auth = {
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
-async function requestPosContext(){
+async function requestPosRead(name,args,signal){
+  if(signal?.aborted)return {cancelled:true};
   const controller=new AbortController();
-  let deadline;
-  const timeout=new Promise(resolve=>{
-    deadline=setTimeout(()=>{
-      resolve({timedOut:true});
-      controller.abort();
-    },6000);
-  });
-  try{return await Promise.race([sb.rpc("pos_startup_context").abortSignal(controller.signal),timeout])}
-  finally{clearTimeout(deadline)}
+  let settle;
+  const stopped=new Promise(resolve=>{settle=resolve});
+  const stop=result=>{settle(result);controller.abort()};
+  const cancel=()=>stop({cancelled:true});
+  const deadline=setTimeout(()=>stop({timedOut:true}),6000);
+  signal?.addEventListener("abort",cancel,{once:true});
+  try{return await Promise.race([sb.rpc(name,args).abortSignal(controller.signal),stopped])}
+  finally{clearTimeout(deadline);signal?.removeEventListener("abort",cancel)}
 }
-async function readPosContext(){
-  let response=await requestPosContext();
+async function readPosRpc(name,args,signal){
+  let response=await requestPosRead(name,args,signal);
   if(response.timedOut||response.status===0||[502,503,504].includes(response.status)){
-    response=await requestPosContext();
+    response=await requestPosRead(name,args,signal);
   }
-  const {data,error,timedOut}=response;
+  const {data,error,timedOut,cancelled}=response;
+  if(cancelled)return null;
   if(timedOut)throw new Error("База не ответила при открытии кассы. Повторите попытку.");
   if(error?.code==="PGRST202")return null;
-  if(error)throw err(error,"pos_startup_context");
+  if(error)throw err(error,name);
   return data;
+}
+let lastOpeningLookup;
+App.lookupPosProducts=async(text,signal)=>{
+  const point=App.point();
+  if(!point)return null;
+  const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},signal);
+  if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup={text,rows};
+  return rows;
+};
+async function readPosCatalogue(afterRows){
+  let refresh;
+  do{
+    refresh=false;
+    const lookup=lastOpeningLookup;
+    await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
+      if(recovering)return;
+      if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
+        const wh=App.posWarehouse();
+        const {text,rows}=lastOpeningLookup;
+        const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
+        refresh=rows.length!==local.size||rows.some(row=>{
+          const p=local.get(row.id),qty=App.qtyIn(p,wh);
+          return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
+            p.serial!==(row.serial||"")||App.catName(p)!==row.category||
+            (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
+        });
+        if(refresh)return;
+      }
+      App.posOpeningLookup=false;
+      return afterRows();
+    }});
+  }while(refresh&&!recovering);
 }
 async function readStartupData(subscribeOnce,startupPoints){
   if(App.pickWs){
@@ -367,9 +400,14 @@ async function readStartupData(subscribeOnce,startupPoints){
     return [];
   }
   App.banner("Загружаем каталог кассы…");
+  if(!pilotPoint&&startupPoints&&App.posSearchView&&App.point()?.cashWh){
+    App.posOpeningLookup=true;
+    App.posStartup="search";
+    App.render();
+  }
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  const catalogue=App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
+  const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
     if(!pilotPoint&&openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
@@ -378,7 +416,7 @@ async function readStartupData(subscribeOnce,startupPoints){
       subscribeOnce();
     }
     return Promise.all([App.reload(operations,{render:false}),pilotPoint?null:App.loadApplication?.()]);
-  }});
+  });
   await Promise.all([catalogue,application]);
   return background;
 }
@@ -398,10 +436,12 @@ App.start = async function(){
 App.enter = async function(user){
   if(recovering)return;
   App.posStartup="core";
+  App.posOpeningLookup=false;
+  lastOpeningLookup=null;
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
   const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
   App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
-  const context=cashierHome?await readPosContext():null;
+  const context=cashierHome?await readPosRpc("pos_startup_context"):null;
   const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){
