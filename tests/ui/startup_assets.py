@@ -56,9 +56,6 @@ window.supabase={createClient(){
       if(name==="api_cols"&&params.has("holdColumnMap")){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
       }
-      if(name==="points"&&params.has("holdPoints")){
-        return new Promise(release=>window.releasePoints=()=>release({data:data.points})).then(resolve);
-      }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
       }
@@ -175,14 +172,11 @@ async def check_browser(origin, assets, directory, server):
         await check_cold_start(browser, origin, assets)
         slow_setup = await browser.new_page(service_workers="block")
         await slow_setup.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        await slow_setup.goto(origin + "/?ws=pos&holdColumnMap&holdPoints#pos", wait_until="commit")
+        await slow_setup.goto(origin + "/?ws=pos&holdColumnMap#pos", wait_until="commit")
         await slow_setup.wait_for_function(
-            """['points', 'api_cols', 'products', 'units', 'categories']
+            """['points', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
               .every(name => window.cashierReads?.includes(name))""", timeout=4500
         )
-        assert not await slow_setup.evaluate("window.cashierReads.some(name => ['stock', 'warehouses'].includes(name))")
-        await expect(slow_setup.locator("#posQ")).to_have_count(0)
-        await slow_setup.evaluate("window.releasePoints()")
         await slow_setup.locator("#posQ").fill("123456789012347")
         await expect(slow_setup.locator("#posPick")).to_contain_text("в наличии: 2 шт")
         await expect(slow_setup.locator("#pos-panel-cart")).to_have_count(0)

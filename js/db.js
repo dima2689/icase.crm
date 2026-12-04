@@ -158,10 +158,7 @@ const L={
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async(select=sel("products"),pointsReady)=>{
-    const stock=()=>all("stock");
-    const [ps,st]=await Promise.all([all("products",select),pointsReady?pointsReady.then(stock):stock()]);
-    const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -238,15 +235,14 @@ function reportLoadFailures(){
 }
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
-App.reload = async function(cols,{render=true,afterRows,pointsReady}={}){
+App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
-  const useCatalogueFields=pointsReady||App.posStartup==="search";
+  const useCatalogueFields=startupCatalogue||App.posStartup==="search";
   const reads=new Map(cols.map(col=>{
-    if(col==="warehouses"&&pointsReady)return [col,pointsReady.then(L.warehouses)];
     const select=useCatalogueFields&&posCatalogueFields.get(col);
-    if(select)return [col,L[col](select,pointsReady)];
+    if(select)return [col,L[col](select)];
     return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
   }));
   const pendingCosts=fields.then(()=>loadCosts(reads));
@@ -332,24 +328,20 @@ App.auth = {
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
 async function readStartupData(subscribeOnce){
-  loadCols();
-  const points=App.pickWs?L.points().then(rows=>{
-    S.points=rows;
+  if(App.pickWs){
+    loadCols();
+    S.points=await L.points();
     App.pickWs();
-  }):Promise.resolve();
-  const explicitPos=App.posHomeRequested?.()&&openingPos();
+  }
   const cols=Object.keys(L).filter(k=>k!=="points");
-  if(!explicitPos)await points;
-  if(!explicitPos&&(App.ws!=="pos"||!openingPos())){
+  if(App.ws!=="pos"||!openingPos()){
     await Promise.all([App.reload(cols,{render:false}),App.loadApplication?.()]);
     return [];
   }
-  let background=[];
+  const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  const catalogue=App.reload(posCatalogue,{render:false,pointsReady:points,afterRows:async()=>{
-    await points;
+  await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
     if(recovering)return;
-    background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
       if(!failedLoads.size)App.banner("Загружаем данные для продажи…");
@@ -358,7 +350,6 @@ async function readStartupData(subscribeOnce){
     }
     return Promise.all([App.reload(operations,{render:false}),App.loadApplication?.()]);
   }});
-  await Promise.all([points,catalogue]);
   return background;
 }
 let recovering=false;
