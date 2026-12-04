@@ -4,7 +4,6 @@
 const {S,$,esc,num,money,ACT}=App;
 
 /* ---------- экземпляры ---------- */
-App.UNIT_ST={in_stock:["В наличии","ok"],reserved:["В резерве","info"],in_repair:["В ремонте","warn"],sold:["Продан","mute"],written_off:["Списан","bad"],returned_supplier:["Возвращён поставщику","mute"]};
 App.unitCode=u=>u?(u.imei||u.serialNo||""):"";
 /* IMEI — только у телефонов; у остальной техники серийный номер */
 App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return false;
@@ -15,7 +14,6 @@ App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return fal
 App.codeLbl=p=>App.isPhone(p)?"IMEI":"S/N";
 App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
 App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(!status||u.status===status)&&(!wh||u.whId===wh));
-App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!=null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
 App.luhn=s=>{if(!/^\d{15}$/.test(s))return false;let sum=0;for(let i=0;i<15;i++){let d=+s[14-i];if(i%2){d*=2;if(d>9)d-=9}sum+=d}return sum%10===0};
 /* код со сканера → поле: 15 цифр — IMEI, иначе серийный номер */
 App.parseCode=(raw,phone=true)=>{const s=String(raw||"").trim().replace(/\s+/g,"");if(!s)return null;

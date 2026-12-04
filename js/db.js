@@ -351,11 +351,12 @@ async function readPosRpc(name,args,signal){
   if(error)throw err(error,name);
   return data;
 }
-let lastOpeningLookup;
+let lastOpeningLookup, reconcilingOpeningCatalogue=false;
 App.lookupPosProducts=async(text,signal)=>{
   const point=App.point();
-  if(!point)return null;
-  const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},signal);
+  if(!point||reconcilingOpeningCatalogue)return null;
+  const rows=await readPosRpc("pos_opening_search_exact",{p_query:text,p_point:point.id},signal);
+  if(reconcilingOpeningCatalogue)return null;
   if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup={text,rows};
   return rows;
 };
@@ -366,18 +367,32 @@ async function readPosCatalogue(afterRows){
     const lookup=lastOpeningLookup;
     await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
       if(recovering)return;
-      if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
+      if(!reconcilingOpeningCatalogue&&App.posOpeningLookup&&App.posCatalogueReady()&&lastOpeningLookup){
         const wh=App.posWarehouse();
         const {text,rows}=lastOpeningLookup;
-        const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
-        refresh=rows.length!==local.size||rows.some(row=>{
-          const p=local.get(row.id),qty=App.qtyIn(p,wh);
-          return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
-            p.serial!==(row.serial||"")||App.catName(p)!==row.category||
-            (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
-        });
-        if(refresh)return;
+        const row=rows[0],unit=App.posUnitHit(text,wh)?.row;
+        if(unit||row?.unit_id||row?.ambiguous){
+          const keys=["ambiguous","unit_id","status","local","warehouse_id","warehouse_name","name","price"];
+          refresh=keys.some(key=>
+            (key==="price"?row?.price==null?null:num(row.price):row?.[key]??null)!==(unit?.[key]??null));
+        }else if(lookup!==lastOpeningLookup){
+          const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
+          refresh=rows.length!==local.size||rows.some(row=>{
+            const p=local.get(row.id),qty=App.qtyIn(p,wh);
+            return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
+              p.serial!==(row.serial||"")||App.catName(p)!==row.category||
+              (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
+          });
+        }
+        if(refresh){
+          // One new snapshot, never one full reload per scan. While it is pending,
+          // leave the input usable but do not publish an independently timed result.
+          reconcilingOpeningCatalogue=true;
+          App.render();
+          return;
+        }
       }
+      reconcilingOpeningCatalogue=false;
       App.posOpeningLookup=false;
       return afterRows();
     }});
@@ -434,6 +449,7 @@ App.enter = async function(user){
   App.posStartup="core";
   App.posOpeningLookup=false;
   lastOpeningLookup=null;
+  reconcilingOpeningCatalogue=false;
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
   const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
   App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
