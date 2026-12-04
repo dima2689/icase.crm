@@ -527,19 +527,37 @@ def legacy_receiving(page, site):
 
 
 def legacy_checkout_design(page, site):
-    # Reload through the classic entry point; no sale or payment is submitted.
+    # Reload the classic entry point; no real shift, sale or payment is submitted.
     page.goto(site+"/?classic=1&ws=pos#pos")
-    checkout=page.locator("#view .pos-checkout")
+    checkout=page.locator("#view .pos-checkout-standard")
+    pay=checkout.locator("#pos-panel-pay")
     expect(checkout).to_be_visible()
     expect(page.locator("#view .wf-pos")).to_have_count(0)
-    expect(checkout.locator(".pos-cash")).to_have_css("background-color","rgb(20, 104, 85)")
-    expect(checkout.locator(".pos-noncash")).to_have_css("background-color","rgb(32, 60, 51)")
-    expect(checkout.locator(".pos-payment")).to_have_css("background-color","rgb(237, 243, 237)")
-    expect(checkout.locator(".pos-cash")).to_be_disabled()
+    expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
+    expect(pay.locator("[data-act=posPay]")).to_have_count(0)
+    expect(pay.get_by_role("button",name="Открыть смену",exact=True)).to_be_enabled()
+    capture_workstation(page,"design-classic-pos-shift-closed-1440")
+
+    # Show payment styling using an in-browser fixture, not the shift RPC.
+    page.evaluate("""() => {
+        App.S.shifts.push({id:"browser-shift",pointId:App.point().id,status:"open",
+          num:"42",openedAt:new Date().toISOString(),openedBy:App.me.id,openCash:0});
+        App.render();
+    }""")
+    expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
     for width in (360,768,1440):
         page.set_viewport_size({"width":width,"height":900})
+        if width<=960:
+            page.locator("#pos-step-catalog").click()
         expect(checkout.locator("#posQ")).to_be_visible()
-        expect(checkout.locator(".pos-cash")).to_have_css("min-height","44px" if width==360 else "40px")
+        if width<=960:
+            page.locator("#pos-step-pay").click()
+        expect(pay).to_be_visible()
+        expect(pay.locator(".pos-cash")).to_have_css("background-color","rgb(20, 104, 85)")
+        expect(pay.locator(".pos-noncash")).to_have_css("background-color","rgb(32, 60, 51)")
+        expect(pay.locator(".pos-payment")).to_have_css("background-color","rgb(237, 243, 237)")
+        expect(pay.locator(".pos-cash")).to_be_disabled()
+        expect(pay.locator(".pos-cash")).to_have_css("min-height","44px" if width==360 else "40px")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), f"classic POS overflows at {width}px"
         capture_workstation(page,f"design-classic-pos-{width}")
 
