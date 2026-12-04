@@ -29,6 +29,23 @@ context_rpc="$API/rest/v1/rpc/pos_startup_context"
 context=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d '{}' "$context_rpc")
 valid_context=$(printf '%s' "$context" | j "d['employee']['role'] == 'owner' and any(p['id'] == '$point_id' and p['cash_wh'] == '$assigned' for p in d['points'])")
 [[ "$valid_context" == True ]] && ok "касса читает сотрудника и выбранную точку одним запросом" || bad "кассовый контекст не совпал"
+lookup_rpc="$API/rest/v1/rpc/pos_opening_search"
+lookup_product=$(python3 -c 'import uuid; print(uuid.uuid4())')
+lookup_doc=$(python3 -c 'import uuid; print(uuid.uuid4())')
+lookup_code="SMOKE-$lookup_product"
+json=(-H "Content-Type: application/json")
+curl -fsS "${H[@]}" "${json[@]}" -o /dev/null "$API/rest/v1/products" \
+  -d "{\"id\":\"$lookup_product\",\"name\":\"Товар $lookup_code\",\"barcode\":\"$lookup_code\",\"price\":500,\"track_serial\":true}"
+curl -fsS "${H[@]}" "${json[@]}" -o /dev/null "$API/rest/v1/stock_docs" \
+  -d "{\"id\":\"$lookup_doc\",\"type\":\"in\",\"wh_to\":\"$warehouse\"}"
+curl -fsS "${H[@]}" "${json[@]}" -o /dev/null "$API/rest/v1/stock_doc_lines" \
+  -d "{\"doc_id\":\"$lookup_doc\",\"product_id\":\"$lookup_product\",\"new_units\":[{\"serial_no\":\"SN-$lookup_code\"}]}"
+curl -fsS "${H[@]}" "${json[@]}" -o /dev/null "$API/rest/v1/rpc/post_doc" -d "{\"p_doc\":\"$lookup_doc\"}"
+for search in "Товар $lookup_code" "$lookup_code" "SN-$lookup_code"; do
+  found=$(curl -fsS "${H[@]}" "${json[@]}" "$lookup_rpc" -d "{\"p_query\":\"$search\",\"p_point\":\"$point_id\"}" |
+    j "any(r.get('id') == '$lookup_product' and r.get('qty') == 1 and 'cost' not in r for r in d)")
+  [[ "$found" == True ]] && ok "ранний поиск находит товар и остаток" || bad "ранний поиск не вернул товар с остатком"
+done
 checkout_args=$(printf '{"p_point":"%s","p":{"p_wh":null}}' "$point_id")
 r=$(curl -sS "${H[@]}" -H "Content-Type: application/json" -d "$checkout_args" "$API/rest/v1/rpc/create_pos_sale")
 [[ $(printf '%s' "$r" | j 'd.get("code") if isinstance(d,dict) else ""') == 23514 ]] &&
@@ -49,6 +66,8 @@ done
 c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" -X POST -H "Content-Type: application/json" -d '{}' "$API/rest/v1/rpc/staff_touch"); [[ "$c" == 4* ]] && ok "аноним не вызывает RPC ($c)" || bad "аноним вызвал RPC ($c)"
 c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" -H "Content-Type: application/json" -d '{}' "$context_rpc")
 [[ "$c" == 4* ]] && ok "аноним не читает кассовый контекст ($c)" || bad "аноним вызвал кассовый контекст ($c)"
+c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" "${json[@]}" "$lookup_rpc" -d "{\"p_query\":\"$lookup_code\",\"p_point\":\"$point_id\"}")
+[[ "$c" == 4* ]] && ok "аноним не вызывает ранний поиск ($c)" || bad "аноним вызвал ранний поиск ($c)"
 c=$(curl -s -o /dev/null -w '%{http_code}' "$API/auth/v1/signup" -H "apikey: $ANON" -H "Content-Type: application/json" -d '{"email":"x@y.ru","password":"Passw0rd!x"}')
 echo "  · регистрация: $c (на сервере должна быть выключена)"
 exit $F
