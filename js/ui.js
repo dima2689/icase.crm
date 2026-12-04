@@ -52,14 +52,15 @@ function drawNav(){
 let rq=0,lastView=null;
 App.schedule = ()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()})};
 App.render = function(){
+  if(App.posStartup==="core")return;
   if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
   drawNav();
-  const waiting=App.ws==="pos"&&(App.posStartup==="core"||(App.posStartup==="background"&&App.ui.view!=="pos"));
+  const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
   const V=waiting?null:App.VIEWS[App.ui.view];
   $("#title").textContent=App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   // один поиск на экране: где у раздела свой поиск, общий скрываем
-  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||V?.ownSearch;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
+  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||V?.ownSearch;$("#gsearch").disabled=false;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   // сохраняем фокус и курсор в полях фильтров
   const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos=null;try{pos=fid?a.selectionStart:null}catch(e){}
   const reopenPosPick=!waiting&&App.ui.view==="pos"&&lastView==="pos"&&fid==="posQ"&&$("#posPick")?.hidden===false;
@@ -75,7 +76,7 @@ App.render = function(){
   if(V&&V.after)V.after();
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
-App.route = function(){const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){if(App.posStartup==="core")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
@@ -243,6 +244,7 @@ App.showLogin=function(mode,opt){
     ${fg?'<p class="muted small" style="margin-top:10px">Письмо не пришло за 5 минут? Проверьте «Спам» или попросите владельца: в «Настройки → Сотрудники» он может прислать вам ссылку для входа в мессенджер или задать временный пароль.</p>':""}
   </form>`;
   const e=$("#lgErr");
+  if(opt.error)e.textContent=opt.error;
   L.querySelectorAll("[data-pw]").forEach(btn=>btn.onclick=()=>{const i=btn.parentElement.querySelector("input");i.type=i.type==="password"?"text":"password"});
   $("#loginForm").onsubmit=async ev=>{ev.preventDefault();e.className="hint bad";e.textContent="";const b=ev.target.querySelector("button[type=submit]");b.disabled=true;
     try{
@@ -254,7 +256,7 @@ App.showLogin=function(mode,opt){
         if(!d.session){L.querySelector("form").innerHTML='<div class="brand">'+App.logo()+'<span>CRM</span></div><h1>Почти готово</h1><p>Мы отправили письмо на '+App.esc(App.val("lgEmail")||"ваш email")+'. Откройте ссылку из письма, затем войдите — владелец увидит вашу заявку.</p><div class="acts"><button class="btn" type="button" onclick="App.showLogin()">Ко входу</button></div>';return}
         await App.enter(d.session.user);return}
       await App.auth.signIn(App.val("lgEmail"),App.val("lgPass"));const {data}=await App.sb.auth.getSession();await App.enter(data.session.user);
-    }catch(x){e.textContent=x.message||String(x);b.disabled=false}};
+    }catch(x){const error=x.message||String(x);if(L.hidden){App.showLogin("",{email:App.me.email,error});return}e.textContent=error;b.disabled=false}};
   const sw=$("#lgSwitch");if(sw)sw.onclick=()=>App.showLogin(reg?"":"register");
   const fgb=$("#lgForgot");if(fgb)fgb.onclick=()=>App.showLogin("forgot",{email:App.val("lgEmail")});
   const bk=$("#lgBack");if(bk)bk.onclick=()=>App.showLogin("",{email:App.val("lgEmail")});

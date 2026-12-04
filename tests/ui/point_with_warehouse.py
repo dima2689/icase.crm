@@ -48,8 +48,8 @@ def fixture(route):
     if url.path == "/":
         html = (ROOT / "index.html").read_text()
         html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-        html = re.sub(r'<script src="([^"]+)"></script>',
-                      lambda match: match[0] if match[1].split("?")[0] in SCRIPTS else "", html)
+        html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
+                      lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in SCRIPTS else "", html)
         return route.fulfill(body=html.replace("</body>", INIT + "</body>"),
                              content_type="text/html; charset=utf-8")
     path = ROOT / url.path.lstrip("/")
