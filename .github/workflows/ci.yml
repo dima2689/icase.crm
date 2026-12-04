@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: JavaScript (синтаксис)
         run: for f in js/*.js sw.js; do node --check "$f"; done
-      - name: Восстановление подписки кассы
-        run: node --test tests/realtime-recovery.cjs
+      - name: Загрузка кассы и восстановление подписки
+        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh
       - uses: denoland/setup-deno@v2
@@ -102,8 +102,10 @@ jobs:
         run: |
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_prices.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/market_collector.sql
-      - name: Создание точки и общего склада
-        run: docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
+      - name: Торговые точки и склады кассы
+        run: |
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_warehouse.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |

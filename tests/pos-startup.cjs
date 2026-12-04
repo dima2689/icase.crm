@@ -1,0 +1,186 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const vm = require("node:vm");
+
+const source = readFileSync(join(__dirname, "../js/db.js"), "utf8");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function fixture(role, held = []) {
+  const gates = new Map(held.map(key => {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    return [key, {wait, release}];
+  }));
+  const calls = [];
+  const warnings = [];
+  const data = {
+    api_cols: {products:"id,name", units:"id,warehouse_id", sale_items:"id,name", stock_doc_lines:"id", repair_parts:"id"},
+    points: [{id:"point", cash_wh:"wh"}],
+    products: [{id:"product", name:"Чехол"}],
+    stock: [{product_id:"product", warehouse_id:"wh", qty:4}],
+    units: [{id:"unit", product_id:"product", warehouse_id:"wh"}],
+    sales: [{id:"sale", sale_items:[{id:7}]}],
+    returns: [{id:"return", sale_id:"sale", return_items:[{sale_item_id:7}]}],
+    costs_products: [{id:"product", cost:50, last_cost:45}],
+    costs_units: [{id:"unit", cost:60}],
+    costs_sale_items: [{id:7, cost:70}],
+  };
+  function request(key) {
+    return {
+      fields: null,
+      select(fields) { this.fields=fields; return this; },
+      eq() { return this; },
+      range() { return this; },
+      order() { return this; },
+      limit() { return this; },
+      maybeSingle() { return Promise.resolve({data:{role,point_id:"point"}}); },
+      then(resolve, reject) {
+        calls.push({key,fields:this.fields});
+        return Promise.resolve(gates.get(key)?.wait).then(error =>
+          error ? {error} : {data:data[key] ?? []}
+        ).then(resolve, reject);
+      }
+    };
+  }
+  const sb = {
+    from:request, rpc:request,
+    channel:() => ({on(){return this;},subscribe(){}})
+  };
+  const rendered = [];
+  const App = {
+    S:{movements:[],docs:[]},me:{},ui:{},num:x=>Number(x)||0,
+    showApp(){},banner(){},schedule(){},
+    can:permission=>permission==="cost"&&role==="owner",
+    pickWs(){},
+    byId:(key,id)=>App.S[key]?.find(row=>row.id===id),
+    route(){rendered.push(App.S.products?.[0]?.cost);}
+  };
+  const context = {
+    App,window:{supabase:{createClient:()=>sb}},document:{querySelector:()=>null,getElementById:()=>({})},
+    console:{warn:(...args)=>warnings.push(args)}
+  };
+  vm.runInNewContext(source, context);
+  return {
+    App, calls, data, warnings, rendered,
+    called:key=>calls.some(call=>call.key===key),
+    enter:()=>App.enter({id:"staff",email:"test@example.invalid"}),
+    release:(key,error)=>gates.get(key).release(error),
+    releaseAll:()=>gates.forEach(gate=>gate.release())
+  };
+}
+
+test("касса совмещает независимые чтения и открывается после получения складских данных и цен", async () => {
+  const f = fixture("owner", ["points","api_cols","stock","returns","costs_products","costs_units"]);
+  const entered = f.enter();
+  try {
+    await tick();
+    assert.ok(f.called("points"));
+    assert.ok(f.called("api_cols"), "метаданные должны читаться одновременно с точками");
+    f.release("points");
+    await tick();
+    assert.ok(f.called("settings") && f.called("shifts") && f.called("cash_ops"));
+    assert.equal(f.called("products"), false, "товары ждут разрешённых полей");
+
+    f.release("api_cols");
+    await tick();
+    assert.ok(f.called("stock"));
+    assert.equal(f.calls.find(call=>call.key==="products").fields, "id,name");
+    assert.ok(f.called("costs_units"), "цены экземпляров не зависят от остатков товаров");
+    assert.equal(f.called("costs_products"), false, "цены товаров должны читаться после товаров и остатков");
+    assert.equal(f.called("costs_sale_items"), false, "цены позиций должны дождаться продаж и возвратов");
+    assert.deepEqual(f.rendered, []);
+
+    f.release("stock");
+    f.release("returns");
+    await tick();
+    assert.ok(f.called("costs_products") && f.called("costs_sale_items"));
+    f.release("costs_products");
+    await tick();
+    assert.deepEqual(f.rendered, [], "экран ждёт цен по экземплярам");
+    f.release("costs_units");
+    await entered;
+    assert.deepEqual(f.rendered, [50]);
+    assert.equal(f.App.S.products[0].lastCost,45);
+    assert.equal(f.App.S.products[0].stock.wh,4);
+    assert.equal(f.App.S.units[0].cost,60);
+    assert.equal(f.App.S.sales[0].items[0].cost,70);
+    assert.equal(f.App.S.returns[0].items[0].cost,70);
+    assert.equal(f.calls.filter(call=>call.key==="costs_sale_items").length,1);
+  } finally {
+    f.releaseAll();
+    await entered;
+  }
+});
+
+test("касса продавца соблюдает доступ к полям, не запрашивая себестоимость", async () => {
+  const f = fixture("seller");
+  await f.enter();
+  assert.equal(f.calls.find(call=>call.key==="products").fields,"id,name");
+  assert.ok(f.calls.find(call=>call.key==="sales").fields.includes("sale_items(id,name)"));
+  assert.equal(f.calls.some(call=>call.key.startsWith("costs_")), false);
+  assert.equal(f.App.S.products[0].cost,0);
+  assert.equal(f.App.S.products[0].stock.wh,4);
+});
+
+test("ошибка чтения одной группы цен не отменяет остальные группы", async () => {
+  const f = fixture("owner", ["costs_products"]);
+  f.release("costs_products", {message:"fixture unavailable"});
+  await f.enter();
+  assert.equal(f.App.S.products[0].cost,0);
+  assert.equal(f.App.S.units[0].cost,60);
+  assert.equal(f.App.S.returns[0].items[0].cost,70);
+  assert.equal(f.warnings.length,1);
+});
+
+test("медленный ответ по ценам не перезаписывает более свежие остатки", async () => {
+  const f = fixture("owner", ["costs_units"]);
+  const older = f.App.reload(["products","units"]);
+  try {
+    await tick();
+    assert.ok(f.called("costs_units"));
+    f.data.stock=[{product_id:"product",warehouse_id:"wh",qty:9}];
+    f.data.costs_products=[{id:"product",cost:70}];
+    await f.App.reload(["products"]);
+    assert.equal(f.App.S.products[0].stock.wh,9);
+    assert.equal(f.App.S.products[0].cost,70);
+  } finally {
+    f.releaseAll();
+    await older;
+  }
+  assert.equal(f.App.S.products[0].stock.wh,9);
+  assert.equal(f.App.S.products[0].cost,70);
+});
+
+test("ускоренный вход сохраняет ожидание контекста пилотного рабочего места", async () => {
+  const f=fixture("owner",["points","api_cols"]);
+  let resolveStation,startCount=0,pointAtInit;
+  const station=new Promise(resolve=>{resolveStation=resolve});
+  f.App.station={initialize(){
+    startCount++;
+    pointAtInit=f.App.S.points[0]?.id;
+    return station;
+  }};
+  const login=f.enter();
+  try{
+    await tick();
+    assert.ok(f.called("api_cols")&&f.called("points"));
+    assert.equal(startCount,0,"рабочее место ещё не получило точку");
+    f.release("points");
+    await tick();
+    assert.equal(startCount,1);
+    assert.equal(pointAtInit,"point");
+    f.release("api_cols");
+    await tick();
+    assert.deepEqual(f.rendered,[]);
+    assert.equal(f.called("products"),false,"загрузку рабочего места нельзя начать до определения режима");
+    resolveStation();
+    await login;
+    assert.deepEqual(f.rendered,[50]);
+  }finally{
+    f.releaseAll();
+    resolveStation();
+    await login;
+  }
+});
