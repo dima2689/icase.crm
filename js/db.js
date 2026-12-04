@@ -158,7 +158,10 @@ const L={
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"),pointsReady)=>{
+    const stock=()=>all("stock");
+    const [ps,st]=await Promise.all([all("products",select),pointsReady?pointsReady.then(stock):stock()]);
+    const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -235,14 +238,15 @@ function reportLoadFailures(){
 }
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
-App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
+App.reload = async function(cols,{render=true,afterRows,pointsReady}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
-  const useCatalogueFields=startupCatalogue||App.posStartup==="search";
+  const useCatalogueFields=pointsReady||App.posStartup==="search";
   const reads=new Map(cols.map(col=>{
+    if(col==="warehouses"&&pointsReady)return [col,pointsReady.then(L.warehouses)];
     const select=useCatalogueFields&&posCatalogueFields.get(col);
-    if(select)return [col,L[col](select)];
+    if(select)return [col,L[col](select,pointsReady)];
     return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
   }));
   const pendingCosts=fields.then(()=>loadCosts(reads));
@@ -342,7 +346,7 @@ async function readStartupData(subscribeOnce){
   }
   let background=[];
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  const catalogue=App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:async()=>{
+  const catalogue=App.reload(posCatalogue,{render:false,pointsReady:points,afterRows:async()=>{
     await points;
     if(recovering)return;
     background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));

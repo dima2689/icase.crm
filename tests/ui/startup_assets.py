@@ -177,9 +177,10 @@ async def check_browser(origin, assets, directory, server):
         await slow_setup.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await slow_setup.goto(origin + "/?ws=pos&holdColumnMap&holdPoints#pos", wait_until="commit")
         await slow_setup.wait_for_function(
-            """['points', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
+            """['points', 'api_cols', 'products', 'units', 'categories']
               .every(name => window.cashierReads?.includes(name))""", timeout=4500
         )
+        assert not await slow_setup.evaluate("window.cashierReads.some(name => ['stock', 'warehouses'].includes(name))")
         await expect(slow_setup.locator("#posQ")).to_have_count(0)
         await slow_setup.evaluate("window.releasePoints()")
         await slow_setup.locator("#posQ").fill("123456789012347")
