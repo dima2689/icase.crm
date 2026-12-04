@@ -63,7 +63,7 @@ begin
     or (select count(*) from public.sale_payments where sale_id=actual_id)<>1
     or (select count(*) from public.cash_ops where ref=receipt and type='sale')<>1
     or (select count(*) from public.audit_log where ref=receipt and action='Продажа')<>1
-    or (select count(*) from public.integration_jobs where target='kassa' and action='sale_receipt' and payload->>'sale_id'=actual_id::text)<>1 then
+    or (select count(*) from public.integration_jobs j where j.target='kassa' and j.action='sale_receipt' and j.payload->>'sale_id'=actual_id::text)<>1 then
     raise exception 'Повтор оставил лишнюю запись по продаже, остатку или оплате';
   end if;
   -- Returning a posted receipt still uses its historical warehouse, not
