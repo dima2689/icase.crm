@@ -1,0 +1,88 @@
+name: Pilot schema bootstrap
+on:
+  pull_request:
+    paths:
+      - 'prisma/bootstrap_fresh_schema.py'
+      - 'prisma/check_workflow_release.py'
+      - 'prisma/check_pilot_backup_scope.sql'
+      - 'prisma/migrations/**'
+      - 'db/migrations/0012_pilot_legacy_fence.sql'
+      - 'prisma/tests/workflow_legacy_fence.sql'
+      - '.github/workflows/pilot-bootstrap.yml'
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fresh-workflow-test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 4s --health-retries 15
+    env:
+      TEST_PG_URL: postgresql://postgres:fresh-workflow-test@127.0.0.1:5432/postgres
+      DATABASE_URL: postgresql://postgres:fresh-workflow-test@127.0.0.1:5432/postgres?schema=icase_next
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate and install the fresh schema
+        run: |
+          set -o pipefail
+          python3 prisma/check_workflow_release.py prisma/migrations > "$RUNNER_TEMP/release-preflight.sql"
+          psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/release-preflight.sql" | jq -e '.schemaReady == false and .workflowSchemaPresent == false'
+          psql "$TEST_PG_URL" -XqAt -f prisma/check_pilot_backup_scope.sql | jq -e '.workflowSchemaPresent == false and .requiresWorkflowCoverage == false'
+          psql "$TEST_PG_URL" -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role; create table public.legacy_fixture(value int); insert into public.legacy_fixture values (990)"
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workstation_storage.sql
+          python3 prisma/bootstrap_fresh_schema.py prisma/migrations > "$RUNNER_TEMP/bootstrap.sql"
+          psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/bootstrap.sql"
+          test "$(psql "$TEST_PG_URL" -XqAt -c 'select value from public.legacy_fixture')" = 990
+          test "$(psql "$TEST_PG_URL" -XqAt -c 'select count(*) from icase_next."Store"')" = 0
+          if psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/bootstrap.sql"; then exit 1; fi
+      - name: Check that the backup scope detects existing workflow data
+        run: |
+          set -euo pipefail
+          scope() { psql "$TEST_PG_URL" -XqAt -f prisma/check_pilot_backup_scope.sql; }
+          sql() { psql "$TEST_PG_URL" -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+          scope | jq -e '.workflowSchemaPresent and .inspectedRelations > 0 and .bootstrapOnlyRelations == 3 and .requiresWorkflowCoverage == false and .sourceSnapshotPinned == false'
+          sql 'CREATE TABLE icase_next.pilot_backup_scope_fixture (value text)'
+          sql "INSERT INTO icase_next.pilot_backup_scope_fixture VALUES ('synthetic data')"
+          scope | jq -e '.populatedRelations == 1 and .requiresWorkflowCoverage and .uninspectedRelations == 0'
+          sql 'DROP TABLE icase_next.pilot_backup_scope_fixture'
+          sql "INSERT INTO icase_next.\"RolePermission\" (role,permission) SELECT role,'pilot_backup_scope_fixture' FROM icase_next.\"RolePermission\" LIMIT 1"
+          scope | jq -e '.changedReferenceRelations == 1 and .requiresWorkflowCoverage'
+          sql "DELETE FROM icase_next.\"RolePermission\" WHERE permission='pilot_backup_scope_fixture'"
+      - name: Verify Prisma recognizes all migrations
+        run: |
+          npx -y prisma@6.19.0 migrate deploy --schema prisma/schema.prisma | tee "$RUNNER_TEMP/prisma-result"
+          grep -F 'No pending migrations to apply' "$RUNNER_TEMP/prisma-result"
+          npx -y prisma@6.19.0 migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_legacy_fence.sql
+      - name: Verify release preflight on an isolated legacy database
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 prisma/check_workflow_release.py prisma/migrations > "$RUNNER_TEMP/release-preflight.sql"
+          check() { psql "$TEST_PG_URL" -XqAt -f "$RUNNER_TEMP/release-preflight.sql"; }
+          query() { psql "$TEST_PG_URL" -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+          check | jq -e '.schemaReady == false and .legacyFencePresent == false'
+          awk '/^\\ir / {exit} {print}' prisma/tests/workflow_legacy_fence.sql > "$RUNNER_TEMP/legacy-shape.sql"
+          printf '%s\n' 'COMMIT;' >> "$RUNNER_TEMP/legacy-shape.sql"
+          psql "$TEST_PG_URL" -Xq -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/legacy-shape.sql"
+          psql "$TEST_PG_URL" -Xq -v ON_ERROR_STOP=1 -f db/migrations/0012_pilot_legacy_fence.sql
+          check | jq -e '.schemaReady and .activeStores == 0 and .activeWorkflowStores == 0 and .fieldAcceptanceVerified == false'
+          query 'ALTER TABLE public.sales DISABLE TRIGGER trg_icase_legacy_ledger'
+          check | jq -e '.schemaReady == false and .legacyFencePresent == false'
+          query 'ALTER TABLE public.sales ENABLE TRIGGER trg_icase_legacy_ledger'
+          query "UPDATE icase_next._prisma_migrations SET checksum='drift' WHERE migration_name=(SELECT min(migration_name) FROM icase_next._prisma_migrations)"
+          check | jq -e '.schemaReady == false and (.changedMigrations|length)==1'
+          query 'DELETE FROM icase_next._prisma_migrations WHERE migration_name=(SELECT min(migration_name) FROM icase_next._prisma_migrations)'
+          check | jq -e '.schemaReady == false and (.missingMigrations|length)==1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-workflow-schema
+          path: ${{ runner.temp }}/bootstrap.sql
+          if-no-files-found: error

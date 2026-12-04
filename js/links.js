@@ -132,6 +132,7 @@ App.autoTasks=async function(force){if(!App.me.role||(!force&&Date.now()-autoAt<
     if(age>=365&&age<380&&(s.items||[]).some(i=>/стекл/i.test(i.name)))add("rs-glass-"+s.id,`Предложить новое защитное стекло (куплено ${App.dt(s.createdAt)})`,{c:s.customerId,rt:"sale",ri:s.id,pt:s.pointId})});
   const md=t0.slice(5),y=t0.slice(0,4);S.customers.filter(c=>c.birthday&&!c.mergedInto&&c.birthday.slice(5)===md).forEach(c=>add(`bd-${c.id}-${y}`,`День рождения: поздравить ${c.name}${num(c.discount)?"":", предложить скидку"}`,{c:c.id,rt:"customer",ri:c.id}));
   if(rows.length)try{await App.api.tasksAuto(rows);await App.reload(["tasks"])}catch(e){console.warn(e)}};
+const autoWhenLoaded=()=>{if(!App.posStartup)App.autoTasks()};
 const tkRow=t=>{const c=t.customerId?App.cust(t.customerId):null,late=t.status==="open"&&t.dueDate&&t.dueDate<today();
   return `<div class="frow tkrow ${t.status!=="open"?"off":""}"><button class="tkchk" data-act="taskDone" data-id="${t.id}" aria-label="${t.status==="open"?"Выполнено":"Вернуть"}">${t.status==="done"?"✓":""}</button>
     <button class="cnm" data-act="taskOpen" data-id="${t.id}" style="text-align:left;background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0"><b>${esc(t.title)}</b>
@@ -144,7 +145,7 @@ VIEWS.tasks={
     const wlN=S.waitlist.filter(w=>w.status==="ready").length;
     return `<div class="tabs"><button class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Задачи${App.tasksDue()?` <b>${App.tasksDue()}</b>`:""}</button><button class="tab ${t==="wait"?"on":""}" data-act="tkTab" data-id="wait">Лист ожидания${wlN?' <span class="dot ok"></span>':""}</button><button class="tab ${t==="lost"?"on":""}" data-act="tkTab" data-id="lost">Спрашивали</button></div>`
       +(t==="wait"?waitView():t==="lost"?lostView():taskView())},
-  after(){App.autoTasks()}
+  after:autoWhenLoaded
 };
 ACT.tkTab=k=>{App.ui.tkTab=k;App.render()};
 function taskView(){const u=App.ui,t0=today();
@@ -283,9 +284,11 @@ if(App.poFromNeeds){const orig=App.poFromNeeds;App.poFromNeeds=function(rows){co
 
 /* --- точки входа: глобальный поиск по IMEI, карточка экземпляра, клиент, сводка --- */
 const baseUnit=ACT.openUnit;ACT.openUnit=function(id){baseUnit(id);const a=document.querySelector("#modal .acts");if(a)a.insertAdjacentHTML("afterbegin",`<button class="btn" data-act="unitHist" data-id="${esc(id)}">История и себестоимость</button>`)};
-App.clientExtra=function(id){const w=S.waitlist.filter(x=>x.customerId===id&&["open","ready"].includes(x.status)),t=S.tasks.filter(x=>x.customerId===id&&x.status==="open");
+App.clientExtra=function(id){
+  if(App.ws==="pos"&&App.posStartup==="background")return '<p class="muted" role="status">Загружаем напоминания…</p>';
+  const w=S.waitlist.filter(x=>x.customerId===id&&["open","ready"].includes(x.status)),t=S.tasks.filter(x=>x.customerId===id&&x.status==="open");
   return w.length||t.length?`<section><h3 class="sub-h">Ждёт и напоминания</h3><div class="list-mini">${w.map(x=>`<button data-act="waitOpen" data-id="${x.id}"><span>${esc(x.request)}<small>с ${App.dt(x.createdAt)}</small></span>${wPill(x.status)}</button>`).join("")}${t.map(x=>`<button data-act="taskOpen" data-id="${x.id}"><span>${esc(x.title)}<small>${x.dueDate?App.dt(x.dueDate):""}</small></span><span class="pill">задача</span></button>`).join("")}</div></section>`:""};
 ACT.taskNewFor=id=>{const c=App.cust(id)||{};ACT.taskNew({phone:c.phone,title:"Позвонить "+(c.name||"клиенту")})};
 /* автонапоминания: через 5 секунд после входа и потом раз в 10 минут */
-setTimeout(()=>App.autoTasks(),1200);setInterval(()=>App.autoTasks(),60e3);
+setTimeout(autoWhenLoaded,1200);setInterval(autoWhenLoaded,60e3);
 })();

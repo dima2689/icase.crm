@@ -11,7 +11,7 @@
   W.key=part=>["icase-workstation",App.me.id,App.point()?.id,part].join("/");
   W.store=()=>App.point()?.id;
   W.read=async function(view,p={}){
-    return W.call("icase_workspace",{p_store:W.store(),p_view:view,p});
+    return W.call(view.startsWith("purchase")?"icase_procurement":view.startsWith("inventory")?"icase_inventory_ops":view.startsWith("fullcount")?"icase_stocktake":view.startsWith("client")?"icase_customer_desk":view.startsWith("management")?"icase_management":view.startsWith("calendar")?"icase_calendar":view.startsWith("service")?"icase_service_desk":view.startsWith("legacy")?"icase_legacy_inventory":"icase_workspace",{p_store:W.store(),p_view:view,p});
   };
   W.call=async function(name,args){
     const {data,error,status}=await App.sb.rpc(name,args);
@@ -104,6 +104,76 @@
       if(e.uncertain===false)localStorage.removeItem(key);
       throw e;
     }finally{pending=null}
+  };
+  W.maskPhone=input=>{
+    input?.addEventListener("input",()=>{
+      const raw=input.value,d=raw.replace(/\D/g,"");
+      if(input.selectionStart!==raw.length)return;
+      let n;
+      if(raw.startsWith("+7")&&d[0]==="7")n=d.slice(1,11);
+      else if(d.length===11&&/^[78]/.test(d))n=d.slice(1);
+      else if(d.length===10&&!/^[78]/.test(d))n=d;
+      else return;
+      input.value="+7"+(n?" ("+n.slice(0,3):"")+(n.length>3?") "+n.slice(3,6):"")+
+        (n.length>6?"-"+n.slice(6,8):"")+(n.length>8?"-"+n.slice(8,10):"");
+    });
+  };
+  W.orderLabel={WAITING:"Ожидается",RESERVED:"В резерве",READY:"Готов к выдаче",COMPLETED:"Выдан",CANCELLED:"Отменён"};
+  W.clientMarkup=(c,browse=true)=>{
+    const phone=esc(c.phone||"Телефон не указан");
+    return `<p>${phone}</p><dl class="wf-dl"><dt>Бонусы</dt><dd>${W.fmt(c.bonusRub)}</dd><dt>Скидка</dt><dd>${W.fmt(c.discountPct)} %</dd></dl>`+
+      [["Устройства",c.devices,d=>d&&typeof d==="object"?
+          `<span><b>${esc(d.name)}</b><small>${esc(d.code)} · ${d.purchased?"Куплено":""}${d.purchased&&d.serviced?" и ":""}${d.serviced?"В сервисе":""
+           }</small></span>`:esc(d)],
+       ["Активные ремонты",c.repairs,x=>x&&typeof x==="object"?
+          `<span><b>${esc(x.number)} · ${esc(x.device)}</b><small>${esc(W.stateLabel[x.status]||x.status)}</small></span>`+
+          (browse?W.button("Открыть","wfRepairDetail",x.id):""):esc(x)],
+       ["Активные заказы",c.orders,x=>x&&typeof x==="object"?
+          `<span><b>${esc(x.number)}</b><small>${esc(W.orderLabel[x.state]||x.state)}</small></span>`+
+          (browse&&x.kind==="PREORDER"?W.button("Открыть","wfPreorderDetail",x.id):""):esc(x)]].map(([label,rows,render])=>
+       "<h3>"+label+"</h3>"+(rows?.length?rows.slice(0,50).map(x=>'<div class="wf-item">'+render(x)+'</div>').join("")+
+         (rows.length>50?"<small>Показано 50 записей</small>":""):"<p>Нет записей на этой точке</p>")
+       ).join("");
+  };
+  W.clientDrawer=(c,actions="")=>W.drawer(c.name,actions+W.clientMarkup(c));
+  ACT.wfClientById=async id=>{
+    const store=W.store(),c=await W.read("clientContext",{id});
+    if(store!==W.store())return;
+    if(!c)throw Error("Клиент не найден");
+    W.clientDrawer(c);
+  };
+  W.chooseClient=({action="Выбрать клиента",onPick,initial=""})=>{
+    const store=W.store();
+    const submit=label=>`<p data-error role="alert"></p><button class="btn pri" type="submit">${esc(label)}</button>`;
+    const atStore=()=>{if(store!==W.store())throw Error("Точка изменилась. Откройте выбор клиента заново")};
+    const accept=async c=>{atStore();if(!c)throw Error("Клиент не найден");await onPick(c)};
+    function search(phone){
+      W.drawer("Выбрать клиента",`<form id="wfCommonClientSearch">${W.field("Телефон",
+        `<input name="phone" type="tel" autocomplete="tel" required maxlength="30" value="${esc(phone)}" placeholder="+7 (999) 999-99-99">`)}
+        ${submit("Найти клиента")}</form>`);
+      const form=document.getElementById("wfCommonClientSearch");W.maskPhone(form.elements.phone);
+      W.form(form,async data=>{
+        atStore();
+        const phone=String(data.get("phone")||"").trim(),c=await W.read("clientContext",{phone});atStore();
+        if(c){
+          W.drawer(c.name,`<form id="wfCommonClientPick">${submit(action)}</form>`+W.clientMarkup(c,false));
+          W.form(document.getElementById("wfCommonClientPick"),()=>accept(c));
+        }else{
+          W.drawer("Клиент не найден",`<form id="wfCommonClientCreate"><p>${esc(phone)}</p>${W.field("Имя",'<input name="name" autocomplete="name" maxlength="120" required>')}${submit("Создать и выбрать")}</form>`);
+          const create=document.getElementById("wfCommonClientCreate");
+          let req=crypto.randomUUID(),name="";
+          W.form(create,async d=>{
+            atStore();const current=String(d.get("name")||"").trim();
+            if(!current)throw Error("Укажите имя");
+            if(name&&name!==current)req=crypto.randomUUID();name=current;
+            if(!W.writable())throw Error("На этой точке пока нельзя создавать клиентов");
+            const fresh=await W.command("customer_create",{phone,name},req);atStore();
+            return accept(await W.read("clientContext",{id:fresh.id}));
+          });
+        }
+      });
+    }
+    search(initial);
   };
   ACT.wfReload=()=>W.refresh();
 })();

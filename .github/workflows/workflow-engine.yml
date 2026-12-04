@@ -64,6 +64,19 @@ jobs:
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_pickup_refund.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_woo_partial_refund.sql
           psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_pilot_day.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_procurement.sql
+          node prisma/tests/workflow_procurement.test.cjs
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_procurement_receipts.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_warehouse_transfer.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_full_stocktake.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_serial_count_review.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_customer_context.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_preorder_lifecycle.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_preorder_advance_refund.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_finance_overview.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_payment_calendar.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_service_desk.sql
+          psql "$TEST_PG_URL" -X -v ON_ERROR_STOP=1 -f prisma/tests/workflow_legacy_catalog_reconcile.sql
           DATABASE_URL="$TEST_PG_URL" python3 prisma/tests/concurrency.py
       - name: Test the authenticated HTTP endpoint
         run: |
@@ -75,12 +88,40 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/workstation-qa"
           "$RUNNER_TEMP/workstation-qa/bin/pip" install playwright==1.55.0
-          TEST_THERMAL_OUTPUT="$RUNNER_TEMP/thermal-samples" TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
+          TEST_VISUAL_OUTPUT="$RUNNER_TEMP/workstation-visual" TEST_THERMAL_OUTPUT="$RUNNER_TEMP/thermal-samples" TEST_CHROME="$(command -v google-chrome)" "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_ui.py
           "$RUNNER_TEMP/workstation-qa/bin/python" prisma/tests/workstation_reconciliation.py
+      - name: Publish cashier screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: icase-cashier-visual-checks
+          path: ${{ runner.temp }}/workstation-visual/*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish test prints
         uses: actions/upload-artifact@v4
         with:
           name: icase-thermal-test-prints
           path: ${{ runner.temp }}/thermal-samples/*.pdf
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Assemble acceptance evidence for the point
+        env:
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          bundle="$RUNNER_TEMP/soyuz-acceptance"
+          mkdir -p "$bundle/screens" "$bundle/test-prints"
+          cp docs/pilot-field-acceptance.md "$bundle/pilot-field-acceptance.md"
+          cp "$RUNNER_TEMP/workstation-visual/"*.png "$bundle/screens/"
+          cp "$RUNNER_TEMP/thermal-samples/"*.pdf "$bundle/test-prints/"
+          printf '%s\n' "Кандидат: $CANDIDATE_HEAD" "Проверенный коммит: $(git rev-parse HEAD)" \
+            "Прогон: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "Проверено на тестовых данных. Приёмка на точке не подтверждена." > "$bundle/evidence.txt"
+      - name: Publish the Soyuz acceptance pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: soyuz-acceptance
+          path: ${{ runner.temp }}/soyuz-acceptance/
           if-no-files-found: error
           retention-days: 30

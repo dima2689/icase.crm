@@ -31,6 +31,7 @@ App.CASHOP = {sale:"Продажа", refund:"Возврат", repair:"Оплат
 App.ROLES = {owner:"Владелец", manager:"Управляющий", seller:"Продавец", master:"Мастер", storekeeper:"Кладовщик"};
 const PERMS = {
   sale:["owner","manager","seller"], ret:["owner","manager","seller"], shift:["owner","manager","seller"],
+  marketPrices:["owner","manager","seller","storekeeper"],
   cashout:["owner","manager"], belowCost:["owner","manager"],
   repair:["owner","manager","seller","master"], repairWork:["owner","manager","master"],
   stock:["owner","manager","storekeeper"], docPost:["owner","manager","storekeeper"], docCancel:["owner","manager"],
@@ -113,6 +114,10 @@ App.point = ()=>{
 App.whs = (all=false)=>S.warehouses.filter(w=>all||w.active!==false).sort((a,b)=>num(a.order)-num(b.order)||String(a.name).localeCompare(b.name));
 App.whName = id=>{const w=App.byId("warehouses",id);return w?w.name:"—"};
 App.pointName = id=>{const p=App.byId("points",id);return p?p.name:"—"};
+App.posWarehouse = (point=App.point())=>{
+  const warehouse=App.byId("warehouses",point?.cashWh);
+  return warehouse&&warehouse.active!==false&&warehouse.pointId===point.id?warehouse.id:null;
+};
 App.cashWh = ()=>{const p=App.point();if(p&&p.cashWh&&App.byId("warehouses",p.cashWh))return p.cashWh;
   const w=p&&App.whs().find(w=>w.pointId===p.id);return w?w.id:(App.whs()[0]||{}).id};
 App.serviceWh = ()=>{const p=App.point();return (p&&p.serviceWh&&App.byId("warehouses",p.serviceWh))?p.serviceWh:App.cashWh()};
@@ -134,6 +139,8 @@ App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh]):0;
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
 App.isLow = p=>!p.archived&&num(p.minQty)>0&&App.qtyTotal(p)<=num(p.minQty);
 App.whereElse = (p,except)=>App.whs().filter(w=>w.id!==except&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
+App.unitCodes = pid=>S.units.filter(u=>u.productId===pid&&u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
+App.findUnit = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;return S.units.find(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===c))||null};
 App.findByCode = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;
   const u=App.findUnit?App.findUnit(c):null;if(u){const p=App.byId("products",u.productId);if(p)return p}
   return S.products.find(p=>!p.archived&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===c))||null};

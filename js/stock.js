@@ -283,7 +283,12 @@ function whBody(id,{noActs=false}={}){
 function whSearchBind(root){root=root||document;root.querySelectorAll(".whQ").forEach(q=>{const box=q.parentElement;
   q.addEventListener("input",()=>{const t=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let n=0;
     box.querySelectorAll(".whr").forEach(r=>{const ok=t.every(x=>r.dataset.s.includes(x));r.hidden=!ok;if(ok)n++});const e=box.querySelector(".whNone");if(e)e.hidden=!!n||!box.querySelector(".whr")})})}
-const whLabel=w=>{const pt=w.pointId?App.byId("points",w.pointId):null,role=pt&&pt.cashWh===w.id?"склад кассы":pt&&pt.serviceWh===w.id?"склад сервиса":"";return (pt?pt.name:"общий склад")+(role?" · "+role:"")+(w.active===false?" · отключён":"")};
+const whLabel=w=>{
+  const pt=w.pointId?App.byId("points",w.pointId):null;
+  const cash=pt?.cashWh===w.id,service=pt?.serviceWh===w.id;
+  const role=cash&&service?"склад точки":cash?"склад кассы":service?"склад сервиса":"";
+  return (pt?pt.name:"общий склад")+(role?" · "+role:"")+(w.active===false?" · отключён":"");
+};
 /* карточка склада (из карточки товара) */
 ACT.whOpen=id=>{
   const draw=()=>{

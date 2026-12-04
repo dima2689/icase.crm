@@ -25,21 +25,47 @@ function err(e,ctx){
 }
 /* закупочные цены закрыты в базе: читаем разрешённые колонки, а себестоимость — функциями costs_* (если есть право) */
 const SECURED=["products","units","sale_items","stock_doc_lines","repair_parts"];
-let COLSEL=null;
-async function loadCols(){if(COLSEL)return COLSEL;try{const {data,error}=await sb.rpc("api_cols",{p_tables:SECURED});COLSEL=!error&&data&&Object.keys(data).length?data:{}}catch(e){COLSEL={}}return COLSEL}
+const protectedReads=new Set(["products","units","sales","returns","docs","repairs"]);
+let COLSEL=null,columnsRequest;
+async function readCols(){try{const {data,error}=await sb.rpc("api_cols",{p_tables:SECURED});COLSEL=!error&&data&&Object.keys(data).length?data:{}}catch(e){COLSEL={}}return COLSEL}
+const loadCols=()=>columnsRequest??=readCols();
 const sel=t=>(COLSEL&&COLSEL[t])||"*";
 const secured=()=>!!(COLSEL&&Object.keys(COLSEL).length);
 async function allRpc(fn){const out=[];for(let from=0;from<200000;from+=1000){const {data,error}=await sb.rpc(fn).range(from,from+999);if(error)throw err(error,fn);out.push(...data);if(data.length<1000)break}return out}
-async function applyCosts(cols){if(!secured()||!App.can("cost"))return;
-  const need=c=>cols.includes(c);
+const costGroups={
+  costs_products:["products"],costs_units:["units"],costs_sale_items:["sales","returns"],
+  costs_doc_lines:["docs"],costs_repair_parts:["repairs"]
+};
+async function readCosts(fn){
   try{
-    if(need("products")){const m=new Map((await allRpc("costs_products")).map(r=>[r.id,r]));S.products.forEach(p=>{const r=m.get(p.id);if(r){p.cost=num(r.cost);p.lastCost=num(r.last_cost)}})}
-    if(need("units")){const m=new Map((await allRpc("costs_units")).map(r=>[r.id,num(r.cost)]));S.units.forEach(u=>{if(m.has(u.id))u.cost=m.get(u.id)})}
-    if(need("sales")||need("returns")){const m=new Map((await allRpc("costs_sale_items")).map(r=>[r.id,num(r.cost)]));
-      S.sales.forEach(s=>(s.items||[]).forEach(i=>{if(m.has(i.line))i.cost=m.get(i.line)}));S.returns.forEach(r=>(r.items||[]).forEach(i=>{if(m.has(i.line))i.cost=m.get(i.line)}))}
-    if(need("docs")){const m=new Map((await allRpc("costs_doc_lines")).map(r=>[r.id,num(r.cost)]));S.docs.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}
-    if(need("repairs")){const m=new Map((await allRpc("costs_repair_parts")).map(r=>[r.id,num(r.cost)]));S.repairs.forEach(r=>(r.parts||[]).forEach(p=>{if(m.has(p.id))p.cost=m.get(p.id)}))}
-  }catch(e){console.warn("costs",e)}}
+    return new Map((await allRpc(fn)).map(row=>[row.id,row]));
+  }catch(e){console.warn(fn,e);return new Map()}
+}
+async function loadCosts(reads){
+  if(!secured()||!App.can("cost"))return [];
+  const groups=Object.entries(costGroups).filter(([,cols])=>cols.some(col=>reads.has(col)));
+  return Promise.all(groups.map(async ([fn,cols])=>{
+    await Promise.allSettled(cols.map(col=>reads.get(col)));
+    return [cols,await readCosts(fn)];
+  }));
+}
+function applyCosts(col,rows,prices){
+  if(col==="products"||col==="units"){
+    for(const row of rows){
+      const price=prices.get(row.id);if(!price)continue;
+      row.cost=num(price.cost);
+      if(col==="products")row.lastCost=num(price.last_cost);
+    }
+    return;
+  }
+  const lines=col==="docs"?"lines":col==="repairs"?"parts":"items";
+  const key=lines==="items"?"line":"id";
+  for(const row of rows){
+    for(const line of row[lines]||[]){
+      const price=prices.get(line[key]);if(price)line.cost=num(price.cost);
+    }
+  }
+}
 async function q(promise,ctx){const {data,error}=await promise;if(error)throw err(error,ctx);return data}
 /* выборка всех строк с постраничной загрузкой (у Supabase лимит 1000 строк на запрос) */
 async function all(table,select="*",mod){
@@ -132,7 +158,7 @@ const L={
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async()=>{const [ps,st]=await Promise.all([all("products",sel("products")),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -142,7 +168,7 @@ const L={
   cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
   staff:async()=>(await all("staff")).map(M.staff),
   staffreq:async()=>(await all("staff_requests")).map(M.staffreq),
-  units:async()=>(await all("units",sel("units"))).map(M.units),
+  units:async(select=sel("units"))=>(await all("units",select)).map(M.units),
   models:async()=>(await all("apple_models","*",r=>r.order("sort"))).map(M.models),
   siteorders:async()=>(await all("site_orders","*",r=>r.order("created_at",{ascending:false}))).map(M.siteorders),
   sprices:async()=>App.can("cost")?(await all("supplier_prices")).map(M.sprices):[],
@@ -175,27 +201,76 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
-App.reload = async function(cols){
-  cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
-  await loadCols();
-  const res=await Promise.allSettled(cols.map(c=>L[c]()));
-  res.forEach((r,i)=>{
-    const key=cols[i];
-    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
-    else{failedLoads.add(key);console.warn(key,r.reason)}
-  });
-  await applyCosts(cols);
-  // названия товаров в документах и движениях
-  if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
-  if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
-  App.schedule();
+const posDeferred=new Set([
+  "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
+]);
+const posCatalogue=["products","units","warehouses","categories"];
+// Поля M.products и M.units, доступные через API. Себестоимость приходит отдельно через costs_*.
+const posCatalogueFields=new Map([
+  ["products",[
+    "id","name","category_id","brand","condition","sku","barcode","serial","price","old_price","min_qty",
+    "warranty_months","battery_health","diagnostics","kit","track_serial","attrs","catalog_id",
+    "model","memory","color","avito_price","ownership","on_site","on_avito","is_archived","description",
+    "approval","approval_by","approval_at","approval_note","created_at"
+  ].join(",")],
+  ["units",[
+    "id","product_id","imei","imei2","serial_no","part_no","warehouse_id","status","condition",
+    "battery_health","diagnostics","kit","price","note","sale_item_id","last_ref","attrs",
+    "created_at","updated_at","on_site","woo_id","origin_ref"
+  ].join(",")]
+]);
+const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
+App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
+App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
+  App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
+function reportLoadFailures(){
   if(failedLoads.size){
     App.banner("Часть данных не загрузилась. ","err");
     const retry=document.createElement("button");
     retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
     retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
     document.getElementById("banner").append(retry);
-  }else if(document.querySelector("#banner.err button"))App.banner("");
+  }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
+}
+const loadedVersions=new Map(),costVersions=new Map();
+let reloadVersion=0;
+App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
+  cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
+  const version=++reloadVersion;
+  const fields=loadCols();
+  const useCatalogueFields=startupCatalogue||App.posStartup==="search";
+  const reads=new Map(cols.map(col=>{
+    const select=useCatalogueFields&&posCatalogueFields.get(col);
+    if(select)return [col,L[col](select)];
+    return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
+  }));
+  const pendingCosts=fields.then(()=>loadCosts(reads));
+  const res=await Promise.allSettled(reads.values());
+  res.forEach((r,i)=>{
+    const key=cols[i];
+    if(loadedVersions.get(key)>version)return;
+    loadedVersions.set(key,version);
+    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
+    else{failedLoads.add(key);console.warn(key,r.reason)}
+  });
+  reportLoadFailures();
+  if(render&&App.posStartup==="search"&&cols.some(col=>posCatalogue.includes(col)))App.schedule();
+  const loadedRows={...S};
+  const [costs]=await Promise.all([pendingCosts,afterRows?.()]);
+  for(const [group,byId] of costs){
+    if(!byId.size)continue;
+    for(const col of group){
+      const rows=loadedRows[col];
+      if(!rows||S[col]!==rows||loadedVersions.get(col)>version||costVersions.get(col)>version)continue;
+      applyCosts(col,rows,byId);
+      costVersions.set(col,version);
+    }
+  }
+  // названия товаров в документах и движениях
+  if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
+  if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
+  if(render)App.schedule();
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
@@ -251,28 +326,156 @@ App.auth = {
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
+function openingPos(){return !location.hash||location.hash==="#pos"}
+async function requestPosRead(name,args,signal){
+  if(signal?.aborted)return {cancelled:true};
+  const controller=new AbortController();
+  let settle;
+  const stopped=new Promise(resolve=>{settle=resolve});
+  const stop=result=>{settle(result);controller.abort()};
+  const cancel=()=>stop({cancelled:true});
+  const deadline=setTimeout(()=>stop({timedOut:true}),6000);
+  signal?.addEventListener("abort",cancel,{once:true});
+  try{return await Promise.race([sb.rpc(name,args).abortSignal(controller.signal),stopped])}
+  finally{clearTimeout(deadline);signal?.removeEventListener("abort",cancel)}
+}
+async function readPosRpc(name,args,signal){
+  let response=await requestPosRead(name,args,signal);
+  if(response.timedOut||response.status===0||[502,503,504].includes(response.status)){
+    response=await requestPosRead(name,args,signal);
+  }
+  const {data,error,timedOut,cancelled}=response;
+  if(cancelled)return null;
+  if(timedOut)throw new Error("База не ответила при открытии кассы. Повторите попытку.");
+  if(error?.code==="PGRST202")return null;
+  if(error)throw err(error,name);
+  return data;
+}
+let lastOpeningLookup;
+App.lookupPosProducts=async(text,signal)=>{
+  const point=App.point();
+  if(!point)return null;
+  const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},signal);
+  if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup={text,rows};
+  return rows;
+};
+async function readPosCatalogue(afterRows){
+  let refresh;
+  do{
+    refresh=false;
+    const lookup=lastOpeningLookup;
+    await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
+      if(recovering)return;
+      if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
+        const wh=App.posWarehouse();
+        const {text,rows}=lastOpeningLookup;
+        const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
+        refresh=rows.length!==local.size||rows.some(row=>{
+          const p=local.get(row.id),qty=App.qtyIn(p,wh);
+          return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
+            p.serial!==(row.serial||"")||App.catName(p)!==row.category||
+            (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
+        });
+        if(refresh)return;
+      }
+      App.posOpeningLookup=false;
+      return afterRows();
+    }});
+  }while(refresh&&!recovering);
+}
+async function readStartupData(subscribeOnce,startupPoints){
+  if(App.pickWs){
+    loadCols();
+    const points=startupPoints?startupPoints.map(M.points):await L.points();
+    if(recovering)return [];
+    S.points=points;
+    App.pickWs();
+  }
+  const pilotPoint=App.workflowPilot?.();
+  // Never expose legacy search until the point's accounting mode is resolved.
+  const application=pilotPoint?Promise.resolve(App.loadApplication?.()).then(()=>App.station?.initialize()):null;
+  const cols=Object.keys(L).filter(k=>k!=="points");
+  if(App.ws!=="pos"||!openingPos()){
+    await Promise.all([App.reload(cols,{render:false}),application||App.loadApplication?.()]);
+    return [];
+  }
+  App.banner("Загружаем каталог кассы…");
+  if(!pilotPoint&&startupPoints&&App.posSearchView&&App.point()?.cashWh){
+    App.posOpeningLookup=true;
+    App.posStartup="search";
+    App.render();
+  }
+  const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
+  const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
+  const catalogue=readPosCatalogue(()=>{
+    if(recovering)return;
+    if(!pilotPoint&&openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
+      App.posStartup="search";
+      if(!failedLoads.size)App.banner("Загружаем данные для продажи…");
+      App.render();
+      subscribeOnce();
+    }
+    return Promise.all([App.reload(operations,{render:false}),pilotPoint?null:App.loadApplication?.()]);
+  });
+  await Promise.all([catalogue,application]);
+  return background;
+}
+let recovering=false;
 App.start = async function(){
-  const {data}=await sb.auth.getSession();
-  sb.auth.onAuthStateChange((ev,sess)=>{if(ev==="SIGNED_OUT")location.reload();if(ev==="PASSWORD_RECOVERY")App.showLogin("newpass")});
-  if(!data.session){App.showLogin();return}
-  await App.enter(data.session.user);
+  sb.auth.onAuthStateChange(ev=>{
+    if(ev==="SIGNED_OUT")location.reload();
+    if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
+  });
+  try{
+    const {data}=await sb.auth.getSession();
+    if(recovering)return;
+    if(!data.session){App.showLogin();return}
+    await App.enter(data.session.user);
+  }catch(e){if(!recovering)throw e}
 };
 App.enter = async function(user){
+  if(recovering)return;
+  App.posStartup="core";
+  App.posOpeningLookup=false;
+  lastOpeningLookup=null;
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
-  App.showApp();App.banner("Загружаем данные…");
-  const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
+  App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
+  const context=cashierHome?await readPosRpc("pos_startup_context"):null;
+  const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  if(recovering)return;
   if(!st||st.is_active===false){
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
-    App.showPending(!exists,st&&st.is_active===false);return;
+    if(!recovering)App.showPending(!exists,st&&st.is_active===false);
+    return;
   }
   App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  if(App.pickWs){S.points=await L.points();App.pickWs();if(App.station)await App.station.initialize()}
-  await App.reload(Object.keys(L).filter(k=>k!=="points"));
+  let subscribed=false;
+  const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
+  const deferApplication=App.posWorkspaceRequested?.()&&openingPos()&&App.can("sale");
+  let background;
+  try{
+    [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),deferApplication?null:App.loadApplication?.()]);
+  }catch(e){
+    if(recovering)return;
+    if(App.posStartup!=="search")throw e;
+    console.error(e);
+    App.banner("Не удалось загрузить операции кассы. Обновите страницу.","err");
+    return;
+  }
+  if(recovering)return;
+  App.posStartup=background.length?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribe();App.route();
+  subscribeOnce();App.route();App.registerWorker?.();
+  if(background.length){
+    try{await App.reload(background,{render:false})}
+    catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
+    finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
+  }
+  if(!failedLoads.has("tasks")&&!failedLoads.has("waitlist"))App.autoTasks?.();
 };
 App.claimOwner = async name=>{await q(sb.rpc("claim_owner",{p_name:name}),"claim_owner");location.reload()};
 App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:App.me.id,email:App.me.email,full_name:name}),"staff_requests")};

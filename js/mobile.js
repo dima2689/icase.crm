@@ -9,12 +9,14 @@ App.isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform=
 let deferred=null;
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;App.schedule&&App.schedule()});
 window.addEventListener("appinstalled",()=>{deferred=null;App.toast("Приложение установлено");App.schedule()});
-if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
-  window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js").then(reg=>{
+App.registerWorker=()=>{
+  if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
+    navigator.serviceWorker.register("sw.js").then(reg=>{
     reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
       if(w.state==="installed"&&navigator.serviceWorker.controller)App.banner("Вышло обновление приложения — оно применится при следующем открытии","")})});
-  }).catch(()=>{})});
-}
+    }).catch(()=>{});
+  }
+};
 const dismissed=()=>{try{return localStorage.getItem("icase_install_hide")==="1"}catch(e){return false}};
 App.installCard=()=>{if(App.standalone()||dismissed()||!window.matchMedia("(max-width:760px), (pointer:coarse)").matches)return "";
   if(!deferred&&!App.isIOS())return "";
@@ -205,7 +207,7 @@ ACT.camScan=id=>{
 const TABS=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]];
 const ICON=v=>{if(v==="__scan")return '<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>';
   if(v==="__more")return '<path d="M4 6h16M4 12h16M4 18h16"/>';const n=App.NAV.find(x=>x[0]===v);return n?n[2]:""};
-function drawTabs(){let bar=document.getElementById("tabbar");const app=document.querySelector(".app");if(!app||app.hidden||!App.me.role){if(bar)bar.hidden=true;return}
+function drawTabs(){let bar=document.getElementById("tabbar");const app=document.querySelector(".app");if(!app||app.hidden||!App.me.role||App.posStartup==="core"||App.posStartup==="search"){if(bar)bar.hidden=true;return}
   if(!bar){bar=document.createElement("nav");bar.id="tabbar";bar.className="tabbar";bar.setAttribute("aria-label","Быстрые разделы");app.appendChild(bar)}
   bar.hidden=false;const v=App.ui.view;
   const pilot=App.workflowPilot?.();

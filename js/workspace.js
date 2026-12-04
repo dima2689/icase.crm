@@ -6,7 +6,7 @@
 const {S,$,esc,ACT}=App;
 const WS={
   pos:{title:"Касса",home:"pos",need:"sale",
-    nav:["pos","repairs","preorders","receive","sales","orders","stock","clients","tasks","print"],
+    nav:["pos","repairs","preorders","receive","sales","orders","stock","market","clients","tasks","print"],
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["clients","Клиенты"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
   service:{title:"Сервис",home:"repairs",need:"repair",
@@ -16,15 +16,16 @@ const WS={
   crm:{title:"CRM",home:"dashboard",need:null,nav:null,
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],skip:[]}
 };
-const catalogNav=["stock","receive","docs","suppliers","print","tasks","help"];
+const catalogNav=["stock","market","receive","docs","suppliers","print","tasks","help"];
 const workspaces={
-  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","tasks","print","help"],skip:WS.pos.skip},
+  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","market","tasks","print","help"],skip:WS.pos.skip},
   service:{...WS.service,title:"Сервис",nav:[...WS.service.nav,"help"],skip:WS.service.skip.filter(k=>k!=="bonusops")},
   inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
-  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","finance","reports","settings","tasks","clients","help"],skip:[]}
+  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","market","finance","reports","settings","tasks","clients","help"],skip:[]}
 };
 const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);
+App.posWorkspaceRequested=()=>params().get("ws")==="pos";
 App.workflowPilot=()=>S.points.length>0&&params().get("classic")!=="1"&&
   App.point()?.id==="69cd3890-5578-4228-bde5-6428708b4f48";
 App.WS=WS;
@@ -91,55 +92,4 @@ App.wsSwitch=()=>{const l=App.wsList();if(l.length<2)return "";
   return `<div class="wsswitch" role="group" aria-label="Рабочее место">${l.map(w=>`<button type="button" class="${App.ws===w?"on":""}" data-act="wsGo" data-id="${w}"${App.ws===w?' aria-current="true"':""}>${App.WS[w].title}</button>`).join("")}</div>`;
 };
 document.addEventListener("change",e=>{if(e.target.id==="workspaceSelect")ACT.wsGo(e.target.value)});
-/* ---------- касса: приём и выдача ремонта прямо с экрана продажи ---------- */
-const pv=App.VIEWS.pos;
-/* касса: одна строка быстрых действий — принять ремонт или предзаказ и выдать то, что ждёт клиента */
-if(pv){
-const a0=pv.actions.bind(pv);
-pv.actions=function(){
-  const actions=a0();
-  const point=App.point();
-  if(!point)return actions;
-  const repairs=App.can("repair")?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===point.id)).length:0;
-  const preorders=App.can("sale")&&App.pzArrived?App.pzArrived(point.id).length:0;
-  return `${App.can("repair")?`<button class="btn pos-act-repair" data-act="newRepair">Ремонт${repairs?` (${repairs})`:""}</button>`:""}${App.can("sale")&&App.pzStrip?`<button class="btn pos-act-preorder" data-act="pzNew">Предзаказ${preorders?` (${preorders})`:""}</button>`:""}${actions}`;
-};
-const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point())return html;
-  const pt=(App.point()||{}).id,canR=App.can("repair"),canS=App.can("sale");
-  const ready=canR?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===pt)).sort((a,b)=>String(a.readyAt||"").localeCompare(String(b.readyAt||""))):[];
-  const pz=canS&&App.pzArrived?App.pzArrived(pt):[];
-  const first=x=>esc((x||"").split(" ")[0]||"");
-  const wait=[...ready.map(r=>`<button class="wchip" data-act="repIssue" data-id="${esc(r.id)}" title="${esc(r.device)}"><i>ремонт</i>${esc(r.num)} · ${first((App.cust(r.customerId)||{}).name)||esc(r.device)}</button>`),
-    ...pz.map(o=>`<button class="wchip pz" data-act="pzOpen" data-id="${esc(o.id)}"><i>предзаказ</i>${esc(o.num)} · ${first((App.cust(o.customerId)||{}).name)}</button>`)];
-  if(App.workflowPilot()&&canS){
-    const atPoint=f=>App.byId("warehouses",f.wh)?.pointId===pt;
-    for(const order of S.siteorders.filter(o=>o.status==="confirmed"&&o.items?.some(i=>i.from?.some(atPoint)))){
-      wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">Заказ сайта ${esc(order.num)}</button>`);
-    }
-  }
-  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${ready.length&&wait.length>6?'<a class="btn sm ghost" href="#repairs">Все ремонты</a>':""}${pz.length&&wait.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
-  return (!App.workflowPilot()&&App.ws!=="crm"&&App.installCard?App.installCard():"")+bar+html}}
-const managementTabs=[["dashboard","","Пульс дня"],["finance","report","P&L"],["analytics","prod","Товары и склад"],["analytics","team","Персонал и клиенты"]];
-const warehouseTabs=[["stock","","Каталог и остатки"],["docs","","Документы"],["suppliers","","Закупки и прайсы"],["print","","Ценники"]];
-for(const [key,tabs] of [["crm",managementTabs],["inventory",warehouseTabs]]){
-  for(const view of new Set(tabs.map(t=>t[0]))){
-    const v=App.VIEWS[view],render=v.render.bind(v);
-    v.render=function(){
-      const body=render();
-      if(!App.workflowPilot()||App.ws!==key)return body;
-      return `<nav class="workflow-actions" aria-label="Разделы рабочего места">${tabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>
-        `<button class="btn" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`).join("")}</nav>${body}`;
-    };
-  }
-}
-ACT.workflowTab=value=>{
-  const [view,tab]=value.split("|");
-  if(!App.navAllowed(view))return;
-  if(view==="analytics")App.ui.anTab=tab;
-  if(view==="finance")App.ui.finTab=tab;
-  if(view==="print")App.ui.printTab="tags";
-  if(App.ui.view===view)App.render();else location.hash=view;
-};
-const rv=App.VIEWS.repairs;
-if(rv){const r1=rv.render.bind(rv);rv.render=function(){return (App.ws==="service"&&App.installCard?App.installCard():"")+r1.apply(this,arguments)}}
 })();

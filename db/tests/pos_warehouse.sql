@@ -1,0 +1,103 @@
+begin;
+
+insert into auth.users(id) values
+  ('b1070000-0000-4000-8000-000000000001'),
+  ('b1070000-0000-4000-8000-000000000002');
+insert into public.points(id, name, is_active) values
+  ('b1070000-0000-4000-8000-000000000010', 'Тест: касса с действующим складом', true),
+  ('b1070000-0000-4000-8000-000000000011', 'Тест: касса с отключённым складом', true),
+  ('b1070000-0000-4000-8000-000000000012', 'Тест: касса с чужим складом', true),
+  ('b1070000-0000-4000-8000-000000000013', 'Тест: закрытая точка', false);
+insert into public.staff(id, full_name, role, point_id) values
+  ('b1070000-0000-4000-8000-000000000001', 'Тестовый владелец кассы', 'owner', null),
+  ('b1070000-0000-4000-8000-000000000002', 'Тестовый продавец кассы', 'seller', 'b1070000-0000-4000-8000-000000000011');
+insert into public.warehouses(id, name, point_id, is_active) values
+  ('b1070000-0000-4000-8000-000000000020', 'Тест: склад кассы', 'b1070000-0000-4000-8000-000000000010', true),
+  ('b1070000-0000-4000-8000-000000000021', 'Тест: отключённый склад', 'b1070000-0000-4000-8000-000000000011', false),
+  ('b1070000-0000-4000-8000-000000000022', 'Тест: второй склад точки', 'b1070000-0000-4000-8000-000000000010', true),
+  ('b1070000-0000-4000-8000-000000000023', 'Тест: склад закрытой точки', 'b1070000-0000-4000-8000-000000000013', true);
+update public.points p set cash_wh = w.id
+from public.warehouses w
+where w.point_id = p.id and w.id in (
+  'b1070000-0000-4000-8000-000000000020',
+  'b1070000-0000-4000-8000-000000000021',
+  'b1070000-0000-4000-8000-000000000023'
+);
+update public.points set cash_wh = 'b1070000-0000-4000-8000-000000000020'
+where id = 'b1070000-0000-4000-8000-000000000012';
+
+insert into public.shifts(point_id, num, open_cash)
+values ('b1070000-0000-4000-8000-000000000010', 'Тест: смена кассы', 0);
+update public.settings set loyalty = '{"on":true,"earn_pct":0,"max_pay_pct":100,"welcome":50}' where id = 1;
+insert into public.customers(id, name, phone)
+values ('b1070000-0000-4000-8000-000000000030', 'Тестовый покупатель кассы', '9900001070');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'b1070000-0000-4000-8000-000000000001', true);
+
+do $$
+declare
+  checkout_point constant uuid := 'b1070000-0000-4000-8000-000000000010';
+  checkout_warehouse constant uuid := 'b1070000-0000-4000-8000-000000000020';
+  checkout constant jsonb := '{
+    "p_wh":"b1070000-0000-4000-8000-000000000020",
+    "p_customer":"b1070000-0000-4000-8000-000000000030",
+    "p_items":[{"name":"Тест: услуга кассы","kind":"service","qty":1,"price":100}],
+    "p_payments":[{"method":"card","amount":100}]
+  }';
+  invalid record;
+  checkout_sale uuid;
+begin
+  for invalid in select * from (values
+    (checkout_point, null::uuid),
+    (checkout_point, 'b1070000-0000-4000-8000-000000000022'::uuid),
+    ('b1070000-0000-4000-8000-000000000011'::uuid, 'b1070000-0000-4000-8000-000000000021'::uuid),
+    ('b1070000-0000-4000-8000-000000000012'::uuid, checkout_warehouse),
+    ('b1070000-0000-4000-8000-000000000013'::uuid, 'b1070000-0000-4000-8000-000000000023'::uuid)
+  ) as checks(point, warehouse) loop
+    begin
+      perform public.create_pos_sale(invalid.point, checkout || jsonb_build_object('p_wh', invalid.warehouse));
+      raise exception 'Проведена продажа с недопустимым складом: %', invalid;
+    exception when check_violation then
+      if sqlerrm <> 'Для точки нужен действующий склад кассы' then raise; end if;
+    end;
+  end loop;
+
+  if exists (select 1 from public.sales s where s.customer_id = (checkout->>'p_customer')::uuid) then
+    raise exception 'Неверное назначение склада оставило чек';
+  end if;
+
+  checkout_sale := public.create_pos_sale(checkout_point, checkout || '{"p_payments":[{"method":"card","amount":70},{"method":"cash","amount":30}]}');
+  if not exists (select 1 from public.sales s where s.id = checkout_sale and s.warehouse_id = checkout_warehouse
+    and s.point_id = checkout_point and s.total = 100) then
+    raise exception 'Смешанная оплата не проведена на выбранной точке';
+  end if;
+
+  checkout_sale := public.create_pos_sale(checkout_point, checkout || '{"p_payments":[{"method":"debt","amount":100}]}');
+  if not exists (select 1 from public.debts d where d.sale_id = checkout_sale and d.amount = 100) then
+    raise exception 'Продажа в долг не создала задолженность';
+  end if;
+
+  checkout_sale := public.create_pos_sale(checkout_point, checkout || '{"p_payments":[{"method":"card","amount":80}]}', 20);
+  if not exists (select 1 from public.bonus_ops b where b.sale_id = checkout_sale and b.kind = 'spend' and b.amount = -20) then
+    raise exception 'Продажа с бонусами не списала бонусы';
+  end if;
+
+  if has_function_privilege('anon', 'public.create_pos_sale(uuid,jsonb,numeric)', 'execute') then
+    raise exception 'Анонимный пользователь может вызвать продажу';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', 'b1070000-0000-4000-8000-000000000002', true);
+do $$
+begin
+  begin
+    perform public.create_pos_sale('b1070000-0000-4000-8000-000000000010',
+      '{"p_wh":"b1070000-0000-4000-8000-000000000020"}');
+    raise exception 'Продавец получил доступ к чужой точке';
+  exception when insufficient_privilege then
+    null;
+  end;
+end $$;
+
+rollback;

@@ -26,7 +26,10 @@ done
 
 log "запуск сервисов"
 dc up -d --remove-orphans
-wait_healthy 420 && wait_db 120 || die "сервисы не поднялись"
+if ! wait_healthy 420 || ! wait_db 120; then
+  if [ "$CI_MODE" = 1 ]; then dc logs --tail 30 supavisor >&2 || true; fi
+  die "сервисы не поднялись"
+fi
 dc restart functions >/dev/null; wait_healthy 120 || die "функции не поднялись"
 
 log "миграции базы"
@@ -48,10 +51,7 @@ window.ICASE_CONFIG = {
   version: "$VER"
 };
 CFG
-# у js/css кэш браузера на час: метка версии в ссылках, чтобы после выкладки сразу грузился новый код
-sed -i -E "s#(src|href)=\"(js/[^\"?]+\.js|styles\.css)\"#\1=\"\2?v=$VER\"#g" "$STAGE/index.html"
-# новая версия service worker → телефоны и кассы подхватят обновление сами
-sed -i -E "s/const VER=\"([^\"]+)\"/const VER=\"\1-$VER\"/" "$STAGE/sw.js"
+python3 "$HERE/bundle-web.py" "$STAGE" "$VER" "$OUT"
 if [ -d "$OUT" ]; then rm -rf "$OUT.old"; mv "$OUT" "$OUT.old"; fi
 mv "$STAGE" "$OUT"
 

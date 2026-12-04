@@ -1,29 +1,76 @@
 #!/usr/bin/env bash
-# Copy only the point inventory into a short-lived PostgreSQL database.
+# Read a restored source copy and write only inside a fresh, offline container.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-point=${1:?Specify the source point UUID}
-actor=${2:?Specify the source owner UUID}
-[[ $point =~ ^[0-9a-f-]{36}$ && $actor =~ ^[0-9a-f-]{36}$ ]] || exit 2
-work=$(mktemp -d)
-copy_db="icase_inventory_rehearsal_${work##*.}"
-created=0
+usage() {
+  printf >&2 'Usage: %s --check-source <restored-source-container>\n' "$0"
+  printf >&2 '       %s <restored-source-container> <point-uuid> <actor-uuid>\n' "$0"
+}
+deny_source() { printf >&2 'Rehearsal source refused: %s\n' "$1"; return 3; }
+check_source() {
+  local ref=$1 info id running network networks none ports publish_all label privileged pid inherited mounts type volume dest volume_info users
+  [[ $ref =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || { deny_source 'invalid container reference'; return 3; }
+  info=$(docker container inspect --format '{{.Id}}|{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{len .NetworkSettings.Networks}}|{{if index .NetworkSettings.Networks "none"}}yes{{end}}|{{len .HostConfig.PortBindings}}|{{.HostConfig.PublishAllPorts}}|{{index .Config.Labels "icase.rehearsal"}}|{{.HostConfig.Privileged}}|{{.HostConfig.PidMode}}|{{if .HostConfig.VolumesFrom}}yes{{end}}|{{len .Mounts}}|{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{end}}' "$ref") ||
+    { deny_source 'cannot inspect container'; return 3; }
+  IFS='|' read -r id running network networks none ports publish_all label privileged pid inherited mounts type volume dest <<< "$info"
+  if [[ ! $id =~ ^[0-9a-f]{64}$ || $running != true || $network != none || $networks != 1 || $none != yes ||
+        $ports != 0 || $publish_all != false || $label != source || $privileged != false || -n $pid || -n $inherited ||
+        $mounts != 1 || $type != volume || ! $volume =~ ^[[:alnum:]][[:alnum:]_.-]*$ ||
+        $dest != /var/lib/postgresql/data ]]; then
+    deny_source 'use a running labelled offline source with one dedicated PostgreSQL data volume'
+    return 3
+  fi
+  volume_info=$(docker volume inspect --format '{{.Driver}}|{{if .Options}}configured{{end}}|{{index .Labels "icase.rehearsal"}}' "$volume") ||
+    { deny_source 'cannot inspect source volume'; return 3; }
+  [[ $volume_info == 'local||source' ]] ||
+    { deny_source 'source volume must be a separately labelled local volume without driver options'; return 3; }
+  users=$(docker ps --all --quiet --no-trunc --filter "volume=$volume") ||
+    { deny_source 'cannot verify source volume users'; return 3; }
+  [[ $users == "$id" ]] || { deny_source 'source volume is shared with another container'; return 3; }
+  printf '%s\n' "$id"
+}
 
-psql_db() {
-  docker exec -i supabase-db psql -U postgres -d "$1" -XqAt -v ON_ERROR_STOP=1 "${@:2}"
+if [[ $# == 2 && $1 == --check-source ]]; then
+  check_source "$2" >/dev/null || exit 3
+  printf '%s\n' 'Offline rehearsal source topology verified; archive scope and freshness are separate checks.'
+  exit 0
+fi
+if [[ $# != 3 ]]; then usage; exit 2; fi
+point=$2
+actor=$3
+uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+[[ $point =~ $uuid && $actor =~ $uuid ]] || exit 2
+# Pin the inspected identity, never a name that could be reused after inspection.
+source_container=$(check_source "$1") || exit 3
+umask 077
+work=$(mktemp -d)
+copy_container=
+# The SQL scripts require this prefix even inside an isolated container.
+copy_db=icase_inventory_rehearsal_isolated
+
+source_psql() {
+  docker exec -i "$source_container" psql -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 "$@"
+}
+copy_psql() {
+  docker exec -i "$copy_container" psql -U postgres -d "$1" -XqAt -v ON_ERROR_STOP=1 "${@:2}"
 }
 cleanup() {
-  if [ "$created" = 1 ]; then
-    psql_db postgres -c "DROP DATABASE \"$copy_db\"" || printf >&2 'Remove disposable database %s manually.\n' "$copy_db"
+  if [[ -n $copy_container ]]; then
+    docker rm -fv "$copy_container" >/dev/null || {
+      printf >&2 'Remove disposable rehearsal container %s and its anonymous volume manually.\n' "$copy_container"
+      rm -rf -- "$work"
+      return 1
+    }
   fi
-  rm -rf "$work"
+  rm -rf -- "$work"
 }
 trap cleanup EXIT
-[[ $copy_db =~ ^icase_inventory_rehearsal_[a-zA-Z0-9]+$ ]] || exit 2
-umask 077
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # Read stock and opening cash at the same instant. Do not copy customers or transaction history.
-psql_db postgres -v point="$point" -v actor="$actor" > "$work/source.csv" <<'SQL'
+source_psql -v point="$point" -v actor="$actor" > "$work/source.csv" <<'SQL'
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '60s';
 COPY (
@@ -77,10 +124,26 @@ COPY (
 ROLLBACK;
 SQL
 
-psql_db postgres -c "CREATE DATABASE \"$copy_db\" TEMPLATE template0"
-created=1
+# No shared PostgreSQL cluster, mounted production directory, ports, or network.
+# The container is new and removed with its anonymous volumes on exit.
+copy_container=$(docker run --detach --network none --label icase.rehearsal=inventory \
+  --env POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -c listen_addresses=)
+ready=0
+for ((attempt=0; attempt<60; attempt++)); do
+  # The entrypoint starts a temporary socket during init; wait for the final server.
+  if docker exec "$copy_container" sh -ec '[ "$(cat /proc/1/comm)" = postgres ] && pg_isready -q -U postgres'; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[[ $ready == 1 ]] || { printf >&2 'Disposable PostgreSQL did not start.\n'; exit 1; }
+copy_psql postgres -c "CREATE DATABASE $copy_db TEMPLATE template0"
+# Plain PostgreSQL has no Supabase roles. Migrations grant the verification RPC
+# to this role when it exists; it cannot log in or connect over a network.
+copy_psql "$copy_db" -c "CREATE ROLE authenticated NOLOGIN"
 for migration in "$here"/migrations/*/migration.sql; do
-  psql_db "$copy_db" -f - < "$migration" >/dev/null
+  copy_psql "$copy_db" -f - < "$migration" >/dev/null
 done
 
 {
@@ -103,9 +166,10 @@ SQL
   for table in points warehouses staff categories products stock units pilot_finance; do
     printf "INSERT INTO public.%s SELECT r.* FROM source_snapshot s CROSS JOIN LATERAL jsonb_populate_recordset(NULL::public.%s, nullif(s.body->'%s', 'null'::jsonb)) r;\n" "$table" "$table" "$table"
   done
-} | psql_db "$copy_db" -f -
-psql_db "$copy_db" -v point="$point" -v actor="$actor" -v with_finance=1 -v persist_trial=1 -f - < "$here/rehearse_pilot_inventory.sql" > "$work/import.json"
-psql_db "$copy_db" -v point="$point" -v actor="$actor" -f - < "$here/verify_pilot_copy.sql" > "$work/verify.json"
-psql_db postgres -c "DROP DATABASE \"$copy_db\""
-created=0
-cat "$work/import.json" "$work/verify.json"
+} | copy_psql "$copy_db" -f -
+copy_psql "$copy_db" -v point="$point" -v actor="$actor" -v with_finance=1 -v persist_trial=1 -f - < "$here/rehearse_pilot_inventory.sql" > "$work/import.json"
+copy_psql "$copy_db" -v point="$point" -v actor="$actor" -f - < "$here/verify_pilot_copy.sql" > "$work/verify.json"
+report=$(cat "$work/import.json" "$work/verify.json")
+trap - EXIT
+cleanup
+printf '%s\n' "$report"

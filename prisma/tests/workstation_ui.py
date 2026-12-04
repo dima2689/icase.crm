@@ -1,3 +1,4 @@
+import re
 """Exercise the shipped application against an isolated PostgreSQL fixture and Chromium."""
 import base64
 import functools
@@ -56,7 +57,10 @@ def seed():
 
 def rpc(name, args):
     assert name in ("icase_workspace", "icase_workspace_command", "icase_workflow",
-                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount")
+                    "icase_telegram_discount_managers", "icase_telegram_approval_status", "icase_request_telegram_discount",
+                    "icase_customer_desk", "icase_management", "icase_procurement",
+                    "icase_inventory_ops", "icase_stocktake", "icase_service_desk", "icase_service_command",
+                    "icase_shift_cash_snapshot", "icase_shift_close_counted", "icase_calendar", "icase_legacy_inventory"), f"Unexpected fixture RPC: {name}"
     if os.getenv("PGRST_JWT_SECRET"):
         def encode(data):
             return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -71,6 +75,8 @@ def rpc(name, args):
             return exc.code, json.load(exc)
     # Standalone run without a PostgREST daemon. Pass the same authenticated role and claims.
     signature = {
+        "icase_shift_cash_snapshot": ":'s'::uuid",
+        "icase_shift_close_counted": ":'s'::uuid,:'body'::jsonb,:'req'::uuid",
         "icase_telegram_discount_managers": ":'s'::uuid",
         "icase_telegram_approval_status": ":'req'::uuid",
         "icase_request_telegram_discount": ":'s'::uuid,:'manager'::uuid,:'req'::uuid,:'body'::jsonb,nullif(:'customer','')::uuid",
@@ -93,21 +99,26 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+def fixture_start(source):
+    # Reuse the shipped deferred loader; replace only authenticated fixture setup.
+    return "App.start=async()=>{await App.loadApplication();\n" + source + "\n};\n" + (ROOT/"js/app.js").read_text()
+
+
 def exercise(page, site):
-    errors, issued = [], []
+    errors, issued, shift_closes = [], [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_default_timeout(6500)
     boot = f"""
       Object.assign(App.me,{{id:'{actor}',name:'Сотрудник',role:'owner',pointId:'{POINT}'}});
       App.S.points=[{{id:'{POINT}',name:'ТЦ Союз',active:true}}];
-      App.reload=async()=>{{}}; App.showApp();App.pickWs();App.station.initialize().then(()=>App.route());
+      App.reload=async()=>{{}}; App.showApp();App.pickWs();await App.station.initialize();App.route();
     """
 
     def route(request):
         url = urlparse(request.request.url)
         if url.hostname == "127.0.0.1":
             if url.path == "/js/app.js":
-                return request.fulfill(content_type="application/javascript", body=boot)
+                return request.fulfill(content_type="application/javascript", body=fixture_start(boot))
             if url.path == "/js/config.js":
                 return request.fulfill(content_type="application/javascript",
                     body=f'window.ICASE_CONFIG={{supabaseUrl:"{site}",supabaseKey:"public-test-key"}};')
@@ -120,6 +131,10 @@ def exercise(page, site):
                     issued.append(args["p_request"])
                     if len(issued) == 1:
                         status, result = 503, {"message": "Потеряно подтверждение"}
+                if url.path.endswith("/icase_shift_close_counted") and status == 200:
+                    shift_closes.append(args["p_request"])
+                    if len(shift_closes) == 1:
+                        status, result = 503, {"message": "Потеряно подтверждение закрытия"}
                 return request.fulfill(status=status, json=result)
             if url.path.startswith("/storage/v1/object/icase-workflow-evidence/"):
                 key = url.path.split("/icase-workflow-evidence/")[1]
@@ -187,6 +202,15 @@ def exercise(page, site):
     page.locator("[data-act=wfShift]:visible").click()
     page.locator("#modal button[type=submit]").click()
     expect(page.locator("#scrim")).to_be_hidden()
+    if os.getenv("TEST_VISUAL_OUTPUT"):
+        navigate("repairs")
+        repair=page.locator("#view [data-act=wfRepairDetail]").filter(has_text="1038")
+        expect(repair).to_be_visible()
+        repair.click()
+        expect(page.locator("#modal")).to_contain_text("Экран")
+        capture_workstation(page, "design-repair")
+        page.locator("#modal [data-act=close]").first.click()
+        navigate("pos")
     scan=page.locator("#wfScan")
     scan.fill("2100000099100")
     scan.press("Enter")
@@ -212,8 +236,18 @@ def exercise(page, site):
     form.locator("button[type=submit]").click()
     expect(page.locator(".wf-cart")).to_contain_text("Выкуп")
     page.keyboard.press("F4")
-    expect(page.locator("#wfClientForm")).to_be_visible()
-    page.locator("#modal [data-act=close]").first.click()
+    chooser=page.locator("#wfCommonClientSearch")
+    expect(chooser).to_be_visible()
+    chooser.get_by_role("textbox",name="Телефон").fill("+79000000415")
+    chooser.get_by_role("button",name="Найти клиента").click()
+    pick=page.locator("#wfCommonClientPick")
+    expect(pick).to_be_visible()
+    expect(page.locator("#modal")).to_contain_text("Клиент стенда")
+    pick.get_by_role("button",name="Привязать к чеку").click()
+    expect(page.locator("#scrim")).to_be_hidden()
+    expect(page.locator(".wf-settlement [data-act=wfCustomer]")).to_have_text("Клиент стенда")
+    for line in ("Стекло стенда","1038","Выкуп"):
+        expect(page.locator(".wf-cart")).to_contain_text(line)
     page.keyboard.press("F10")
     expect(page.locator("#wfTender [name=SBP]")).to_be_visible()
     expect(page.locator("#wfTender [name=CASH]")).to_have_count(0)
@@ -233,19 +267,86 @@ def exercise(page, site):
     page.locator("[data-prv=close]").click()
     if page.locator("#scrim").is_visible():
         page.locator("#modal [data-act=close]").first.click()
+    glass=page.locator(".wf-catalog [data-act=wfAdd]").filter(has_text="Стекло стенда")
+    expect(glass).to_be_visible()
+    capture_workstation(page, "1440-scanner-ready")
+    # A background redraw between pressing and releasing must not eat the first click.
+    glass.hover()
+    page.mouse.down()
+    page.evaluate("() => { App.schedule(); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }")
+    page.mouse.up()
+    expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    assert page.evaluate("JSON.parse(sessionStorage.getItem(App.station.key('draft'))).lines.map(line => line.qty)") == [1]
+    page.locator("[data-act=wfReceiptFinder]:visible").click()
+    finder=page.locator("#wfReceiptFinder")
+    expect(finder.locator("[name=q]")).to_be_focused()
+    recent=page.locator("#wfReceiptMatches [data-act=wfReceiptFromFinder]")
+    expect(recent).to_have_count(1)
+    number=recent.evaluate("(button)=>button.firstElementChild.firstChild.textContent.trim()")
+    finder.locator("[name=q]").fill("NOT-A-RECEIPT")
+    finder.get_by_role("button",name="Найти",exact=True).click()
+    expect(page.locator("#wfReceiptMatches")).to_contain_text("Чек с таким номером не найден")
+    finder.locator("[name=q]").fill(number[-5:])
+    finder.locator("[name=q]").press("Enter")
+    expect(recent).to_have_count(1)
+    recent.click()
+    expect(page.locator("#modal")).to_contain_text(number)
+    expect(page.locator("#modal")).to_contain_text("Наличные")
+    page.locator("#modal [data-act=wfReceiptFinder]").click()
+    expect(finder.locator("[name=q]")).to_have_value(number[-5:])
+    page.locator("#modal [data-act=close]").first.click()
+    expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    capture_workstation(page, "1440-basket")
+    for width in (1440, 768, 360):
+        page.set_viewport_size({"width":width,"height":900 if width == 1440 else 800})
+        if width == 360:
+            page.locator(".wf-steps [data-id=catalog]").click()
+            capture_workstation(page, "360-scanner-ready")
+        actions=page.locator(".wf-cash-actions")
+        expect(actions).to_be_visible()
+        assert actions.evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        if width == 360:
+            sizes=actions.locator("button").evaluate_all("(buttons)=>buttons.map(b=>[b.offsetTop,b.offsetHeight,parseFloat(getComputedStyle(b).fontSize)])")
+            assert len({size[0] for size in sizes})==1 and all(h>=44 and f<=13 for _,h,f in sizes),sizes
+            parked=actions.get_by_role("button",name="Отложено",exact=True)
+            assert parked.evaluate("(button)=>{const label=document.createRange();label.selectNodeContents(button);return label.getClientRects().length===1}"),width
+            parked.click()
+            expect(page.locator("#modal")).to_contain_text("Отложенные чеки")
+            page.locator("#modal [data-act=close]").first.click()
+        page.locator("[data-act=wfReceiptFinder]:visible").click()
+        expect(recent).to_have_count(1)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
+        assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        if width == 360:
+            assert page.locator("#modal").bounding_box()["height"] < 520
+        capture_workstation(page, f"{width}-receipt-finder")
+        page.locator("#modal [data-act=close]").first.click()
+        if width == 360:
+            page.locator(".wf-steps [data-id=cart]").click()
+            expect(page.locator(".wf-cart")).to_be_visible()
+            capture_workstation(page, "360-basket")
+        expect(page.locator(".wf-cart")).to_contain_text("Стекло стенда")
+    page.set_viewport_size({"width":1440,"height":900})
+    page.locator(".wf-cart [data-act=wfRemove]").click()
     state=sql("""SET search_path=icase_next,pg_catalog;
       SELECT json_build_array((SELECT count(*) FROM "Receipt" WHERE "storeId"=:'s'),(SELECT total FROM "Receipt" WHERE "storeId"=:'s'),
         (SELECT status FROM "RepairOrder" WHERE number='Р-1038'),(SELECT sum(remaining) FROM "BatchStock" WHERE "variantId"=(SELECT id FROM "ModelVariant" WHERE barcode='2100000099100')),
         (SELECT state FROM "ProductSerialItem" WHERE id=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='490154203237518')),
         (SELECT sum(le.amount) FROM "LedgerEntry" le JOIN "Wallet" w ON w.id=le."walletId" WHERE w."storeId"=:'s'));""",s=POINT)
     assert json.loads(state)==[1,-7510,"DELIVERED",1,"QUARANTINE",-7510],state
-    for width in (360,767,768,1199,1200,1440):
+    for width in (320,360,390,767,768,1024,1199,1200,1440):
         page.set_viewport_size({"width":width,"height":850})
-        for view in ("stock","repairs","receive","sales","dashboard","pos"):
+        for view in ("stock","suppliers","repairs","receive","preorders","sales","dashboard","pos"):
             navigate(view)
             page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
             assert page.locator("#view .wf-error").count()==0,(width,view,page.locator("#view").inner_text())
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,view)
+            if view=="dashboard":
+                metrics=page.locator("#view .wf-metrics dd")
+                expect(metrics.first).to_be_visible()
+                assert metrics.evaluate_all("(ns)=>ns.every(n=>n.scrollWidth<=n.clientWidth+1)"),width
+            if width in (390,768,1024,1440) and view in ("stock","suppliers","repairs","preorders","sales","dashboard"):
+                capture_workstation(page, f"design-{width}-{view}")
             if view=="pos":
                 assert page.locator(".wf-steps").is_visible()==(width<768)
                 if width>=1200:
@@ -301,13 +402,17 @@ def exercise(page, site):
     modal.locator("[data-act=close]").first.click()
     navigate("pos")
     menu=page.locator("#top-acts details.moreacts summary")
-    menu.click()
-    popup=page.locator("body > .act-portal")
-    expect(popup).to_be_visible()
-    bounds=popup.bounding_box()
-    assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
-    page.keyboard.press("Escape")
-    expect(popup).to_have_count(0)
+    if menu.is_visible():
+        menu.click()
+        popup=page.locator("body > .act-portal")
+        expect(popup).to_be_visible()
+        expect(popup.locator("[data-act=wfShift]")).to_be_visible()
+        bounds=popup.bounding_box()
+        assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=360 and bounds["y"]+bounds["height"]<=800
+        page.keyboard.press("Escape")
+        expect(popup).to_have_count(0)
+    else:
+        expect(page.locator("#top-acts [data-act=wfShift]")).to_be_visible()
     assert not errors, errors
     finance=rpc("icase_workspace",{"p_store":POINT,"p_view":"finance","p":{}})[1]
     assert finance["revenue"]==4490 and finance["cost"]==100 and finance["expenses"]==100,finance
@@ -342,7 +447,57 @@ def exercise(page, site):
     expect(page.locator("#modal")).to_contain_text("Чек проведён")
     assert sql("""SET search_path=icase_next,pg_catalog;
         SELECT "netRub" FROM "ReceiptItem" WHERE "serialId"=(SELECT "serialId" FROM "SerialIdentifier" WHERE value='356938035643809')""")=="13999.50"
+    page.locator("#modal [data-act=close]").first.click()
+    status, snapshot=rpc("icase_shift_cash_snapshot",{"p_store":POINT})
+    assert status==200 and snapshot["expected"]>5,snapshot
+    counted=f'{snapshot["expected"]-5:.2f}'
+    reason="Проверка расхождения на стенде"
+    page.locator("[data-act=wfShift]:visible").click()
+    shift=page.locator("#wfShiftForm")
+    expect(shift).to_contain_text("Наличные по учёту")
+    expect(shift.locator("[name=reason]")).to_be_hidden()
+    shift.locator("[name=counted]").fill(counted)
+    expect(shift.locator("output")).to_contain_text("Недостача: 5")
+    expect(shift.locator("[name=reason]")).to_have_attribute("required","")
+    shift.locator("[name=reason]").fill(reason)
+    for width in (1440,768,360):
+        page.set_viewport_size({"width":width,"height":900 if width == 1440 else 800})
+        assert page.locator("#modal").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1"),width
+        expect(shift.locator("[type=submit]")).to_be_in_viewport()
+        assert shift.locator(".wf-shift-expected dd").evaluate("(node)=>parseFloat(getComputedStyle(node).fontSize)")<=18
+        if width==360:
+            assert shift.locator("[type=submit]").bounding_box()["height"]>=44
+        capture_workstation(page, f"{width}-shift-reconciliation")
+    page.set_viewport_size({"width":1440,"height":900})
+    shift.locator("[type=submit]").click()
+    expect(shift.locator("[data-error]")).to_contain_text("Потеряно подтверждение")
+    page.reload()
+    retry=page.get_by_role("button",name="Проверить закрытие смены",exact=True)
+    expect(retry).to_be_visible()
+    retry.click()
+    expect(page.get_by_role("button",name="Открыть смену",exact=True)).to_be_visible()
+    assert len(shift_closes)==2 and shift_closes[0]==shift_closes[1],shift_closes
+    saved=sql("""SELECT jsonb_build_array(expected,counted,counted-expected,note)
+        FROM icase_next."CashShiftCount" WHERE "shiftId"=:'shift';""",shift=snapshot["id"])
+    assert json.loads(saved)==[snapshot["expected"],float(counted),-5,reason],saved
+    navigate("dashboard")
+    expect(page.locator("#wfFinPoint")).to_be_visible()
+    page.locator("#view [data-act=wfFinTab][data-id=cash]").click()
+    expect(page.locator("#view")).to_contain_text(reason)
+    capture_workstation(page, "design-finance")
+    page.locator("#view [data-act=wfFinTab][data-id=calendar]").click()
+    expect(page.locator("#wfCalSpan")).to_be_visible()
+    assert page.locator("#view .wf-error").count()==0
+    navigate("docs")
+    page.locator("#view [data-act=wfDocTab][data-id=bridge]").click()
+    expect(page.locator("#wfBridgeFilter")).to_be_visible()
+    page.wait_for_function("!document.querySelector('#view .wf-skeleton')")
+    expect(page.locator("#view")).to_contain_text(re.compile(r"Старый учёт недоступен|Сверка сравнивает остатки"))
+    assert not errors,errors
     legacy_receiving(page, site)
+    status, opened=rpc("icase_workspace_command",{"p_store":POINT,"p_action":"shift_open",
+                      "p":{"openingCash":0},"p_request":str(uuid.uuid4())})
+    assert status==200 and opened["id"]!=snapshot["id"],opened
     check_access()
     print("OK: created product, received and printed batch, mixed receipt, recovery, FIFO, quarantine, P&L, receipt print preview, stocktake, write-off, private storage policy, 36 viewport/route checks.")
 
@@ -359,7 +514,7 @@ def legacy_receiving(page, site):
         App.ui.pointId=localStorage.getItem('icase_point')||'{POINT}';
         App.api.rcvDrafts=async()=>[];App.reload=async()=>{{}};App.showApp();App.pickWs();App.route();
     """
-    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=setup))
+    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=fixture_start(setup)))
     page.evaluate("""wh=>localStorage.setItem("icase_recv",JSON.stringify({wh,invoice:"Из прежнего черновика",
         lines:[{productId:"glass",qty:1,cost:50,units:[]}]}))""",second_wh)
     page.set_viewport_size({"width":1440,"height":900})
@@ -378,6 +533,47 @@ def legacy_receiving(page, site):
     expect(page.locator("#rcvInv")).to_have_value("Накладная основного зала")
     page.locator("[data-act=rcvNewItem]").click()
     expect(page.locator("#niName")).to_have_value("")
+    # A hash change is not a reload; close the receiving dialog before switching views.
+    page.keyboard.press("Escape")
+    expect(page.locator("#scrim")).to_be_hidden()
+    legacy_checkout_design(page, site)
+
+
+def legacy_checkout_design(page, site):
+    # Navigate in classic mode; no real shift, sale or payment is submitted.
+    page.goto(site+"/?classic=1&ws=pos#pos")
+    expect(page.locator("#scrim")).to_be_hidden()
+    checkout=page.locator("#view .pos-checkout-standard")
+    pay=checkout.locator("#pos-panel-pay")
+    expect(checkout).to_be_visible()
+    expect(page.locator("#view .wf-pos")).to_have_count(0)
+    expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
+    expect(pay.locator("[data-act=posPay]")).to_have_count(0)
+    expect(pay.get_by_role("button",name="Открыть смену",exact=True)).to_be_enabled()
+    capture_workstation(page,"design-classic-pos-shift-closed-1440")
+
+    # Show payment styling using an in-browser fixture, not the shift RPC.
+    page.evaluate("""() => {
+        App.S.shifts.push({id:"browser-shift",pointId:App.point().id,status:"open",
+          num:"42",openedAt:new Date().toISOString(),openedBy:App.me.id,openCash:0});
+        App.render();
+    }""")
+    expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
+    for width in (360,768,1440):
+        page.set_viewport_size({"width":width,"height":900})
+        if width<=960:
+            page.locator("#pos-step-catalog").click()
+        expect(checkout.locator("#posQ")).to_be_visible()
+        if width<=960:
+            page.locator("#pos-step-pay").click()
+        expect(pay).to_be_visible()
+        expect(pay.locator(".pos-cash")).to_have_css("background-color","rgb(20, 104, 85)")
+        expect(pay.locator(".pos-noncash")).to_have_css("background-color","rgb(32, 60, 51)")
+        expect(pay.locator(".pos-payment")).to_have_css("background-color","rgb(237, 243, 237)")
+        expect(pay.locator(".pos-cash")).to_be_disabled()
+        expect(pay.locator(".pos-cash")).to_have_css("min-height","44px" if width==360 else "40px")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), f"classic POS overflows at {width}px"
+        capture_workstation(page,f"design-classic-pos-{width}")
 
 
 def check_access():
@@ -454,6 +650,17 @@ def check_access():
             raise AssertionError("Evidence upload should be refused while the store is disabled")
     finally:
         claims["sub"]=old
+
+
+def capture_workstation(page, name, mask=None):
+    destination = os.getenv("TEST_VISUAL_OUTPUT")
+    if not destination:
+        return
+    output = Path(destination)
+    output.mkdir(parents=True, exist_ok=True)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=str(output / f"{name}.png"), animations="disabled",
+                    caret="hide", scale="css", mask=mask or [], mask_color="#d1d5db")
 
 
 def export_thermal_sample(page, name, width, height=None):
