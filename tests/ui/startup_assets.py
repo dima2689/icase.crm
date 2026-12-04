@@ -204,7 +204,7 @@ async def check_browser(origin, assets, directory, server):
         shift_error = await browser.new_page(service_workers="block")
         await shift_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await shift_error.goto(origin + "/?ws=pos&flakyShifts#pos", wait_until="commit")
-        await shift_error.wait_for_function("App.posStartup === null")
+        await shift_error.wait_for_function("window.App?.posStartup === null")
         await expect(shift_error.locator("#posQ")).to_be_visible()
         await expect(shift_error.locator("[data-act=openShiftDlg]")).to_have_count(0)
         await shift_error.evaluate('App.ACT.posAdd("product"); App.ACT.openShiftDlg()')
