@@ -213,11 +213,83 @@ function posQuickPick(products){
   return services.length||goods.length?`<section class="pos-favorites" aria-label="Быстрый выбор"><h2>Быстрый выбор</h2><div class="pos-favorite-grid">${services.map(x=>item(x,"posQuickService",true)).join("")}${goods.map(x=>item(x,"posAdd",false)).join("")}</div></section>`:"";
 }
 
+// One unresolved classic checkout per cashier in this browser. Persist before
+// the first RPC; recovering never creates another attempt ID or calls a bank.
+function checkoutKey(){return App.me.id?"icase_checkout_v1:"+App.me.id:null}
+function pendingCheckout(key=checkoutKey()){
+  if(!key)return null;
+  try{
+    const raw=localStorage.getItem(key);if(!raw)return null;
+    const p=JSON.parse(raw),id=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    return p?.args&&id.test(p.args.p_request||"")&&p.args.p_point&&p.args.p? p:{broken:true};
+  }catch(e){return {broken:true}}
+}
+function pendingCard(p){
+  return p.broken
+    ?'<div class="banner err" role="alert">Не удалось прочитать сохранённый чек. Не повторяйте оплату; попросите управляющего сверить чек и терминал.</div>'
+    :'<section class="card pos-recovery" aria-label="Незавершённый чек"><h2>Проверьте результат продажи</h2><p>Чек отправлялся, но результат неизвестен. Не повторяйте оплату на терминале.</p><button class="btn pri" data-act="posRecovery">Проверить результат</button></section>';
+}
+function recoveryDialog(p,state="unknown",reason=""){
+  const options=state==="missing";
+  App.openModal(App.head("Проверка продажи")+
+    `<p role="status">${options?"Чек пока не найден в CRM. Сверьте оплату на терминале, если она была.":"Результат пока не подтверждён. Не повторяйте оплату на терминале."}</p>
+      ${reason?`<p class="bad">${esc(reason)}</p>`:""}
+      <div class="acts"><button class="btn" data-act="close">Закрыть</button>
+      ${options?'<button class="btn danger" data-act="posCancelPending">Отменить только непроведённый чек</button><button class="btn pri" data-act="posRetryPending">Завершить тот же чек</button>'
+        :'<button class="btn pri" data-act="posCheckPending">Проверить результат</button>'}</div>`);
+}
+function clearPending(key,p){
+  const current=pendingCheckout(key);
+  if(current?.args?.p_request===p.args.p_request)localStorage.removeItem(key);
+}
+async function doneCheckout(key,p,id){
+  // A failed data refresh does not turn a confirmed sale into a retry.
+  try{clearPending(key,p)}catch(e){/* The persisted attempt can only find the same receipt. */}
+  if(key!==checkoutKey())return;
+  ACT.posClear();App.closeModal();
+  try{await App.reload(["sales","products","cashops","units","debts","bonusops","deals","movements","log"])}catch(e){/* result known */}
+  const debt=p.args.p.p_payments?.filter(x=>x.method==="debt").reduce((n,x)=>n+num(x.amount),0);
+  if(p.args.p_bonus)App.toast("Списано бонусов: "+p.args.p_bonus);
+  if(debt)App.toast("В долг: "+money(debt));
+  if(App.byId("sales",id))App.saleDone(id,p.change||0);
+  else App.toast("Продажа проведена. Чек доступен в разделе «Продажи».");
+}
+let recoveryBusy=false;
+async function resolveCheckout(action,btn){
+  const key=checkoutKey(),p=pendingCheckout(key);
+  if(recoveryBusy||!p||p.broken||!App.can("sale"))return;
+  if(action==="cancel"&&!App.confirm2(btn,"Нажмите ещё раз: будет отменена только непроведённая попытка в CRM. Сверьте терминал отдельно."))return;
+  recoveryBusy=true;if(btn)btn.disabled=true;
+  try{
+    const args={p_point:p.args.p_point,p_request:p.args.p_request};
+    const res=action==="retry"
+      ?{state:"committed",sale_id:await App.api.rpc("create_pos_sale_once",p.args)}
+      :await App.api.rpc(action==="cancel"?"pos_checkout_cancel_pending":"pos_checkout_result",args);
+    if(res?.state==="committed"&&res.sale_id)return await doneCheckout(key,p,res.sale_id);
+    if(key!==checkoutKey())return;
+    if(res?.state==="cancelled"){
+      clearPending(key,p);App.closeModal();
+      try{await App.reload(["points","warehouses"])}catch(e){/* cancel already known */}
+      App.render();return App.toast("Непроведённая попытка отменена");
+    }
+    recoveryDialog(p,res?.state==="missing"?"missing":"unknown");
+  }catch(e){if(key===checkoutKey())recoveryDialog(p,"unknown",e.message||"Не удалось связаться с CRM.")}
+  finally{recoveryBusy=false;if(btn?.isConnected)btn.disabled=false}
+}
+ACT.posRecovery=(_,btn)=>resolveCheckout("check",btn);
+ACT.posCheckPending=ACT.posRecovery;
+ACT.posRetryPending=(_,btn)=>resolveCheckout("retry",btn);
+ACT.posCancelPending=(_,btn)=>resolveCheckout("cancel",btn);
+window.addEventListener("storage",e=>{
+  if(e.key===checkoutKey()&&App.ui.view==="pos"&&!App.workflowPilot?.())App.schedule();
+});
+
 TITLES.pos="Касса";
 VIEWS.pos={
   ownSearch:true,
   actions(){const sh=App.openShift();return sh||(!App.workflowPilot?.()&&!App.can("shift"))?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
   render(){
+    const pending=!App.workflowPilot?.()&&pendingCheckout();if(pending)return pendingCard(pending);
     const point=App.point(),sh=App.openShift(),wh=posWh(point),t=posTotals(),c=App.findCustomerByPhone(P.phone);
     const st=App.settings();
     if(!point)return '<div class="card empty">Нет торговых точек. Владелец добавляет их в «Настройки → Точки и склады».</div>';
@@ -551,6 +623,7 @@ ACT.saleFor=id=>{const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.na
 const PAYK=()=>Object.keys(App.PAY).concat(document.getElementById("pay_debt")?["debt"]:[]);
 ACT.posPay=mode=>{
   if(!App.can("sale"))return App.toast("Нет права проводить продажи");
+  if(pendingCheckout())return ACT.posRecovery();
   if(!P.cart.length)return;
   const point=App.point(),wh=posWh(point);
   if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
@@ -592,7 +665,8 @@ ACT.posPay=mode=>{
   if(t.total===0)upd();
 };
 ACT.posConfirm=async(_,btn)=>{
-  if(btn.disabled)return;
+  if(btn.disabled||!App.can("sale"))return;
+  if(pendingCheckout())return ACT.posRecovery();
   const point=App.point(),wh=posWh(point);
   if(!wh||btn.dataset.point!==point.id||btn.dataset.warehouse!==wh){
     App.closeModal();
@@ -615,24 +689,29 @@ ACT.posConfirm=async(_,btn)=>{
       :{product_id:null,name:i.name,kind:i.kind,serial:i.serial||null,qty:num(i.qty),price:num(i.price),discount:num(i.disc),cost:num(i.cost),warranty:num(i.warranty)});
     const args={p_wh:wh,p_customer:customerId,p_items:items,p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:num(P.tiAmt),p_tradein_imei:P.tiImei||null};
     if(debt)args.p_due=App.val("payDue")||null;
-    const refresh=["sales","stock","stock_movements","cash_ops","products","audit_log","units","debts"];
-    if(bonus)refresh.push("bonus_ops");
-    const id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
-    if(bonus)App.toast("Списано бонусов: "+bonus);
-    if(debt)App.toast("В долг: "+money(debt));
+    const key=checkoutKey();
     const cashPaid=payments.filter(p=>p.method==="cash").reduce((a,p)=>a+p.amount,0),got=num(App.val("payGot"));
     const change=cashPaid&&got>cashPaid?got-cashPaid:0;
-    ACT.posClear();App.closeModal();
-    await App.reload(["sales","products","cashops","units","debts","bonusops","deals"]);
-    if(App.byId("sales",id))App.saleDone(id,change);else App.toast("Продажа проведена");
-  }catch(e){
-    if(e.message===POS_WAREHOUSE_ERROR){
-      if(btn.isConnected)App.closeModal();
-      await App.reload(["points","warehouses"]);
-      return App.toast(POS_WAREHOUSE_CHANGED);
-    }
-    btn.disabled=false;btn.textContent="Провести продажу";App.toast(e.message||"Ошибка продажи");
-  }
+    const submit=async()=>{
+      if(!key||key!==checkoutKey()||!crypto.randomUUID)throw new Error("Не удалось сохранить кассовую попытку; продажа не отправлена.");
+      if(pendingCheckout(key))return ACT.posRecovery();
+      const p={args:{p_point:point.id,p_request:crypto.randomUUID(),p:args,p_bonus:bonus},change};
+      try{localStorage.setItem(key,JSON.stringify(p));}
+      catch(e){throw new Error("Не удалось сохранить кассовую попытку; продажа не отправлена.");}
+      try{
+        const id=await App.api.rpc("create_pos_sale_once",p.args);
+        if(typeof id!=="string"||!id)throw new Error("CRM не вернула номер операции.");
+        await doneCheckout(key,p,id);
+      }catch(e){
+        if(key===checkoutKey()){
+          if(App.ui.view==="pos")App.render();
+          recoveryDialog(p,"unknown",e.message);
+        }
+      }
+    };
+    if(navigator.locks?.request)await navigator.locks.request(key,submit);else await submit();
+  }catch(e){App.toast(e.message||"Не удалось подготовить продажу");}
+  finally{if(btn.isConnected){btn.disabled=false;btn.textContent="Провести продажу";}}
 };
 /* экран «Продано»: итог крупно, сдача, печать одним нажатием, «Следующий покупатель» */
 App.saleDone=function(id,change){
