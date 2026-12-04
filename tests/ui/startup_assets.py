@@ -397,6 +397,12 @@ async def check_browser(origin, assets, directory, server):
             assert server.requests[retry_path] == 2, server.requests
             await retry.close()
 
+        # The cache and upgrade checks above deliberately leave failed old asset
+        # requests. None of the behavior scenarios below needs that worker.
+        await page.close()
+        page = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+        page.context.set_default_timeout(8000)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
         await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
