@@ -25,7 +25,7 @@ const workspaces={
 };
 const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);
-App.posHomeRequested=()=>params().get("ws")==="pos"&&App.can("sale");
+App.posWorkspaceRequested=()=>params().get("ws")==="pos";
 App.workflowPilot=()=>S.points.length>0&&params().get("classic")!=="1"&&
   App.point()?.id==="69cd3890-5578-4228-bde5-6428708b4f48";
 App.WS=WS;

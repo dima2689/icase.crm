@@ -332,10 +332,35 @@ App.auth = {
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
-async function readStartupData(subscribeOnce){
+async function requestPosContext(){
+  const controller=new AbortController();
+  let deadline;
+  const timeout=new Promise(resolve=>{
+    deadline=setTimeout(()=>{
+      resolve({timedOut:true});
+      controller.abort();
+    },6000);
+  });
+  try{return await Promise.race([sb.rpc("pos_startup_context").abortSignal(controller.signal),timeout])}
+  finally{clearTimeout(deadline)}
+}
+async function readPosContext(){
+  let response=await requestPosContext();
+  if(response.timedOut||response.status===0||[502,503,504].includes(response.status)){
+    response=await requestPosContext();
+  }
+  const {data,error,timedOut}=response;
+  if(timedOut)throw new Error("База не ответила при открытии кассы. Повторите попытку.");
+  if(error?.code==="PGRST202")return null;
+  if(error)throw err(error,"pos_startup_context");
+  return data;
+}
+async function readStartupData(subscribeOnce,startupPoints){
   if(App.pickWs){
     loadCols();
-    S.points=await L.points();
+    const points=startupPoints?startupPoints.map(M.points):await L.points();
+    if(recovering)return [];
+    S.points=points;
     App.pickWs();
   }
   const cols=Object.keys(L).filter(k=>k!=="points");
@@ -343,6 +368,7 @@ async function readStartupData(subscribeOnce){
     await Promise.all([App.reload(cols,{render:false}),App.loadApplication?.()]);
     return [];
   }
+  App.banner("Загружаем каталог кассы…");
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
   await App.reload(posCatalogue,{render:false,startupCatalogue:true,afterRows:()=>{
@@ -374,8 +400,10 @@ App.enter = async function(user){
   if(recovering)return;
   App.posStartup="core";
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
-  App.showApp();App.banner("Загружаем данные…");
-  const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
+  App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
+  const context=cashierHome?await readPosContext():null;
+  const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
@@ -388,10 +416,10 @@ App.enter = async function(user){
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
   let subscribed=false;
   const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
-  const deferApplication=App.posHomeRequested?.()&&openingPos();
+  const deferApplication=App.posWorkspaceRequested?.()&&openingPos()&&App.can("sale");
   let background;
   try{
-    [background]=await Promise.all([readStartupData(subscribeOnce),deferApplication?null:App.loadApplication?.()]);
+    [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),deferApplication?null:App.loadApplication?.()]);
   }catch(e){
     if(recovering)return;
     if(App.posStartup!=="search")throw e;

@@ -25,6 +25,10 @@ assigned=$(curl -fsS "${H[@]}" "$API/rest/v1/points?id=eq.$point_id&select=cash_
 warehouse=$(curl -fsS "${H[@]}" "$API/rest/v1/warehouses?point_id=eq.$point_id&select=id" |
   j 'd[0]["id"] if len(d) == 1 else None')
 [[ "$assigned" != None && "$assigned" == "$warehouse" ]] && ok "у точки один склад для кассы и сервиса" || bad "склад точки не совпал"
+context_rpc="$API/rest/v1/rpc/pos_startup_context"
+context=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d '{}' "$context_rpc")
+valid_context=$(printf '%s' "$context" | j "d['employee']['role'] == 'owner' and any(p['id'] == '$point_id' and p['cash_wh'] == '$assigned' for p in d['points'])")
+[[ "$valid_context" == True ]] && ok "касса читает сотрудника и выбранную точку одним запросом" || bad "кассовый контекст не совпал"
 checkout_args=$(printf '{"p_point":"%s","p":{"p_wh":null}}' "$point_id")
 r=$(curl -sS "${H[@]}" -H "Content-Type: application/json" -d "$checkout_args" "$API/rest/v1/rpc/create_pos_sale")
 [[ $(printf '%s' "$r" | j 'd.get("code") if isinstance(d,dict) else ""') == 23514 ]] &&
@@ -43,6 +47,8 @@ for t in customers sales repairs staff points; do
   r=$(curl -s -H "apikey: $ANON" "$API/rest/v1/$t?select=*&limit=1"); [[ "$r" == "[]" || "$r" == *code* || "$r" == *message* ]] && ok "аноним: $t закрыта" || bad "аноним читает $t: ${r:0:120}"
 done
 c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" -X POST -H "Content-Type: application/json" -d '{}' "$API/rest/v1/rpc/staff_touch"); [[ "$c" == 4* ]] && ok "аноним не вызывает RPC ($c)" || bad "аноним вызвал RPC ($c)"
+c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" -H "Content-Type: application/json" -d '{}' "$context_rpc")
+[[ "$c" == 4* ]] && ok "аноним не читает кассовый контекст ($c)" || bad "аноним вызвал кассовый контекст ($c)"
 c=$(curl -s -o /dev/null -w '%{http_code}' "$API/auth/v1/signup" -H "apikey: $ANON" -H "Content-Type: application/json" -d '{"email":"x@y.ru","password":"Passw0rd!x"}')
 echo "  · регистрация: $c (на сервере должна быть выключена)"
 exit $F

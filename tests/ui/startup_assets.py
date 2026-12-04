@@ -24,7 +24,7 @@ window.supabase={createClient(){
   const active={user:{id:'owner'}};
   let session=params.has("signedOut")?null:active;
   let authListener;
-  let stockReads=0, shiftReads=0;
+  let contextReads=0, stockReads=0, shiftReads=0;
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
@@ -46,6 +46,7 @@ window.supabase={createClient(){
   if(params.has("gallery")&&!params.has("gallerySeller"))window.galleryFailOnce=true;
   const query=name=>({
     select(fields){this.fields=fields;return this},eq(key,value){this.key=key;this.value=value;return this},range(){return this},order(){return this},limit(){return this},
+    abortSignal(signal){this.signal=signal;return this},
     maybeSingle(){
       if(name==="products"&&this.fields==="photos"&&this.key==="id"&&this.value==="product"){
         window.galleryReads.push({fields:this.fields,id:this.value});
@@ -68,6 +69,17 @@ window.supabase={createClient(){
       window.cashierReads.push(name);
       if(name==="api_cols"&&params.has("holdColumnMap")){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
+      }
+      if(name==="pos_startup_context"){
+        if(params.has("recoverPassword"))return Promise.resolve({error:{code:"PGRST202"}}).then(resolve);
+        const context={data:{employee:data.staff,points:data.points}};
+        if(params.has("stallContext")&&contextReads++===0){
+          return new Promise(()=>this.signal.addEventListener("abort",()=>{
+            window.startupRequestAborted=true;
+          },{once:true})).then(resolve);
+        }
+        if(params.has("holdContext"))return new Promise(release=>window.releaseContext=()=>release(context)).then(resolve);
+        return Promise.resolve(context).then(resolve);
       }
       if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
         return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
@@ -200,7 +212,13 @@ async def check_cold_gallery(browser, origin):
         await page.route("**/test-photo-*.png", lambda route: route.fulfill(content_type="image/svg+xml",
             body='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#dce5dd"/><rect x="96" y="24" width="48" height="112" rx="7" fill="#28382a"/></svg>'))
         try:
-            await page.goto(origin + "/?ws=pos&gallery&holdColumnMap" + ("&gallerySeller" if seller else "") + "#pos",wait_until="commit")
+            await page.goto(origin + "/?ws=pos&gallery&holdContext&holdColumnMap" + ("&gallerySeller" if seller else "") + "#pos",wait_until="commit")
+            await page.wait_for_function("typeof window.releaseContext === 'function'")
+            assert not await page.evaluate(
+                "window.galleryReads.length || window.cashierReads.some(name => ['products', 'points'].includes(name))"
+            )
+            await expect(page.locator("#posQ")).to_have_count(0)
+            await page.evaluate("window.releaseContext()")
             await page.locator("#posQ").fill("Чехол")
             await expect(page.locator("#posPick")).to_contain_text("в наличии: 2 шт")
             assert await page.evaluate("window.galleryReads.length === 0 && App.byId('products','product').photos === undefined")
@@ -256,11 +274,33 @@ async def check_browser(origin, assets, directory, server):
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_cold_start(browser, origin, assets)
         await check_cold_gallery(browser, origin)
+        slow_context = await browser.new_page(service_workers="block")
+        await slow_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await slow_context.goto(origin + "/?ws=pos&holdContext#pos", wait_until="commit")
+        await slow_context.wait_for_function(
+            """typeof window.releaseContext === 'function' && window.cashierReads?.includes('pos_startup_context')""", timeout=4500
+        )
+        assert not await slow_context.evaluate("window.cashierReads.some(name => ['points', 'products'].includes(name))")
+        await expect(slow_context.locator("#posQ")).to_have_count(0)
+        await slow_context.evaluate("window.releaseContext()")
+        await slow_context.locator("#posQ").fill("100101")
+        await expect(slow_context.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        assert not await slow_context.evaluate("window.cashierReads.includes('points')")
+        await slow_context.close()
+        retry_context = await browser.new_page(service_workers="block")
+        await retry_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await retry_context.goto(origin + "/?ws=pos&stallContext#pos", wait_until="commit")
+        await retry_context.locator("#posQ").fill("100101", timeout=12000)
+        await expect(retry_context.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        assert await retry_context.evaluate(
+            "window.startupRequestAborted && window.cashierReads.filter(name => name === 'pos_startup_context').length === 2"
+        )
+        await retry_context.close()
         slow_setup = await browser.new_page(service_workers="block")
         await slow_setup.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await slow_setup.goto(origin + "/?ws=pos&holdColumnMap#pos", wait_until="commit")
         await slow_setup.wait_for_function(
-            """['points', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
+            """['pos_startup_context', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
               .every(name => window.cashierReads?.includes(name))""", timeout=4500
         )
         await slow_setup.locator("#posQ").fill("123456789012347")
