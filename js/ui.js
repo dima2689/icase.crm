@@ -213,10 +213,37 @@ App.bindCustomer = function(prefix,onFound){
 };
 
 /* ---------- выбор товара (поиск + сканер) ---------- */
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false}){
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,exactUnits=false}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q)return;
+  const currentWarehouse=()=>typeof wh==="function"?wh():wh;
+  const exact=()=>{
+    const unit=exactUnits?App.findUnit(q.value):null;
+    if(!unit)return null;
+    const product=App.byId("products",unit.productId);
+    const warehouse=App.byId("warehouses",unit.whId),here=currentWarehouse();
+    const local=!!here&&unit.whId===here;
+    const available=!!product&&!product.archived&&product.trackSerial&&unit.status==="in_stock"&&local;
+    return {unit,product,warehouse,local,available};
+  };
+  const choose=(p,u)=>{q.value="";box.hidden=true;onPick(p,u)};
   const draw=()=>{const s=q.value.trim();if(!s){box.hidden=true;return}
-    const whv=typeof wh==="function"?wh():wh;
+    const hit=exact();
+    if(hit){
+      const {unit,product,warehouse,local,available}=hit;
+      if(!product||product.archived){
+        box.innerHTML='<div class="empty">Товар для этого экземпляра недоступен</div>';
+      }else{
+        const status=App.UNIT_ST[unit.status]?.[0]||"Статус неизвестен";
+        const location=local?"На складе кассы":warehouse?"Другой склад: "+warehouse.name:
+          unit.whId?"Склад недоступен":"Склад не указан";
+        const detail=unit.status==="in_stock"?location:warehouse?warehouse.name:"";
+        const result=`<span>${esc(product.name)}<small>${esc(s)} · ${esc(status)}${detail?" · "+esc(detail):""}</small></span><b>${money(App.unitPrice(unit,product))}</b>`;
+        box.innerHTML=onPick&&available?`<button type="button" class="pick-unit" data-unit-pick="${esc(unit.id)}">${result}</button>`:
+          `<div class="pick-result pick-unit">${result}</div>`;
+      }
+      box.hidden=false;return;
+    }
+    const whv=currentWarehouse();
     const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
     const list=App.searchProducts(s,{wh:whv,inStock,limit:12}).map((p,i)=>[p,i]).sort((a,b)=>(hereOf(b[0])>0)-(hereOf(a[0])>0)||a[1]-b[1]).map(x=>x[0]).slice(0,10);
     box.innerHTML=list.length?list.map(p=>{const here=hereOf(p);const other=whv&&here<=0?App.whereElse(p,whv):"";
@@ -226,9 +253,23 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
     box.hidden=false};
   q.addEventListener("input",draw);
   if(!onPick)return;
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
-    if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
-  box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();const p=App.byId("products",b.dataset.pick);q.value="";box.hidden=true;if(p)onPick(p);q.focus()});
+  q.addEventListener("keydown",e=>{
+    if(e.key!=="Enter")return;
+    e.preventDefault();
+    const hit=exact();
+    if(hit){if(hit.available)choose(hit.product,hit.unit);else draw();return}
+    const u=App.findUnit?.(q.value);
+    const p=App.findByCode(q.value)||((list)=>list.length===1?list[0]:null)(App.searchProducts(q.value,{wh:currentWarehouse(),inStock,limit:2}));
+    if(p)choose(p,u||null);else App.toast("Код не найден: уточните поиск");
+  });
+  box.addEventListener("click",e=>{
+    const b=e.target.closest("[data-pick],[data-unit-pick]");if(!b)return;
+    e.preventDefault();e.stopPropagation();
+    const hit=exact();
+    if(hit||b.dataset.unitPick){if(hit?.available&&hit.unit.id===b.dataset.unitPick)choose(hit.product,hit.unit);else draw()}
+    else{const p=App.byId("products",b.dataset.pick);if(p)choose(p)}
+    q.focus();
+  });
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
@@ -236,7 +277,7 @@ App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearch
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,onPick:onPick&&((product,unit)=>{
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,exactUnits:true,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);

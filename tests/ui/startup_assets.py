@@ -39,6 +39,15 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("exactUnits")){
+    data.warehouses.push({id:'remote',name:'Склад на Ленина',is_active:true,point_id:'other-point'});
+    data.products.push({id:'phone',name:'iPhone тестовая модель',price:30000,category_id:'phone',barcode:'500505',track_serial:true});
+    data.stock.push({product_id:'phone',warehouse_id:'wh',qty:1},{product_id:'phone',warehouse_id:'remote',qty:1});
+    for(const [id,warehouse_id,status,imei,price] of [
+      ['local','wh','in_stock','111111111111119',31000],['remote','remote','in_stock','222222222222228',32000],
+      ['reserved','wh','reserved','333333333333337',33000],['sold',null,'sold','444444444444446',34000]
+    ]) data.units.push({id,product_id:'phone',warehouse_id,status,imei,price,serial_no:id==='local'?'LOCAL-SERIAL-TEST':''});
+  }
   const query=name=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
     maybeSingle(){
@@ -143,11 +152,11 @@ async def check_cold_start(browser, origin, assets):
             await expect(page.locator("#pos-panel-cart")).to_have_count(0)
             await expect(page.locator("[data-act=posPay], [data-act=openShiftDlg]")).to_have_count(0)
             result = panel.get_by_text("Чехол для кассы", exact=False)
-            for text in ("Чехол", "100101", "123456789012347"):
+            for text in ("Чехол", "100101"):
                 await query.fill(text)
                 await expect(result.first).to_contain_text("в наличии: 2 шт")
             await query.press("Enter")
-            await expect(query).to_have_value("123456789012347")
+            await expect(query).to_have_value("100101")
             await query.fill("Чехол")
             await query.evaluate("(el) => el.setSelectionRange(2,2)")
             assert await page.evaluate("navigator.serviceWorker.getRegistration().then(reg => !reg)")
@@ -163,10 +172,70 @@ async def check_cold_start(browser, origin, assets):
             await page.close()
 
 
+async def check_exact_unit(browser, origin):
+    local, remote, reserved, sold = ("1"*14+"9", "2"*14+"8", "3"*14+"7", "4"*14+"6")
+    for width in (360, 768, 1440):
+        page = await browser.new_page(service_workers="block", viewport={"width":width,"height":900})
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        try:
+            await page.goto(origin + "/?ws=pos&holdSales&exactUnits#pos", wait_until="commit")
+            query, result = page.locator("#posQ"), page.locator("#posPick")
+            for name in ("iPhone тестовая модель","500505"):
+                await query.fill(name)
+                await expect(result).to_contain_text("в наличии: 1 шт")
+            for code, status in ((local,"На складе кассы"),(reserved,"В резерве"),(sold,"Продан"),(remote,"Другой склад: Склад на Ленина")):
+                await query.fill(code)
+                await expect(result).to_contain_text(status)
+                await expect(result).to_contain_text(code)
+                await expect(result).not_to_contain_text("в наличии:")
+                await expect(result.get_by_role("button")).to_have_count(0)
+            await query.press("Enter")
+            await expect(query).to_have_value(remote)
+            await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+            if output := os.getenv("CASHIER_VISUAL_OUTPUT"):
+                await page.screenshot(path=Path(output)/f"cashier-unit-other-warehouse-{width}.png", animations="disabled")
+            await query.evaluate("(el) => el.setSelectionRange(4,4)")
+            await page.wait_for_function("typeof window.releaseSales === 'function'")
+            await page.evaluate("window.releaseSales()")
+            await expect(page.locator("#pos-panel-cart")).to_have_count(1)
+            await expect(query).to_be_focused()
+            await expect(query).to_have_value(remote)
+            assert await query.evaluate("(el) => el.selectionStart") == 4
+            await expect(result).to_contain_text("Другой склад: Склад на Ленина")
+            for code, status in ((remote,"Другой склад"),(reserved,"В резерве"),(sold,"Продан")):
+                await query.fill(code)
+                await query.press("Enter")
+                await expect(result).to_contain_text(status)
+                await expect(result.get_by_role("button")).to_have_count(0)
+                assert await page.evaluate("App.pos.cart.length") == 0
+            # Clicking a stale row must not add the local device once it has moved.
+            await query.fill(local)
+            pick = result.get_by_role("button")
+            await expect(pick).to_contain_text("На складе кассы")
+            await page.evaluate("App.byId('units','local').whId='remote'")
+            await pick.click()
+            await expect(result).to_contain_text("Другой склад")
+            assert await page.evaluate("App.pos.cart.length") == 0
+            await page.evaluate("App.byId('units','local').whId='wh'")
+            await query.fill("local-serial-test")
+            await expect(pick).to_contain_text("На складе кассы")
+            if output := os.getenv("CASHIER_VISUAL_OUTPUT"):
+                await page.screenshot(path=Path(output)/f"cashier-unit-local-{width}.png", animations="disabled")
+            if width==768:
+                await pick.click()
+            else:
+                await query.press("Enter")
+            assert await page.evaluate("App.pos.cart.map(item=>[item.unitId,item.price])") == [["local",31000]]
+            print(f"{width}px exact unit: OK")
+        finally:
+            await page.close()
+
+
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_cold_start(browser, origin, assets)
+        await check_exact_unit(browser, origin)
         recovery = await browser.new_page(service_workers="block")
         await recovery.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await recovery.goto(origin + "/?ws=pos&recoverPassword#pos", wait_until="commit")
