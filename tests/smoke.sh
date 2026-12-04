@@ -25,6 +25,10 @@ assigned=$(curl -fsS "${H[@]}" "$API/rest/v1/points?id=eq.$point_id&select=cash_
 warehouse=$(curl -fsS "${H[@]}" "$API/rest/v1/warehouses?point_id=eq.$point_id&select=id" |
   j 'd[0]["id"] if len(d) == 1 else None')
 [[ "$assigned" != None && "$assigned" == "$warehouse" ]] && ok "у точки один склад для кассы и сервиса" || bad "склад точки не совпал"
+checkout_args=$(printf '{"p_point":"%s","p":{"p_wh":null}}' "$point_id")
+r=$(curl -sS "${H[@]}" -H "Content-Type: application/json" -d "$checkout_args" "$API/rest/v1/rpc/create_pos_sale")
+[[ $(printf '%s' "$r" | j 'd.get("code") if isinstance(d,dict) else ""') == 23514 ]] &&
+  ok "кассовый RPC отклоняет продажу без назначенного склада" || bad "кассовый RPC: ${r:0:180}"
 
 printf '\xff\xd8\xff\xe0smoke' > /tmp/smoke.jpg
 c=$(curl -s -o /tmp/st.out -w '%{http_code}' "${H[@]}" -H "Content-Type: image/jpeg" --data-binary @/tmp/smoke.jpg "$API/storage/v1/object/repair-photos/smoke/test-$RANDOM$RANDOM.jpg")
