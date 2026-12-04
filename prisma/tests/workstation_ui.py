@@ -298,6 +298,11 @@ def exercise(page, site):
         if width == 360:
             sizes=actions.locator("button").evaluate_all("(buttons)=>buttons.map(b=>[b.offsetTop,b.offsetHeight,parseFloat(getComputedStyle(b).fontSize)])")
             assert len({size[0] for size in sizes})==1 and all(h>=44 and f<=13 for _,h,f in sizes),sizes
+            parked=actions.get_by_role("button",name="Отложено",exact=True)
+            assert parked.evaluate("(button)=>{const label=document.createRange();label.selectNodeContents(button);return label.getClientRects().length===1}"),width
+            parked.click()
+            expect(page.locator("#modal")).to_contain_text("Отложенные чеки")
+            page.locator("#modal [data-act=close]").first.click()
         page.locator("[data-act=wfReceiptFinder]:visible").click()
         expect(recent).to_have_count(1)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
