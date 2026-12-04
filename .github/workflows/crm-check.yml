@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "imei, counts, live или cats"
+        description: "imei, counts, live, cats или market"
         required: true
         default: imei
 permissions:
@@ -22,10 +22,51 @@ jobs:
       - name: SSH
         env: { K: "${{ secrets.DEPLOY_SSH_KEY }}" }
         run: |
-          case "$STAGE" in imei|counts|live|cats) ;; *) echo "stage: imei, counts, live или cats"; exit 1;; esac
+          case "$STAGE" in imei|counts|live|cats|market) ;; *) echo "stage: imei, counts, live, cats или market"; exit 1;; esac
           install -m 700 -d ~/.ssh
           printf '%s\n' "$K" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e '/^$/d' > ~/.ssh/id_deploy; chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -T 20 -t ed25519 "$H" 2>/dev/null > ~/.ssh/known_hosts
+      - name: Сборщик цен (только чтение)
+        if: inputs.stage == 'market'
+        run: |
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes root@"$H" 'bash -s' <<'SH'
+          set -eu
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -At <<'SQL'
+          begin read only;
+          select jsonb_build_object('lastStart',started_at,'lastSaved',collected_at,
+            'locked',run_id is not null,'sourceCount',jsonb_array_length(sources),
+            'staffCanRead',has_function_privilege('authenticated','public.market_collect_status()','execute'),
+            'serviceCanStart',has_function_privilege('service_role','public.market_collect_begin(uuid)','execute'),
+            'serviceCanFinish',has_function_privilege('service_role','public.market_collect_finish(uuid,jsonb,jsonb,integer)','execute'))
+          from public.market_collector_state;
+          select status,count(*) from cron.job_run_details d join cron.job j using(jobid)
+            where j.jobname='icase-market-refresh' and start_time>now()-interval '2 hours' group by status;
+          select status_code,count(*) from net._http_response
+            where created>now()-interval '2 hours' and (content like '%Не удалось сохранить обновление цен%'
+              or content like '%"variants":%' or content = '{"queued":true}' or content like '%"busy":true%')
+            group by status_code;
+          commit;
+          SQL
+          echo 'Ответы ручного обновления (код HTTP и число запросов за последние 4000 строк Caddy)'
+          docker exec icase-caddy tail -4000 /data/logs/api.log | python3 -c '
+          import collections,json,sys
+          codes=collections.Counter()
+          for line in sys.stdin:
+              try:
+                  row=json.loads(line); req=row.get("request",{})
+                  if req.get("uri")=="/functions/v1/market-refresh" and req.get("method")=="POST":
+                      codes[int(row["status"])]+=1
+              except (ValueError, KeyError, TypeError):
+                  continue
+          print(dict(codes))'
+          echo 'Известные ошибки Edge (только количество за последние два часа)'
+          edge=$(docker ps -q --filter label=com.docker.compose.service=functions | head -1)
+          test -n "$edge"
+          docker logs --since 2h "$edge" 2>&1 | awk '
+            /market refresh: cannot complete job/ { failed++ }
+            /CPU time limit|CPU time exceeded/ { cpu++ }
+            END {print "collector=" failed+0, "edge-cpu=" cpu+0}'
+          SH
       - name: Справочник IMEI
         if: inputs.stage == 'imei'
         run: |
