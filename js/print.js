@@ -457,6 +457,6 @@ App.printHtml=function(html,{printLabel="Печать"}={}){
     else if(k==="open"){const u=URL.createObjectURL(new Blob([html],{type:"text/html"}));const nw=window.open(u,"_blank");if(!nw)App.toast("Браузер не дал открыть вкладку — разрешите всплывающие окна");setTimeout(()=>URL.revokeObjectURL(u),60000)}});
   setTimeout(()=>{const b=box.querySelector('[data-prv="print"]');if(b)b.focus()},50);
 };
-App.ACT.printReceipt=(arg)=>{const [id,fmt]=String(arg).split("|");const s=App.byId("sales",id);if(!s)return;
+App.ACT.printReceipt=(arg)=>{const [id,fmt]=String(arg).split("|");const s=App.printableSale?.(id)||App.byId("sales",id);if(!s)return;
   App.printHtml(fmt==="80"?App.receipt80(s):App.receiptA4(s))};
 })();

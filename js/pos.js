@@ -615,6 +615,7 @@ ACT.posConfirm=async(_,btn)=>{
   const sh=App.openShift();
   if(!sh&&(App.settings().requireShift||payments.some(p=>p.method==="cash")))return App.toast("Для этой оплаты нужна открытая смена");
   btn.disabled=true;btn.textContent="Проводим…";
+  let id;
   try{
     const customerId=(P.phone||P.name)?await App.api.customer(P.phone,P.name,"Магазин"):null;
     const items=P.cart.map(i=>i.productId?{product_id:i.productId,unit_id:i.unitId||null,qty:num(i.qty),price:num(i.price),discount:num(i.disc)}
@@ -623,31 +624,52 @@ ACT.posConfirm=async(_,btn)=>{
     if(debt)args.p_due=App.val("payDue")||null;
     const refresh=["sales","stock","stock_movements","cash_ops","products","audit_log","units","debts"];
     if(bonus)refresh.push("bonus_ops");
-    const id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
-    if(bonus)App.toast("Списано бонусов: "+bonus);
-    if(debt)App.toast("В долг: "+money(debt));
-    const change=cashPaid&&num(got)>cashPaid?num(got)-cashPaid:0;
-    ACT.posClear();App.closeModal();
-    await App.reload(["sales","products","cashops","units","debts","bonusops","deals"]);
-    if(App.byId("sales",id))App.saleDone(id,change);else App.toast("Продажа проведена");
+    id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
   }catch(e){
     if(e.message===POS_WAREHOUSE_ERROR){
       if(btn.isConnected)App.closeModal();
       await App.reload(["points","warehouses"]);
       return App.toast(POS_WAREHOUSE_CHANGED);
     }
-    btn.disabled=false;btn.textContent="Провести продажу";App.toast(e.message||"Ошибка продажи");
+    btn.disabled=false;btn.textContent="Провести продажу";return App.toast(e.message||"Ошибка продажи");
   }
+  if(bonus)App.toast("Списано бонусов: "+bonus);
+  if(debt)App.toast("В долг: "+money(debt));
+  const change=cashPaid&&num(got)>cashPaid?num(got)-cashPaid:0;
+  ACT.posClear();
+  let latest=null;
+  App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">✓</div><h2>Продажа проведена</h2>
+    <p id="sdReceiptStatus" role="status">Загружаем чек…</p>
+    <div class="acts"><button type="button" class="btn" id="sdReceiptRetry" hidden>Загрузить чек снова</button>
+    <button class="btn pri big" data-act="saleNext" id="sdNext">Следующий покупатель</button></div></div>`);
+  const pending=$("#sdReceiptStatus"),retry=$("#sdReceiptRetry");
+  const read=async()=>{
+    retry.hidden=true;
+    pending.textContent="Загружаем чек…";
+    try{latest=await App.readPosReceipt(id,point.id)}catch(_){}
+    if(!pending.isConnected)return;
+    if(latest){App.saleDone(id,change,latest);return}
+    pending.textContent="Продажа проведена. Чек не загрузился, повторно проводить продажу не нужно.";
+    retry.hidden=!id;
+  };
+  retry.onclick=read;
+  // Stock and cash refresh remain independent from the receipt and from full sales history.
+  App.reload(["products","cashops","units","debts","bonusops","deals"]).catch(e=>console.warn("POS refresh",e));
+  await read();
 };
 /* экран «Продано»: итог крупно, сдача, печать одним нажатием, «Следующий покупатель» */
-App.saleDone=function(id,change){
-  const s=App.byId("sales",id);if(!s)return;
+let latestPosReceipt=null;
+App.printableSale=id=>App.byId("sales",id)||
+  (latestPosReceipt?.id===id&&latestPosReceipt.pointId===App.point()?.id?latestPosReceipt:null);
+App.saleDone=function(id,change,receipt){
+  const s=receipt||App.byId("sales",id);if(!s)return;
+  if(receipt)latestPosReceipt=receipt;
   const dev=(s.items||[]).some(i=>num(i.warranty)>0||i.serial);
   App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">✓</div><h2>Продано · ${esc(s.num)}</h2>
     <div class="sd-sum">${money(s.total)}</div><div class="muted">${esc(App.paysText(s.payments))}</div>
     ${change?`<div class="sd-change">Сдача <b>${money(change)}</b></div>`:""}
     <div class="sd-print"><span class="muted">Печать:</span>${dev?`<button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button>`:""}<button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button></div>
-    <div class="acts"><button class="btn ghost" data-act="openSale" data-id="${esc(id)}">Подробнее</button><button class="btn pri big" data-act="saleNext" id="sdNext">Следующий покупатель</button></div></div>`);
+    <div class="acts">${App.byId("sales",id)&&App.posSalesReady?.()!==false?`<button class="btn ghost" data-act="openSale" data-id="${esc(id)}">Подробнее</button>`:""}<button class="btn pri big" data-act="saleNext" id="sdNext">Следующий покупатель</button></div></div>`);
   setTimeout(()=>{const b=document.getElementById("sdNext");if(b)b.focus()},50);
 };
 ACT.saleNext=()=>{App.closeModal();window.scrollTo({top:0});if(!matchMedia("(max-width:700px)").matches)setTimeout(()=>{const q=document.getElementById("posQ");if(q)q.focus()},60)};
