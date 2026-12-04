@@ -14,7 +14,8 @@ uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 umask 077
 work=$(mktemp -d)
 copy_container=
-copy_db=icase_inventory_rehearsal
+# The SQL scripts require this prefix even inside an isolated container.
+copy_db=icase_inventory_rehearsal_isolated
 
 source_psql() {
   docker exec -i "$source_container" psql -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 "$@"
