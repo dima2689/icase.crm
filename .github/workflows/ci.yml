@@ -96,6 +96,7 @@ jobs:
         run: |
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_warehouse.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_checkout_recovery.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |
@@ -105,11 +106,16 @@ jobs:
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v keep_recovery_fixture=true < db/tests/pos_checkout_recovery.sql
+          recovery_before=$(docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/pos_checkout_restored.sql)
+          [[ "$recovery_before" =~ ^[0-9a-f-]{36}$ ]]
           tests/ci-run.sh backup deploy/backup.sh --local --tag ci
           f=$(ls -t "$BACKUP_DIR"/*.tar.gpg | head -1); ls -la "$f"
           tests/ci-run.sh restore deploy/restore.sh "$f" --fresh --yes
           after=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
           [ "$before" = "$after" ] && echo "секреты Vault восстановлены" || { echo "секреты Vault не совпали: $before / $after"; exit 1; }
+          recovery_after=$(docker exec -i supabase-db psql -U postgres -d postgres -qAt -v ON_ERROR_STOP=1 < db/tests/pos_checkout_restored.sql)
+          [ "$recovery_before" = "$recovery_after" ] || { echo "::error::Восстановилась не та кассовая попытка"; exit 1; }
       - name: После восстановления — схема и вход
         run: |
           tests/ci-run.sh compare2 db/tests/compare.sh

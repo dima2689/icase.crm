@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ORIGIN = "http://cashier.test"
+ORIGIN = "http://127.0.0.1:17833"
 SCRIPTS = {"js/core.js", "js/ui.js", "js/pos.js"}
 TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml",
          ".png": "image/png", ".webmanifest": "application/manifest+json"}
@@ -177,6 +177,8 @@ def warehouse_checkout(page):
         App.testSales = [];
         App.testReloads = [];
         App.api = {rpc: async (name, args) => {
+            if (name === "pos_checkout_result") return {state:"missing"};
+            if (name === "pos_checkout_cancel_pending") return {state:"cancelled"};
             App.testSales.push({name, args});
             if (App.testStaleSale) throw new Error("Для точки нужен действующий склад кассы");
             return "sale";
@@ -230,6 +232,12 @@ def warehouse_checkout(page):
     card.click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.get_by_role("button", name="Провести продажу").click()
+    expect(dialog.get_by_text("Для точки нужен действующий склад кассы",exact=True)).to_be_visible()
+    dialog.get_by_role("button",name="Проверить результат",exact=True).click()
+    expect(dialog.get_by_text("Чек пока не найден в CRM.",exact=False)).to_be_visible()
+    cancel=dialog.get_by_role("button",name="Отменить только непроведённый чек")
+    cancel.click()
+    dialog.get_by_role("button",name=re.compile(r"Нажмите ещё раз")).click()
     expect(dialog).to_be_hidden(timeout=2000)
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
     assert page.evaluate("App.testReloads[0]") == ["points", "warehouses"]
@@ -240,11 +248,67 @@ def warehouse_checkout(page):
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden()
     stale, call = page.evaluate("App.testSales")
-    assert stale == call
-    assert call["name"] == "create_pos_sale"
+    assert stale["args"]["p"] == call["args"]["p"]
+    assert stale["args"]["p_request"] != call["args"]["p_request"]
+    assert call["name"] == "create_pos_sale_once"
     assert call["args"]["p_point"] == "point"
     assert call["args"]["p"]["p_wh"] == "wh"
     assert call["args"]["p"]["p_payments"] == [{"method": "card", "amount": 990}]
+
+
+def lost_response_checkout(page, *, committed):
+    # The endpoint, card payment and network failure are all simulated.
+    # A fixed synthetic sale result survives reload in this browser fixture.
+    setup="""() => {
+        App.S.shifts.push({id:"shift", pointId:"point", status:"open", openedAt:new Date().toISOString()});
+        App.reload=async()=>{};
+        App.api={rpc:async(name,args)=>{
+            const log=JSON.parse(sessionStorage.getItem("test-rpc")||"[]");
+            log.push({name,args});
+            sessionStorage.setItem("test-rpc",JSON.stringify(log));
+            if(name==="pos_checkout_result"){
+                const id=sessionStorage.getItem("test-committed");
+                return id?{state:"committed",sale_id:id}:{state:"missing"};
+            }
+            if (name!=="create_pos_sale_once") throw Error("Unexpected RPC "+name);
+            if(log.filter(call=>call.name===name).length===1){
+                if(window.testCommitFirst)sessionStorage.setItem("test-committed","sale");
+                throw Error("Synthetic response lost");
+            }
+            sessionStorage.setItem("test-committed","sale");return "sale";
+        }};
+        App.render();
+    }"""
+    page.add_init_script(f"window.testCommitFirst={str(committed).lower()}; "
+        f"document.addEventListener('DOMContentLoaded', ({setup}));")
+    page.evaluate(setup)
+    query=page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    page.locator("#pos-step-pay").click()
+    page.locator("#pos-panel-pay").get_by_role("button",name="Карта / СБП").click()
+    dialog=page.get_by_role("dialog")
+    dialog.get_by_role("button",name="Карта",exact=True).click()
+    dialog.get_by_role("button",name="Провести продажу").click()
+    expect(dialog.get_by_text("Результат пока не подтверждён.",exact=False)).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("heading",name="Проверьте результат продажи")).to_be_visible()
+    expect(page.get_by_role("button",name="Проверить результат",exact=True)).to_have_css("min-height","44px")
+    no_overflow(page)
+    if committed and (output:=os.getenv("CASHIER_VISUAL_OUTPUT")):
+        Path(output).mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=Path(output)/"cashier-recovery-390.png",animations="disabled")
+    page.get_by_role("button",name="Проверить результат",exact=True).click()
+    if not committed:
+        expect(dialog.get_by_text("Чек пока не найден в CRM.",exact=False)).to_be_visible()
+        dialog.get_by_role("button",name="Завершить тот же чек").click()
+    expect(page.locator("#toast")).to_contain_text("Продажа проведена")
+    calls=page.evaluate("JSON.parse(sessionStorage.getItem('test-rpc'))")
+    attempts=[c["args"] for c in calls if c["name"]=="create_pos_sale_once"]
+    assert len(attempts)==(1 if committed else 2)
+    assert all(c==attempts[0] for c in attempts)
+    assert calls[1]["args"]["p_request"]==attempts[0]["p_request"]
+    assert page.evaluate("localStorage.getItem('icase_checkout_v1:seller')") is None
 
 
 def parked_checkout(page):
@@ -375,6 +439,15 @@ def main():
             warehouse_checkout(page)
             ctx.close()
             print(f"{width}px warehouse guard: OK",flush=True)
+        for committed in (True,False):
+            ctx=browser.new_context(viewport={"width":390,"height":900},service_workers="block")
+            ctx.route("**/*",fixture)
+            page=ctx.new_page()
+            page.goto(ORIGIN+"/#pos")
+            page.evaluate(f"window.testCommitFirst={str(committed).lower()}")
+            lost_response_checkout(page,committed=committed)
+            ctx.close()
+            print(f"Recovery, commit before lost response={committed}: OK",flush=True)
         if os.getenv("CASHIER_VISUAL_OUTPUT"): capture_reference(browser,os.environ["CASHIER_VISUAL_OUTPUT"])
         browser.close()
 
