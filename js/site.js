@@ -11,7 +11,9 @@ const soSt=o=>{const s=App.SO_ST[o.status]||[o.status,""];return `<span class="p
 TITLES.orders="Заказы с сайта";
 Object.assign(App.ui,{soSt:"open",soQ:"",soReloading:false,soUpdated:"",soLoadError:""});
 const soOpen=o=>["new","confirmed"].includes(o.status);
-const soFilter=(o,key)=>key==="open"?soOpen(o):key==="review"?soOpen(o)&&!!o.problems:key==="all"||o.status===key;
+const soReview=o=>soOpen(o)&&!!o.wooReview;
+const soFilter=(o,key)=>key==="open"?soOpen(o):key==="review"?soOpen(o)&&!!(o.problems||o.wooReview):key==="all"||o.status===key;
+const soChanged="Заказ изменён на сайте";
 function soMatches(o,raw){
   const q=String(raw||"").trim().toLowerCase();if(!q)return true;
   const searchable=[o.num,o.wooId,o.name,o.phone,o.email,...(o.items||[]).flatMap(i=>[i.name,i.sku])].join(" ").toLowerCase();
@@ -36,8 +38,8 @@ VIEWS.orders={
     <div class="chips so-filters" aria-label="Фильтры заказов">${[["open","В работе"],["new","Новые"],["review","Требуют проверки"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button type="button" class="chip ${u.soSt===k?"on":""}" aria-pressed="${u.soSt===k}" data-act="soSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
     <div class="row-f so-search"><input id="soQ" type="search" placeholder="№ заказа, телефон или артикул" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа"></div>
     <section class="card crow-list so-list" aria-label="Список заказов">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
-        <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
-        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">Оплата отмечена</span>':' <span class="pill mute">Оплата не подтверждена</span>'}</span><small>${App.dtt(o.createdAt)} · ${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
+        <span class="cav ${o.status==="new"?"":"mute"}">${o.problems||soReview(o)?App.ico("alert"):App.ico("cart")}</span>
+        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">Оплата отмечена</span>':' <span class="pill mute">Оплата не подтверждена</span>'}</span><small>${App.dtt(o.createdAt)} · ${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${soReview(o)?`<small class="bad">${soChanged}</small>`:""}${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
         <span class="csum">${money(o.total)}</span></button>`).join("")||`<div class="empty">${u.soQ||all.length?"По этим фильтрам заказов нет.":st.siteOrders?"Заказов с сайта пока нет.":"Заказы появятся после настройки приёма."}</div>`}</section>`;
   }
 };
@@ -52,9 +54,10 @@ ACT.soRefresh=async()=>{
 ACT.openSO=id=>{
   const draw=()=>{
     const o=App.byId("siteorders",id);if(!o)return App.closeModal();
-    const open=["new","confirmed"].includes(o.status),can=App.can("sale");
+    const open=soOpen(o),can=App.can("sale"),review=soReview(o);
     const c=o.customerId?App.cust(o.customerId):null,sale=o.saleId?App.byId("sales",o.saleId):null;
     App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">В CRM отмечена оплата</span>':' <span class="pill mute">Оплата не подтверждена</span>'))+`
+      ${review?`<div class="banner err" role="alert"><b>${soChanged}</b><br><small>Ниже прежний состав. CRM не меняла резерв. Выдача заблокирована до сверки в WooCommerce.</small></div>`:""}
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
       <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?"+7 "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</small></div>
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}</small></div>
@@ -64,7 +67,7 @@ ACT.openSO=id=>{
         return `<div class="whr"><span class="whr-main" style="cursor:default"><b>${esc(i.name)}</b><small>${p?esc(App.catName(p)):"нет в CRM"}${i.sku?" · "+esc(i.sku):""}${(i.from||[]).length?" · резерв: "+(i.from||[]).map(f=>esc(App.whName(f.wh))+(f.qty>1?" ×"+f.qty:"")).join(", "):""}</small>${i.problem?`<small class="bad">${esc(i.problem)}</small>`:""}</span>
           <span class="whr-q ${reserved<i.qty&&open?"bad":""}">${i.qty} шт</span><span class="whr-p">${money(i.price*i.qty)}</span></div>`}).join("")}</div>
       ${c?`<p style="margin-top:10px"><button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>${sale?` <button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">Продажа ${esc(sale.num)}</button>`:""}</p>`:""}
-      ${open&&can?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}">Провести продажу</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
+      ${open&&can?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${review?"":`${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}">Провести продажу</button>`}</div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
 };
@@ -73,6 +76,7 @@ ACT.soCancel=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз: ре
   run(btn,async()=>{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","movements"]);App.toast("Заказ отменён, резерв снят")})};
 ACT.soPay=id=>{
   const o=App.byId("siteorders",id);if(!o)return;
+  if(soReview(o))return ACT.openSO(id);
   App.openModal(App.head("Провести заказ "+esc(o.num)+" · "+money(o.total))+`
     <p class="muted">Товар спишется из резерва, продажа попадёт в выручку с каналом «Сайт», на сайте заказ станет «Выполнен».</p>
     <div class="form">${App.fld("soMethod","Как оплачен",App.sel("soMethod",Object.entries(App.PAY),o.paid?"transfer":"cash"))}${App.fld("soSum","Сумма, ₽",App.inp("soSum",o.total,"number"))}</div>
@@ -80,6 +84,8 @@ ACT.soPay=id=>{
 };
 ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const o=App.byId("siteorders",id),amt=num(App.val("soSum"));
+  if(!o)return;
+  if(soReview(o))return ACT.openSO(id);
   if(Math.abs(amt-num(o.total))>=0.5)return App.toast("Сумма оплаты должна совпадать с суммой заказа ("+money(o.total)+")");
   await App.api.rpc("site_order_complete",{p_id:id,p_payments:[{method:App.val("soMethod"),amount:amt}]},["site_orders","sales","products","units","cash_ops","movements"]);
   App.closeModal();App.toast("Заказ проведён");

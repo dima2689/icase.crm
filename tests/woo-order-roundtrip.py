@@ -77,16 +77,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def send(order_id, status, modified, *, paid=False, no_lines=False, created=False):
+def send(order_id, status, modified, *, paid=False, no_lines=False, created=False, quantity=1, order_total="100.00"):
     payload = {
         "id": order_id, "number": str(order_id), "status": status, "currency": "RUB",
         "date_created_gmt": "2026-01-02T09:00:00", "date_modified_gmt": modified,
         "date_paid_gmt": modified if paid else None, "payment_method": "cod",
-        "payment_method_title": "Оплата при получении", "total": "100.00",
+        "payment_method_title": "Оплата при получении", "total": order_total,
         "billing": {"first_name": "CI Test", "phone": PHONE},
         "line_items": [] if no_lines else [
             {"id": 1, "product_id": 0, "sku": "CI-WOO-ROUNDTRIP",
-             "name": "Synthetic Woo line", "quantity": 1, "total": "100.00"}
+             "name": "Synthetic Woo line", "quantity": quantity, "total": f"{quantity * 100}.00"}
         ],
     }
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
@@ -153,6 +153,47 @@ COMMIT;
     ensure(outbound_statuses(CANCEL_IN_CRM) == ["cancelled"], "CRM cancellation must notify Woo once")
 
 
+def review_changed_order(oid, saved):
+    oid = str(uuid.UUID(oid))
+    def review():
+        return psql(f"SELECT woo_review FROM public.site_orders WHERE id='{oid}'")
+    ensure(send(ACTIVE, "processing", "2026-01-02T09:01:00", quantity=2,
+                order_total="200.00")["crm_order"] == oid, "Changed order was not matched")
+    ensure(review() == "t" and state() == saved, "Changed Woo cart altered the original reserve")
+    psql(f"""
+BEGIN;
+SELECT set_config('request.jwt.claim.sub',(
+    SELECT id::text FROM public.staff WHERE email='owner@ci.icase.test' AND role='owner' LIMIT 1
+),true);
+SET LOCAL ROLE authenticated;
+DO $assert$
+BEGIN
+  BEGIN
+    PERFORM public.site_order_confirm('{oid}'::uuid);
+    RAISE EXCEPTION 'A changed order could be confirmed';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE 'Заказ изменён на сайте%' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM public.site_order_complete('{oid}'::uuid,'[]'::jsonb);
+    RAISE EXCEPTION 'A changed order could be sold';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE 'Заказ изменён на сайте%' THEN RAISE; END IF;
+  END;
+END
+$assert$;
+ROLLBACK;
+""")
+    send(ACTIVE, "processing", "2026-01-02T09:00:00", created=True)
+    send(ACTIVE, "processing", "2026-01-02T09:01:00")
+    ensure(review() == "t" and state() == saved, "Stale or same-second event cleared review")
+    send(ACTIVE, "processing", "2026-01-02T09:02:00")
+    ensure(review() == "f" and state() == saved, "A newer matching cart should clear review in place")
+    send(ACTIVE, "processing", "2026-01-02T09:02:00", order_total="150.00")
+    ensure(review() == "t" and state() == saved, "Same-second total change did not block the sale")
+    print("Woo amendments: no stock changes, stale events cannot unlock, confirmation and sale blocked")
+
+
 def after():
     saved = state()
     ensure(saved["source"] == 5 and saved["reserve"] == 1 and saved["movements"] == 2
@@ -163,6 +204,7 @@ def after():
     ensure(send(ACTIVE, "processing", "2026-01-02T09:00:00", created=True)["crm_order"] == oid,
            "Retry after restore created a different CRM order")
     ensure(state() == saved, "Retry after restore changed the saved reservation")
+    review_changed_order(oid, saved)
     ensure(send(ACTIVE, "processing", "2026-01-02T09:02:00", paid=True)["crm_order"] == oid,
            "Payment event did not reach the existing order")
     ensure(state()["order"]["paid"] is True, "Explicit payment evidence was not persisted")

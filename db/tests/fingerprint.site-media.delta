@@ -1,7 +1,7 @@
 # Expected isolated schema delta; the observed production baseline is unchanged.
 # site_order_upsert: payment evidence, delivery lock and Woo source revision.
 -2e8a2f1119
-+7cfcc90bc8
++0b077f55d5
 # Guard the configured reservation warehouse while there are active reserves.
 +9983b92e9d
 +e7ed821617
@@ -23,3 +23,11 @@
 +28b5ad8ac7
 +79520ab56c
 +43738e413c
+
+# Woo cart edits retain the reserve and guard confirm and complete.
+-edc6fdf11a
++0b3bfc98e9
+-139dede47e
++2738cc5211
+-87418ff79f
++bc9d27eb50

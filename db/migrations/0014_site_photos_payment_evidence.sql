@@ -85,12 +85,17 @@ revoke all on function public.site_protect_open_reserve() from public, anon, aut
 create trigger trg_site_protect_open_reserve before update of site_reserve_wh on public.settings
 for each row execute function public.site_protect_open_reserve();
 
+-- A later Woo event is not permission to rewrite a basket already reserved
+-- in CRM. Retain the reserve and block confirmation and sale while Woo differs.
+alter table public.site_orders add column woo_review boolean not null default false;
+
 -- An order being packed (Woo processing) is not a payment receipt.
 create or replace function site_order_upsert(p jsonb) returns uuid language plpgsql security definer set search_path = public as $$
 declare st settings; o site_orders; v_id uuid; li jsonb; items jsonb := '[]'; r record; need int; take int; w record; fr jsonb; prob text;
         v_phone text; v_cust uuid; v_paid boolean := coalesce(p->'icase_payment_confirmed' = 'true'::jsonb, false); v_wst text := p->>'status'; v_num text; it jsonb; probs text[] := '{}'; u units;
         v_is_woo boolean := coalesce(p->'icase_woo_event' = 'true'::jsonb, false);
         v_modified timestamptz; observed site_woo_order_observations; v_woo_id bigint := (p->>'id')::bigint;
+        v_changed boolean := false;
         v_terminal boolean := coalesce(v_wst in ('cancelled','refunded','failed','trash'), false);
 begin
   if coalesce((p->>'id')::bigint,0)<=0 then raise exception 'Нужен ID заказа с сайта'; end if;
@@ -102,6 +107,25 @@ begin
   if v_is_woo then
     if v_wst = 'checkout-draft' then return o.id; end if;
     v_modified := (p->>'icase_source_modified_at')::timestamptz;
+    if not v_terminal and o.status in ('new','confirmed') then
+      -- Compare the cart, not the incoming order of rows, Woo status or labels.
+      -- Quantity and unit price use the same convention as the original reserve.
+      v_changed := o.total is distinct from (p->>'total')::numeric or exists (
+        with existing as (
+          select cart_line.value->>'woo_line' as line, coalesce(cart_line.value->>'sku','') as sku,
+            (cart_line.value->>'qty')::int as qty, (cart_line.value->>'price')::numeric as price
+          from jsonb_array_elements(o.items) as cart_line(value)
+        ), incoming as (
+          select cart_line.value->>'id' as line, coalesce(cart_line.value->>'sku','') as sku,
+            (cart_line.value->>'quantity')::int as qty,
+            round(coalesce((cart_line.value->>'total')::numeric,0) / greatest((cart_line.value->>'quantity')::int,1),2) as price
+          from jsonb_array_elements(p->'line_items') as cart_line(value)
+        )
+        (select * from existing except all select * from incoming)
+        union all
+        (select * from incoming except all select * from existing)
+      );
+    end if;
     select * into observed from site_woo_order_observations where woo_id = v_woo_id;
     if found then
       if (observed.modified_at is not null and (v_modified is null or v_modified < observed.modified_at))
@@ -109,10 +133,11 @@ begin
         return o.id;
       end if;
       if not v_terminal and v_modified = observed.modified_at then
-        -- Woo revisions have second precision. Equal active events can supply
-        -- payment evidence, but can't replace the same-second source status.
-        if o.id is not null and v_paid and not o.paid then
-          update site_orders set paid=true, updated_at=now() where id=o.id;
+        -- Same-second events may add evidence or block a changed cart.
+        -- They cannot clear an existing review flag or replace the status.
+        if o.id is not null and ((v_paid and not o.paid) or (v_changed and not o.woo_review)) then
+          update site_orders set paid=paid or v_paid,
+            woo_review=woo_review or v_changed, updated_at=now() where id=o.id;
         end if;
         return o.id;
       end if;
@@ -124,7 +149,10 @@ begin
     on conflict (woo_id) do update set modified_at=excluded.modified_at, terminal=excluded.terminal;
   end if;
   if o.id is not null then
-    update site_orders set woo_status = v_wst, paid = paid or v_paid, updated_at = now() where id = o.id;
+    update site_orders set woo_status = v_wst, paid = paid or v_paid,
+      woo_review = case when not v_is_woo or v_terminal or o.status not in ('new','confirmed') then o.woo_review
+        when v_modified is null then o.woo_review or v_changed
+        else v_changed end, updated_at = now() where id = o.id;
     if (v_wst in ('cancelled','refunded','failed') or (v_is_woo and v_wst='trash')) and o.status in ('new','confirmed') then
       perform public.site_order_release_internal(o.id, 'Отменён на сайте', false);
     end if;
@@ -205,3 +233,27 @@ begin
   insert into audit_log(action,ref,details) values ('Заказ с сайта',v_num,coalesce(p->>'total','0'));
   return v_id;
 end $$;
+
+create or replace function site_order_confirm(p_id uuid) returns void language plpgsql security definer set search_path = public as $$
+declare blocked boolean;
+begin
+  if not has_role('owner','manager','seller') then raise exception 'Нет права'; end if;
+  select woo_review into blocked from site_orders where id = p_id and status = 'new' for update;
+  if blocked then raise exception 'Заказ изменён на сайте; сверяйте состав перед выдачей' using errcode='23514'; end if;
+  update site_orders set status = 'confirmed', updated_at = now() where id = p_id and status = 'new';
+end $$;
+
+-- Preserve the audited production completion function (payment validation and
+-- trusted create_sale flags). Insert the guard before any stock/receipt write.
+do $guard$
+declare src text; marker constant text := '  for it in select * from jsonb_array_elements(o.items) loop';
+begin
+  src := pg_get_functiondef('public.site_order_complete(uuid,jsonb)'::regprocedure);
+  if (length(src)-length(replace(src,marker,''))) <> length(marker) then
+    raise exception 'site_order_complete: не найдено место для проверки заказа';
+  end if;
+  execute replace(src,marker,
+    $check$  if o.woo_review then raise exception 'Заказ изменён на сайте; сверяйте состав перед выдачей' using errcode='23514'; end if;$check$
+    || chr(10) || marker);
+end;
+$guard$;

@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright,expect
 
 ROOT=Path(__file__).resolve().parents[2]
 ORIGIN="http://127.0.0.1:17829"
-HTML='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><main id="view"></main>'
+HTML='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><main id="view"></main><section id="fixtureModal" role="dialog" hidden></section>'
 INIT=r"""
 const App=window.App={S:{siteorders:[
  {id:"new",wooId:821,num:"С-821",name:"Тестовый покупатель",phone:"9000000721",status:"new",paid:false,total:1290,createdAt:"2026-12-03T10:00:00Z",items:[{name:"Чехол",sku:"QA001",qty:1}]},
@@ -15,6 +15,10 @@ const App=window.App={S:{siteorders:[
  money:x=>x+" ₽",ico:()=>"",dtt:()=>"3 декабря, 12:00",sortDesc:v=>[...v].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)),
  ACT:{},VIEWS:{},TITLES:{},ui:{view:"orders"},ordersEnabled:false,manager:true,can:key=>key==="sale"||(key==="settings"&&App.manager),
  settings:()=>({siteOrders:App.ordersEnabled}),
+ byId:(kind,id)=>App.S[kind]?.find(row=>row.id===id), head:s=>"<h2>"+s+"</h2>",
+ closeModal:()=>document.querySelector("#fixtureModal").hidden=true,
+ openModal:()=>document.querySelector("#fixtureModal").hidden=false,
+ redrawModal:html=>document.querySelector("#fixtureModal").innerHTML=html,
  api:{reloadSiteOrders:async()=>{if(App.failReload) throw Error("synthetic transport error");App.S.siteorders.push({id:"fresh",wooId:824,num:"С-824",name:"Новый с сайта",status:"new",paid:false,total:300,createdAt:"2026-12-03T12:00:00Z",items:[]});}},
  render(){const root=document.getElementById("view");root.innerHTML=App.VIEWS.orders.render();},
 };
@@ -63,6 +67,17 @@ def check(page, width):
     page.get_by_role("button",name="Обновить",exact=True).click()
     expect(page.get_by_role("status")).to_contain_text("Список обновлён")
     expect(page.locator(".sorow").first).to_contain_text("С-824")
+    page.evaluate("App.S.siteorders.find(o=>o.id==='new').wooReview=true; App.render()")
+    page.get_by_role("button",name="Требуют проверки").click()
+    expect(page.locator(".sorow")).to_have_count(2)
+    page.get_by_role("button",name="С-821",exact=False).click()
+    modal=page.get_by_role("dialog")
+    expect(modal.get_by_role("alert")).to_contain_text("Ниже прежний состав")
+    expect(modal.get_by_role("button",name="Провести продажу")).to_have_count(0)
+    expect(modal.get_by_role("button",name="Подтвердить")).to_have_count(0)
+    expect(modal.get_by_role("button",name="Отменить заказ")).to_be_visible()
+    if output := os.getenv("SITE_VISUAL_OUTPUT"):
+        modal.screenshot(path=Path(output) / f"order-amendment-{width}.png", animations="disabled")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
 
 if __name__=="__main__":
