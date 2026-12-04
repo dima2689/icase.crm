@@ -214,6 +214,11 @@ App.bindCustomer = function(prefix,onFound){
 };
 
 /* ---------- выбор товара (поиск + сканер) ---------- */
+App.pickerMatches=(text,wh,inStock=false)=>{
+  const qty=p=>wh?App.qtyIn(p,wh):App.qtyTotal(p);
+  return App.searchProducts(text,{wh,inStock,limit:12}).map((p,i)=>[p,i])
+    .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
+};
 App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q)return;
   const paint=(list,details,warehouse)=>{
@@ -252,7 +257,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
     }
     const whv=typeof wh==="function"?wh():wh;
     const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
-    const list=App.searchProducts(s,{wh:whv,inStock,limit:12}).map((p,i)=>[p,i]).sort((a,b)=>(hereOf(b[0])>0)-(hereOf(a[0])>0)||a[1]-b[1]).map(x=>x[0]).slice(0,10);
+    const list=App.pickerMatches(s,whv,inStock);
     paint(list,p=>({here:hereOf(p),other:whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);
   };
   q.addEventListener("input",draw);

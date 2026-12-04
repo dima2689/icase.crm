@@ -40,6 +40,7 @@ window.supabase={createClient(){
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
+  window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
     abortSignal(signal){this.signal=signal;return this},
@@ -213,6 +214,19 @@ async def check_browser(origin, assets, directory, server):
         await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 1 шт")
         assert await remote_search.evaluate("window.cashierReads.filter(name => name === 'stock').length === 2")
         await remote_search.close()
+        changed_imei = await browser.new_page(service_workers="block")
+        await changed_imei.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await changed_imei.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
+        await changed_imei.wait_for_function(
+            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('units')""", timeout=4500
+        )
+        await changed_imei.evaluate("window.changeImei('123456789012348')")
+        await changed_imei.locator("#posQ").fill("123456789012347")
+        await expect(changed_imei.locator("#posPick")).to_have_text("Не найдено")
+        await changed_imei.evaluate("window.releaseCatalogue()")
+        await expect(changed_imei.locator("#pos-panel-cart")).to_be_visible()
+        await expect(changed_imei.locator("#posPick")).to_have_text("Не найдено")
+        await changed_imei.close()
         slow_context = await browser.new_page(service_workers="block")
         await slow_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await slow_context.goto(origin + "/?ws=pos&holdContext#pos", wait_until="commit")

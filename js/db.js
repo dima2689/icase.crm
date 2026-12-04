@@ -356,7 +356,7 @@ App.lookupPosProducts=async(text,signal)=>{
   const point=App.point();
   if(!point)return null;
   const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},signal);
-  if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup=rows;
+  if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup={text,rows};
   return rows;
 };
 async function readPosCatalogue(afterRows){
@@ -368,9 +368,13 @@ async function readPosCatalogue(afterRows){
       if(recovering)return;
       if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
         const wh=App.posWarehouse();
-        refresh=lastOpeningLookup.some(row=>{
-          const p=App.byId("products",row.id);
-          return !p||p.archived||p.name!==row.name||p.price!==num(row.price)||App.qtyIn(p,wh)!==num(row.qty);
+        const {text,rows}=lastOpeningLookup;
+        const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
+        refresh=rows.length!==local.size||rows.some(row=>{
+          const p=local.get(row.id),qty=App.qtyIn(p,wh);
+          return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
+            p.serial!==(row.serial||"")||App.catName(p)!==row.category||
+            (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
         });
         if(refresh)return;
       }
