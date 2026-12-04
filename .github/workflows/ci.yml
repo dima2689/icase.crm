@@ -42,6 +42,8 @@ jobs:
           docker run --rm -v /tmp/ic.caddy:/etc/caddy/Caddyfile:ro caddy:2.6-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Образец настроек читается bash
         run: bash -euc 'set -a; . deploy/icase.env.example'
+      - name: Проверка диагностики публичной CRM
+        run: python3 -B tests/public_health.py
       - name: Секреты не попали в код
         run: python3 tests/secrets.py
 
