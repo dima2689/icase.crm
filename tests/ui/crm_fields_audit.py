@@ -261,7 +261,6 @@ def main():
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             server.requests = Counter()
             server.unavailable = set()
-            server.fail_once = set()
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 scenarios = asyncio.run(run(f"http://127.0.0.1:{server.server_port}", args.role or ROLES))

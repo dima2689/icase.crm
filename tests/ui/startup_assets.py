@@ -107,10 +107,7 @@ window.supabase={createClient(){
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.server.requests[self.path] += 1
-        if self.path in self.server.fail_once:
-            self.server.fail_once.remove(self.path)
-            self.send_error(503)
-        elif self.path in self.server.unavailable:
+        if self.path in self.server.unavailable:
             self.send_error(503)
         else:
             try:
@@ -371,8 +368,8 @@ async def check_browser(origin, assets, directory, server):
 
         printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
         for number, src in enumerate((next_assets[-1], printing_vendor)):
-            server.fail_once.add("/" + src)
             retry = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+            await retry.route(origin + "/" + src, lambda route: route.fulfill(status=503), times=1)
             await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
             retry_path = f"/?ws=pos&test=shell-retry-{number}"
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
@@ -430,7 +427,6 @@ def main():
         with ThreadingHTTPServer(("127.0.0.1",0), partial(Handler, directory=directory)) as server:
             server.requests = Counter()
             server.unavailable = set()
-            server.fail_once = set()
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 asyncio.run(check_browser(f"http://localhost:{server.server_port}", scripts, directory, server))
