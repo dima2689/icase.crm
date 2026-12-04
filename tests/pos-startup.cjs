@@ -196,3 +196,21 @@ test("прямой вход в продажи дожидается истори�
   }
   assert.deepEqual(f.rendered,[50]);
 });
+
+test("касса публикует историю после её себестоимости и независимо от Эвотора", async () => {
+  const f = fixture("owner", ["costs_sale_items","evotor_receipts"], "#pos");
+  const entered = f.enter();
+  try {
+    await tick();
+    assert.deepEqual(f.rendered,[50]);
+    assert.ok(f.called("costs_sale_items") && f.called("evotor_receipts"));
+    assert.equal(f.App.posSalesReady(),false);
+    f.release("costs_sale_items");
+    await tick();
+    assert.equal(f.App.posSalesReady(),true);
+    assert.equal(f.App.S.sales[0].items[0].cost,70);
+  } finally {
+    f.releaseAll();
+    await entered;
+  }
+});

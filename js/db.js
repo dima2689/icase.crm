@@ -234,8 +234,10 @@ function reportLoadFailures(){
     document.getElementById("banner").append(retry);
   }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
-const loadedVersions=new Map(),costVersions=new Map();
-App.posSalesReady=()=>posHistory.every(col=>loadedVersions.has(col)&&!failedLoads.has(col));
+const loadedVersions=new Map(),costVersions=new Map(),historyVersions=new Map();
+App.posSalesFailed=()=>posHistory.some(col=>failedLoads.has(col));
+App.posSalesReady=()=>!App.posSalesFailed()&&posHistory.every(col=>
+  historyVersions.has(col)&&historyVersions.get(col)===loadedVersions.get(col));
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
@@ -271,6 +273,9 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   }
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
+  for(const col of cols){
+    if(posHistory.includes(col)&&loadedVersions.get(col)===version&&!failedLoads.has(col))historyVersions.set(col,version);
+  }
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule();
 };

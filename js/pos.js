@@ -85,7 +85,7 @@ App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=x.amount;if(x.method==="cash")r.cash-=x.amount;else r.non-=x.amount});
   r.total=r.cash+r.non;return r};
 function posToday(){const pt=App.point();if(!pt)return "";
-  if(App.posSalesReady?.()===false)return `<div class="totbox" role="status">${App.posStartup==="background"?"Загружаем итоги за сегодня…":"Не удалось загрузить итоги за сегодня."}</div>`;
+  if(App.posSalesReady?.()===false)return `<div class="totbox" role="status">${App.posSalesFailed()?"Не удалось загрузить итоги за сегодня.":"Загружаем итоги за сегодня…"}</div>`;
   const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
   const nw=t.n%10===1&&t.n%100!==11?"чек":t.n%10>=2&&t.n%10<=4&&(t.n%100<10||t.n%100>=20)?"чека":"чеков";
   return `<div class="totbox todaybox ${open?"open":""}"><button class="fsh" data-act="posTodayT" aria-expanded="${open}"><span class="ft">Сегодня</span><span class="fsum">получено ${money(t.total)} · нал. ${money(t.cash)} · безнал ${money(t.non)}${t.debt?" · в долг "+money(t.debt):""}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>
@@ -246,7 +246,7 @@ VIEWS.pos={
             ${App.fld("posName","Имя",App.inp("posName",P.name,"text","Как обращаться",'data-pos="name" autocomplete="off"'))}
           </details>
           ${c?`<div class="hint ${c.blacklisted?"bad":"ok"}">${c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":""}${esc(c.name)}${num(c.discount)?" · скидка "+num(c.discount)+"%":""}${App.bonusOn&&App.bonusOn()?" · бонусов "+App.bonusBal(c.id):""}</div>`:App.phoneKey(P.phone).length===10?'<div class="hint">Новый клиент добавится при продаже</div>':""}
-        ${pilot&&c?`${App.posSalesReady?.()===false?`<span class="muted" role="status">${App.posStartup==="background"?"Загружаем историю клиента…":"История покупок недоступна."}</span>`:`<button class="btn" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`}
+        ${pilot&&c?`${App.posSalesReady?.()===false?`<span class="muted" role="status">${App.posSalesFailed()?"История покупок недоступна.":"Загружаем историю клиента…"}</span>`:`<button class="btn" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`}
           ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&o.pointId===App.point()?.id).map(o=>`<button class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
           ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===App.point()?.id).map(r=>`<button class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}`:""}
         </div>`;
