@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f3f5f1">
+<meta name="theme-color" content="#F5F7FA">
 <link rel="manifest" href="manifest.webmanifest" id="lnkManifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" id="lnkApple">
@@ -14,12 +14,12 @@
 <script>(function(){try{var w=new URLSearchParams(location.search).get("ws");if(w==="pos"||w==="service"){
   document.getElementById("lnkManifest").href="manifest-"+w+".webmanifest";document.getElementById("lnkApple").href="icons/"+w+"-apple.png";
   document.querySelector('meta[name="apple-mobile-web-app-title"]').content=w==="pos"?"Касса":"Сервис";
-  document.querySelector('meta[name="theme-color"]').content="#f3f5f1"}}catch(e){}})();</script>
+  document.querySelector('meta[name="theme-color"]').content="#F5F7FA"}}catch(e){}})();</script>
 <title>iCase CRM</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400..700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400..700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="styles.css?v=42">
 </head>
 <body>
@@ -35,7 +35,7 @@
       <button class="btn ghost menu-btn" data-act="menu" aria-label="Меню"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <h1 id="title">Сводка</h1>
       <div class="search">
-        <input id="gsearch" type="search" placeholder="Поиск: телефон, IMEI, №, товар" autocomplete="off" aria-label="Поиск по базе">
+        <input id="gsearch" type="search" placeholder="Поиск: телефон, IMEI, №, товар" autocomplete="off" aria-label="Поиск по базе" disabled>
         <div class="results" id="gresults" hidden></div>
       </div>
       <div id="top-acts" class="top-acts"></div>
@@ -46,50 +46,67 @@
 </div>
 <div class="scrim" id="scrim" hidden><div class="modal" id="modal" role="dialog" aria-modal="true" tabindex="-1"></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
+<script>
+window.addEventListener("error",function(event){
+  const script=event.target;
+  if(script?.tagName!=="SCRIPT")return;
+  const source=script.getAttribute("src");
+  if(!source?.startsWith("js/"))return;
+  const version=new URL(source,location.href).searchParams.get("v");
+  if(!version)return;
+  const key="icase-shell-retry:"+version;
+  try{
+    if(sessionStorage.getItem(key))return;
+    sessionStorage.setItem(key,"1");
+  }catch(e){return}
+  location.reload();
+},true);
+</script>
 <script src="js/vendor/supabase.js"></script>
 <script src="js/config.js"></script>
 <script src="js/core.js"></script>
 <script src="js/brand.js"></script>
 <script src="js/db.js"></script>
 <script src="js/ui.js"></script>
-<script src="js/serial.js"></script>
-<script src="js/vendor/qrcode.js"></script>
-<script src="js/vendor/jsbarcode.min.js"></script>
-<script src="js/print.js"></script>
-<script src="js/pos.js?v=32"></script>
-<script src="js/stock.js"></script>
-<script src="js/market-prices.js"></script>
-<script src="js/receive.js"></script>
-<script src="js/clients.js"></script>
-<script src="js/reports.js"></script>
-<script src="js/moysklad.js"></script>
-<script src="js/settings.js"></script>
-<script src="js/site.js"></script>
-<script src="js/suppliers.js"></script>
-<script src="js/printui.js"></script>
-<script src="js/finance.js"></script>
-<script src="js/finlinks.js"></script>
-<script src="js/analytics.js"></script>
-<script src="js/repairs.js"></script>
-<script src="js/purchase.js"></script>
-<script src="js/payroll.js"></script>
-<script src="js/docs.js"></script>
-<script src="js/links.js"></script>
-<script src="js/stage4.js"></script>
-<script src="js/evotor.js"></script>
-<script src="js/imei.js"></script>
-<script src="js/validate.js"></script>
-<script src="js/approval.js"></script>
-<script src="js/preorder.js"></script>
-<script src="js/repair2.js"></script>
 <script src="js/workspace.js"></script>
-<script src="js/help.js"></script>
-<script src="js/mobile.js"></script>
-<script src="js/workstation.js"></script>
-<script src="js/workstation-pos.js"></script>
-<script src="js/workstation-trade.js"></script>
-<script src="js/workstation-modules.js"></script>
-<script src="js/workstation-receive.js"></script>
 <script src="js/app.js"></script>
+<script data-src="js/serial.js"></script>
+<script data-src="js/vendor/qrcode.js"></script>
+<script data-src="js/vendor/jsbarcode.min.js"></script>
+<script data-src="js/print.js"></script>
+<script data-src="js/pos.js?v=32"></script>
+<script data-src="js/stock.js"></script>
+<script data-src="js/market-prices.js"></script>
+<script data-src="js/receive.js"></script>
+<script data-src="js/clients.js"></script>
+<script data-src="js/reports.js"></script>
+<script data-src="js/moysklad.js"></script>
+<script data-src="js/settings.js"></script>
+<script data-src="js/site.js"></script>
+<script data-src="js/suppliers.js"></script>
+<script data-src="js/printui.js"></script>
+<script data-src="js/finance.js"></script>
+<script data-src="js/finlinks.js"></script>
+<script data-src="js/analytics.js"></script>
+<script data-src="js/repairs.js"></script>
+<script data-src="js/purchase.js"></script>
+<script data-src="js/payroll.js"></script>
+<script data-src="js/docs.js"></script>
+<script data-src="js/links.js"></script>
+<script data-src="js/stage4.js"></script>
+<script data-src="js/evotor.js"></script>
+<script data-src="js/imei.js"></script>
+<script data-src="js/validate.js"></script>
+<script data-src="js/approval.js"></script>
+<script data-src="js/preorder.js"></script>
+<script data-src="js/repair2.js"></script>
+<script data-src="js/workspace-views.js"></script>
+<script data-src="js/help.js"></script>
+<script data-src="js/mobile.js"></script>
+<script data-src="js/workstation.js"></script>
+<script data-src="js/workstation-pos.js"></script>
+<script data-src="js/workstation-trade.js"></script>
+<script data-src="js/workstation-modules.js"></script>
+<script data-src="js/workstation-receive.js"></script>
 </body>
 </html>

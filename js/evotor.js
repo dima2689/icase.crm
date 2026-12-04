@@ -6,7 +6,11 @@ const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;t
 let ST=null,STORES=null;
 App.evoOn=()=>S.points.some(p=>p.evotorStoreId)||S.evotor.length>0;
 const since=()=>{const t=S.evotor.reduce((a,r)=>!a||r.at<a?r.at:a,"");return t?new Date(t):null}; // с какого момента идут чеки — раньше сверять нечего
-App.evoBadge=s=>{if(!App.evoOn())return "";const r=S.evotor.find(x=>x.saleId===s.id);const st=since();
+App.evoBadge=s=>{if(!App.evoOn())return "";
+  if(App.ws==="pos"&&App.posStartup==="background"&&s.channel!=="site"&&App.byId("points",s.pointId)?.evotorStoreId){
+    return '<dt>Фискальный чек</dt><dd role="status">Загружаем данные Эвотора…</dd>';
+  }
+  const r=S.evotor.find(x=>x.saleId===s.id);const st=since();
   if(r)return `<dt>Фискальный чек</dt><dd><span class="pill ok">Эвотор № ${esc(r.number)}</span> ${App.dtt(r.at)}${r.status==="created"?" · продажа создана из чека":""}</dd>`;
   if(st&&new Date(s.createdAt)>=st&&s.channel!=="site"){
     // чеки с кассы приходят сразу (вебхук) или раз в 10 минут — первые полчаса просто ждём

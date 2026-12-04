@@ -201,9 +201,14 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+const posDeferred=new Set([
+  "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
+  "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
+]);
+const posPriority=["products","units","warehouses","settings","shifts","cashops"];
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
-App.reload = async function(cols){
+App.reload = async function(cols,{render=true}={}){
   cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
@@ -230,7 +235,7 @@ App.reload = async function(cols){
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
-  App.schedule();
+  if(render)App.schedule();
   if(failedLoads.size){
     App.banner("Часть данных не загрузилась. ","err");
     const retry=document.createElement("button");
@@ -293,34 +298,63 @@ App.auth = {
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
   async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
 };
+async function readStartupData(application){
+  if(App.pickWs){
+    loadCols();
+    S.points=await L.points();
+    App.pickWs();
+    // Pilot mode needs the loaded station and its point-scoped status before rendering.
+    if(App.workflowPilot?.())await application;
+    if(App.station)await App.station.initialize();
+  }
+  const cols=Object.keys(L).filter(k=>k!=="points");
+  const posOpening=App.ws==="pos"&&(!location.hash||location.hash==="#pos");
+  const background=posOpening?cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col)):[];
+  const first=posOpening?[...new Set([...posPriority,...cols.filter(col=>!posDeferred.has(col))])]:cols;
+  await App.reload(first,{render:false});
+  return background;
+}
+let recovering=false;
 App.start = async function(){
-  const {data}=await sb.auth.getSession();
-  sb.auth.onAuthStateChange((ev,sess)=>{if(ev==="SIGNED_OUT")location.reload();if(ev==="PASSWORD_RECOVERY")App.showLogin("newpass")});
-  if(!data.session){App.showLogin();return}
-  await App.enter(data.session.user);
+  sb.auth.onAuthStateChange(ev=>{
+    if(ev==="SIGNED_OUT")location.reload();
+    if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
+  });
+  try{
+    const {data}=await sb.auth.getSession();
+    if(recovering)return;
+    if(!data.session){App.showLogin();return}
+    await App.enter(data.session.user);
+  }catch(e){if(!recovering)throw e}
 };
 App.enter = async function(user){
+  if(recovering)return;
+  App.posStartup="core";
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
   App.showApp();App.banner("Загружаем данные…");
   const st=await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
+  if(recovering)return;
   if(!st||st.is_active===false){
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
-    App.showPending(!exists,st&&st.is_active===false);return;
+    if(!recovering)App.showPending(!exists,st&&st.is_active===false);
+    return;
   }
   App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
   if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
-  if(App.pickWs){
-    loadCols();
-    S.points=await L.points();
-    App.pickWs();
-    // Workspace filtering needs the authenticated pilot station context.
-    if(App.station)await App.station.initialize();
-  }
-  await App.reload(Object.keys(L).filter(k=>k!=="points"));
+  const application=App.loadApplication?.();
+  const [background]=await Promise.all([readStartupData(application),application]);
+  if(recovering)return;
+  App.posStartup=background.length?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribe();App.route();
+  subscribe();App.route();App.registerWorker?.();
+  if(background.length){
+    try{await App.reload(background,{render:false})}
+    catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
+    finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
+  }
+  if(!failedLoads.has("tasks")&&!failedLoads.has("waitlist"))App.autoTasks?.();
 };
 App.claimOwner = async name=>{await q(sb.rpc("claim_owner",{p_name:name}),"claim_owner");location.reload()};
 App.requestAccess = async name=>{await q(sb.from("staff_requests").upsert({id:App.me.id,email:App.me.email,full_name:name}),"staff_requests")};

@@ -99,6 +99,11 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+def fixture_start(source):
+    # Reuse the shipped deferred loader; replace only authenticated fixture setup.
+    return "App.start=async()=>{await App.loadApplication();\n" + source + "\n};\n" + (ROOT/"js/app.js").read_text()
+
+
 def exercise(page, site):
     errors, issued, shift_closes = [], [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -106,14 +111,14 @@ def exercise(page, site):
     boot = f"""
       Object.assign(App.me,{{id:'{actor}',name:'Сотрудник',role:'owner',pointId:'{POINT}'}});
       App.S.points=[{{id:'{POINT}',name:'ТЦ Союз',active:true}}];
-      App.reload=async()=>{{}}; App.showApp();App.pickWs();App.station.initialize().then(()=>App.route());
+      App.reload=async()=>{{}}; App.showApp();App.pickWs();await App.station.initialize();App.route();
     """
 
     def route(request):
         url = urlparse(request.request.url)
         if url.hostname == "127.0.0.1":
             if url.path == "/js/app.js":
-                return request.fulfill(content_type="application/javascript", body=boot)
+                return request.fulfill(content_type="application/javascript", body=fixture_start(boot))
             if url.path == "/js/config.js":
                 return request.fulfill(content_type="application/javascript",
                     body=f'window.ICASE_CONFIG={{supabaseUrl:"{site}",supabaseKey:"public-test-key"}};')
@@ -509,7 +514,7 @@ def legacy_receiving(page, site):
         App.ui.pointId=localStorage.getItem('icase_point')||'{POINT}';
         App.api.rcvDrafts=async()=>[];App.reload=async()=>{{}};App.showApp();App.pickWs();App.route();
     """
-    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=setup))
+    page.route("**/js/app.js",lambda request:request.fulfill(content_type="application/javascript",body=fixture_start(setup)))
     page.evaluate("""wh=>localStorage.setItem("icase_recv",JSON.stringify({wh,invoice:"Из прежнего черновика",
         lines:[{productId:"glass",qty:1,cost:50,units:[]}]}))""",second_wh)
     page.set_viewport_size({"width":1440,"height":900})

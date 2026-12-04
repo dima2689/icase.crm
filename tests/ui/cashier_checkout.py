@@ -42,8 +42,8 @@ App.render();
 def fixture_html():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    html = re.sub(r'<script src="([^"]+)"></script>',
-                  lambda m: m[0] if m[1].split("?")[0] in SCRIPTS else "", html)
+    html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
+                  lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in SCRIPTS else "", html)
     return html.replace("</body>", INIT + "</body>")
 
 
