@@ -53,14 +53,20 @@ let rq=0,lastView=null;
 App.schedule = ()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()})};
 App.render = function(){
   if(App.posStartup==="core")return;
-  if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
-  drawNav();
+  const openingSearch=App.posStartup==="search";
+  if(openingSearch)App.ui.view="pos";
+  else{
+    if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
+    drawNav();
+  }
   const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
-  const V=waiting?null:App.VIEWS[App.ui.view];
-  $("#title").textContent=App.TITLES[App.ui.view]||"";
+  const searchOnly=App.ui.view==="pos"&&(openingSearch||App.posOperationsReady?.()===false);
+  const catalogueFailed=App.ui.view==="pos"&&(App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
+  const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
+  $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   // один поиск на экране: где у раздела свой поиск, общий скрываем
-  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||V?.ownSearch;$("#gsearch").disabled=false;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
+  const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   // сохраняем фокус и курсор в полях фильтров
   const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos=null;try{pos=fid?a.selectionStart:null}catch(e){}
   const reopenPosPick=!waiting&&App.ui.view==="pos"&&lastView==="pos"&&fid==="posQ"&&$("#posPick")?.hidden===false;
@@ -69,14 +75,14 @@ App.render = function(){
   // раскрытые блоки <details id> остаются раскрытыми: иначе поле внутри теряет фокус на первом же символе
   const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;
-  $("#view").innerHTML=waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
+  $("#view").innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
   if(V&&V.after)V.after();
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
-App.route = function(){if(App.posStartup==="core")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
@@ -214,12 +220,37 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
     const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
     const list=App.searchProducts(s,{wh:whv,inStock,limit:12}).map((p,i)=>[p,i]).sort((a,b)=>(hereOf(b[0])>0)-(hereOf(a[0])>0)||a[1]-b[1]).map(x=>x[0]).slice(0,10);
     box.innerHTML=list.length?list.map(p=>{const here=hereOf(p);const other=whv&&here<=0?App.whereElse(p,whv):"";
-      return `<button type="button" data-pick="${esc(p.id)}" class="${here<=0&&!p.serviceKind?"zero":""}"><span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.serial?" · "+esc(p.serial):""} · ${whv?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b></button>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
+      const result=`<span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.serial?" · "+esc(p.serial):""} · ${whv?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
+      const cls=here<=0&&!p.serviceKind?"zero":"";
+      return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
     box.hidden=false};
   q.addEventListener("input",draw);
+  if(!onPick)return;
   q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
     if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
   box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();const p=App.byId("products",b.dataset.pick);q.value="";box.hidden=true;if(p)onPick(p);q.focus()});
+};
+
+App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
+App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
+App.bindPosSearch=onPick=>{
+  const query=$("#posQ");
+  if(!query)return;
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,onPick:onPick&&((product,unit)=>{
+    App.ui.posSearch="";
+    query.dispatchEvent(new Event("input"));
+    onPick(product,unit);
+  })});
+  query.addEventListener("input",()=>{App.ui.posSearch=query.value});
+  query.closest(".pos-search-field").addEventListener("focusout",e=>{
+    if(!e.currentTarget.contains(e.relatedTarget))$("#posPick").hidden=true;
+  });
+  query.addEventListener("focus",()=>{if(query.value)query.dispatchEvent(new Event("input"))});
+};
+App.posSearchView={
+  ownSearch:true,
+  render:()=>`<section class="card" id="pos-panel-catalog" aria-label="Товары и услуги"><div class="pos-search">${App.posSearchField()}</div></section>`,
+  after:()=>App.bindPosSearch()
 };
 
 /* ---------- вход ---------- */
@@ -346,6 +377,7 @@ document.addEventListener("keydown",e=>{
     }
     return;
   }
+  if(e.key==="F2"&&App.posStartup==="search"&&$("#posQ")){e.preventDefault();$("#posQ").focus()}
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();const own=$("#view input[type=search]");(own&&own.offsetParent?own:$("#gsearch")).focus()}
 });
 window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});

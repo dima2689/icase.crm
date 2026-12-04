@@ -24,6 +24,7 @@ window.supabase={createClient(){
   const active={user:{id:'owner'}};
   let session=params.has("signedOut")?null:active;
   let authListener;
+  let stockReads=0, shiftReads=0;
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
@@ -31,8 +32,9 @@ window.supabase={createClient(){
     settings:[{require_shift:true}],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point}],
-    products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case'}],
+    products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101'}],
     stock:[{product_id:'product',warehouse_id:'wh',qty:2}],
+    units:[{id:'unit',product_id:'product',warehouse_id:'wh',status:'in_stock',imei:'123456789012347'}],
     categories:[{id:'case',name:'Чехлы'}],
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
@@ -52,6 +54,15 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(name==="stock"&&params.has("flakyStock")&&stockReads++===0){
+        return Promise.resolve({error:{message:"Тестовая ошибка чтения склада"}}).then(resolve);
+      }
+      if(name==="shifts"&&params.has("flakyShifts")&&shiftReads++===0){
+        return Promise.resolve({error:{message:"Тестовая ошибка чтения смен"}}).then(resolve);
+      }
+      if(name==="sales"&&params.has("holdSales")){
+        return new Promise(release=>window.releaseSales=()=>release({data:[]})).then(resolve);
+      }
       if(name==="evotor_receipts"&&new URLSearchParams(location.search).has("holdHistory")){
         return new Promise(release=>window.releaseHistory=()=>release({data:[]})).then(resolve);
       }
@@ -132,10 +143,26 @@ async def check_cold_start(browser, origin, assets):
                 await page.get_by_role("button", name="Войти", exact=True).click()
             await asyncio.wait_for(requested.wait(), timeout=4)
             await page.wait_for_function("window.cashierReads?.includes('products')", timeout=4500)
-            await expect(page.locator("#posQ")).to_have_count(0)
+            query = page.locator("#posQ")
+            panel = page.locator("#pos-panel-catalog")
+            await expect(query).to_be_visible(timeout=3500)
+            await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+            await expect(page.locator("[data-act=posPay], [data-act=openShiftDlg]")).to_have_count(0)
+            result = panel.get_by_text("Чехол для кассы", exact=False)
+            for text in ("Чехол", "100101", "123456789012347"):
+                await query.fill(text)
+                await expect(result.first).to_contain_text("в наличии: 2 шт")
+            await query.press("Enter")
+            await expect(query).to_have_value("123456789012347")
+            await query.fill("Чехол")
+            await query.evaluate("(el) => el.setSelectionRange(2,2)")
             assert await page.evaluate("navigator.serviceWorker.getRegistration().then(reg => !reg)")
             release.set()
-            await expect(page.locator("#posQ")).to_be_visible(timeout=8000)
+            await expect(page.locator("#pos-panel-cart")).to_be_visible(timeout=8000)
+            await expect(query).to_have_value("Чехол")
+            await expect(query).to_be_focused()
+            assert await query.evaluate("(el) => el.selectionStart") == 2
+            await expect(panel.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы"))).to_be_visible()
             await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=12000)
         finally:
             release.set()
@@ -153,6 +180,45 @@ async def check_browser(origin, assets, directory, server):
         await recovery.evaluate("window.finishRecovery()")
         await expect(recovery.locator("#lgPass2")).to_be_visible(timeout=3000)
         await recovery.close()
+        slow_data = await browser.new_page(service_workers="block")
+        await slow_data.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await slow_data.goto(origin + "/?ws=pos&holdSales#pos", wait_until="commit")
+        await slow_data.wait_for_function("typeof window.releaseSales === 'function'")
+        await slow_data.wait_for_function("typeof App.ACT.posPay === 'function'")
+        await slow_data.locator("#posQ").fill("Чехол")
+        await expect(slow_data.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await slow_data.keyboard.press("F9")
+        await expect(slow_data.get_by_role("dialog")).to_have_count(0)
+        await expect(slow_data.locator("#pos-panel-cart")).to_have_count(0)
+        await slow_data.evaluate("window.releaseSales()")
+        await expect(slow_data.locator("#pos-panel-cart")).to_be_visible()
+        await slow_data.close()
+
+        stock_error = await browser.new_page(service_workers="block")
+        await stock_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await stock_error.goto(origin + "/?ws=pos&flakyStock&holdSales#pos", wait_until="commit")
+        await expect(stock_error.get_by_text("Не удалось загрузить каталог кассы.")).to_be_visible()
+        await expect(stock_error.locator("#posQ")).to_have_count(0)
+        await stock_error.get_by_role("button", name="Повторить запрос").click()
+        await stock_error.locator("#posQ").fill("Чехол")
+        await expect(stock_error.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await expect(stock_error.locator("#pos-panel-cart")).to_have_count(0)
+        await stock_error.evaluate("window.releaseSales()")
+        await expect(stock_error.locator("#pos-panel-cart")).to_be_visible()
+        await stock_error.close()
+
+        shift_error = await browser.new_page(service_workers="block")
+        await shift_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await shift_error.goto(origin + "/?ws=pos&flakyShifts#pos", wait_until="commit")
+        await shift_error.wait_for_function("window.App?.posStartup === null")
+        await expect(shift_error.locator("#posQ")).to_be_visible()
+        await expect(shift_error.locator("[data-act=openShiftDlg]")).to_have_count(0)
+        await shift_error.evaluate('App.ACT.posAdd("product"); App.ACT.openShiftDlg()')
+        assert await shift_error.evaluate("App.pos.cart.length") == 0
+        await expect(shift_error.get_by_role("dialog")).to_have_count(0)
+        await shift_error.get_by_role("button", name="Повторить запрос").click()
+        await expect(shift_error.locator("#pos-panel-cart")).to_be_visible()
+        await shift_error.close()
         page = await browser.new_page(viewport={"width":1440,"height":900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -212,7 +278,7 @@ async def check_browser(origin, assets, directory, server):
         directory.rename(directory.with_name("previous"))
         next_dir.rename(directory)
         await page.goto(origin + "/?ws=pos#pos", wait_until="commit")
-        await expect(page.locator("#posQ")).to_be_visible()
+        await expect(page.locator("#pos-panel-cart")).to_be_visible()
         for path in next_assets:
             if path.startswith("js/runtime-"):
                 assert server.requests["/" + path] >= 1, server.requests
@@ -225,7 +291,7 @@ async def check_browser(origin, assets, directory, server):
             await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
             retry_path = f"/?ws=pos&test=shell-retry-{number}"
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
-            await expect(retry.locator("#posQ")).to_be_visible(timeout=10000)
+            await expect(retry.locator("#pos-panel-cart")).to_be_visible(timeout=10000)
             assert server.requests[retry_path] == 2, server.requests
             await retry.close()
 
@@ -242,8 +308,15 @@ async def check_browser(origin, assets, directory, server):
         await page.get_by_role("link",name="Касса",exact=True).click()
         await expect(draft).to_be_visible()
 
-        await page.goto(origin + "/?ws=pos&holdHistory&check=orders#pos", wait_until="commit")
-        await expect(page.locator("#posQ")).to_be_visible()
+        await page.goto(origin + "/?ws=pos&holdHistory&holdSales&check=orders#pos", wait_until="commit")
+        query = page.locator("#posQ")
+        await query.fill("Чехол")
+        await expect(page.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+        await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+        await page.wait_for_function("typeof window.releaseSales === 'function'")
+        await page.evaluate("window.releaseSales()")
+        await expect(page.locator("#pos-panel-cart")).to_be_visible()
+        await expect(query).to_have_value("Чехол")
         await page.evaluate("location.hash='orders'")
         await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_be_visible()
         await page.evaluate("window.releaseHistory()")
@@ -262,6 +335,7 @@ async def check_browser(origin, assets, directory, server):
         await expect(dialog.get_by_text("Контрольный звонок",exact=True)).to_be_visible()
 
         await page.goto(origin + "/?ws=pos&holdHistory&check=search#pos", wait_until="commit")
+        await expect(page.locator("#pos-panel-cart")).to_be_visible()
         query = page.locator("#posQ")
         await query.fill("Чехол")
         await query.evaluate("(el) => { el.dataset.beforeBackground='yes'; el.setSelectionRange(2,2); }")
@@ -282,6 +356,8 @@ def main():
         directory.mkdir()
         scripts = stage(directory, VERSION)
         assert 0 < len(scripts) <= 12, f"Стартовых скриптов: {len(scripts)}"
+        html = (directory / "index.html").read_text(encoding="utf-8")
+        assert len(re.findall(r'<script src="js/', html)) == 3
         assert all(f"?v={VERSION}" in src for src in scripts), scripts
         with ThreadingHTTPServer(("127.0.0.1",0), partial(Handler, directory=directory)) as server:
             server.requests = Counter()
