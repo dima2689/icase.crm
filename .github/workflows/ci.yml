@@ -146,8 +146,9 @@ jobs:
           source_name="icase-ci-rehearsal-source-${GITHUB_RUN_ID}"
           source_volume="${source_name}-data"
           sharing_name="${source_name}-sharing"
+          inherited_name="${source_name}-inherited"
           cleanup_source() {
-            docker rm -f "$sharing_name" "$source_name" >/dev/null 2>&1 || true
+            docker rm -f "$inherited_name" "$sharing_name" "$source_name" >/dev/null 2>&1 || true
             docker volume rm "$source_volume" >/dev/null 2>&1 || true
           }
           trap cleanup_source EXIT
@@ -166,9 +167,15 @@ jobs:
           done
           test "$ready" = 1
           bash prisma/rehearse_pilot_copy.sh --check-source "$source_name"
+          docker run -d --name "$inherited_name" --network none --label icase.rehearsal=source \
+            --volumes-from "$source_name:ro" postgres:17 sleep 120
+          if refused=$(bash prisma/rehearse_pilot_copy.sh --check-source "$inherited_name" 2>&1); then echo "::error::source with inherited mounts accepted"; exit 1; else test "$?" = 3; fi
+          test "$refused" = "Rehearsal source refused: use a running labelled offline source with one dedicated PostgreSQL data volume"
+          docker rm -f "$inherited_name"
           docker create --name "$sharing_name" --network none \
             --mount "type=volume,src=$source_volume,dst=/var/lib/postgresql/data" postgres:17
-          if bash prisma/rehearse_pilot_copy.sh --check-source "$source_name"; then echo "::error::a volume shared with a stopped container accepted"; exit 1; fi
+          if refused=$(bash prisma/rehearse_pilot_copy.sh --check-source "$source_name" 2>&1); then echo "::error::a volume shared with a stopped container accepted"; exit 1; else test "$?" = 3; fi
+          test "$refused" = "Rehearsal source refused: source volume is shared with another container"
           docker rm "$sharing_name"
           docker exec -i "$source_name" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v point="$point" -v actor="$actor" < prisma/tests/rehearsal_source_fixture.sql
           bash prisma/rehearse_pilot_copy.sh "$source_name" "$point" "$actor" | python3 -c 'import json,sys; r,v=map(json.loads,sys.stdin); assert r["inventoryMatched"] and not r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r; assert v=={"persistedOnCopy":True,"secondConnectionVerified":True,"writeModeEnabled":False},v'

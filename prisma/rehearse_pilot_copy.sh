@@ -10,19 +10,19 @@ deny_source() { printf >&2 'Rehearsal source refused: %s\n' "$1"; return 3; }
 check_source() {
   local ref=$1 info id running network networks none ports publish_all label privileged pid inherited mounts type volume dest volume_info users
   [[ $ref =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || { deny_source 'invalid container reference'; return 3; }
-  info=$(docker container inspect --format '{{.Id}}|{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{len .NetworkSettings.Networks}}|{{if index .NetworkSettings.Networks "none"}}yes{{end}}|{{len .HostConfig.PortBindings}}|{{.HostConfig.PublishAllPorts}}|{{index .Config.Labels "icase.rehearsal"}}|{{.HostConfig.Privileged}}|{{.HostConfig.PidMode}}|{{len .HostConfig.VolumesFrom}}|{{len .Mounts}}|{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{end}}' "$ref") ||
+  info=$(docker container inspect --format '{{.Id}}|{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{len .NetworkSettings.Networks}}|{{if index .NetworkSettings.Networks "none"}}yes{{end}}|{{len .HostConfig.PortBindings}}|{{.HostConfig.PublishAllPorts}}|{{index .Config.Labels "icase.rehearsal"}}|{{.HostConfig.Privileged}}|{{.HostConfig.PidMode}}|{{if .HostConfig.VolumesFrom}}yes{{end}}|{{len .Mounts}}|{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{end}}' "$ref") ||
     { deny_source 'cannot inspect container'; return 3; }
   IFS='|' read -r id running network networks none ports publish_all label privileged pid inherited mounts type volume dest <<< "$info"
   if [[ ! $id =~ ^[0-9a-f]{64}$ || $running != true || $network != none || $networks != 1 || $none != yes ||
-        $ports != 0 || $publish_all != false || $label != source || $privileged != false || -n $pid || $inherited != 0 ||
+        $ports != 0 || $publish_all != false || $label != source || $privileged != false || -n $pid || -n $inherited ||
         $mounts != 1 || $type != volume || ! $volume =~ ^[[:alnum:]][[:alnum:]_.-]*$ ||
         $dest != /var/lib/postgresql/data ]]; then
     deny_source 'use a running labelled offline source with one dedicated PostgreSQL data volume'
     return 3
   fi
-  volume_info=$(docker volume inspect --format '{{.Driver}}|{{len .Options}}|{{index .Labels "icase.rehearsal"}}' "$volume") ||
+  volume_info=$(docker volume inspect --format '{{.Driver}}|{{if .Options}}configured{{end}}|{{index .Labels "icase.rehearsal"}}' "$volume") ||
     { deny_source 'cannot inspect source volume'; return 3; }
-  [[ $volume_info == 'local|0|source' ]] ||
+  [[ $volume_info == 'local||source' ]] ||
     { deny_source 'source volume must be a separately labelled local volume without driver options'; return 3; }
   users=$(docker ps --all --quiet --no-trunc --filter "volume=$volume") ||
     { deny_source 'cannot verify source volume users'; return 3; }
