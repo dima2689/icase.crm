@@ -155,6 +155,7 @@ test("медленный ответ по ценам не перезаписыв�
 
 test("ускоренный вход сохраняет ожидание контекста пилотного рабочего места", async () => {
   const f=fixture("owner",["points","api_cols"]);
+  f.App.workflowPilot=()=>true;
   let resolveStation,startCount=0,pointAtInit;
   const station=new Promise(resolve=>{resolveStation=resolve});
   f.App.station={initialize(){
@@ -174,7 +175,7 @@ test("ускоренный вход сохраняет ожидание конт
     f.release("api_cols");
     await tick();
     assert.deepEqual(f.rendered,[]);
-    assert.equal(f.called("products"),false,"загрузку рабочего места нельзя начать до определения режима");
+    assert.ok(f.called("products"),"фоновые чтения не блокируют определение режима");
     resolveStation();
     await login;
     assert.deepEqual(f.rendered,[50]);

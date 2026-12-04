@@ -73,10 +73,12 @@ const P=App.pos;
 App.pointWhOpts=()=>{const p=App.point();const ws=App.whs().filter(w=>p&&w.pointId===p.id);return (ws.length?ws:App.whs()).map(w=>[w.id,w.name])};
 const POS_WAREHOUSE_ERROR="Для точки нужен действующий склад кассы";
 const POS_WAREHOUSE_CHANGED="Точка или склад изменились. Откройте оплату заново";
-const posWh=(point=App.point())=>{
-  const warehouse=App.byId("warehouses",point?.cashWh);
-  return warehouse&&warehouse.active!==false&&warehouse.pointId===point.id?warehouse.id:null;
-};
+const posWh=App.posWarehouse;
+function canOperatePos(){
+  if(App.posOperationsReady?.()!==false)return true;
+  App.toast("Данные кассы ещё не готовы. Дождитесь загрузки или повторите запрос.");
+  return false;
+}
 /* выручка точки за сегодня: продажи минус возвраты, по способам оплаты */
 App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=p.amount;else if(p.method==="debt")r.debt+=p.amount;else r.non+=p.amount})});
@@ -178,6 +180,7 @@ ACT.posConfirmParkDel=(id,button)=>{
 /* F2 — поиск, F4 — отложить чек, F8 — наличные, F9 — карта / СБП */
 document.addEventListener("keydown",e=>{
   if(App.ui.view!=="pos"||!["F2","F4","F8","F9"].includes(e.key)||!$("#scrim").hidden||document.querySelector(".camscrim"))return;
+  if(e.key!=="F2"&&App.posOperationsReady?.()===false)return;
   e.preventDefault();
   if(e.key==="F2"){
     const q=$("#posQ");
@@ -203,7 +206,6 @@ function posTotals(){
   const total=Math.max(0,sub-disc-num(P.tiAmt));
   return{sub,disc,total};
 }
-const posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
 const posScanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M7 9v6m4-6v6m3-6v6m3-6v6"/></svg>';
 
 function posQuickPick(products){
@@ -234,7 +236,7 @@ VIEWS.pos={
     const parkedCount=pilot?0:parked().length;
     const steps=[["catalog","Каталог"],["cart","Чек"+(nPos?" · "+nPos:"")],["pay","Расчёт"]];
     const clientPanel=`<div class="posclient">
-          <div class="pos-customer-search">${posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Поиск клиента",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
+          <div class="pos-customer-search">${App.posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Поиск клиента",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
           ${App.inp("posPhone",P.phone,"tel","Телефон клиента",'data-pos="phone" aria-label="Телефон клиента" autocomplete="off"')}
           <details class="pos-client-more" id="posClientMore"><summary>Добавить клиента <span aria-hidden="true">+</span></summary>
             ${App.fld("posName","Имя",App.inp("posName",P.name,"text","Как обращаться",'data-pos="name" autocomplete="off"'))}
@@ -251,7 +253,7 @@ VIEWS.pos={
       <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
         ${pilot?"":`<div class="pos-panel-head"><h2>Каталог</h2><span>${inStock.length} в наличии</span></div>`}
         <div class="pos-search">
-          <div class="pos-search-field">${posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${pilot?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>
+          ${App.posSearchField(pilot)}
           <button type="button" class="btn pos-custom" data-act="posCustom">+ Своя услуга</button>
           <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI">${posScanIcon}</button>
         </div>
@@ -322,16 +324,7 @@ VIEWS.pos={
   },
   after(){
     const box=$("#plist"), mainSearch=$("#posQ"), listSearch=$("#plQ");
-    App.productPicker("posQ","posPick",{wh:posWh,inStock:false,onPick:(p,u)=>{
-      App.ui.posSearch="";
-      mainSearch.dispatchEvent(new Event("input"));
-      posAdd(p.id,u);
-    }});
-    mainSearch?.addEventListener("input",()=>{App.ui.posSearch=mainSearch.value});
-    mainSearch?.closest(".pos-search-field").addEventListener("focusout",e=>{
-      if(!e.currentTarget.contains(e.relatedTarget))$("#posPick").hidden=true;
-    });
-    mainSearch?.addEventListener("focus",()=>{if(mainSearch.value)mainSearch.dispatchEvent(new Event("input"))});
+    App.bindPosSearch((product,unit)=>posAdd(product.id,unit));
     if(box&&(App.ui.posListOpen||App.posWide())){
       const q=listSearch||mainSearch,body=box.querySelector(".pl-body");
       let grp=App.ui.plGrp||"";
@@ -452,11 +445,13 @@ VIEWS.pos={
   }
 };
 function posAdd(pid,unit){
+  if(!canOperatePos())return;
   const p=App.byId("products",pid),wh=posWh();if(!p)return;
   if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
   if(p.approval==="pending_create")return App.toast("«"+p.name+"» ещё не подтверждён управляющим — продать его нельзя");
   if(p.trackSerial){
     const add=u=>{
+      if(!canOperatePos())return;
       if(posWh()!==wh)return App.toast("Склад изменился. Выберите экземпляр заново");
       if(P.cart.some(i=>i.unitId===u.id))return App.toast("Этот экземпляр уже в чеке");
       if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
@@ -497,6 +492,7 @@ ACT.posCustom=()=>{
 };
 ACT.pcKind=k=>{PC.kind=k;ACT.posCustom()};
 ACT.pcAdd=()=>{
+  if(!canOperatePos())return;
   const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=Math.max(1,Math.round(num(App.val("pcQty"))||1));
   if(!name)return App.toast("Укажите название");
   if(price<0)return App.toast("Цена не может быть отрицательной");
@@ -505,6 +501,7 @@ ACT.pcAdd=()=>{
 };
 ACT.posDel=k=>{P.cart.splice(+k,1);App.schedule()};
 ACT.posQty=v=>{
+  if(!canOperatePos())return;
   const [k,d]=v.split("|"),i=P.cart[+k];if(!i)return;
   const wh=i.productId?posWh():null;
   if(i.productId&&!wh)return App.toast(POS_WAREHOUSE_ERROR);
@@ -533,6 +530,7 @@ ACT.posClearConfirmed=()=>{
   });
 };
 ACT.posQuickService=id=>{
+  if(!canOperatePos())return;
   const svc=App.byId("services",id);
   if(!svc||num(svc.price)<=0)return;
   P.cart.push({line:App.uid("ln"),productId:null,kind:"service",name:svc.name,qty:1,price:num(svc.price),cost:0,disc:0,warranty:0});
@@ -546,10 +544,11 @@ ACT.posStep=(key,trigger)=>{
   if(trigger)$(trigger.closest(".pos-steps")?"#pos-step-"+key:"#pos-panel-"+key)?.focus({preventScroll:true});
 };
 ACT.posCat=id=>{App.ui.posCat=id;App.render()};
-ACT.saleFor=id=>{const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
+ACT.saleFor=id=>{if(!canOperatePos())return;const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
 
 const PAYK=()=>Object.keys(App.PAY).concat(document.getElementById("pay_debt")?["debt"]:[]);
 ACT.posPay=mode=>{
+  if(!canOperatePos())return;
   if(!App.can("sale"))return App.toast("Нет права проводить продажи");
   if(!P.cart.length)return;
   const point=App.point(),wh=posWh(point);
@@ -592,7 +591,7 @@ ACT.posPay=mode=>{
   if(t.total===0)upd();
 };
 ACT.posConfirm=async(_,btn)=>{
-  if(btn.disabled)return;
+  if(btn.disabled||!canOperatePos())return;
   const point=App.point(),wh=posWh(point);
   if(!wh||btn.dataset.point!==point.id||btn.dataset.warehouse!==wh){
     App.closeModal();
@@ -657,6 +656,7 @@ App.saleText=function(s){
 
 /* ---------- смены ---------- */
 ACT.openShiftDlg=()=>{
+  if(!canOperatePos())return;
   if(!App.point())return App.toast("Нет торговой точки");
   if(!App.can("shift"))return App.toast("Нет права открывать смену");
   if(App.openShift())return App.toast("Смена уже открыта");
@@ -666,6 +666,7 @@ ACT.openShiftDlg=()=>{
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk">Открыть</button></div>`);
 };
 ACT.openShiftOk=async(_,btn)=>{
+  if(!canOperatePos())return;
   const p=App.point();if(!p)return App.toast("Выберите точку");if(btn.disabled)return;btn.disabled=true;
   try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:num(App.val("shCash"))});
     await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+money(App.val("shCash")));
@@ -674,6 +675,7 @@ ACT.openShiftOk=async(_,btn)=>{
 };
 ACT.cmNoteQ=v=>{const i=document.getElementById("cmNote");if(i)i.value=v};
 ACT.cashMove=dir=>{
+  if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return App.toast("Смена закрыта");
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
   App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, оплата курьеру…"))}</div>
@@ -681,6 +683,7 @@ ACT.cashMove=dir=>{
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
 };
 ACT.cashMoveOk=async(dir,btn)=>{
+  if(!canOperatePos())return;
   const a=num(App.val("cmSum"));if(a<=0)return App.toast("Укажите сумму");
   const sh=App.openShift();
   if(dir==="out"&&a>App.shiftTotals(sh).expectedCash)return App.toast("В кассе нет столько наличных");
@@ -712,6 +715,7 @@ App.shiftModal=(sh,title)=>App.openModal(App.head(esc(title))+shiftHtml(sh)+`<pr
   <div class="acts"><button class="btn" data-act="printShift" data-id="${esc(sh.id)}">Печать A4</button><button class="btn" data-act="copy">Скопировать текстом</button><button class="btn pri" data-act="close">Готово</button></div>`);
 ACT.xReport=()=>{const sh=App.openShift();if(sh)App.shiftModal(sh,"X-отчёт · смена "+sh.num)};
 ACT.closeShift=()=>{
+  if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return;
   const t=App.shiftTotals(sh);
   App.openModal(App.head("Закрыть смену "+esc(sh.num))+`${shiftHtml(sh)}
@@ -721,6 +725,7 @@ ACT.closeShift=()=>{
   $("#csCash").addEventListener("input",()=>{const d=num(App.val("csCash"))-t.expectedCash;$("#csDiff").textContent=(d>0?"+":"")+money(d)+(Math.abs(d)<1?" · сходится":d>0?" · излишек":" · недостача");$("#csDiff").className="big-n "+(Math.abs(d)<1?"ok":"bad")});
 };
 ACT.closeShiftOk=async(_,btn)=>{
+  if(!canOperatePos())return;
   const sh=App.openShift();const t=App.shiftTotals(sh);
   if(App.val("csCash")==="")return App.toast("Пересчитайте наличные и введите сумму");
   const counted=num(App.val("csCash")),diff=counted-t.expectedCash;

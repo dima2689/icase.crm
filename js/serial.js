@@ -15,8 +15,6 @@ App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return fal
 App.codeLbl=p=>App.isPhone(p)?"IMEI":"S/N";
 App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
 App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(!status||u.status===status)&&(!wh||u.whId===wh));
-App.unitCodes=pid=>S.units.filter(u=>u.productId===pid&&u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
-App.findUnit=code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;return S.units.find(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===c))||null};
 App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!=null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
 App.luhn=s=>{if(!/^\d{15}$/.test(s))return false;let sum=0;for(let i=0;i<15;i++){let d=+s[14-i];if(i%2){d*=2;if(d>9)d-=9}sum+=d}return sum%10===0};
 /* код со сканера → поле: 15 цифр — IMEI, иначе серийный номер */
