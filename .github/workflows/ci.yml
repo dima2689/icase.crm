@@ -183,6 +183,19 @@ jobs:
           bash prisma/rehearse_pilot_copy.sh "$source_name" "$point" "$actor" | python3 -c 'import json,sys; r,v=map(json.loads,sys.stdin); assert r["inventoryMatched"] and not r["rolledBack"] and r["quantity"]==5 and r["financeMatched"] and r["openingCashRub"]==990 and r["nonzeroAdvances"]==0, r; assert v=={"persistedOnCopy":True,"secondConnectionVerified":True,"writeModeEnabled":False},v'
           test "$(docker exec "$source_name" psql -U postgres -d postgres -qAt -c "select count(*) from pg_database where starts_with(datname,'icase_inventory_rehearsal')")" = 0
           test -z "$(docker ps -aq --filter label=icase.rehearsal=inventory)"
+          if bash prisma/rehearse_pilot_copy.sh --site-reserve supabase-db "$point"; then echo "::error::networked source accepted for reserve report"; exit 1; fi
+          if missing=$(bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" "$point" 2>&1); then echo "::error::missing reserve schema read as zero"; exit 1; else test "$?" = 4; fi
+          test "$missing" = "Site reserve report unavailable: verify the restored schema and read-only connection; no zero was verified."
+          docker exec -i "$source_name" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v point="$point" -v seed_orders=false < prisma/tests/rehearsal_site_reserve_fixture.sql
+          bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" "$point" | python3 -c 'import json,sys; r=json.load(sys.stdin)["siteReserve"]; assert r["openOrders"]==r["fromPoint"]==r["reserveStockMismatchedProducts"]==0 and not r["reviewRequired"],r'
+          docker exec -i "$source_name" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v point="$point" -v seed_orders=true < prisma/tests/rehearsal_site_reserve_fixture.sql
+          bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" "$point" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r=={"siteReserve":{"pointFound":True,"reserveConfigured":True,"openOrders":7,"fromPoint":1,"outsidePoint":1,"mixed":1,"unresolved":3,"withoutReserve":1,"legacyPaymentFlagsToVerify":1,"reserveStockMismatchedProducts":2,"serializedReserve":dict.fromkeys(("invalidLinks","missingUnits","duplicateClaims","wrongWarehouse","wrongState","wrongOrderOrProduct","unlinkedUnits"),0),"reviewRequired":True}},r'
+          docker exec -i "$source_name" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 < prisma/tests/rehearsal_site_reserve_serial_fixture.sql
+          bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" "$point" | python3 -c 'import json,sys; r=json.load(sys.stdin)["siteReserve"]; assert r["reserveStockMismatchedProducts"]==0 and r["outsidePoint"]==1 and r["reviewRequired"] and r["serializedReserve"]=={"invalidLinks":0,"missingUnits":1,"duplicateClaims":0,"wrongWarehouse":0,"wrongState":0,"wrongOrderOrProduct":0,"unlinkedUnits":1},r'
+          docker exec "$source_name" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -c "UPDATE public.units SET id='39d70a29-7cf8-4e63-b423-f7fdbccd4faa' WHERE id='30623387-c15a-40d6-b2d8-8bdd1090ca99'"
+          bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" "$point" | python3 -c 'import json,sys; r=json.load(sys.stdin)["siteReserve"]; assert r["reserveStockMismatchedProducts"]==0 and not r["reviewRequired"] and not any(r["serializedReserve"].values()),r'
+          bash prisma/rehearse_pilot_copy.sh --site-reserve "$source_name" 11111111-1111-4111-8111-111111111111 | python3 -c 'import json,sys; r=json.load(sys.stdin)["siteReserve"]; assert not r["pointFound"] and r["fromPoint"] is None and r["reviewRequired"],r'
+
       - name: Повторная выкладка поверх (идемпотентность)
         run: |
           ICASE_VERSION=ci2 tests/ci-run.sh redeploy deploy/deploy.sh --ci
