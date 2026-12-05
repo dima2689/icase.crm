@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   printf >&2 'Usage: %s --check-source <restored-source-container>\n' "$0"
+  printf >&2 '       %s --site-reserve <restored-source-container> <point-uuid>\n' "$0"
   printf >&2 '       %s <restored-source-container> <point-uuid> <actor-uuid>\n' "$0"
 }
 deny_source() { printf >&2 'Rehearsal source refused: %s\n' "$1"; return 3; }
@@ -35,10 +36,22 @@ if [[ $# == 2 && $1 == --check-source ]]; then
   printf '%s\n' 'Offline rehearsal source topology verified; archive scope and freshness are separate checks.'
   exit 0
 fi
+uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+if [[ ${1:-} == --site-reserve ]]; then
+  if [[ $# != 3 || ! $3 =~ $uuid ]]; then usage; exit 2; fi
+  source_container=$(check_source "$2") || exit 3
+  # Only the one aggregate JSON row is emitted. Do not expose SQL diagnostics
+  # from a restored source if its schema is missing, changed or incomplete.
+  if ! docker exec -i "$source_container" psql -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 -v point="$3" \
+    -f - < "$here/check_pilot_site_reserve.sql" 2>/dev/null; then
+    printf >&2 '%s\n' 'Site reserve report unavailable: verify the restored schema and read-only connection; no zero was verified.'
+    exit 4
+  fi
+  exit 0
+fi
 if [[ $# != 3 ]]; then usage; exit 2; fi
 point=$2
 actor=$3
-uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 [[ $point =~ $uuid && $actor =~ $uuid ]] || exit 2
 # Pin the inspected identity, never a name that could be reused after inspection.
 source_container=$(check_source "$1") || exit 3
