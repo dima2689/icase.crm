@@ -88,22 +88,39 @@ for each row execute function public.site_protect_open_reserve();
 -- A later Woo event is not permission to rewrite a basket already reserved
 -- in CRM. Retain the reserve and block confirmation and sale while Woo differs.
 alter table public.site_orders add column woo_review boolean not null default false;
+-- The installation has one independent storefront. Its stable opaque ID is
+-- independent of Woo; never infer or rekey historical rows.
+alter table public.site_orders add column web_external_id text unique
+  check (web_external_id is null or
+    (woo_id is null and web_external_id ~ '^[A-Za-z0-9._:-]{1,80}$'));
 
 -- An order being packed (Woo processing) is not a payment receipt.
 create or replace function site_order_upsert(p jsonb) returns uuid language plpgsql security definer set search_path = public as $$
 declare st settings; o site_orders; v_id uuid; li jsonb; items jsonb := '[]'; r record; need int; take int; w record; fr jsonb; prob text;
         v_phone text; v_cust uuid; v_paid boolean := coalesce(p->'icase_payment_confirmed' = 'true'::jsonb, false); v_wst text := p->>'status'; v_num text; it jsonb; probs text[] := '{}'; u units;
         v_is_woo boolean := coalesce(p->'icase_woo_event' = 'true'::jsonb, false);
-        v_modified timestamptz; observed site_woo_order_observations; v_woo_id bigint := (p->>'id')::bigint;
+        v_modified timestamptz; observed site_woo_order_observations; v_woo_id bigint;
+        v_web_id text := p->>'icase_web_external_id';
         v_changed boolean := false;
         v_terminal boolean := coalesce(v_wst in ('cancelled','refunded','failed','trash'), false);
 begin
-  if coalesce((p->>'id')::bigint,0)<=0 then raise exception 'Нужен ID заказа с сайта'; end if;
-  -- Delivery retries for the same order share a transaction lock before reserving stock.
-  perform pg_advisory_xact_lock(hashtextextended('icase-site-order:'||(p->>'id')::bigint::text,0));
+  if v_web_id is not null then
+    if v_is_woo or v_web_id !~ '^[A-Za-z0-9._:-]{1,80}$' then
+      raise exception 'Некорректный источник или ID заказа сайта' using errcode='22023';
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('icase-web-order:'||v_web_id,0));
+  else
+    v_woo_id := (p->>'id')::bigint;
+    if coalesce(v_woo_id,0)<=0 then raise exception 'Нужен ID заказа с сайта'; end if;
+    perform pg_advisory_xact_lock(hashtextextended('icase-site-order:'||v_woo_id::text,0));
+  end if;
   select * into st from settings where id = 1 for share;
   if not found or not st.site_orders then raise exception 'Приём заказов выключен в CRM'; end if;
-  select * into o from site_orders where woo_id = v_woo_id for update;
+  if v_web_id is not null then
+    select * into o from site_orders where web_external_id = v_web_id for update;
+  else
+    select * into o from site_orders where woo_id = v_woo_id for update;
+  end if;
   if v_is_woo then
     if v_wst = 'checkout-draft' then return o.id; end if;
     v_modified := (p->>'icase_source_modified_at')::timestamptz;
@@ -168,7 +185,8 @@ begin
        where source_wh.id is null or not source_wh.is_active or source_wh.id=st.site_reserve_wh) then
     raise exception 'Для приёма заказов нужны активные склады сайта и отдельный склад резерва' using errcode='23514';
   end if;
-  v_num := 'С-' || coalesce(p->>'number', p->>'id');
+  v_num := case when v_web_id is not null then 'С-В-' || v_web_id
+                else 'С-' || coalesce(p->>'number', p->>'id') end;
   v_phone := right(regexp_replace(coalesce(p#>>'{billing,phone}',''),'\D','','g'),10);
   if length(v_phone) = 10 then
     select id into v_cust from customers where phone = v_phone;
@@ -221,8 +239,8 @@ begin
     items := items || jsonb_build_object('product_id',r.o_product,'unit_id',r.o_unit,'name',li->>'name','sku',li->>'sku','qty',need,
       'price',round(coalesce((li->>'total')::numeric,0)/greatest(need,1),2),'woo_line',li->>'id','from',fr,'problem',prob);
   end loop;
-  insert into site_orders(woo_id,num,woo_status,customer_id,name,phone,email,address,delivery,payment,paid,total,note,items,problems,created_at)
-    values ((p->>'id')::bigint, v_num, v_wst, v_cust,
+  insert into site_orders(woo_id,web_external_id,num,woo_status,customer_id,name,phone,email,address,delivery,payment,paid,total,note,items,problems,created_at)
+    values (v_woo_id, v_web_id, v_num, v_wst, v_cust,
       nullif(trim(concat_ws(' ',p#>>'{billing,first_name}',p#>>'{billing,last_name}')),''), nullif(v_phone,''), nullif(p#>>'{billing,email}',''),
       nullif(trim(concat_ws(', ',nullif(p#>>'{shipping,city}',''),nullif(p#>>'{shipping,address_1}',''),nullif(p#>>'{shipping,address_2}',''))),''),
       (select string_agg(x->>'method_title',', ') from jsonb_array_elements(coalesce(p->'shipping_lines','[]')) x),
