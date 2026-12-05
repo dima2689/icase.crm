@@ -1,9 +1,10 @@
 -- No real order data. Use with rehearsal_source_fixture.sql on a disposable source.
 \if :seed_orders
 \else
+ALTER TABLE public.units ADD COLUMN last_ref text;
 CREATE TABLE public.settings(id int PRIMARY KEY, site_reserve_wh uuid);
 CREATE TABLE public.site_orders(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), status text, items jsonb,
-  paid boolean, private_marker text DEFAULT 'UNEXPORTED-TEST-CONTACT');
+  num text, paid boolean, private_marker text DEFAULT 'UNEXPORTED-TEST-CONTACT');
 INSERT INTO public.warehouses VALUES ('ea88c5c0-ed22-438c-a718-aece5639d98e',NULL,true);
 INSERT INTO public.settings VALUES (1,'ea88c5c0-ed22-438c-a718-aece5639d98e');
 \endif

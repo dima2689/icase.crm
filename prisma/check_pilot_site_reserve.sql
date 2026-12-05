@@ -16,20 +16,41 @@ WITH selected AS (
                     WHEN bool_or(m.point=s.id) THEN 'local' ELSE 'outside' END AS scope
   FROM memberships m CROSS JOIN selected s GROUP BY m.wh
 ), open_orders AS (
-  SELECT id, items, paid FROM public.site_orders WHERE status IN ('new','confirmed')
+  SELECT id, num, items, paid FROM public.site_orders WHERE status IN ('new','confirmed')
 ), lines AS (
-  SELECT o.id, item AS line
+  SELECT o.id, o.num, item AS line
   FROM open_orders o CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(o.items)='array' THEN o.items ELSE '[]'::jsonb END
   ) t(item)
 ), allocations AS (
-  SELECT l.id,
+  SELECT l.id, l.num,
+         r.meta->>'unit' AS allocation_unit, l.line->>'unit_id' AS line_unit,
          CASE WHEN r.meta->>'wh' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (r.meta->>'wh')::uuid END AS wh,
          CASE WHEN l.line->>'product_id' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (l.line->>'product_id')::uuid END AS product,
          CASE WHEN r.meta->>'qty' ~ '^[1-9][0-9]{0,8}$' THEN (r.meta->>'qty')::bigint END AS qty
   FROM lines l CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(l.line->'from')='array' THEN l.line->'from' ELSE '[]'::jsonb END
   ) r(meta)
+), unit_links AS (
+  SELECT a.*, CASE WHEN coalesce(a.allocation_unit,a.line_unit) ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+              THEN coalesce(a.allocation_unit,a.line_unit)::uuid END AS unit_id
+  FROM allocations a LEFT JOIN public.products p ON p.id=a.product
+  WHERE p.track_serial OR a.allocation_unit IS NOT NULL OR a.line_unit IS NOT NULL
+), unit_claims AS (
+  SELECT unit_id, count(*) AS claims, min(product::text)::uuid AS product, min(num) AS num
+  FROM unit_links WHERE unit_id IS NOT NULL GROUP BY unit_id
+), unit_checks AS (
+  SELECT
+    (SELECT count(*) FROM unit_links l WHERE l.unit_id IS NULL OR l.qty IS DISTINCT FROM 1
+      OR (l.allocation_unit IS NOT NULL AND l.line_unit IS NOT NULL AND lower(l.allocation_unit)<>lower(l.line_unit))) AS invalid_links,
+    count(*) FILTER (WHERE u.id IS NULL) AS missing,
+    count(*) FILTER (WHERE l.claims>1) AS duplicate,
+    count(*) FILTER (WHERE u.id IS NOT NULL AND u.warehouse_id IS DISTINCT FROM c.reserve_id) AS wrong_warehouse,
+    count(*) FILTER (WHERE u.id IS NOT NULL AND u.status IS DISTINCT FROM 'reserved') AS wrong_state,
+    count(*) FILTER (WHERE u.id IS NOT NULL AND (u.product_id IS DISTINCT FROM l.product OR u.last_ref IS DISTINCT FROM l.num)) AS wrong_link,
+    (SELECT count(*) FROM public.units x WHERE x.warehouse_id=(SELECT reserve_id FROM config)
+      AND NOT EXISTS (SELECT FROM unit_claims uc WHERE uc.unit_id=x.id)) AS unlinked
+  FROM unit_claims l LEFT JOIN public.units u ON u.id=l.unit_id CROSS JOIN config c
 ), by_order AS (
   SELECT a.id, bool_or(a.qty IS NULL OR a.product IS NULL OR a.wh=c.reserve_id OR i.scope IS NULL OR i.scope='unknown') AS unknown,
          bool_or(i.scope='local') AS local, bool_or(i.scope='outside') AS outside
@@ -75,9 +96,14 @@ SELECT jsonb_build_object(
     'withoutReserve',t.no_reserve,
     'legacyPaymentFlagsToVerify',CASE WHEN c.point_exists THEN t.payment_flags END,
     'reserveStockMismatchedProducts',CASE WHEN c.reserve_id IS NOT NULL THEN m.products END,
+    'serializedReserve',CASE WHEN c.reserve_id IS NOT NULL THEN jsonb_build_object(
+      'invalidLinks',u.invalid_links,'missingUnits',u.missing,'duplicateClaims',u.duplicate,
+      'wrongWarehouse',u.wrong_warehouse,'wrongState',u.wrong_state,'wrongOrderOrProduct',u.wrong_link,
+      'unlinkedUnits',u.unlinked) END,
     'reviewRequired',NOT c.point_exists OR c.reserve_id IS NULL OR t.local+t.mixed+t.unresolved+t.no_reserve+t.payment_flags>0 OR m.products>0
+      OR u.invalid_links+u.missing+u.duplicate+u.wrong_warehouse+u.wrong_state+u.wrong_link+u.unlinked>0
   )
 )
-FROM config c CROSS JOIN totals t CROSS JOIN mismatch m;
+FROM config c CROSS JOIN totals t CROSS JOIN mismatch m CROSS JOIN unit_checks u;
 
 ROLLBACK;
