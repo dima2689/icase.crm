@@ -110,3 +110,21 @@ Deno.test("intake readiness separates CRM prerequisites from webhook delivery an
   check(!intakeReadiness(cfg,{site_warehouses:["source","reserve"],site_reserve_wh:"reserve"},wh).ready_in_crm,"reserve is never a source");
   check(!intakeReadiness({...cfg,api_key:""},{site_warehouses:["source"],site_reserve_wh:"reserve"},wh).ready_in_crm,"key required");
 });
+
+Deno.test("Website identity stays opaque and cannot be injected into Woo events", async () => {
+  await woo({ icase_web_external_id: "700001" });
+  check(seen.at(-1)?.icase_web_external_id === null, "signed Woo event cannot enter website namespace");
+  const send = (id: unknown, fields = {}) => handle(new Request("http://mock/site-api/order", {
+    method: "POST", headers: { "X-Api-Key": key },
+    body: JSON.stringify({ id, number: "700001", customer: { phone: "+79000000011" }, items: [{ sku: "TEST", qty: 1 }], ...fields })
+  }), rpc);
+  for (const bad of [undefined, 0, -1, 1.5, 9007199254740992, [], "x\n", "x".repeat(81)]) {
+    const count = seen.length;
+    check((await send(bad)).status === 400 && seen.length === count, "an unstable website ID must not reach the database");
+  }
+  for (const id of [700001, "0700001", "web:test-A"]) {
+    check((await send(id, { icase_woo_event: true, icase_web_external_id: "forged" })).ok, "valid stable website ID");
+    check(seen.at(-1)?.icase_web_external_id === String(id) && seen.at(-1)?.icase_woo_event === false,
+      "the route controls identity and preserves distinct text IDs");
+  }
+});

@@ -41,11 +41,8 @@ export function normalizeOrder(o: any) {
   const items = (o.items || []).map((i: any, k: number) => ({ id: k + 1, sku: i.sku || "", product_id: 0, quantity: Number(i.qty ?? i.quantity ?? 1),
     total: String(Number(i.price || 0) * Number(i.qty || i.quantity || 1)), name: i.name || i.sku || "Товар" }));
   const total = o.total != null ? Number(o.total) : items.reduce((a: number, i: any) => a + Number(i.total), 0);
-  // id заказа на сайте: число или строка; для строки берём устойчивый числовой хэш
-  let id = Number(o.id);
-  if (!Number.isSafeInteger(id) || id <= 0) { let h = 0; for (const ch of String(o.id || o.number || Date.now())) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740; id = h || Date.now(); }
   return {
-    id, number: String(o.number || o.id || id), status: o.paid === true ? "processing" : (o.status || "pending"),
+    number: o.number ?? o.id, status: o.paid === true ? "processing" : (o.status || "pending"),
     billing: { first_name: first || "", last_name: rest.join(" "), phone: c.phone || "", email: c.email || "" },
     shipping: { city: o.city || "", address_1: o.address || "" }, shipping_lines: o.delivery ? [{ method_title: o.delivery }] : [],
     payment_method_title: o.payment || "", customer_note: o.comment || "", total: String(total), line_items: items,
@@ -171,6 +168,12 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }
     if (!order || (!order.id && !order.number)) return json({ error: "В заказе нет id или number" }, 400);
     if (route === "woo-order" && (!Number.isSafeInteger(Number(order.id)) || Number(order.id) <= 0)) return json({ error: "Нужен ID заказа WooCommerce" },400);
+    // Keep independent site IDs as text. Never cast or hash them into Woo IDs.
+    const webId = route === "order" && (typeof order.id === "string"
+      || (Number.isSafeInteger(order.id) && order.id > 0)) ? String(order.id) : null;
+    if (route === "order" && (!webId || webId.length > 80 || /[^A-Za-z0-9._:-]/.test(webId))) {
+      return json({ error: "Нужен постоянный id заказа сайта (1–80 латинских букв, цифр или ._:-)" }, 400);
+    }
     const confirmedPayment = route === "order" && order.paid === true
       || [order.date_paid_gmt, order.date_paid].some((value) =>
         typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value.trim()) && Number.isFinite(Date.parse(value)));
@@ -196,9 +199,10 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
       ...order,
       icase_payment_confirmed: confirmedPayment,
       icase_woo_event: wooEvent,
+      icase_web_external_id: webId,
       icase_source_modified_at: wooEvent ? wooModifiedAt(order.date_modified_gmt) : null,
     } });
-    const st = id ? await rpc("site_order_public", { p_num: "С-" + (order.number || order.id), p_phone4: String(order.billing?.phone || "") }) : null;
+    const st = id ? await rpc("site_order_public", { p_num: webId ? "С-В-" + webId : "С-" + (order.number || order.id), p_phone4: String(order.billing?.phone || "") }) : null;
     return json({ ok: true, crm_order: id, num: st ? st.num : null, status: st ? st.status : null });
   }
   return json({ error: "Неизвестный адрес. Доступно: GET catalog, product, categories, order-status, repair-status, repair-quote, feed, provider-lookups, provider-catalog, provider-stock; POST order, woo-order, repair-decide" }, 404);
