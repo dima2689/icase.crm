@@ -87,6 +87,44 @@ begin
     raise exception 'CRM-origin cancellation must still notify the site once';
   end if;
 end $$;
+-- Same external digits from Woo and the independent site are two orders.
+do $$
+declare wc_id uuid; web_id uuid;
+        src uuid := 'b4b90127-2624-4dcf-80a6-9761351a21d3';
+        merch uuid := '73a74a44-cd57-465a-9327-d51aae68e588';
+        basket jsonb := '{"id":9999123407,"number":"9999123407","status":"processing","total":"100",
+          "billing":{"phone":"79000001234"},"line_items":[{"id":1,"sku":"CI-PHOTO-001","quantity":1,"total":"100"}]}';
+        wc jsonb := basket || '{"icase_woo_event":true,"icase_source_modified_at":"2026-12-03T11:00:00Z"}';
+        web jsonb := basket || '{"icase_web_external_id":"9999123407","icase_payment_confirmed":true}';
+begin
+  perform set_config('request.jwt.claim.sub',(select id::text from public.staff where role='owner' and is_active limit 1),true);
+  wc_id := public.site_order_upsert(wc);
+  web_id := public.site_order_upsert(web);
+  if wc_id is null or web_id is null or wc_id = web_id
+      or public.site_order_upsert(wc) is distinct from wc_id
+      or public.site_order_upsert(web || '{"number":"changed-label"}') is distinct from web_id then
+    raise exception 'Order identity is not scoped and idempotent';
+  end if;
+  if not exists(select from public.site_orders where id=wc_id and woo_id=9999123407 and web_external_id is null and not paid)
+      or not exists(select from public.site_orders where id=web_id and woo_id is null and web_external_id='9999123407' and paid)
+      or public.site_order_public('С-9999123407','1234')->'paid' is distinct from 'false'::jsonb
+      or public.site_order_public('С-В-9999123407','1234')->'paid' is distinct from 'true'::jsonb
+      or (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 3 then
+    raise exception 'Order source, payment, public status or paired reserves are incorrect';
+  end if;
+  perform public.site_order_cancel(web_id);
+  if (select status from public.site_orders where id=wc_id) is distinct from 'new'
+      or (select status from public.site_orders where id=web_id) is distinct from 'cancelled'
+      or (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 4
+      or exists(select from public.integration_jobs where action='order_status'
+         and payload->>'woo_id'='9999123407') then
+    raise exception 'Cancelling the independent order changed or notified Woo';
+  end if;
+  perform public.site_order_upsert(wc || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:01:00Z"}');
+  if (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 5 then
+    raise exception 'Cancellation failed to release the second reserve';
+  end if;
+end $$;
 -- Bad site configuration must not create orders or stock movements. An
 -- already reserved order can still be cancelled even if a source is archived.
 do $$
@@ -125,43 +163,5 @@ begin
   exception when check_violation then null;
   end;
   update public.settings set site_reserve_wh=src where id=1;
-end $$;
--- Same external digits from Woo and the independent site are two orders.
-do $$
-declare wc_id uuid; web_id uuid;
-        src uuid := 'b4b90127-2624-4dcf-80a6-9761351a21d3';
-        merch uuid := '73a74a44-cd57-465a-9327-d51aae68e588';
-        basket jsonb := '{"id":9999123407,"number":"9999123407","status":"processing","total":"100",
-          "billing":{"phone":"79000001234"},"line_items":[{"id":1,"sku":"CI-PHOTO-001","quantity":1,"total":"100"}]}';
-        wc jsonb := basket || '{"icase_woo_event":true,"icase_source_modified_at":"2026-12-03T11:00:00Z"}';
-        web jsonb := (basket - 'id') || '{"icase_web_external_id":"9999123407","icase_payment_confirmed":true}';
-begin
-  perform set_config('request.jwt.claim.sub',(select id::text from public.staff where role='owner' and is_active limit 1),true);
-  wc_id := public.site_order_upsert(wc);
-  web_id := public.site_order_upsert(web);
-  if wc_id is null or web_id is null or wc_id = web_id
-      or public.site_order_upsert(wc) is distinct from wc_id
-      or public.site_order_upsert(web || '{"number":"changed-label"}') is distinct from web_id then
-    raise exception 'Order identity is not scoped and idempotent';
-  end if;
-  if not exists(select from public.site_orders where id=wc_id and woo_id=9999123407 and web_external_id is null and not paid)
-      or not exists(select from public.site_orders where id=web_id and woo_id is null and web_external_id='9999123407' and paid)
-      or public.site_order_public('С-9999123407','1234')->'paid' is distinct from 'false'::jsonb
-      or public.site_order_public('С-В-9999123407','1234')->'paid' is distinct from 'true'::jsonb
-      or (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 3 then
-    raise exception 'Order source, payment, public status or paired reserves are incorrect';
-  end if;
-  perform public.site_order_cancel(web_id);
-  if (select status from public.site_orders where id=wc_id) is distinct from 'new'
-      or (select status from public.site_orders where id=web_id) is distinct from 'cancelled'
-      or (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 4
-      or exists(select from public.integration_jobs where action='order_status'
-         and payload->>'woo_id'='9999123407') then
-    raise exception 'Cancelling the independent order changed or notified Woo';
-  end if;
-  perform public.site_order_upsert(wc || '{"status":"cancelled","icase_source_modified_at":"2026-12-03T11:01:00Z"}');
-  if (select qty from public.stock where product_id=merch and warehouse_id=src) is distinct from 5 then
-    raise exception 'Cancellation failed to release the second reserve';
-  end if;
 end $$;
 rollback;
