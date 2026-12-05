@@ -18,6 +18,20 @@ const telegram=(id:number,html:string,at=stamp)=>'<div class="tgme_widget_messag
 const wooPrices={price:"13499000",currency_code:"RUB",currency_minor_unit:2};
 
 check(product(title,125_000,true,stamp)?.eligible,"новый смартфон с подтверждённой SIM и цветом");
+const orangeEn=product(title,125_000,true,stamp)!;
+const orangeRu=product("iPhone 17 Pro 256GB Оранжевый (SIM+eSIM) (без RuStore)",100_000,true,stamp)!;
+const esimOrange=product("iPhone 17 Pro 256GB Оранжевый eSIM",110_000,true,stamp)!;
+const genericOrange=product("Samsung Galaxy Z Fold7 1TB Оранжевый",165_000,true,stamp)!;
+check(orangeRu.color===orangeEn.color&&orangeEn.color==="Cosmic Orange (оранжевый)"&&genericOrange.color==="Оранжевый",
+  "алиас относится только к линейке iPhone 17 Pro");
+check(orangeRu.condition==="Без RuStore"&&!orangeRu.eligible,"вариант без RuStore виден, но не влияет на минимум");
+const orangeGroups=combine([{id:"fixture",name:"Тестовый магазин",status:"ok",error:null,checkedAt:stamp,
+  rows:[{...orangeEn,color:"Cosmic Orange"},{...orangeRu,color:"Оранжевый"},esimOrange]}],now);
+const simGroup=orangeGroups.find(v=>v.variant==="SIM+eSIM");
+check(orangeGroups.length===2&&simGroup?.offers.length===2&&
+  simGroup.offers.filter(o=>o.eligible).map(o=>o.price).join(",")==="125000",
+  "старые псевдонимы объединяются, условия одного магазина и версии SIM не теряются");
+
 check(product("iPhone 17 Pro 256GB Белый nanoSIM + eSIM",125_000,true,stamp)?.variant==="SIM+eSIM","nanoSIM не смешивается с eSIM");
 check(product("iPhone 17 Pro 256GB Белый nanoSIM + eSIM",125_000,true,stamp)?.color==="Белый","распознаётся кириллица");
 check(product("Samsung Galaxy Z Fold7 1 ТБ Серый",165_000,true,stamp)?.model==="Samsung Galaxy Z Fold7","нормализуется Galaxy Z Fold");
@@ -31,7 +45,10 @@ const ww=wooRows([
   {id:3,type:"variation",name:"iPhone 17 Pro 256 GB",variation:"Цвет: Cosmic Orange, Версия: SIM+eSIM",prices:wooPrices,is_in_stock:true},
   {id:4,type:"simple",name:title,prices:{...wooPrices,price_range:{minimum:"1"}},is_in_stock:true},
 ],stamp);
-check(ww.length===1&&ww[0].price===134990&&ww[0].eligible,"WooCommerce: только точный вариант в рублях, включая копейки");
+check(ww.length===1&&ww[0].price===134990&&!ww[0].eligible&&ww[0].condition==="Оплата не проверена","WooCommerce: точный вариант в рублях виден, но оплата не подтверждена");
+const oldWoo=combine([{id:"iphoriya",name:"iPhoriya",status:"ok",error:null,checkedAt:stamp,rows:[orangeEn]}],now);
+check(!oldWoo[0].offers[0].eligible&&oldWoo[0].offers[0].condition==="Оплата не проверена",
+  "старый кэш iPhoriya не становится подтверждённой ценой без условий оплаты");
 const woo=await collectSource(SOURCES[0],async(path)=>reply(path.includes("type=variation")?
   JSON.stringify([{id:2,type:"variation",parent:1,name:title,prices:wooPrices,is_in_stock:true}]):JSON.stringify([{id:1,type:"variable",name:title,variations:[{id:2}]}])),stamp);
 check(woo.length===1&&woo[0].variant==="SIM+eSIM","WooCommerce: платформа отдаёт варианты отдельным ответом");

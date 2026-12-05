@@ -58,7 +58,9 @@ export function wooRows(products:WooProduct[],at:string):Offer[]{
     const variant=(p.variation??"").replace(/(?:^|,\s*)[^,:]+:\s*/g," ");
     const offer=product(entities([p.name,variant,ext].filter(Boolean).join(" ")),Number(v.price)/10**v.currency_minor_unit!,
       p.is_in_stock===true&&p.is_on_backorder!==true,at);
-    return offer?[offer]:[];
+    // iPhoriya's public Store API can return the cash price without its
+    // checkout condition. Display it, but do not validate it as the minimum.
+    return offer?[{...offer,eligible:false,condition:offer.condition??"Оплата не проверена"}]:[];
   });
 }
 async function wooList(read:Read,extra:string,variation=false){

@@ -1,6 +1,6 @@
 export type Offer = {
   model:string; memory:string; variant:string; color:string; price:number;
-  inStock:boolean; eligible:boolean; checkedAt:string;
+  inStock:boolean; eligible:boolean; checkedAt:string; condition?:"Без RuStore"|"Оплата не проверена";
 };
 export type ShopOffer = Omit<Offer,"model"|"memory"|"variant"|"color"> & {shop:string; sourceError:boolean};
 export type Variant = {model:string; memory:string; variant:string; color:string; offers:ShopOffer[]};
@@ -46,6 +46,11 @@ const PALETTE: Array<[RegExp,string]>=[
   [/\bred\b|красн/i,"Красный"],
   [/\bgold\b|золот(?:ой|ая|ист)/i,"Золотой"],
 ];
+// The two labels point to the same finish on these models.
+function marketColor(model:string,color:string){
+  return /^iPhone 17 Pro(?: Max)?$/.test(model) && (color==="Оранжевый"||color==="Cosmic Orange")
+    ? "Cosmic Orange (оранжевый)" : color;
+}
 const cap=(s:string)=>s.charAt(0).toUpperCase()+s.slice(1).toLowerCase();
 function simSpec(title:string){
   const s=title.toLowerCase().replace(/ё/g,"е")
@@ -77,22 +82,25 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   const memory=tb?size+"TB":size>=1024?size/1024+"TB":size+"GB";
   const model=i?"iPhone "+(i[1]?i[1]+(i[2]?"e":"")+(i[3]?" "+i[3].split(/\s+/).map(cap).join(" "):""):/^se$/i.test(i[4])?"SE":cap(i[4]))
     :"Samsung Galaxy "+(s![3]?"Z "+cap(s![3])+s![4]:s![1].toUpperCase()+(s![2]?" "+(s![2]==="+"?"Plus":/^fe$/i.test(s![2])?"FE":cap(s![2])):""));
-  const color=PALETTE.find(([r])=>r.test(tail+" "+terms))?.[1]??"Цвет не указан";
+  const color=marketColor(model,PALETTE.find(([r])=>r.test(tail+" "+terms))?.[1]??"Цвет не указан");
   const sim=simSpec(tail+" "+terms);
   const variant=i?(sim||"SIM не указана"):(slash?slash[1]+" ГБ ОЗУ":sim||"");
-  const eligible=confirmed&&stock&&color!=="Цвет не указан"&&(!i||!!sim)&&!CONDITIONS.test(title+" "+terms);
-  return {model,memory,variant,color,price,inStock:stock,eligible,checkedAt};
+  const condition=/без\s+(?:ru[\s-]*store|ру[\s-]*стор)(?![\p{L}\p{N}])/iu.test(title+" "+terms) ? "Без RuStore" : undefined;
+  const eligible=confirmed&&stock&&!condition&&color!=="Цвет не указан"&&(!i||!!sim)&&!CONDITIONS.test(title+" "+terms);
+  return {model,memory,variant,color,price,inStock:stock,eligible,checkedAt,...(condition?{condition}:{})};
 }
 const DAY=86_400_000;
 const usable=(o:ShopOffer,now:number)=>{const a=now-Date.parse(o.checkedAt);return o.inStock&&o.eligible&&a>=0&&a<=DAY;};
 export function combine(sources:SourceState[],now:number):Variant[]{
   const groups=new Map<string,Variant>();
   for(const s of sources)for(const r of s.rows){
-    const {model,memory,variant,color,price,inStock,checkedAt}=r, key=JSON.stringify([model,memory,variant,color]);
+    const {model,memory,variant,price,inStock,checkedAt}=r;
+    const condition=r.condition??(s.id==="iphoriya"?"Оплата не проверена":undefined);
+    const color=marketColor(model,r.color),key=JSON.stringify([model,memory,variant,color]);
     const g=groups.get(key)??{model,memory,variant,color,offers:[]};
     groups.set(key,g);
-    const o={shop:s.name,price,inStock,checkedAt,eligible:s.status==="ok"&&r.eligible,sourceError:s.status==="error"};
-    const old=g.offers.findIndex(x=>x.shop===s.name);
+    const o={shop:s.name,price,inStock,checkedAt,eligible:s.status==="ok"&&r.eligible&&!condition,sourceError:s.status==="error",...(condition?{condition}:{})};
+    const old=g.offers.findIndex(x=>x.shop===s.name&&x.condition===condition);
     if(old<0)g.offers.push(o);
     else if((usable(o,now)&&!usable(g.offers[old],now))||(usable(o,now)===usable(g.offers[old],now)&&o.price<g.offers[old].price))g.offers[old]=o;
   }

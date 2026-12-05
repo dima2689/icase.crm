@@ -8,14 +8,17 @@ const fresh=(stamp,now)=>{
   const age=now-Date.parse(stamp);
   return age>=0&&age<=DAY;
 };
-const usable=(o,now)=>o.inStock&&o.eligible&&fresh(o.checkedAt,now);
+const offerCondition=o=>o.condition==="Без RuStore"?o.condition:
+  o.condition==="Оплата не проверена"||o.shop==="iPhoriya"?"Оплата не проверена":"";
+const usable=(o,now)=>o.inStock&&o.eligible&&!offerCondition(o)&&fresh(o.checkedAt,now);
 const stamp=t=>t?App.dtt(t):"не указано";
 function offerState(o,now){
   if(usable(o,now))return ["Подтверждена","ok"];
   if(o.sourceError)return ["Источник не обновился","warn"];
   if(!fresh(o.checkedAt,now))return ["Устарела или не проверена","warn"];
   if(!o.inStock)return ["Нет в наличии","mute"];
-  return ["Условия не подтверждены","warn"];
+  const condition=offerCondition(o);
+  return [condition?`${condition} · вне минимума`:"Условия не подтверждены","warn"];
 }
 function cards(items,now,snapshotFresh){
   return items.map(item=>{
@@ -24,7 +27,7 @@ function cards(items,now,snapshotFresh){
     const specs=[item.memory,item.variant,item.color].filter(Boolean).join(" · ");
     return `<details class="market-card">
       <summary><span class="market-name"><strong>${esc(item.model)}</strong>${specs?`<small>${esc(specs)}</small>`:""}</span>
-        <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
+        <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>Минимум · ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
       </summary>
       ${item.ourPrice?`<p class="market-ours">Цена iCase в срезе <strong>${esc(rub.format(item.ourPrice))}</strong>${
         best&&snapshotFresh?`<small>${item.ourPrice===best.price?"Совпадает с ценой конкурента":`На ${esc(rub.format(Math.abs(item.ourPrice-best.price)))} ${item.ourPrice>best.price?"дороже":"дешевле"} минимума`}</small>`:""
@@ -32,7 +35,7 @@ function cards(items,now,snapshotFresh){
       <ul class="market-offers" aria-label="Предложения магазинов">${offers.map(o=>{
         const [label,style]=offerState(o,now);
         return `<li><div><strong>${esc(o.shop)}</strong><small>Проверено ${esc(stamp(o.checkedAt))}</small></div>
-          <div class="market-offer-price"><strong>${esc(rub.format(o.price))}</strong><span class="pill ${style}">${label}</span></div></li>`;
+          <div class="market-offer-price"><strong>${esc(rub.format(o.price))}</strong><span class="pill ${style}">${esc(label)}</span></div></li>`;
       }).join("")}</ul>
     </details>`;
   }).join("");
@@ -111,7 +114,7 @@ VIEWS[VIEW]={
     const state=data(),view=results(state,Date.now());
     return `<section class="market-page" aria-label="Розничные цены конкурентов">
       <div class="card market-search-panel">
-      <p class="muted market-intro">Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и версию.</p>
+      <p class="muted market-intro">Розничные цены на новые смартфоны из публичных каталогов и прайсов. Минимум рассчитан по всем источникам. Самовывоз сегодня в Дзержинске не проверяется.</p>
       <form class="market-search" id="marketPriceForm">
         <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
         <input id="marketPriceQuery" type="search" maxlength="100" placeholder="Например, iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
