@@ -77,9 +77,8 @@ App.changeWorkspace=async(w,view)=>{
   App.pickWs(w);
   const url=new URL(location.href);url.searchParams.set("ws",w);url.hash=view;
   history.replaceState(null,"",url);
-  App.ui.view=view;App.menuSet(false);
-  await App.reload(App.COLS);
-  if(seq===switching)App.route();
+  App.ui.view=view;App.menuSet(false);App.route();
+  try{const cols=Array.isArray(App.COLS)?App.COLS:(typeof L!=="undefined"?Object.keys(L):[]);if(cols.length&&typeof App.reload==="function"){await App.reload(cols);if(seq===switching)App.route();}}catch(e){console.warn(e);}
 };
 ACT.wsGo=w=>{
   if(!App.wsAllowed(w))return;

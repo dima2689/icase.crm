@@ -38,7 +38,7 @@ for(const [key,tabs] of [["crm",managementTabs],["inventory",warehouseTabs]]){
       const body=render();
       if(!App.workflowPilot()||App.ws!==key)return body;
       return `<nav class="workflow-actions" aria-label="Разделы рабочего места">${tabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>
-        `<button class="btn" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`).join("")}</nav>${body}`;
+        `<button class="btn${view===id&&(!tab||(id==="analytics"?(App.ui.anTab||"prod")===tab:id==="finance"?(App.ui.finTab||"report")===tab:true))?" pri active":""}" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`).join("")}</nav>${body}`;
     };
   }
 }

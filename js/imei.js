@@ -59,7 +59,7 @@ document.addEventListener("input",e=>{const t=e.target;if(!t||!t.id)return;
 
 /* ---------- настройки → каталог Apple: состояние базы IMEI и проверка кода ---------- */
 let stats=null,statsP=null,probe=null;
-function loadStats(){if(statsP)return;statsP=App.api.rpc("tac_stats",{}).then(r=>{stats=r||{};App.schedule()}).catch(()=>{stats={err:1};App.schedule()})}
+function loadStats(){if(statsP)return;try{statsP=Promise.resolve(App.api.rpc("tac_stats",{})).then(r=>{stats=r&&!r.error?r:{err:1};App.schedule()}).catch(()=>{stats={err:1};App.schedule()})}catch{stats={err:1};statsP=Promise.resolve();App.schedule()}}
 const ct=App.catalogTab;if(ct)App.catalogTab=function(){loadStats();const n=x=>(+x||0).toLocaleString("ru-RU");
   return `<div class="card imeicard"><h3 class="sub-h">База IMEI</h3>
     <p class="muted">IMEI, серийный номер или артикул с коробки (MTUV3ZD/A) определяют модель при приёмке, ремонте, выкупе и trade-in.
