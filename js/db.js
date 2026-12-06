@@ -294,7 +294,7 @@ function subscribe(){
     button.onclick=async()=>{
       if(button.disabled)return;
       button.disabled=true;
-      try{await App.reload(Object.keys(L))}
+      try{await App.reload(Object.keys(L));if(refreshButton&&banner.contains(refreshButton))App.banner("");refreshButton=null;}
       finally{button.disabled=false}
     };
     banner.append(button);refreshButton=button;

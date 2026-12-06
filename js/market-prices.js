@@ -48,7 +48,7 @@ function results(state,now){
   if(state.error)return {status:state.error,html:""};
   if(state.loading)return {status:state.query?"Ищем предложения…":"Проверяем последнее обновление…",html:""};
   const res=state.response;
-  if(!res?.sourceAt)return {status:state.query===null?"":"Цены ещё не собраны. Проверь статус источников или запусти обновление.",html:""};
+  if(!res?.sourceAt)return {status:state.query===null?"":"Цены ещё не собраны. Проверьте статус источников или запустите обновление.",html:""};
   const isFresh=fresh(res.sourceAt,now),items=res.items||[];
   const parts=[`Срез от ${stamp(res.sourceAt)}`];
   if(!isFresh)parts.push("данные устарели");

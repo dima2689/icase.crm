@@ -42,7 +42,7 @@ VIEWS.reports={
       ${cost?`<div class="tile"><span>Валовая прибыль</span><b>${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small></div>`:""}
       <div class="tile"><span>Чеков</span><b>${st.count}</b><small>средний ${money(st.avg)}</small></div>
       <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b>${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
-      <div class="tile"><span>Ремонт</span><b>${st.reps.length}</b><small>закрыто · принято ${accepted}</small></div>
+      <div class="tile"><span>Ремонт</span><b>${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>
       ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b>${money(woSum)}</b><small>по закупке</small></div>`:""}
     </div>
     ${!u.repPoint&&byPoint.length>1?`<section class="card"><div class="card-h"><h2>Выручка по точкам</h2></div>${bars(byPoint.sort((a,b)=>b[1]-a[1]))}</section>`:""}

@@ -183,7 +183,7 @@ const prevRange=(f,t)=>[new Date(+f-(t-f)),f];
 function over(){
   const u=App.ui,[f,t]=range(u.anPer),[pf,ptt]=prevRange(f,t),pt=u.anPoint,c=kpi(f,t,pt),p=kpi(pf,ptt,pt);
   if(!c.checks&&!c.L.length)return emptyPer();
-  const tile=(l,v,d,small)=>`<div class="tile"><span>${l}</span><b>${v}</b><small>${d||""}${small?" "+small:""}</small></div>`;
+  const tile=(l,v,d,small)=>`<div class="tile"><span>${l}</span><b>${v}</b><small>${d||""}${small?(d?" "+small:small.replace(/^·\s*/,"")):""}</small></div>`;
   const days=c.days,byDay=days<=92;
   const lab=[],vals=[],ma=[];
   const prevV=[];

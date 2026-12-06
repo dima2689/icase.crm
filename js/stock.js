@@ -261,7 +261,7 @@ function stockSummary(count,qty,retail,cost){
   const line=`<b>Итого:</b> <span>${count} поз.</span><span>${qty} шт. в наличии</span><span>В рознице <b>${money(retail)}</b></span>`;
   return cost===null?`<div class="stock-summary stock-summary-line">${line}</div>`:`<details id="stockTotals" class="stock-summary"><summary class="stock-summary-line">${line}</summary><div>В закупке <b>${money(cost)}</b></div></details>`;
 }
-function qtyCell(q,p){return `<span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт.</span>`}
+function qtyCell(q,p){if(p&&(p.type==="service"||p.kind==="service"||p.isService||App.catAnc(p.categoryId).some(c=>/услуг/i.test(c?.name||""))))return '<span class="pill mute stock-qty">Услуга</span>';return `<span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт.</span>`}
 /* карточка склада: его товары, поиск и действия */
 /* содержимое склада: итоги, действия, поиск и список товаров (и в карточке, и на странице «Склад») */
 function whBody(id,{noActs=false}={}){
