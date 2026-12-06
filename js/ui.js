@@ -77,7 +77,7 @@ App.render = function(){
   const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;$("#view").dataset.view = App.ui.view || "";
   $("#view").innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
- if (matchMedia("(max-width:768px)").matches) $("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
+ if (matchMedia("(max-width:760px)").matches) $("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
