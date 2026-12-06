@@ -133,11 +133,11 @@ App.autoTasks=async function(force){if(!App.me.role||(!force&&Date.now()-autoAt<
   const md=t0.slice(5),y=t0.slice(0,4);S.customers.filter(c=>c.birthday&&!c.mergedInto&&c.birthday.slice(5)===md).forEach(c=>add(`bd-${c.id}-${y}`,`День рождения: поздравить ${c.name}${num(c.discount)?"":", предложить скидку"}`,{c:c.id,rt:"customer",ri:c.id}));
   if(rows.length)try{await App.api.tasksAuto(rows);await App.reload(["tasks"])}catch(e){console.warn(e)}};
 const autoWhenLoaded=()=>{if(!App.posStartup)App.autoTasks()};
-const tkRow=t=>{const c=t.customerId?App.cust(t.customerId):null,late=t.status==="open"&&t.dueDate&&t.dueDate<today();
+const fmtTask=s=>s?String(s).split(/(https?:\/\/[^\s<>"']+)/g).map((p,i)=>i%2?`<a href="${esc(p)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(p)}</a>`:esc(p.replace(/\bRUB\b/g,"₽"))).join(""):"";const tkRow=t=>{const c=t.customerId?App.cust(t.customerId):null,late=t.status==="open"&&t.dueDate&&t.dueDate<today();
   return `<div class="frow tkrow ${t.status!=="open"?"off":""}"><button class="tkchk" data-act="taskDone" data-id="${t.id}" aria-label="${t.status==="open"?"Выполнено":"Вернуть"}">${t.status==="done"?"✓":""}</button>
-    <button class="cnm" data-act="taskOpen" data-id="${t.id}" style="text-align:left;background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0"><b>${esc(t.title)}</b>
+    <button class="cnm" data-act="taskOpen" data-id="${t.id}" style="text-align:left;background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0"><b>${fmtTask(t.title)}</b>
     <small>${t.dueDate?`<span class="${late?"badc":""}">${late?"просрочено · ":""}${App.dt(t.dueDate)}</span>`:"без срока"}${c?" · "+esc(c.name)+(c.phone?" "+esc(c.phone):""):""}${t.assignee?" · "+esc(App.nameOf(t.assignee)):""}${t.autoKey?' · <span class="muted">авто</span>':""}</small>
-    ${t.note?`<small>${esc(t.note)}</small>`:""}</button></div>`};
+    ${t.note?`<small>${fmtTask(t.note)}</small>`:""}</button></div>`};
 VIEWS.tasks={
   ownSearch:true,
   actions:()=>'<button class="btn" data-act="lostNew">Спрашивали, не было</button><button class="btn" data-act="waitNew">+ Лист ожидания</button><button class="btn pri" data-act="taskNew">+ Задача</button>',
