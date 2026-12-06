@@ -75,8 +75,9 @@ App.render = function(){
   const dirty={};if(lastView===App.ui.view)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
   // раскрытые блоки <details id> остаются раскрытыми: иначе поле внутри теряет фокус на первом же символе
   const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
-  lastView=App.ui.view;
+  lastView=App.ui.view;$("#view").dataset.view = App.ui.view || "";
   $("#view").innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
+ if (matchMedia("(max-width:768px)").matches) $("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
@@ -123,7 +124,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   const m=$("#modal"),scrim=$("#scrim");
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;scrim.hidden=false;App.modalRefresh=refresh;
-  $(".app").inert=true;
+  $(".app").inert=true;document.body.classList.add("modal-open");
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));
   (firstField||stops[0]||m).focus();
@@ -131,7 +132,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
 App.closeModal = ()=>{
   const scrim=$("#scrim"),wasOpen=!scrim.hidden;
   scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
-  $(".app").inert=false;
+  $(".app").inert=false;document.body.classList.remove("modal-open");
   if(wasOpen)restoreModalFocus();
 };
 /* перерисовка окна без потери введённых значений */
