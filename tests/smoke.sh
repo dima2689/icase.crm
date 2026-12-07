@@ -46,6 +46,13 @@ for search in "Товар $lookup_code" "$lookup_code" "SN-$lookup_code"; do
     j "any(r.get('id') == '$lookup_product' and r.get('qty') == 1 and 'cost' not in r for r in d)")
   [[ "$found" == True ]] && ok "ранний поиск находит товар и остаток" || bad "ранний поиск не вернул товар с остатком"
 done
+exact_rpc="$API/rest/v1/rpc/pos_opening_search_exact"
+exact=$(curl -fsS "${H[@]}" "${json[@]}" "$exact_rpc" -d "{\"p_query\":\"sn-$lookup_code\",\"p_point\":\"$point_id\"}" |
+  j "len(d) == 1 and d[0].get('id') == '$lookup_product' and bool(d[0].get('unit_id')) and d[0].get('status') == 'in_stock' and d[0].get('local') is True and d[0].get('price') == 500 and 'cost' not in d[0] and 'qty' not in d[0]")
+[[ "$exact" == True ]] && ok "ранний поиск серийника вернул конкретный экземпляр" || bad "ранний поиск не вернул точный экземпляр"
+aggregate=$(curl -fsS "${H[@]}" "${json[@]}" "$exact_rpc" -d "{\"p_query\":\"$lookup_code\",\"p_point\":\"$point_id\"}" |
+  j "any(r.get('id') == '$lookup_product' and r.get('qty') == 1 and 'unit_id' not in r for r in d)")
+[[ "$aggregate" == True ]] && ok "поиск штрихкода сохранил остаток модели" || bad "поиск штрихкода не вернул остаток модели"
 checkout_args=$(printf '{"p_point":"%s","p":{"p_wh":null}}' "$point_id")
 r=$(curl -sS "${H[@]}" -H "Content-Type: application/json" -d "$checkout_args" "$API/rest/v1/rpc/create_pos_sale")
 [[ $(printf '%s' "$r" | j 'd.get("code") if isinstance(d,dict) else ""') == 23514 ]] &&
@@ -68,6 +75,8 @@ c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" -H "Content-Type: 
 [[ "$c" == 4* ]] && ok "аноним не читает кассовый контекст ($c)" || bad "аноним вызвал кассовый контекст ($c)"
 c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" "${json[@]}" "$lookup_rpc" -d "{\"p_query\":\"$lookup_code\",\"p_point\":\"$point_id\"}")
 [[ "$c" == 4* ]] && ok "аноним не вызывает ранний поиск ($c)" || bad "аноним вызвал ранний поиск ($c)"
+c=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $ANON" "${json[@]}" -d "{\"p_query\":\"$lookup_code\",\"p_point\":\"$point_id\"}" "$exact_rpc")
+[[ "$c" == 4* ]] && ok "аноним не вызывает поиск экземпляра ($c)" || bad "аноним вызвал поиск экземпляра ($c)"
 c=$(curl -s -o /dev/null -w '%{http_code}' "$API/auth/v1/signup" -H "apikey: $ANON" -H "Content-Type: application/json" -d '{"email":"x@y.ru","password":"Passw0rd!x"}')
 echo "  · регистрация: $c (на сервере должна быть выключена)"
 exit $F
