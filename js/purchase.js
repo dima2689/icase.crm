@@ -17,10 +17,10 @@ const base=VIEWS.suppliers.render,baseActs=VIEWS.suppliers.actions;
 VIEWS.suppliers.actions=()=>App.ui.supTab==="po"?(App.can("stock")?'<button class="btn pri" data-act="poNew">+ Заказ поставщику</button>':""):baseActs();
 VIEWS.suppliers.render=function(){
   const n=S.porders.filter(isOpen).length,lt=S.porders.some(late);
-  return `<div class="tabs"><button class="tab ${App.ui.supTab!=="po"?"on":""}" data-act="supTab" data-id="prices">Прайсы</button><button class="tab ${App.ui.supTab==="po"?"on":""}" data-act="supTab" data-id="po">Заказы${n?` <b>${n}</b>`:""}${lt?' <span class="dot bad"></span>':""}</button></div>`
+  return `<div class="tabs"><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab!=="suppliers"?"on":""}" data-act="supTab" data-id="prices">Прайсы</button><button type="button" class="tab ${App.ui.supTab==="po"?"on":""}" data-act="supTab" data-id="po">Заказы${n?` <b>${n}</b>`:""}${lt?' <span class="dot bad"></span>':""}</button><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab==="suppliers"?"on":""}" data-act="supTab" data-id="suppliers">Поставщики${(S.suppliers||[]).length?` (${S.suppliers.length})`:""}</button></div>`
     +(App.ui.supTab==="po"?poList():base.call(this));
 };
-ACT.supTab=k=>{App.ui.supTab=k;if(App.ui.view!=="suppliers")location.hash="suppliers";else App.render()};
+ACT.supTab=k=>{App.ui.supTab=k;if(k==="prices"||k==="suppliers")App.ui.spTab=k;if(App.ui.view!=="suppliers")location.hash="suppliers";else App.render()};
 function poList(){
   const u=App.ui,list=App.sortDesc(S.porders.filter(o=>u.poSt==="all"||(u.poSt==="open"?isOpen(o):o.status===u.poSt)));
   const sumOpen=S.porders.filter(o=>["sent","partial"].includes(o.status)).reduce((a,o)=>a+o.lines.reduce((b,l)=>b+Math.max(0,l.qty-l.received)*l.cost,0),0);
