@@ -37,7 +37,7 @@ for(const [key,tabs] of [["crm",managementTabs],["inventory",warehouseTabs]]){
     v.render=function(){
       const body=render();
       if(!App.workflowPilot()||App.ws!==key)return body;
-      return `<nav class="workflow-actions workflow-segmented" role="tablist" aria-label="Разделы рабочего места">${tabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>{const isActive=view===id&&(!tab||(id==="analytics"?(App.ui.anTab||"prod")===tab:id==="finance"?(App.ui.finTab||"report")===tab:true));return `<button type="button" role="tab" aria-selected="${isActive?"true":"false"}" aria-current="${isActive?"page":"false"}" class="btn workflow-tab${isActive?"  active is-active":""}" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`;}).join("")}</nav>`+body;
+      return `<nav class="workflow-actions workflow-segmented" role="tablist" aria-label="Разделы рабочего места">${tabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>{const isActive=view===id&&(!tab||(id==="analytics"?(tab==="team"?(App.ui.anTab==="team"||App.ui.anTab==="cust"):(App.ui.anTab!=="team"&&App.ui.anTab!=="cust")):true));return `<button type="button" role="tab" aria-selected="${isActive?"true":"false"}" aria-current="${isActive?"page":"false"}" class="btn workflow-tab${isActive?"  active is-active":""}" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`;}).join("")}</nav>`+body;
         };
   }
 }
