@@ -84,7 +84,7 @@ App.render = function(){
   if(V&&V.after)V.after();
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
-App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}const prev=App.ui.view;App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");if(prev!==App.ui.view){const g=$("#gsearch"),r=$("#gresults");if(g)g.value="";if(r)r.hidden=true;if(App.ui.posSearch)App.ui.posSearch="";if(App.ui.helpQ)App.ui.helpQ="";if(App.ui.q)App.ui.q=""}App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
@@ -269,7 +269,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
-App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
+App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ":"Товар / код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;

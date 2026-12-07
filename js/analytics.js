@@ -87,7 +87,7 @@ function chart(o){
   // o: {labels:[], series:[{name, values:[], kind:"line"|"bar"|"dash"|"ghost"}], h, fmt, band:[[lo,hi]...]}
   const nar=window.innerWidth<700,W=nar?380:(o.w||760),H=nar?Math.round((o.h||220)*.85):(o.h||220),pl=54,pr=12,pt=14,pb=28,n=o.labels.length;if(!n)return '<div class="empty">Нет данных</div>';
   const vals=o.series.flatMap(s=>s.values.filter(v=>v!=null)).concat((o.band||[]).flat().filter(v=>v!=null));
-  let max=Math.max(1,...vals),min=Math.min(0,...vals);const step=niceStep((max-min)/4);max=Math.ceil(max/step)*step;min=Math.floor(min/step)*step;
+  let max=Math.max(1,...vals),min=Math.min(0,...vals),step=niceStep((max-min)/4);if(o.intY)step=Math.max(1,Math.ceil(step));max=Math.ceil(max/step)*step;min=Math.floor(min/step)*step;
   const iw=W-pl-pr,ih=H-pt-pb,bw=iw/n,x=i=>pl+bw*i+bw/2,y=v=>pt+ih-(v-min)/(max-min)*ih;
   let g="";for(let v=min;v<=max+1e-9;v+=step)g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" class="cg"/><text x="${pl-6}" y="${y(v)+4}" class="ca" text-anchor="end">${short(v)}</text>`;
   const every=Math.max(1,Math.ceil(n/(nar?Math.min(6,o.maxLabels||6):(o.maxLabels||10))));
@@ -402,7 +402,7 @@ function cust(){
       <div class="segs">${["Чемпионы","Лояльные","Перспективные","Новые","Под угрозой ухода","Ушедшие","Обычные"].filter(k=>segs[k]).map(k=>`<button class="seg-c" data-act="anSeg" data-id="${esc(k)}"><b>${esc(k)}</b><span>${segs[k].n} ${plural(segs[k].n,"клиент","клиента","клиентов")} · ${money(segs[k].sum)}</span><small>${SEG[k]}</small></button>`).join("")||'<div class="empty">Клиентов с телефоном пока нет</div>'}</div></section>
     <div class="fgrid">
       <section class="card"><div class="card-h"><h2>Лучшие покупатели за период</h2></div>${hbars(top.map(([id,a])=>{const cc=App.cust(id)||{};return [cc.name||cc.phone||"Клиент",a.sum,`${a.n} ${plural(a.n,"покупка","покупки","покупок")}${cc.phone?" · "+esc(cc.phone):""}`,["openClient",id]]}))}</section>
-      <section class="card"><div class="card-h"><h2>Новые клиенты по месяцам</h2></div>${chart({labels:ml,series:[{name:"Новых клиентов",values:mv,kind:"bar"}],w:420,h:200,fmt:v=>String(Math.round(v))})}
+      <section class="card"><div class="card-h"><h2>Новые клиенты по месяцам</h2></div>${chart({labels:ml,series:[{name:"Новых клиентов",values:mv,kind:"bar"}],w:420,h:200,fmt:v=>String(Math.round(v)),intY:true})}
         <h3 class="sub-h">Откуда клиенты (выручка)</h3>${hbars(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</section>
     </div>`;
   }
@@ -424,17 +424,18 @@ ACT.anSegCsv=k=>{const rows=[["Имя","Телефон","Покупок","Сум
 /* --- время --- */
 function time(){
   const u=App.ui,[f,t]=range(u.anPer),c=kpi(f,t,u.anPoint);if(!c.sales.length)return emptyPer();
-  const m=Array.from({length:7},()=>Array(14).fill(0)),hr=Array(24).fill(0),wv=Array(7).fill(0),wc=Array(7).fill(0);
+  const sH=c.sales.map(s=>new Date(s.createdAt).getHours()),hMin=sH.length?Math.min(8,...sH):8,hMax=sH.length?Math.max(21,...sH):21,hLen=hMax-hMin+1;const m=Array.from({length:7},()=>Array(hLen).fill(0)),hr=Array(24).fill(0),wv=Array(7).fill(0),wc=Array(7).fill(0);
   for(let d=new Date(f);d<t;d=new Date(+d+DAY))wc[wd(d)]++;
-  c.sales.forEach(s=>{const d=new Date(s.createdAt),h=d.getHours();hr[h]++;if(h>=8&&h<22)m[wd(d)][h-8]++});
+  c.sales.forEach(s=>{const d=new Date(s.createdAt),h=d.getHours();hr[h]++;if(h>=hMin&&h<=hMax)m[wd(d)][h-hMin]++});
   c.L.forEach(l=>wv[wd(l.t)]+=l.rev);
-  const hrs=hr.map((v,i)=>[i,v]).filter(([i])=>i>=8&&i<22);
+  const hrs=hr.map((v,i)=>[i,v]).filter(([i])=>i>=hMin&&i<=hMax);
   const peak=hrs.reduce((a,b)=>b[1]>a[1]?b:a,[0,0]);
+
   return `<div class="fgrid">
       <section class="card"><div class="card-h"><h2>Выручка по дням недели</h2><span class="muted">в среднем за день</span></div>${chart({labels:WD,series:[{name:"Выручка в среднем",values:wv.map((v,i)=>wc[i]?v/wc[i]:0),kind:"bar"}],w:420,h:220})}</section>
-      <section class="card"><div class="card-h"><h2>Чеки по часам</h2><span class="muted">пик — ${peak[0]}:00</span></div>${chart({labels:hrs.map(([i])=>String(i)),series:[{name:"Чеков",values:hrs.map(([,v])=>v),kind:"bar"}],w:420,h:220,fmt:v=>String(Math.round(v)),maxLabels:14})}</section>
+      <section class="card"><div class="card-h"><h2>Чеки по часам</h2><span class="muted">${peak[1]?`пик – ${peak[0]}:00`:"нет чеков"}</span></div>${chart({labels:hrs.map(([i])=>String(i)),series:[{name:"Чеков",values:hrs.map(([,v])=>v),kind:"bar"}],w:420,h:220,fmt:v=>String(Math.round(v)),intY:true,maxLabels:hLen})}</section>
     </div>
-    <section class="card"><div class="card-h"><h2>Когда покупают</h2><span class="muted">число чеков: день недели × час</span></div>${heat(m,WD,Array.from({length:14},(_,i)=>String(i+8)),v=>v+" "+plural(v,"чек","чека","чеков"))}
+    <section class="card"><div class="card-h"><h2>Когда покупают</h2><span class="muted">число чеков: день недели × час</span></div>${heat(m,WD,Array.from({length:hLen},(_,i)=>String(i+hMin)),v=>v+" "+plural(v,"чек","чека","чеков"))}
       <p class="muted">Тёмные клетки — самое загруженное время: в эти часы нужны все продавцы на месте. Светлые — время для приёмки, ценников и обзвона клиентов.</p></section>`;
 }
 
