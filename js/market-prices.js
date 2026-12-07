@@ -58,7 +58,7 @@ function results(state,now){
   return {status:parts.join(" · "),html:cards(items,now,isFresh)};
 }
 function sourceList(sources){
-  if(!sources.length)return '<p class="muted">Статусы появятся после первой попытки сбора.</p>';
+  if(!sources?.length)return `<ul class="market-sources">${["iPhoriya","Upgrade","HiStore","GStore52"].map(n=>`<li><strong>${esc(n)}</strong><span class="pill">Ожидает первого сбора</span><small>Источник подключён</small></li>`).join("")}</ul>`;
   return `<ul class="market-sources">${sources.map(s=>`<li><strong>${esc(s.name)}</strong>
     <span class="pill ${s.status==="ok"?"ok":"warn"}">${s.status==="ok"?"Обновлён":"Ошибка источника"}</span>
     <small>${s.checkedAt?`Последний успешный сбор ${esc(stamp(s.checkedAt))} · предложений ${Number(s.count)||0}`:"Успешного сбора ещё не было"}${s.error?` · ${esc(s.error)}`:""}</small>
@@ -101,7 +101,7 @@ async function refreshMarket(){
     state.refreshMessage=r.busy?"Цены уже собираются или недавно обновлялись.":r.updated?
       `Обновлено источников — ${r.updated}. Не обновилось — ${r.failed}.`:"Источники не обновились. Последние цены сохранены.";
     await search(state.draft.trim().length===1?(state.query||""):state.draft.trim());
-  }catch{state.refreshMessage="Не удалось обновить цены. Попробуй позже.";}
+  }catch(e){const code=e?.code||e?.status||e?.context?.status,msg=String(e?.message||e?.error||e?.context?.statusText||"").trim(),detail=[code&&`код ${code}`,msg].filter(Boolean).join(": ");state.refreshMessage=detail?`Не удалось обновить цены (${detail}). Попробуйте позже.`:"Не удалось обновить цены. Попробуйте позже.";}
   finally{if(state.user===App.me.id){state.refreshing=false;repaint();}}
 }
 TITLES[VIEW]="Цены конкурентов";

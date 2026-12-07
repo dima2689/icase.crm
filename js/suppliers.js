@@ -3,7 +3,7 @@
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.suppliers="Поставщики";
-Object.assign(App.ui,{spQ:"",spSup:"",spSort:"price"});
+Object.assign(App.ui,{spQ:"",spSup:"",spSort:"price",spTab:"prices"});ACT.spTab=id=>{App.ui.spTab=id||"prices";App.render();};
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const norm=s=>String(s||"").toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-я0-9]+/g," ").trim();
 const supName=id=>(App.byId("suppliers",id)||{}).name||"—";
@@ -23,8 +23,8 @@ VIEWS.suppliers={
     const best={};list.forEach(o=>{const k=offerKey(o);if(o.price>0&&(!best[k]||o.price<best[k]))best[k]=o.price});
     const multi={};list.forEach(o=>{const k=offerKey(o);multi[k]=(multi[k]||0)+1});
     list.sort(u.spSort==="name"?(a,b)=>String(a.name).localeCompare(b.name):u.spSort==="supplier"?(a,b)=>supName(a.supplierId).localeCompare(supName(b.supplierId))||a.price-b.price:(a,b)=>(a.price||1e12)-(b.price||1e12));
-    const shown=list.slice(0,300),cur=u.spSup?App.byId("suppliers",u.spSup):null;
-    return `<div class="cfilt"><input id="spQ" type="search" placeholder="Модель, память, цвет" value="${esc(u.spQ)}" data-filter="spQ" aria-label="Поиск по прайсам">
+    const shown=list.slice(0,300),cur=u.spSup?App.byId("suppliers",u.spSup):null,tab=u.spTab==="suppliers"?"suppliers":"prices",tabs=`<div class="tabs" style="margin-bottom:12px"><button type="button" class="tab ${tab==="prices"?"on":""}" data-act="spTab" data-id="prices">Прайсы</button><button type="button" class="tab ${tab==="suppliers"?"on":""}" data-act="spTab" data-id="suppliers">Поставщики (${sups.length})</button></div>`;if(tab==="suppliers"){const rows=sups.filter(s=>!words.length||words.every(w=>norm([s.name,s.contact,s.phone,s.notes,s.note].filter(Boolean).join(" ")).includes(w)));return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Поиск по поставщикам" value="${esc(u.spQ)}" data-filter-key="spQ"></div><section class="card"><table><thead><tr><th>Название</th><th>Контакты / телефон</th><th>Заметки</th><th></th></tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="muted"><small>Позиций в прайсе: ${cnt(s.id)}</small></div></td><td>${esc([s.contact,s.phone].filter(Boolean).join(" · ")||"—")}</td><td>${esc(s.notes||s.note||"—")}</td><td class="acts"><button type="button" class="btn sm" data-act="supForm" data-id="${esc(s.id)}">Открыть</button></td></tr>`).join(""):'<tr><td colspan="4" class="empty">Поставщики не найдены</td></tr>'}</tbody></table></section>`;}
+    return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Модель, память, цвет" value="${esc(u.spQ)}" data-filter="spQ" aria-label="Поиск по прайсам">
       ${App.sel("spSup",[["","Все ("+S.sprices.length+")"],...sups.map(s=>[s.id,s.name+" ("+cnt(s.id)+")"])],u.spSup,'data-filter-sel="spSup" aria-label="Поставщик"')}
       ${App.sel("spSort",[["price","Дешевле"],["name","По названию"],["supplier","По поставщику"]],u.spSort,'data-filter-sel="spSort" aria-label="Сортировка"')}</div>
     ${cur?`<div class="supbar"><span><b>${esc(cur.name)}</b>${[cur.contact,cur.phone].filter(Boolean).length?" · "+esc([cur.contact,cur.phone].filter(Boolean).join(" · ")):""} · ${cnt(cur.id)} позиций${cur.priceUpdatedAt?" · прайс от "+App.dt(cur.priceUpdatedAt):" · прайса нет"}${cur.note?" · "+esc(cur.note):""}</span>
@@ -76,10 +76,10 @@ ACT.spImport=sid=>{
   App.openModal(App.head("Загрузить прайс поставщика")+`
     <div class="form">${App.fld("spS","Поставщик",App.sel("spS",S.suppliers.map(s=>[s.id,s.name]),IMP.sid),"full")}</div>
     <p class="muted">Файл Excel (.xlsx, .xls) или CSV — первая строка с названиями колонок. Или скопируйте строки прямо из таблицы и вставьте ниже.</p>
-    <input type="file" id="spFile" accept=".xlsx,.xls,.csv,.txt" aria-label="Файл прайса поставщика">
+    <div class="acts" style="margin:8px 0"><label class="btn" for="spFile">Выбрать файл</label><span id="spFileName" class="muted">Файл не выбран</span><input type="file" id="spFile" accept=".xlsx,.xls,.csv,.txt" aria-label="Файл прайса поставщика" hidden></div>
     <textarea id="spPaste" aria-label="Строки прайса из таблицы" rows="4" placeholder="…или вставьте сюда строки из Excel / Google Таблиц (Ctrl+V)" style="width:100%;margin-top:8px"></textarea>
     <div id="spMap"></div>`,{wide:true});
-  $("#spFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
+  $("#spFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;const fn=$("#spFileName");if(fn)fn.textContent=f.name;
     try{let rows;
       if(/\.(xlsx|xls)$/i.test(f.name)){const X=await loadXLSX();const wb=X.read(await f.arrayBuffer(),{type:"array"});
         rows=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:""}).map(r=>r.map(c=>String(c)));}

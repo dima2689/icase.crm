@@ -3,7 +3,7 @@ import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
 type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron">; reader?:(source:Source)=>Read;
-  now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void};
+  now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void; budgetMs?:number};
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS",
   "Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-cron-token"};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -30,12 +30,14 @@ function failedJob(d:Depends){
   d.log?.("market refresh: cannot complete job");
   return json({error:"Не удалось сохранить обновление цен"},500);
 }
+const SOURCE_BUDGET_MS=21_000;
+function withBudget<T>(t:Promise<T>,ms:number):Promise<T>{let id:ReturnType<typeof setTimeout>|undefined;return Promise.race([t,new Promise<never>((_,rej)=>{id=setTimeout(()=>rej(new Error("Истёк лимит времени сбора")),ms);})]).finally(()=>{if(id!==undefined)clearTimeout(id);});}
 async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
     const previous=new Map(seeded.map(s=>[s.id,s]));
     const outcomes:SourceState[]=await Promise.all(SOURCES.map(async source=>{
       const checkedAt=new Date(now()).toISOString();
       try{
-        const rows=await collectSource(source,(d.reader??makeRead)(source),checkedAt);
+        const rows=await withBudget(collectSource(source,(d.reader??makeRead)(source),checkedAt),d.budgetMs??SOURCE_BUDGET_MS);
         return {id:source.id,name:source.name,status:"ok",checkedAt,error:null,rows};
       }catch(error){
         const prev=previous.get(source.id);
