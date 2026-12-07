@@ -357,4 +357,3 @@ ACT.fcatSave=(id,btn)=>run(btn,async()=>{const V=App.val;if(!V("ctName"))throw n
   const row={name:V("ctName"),kind:V("ctKind"),in_pnl:App.checked("ctPnl")};if(id)row.is_active=App.checked("ctOn");
   if(id)await App.api.update("fin_categories",id,row);else await App.api.insert("fin_categories",Object.assign(row,{sort:50}));
   await App.reload(["fincats"]);App.closeModal();App.render();App.toast("Сохранено")});
-})();
