@@ -124,7 +124,7 @@ document.addEventListener("change",e=>{
 const filterFields=["cat","avail","track","chan","sort","group","pmin","pmax","arch","appr"];
 const filterGroups=[["brands","Бренды",brandOf],["conds","Состояние",p=>p.condition],["mems","Память",p=>p.memory||"—"],["colors","Цвет",p=>p.color||"—"]];
 const usedFields=["batt","repair","box","never","icloud"];
-ACT.sfFilters=(_,btn)=>{
+document.addEventListener("mousedown",e=>{if(e.target.closest?.('#stockFilterButton,[data-act="sfFilters"]'))e.preventDefault();});ACT.sfFilters=(_,btn)=>{
   const {sf:f,stockWh}=App.ui;
   const select=(key,label,options,value=f[key])=>App.fld("sf_"+key,label,App.sel("sf_"+key,options,value,`name="${key}"`));
   const number=(key,label,value=f[key],max="")=>App.fld("sf_"+key,label,App.inp("sf_"+key,value,"number","",`name="${key}" min="0" ${max}`));
@@ -133,7 +133,7 @@ ACT.sfFilters=(_,btn)=>{
     const values=[...new Set([...facet(S.products,read).map(([v])=>v).filter(Boolean),...f[key]])];
     return values.length?`<details class="stock-filter-group"${f[key].length?" open":""}><summary>${label}</summary><div class="chips">${values.map(v=>check(key,v,f[key].includes(v),v)).join("")}</div></details>`:"";
   }).join("");
-  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form">
+  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" novalidate>
     <div class="form stock-filter-grid">
       ${select("cat","Категория",[["","Все категории"],["__none","Без категории"],...App.catOpts(false)])}
       ${select("wh","Склад",[["","Все склады"],...App.whOpts()],stockWh)}
@@ -151,9 +151,9 @@ ACT.sfFilters=(_,btn)=>{
     <p class="hint bad" id="stockFilterError" role="alert" hidden></p>
     <div class="acts"><button type="button" class="btn" data-act="sfFilterReset">Сбросить</button><button type="submit" class="btn pri">Применить</button></div>
   </form>`,{opener:btn});
-  $("#stockFilters").addEventListener("submit",e=>{
+  $("#stockFilters").addEventListener("keydown",e=>{if((e.target.name==="pmin"||e.target.name==="pmax")&&e.key==="-")e.preventDefault();});$("#stockFilters").addEventListener("submit",e=>{
     e.preventDefault();const fields=new FormData(e.currentTarget),priceFrom=fields.get("pmin"),priceTo=fields.get("pmax");
-    if(priceFrom&&priceTo&&num(priceFrom)>num(priceTo)){const error=$("#stockFilterError");error.textContent="Цена от должна быть не больше цены до";error.hidden=false;return}
+    const form=e.currentTarget,error=$("#stockFilterError");["pmin","pmax"].forEach(k=>form.elements[k]?.removeAttribute("aria-invalid"));error.hidden=true;if((priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)||(priceTo!==""&&priceTo!=null&&num(priceTo)<0)){if(priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)form.elements.pmin?.setAttribute("aria-invalid","true");if(priceTo!==""&&priceTo!=null&&num(priceTo)<0)form.elements.pmax?.setAttribute("aria-invalid","true");error.textContent="Не может быть меньше нуля";error.hidden=false;return}if(priceFrom&&priceTo&&num(priceFrom)>num(priceTo)){form.elements.pmin?.setAttribute("aria-invalid","true");form.elements.pmax?.setAttribute("aria-invalid","true");error.textContent="Цена от должна быть не больше цены до";error.hidden=false;return}
     filterFields.forEach(key=>f[key]=["arch","appr"].includes(key)?fields.has(key):fields.get(key)||"");
     filterGroups.forEach(([key])=>f[key]=fields.getAll(key));
     usedFields.forEach(key=>f.ub[key]=["box","never","icloud"].includes(key)?fields.has(key):fields.get(key)||"");
@@ -432,7 +432,7 @@ VIEWS.docs={
   actions:()=>App.can("stock")?Object.entries(App.DOCT).map(([k,d])=>`<button class="btn ${k==="in"?"pri":""}" data-act="whDoc" data-id="${k}|${esc(App.ui.docWh||App.cashWh()||"")}">+ ${d.one}</button>`).join(""):"",
   render(){
     const u=App.ui,q=u.docQ.toLowerCase();
-    const list=App.sortDesc(S.docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))));
+    const docSort=u.docSortCol||"date",docDir=u.docSortDir||"desc",dirMul=docDir==="asc"?1:-1,docQty=d=>(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0),docSum=d=>(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0),thSort=(id,label,cls="")=>`<th${cls?` class="${cls}"`:""}><button type="button" class="th-sort" data-act="docSort" data-id="${id}">${label}${docSort===id?(docDir==="asc"?" ↑":" ↓"):""}</button></th>`;const list=S.docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
     const moves=App.sortDesc(S.movements,"at").slice(0,40);
     const whAll=App.whs(true);if(!App.byId("warehouses",u.docWh))u.docWh=App.cashWh()||(whAll[0]||{}).id||"";
     const cw=App.byId("warehouses",u.docWh);
@@ -442,12 +442,12 @@ VIEWS.docs={
         return `<button type="button" class="fsh whsum" data-act="whBoxT" aria-expanded="${open}"><span class="ft">Остатки</span><span class="fsum">${qn} шт · ${ps.length} поз. · в рознице ${money(ps.reduce((a,p)=>a+App.qtyIn(p,cw.id)*num(p.price),0))}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>${open?whBody(cw.id,{noActs:true}):""}`})():'<div class="empty">Складов пока нет — создайте первый</div>'}</section>`;
     return `${whBox}<div class="chips"><button class="chip ${!u.docType?"on":""}" data-act="docType" data-id="">Все<b>${S.docs.length}</b></button>${Object.entries(App.DOCT).filter(([k])=>u.docType===k||S.docs.some(x=>x.type===k)).map(([k,d])=>`<button class="chip ${u.docType===k?"on":""}" data-act="docType" data-id="${k}">${d.label}<b>${S.docs.filter(x=>x.type===k).length}</b></button>`).join("")}</div>
     <div class="row-f"><input id="docQ" type="search" placeholder="№, поставщик, товар" value="${esc(u.docQ)}" data-filter="docQ" aria-label="Поиск документа" style="flex:1 1 260px">${App.sel("docStatus",[["","Любой статус"],["draft","Черновики"],["posted","Проведённые"],["cancelled","Отменённые"]],u.docStatus,'data-filter-sel="docStatus" aria-label="Статус"')}</div>
-    <section class="card"><div class="tbl-wrap"><table><thead><tr><th>Документ</th><th>Дата</th><th>Склад</th><th>Основание</th><th class="n">Строк</th><th class="n">Кол-во</th>${App.can("cost")?'<th class="n">Сумма</th>':""}<th>Статус</th></tr></thead><tbody>
+    <section class="card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${App.can("cost")?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}</tr></thead><tbody>
     ${list.map(d=>{const D=App.DOCT[d.type];const qty=(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
       const sum=(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
       return `<tr class="rowlink" data-act="openDoc" data-id="${esc(d.id)}"><td><span class="pill ${D.cls}">${D.one}</span> <b>${esc(d.num)}</b></td><td>${App.dtt(d.createdAt)}<span class="sub">${esc(App.nameOf(d.by))}</span></td>
-      <td>${d.type==="transfer"?esc(App.whName(d.whFrom))+" → "+esc(App.whName(d.whTo)):esc(App.whName(App.docWarehouse(d)))}</td><td>${esc((App.byId("suppliers",d.supplierId)||{}).name||d.reason||d.note||"")}</td>
-      <td class="n">${(d.lines||[]).length}</td><td class="n">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${App.can("cost")?`<td class="n">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td></tr>`}).join("")||'<tr><td colspan="8" class="empty">Документов нет. Начните с прихода товара</td></tr>'}
+      <td>${(()=>{const w=d.type==="transfer"?`${App.whName(d.whFrom)} → ${App.whName(d.whTo)}`:App.whName(App.docWarehouse(d));return `<span class="doc-wh-clamp" title="${esc(w)}">${esc(w)}</span>`})()}</td><td>${esc((App.byId("suppliers",d.supplierId)||{}).name||d.reason||d.note||"")}</td>
+      <td class="n">${(d.lines||[]).length}</td><td class="n">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${App.can("cost")?`<td class="n">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td></tr>`}).join("")||'<tr><td colspan="8" class="empty">${S.docs.length===0?"Документов нет. Начните с прихода товара":'Ничего не найдено — измените фильтры <button type="button" class="btn sm" data-act="docFilterReset">Сбросить фильтры</button>'}</td></tr>'}
     </tbody></table></div></section>
     <section class="card"><div class="card-h"><h2>Последние движения</h2></div><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Товар</th><th>Операция</th><th>Склад</th><th class="n">Кол-во</th><th>Основание</th><th>Кто</th></tr></thead><tbody>
     ${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td>${esc(m.productName)}</td><td>${esc(App.MOVE[m.type]||m.type)}</td><td>${esc(App.whName(m.whId))}</td><td class="n"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td>${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td><td>${esc(App.nameOf(m.by))}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">Движений нет</td></tr>'}
@@ -455,7 +455,7 @@ VIEWS.docs={
   }
 };
 const statusDoc=d=>d.status==="posted"?'<span class="pill ok">проведён</span>':d.status==="cancelled"?'<span class="pill bad">отменён</span>':'<span class="pill mute">черновик</span>';
-ACT.docType=k=>{App.ui.docType=k;App.render()};
+ACT.docType=k=>{App.ui.docType=k;App.render()};ACT.docFilterReset=()=>{App.ui.docType="";App.ui.docStatus="";App.ui.docQ="";App.render()};ACT.docSort=col=>{const cur=App.ui.docSortCol||"date",curDir=App.ui.docSortDir||"desc";if(cur===col)App.ui.docSortDir=curDir==="asc"?"desc":"asc";else{App.ui.docSortCol=col;App.ui.docSortDir=col==="date"?"desc":"asc";}App.render()};
 
 /* ---------- редактор документа ---------- */
 let D=null; // текущий черновик в окне
@@ -492,11 +492,11 @@ function docEditor(editedField){
       return `<tr class="${l.counted===""||l.counted==null?"":diff?"diffrow":""}"><td>${esc(l.name)}${p&&p.serial?'<span class="sub">'+App.codeLbl(p)+" "+esc(p.serial)+"</span>":""}</td><td class="n">${num(l.expected)}</td>
       <td class="n"><input type="number" min="0" id="lc${k}" data-line="${k}" data-lf="counted" value="${l.counted==null?"":esc(l.counted)}" placeholder="?" ${ro?"disabled":""} aria-label="Фактически"></td>
       <td class="n" data-doc-calc>${l.counted===""||l.counted==null?'<span class="muted">не посчитан</span>':diff?`<span class="pill ${diff>0?"ok":"bad"}">${diff>0?"+":""}${diff}</span>`:'<span class="pill">0</span>'}</td>${cost?`<td class="n" data-doc-calc>${money(diff*num(l.cost))}</td>`:""}</tr>`}
-    sumQ+=num(l.qty);sumC+=num(l.qty)*num(l.cost);
+    const qRaw=num(l.qty),cRaw=num(l.cost),qSafe=Math.max(0,qRaw),cSafe=Math.max(0,cRaw),badQty=qRaw<=0,badCost=D.type==="in"&&cRaw<0;sumQ+=qSafe;sumC+=qSafe*cSafe;
     const short=!ro&&D.type!=="in"&&num(l.qty)>have;
-    return `<tr><td data-doc-calc>${esc(l.name)}${short?`<span class="sub bad">на складе только ${have}</span>`:""}</td>${D.type!=="in"?`<td class="n">${have}</td>`:""}
-      <td class="n"><input type="number" min="1" id="lq${k}" data-line="${k}" data-lf="qty" value="${num(l.qty)}" ${ro?"disabled":""} aria-label="Количество"></td>
-      ${cost?`<td class="n">${D.type==="in"?`<input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} aria-label="Закупка">`:money(l.cost)}</td><td class="n" data-doc-calc>${money(num(l.qty)*num(l.cost))}</td>`:""}
+    return `<tr><td data-doc-calc>${esc(l.name)}${short?`<span class="sub bad">на складе только ${have}</span>`:""}${badQty?'<span class="sub bad">Количество должно быть больше нуля</span>':""}${badCost?'<span class="sub bad">Закупка: не может быть меньше нуля</span>':""}</td>${D.type!=="in"?`<td class="n">${have}</td>`:""}
+      <td class="n"><input type="number" min="1" id="lq${k}" data-line="${k}" data-lf="qty" value="${num(l.qty)}" ${ro?"disabled":""} ${badQty?'aria-invalid="true"':""} aria-label="Количество"></td>
+      ${cost?`<td class="n">${D.type==="in"?`<input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} ${badCost?'aria-invalid="true"':""} aria-label="Закупка">`:money(l.cost)}</td><td class="n" data-doc-calc>${money(qSafe*cSafe)}</td>`:""}
       <td class="n">${ro?"":`<button class="btn sm ghost danger" data-act="docDelLine" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button>`}</td></tr>`});
   const totals=inv?`<span>Строк</span><span>${D.lines.length}</span><span>Излишки</span><span>${cost?money(plusC):""}</span><span>Недостача</span><span>${cost?money(minusC):""}</span><span>Итог в шт.</span><span>${sumQ>0?"+":""}${sumQ}</span>`:`<span>Всего, шт.</span><span>${sumQ}</span>${cost?`<span>Сумма</span><span>${money(sumC)}</span>`:""}`;
   if(editedField){
@@ -505,7 +505,7 @@ function docEditor(editedField){
     fragment.innerHTML=rows[+editedField.dataset.line];
     const next=fragment.firstElementChild,cells=next.querySelectorAll("[data-doc-calc]");
     row.className=next.className;
-    row.querySelectorAll("[data-doc-calc]").forEach((cell,i)=>{cell.innerHTML=cells[i].innerHTML});
+    row.querySelectorAll("[data-doc-calc]").forEach((cell,i)=>{cell.innerHTML=cells[i].innerHTML});const nf=editedField.dataset.lf?next.querySelector(`[data-lf="${editedField.dataset.lf}"]`):null;if(nf&&nf.hasAttribute("aria-invalid"))editedField.setAttribute("aria-invalid","true");else editedField.removeAttribute("aria-invalid");
     $("#docTotals").innerHTML=totals;
     return;
   }
@@ -533,7 +533,7 @@ function bindDoc(){
   document.querySelectorAll("#modal [data-d]").forEach(el=>{if(el.tagName==="INPUT")el.addEventListener("input",()=>D[el.dataset.d]=el.value)});
   document.querySelectorAll("#modal [data-line]").forEach(el=>{
     const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="counted"&&el.value===""?"":num(el.value)};
-    el.addEventListener("input",setValue);
+    if(el.type==="number"){el.addEventListener("keydown",e=>{if(e.key==="-"||e.key==="e"||e.key==="E")e.preventDefault()});el.addEventListener("paste",e=>{const t=(e.clipboardData||window.clipboardData).getData("text");if(/^\s*-/.test(t)){e.preventDefault();el.value=t.replace(/^\s*-+/,"");setValue();docEditor(el)}})}el.addEventListener("input",()=>{setValue();docEditor(el)});
     el.addEventListener("change",()=>{setValue();docEditor(el)});
   });
   document.querySelectorAll("#modal [data-uscan]").forEach(el=>el.addEventListener("keydown",e=>{if(e.key!=="Enter")return;e.preventDefault();const v=el.value;el.value="";
@@ -565,9 +565,9 @@ function serialRow(l,k,p,{ro,cost,inv,wh}){
       ${missing.length?`<div class="sub bad" style="margin-top:4px">Не найдены (будут списаны как недостача): ${missing.map(u=>esc(App.unitCode(u))).join(", ")}</div>`:""}</td></tr>`};
   }
   if(D.type==="in"){
-    const n=l.newUnits.length,c=n*num(l.cost);
-    return {q:n,c,html:`<tr><td>${tag}${esc(l.name)}</td><td class="n"><b>${n}</b></td>
-      ${cost?`<td class="n"><input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} aria-label="Закупка"></td><td class="n" data-doc-calc>${money(c)}</td>`:""}
+    const n=l.newUnits.length,badCost=num(l.cost)<0,c=n*Math.max(0,num(l.cost));
+    return {q:n,c,html:`<tr><td data-doc-calc>${tag}${esc(l.name)}${badCost?'<span class="sub bad">Закупка: не может быть меньше нуля</span>':""}</td><td class="n"><b>${n}</b></td>
+      ${cost?`<td class="n"><input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} ${badCost?'aria-invalid="true"':""} aria-label="Закупка"></td><td class="n" data-doc-calc>${money(c)}</td>`:""}
       <td class="n">${ro?"":`<button class="btn sm ghost danger" data-act="docDelLine" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button>`}</td></tr>
       <tr class="subrow"><td colspan="${cost?5:3}">${scan}
       ${n?`<table class="units"><thead><tr><th>${App.codeLbl(p)}</th><th>Состояние</th><th>АКБ, %</th>${App.can("price")?"<th>Цена экз., ₽</th>":""}<th></th></tr></thead><tbody>
@@ -637,10 +637,10 @@ async function persistDraft(){
 function docCheck(){
   if(!D.lines.length)return "Добавьте хотя бы одну строку";
   if(D.type==="transfer"&&D.whFrom===D.whTo)return "Склады отправления и назначения совпадают";
-  for(const l of D.lines){const p=App.byId("products",l.productId);if(!p||!p.trackSerial)continue;
+  for(let i=0;i<D.lines.length;i++){const l=D.lines[i],p=App.byId("products",l.productId),ser=p&&p.trackSerial;if(ser){
     if(D.type==="in"&&!(l.newUnits||[]).length)return "Отсканируйте "+App.codeName(p)+" для «"+p.name+"»";
     if(["transfer","writeoff","supret"].includes(D.type)&&!(l.unitIds||[]).length)return "Отметьте экземпляры ("+App.codeLbl(p)+") для «"+p.name+"»"}
-  if(D.type!=="inventory"&&D.lines.some(l=>{const p=App.byId("products",l.productId);return !(p&&p.trackSerial)&&num(l.qty)<=0}))return "Количество должно быть больше нуля";
+  else if(D.type==="inventory"){if(l.counted!==""&&l.counted!=null&&num(l.counted)<0){const el=document.getElementById("lc"+i);if(el)el.focus();return "Фактическое количество не может быть меньше нуля"}}else if(num(l.qty)<=0){const el=document.getElementById("lq"+i);if(el)el.focus();return "Количество должно быть больше нуля"}if(D.type==="in"&&num(l.cost)<0){const el=document.getElementById("lk"+i);if(el)el.focus();return "Закупка: не может быть меньше нуля"}}
   return "";
 }
 ACT.stockDocSave=async(_,btn)=>{
