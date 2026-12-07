@@ -54,7 +54,7 @@ VIEWS.repairs={
         :`<div class="rlist">${list.map(card).join("")||'<section class="card"><div class="empty">Ремонтов нет. Нажмите «Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
   }
 };
-ACT.repFilter=k=>{App.ui.repFilter=k;if(App.ui.view!=="repairs")location.hash="repairs";else App.render()};
+ACT.repFilter=k=>{App.ui.repFilter=k;if(k!=="active")App.ui.repView="list";if(App.ui.view!=="repairs")location.hash="repairs";else App.render()};
 ACT.repView=k=>{App.ui.repView=k;if(k==="board")App.ui.repFilter="active";App.render()};
 
 /* строка ремонта для коротких списков (сводка, клиент) */
@@ -88,10 +88,10 @@ ACT.newRepair=(arg)=>{
       <div class="fld full"><label for="rLook">Внешний вид</label>${App.inp("rLook","","text","Что видно на корпусе и экране")}${chips("rLook")}</div>
       <div class="fld full"><label for="rKit">Что оставили вместе с устройством</label>${App.inp("rKit","","text","Только устройство")}${chips("rKit")}</div>
       <div class="fld full"><label>Фото <small class="muted">экран, корпус со всех сторон — защита от споров при выдаче</small></label>${App.repIntakePhotos()}</div>`)}
-    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","Оценка или по прайсу"))}
+    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","Оценка или по прайсу",'min="0"'))}
       <div class="fld"><label for="rDue">Срок готовности</label>${App.inp("rDue",dayIso(pre.warrantyOf?3:3),"date")}<div class="qk"><button type="button" class="chip" data-act="repDueQ" data-id="0">Сегодня</button><button type="button" class="chip" data-act="repDueQ" data-id="1">Завтра</button><button type="button" class="chip" data-act="repDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="repDueQ" data-id="7">Неделя</button></div></div>
       ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
-      <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0")}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>${App.shiftNote()}</div>
+      <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>${App.shiftNote()}</div>
       <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays||90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
     </div><datalist id="rDevList">${[...new Set(S.repairs.map(r=>r.device))].slice(0,200).map(d=>`<option value="${esc(d)}">`).join("")}</datalist>
     <div class="acts rin-acts"><span class="rin-sum" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять и распечатать квитанцию</button></div>`,{wide:true});
@@ -102,8 +102,8 @@ ACT.newRepair=(arg)=>{
         ${ds.length?`<div class="qk"><small class="muted">Его устройства:</small>${ds.slice(0,6).map((d,i)=>`<button type="button" class="chip" data-act="inDev" data-id="${i}">${esc(d.name)}${d.code?` <small>…${esc(String(d.code).slice(-4))}</small>`:""}</button>`).join("")}</div>`:""}</div>`;box._ds=ds}
     else{box.innerHTML=App.phoneKey(ph.value).length===10?'<span class="muted">Новый клиент — карточка создастся при приёме</span>':"";box._ds=[]}};
   if(ph){ph.addEventListener("input",who);who()}
-  const sum=()=>{const e=num(App.val("rEst")),p=num(App.val("rPre")),b=$("#rSum");if(b)b.innerHTML=e||p?`${e?"Стоимость <b>"+money(e)+"</b>":""}${p?" · предоплата <b>"+money(p)+"</b>":""}`:""};
-  ["rEst","rPre"].forEach(k=>{const e=document.getElementById(k);if(e)e.addEventListener("input",sum)});
+  const sum=()=>{const e=Math.max(0,num(App.val("rEst"))),p=Math.max(0,num(App.val("rPre"))),b=$("#rSum");if(b)b.innerHTML=e||p?`${e?"Стоимость <b>"+money(e)+"</b>":""}${p?" · предоплата <b>"+money(p)+"</b>":""}`:""};
+  ["rEst","rPre"].forEach(k=>{const e=document.getElementById(k);if(e){e.addEventListener("keydown",ev=>{if(ev.key==="-"||ev.key==="e"||ev.key==="E")ev.preventDefault()});e.addEventListener("input",sum)}});
   if(App.repIntakeBind)App.repIntakeBind();
   if(!pre.warrantyOf){const prev=()=>{const box=$("#rPrev");if(box)box.innerHTML=prevHtml(App.val("rImei"),App.findCustomerByPhone(App.val("rPhone")),App.val("rDevice"))};
     ["rImei","rDevice","rPhone"].forEach(k=>{const e=document.getElementById(k);if(e)e.addEventListener("input",prev)});prev()}
@@ -123,7 +123,7 @@ ACT.inWarranty=id=>{const p=App.val("rProblem");ACT.repWarranty(id);const e=$("#
 ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   const V=App.val,bad=(id,m)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err");setTimeout(()=>e.classList.remove("err"),2500)}throw new Error(m)};
   if(App.phoneKey(V("rPhone")).length!==10)bad("rPhone","Укажите телефон клиента — по нему он узнает статус и получит уведомление");
-  if(!V("rDevice").trim())bad("rDevice","Укажите устройство");if(!V("rProblem").trim())bad("rProblem","Опишите неисправность");
+  if(!V("rDevice").trim())bad("rDevice","Укажите устройство");if(!V("rProblem").trim())bad("rProblem","Опишите неисправность");const est=num(V("rEst")),pre=num(V("rPre"));if(est<0)bad("rEst","Стоимость не может быть меньше нуля");if(pre<0)bad("rPre","Предоплата не может быть меньше нуля");if(pre>est)bad("rPre","Предоплата не может быть больше стоимости");
   const pt=App.point();if(!pt)throw new Error("Выберите точку");
   const cid=await App.api.customer(V("rPhone"),V("rName"),V("rSrc")||"Магазин");
   const id=await App.api.rpc("repair_create",{p:{customer_id:cid,point_id:pt.id,device:V("rDevice"),imei:V("rImei"),problem:V("rProblem"),kit:V("rKit"),appearance:V("rLook"),

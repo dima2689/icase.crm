@@ -39,7 +39,7 @@ ACT.pzTab=k=>{App.ui.pzTab=k;App.render()};
 let PZ=null;
 ACT.pzNew=(cid)=>{const c=typeof cid==="string"?App.cust(cid):null;
   PZ={phone:c?c.phone:"",name:c?c.name:"",mode:"apple",productId:"",family:"iPhone",modelId:"",mem:"",color:"",opts:{},price:"",deposit:"",method:"cash",due:"",note:""};
-  PZ.modelId=(App.models(PZ.family)[0]||{}).id||"";drawNew()};
+  drawNew()};
 function pzModel(){return App.byId("models",PZ.modelId)}
 function pzName(){if(PZ.mode==="search"){const p=App.byId("products",PZ.productId);return p?p.name:""}const m=pzModel();return m?App.catalogName(m,PZ.mem,PZ.color,PZ.opts):""}
 function keep(){[["pzPhone","phone"],["pzName","name"],["pzPrice","price"],["pzDep","deposit"],["pzMethod","method"],["pzDue","due"],["pzNote","note"]].forEach(([id,k])=>{const el=document.getElementById(id);if(el)PZ[k]=el.value})}
@@ -51,7 +51,7 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
     ${App.fld("pzPhone","Телефон клиента",App.inp("pzPhone",PZ.phone,"tel","+7 900 000-00-00",'autocomplete="off"'))}${App.fld("pzName","Имя",App.inp("pzName",PZ.name,"text","Как обращаться"))}
     <div class="fld full"><label>Устройство</label><div class="seg"><button type="button" class="${PZ.mode==="apple"?"on":""}" data-act="pzMode" data-id="apple">Apple по модели</button><button type="button" class="${PZ.mode==="search"?"on":""}" data-act="pzMode" data-id="search">Найти товар</button></div></div>
     ${PZ.mode==="apple"?`<div class="fld full"><div class="chips">${App.FAMILIES.filter(f=>App.models(f).length).map(f=>`<button type="button" class="chip ${PZ.family===f?"on":""}" data-act="pzFamily" data-id="${esc(f)}">${esc(f)}</button>`).join("")}</div></div>
-      ${App.fld("pzModel","Модель",App.sel("pzModel",App.models(PZ.family).map(x=>[x.id,x.name]),PZ.modelId),"full")}
+      ${App.fld("pzModel","Модель",App.sel("pzModel",[["","Выберите модель (например, iPhone 16 Pro 256GB)"],...App.models(PZ.family).map(x=>[x.id,x.name])],PZ.modelId),"full")}
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,PZ.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,PZ.color)}</div></div>`:""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
@@ -64,13 +64,13 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
   if($("#scrim").hidden)App.openModal(html,{wide:true});else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
   const ms=$("#pzModel");if(ms)ms.onchange=()=>{PZ.modelId=ms.value;PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
   if(PZ.mode==="search"&&$("#pzQ2"))App.productPicker("pzQ2","pzBox",{inStock:false,onPick:p=>{PZ.productId=p.id;PZ.price=num(p.price)?String(num(p.price)):"";drawNew()}});
-  const ph=$("#pzPhone");if(ph)ph.onchange=()=>{const c=App.findCustomerByPhone(ph.value),n=$("#pzName");if(c&&n&&!n.value)n.value=c.name||""}}
+  const ph=$("#pzPhone");if(ph)ph.onchange=()=>{const c=App.findCustomerByPhone(ph.value),n=$("#pzName");if(c&&n&&!n.value)n.value=c.name||""};const pr=$("#pzPrice"),dp=$("#pzDep");if(pr)pr.oninput=()=>{PZ.price=pr.value;pr.classList.remove("err")};if(dp)dp.oninput=()=>{PZ.deposit=dp.value;dp.classList.remove("err")}}
 ACT.pzMode=k=>{PZ.mode=k;PZ.price="";drawNew()};
 ACT.pzFamily=f=>{PZ.family=f;PZ.modelId=(App.models(f)[0]||{}).id||"";PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
 ACT.pzSet=v=>{const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);PZ.opts[o]=PZ.opts[o]===val?"":val}else PZ[k]=PZ[k]===val?"":val;PZ.price="";drawNew()};
 ACT.pzSave=(_,btn)=>run(btn,async()=>{keep();
   if(App.phoneKey(PZ.phone).length!==10)throw new Error("Укажите телефон клиента — по нему сообщим о поступлении");
-  let pid=PZ.productId;
+  const bad=(id,msg)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err")}throw new Error(msg)};const price=num(PZ.price),deposit=num(PZ.deposit);if(!(price>0))bad("pzPrice","Укажите цену больше нуля");if(deposit<0)bad("pzDep","Предоплата не может быть меньше нуля");if(deposit>price)bad("pzDep","Предоплата не может быть больше цены");let pid=PZ.productId;
   if(PZ.mode==="apple"){const m=pzModel();if(!m)throw new Error("Выберите модель");
     pid=await App.api.rpc("preorder_catalog_product",{p:{model_id:m.id,memory:PZ.mem||null,color:PZ.color||null,attrs:Object.fromEntries(Object.entries(PZ.opts).filter(([k,v])=>v)),name:pzName(),price:num(PZ.price)}})}
   if(!pid)throw new Error("Выберите устройство");
