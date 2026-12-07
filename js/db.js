@@ -84,7 +84,7 @@ const M={
     deviceWarrantyMonths:r.device_warranty_months,repairWarrantyDays:r.repair_warranty_days,requireShift:r.require_shift,approvals:r.approvals||{},storageDays:r.storage_days,deadDays:r.dead_days,receiptFooter:r.receipt_footer||"",finConfig:r.fin_config||{},loyalty:r.loyalty||{},evotor:r.evotor||{},legalName:r.legal_name||"",ogrnip:r.ogrnip||"",siteUrl:r.site_url||"",reviewUrl:r.review_url||"",receiptAck:r.receipt_ack||"",docConfig:r.doc_config||{},siteSync:!!r.site_sync,siteOrders:!!r.site_orders,siteWarehouses:r.site_warehouses||[],siteNewStatus:r.site_new_status||"draft",siteReserveWh:r.site_reserve_wh||"",siteLastSync:r.site_last_sync||"",siteLastError:r.site_last_error||"",siteFields:r.site_fields||null,siteMode:r.site_mode||"custom",siteHookUrl:r.site_hook_url||"",tagTemplates:Array.isArray(r.tag_templates)?r.tag_templates:[],receive:Object.assign({markup:0,round:10},r.receive||{})}),
   points:r=>({id:r.id,name:r.name,address:r.address||"",phone:r.phone||"",patentNo:r.patent_no||"",evotorStoreId:r.evotor_store_id||"",cashWh:r.cash_wh,serviceWh:r.service_wh,order:r.sort,active:r.is_active}),
   warehouses:r=>({id:r.id,name:r.name,kind:r.kind||"",address:r.address||"",pointId:r.point_id,order:r.sort,active:r.is_active}),
-  categories:r=>({id:r.id,name:r.name,parentId:r.parent_id||"",isDevice:r.is_device,isUsed:!!r.is_used}),
+  categories:r=>({id:r.id,name:/^ак[сc]{2}есуары$/i.test(String(r.name||"").trim())?"Аксессуары":r.name,parentId:r.parent_id||"",isDevice:r.is_device,isUsed:!!r.is_used}),
   suppliers:r=>({id:r.id,name:r.name,inn:r.inn||"",contact:r.contact||"",phone:r.phone||"",note:r.note||"",priceUpdatedAt:r.price_updated_at||""}),
   sprices:r=>({id:r.id,supplierId:r.supplier_id,name:r.name,sku:r.sku||"",brand:r.brand||"",price:num(r.price),stock:r.stock||"",note:r.note||"",productId:r.product_id||"",updatedAt:r.updated_at,
     _s:[r.name,r.sku,r.brand,r.note].join(" ").toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-я0-9]+/g," ")}),
@@ -276,44 +276,9 @@ let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
 App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||[t]));
 
-let channel=null;
-function subscribe(){
-  const previous=channel;
-  channel=null;
-  if(previous)sb.removeChannel(previous);
-  const current=channel=sb.channel("icase-all");
-  let interrupted=false;
-  const banner=document.getElementById("banner");
-  let refreshButton=null;
-  function showSyncWarning(){
-    if(refreshButton&&banner.contains(refreshButton))return;
-    if(banner.textContent.trim())return;
-    App.banner("Связь с обновлениями прервана. ","warn");
-    const button=document.createElement("button");
-    button.type="button";button.className="btn sm";button.textContent="Обновить данные";
-    button.onclick=async()=>{
-      if(button.disabled)return;
-      button.disabled=true;
-      try{await App.reload(Object.keys(L));if(refreshButton&&banner.contains(refreshButton))App.banner("");refreshButton=null;}
-      finally{button.disabled=false}
-    };
-    banner.append(button);refreshButton=button;
-  }
-  current.on("postgres_changes",{event:"*",schema:"public"},p=>{
-    const cols=T[p.table];if(channel===current&&cols)queueReload(cols);
-  }).subscribe(status=>{
-    if(channel!==current)return;
-    if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){
-      interrupted=true;showSyncWarning();
-    }else if(status==="SUBSCRIBED"&&interrupted){
-      interrupted=false;
-      if(refreshButton&&banner.contains(refreshButton))App.banner("");
-      refreshButton=null;
-      // Realtime resumes with new events. Reread records changed during the gap.
-      queueReload(Object.keys(L));
-    }
-  });
-}
+let channel=null,reconnectTimer=null,reconnectAttempt=0,rtInterrupted=false,refreshButton=null;
+function clearReconnect(){if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}}
+function subscribe(keepInterrupted=false){clearReconnect();if(!keepInterrupted){rtInterrupted=false;reconnectAttempt=0}const previous=channel;channel=null;if(previous)sb.removeChannel(previous);if(sb.auth?.getSession&&sb.realtime?.setAuth){sb.auth.getSession().then(({data})=>{if(data?.session?.access_token)sb.realtime.setAuth(data.session.access_token)}).catch(()=>{})}const current=channel=sb.channel("icase-all");const banner=document.getElementById("banner");function showSyncWarning(){if(refreshButton&&banner.contains(refreshButton))return;if(banner.textContent.trim())return;App.banner("Связь с обновлениями прервана. ","warn");const button=document.createElement("button");button.type="button";button.className="btn sm";button.textContent="Обновить данные";button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{await App.reload(Object.keys(L));if(refreshButton&&banner.contains(refreshButton))App.banner("");refreshButton=null;if(channel&&(channel.state==="closed"||channel.state==="errored"))subscribe(false)}finally{button.disabled=false}};banner.append(button);refreshButton=button}function scheduleReconnect(){if(reconnectTimer||channel!==current)return;const delay=Math.min(30000,2000*(2**reconnectAttempt++));reconnectTimer=setTimeout(()=>{reconnectTimer=null;if(channel===current)subscribe(true)},delay);if(reconnectTimer&&typeof reconnectTimer.unref==="function")reconnectTimer.unref()}current.on("postgres_changes",{event:"*",schema:"public"},p=>{const cols=T[p.table];if(channel===current&&cols)queueReload(cols)}).subscribe(status=>{if(channel!==current)return;if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){rtInterrupted=true;showSyncWarning();scheduleReconnect()}else if(status==="SUBSCRIBED"){clearReconnect();reconnectAttempt=0;if(rtInterrupted){rtInterrupted=false;if((refreshButton&&banner.contains(refreshButton))||banner.textContent.trim())App.banner("");refreshButton=null;queueReload(Object.keys(L))}}})}
 
 /* ---------- вход ---------- */
 App.auth = {
@@ -418,14 +383,14 @@ async function readStartupData(subscribeOnce,startupPoints){
 }
 let recovering=false;
 App.start = async function(){
-  sb.auth.onAuthStateChange(ev=>{
+  sb.auth.onAuthStateChange((ev,session)=>{if(session?.access_token&&sb.realtime?.setAuth)sb.realtime.setAuth(session.access_token);
     if(ev==="SIGNED_OUT")location.reload();
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
   try{
     const {data}=await sb.auth.getSession();
     if(recovering)return;
-    if(!data.session){App.showLogin();return}
+    if(!data.session){App.showLogin();return}if(data.session.access_token&&sb.realtime?.setAuth)sb.realtime.setAuth(data.session.access_token);
     await App.enter(data.session.user);
   }catch(e){if(!recovering)throw e}
 };

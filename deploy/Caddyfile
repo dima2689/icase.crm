@@ -51,6 +51,7 @@
 	handle @api {
 		reverse_proxy api-gw:8000 {
 			header_up X-Forwarded-Proto https
+			flush_interval -1
 		}
 	}
 	handle {
