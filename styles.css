@@ -1998,3 +1998,13 @@ tr.diffrow td{background:#f1f5f9 !important;}
 :is(.grid,.fin-grid,.kpi-grid,.two,.kpis)>.card{margin-bottom:0 !important;height:100% !important;display:flex;flex-direction:column;}
 .chk{display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:8px !important;min-height:36px !important;padding:6px 14px !important;line-height:1.2 !important;background:#ffffff !important;border:1px solid #e2e8f0 !important;border-radius:999px !important;color:#0f172a !important;}
 .chk input[type="checkbox"]{flex-shrink:0 !important;margin:0 !important;}
+
+/* Касса: чтение цены не трогает текущий чек */
+.pos-quote-entry{margin:0 0 8px;min-height:44px}
+.pos-quote-search{display:grid;gap:6px;margin:12px 0}
+.pos-quote-search input{width:100%;min-width:0;min-height:44px}
+.pos-quote-results ul{list-style:none;margin:0;padding:0}
+.pos-quote-results li{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.pos-quote-results li div{min-width:0;overflow-wrap:anywhere}
+.pos-quote-results li small{display:block;color:var(--muted);margin-top:3px}
+.pos-quote-results li b{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
