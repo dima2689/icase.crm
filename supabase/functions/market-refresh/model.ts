@@ -10,6 +10,9 @@ const TITLE_IPHONE=/\biphone\s*(?:(\d{1,2})(e)?(?:\s+(pro\s*max|pro|plus|mini|ai
 const TITLE_SAMSUNG=/\b(?:samsung\s+)?galaxy\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)/i;
 const EXCLUDED=/\b(?:refurb(?:ished)?|resale|used|activated|pre[\s-]*order)\b|б\s*\/\s*у|уцен|витрин|восстанов|активирован|trade[\s-]*in|трейд[\s-]*ин|пред[\s-]*заказ|под\s+заказ|оптов[а-яё]*/i;
 const CONDITIONS=/в\s+месяц|\/\s*мес|кредит|рассроч|предоплат|цена\s+от|только\s+за\s+налич|за\s+наличный\s+расч[её]т|старая\s+цена/i;
+const PACK=/при\s+(?:покупке|заказе|оформлении)\s+(?:(?:дополнительно|фирменного|защитного|обязательного)\s+)*(?:комплект[а-яё]*|комбо[\s‑–-]*(?:набор[а-яё]*)?|набор[а-яё]*|аксессуар[а-яё]*|чехла|стекла)|только\s+(?:в\s+комплекте|с\s+(?:комплектом|набором|аксессуарами))|обязательн[а-яё]*\s+(?:комплект[а-яё]*|набор[а-яё]*|покупк[а-яё]*\s+аксессуар[а-яё]*)|(?:при|with)\s+(?:an?\s+)?(?:accessor(?:y|ies)\s+bundle|bundle\s+purchase)/i;
+const NAMED_PACK=/при\s+(?:покупке|заказе)\s+(?:пакета\s+)?i[\s-]?pack|(?:скидк[а-яё]*|цен[а-яё]*)[^.\n]{0,40}\s+(?:только\s+)?с\s+i[\s-]?pack/i;
+export const isBundlePrice=(text:string)=>PACK.test(text)||NAMED_PACK.test(text);
 const PALETTE: Array<[RegExp,string]>=[
   [/space black|ч[её]рный космос|космический ч[её]рный/i,"Space Black"],
   [/space gray|космический серый|серый космос/i,"Space Gray"],
@@ -80,7 +83,8 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   const color=PALETTE.find(([r])=>r.test(tail+" "+terms))?.[1]??"Цвет не указан";
   const sim=simSpec(tail+" "+terms);
   const variant=i?(sim||"SIM не указана"):(slash?slash[1]+" ГБ ОЗУ":sim||"");
-  const eligible=confirmed&&stock&&color!=="Цвет не указан"&&(!i||!!sim)&&!CONDITIONS.test(title+" "+terms);
+  const priceContext=title+" "+terms;
+  const eligible=confirmed&&stock&&color!=="Цвет не указан"&&(!i||!!sim)&&!CONDITIONS.test(priceContext)&&!isBundlePrice(priceContext);
   return {model,memory,variant,color,price,inStock:stock,eligible,checkedAt};
 }
 const DAY=86_400_000;

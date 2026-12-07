@@ -23,6 +23,21 @@ check(product("iPhone 17 Pro 256GB Белый nanoSIM + eSIM",125_000,true,stamp
 check(product("Samsung Galaxy Z Fold7 1 ТБ Серый",165_000,true,stamp)?.model==="Samsung Galaxy Z Fold7","нормализуется Galaxy Z Fold");
 for(const prefix of ["Чехол для ","Б/у ","Предзаказ ","Под заказ "])check(!product(prefix+title,75_000,true,stamp),"не смешивается "+prefix.trim());
 check(product(title,110000,true,stamp,"только за наличные")?.eligible===false,"наличные как условие исключаются из минимума");
+for(const terms of [
+  "Скидка при покупке комплекта аксессуаров",
+  "Цена при покупке комбо-набора: чехол и стекло",
+  "Только с комплектом", "Обязательная покупка аксессуаров",
+  "Скидка на телефон при покупке iPack PRO", "Цена со скидкой только с iPack PRO",
+  "With an accessory bundle",
+]) check(product(title,110000,true,stamp,terms)?.eligible===false,"цена с обязательными допами не участвует: "+terms);
+check(product(title+" — при покупке комплекта аксессуаров",110000,true,stamp)?.eligible===false,
+  "условие в названии тоже исключает цену");
+for(const terms of ["Чехол в подарок", "Кабель в комплекте", "Дополнительный комплект аксессуаров по желанию", "Опционально: iPack PRO за 7 950 ₽"])
+  check(product(title,125000,true,stamp,terms)?.eligible===true,"не исключаем необязательные дополнения: "+terms);
+const bundle=product(title,110000,true,stamp,"при покупке комплекта аксессуаров")!;
+const ordinary=product(title,125000,true,stamp)!;
+const merged=combine([{id:"a",name:"A",status:"ok",checkedAt:stamp,error:null,rows:[bundle,ordinary]}],now);
+check(merged[0].offers[0].price===125000&&merged[0].offers[0].eligible,"акция с комплектом не вытесняет обычную цену магазина");
 check(product("iPhone 17 Pro 256GB Cosmic Orange",100000,true,stamp)?.eligible===false,"неизвестную SIM не угадываем");
 
 const ww=wooRows([
@@ -57,6 +72,8 @@ check(hNew.offer.price===128990&&hNew.offer.eligible,"Hi Store: новая ра�
 
 const tg=telegram(9,"В наличии<br>"+title+" — 123 000 ₽")+telegram(8,"Б/у<br>"+title+" — 78 000 ₽");
 check(telegramPage(tg).get(9)?.[0].eligible===true&&telegramPage(tg).get(8)?.length===0,"GStore52: подтверждённый новый товар, без б/у");
+const tgBundle=telegram(12,"В наличии<br>Цены при покупке комплекта аксессуаров<br>"+title+" — 110 000 ₽");
+check(telegramPage(tgBundle).get(12)?.[0].eligible===false,"условие из заголовка поста применяется к строке прайса");
 const tgOld=telegram(10,"В наличии<br>"+title+" — 110 000 ₽", new Date(now-48*3600000).toISOString());
 const tgRow=telegramPage(tgOld).get(10)![0];
 check(tgRow.checkedAt!==stamp,"Telegram: прочтение страницы не делает старый пост свежим");

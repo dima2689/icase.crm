@@ -1,5 +1,5 @@
 import { parse, content, entities, first, has, walk, type Element } from "./html.ts";
-import { product, type Offer } from "./model.ts";
+import { isBundlePrice, product, type Offer } from "./model.ts";
 
 export const SOURCES = [
   { id: "iphoriya", name: "iPhoriya", origin: "https://iphoriya.ru" },
@@ -209,7 +209,10 @@ export function telegramPage(html:string){
     const checkedAt=new Date(time.attrs.datetime).toISOString();
     if(!checkedAt||Date.now()-Date.parse(checkedAt)>7*86400000){posts.set(id,offers);continue;}
     const allStock=/в наличии/i.test(text)&&!/нет в наличии|под заказ|поставка/i.test(text);
-    const terms=/за наличн|только наличн/i.test(text)?"только за наличные":"";
+    const terms=[
+      /за наличн|только наличн/i.test(text)?"только за наличные":"",
+      isBundlePrice(text)?"только с комплектом":"",
+    ].join(" ");
     let header="";
     for(const raw of text.split("\n")){
       const line=raw.trim(),m=line.match(amount);
