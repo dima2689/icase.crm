@@ -49,31 +49,36 @@ const coSave=()=>{try{localStorage.setItem(CO_KEY,JSON.stringify([...App.ui.catO
 function catCounts(){const base=stockBase("cat"),cnt=new Map();let none=0;
   base.forEach(p=>{if(!p.categoryId||!App.cat(p.categoryId)){none++;return}App.catAnc(p.categoryId).forEach(c=>cnt.set(c.id,(cnt.get(c.id)||0)+1))});return {base,cnt,none}}
 const CAR='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-function catTree(modal){
+function catTreeItems(modal){
   const f=App.ui.sf,{base,cnt,none}=catCounts(),ed=App.can("settings"),edit=ed&&!!App.ui.catEdit,open=App.ui.catOpen,sel=new Set(App.catAnc(f.cat).map(c=>c.id));
   const pick=modal?"sfCatM":"sfCat",q=(App.ui.catQ||"").trim().toLowerCase();
   const tools=c=>edit?`<span class="ctools"><button type="button" data-act="subCatNew" data-id="${esc(c.id)}" title="Подкатегория внутри «${esc(c.name)}»" aria-label="Добавить подкатегорию в «${esc(c.name)}»">+</button><button type="button" data-act="catForm" data-id="${esc(c.id)}" title="Переименовать, переложить, флажки" aria-label="Изменить «${esc(c.name)}»">✎</button><button type="button" data-act="catMergeDlg" data-id="${esc(c.id)}" title="Объединить с другой категорией" aria-label="Объединить «${esc(c.name)}»">⇄</button></span>`:"";
-  const row=(c,lvl,n,kidsBtn)=>`<div class="ctn${f.cat===c.id?" on":""}${n?"":" cz"}" style="--l:${lvl}">${kidsBtn}<button type="button" class="ctl" data-act="${pick}" data-id="${esc(c.id)}"${f.cat===c.id?' aria-current="true"':""}>${esc(c.name)}</button><small>${n||""}</small>${tools(c)}</div>`;
+  const row=(c,lvl,n,kidsBtn)=>`<div class="ctn${f.cat===c.id?" on":""}${n?"":" cz"}" style="--l:${lvl}">${kidsBtn}<button type="button" class="ctl" data-act="${pick}" data-id="${esc(c.id)}" title="${esc(c.name)}"${f.cat===c.id?' aria-current="true"':""}>${esc(c.name)}</button><small>${n||""}</small>${tools(c)}</div>`;
   const node=(c,lvl)=>{const n=cnt.get(c.id)||0;if(!n&&!ed&&!sel.has(c.id))return "";
     const kids=App.catChildren(c.id).filter(k=>ed||cnt.get(k.id)),isOpen=open.has(c.id);
     return `<li>${row(c,lvl,n,kids.length?`<button type="button" class="ctt${isOpen?" open":""}" data-act="catToggle" data-id="${esc(c.id)}" aria-expanded="${isOpen}" aria-label="${isOpen?"Свернуть":"Развернуть"} «${esc(c.name)}»">${CAR}</button>`:'<i class="ctt"></i>')}${kids.length&&isOpen?`<ul>${kids.map(k=>node(k,lvl+1)).join("")}</ul>`:""}</li>`};
-  /* поиск по категориям: плоский список с путём */
   const found=q?S.categories.filter(c=>App.catPath(c.id).toLowerCase().includes(q)&&(ed||cnt.get(c.id))).sort((a,b)=>App.coll(App.catPath(a.id),App.catPath(b.id))):null;
-  const list=found?(found.map(c=>`<li><div class="ctn${f.cat===c.id?" on":""}${cnt.get(c.id)?"":" cz"}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl" data-act="${pick}" data-id="${esc(c.id)}" title="${esc(App.catPath(c.id))}">${esc(c.name)}<span class="cpath">${esc(App.catAnc(c.id).slice(0,-1).map(x=>x.name).join(" / "))}</span></button><small>${cnt.get(c.id)||""}</small>${tools(c)}</div></li>`).join("")||'<li class="muted cnone">Не найдено</li>')
+  return found?(found.map(c=>`<li><div class="ctn${f.cat===c.id?" on":""}${cnt.get(c.id)?"":" cz"}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl" data-act="${pick}" data-id="${esc(c.id)}" title="${esc(App.catPath(c.id))}">${esc(c.name)}<span class="cpath">${esc(App.catAnc(c.id).slice(0,-1).map(x=>x.name).join(" / "))}</span></button><small>${cnt.get(c.id)||""}</small>${tools(c)}</div></li>`).join("")||'<li class="muted cnone">Не найдено</li>')
     :`<li><div class="ctn${!f.cat?" on":""}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl" data-act="${pick}" data-id="">Все товары</button><small>${base.length}</small></div></li>
     ${App.catChildren("").map(c=>node(c,0)).join("")}
     ${none?`<li><div class="ctn${f.cat==="__none"?" on":""}" style="--l:0"><i class="ctt"></i><button type="button" class="ctl warnc" data-act="${pick}" data-id="__none">Без категории</button><small>${none}</small></div></li>`:""}`;
+}
+function refreshCatTree(){
+  const ul=document.getElementById("ctreeList");if(ul)ul.innerHTML=catTreeItems(false);
+  const mg=document.getElementById("ctreeManage");if(mg)mg.innerHTML=catManage();
+}
+function catTree(modal){
+  const ed=App.can("settings"),edit=ed&&!!App.ui.catEdit,open=App.ui.catOpen,list=catTreeItems(modal);
   const gear=`<svg class="ico sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.NAV.find(n=>n[0]==="settings")[2]}</svg>`;
   const head=`<div class="ctree-h">${modal?"":"<b>Категории</b>"}<span class="ctree-actions">${modal&&S.categories.length>1?`<button type="button" class="btn sm ghost" data-act="catAll" data-id="m" title="Раскрыть или свернуть всё">${open.size?"Свернуть":"Раскрыть"}</button>`:""}${ed?`<button type="button" class="btn sm ${edit?"pri":"ghost"}" data-act="catEditToggle" aria-label="${edit?"Готово":"Настроить"}" title="${edit?"Готово":"Настроить категории"}">${edit?"Готово":modal?"Настроить":gear}</button>`:""}</span></div>
     <input type="search" id="catQ${modal?"M":""}" class="catq" placeholder="Найти категорию" value="${esc(App.ui.catQ||"")}" data-catq="1" aria-label="Найти категорию" autocomplete="off">
     ${edit?`<div class="cedit-h"><button type="button" class="btn sm" data-act="catForm">+ Категория верхнего уровня</button><small class="muted">+ — подкатегория, ✎ — переименовать или переложить, ⇄ — объединить</small></div>`:""}`;
   if(modal)return head+`<ul class="ctree-l">${list}</ul>`;
-  return `<aside class="card ctree${edit?" editing":""}" aria-label="Категории">${head}<ul class="ctree-l">${list}</ul>${catManage()}</aside>`}
-function catManage(){const f=App.ui.sf,c=App.cat(f.cat),pick=App.ui.tagPick.size;
-  if(!(App.can("settings")&&c)&&!(App.can("stock")&&pick))return "";
-  return `<div class="ctree-m">${c?`<small class="muted">${esc(App.catPath(c.id))}</small>`:""}<div class="row-f wrap">
-    ${App.can("settings")&&c?`<button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(c.id)}">+ Подкатегория</button><button type="button" class="btn sm ghost" data-act="catForm" data-id="${esc(c.id)}">Изменить</button>`:""}
-    ${App.can("stock")&&pick?`<button type="button" class="btn sm pri" data-act="catMoveDlg">Перенести выбранные (${pick})</button>`:""}</div></div>`}
+  return `<aside class="card ctree${edit?" editing":""}" aria-label="Категории">${head}<ul class="ctree-l" id="ctreeList">${list}</ul><div id="ctreeManage">${catManage()}</div></aside>`}
+function catManage(){const f=App.ui.sf,c=App.cat(f.cat);
+  if(!(App.can("settings")&&c))return "";
+  return `<div class="ctree-m"><small class="muted">${esc(App.catPath(c.id))}</small><div class="row-f wrap">
+    <button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(c.id)}">+ Подкатегория</button><button type="button" class="btn sm ghost" data-act="catForm" data-id="${esc(c.id)}">Изменить</button></div></div>`}
 function stockMode(view){
   return `<div class="seg stock-mode" role="group" aria-label="Отображение каталога">${[["categories","Категории"],["products","Товары"]].map(([id,label])=>`<button type="button" class="${view===id?"on":""}" data-act="sfMode" data-id="${id}" aria-pressed="${view===id}">${label}</button>`).join("")}</div>`;
 }
@@ -107,7 +112,7 @@ function filterButton(label=false){
 }
 function stockToolbar(narrow){
   const {sf:f,stockWh,stockQ}=App.ui;
-  const search=`<input id="stockQ" type="search" placeholder="Название, штрихкод, артикул, IMEI…" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
+  const search=`<input id="stockQ" type="search" placeholder="Название, артикул, ШК, IMEI" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
   if(narrow)return `<div class="stock-toolbar">${stockMode("products")}${search}${filterButton()}</div>`;
   return `<div class="stock-tools">${search}<div class="stock-tools-row">
     ${App.sel("stockQuickWh",[["","Все склады"],...App.whOpts()],stockWh,'data-stock-quick="wh" aria-label="Склад"')}
@@ -166,55 +171,98 @@ ACT.sfFilterReset=()=>{
   Array.from(form.elements).forEach(el=>{if(el.type==="checkbox")el.checked=false;else if(el.name)el.value=defaults[el.name]??defaults.ub[el.name]??""});
   $("#stockFilterError").hidden=true;
 };
+function stockPickBarHtml(){
+  const n=App.ui.tagPick.size;
+  return `<div class="stock-pickbar" id="stockPickBar"${n?"":" hidden"}><b class="stock-pick-cnt" id="stockPickCnt">Выбрано: ${n}</b><span class="row-f"><button type="button" class="btn sm" data-act="tagsFromPick">Ценники (${n})</button>${App.can("stock")?`<button type="button" class="btn sm pri" data-act="catMoveDlg" id="stockMoveBtn">Перенести выбранные (${n})</button>`:""}<button type="button" class="btn sm ghost" data-act="tagPickClear">Снять выбор</button></span></div>`;
+}
+function stockProductsBody(mob){
+  const u=App.ui,f=u.sf,showCost=App.can("cost");
+  const qty=p=>u.stockWh?App.qtyIn(p,u.stockWh):App.qtyTotal(p);
+  const list=stockBase("");
+  const col=App.coll,cmp={name:(a,b)=>col(a.name,b.name),new:(a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")),
+    qty:(a,b)=>qty(b)-qty(a),price_asc:(a,b)=>num(a.price)-num(b.price),price_desc:(a,b)=>num(b.price)-num(a.price),markup:(a,b)=>(num(b.price)-num(b.cost))-(num(a.price)-num(a.cost))}[f.sort]||((a,b)=>0);
+  const pre=f.cat&&f.cat!=="__none"?App.catPath(f.cat):"";
+  const gkey={cat:p=>{const n=App.catName(p);return pre&&n.startsWith(pre+" / ")?n.slice(pre.length+3):n},brand:brandOf,model:p=>p.model||"Без модели",none:()=>""}[f.group]||(()=>"");
+  const gk=new Map(list.map(p=>[p,String(gkey(p))]));
+  list.sort((a,b)=>col(gk.get(a),gk.get(b))||cmp(a,b)||col(a.name,b.name)||String(a.id).localeCompare(String(b.id)));
+  const totCost=list.reduce((a,p)=>a+num(p.cost)*Math.max(0,qty(p)),0),totPrice=list.reduce((a,p)=>a+num(p.price)*Math.max(0,qty(p)),0),totQty=list.reduce((a,p)=>a+Math.max(0,qty(p)),0);
+  const shown=list.slice(0,u.stockLimit||300);App.ui.stockShown=shown.map(p=>p.id);
+  const cols=4+(showCost?2:1);
+  let rows="",g=null;
+  shown.forEach(p=>{const k=gkey(p);
+    if(f.group!=="none"&&k!==g&&mob){g=k;const inG=list.filter(x=>gkey(x)===k);rows+=`<div class="mgrow"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт</span></div>`}
+    if(mob){const q=qty(p);
+      rows+=`<div class="pcard rowlink" data-act="openProduct" data-id="${esc(p.id)}"><input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Ценник" ${App.ui.tagPick.has(p.id)?"checked":""}>
+        <div class="pci"><b>${esc(p.name)}</b><div class="chips">${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
+        <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:""].filter(Boolean).join(" · "))}</span>
+</div>
+        <div class="pcr"><b>${money(p.price)}</b>${qtyCell(q,p)}${showCost&&num(p.cost)>0?`<small>закупка ${money(p.cost)}</small>`:""}</div></div>`;return}
+    if(f.group!=="none"&&k!==g){g=k;const inG=list.filter(x=>gkey(x)===k);
+      rows+=`<tr class="grow"><td colspan="${cols}"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт${showCost?" · "+money(inG.reduce((a,x)=>a+num(x.cost)*Math.max(0,qty(x)),0)):""}</span></td></tr>`}
+    rows+=`<tr class="rowlink" data-act="openProduct" data-id="${esc(p.id)}">
+    <td class="tagsel"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Ценник" ${App.ui.tagPick.has(p.id)?"checked":""}></td>
+    <td class="stock-name-cell"><div class="stock-name-top"><b>${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
+      <span class="sub">${esc([f.group!=="brand"&&p.brand?p.brand:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span></td>
+    <td class="stock-cat-cell"><span class="pill mute" title="${esc(App.catName(p))}">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span></td>
+    <td class="n stock-col-qty">${qtyCell(qty(p),p)}</td>
+    ${showCost?`<td class="n stock-col-cost">${money(p.cost)}</td>`:""}<td class="n stock-col-price"><b>${money(p.price)}</b></td></tr>`});
+  const html=`${mob&&f.cat?stockPath(list.length):""}
+    ${stockSummary(list.length,totQty,totPrice,showCost?totCost:null)}
+    ${mob?`<section class="card mlist"><label class="chk"><input type="checkbox" data-act="tagPickAll" ${shown.length&&shown.every(p=>App.ui.tagPick.has(p.id))?"checked":""}> выбрать все для ценников</label>${rows||`<div class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки»"}</div>`}
+      ${list.length>shown.length?`<div class="acts" style="justify-content:center"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}</section>`:`
+    <section class="card stock-table-card"><div class="tbl-wrap"><table class="stock-table"><thead><tr><th class="tagsel"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все для ценников" ${shown.length&&shown.every(p=>App.ui.tagPick.has(p.id))?"checked":""}></th><th class="stock-name-col">Товар</th><th class="stock-cat-col">Категория</th><th class="n stock-col-qty">Остаток</th>${showCost?'<th class="n stock-col-cost">Закупка</th>':""}<th class="n stock-col-price">Цена</th></tr></thead><tbody>
+    ${rows||`<tr><td colspan="${cols}" class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки» или «Из каталога Apple»"}</td></tr>`}
+    </tbody></table></div>${list.length>shown.length?`<div class="acts" style="justify-content:center;margin-top:10px"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}</section>`}
+    ${stockPickBarHtml()}`;
+  return {count:list.length,html};
+}
+function syncTitleCount(count){
+  const root=$("[data-stock-count]");if(root)root.dataset.stockCount=String(count);
+  const title=$("#title");if(!title)return;
+  let badge=title.querySelector(".stock-title-count");
+  if(!badge){badge=document.createElement("span");badge.className="stock-title-count";title.append(" ",badge)}
+  badge.textContent=String(count);
+}
+App.stockFilterInput=()=>{
+  const body=document.getElementById("stockBody");
+  if(App.ui.view!=="stock"||App.ui.sf.view==="categories"||!body)return App.render();
+  const openTotals=document.getElementById("stockTotals")?.open;
+  const {count,html}=stockProductsBody(isNarrow());
+  body.innerHTML=html;
+  if(openTotals){const d=document.getElementById("stockTotals");if(d)d.open=true}
+  if(App.noBreakPhones)App.noBreakPhones(body);
+  refreshCatTree();
+  syncTitleCount(count);
+};
+App.syncTagPick=()=>{
+  const s=App.ui.tagPick,ids=App.ui.stockShown||[],n=s.size;
+  document.querySelectorAll('#view [data-act="tagPick"]').forEach(cb=>{cb.checked=s.has(cb.dataset.id)});
+  const allCb=$('#view [data-act="tagPickAll"]');
+  if(allCb)allCb.checked=ids.length>0&&ids.every(i=>s.has(i));
+  document.querySelectorAll('#top-acts [data-act="tagsFromPick"]').forEach(b=>{b.textContent=n?"Ценники ("+n+")":"Ценники"});
+  const bar=document.getElementById("stockPickBar");
+  if(bar){
+    bar.hidden=!n;
+    const cnt=document.getElementById("stockPickCnt");if(cnt)cnt.textContent="Выбрано: "+n;
+    const tb=bar.querySelector('[data-act="tagsFromPick"]');if(tb)tb.textContent="Ценники ("+n+")";
+    const mb=document.getElementById("stockMoveBtn");if(mb)mb.textContent="Перенести выбранные ("+n+")";
+  }
+  const mg=document.getElementById("ctreeManage");if(mg)mg.innerHTML=catManage();
+};
+ACT.tagPickClear=()=>{App.ui.tagPick.clear();if(App.ui.view==="stock"&&App.syncTagPick)App.syncTagPick();else App.render()};
 VIEWS.stock={
   ownSearch:true,
-  after(){const count=$("[data-stock-count]")?.dataset.stockCount;if(count==null)return;
-    const badge=document.createElement("span");badge.className="stock-title-count";badge.textContent=count;$("#title").append(" ",badge)},
+  deps:["products","units","categories","warehouses","points","movements","settings"],
+  after(){const count=$("[data-stock-count]")?.dataset.stockCount;if(count!=null)syncTitleCount(count)},
   actions:()=>(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")+`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`+(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")+(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
   render(){
-    const u=App.ui,f=u.sf,showCost=App.can("cost"),mob=isNarrow();
+    const u=App.ui,f=u.sf,mob=isNarrow();
     if(f.cat&&f.cat!=="__none"&&!App.cat(f.cat)){f.cat="";sfSave()}
     if(f.view==="categories"){u.stockShown=[];return stockCategoryView(mob)}
-    const qty=p=>u.stockWh?App.qtyIn(p,u.stockWh):App.qtyTotal(p);
-    const list=stockBase("");
-    const col=App.coll,cmp={name:(a,b)=>col(a.name,b.name),new:(a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")),
-      qty:(a,b)=>qty(b)-qty(a),price_asc:(a,b)=>num(a.price)-num(b.price),price_desc:(a,b)=>num(b.price)-num(a.price),markup:(a,b)=>(num(b.price)-num(b.cost))-(num(a.price)-num(a.cost))}[f.sort]||((a,b)=>0);
-    const pre=f.cat&&f.cat!=="__none"?App.catPath(f.cat):"";
-    const gkey={cat:p=>{const n=App.catName(p);return pre&&n.startsWith(pre+" / ")?n.slice(pre.length+3):n},brand:brandOf,model:p=>p.model||"Без модели",none:()=>""}[f.group]||(()=>"");
-    const gk=new Map(list.map(p=>[p,String(gkey(p))]));
-    list.sort((a,b)=>col(gk.get(a),gk.get(b))||cmp(a,b)||col(a.name,b.name));
-    const totCost=list.reduce((a,p)=>a+num(p.cost)*Math.max(0,qty(p)),0),totPrice=list.reduce((a,p)=>a+num(p.price)*Math.max(0,qty(p)),0),totQty=list.reduce((a,p)=>a+Math.max(0,qty(p)),0);
-    const shown=list.slice(0,u.stockLimit||300);App.ui.stockShown=shown.map(p=>p.id);
-    const cols=4+(showCost?2:1);
-    // строки с группировкой
-    let rows="",g=null;
-    shown.forEach(p=>{const k=gkey(p);
-      if(f.group!=="none"&&k!==g&&mob){g=k;const inG=list.filter(x=>gkey(x)===k);rows+=`<div class="mgrow"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт</span></div>`}
-      if(mob){const q=qty(p);
-        rows+=`<div class="pcard rowlink" data-act="openProduct" data-id="${esc(p.id)}"><input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Ценник" ${App.ui.tagPick.has(p.id)?"checked":""}>
-          <div class="pci"><b>${esc(p.name)}</b><div class="chips">${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
-          <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:""].filter(Boolean).join(" · "))}</span>
-</div>
-          <div class="pcr"><b>${money(p.price)}</b>${qtyCell(q,p)}${showCost&&num(p.cost)>0?`<small>закупка ${money(p.cost)}</small>`:""}</div></div>`;return}
-      if(f.group!=="none"&&k!==g){g=k;const inG=list.filter(x=>gkey(x)===k);
-        rows+=`<tr class="grow"><td colspan="${cols}"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт${showCost?" · "+money(inG.reduce((a,x)=>a+num(x.cost)*Math.max(0,qty(x)),0)):""}</span></td></tr>`}
-      rows+=`<tr class="rowlink" data-act="openProduct" data-id="${esc(p.id)}">
-      <td class="tagsel"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Ценник" ${App.ui.tagPick.has(p.id)?"checked":""}></td>
-      <td><b>${esc(p.name)}</b>${App.apprPill?App.apprPill(p," "):""}${p.condition&&p.condition!=="Новый"?` <span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?' <span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?' <span class="pill info">Сайт</span>':""}${p.onAvito?' <span class="pill info">Авито</span>':""}
-        <span class="sub">${esc([f.group!=="brand"&&p.brand?p.brand:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span></td>
-      <td class="stock-cat-cell"><span class="pill mute" title="${esc(App.catName(p))}">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span></td>
-      <td class="n">${qtyCell(qty(p),p)}</td>
-      ${showCost?`<td class="n">${money(p.cost)}</td>`:""}<td class="n"><b>${money(p.price)}</b></td></tr>`});
-    return `<div class="sgrid stock-products${mob?" nar":""}" data-nodirty data-stock-count="${list.length}">${mob?"":catTree()}<div class="smain">
+    const {count,html}=stockProductsBody(mob);
+    return `<div class="sgrid stock-products${mob?" nar":""}" data-nodirty data-stock-count="${count}">${mob?"":catTree()}<div class="smain">
       ${stockToolbar(mob)}
-      ${mob&&f.cat?stockPath(list.length):""}
-      ${App.can("stock")&&u.tagPick.size?`<div class="stock-modebar"><button type="button" class="btn sm" data-act="catMoveDlg">Перенести выбранные (${u.tagPick.size})</button></div>`:""}
-      ${stockSummary(list.length,totQty,totPrice,showCost?totCost:null)}
-      ${mob?`<section class="card mlist"><label class="chk"><input type="checkbox" data-act="tagPickAll" ${shown.length&&shown.every(p=>App.ui.tagPick.has(p.id))?"checked":""}> выбрать все для ценников</label>${rows||`<div class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки»"}</div>`}
-        ${list.length>shown.length?`<div class="acts" style="justify-content:center"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}</section>`:`
-      <section class="card stock-table-card"><div class="tbl-wrap"><table class="stock-table"><thead><tr><th class="tagsel"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все для ценников" ${shown.length&&shown.every(p=>App.ui.tagPick.has(p.id))?"checked":""}></th><th>Товар</th><th>Категория</th><th class="n">Остаток</th>${showCost?'<th class="n">Закупка</th>':""}<th class="n">Цена</th></tr></thead><tbody>
-      ${rows||`<tr><td colspan="${cols}" class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки» или «Из каталога Apple»"}</td></tr>`}
-      </tbody></table></div>${list.length>shown.length?`<div class="acts" style="justify-content:center;margin-top:10px"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}</section>`}
+      <div class="stock-body" id="stockBody">${html}</div>
     </div></div>`;
   }
 };
@@ -223,7 +271,7 @@ ACT.sfMode=id=>{
   App.ui.sf.view=id;sfSave();App.render();$(`.stock-mode [data-id="${id}"]`)?.focus({preventScroll:true});
 };
 ACT.sfCat=(id,btn)=>{App.ui.sf.cat=id;App.catAnc(id).forEach(c=>App.ui.catOpen.add(c.id));coSave();App.ui.stockLimit=0;sfSave();App.render();if(btn?.matches(".stock-folder"))$("#stockFolderHeading")?.focus({preventScroll:true})};
-ACT.catToggle=id=>{const o=App.ui.catOpen;o.has(id)?o.delete(id):o.add(id);coSave();App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()};
+ACT.catToggle=id=>{const o=App.ui.catOpen;o.has(id)?o.delete(id):o.add(id);coSave();if(App.ui.view==="stock"&&$("#ctreeList")&&$("#scrim").hidden){refreshCatTree();return}App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()};
 ACT.catAll=m=>{const o=App.ui.catOpen;if(o.size)o.clear();else S.categories.forEach(c=>{if(App.catChildren(c.id).length)o.add(c.id)});coSave();App.render();if(m&&App.modalRefresh)App.modalRefresh()};
 ACT.catEditToggle=()=>{App.ui.catEdit=!App.ui.catEdit;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()};
 /* всё дерево в окне — для узкого экрана и телефона */
@@ -233,7 +281,7 @@ ACT.catTreeDlg=()=>{const draw=()=>{const box=$("#modal");const q=document.activ
   App.openModal("",{refresh:draw});draw()};
 ACT.sfCatM=id=>{App.closeModal();ACT.sfCat(id)};
 /* поиск по категориям */
-document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||!t.dataset.catq)return;App.ui.catQ=t.value;if(t.id==="catQM"){if(App.modalRefresh)App.modalRefresh()}else App.render()});
+document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||!t.dataset.catq)return;App.ui.catQ=t.value;if(t.id==="catQM"){const ul=$("#modal .ctree-l");if(ul)ul.innerHTML=catTreeItems(true);else if(App.modalRefresh)App.modalRefresh()}else if($("#ctreeList"))refreshCatTree();else App.render()});
 /* объединить категорию с другой: товары и подкатегории переходят, сама удаляется */
 ACT.catMergeDlg=id=>{const c=App.cat(id);if(!c)return;const nP=S.products.filter(p=>App.inCat(p,id)).length,nK=App.catDesc(id).size-1;
   App.openModal(App.head("Объединить «"+esc(c.name)+"»")+`<p class="muted">${esc(App.catPath(id))}: товаров ${nP}, подкатегорий ${nK}.</p>
@@ -267,7 +315,7 @@ function qtyCell(q,p){if(p&&(p.type==="service"||p.kind==="service"||p.isService
 function whBody(id,{noActs=false}={}){
   const w=App.byId("warehouses",id);if(!w)return '<div class="empty">Склад не найден</div>';
   const cost=App.can("cost"),st=App.can("stock");
-  const ps=S.products.filter(p=>App.qtyIn(p,id)!==0).sort((a,b)=>App.catName(a).localeCompare(App.catName(b))||String(a.name).localeCompare(b.name));
+  const ps=S.products.filter(p=>App.qtyIn(p,id)!==0).sort((a,b)=>App.catName(a).localeCompare(App.catName(b))||String(a.name).localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
   const qn=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id)),0);
   const sumC=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.cost),0),sumP=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.price),0);
   return `<div class="tiles"><div class="tile"><span>Штук</span><b>${qn}</b><small>${ps.length} поз.</small></div>${cost?`<div class="tile"><span>В закупке</span><b>${money(sumC)}</b></div>`:""}<div class="tile"><span>В рознице</span><b>${money(sumP)}</b></div></div>
