@@ -1,7 +1,5 @@
-// Edge-функция site-sync: запускается по расписанию (pg_cron, заголовок x-cron-token)
-// или вручную из CRM владельцем/управляющим (кнопка «Выгрузить сейчас»).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
+import { linkExisting, postHook, preview, sign, syncRun, testConnection, wooClient } from "./sync.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -14,7 +12,6 @@ Deno.serve(async (req) => {
     if (error) throw new Error(fn + ": " + error.message);
     return data;
   };
-  // кто вызывает
   const token = req.headers.get("x-cron-token");
   let allowed = token ? await rpc("site_check_cron", { p_token: token }) : false;
   if (!allowed) {
@@ -41,19 +38,34 @@ Deno.serve(async (req) => {
       for (const l of r.links) await rpc("site_set_woo", { p_kind: "product", p_id: l.id, p_woo: l.woo });
       return json({ ok: true, ...r.stat });
     }
-    if (body && body.test) {
+    if (body && body["test"]) {
       const cfg = await rpc("site_config");
+      let cmsNote = "";
+      if (cfg.cms_url) {
+        const cmsRoot = String(cfg.cms_url).trim().replace(/\/+$/, "");
+        const r = await fetch(`${cmsRoot}/wp-json/icase/v1/connection`, {
+          headers: { "X-Api-Key": String(cfg.api_key || ""), "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), "") },
+        });
+        if (!r.ok) return json({ ok: false, error: `CMS ответила ${r.status}` });
+        cmsNote = " Мост CMS (icase-bridge) отвечает.";
+      }
       if ((cfg.mode || "custom") === "custom") {
-        if (!cfg.hook_url) return json({ ok: true, mode: "custom", note: "Адрес уведомлений сайта не задан — сайт обновит данные сам по таймеру кэша" });
-        try { await postHook(cfg, { event: "ping", at: new Date().toISOString() }); return json({ ok: true, mode: "custom", hook: true }); }
-        catch (e) { return json({ ok: false, error: String((e as Error).message || e) }); }
+        if (!cfg.hook_url) {
+          return json({ ok: true, mode: "custom", note: ("Адрес уведомлений сайта не задан — сайт обновит данные по таймеру кэша." + cmsNote).trim() });
+        }
+        try {
+          await postHook(cfg, { event: "ping", at: new Date().toISOString() });
+          return json({ ok: true, mode: "custom", hook: true, cms: Boolean(cfg.cms_url) });
+        } catch (e) {
+          return json({ ok: false, error: String((e as Error).message || e) });
+        }
       }
       if (!cfg.url || !cfg.woo_key || !cfg.woo_secret) return json({ ok: false, error: "Не заданы адрес сайта или ключи WooCommerce" });
       try { return json(await testConnection(wooClient(cfg.url, cfg.woo_key, cfg.woo_secret))); }
       catch (e) { return json({ ok: false, error: String((e as Error).message || e) }); }
     }
     let total = { jobs: 0 } as Record<string, unknown>;
-    for (let i = 0; i < 5; i++) {                       // до 500 заданий за запуск
+    for (let i = 0; i < 5; i++) {
       const r = await syncRun(rpc, (cfg) => cfg.url && cfg.woo_key && cfg.woo_secret ? wooClient(cfg.url, cfg.woo_key, cfg.woo_secret) : null, console.log);
       total = { ...r, jobs: Number(total.jobs) + Number(r.jobs) };
       if (!r.jobs || (r as any).skipped || Number(r.jobs) < 100) break;

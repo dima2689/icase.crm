@@ -6,8 +6,12 @@ select cron.schedule('icase-site-sync', '*/2 * * * *', $cron$
     url := public.icase_functions_url() || '/site-sync',
     headers := jsonb_build_object('Content-Type','application/json','x-cron-token',(select decrypted_secret from vault.decrypted_secrets where name = 'icase_site_cron_token')),
     body := '{}'::jsonb)
-  where (select site_sync from public.settings where id = 1)
-    and exists (select 1 from public.integration_jobs where target = 'woocommerce' and status = 'pending');
+  where (
+      (select site_sync from public.settings where id = 1)
+      and exists (select 1 from public.integration_jobs where target = 'woocommerce' and status = 'pending')
+    ) or (
+      (select (site_orders or site_inquiries) and coalesce(site_cms_url, '') <> '' from public.settings where id = 1)
+    );
 $cron$);
 
 select cron.unschedule('icase-evotor-pull') where exists (select 1 from cron.job where jobname = 'icase-evotor-pull');
