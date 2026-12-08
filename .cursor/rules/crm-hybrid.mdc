@@ -1,0 +1,9 @@
+---
+description: Hybrid CRM Rules for PLpgSQL, fingerprint.prod.md5, Supabase RLS, PWA sw.js, and Site Sync
+globs: ["**/*.sql", "**/*.js", "**/*.ts", "**/*.tsx", "**/*.prisma", "**/*.webmanifest"]
+alwaysApply: true
+---
+- In `db/*.sql`, pin `SET search_path = public, pg_temp` on `SECURITY DEFINER` functions and keep `fingerprint.prod.md5` updated.
+- When editing `js/`, `styles.css`, or `index.html`, bump cache version in `sw.js` and keep API/RPC calls `Network-First`.
+- Never use `FLOAT` or `parseFloat` on money; use integer minor units (kopeks) or `NUMERIC(12,2)` and `tabular-nums`.
+- Keep `openspec/` synced with `supabase/functions/` and `integrations/nextjs/`, and run `python3 scripts/principal_gate.py .`.
