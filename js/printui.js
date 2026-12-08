@@ -50,8 +50,8 @@ App.tagsForReceipt=(lines,units)=>{
 function addToQueue(ids){
   let n=0;ids.forEach(id=>{if(!App.ui.tagQueue.some(q=>q.id===id)){App.ui.tagQueue.push({id,copies:1});n++}});saveQueue();return n;
 }
-ACT.tagPick=id=>{const s=App.ui.tagPick;s.has(id)?s.delete(id):s.add(id);App.render()};
-ACT.tagPickAll=()=>{const ids=App.ui.stockShown||[],s=App.ui.tagPick,all=ids.length&&ids.every(i=>s.has(i));ids.forEach(i=>all?s.delete(i):s.add(i));App.render()};
+ACT.tagPick=id=>{const s=App.ui.tagPick;s.has(id)?s.delete(id):s.add(id);if(App.ui.view==="stock"&&App.syncTagPick)App.syncTagPick();else App.render()};
+ACT.tagPickAll=()=>{const ids=App.ui.stockShown||[],s=App.ui.tagPick,all=ids.length&&ids.every(i=>s.has(i));ids.forEach(i=>all?s.delete(i):s.add(i));if(App.ui.view==="stock"&&App.syncTagPick)App.syncTagPick();else App.render()};
 ACT.tagsFromPick=()=>{const n=addToQueue([...App.ui.tagPick]);App.ui.tagPick.clear();App.ui.printTab="tags";location.hash="print";if(n)App.toast("Добавлено в ценники: "+n)};
 ACT.tagOne=id=>{
   addToQueue([id]);

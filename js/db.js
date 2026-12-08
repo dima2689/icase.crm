@@ -153,13 +153,13 @@ const M={
 const L={
   settings:async()=>(await all("settings")).map(M.settings),
   points:async()=>(await all("points")).map(M.points),
-  warehouses:async()=>(await all("warehouses")).map(M.warehouses),
-  categories:async()=>(await all("categories")).map(M.categories),
+  warehouses:async()=>(await all("warehouses","*",r=>r.order("sort").order("id"))).map(M.warehouses),
+  categories:async()=>(await all("categories","*",r=>r.order("id"))).map(M.categories),
   suppliers:async()=>(await all("suppliers")).map(M.suppliers),
   services:async()=>(await all("services")).map(M.services),
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
-  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select),all("stock")]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+  products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select,r=>r.order("id")),all("stock","*",r=>r.order("product_id").order("warehouse_id"))]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
@@ -169,7 +169,7 @@ const L={
   cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
   staff:async()=>(await all("staff")).map(M.staff),
   staffreq:async()=>(await all("staff_requests")).map(M.staffreq),
-  units:async(select=sel("units"))=>(await all("units",select)).map(M.units),
+  units:async(select=sel("units"))=>(await all("units",select,r=>r.order("id"))).map(M.units),
   models:async()=>(await all("apple_models","*",r=>r.order("sort"))).map(M.models),
   siteorders:async()=>(await all("site_orders","*",r=>r.order("created_at",{ascending:false}))).map(M.siteorders),
  siteinquiries:async()=>(await all("site_inquiries","*",r=>r.order("created_at",{ascending:false}))).map(M.siteinquiries),
@@ -257,7 +257,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
     else{failedLoads.add(key);console.warn(key,r.reason)}
   });
   reportLoadFailures();
-  if(render&&App.posStartup==="search"&&cols.some(col=>posCatalogue.includes(col)))App.schedule();
+  if(render&&App.posStartup==="search"&&cols.some(col=>posCatalogue.includes(col)))App.schedule(cols);
   const loadedRows={...S};
   const [costs]=await Promise.all([pendingCosts,afterRows?.()]);
   for(const [group,byId] of costs){
@@ -272,7 +272,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
-  if(render)App.schedule();
+  if(render)App.schedule(cols);
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
