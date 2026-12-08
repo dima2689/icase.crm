@@ -1,20 +1,18 @@
-// iCase CRM → WooCommerce: выгрузка цен, остатков, новых товаров и б/у экземпляров.
-// Чистая логика без привязки к Supabase — rpc и woo передаются снаружи (так её можно проверить на поддельном сайте).
-
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
 export type Woo = (method: string, path: string, body?: unknown) => Promise<any>;
 
 export type FeedItem = {
-  kind: "product" | "unit"; crm_id: string; product_id: string; woo_id: number | null; sku: string; name: string;
-  price: number; qty: number; visible: boolean; categories: string[]; brand?: string; model?: string; memory?: string;
-  color?: string; condition?: string; battery?: number | null; kit?: string; used?: Record<string, unknown>;
-  attrs?: Record<string, unknown>; description?: string | null; photos?: string[]; warranty?: number | null;
+  kind: "product" | "unit"; crm_id: string; unit_id?: string; product_id: string; woo_id: number | null;
+  sku: string; barcode?: string | null; name: string; price: number; old_price?: number | null; qty: number;
+  visible: boolean; categories: string[]; brand?: string; model?: string; memory?: string;
+  color?: string; condition?: string; battery?: number | null; kit?: string; diagnostics?: string | null;
+  used?: Record<string, unknown>; attrs?: Record<string, unknown>; description?: string | null;
+  photos?: string[]; warranty?: number | null; warehouses?: { id: string; name: string; qty: number }[];
 };
 
 import { DEFAULT_FIELDS, fieldsOf, shape, type Fields } from "./shape.ts";
 export { DEFAULT_FIELDS, fieldsOf, type Fields };
 
-/** Basic-авторизация WooCommerce REST API (ключи создаются в WooCommerce → Настройки → Дополнительно → REST API). */
 export function wooClient(baseUrl: string, key: string, secret: string, fetcher: typeof fetch = fetch): Woo {
   const root = baseUrl.replace(/\/+$/, "") + "/wp-json/wc/v3/";
   const auth = "Basic " + btoa(key + ":" + secret);
@@ -39,7 +37,6 @@ const USED_LABELS: Record<string, string> = {
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
 const USED_ATTR: Record<string, string> = { cycles: "Циклы зарядки", body: "Корпус", screen: "Экран", repair: "Ремонт", faceid: "Face ID / Touch ID", truetone: "True Tone", region: "Регион" };
-/** Характеристики товара для сайта. globals: глобальные атрибуты WooCommerce (имя → id), чтобы работали фильтры каталога. */
 export function attributes(it: FeedItem, f: Fields = DEFAULT_FIELDS, globals?: Map<string, number>) {
   const a: { id?: number; name?: string; options: string[]; visible: boolean }[] = [];
   const seen = new Set<string>();
@@ -68,6 +65,7 @@ export function unitDescription(it: FeedItem) {
   if (it.condition) rows.push(`<li><b>Состояние:</b> ${esc(it.condition)}</li>`);
   if (it.battery != null) rows.push(`<li><b>Ёмкость АКБ:</b> ${esc(it.battery)}%</li>`);
   if (it.kit) rows.push(`<li><b>Комплект:</b> ${esc(it.kit)}</li>`);
+  if (it.diagnostics) rows.push(`<li><b>Диагностика:</b> ${esc(it.diagnostics)}</li>`);
   for (const [k, v] of Object.entries(it.used || {})) {
     const val = Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "да" : "нет") : v;
     if (val !== "" && val != null && USED_LABELS[k]) rows.push(`<li><b>${USED_LABELS[k]}:</b> ${esc(val)}</li>`);
@@ -76,7 +74,6 @@ export function unitDescription(it: FeedItem) {
     "<p>Устройство прошло диагностику перед продажей.</p>";
 }
 
-/** Найти или создать путь категорий («Смартфоны / iPhone») в WooCommerce; кэш на один прогон. */
 async function categoryIds(woo: Woo, path: string[], cache: Map<string, number>) {
   let parent = 0; const ids: number[] = [];
   for (const name of path) {
@@ -93,15 +90,14 @@ async function categoryIds(woo: Woo, path: string[], cache: Map<string, number>)
   return ids.length ? [{ id: ids[ids.length - 1] }] : [];
 }
 
-/** Что меняется у существующей карточки — по настройкам (по умолчанию цена, остаток и видимость; описание и фото на сайте не трогаем). */
 export async function updatePayload(it: FeedItem, f: Fields = DEFAULT_FIELDS, ctx?: Ctx) {
   const qty = Math.max(0, Math.floor(it.qty || 0)), U = f.update;
   const p: Record<string, unknown> = {};
   if (U.price) p.regular_price = String(it.price ?? 0);
   if (U.stock) { p.manage_stock = true; p.stock_quantity = qty; p.stock_status = qty > 0 ? "instock" : "outofstock"; }
   if (U.status) {
-    if (!it.visible) p.status = "draft";                       // снят с сайта, продан или архив — прячем
-    else if (it.kind === "unit") p.status = "publish";        // б/у экземпляр снова доступен
+    if (!it.visible) p.status = "draft";
+    else if (it.kind === "unit") p.status = "publish";
   }
   if (U.name) p.name = it.name;
   if (U.categories && ctx) p.categories = await ctx.categories(it.categories || []);
@@ -113,7 +109,6 @@ export async function updatePayload(it: FeedItem, f: Fields = DEFAULT_FIELDS, ct
 const descriptionOf = (it: FeedItem) => it.kind === "unit" ? unitDescription(it) : (it.description ? `<p>${esc(it.description)}</p>` : "");
 const imagesOf = (it: FeedItem) => (it.photos || []).filter((u) => /^https?:\/\//.test(u)).map((src) => ({ src }));
 
-/** Новая карточка: название, артикул, цена и остаток всегда; остальное — по настройкам. */
 export async function createPayload(it: FeedItem, newStatus: string, f: Fields = DEFAULT_FIELDS, ctx?: Ctx) {
   const qty = Math.max(0, Math.floor(it.qty || 0)), C = f.create;
   const p: Record<string, unknown> = {
@@ -129,7 +124,6 @@ export async function createPayload(it: FeedItem, newStatus: string, f: Fields =
 }
 
 export type Ctx = { categories: (path: string[]) => Promise<{ id: number }[]>; globals?: Map<string, number> };
-/** Контекст прогона: категории и глобальные атрибуты сайта (загружаются один раз). */
 export async function makeCtx(woo: Woo, f: Fields): Promise<Ctx> {
   const cache = new Map<string, number>();
   let globals: Map<string, number> | undefined;
@@ -140,14 +134,138 @@ export async function makeCtx(woo: Woo, f: Fields): Promise<Ctx> {
   return { categories: (path) => categoryIds(woo, path, cache), globals };
 }
 
-export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}) {
+export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch = fetch) {
+  const cmsRoot = String(cfg?.cms_url || "").trim().replace(/\/+$/, "");
+  if (!cmsRoot || (!cfg.orders && cfg.inquiries === false)) return { pulled: 0, orders: 0, inquiries: 0 };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "X-Api-Key": String(cfg.api_key || ""),
+    "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), ""),
+  };
+  const r = await fetcher(`${cmsRoot}/wp-json/icase/v1/crm/pending`, { method: "GET", headers });
+  if (!r.ok) throw new Error(`CMS pending ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const raw = await r.json();
+  const list: any[] = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : (Array.isArray(raw?.leads) ? raw.leads : []));
+  if (!list.length) return { pulled: 0, orders: 0, inquiries: 0 };
+
+  const acked: { id: string | number; crm_id: string | null; num: string | null; kind: string }[] = [];
+  let ordersCount = 0;
+  let inquiriesCount = 0;
+
+  for (const item of list) {
+    const extId = String(item?.id ?? item?.lead_id ?? "").trim();
+    if (!extId) continue;
+    const rawKind = String(item?.kind || item?._icase_kind || "").toLowerCase();
+    const items = Array.isArray(item?.items) ? item.items : (Array.isArray(item?.cart) ? item.cart : []);
+    const customer = item?.customer || { name: item?.name || "", phone: item?.phone || "", email: item?.email || "" };
+    const phoneDigits = String(customer.phone || "").replace(/\D/g, "");
+    if (phoneDigits.length < 10) continue;
+
+    if ((rawKind === "order" || rawKind === "cart" || (items.length > 0 && !["trade_in", "calc", "quote", "service", "repair", "preorder"].includes(rawKind))) && cfg.orders) {
+      const [first, ...rest] = String(customer.name || "").trim().split(/\s+/);
+      const lineItems = items.map((it: any, idx: number) => {
+        const qty = Math.max(1, Math.floor(Number(it.qty ?? it.quantity ?? 1) || 1));
+        const price = Number(it.price || 0);
+        return {
+          id: idx + 1,
+          sku: String(it.sku || "").trim(),
+          product_id: /^\d+$/.test(String(it.woo_id || "")) ? Number(it.woo_id) : 0,
+          crm_product_id: it.product_id || null,
+          crm_unit_id: it.unit_id || null,
+          quantity: qty,
+          total: String(Math.round(price * qty * 100) / 100),
+          name: String(it.name || it.title || it.sku || "Товар"),
+        };
+      });
+      const total = item.total != null ? Number(item.total) : lineItems.reduce((a: number, x: any) => a + Number(x.total), 0);
+      const crmOrderId = await rpc("site_order_upsert", {
+        p: {
+          _custom_site: true,
+          source: "cms",
+          ext_id: extId,
+          id: extId,
+          number: String(item.number || extId),
+          paid: Boolean(item.paid),
+          status: item.paid ? "processing" : "pending",
+          billing: { first_name: first || "", last_name: rest.join(" "), phone: String(customer.phone || ""), email: String(customer.email || "") },
+          shipping: { city: String(item.city || ""), address_1: String(item.address || "") },
+          shipping_lines: item.delivery ? [{ method_title: String(item.delivery) }] : [],
+          payment_method_title: String(item.payment || ""),
+          customer_note: String(item.comment || item.note || ""),
+          total: String(Math.round(total * 100) / 100),
+          trade_in: item.trade_in && typeof item.trade_in === "object" ? item.trade_in : null,
+          line_items: lineItems,
+        },
+      });
+      acked.push({ id: item.id ?? extId, crm_id: crmOrderId, num: "С-" + String(item.number || extId), kind: "order" });
+      ordersCount++;
+    } else if (cfg.inquiries !== false) {
+      const mappedKind = ["trade_in", "calc", "quote"].includes(rawKind)
+        ? "trade_in"
+        : ["service", "repair"].includes(rawKind)
+        ? "service"
+        : rawKind === "preorder"
+        ? "preorder"
+        : rawKind === "waitlist"
+        ? "waitlist"
+        : "callback";
+      const res = await rpc("site_inquiry_upsert", {
+        p: {
+          source: "cms",
+          ext_id: extId,
+          kind: mappedKind,
+          customer: { name: String(customer.name || ""), phone: String(customer.phone || ""), email: String(customer.email || "") },
+          title: String(item.title || item.device || item.model || item.service_name || ""),
+          sku: item.sku ? String(item.sku) : null,
+          product_id: item.product_id ? String(item.product_id) : null,
+          unit_id: item.unit_id ? String(item.unit_id) : null,
+          estimate: item.estimate ?? item.quote ?? null,
+          comment: String(item.comment || item.note || ""),
+          payload: typeof item.payload === "object" && item.payload ? item.payload : item,
+        },
+      });
+      acked.push({ id: item.id ?? extId, crm_id: res?.id || null, num: res?.num || null, kind: mappedKind });
+      inquiriesCount++;
+    }
+  }
+
+  if (acked.length) {
+    const ackBody = JSON.stringify({ ids: acked.map((x) => x.id), results: acked });
+    const ackRes = await fetcher(`${cmsRoot}/wp-json/icase/v1/crm/ack`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), ackBody),
+      },
+      body: ackBody,
+    });
+    if (!ackRes.ok) throw new Error(`CMS ack ${ackRes.status}: ${(await ackRes.text()).slice(0, 200)}`);
+  }
+
+  return { pulled: acked.length, orders: ordersCount, inquiries: inquiriesCount };
+}
+
+export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const cfg = await rpc("site_config");
+  let cmsPull = { pulled: 0, orders: 0, inquiries: 0 };
+  if (cfg.cms_url) {
+    try {
+      cmsPull = await pullCmsPending(rpc, cfg, fetcher);
+    } catch (e) {
+      const err = String((e as Error).message || e);
+      await rpc("site_sync_log", { p_error: err });
+      log(JSON.stringify({ cms_error: err }));
+    }
+  }
   const jobs: any[] = await rpc("site_jobs_take", { p_limit: 100 });
-  if (!jobs.length) return { jobs: 0 };
-  if ((cfg.mode || "custom") === "custom") return notifySite(rpc, cfg, jobs, log);
+  if (!jobs.length) return cmsPull.pulled ? { jobs: 0, cms: cmsPull } : { jobs: 0 };
+  if ((cfg.mode || "custom") === "custom") {
+    const res = await notifySite(rpc, cfg, jobs, log, fetcher);
+    return cmsPull.pulled ? { ...res, cms: cmsPull } : res;
+  }
   const woo = cfg.sync ? makeWoo(cfg) : null;
   if (!woo) {
-    // выгрузка выключена или нет ключей — задания остаются в очереди
     await rpc("site_jobs_finish", { p_done: [], p_failed: jobs.map((j) => ({ id: j.id, error: cfg.sync ? "Нет адреса сайта или ключей WooCommerce" : "Выгрузка на сайт выключена" })) });
     return { jobs: jobs.length, skipped: true };
   }
@@ -155,13 +273,12 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
   const f = fieldsOf(cfg);
   const stat = { created: 0, updated: 0, linked: 0, orders: 0 };
 
-  // 1) статусы заказов
   for (const j of jobs.filter((j) => j.action === "order_status")) {
+    if (!j.payload?.woo_id) { done.push(j.id); continue; }
     try { await woo("PUT", `orders/${j.payload.woo_id}`, { status: j.payload.status }); done.push(j.id); stat.orders++; }
     catch (e) { failed.push({ id: j.id, error: String((e as Error).message || e) }); }
   }
 
-  // 2) товары
   const pj = jobs.filter((j) => j.action === "sync_product");
   const ids = [...new Set(pj.map((j) => j.payload.product_id))];
   if (ids.length) {
@@ -198,23 +315,20 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }
     for (const j of pj) { const err = errByProduct.get(j.payload.product_id); if (err) failed.push({ id: j.id, error: err }); else done.push(j.id); }
   }
-  // прочие задания (неизвестные) просто закрываем
   for (const j of jobs) if (!["order_status", "sync_product"].includes(j.action)) done.push(j.id);
 
   await rpc("site_jobs_finish", { p_done: done, p_failed: failed });
   await rpc("site_sync_log", { p_error: failed.length ? failed.slice(0, 3).map((f) => f.error).join(" | ") : null });
   log(JSON.stringify({ ...stat, failed: failed.length }));
-  return { jobs: jobs.length, ...stat, failed: failed.length };
+  return { jobs: jobs.length, ...stat, failed: failed.length, ...(cmsPull.pulled ? { cms: cmsPull } : {}) };
 }
 
-/** HMAC-SHA256 (base64) — подпись уведомлений сайту. */
 export async function sign(secret: string, body: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
   let s = ""; for (const b of sig) s += String.fromCharCode(b);
   return btoa(s);
 }
-/** Отправить уведомление своему сайту (Next.js): POST hook_url, заголовки X-Icase-Event и X-Icase-Signature. */
 export async function postHook(cfg: any, payload: unknown, fetcher: typeof fetch = fetch) {
   const body = JSON.stringify(payload);
   const r = await fetcher(cfg.hook_url, { method: "POST", body, headers: { "Content-Type": "application/json",
@@ -222,23 +336,55 @@ export async function postHook(cfg: any, payload: unknown, fetcher: typeof fetch
   if (!r.ok) throw new Error(`Сайт ответил ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return true;
 }
-/** Свой сайт: сайт сам читает каталог через API, CRM только сообщает, что изменилось (чтобы сайт сбросил кэш). */
 export async function notifySite(rpc: Rpc, cfg: any, jobs: any[], log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const f = fieldsOf(cfg);
   const ids = [...new Set(jobs.filter((j) => j.action === "sync_product").map((j) => j.payload.product_id))];
-  const orders = jobs.filter((j) => j.action === "order_status").map((j) => ({ id: j.payload.woo_id, status: j.payload.status }));
+  const orders = jobs.filter((j) => j.action === "order_status").map((j) => ({
+    id: j.payload.id ?? j.payload.ext_id ?? j.payload.woo_id,
+    ext_id: j.payload.ext_id ?? null,
+    woo_id: j.payload.woo_id ?? null,
+    num: j.payload.num ?? null,
+    source: j.payload.source ?? "site",
+    status: j.payload.status,
+    crm_status: j.payload.crm_status ?? null,
+    paid: j.payload.paid ?? null,
+  }));
+  const inquiries = jobs.filter((j) => j.action === "inquiry_status").map((j) => ({
+    id: j.payload.id ?? j.payload.ext_id ?? j.payload.inquiry_id,
+    inquiry_id: j.payload.inquiry_id ?? null,
+    ext_id: j.payload.ext_id ?? null,
+    num: j.payload.num ?? null,
+    source: j.payload.source ?? "site",
+    kind: j.payload.kind,
+    status: j.payload.status,
+    final_estimate: j.payload.final_estimate ?? null,
+    manager_note: j.payload.manager_note ?? null,
+    deal_num: j.payload.deal_num ?? null,
+    repair_num: j.payload.repair_num ?? null,
+    preorder_num: j.payload.preorder_num ?? null,
+    waitlist_id: j.payload.waitlist_id ?? null,
+  }));
   const all = jobs.map((j) => j.id);
-  if (!cfg.hook_url) { await rpc("site_jobs_finish", { p_done: all, p_failed: [] }); await rpc("site_sync_log", { p_error: null }); return { jobs: jobs.length, notified: false }; }
+  if (!cfg.hook_url) {
+    await rpc("site_jobs_finish", { p_done: all, p_failed: [] });
+    await rpc("site_sync_log", { p_error: null });
+    return { jobs: jobs.length, notified: false };
+  }
   try {
     const feed: any[] = ids.length ? await rpc("site_feed", { p_ids: ids }) : [];
     const products = feed.map((i) => shape(i, f));
-    await postHook(cfg, { event: "catalog.updated", at: new Date().toISOString(),
-      products: products.filter((p: any) => p.visible), removed: products.filter((p: any) => !p.visible).map((p: any) => ({ id: p.id, sku: p.sku, slug: p.slug })),
-      orders }, fetcher);
+    await postHook(cfg, {
+      event: "catalog.updated",
+      at: new Date().toISOString(),
+      products: products.filter((p: any) => p.visible),
+      removed: products.filter((p: any) => !p.visible).map((p: any) => ({ id: p.id, sku: p.sku, slug: p.slug })),
+      orders,
+      inquiries,
+    }, fetcher);
     await rpc("site_jobs_finish", { p_done: all, p_failed: [] });
     await rpc("site_sync_log", { p_error: null });
-    log(JSON.stringify({ notified: products.length, orders: orders.length }));
-    return { jobs: jobs.length, notified: true, products: products.length, orders: orders.length };
+    log(JSON.stringify({ notified: products.length, orders: orders.length, inquiries: inquiries.length }));
+    return { jobs: jobs.length, notified: true, products: products.length, orders: orders.length, inquiries: inquiries.length };
   } catch (e) {
     const err = String((e as Error).message || e);
     await rpc("site_jobs_finish", { p_done: [], p_failed: jobs.map((j) => ({ id: j.id, error: err })) });
@@ -247,7 +393,6 @@ export async function notifySite(rpc: Rpc, cfg: any, jobs: any[], log: (m: strin
   }
 }
 
-/** Предпросмотр: что уйдёт на сайт по товару (без обращения к сайту; категории — названиями). */
 export async function preview(rpc: Rpc, productId: string) {
   const cfg = await rpc("site_config"); const f = fieldsOf(cfg);
   const ctx: Ctx = { categories: async (path) => path.length ? [{ id: 0, name: path.join(" / ") } as any] : [] };
@@ -258,17 +403,13 @@ export async function preview(rpc: Rpc, productId: string) {
     create: await createPayload(it, cfg.new_status || "draft", f, ctx), update: await updatePayload(it, f, ctx) });
   return { fields: f, items: out };
 }
-/** Проверка подключения к WooCommerce. */
 export async function testConnection(woo: Woo) {
   const products: any[] = await woo("GET", "products?per_page=1");
   let attrs: any[] = [];
-  try { attrs = await woo("GET", "products/attributes?per_page=100"); } catch { /* права только на товары */ }
+  try { attrs = await woo("GET", "products/attributes?per_page=100"); } catch {}
   return { ok: true, sample: products && products[0] ? products[0].name : null, global_attributes: (attrs || []).map((a) => a.name) };
 }
 
-/** Связать товары CRM с уже существующими товарами WooCommerce — только запоминает woo_id, на сайте ничего не меняет.
- *  1) артикул вида «msi-woo:…:product:5305» (так МойСклад хранит связь со своим модулем WooCommerce) → товар сайта 5305;
- *  2) иначе — поиск по артикулу (SKU) сайта. */
 export async function linkExisting(woo: Woo, rows: { id: string; sku: string }[]) {
   const stat = { checked: rows.length, by_ms: 0, by_sku: 0, not_found: 0 };
   const links: { id: string; woo: number }[] = [];
