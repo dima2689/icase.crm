@@ -292,7 +292,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
-App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ, телефон":"Товар или код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
+App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ":"Товар / код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
 App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;
