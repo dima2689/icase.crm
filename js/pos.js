@@ -208,6 +208,49 @@ function posTotals(){
 }
 const posScanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M7 9v6m4-6v6m3-6v6m3-6v6"/></svg>';
 
+/* Только просмотр цены из кассового каталога, без изменения чека. */
+ACT.posQuote=()=>{
+  App.openModal(App.head("Узнать цену")+`<p class="muted">Цена продажи без скидок. Наличие только в выбранной точке.</p>
+    <div class="pos-quote-search"><label for="posQuoteQ">Модель, артикул или IMEI</label>
+      <input type="search" id="posQuoteQ" maxlength="100" autocomplete="off" placeholder="iPhone 18 Pro 256 Glacier"></div>
+    <div id="posQuoteResults" class="pos-quote-results" role="status" aria-live="polite"></div>`);
+  const input=$("#posQuoteQ"),out=$("#posQuoteResults");
+  const message=s=>{out.innerHTML=`<p class="muted">${esc(s)}</p>`};
+  const draw=()=>{
+    if(!input.isConnected)return;
+    const wh=posWh(),query=input.value.trim(),key=query.toLowerCase();
+    if(!wh)return message("У этой точки не настроен склад кассы.");
+    if(navigator.onLine===false||App.posStartup==="core"||App.posStartup==="search"||App.posCatalogueReady?.()===false)
+      return message("Каталог не подтверждён. Дождитесь загрузки или обновите данные.");
+    if(query.length<2)return message("Введите модель, артикул или точный IMEI.");
+    const matches=S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===key));
+    if(matches.length>1)return message("Найдено несколько экземпляров с этим кодом. Уточните IMEI.");
+    const unit=matches[0],product=unit&&App.byId("products",unit.productId);
+    const codes=unit?[]:S.products.filter(p=>!p.archived&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===key));
+    const found=unit?(product&&!product.archived?[product]:[]):codes.length?codes.slice(0,9):App.searchProducts(query,{limit:9});
+    if(!found.length)return message("Не найдено. Уточните модель, память, цвет или тип SIM. Цену под заказ не обещайте.");
+    const rows=found.slice(0,8).map(p=>{
+      const qty=App.qtyIn(p,wh);
+      const serialized=Boolean(unit||p.trackSerial);
+      const localUnits=serialized?S.units.filter(u=>u.productId===p.id&&u.whId===wh&&u.status==="in_stock"):[];
+      const eligibleUnit=!unit||(unit.whId===wh&&unit.status==="in_stock");
+      const prices=serialized?(unit?[unit]:localUnits).map(u=>App.unitPrice?.(u,p)):[num(p.price)];
+      let note="",price=null;
+      if(p.approval==="pending_create")note="Позиция ещё не подтверждена";
+      else if(!eligibleUnit)note=unit.whId!==wh?"Экземпляр не на складе этой точки":"Экземпляр недоступен к продаже";
+      else if(qty<=0)note=localUnits.length?"Складской остаток требует сверки":"Нет в наличии в этой точке";
+      else if(serialized&&localUnits.length!==qty)note="Остаток по экземплярам требует сверки";
+      else if(!prices.length||prices.some(x=>!Number.isFinite(x)||x<=0))note="Цена продажи не задана";
+      else if(new Set(prices).size!==1)note="Цены различаются. Введите IMEI экземпляра";
+      else {price=prices[0];note=unit?"Этот экземпляр в наличии":`В наличии: ${qty} шт.`;}
+      return `<li><div><strong>${esc(p.name)}</strong><small>${esc([p.sku&&"Арт. "+p.sku,note].filter(Boolean).join(" · "))}</small></div>${price!==null?`<b>${money(price)}</b>`:""}</li>`;
+    });
+    out.innerHTML=`<ul aria-label="Цены в этой точке">${rows.join("")}</ul>${found.length>8?'<p class="muted">Уточните поиск, чтобы увидеть нужную комплектацию.</p>':""}`;
+  };
+  App.modalRefresh=draw;
+  input.addEventListener("input",draw);
+  draw();
+};
 function posQuickPick(products){
   const services=(S.services||[]).filter(x=>num(x.price)>0).slice(0,3);
   const goods=products.filter(p=>!p.trackSerial&&p.approval!=="pending_create"&&num(p.price)>0).slice(0,6-services.length);
@@ -257,6 +300,7 @@ VIEWS.pos={
           <button type="button" class="btn pos-custom" data-act="posCustom">+ Своя услуга</button>
           <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI">${posScanIcon}</button>
         </div>
+        <button type="button" class="btn pos-quote-entry" data-act="posQuote">Узнать цену</button>
         ${posQuickPick(inStock)}
         <div class="plist ${lo?"open":""} ${wide?"inline":""}" id="plist">
           <button type="button" class="pl-trig" data-act="posListT" aria-expanded="${!!lo}" ${wide?"hidden":""}><span class="pl-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="pl-t">Выбрать из списка</span><span class="pl-n">${inStock.length} в наличии</span><svg class="pl-car" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
