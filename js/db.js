@@ -203,6 +203,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
 const failedLoads=new Set();
+App.dataLoadFailed=key=>failedLoads.has(key);
 const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor","siteinquiries"
@@ -225,10 +226,11 @@ const posCatalogueFields=new Map([
 const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
-  App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
+  !failedLoads.has("warehouses")&&!failedLoads.has("categories")&&posTransactionData.every(col=>!failedLoads.has(col));
 function reportLoadFailures(){
   if(failedLoads.size){
-    App.banner("Часть данных не загрузилась. ","err");
+    const stockOnly=[...failedLoads].every(group=>group==="products"||group==="units");
+    App.banner("Часть данных не загрузилась. ",stockOnly?"err stock-only-load-error":"err");
     const retry=document.createElement("button");
     retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
     retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};

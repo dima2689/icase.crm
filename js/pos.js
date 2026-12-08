@@ -73,6 +73,44 @@ const P=App.pos;
 App.pointWhOpts=()=>{const p=App.point();const ws=App.whs().filter(w=>p&&w.pointId===p.id);return (ws.length?ws:App.whs()).map(w=>[w.id,w.name])};
 const POS_WAREHOUSE_ERROR="Для точки нужен действующий склад кассы";
 const POS_WAREHOUSE_CHANGED="Точка или склад изменились. Откройте оплату заново";
+const POS_STOCK_ERROR="Не удалось проверить остатки";
+const POS_UNITS_ERROR="Не удалось проверить серийные номера";
+const posLoadFailed=key=>!!App.dataLoadFailed?.(key);
+const posStockError=serial=>posLoadFailed("products")?POS_STOCK_ERROR:serial&&posLoadFailed("units")?POS_UNITS_ERROR:"";
+const posCartStockError=cart=>cart.some(i=>i.productId)?posStockError(cart.some(i=>i.unitId||App.byId("products",i.productId)?.trackSerial)):"";
+function posCartAvailability(wh){
+  const totals=new Map();
+  for(const line of P.cart){
+    if(!line.productId)continue;
+    const product=App.byId("products",line.productId);
+    if(!product||product.archived)return "«"+line.name+"» больше недоступен для продажи";
+    if(line.unitId||product.trackSerial){
+      const unit=App.byId("units",line.unitId);
+      if(!unit||unit.productId!==product.id||unit.status!=="in_stock"||unit.whId!==wh)
+        return "Экземпляр «"+line.name+"» больше недоступен на складе кассы";
+    }else{
+      const qty=(totals.get(product.id)||0)+num(line.qty);
+      if(qty>App.qtyIn(product,wh))return "Недостаточно остатков «"+line.name+"» на складе кассы";
+      totals.set(product.id,qty);
+    }
+  }
+  return "";
+}
+ACT.posStockRetry=async(_,button)=>{
+  if(button?.disabled)return;
+  const groups=["products","units"].filter(posLoadFailed);
+  if(!groups.length)return;
+  const focused=document.activeElement===button;
+  if(button)button.disabled=true;
+  try{await App.reload(groups)}
+  finally{
+    if(button?.isConnected)button.disabled=false;
+    if(focused)requestAnimationFrame(()=>{
+      if(App.ui.view==="pos"&&(document.activeElement===button||document.activeElement===document.body))
+        ($("#posStockRetry")||$("#posQ")||$("#pos-panel-catalog"))?.focus({preventScroll:true});
+    });
+  }
+};
 const posWh=App.posWarehouse;
 function canOperatePos(){
   if(App.posOperationsReady?.()!==false)return true;
@@ -150,6 +188,7 @@ ACT.posConfirmResume=(id,button)=>{
 ACT.posResume=id=>{
   const l=parked(),x=l.find(y=>y.id===id);
   if(!x||!Array.isArray(x.state?.cart))return false;
+  const stockError=posCartStockError(x.state.cart);if(stockError){App.toast(stockError);return false}
   const rest=l.filter(y=>y.id!==id);
   if(P.cart.length)rest.unshift(parkSnapshot());
   const st=x.state;let lost=0;
@@ -225,15 +264,18 @@ VIEWS.pos={
     if(!point)return '<div class="card empty">Нет торговых точек. Владелец добавляет их в «Настройки → Точки и склады».</div>';
     const shiftBar=sh?`<div class="shiftbar ok"><i class="dot ok" aria-hidden="true"></i><b>Смена ${esc(sh.num)}</b> открыта ${App.dtt(sh.openedAt)} · ${esc(App.nameOf(sh.openedBy))} · наличных в кассе ≈ <b>${money(App.shiftTotals(sh).expectedCash)}</b>${!App.sameDay(sh.openedAt,new Date())?' <span class="pill warn">открыта не сегодня, закройте её</span>':""}</div>`
       :`<div class="shiftbar ${st.requireShift?"bad":""}"><b>Смена закрыта.</b> ${st.requireShift?"Продажи и наличные операции недоступны, пока смена не открыта.":"Продажи без смены разрешены настройками, но наличные операции требуют смены."}</div>`;
-    const inStock=S.products.filter(p=>!p.archived&&App.qtyIn(p,wh)>0).sort((a,b)=>App.catName(a).localeCompare(App.catName(b))||String(a.name).localeCompare(b.name));
+    const stockFailed=posLoadFailed("products"),unitsFailed=posLoadFailed("units");
+    const stockError=posStockError(true),cartStockError=posCartStockError(P.cart);
+    const inStock=stockFailed?[]:S.products.filter(p=>!p.archived&&(!unitsFailed||!p.trackSerial)&&App.qtyIn(p,wh)>0).sort((a,b)=>App.catName(a).localeCompare(App.catName(b))||String(a.name).localeCompare(b.name));
     const groups=Object.create(null);inStock.forEach(p=>{const k=App.catName(p);(groups[k]=groups[k]||[]).push(p)});
     const wide=App.posWide(),lo=App.ui.posListOpen||wide,nPos=P.cart.reduce((a,i)=>a+num(i.qty),0);
 
     const pilot=App.workflowPilot?.();
     const step=App.ui.posStep||"catalog";
     const shiftBlocksPayment=!pilot&&!sh&&st.requireShift;
-    const paymentDisabled=wh&&P.cart.length?"":"disabled";
+    const paymentDisabled=wh&&P.cart.length&&!cartStockError?"":"disabled";
     const parkedCount=pilot?0:parked().length;
+    const stockCount=stockFailed?"Остатки недоступны":inStock.length+" в наличии"+(unitsFailed?" без поштучных":"");
     const steps=[["catalog","Каталог"],["cart","Чек"+(nPos?" · "+nPos:"")],["pay","Расчёт"]];
     const clientPanel=`<div class="posclient">
           <div class="pos-customer-search">${App.posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Поиск клиента",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
@@ -248,24 +290,25 @@ VIEWS.pos={
         </div>`;
     return `${sh?"":shiftBlocksPayment?'<div class="pos-shift-notice"><b>Смена закрыта.</b> Чек можно собрать.</div>':shiftBar}
     ${wh?"":`<div class="pos-shift-notice" role="status"><b>${POS_WAREHOUSE_ERROR}.</b> ${App.can("settings")?"Укажите склад в «Настройки → Точки и склады».":"Попросите управляющего назначить склад."}</div>`}
+    ${stockError?`<div class="pos-shift-notice row-f wrap" id="posStockNotice"><div role="status"><b>${stockError}.</b> ${stockFailed?"Это не значит, что склад пуст.":"Поштучные товары скрыты; остальные можно выбрать из списка."}${cartStockError?" Позиции остались в чеке. Оплата товара недоступна до проверки.":""}</div><button type="button" class="btn sm" id="posStockRetry" data-act="posStockRetry">Проверить остатки снова</button></div>`:""}
     <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}${key==="cart"&&parkedCount?`<small>Отложено: ${parkedCount}</small>`:""}</button>`).join("")}</nav>
     <div class="pos pos-checkout${pilot?"":" pos-checkout-standard"}" data-step="${step}">
       <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
-        ${pilot?"":`<div class="pos-panel-head"><h2>Каталог</h2><span>${inStock.length} в наличии</span></div>`}
+        ${pilot?"":`<div class="pos-panel-head"><h2>Каталог</h2><span>${stockCount}</span></div>`}
         <div class="pos-search">
-          ${App.posSearchField(pilot)}
+          ${App.posSearchField(pilot,!!stockError)}
           <button type="button" class="btn pos-custom" data-act="posCustom">+ Своя услуга</button>
-          <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI">${posScanIcon}</button>
+          <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI" ${stockError?"disabled":""}>${posScanIcon}</button>
         </div>
         ${posQuickPick(inStock)}
         <div class="plist ${lo?"open":""} ${wide?"inline":""}" id="plist">
-          <button type="button" class="pl-trig" data-act="posListT" aria-expanded="${!!lo}" ${wide?"hidden":""}><span class="pl-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="pl-t">Выбрать из списка</span><span class="pl-n">${inStock.length} в наличии</span><svg class="pl-car" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button type="button" class="pl-trig" data-act="posListT" aria-expanded="${!!lo}" ${wide?"hidden":""}><span class="pl-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="pl-t">Выбрать из списка</span><span class="pl-n">${stockCount}</span><svg class="pl-car" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           ${lo?`<div class="pl-pop">
             <div class="pl-head">${wide?"":'<input type="search" id="plQ" placeholder="Фильтр по названию" autocomplete="off" data-nodirty aria-label="Фильтр списка">'}
               <div class="chips">${[["","Все"],...[...new Set(Object.keys(groups).map(g=>g.split(" / ")[0]))].map(g=>[g,g])].map(([k,l])=>`<button type="button" class="chip ${k?"":"on"}" data-plg="${esc(k)}">${esc(l)}</button>`).join("")}</div></div>
             <div class="pl-body">${inStock.length?Object.keys(groups).map(g=>`<div class="pl-grp" data-g="${esc(g)}"><div class="pl-gh">${esc(g)}<span>${groups[g].length}</span></div>${groups[g].map(p=>{const q=App.qtyIn(p,wh);return `<button type="button" class="pl-row" data-act="posPickL" data-id="${esc(p.id)}" data-s="${esc([p.name,p.brand,p.sku,p.barcode,p.serial].filter(Boolean).join(" ").toLowerCase())}">
                 <span class="pl-nm"><b>${esc(p.name)}</b><small>${[p.brand?esc(p.brand):"",p.condition&&p.condition!=="Новый"?`<span class="pill warn">${esc(p.condition)}</span>`:"",p.trackSerial?`<span class="pill info">${App.codeLbl(p)}</span>`:"",`<span class="pl-q ${q<=num(p.minQty)?"low":""}">${q} шт.</span>`].filter(Boolean).join(" ")}</small></span>
-                <span class="pl-pr">${money(p.price)}</span><span class="pl-add" aria-hidden="true">+</span></button>`}).join("")}</div>`).join("")+'<div class="pl-empty" hidden>Ничего не найдено</div>':'<div class="pl-empty">На этом складе нет товаров в наличии</div>'}</div>
+                <span class="pl-pr">${money(p.price)}</span><span class="pl-add" aria-hidden="true">+</span></button>`}).join("")}</div>`).join("")+'<div class="pl-empty" hidden>Ничего не найдено</div>':`<div class="pl-empty">${stockError?esc(stockError):"На этом складе нет товаров в наличии"}</div>`}</div>
           </div>`:""}
         </div>
 
@@ -330,7 +373,7 @@ VIEWS.pos={
       let grp=App.ui.plGrp||"";
       if(listSearch)listSearch.value=App.ui.plQ||"";
       const apply=()=>{
-        const words=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const words=(q.disabled?"":q.value).trim().toLowerCase().split(/\s+/).filter(Boolean);
         let any=false;
         box.querySelectorAll(".pl-grp").forEach(g=>{
           let n=0;
@@ -435,6 +478,11 @@ VIEWS.pos={
       if(el.dataset.f==="qty"&&i.productId){
         const wh=posWh();
         if(!wh){el.value=i.qty;return App.toast(POS_WAREHOUSE_ERROR)}
+        const stockError=posCartStockError([i]);
+        if(stockError){
+          if(v>0&&v<=i.qty)i.qty=v;
+          el.value=i.qty;return App.toast(stockError);
+        }
         const max=App.qtyIn(App.byId("products",i.productId),wh);
         i.qty=Math.max(1,Math.min(v||1,max));
         if(v>max)App.toast("На складе только "+max);
@@ -446,12 +494,16 @@ VIEWS.pos={
 };
 function posAdd(pid,unit){
   if(!canOperatePos())return;
-  const p=App.byId("products",pid),wh=posWh();if(!p)return;
+  const p=App.byId("products",pid),wh=posWh();
+  const stockError=posStockError(p?.trackSerial||!!unit);
+  if(stockError)return App.toast(stockError);
+  if(!p)return;
   if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
   if(p.approval==="pending_create")return App.toast("«"+p.name+"» ещё не подтверждён управляющим — продать его нельзя");
   if(p.trackSerial){
     const add=u=>{
       if(!canOperatePos())return;
+      const stockError=posStockError(true);if(stockError)return App.toast(stockError);
       if(posWh()!==wh)return App.toast("Склад изменился. Выберите экземпляр заново");
       if(P.cart.some(i=>i.unitId===u.id))return App.toast("Этот экземпляр уже в чеке");
       if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
@@ -507,6 +559,11 @@ ACT.posQty=v=>{
   if(i.productId&&!wh)return App.toast(POS_WAREHOUSE_ERROR);
   let q=num(i.qty)+ +d;if(q<1)return ACT.posDel(k);
   if(i.productId){
+    const stockError=posCartStockError([i]);
+    if(stockError){
+      if(q>i.qty)return App.toast(stockError);
+      i.qty=q;App.schedule();return;
+    }
     const max=App.qtyIn(App.byId("products",i.productId),wh);
     if(q>max){App.toast("На складе только "+max);if(max<1)return;q=max}
   }
@@ -553,7 +610,7 @@ ACT.posPay=mode=>{
   if(!P.cart.length)return;
   const point=App.point(),wh=posWh(point);
   if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
-  {const bad=posCheck();if(bad)return App.toast(bad)}
+  {const bad=posCartStockError(P.cart)||posCartAvailability(wh)||posCheck();if(bad)return App.toast(bad)}
   const sh=App.openShift();if(!sh&&App.settings().requireShift)return App.toast("Сначала откройте смену");
   const t=posTotals();
   for(const i of P.cart){const p=App.byId("products",i.productId);if(p&&num(i.price)-num(i.disc)/Math.max(1,num(i.qty))<num(i.unitId?i.cost:p.cost)&&!App.can("belowCost"))return App.toast("«"+i.name+"» дешевле закупки: продать так может только управляющий")}
@@ -597,6 +654,7 @@ ACT.posConfirm=async(_,btn)=>{
     App.closeModal();
     return App.toast(wh?POS_WAREHOUSE_CHANGED:POS_WAREHOUSE_ERROR);
   }
+  const stockError=posCartStockError(P.cart)||posCartAvailability(wh)||posCheck();if(stockError)return App.toast(stockError);
   const t=posTotals();
   const payments=PAYK().map(m=>({method:m,amount:num(App.val("pay_"+m))})).filter(p=>p.amount);
   const paid=payments.reduce((a,p)=>a+p.amount,0),debt=payments.filter(p=>p.method==="debt").reduce((a,p)=>a+p.amount,0);

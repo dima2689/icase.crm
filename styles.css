@@ -1876,6 +1876,9 @@ body{font-size:14px;font-weight:400}
   border-radius:var(--r-control);background:#faf4e5;color:#523c1e;font-size:13px;
 }
 .pos-shift-notice b{font-weight:650}
+.app:has(#posStockNotice) #banner.stock-only-load-error{display:none}
+#posStockRetry{white-space:normal}
+@media(max-width:960px){#posStockRetry{min-height:44px}}
 
 /* Held receipts stay discoverable without crowding the live basket. */
 .app .pos-steps-standard .btn:has(small){flex-direction:column;gap:2px;line-height:1.13}
