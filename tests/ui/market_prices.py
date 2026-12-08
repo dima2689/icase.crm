@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/pos.js", "js/market-prices.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/pos.js", "js/market-prices.js", "js/serial.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
@@ -25,6 +25,21 @@ const old = new Date(Date.now() - 172800000).toISOString();
 App.me = {id:"seller", role:"seller", pointId:"test", name:"Тестовый продавец"};
 App.S.points.push({id:"test", name:"Тест", cashWh:"wh"});
 App.S.warehouses.push({id:"wh", name:"Склад", pointId:"test"});
+App.S.warehouses.push({id:"away", name:"Другой склад", pointId:"other"});
+App.S.products.push(
+  {id:"glacier",name:"iPhone 18 Pro 256 ГБ Glacier · Dual eSIM",sku:"GLACIER-E",price:119990,trackSerial:true,stock:{wh:2}},
+  {id:"glacier-sim",name:"iPhone 18 Pro 256 ГБ Glacier · SIM + eSIM",sku:"GLACIER-S",price:129990,trackSerial:true,stock:{wh:1}},
+  {id:"mismatch",name:"iPhone 18 Pro 256 ГБ Black · Dual eSIM",sku:"BLACK-E",price:111990,trackSerial:true,stock:{wh:2}}
+);
+App.S.units.push(
+  {id:"local",productId:"glacier",imei:"123456789012345",whId:"wh",status:"in_stock",price:124990},
+  {id:"second",productId:"glacier",imei:"223456789012345",whId:"wh",status:"in_stock"},
+  {id:"other",productId:"glacier",imei:"323456789012345",whId:"away",status:"in_stock",price:100000},
+  {id:"reserved",productId:"glacier",imei:"423456789012345",whId:"wh",status:"reserved",price:100000},
+  {id:"sim",productId:"glacier-sim",imei:"523456789012345",whId:"wh",status:"in_stock"},
+  {id:"mismatch-unit",productId:"mismatch",imei:"623456789012345",whId:"wh",status:"in_stock",price:112990}
+);
+App.S.services.push({id:"blank-quick",name:"  ",price:500},{id:"named-quick",name:"Перенос данных",price:1500});
 App.pos.cart.push({line:"keep",name:"Тестовый товар",kind:"service",qty:1,price:200,disc:0});
 App.ui.view = "pos";
 document.documentElement.dataset.ws = "pos";
@@ -75,6 +90,43 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
             draft = page.locator("#posTotal")
+            page.get_by_role("button", name="Узнать цену", exact=True).click()
+            quick = page.get_by_role("region", name="Быстрый выбор")
+            expect(quick.get_by_role("button", name=re.compile("Перенос данных"))).to_have_count(1)
+            expect(quick.locator('[data-id="blank-quick"]')).to_have_count(0)
+            quote = page.get_by_role("searchbox", name="Модель, артикул или IMEI")
+            result = page.locator("#posQuoteResults")
+            quote.fill("18 Pro 256 Glacier")
+            expect(result).to_contain_text("Dual eSIM")
+            expect(result).to_contain_text("SIM + eSIM")
+            expect(result).to_contain_text("Цены различаются. Введите IMEI экземпляра")
+            expect(result).to_contain_text(re.compile(r"129\s990"))
+            quote.fill("123456789012345")
+            expect(result).to_contain_text(re.compile(r"124\s990"))
+            expect(result).to_contain_text("Этот экземпляр в наличии")
+            expect(result).not_to_contain_text("SIM + eSIM")
+            assert page.get_by_role("dialog").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+            if width == 390 and os.environ.get("ICASE_QUOTE_SCREENSHOT"):
+                page.get_by_role("dialog").screenshot(path=os.environ["ICASE_QUOTE_SCREENSHOT"])
+            quote.fill("323456789012345")
+            expect(result).to_contain_text("Экземпляр не на складе этой точки")
+            expect(result).not_to_contain_text(re.compile(r"100\s000"))
+            quote.fill("423456789012345")
+            expect(result).to_contain_text("Экземпляр недоступен к продаже")
+            quote.fill("BLACK-E")
+            expect(result).to_contain_text("Остаток по экземплярам требует сверки")
+            expect(result).not_to_contain_text(re.compile(r"11[12]\s990"))
+            quote.fill("623456789012345")
+            expect(result).to_contain_text("Остаток по экземплярам требует сверки")
+            expect(result).not_to_contain_text(re.compile(r"112\s990"))
+            page.evaluate("App.posCatalogueReady=()=>false")
+            quote.fill("GLACIER-S")
+            expect(result).to_contain_text("Каталог не подтверждён")
+            expect(result).not_to_contain_text(re.compile(r"129\s990"))
+            page.evaluate("delete App.posCatalogueReady")
+            quote.press("Escape")
+            expect(page.get_by_role("dialog")).to_be_hidden()
+            expect(draft).to_have_text(re.compile(r"200\s*₽"))
             expect(page.locator("#top-acts").get_by_role("button", name="Цены конкурентов")).to_have_count(0)
             if width <= 760:
                 page.locator(".menu-btn").click()
