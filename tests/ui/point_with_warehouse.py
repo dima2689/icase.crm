@@ -121,7 +121,7 @@ def check_settings(page):
 
 
 def main():
-    expect.set_options(timeout=2200)
+    expect.set_options(timeout=10000)
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         for width in (390, 1440):

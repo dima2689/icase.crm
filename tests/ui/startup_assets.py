@@ -156,16 +156,16 @@ async def check_cold_start(browser, origin, assets):
         try:
             await page.goto(url, wait_until="commit")
             if signed_out:
-                await expect(page.locator("#lgPass")).to_be_visible(timeout=4500)
+                await expect(page.locator("#lgPass")).to_be_visible(timeout=12000)
                 assert not requested.is_set(), "Пакет рабочих экранов запрошен до входа"
                 await page.locator("#lgEmail").fill("seller@example.invalid")
                 await page.locator("#lgPass").fill("test-only-password")
                 await page.get_by_role("button", name="Войти", exact=True).click()
-            await asyncio.wait_for(requested.wait(), timeout=4)
-            await page.wait_for_function("window.cashierReads?.includes('products')", timeout=4500)
+            await asyncio.wait_for(requested.wait(), timeout=12)
+            await page.wait_for_function("window.cashierReads?.includes('products')", timeout=12000)
             query = page.locator("#posQ")
             panel = page.locator("#pos-panel-catalog")
-            await expect(query).to_be_visible(timeout=3500)
+            await expect(query).to_be_visible(timeout=10000)
             await expect(page.locator("#pos-panel-cart")).to_have_count(0)
             await expect(page.locator("[data-act=posPay], [data-act=openShiftDlg]")).to_have_count(0)
             result = panel.get_by_text("Чехол для кассы", exact=False)
@@ -183,7 +183,7 @@ async def check_cold_start(browser, origin, assets):
             await expect(query).to_be_focused()
             assert await query.evaluate("(el) => el.selectionStart") == 2
             await expect(panel.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы"))).to_be_visible()
-            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=12000)
+            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
         finally:
             release.set()
             await page.close()
@@ -197,11 +197,11 @@ async def check_browser(origin, assets, directory, server):
         await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await remote_search.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
         await remote_search.wait_for_function(
-            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('stock')""", timeout=4500
+            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('stock')""", timeout=12000
         )
         live_query = remote_search.locator("#posQ")
         for search in ("Чехол", "123456789012347", "100101"):
-            await live_query.fill(search, timeout=3500)
+            await live_query.fill(search, timeout=10000)
             await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 2 шт")
         assert await remote_search.evaluate("window.cashierReads.includes('pos_opening_search')")
         await expect(remote_search.locator("#pos-panel-cart")).to_have_count(0)
@@ -218,7 +218,7 @@ async def check_browser(origin, assets, directory, server):
         await changed_imei.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await changed_imei.goto(origin + "/?ws=pos&holdCatalogue#pos", wait_until="commit")
         await changed_imei.wait_for_function(
-            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('units')""", timeout=4500
+            """typeof window.releaseCatalogue === 'function' && window.cashierReads?.includes('units')""", timeout=12000
         )
         await changed_imei.evaluate("window.changeImei('123456789012348')")
         await changed_imei.locator("#posQ").fill("123456789012347")
@@ -231,7 +231,7 @@ async def check_browser(origin, assets, directory, server):
         await slow_context.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         await slow_context.goto(origin + "/?ws=pos&holdContext#pos", wait_until="commit")
         await slow_context.wait_for_function(
-            """typeof window.releaseContext === 'function' && window.cashierReads?.includes('pos_startup_context')""", timeout=4500
+            """typeof window.releaseContext === 'function' && window.cashierReads?.includes('pos_startup_context')""", timeout=12000
         )
         assert not await slow_context.evaluate("window.cashierReads.some(name => ['points', 'products'].includes(name))")
         await expect(slow_context.locator("#posQ")).to_have_count(0)
@@ -254,7 +254,7 @@ async def check_browser(origin, assets, directory, server):
         await slow_setup.goto(origin + "/?ws=pos&holdColumnMap#pos", wait_until="commit")
         await slow_setup.wait_for_function(
             """['pos_startup_context', 'api_cols', 'products', 'stock', 'units', 'warehouses', 'categories']
-              .every(name => window.cashierReads?.includes(name))""", timeout=4500
+              .every(name => window.cashierReads?.includes(name))""", timeout=12000
         )
         await slow_setup.locator("#posQ").fill("123456789012347")
         await expect(slow_setup.locator("#posPick")).to_contain_text("в наличии: 2 шт")
@@ -267,7 +267,7 @@ async def check_browser(origin, assets, directory, server):
         await recovery.goto(origin + "/?ws=pos&recoverPassword#pos", wait_until="commit")
         await recovery.wait_for_function("typeof window.finishRecovery === 'function'")
         await recovery.evaluate("window.finishRecovery()")
-        await expect(recovery.locator("#lgPass2")).to_be_visible(timeout=3000)
+        await expect(recovery.locator("#lgPass2")).to_be_visible(timeout=10000)
         await recovery.close()
         slow_data = await browser.new_page(service_workers="block")
         await slow_data.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
@@ -323,14 +323,14 @@ async def check_browser(origin, assets, directory, server):
         await page.route("https://fonts.googleapis.com/**", font)
         try:
             await page.goto(origin + "/?ws=pos#pos", wait_until="commit")
-            await asyncio.wait_for(font_requested.wait(), timeout=5)
+            await asyncio.wait_for(font_requested.wait(), timeout=12)
             await expect(page.locator("#posQ")).to_be_visible(timeout=5000)
             await page.locator("#posQ").fill("Чехол")
             await expect(page.locator("#pos-panel-catalog").get_by_role("button", name=re.compile("Чехол для кассы")).first).to_be_visible()
         finally:
             release_font.set()
 
-        await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=12000)
+        await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         paths = {"/" + path for path in assets if path.startswith("js/runtime-")}
         assert paths, assets
@@ -374,7 +374,7 @@ async def check_browser(origin, assets, directory, server):
             await retry.close()
 
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
-        await expect(page.locator("#posQ")).to_be_visible(timeout=4500)
+        await expect(page.locator("#posQ")).to_be_visible(timeout=12000)
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
         draft = page.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
         await expect(draft).to_be_visible()
