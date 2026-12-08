@@ -49,10 +49,26 @@ function drawNav(){
 }
 
 /* ---------- отрисовка ---------- */
-let rq=0,lastView=null;
-App.schedule = ()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;App.render();if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh()})};
+let rq=0,rFull=false,rCols=new Set(),lastView=null,filtT=0;
+App.schedule = cols=>{
+  if(Array.isArray(cols)&&cols.length)cols.forEach(c=>rCols.add(c));
+  else rFull=true;
+  if(rq)return;
+  rq=requestAnimationFrame(()=>{
+    const full=rFull,changed=new Set(rCols);
+    rq=0;rFull=false;rCols.clear();
+    const V=!App.posStartup&&lastView===App.ui.view&&App.VIEWS[App.ui.view];
+    if(!full&&V?.deps&&!V.deps.some(d=>changed.has(d))){
+      if(App.me?.role)drawNav();
+    }else{
+      App.render();
+    }
+    if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh();
+  });
+};
 App.render = function(){
   if(App.posStartup==="core")return;
+  clearTimeout(filtT);
   const openingSearch=App.posStartup==="search";
   if(openingSearch)App.ui.view="pos";
   else{
@@ -66,22 +82,29 @@ App.render = function(){
   const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
-  // один поиск на экране: где у раздела свой поиск, общий скрываем
   const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
-  // сохраняем фокус и курсор в полях фильтров
-  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos=null;try{pos=fid?a.selectionStart:null}catch(e){}
-  const reopenPosPick=!waiting&&App.ui.view==="pos"&&lastView==="pos"&&fid==="posQ"&&$("#posPick")?.hidden===false;
-  // формы в разделе (настройки и т.п.) не теряют введённое при обновлении данных
-  const dirty={};if(lastView===App.ui.view)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
-  // раскрытые блоки <details id> остаются раскрытыми: иначе поле внутри теряет фокус на первом же символе
-  const opened=lastView===App.ui.view?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
-  lastView=App.ui.view;$("#view").dataset.view = App.ui.view || "";
-  $("#view").innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
- if (matchMedia("(max-width:760px)").matches) $("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  const sameView=lastView===App.ui.view;
+  const mainEl=$("#main"),mainSc=sameView&&mainEl?mainEl.scrollTop:null;
+  const ctreeSc=sameView?($("#view .ctree")?.scrollTop||0):0;
+  const whSc=sameView?($("#view .whlist")?.scrollTop||0):0;
+  const tblLeft=sameView?($("#view .tbl-wrap")?.scrollLeft||0):0;
+  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos0=null,pos1=null;try{if(fid){pos0=a.selectionStart;pos1=a.selectionEnd}}catch(e){}
+  const reopenPosPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posQ"&&$("#posPick")?.hidden===false;
+  const dirty={};if(sameView)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
+  const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
+  lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
+  viewEl.innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
+  if(App.stackTables)App.stackTables(viewEl);
+  if(App.noBreakPhones)App.noBreakPhones(viewEl);
+  if(ctreeSc){const nc=$("#view .ctree");if(nc)nc.scrollTop=ctreeSc}
+  if(whSc){const nw=$("#view .whlist");if(nw)nw.scrollTop=whSc}
+  if(tblLeft){const nt=$("#view .tbl-wrap");if(nt)nt.scrollLeft=tblLeft}
+  if(matchMedia("(max-width:760px)").matches)$("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
-  if(fid){const n=document.getElementById(fid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
+  if(fid){const n=document.getElementById(fid);if(n){n.focus({preventScroll:true});try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}}}
   if(V&&V.after)V.after();
+  if(mainSc!=null&&mainEl)mainEl.scrollTop=mainSc;
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
 App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
@@ -123,7 +146,7 @@ document.addEventListener("touchend",e=>{
 App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=document.activeElement}={}){
   const m=$("#modal"),scrim=$("#scrim");
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
-  m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;scrim.hidden=false;App.modalRefresh=refresh;
+  m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
   $(".app").inert=true;document.body.classList.add("modal-open");
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));
@@ -140,7 +163,7 @@ App.redrawModal = function(html,after){
   const m=$("#modal"),keep={};
   m.querySelectorAll("input,select,textarea").forEach(el=>{if(el.id&&el.dataset.live!=="1")keep[el.id]=el.type==="checkbox"?el.checked:el.value});
   const f=document.activeElement&&document.activeElement.id,sc=m.parentElement.scrollTop;
-  m.innerHTML=html;
+  m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);
   Object.keys(keep).forEach(k=>{const el=document.getElementById(k);if(el&&el.dataset.live!=="1"){if(el.type==="checkbox")el.checked=keep[k];else el.value=keep[k]}});
   if(f){const el=document.getElementById(f);if(el)el.focus()}
   m.parentElement.scrollTop=sc;if(after)after();
@@ -390,7 +413,7 @@ document.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]");
   if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
   const fn=App.ACT[el.dataset.act];if(!fn)return;
-  e.preventDefault();$("#gresults").hidden=true;
+  if(el.type!=="checkbox"&&el.type!=="radio")e.preventDefault();$("#gresults").hidden=true;
   if(App.validateFor&&!App.validateFor(el.dataset.act))return;
   const opener=["openRepair","openClient","openProduct","openSale","openDoc","openShift"].includes(el.dataset.act);
   if(opener&&el.closest("#modal"))App.closeModal();
@@ -400,7 +423,12 @@ document.addEventListener("input",e=>{
   const t=e.target;
   if(t.id==="gsearch")return gsearch();
   if(t.id&&$("#view").contains(t)&&!t.dataset.filter&&!t.dataset.filterSel&&!t.dataset.pos&&!t.dataset.cart&&t.type!=="search"&&!t.closest("[data-nodirty]"))t.dataset.dirty="1";
-  if(t.dataset&&t.dataset.filter){App.ui[t.dataset.filter]=t.value;App.render()}
+  if(t.dataset&&t.dataset.filter){
+    App.ui[t.dataset.filter]=t.value;
+    clearTimeout(filtT);
+    const run=t.id==="stockQ"&&App.stockFilterInput?App.stockFilterInput:App.render;
+    if(!t.value)run();else filtT=setTimeout(run,90);
+  }
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.filterSel){App.ui[t.dataset.filterSel]=t.type==="checkbox"?t.checked:t.value;App.render()}});
 document.addEventListener("keydown",e=>{
@@ -423,7 +451,7 @@ window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});
 
 /* ---------- таблицы на телефоне: каждая строка — карточка «подпись: значение» ---------- */
 (function(){
-  const SKIP="table.kv,table.stbl,table.sitbl,table.nostack,table.it";
+  const SKIP="table.kv,table.stbl,table.sitbl,table.nostack,table.it,table.stock-table";
   App.stackTables=root=>{(root||document).querySelectorAll("table:not([data-st])").forEach(t=>{
     if(t.matches(SKIP)||t.closest("#prv"))return;t.dataset.st="1";
     const hr=t.tHead?t.tHead.rows[0]:(t.rows[0]&&[...t.rows[0].cells].every(c=>c.tagName==="TH")?t.rows[0]:null);
