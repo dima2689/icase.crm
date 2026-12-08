@@ -1,8 +1,4 @@
-/* test */
-"use strict";
-(function(){
-      const x = {a: 1};
-        /* iCase CRM v3 · двусторонний обмен с сайтом: заказы, заявки Trade-In, сервис, предзаказы и настройки API / CMS / WooCommerce */
+/* iCase CRM v3 · двусторонний обмен с сайтом: заказы, заявки Trade-In, сервис, предзаказы и настройки API / CMS / WooCommerce */
 "use strict";
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
