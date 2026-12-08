@@ -107,7 +107,7 @@ App.render = function(){
   if(mainSc!=null&&mainEl)mainEl.scrollTop=mainSc;
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
 };
-App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}const prev=App.ui.view;App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");if(prev!==App.ui.view){const g=$("#gsearch"),r=$("#gresults");if(g)g.value="";if(r)r.hidden=true;if(App.ui.posSearch)App.ui.posSearch="";if(App.ui.helpQ)App.ui.helpQ="";if(App.ui.q)App.ui.q=""}App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;

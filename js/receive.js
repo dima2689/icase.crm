@@ -418,7 +418,7 @@ function drawDP(){
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,DP.opts[k]||"")}</div></div>`).join(""):""}
       ${App.fld("dpCond","Состояние",App.sel("dpCond",App.CONDS,DP.cond))}
       ${App.fld("dpBatt","Ёмкость АКБ, %",App.inp("dpBatt",DP.battery,"number","для б/у",'min="0" max="100"'))}
-      ${App.can("cost")?App.fld("dpCost","Закупка, ₽",App.inp("dpCost",DP.cost,"number")):""}
+      ${App.can("cost")?App.fld("dpCost","Закупка, ₽",App.inp("dpCost",DP.cost,"number","","min=\"0\"")):""}
       ${App.can("price")||(!ex&&App.can("receive"))?App.fld("dpPrice",DP.cond==="Новый"?"Цена продажи, ₽":"Цена этого экземпляра, ₽",App.inp("dpPrice",DP.price,"number",ex?String(num(ex.price)):"")):""}
       ${DP.cond!=="Новый"?`<div class="fld full">${App.usedForm("dpu_",DP.ua||{})}</div>`:""}
       ${App.fld("dpCode",DP.family==="iPhone"?"IMEI":"Серийный номер",`<div class="row-f nowrap scan-entry">${App.inp("dpCode",DP.code,"text","сканируйте или вставьте список",'autocomplete="off" class="mono"')}${scanButton("dpCode","Сканировать IMEI или серийный номер")}</div>`)}
@@ -433,8 +433,8 @@ function drawDP(){
   const bind=(id,k,re)=>{const el=$("#"+id);if(el)el.oninput=()=>{DP[k]=el.value;if(re)drawDP()}};
   bind("dpBatt","battery");bind("dpCode","code");
   const dc=$("#dpCost"),dpr=$("#dpPrice");DP.ex=!!ex;
-  if(dc){dc.oninput=()=>{DP.cost=dc.value;if(!DP.priceManual&&!DP.ex&&DP.cond==="Новый"&&dpr){const s=sugg(num(DP.cost));if(s){DP.price=String(s);dpr.value=DP.price}}};
-    dc.onkeydown=e=>{if(e.key!=="Enter")return;e.preventDefault();if(String(DP.code||"").trim())ACT.dpAdd(null,$("[data-act=dpAdd]"));else{const c2=$("#dpCode");if(c2)c2.focus()}}}
+  if(dc){dc.oninput=()=>{dc.removeAttribute("aria-invalid");dc.classList.remove("inv");DP.cost=dc.value;if(!DP.priceManual&&!DP.ex&&DP.cond==="Новый"&&dpr){const s=sugg(num(DP.cost));if(s){DP.price=String(s);dpr.value=DP.price}}};
+    dc.onkeydown=e=>{if(e.key==="-"){e.preventDefault();return;}if(e.key!=="Enter")return;e.preventDefault();if(String(DP.code||"").trim())ACT.dpAdd(null,$("[data-act=dpAdd]"));else{const c2=$("#dpCode");if(c2)c2.focus()}}}
   if(dpr)dpr.oninput=()=>{DP.price=dpr.value;DP.priceManual=!!dpr.value};
   const cs=$("#dpCond");if(cs)cs.onchange=()=>{DP.cond=cs.value;drawDP()};
   const cf=$("#dpColorFree");if(cf)cf.onchange=()=>{DP.color=cf.value.trim();drawDP()};
@@ -457,7 +457,7 @@ ACT.dpAdd=async(_,btn)=>{
   if(!DP.color&&m.colors.length)return App.toast("Выберите цвет");
   const code=String(DP.code||"").trim();if(!code)return App.toast("Отсканируйте IMEI или серийный номер");
   if(!App.battOk(DP.battery))return App.toast("Ёмкость АКБ — число от 0 до 100 %");
-  if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
+  const dc=$("#dpCost");if(dc){dc.removeAttribute("aria-invalid");dc.classList.remove("inv");}if(DP.cost!==""&&DP.cost!=null&&Number(DP.cost)<0){if(dc){dc.setAttribute("aria-invalid","true");dc.classList.add("inv");dc.focus();}return App.toast("Закупка: не может быть меньше нуля");}if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
   try{
     const name=dpName();let p=S.products.find(x=>!x.archived&&x.name===name&&x.condition===DP.cond);
     if(!p){
