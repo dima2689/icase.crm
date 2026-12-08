@@ -2039,3 +2039,13 @@ body{background:var(--bg);color:var(--ink)}input:not([type="checkbox"]):not([typ
 .imeicard{min-height:225px}
 @media (min-width:761px){.scrim{align-items:center;padding:16px;overflow:hidden}.modal{max-height:calc(100dvh - 32px);overflow-y:auto;padding:0 22px}.modal .m-h{position:sticky;top:0;background:#ffffff;z-index:12;padding-top:18px}.modal .acts{position:sticky;bottom:0;background:#ffffff;z-index:12;padding-bottom:18px}}
 #toast,.toast,[data-workflows] .toast{top:auto !important;right:auto !important;bottom:24px !important;left:50% !important;transform:translateX(-50%) !important;max-width:min(440px,calc(100vw - 32px));pointer-events:none !important}
+
+/* Касса: чтение цены не трогает текущий чек */
+.pos-quote-entry{margin:0 0 8px;min-height:44px}
+.pos-quote-search{display:grid;gap:6px;margin:12px 0}
+.pos-quote-search input{width:100%;min-width:0;min-height:44px}
+.pos-quote-results ul{list-style:none;margin:0;padding:0}
+.pos-quote-results li{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.pos-quote-results li div{min-width:0;overflow-wrap:anywhere}
+.pos-quote-results li small{display:block;color:var(--muted);margin-top:3px}
+.pos-quote-results li b{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
