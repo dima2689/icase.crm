@@ -209,9 +209,9 @@ function posTotals(){
 const posScanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M7 9v6m4-6v6m3-6v6m3-6v6"/></svg>';
 
 function posQuickPick(products){
-  const services=(S.services||[]).filter(x=>num(x.price)>0).slice(0,3);
-  const goods=products.filter(p=>!p.trackSerial&&p.approval!=="pending_create"&&num(p.price)>0).slice(0,6-services.length);
-  const item=(x,act,service)=>`<button type="button" class="btn" data-act="${act}" data-id="${esc(x.id)}" title="${esc(x.name)}"><span>${esc(x.name)}</span><b>${money(x.price)}</b>${service?'<small>Услуга</small>':""}</button>`;
+  const services=(S.services||[]).filter(x=>num(x.price)>0&&(x.name||"").trim()).slice(0,3);
+  const goods=products.filter(p=>!p.trackSerial&&p.approval!=="pending_create"&&num(p.price)>0&&(p.name||p.title||p.model||"").trim()).slice(0,6-services.length);
+  const item=(x,act,service)=>{const nm=(x.name||x.title||x.model||"").trim();return `<button type="button" class="btn" data-act="${act}" data-id="${esc(x.id)}" title="${esc(nm)}"><span>${esc(nm)}</span><b>${money(x.price)}</b>${service?'<small>Услуга</small>':""}</button>`};
   return services.length||goods.length?`<section class="pos-favorites" aria-label="Быстрый выбор"><h2>Быстрый выбор</h2><div class="pos-favorite-grid">${services.map(x=>item(x,"posQuickService",true)).join("")}${goods.map(x=>item(x,"posAdd",false)).join("")}</div></section>`:"";
 }
 
@@ -261,7 +261,7 @@ VIEWS.pos={
         <div class="plist ${lo?"open":""} ${wide?"inline":""}" id="plist">
           <button type="button" class="pl-trig" data-act="posListT" aria-expanded="${!!lo}" ${wide?"hidden":""}><span class="pl-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="pl-t">Выбрать из списка</span><span class="pl-n">${inStock.length} в наличии</span><svg class="pl-car" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           ${lo?`<div class="pl-pop">
-            <div class="pl-head">${wide?"":'<input type="search" id="plQ" placeholder="Фильтр по названию" autocomplete="off" data-nodirty aria-label="Фильтр списка">'}
+            <div class="pl-head">${wide?"":'<input type="search" id="plQ" placeholder="Фильтр" autocomplete="off" data-nodirty aria-label="Фильтр списка">'}
               <div class="chips">${[["","Все"],...[...new Set(Object.keys(groups).map(g=>g.split(" / ")[0]))].map(g=>[g,g])].map(([k,l])=>`<button type="button" class="chip ${k?"":"on"}" data-plg="${esc(k)}">${esc(l)}</button>`).join("")}</div></div>
             <div class="pl-body">${inStock.length?Object.keys(groups).map(g=>`<div class="pl-grp" data-g="${esc(g)}"><div class="pl-gh">${esc(g)}<span>${groups[g].length}</span></div>${groups[g].map(p=>{const q=App.qtyIn(p,wh);return `<button type="button" class="pl-row" data-act="posPickL" data-id="${esc(p.id)}" data-s="${esc([p.name,p.brand,p.sku,p.barcode,p.serial].filter(Boolean).join(" ").toLowerCase())}">
                 <span class="pl-nm"><b>${esc(p.name)}</b><small>${[p.brand?esc(p.brand):"",p.condition&&p.condition!=="Новый"?`<span class="pill warn">${esc(p.condition)}</span>`:"",p.trackSerial?`<span class="pill info">${App.codeLbl(p)}</span>`:"",`<span class="pl-q ${q<=num(p.minQty)?"low":""}">${q} шт.</span>`].filter(Boolean).join(" ")}</small></span>
@@ -300,8 +300,8 @@ VIEWS.pos={
           <div class="form">
             ${App.fld("posPct","Скидка, %",App.inp("posPct",P.discPct||"","number","0",'data-pos="discPct"'))}
             ${App.fld("posDsum","Скидка, ₽",App.inp("posDsum",P.discSum||"","number","0",'data-pos="discSum"'))}
-            ${App.fld("posTiI","Trade-in: IMEI или серийный номер",App.inp("posTiI",P.tiImei,"text","сканируйте — модель подставится",'data-pos="tiImei" autocomplete="off" class="mono"'),"full")}
-            ${App.fld("posTi","Trade-in: устройство",App.inp("posTi",P.tiDev,"text","iPhone 11 64 ГБ",'data-pos="tiDev"'))}
+            ${App.fld("posTiI","Trade-in: IMEI или серийный номер",App.inp("posTiI",P.tiImei,"text","IMEI или серийный номер",'data-pos="tiImei" autocomplete="off" class="mono"'),"full")}
+            ${App.fld("posTi","Trade-in: устройство",App.inp("posTi",P.tiDev,"text","Модель устройства",'data-pos="tiDev"'))}
             ${App.fld("posTiA","Trade-in: зачёт, ₽",App.inp("posTiA",P.tiAmt||"","number","0",'data-pos="tiAmt"'))}
           </div></details>
         ${t.disc||num(P.tiAmt)?`<div class="sumlines"><span>Товары</span><span>${money(t.sub)}</span>${t.disc?`<span>Скидка</span><span>−${money(t.disc)}</span>`:""}${num(P.tiAmt)?`<span>Trade-in</span><span>−${money(P.tiAmt)}</span>`:""}</div>`:""}

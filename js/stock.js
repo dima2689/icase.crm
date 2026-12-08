@@ -480,7 +480,7 @@ VIEWS.docs={
   actions:()=>App.can("stock")?Object.entries(App.DOCT).map(([k,d])=>`<button class="btn ${k==="in"?"pri":""}" data-act="whDoc" data-id="${k}|${esc(App.ui.docWh||App.cashWh()||"")}">+ ${d.one}</button>`).join(""):"",
   render(){
     const u=App.ui,q=u.docQ.toLowerCase();
-    const list=App.sortDesc(S.docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))));
+    const docSort=u.docSortCol||"date",docDir=u.docSortDir||"desc",dirMul=docDir==="asc"?1:-1,docQty=d=>(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0),docSum=d=>(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0),thSort=(id,label,cls="")=>`<th${cls?` class="${cls}"`:""}><button type="button" class="th-sort" data-act="docSort" data-id="${id}">${label}${docSort===id?(docDir==="asc"?" ↑":" ↓"):""}</button></th>`;const list=S["docs"].filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
     const moves=App.sortDesc(S.movements,"at").slice(0,40);
     const whAll=App.whs(true);if(!App.byId("warehouses",u.docWh))u.docWh=App.cashWh()||(whAll[0]||{}).id||"";
     const cw=App.byId("warehouses",u.docWh);
@@ -490,7 +490,7 @@ VIEWS.docs={
         return `<button type="button" class="fsh whsum" data-act="whBoxT" aria-expanded="${open}"><span class="ft">Остатки</span><span class="fsum">${qn} шт · ${ps.length} поз. · в рознице ${money(ps.reduce((a,p)=>a+App.qtyIn(p,cw.id)*num(p.price),0))}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>${open?whBody(cw.id,{noActs:true}):""}`})():'<div class="empty">Складов пока нет — создайте первый</div>'}</section>`;
     return `${whBox}<div class="chips"><button class="chip ${!u.docType?"on":""}" data-act="docType" data-id="">Все<b>${S.docs.length}</b></button>${Object.entries(App.DOCT).filter(([k])=>u.docType===k||S.docs.some(x=>x.type===k)).map(([k,d])=>`<button class="chip ${u.docType===k?"on":""}" data-act="docType" data-id="${k}">${d.label}<b>${S.docs.filter(x=>x.type===k).length}</b></button>`).join("")}</div>
     <div class="row-f"><input id="docQ" type="search" placeholder="№, поставщик, товар" value="${esc(u.docQ)}" data-filter="docQ" aria-label="Поиск документа" style="flex:1 1 260px">${App.sel("docStatus",[["","Любой статус"],["draft","Черновики"],["posted","Проведённые"],["cancelled","Отменённые"]],u.docStatus,'data-filter-sel="docStatus" aria-label="Статус"')}</div>
-    <section class="card"><div class="tbl-wrap"><table><thead><tr><th>Документ</th><th>Дата</th><th>Склад</th><th>Основание</th><th class="n">Строк</th><th class="n">Кол-во</th>${App.can("cost")?'<th class="n">Сумма</th>':""}<th>Статус</th></tr></thead><tbody>
+    <section class="card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${App.can("cost")?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}</tr></thead><tbody>
     ${list.map(d=>{const D=App.DOCT[d.type];const qty=(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
       const sum=(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
       return `<tr class="rowlink" data-act="openDoc" data-id="${esc(d.id)}"><td><span class="pill ${D.cls}">${D.one}</span> <b>${esc(d.num)}</b></td><td>${App.dtt(d.createdAt)}<span class="sub">${esc(App.nameOf(d.by))}</span></td>
@@ -504,7 +504,7 @@ VIEWS.docs={
 };
 const statusDoc=d=>d.status==="posted"?'<span class="pill ok">проведён</span>':d.status==="cancelled"?'<span class="pill bad">отменён</span>':'<span class="pill mute">черновик</span>';
 ACT.docType=k=>{App.ui.docType=k;App.render()};
-
+ACT.docFilterReset=()=>{App.ui.docType="";App.ui.docStatus="";App.ui.docQ="";App.render()};ACT.docSort=col=>{const cur=App.ui.docSortCol||"date",curDir=App.ui.docSortDir||"desc";if(cur===col)App.ui.docSortDir=curDir==="asc"?"desc":"asc";else{App.ui.docSortCol=col;App.ui.docSortDir=col==="date"?"desc":"asc";}App.render()};
 /* ---------- редактор документа ---------- */
 let D=null; // текущий черновик в окне
 App.docSet=fn=>{if(D){fn(D);docEditor()}};
