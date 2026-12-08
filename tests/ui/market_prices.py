@@ -39,6 +39,8 @@ App.api = {rpc:async (name,{p_query:q})=>{
       {shop:"Устаревший",price:50000,checkedAt:old,eligible:true,inStock:true},
       {shop:"Нет товара",price:90000,checkedAt:now,eligible:true,inStock:false},
       {shop:"Не подтверждено",price:95000,checkedAt:now,eligible:false,inStock:true},
+      {shop:"iPhoriya",price:99900,checkedAt:now,eligible:true,inStock:true},
+      {shop:"Без RuStore",price:100000,checkedAt:now,eligible:false,inStock:true,condition:"Без RuStore"},
       {shop:"<Магазин>",price:130000,checkedAt:now,eligible:true,inStock:true}
     ]
   }]:[];
@@ -97,8 +99,11 @@ def main():
             summary = page.locator(".market-card summary")
             expect(summary).to_contain_text(re.compile(r"130\s000"))
             expect(summary).not_to_contain_text(re.compile(r"50\s000"))
-            expect(summary).to_contain_text("<Магазин>")
+            expect(summary).to_contain_text("Минимум · <Магазин>")
+            expect(page.locator(".market-intro")).to_contain_text("Самовывоз сегодня в Дзержинске не проверяется.")
             summary.click()
+            expect(page.get_by_text("Без RuStore · вне минимума", exact=True)).to_be_visible()
+            expect(page.get_by_text("Оплата не проверена · вне минимума", exact=True)).to_be_visible()
             expect(page.locator(".market-offers .pill.warn").first).to_be_visible()
             expect(page.locator(".market-ours")).to_contain_text(re.compile(r"10\s000.*дороже"))
             assert page.locator("#main").evaluate("e => e.scrollWidth <= e.clientWidth+1")
