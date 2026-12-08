@@ -420,7 +420,8 @@ async function readStartupData(subscribeOnce,startupPoints){
 }
 let recovering=false;
 App.start = async function(){
-  sb.auth.onAuthStateChange(ev=>{
+  sb.auth.onAuthStateChange((ev,session)=>{
+    if(session?.access_token)sb.realtime?.setAuth?.(session.access_token);
     if(ev==="SIGNED_OUT")location.reload();
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
@@ -428,6 +429,7 @@ App.start = async function(){
     const {data}=await sb.auth.getSession();
     if(recovering)return;
     if(!data.session){App.showLogin();return}
+    if(data.session.access_token)sb.realtime?.setAuth?.(data.session.access_token);
     await App.enter(data.session.user);
   }catch(e){if(!recovering)throw e}
 };
