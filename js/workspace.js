@@ -21,7 +21,7 @@ const workspaces={
   pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","market","tasks","print","help"],skip:WS.pos.skip},
   service:{...WS.service,title:"Сервис",nav:[...WS.service.nav,"help"],skip:WS.service.skip.filter(k=>k!=="bonusops")},
   inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
-  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","market","finance","reports","settings","tasks","clients","help"],skip:[]}
+  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","market","finance","reports","orders","clients","tasks","settings","help"],skip:[]}
 };
 const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);

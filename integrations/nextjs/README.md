@@ -1,34 +1,25 @@
-# iCase CRM → сайт на Next.js
+# iCase CRM ↔ сайт на Next (App Router)
 
-Сайт сам читает каталог из CRM по API (с кэшем), CRM сообщает сайту об изменениях, а заказы с сайта уходят в CRM и резервируют товар.
+Готовый серверный комплект двусторонней интеграции витрины Next с iCase CRM: каталог и б/у устройства по IMEI, заказы с резервированием, 5-шаговый калькулятор и заявки Trade-In, заявки на ремонт, предзаказ и обратный звонок, онлайн-согласование ремонта и мгновенный сброс кэша по вебхукам CRM.
 
-## 1. Переменные окружения сайта (`.env.local`, на хостинге — в настройках проекта)
+## 1. Переменные окружения сервера
+```env
+ICASE_API_URL=<API_ORIGIN>/functions/v1/site-api
+ICASE_API_KEY=…        # CRM → Настройки → Сайт → «Ключ API»
+ICASE_HOOK_SECRET=…    # CRM → Настройки → Сайт → «Секрет уведомлений»
 ```
-ICASE_API_URL=https://api.<ваш-домен>/functions/v1/site-api   # тестовая база: https://wputkpwptwaxwzebszua.supabase.co/functions/v1/site-api
-ICASE_API_KEY=…        # CRM → Настройки → Сайт → «Ключ API» (Показать)
-ICASE_HOOK_SECRET=…    # CRM → Настройки → Сайт → «Секрет уведомлений» (Показать)
-```
-Ключи только на сервере: не используйте префикс `NEXT_PUBLIC_`.
+Не используйте префикс `NEXT_PUBLIC_` — ключи остаются только на сервере.
 
-## 2. Файлы
-- `lib/icase.ts` — функции `getCatalog`, `getProduct`, `getCategories`, `createOrder`, `getOrderStatus` и типы товара.
-- `app/api/icase/route.ts` — приём уведомлений CRM (проверка подписи, сброс кэша каталога).
-- `app/api/order/route.ts` — оформление заказа: цены берутся из CRM, а не из браузера.
+## 2. Состав комплекта
+- `lib/icase.ts` — функции `getCatalog`, `getProduct`, `getProductBySku`, `getProductById`, `getCategories`, `createOrder`, `cancelOrder`, `markOrderPaid`, `getOrderStatus`, `createTradeInRequest`, `getTradeInCatalog`, `createInquiry`, `createServiceRequest`, `createPreorderRequest`, `getInquiryStatus`, `getCustomerProfile`, `getRepairQuote`, `getRepairStatus`, `decideRepair`.
+- `app/api/icase/route.ts` — вебхук от CRM (`X-Icase-Signature` HMAC-SHA256): сбрасывает кэш каталога (`revalidateTag`) и принимает обновления статусов `orders[]` и `inquiries[]`.
+- `app/api/order/route.ts` — оформление заказа с проверкой актуальной цены и остатка в CRM и поддержкой встроенного `trade_in`.
+- `app/api/tradein/route.ts` — `GET` справочника моделей для калькулятора и `POST` заявки на оценку Trade-In (`ЗС-…`).
+- `app/api/inquiry/route.ts` — `POST` заявок на сервис и ремонт, предзаказ, лист ожидания и покупку в 1 клик + `GET` статуса заявки.
+- `app/repair/approve/page.tsx` — готовая страница согласования сметы ремонта клиентом по ссылке из сообщения.
 
-Нужен пакет `server-only` (`npm i server-only`), путь `@/` — как в стандартном шаблоне Next.js.
-
-## 3. В CRM
-Настройки → Сайт: режим «Свой сайт», отметить склады сайта, включить выгрузку, адрес уведомлений `https://ваш-сайт/api/icase`, нажать «Проверить подключение». Заказы — включить после переезда базы на российский сервер (152-ФЗ).
-
-## 4. Пример страницы каталога
-```tsx
-import { getCatalog } from "@/lib/icase";
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
-  const { q, page } = await searchParams;
-  const { items, total } = await getCatalog({ q, in_stock: true, page: Number(page) || 1 });
-  return <ul>{items.map((p) => <li key={p.id}><a href={`/product/${p.slug}`}>{p.name}</a> — {p.price.toLocaleString("ru-RU")} ₽</li>)}</ul>;
-}
-```
-
-## Что приходит по товару
-`id, sku, slug, type (product | used_unit), name, price, in_stock, qty, category[], specs[{name,value}], brand, model, memory, color, condition, warranty_months, battery (б/у), description, photos[]` — набор полей настраивается в CRM («Что передавать на сайт»). Закупочные цены не передаются никогда.
+## 3. Настройка в CRM
+Откройте **Настройки → Сайт**:
+1. Выберите режим **«Свой сайт (Next, icase-store, CMS)»**.
+2. Включите отдачу каталога, приём заказов и приём заявок, отметьте склады витрины.
+3. Укажите адрес вебхука `<SITE_ORIGIN>/api/icase` (и при наличии headless WordPress — адрес моста `<CMS_ORIGIN>`) и нажмите **«Проверить подключение»**.

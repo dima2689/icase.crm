@@ -381,7 +381,7 @@ VIEWS.pos={
         const code=raw.trim().toUpperCase();
         if(!code||App.findByCode(code)||App.findUnit?.(code))return null;
         const here=App.point()?.id;
-        const jobs=[[S.repairs.filter(r=>r.pointId===here),"openRepair"],[S.preorders.filter(o=>o.pointId===here),"pzOpen"],[S.siteorders,"openSO"]];
+        const jobs=[[S.repairs.filter(r=>r.pointId===here),"openRepair"],[S.preorders.filter(o=>o.pointId===here),"pzOpen"],[S.siteorders,"openSO"],[S.siteinquiries||[],"openSI"]];
         for(const [list,action] of jobs){
           const record=list.find(x=>String(x.num||"").toUpperCase()===code);
           if(record)return {action,id:record.id,label:record.num};

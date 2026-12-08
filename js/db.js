@@ -81,7 +81,7 @@ async function all(table,select="*",mod){
 /* ---------- преобразование строк базы в объекты интерфейса ---------- */
 const M={
   settings:r=>({id:"main",shopName:r.shop_name,city:r.city||"",address:r.address||"",phone:r.phone||"",inn:r.inn||"",
-    deviceWarrantyMonths:r.device_warranty_months,repairWarrantyDays:r.repair_warranty_days,requireShift:r.require_shift,approvals:r.approvals||{},storageDays:r.storage_days,deadDays:r.dead_days,receiptFooter:r.receipt_footer||"",finConfig:r.fin_config||{},loyalty:r.loyalty||{},evotor:r.evotor||{},legalName:r.legal_name||"",ogrnip:r.ogrnip||"",siteUrl:r.site_url||"",reviewUrl:r.review_url||"",receiptAck:r.receipt_ack||"",docConfig:r.doc_config||{},siteSync:!!r.site_sync,siteOrders:!!r.site_orders,siteWarehouses:r.site_warehouses||[],siteNewStatus:r.site_new_status||"draft",siteReserveWh:r.site_reserve_wh||"",siteLastSync:r.site_last_sync||"",siteLastError:r.site_last_error||"",siteFields:r.site_fields||null,siteMode:r.site_mode||"custom",siteHookUrl:r.site_hook_url||"",tagTemplates:Array.isArray(r.tag_templates)?r.tag_templates:[],receive:Object.assign({markup:0,round:10},r.receive||{})}),
+    deviceWarrantyMonths:r.device_warranty_months,repairWarrantyDays:r.repair_warranty_days,requireShift:r.require_shift,approvals:r.approvals||{},storageDays:r.storage_days,deadDays:r.dead_days,receiptFooter:r.receipt_footer||"",finConfig:r.fin_config||{},loyalty:r.loyalty||{},evotor:r.evotor||{},legalName:r.legal_name||"",ogrnip:r.ogrnip||"",siteUrl:r.site_url||"",reviewUrl:r.review_url||"",receiptAck:r.receipt_ack||"",docConfig:r.doc_config||{},siteSync:!!r.site_sync,siteOrders:!!r.site_orders,siteWarehouses:r.site_warehouses||[],siteNewStatus:r.site_new_status||"draft",siteReserveWh:r.site_reserve_wh||"",siteLastSync:r.site_last_sync||"",siteLastError:r.site_last_error||"",siteFields:r.site_fields||null,siteMode:r.site_mode||"custom",siteHookUrl:r.site_hook_url||"",siteInquiries:r.site_inquiries!==false,siteCmsUrl:r.site_cms_url||"",tagTemplates:Array.isArray(r.tag_templates)?r.tag_templates:[],receive:Object.assign({markup:0,round:10},r.receive||{})}),
   points:r=>({id:r.id,name:r.name,address:r.address||"",phone:r.phone||"",patentNo:r.patent_no||"",evotorStoreId:r.evotor_store_id||"",cashWh:r.cash_wh,serviceWh:r.service_wh,order:r.sort,active:r.is_active}),
   warehouses:r=>({id:r.id,name:r.name,kind:r.kind||"",address:r.address||"",pointId:r.point_id,order:r.sort,active:r.is_active}),
   categories:r=>({id:r.id,name:r.name,parentId:r.parent_id||"",isDevice:r.is_device,isUsed:!!r.is_used}),
@@ -114,8 +114,9 @@ const M={
   cashops:r=>({id:r.id,shiftId:r.shift_id,pointId:r.point_id,type:r.type,method:r.method,amount:num(r.amount),ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
   staff:r=>({id:r.id,fullName:r.full_name,role:r.role,pointId:r.point_id,phone:r.phone||"",active:r.is_active,email:r.email||"",mustChange:!!r.must_change_password,lastSeen:r.last_seen_at||"",blockedAt:r.blocked_at||""}),
   staffreq:r=>({id:r.id,email:r.email||"",fullName:r.full_name||"",at:r.created_at}),
-  siteorders:r=>({id:r.id,wooId:r.woo_id,num:r.num,status:r.status,wooStatus:r.woo_status||"",customerId:r.customer_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",address:r.address||"",delivery:r.delivery||"",payment:r.payment||"",paid:!!r.paid,total:num(r.total),note:r.note||"",problems:r.problems||"",saleId:r.sale_id||"",createdAt:r.created_at,
+  siteorders:r=>({id:r.id,source:r.source||(r.woo_id?"woocommerce":"site"),extId:r.ext_id||"",wooId:r.woo_id,num:r.num,status:r.status,wooStatus:r.woo_status||"",customerId:r.customer_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",address:r.address||"",delivery:r.delivery||"",payment:r.payment||"",paid:!!r.paid,total:num(r.total),note:r.note||"",problems:r.problems||"",saleId:r.sale_id||"",tradeIn:r.trade_in||null,bonusUsed:num(r.bonus_used),promoCode:r.promo_code||"",createdAt:r.created_at,
     items:(r.items||[]).map(i=>({productId:i.product_id||"",unitId:i.unit_id||"",name:i.name||"",sku:i.sku||"",qty:num(i.qty),price:num(i.price),from:i.from||[],problem:i.problem||""}))}),
+  siteinquiries:r=>({id:r.id,num:r.num,source:r.source||"site",extId:r.ext_id||"",kind:r.kind,status:r.status,customerId:r.customer_id||"",pointId:r.point_id||"",orderId:r.order_id||"",productId:r.product_id||"",unitId:r.unit_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",title:r.title||"",estimate:r.estimate==null?null:num(r.estimate),finalEstimate:r.final_estimate==null?null:num(r.final_estimate),payload:r.payload||{},note:r.note||"",managerNote:r.manager_note||"",dealId:r.deal_id||"",repairId:r.repair_id||"",preorderId:r.preorder_id||"",waitlistId:r.waitlist_id||"",createdAt:r.created_at,updatedAt:r.updated_at}),
   finaccounts:r=>({id:r.id,name:r.name,kind:r.kind,pointId:r.point_id||"",opening:num(r.opening),noncash:!!r.noncash,active:r.is_active!==false,sort:r.sort||0,createdAt:r.created_at}),
   fincats:r=>({id:r.id,name:r.name,kind:r.kind,inPnl:r.in_pnl!==false,active:r.is_active!==false,sort:r.sort||0}),
   finops:r=>({id:r.id,num:r.num,date:r.op_date,kind:r.kind,accountId:r.account_id,toAccountId:r.to_account_id||"",amount:num(r.amount),catId:r.category_id||"",debtId:r.debt_id||"",planId:r.plan_id||"",
@@ -171,6 +172,7 @@ const L={
   units:async(select=sel("units"))=>(await all("units",select)).map(M.units),
   models:async()=>(await all("apple_models","*",r=>r.order("sort"))).map(M.models),
   siteorders:async()=>(await all("site_orders","*",r=>r.order("created_at",{ascending:false}))).map(M.siteorders),
+ siteinquiries:async()=>(await all("site_inquiries","*",r=>r.order("created_at",{ascending:false}))).map(M.siteinquiries),
   sprices:async()=>App.can("cost")?(await all("supplier_prices")).map(M.sprices):[],
   finaccounts:async()=>App.can("finance")?(await all("fin_accounts")).map(M.finaccounts):[],
   fincats:async()=>App.can("finance")?(await all("fin_categories")).map(M.fincats):[],
@@ -194,7 +196,7 @@ const L={
 const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categories:["categories"],suppliers:["suppliers"],services:["services"],
   customers:["customers"],products:["products"],stock:["products"],stock_movements:["movements"],stock_docs:["docs"],stock_doc_lines:["docs"],
   sales:["sales"],sale_items:["sales"],sale_payments:["sales"],returns:["returns"],return_items:["returns"],shifts:["shifts"],cash_ops:["cashops"],
-  staff:["staff"],staff_requests:["staffreq"],audit_log:["log"],units:["units"],apple_models:["models"],site_orders:["siteorders"],supplier_prices:["sprices"],
+  staff:["staff"],staff_requests:["staffreq"],audit_log:["log"],units:["units"],apple_models:["models"],site_orders:["siteorders"],site_inquiries:["siteinquiries"],supplier_prices:["sprices"],
   fin_accounts:["finaccounts"],fin_categories:["fincats"],fin_ops:["finops"],debts:["debts"],fin_plans:["finplans"],
   repairs:["repairs"],repair_services:["repairs"],repair_parts:["repairs"],repair_history:["repairs"],repair_photos:["repairs"],repair_part_requests:["repairs"],service_prices:["svcprices"],
   purchase_orders:["porders"],purchase_order_lines:["porders"],pay_rules:["payrules"],
@@ -203,7 +205,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
 const failedLoads=new Set();
 const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
-  "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor"
+  "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor","siteinquiries"
 ]);
 const posCatalogue=["products","units","warehouses","categories"];
 // Поля M.products и M.units, доступные через API. Себестоимость приходит отдельно через costs_*.
