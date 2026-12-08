@@ -283,7 +283,7 @@ ACT.finPlan=id=>{
     ${App.fld("plCp","Кому",App.inp("plCp",p.counterparty||""),"full")}
     ${p.id?`<div class="fld full">${App.chk("plOn","Включён",p.active)}</div>`:""}
   </div><div class="acts">${p.id?`<button class="btn danger" data-act="planDel" data-id="${p.id}">Удалить</button>`:""}<button class="btn pri" data-act="planSave" data-id="${p.id||""}">Сохранить</button></div>`)};
-ACT.planSave=(id,btn)=>run(btn,async()=>{const V=App.val;if(!V("plName"))throw new Error("Укажите название");if(!V("plDate"))throw new Error("Укажите дату");
+function markFinErr(id,msg){const el=$("#"+id);if(!el)return;const h=el.closest(".fld")||el.parentElement;let m=h&&h.querySelector(":scope > .ferr");el.classList.toggle("inv",!!msg);el.setAttribute("aria-invalid",msg?"true":"false");if(!msg){if(m)m.remove();return}if(h&&!m){m=document.createElement("small");m.className="ferr";m.id=id+"_err";h.appendChild(m);el.setAttribute("aria-describedby",m.id)}if(m)m.textContent=msg}ACT.planSave=(id,btn)=>run(btn,async()=>{const V=App.val,eName=!String(V("plName")||"").trim()?"Укажите название":"",eDate=!V("plDate")?"Укажите дату":"",eAmt=!(num(V("plAmt"))>0)?"Сумма должна быть больше 0":"",errs=[eName,eDate,eAmt].filter(Boolean);markFinErr("plName",eName);markFinErr("plDate",eDate);markFinErr("plAmt",eAmt);if(errs.length)throw new Error(errs.join(". "));
   const row={name:V("plName"),kind:V("plKind"),amount:num(V("plAmt")),period:V("plPer"),next_date:V("plDate"),account_id:V("plAcc")||null,category_id:V("plCat")||null,counterparty:V("plCp")||null};
   if(id){row.is_active=App.checked("plOn");await App.api.update("fin_plans",id,row)}else await App.api.insert("fin_plans",row);
   await App.reload(["finplans"]);App.closeModal();App.render();App.toast("Сохранено")});
@@ -341,7 +341,7 @@ ACT.accForm=id=>{const a=S.finaccounts.find(x=>x.id===id)||{kind:"cash",active:t
     ${a.id?`<div class="fld full">${App.chk("acOn","Показывать",a.active)}</div>`:""}
   </div>${drawer?'<p class="muted">Это касса точки: её остаток считается по кассовой смене, менять его здесь не нужно.</p>':""}
   <div class="acts"><button class="btn pri" data-act="accSave" data-id="${a.id||""}">Сохранить</button></div>`)};
-ACT.accSave=(id,btn)=>run(btn,async()=>{const V=App.val;if(!V("acName"))throw new Error("Укажите название");
+ACT.accSave=(id,btn)=>run(btn,async()=>{const V=App.val,a0=S.finaccounts.find(x=>x.id===id),eName=!String(V("acName")||"").trim()?"Укажите название":"",eOpen=(!a0||a0.kind!=="drawer")&&num(V("acOpen"))<0?"Не может быть меньше нуля":"",errs=[eName,eOpen].filter(Boolean);markFinErr("acName",eName);if(!a0||a0.kind!=="drawer")markFinErr("acOpen",eOpen);if(errs.length)throw new Error(errs.join(". "));
   const a=S.finaccounts.find(x=>x.id===id),row={name:V("acName")};
   if(!a||a.kind!=="drawer"){row.kind=V("acKind");row.opening=num(V("acOpen"));row.noncash=App.checked("acNon")}
   if(id)row.is_active=App.checked("acOn");

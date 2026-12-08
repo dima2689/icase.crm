@@ -129,7 +129,7 @@ document.addEventListener("change",e=>{
 const filterFields=["cat","avail","track","chan","sort","group","pmin","pmax","arch","appr"];
 const filterGroups=[["brands","Бренды",brandOf],["conds","Состояние",p=>p.condition],["mems","Память",p=>p.memory||"—"],["colors","Цвет",p=>p.color||"—"]];
 const usedFields=["batt","repair","box","never","icloud"];
-ACT.sfFilters=(_,btn)=>{
+document.addEventListener("mousedown",e=>{if(e.target.closest?.('#stockFilterButton,[data-act="sfFilters"]'))e.preventDefault()});ACT.sfFilters=(_,btn)=>{
   const {sf:f,stockWh}=App.ui;
   const select=(key,label,options,value=f[key])=>App.fld("sf_"+key,label,App.sel("sf_"+key,options,value,`name="${key}"`));
   const number=(key,label,value=f[key],max="")=>App.fld("sf_"+key,label,App.inp("sf_"+key,value,"number","",`name="${key}" min="0" ${max}`));
@@ -138,7 +138,7 @@ ACT.sfFilters=(_,btn)=>{
     const values=[...new Set([...facet(S.products,read).map(([v])=>v).filter(Boolean),...f[key]])];
     return values.length?`<details class="stock-filter-group"${f[key].length?" open":""}><summary>${label}</summary><div class="chips">${values.map(v=>check(key,v,f[key].includes(v),v)).join("")}</div></details>`:"";
   }).join("");
-  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form">
+  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" novalidate>
     <div class="form stock-filter-grid">
       ${select("cat","Категория",[["","Все категории"],["__none","Без категории"],...App.catOpts(false)])}
       ${select("wh","Склад",[["","Все склады"],...App.whOpts()],stockWh)}
@@ -156,9 +156,9 @@ ACT.sfFilters=(_,btn)=>{
     <p class="hint bad" id="stockFilterError" role="alert" hidden></p>
     <div class="acts"><button type="button" class="btn" data-act="sfFilterReset">Сбросить</button><button type="submit" class="btn pri">Применить</button></div>
   </form>`,{opener:btn});
-  $("#stockFilters").addEventListener("submit",e=>{
+  $("#stockFilters").addEventListener("keydown",e=>{if((e.target.name==="pmin"||e.target.name==="pmax")&&e.key==="-")e.preventDefault()});$("#stockFilters").addEventListener("submit",e=>{
     e.preventDefault();const fields=new FormData(e.currentTarget),priceFrom=fields.get("pmin"),priceTo=fields.get("pmax");
-    if(priceFrom&&priceTo&&num(priceFrom)>num(priceTo)){const error=$("#stockFilterError");error.textContent="Цена от должна быть не больше цены до";error.hidden=false;return}
+    const form=e.currentTarget,error=$("#stockFilterError");["pmin","pmax"].forEach(k=>form.elements[k]?.removeAttribute("aria-invalid"));error.hidden=true;if((priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)||(priceTo!==""&&priceTo!=null&&num(priceTo)<0)){if(priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)form.elements.pmin?.setAttribute("aria-invalid","true");if(priceTo!==""&&priceTo!=null&&num(priceTo)<0)form.elements.pmax?.setAttribute("aria-invalid","true");error.textContent="Не может быть меньше нуля";error.hidden=false;return}if(priceFrom&&priceTo&&num(priceFrom)>num(priceTo)){form.elements.pmin?.setAttribute("aria-invalid","true");form.elements.pmax?.setAttribute("aria-invalid","true");error.textContent="Цена от должна быть не больше цены до";error.hidden=false;return}
     filterFields.forEach(key=>f[key]=["arch","appr"].includes(key)?fields.has(key):fields.get(key)||"");
     filterGroups.forEach(([key])=>f[key]=fields.getAll(key));
     usedFields.forEach(key=>f.ub[key]=["box","never","icloud"].includes(key)?fields.has(key):fields.get(key)||"");
@@ -581,7 +581,7 @@ function bindDoc(){
   document.querySelectorAll("#modal [data-d]").forEach(el=>{if(el.tagName==="INPUT")el.addEventListener("input",()=>D[el.dataset.d]=el.value)});
   document.querySelectorAll("#modal [data-line]").forEach(el=>{
     const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="counted"&&el.value===""?"":num(el.value)};
-    el.addEventListener("input",setValue);
+    if(el.type==="number"){el.addEventListener("keydown",e=>{if(e.key==="-"||e.key==="e"||e.key==="E")e.preventDefault()});el.addEventListener("paste",e=>{const t=(e.clipboardData||window.clipboardData).getData("text");if(t.trimStart().startsWith("-")){e.preventDefault();el.value=t.replace(/^\s*-+/,"");setValue();docEditor(el)}})}el.addEventListener("input",()=>{setValue();docEditor(el)});
     el.addEventListener("change",()=>{setValue();docEditor(el)});
   });
   document.querySelectorAll("#modal [data-uscan]").forEach(el=>el.addEventListener("keydown",e=>{if(e.key!=="Enter")return;e.preventDefault();const v=el.value;el.value="";
@@ -685,10 +685,10 @@ async function persistDraft(){
 function docCheck(){
   if(!D.lines.length)return "Добавьте хотя бы одну строку";
   if(D.type==="transfer"&&D.whFrom===D.whTo)return "Склады отправления и назначения совпадают";
-  for(const l of D.lines){const p=App.byId("products",l.productId);if(!p||!p.trackSerial)continue;
+  for(let i=0;i<D.lines.length;i++){const l=D.lines[i],p=App.byId("products",l.productId),ser=p&&p.trackSerial;if(ser){
     if(D.type==="in"&&!(l.newUnits||[]).length)return "Отсканируйте "+App.codeName(p)+" для «"+p.name+"»";
     if(["transfer","writeoff","supret"].includes(D.type)&&!(l.unitIds||[]).length)return "Отметьте экземпляры ("+App.codeLbl(p)+") для «"+p.name+"»"}
-  if(D.type!=="inventory"&&D.lines.some(l=>{const p=App.byId("products",l.productId);return !(p&&p.trackSerial)&&num(l.qty)<=0}))return "Количество должно быть больше нуля";
+  else if(D.type==="inventory"){if(l.counted!==""&&l.counted!=null&&num(l.counted)<0){const el=document.getElementById("lc"+i);if(el)el.focus();return "Фактическое количество не может быть меньше нуля"}}else if(num(l.qty)<=0){const el=document.getElementById("lq"+i);if(el)el.focus();return "Количество должно быть больше нуля"}if(D.type==="in"&&num(l.cost)<0){const el=document.getElementById("lk"+i);if(el)el.focus();return "Закупка: не может быть меньше нуля"}}
   return "";
 }
 ACT.stockDocSave=async(_,btn)=>{
