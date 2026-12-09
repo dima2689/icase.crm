@@ -12,8 +12,20 @@ window.addEventListener("appinstalled",()=>{deferred=null;App.toast("Прило�
 App.registerWorker=()=>{
   if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
     navigator.serviceWorker.register("sw.js").then(reg=>{
-    reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
-      if(w.state==="installed"&&navigator.serviceWorker.controller)App.banner("Вышло обновление приложения — оно применится при следующем открытии","")})});
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reg.update().catch(()=>{})});
+      const notifyUpdate=()=>{
+        App.banner("Вышло обновление приложения — ","");
+        const b=document.getElementById("banner");
+        if(b&&!b.querySelector("[data-sw-reload]")){
+          const btn=document.createElement("button");
+          btn.type="button";btn.className="btn sm pri";btn.dataset.swReload="1";btn.style.marginLeft="8px";
+          btn.textContent="Обновить сейчас";btn.onclick=()=>location.reload();
+          b.append(btn);
+        }
+      };
+      if(reg.waiting&&navigator.serviceWorker.controller)notifyUpdate();
+      reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
+        if(w.state==="installed"&&navigator.serviceWorker.controller)notifyUpdate()})});
     }).catch(()=>{});
   }
 };

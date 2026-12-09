@@ -495,7 +495,7 @@ App.api = {
     const ids=ds.flatMap(d=>d.lines.map(l=>l.id));if(secured()&&ids.length&&App.can("cost")){const m=new Map((await q(sb.rpc("costs_doc_lines").in("id",ids),"costs_doc_lines")).map(r=>[r.id,num(r.cost)]));ds.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}
     return ds},
   remove:async(table,id,key="id")=>{await q(sb.from(table).delete().eq(key,id),table);App.refresh(table)},
-  invoke:async(fn,body)=>{const {data,error}=await sb.functions.invoke(fn,{body:body||{}});if(error){let m=error.message;try{const j=await error.context.json();m=j.error||m}catch(e){}throw new Error(m)}return data},
+  invoke:async(fn,body)=>{const {data,error}=await sb.functions.invoke(fn,{body:body||{}});if(error){let m=error.message;const st=error.context&&error.context.status;try{const t=await error.context.text();if(t){try{const j=JSON.parse(t);m=j.error||j.message||j.msg||(j.code?j.code+": "+m:m)}catch(e){m=t.slice(0,160)}}}catch(e){}if(st&&!String(m).includes(String(st)))m+=` (HTTP ${st})`;throw new Error(m)}return data},
   rpc:async(fn,args,refresh=[])=>{const d=await q(sb.rpc(fn,args),fn);App.refresh(...refresh);return d},
   audit:async(action,ref,details)=>{try{await sb.from("audit_log").insert({staff_id:App.me.id,action,ref:ref||"",details:details||""});App.refresh("audit_log")}catch(e){}},
   /* найти или создать клиента по телефону */
