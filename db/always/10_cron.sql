@@ -38,3 +38,8 @@ select cron.schedule('icase-market-refresh', '* * * * *', $cron$
     and exists (select 1 from public.icase_migrations
       where name='0013_standalone_market_collector' and applied_at < now() - interval '1 minute');
 $cron$);
+
+-- При выкладке сбрасываем зависшую блокировку незавершённого первичного сбора, чтобы новый сборщик стартовал сразу.
+update public.market_collector_state
+   set run_id = null, started_at = null
+ where singleton and collected_at is null;
