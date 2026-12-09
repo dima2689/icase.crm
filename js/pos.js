@@ -639,18 +639,16 @@ ACT.posStockFixOk=async(arg,btn)=>{
   btn.disabled=true;
   try{
     if(App.can("price")&&price!==num(p.price))await App.api.update("products",p.id,{price});
+    const fromWh=mode==="transfer"?App.val("psfFrom"):null;
     if(mode==="transfer"){
-      const fromWh=App.val("psfFrom");
       if(!fromWh)throw new Error("Выберите склад-источник");
       if(qty>App.qtyIn(p,fromWh))throw new Error("На выбранном складе только "+App.qtyIn(p,fromWh)+" шт.");
-      const doc=await App.api.insert("stock_docs",{type:"transfer",wh_from:fromWh,wh_to:wh,note:"Быстрое перемещение на кассу"});
-      await App.api.insert("stock_doc_lines",{doc_id:doc.id,product_id:p.id,qty,cost:num(p.cost)});
-      await App.api.rpc("post_doc",{p_id:doc.id},["stock_docs","products","stock","stock_movements"]);
-    }else{
-      const doc=await App.api.insert("stock_docs",{type:"in",wh_to:wh,note:"Быстрый приход с кассы"});
-      await App.api.insert("stock_doc_lines",{doc_id:doc.id,product_id:p.id,qty,cost:num(p.cost),sale_price:price});
-      await App.api.rpc("post_doc",{p_id:doc.id},["stock_docs","products","stock","stock_movements"]);
     }
+    await App.api.doc(
+      {type:mode,wh_from:fromWh,wh_to:wh,reason:mode==="transfer"?"Быстрое перемещение на кассу":"Быстрый приход с кассы",note:"Из экрана кассы"},
+      [{product_id:p.id,qty,cost:num(p.cost),new_units:[],unit_ids:[],found_codes:[]}],
+      true
+    );
     await App.reload(["products","docs","movements"]);
     App.ui.posScope="here";
     App.closeModal();
