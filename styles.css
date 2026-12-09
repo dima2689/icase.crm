@@ -2947,3 +2947,131 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 .rdl dd select{width:100%;max-width:100%}
 @media(max-width:400px){.rdl{grid-template-columns:minmax(0,1fr)!important}}
+
+/* === v54: Современный центр задач, листа ожидания и спроса (#tasks) === */
+.tk-main-tabs{margin-bottom:14px}
+.tk-kpis{margin-bottom:12px}
+.tk-quick-card{padding:12px 14px;margin-bottom:12px;background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%)}
+.tk-quick-row{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 148px 168px auto;
+  gap:8px;
+  align-items:center;
+}
+.tk-quick-row input,.tk-quick-row select{min-width:0;width:100%}
+
+.tk-tools-card{padding:12px 14px;margin-bottom:14px;display:flex;flex-direction:column;gap:10px}
+.tk-tools-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tk-tools-top>input[type=search]{flex:1 1 220px;min-width:0}
+.tk-tools-top>select{flex:0 1 200px;min-width:0}
+.tk-cat-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tk-cat-chips .chip{white-space:nowrap}
+
+.tk-sec{margin-bottom:14px}
+.tk-list,.wl-list{display:flex;flex-direction:column;gap:8px}
+
+.tk-card{
+  display:flex;align-items:flex-start;gap:12px;
+  padding:12px 14px;border-radius:13px;
+  border:1px solid var(--line,#e2e8f0);
+  background:#fff;
+  transition:border-color .15s,box-shadow .15s,background .15s;
+}
+.tk-card:hover{border-color:#cbd5e1;box-shadow:0 3px 10px rgba(15,23,42,.04)}
+.tk-card.is-late{border-left:3.5px solid var(--bad,#dc2626);background:#fffdfd}
+.tk-card.is-today{border-left:3.5px solid var(--olive,#4a7a00)}
+.tk-card.is-done{opacity:.72;background:#f8fafc}
+.tk-card .tkchk{
+  flex:0 0 24px;width:24px;height:24px;border-radius:7px;
+  border:2px solid var(--line-strong,#94a3b8);background:#fff;
+  cursor:pointer;display:grid;place-items:center;margin-top:2px;padding:0;
+  color:#fff;font-weight:700;font-size:13px;transition:all .15s;
+}
+.tk-card .tkchk:hover{border-color:var(--olive,#4a7a00);transform:scale(1.04)}
+.tk-card.is-done .tkchk{background:var(--olive,#4a7a00);border-color:var(--olive,#4a7a00)}
+
+.tk-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.tk-meta-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}
+.tk-who{font-weight:600;color:#334155;font-size:12px}
+.tk-pt{font-size:12px}
+.tk-auto{
+  font-size:11px;padding:1px 7px;border-radius:999px;
+  background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0;
+}
+
+.tk-title-btn{
+  appearance:none;border:0;background:none;padding:0;margin:0;
+  text-align:left;font:inherit;color:var(--ink);cursor:pointer;width:100%;
+}
+.tk-title-txt{
+  display:block;font-size:14.5px;font-weight:600;line-height:1.35;
+  color:var(--ink);word-break:break-word;
+}
+.tk-title-btn:hover .tk-title-txt{color:#1d4ed8}
+.tk-card.is-done .tk-title-txt{text-decoration:line-through;color:var(--muted)}
+.tk-note{font-size:12.8px;color:#475569;line-height:1.4;word-break:break-word}
+
+.tk-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.tk-foot .chip,.tk-foot .btn{white-space:nowrap}
+.tk-spacer{flex:1 1 auto}
+
+.tk-done-fold{padding:0;overflow:hidden}
+.tk-done-fold>summary{
+  list-style:none;cursor:pointer;padding:12px 16px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-weight:600;font-size:14px;
+}
+.tk-done-fold>summary::-webkit-details-marker{display:none}
+.tk-done-fold[open]>summary{border-bottom:1px solid var(--line,#e2e8f0)}
+.tk-done-fold>.tk-list{padding:12px 14px}
+
+/* Канбан-доска задач */
+.tk-board{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+  align-items:start;
+}
+.tk-col{
+  background:#f8fafc;border:1px solid var(--line,#e2e8f0);
+  border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0;
+}
+.tk-col-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px;font-weight:700;font-size:13.5px}
+.tk-col-body{display:flex;flex-direction:column;gap:8px}
+.tk-col-empty{padding:18px 8px;text-align:center;color:var(--muted);font-size:12.5px;border:1px dashed #cbd5e1;border-radius:10px}
+
+.tk-modal-links{
+  display:flex;flex-wrap:wrap;gap:6px;
+  margin-bottom:12px;padding:10px 12px;
+  background:#f8fafc;border:1px solid var(--line,#e2e8f0);border-radius:11px;
+}
+
+/* Лист ожидания и спрос */
+.wl-card{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:12px 14px;border-radius:13px;border:1px solid var(--line,#e2e8f0);background:#fff;
+}
+.wl-card.is-ready{border-left:3.5px solid var(--ok,#15803d);background:#f7fee7}
+.wl-body{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.wl-sub{font-size:13px;color:#475569}
+.wl-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+.lost-bar-cell{display:inline-flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:68px}
+.lost-bar{display:block;width:68px;height:5px;border-radius:99px;background:#e2e8f0;overflow:hidden}
+.lost-bar>b{display:block;height:100%;background:var(--ink,#0f172a);border-radius:99px}
+
+@media (max-width:1100px){
+  .tk-board{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:820px){
+  .tk-quick-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .tk-quick-row>#tkQuickT{grid-column:1/-1}
+  .tk-quick-row>.btn{grid-column:1/-1}
+  .tk-tools-top>select{flex:1 1 180px}
+}
+@media (max-width:600px){
+  .tk-board{grid-template-columns:minmax(0,1fr)}
+  .tk-card{padding:10px 11px;gap:10px}
+  .tk-spacer{display:none}
+  .wl-acts{width:100%;justify-content:flex-start}
+}
