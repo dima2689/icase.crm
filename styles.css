@@ -2496,3 +2496,43 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   padding-top:6px;margin-top:2px;border-top:1px dashed var(--line,#e2e8f0);font-size:13px;
 }
 .pz-mc-foot{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between;font-size:12.5px}
+
+/* ===== v48: Заказы/заявки с сайта, Финансы, Отчёты и Аналитика (Этап 4) ===== */
+.so-kpi{margin-bottom:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:960px){.so-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:380px){.so-kpi{grid-template-columns:minmax(0,1fr)}}
+
+@media (min-width:381px) and (max-width:1100px){
+  .fin-kpi:has(>:nth-child(5):last-child)>:nth-child(5){grid-column:1/-1}
+}
+@media (min-width:1101px){
+  .fin-kpi:has(>:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+
+.anbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.anbar>select{width:auto;min-width:154px}
+.an-qper{display:inline-flex;flex-wrap:wrap;gap:6px;margin:0}
+@media (max-width:760px){
+  .an-qper{flex-wrap:nowrap;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+}
+@media (min-width:761px){
+  .tabs.an-tabs{
+    gap:4px 6px;border-bottom:0;padding:4px;border-radius:12px;
+    background:var(--surface,#ffffff);border:1px solid var(--line,#e2e8f0);margin-bottom:12px;
+  }
+  .tabs.an-tabs>.tab{
+    border-bottom:0;border-radius:8px;padding:6px 11px;font-size:13px;
+  }
+  .tabs.an-tabs>.tab.on{
+    background:#eff6ff;color:#1d4ed8;font-weight:600;
+  }
+}
+
+.sorow{align-items:flex-start}
+.sorow .cnm{min-width:0;flex:1 1 0}
+.sorow .cnm small{white-space:normal !important;overflow-wrap:anywhere}
+.sorow .csum{flex:0 0 auto;white-space:nowrap;margin-left:8px}
+.anbar{min-width:0;max-width:100%}
+@media (max-width:760px){
+  .an-qper{flex:1 1 100%;width:100%;min-width:0}
+}
