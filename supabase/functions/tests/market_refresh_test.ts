@@ -20,6 +20,10 @@ const wooPrices={price:"13499000",currency_code:"RUB",currency_minor_unit:2};
 check(product(title,125_000,true,stamp)?.eligible,"новый смартфон с подтверждённой SIM и цветом");
 check(product("iPhone 17 Pro 256GB Белый nanoSIM + eSIM",125_000,true,stamp)?.variant==="SIM+eSIM","nanoSIM не смешивается с eSIM");
 check(product("iPhone 17 Pro 256GB Белый nanoSIM + eSIM",125_000,true,stamp)?.color==="Белый","распознаётся кириллица");
+check(product("iPhone 18 Pro 256Gb GlacierSim+eSim",124_990,true,stamp)?.variant==="SIM+eSIM"&&
+  product("iPhone 18 Pro 256Gb GlacierSim+eSim",124_990,true,stamp)?.color==="Голубой","слитное написание цвета и SIM разбирается корректно");
+check(product("iPhone 18 Pro 256Gb Birgundy Sim+eSim",127_990,true,stamp)?.color==="Бордовый","опечатка Birgundy нормализуется в Бордовый");
+check(product("Samsung S26 Ultra 12/256Gb Black",85_990,true,stamp)?.model==="Samsung Galaxy S26 Ultra","Samsung без слова Galaxy нормализуется единообразно");
 check(product("Samsung Galaxy Z Fold7 1 ТБ Серый",165_000,true,stamp)?.model==="Samsung Galaxy Z Fold7","нормализуется Galaxy Z Fold");
 for(const prefix of ["Чехол для ","Б/у ","Предзаказ ","Под заказ "])check(!product(prefix+title,75_000,true,stamp),"не смешивается "+prefix.trim());
 check(product(title,110000,true,stamp,"только за наличные")?.eligible===false,"наличные как условие исключаются из минимума");
@@ -51,8 +55,10 @@ const woo=await collectSource(SOURCES[0],async(path)=>reply(path.includes("type=
   JSON.stringify([{id:2,type:"variation",parent:1,name:title,prices:wooPrices,is_in_stock:true}]):JSON.stringify([{id:1,type:"variable",name:title,variations:[{id:2}]}])),stamp);
 check(woo.length===1&&woo[0].variant==="SIM+eSIM","WooCommerce: платформа отдаёт варианты отдельным ответом");
 
-const m=miniPage(upgrade+'<a href="?page=2">2</a><a href="https://else.test/katalog/smartfonyi/apple/?page=99">wrong</a>',stamp);
-check(m.rows.length===1&&m.rows[0].price===125000&&m.pages===2,"Апгрейд: данные карточки и только своя пагинация");
+const upgradeMulti='<div data-cvg="{&quot;uri&quot;:&quot;katalog/iphone-multi/&quot;,&quot;title&quot;:&quot;'+title+
+  '&quot;,&quot;price&quot;:124000,&quot;avail&quot;:1,&quot;town&quot;:2,&quot;ask&quot;:0}"></div>';
+const m=miniPage(upgrade+upgradeMulti+'<a href="?page=2">2</a><a href="https://else.test/katalog/smartfonyi/apple/?page=99">wrong</a>',stamp);
+check(m.rows.length===2&&m.rows[1].inStock&&m.rows[1].eligible&&m.pages===2,"Апгрейд: остаток в городе 2+ штук считается в наличии");
 let rejected=false;
 try{await collectSource(SOURCES[1],()=>reply(upgrade+'<a href="?page=2">2</a>'),stamp);}catch{rejected=true;}
 check(rejected,"повтор страницы не выдаётся за полный свежий каталог");
@@ -72,6 +78,10 @@ check(hNew.offer.price===128990&&hNew.offer.eligible,"Hi Store: новая ра�
 
 const tg=telegram(9,"В наличии<br>"+title+" — 123 000 ₽")+telegram(8,"Б/у<br>"+title+" — 78 000 ₽");
 check(telegramPage(tg).get(9)?.[0].eligible===true&&telegramPage(tg).get(8)?.length===0,"GStore52: подтверждённый новый товар, без б/у");
+const tgMulti=telegram(15,
+  "iPhone 18 Pro 256Gb GlacierSim+eSim - 124990₽<br>iPhone 18 Pro 256Gb Silver Sim+eSim - 124990₽<br>iPhone 18 Pro 256Gb Birgundy Sim+eSim - 127990₽");
+check(telegramPage(tgMulti).get(15)?.length===3&&telegramPage(tgMulti).get(15)!.every(o=>o.inStock&&o.eligible),
+  "GStore52: многострочный розничный прайс распознаётся без заголовка «В наличии»");
 const tgBundle=telegram(12,"В наличии<br>Цены при покупке комплекта аксессуаров<br>"+title+" — 110 000 ₽");
 check(telegramPage(tgBundle).get(12)?.[0].eligible===false,"условие из заголовка поста применяется к строке прайса");
 const tgOld=telegram(10,"В наличии<br>"+title+" — 110 000 ₽", new Date(now-48*3600000).toISOString());
@@ -80,6 +90,15 @@ check(tgRow.checkedAt!==stamp,"Telegram: прочтение страницы н�
 let touched=false;
 try{await makeRead(SOURCES[0],(()=>{touched=true;throw Error("unexpected");}) as typeof fetch)("https://else.test/");}catch{/* expected */}
 check(!touched,"сборщик не запрашивает внешние перенаправления и произвольные домены");
+let extRedirectBlocked=false;
+try{
+  await makeRead(SOURCES[0],(()=>Promise.resolve(new Response(null,{status:302,headers:{location:"https://evil.test/x"}}))) as typeof fetch)("/test");
+}catch{extRedirectBlocked=true;}
+check(extRedirectBlocked,"внешнее перенаправление отклоняется без перехода");
+const sameOriginReply=await makeRead(SOURCES[0],((u:URL)=>Promise.resolve(
+  u.pathname==="/old"?new Response(null,{status:301,headers:{location:"/new"}}):new Response("ok",{status:200})
+)) as typeof fetch)("/old");
+check(sameOriginReply.text==="ok","внутреннее перенаправление в пределах домена источника поддерживается");
 
 const oldRow=product(title,73000,true,stamp)!;
 const previous:SourceState[]=[{id:"iphoriya",name:"iPhoriya",status:"ok",checkedAt:stamp,error:null,rows:[oldRow]}];
