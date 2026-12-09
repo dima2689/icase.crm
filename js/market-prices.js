@@ -90,7 +90,10 @@ function extractMemory(blob){
   const m=blob.match(/(?:\/|\s|^)((?:64|128|256|512)gb|[12]tb)(?![a-zа-я0-9])/);
   if(m)return m[1];
   const any=blob.match(/(?<![a-zа-я0-9])(\d+(?:gb|tb))(?![a-zа-я0-9])/);
-  return any?any[1]:"";
+  if(any)return any[1]==="1024gb"?"1tb":any[1];
+  const bare=blob.match(/(?<![a-zа-я0-9.,-])(64|128|256|512|1024)(?![a-zа-я0-9.,%₽-])/);
+  if(bare)return bare[1]==="1024"?"1tb":(bare[1]+"gb");
+  return "";
 }
 function extractColor(blob){
   if(!blob||blob.includes("цвет не указан"))return "";
@@ -367,45 +370,159 @@ App.matchMarketForProduct=function(prod,opts){
   };
 };
 
+/* ---------- Индексация прайсов поставщиков для мгновенного сопоставления в #market ---------- */
+let _supCacheRef=null,_supCacheLen=-1,_supIndexed=[];
+function getIndexedSupplierPrices(){
+  const list=(S&&Array.isArray(S.sprices))?S.sprices:[];
+  if(_supCacheRef===list&&_supCacheLen===list.length)return _supIndexed;
+  _supCacheRef=list;
+  _supCacheLen=list.length;
+  _supIndexed=[];
+  for(const o of list){
+    if(!o||!(num(o.price)>0))continue;
+    const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
+    _supIndexed.push({raw:o,price:Math.round(num(o.price)),productId:o.productId||"",spec});
+  }
+  return _supIndexed;
+}
+
 function resolveOur(item){
-  if(item.ourPrice!=null&&Number.isFinite(Number(item.ourPrice))&&Number(item.ourPrice)>0){
-    return {price:Number(item.ourPrice),stock:item.ourStock!=null?Number(item.ourStock):null};
-  }
+  const rpcPrice=(item.ourPrice!=null&&Number.isFinite(Number(item.ourPrice))&&Number(item.ourPrice)>0)?Number(item.ourPrice):0;
+  const rpcStock=item.ourStock!=null?Number(item.ourStock):null;
   const prods=(S&&Array.isArray(S.products))?S.products:[];
-  if(!prods.length)return null;
   const mLow=normText(item.model),mShort=mLow.replace(/^samsung\s+/,"");
-  if(!mShort)return null;
-  const memLow=normText(item.memory),varLow=String(item.variant||"").toLowerCase(),colLow=normText(item.color);
-  const hasProSuffix=/(?<![a-zа-я0-9])(pro|max|plus|mini|air|ultra|fe|edge)(?![a-zа-я0-9])/.test(mLow);
-  const isProNotMax=/(?<![a-zа-я0-9])pro(?![a-zа-я0-9])/.test(mLow)&&!/(?<![a-zа-я0-9])max(?![a-zа-я0-9])/.test(mLow);
-  let minPrice=Infinity,totalStock=0,found=false;
-  for(const p of prods){
-    if(!p||p.archived||(p.condition&&p.condition!=="new"&&p.condition!=="Новый"))continue;
-    const pr=num(p.price);
-    if(!(pr>0))continue;
-    const blob=normText([p.name,p.model,p.memory,p.color,p.attrs?JSON.stringify(p.attrs):""].filter(Boolean).join(" "));
-    if(ACCESSORY_RE.test(blob))continue;
-    if(!hasWord(blob,mShort))continue;
-    if(!hasProSuffix){
-      const escM=mShort.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-      if(new RegExp("(?<![a-zа-я0-9])"+escM+"\\s+(pro|max|plus|mini|air|ultra|fe|edge)(?![a-zа-я0-9])").test(blob))continue;
-    }
-    if(isProNotMax&&/(?<![a-zа-я0-9])pro\s+max(?![a-zа-я0-9])/.test(blob))continue;
-    if(memLow&&!hasWord(blob,memLow))continue;
-    if(varLow==="sim+esim"&&!/(?:sim|сим)\s*[+/&]\s*(?:e-?sim|е-?сим)/.test(blob))continue;
-    if(varLow==="esim"&&(!/(?<![a-zа-я0-9])(?:e-?sim|е-?сим)(?![a-zа-я0-9])/.test(blob)||/(?:sim|сим)\s*[+/&]\s*(?:e-?sim|е-?сим)/.test(blob)))continue;
-    if(varLow==="2 sim"&&!/(?<![a-zа-я0-9])(?:2|dual)\s*(?:nano-?)?(?:sim|сим)(?![a-zа-я0-9])/.test(blob))continue;
-    if(colLow&&colLow!=="цвет не указан"){
-      const aliases=COLOR_ALIASES[colLow]||[];
-      if(!blob.includes(colLow)&&!aliases.some(a=>blob.includes(a)))continue;
-    }
-    found=true;
-    if(pr<minPrice)minPrice=pr;
-    if(p.stock&&typeof p.stock==="object"){
-      for(const q of Object.values(p.stock))if(num(q)>0)totalStock+=num(q);
+  let minPrice=Infinity,minCost=Infinity,totalStock=0,foundPrice=false,foundAny=false,primaryId="";
+  const productIds=[];
+
+  if(prods.length&&mShort){
+    const memLow=normText(item.memory),varLow=String(item.variant||"").toLowerCase(),colLow=normText(item.color);
+    const hasProSuffix=/(?<![a-zа-я0-9])(pro|max|plus|mini|air|ultra|fe|edge)(?![a-zа-я0-9])/.test(mLow);
+    const isProNotMax=/(?<![a-zа-я0-9])pro(?![a-zа-я0-9])/.test(mLow)&&!/(?<![a-zа-я0-9])max(?![a-zа-я0-9])/.test(mLow);
+    for(const p of prods){
+      if(!p||p.archived||(p.condition&&p.condition!=="new"&&p.condition!=="Новый"))continue;
+      const blob=normText([p.name,p.model,p.memory,p.color,p.attrs?JSON.stringify(p.attrs):""].filter(Boolean).join(" "));
+      if(ACCESSORY_RE.test(blob))continue;
+      if(!hasWord(blob,mShort))continue;
+      if(!hasProSuffix){
+        const escM=mShort.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+        if(new RegExp("(?<![a-zа-я0-9])"+escM+"\\s+(pro|max|plus|mini|air|ultra|fe|edge)(?![a-zа-я0-9])").test(blob))continue;
+      }
+      if(isProNotMax&&/(?<![a-zа-я0-9])pro\s+max(?![a-zа-я0-9])/.test(blob))continue;
+      if(memLow&&!hasWord(blob,memLow))continue;
+      if(varLow==="sim+esim"&&!/(?:sim|сим)\s*[+/&]\s*(?:e-?sim|е-?сим)/.test(blob))continue;
+      if(varLow==="esim"&&(!/(?<![a-zа-я0-9])(?:e-?sim|е-?сим)(?![a-zа-я0-9])/.test(blob)||/(?:sim|сим)\s*[+/&]\s*(?:e-?sim|е-?сим)/.test(blob)))continue;
+      if(varLow==="2 sim"&&!/(?<![a-zа-я0-9])(?:2|dual)\s*(?:nano-?)?(?:sim|сим)(?![a-zа-я0-9])/.test(blob))continue;
+      if(colLow&&colLow!=="цвет не указан"){
+        const aliases=COLOR_ALIASES[colLow]||[];
+        if(!blob.includes(colLow)&&!aliases.some(a=>blob.includes(a)))continue;
+      }
+      foundAny=true;
+      if(p.id){
+        productIds.push(p.id);
+        if(!primaryId)primaryId=p.id;
+      }
+      const pr=num(p.price);
+      if(pr>0){
+        foundPrice=true;
+        if(pr<minPrice){minPrice=pr;if(p.id)primaryId=p.id;}
+      }
+      const cVal=num(p.cost)||num(p.lastCost);
+      if(cVal>0&&cVal<minCost)minCost=cVal;
+      if(p.stock&&typeof p.stock==="object"){
+        for(const q of Object.values(p.stock))if(num(q)>0)totalStock+=num(q);
+      }
     }
   }
-  return found?{price:minPrice,stock:totalStock}:null;
+
+  const finalPrice=rpcPrice||(foundPrice?minPrice:0);
+  const finalStock=rpcStock!=null?rpcStock:(foundAny?totalStock:null);
+  const finalCost=minCost<Infinity?Math.round(minCost):0;
+  if(!(finalPrice>0)&&!foundAny)return null;
+  return {
+    price:finalPrice,
+    hasPrice:finalPrice>0,
+    stock:finalStock,
+    cost:finalCost,
+    primaryId,
+    productIds
+  };
+}
+
+function resolveSuppliers(item,our){
+  if(!App.can||!App.can("cost"))return null;
+  const indexed=getIndexedSupplierPrices();
+  const crmCost=our&&our.cost>0?our.cost:0;
+  if(!indexed.length&&!(crmCost>0))return null;
+
+  const itemSpec=App.extractPriceSpec({
+    name:[item.model,item.memory,item.variant,item.color].filter(Boolean).join(" "),
+    model:item.model,
+    memory:item.memory,
+    color:item.color
+  });
+  const varLow=String(item.variant||"").toLowerCase();
+  const itemSim=varLow==="sim+esim"?"sim+esim":varLow==="esim"?"esim":varLow==="2 sim"?"2 sim":itemSpec.sim;
+  const pidSet=new Set((our&&our.productIds)||[]);
+
+  const matches=[];
+  if(indexed.length&&itemSpec.modelKey){
+    for(const entry of indexed){
+      const linked=Boolean(entry.productId&&pidSet.has(entry.productId));
+      let exactColor=true,exactSim=true;
+      if(!linked){
+        if(entry.productId)continue;
+        const os=entry.spec;
+        if(!os||os.isAccessory||os.modelKey!==itemSpec.modelKey)continue;
+        if(itemSpec.memory&&os.memory!==itemSpec.memory)continue;
+        if(itemSim&&os.sim&&os.sim!==itemSim)continue;
+        if(itemSpec.color&&os.color&&os.color!==itemSpec.color)continue;
+        exactColor=Boolean(!itemSpec.color||os.color===itemSpec.color);
+        exactSim=Boolean(!itemSim||os.sim===itemSim);
+      }
+      const supObj=entry.raw.supplierId&&App.byId?App.byId("suppliers",entry.raw.supplierId):null;
+      matches.push({
+        id:entry.raw.id,
+        supplierId:entry.raw.supplierId||"",
+        supplierName:(supObj&&supObj.name)||"Поставщик",
+        price:entry.price,
+        name:entry.raw.name||"",
+        stock:entry.raw.stock||"",
+        note:entry.raw.note||"",
+        updatedAt:entry.raw.updatedAt||(supObj&&supObj.priceUpdatedAt)||"",
+        linked,
+        exactColor,
+        exactSim
+      });
+    }
+  }
+
+  // Если есть точные совпадения по цвету — приоритет им, иначе показываем общие позиции поставщика по модели/памяти
+  let pool=matches;
+  if(itemSpec.color&&matches.some(m=>m.linked||m.exactColor)){
+    pool=matches.filter(m=>m.linked||m.exactColor);
+  }
+  if(itemSim&&pool.some(m=>m.linked||m.exactSim)){
+    pool=pool.filter(m=>m.linked||m.exactSim);
+  }
+  pool.sort((a,b)=>a.price-b.price||Number(b.linked)-Number(a.linked)||a.supplierName.localeCompare(b.supplierName,"ru"));
+
+  // Оставляем лучшее предложение от каждого поставщика, чтобы список был чистым и наглядным
+  const bySup=new Map();
+  for(const m of pool){
+    const key=m.supplierId||("n:"+m.supplierName+":"+m.name);
+    if(!bySup.has(key)||m.price<bySup.get(key).price)bySup.set(key,m);
+  }
+  const supOffers=[...bySup.values()].sort((a,b)=>a.price-b.price);
+  const bestSup=supOffers[0]||null;
+  const effCost=bestSup?bestSup.price:crmCost;
+  if(!bestSup&&!(crmCost>0))return null;
+  return {
+    bestSup,
+    supOffers,
+    crmCost,
+    effCost,
+    sourceLabel:bestSup?bestSup.supplierName:"Склад CRM"
+  };
 }
 
 function offerState(o,now){
@@ -420,8 +537,13 @@ function enrichItems(rawItems,now){
   return (rawItems||[]).map((item,idx)=>{
     const offers=[...(item.offers||[])].sort((a,b)=>Number(usable(b,now))-Number(usable(a,now))||a.price-b.price||String(a.shop||"").localeCompare(String(b.shop||"")));
     const best=offers.find(o=>usable(o,now))||null;
-    const our=resolveOur(item);
-    return {item,idx,offers,best,our};
+    const iphoriya=offers.find(o=>isIphoriyaShop(o.shop)&&usable(o,now))||offers.find(o=>isIphoriyaShop(o.shop)&&o.inStock)||offers.find(o=>isIphoriyaShop(o.shop))||null;
+    const ourFull=resolveOur(item);
+    const our=(ourFull&&ourFull.hasPrice)?ourFull:null;
+    const sup=resolveSuppliers(item,ourFull);
+    const spread=(best&&sup&&sup.effCost>0)?(best.price-sup.effCost):null;
+    const spreadPct=(spread!=null&&sup.effCost>0)?Math.round((spread/sup.effCost)*100):null;
+    return {item,idx,offers,best,iphoriya,our,ourFull,sup,spread,spreadPct};
   });
 }
 
@@ -429,6 +551,10 @@ function filterAndSort(enriched,state){
   let list=enriched;
   if(state.filter==="confirmed")list=list.filter(x=>Boolean(x.best));
   else if(state.filter==="ours")list=list.filter(x=>Boolean(x.our));
+  else if(state.filter==="has_sup")list=list.filter(x=>Boolean(x.sup&&x.sup.bestSup));
+  else if(state.filter==="profitable")list=list.filter(x=>x.spread!=null&&x.spread>=3000);
+  else if(state.filter==="dumping")list=list.filter(x=>x.spread!=null&&x.spread<0);
+
   if(state.sort==="price_asc"){
     list=[...list].sort((a,b)=>(a.best?a.best.price:Infinity)-(b.best?b.best.price:Infinity)||a.idx-b.idx);
   }else if(state.sort==="price_desc"){
@@ -439,29 +565,138 @@ function filterAndSort(enriched,state){
       const db=(b.our&&b.best)?Math.abs(b.our.price-b.best.price):-1;
       return db-da||a.idx-b.idx;
     });
+  }else if(state.sort==="sup_asc"){
+    list=[...list].sort((a,b)=>((a.sup&&a.sup.effCost)||Infinity)-((b.sup&&b.sup.effCost)||Infinity)||a.idx-b.idx);
+  }else if(state.sort==="spread_desc"){
+    list=[...list].sort((a,b)=>(b.spread!=null?b.spread:-1e9)-(a.spread!=null?a.spread:-1e9)||a.idx-b.idx);
   }
   return list;
 }
 
+function fmtSignedRub(v){
+  const n=Math.round(num(v));
+  return (n>0?"+":"")+rub.format(n);
+}
+
+function renderExpandedCostIntel(entry,now,snapshotFresh){
+  const canCost=App.can&&App.can("cost");
+  if(!canCost)return "";
+  const {best,iphoriya,our,ourFull,sup,spread,spreadPct}=entry;
+  const bestSup=sup&&sup.bestSup;
+  const crmCost=sup?sup.crmCost:(ourFull&&ourFull.cost>0?ourFull.cost:0);
+  const effCost=sup?sup.effCost:crmCost;
+  const hasAnySprices=Array.isArray(S?.sprices)&&S.sprices.length>0;
+
+  // Если ни прайсов, ни закупки CRM по этой позиции нет — показываем компактную подсказку только когда прайсы вообще не загружены
+  if(!bestSup&&!(crmCost>0)&&!our){
+    if(hasAnySprices)return "";
+    return `<div class="market-sup-empty">
+      <span class="muted">Прайсы поставщиков ещё не загружены — загрузите Excel/CSV, чтобы видеть закупку и маржу рядом с каждым конкурентом.</span>
+      ${App.can("stock")?`<button type="button" class="btn sm" data-act="spImport">Загрузить прайс</button>`:""}
+    </div>`;
+  }
+
+  const ourMargin=(our&&effCost>0)?(our.price-effCost):null;
+  const ourMarginPct=(ourMargin!=null&&effCost>0)?Math.round((ourMargin/effCost)*100):null;
+  const iphSpread=(iphoriya&&effCost>0)?(iphoriya.price-effCost):null;
+
+  const summaryGrid=`<div class="market-intel-grid" aria-label="Сверка закупки, нашей цены и рынка">
+    <div class="market-intel-box is-buy">
+      <span>Закупка у поставщика</span>
+      <strong>${bestSup?esc(rub.format(bestSup.price)):"Нет в прайсах"}</strong>
+      <small>${bestSup?`${esc(bestSup.supplierName)}${sup.supOffers.length>1?` · ещё ${sup.supOffers.length-1} пост.`:""}`:(crmCost>0?`На складе CRM: ${esc(rub.format(crmCost))}`:"Не найдено в прайсах")}</small>
+    </div>
+    <div class="market-intel-box">
+      <span>Себестоимость в CRM</span>
+      <strong>${crmCost>0?esc(rub.format(crmCost)):"—"}</strong>
+      <small>${ourFull&&ourFull.stock!=null?`Остаток у нас: ${ourFull.stock} шт.`:"Нет на складе"}</small>
+    </div>
+    <div class="market-intel-box">
+      <span>Наша розница iCase</span>
+      <strong>${our?esc(rub.format(our.price)):"Не задана"}</strong>
+      <small class="${ourMargin!=null?(ourMargin<0?"badc":"okc"):""}">${
+        ourMargin!=null?`Маржа ${esc(fmtSignedRub(ourMargin))} (${ourMarginPct}%)`:(ourFull&&ourFull.primaryId?"Откройте товар для цены":"Товар не заведён")
+      }</small>
+    </div>
+    <div class="market-intel-box">
+      <span>${iphoriya?"Запас к iPhoriya":"Запас к минимуму рынка"}</span>
+      <strong class="${(iphSpread??spread)!=null?((iphSpread??spread)<0?"badc":"okc"):""}">${
+        iphSpread!=null?esc(fmtSignedRub(iphSpread)):spread!=null?esc(fmtSignedRub(spread)):"—"
+      }</strong>
+      <small>${
+        iphoriya?`iPhoriya: ${esc(rub.format(iphoriya.price))}`:(best&&snapshotFresh?`Мин. рынка: ${esc(rub.format(best.price))}`:"Нет свежей цены рынка")
+      }</small>
+    </div>
+  </div>`;
+
+  const supList=(sup&&sup.supOffers.length)
+    ?`<div class="market-sup-section">
+        <div class="market-sec-head">
+          <span>Цены поставщиков (${sup.supOffers.length})</span>
+          ${ourFull&&ourFull.primaryId?`<button type="button" class="btn sm ghost" data-act="openProduct" data-id="${esc(ourFull.primaryId)}">Карточка товара →</button>`:""}
+        </div>
+        <ul class="market-sup-list" aria-label="Предложения поставщиков">
+          ${sup.supOffers.slice(0,6).map((s,i)=>{
+            const delta=i>0?s.price-sup.supOffers[0].price:0;
+            const vsMkt=best?best.price-s.price:null;
+            return `<li>
+              <div class="market-sup-info">
+                <div><strong>${esc(s.supplierName)}</strong> ${i===0?'<span class="pill ok sm">лучшая закупка</span>':`<span class="pill mute sm">+${esc(rub.format(delta))}</span>`}${!s.exactColor?' <span class="pill mute sm">общий цвет</span>':""}</div>
+                <small>${esc(s.name)}${s.stock?` · наличие: ${esc(s.stock)}`:""}${s.updatedAt?` · прайс ${esc(App.dt(s.updatedAt))}`:""}</small>
+              </div>
+              <div class="market-sup-right">
+                <strong>${esc(rub.format(s.price))}</strong>
+                ${vsMkt!=null?`<small class="${vsMkt<0?"badc":"okc"}">${vsMkt>=0?`запас до рынка +${esc(rub.format(vsMkt))}`:`дороже рынка на ${esc(rub.format(Math.abs(vsMkt)))}`}</small>`:""}
+                <button type="button" class="btn sm ghost" data-act="spOpen" data-id="${esc(s.id)}">Прайс</button>
+              </div>
+            </li>`;
+          }).join("")}
+        </ul>
+      </div>`
+    :(ourFull&&ourFull.primaryId
+      ?`<div class="market-sup-empty"><span class="muted">В загруженных прайсах поставщиков эта конфигурация не найдена (учётная закупка CRM: ${crmCost>0?esc(rub.format(crmCost)):"не задана"}).</span><button type="button" class="btn sm ghost" data-act="openProduct" data-id="${esc(ourFull.primaryId)}">К товару →</button></div>`
+      :"");
+
+  return summaryGrid+supList;
+}
+
 function cards(enrichedList,now,snapshotFresh){
   if(!enrichedList.length)return "";
-  return enrichedList.map(({item,offers,best,our})=>{
+  const canCost=App.can&&App.can("cost");
+  return enrichedList.map(entry=>{
+    const {item,offers,best,our,sup,spread,spreadPct}=entry;
     const specs=[item.memory,item.variant,item.color].filter(Boolean).join(" · ");
     const inStockCount=offers.filter(o=>o.inStock).length;
     const diff=our&&best?our.price-best.price:null;
     const diffPill=our&&best&&snapshotFresh
       ?(diff===0?'<span class="pill ok">В рынке</span>':diff<0?'<span class="pill ok">Мы дешевле</span>':'<span class="pill warn">Мы дороже</span>')
       :"";
-    return `<details class="market-card">
+
+    const summarySupBadge=(canCost&&sup&&sup.effCost>0)
+      ?`<span class="market-buy-summary">
+          <span class="market-buy-line">Закупка <strong>${esc(rub.format(sup.effCost))}</strong></span>
+          <small>${esc(sup.sourceLabel)}${sup.supOffers.length>1?` +${sup.supOffers.length-1}`:""}${
+            spread!=null&&snapshotFresh
+              ?` · <b class="${spread<0?"badc":"okc"}">${spread>=0?"маржа +"+esc(rub.format(spread)):"ниже зак. "+esc(fmtSignedRub(spread))}${spreadPct!=null?` (${spreadPct}%)`:""}</b>`
+              :""
+          }</small>
+        </span>`
+      :"";
+
+    return `<details class="market-card ${canCost&&sup?"has-sup":""}">
       <summary><span class="market-name"><strong>${esc(item.model)}</strong>${specs?`<small>${esc(specs)}${inStockCount?` · в наличии у ${inStockCount} маг.`:""}</small>`:""}</span>
-        <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
+        ${summarySupBadge}
+        <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>рынок от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
       </summary>
       ${our?`<p class="market-ours"><span>Цена iCase в срезе <strong>${esc(rub.format(our.price))}</strong>${our.stock!=null&&our.stock>0?` <span class="pill ok">у нас ${our.stock} шт.</span>`:""} ${diffPill}</span>${
         best&&snapshotFresh?`<small>${diff===0?"Совпадает с ценой конкурента":`На ${esc(rub.format(Math.abs(diff)))} ${diff>0?"дороже":"дешевле"} минимума`}</small>`:""
       }</p>`:""}
+      ${renderExpandedCostIntel(entry,now,snapshotFresh)}
+      <div class="market-sec-head market-comp-head"><span>Розничные предложения конкурентов (${offers.length})</span></div>
       <ul class="market-offers" aria-label="Предложения магазинов">${offers.map(o=>{
         const [label,style]=offerState(o,now);
-        return `<li><div><strong>${esc(o.shop)}</strong><small>Проверено ${esc(stamp(o.checkedAt))}</small></div>
+        const vsSup=(canCost&&sup&&sup.effCost>0&&o.price>0)?(o.price-sup.effCost):null;
+        return `<li><div><strong>${esc(o.shop)}</strong><small>Проверено ${esc(stamp(o.checkedAt))}${vsSup!=null?` · к закупке ${vsSup>=0?"+"+esc(rub.format(vsSup)):esc(fmtSignedRub(vsSup))}`:""}</small></div>
           <div class="market-offer-price"><strong>${esc(rub.format(o.price))}</strong><span class="pill ${style}">${label}</span></div></li>`;
       }).join("")}</ul>
     </details>`;
@@ -469,7 +704,7 @@ function cards(enrichedList,now,snapshotFresh){
 }
 
 const VIEW="market";
-let current,version=0,debounceTimer=null,pollTimer=null;
+let current,version=0,debounceTimer=null,pollTimer=null,supLoadedForUser=null;
 function clearTimers(){
   if(debounceTimer){clearTimeout(debounceTimer);debounceTimer=null;}
   if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}
@@ -492,33 +727,47 @@ function renderKpis(state,now,enriched,filtered){
   const totalVars=Number(res?.totalVariants)||enriched.length||0;
   const confirmedCnt=enriched.filter(x=>Boolean(x.best)).length;
   const ourCnt=enriched.filter(x=>Boolean(x.our)).length;
+  const canCost=App.can&&App.can("cost");
+  const supMatchedCnt=canCost?enriched.filter(x=>Boolean(x.sup&&x.sup.bestSup)).length:0;
+  const totalSprices=canCost&&Array.isArray(S?.sprices)?S.sprices.length:0;
+
   return `<div class="tiles market-kpi">
     <div class="tile"><span>Последний срез</span><b class="num">${res?.sourceAt?esc(stamp(res.sourceAt)):"Не собран"}</b><small>${
       state.collectorRunning?"Идёт фоновый сбор…":!res?.sourceAt?"Нажмите «Обновить цены»":isFresh?"Актуален (до 24 ч)":"Данные старше 24 ч"
     }</small></div>
-    <div class="tile"><span>Площадки в сборе</span><b class="num">${srcs.length?`${okSrc} из ${totalSrc}`:`0 из ${totalSrc}`}</b><small>${
+    <div class="tile"><span>Площадки конкурентов</span><b class="num">${srcs.length?`${okSrc} из ${totalSrc}`:`0 из ${totalSrc}`}</b><small>${
       res?.failedSources?`С ошибками: ${res.failedSources}`:srcs.length?"Все площадки отвечают":"Ожидают опроса"
     }</small></div>
-    <div class="tile"><span>Вариантов в базе</span><b class="num">${totalVars}</b><small>На экране: ${filtered.length}</small></div>
-    <div class="tile"><span>Подтверждён минимум</span><b class="num">${confirmedCnt}</b><small>${ourCnt?`Сопоставлено с iCase: ${ourCnt}`:"Свежие цены в наличии"}</small></div>
+    <div class="tile"><span>Моделей на экране</span><b class="num">${filtered.length}${totalVars&&totalVars!==filtered.length?` / ${totalVars}`:""}</b><small>Подтверждён минимум: ${confirmedCnt}</small></div>
+    ${canCost
+      ?`<div class="tile"><span>Закупка поставщиков</span><b class="num ${supMatchedCnt?"okc":""}">${supMatchedCnt} совп.</b><small>${totalSprices?`В прайсах: ${totalSprices} поз. · у нас: ${ourCnt}`:"Загрузите прайсы в «Поставщики»"}</small></div>`
+      :`<div class="tile"><span>Подтверждён минимум</span><b class="num">${confirmedCnt}</b><small>${ourCnt?`Сопоставлено с iCase: ${ourCnt}`:"Свежие цены в наличии"}</small></div>`}
   </div>`;
 }
 
 function renderToolbar(state,enriched){
   if(!enriched.length)return "";
+  const canCost=App.can&&App.can("cost");
   const confirmedCnt=enriched.filter(x=>Boolean(x.best)).length;
   const ourCnt=enriched.filter(x=>Boolean(x.our)).length;
+  const supCnt=canCost?enriched.filter(x=>Boolean(x.sup&&x.sup.bestSup)).length:0;
+  const dumpCnt=canCost?enriched.filter(x=>x.spread!=null&&x.spread<0).length:0;
+
   return `<div class="market-toolbar">
     <div class="market-filter-pills" role="group" aria-label="Фильтр предложений">
       <button type="button" class="chip ${state.filter==="all"?"on":""}" data-mfilter="all">Все <b class="num">${enriched.length}</b></button>
-      <button type="button" class="chip ${state.filter==="confirmed"?"on":""}" data-mfilter="confirmed">С подтверждённой ценой <b class="num">${confirmedCnt}</b></button>
-      ${ourCnt||state.filter==="ours"?`<button type="button" class="chip ${state.filter==="ours"?"on":""}" data-mfilter="ours">Есть у нас в CRM <b class="num">${ourCnt}</b></button>`:""}
+      <button type="button" class="chip ${state.filter==="confirmed"?"on":""}" data-mfilter="confirmed">Подтверждённые <b class="num">${confirmedCnt}</b></button>
+      ${canCost&&(supCnt||state.filter==="has_sup")?`<button type="button" class="chip ${state.filter==="has_sup"?"on":""}" data-mfilter="has_sup">С ценой поставщика <b class="num">${supCnt}</b></button>`:""}
+      ${ourCnt||state.filter==="ours"?`<button type="button" class="chip ${state.filter==="ours"?"on":""}" data-mfilter="ours">Есть у нас <b class="num">${ourCnt}</b></button>`:""}
+      ${canCost&&(dumpCnt||state.filter==="dumping")?`<button type="button" class="chip ${state.filter==="dumping"?"on":""}" data-mfilter="dumping">Рынок ниже закупки <b class="num">${dumpCnt}</b></button>`:""}
     </div>
     <select id="marketSort" class="market-sort" aria-label="Сортировка предложений">
-      <option value="default" ${state.sort==="default"?"selected":""}>По модели и актуальности</option>
-      <option value="price_asc" ${state.sort==="price_asc"?"selected":""}>Сначала дешевле</option>
-      <option value="price_desc" ${state.sort==="price_desc"?"selected":""}>Сначала дороже</option>
-      <option value="diff_desc" ${state.sort==="diff_desc"?"selected":""}>По разнице с iCase</option>
+      <option value="default" ${state.sort==="default"?"selected":""}>По модели</option>
+      <option value="price_asc" ${state.sort==="price_asc"?"selected":""}>Рынок дешевле</option>
+      <option value="price_desc" ${state.sort==="price_desc"?"selected":""}>Рынок дороже</option>
+      <option value="diff_desc" ${state.sort==="diff_desc"?"selected":""}>Разница с iCase</option>
+      ${canCost?`<option value="sup_asc" ${state.sort==="sup_asc"?"selected":""}>Закупка дешевле</option>
+      <option value="spread_desc" ${state.sort==="spread_desc"?"selected":""}>Маржа к рынку ↓</option>`:""}
     </select>
   </div>`;
 }
@@ -648,18 +897,21 @@ async function refreshMarket(){
 TITLES[VIEW]="Цены конкурентов";
 VIEWS[VIEW]={
   ownSearch:true,
-  actions:()=>(App.can("cost")&&VIEWS.pricing?'<a class="btn pri" href="#pricing">Анализ наших цен</a>':""),
+  actions:()=>(App.can("cost")&&App.can("stock")?'<button type="button" class="btn" data-act="spImport">Загрузить прайс</button>':"")+(App.can("cost")&&VIEWS.pricing?'<a class="btn pri" href="#pricing">Анализ наших цен</a>':""),
   render(){
     const state=data(),view=results(state,Date.now());
     const canRefresh=App.can("reports");
-    const canAnalyze=App.can("cost")&&Boolean(VIEWS.pricing);
+    const canCost=App.can("cost");
+    const canAnalyze=canCost&&Boolean(VIEWS.pricing);
+    const hasSuppliersView=canCost&&Boolean(VIEWS.suppliers);
     return `<section class="market-page" aria-label="Розничные цены конкурентов">
       <div id="marketKpis">${view.kpis}</div>
       <div class="card market-search-panel">
         <div class="market-top-row">
-          <p class="muted market-intro">Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и SIM-версию с ценами iCase.</p>
+          <p class="muted market-intro">${canCost?"Розничные цены конкурентов рядом с оптовыми прайсами ваших поставщиков и себестоимостью CRM — сразу видно закупку и потенциальную маржу.":"Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и SIM-версию с ценами iCase."}</p>
           <div class="row-f wrap">
-            ${canAnalyze?'<a class="btn sm" href="#pricing">Сравнить закупку, нас и iPhoriya →</a>':""}
+            ${hasSuppliersView?`<a class="btn sm" href="#suppliers">Прайсы поставщиков${Array.isArray(S?.sprices)&&S.sprices.length?` (${S.sprices.length})`:""}</a>`:""}
+            ${canAnalyze?'<a class="btn sm" href="#pricing">Анализ наших цен →</a>':""}
             ${canRefresh?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
           </div>
         </div>
@@ -686,6 +938,11 @@ VIEWS[VIEW]={
   after(){
     const state=data(),page=document.querySelector(".market-page");
     const form=document.getElementById("marketPriceForm"),input=document.getElementById("marketPriceQuery");
+    // Подгружаем прайсы поставщиков, если пользователь зашёл из рабочего места «Касса» (?ws=pos), где sprices отложены
+    if(App.can&&App.can("cost")&&typeof App.reload==="function"&&supLoadedForUser!==App.me?.id&&(!Array.isArray(S?.sprices)||!S.sprices.length)){
+      supLoadedForUser=App.me?.id||"loaded";
+      Promise.resolve(App.reload(["suppliers","sprices"],{render:false})).then(()=>{if(App.ui?.view===VIEW)repaint();}).catch(()=>{});
+    }
     input.addEventListener("input",()=>{
       state.draft=input.value;
       const clearBtn=document.getElementById("marketClear");
