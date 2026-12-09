@@ -134,19 +134,75 @@ export async function makeCtx(woo: Woo, f: Fields): Promise<Ctx> {
   return { categories: (path) => categoryIds(woo, path, cache), globals };
 }
 
-export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch = fetch) {
-  const cmsRoot = String(cfg?.cms_url || "").trim().replace(/\/+$/, "");
-  if (!cmsRoot || (!cfg.orders && cfg.inquiries === false)) return { pulled: 0, orders: 0, inquiries: 0 };
-  const headers: Record<string, string> = {
+export async function cmsRequest(
+  cmsRoot: string,
+  path: string,
+  method: string,
+  bodyObj: unknown,
+  cfg: any,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  const fullUrl = cmsRoot.replace(/\/+$/, "") + path;
+  const bodyStr = bodyObj === undefined ? undefined : JSON.stringify(bodyObj);
+  const apiKey = String(cfg?.api_key || "");
+  const hookSecret = String(cfg?.hook_secret || apiKey || "");
+  const wooKey = String(cfg?.woo_key || "");
+  const wooSecret = String(cfg?.woo_secret || "");
+  const sig = await sign(hookSecret || wooSecret, bodyStr ?? "");
+  const base: Record<string, string> = {
     Accept: "application/json",
-    "Content-Type": "application/json",
-    "X-Api-Key": String(cfg.api_key || ""),
-    "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), ""),
+    ...(bodyStr !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(apiKey ? { "X-Api-Key": apiKey, "X-ICase-Key": apiKey, "X-ICase-Token": apiKey, "X-CRM-Key": apiKey } : {}),
+    "X-Icase-Signature": sig,
   };
-  const r = await fetcher(`${cmsRoot}/wp-json/icase/v1/crm/pending`, { method: "GET", headers });
+  const attempts: { url: string; headers: Record<string, string> }[] = [];
+  if (wooKey && wooSecret) {
+    attempts.push({ url: fullUrl, headers: { ...base, Authorization: "Basic " + btoa(wooKey + ":" + wooSecret) } });
+  }
+  if (apiKey) {
+    attempts.push({ url: fullUrl, headers: { ...base, Authorization: "Bearer " + apiKey } });
+  }
+  if (hookSecret && hookSecret !== apiKey) {
+    attempts.push({
+      url: fullUrl,
+      headers: { ...base, Authorization: "Bearer " + hookSecret, "X-ICase-Key": hookSecret, "X-ICase-Token": hookSecret },
+    });
+  }
+  if (wooKey && wooSecret) {
+    const sep = fullUrl.includes("?") ? "&" : "?";
+    attempts.push({
+      url: `${fullUrl}${sep}consumer_key=${encodeURIComponent(wooKey)}&consumer_secret=${encodeURIComponent(wooSecret)}`,
+      headers: base,
+    });
+  }
+  if (!attempts.length) attempts.push({ url: fullUrl, headers: base });
+
+  let last: Response | null = null;
+  for (const att of attempts) {
+    last = await fetcher(att.url, { method, headers: att.headers, body: bodyStr });
+    if (last.status !== 401 && last.status !== 403) return last;
+  }
+  return last!;
+}
+
+export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch = fetch) {
+  const cmsRoot = String(cfg?.cms_url || (cfg?.mode === "woocommerce" ? cfg?.url : "") || "").trim().replace(/\/+$/, "");
+  if (!cmsRoot || (!cfg.orders && cfg.inquiries === false)) return { pulled: 0, orders: 0, inquiries: 0 };
+  let r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/crm/pending", "POST", {}, cfg, fetcher);
+  if (r.status === 405) r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/crm/pending", "GET", undefined, cfg, fetcher);
   if (!r.ok) throw new Error(`CMS pending ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const raw = await r.json();
-  const list: any[] = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : (Array.isArray(raw?.leads) ? raw.leads : []));
+  const list: any[] = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.items)
+    ? raw.items
+    : Array.isArray(raw?.leads)
+    ? raw.leads
+    : Array.isArray(raw?.pending)
+    ? raw.pending
+    : Array.isArray(raw?.data)
+    ? raw.data
+    : [];
   if (!list.length) return { pulled: 0, orders: 0, inquiries: 0 };
 
   const acked: { id: string | number; crm_id: string | null; num: string | null; kind: string }[] = [];
@@ -156,9 +212,13 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
   for (const item of list) {
     const extId = String(item?.id ?? item?.lead_id ?? "").trim();
     if (!extId) continue;
-    const rawKind = String(item?.kind || item?._icase_kind || "").toLowerCase();
+    const rawKind = String(item?.kind || item?._icase_kind || item?.meta?._icase_kind || "").toLowerCase();
     const items = Array.isArray(item?.items) ? item.items : (Array.isArray(item?.cart) ? item.cart : []);
-    const customer = item?.customer || { name: item?.name || "", phone: item?.phone || "", email: item?.email || "" };
+    const customer = {
+      name: item?.customer?.name || item?.name || item?.client_name || item?.meta?.name || "",
+      phone: item?.customer?.phone || item?.phone || item?.tel || item?.client_phone || item?.meta?.phone || item?.payload?.phone || "",
+      email: item?.customer?.email || item?.email || item?.meta?.email || "",
+    };
     const phoneDigits = String(customer.phone || "").replace(/\D/g, "");
     if (phoneDigits.length < 10) continue;
 
@@ -231,15 +291,15 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
   }
 
   if (acked.length) {
-    const ackBody = JSON.stringify({ ids: acked.map((x) => x.id), results: acked });
-    const ackRes = await fetcher(`${cmsRoot}/wp-json/icase/v1/crm/ack`, {
-      method: "POST",
-      headers: {
-        ...headers,
-        "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), ackBody),
-      },
-      body: ackBody,
-    });
+    const ackIds = acked.map((x) => x.id);
+    const ackRes = await cmsRequest(
+      cmsRoot,
+      "/wp-json/icase/v1/crm/ack",
+      "POST",
+      { ids: ackIds, lead_ids: ackIds, ack: ackIds, results: acked },
+      cfg,
+      fetcher,
+    );
     if (!ackRes.ok) throw new Error(`CMS ack ${ackRes.status}: ${(await ackRes.text()).slice(0, 200)}`);
   }
 
@@ -249,12 +309,15 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
 export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const cfg = await rpc("site_config");
   let cmsPull = { pulled: 0, orders: 0, inquiries: 0 };
-  if (cfg.cms_url) {
+  const explicitCms = Boolean(String(cfg?.cms_url || "").trim());
+  if (explicitCms || ((cfg.mode || "custom") === "woocommerce" && String(cfg?.url || "").trim())) {
     try {
       cmsPull = await pullCmsPending(rpc, cfg, fetcher);
     } catch (e) {
       const err = String((e as Error).message || e);
-      await rpc("site_sync_log", { p_error: err });
+      if (explicitCms && !/^CMS pending (?:401|403|404)\b/.test(err)) {
+        await rpc("site_sync_log", { p_error: err });
+      }
       log(JSON.stringify({ cms_error: err }));
     }
   }
@@ -307,10 +370,39 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
           if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`);
           else if (r.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id }); stat.created++; }
         }
-        (res.update || []).forEach((r: any, k: number) => {
+        for (let k = 0; k < (res.update || []).length; k++) {
+          const r: any = res.update[k];
           const it = u[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`); else stat.updated++;
-        });
+          if (!r.error) { stat.updated++; continue; }
+          const errMsg = String(r.error.message || r.error.code || "");
+          const errCode = String(r.error.code || "");
+          if (
+            errCode === "woocommerce_rest_cannot_edit" ||
+            errCode === "woocommerce_rest_product_invalid_id" ||
+            /недостаточно прав|invalid_id|неверный id|не существует/i.test(errMsg)
+          ) {
+            try {
+              const found: any[] = it.sku ? await woo("GET", `products?sku=${encodeURIComponent(it.sku)}&status=any`) : [];
+              if (found && found.length && Number(found[0].id) !== Number(it.woo_id)) {
+                const newId = Number(found[0].id);
+                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: newId });
+                await woo("PUT", `products/${newId}`, await updatePayload(it, f, ctx));
+                stat.linked++; stat.updated++;
+                continue;
+              }
+              if (!found || !found.length) {
+                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: null });
+                if (it.visible && (it.kind === "product" || it.qty > 0)) {
+                  const cr = await woo("POST", "products", await createPayload(it, cfg.new_status || "draft", f, ctx));
+                  if (cr && cr.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: cr.id }); stat.created++; continue; }
+                } else {
+                  continue;
+                }
+              }
+            } catch { /* оставляем исходную ошибку */ }
+          }
+          errByProduct.set(it.product_id, `${it.sku}: ${errMsg}`);
+        }
       }
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }
     for (const j of pj) { const err = errByProduct.get(j.payload.product_id); if (err) failed.push({ id: j.id, error: err }); else done.push(j.id); }
