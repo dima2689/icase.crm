@@ -147,14 +147,15 @@ ACT.lostSave=(_,btn)=>run(btn,async()=>{
   await App.reload(["lostdemand"]);App.closeModal();App.toast("Запрос учтён");
 });
 
-/* =================== ЗАДАЧИ И АВТОНАПОМИНАНИЯ (v54 HUB) =================== */
+/* =================== ИНТЕРАКТИВНАЯ ТАСК-ДОСКА С DRAG & DROP И ПЕРЕХОДОМ В РАЗДЕЛЫ (v56) =================== */
 TITLES.tasks="Задачи";
 Object.assign(App.ui,{
   tkTab:"tasks",
   tkWho:"all",
   tkBucket:"open",
   tkCat:"all",
-  tkMode:"list",
+  tkMode:"board",      // "board" (по срокам) | "secboard" (по разделам CRM) | "list" (список)
+  tkColAdd:"",         // ключ колонки, где открыто быстрое создание карточки
   tkQ:"",
   wlSt:"active",
   wlQ:"",
@@ -201,110 +202,284 @@ App.autoTasks=async function(force){
 };
 const autoWhenLoaded=()=>{if(!App.posStartup)App.autoTasks()};
 
-/* Классификация задачи по источнику и связанному документу CRM */
-const TASK_CATS=[
-  ["all","Все"],
-  ["manual","Свои задачи"],
-  ["repair","Ремонт"],
-  ["waitlist","Ожидание"],
-  ["deal","Выкуп и комиссия"],
-  ["orders","Предзаказы и сайт"],
-  ["finance","Долги и поставки"],
-  ["crm","Клиенты и продажи"]
+/* Справочник всех разделов CRM для прямой привязки задач и мгновенного перехода («проваливания») */
+const CRM_SECTIONS=[
+  ["","Без привязки к разделу","manual","Своя задача","mute"],
+  ["repairs","Ремонт и сервис","repair","Ремонт","info"],
+  ["pos","Касса и смена","crm","Касса","ok"],
+  ["sales","Продажи и чеки","crm","Продажи","ok"],
+  ["orders","Заказы с сайта","orders","Сайт","info"],
+  ["preorders","Предзаказы","orders","Предзаказ","info"],
+  ["stock","Каталог товаров","stock","Товары","mute"],
+  ["docs","Склад и перемещения","stock","Склад","info"],
+  ["receive","Приёмка · Выкуп · Комиссия","deal","Приёмка","warn"],
+  ["suppliers","Поставщики и прайсы","finance","Поставщики","warn"],
+  ["market","Цены конкурентов","stock","Конкуренты","info"],
+  ["pricing","Анализ цен","stock","Анализ цен","info"],
+  ["finance","Финансы и долги","finance","Финансы","bad"],
+  ["clients","Клиенты","crm","Клиенты","ok"],
+  ["waitlist","Лист ожидания","waitlist","Ожидание","ok"],
+  ["print","Печать и шаблоны","manual","Печать","mute"],
+  ["settings","Настройки","manual","Настройки","mute"]
+];
+const SEC_MAP=Object.fromEntries(CRM_SECTIONS.filter(x=>x[0]).map(([k,full,cat,short,cls])=>[k,{key:k,full,cat,short,cls}]));
+
+/* Колонки доски «По разделам CRM» */
+const SEC_BOARD_COLS=[
+  ["repairs","Ремонт","info","repairs"],
+  ["orders","Заказы и предзаказы","info","orders"],
+  ["stock","Товары · Склад · Цены","mute","stock"],
+  ["receive","Приёмка · Выкуп · Поставки","warn","receive"],
+  ["finance","Касса · Финансы · Долги","bad","finance"],
+  ["clients","Клиенты и общие задачи","ok","clients"]
 ];
 
+const TASK_CATS=[
+  ["all","Все"],
+  ["manual","Свои"],
+  ["repair","Ремонт"],
+  ["waitlist","Ожидание"],
+  ["deal","Выкуп / Комиссия"],
+  ["orders","Заказы / Предзаказ"],
+  ["stock","Товары / Склад / Цены"],
+  ["finance","Финансы / Поставки"],
+  ["crm","Касса / Клиенты"]
+];
+
+/* Умное автоопределение раздела CRM по тексту ручной задачи, если раздел не задан явно */
+function inferSectionKey(t){
+  const txt=String((t.title||"")+" "+(t.note||"")).toLowerCase();
+  if(/ремонт|диспле|экран|аккумулятор|диагност|мастер|квитанц|сервис/.test(txt))return "repairs";
+  if(/выкуп|комисси|комитент/.test(txt))return "receive";
+  if(/предзаказ/.test(txt))return "preorders";
+  if(/сайт|интернет[\s-]*заказ|заявк/.test(txt))return "orders";
+  if(/конкурент|айфори|iphoriya/.test(txt))return "market";
+  if(/анализ\s+цен|переоцен|наценк/.test(txt))return "pricing";
+  if(/поставщик|прайс|оптов|поставк|дозаказ/.test(txt))return "suppliers";
+  if(/перемещ|инвентаризац|списан|накладн/.test(txt))return "docs";
+  if(/приемк|приёмк|оприход/.test(txt))return "receive";
+  if(/касс[ауеы]|смен[ауеы]|терминал|эквайр|инкассац/.test(txt))return "pos";
+  if(/долг|аренд|патент|налог|зарплат|выписк/.test(txt))return "finance";
+  if(/ценник|шаблон|бланк|печат/.test(txt))return "print";
+  if(/ожидан/.test(txt))return "waitlist";
+  if(/витрин|товар|остат|стекл|стёкл|чехл|чехол|кабел|пленк/.test(txt))return "stock";
+  if(t.customerId)return "clients";
+  return "";
+}
+
+function canVisitView(v){
+  if(v==="waitlist")return true;
+  if(!App.VIEWS||!App.VIEWS[v])return false;
+  return !App.navAllowed||App.navAllowed(v);
+}
+
+/* Полное описание источника задачи, связанного объекта с живым статусом и точки «проваливания» */
 function taskSourceMeta(t){
-  const rt=t.refType||"";
+  const rt=String(t.refType||"");
   if(rt==="repair"){
     const r=t.refId?App.byId("repairs",t.refId):null;
-    return {cat:"repair",badge:"Ремонт",cls:"info",hasRef:!!r,openLbl:r?`Ремонт ${r.num} →`:"К ремонту →"};
+    const stLbl=r&&App.RS&&App.RS[r.status]?App.RS[r.status].label:"";
+    const dueSum=r&&App.repDue?App.repDue(r):0;
+    const liveInfo=r?[r.device,stLbl,dueSum>0?"к доплате "+money(dueSum):""].filter(Boolean).join(" · "):"";
+    return {
+      cat:"repair",secCol:"repairs",section:"repairs",badge:"Ремонт",cls:"info",
+      hasRef:!!r,liveInfo,
+      drillLbl:r?`Ремонт ${r.num} →`:"В «Ремонт» →",
+      secOnlyLbl:"Раздел «Ремонт»"
+    };
   }
   if(rt==="waitlist"){
     const w=t.refId?S.waitlist.find(x=>x.id===t.refId):null;
-    return {cat:"waitlist",badge:"Лист ожидания",cls:"ok",hasRef:!!w,openLbl:"К ожиданию →"};
+    const p=w&&w.productId?App.byId("products",w.productId):null;
+    const qty=p?App.qtyTotal(p):0;
+    const liveInfo=w?[w.request,p?(qty>0?`на складе ${qty} шт.`:"0 шт."):""].filter(Boolean).join(" · "):"";
+    return {
+      cat:"waitlist",secCol:"orders",section:"waitlist",badge:"Ожидание",cls:"ok",
+      hasRef:!!w,liveInfo,
+      drillLbl:"К ожиданию →",
+      secOnlyLbl:"Лист ожидания"
+    };
   }
   if(rt==="deal"){
     const d=t.refId?S.deals.find(x=>x.id===t.refId):null;
-    return {cat:"deal",badge:"Выкуп / Комиссия",cls:"warn",hasRef:!!d,openLbl:d?`Сделка ${d.num} →`:"К сделке →"};
+    const liveInfo=d?`${d.kind==="buyout"?"Выкуп":"Комиссия"} · ${d.device||""} · ${money(d.amount)}`:"";
+    return {
+      cat:"deal",secCol:"receive",section:"receive",badge:"Выкуп / Комиссия",cls:"warn",
+      hasRef:!!d,liveInfo,
+      drillLbl:d?`Сделка ${d.num} →`:"В «Выкуп» →",
+      secOnlyLbl:"Раздел «Приёмка»"
+    };
   }
   if(rt==="preorder"){
     const pz=t.refId?App.byId("preorders",t.refId):null;
-    return {cat:"orders",badge:"Предзаказ",cls:"info",hasRef:!!pz,openLbl:pz?`Предзаказ ${pz.num} →`:"К предзаказу →"};
+    const pr=pz&&pz.productId?App.byId("products",pz.productId):null;
+    return {
+      cat:"orders",secCol:"orders",section:"preorders",badge:"Предзаказ",cls:"info",
+      hasRef:!!pz,liveInfo:pz?[pr?.name,money(pz.price)].filter(Boolean).join(" · "):"",
+      drillLbl:pz?`Предзаказ ${pz.num} →`:"В «Предзаказы» →",
+      secOnlyLbl:"Раздел «Предзаказы»"
+    };
   }
   if(rt==="site_order"){
     const so=t.refId?App.byId("siteorders",t.refId):null;
-    return {cat:"orders",badge:"Заказ сайта",cls:"info",hasRef:!!so,openLbl:so?`Заказ ${so.num} →`:"К заказу →"};
+    return {
+      cat:"orders",secCol:"orders",section:"orders",badge:"Заказ сайта",cls:"info",
+      hasRef:!!so,liveInfo:so?[so.name,money(so.total)].filter(Boolean).join(" · "):"",
+      drillLbl:so?`Заказ ${so.num} →`:"В «Заказы» →",
+      secOnlyLbl:"Раздел «Заказы»"
+    };
   }
   if(rt==="site_inquiry"){
     const si=t.refId?App.byId("siteinquiries",t.refId):null;
-    return {cat:"orders",badge:"Заявка сайта",cls:"info",hasRef:!!si,openLbl:si?`Заявка ${si.num} →`:"К заявке →"};
+    return {
+      cat:"orders",secCol:"orders",section:"orders",badge:"Заявка сайта",cls:"info",
+      hasRef:!!si,liveInfo:si?(si.title||si.name||""):"",
+      drillLbl:si?`Заявка ${si.num} →`:"В «Заказы» →",
+      secOnlyLbl:"Раздел «Заказы»"
+    };
   }
   if(rt==="debt"){
     const db=t.refId?S.debts.find(x=>x.id===t.refId):null;
-    return {cat:"finance",badge:"Долг",cls:"bad",hasRef:!!db,openLbl:db?`Долг ${db.num} →`:"К долгу →"};
+    const left=db&&App.debtLeft?App.debtLeft(db):(db?num(db.amount):0);
+    return {
+      cat:"finance",secCol:"finance",section:"finance",badge:"Долги",cls:"bad",
+      hasRef:!!db,liveInfo:db?`${db.counterparty} · остаток ${money(left)}`:"",
+      drillLbl:db?`Долг ${db.num} →`:"В «Долги» →",
+      secOnlyLbl:"Финансы → Долги"
+    };
   }
   if(rt==="po"){
     const po=t.refId?S.porders.find(x=>x.id===t.refId):null;
-    return {cat:"finance",badge:"Поставка",cls:"warn",hasRef:!!po,openLbl:po?`Поставка ${po.num} →`:"К поставке →"};
+    return {
+      cat:"finance",secCol:"receive",section:"suppliers",badge:"Поставка",cls:"warn",
+      hasRef:!!po,liveInfo:po?`${(App.byId("suppliers",po.supplierId)||{}).name||"Поставщик"}`:"",
+      drillLbl:po?`Поставка ${po.num} →`:"В «Поставки» →",
+      secOnlyLbl:"Поставщики → Заказы"
+    };
   }
   if(rt==="psn"){
-    return {cat:"finance",badge:"Патент ПСН",cls:"warn",hasRef:false,openLbl:""};
+    return {
+      cat:"finance",secCol:"finance",section:"finance",badge:"Патент ПСН",cls:"warn",
+      hasRef:false,liveInfo:"",
+      drillLbl:"В «Финансы» →",
+      secOnlyLbl:"Раздел «Финансы»"
+    };
   }
   if(rt==="sale"){
     const sl=t.refId?App.byId("sales",t.refId):null;
-    return {cat:"crm",badge:"Повторная продажа",cls:"mute",hasRef:!!sl,openLbl:sl?`Чек ${sl.num} →`:"К чеку →"};
+    return {
+      cat:"crm",secCol:"finance",section:"sales",badge:"Продажа",cls:"ok",
+      hasRef:!!sl,liveInfo:sl?`Чек ${sl.num} · ${money(sl.total)}`:"",
+      drillLbl:sl?`Чек ${sl.num} →`:"В «Продажи» →",
+      secOnlyLbl:"Раздел «Продажи»"
+    };
   }
   if(rt==="customer"){
     const cu=t.refId?App.cust(t.refId):null;
-    return {cat:"crm",badge:"Клиент",cls:"ok",hasRef:!!cu,openLbl:"Карточка клиента →"};
+    return {
+      cat:"crm",secCol:"clients",section:"clients",badge:"Клиент",cls:"ok",
+      hasRef:!!cu,liveInfo:cu?(cu.name||""):"",
+      drillLbl:"К клиенту →",
+      secOnlyLbl:"Раздел «Клиенты»"
+    };
   }
-  return {cat:"manual",badge:t.autoKey?"Авто-напоминание":"Задача",cls:"mute",hasRef:false,openLbl:""};
+
+  // Ручная привязка к разделу CRM (ref_type = "sec:<view>") или умное автоопределение
+  const explicitSec=rt.startsWith("sec:")?rt.slice(4):"";
+  const secKey=explicitSec||inferSectionKey(t);
+  const sm=secKey?SEC_MAP[secKey]:null;
+  const secColMap={
+    repairs:"repairs",orders:"orders",preorders:"orders",waitlist:"orders",
+    stock:"stock",docs:"stock",market:"stock",pricing:"stock",
+    receive:"receive",suppliers:"receive",
+    pos:"finance",sales:"finance",finance:"finance",
+    clients:"clients",print:"clients",settings:"clients"
+  };
+  if(sm){
+    return {
+      cat:explicitSec?sm.cat:"manual",
+      secCol:secColMap[secKey]||"clients",
+      section:secKey,
+      explicitSection:explicitSec,
+      badge:explicitSec?sm.short:(t.autoKey?"Авто":"Задача"),
+      cls:explicitSec?sm.cls:"mute",
+      hasRef:false,
+      liveInfo:"",
+      drillLbl:canVisitView(secKey)?`В «${sm.short}» →`:"",
+      secOnlyLbl:sm.full
+    };
+  }
+  return {
+    cat:"manual",
+    secCol:"clients",
+    section:"",
+    explicitSection:"",
+    badge:t.autoKey?"Авто":"Задача",
+    cls:"mute",
+    hasRef:false,
+    liveInfo:"",
+    drillLbl:"",
+    secOnlyLbl:""
+  };
 }
 
 function taskDueMeta(t,t0,t1){
-  if(t.status==="done")return {label:t.doneAt?"Выполнено "+App.dt(t.doneAt):"Выполнено",cls:"ok",bucket:"done",late:false};
-  if(!t.dueDate)return {label:"Без срока",cls:"mute",bucket:"upcoming",late:false};
+  if(t.status==="done")return {label:t.doneAt?"Готово "+App.dt(t.doneAt):"Выполнено",cls:"ok",bucket:"done",late:false};
+  if(!t.dueDate)return {label:"Без срока",cls:"mute",bucket:"later",late:false};
   if(t.dueDate<t0){
     const diff=Math.max(1,Math.round((new Date(t0+"T12:00:00")-new Date(t.dueDate+"T12:00:00"))/DAY));
     return {label:`Просрочено · ${diff} дн.`,cls:"bad",bucket:"overdue",late:true};
   }
   if(t.dueDate===t0)return {label:"Сегодня",cls:"warn",bucket:"today",late:false};
-  if(t.dueDate===t1)return {label:"Завтра",cls:"info",bucket:"upcoming",late:false};
-  return {label:App.dt(t.dueDate),cls:"mute",bucket:"upcoming",late:false};
+  if(t.dueDate===t1)return {label:"Завтра",cls:"info",bucket:"tomorrow",late:false};
+  return {label:App.dt(t.dueDate),cls:"mute",bucket:"later",late:false};
 }
 
-function renderTaskCard(t,t0,t1,compact=false){
+function renderTaskCard(t,t0,t1,boardCol=""){
   const c=t.customerId?App.cust(t.customerId):null;
   const tel=c?App.phoneKey(c.phone):"";
   const src=taskSourceMeta(t);
   const due=taskDueMeta(t,t0,t1);
   const isOpen=t.status==="open";
   const whoName=t.assignee?App.nameOf(t.assignee):"";
-  const ptName=(App.can("allPoints")&&t.pointId)?((App.byId("points",t.pointId)||{}).name||""):"";
   const urls=[...new Set([...extractUrls(t.title),...extractUrls(t.note)])];
+  const canDrill=Boolean(src.hasRef||(src.section&&canVisitView(src.section)));
 
-  return `<article class="tk-card ${isOpen?"":"is-done"} ${due.late?"is-late":due.bucket==="today"?"is-today":""}">
-    <button type="button" class="tkchk" data-act="taskDone" data-id="${esc(t.id)}" aria-label="${isOpen?"Отметить выполненной":"Вернуть в работу"}">${t.status==="done"?"✓":""}</button>
+  // Быстрые кнопки переноса в соседнюю колонку в 1 клик (удобно и на ПК, и на телефоне без мыши)
+  let quickMove="";
+  if(isOpen){
+    if(due.bucket==="overdue"||due.bucket==="later"||due.bucket==="tomorrow"){
+      quickMove+=`<button type="button" class="chip sm tk-mv" data-act="taskMoveCol" data-id="${esc(t.id)}|today" title="Перенести на сегодня">На сегодня</button>`;
+    }
+    if(due.bucket==="overdue"||due.bucket==="today"){
+      quickMove+=`<button type="button" class="chip sm tk-mv" data-act="taskMoveCol" data-id="${esc(t.id)}|tomorrow" title="Перенести на завтра">Завтра</button>`;
+    }
+  }
+
+  return `<article class="tk-card ${isOpen?"":"is-done"} ${due.late?"is-late":due.bucket==="today"?"is-today":""}" draggable="true" data-tk-id="${esc(t.id)}" data-tk-col="${esc(boardCol||due.bucket)}">
+    <div class="tk-left-col">
+      <button type="button" class="tkchk" data-act="taskDone" data-id="${esc(t.id)}" aria-label="${isOpen?"Выполнить задачу":"Вернуть в работу"}">${t.status==="done"?"✓":""}</button>
+      <span class="tk-grip" title="Перетащите карточку в другую колонку" aria-hidden="true">⋮⋮</span>
+    </div>
     <div class="tk-main">
       <div class="tk-meta-top">
-        <span class="pill ${src.cls}">${esc(src.badge)}</span>
-        <span class="pill ${due.cls} num">${esc(due.label)}</span>
-        ${whoName?`<span class="tk-who">${esc(whoName)}</span>`:`<span class="tk-who muted">Общая</span>`}
-        ${ptName?`<span class="tk-pt muted">· ${esc(ptName)}</span>`:""}
-        ${t.autoKey?`<span class="tk-auto" title="Создано автоматически">авто</span>`:""}
+        <span class="pill ${src.cls} sm">${esc(src.badge)}</span>
+        <span class="pill ${due.cls} sm num">${esc(due.label)}</span>
+        ${whoName?`<span class="tk-who">${esc(whoName)}</span>`:""}
+        ${t.autoKey?`<span class="tk-auto" title="Автонапоминание">авто</span>`:""}
       </div>
       <button type="button" class="tk-title-btn" data-act="taskEdit" data-id="${esc(t.id)}">
         <span class="tk-title-txt">${esc(cleanText(t.title))}</span>
       </button>
+      ${src.liveInfo?`<div class="tk-live-ctx">${esc(src.liveInfo)}</div>`:""}
       ${t.note?`<div class="tk-note">${esc(cleanText(t.note))}</div>`:""}
       <div class="tk-foot">
-        ${src.hasRef?`<button type="button" class="btn sm pri tk-act-ref" data-act="taskOpen" data-id="${esc(t.id)}">${esc(src.openLbl)}</button>`:""}
-        ${c?`<button type="button" class="chip sm" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}</button>`:""}
-        ${tel&&!compact?`<a class="chip sm" href="tel:+7${tel}">Позвонить</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WhatsApp</a>`:""}
+        ${canDrill?`<button type="button" class="btn sm pri tk-drill-btn" data-act="taskDrill" data-id="${esc(t.id)}" title="Провалиться сразу в раздел и документ">${esc(src.drillLbl)}</button>`:""}
+        ${c?`<button type="button" class="chip sm tk-cust-chip" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}</button>`:""}
+        ${tel?`<a class="chip sm" href="tel:+7${tel}" title="Позвонить">Звонок</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WA</a>`:""}
         ${urls.map(u=>`<a class="chip sm" href="${esc(u)}" target="_blank" rel="noopener">Ссылка ↗</a>`).join("")}
-        <span class="tk-spacer"></span>
-        ${isOpen&&!compact?`<button type="button" class="btn sm ghost" data-act="taskSnooze" data-id="${esc(t.id)}|1" title="Перенести на завтра">Завтра</button>`:""}
-        <button type="button" class="btn sm ghost" data-act="taskEdit" data-id="${esc(t.id)}">Изменить</button>
+        ${quickMove}
+        <button type="button" class="chip sm ghost" data-act="taskEdit" data-id="${esc(t.id)}" title="Редактировать задачу">Изменить</button>
       </div>
     </div>
   </article>`;
@@ -320,7 +495,7 @@ VIEWS.tasks={
     const wlActive=S.waitlist.filter(w=>["open","ready"].includes(w.status)).length;
     const lostCnt=S.lostdemand.length;
     return `<div class="tabs tk-main-tabs">
-      <button type="button" class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Задачи${dueCnt?` <b class="num">${dueCnt}</b>`:""}</button>
+      <button type="button" class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Доска задач${dueCnt?` <b class="num">${dueCnt}</b>`:""}</button>
       <button type="button" class="tab ${t==="wait"?"on":""}" data-act="tkTab" data-id="wait">Лист ожидания${wlReady?` <span class="pill ok sm num">${wlReady} пришло</span>`:wlActive?` <b class="num">${wlActive}</b>`:""}</button>
       <button type="button" class="tab ${t==="lost"?"on":""}" data-act="tkTab" data-id="lost">Спрашивали${lostCnt?` <b class="num">${lostCnt}</b>`:""}</button>
     </div>`+(t==="wait"?waitView():t==="lost"?lostView(false):taskView());
@@ -329,6 +504,14 @@ VIEWS.tasks={
     autoWhenLoaded();
     const qInp=document.getElementById("tkQuickT");
     if(qInp)qInp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=document.querySelector('[data-act="taskQuickAdd"]');if(b)b.click()}});
+    const colInp=document.getElementById("tkColInp");
+    if(colInp){
+      colInp.focus();
+      colInp.addEventListener("keydown",e=>{
+        if(e.key==="Enter"){e.preventDefault();const b=document.querySelector('[data-act="tkColSave"]');if(b)b.click();}
+        if(e.key==="Escape"){e.preventDefault();App.ui.tkColAdd="";App.render();}
+      });
+    }
   }
 };
 ACT.tkTab=k=>{App.ui.tkTab=k;App.render()};
@@ -341,11 +524,21 @@ function matchTaskWho(t,who){
   return t.assignee===who;
 }
 
+function renderColComposer(colId,colKind){
+  if(App.ui.tkColAdd!==colId)return `<button type="button" class="tk-col-addbtn" data-act="tkColOpenAdd" data-id="${esc(colId)}">+ Добавить карточку</button>`;
+  return `<div class="tk-col-composer" data-nodirty>
+    <input id="tkColInp" type="text" placeholder="Новая задача…" aria-label="Название задачи">
+    <div class="row-f">
+      <button type="button" class="btn sm pri" data-act="tkColSave" data-id="${esc(colId)}|${esc(colKind)}">Добавить</button>
+      <button type="button" class="btn sm ghost" data-act="tkColOpenAdd" data-id="">Отмена</button>
+    </div>
+  </div>`;
+}
+
 function taskView(){
   const u=App.ui,t0=today(),t1=addDaysIso(1);
   const q=(u.tkQ||"").trim().toLowerCase(),qk=App.phoneKey(u.tkQ||"");
 
-  // Базовая выборка с учётом фильтра сотрудника и поиска (без учёта плитки статуса, чтобы KPI показывали живые цифры)
   const scoped=S.tasks.filter(t=>{
     if(t.status==="cancelled")return false;
     if(!matchTaskWho(t,u.tkWho))return false;
@@ -353,42 +546,42 @@ function taskView(){
     if(u.tkCat&&u.tkCat!=="all"&&src.cat!==u.tkCat)return false;
     if(!q)return true;
     const c=t.customerId?App.cust(t.customerId):null;
-    const hay=[t.title,t.note,c?.name,c?.phone,App.nameOf(t.assignee),src.badge].join(" ").toLowerCase();
+    const hay=[t.title,t.note,c?.name,c?.phone,App.nameOf(t.assignee),src.badge,src.liveInfo].join(" ").toLowerCase();
     return hay.includes(q)||(qk.length>=4&&c?.phone&&App.phoneKey(c.phone).includes(qk));
   });
 
   const overdue=scoped.filter(t=>t.status==="open"&&t.dueDate&&t.dueDate<t0).sort((a,b)=>String(a.dueDate).localeCompare(b.dueDate));
   const dueToday=scoped.filter(t=>t.status==="open"&&t.dueDate===t0);
-  const upcoming=scoped.filter(t=>t.status==="open"&&(!t.dueDate||t.dueDate>t0)).sort((a,b)=>String(a.dueDate||"9999").localeCompare(b.dueDate||"9999"));
-  const openAll=[...overdue,...dueToday,...upcoming];
+  const dueTomorrow=scoped.filter(t=>t.status==="open"&&t.dueDate===t1);
+  const dueLater=scoped.filter(t=>t.status==="open"&&(!t.dueDate||t.dueDate>t1)).sort((a,b)=>String(a.dueDate||"9999").localeCompare(b.dueDate||"9999"));
+  const openAll=[...overdue,...dueToday,...dueTomorrow,...dueLater];
   const doneAll=App.sortDesc(scoped.filter(t=>t.status==="done").map(t=>Object.assign({},t,{_sortAt:t.doneAt||t.createdAt})),"_sortAt");
   const doneTodayCnt=doneAll.filter(t=>String(t.doneAt||"").slice(0,10)===t0).length;
 
-  // Счётчики по категориям (без фильтра tkCat, но с фильтром сотрудника)
   const catScoped=S.tasks.filter(t=>t.status==="open"&&matchTaskWho(t,u.tkWho));
   const catCounts={all:catScoped.length};
   catScoped.forEach(t=>{const k=taskSourceMeta(t).cat;catCounts[k]=(catCounts[k]||0)+1});
 
   const kpis=`<div class="tiles tk-kpis">
     <button type="button" class="tile tlink ${u.tkBucket==="open"?"on":""}" data-act="tkBucket" data-id="open">
-      <span>Все открытые</span>
+      <span>В работе на доске</span>
       <b class="num">${openAll.length}</b>
-      <small>${overdue.length+dueToday.length?`актуально сегодня: ${overdue.length+dueToday.length}`:"всё по графику"}</small>
+      <small>${overdue.length+dueToday.length?`горит и сегодня: ${overdue.length+dueToday.length}`:"перетаскивайте карточки мышью"}</small>
     </button>
     <button type="button" class="tile tlink ${u.tkBucket==="overdue"?"on":""}" data-act="tkBucket" data-id="overdue">
       <span>Просрочено</span>
       <b class="num ${overdue.length?"badc":""}">${overdue.length}</b>
-      <small>${overdue.length?"требуют внимания":"просрочек нет"}</small>
+      <small>${overdue.length?"требуют реакции":"просрочек нет"}</small>
     </button>
     <button type="button" class="tile tlink ${u.tkBucket==="today"?"on":""}" data-act="tkBucket" data-id="today">
       <span>На сегодня</span>
       <b class="num ${dueToday.length?"okc":""}">${dueToday.length}</b>
-      <small>${upcoming.length?`далее в плане: ${upcoming.length}`:"план на день"}</small>
+      <small>${dueTomorrow.length?`на завтра: ${dueTomorrow.length}`:"план смены"}</small>
     </button>
     <button type="button" class="tile tlink ${u.tkBucket==="done"?"on":""}" data-act="tkBucket" data-id="done">
       <span>Выполнено</span>
       <b class="num">${doneAll.length}</b>
-      <small>${doneTodayCnt?`сегодня закрыто: ${doneTodayCnt}`:"архив задач"}</small>
+      <small>${doneTodayCnt?`закрыто сегодня: ${doneTodayCnt}`:"готовые карточки"}</small>
     </button>
   </div>`;
 
@@ -396,21 +589,20 @@ function taskView(){
     ["all","Все сотрудники"],
     ["mine","Мои и общие"],
     ["only_mine","Только мои"],
-    ["free","Без ответственного"],
+    ["free","Свободные"],
     ...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])
   ];
-  const quickWhoOpts=[
-    ["mine","Мне"],
-    ["","Всем"],
-    ...S.staff.filter(s=>s.active!==false&&s.id!==App.me.id).map(s=>[s.id,s.fullName])
+  const quickSecOpts=[
+    ["","Авто-раздел"],
+    ...CRM_SECTIONS.filter(x=>x[0]&&canVisitView(x[0])).map(([k,, ,short])=>[k,"→ "+short])
   ];
 
   const quickBar=`<div class="card tk-quick-card" data-nodirty>
-    <div class="tk-quick-row">
+    <div class="tk-quick-row tk-quick-v56">
       <input id="tkQuickT" type="text" placeholder="Что нужно сделать…" aria-label="Быстрая задача">
-      ${App.sel("tkQuickDue",[["today","Сегодня"],["tomorrow","Завтра"],["plus3","Через 3 дня"],["none","Без срока"]],"today",'aria-label="Срок быстрой задачи"')}
-      ${App.sel("tkQuickWho",quickWhoOpts,"mine",'aria-label="Исполнитель быстрой задачи"')}
-      <button type="button" class="btn pri" data-act="taskQuickAdd">+ Добавить</button>
+      ${App.sel("tkQuickSec",quickSecOpts,"",'aria-label="Раздел CRM для перехода"')}
+      ${App.sel("tkQuickDue",[["today","Сегодня"],["tomorrow","Завтра"],["plus3","Через 3 дня"],["none","Без срока"]],"today",'aria-label="Срок задачи"')}
+      <button type="button" class="btn pri" data-act="taskQuickAdd">+ На доску</button>
     </div>
   </div>`;
 
@@ -419,11 +611,12 @@ function taskView(){
     <div class="tk-tools-top">
       <input id="tkQ" type="search" placeholder="Задача, клиент, телефон" value="${esc(u.tkQ)}" data-filter="tkQ" aria-label="Поиск по задачам">
       ${App.sel("tkWhoSel",staffOpts,u.tkWho,'data-filter-sel="tkWho" aria-label="Сотрудник"')}
-      <div class="seg" role="group" aria-label="Вид задач">
-        <button type="button" class="${u.tkMode!=="board"?"on":""}" data-act="tkMode" data-id="list">Список</button>
-        <button type="button" class="${u.tkMode==="board"?"on":""}" data-act="tkMode" data-id="board">Доска</button>
+      <div class="seg" role="group" aria-label="Режим отображения доски">
+        <button type="button" class="${u.tkMode==="board"?"on":""}" data-act="tkMode" data-id="board">По срокам</button>
+        <button type="button" class="${u.tkMode==="secboard"?"on":""}" data-act="tkMode" data-id="secboard">По разделам</button>
+        <button type="button" class="${u.tkMode==="list"?"on":""}" data-act="tkMode" data-id="list">Список</button>
       </div>
-      <button type="button" class="btn sm ghost" data-act="taskSyncAuto" title="Проверить ремонты, ожидание, долги и предзаказы">↻ Автозадачи</button>
+      <button type="button" class="btn sm ghost" data-act="taskSyncAuto" title="Собрать свежие напоминания по ремонтам, складу и долгам">↻ Автозадачи</button>
       ${hasFilters?`<button type="button" class="btn sm ghost" data-act="tkReset">Сбросить ×</button>`:""}
     </div>
     <div class="chips tk-cat-chips">
@@ -431,21 +624,63 @@ function taskView(){
     </div>
   </div>`;
 
+  // РЕЖИМ 1: Интерактивная Канбан-доска по срокам (Drag & Drop между 5 колонками)
   if(u.tkMode==="board"){
-    const cols=[
-      ["overdue","Просрочено",overdue,"bad"],
-      ["today","На сегодня",dueToday,"warn"],
-      ["upcoming","Предстоящие",upcoming,""],
-      ["done","Выполнено",doneAll.slice(0,15),"ok"]
+    const allCols=[
+      ["overdue","Горит · Просрочено",overdue,"bad",false],
+      ["today","На сегодня",dueToday,"warn",true],
+      ["tomorrow","На завтра",dueTomorrow,"info",true],
+      ["later","В плане / Без срока",dueLater,"mute",true],
+      ["done","Выполнено ✓",doneAll.slice(0,20),"ok",false]
     ];
-    return kpis+quickBar+toolsBar+`<div class="tk-board">
-      ${cols.map(([,title,items,cls])=>`<section class="tk-col ${items.length?"has-items":"is-empty"}">
-        <header class="tk-col-h"><span>${esc(title)}</span><b class="pill ${cls} sm num">${items.length}</b></header>
-        <div class="tk-col-body">${items.map(t=>renderTaskCard(t,t0,t1,true)).join("")||'<div class="tk-col-empty">Пусто</div>'}</div>
-      </section>`).join("")}
+    const shownCols=u.tkBucket==="overdue"?allCols.filter(c=>c[0]==="overdue")
+      :u.tkBucket==="today"?allCols.filter(c=>c[0]==="today")
+      :u.tkBucket==="done"?allCols.filter(c=>c[0]==="done")
+      :allCols;
+
+    return kpis+quickBar+toolsBar+`<div class="tk-board-wrap">
+      <div class="tk-board tk-board-5" aria-label="Канбан-доска задач по срокам">
+        ${shownCols.map(([colKey,title,items,cls,allowAdd])=>`<section class="tk-col tk-col-${colKey} ${items.length?"has-items":"is-empty"}" data-col-drop="${colKey}" data-col-kind="due">
+          <header class="tk-col-h">
+            <span class="tk-col-title">${esc(title)}</span>
+            <b class="pill ${cls} sm num">${items.length}</b>
+          </header>
+          <div class="tk-col-body">
+            ${items.map(t=>renderTaskCard(t,t0,t1,colKey)).join("")||`<div class="tk-col-empty">Перетащите карточку сюда${allowAdd?" или создайте ниже":""}</div>`}
+          </div>
+          ${allowAdd?renderColComposer(colKey,"due"):""}
+        </section>`).join("")}
+      </div>
     </div>`;
   }
 
+  // РЕЖИМ 2: Интерактивная Канбан-доска по разделам CRM (с кнопкой входа в каждый раздел и Drag & Drop между разделами!)
+  if(u.tkMode==="secboard"){
+    const basePool=u.tkBucket==="done"?doneAll:u.tkBucket==="overdue"?overdue:u.tkBucket==="today"?dueToday:openAll;
+    return kpis+quickBar+toolsBar+`<div class="tk-board-wrap">
+      <div class="tk-board tk-board-sec" aria-label="Канбан-доска задач по разделам CRM">
+        ${SEC_BOARD_COLS.map(([colKey,title,cls,targetView])=>{
+          const items=basePool.filter(t=>taskSourceMeta(t).secCol===colKey);
+          const canGo=canVisitView(targetView);
+          return `<section class="tk-col ${items.length?"has-items":"is-empty"}" data-col-drop="${colKey}" data-col-kind="sec">
+            <header class="tk-col-h">
+              <span class="tk-col-title">${esc(title)}</span>
+              <span class="row-f">
+                ${canGo?`<button type="button" class="chip sm" data-act="taskGoSection" data-id="${esc(targetView)}" title="Перейти в раздел">Открыть →</button>`:""}
+                <b class="pill ${cls} sm num">${items.length}</b>
+              </span>
+            </header>
+            <div class="tk-col-body">
+              ${items.map(t=>renderTaskCard(t,t0,t1,colKey)).join("")||'<div class="tk-col-empty">Нет задач раздела</div>'}
+            </div>
+            ${u.tkBucket!=="done"?renderColComposer(colKey,"sec"):""}
+          </section>`;
+        }).join("")}
+      </div>
+    </div>`;
+  }
+
+  // РЕЖИМ 3: Компактный сгруппированный список
   let sectionsHtml="";
   if(u.tkBucket==="done"){
     sectionsHtml=doneAll.length
@@ -459,27 +694,199 @@ function taskView(){
         :[
             ["Просрочено","bad",overdue],
             ["На сегодня","ok",dueToday],
-            ["Предстоящие", "info", upcoming.filter(t=>!!t.dueDate)],
-            ["Без срока","mute",upcoming.filter(t=>!t.dueDate)]
+            ["На завтра","info",dueTomorrow],
+            ["В плане / Без срока","mute",dueLater]
           ];
     const nonEmpty=groups.filter(g=>g[2].length);
     sectionsHtml=nonEmpty.length
       ?nonEmpty.map(([title,cls,items])=>`<section class="card tk-sec"><div class="card-h"><h2>${esc(title)}</h2><span class="pill ${cls} num">${items.length}</span></div><div class="tk-list">${items.map(t=>renderTaskCard(t,t0,t1)).join("")}</div></section>`).join("")
-      :`<section class="card"><div class="empty">Все задачи выполнены! Добавьте новую задачу в строке выше или нажмите «+ Задача».</div></section>`;
-
+      :`<section class="card"><div class="empty">Открытых задач нет — добавьте карточку выше.</div></section>`;
     if(u.tkBucket==="open"&&doneAll.length){
       sectionsHtml+=`<details class="card tk-done-fold"><summary><span>Недавно выполненные</span><span class="pill mute num">${Math.min(doneAll.length,20)}</span></summary><div class="tk-list">${doneAll.slice(0,20).map(t=>renderTaskCard(t,t0,t1)).join("")}</div></details>`;
     }
   }
-
   return kpis+quickBar+toolsBar+sectionsHtml;
 }
+
+/* ---------- Перемещение карточек между колонками (Drag & Drop + 1-клик) ---------- */
+async function applyTaskColumnMove(taskId,colKey,colKind){
+  const t=S.tasks.find(x=>x.id===taskId);if(!t)return;
+  if(colKind==="sec"){
+    if(t.refId){
+      return App.toast("Задача привязана к конкретному документу — откройте её кнопкой перехода");
+    }
+    const nextRef="sec:"+colKey;
+    if(t.refType===nextRef)return;
+    t.refType=nextRef;
+    App.render();
+    await App.api.update("tasks",taskId,{ref_type:nextRef});
+    await App.reload(["tasks"]);
+    const sm=SEC_MAP[colKey];
+    App.toast(`Задача привязана к разделу «${sm?sm.short:colKey}»`);
+    return;
+  }
+
+  let patch=null,msg="";
+  if(colKey==="done"){
+    if(t.status==="done")return;
+    const nowIso=new Date().toISOString();
+    t.status="done";t.doneAt=nowIso;t.doneBy=App.me.id;
+    patch={status:"done",done_at:nowIso,done_by:App.me.id};
+    msg="Задача выполнена ✓";
+  }else{
+    const nextDue=colKey==="overdue"?addDaysIso(-1)
+      :colKey==="today"?today()
+      :colKey==="tomorrow"?addDaysIso(1)
+      :(t.dueDate&&t.dueDate>addDaysIso(1)?t.dueDate:addDaysIso(3));
+    if(t.status==="open"&&t.dueDate===nextDue)return;
+    t.status="open";t.dueDate=nextDue;t.doneAt="";t.doneBy="";
+    patch={status:"open",due_date:nextDue,done_at:null,done_by:null};
+    const colNames={overdue:"Просрочено",today:"На сегодня",tomorrow:"На завтра",later:"В плане"};
+    msg=`Перенесено в «${colNames[colKey]||App.dt(nextDue)}»`;
+  }
+  App.render();
+  await App.api.update("tasks",taskId,patch);
+  await App.reload(["tasks"]);
+  App.toast(msg);
+}
+
+ACT.taskMoveCol=(arg,btn)=>run(btn,async()=>{
+  const [id,colKey]=String(arg||"").split("|");
+  await applyTaskColumnMove(id,colKey,"due");
+});
+
+/* Делегирование HTML5 Drag & Drop для карточек таск-доски */
+let _dragTaskId="";
+document.addEventListener("dragstart",e=>{
+  if(App.ui.view!=="tasks")return;
+  const card=e.target.closest&&e.target.closest(".tk-card[data-tk-id]");
+  if(!card)return;
+  _dragTaskId=card.dataset.tkId||"";
+  if(e.dataTransfer){
+    e.dataTransfer.effectAllowed="move";
+    try{e.dataTransfer.setData("text/plain",_dragTaskId);}catch(_){}
+  }
+  requestAnimationFrame(()=>card.classList.add("is-dragging"));
+});
+document.addEventListener("dragend",()=>{
+  _dragTaskId="";
+  document.querySelectorAll(".tk-card.is-dragging,.tk-col.is-drop-target").forEach(el=>{
+    el.classList.remove("is-dragging","is-drop-target");
+  });
+});
+document.addEventListener("dragover",e=>{
+  if(App.ui.view!=="tasks")return;
+  const col=e.target.closest&&e.target.closest(".tk-col[data-col-drop]");
+  if(!col)return;
+  e.preventDefault();
+  if(e.dataTransfer)e.dataTransfer.dropEffect="move";
+  document.querySelectorAll(".tk-col.is-drop-target").forEach(el=>{if(el!==col)el.classList.remove("is-drop-target")});
+  col.classList.add("is-drop-target");
+});
+document.addEventListener("dragleave",e=>{
+  const col=e.target.closest&&e.target.closest(".tk-col[data-col-drop]");
+  if(col&&(!e.relatedTarget||!col.contains(e.relatedTarget)))col.classList.remove("is-drop-target");
+});
+document.addEventListener("drop",e=>{
+  if(App.ui.view!=="tasks")return;
+  const col=e.target.closest&&e.target.closest(".tk-col[data-col-drop]");
+  if(!col)return;
+  e.preventDefault();
+  col.classList.remove("is-drop-target");
+  const tid=(e.dataTransfer&&e.dataTransfer.getData("text/plain"))||_dragTaskId;
+  _dragTaskId="";
+  if(tid)applyTaskColumnMove(tid,col.dataset.colDrop,col.dataset.colKind||"due").catch(err=>App.toast(err.message));
+});
+
+/* Встроенное добавление карточки прямо внутри выбранной колонки доски */
+ACT.tkColOpenAdd=colId=>{App.ui.tkColAdd=colId||"";App.render();};
+ACT.tkColSave=(arg,btn)=>run(btn,async()=>{
+  const [colKey,colKind]=String(arg||"").split("|");
+  const inp=document.getElementById("tkColInp");
+  const title=(inp?inp.value:"").trim();
+  if(!title){if(inp)inp.focus();return App.toast("Введите название задачи");}
+  const due=colKind==="sec"?today()
+    :(colKey==="tomorrow"?addDaysIso(1):colKey==="later"?addDaysIso(3):today());
+  const refType=colKind==="sec"?("sec:"+colKey):(inferSectionKey({title})?("sec:"+inferSectionKey({title})):null);
+  await App.api.insert("tasks",{
+    title,
+    due_date:due,
+    assignee:App.me.id,
+    ref_type:refType,
+    point_id:(App.point()||{}).id||null
+  });
+  App.ui.tkColAdd="";
+  await App.reload(["tasks"]);
+  App.render();
+  App.toast("Карточка добавлена в колонку");
+});
+
+/* Мгновенное «проваливание» из задачи сразу в нужный раздел CRM и связанный документ */
+function navigateToCrmSection(secKey,subSetup){
+  if(!secKey)return false;
+  if(secKey==="waitlist"){
+    App.closeModal?.();
+    App.ui.tkTab="wait";
+    if(App.ui.view!=="tasks")location.hash="tasks";
+    else App.render();
+    return true;
+  }
+  if(!canVisitView(secKey))return false;
+  App.closeModal?.();
+  if(subSetup)subSetup();
+  if(App.ui.view!==secKey){
+    location.hash=secKey;
+    App.ui.view=secKey;
+  }
+  App.render();
+  return true;
+}
+
+ACT.taskGoSection=secKey=>{
+  if(!navigateToCrmSection(secKey))App.toast("Раздел недоступен для вашей роли");
+};
+
+ACT.taskDrill=id=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const rt=String(t.refType||"");
+  const src=taskSourceMeta(t);
+
+  // 1. Переключаем сам фоновый раздел CRM на профильный экран, чтобы пользователь сразу оказался в нужном месте
+  if(rt==="debt")navigateToCrmSection("finance",()=>{App.ui.finTab="debts";});
+  else if(rt==="psn")navigateToCrmSection("finance",()=>{App.ui.finTab="sum";});
+  else if(rt==="po")navigateToCrmSection("suppliers",()=>{App.ui.supTab="po";});
+  else if(src.section)navigateToCrmSection(src.section);
+
+  // 2. И сразу открываем конкретный связанный документ / карточку поверх раздела (если привязан)
+  const opener={
+    repair:"openRepair",
+    waitlist:"waitOpen",
+    debt:"debtOpen",
+    po:"poOpen",
+    sale:"openSale",
+    customer:"openClient",
+    deal:"dealOpen",
+    preorder:"pzOpen",
+    site_order:"openSO",
+    site_inquiry:"openSI"
+  }[rt];
+  if(opener&&ACT[opener]&&t.refId){
+    return ACT[opener](t.refId);
+  }
+  if(rt==="sec:receive"&&/выкуп|комисси/i.test(t.title+" "+t.note)&&ACT.dealsList){
+    return ACT.dealsList();
+  }
+  if(!src.section&&t.customerId&&ACT.openClient){
+    navigateToCrmSection("clients");
+    return ACT.openClient(t.customerId);
+  }
+};
 
 ACT.tkWho=k=>{App.ui.tkWho=k;App.render()};
 ACT.tkBucket=k=>{App.ui.tkBucket=(App.ui.tkBucket===k&&k!=="open")?"open":k;App.render()};
 ACT.tkCat=k=>{App.ui.tkCat=k;App.render()};
-ACT.tkMode=m=>{App.ui.tkMode=m;App.render()};
-ACT.tkReset=()=>{Object.assign(App.ui,{tkQ:"",tkCat:"all",tkWho:"all",tkBucket:"open"});App.render()};
+ACT.tkMode=m=>{App.ui.tkMode=m;App.ui.tkColAdd="";App.render()};
+ACT.tkReset=()=>{Object.assign(App.ui,{tkQ:"",tkCat:"all",tkWho:"all",tkBucket:"open",tkColAdd:""});App.render()};
 ACT.taskSyncAuto=(_,btn)=>run(btn,async()=>{
   const added=await App.autoTasks(true);
   App.render();
@@ -492,22 +899,22 @@ ACT.taskQuickAdd=(_,btn)=>run(btn,async()=>{
   if(!title){if(inp)inp.focus();return App.toast("Напишите, что нужно сделать")}
   const dueMode=App.val("tkQuickDue")||"today";
   const due=dueMode==="today"?today():dueMode==="tomorrow"?addDaysIso(1):dueMode==="plus3"?addDaysIso(3):null;
-  const whoVal=App.val("tkQuickWho");
-  const assignee=whoVal==="mine"?App.me.id:(whoVal||null);
+  const pickedSec=App.val("tkQuickSec")||inferSectionKey({title});
   await App.api.insert("tasks",{
     title,
     due_date:due,
-    assignee,
+    assignee:App.me.id,
+    ref_type:pickedSec?("sec:"+pickedSec):null,
     point_id:(App.point()||{}).id||null
   });
   if(inp)inp.value="";
   await App.reload(["tasks"]);
   App.render();
-  App.toast("Задача добавлена");
+  App.toast("Карточка добавлена на доску");
 });
 
 ACT.taskSnooze=(arg,btn)=>run(btn,async()=>{
-  const [id, shift]=String(arg||"").split("|");
+  const [id,shift]=String(arg||"").split("|");
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
   const nextDue=shift==="none"?null:addDaysIso(Number(shift)||1);
   await App.api.update("tasks",id,{due_date:nextDue});
@@ -531,17 +938,22 @@ function openTaskModal(t,pre={}){
   const src=isEdit?taskSourceMeta(t):null;
   const dueVal=isEdit?(t.dueDate||""):(pre.due!==undefined?pre.due:today());
   const whoVal=isEdit?(t.assignee||""):(pre.who||"");
+  const hasLockedRecord=Boolean(isEdit&&t.refId);
+  const curSec=isEdit?(src.explicitSection||src.section||""):(pre.section||"");
+  const canDrill=Boolean(isEdit&&(src.hasRef||(src.section&&canVisitView(src.section))));
+  const secSelectOpts=CRM_SECTIONS.filter(x=>!x[0]||canVisitView(x[0])).map(([k,full])=>[k,full]);
 
-  App.openModal(App.head(isEdit?"Задача":"Новая задача",isEdit&&src?`<span class="pill ${src.cls}">${esc(src.badge)}</span>`:"")+`
-    ${isEdit&&(src.hasRef||c)?`<div class="tk-modal-links">
-      ${src.hasRef?`<button type="button" class="btn sm pri" data-act="taskOpen" data-id="${esc(t.id)}">${esc(src.openLbl)}</button>`:""}
+  App.openModal(App.head(isEdit?"Карточка задачи":"Новая задача на доску",isEdit&&src?`<span class="pill ${src.cls}">${esc(src.badge)}</span>`:"")+`
+    ${isEdit&&(canDrill||c)?`<div class="tk-modal-links">
+      ${canDrill?`<button type="button" class="btn sm pri" data-act="taskDrill" data-id="${esc(t.id)}">${esc(src.drillLbl)}</button>`:""}
+      ${src.section&&src.hasRef&&canVisitView(src.section)?`<button type="button" class="btn sm" data-act="taskGoSection" data-id="${esc(src.section)}">${esc(src.secOnlyLbl||"В раздел")} →</button>`:""}
       ${c?`<button type="button" class="btn sm" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}</button>`:""}
       ${tel?`<a class="btn sm" href="tel:+7${tel}">Позвонить</a><a class="btn sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WhatsApp</a><a class="btn sm" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a>`:""}
     </div>`:""}
     <div class="form">
       ${App.fld("tkT","Что нужно сделать",`<textarea id="tkT" rows="2" class="ta-compact" placeholder="Перезвонить клиенту">${esc(isEdit?t.title:(pre.title||""))}</textarea>`,"full")}
       <div class="fld">
-        <label for="tkD">Срок выполнения</label>
+        <label for="tkD">Колонка / Срок выполнения</label>
         ${App.inp("tkD",dueVal,"date")}
         <div class="qk">
           <button type="button" class="chip sm" data-act="taskDatePreset" data-id="0">Сегодня</button>
@@ -552,6 +964,9 @@ function openTaskModal(t,pre={}){
         </div>
       </div>
       ${App.fld("tkW","Ответственный",App.sel("tkW",[["","Любому сотруднику"],...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])],whoVal))}
+      ${hasLockedRecord
+        ?`<div class="fld full"><label>Связанный раздел и объект</label><div class="tk-locked-ref"><span>${esc(src.secOnlyLbl||src.badge)}${src.liveInfo?" · "+esc(src.liveInfo):""}</span></div></div>`
+        :App.fld("tkSec","Раздел CRM (для быстрого перехода из карточки)",App.sel("tkSec",secSelectOpts,curSec),"full")}
       ${App.fld("tkPh","Телефон клиента (необязательно)",App.inp("tkPh",c?c.phone:(pre.phone||""),"tel","+7 900 000-00-00"),"full")}
       ${App.fld("tkN","Комментарий и детали",`<textarea id="tkN" rows="3" placeholder="Договорённости, сумма, детали">${esc(isEdit?(t.note||""):(pre.note||""))}</textarea>`,"full")}
     </div>
@@ -560,7 +975,7 @@ function openTaskModal(t,pre={}){
       ${isEdit?`<button type="button" class="btn danger ghost" data-act="taskCancel" data-id="${esc(t.id)}">${t.autoKey?"Скрыть":"Удалить"}</button>
         <button type="button" class="btn" data-act="taskDoneModal" data-id="${esc(t.id)}">${t.status==="open"?"✓ Выполнено":"Вернуть в работу"}</button>
         <button type="button" class="btn pri" data-act="taskUpdate" data-id="${esc(t.id)}">Сохранить</button>`
-      :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать задачу</button>`}
+      :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать карточку</button>`}
     </div>`);
 }
 
@@ -579,8 +994,17 @@ ACT.taskSave=(_,btn)=>run(btn,async()=>{
     const c=App.findCustomerByPhone(V("tkPh"));
     cid=c?c.id:await App.api.customer(V("tkPh"),"","Магазин");
   }
-  await App.api.insert("tasks",{title:V("tkT").trim(),due_date:V("tkD")||null,assignee:V("tkW")||null,customer_id:cid,note:V("tkN").trim()||null,point_id:(App.point()||{}).id||null});
-  await App.reload(["tasks","customers"]);App.closeModal();App.toast("Задача создана");
+  const sec=V("tkSec")||inferSectionKey({title:V("tkT"),note:V("tkN"),customerId:cid});
+  await App.api.insert("tasks",{
+    title:V("tkT").trim(),
+    due_date:V("tkD")||null,
+    assignee:V("tkW")||null,
+    customer_id:cid,
+    ref_type:sec?("sec:"+sec):null,
+    note:V("tkN").trim()||null,
+    point_id:(App.point()||{}).id||null
+  });
+  await App.reload(["tasks","customers"]);App.closeModal();App.toast("Карточка создана");
 });
 ACT.taskUpdate=(id,btn)=>run(btn,async()=>{
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
@@ -593,18 +1017,22 @@ ACT.taskUpdate=(id,btn)=>run(btn,async()=>{
   }else{
     cid=null;
   }
-  await App.api.update("tasks",id,{
+  const patch={
     title:V("tkT").trim(),
     due_date:V("tkD")||null,
     assignee:V("tkW")||null,
     customer_id:cid,
     note:V("tkN").trim()||null
-  });
+  };
+  if(!t.refId&&document.getElementById("tkSec")){
+    const sec=V("tkSec");
+    patch.ref_type=sec?("sec:"+sec):null;
+  }
+  await App.api.update("tasks",id,patch);
   await App.reload(["tasks","customers"]);App.closeModal();App.toast("Задача обновлена");
 });
 ACT.taskCancel=(id,btn)=>run(btn,async()=>{
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
-  // Автозадачи переводим в cancelled (чтобы auto_key остался и они не пересоздавались), ручные удаляем
   if(t.autoKey){
     await App.api.update("tasks",id,{status:"cancelled"});
   }else if(App.api.remove){
@@ -629,19 +1057,8 @@ ACT.taskDoneModal=(id,btn)=>run(btn,async()=>{
 });
 ACT.taskOpen=id=>{
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
-  const go={
-    repair:"openRepair",
-    waitlist:"waitOpen",
-    debt:"debtOpen",
-    po:"poOpen",
-    sale:"openSale",
-    customer:"openClient",
-    deal:"dealOpen",
-    preorder:"pzOpen",
-    site_order:"openSO",
-    site_inquiry:"openSI"
-  }[t.refType];
-  if(go&&ACT[go]&&t.refId)return ACT[go](t.refId);
+  const src=taskSourceMeta(t);
+  if(src.hasRef||(src.section&&canVisitView(src.section)))return ACT.taskDrill(id);
   return ACT.taskEdit(id);
 };
 
