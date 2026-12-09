@@ -218,15 +218,68 @@ App.textModal = function(title,text,hint,pr){
 App.ACT.copy = async ()=>{const t=$("#copytext").textContent;try{await navigator.clipboard.writeText(t);App.toast("Скопировано")}catch(e){const r=document.createRange();r.selectNodeContents($("#copytext"));const s=getSelection();s.removeAllRanges();s.addRange(r);App.toast("Текст выделен: нажмите Ctrl+C")}};
 App.ACT.close = App.closeModal;
 App.ACT.nav = v=>{location.hash=v};
-/* мобильное меню: открыть/закрыть, закрывается по фону, пункту меню (даже текущему), Esc и свайпу влево */
-App.menuSet = on=>{const r=$("#rail");if(!r)return;r.classList.toggle("open",on);let d=document.getElementById("railDim");
-  if(!d){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}
-  d.classList.toggle("on",on);document.body.classList.toggle("menu-open",on)};
-App.ACT.menu = ()=>App.menuSet(!$("#rail").classList.contains("open"));
-document.addEventListener("click",e=>{const r=$("#rail");if(r&&r.classList.contains("open")&&e.target.closest("#rail a[href]"))App.menuSet(false)});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#rail")&&$("#rail").classList.contains("open"))App.menuSet(false)});
-(()=>{let x0=null;document.addEventListener("touchstart",e=>{const r=$("#rail");x0=r&&r.classList.contains("open")?e.touches[0].clientX:null},{passive:true});
-  document.addEventListener("touchend",e=>{if(x0!=null&&e.changedTouches[0].clientX-x0<-60)App.menuSet(false);x0=null},{passive:true})})();
+/* боковое меню: на телефоне — выдвижной drawer с затемнением, на ПК — автоскрытие и появление при наведении мыши */
+const isDesktopRail=()=>matchMedia("(min-width:761px)").matches;
+function syncRailPinBtn(){
+  const b=document.getElementById("railPinBtn");if(!b)return;
+  const pinned=document.documentElement.dataset.rail==="pinned";
+  b.setAttribute("aria-pressed",String(pinned));
+  b.title=b.ariaLabel=pinned?"Скрывать боковое меню автоматически":"Закрепить боковое меню";
+}
+App.ACT.railPin = ()=>{
+  const next=document.documentElement.dataset.rail!=="pinned";
+  if(next)document.documentElement.dataset.rail="pinned";
+  else delete document.documentElement.dataset.rail;
+  try{if(next)localStorage.setItem("icase_rail_pin","1");else localStorage.removeItem("icase_rail_pin")}catch(e){}
+  const r=$("#rail");if(r)r.classList.remove("rail-peek","open");
+  if(!next)document.getElementById("railPinBtn")?.blur();
+  syncRailPinBtn();
+};
+App.menuSet = on=>{const r=$("#rail");if(!r)return;
+  const desk=isDesktopRail();
+  r.classList.toggle("open",on);
+  if(!on)r.classList.remove("rail-peek");
+  let d=document.getElementById("railDim");
+  if(!d&&!desk){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}
+  if(d)d.classList.toggle("on",!desk&&on);
+  document.body.classList.toggle("menu-open",!desk&&on);
+};
+App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!(r.classList.contains("open")||r.classList.contains("rail-peek")))};
+document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
+  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href]"))App.menuSet(false);
+  else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
+});
+document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&r&&(r.classList.contains("open")||r.classList.contains("rail-peek")))App.menuSet(false)});
+(()=>{
+  let x0=null,hideT=0;
+  document.addEventListener("touchstart",e=>{const r=$("#rail");x0=r&&r.classList.contains("open")?e.touches[0].clientX:null},{passive:true});
+  document.addEventListener("touchend",e=>{if(x0!=null&&e.changedTouches[0].clientX-x0<-60)App.menuSet(false);x0=null},{passive:true});
+  const canHoverRail=()=>isDesktopRail()&&document.documentElement.dataset.rail!=="pinned"&&!document.body.classList.contains("modal-open");
+  const showPeek=()=>{const r=$("#rail");if(!r||!canHoverRail())return;clearTimeout(hideT);r.classList.add("rail-peek")};
+  const scheduleHide=()=>{clearTimeout(hideT);hideT=setTimeout(()=>{
+    const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
+    if(!r)return;
+    if(r.matches(":hover")||(mb&&mb.matches(":hover"))||document.activeElement?.id==="pointSel")return;
+    r.classList.remove("rail-peek");
+    if(isDesktopRail())r.classList.remove("open");
+  },170)};
+  document.addEventListener("mousemove",e=>{
+    if(!canHoverRail())return;
+    if(e.clientX<=10)showPeek();
+    else{
+      const r=$("#rail");
+      if(r&&(r.classList.contains("rail-peek")||r.classList.contains("open"))&&e.clientX>252&&!e.target?.closest?.("#rail,.menu-btn"))scheduleHide();
+    }
+  },{passive:true});
+  const bindHover=()=>{
+    syncRailPinBtn();
+    const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
+    if(r){r.addEventListener("mouseenter",showPeek);r.addEventListener("mouseleave",scheduleHide)}
+    if(mb){mb.addEventListener("mouseenter",showPeek);mb.addEventListener("mouseleave",scheduleHide)}
+  };
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bindHover,{once:true});
+  else bindHover();
+})();
 
 /* ---------- поле клиента с поиском по телефону ---------- */
 App.customerFields = function(prefix,c){
