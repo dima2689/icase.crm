@@ -490,6 +490,8 @@ App.api = {
   insertAndCache:async(table,row)=>{const d=M[table](await App.api.insert(table,row));App.ensureLocal(table,d);return d},
   insertMany:async(table,rows)=>{if(!rows.length)return[];const d=await q(sb.from(table).insert(rows.map(snake)).select(sel(table)),table);App.refresh(table);return d},
   update:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");App.refresh(table);return d[0]},
+  updateSilent:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");return d[0]},
+  updateMany:async(table,ids,patch,key="id")=>{if(!ids.length)return[];const d=await q(sb.from(table).update(snake(patch)).in(key,ids).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или записи не найдены");App.refresh(table);return d},
   /* черновики приёмки (видны и там, где раздел «Склад» не загружается) */
   rcvDrafts:async()=>{const ds=(await q(sb.from("stock_docs").select("*,stock_doc_lines("+sel("stock_doc_lines")+")").eq("type","in").eq("status","draft").order("created_at",{ascending:false}).limit(30),"stock_docs")).map(M.docs);
     const ids=ds.flatMap(d=>d.lines.map(l=>l.id));if(secured()&&ids.length&&App.can("cost")){const m=new Map((await q(sb.rpc("costs_doc_lines").in("id",ids),"costs_doc_lines")).map(r=>[r.id,num(r.cost)]));ds.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}

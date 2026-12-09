@@ -68,6 +68,7 @@ const R=App.FORM_RULES={
   repIssueOk:{riFinal:"req money"},
   returnOk:{rAmount:"money"},
   saveProduct:{pName:"req",pSerial:"imeiSn",pCost:"money",pPrice:"money",pQty:"int",pWarr:"int",pMin:"int",pBatt:"batt"},
+  quickPriceSave:{qpPrice:"req money",qpCost:"money"},
   saveUnit:{uImei:"imei",uImei2:"imei",uSn:"imeiSn",uBatt:"batt",uPrice:"money"},
   poSave:{poSup:"req",poDate:"date"},
   bonusAdj:{baAmt:"req nonzero",baNote:"req"},

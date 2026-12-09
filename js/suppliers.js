@@ -1,4 +1,4 @@
-/* iCase CRM v3 · поставщики: прайсы, поиск по всем прайсам, сравнение цен, привязка к товарам */
+/* iCase CRM v3 · поставщики: прайсы, поиск по всем прайсам, сравнение цен, умное сопоставление с товарами */
 "use strict";
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
@@ -9,8 +9,51 @@ const norm=s=>String(s||"").toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-�
 const supName=id=>(App.byId("suppliers",id)||{}).name||"—";
 /* ключ для сравнения одинаковых позиций у разных поставщиков: привязанный товар CRM, иначе артикул, иначе название */
 const offerKey=o=>o.productId?"p:"+o.productId:o.sku?"s:"+norm(o.sku):"n:"+norm(o.name);
-App.offersFor=p=>{if(!p)return[];const sk=[p.sku,p.barcode].filter(Boolean).map(norm),nm=norm(p.name);
-  return S.sprices.filter(o=>o.productId===p.id||(o.sku&&sk.includes(norm(o.sku)))||(!o.productId&&norm(o.name)===nm)).sort((a,b)=>a.price-b.price)};
+
+let _spSpecSrc=null,_spSpecLen=-1,_spSpecs=new WeakMap();
+function offerSpec(o){
+  if(_spSpecSrc!==S.sprices||_spSpecLen!==S.sprices.length){
+    _spSpecSrc=S.sprices;_spSpecLen=S.sprices.length;_spSpecs=new WeakMap();
+  }
+  let sp=_spSpecs.get(o);
+  if(!sp&&App.extractPriceSpec){
+    sp=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
+    _spSpecs.set(o,sp);
+  }
+  return sp;
+}
+
+App.offersFor=p=>{
+  if(!p||!Array.isArray(S.sprices)||!S.sprices.length)return[];
+  const sk=[p.sku,p.barcode].filter(Boolean).map(norm),nm=norm(p.name);
+  const seen=new Set(),exact=[],auto=[];
+  for(const o of S.sprices){
+    if(!o)continue;
+    if((p.id&&o.productId===p.id)||(o.sku&&sk.length&&sk.includes(norm(o.sku)))||(!o.productId&&nm&&norm(o.name)===nm)){
+      seen.add(o.id);
+      exact.push(o);
+    }
+  }
+  const cond=String(p.condition||"Новый").trim();
+  const isNew=!cond||cond==="Новый"||cond.toLowerCase()==="new";
+  if(isNew&&App.extractPriceSpec){
+    const ps=App.extractPriceSpec(p);
+    if(ps&&!ps.isAccessory&&ps.modelKey&&ps.memory){
+      for(const o of S.sprices){
+        if(!o||seen.has(o.id)||o.productId||!(num(o.price)>0))continue;
+        const os=offerSpec(o);
+        if(!os||os.isAccessory||os.modelKey!==ps.modelKey||os.memory!==ps.memory)continue;
+        if(ps.sim&&os.sim&&ps.sim!==os.sim)continue;
+        if(ps.color&&os.color&&ps.color!==os.color)continue;
+        if(ps.color&&!os.color&&exact.length)continue;
+        auto.push(o);
+      }
+    }
+  }
+  exact.sort((a,b)=>(num(a.price)||1e12)-(num(b.price)||1e12));
+  auto.sort((a,b)=>(num(a.price)||1e12)-(num(b.price)||1e12));
+  return exact.concat(auto);
+};
 
 VIEWS.suppliers={
   ownSearch:true,
@@ -23,7 +66,13 @@ VIEWS.suppliers={
     const best={};list.forEach(o=>{const k=offerKey(o);if(o.price>0&&(!best[k]||o.price<best[k]))best[k]=o.price});
     const multi={};list.forEach(o=>{const k=offerKey(o);multi[k]=(multi[k]||0)+1});
     list.sort(u.spSort==="name"?(a,b)=>String(a.name).localeCompare(b.name):u.spSort==="supplier"?(a,b)=>supName(a.supplierId).localeCompare(supName(b.supplierId))||a.price-b.price:(a,b)=>(a.price||1e12)-(b.price||1e12));
-    const shown=list.slice(0,300),cur=u.spSup?App.byId("suppliers",u.spSup):null,tab=u.spTab==="suppliers"?"suppliers":"prices",tabs="";if(tab==="suppliers"){const rows=sups.filter(s=>!words.length||words.every(w=>norm([s.name,s.contact,s.phone,s.notes,s.note].filter(Boolean).join(" ")).includes(w)));return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Поиск по поставщикам" value="${esc(u.spQ)}" data-filter-key="spQ"></div><section class="card"><table><thead><tr><th>Название</th><th>Контакты / телефон</th><th>Заметки</th><th></th></tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="muted"><small>Позиций в прайсе: ${cnt(s.id)}</small></div></td><td>${esc([s.contact,s.phone].filter(Boolean).join(" · ")||"—")}</td><td>${esc(s.notes||s.note||"—")}</td><td class="acts"><button type="button" class="btn sm" data-act="supForm" data-id="${esc(s.id)}">Открыть</button></td></tr>`).join(""):'<tr><td colspan="4" class="empty">Поставщики не найдены</td></tr>'}</tbody></table></section>`;}
+    const shown=list.slice(0,300),cur=u.spSup?App.byId("suppliers",u.spSup):null,tab=u.spTab==="suppliers"?"suppliers":"prices";
+    const tabs=`<div class="tabs" style="margin-bottom:10px">
+      <button type="button" class="tab ${tab==="prices"?"on":""}" data-act="spTab" data-id="prices">Прайс-листы <b>${S.sprices.length}</b></button>
+      <button type="button" class="tab ${tab==="suppliers"?"on":""}" data-act="spTab" data-id="suppliers">Поставщики <b>${sups.length}</b></button>
+      ${VIEWS.pricing?'<a class="tab" href="#pricing">Анализ цен с iPhoriya →</a>':""}
+    </div>`;
+    if(tab==="suppliers"){const rows=sups.filter(s=>!words.length||words.every(w=>norm([s.name,s.contact,s.phone,s.notes,s.note].filter(Boolean).join(" ")).includes(w)));return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Поиск по поставщикам" value="${esc(u.spQ)}" data-filter-key="spQ"></div><section class="card"><div class="tbl-wrap"><table><thead><tr><th>Название</th><th>Контакты / телефон</th><th>Заметки</th><th></th></tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="muted"><small>Позиций в прайсе: ${cnt(s.id)}</small></div></td><td>${esc([s.contact,s.phone].filter(Boolean).join(" · ")||"—")}</td><td>${esc(s.notes||s.note||"—")}</td><td class="acts"><button type="button" class="btn sm" data-act="supForm" data-id="${esc(s.id)}">Открыть</button></td></tr>`).join(""):'<tr><td colspan="4" class="empty">Поставщики не найдены</td></tr>'}</tbody></table></div></section>`;}
     return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Модель, память, цвет" value="${esc(u.spQ)}" data-filter="spQ" aria-label="Поиск по прайсам">
       ${App.sel("spSup",[["","Все ("+S.sprices.length+")"],...sups.map(s=>[s.id,s.name+" ("+cnt(s.id)+")"])],u.spSup,'data-filter-sel="spSup" aria-label="Поставщик"')}
       ${App.sel("spSort",[["price","Дешевле"],["name","По названию"],["supplier","По поставщику"]],u.spSort,'data-filter-sel="spSort" aria-label="Сортировка"')}</div>
@@ -39,7 +88,6 @@ VIEWS.suppliers={
   }
 };
 
-/* карточка предложения: сравнение у всех поставщиков, привязка к товару, приход */
 ACT.spOpen=id=>{
   const draw=()=>{
     const o=S.sprices.find(x=>String(x.id)===String(id));if(!o)return App.closeModal();
@@ -63,7 +111,6 @@ ACT.spIn=id=>{const o=S.sprices.find(x=>String(x.id)===String(id));const p=o&&Ap
   App.closeModal();ACT.newDoc("in",{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:o.price,newUnits:[],unitIds:[],foundCodes:[]});
   App.docSet&&App.docSet(d=>{d.supplierId=o.supplierId})};
 
-/* ======================= загрузка прайса ======================= */
 const SPF=[["name","Название",["наименование","название","товар","модель","name","title","номенклатура"]],["sku","Артикул / код",["артикул","код","sku","штрихкод","part","арт"]],
   ["brand","Бренд",["бренд","производитель","brand","марка"]],["price","Цена",["цена","опт","price","стоимость","руб"]],["stock","Наличие",["наличие","остаток","кол-во","количество","stock","склад"]],
   ["note","Примечание",["примечание","комментарий","описание","цвет","note"]]];
@@ -83,13 +130,12 @@ ACT.spImport=sid=>{
     try{let rows;
       if(/\.(xlsx|xls)$/i.test(f.name)){const X=await loadXLSX();const wb=X.read(await f.arrayBuffer(),{type:"array"});
         rows=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:""}).map(r=>r.map(c=>String(c)));}
-      else{let text=await f.text();if(text.includes("�")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}rows=App.parseCSV(text)}
+      else{let text=await f.text();if(text.includes("\uFFFD")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}rows=App.parseCSV(text)}
       spMap(rows)}catch(err){App.toast(err.message)}});
   $("#spPaste").addEventListener("input",e=>{const t=e.target.value;if(t.trim())spMap(App.parseCSV(t))});
 };
 function spMap(rows){
   rows=(rows||[]).filter(r=>r.some(c=>String(c).trim()));
-  // строка заголовков — первая, где есть хотя бы 2 непустые ячейки и нет «чистых» цен
   let hi=rows.findIndex(r=>r.filter(c=>String(c).trim()).length>=2&&r.some(c=>SPF.some(f=>f[2].some(a=>String(c).toLowerCase().includes(a)))));
   if(hi<0)hi=0;
   const head=rows[hi]||[],H=head.map(h=>String(h).toLowerCase().trim());

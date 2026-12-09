@@ -1,4 +1,4 @@
-/* Розничные цены конкурентов из самостоятельного сборщика CRM (v49). */
+/* Розничные цены конкурентов (v52): сборщик, витрина #market и единый движок сверки цен с iPhoriya и рынком. */
 "use strict";
 (function(){
 const {S,VIEWS,TITLES,esc,num}=App;
@@ -16,20 +16,45 @@ const QUICK_CHIPS=[
   ["Samsung S25","Samsung S25"],
 ];
 const COLOR_ALIASES={
-  "голубой":["glacier","icy blue","light blue","ледников"],
+  "голубой":["glacier","icy blue","light blue","sky blue","ледников","небесно"],
   "бордовый":["burgundy","birgundy"],
-  "черный":["black","night sky"],
-  "белый":["white","star white"],
-  "серебристый":["silver"],
-  "серый":["gray","grey"],
-  "синий":["blue","navy"],
-  "зеленый":["green","mint"],
-  "фиолетовый":["purple","violet"],
-  "розовый":["pink"],
-  "золотой":["gold"],
-  "красный":["red","coral"],
-  "коричневый":["coffee","brown"],
+  "черный":["black","night sky","midnight","space black","черный титан","black titanium","темная ночь"],
+  "белый":["white","star white","starlight","белый титан","white titanium","сияющая звезда"],
+  "серебристый":["silver","silver shadow","серебро"],
+  "серый":["gray","grey","natural titanium","натуральный титан","space gray","graphite","графит"],
+  "синий":["blue","navy","ultramarine","ультрамарин","синий титан","blue titanium","deep blue","pacific blue"],
+  "зеленый":["green","mint","мятный","alpine green","sage"],
+  "фиолетовый":["purple","violet","deep purple","cobalt violet","лаванд","lavender"],
+  "розовый":["pink","rose"],
+  "золотой":["gold","desert titanium","пустынный титан"],
+  "бежевый":["beige","cream","desert titanium","пустынный титан"],
+  "красный":["red","coral","коралл"],
+  "оранжевый":["orange","cosmic orange"],
+  "бирюзовый":["teal"],
+  "желтый":["yellow"],
+  "коричневый":["coffee","brown","кофейн","bronze"],
 };
+const COLOR_FAMILIES=[
+  ["natural",/(?:natural\s*titanium|натуральн[а-я]*\s*титан|(?<![a-zа-я0-9])(?:серый|gray|grey|space\s*gr[ae]y|графит[а-я]*|graphite)(?![a-zа-я0-9]))/],
+  ["desert",/(?:desert\s*titanium|пустынн[а-я]*\s*титан|(?<![a-zа-я0-9])(?:золот[а-я]*|gold|бежев[а-я]*|beige|cream)(?![a-zа-я0-9]))/],
+  ["black",/(?:black\s*titanium|черн[а-я]*\s*титан|space\s*black|night\s*sky|темн[а-я]*\s*ночь|(?<![a-zа-я0-9])(?:черн[а-я]*|black|midnight|jet\s*black)(?![a-zа-я0-9]))/],
+  ["white",/(?:white\s*titanium|бел[а-я]*\s*титан|star\s*white|сияющ[а-я]*\s*звезд[а-я]*|(?<![a-zа-я0-9])(?:бел[а-я]*|white|starlight)(?![a-zа-я0-9]))/],
+  ["silver",/(?:silver\s*shadow|(?<![a-zа-я0-9])(?:серебр[а-я]*|silver)(?![a-zа-я0-9]))/],
+  ["glacier",/(?:icy\s*blue|light\s*blue|sky\s*blue|небесно[\s-]*голуб[а-я]*|(?<![a-zа-я0-9])(?:голуб[а-я]*|glacier|ледников[а-я]*)(?![a-zа-я0-9]))/],
+  ["blue",/(?:blue\s*titanium|син[а-я]*\s*титан|deep\s*blue|pacific\s*blue|(?<![a-zа-я0-9])(?:син[а-я]*|blue|navy|ультрамарин|ultramarine)(?![a-zа-я0-9]))/],
+  ["teal",/(?<![a-zа-я0-9])(?:бирюзов[а-я]*|teal)(?![a-zа-я0-9])/],
+  ["green",/(?:alpine\s*green|(?<![a-zа-я0-9])(?:зелен[а-я]*|green|mint|мятн[а-я]*|sage)(?![a-zа-я0-9]))/],
+  ["purple",/(?:deep\s*purple|cobalt\s*violet|(?<![a-zа-я0-9])(?:фиолетов[а-я]*|purple|violet|лаванд[а-я]*|lavender)(?![a-zа-я0-9]))/],
+  ["pink",/(?<![a-zа-я0-9])(?:розов[а-я]*|pink|rose)(?![a-zа-я0-9])/],
+  ["burgundy",/(?<![a-zа-я0-9])(?:бордов[а-я]*|b[iu]rgundy)(?![a-zа-я0-9])/],
+  ["red",/(?<![a-zа-я0-9])(?:красн[а-я]*|red|coral|коралл[а-я]*)(?![a-zа-я0-9])/],
+  ["orange",/(?:cosmic\s*orange|(?<![a-zа-я0-9])(?:оранжев[а-я]*|orange)(?![a-zа-я0-9]))/],
+  ["yellow",/(?<![a-zа-я0-9])(?:желт[а-я]*|yellow)(?![a-zа-я0-9])/],
+  ["brown",/(?<![a-zа-я0-9])(?:коричнев[а-я]*|кофейн[а-я]*|coffee|brown|bronze)(?![a-zа-я0-9])/],
+];
+const ACCESSORY_RE=/(?<![a-zа-я0-9])(?:чехол|чехлы|кейс|бампер|стекло|стекла|пленк[аи]|кабел[ьи]|провод|адаптер|блок\s+питания|зарядк[аи]|зарядн[а-я]+|держател[ьи]|ремешок|ремешки|браслет|шлейф|диспле[йя]|экран|аккумулятор|батаре[яи]|корпус|крышк[аи]|линз[аы]|динамик|разъем|услуг[аи]|ремонт|замен[аы]|перенос|наклейк[аи]|стилус|переходник|наушник[аи]|airpods|earpods|watch\s+band|magsafe\s+charger|case\s+for|glass\s+for)(?![a-zа-я0-9])/;
+const ACCESSORY_CAT_RE=/аксессуар|чехл|стекл|пленк|плёнк|запчаст|кабел|заряд|услуг|ремеш|наушник/i;
+
 const fresh=(stamp,now)=>{
   const age=now-Date.parse(stamp);
   return age>=0&&age<=DAY;
@@ -40,6 +65,307 @@ const normText=s=>String(s||"").toLowerCase().replace(/ё/g,"е")
   .replace(/(\d)\s*(gb|гб)(?![a-zа-я0-9])/gi,"$1gb")
   .replace(/(\d)\s*(tb|тб)(?![a-zа-я0-9])/gi,"$1tb");
 const hasWord=(blob,w)=>new RegExp("(?<![a-zа-я0-9])"+w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(?![a-zа-я0-9])").test(blob);
+const isIphoriyaShop=shop=>/iphoriya|айфори/i.test(String(shop||""));
+
+function normalizeDeviceWords(raw){
+  return normText(raw)
+    .replace(/(?<![a-zа-я0-9])айфон(?![a-zа-я0-9])/g,"iphone")
+    .replace(/(?<![a-zа-я0-9])самсунг(?![a-zа-я0-9])/g,"samsung")
+    .replace(/(?<![a-zа-я0-9])(?:гэлакси|галакси)(?![a-zа-я0-9])/g,"galaxy")
+    .replace(/(?<![a-zа-я0-9])пиксель(?![a-zа-я0-9])/g,"pixel")
+    .replace(/(?<![a-zа-я0-9])про(?![a-zа-я0-9])/g,"pro")
+    .replace(/(?<![a-zа-я0-9])макс(?![a-zа-я0-9])/g,"max")
+    .replace(/(?<![a-zа-я0-9])плюс(?![a-zа-я0-9])/g,"plus")
+    .replace(/(?<![a-zа-я0-9])ультра(?![a-zа-я0-9])/g,"ultra")
+    .replace(/(?<![a-zа-я0-9])эйр(?![a-zа-я0-9])/g,"air")
+    .replace(/(?<![a-zа-я0-9])мини(?![a-zа-я0-9])/g,"mini");
+}
+function extractSim(blob){
+  if(/(?:nano[\s-]*)?(?:sim|сим)\s*[+/&]\s*(?:e[\s-]*sim|е[\s-]*сим)/.test(blob))return "sim+esim";
+  if(/(?<![a-zа-я0-9])(?:2|dual)\s*(?:nano[\s-]*)?(?:sim|сим)(?![a-zа-я0-9])/.test(blob)&&!/(?:dual|2)\s*e[\s-]*sim/.test(blob))return "2 sim";
+  if(/(?<![a-zа-я0-9])(?:dual\s*)?(?:e[\s-]*sim|е[\s-]*сим)(?![a-zа-я0-9])/.test(blob))return "esim";
+  return "";
+}
+function extractMemory(blob){
+  const m=blob.match(/(?:\/|\s|^)((?:64|128|256|512)gb|[12]tb)(?![a-zа-я0-9])/);
+  if(m)return m[1];
+  const any=blob.match(/(?<![a-zа-я0-9])(\d+(?:gb|tb))(?![a-zа-я0-9])/);
+  return any?any[1]:"";
+}
+function extractColor(blob){
+  if(!blob||blob.includes("цвет не указан"))return "";
+  for(const [fam,re] of COLOR_FAMILIES){
+    if(re.test(blob))return fam;
+  }
+  return "";
+}
+function extractModelKey(blob){
+  const ip=blob.match(/(?<![a-zа-я0-9])iphone\s*(se(?:\s*[234])?|air|\d{1,2}e?)(?:\s+(pro\s+max|pro|plus|mini|air|max))?(?![a-zа-я0-9])/);
+  if(ip){
+    const gen=ip[1].replace(/\s+/g," ");
+    const suf=ip[2]?ip[2].replace(/\s+/g," "):"";
+    return ("iphone "+gen+(suf?" "+suf:"")).trim();
+  }
+  const sg=blob.match(/(?<![a-zа-я0-9])(?:samsung\s+)?(?:galaxy\s+)?(s\d{2}|z\s*fold\s*\d+|z\s*flip\s*\d+|a\d{2})(?:\s*(\+|plus|ultra|fe|edge))?(?![a-zа-я0-9])/);
+  if(sg){
+    const base=sg[1].replace(/\s+/g," ");
+    let suf=sg[2]||"";
+    if(suf==="+")suf="plus";
+    return ("galaxy "+base+(suf?" "+suf:"")).trim();
+  }
+  const px=blob.match(/(?<![a-zа-я0-9])pixel\s*(\d{1,2}a?)(?:\s+(pro\s+xl|pro\s+fold|pro|xl|fold))?(?![a-zа-я0-9])/);
+  if(px){
+    const gen=px[1];
+    const suf=px[2]?px[2].replace(/\s+/g," "):"";
+    return ("pixel "+gen+(suf?" "+suf:"")).trim();
+  }
+  return "";
+}
+App.extractPriceSpec=function(input){
+  const isObj=input&&typeof input==="object";
+  const catPath=isObj&&input.categoryId&&App.catPath?App.catPath(input.categoryId):"";
+  const parts=isObj?[input.name,input.model,input.memory,input.color]:[String(input||"")];
+  const raw=parts.filter(Boolean).join(" ");
+  const blob=normalizeDeviceWords(raw);
+  const isAccessory=Boolean((catPath&&ACCESSORY_CAT_RE.test(catPath))||ACCESSORY_RE.test(blob));
+  const modelKey=isAccessory?"":extractModelKey(blob);
+  const memory=extractMemory(normalizeDeviceWords(isObj&&input.memory?input.memory+" "+raw:raw));
+  const sim=extractSim(blob);
+  const color=extractColor(normalizeDeviceWords(isObj&&input.color?input.color+" "+raw:raw));
+  return {isAccessory,modelKey,memory,sim,color,blob};
+};
+
+const catalogCache={user:null,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""};
+App.marketCatalog=catalogCache;
+
+function indexCatalogItems(items){
+  return (items||[]).map((item,idx)=>{
+    const spec=App.extractPriceSpec({
+      name:[item.model,item.memory,item.variant,item.color].filter(Boolean).join(" "),
+      model:item.model,
+      memory:item.memory,
+      color:item.color,
+    });
+    const varLow=String(item.variant||"").toLowerCase();
+    const sim=varLow==="sim+esim"?"sim+esim":varLow==="esim"?"esim":varLow==="2 sim"?"2 sim":spec.sim;
+    return {item,idx,modelKey:spec.modelKey,memory:spec.memory,sim,color:spec.color};
+  });
+}
+
+App.invalidateMarketCatalog=function(){
+  catalogCache.loaded=false;
+  catalogCache.loading=false;
+  catalogCache.promise=null;
+};
+
+App.ensureMarketCatalog=async function(opts){
+  const force=Boolean(opts&&opts.force);
+  const uid=App.me?.id||"anon";
+  if(catalogCache.user!==uid){
+    Object.assign(catalogCache,{user:uid,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""});
+  }
+  if(!App.api?.rpc||!App.can?.("marketPrices"))return catalogCache;
+  if(catalogCache.loaded&&!force)return catalogCache;
+  if(catalogCache.loading&&catalogCache.promise&&!force)return catalogCache.promise;
+
+  catalogCache.loading=true;
+  catalogCache.error="";
+  const p=(async()=>{
+    try{
+      let res=await App.api.rpc("market_prices_search",{p_query:"*"});
+      let items=Array.isArray(res?.items)?res.items:[];
+      const total=Number(res?.totalVariants)||0;
+      if(!items.length&&total>0){
+        const queries=["","iPhone 18","iPhone 17","iPhone 16","iPhone 15","Samsung","Pixel"];
+        const settled=await Promise.allSettled(queries.map(q=>App.api.rpc("market_prices_search",{p_query:q})));
+        const map=new Map();
+        for(const s of settled){
+          if(s.status!=="fulfilled"||!s.value)continue;
+          if(!res?.sourceAt&&s.value.sourceAt)res=s.value;
+          for(const it of (s.value.items||[])){
+            const key=[it.model,it.memory,it.variant,it.color].join("|");
+            if(!map.has(key))map.set(key,it);
+          }
+        }
+        items=[...map.values()];
+      }
+      if(catalogCache.user!==uid)return catalogCache;
+      catalogCache.sourceAt=res?.sourceAt||null;
+      catalogCache.failedSources=Number(res?.failedSources)||0;
+      catalogCache.totalVariants=total||items.length;
+      catalogCache.items=items;
+      catalogCache.indexed=indexCatalogItems(items);
+      catalogCache.loaded=true;
+      catalogCache.error="";
+    }catch(e){
+      if(catalogCache.user===uid){
+        catalogCache.error=String(e?.message||"Не удалось загрузить срез цен конкурентов");
+      }
+    }finally{
+      if(catalogCache.user===uid){
+        catalogCache.loading=false;
+        catalogCache.promise=null;
+      }
+    }
+    return catalogCache;
+  })();
+  catalogCache.promise=p;
+  return p;
+};
+
+function roundStep(v,step){
+  const n=Math.round(num(v));
+  if(!(n>0)||!(step>1))return Math.max(0,n);
+  return Math.max(0,Math.round(n/step)*step);
+}
+
+function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
+  const refOffer=(iphoriya&&iphoriya.inStock?iphoriya:null)||bestMarket||iphoriya;
+  if(!refOffer||!(num(refOffer.price)>0))return null;
+  const refShop=isIphoriyaShop(refOffer.shop)?"iPhoriya":refOffer.shop;
+  const refPrice=Math.round(num(refOffer.price));
+  const cur=Math.round(num(ourPrice));
+  const floor=Math.round(Math.max(0,num(effCost)));
+  const step=refPrice>=60000?500:200;
+  const diff=cur>0?cur-refPrice:null;
+  const equalPrice=refPrice;
+  let lowerPrice=Math.max(step,refPrice-step);
+  if(cur>0&&cur<=refPrice)lowerPrice=Math.max(step,cur-step);
+  let raisePrice=refPrice+step;
+  if(cur>0&&cur<refPrice-step)raisePrice=refPrice-step;
+  else if(cur>0&&cur<refPrice)raisePrice=refPrice;
+
+  let status="equal",suggestAction="keep",headline=`В рынке с ${refShop}`;
+  if(!(cur>0)){
+    status="no_our_price";
+    suggestAction="equal";
+    headline=`У нас цена не задана · у ${refShop} ${rub.format(refPrice)}`;
+  }else if(diff>step){
+    status="higher";
+    suggestAction="lower";
+    headline=`У нас дороже ${refShop} на ${rub.format(diff)} — можно опустить или сравнять`;
+  }else if(diff<-step*2){
+    status="lower";
+    suggestAction="raise";
+    headline=`У нас дешевле ${refShop} на ${rub.format(Math.abs(diff))} — есть запас поднять цену`;
+  }else if(diff<0){
+    status="lower";
+    suggestAction="keep";
+    headline=`Мы выгоднее ${refShop} на ${rub.format(Math.abs(diff))}`;
+  }else if(diff>0){
+    status="higher";
+    suggestAction="equal";
+    headline=`Чуть дороже ${refShop} (+${rub.format(diff)})`;
+  }
+  return {
+    refShop,
+    refPrice,
+    diff,
+    step,
+    status,
+    suggestAction,
+    headline,
+    lowerPrice:roundStep(lowerPrice,10),
+    equalPrice:roundStep(equalPrice,10),
+    raisePrice:roundStep(raisePrice,10),
+    belowCostEqual:floor>0&&equalPrice<floor,
+    belowCostLower:floor>0&&lowerPrice<floor,
+  };
+}
+
+App.matchMarketForProduct=function(prod,opts){
+  if(!prod||!catalogCache.indexed.length)return null;
+  const spec=App.extractPriceSpec(prod);
+  if(spec.isAccessory||!spec.modelKey)return null;
+  const cond=String(prod.condition||"Новый").trim();
+  const isUsedProduct=Boolean(cond&&cond!=="Новый"&&cond.toLowerCase()!=="new");
+  if(isUsedProduct&&opts&&opts.newOnly)return null;
+
+  const now=Date.now();
+  const isFresh=catalogCache.sourceAt?fresh(catalogCache.sourceAt,now):false;
+
+  const candidates=[];
+  for(const entry of catalogCache.indexed){
+    if(entry.modelKey!==spec.modelKey)continue;
+    if(spec.memory&&entry.memory&&entry.memory!==spec.memory)continue;
+    if(spec.memory&&!entry.memory)continue;
+    if(spec.sim&&entry.sim&&spec.sim!==entry.sim)continue;
+    const exactSim=!spec.sim||!entry.sim||spec.sim===entry.sim;
+    const exactColor=!spec.color||!entry.color||spec.color===entry.color;
+    let score=100;
+    if(spec.color&&entry.color){
+      score+=spec.color===entry.color?45:-25;
+    }else if(!spec.color&&!entry.color){
+      score+=10;
+    }
+    if(spec.sim&&entry.sim&&spec.sim===entry.sim)score+=30;
+    const offers=entry.item.offers||[];
+    const hasIphInStock=offers.some(o=>isIphoriyaShop(o.shop)&&o.inStock);
+    const hasUsable=offers.some(o=>usable(o,now));
+    if(hasIphInStock)score+=12;
+    if(hasUsable)score+=8;
+    candidates.push({entry,score,exactColor,exactSim});
+  }
+  if(!candidates.length)return null;
+  candidates.sort((a,b)=>b.score-a.score||a.entry.idx-b.entry.idx);
+  const top=candidates[0];
+  const pool=spec.color&&candidates.some(c=>c.exactColor&&c.entry.color===spec.color)
+    ?candidates.filter(c=>c.exactColor&&c.entry.color===spec.color)
+    :[top];
+
+  const byShop=new Map();
+  for(const c of pool){
+    for(const rawOffer of (c.entry.item.offers||[])){
+      if(!(num(rawOffer.price)>0))continue;
+      const key=String(rawOffer.shop||"").trim();
+      if(!key)continue;
+      const o=Object.assign({},rawOffer,{
+        usable:usable(rawOffer,now),
+        isFresh:fresh(rawOffer.checkedAt,now),
+        variant:[c.entry.item.memory,c.entry.item.variant,c.entry.item.color].filter(Boolean).join(" · "),
+      });
+      const prev=byShop.get(key);
+      if(!prev
+        ||(Number(o.usable)>Number(prev.usable))
+        ||(o.usable===prev.usable&&Number(o.inStock)>Number(prev.inStock))
+        ||(o.usable===prev.usable&&o.inStock===prev.inStock&&o.price<prev.price)){
+        byShop.set(key,o);
+      }
+    }
+  }
+  const offers=[...byShop.values()].sort((a,b)=>
+    Number(isIphoriyaShop(b.shop))-Number(isIphoriyaShop(a.shop))
+    ||Number(b.usable)-Number(a.usable)
+    ||Number(b.inStock)-Number(a.inStock)
+    ||a.price-b.price
+  );
+  const iphoriya=offers.find(o=>isIphoriyaShop(o.shop))||null;
+  const usableOffers=offers.filter(o=>o.usable||o.inStock).sort((a,b)=>Number(b.usable)-Number(a.usable)||a.price-b.price);
+  const bestMarket=usableOffers[0]||offers[0]||null;
+  const bestOther=usableOffers.find(o=>!isIphoriyaShop(o.shop))||offers.find(o=>!isIphoriyaShop(o.shop))||null;
+
+  const chosenItem=pool[0].entry.item;
+  const variantLabel=[chosenItem.model,chosenItem.memory,chosenItem.variant,chosenItem.color].filter(Boolean).join(" · ");
+  const supBest=App.offersFor?App.offersFor(prod).find(o=>num(o.price)>0):null;
+  const effCost=num(prod.cost)>0?num(prod.cost):(supBest?num(supBest.price):0);
+  const advice=buildPriceAdvice(prod.price,effCost,iphoriya,bestMarket);
+
+  return {
+    matched:true,
+    exactColor:Boolean(!spec.color||(pool[0].entry.color&&pool[0].entry.color===spec.color)),
+    exactSim:pool[0].exactSim,
+    isUsedProduct,
+    sourceAt:catalogCache.sourceAt,
+    isFresh,
+    item:chosenItem,
+    variantLabel,
+    iphoriya,
+    bestOther,
+    bestMarket,
+    offers,
+    advice,
+  };
+};
 
 function resolveOur(item){
   if(item.ourPrice!=null&&Number.isFinite(Number(item.ourPrice))&&Number(item.ourPrice)>0){
@@ -54,10 +380,11 @@ function resolveOur(item){
   const isProNotMax=/(?<![a-zа-я0-9])pro(?![a-zа-я0-9])/.test(mLow)&&!/(?<![a-zа-я0-9])max(?![a-zа-я0-9])/.test(mLow);
   let minPrice=Infinity,totalStock=0,found=false;
   for(const p of prods){
-    if(!p||p.archived||(p.condition&&p.condition!=="new"))continue;
+    if(!p||p.archived||(p.condition&&p.condition!=="new"&&p.condition!=="Новый"))continue;
     const pr=num(p.price);
     if(!(pr>0))continue;
     const blob=normText([p.name,p.model,p.memory,p.color,p.attrs?JSON.stringify(p.attrs):""].filter(Boolean).join(" "));
+    if(ACCESSORY_RE.test(blob))continue;
     if(!hasWord(blob,mShort))continue;
     if(!hasProSuffix){
       const escM=mShort.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
@@ -303,6 +630,7 @@ async function refreshMarket(){
   state.refreshing=true;state.refreshMessage="Сбор из 4 источников может занять 10–30 секунд…";repaint();
   try{
     const r=await App.api.invoke("market-refresh",{});
+    App.invalidateMarketCatalog();
     if(state.user!==App.me.id)return;
     state.refreshMessage=r?.busy?"Цены уже собираются или недавно обновлялись.":r?.updated?
       `Обновлено источников — ${r.updated}. Не обновилось — ${r.failed}.`:"Источники не обновились. Последние цены сохранены.";
@@ -320,21 +648,26 @@ async function refreshMarket(){
 TITLES[VIEW]="Цены конкурентов";
 VIEWS[VIEW]={
   ownSearch:true,
+  actions:()=>(App.can("cost")&&VIEWS.pricing?'<a class="btn pri" href="#pricing">Анализ наших цен</a>':""),
   render(){
     const state=data(),view=results(state,Date.now());
     const canRefresh=App.can("reports");
+    const canAnalyze=App.can("cost")&&Boolean(VIEWS.pricing);
     return `<section class="market-page" aria-label="Розничные цены конкурентов">
       <div id="marketKpis">${view.kpis}</div>
       <div class="card market-search-panel">
         <div class="market-top-row">
           <p class="muted market-intro">Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и SIM-версию с ценами iCase.</p>
-          ${canRefresh?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
+          <div class="row-f wrap">
+            ${canAnalyze?'<a class="btn sm" href="#pricing">Сравнить закупку, нас и iPhoriya →</a>':""}
+            ${canRefresh?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
+          </div>
         </div>
         ${canRefresh?`<p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>`:""}
         <form class="market-search" id="marketPriceForm">
           <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
           <div class="market-input-wrap">
-            <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 18 Pro 256, айфон 17 про, Samsung S26…" autocomplete="off" value="${esc(state.draft)}">
+            <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
             <button type="button" id="marketClear" class="market-clear" aria-label="Очистить поиск" ${state.draft.trim()?"":"hidden"}>×</button>
           </div>
           <button class="btn pri" type="submit">Найти</button>
