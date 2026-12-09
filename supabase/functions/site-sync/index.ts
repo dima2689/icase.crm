@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { linkExisting, postHook, preview, sign, syncRun, testConnection, wooClient } from "./sync.ts";
+import { cmsRequest, linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -41,28 +41,41 @@ Deno.serve(async (req) => {
     if (body && body["test"]) {
       const cfg = await rpc("site_config");
       let cmsNote = "";
-      if (cfg.cms_url) {
-        const cmsRoot = String(cfg.cms_url).trim().replace(/\/+$/, "");
-        const r = await fetch(`${cmsRoot}/wp-json/icase/v1/connection`, {
-          headers: { "X-Api-Key": String(cfg.api_key || ""), "X-Icase-Signature": await sign(String(cfg.hook_secret || cfg.api_key || ""), "") },
-        });
-        if (!r.ok) return json({ ok: false, error: `CMS ответила ${r.status}` });
-        cmsNote = " Мост CMS (icase-bridge) отвечает.";
+      let cmsOk = false;
+      const cmsRoot = String(cfg.cms_url || (cfg.mode === "woocommerce" ? cfg.url : "") || "").trim().replace(/\/+$/, "");
+      if (cmsRoot) {
+        try {
+          const r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/connection", "GET", undefined, cfg);
+          if (r.ok) {
+            cmsOk = true;
+            cmsNote = " Мост заявок icase-bridge подключён.";
+          } else if ((cfg.mode || "custom") === "custom" && cfg.cms_url) {
+            return json({ ok: false, error: `CMS ответила ${r.status}` });
+          } else if (r.status !== 404) {
+            cmsNote = ` Мост icase-bridge ответил ${r.status} (проверьте ключ CRM в настройках плагина WordPress).`;
+          }
+        } catch (e) {
+          if ((cfg.mode || "custom") === "custom" && cfg.cms_url) {
+            return json({ ok: false, error: String((e as Error).message || e) });
+          }
+        }
       }
       if ((cfg.mode || "custom") === "custom") {
         if (!cfg.hook_url) {
-          return json({ ok: true, mode: "custom", note: ("Адрес уведомлений сайта не задан — сайт обновит данные по таймеру кэша." + cmsNote).trim() });
+          return json({ ok: true, mode: "custom", cms: cmsOk, note: ("Адрес уведомлений сайта не задан — сайт обновит данные по таймеру кэша." + cmsNote).trim() });
         }
         try {
           await postHook(cfg, { event: "ping", at: new Date().toISOString() });
-          return json({ ok: true, mode: "custom", hook: true, cms: Boolean(cfg.cms_url) });
+          return json({ ok: true, mode: "custom", hook: true, cms: cmsOk, cms_note: cmsNote });
         } catch (e) {
           return json({ ok: false, error: String((e as Error).message || e) });
         }
       }
       if (!cfg.url || !cfg.woo_key || !cfg.woo_secret) return json({ ok: false, error: "Не заданы адрес сайта или ключи WooCommerce" });
-      try { return json(await testConnection(wooClient(cfg.url, cfg.woo_key, cfg.woo_secret))); }
-      catch (e) { return json({ ok: false, error: String((e as Error).message || e) }); }
+      try {
+        const wooRes = await testConnection(wooClient(cfg.url, cfg.woo_key, cfg.woo_secret));
+        return json({ ...wooRes, cms: cmsOk, cms_note: cmsNote });
+      } catch (e) { return json({ ok: false, error: String((e as Error).message || e) }); }
     }
     let total = { jobs: 0 } as Record<string, unknown>;
     for (let i = 0; i < 5; i++) {
