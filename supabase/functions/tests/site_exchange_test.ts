@@ -50,16 +50,35 @@ res = await H("tradein-catalog");
 ok(res.status === 200 && (await res.json()).models.length === 1, "GET /tradein-catalog");
 res = await H("customer?phone=+79001234567");
 ok(res.status === 200 && (await res.json()).customer.bonus_balance === 1250, "GET /customer");
-const hooks: any[] = []; let ack: any = null;
+const hooks: any[] = []; let ack: any = null; let pendingMethod = "";
 const ff: typeof fetch = async (input: string | URL | Request, init?: RequestInit) => {
   const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (u === ("https:" + "//localhost:9443/api/icase")) { const b = String(init?.body || ""); hooks.push({ ok: new Headers(init?.headers).get("x-icase-signature") === await sign(T2, b), body: JSON.parse(b) }); return new Response("ok"); }
-  if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/pending")) return new Response(JSON.stringify({ items: [{ id: "wp-1", _icase_kind: "trade_in", name: "Дмитрий", phone: "+79007776655", title: "iPhone 15", quote: 48000 }, { id: "wp-2", _icase_kind: "cart", name: "Елена", phone: "+79001112233", items: [{ sku: "CASE1", qty: 2, price: 990 }] }] }));
+  if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/pending")) { pendingMethod = String(init?.method || "GET"); return new Response(JSON.stringify({ items: [{ id: "wp-1", _icase_kind: "trade_in", name: "Дмитрий", phone: "+79007776655", title: "iPhone 15", quote: 48000 }, { id: "wp-2", _icase_kind: "cart", name: "Елена", phone: "+79001112233", items: [{ sku: "CASE1", qty: 2, price: 990 }] }] })); }
   if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/ack")) { ack = JSON.parse(String(init?.body || "{}")); return new Response("ok"); }
   return new Response("no", { status: 404 });
 };
 const sr: any = await syncRun(rpc, () => null, () => {}, ff);
 ok(sr.notified && hooks[0]?.ok && hooks[0].body.orders?.[0]?.id === "ord_01JXYZ" && hooks[0].body.inquiries?.[0]?.final_estimate === 37000, "вебхук заказов и заявок");
-ok(sr.cms?.pulled === 2 && ack?.ids?.length === 2, "мост CMS pending -> ack");
+ok(pendingMethod === "POST" && sr.cms?.pulled === 2 && ack?.ids?.length === 2 && ack?.lead_ids?.length === 2, "мост CMS POST pending -> ack");
+
+// Самовосстановление устаревшего woo_id при ошибке прав редактирования в WooCommerce batch
+let relinkedTo: number | null = null;
+const wooRpc = async (fn: string, a: Record<string, unknown> = {}) => {
+  if (fn === "site_config") return { mode: "woocommerce", url: ("https:" + "//localhost:9445"), sync: true, orders: true, inquiries: true, woo_key: "ck_1", woo_secret: "cs_1", api_key: T1 };
+  if (fn === "site_jobs_take") return [{ id: 77, action: "sync_product", payload: { product_id: "p-stale" } }];
+  if (fn === "site_feed") return [{ kind: "product", crm_id: "p-stale", product_id: "p-stale", woo_id: 999, sku: "4549995734653", name: "DualSense", price: 7990, qty: 2, visible: true, categories: [] }];
+  if (fn === "site_set_woo") { relinkedTo = a.p_woo as number | null; return null; }
+  return null;
+};
+const fakeWoo = async (m: string, path: string) => {
+  if (m === "POST" && path === "products/batch") return { update: [{ id: 999, error: { code: "woocommerce_rest_cannot_edit", message: "У вас недостаточно прав для редактирования этого ресурса." } }] };
+  if (m === "GET" && path.startsWith("products?sku=4549995734653")) return [{ id: 1205, sku: "4549995734653" }];
+  if (m === "PUT" && path === "products/1205") return { id: 1205 };
+  return [];
+};
+const wooSr: any = await syncRun(wooRpc, () => fakeWoo, () => {}, async () => new Response("[]"));
+ok(wooSr.failed === 0 && wooSr.updated === 1 && relinkedTo === 1205, "самовосстановление устаревшего woo_id по SKU");
+
 ok(!("cost" in normalizeInquiry({ phone: "+79001234567", payload: { cost: 100 } }, "trade_in").payload), "защита от cost");
 if (fails) Deno.exit(1);
