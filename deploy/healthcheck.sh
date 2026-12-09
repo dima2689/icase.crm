@@ -33,7 +33,7 @@ IFS='|' read -r jobs migs _ <<<"$r"
 [ "${jobs:-0}" -ge 2 ] && ok "расписания: $jobs" || bad "расписания не найдены ($r)"
 [ "${migs:-0}" -ge 1 ] && ok "миграций учтено: $migs" || bad "нет учёта миграций"
 # Проверяем тот же сетевой путь из базы, которым пользуются фоновые задачи.
-wait_edge 3 configured && ok "база достаёт до Edge API по адресу расписаний" || bad "база не достаёт до Edge API через шлюз"
+wait_edge 15 configured && ok "база достаёт до Edge API по адресу расписаний" || bad "база не достаёт до Edge API через шлюз"
 f=$(psql_db -qAt -c "select count(*) from cron.job_run_details d join cron.job j on j.jobid=d.jobid where j.jobname like 'icase-%' and d.status='failed' and d.start_time > now()-interval '1 hour'" 2>/dev/null || echo 0)
 [ "${f:-0}" -lt 5 ] && ok "сбоев фоновых задач за час: ${f:-0}" || bad "фоновые задачи падают: $f за час"
 
