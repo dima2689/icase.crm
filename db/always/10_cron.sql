@@ -42,4 +42,4 @@ $cron$);
 -- При выкладке сбрасываем зависшую блокировку незавершённого первичного сбора, чтобы новый сборщик стартовал сразу.
 update public.market_collector_state
    set run_id = null, started_at = null
- where singleton and collected_at is null;
+ where singleton and collected_at is null and started_at < now() - interval '90 seconds';
