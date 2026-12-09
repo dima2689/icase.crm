@@ -10,8 +10,9 @@ export const SOURCES = [
 export type Source = typeof SOURCES[number];
 type Reply = { text:string; headers:Headers };
 export type Read = (path:string)=>Promise<Reply>;
-const MAX_BYTES=4*1024*1024,MAX_PAGES=30,MAX_ROWS=2_500;
+const MAX_BYTES=3*1024*1024,MAX_PAGES=30,MAX_ROWS=2_500;
 const BROWSER_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const WOO_FIELDS="&_fields=id,name,type,parent,variation,prices,attributes,variations,is_in_stock,is_on_backorder";
 
 function validSourceUrl(raw:string|URL,origin:string,base:string|URL=origin):URL{
   const url=raw instanceof URL?raw:new URL(raw,base);
@@ -20,22 +21,31 @@ function validSourceUrl(raw:string|URL,origin:string,base:string|URL=origin):URL
 }
 
 export function makeRead(source:Source,fetcher:typeof fetch=fetch):Read{
-  const until=Date.now()+45_000;
+  const until=Date.now()+25_000;
   return async path=>{
     let url=validSourceUrl(path,source.origin);
     for(let hop=0;hop<=3;hop++){
       const remain=until-Date.now();
       if(remain<1)throw Error("Истёк лимит времени сбора");
-      const response=await fetcher(url,{
-        redirect:"manual",
-        signal:AbortSignal.timeout(Math.min(remain,12_000)),
-        headers:{
-          Accept:"application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-          "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-          "User-Agent":BROWSER_UA,
-        },
-      }).catch(()=>{throw Error("Не удалось открыть источник");});
+      const ctl=new AbortController();
+      const timer=setTimeout(()=>ctl.abort(),Math.min(remain,8_000));
+      let response:Response;
+      try{
+        response=await fetcher(url,{
+          redirect:"manual",
+          signal:ctl.signal,
+          headers:{
+            Accept:"application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            "User-Agent":BROWSER_UA,
+          },
+        }).catch(()=>{throw Error("Не удалось открыть источник");});
+      }catch(e){
+        clearTimeout(timer);
+        throw e;
+      }
       if([301,302,303,307,308].includes(response.status)){
+        clearTimeout(timer);
         const loc=response.headers.get("location");
         await response.body?.cancel();
         if(!loc||hop===3)throw Error("Не удалось открыть источник");
@@ -43,29 +53,38 @@ export function makeRead(source:Source,fetcher:typeof fetch=fetch):Read{
         continue;
       }
       if(!response.ok){
+        clearTimeout(timer);
         await response.body?.cancel();
         throw Error("Источник ответил HTTP "+response.status);
       }
       const reader=response.body?.getReader();
-      if(!reader)throw Error("Источник вернул пустой ответ");
-      const decoder=new TextDecoder();
-      let size=0,text="";
+      if(!reader){clearTimeout(timer);throw Error("Источник вернул пустой ответ");}
+      const chunks:Uint8Array[]=[];
+      let size=0;
       try{
         for(;;){
           const {done,value}=await reader.read();
           if(done)break;
           size+=value.byteLength;
           if(size>MAX_BYTES){await reader.cancel();throw Error("Ответ источника слишком большой");}
-          text+=decoder.decode(value,{stream:true});
+          chunks.push(value);
         }
-        return {text:text+decoder.decode(),headers:response.headers};
-      }finally{reader.releaseLock();}
+        const buf=new Uint8Array(size);
+        let offset=0;
+        for(const c of chunks){buf.set(c,offset);offset+=c.byteLength;}
+        chunks.length=0;
+        return {text:new TextDecoder().decode(buf),headers:response.headers};
+      }finally{
+        clearTimeout(timer);
+        reader.releaseLock();
+      }
     }
     throw Error("Не удалось открыть источник");
   };
 }
 
-async function poolMap<T,R>(items:T[],limit:number,fn:(item:T,idx:number)=>Promise<R>):Promise<R[]>{
+export async function poolMap<T,R>(items:T[],limit:number,fn:(item:T,idx:number)=>Promise<R>):Promise<R[]>{
+  if(!items.length)return [];
   const out=new Array<R>(items.length);
   let next=0;
   await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
@@ -106,7 +125,8 @@ function parseWooPage(reply:Reply,variation:boolean){
 }
 async function wooList(read:Read,extra:string,variation=false){
   const all:WooProduct[]=[],seen=new Set<number>();
-  const firstPage=parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page=1"+extra),variation);
+  const base="/wp-json/wc/store/v1/products?per_page=60"+WOO_FIELDS+"&page=";
+  const firstPage=parseWooPage(await read(base+"1"+extra),variation);
   for(const i of firstPage.items){
     if(seen.has(i.id))throw Error("Не удалось полностью прочитать каталог");
     seen.add(i.id);all.push(i);
@@ -115,8 +135,7 @@ async function wooList(read:Read,extra:string,variation=false){
   if(!firstPage.items.length)throw Error("Каталог прервался до последней страницы");
   if(firstPage.pages>1){
     const restPages=Array.from({length:firstPage.pages-1},(_,k)=>k+2);
-    const rest=await poolMap(restPages,3,async page=>
-      parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra),variation));
+    const rest=await poolMap(restPages,2,async page=>parseWooPage(await read(base+page+extra),variation));
     for(const r of rest){
       if(!r.items.length||r.items.some(p=>seen.has(p.id)))throw Error("Не удалось полностью прочитать каталог");
       for(const i of r.items){seen.add(i.id);all.push(i);}
@@ -124,7 +143,7 @@ async function wooList(read:Read,extra:string,variation=false){
     return all;
   }
   for(let page=2;page<=MAX_PAGES;page++){
-    const next=parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra),variation);
+    const next=parseWooPage(await read(base+page+extra),variation);
     if(next.items.some(p=>seen.has(p.id)))throw Error("Не удалось полностью прочитать каталог");
     for(const i of next.items){seen.add(i.id);all.push(i);}
     if(next.items.length<60)return all;
@@ -132,7 +151,6 @@ async function wooList(read:Read,extra:string,variation=false){
   throw Error("Превышен лимит страниц");
 }
 async function woo(read:Read,at:string){
-  // Категория iPhone магазина, подтверждённая его публичным списком категорий.
   const products=await wooList(read,"&category=15");
   const rows=wooRows(products,at);
   const wanted=[...new Set(products.filter(p=>p.type==="variable").flatMap(p=>p.variations??[])
@@ -140,7 +158,7 @@ async function woo(read:Read,at:string){
   if(wanted.length>MAX_ROWS)throw Error("Слишком большой список вариантов");
   const chunks:number[][]=[];
   for(let i=0;i<wanted.length;i+=50)chunks.push(wanted.slice(i,i+50));
-  const chunkRows=await poolMap(chunks,3,async ids=>{
+  const chunkRows=await poolMap(chunks,2,async ids=>{
     const set=new Set(ids);
     const variations=await wooList(read,"&type=variation&include="+ids.join(","),true);
     return wooRows(variations.filter(v=>set.has(v.id)),at);
@@ -152,11 +170,12 @@ async function woo(read:Read,at:string){
 function local(raw:string|undefined,origin:string,base=origin){
   try{const u=new URL(raw||"",base);return u.origin===origin&&!u.username&&!u.password?u:null;}catch{return null;}
 }
-function pageCount(doc:Element,origin:string,path:string,query:string){
+const stripNonContent=(html:string)=>html.replace(/<!--[\s\S]*?-->|<(script|style|svg|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,"");
+function extractPageCount(cleanHtml:string,origin:string,path:string,query:string){
   let pages=1;
-  for(const a of walk(doc)){
-    if(a.tag!=="a"||!a.attrs.href)continue;
-    const url=local(a.attrs.href,origin,origin+path);
+  for(const m of cleanHtml.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi)){
+    const raw=entities(m[1]??m[2]??m[3]??"");
+    const url=local(raw,origin,origin+path);
     if(!url||url.pathname!==path)continue;
     const v=url.searchParams.get(query);
     if(!v||!/^\d+$/.test(v))continue;
@@ -166,24 +185,30 @@ function pageCount(doc:Element,origin:string,path:string,query:string){
   }
   return pages;
 }
+
 const miniPath="/katalog/smartfonyi/apple/";
 export function miniPage(html:string,at:string){
-  const doc=parse(html), ids=new Set<string>(),rows:Offer[]=[];
-  for(const el of walk(doc)){
-    if(!el.attrs["data-cvg"])continue;
+  const clean=stripNonContent(html), ids=new Set<string>(),rows:Offer[]=[];
+  for(const m of clean.matchAll(/\bdata-cvg\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)){
+    const raw=entities(m[1]??m[2]??"");
     let card:{uri?:string;title?:string;price?:unknown;avail?:number;town?:number;ask?:unknown};
-    try{card=JSON.parse(el.attrs["data-cvg"]);}catch{throw Error("Изменились карточки Апгрейда");}
+    try{card=JSON.parse(raw);}catch{throw Error("Изменились карточки Апгрейда");}
     const u=local(card?.uri,SOURCES[1].origin);
     if(!card?.uri||!u||!u.pathname.startsWith("/katalog/")||!card.title||ids.has(u.pathname))continue;
     ids.add(u.pathname);
-    // town — остаток в городе (1, 2 и более штук); отрицательное или 0 означает отсутствие на точке.
     const offer=product(card.title,card.price,Number(card.avail)>=1&&Number(card.town)>=1&&
       (card.ask===0||card.ask==="0"||!card.ask),at);
     if(offer)rows.push(offer);
   }
-  return {rows,ids,pages:pageCount(doc,SOURCES[1].origin,miniPath,"page")};
+  return {rows,ids,pages:extractPageCount(clean,SOURCES[1].origin,miniPath,"page")};
 }
-async function paged<T>(read:Read,path:string,query:string,parser:(s:string)=>{rows:T[];ids:Set<string>;pages:number}){
+
+async function paged<T>(
+  read:Read,path:string,query:string,
+  parser:(s:string)=>{rows:T[];ids:Set<string>;pages:number},
+  hasStock?:(row:T)=>boolean,
+  maxPages=MAX_PAGES,
+){
   const seen=new Set<string>(),rows:T[]=[];
   const consume=(next:{rows:T[];ids:Set<string>;pages:number})=>{
     if(!next.ids.size||![...next.ids].some(id=>!seen.has(id)))throw Error("Каталог пуст, изменился или повторяет страницу");
@@ -193,23 +218,29 @@ async function paged<T>(read:Read,path:string,query:string,parser:(s:string)=>{r
   };
   const firstPage=parser((await read(path)).text);
   consume(firstPage);
-  let done=1,last=firstPage.pages;
-  while(done<last){
-    if(last>MAX_PAGES)throw Error("Превышен лимит страниц");
-    const batch=Array.from({length:last-done},(_,k)=>done+k+1);
-    const parsed=await poolMap(batch,3,async page=>parser((await read(path+"?"+query+"="+page)).text));
-    done=last;
-    for(const next of parsed){
-      consume(next);
-      last=Math.max(last,next.pages);
-    }
+  if(hasStock&&!firstPage.rows.some(hasStock))return rows;
+  let last=Math.min(firstPage.pages,maxPages);
+  for(let page=2;page<=last;page++){
+    const next=parser((await read(path+"?"+query+"="+page)).text);
+    consume(next);
+    last=Math.min(Math.max(last,next.pages),maxPages);
+    if(hasStock&&!next.rows.some(hasStock))break;
   }
   return rows;
 }
+
 const readClass=(el:Element,cls:string)=>first(el,x=>has(x,cls));
 export function hiPage(html:string,at:string,path:string){
-  const doc=parse(html),ids=new Set<string>(),rows:{offer:Offer;url:string}[]=[];
-  for(const el of walk(doc)){
+  const ids=new Set<string>(),rows:{offer:Offer;url:string}[]=[];
+  const starts:number[]=[];
+  for(const m of html.matchAll(/<[a-z][\w:-]*\b[^>]*?\bdata-product-id\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>"']+)/gi)){
+    starts.push(m.index!);
+  }
+  for(let i=0;i<starts.length;i++){
+    const from=starts[i],to=Math.min(starts[i+1]??html.length,from+16_000);
+    const doc=parse(html.slice(from,to));
+    const el=first(doc,x=>!!x.attrs["data-product-id"]);
+    if(!el)continue;
     const id=el.attrs["data-product-id"];
     if(!id||ids.has(id))continue;
     const title=readClass(el,"item-title");
@@ -229,14 +260,17 @@ export function hiPage(html:string,at:string,path:string){
     const offer=product(content(a).trim(),amounts[0],!!stock&&/^\s*в наличии\s*$/i.test(content(stock)),at);
     if(offer)rows.push({offer,url:u.pathname});
   }
-  return {rows,ids,pages:pageCount(doc,SOURCES[2].origin,path,"PAGEN_1")};
+  return {rows,ids,pages:extractPageCount(html,SOURCES[2].origin,path,"PAGEN_1")};
 }
+
 const prop=(n:Element,key:string)=>{
   const p=first(n,x=>x.attrs.itemprop===key);
   return p?(p.attrs.content||p.attrs.href||content(p).trim()):"";
 };
 export function hiDetail(html:string,at:string,url:string,initial:Offer):Offer{
-  const doc=parse(html), item=readClass(doc,"product-info");
+  const m=/<[a-z][\w:-]*\b[^>]*?\bclass\s*=\s*(?:"[^"]*\bproduct-info\b[^"]*"|'[^']*\bproduct-info\b[^']*')/i.exec(html);
+  if(!m)return initial;
+  const doc=parse(html.slice(m.index,m.index+80_000)), item=readClass(doc,"product-info");
   if(!item||local(prop(item,"url"),SOURCES[2].origin)?.pathname!==url)return initial;
   const simGroup=readClass(item,"typesim"), offers=first(item,x=>x.attrs.itemprop==="offers");
   const sim=simGroup?[...walk(simGroup)].filter(x=>has(x,"product-offer-options__card")&&has(x,"active")):[];
@@ -245,12 +279,13 @@ export function hiDetail(html:string,at:string,url:string,initial:Offer):Offer{
   return o&&o.model===initial.model&&o.memory===initial.memory&&o.color===initial.color?o:initial;
 }
 async function hi(read:Read,at:string){
-  const rows=(await Promise.all(["/catalog/iphone/","/catalog/samsung/smartfoni/"].map(path=>
-    paged(read,path,"PAGEN_1",html=>hiPage(html,at,path)))))
-    .reduce((a,b)=>a.concat(b),[]);
-  // Пул публичных карточек для уточнения SIM; неподтверждённая SIM не участвует в минимуме.
-  const unknown=rows.filter(x=>x.offer.variant==="SIM не указана"&&x.offer.inStock&&x.offer.color!=="Цвет не указан").slice(0,24);
-  await poolMap(unknown,6,async x=>{
+  const rows:{offer:Offer;url:string}[]=[];
+  for(const path of ["/catalog/iphone/","/catalog/samsung/smartfoni/"]){
+    const part=await paged(read,path,"PAGEN_1",html=>hiPage(html,at,path),r=>r.offer.inStock,5);
+    rows.push(...part);
+  }
+  const unknown=rows.filter(x=>x.offer.variant==="SIM не указана"&&x.offer.inStock&&x.offer.color!=="Цвет не указан").slice(0,8);
+  await poolMap(unknown,1,async x=>{
     try{x.offer=hiDetail((await read(x.url)).text,at,x.url,x.offer);}catch{/* сохраняем как неподтверждённое */}
   });
   return rows.map(x=>x.offer);
@@ -261,8 +296,15 @@ const amount=/(?:^|[\s—–:-])(\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d{4,7})\s*(?
 const rejected=/б\s*\/\s*у|пред[\s-]*заказ|refurb|уцен|витрин|восстанов|аккумулятор|оптов(?:ый|ая)|\bused\b/i;
 export function telegramPage(html:string){
   const posts=new Map<number,Offer[]>();
-  const doc=parse(html);
-  for(const wrap of walk(doc)){
+  const starts:number[]=[];
+  for(const m of html.matchAll(/<[a-z][\w:-]*\b[^>]*?\bdata-post\s*=\s*(?:"[^"]+"|'[^']+')/gi)){
+    starts.push(m.index!);
+  }
+  for(let i=0;i<starts.length;i++){
+    const from=starts[i],to=Math.min(starts[i+1]??html.length,from+28_000);
+    const doc=parse(html.slice(from,to));
+    const wrap=first(doc,x=>!!x.attrs["data-post"]);
+    if(!wrap)continue;
     const id=Number((wrap.attrs["data-post"]??"").match(tgKey)?.[1]);
     if(!Number.isSafeInteger(id)||posts.has(id))continue;
     const msg=readClass(wrap,"tgme_widget_message_text"),time=first(wrap,x=>x.tag==="time"&&!!x.attrs.datetime);

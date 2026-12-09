@@ -4,11 +4,12 @@ import { refresh } from "./handler.ts";
 const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{auth:{persistSession:false}});
 async function rpc(name:string,args:Record<string,unknown>={}){
   const {data,error}=await db.rpc(name,args);
-  if(error)throw new Error(name);
+  if(error){
+    console.error(`market-refresh rpc ${name} failed:`,error.message);
+    throw new Error(name);
+  }
   return data;
 }
-// pg_net в 10_cron.sql сам выполняет HTTP-запрос асинхронно с таймаутом 55с;
-// удерживаем воркер живым до завершения market_collect_finish без раннего закрытия изолята.
 Deno.serve(req=>refresh(req,{
   rpc,log:console.warn,
   allowed:async request=>{
