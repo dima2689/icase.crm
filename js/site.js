@@ -361,7 +361,7 @@ App.siteTab=()=>{
   const api=FN()+"site-api",hook=FN()+"site-api/woo-order";
   const copy=(label,val,id)=>`<div class="kvcopy"><span>${label}</span><code${id?` id="${id}"`:""}>${esc(val)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(val)}">Копировать</button></div>`;
   const secret=(label,key,act,actNew)=>`<div class="kvcopy"><span>${label}</span><code>${App.ui[key]?esc(App.ui[key]):"••••••••••••"}</code>${App.ui[key]?`<button class="btn sm" data-act="copyTxt" data-id="${esc(App.ui[key])}">Копировать</button><button class="btn sm ghost" data-act="${actNew}">Новый</button>`:`<button class="btn sm" data-act="${act}">Показать</button>`}</div>`;
-  const test=App.ui.siteTest?`<div class="banner ${App.ui.siteTest.ok?"ok":"err"}">${App.ui.siteTest.ok?(App.ui.siteTest.mode==="custom"?(App.ui.siteTest.hook?"Сайт принял проверочное уведомление — подпись и адрес верные."+(App.ui.siteTest.cms?" Мост CMS (icase-bridge) отвечает.":""):esc(App.ui.siteTest.note||"Готово")):"Подключение работает"+(App.ui.siteTest.sample?" Сайт отвечает, пример товара: «"+esc(App.ui.siteTest.sample)+"».":"")+((App.ui.siteTest.global_attributes||[]).length?" Атрибуты сайта: "+esc(App.ui.siteTest.global_attributes.join(", "))+".":"")):"Не удалось: "+esc(App.ui.siteTest.error||"")}</div>`:"";
+  const test=App.ui.siteTest?`<div class="banner ${App.ui.siteTest.ok?"ok":"err"}">${App.ui.siteTest.ok?(App.ui.siteTest.mode==="custom"?(App.ui.siteTest.hook?"Сайт принял проверочное уведомление — подпись и адрес верные."+(App.ui.siteTest.cms?" Мост CMS (icase-bridge) отвечает.":""):esc(App.ui.siteTest.note||"Готово")):"Подключение работает."+(App.ui.siteTest.sample?" Сайт отвечает, пример товара: «"+esc(App.ui.siteTest.sample)+"».":"")+((App.ui.siteTest.global_attributes||[]).length?" Атрибуты сайта: "+esc(App.ui.siteTest.global_attributes.join(", "))+".":"")+esc(App.ui.siteTest.cms_note||"")):"Не удалось: "+esc(App.ui.siteTest.error||"")}</div>`:"";
   return `<section class="card"><div class="card-h"><h2>Обмен с сайтом</h2>${custom?'<span class="pill info">свой сайт · API</span>':(st&&st.has_keys?'<span class="pill ok">ключи WooCommerce сохранены</span>':'<span class="pill warn">ключи не заданы</span>')}</div>
     ${window.ICASE_CONFIG&&window.ICASE_CONFIG.testDb?`<div class="banner warn">Сейчас база CRM — тестовая (Supabase, Франкфурт). Каталог отдавать можно, а <b>приём заказов с настоящего сайта включайте только после переезда базы на российский сервер</b>: в заказах есть персональные данные покупателей (152-ФЗ).</div>`:""}
     <div class="form">
@@ -408,10 +408,11 @@ App.siteTab=()=>{
       <li>У товаров в CRM отметьте «На сайте». Товары сопоставляются по артикулу (SKU), б/у экземпляры получают артикул «U-IMEI».</li>
     </ol>
     ${own?`<div class="form">
-      ${App.fld("ssUrl","Адрес сайта",App.inp("ssUrl",s.siteUrl,"url","адрес сайта с https"),"full")}
+      ${App.fld("ssUrl","Адрес сайта (WooCommerce)",App.inp("ssUrl",s.siteUrl,"url","адрес сайта с https"),"full")}
       ${App.fld("ssKey","Consumer key",App.inp("ssKey","","password",st&&st.has_keys?"сохранён — введите, чтобы заменить":"ck_…",'autocomplete="off"'))}
       ${App.fld("ssSecret","Consumer secret",App.inp("ssSecret","","password",st&&st.has_keys?"сохранён — введите, чтобы заменить":"cs_…",'autocomplete="off"'))}
-    </div><div class="acts"><button class="btn" data-act="siteTest">Проверить подключение</button><button class="btn pri" data-act="siteKeys">Сохранить подключение</button></div>
+      ${App.fld("ssCmsUrl","\u0410\u0434\u0440\u0435\u0441 \u043c\u043e\u0441\u0442\u0430 \u0437\u0430\u044f\u0432\u043e\u043a icase-bridge (Trade-In, \u043a\u043e\u0440\u0437\u0438\u043d\u0430, \u0441\u0435\u0440\u0432\u0438\u0441)",App.inp("ssCmsUrl",s.siteCmsUrl||s.siteUrl||"","url","\u0430\u0434\u0440\u0435\u0441 CMS \u0441 https"),"full")}
+      </div><div class="acts"><button class="btn" data-act="siteTest">Проверить подключение</button><button class="btn pri" data-act="siteKeys">Сохранить подключение</button></div>
     ${test}${copy("Адрес веб-хука заказов",hook)}${secret("Ключ API (секрет веб-хука)","siteKey","siteKeyShow","siteKeyNew")}`
     :'<p class="muted">Ключи подключения задаёт владелец.</p>'}
   </section>`}
@@ -443,8 +444,10 @@ ACT.siteSave=(_,btn)=>run(btn,async()=>{
   App.ui.siteStatus=null;App.toast("Сохранено");
 });
 ACT.siteKeys=(_,btn)=>run(btn,async()=>{
-  const url=App.val("ssUrl");if(url&&!String(url).startsWith("https:"+"//"))return App.toast("Адрес сайта должен начинаться с протокола https");
+  const url=App.val("ssUrl").trim(),cms=(App.val("ssCmsUrl")||"").trim();if(url&&!String(url).startsWith("https:"+"//"))return App.toast("Адрес сайта должен начинаться с протокола https");
+  if(cms&&!String(cms).startsWith("https:"+"//"))return App.toast("\u0410\u0434\u0440\u0435\u0441 \u043c\u043e\u0441\u0442\u0430 CMS \u0434\u043e\u043b\u0436\u0435\u043d \u043d\u0430\u0447\u0438\u043d\u0430\u0442\u044c\u0441\u044f \u0441 \u043f\u0440\u043e\u0442\u043e\u043a\u043e\u043b\u0430 https");
   await App.api.rpc("site_set_credentials",{p_url:url,p_key:App.val("ssKey"),p_secret:App.val("ssSecret")},["settings"]);
+  await App.api.update("settings",1,{site_cms_url:cms||url||null});
   App.ui.siteStatus=null;App.toast("Подключение сохранено");
 });
 /* что передавать на сайт */

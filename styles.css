@@ -2049,3 +2049,14 @@ body{background:var(--bg);color:var(--ink)}input:not([type="checkbox"]):not([typ
 .pos-quote-results li div{min-width:0;overflow-wrap:anywhere}
 .pos-quote-results li small{display:block;color:var(--muted);margin-top:3px}
 .pos-quote-results li b{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* Brand logo & compact profile card polish */
+#rail .brand{padding:10px 12px !important;border-radius:10px;margin-bottom:4px;display:flex;align-items:center;gap:10px}
+#rail .brand .logo-svg,.rail .brand .logo-svg{filter:none !important;height:20px !important;width:auto !important}
+#rail .brand span,.rail .brand span{color:#475569 !important;font-weight:600;font-size:12px;letter-spacing:.02em}
+#who{padding:8px 0 0 !important;background:transparent !important;border:0 !important;box-shadow:none !important;border-radius:0}
+#who .whocard,.whocard{padding:8px 10px !important;display:flex;flex-direction:column;gap:6px;min-width:0;border-radius:12px;background:#f8fafc !important;border:1px solid #e2e8f0 !important}
+#who .whotop,.whotop{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+#who .whobtn,.whobtn{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:7px;padding:4px !important;border:0 !important;background:transparent !important;border-radius:8px;overflow:hidden !important}
+#who .whobtn:hover,.whobtn:hover{background:#eef2f6 !important}
+#who .ava,.whotop .ava{width:30px;height:30px;flex:0 0 30px;font-size:12px}
+#who .whotop .iconbtn,.whotop .iconbtn{width:32px;height:32px;min-height:32px !important;padding:6px !important;flex:0 0 32px;border-radius:8px}
