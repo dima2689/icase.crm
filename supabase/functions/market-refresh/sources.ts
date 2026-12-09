@@ -10,38 +10,71 @@ export const SOURCES = [
 export type Source = typeof SOURCES[number];
 type Reply = { text:string; headers:Headers };
 export type Read = (path:string)=>Promise<Reply>;
-const MAX_BYTES=2*1024*1024,MAX_PAGES=30,MAX_ROWS=2_000;
+const MAX_BYTES=4*1024*1024,MAX_PAGES=30,MAX_ROWS=2_500;
+const BROWSER_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function validSourceUrl(raw:string|URL,origin:string,base:string|URL=origin):URL{
+  const url=raw instanceof URL?raw:new URL(raw,base);
+  if(url.origin!==origin||url.username||url.password||url.protocol!=="https:")throw Error("Некорректный адрес источника");
+  return url;
+}
 
 export function makeRead(source:Source,fetcher:typeof fetch=fetch):Read{
-  const until=Date.now()+38_000;
+  const until=Date.now()+45_000;
   return async path=>{
-    const url=new URL(path,source.origin);
-    if(url.origin!==source.origin||url.username||url.password||url.protocol!=="https:")throw Error("Некорректный адрес источника");
-    const remain=until-Date.now();
-    if(remain<1)throw Error("Истёк лимит времени сбора");
-    const response=await fetcher(url,{
-      redirect:"error",signal:AbortSignal.timeout(Math.min(remain,8000)),
-      headers:{Accept:"application/json,text/html;q=0.9","User-Agent":"iCase-CRM-Market/1.0"},
-    }).catch(()=>{throw Error("Не удалось открыть источник");});
-    if(!response.ok){
-      await response.body?.cancel();
-      throw Error("Источник ответил HTTP "+response.status);
-    }
-    const reader=response.body?.getReader();
-    if(!reader)throw Error("Источник вернул пустой ответ");
-    const decoder=new TextDecoder();
-    let size=0,text="";
-    try{
-      for(;;){
-        const {done,value}=await reader.read();
-        if(done)break;
-        size+=value.byteLength;
-        if(size>MAX_BYTES){await reader.cancel();throw Error("Ответ источника слишком большой");}
-        text+=decoder.decode(value,{stream:true});
+    let url=validSourceUrl(path,source.origin);
+    for(let hop=0;hop<=3;hop++){
+      const remain=until-Date.now();
+      if(remain<1)throw Error("Истёк лимит времени сбора");
+      const response=await fetcher(url,{
+        redirect:"manual",
+        signal:AbortSignal.timeout(Math.min(remain,12_000)),
+        headers:{
+          Accept:"application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+          "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+          "User-Agent":BROWSER_UA,
+        },
+      }).catch(()=>{throw Error("Не удалось открыть источник");});
+      if([301,302,303,307,308].includes(response.status)){
+        const loc=response.headers.get("location");
+        await response.body?.cancel();
+        if(!loc||hop===3)throw Error("Не удалось открыть источник");
+        url=validSourceUrl(loc,source.origin,url);
+        continue;
       }
-      return {text:text+decoder.decode(),headers:response.headers};
-    }finally{reader.releaseLock();}
+      if(!response.ok){
+        await response.body?.cancel();
+        throw Error("Источник ответил HTTP "+response.status);
+      }
+      const reader=response.body?.getReader();
+      if(!reader)throw Error("Источник вернул пустой ответ");
+      const decoder=new TextDecoder();
+      let size=0,text="";
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(done)break;
+          size+=value.byteLength;
+          if(size>MAX_BYTES){await reader.cancel();throw Error("Ответ источника слишком большой");}
+          text+=decoder.decode(value,{stream:true});
+        }
+        return {text:text+decoder.decode(),headers:response.headers};
+      }finally{reader.releaseLock();}
+    }
+    throw Error("Не удалось открыть источник");
   };
+}
+
+async function poolMap<T,R>(items:T[],limit:number,fn:(item:T,idx:number)=>Promise<R>):Promise<R[]>{
+  const out=new Array<R>(items.length);
+  let next=0;
+  await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
+    while(next<items.length){
+      const idx=next++;
+      out[idx]=await fn(items[idx],idx);
+    }
+  }));
+  return out;
 }
 
 type WooProduct={id:number;type:string;parent?:number;name?:string;variation?:string;
@@ -61,20 +94,40 @@ export function wooRows(products:WooProduct[],at:string):Offer[]{
     return offer?[offer]:[];
   });
 }
+function parseWooPage(reply:Reply,variation:boolean){
+  let items:WooProduct[];
+  try{items=JSON.parse(reply.text);}catch{throw Error("Вместо JSON-каталога получена другая страница");}
+  if(!Array.isArray(items)||items.some(p=>!p||!Number.isInteger(p.id)||variation&&p.type!=="variation"))
+    throw Error("Изменился формат Store API");
+  const pages=Number(reply.headers.get("x-wp-totalpages")??0);
+  if(!Number.isInteger(pages)||pages<0||pages>MAX_PAGES)
+    throw Error("Не удалось полностью прочитать каталог");
+  return {items,pages};
+}
 async function wooList(read:Read,extra:string,variation=false){
-  const all:WooProduct[]=[];const seen=new Set<number>();
-  for(let page=1;page<=MAX_PAGES;page++){
-    const {text,headers}=await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra);
-    let items:WooProduct[];
-    try{items=JSON.parse(text);}catch{throw Error("Вместо JSON-каталога получена другая страница");}
-    if(!Array.isArray(items)||items.some(p=>!p||!Number.isInteger(p.id)||variation&&p.type!=="variation"))
-      throw Error("Изменился формат Store API");
-    const pages=Number(headers.get("x-wp-totalpages")??0);
-    if(!Number.isInteger(pages)||pages<0||pages>MAX_PAGES||items.some(p=>seen.has(p.id)))
-      throw Error("Не удалось полностью прочитать каталог");
-    for(const i of items){seen.add(i.id);all.push(i);}
-    if(pages?page>=pages:items.length<60)return all;
-    if(!items.length)throw Error("Каталог прервался до последней страницы");
+  const all:WooProduct[]=[],seen=new Set<number>();
+  const firstPage=parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page=1"+extra),variation);
+  for(const i of firstPage.items){
+    if(seen.has(i.id))throw Error("Не удалось полностью прочитать каталог");
+    seen.add(i.id);all.push(i);
+  }
+  if(firstPage.pages===1||(!firstPage.pages&&firstPage.items.length<60))return all;
+  if(!firstPage.items.length)throw Error("Каталог прервался до последней страницы");
+  if(firstPage.pages>1){
+    const restPages=Array.from({length:firstPage.pages-1},(_,k)=>k+2);
+    const rest=await poolMap(restPages,3,async page=>
+      parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra),variation));
+    for(const r of rest){
+      if(!r.items.length||r.items.some(p=>seen.has(p.id)))throw Error("Не удалось полностью прочитать каталог");
+      for(const i of r.items){seen.add(i.id);all.push(i);}
+    }
+    return all;
+  }
+  for(let page=2;page<=MAX_PAGES;page++){
+    const next=parseWooPage(await read("/wp-json/wc/store/v1/products?per_page=60&page="+page+extra),variation);
+    if(next.items.some(p=>seen.has(p.id)))throw Error("Не удалось полностью прочитать каталог");
+    for(const i of next.items){seen.add(i.id);all.push(i);}
+    if(next.items.length<60)return all;
   }
   throw Error("Превышен лимит страниц");
 }
@@ -85,11 +138,14 @@ async function woo(read:Read,at:string){
   const wanted=[...new Set(products.filter(p=>p.type==="variable").flatMap(p=>p.variations??[])
     .map(v=>v?.id).filter(id=>Number.isSafeInteger(id)&&id>0))];
   if(wanted.length>MAX_ROWS)throw Error("Слишком большой список вариантов");
-  for(let i=0;i<wanted.length;i+=40){
-    const ids=wanted.slice(i,i+40),set=new Set(ids);
+  const chunks:number[][]=[];
+  for(let i=0;i<wanted.length;i+=50)chunks.push(wanted.slice(i,i+50));
+  const chunkRows=await poolMap(chunks,3,async ids=>{
+    const set=new Set(ids);
     const variations=await wooList(read,"&type=variation&include="+ids.join(","),true);
-    rows.push(...wooRows(variations.filter(v=>set.has(v.id)),at));
-  }
+    return wooRows(variations.filter(v=>set.has(v.id)),at);
+  });
+  for(const part of chunkRows)rows.push(...part);
   return rows;
 }
 
@@ -120,22 +176,33 @@ export function miniPage(html:string,at:string){
     const u=local(card?.uri,SOURCES[1].origin);
     if(!card?.uri||!u||!u.pathname.startsWith("/katalog/")||!card.title||ids.has(u.pathname))continue;
     ids.add(u.pathname);
-    const offer=product(card.title,card.price,Number(card.avail)===1&&Number(card.town)===1&&
+    // town — остаток в городе (1, 2 и более штук); отрицательное или 0 означает отсутствие на точке.
+    const offer=product(card.title,card.price,Number(card.avail)>=1&&Number(card.town)>=1&&
       (card.ask===0||card.ask==="0"||!card.ask),at);
     if(offer)rows.push(offer);
   }
   return {rows,ids,pages:pageCount(doc,SOURCES[1].origin,miniPath,"page")};
 }
 async function paged<T>(read:Read,path:string,query:string,parser:(s:string)=>{rows:T[];ids:Set<string>;pages:number}){
-  let last=1;
   const seen=new Set<string>(),rows:T[]=[];
-  for(let page=1;page<=last;page++){
-    const next=parser((await read(path+(page===1?"":"?"+query+"="+page))).text);
+  const consume=(next:{rows:T[];ids:Set<string>;pages:number})=>{
     if(!next.ids.size||![...next.ids].some(id=>!seen.has(id)))throw Error("Каталог пуст, изменился или повторяет страницу");
     for(const id of next.ids)seen.add(id);
     rows.push(...next.rows);
     if(rows.length>MAX_ROWS)throw Error("Слишком большой каталог");
-    last=Math.max(last,next.pages);
+  };
+  const firstPage=parser((await read(path)).text);
+  consume(firstPage);
+  let done=1,last=firstPage.pages;
+  while(done<last){
+    if(last>MAX_PAGES)throw Error("Превышен лимит страниц");
+    const batch=Array.from({length:last-done},(_,k)=>done+k+1);
+    const parsed=await poolMap(batch,3,async page=>parser((await read(path+"?"+query+"="+page)).text));
+    done=last;
+    for(const next of parsed){
+      consume(next);
+      last=Math.max(last,next.pages);
+    }
   }
   return rows;
 }
@@ -181,15 +248,11 @@ async function hi(read:Read,at:string){
   const rows=(await Promise.all(["/catalog/iphone/","/catalog/samsung/smartfoni/"].map(path=>
     paged(read,path,"PAGEN_1",html=>hiPage(html,at,path)))))
     .reduce((a,b)=>a.concat(b),[]);
-  // Только небольшой пул публичных карточек; неподтверждённая SIM не участвует в минимуме.
-  const unknown=rows.filter(x=>x.offer.variant==="SIM не указана"&&x.offer.inStock&&x.offer.color!=="Цвет не указан").slice(0,18);
-  let next=0;
-  await Promise.all(Array.from({length:3},async()=>{
-    while(next<unknown.length){
-      const x=unknown[next++];
-      try{x.offer=hiDetail((await read(x.url)).text,at,x.url,x.offer);}catch{/* сохраняем как неподтверждённое */}
-    }
-  }));
+  // Пул публичных карточек для уточнения SIM; неподтверждённая SIM не участвует в минимуме.
+  const unknown=rows.filter(x=>x.offer.variant==="SIM не указана"&&x.offer.inStock&&x.offer.color!=="Цвет не указан").slice(0,24);
+  await poolMap(unknown,6,async x=>{
+    try{x.offer=hiDetail((await read(x.url)).text,at,x.url,x.offer);}catch{/* сохраняем как неподтверждённое */}
+  });
   return rows.map(x=>x.offer);
 }
 
@@ -207,13 +270,15 @@ export function telegramPage(html:string){
     const text=content(msg).trim(),offers:Offer[]=[];
     if(rejected.test(text)){posts.set(id,offers);continue;}
     const checkedAt=new Date(time.attrs.datetime).toISOString();
-    if(!checkedAt||Date.now()-Date.parse(checkedAt)>7*86400000){posts.set(id,offers);continue;}
-    const allStock=/в наличии/i.test(text)&&!/нет в наличии|под заказ|поставка/i.test(text);
+    if(!checkedAt||Date.now()-Date.parse(checkedAt)>30*86400000){posts.set(id,offers);continue;}
+    const explicitOut=/нет в наличии|под заказ|ожидаем поставку/i.test(text);
+    const hasStockHeader=/в наличии/i.test(text)&&!explicitOut;
     const terms=[
       /за наличн|только наличн/i.test(text)?"только за наличные":"",
       isBundlePrice(text)?"только с комплектом":"",
     ].join(" ");
     let header="";
+    const draft:{title:string;header:string;n:number;lineOut:boolean}[]=[];
     for(const raw of text.split("\n")){
       const line=raw.trim(),m=line.match(amount);
       if(!m){
@@ -222,8 +287,12 @@ export function telegramPage(html:string){
       }
       if(/кредит|мес\.|рассроч|старая цена/i.test(line))continue;
       const title=line.slice(0,m.index).trim(), n=Number(m[1].replace(/\D/g,""));
-      const have=allStock&&!/нет в наличии|продан/i.test(line);
-      const offer=product(title,n,have,checkedAt,terms)??(header?product(header+" "+title,n,have,checkedAt,terms):null);
+      draft.push({title,header,n,lineOut:/нет в наличии|продан/i.test(line)});
+    }
+    const isPriceList=!explicitOut&&(hasStockHeader||draft.length>=3);
+    for(const d of draft){
+      const have=isPriceList&&!d.lineOut;
+      const offer=product(d.title,d.n,have,checkedAt,terms)??(d.header?product(d.header+" "+d.title,d.n,have,checkedAt,terms):null);
       if(offer)offers.push(offer);
     }
     posts.set(id,offers);
@@ -232,7 +301,7 @@ export function telegramPage(html:string){
 }
 async function telegram(read:Read){
   const rows:Offer[]=[],done=new Set<string>();let before:number|null=null;
-  for(let page=0;page<3;page++){
+  for(let page=0;page<4;page++){
     const posts=telegramPage((await read("/s/GStore52"+(before?"?before="+before:""))).text);
     const ids=[...posts.keys()].sort((a,b)=>b-a);
     if(!ids.length||before&&ids.at(-1)!>=before)break;

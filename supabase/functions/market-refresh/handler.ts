@@ -30,7 +30,7 @@ function failedJob(d:Depends){
   d.log?.("market refresh: cannot complete job");
   return json({error:"Не удалось сохранить обновление цен"},500);
 }
-const SOURCE_BUDGET_MS=21_000;
+const SOURCE_BUDGET_MS=42_000;
 function withBudget<T>(t:Promise<T>,ms:number):Promise<T>{let id:ReturnType<typeof setTimeout>|undefined;return Promise.race([t,new Promise<never>((_,rej)=>{id=setTimeout(()=>rej(new Error("Истёк лимит времени сбора")),ms);})]).finally(()=>{if(id!==undefined)clearTimeout(id);});}
 async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
     const previous=new Map(seeded.map(s=>[s.id,s]));
@@ -45,6 +45,7 @@ async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[])
         // В интерфейс не передаём тело ответа, токены или URL.
         const safe=/^(?:Каталог|Вместо JSON|Изменил|Истёк|Не наш|Не найд|Не удалось|Превышен|Источник|Некорректный адрес|Ответ источника|Слишком большой)/.test(reason)
           ? reason.slice(0,120) : "Не удалось прочитать прайс";
+        d.log?.(`market refresh [${source.id}]: ${safe}`);
         return {id:source.id,name:source.name,status:"error",checkedAt:prev?.checkedAt??null,error:safe,rows:prev?.rows??[]};
       }
     }));

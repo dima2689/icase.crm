@@ -1,4 +1,4 @@
-// Минимальный разбор публичной разметки: данные читаются, скрипты не исполняются.
+// Минимальный разбор публичной разметки: данные читаются, скрипты и тяжёлая векторная графика не исполняются.
 export type Element = { tag: string; attrs: Record<string, string>; children: (Element | string)[] };
 const ENT: Record<string,string> = { amp:"&", quot:'"', apos:"'", lt:"<", gt:">", nbsp:" ", ensp:" ", thinsp:" " };
 export function entities(text: string) {
@@ -15,7 +15,7 @@ const unary = new Set("area base br col embed hr img input link meta param sourc
 export function parse(html:string):Element {
   const root:Element={tag:"",attrs:{},children:[]};
   const stack=[root];
-  const clean=html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,"");
+  const clean=html.replace(/<!--[\s\S]*?-->|<(script|style|svg|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,"");
   const tags=/<\/?[A-Za-z][\w:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^'"<>])*)?\s*\/?>/g;
   let previous=0;
   let n=0;
@@ -29,7 +29,7 @@ export function parse(html:string):Element {
       for(let i=stack.length-1;i>0;i--)if(stack[i].tag===name){stack.length=i;break;}
       continue;
     }
-    if(++n>80_000)throw new Error("Слишком большая HTML-страница");
+    if(++n>160_000)throw new Error("Слишком большая HTML-страница");
     const attrs:Record<string,string>=Object.create(null);
     const raw=tag.slice(name.length+1,-1);
     for(const a of raw.matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)){

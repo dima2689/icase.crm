@@ -7,7 +7,7 @@ export type Variant = {model:string; memory:string; variant:string; color:string
 export type SourceState = {id:string; name:string; status:"ok"|"error"; checkedAt:string|null; error:string|null; rows:Offer[]};
 
 const TITLE_IPHONE=/\biphone\s*(?:(\d{1,2})(e)?(?:\s+(pro\s*max|pro|plus|mini|air))?|(air|duo|se))\b/i;
-const TITLE_SAMSUNG=/\b(?:samsung\s+)?galaxy\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)/i;
+const TITLE_SAMSUNG=/\b(?:samsung\s+)?galaxy\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)|\bsamsung\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)/i;
 const EXCLUDED=/\b(?:refurb(?:ished)?|resale|used|activated|pre[\s-]*order)\b|б\s*\/\s*у|уцен|витрин|восстанов|активирован|trade[\s-]*in|трейд[\s-]*ин|пред[\s-]*заказ|под\s+заказ|оптов[а-яё]*/i;
 const CONDITIONS=/в\s+месяц|\/\s*мес|кредит|рассроч|предоплат|цена\s+от|только\s+за\s+налич|за\s+наличный\s+расч[её]т|старая\s+цена/i;
 const PACK=/при\s+(?:покупке|заказе|оформлении)\s+(?:(?:дополнительно|фирменного|защитного|обязательного)\s+)*(?:комплект[а-яё]*|комбо[\s‑–-]*(?:набор[а-яё]*)?|набор[а-яё]*|аксессуар[а-яё]*|чехла|стекла)|только\s+(?:в\s+комплекте|с\s+(?:комплектом|набором|аксессуарами))|обязательн[а-яё]*\s+(?:комплект[а-яё]*|набор[а-яё]*|покупк[а-яё]*\s+аксессуар[а-яё]*)|(?:при|with)\s+(?:an?\s+)?(?:accessor(?:y|ies)\s+bundle|bundle\s+purchase)/i;
@@ -16,11 +16,11 @@ export const isBundlePrice=(text:string)=>PACK.test(text)||NAMED_PACK.test(text)
 const PALETTE: Array<[RegExp,string]>=[
   [/space black|ч[её]рный космос|космический ч[её]рный/i,"Space Black"],
   [/space gray|космический серый|серый космос/i,"Space Gray"],
-  [/black titanium|ч[её]рный титан/i,"Black Titanium"],
-  [/white titanium|белый титан/i,"White Titanium"],
-  [/natural titanium|натуральный титан/i,"Natural Titanium"],
-  [/blue titanium|синий титан/i,"Blue Titanium"],
-  [/desert titanium|пустынный титан/i,"Desert Titanium"],
+  [/black titanium|titanium black|ч[её]рный титан/i,"Black Titanium"],
+  [/white titanium|titanium white(?:silver)?|белый титан/i,"White Titanium"],
+  [/natural titanium|titanium (?:gray|grey)|натуральный титан|серый титан/i,"Natural Titanium"],
+  [/blue titanium|titanium (?:blue|silverblue)|синий титан/i,"Blue Titanium"],
+  [/desert titanium|titanium (?:yellow|pinkgold)|пустынный титан/i,"Desert Titanium"],
   [/deep blue|глубокий синий|т[её]мно-синий/i,"Deep Blue"],
   [/cosmic orange|космический оранжевый/i,"Cosmic Orange"],
   [/sky blue|небесно-голубой/i,"Sky Blue"],
@@ -34,6 +34,18 @@ const PALETTE: Array<[RegExp,string]>=[
   [/mist blue|туманный голубой/i,"Mist Blue"],
   [/sage|шалфей/i,"Sage"],
   [/teal|бирюзов/i,"Бирюзовый"],
+  [/star\s*white|зв[её]здн[а-яё]*\s+бел/i,"Белый"],
+  [/night\s*sky|ночн[а-яё]*\s+неб/i,"Чёрный"],
+  [/\bglacier\b|icy\s+blue|ледников/i,"Голубой"],
+  [/\bb[iu]rgundy\b|бордов/i,"Бордовый"],
+  [/cobalt\s+violet|titanium\s+violet/i,"Фиолетовый"],
+  [/silver\s+shadow/i,"Серебристый"],
+  [/titanium\s+jadegreen|\bmint\b|мятн/i,"Зелёный"],
+  [/\bnavy\b/i,"Синий"],
+  [/\bcoral(?:red)?\b|кораллов/i,"Красный"],
+  [/\bcoffee\b|кофейн|\bbrown\b|коричнев/i,"Коричневый"],
+  [/\bgraphite\b|графит/i,"Графитовый"],
+  [/\bbeige\b|\bcream\b|бежев|кремов/i,"Бежевый"],
   [/\bblack\b|ч[её]рн/i,"Чёрный"],
   [/\bwhite\b|бел(?:ый|ая|ого)(?![а-яё])/i,"Белый"],
   [/\bsilver\b|серебрист/i,"Серебристый"],
@@ -41,7 +53,6 @@ const PALETTE: Array<[RegExp,string]>=[
   [/\bblue\b|син(?:ий|яя|его)(?![а-яё])/i,"Синий"],
   [/\bgreen\b|зел[её]н/i,"Зелёный"],
   [/\bpink\b|розов/i,"Розовый"],
-  [/\bburgundy\b|бордов/i,"Бордовый"],
   [/\blight blue\b|голуб(?:ой|ая|ого)(?![а-яё])/i,"Голубой"],
   [/\bpurple\b|фиолетов/i,"Фиолетовый"],
   [/\byellow\b|ж[её]лт/i,"Жёлтый"],
@@ -50,8 +61,11 @@ const PALETTE: Array<[RegExp,string]>=[
   [/\bgold\b|золот(?:ой|ая|ист)/i,"Золотой"],
 ];
 const cap=(s:string)=>s.charAt(0).toUpperCase()+s.slice(1).toLowerCase();
+function splitGluedSim(text:string){
+  return text.replace(/([a-df-zа-яё0-9])(?<!nano)((?:sim|сим)\s*[+/&]\s*(?:e-?sim|е-?сим)|dual\s*(?:e-?sim|sim)|(?:e-?sim|е-?сим))\b/gi,"$1 $2");
+}
 function simSpec(title:string){
-  const s=title.toLowerCase().replace(/ё/g,"е")
+  const s=splitGluedSim(title).toLowerCase().replace(/ё/g,"е")
     .replace(/(?<![\p{L}\d])е[- ]?сим(?![\p{L}\d])|\be[- ]?sim\b/gu,"esim").replace(/сим/g,"sim")
     .replace(/nano[- ]?sim/g,"sim");
   if(/esim\s*[+/&]\s*esim|только\s*esim|esim.only/i.test(s))return "eSIM";
@@ -64,7 +78,7 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   const price=typeof amount==="number"?amount:typeof amount==="string"&&/^[\d .,\u00a0\u202f]+$/.test(amount)
     ? Number(amount.replace(/[ \u00a0\u202f]/g,"").replace(",",".")) : NaN;
   if(!Number.isFinite(price)||price<1000||price>2_000_000||EXCLUDED.test(title+" "+terms))return null;
-  const name=title.replace(/[\u00a0\u202f]/g," ").replace(/айфон/gi,"iPhone");
+  const name=splitGluedSim(title.replace(/[\u00a0\u202f]/g," ").replace(/айфон/gi,"iPhone"));
   const i=name.match(TITLE_IPHONE),s=name.match(TITLE_SAMSUNG);
   if(!i&&!s)return null;
   // Не принимать цены аксессуаров, написанные рядом с моделью.
@@ -78,10 +92,12 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   const tb=/^(tb|тб)$/i.test(spec?.[2]??"");
   if(!tb&&size<64)return null;
   const memory=tb?size+"TB":size>=1024?size/1024+"TB":size+"GB";
+  const sSeries=s?.[1]??s?.[5], sSuffix=s?.[2]??s?.[6], sFold=s?.[3]??s?.[7], sNum=s?.[4]??s?.[8];
   const model=i?"iPhone "+(i[1]?i[1]+(i[2]?"e":"")+(i[3]?" "+i[3].split(/\s+/).map(cap).join(" "):""):/^se$/i.test(i[4])?"SE":cap(i[4]))
-    :"Samsung Galaxy "+(s![3]?"Z "+cap(s![3])+s![4]:s![1].toUpperCase()+(s![2]?" "+(s![2]==="+"?"Plus":/^fe$/i.test(s![2])?"FE":cap(s![2])):""));
-  const color=PALETTE.find(([r])=>r.test(tail+" "+terms))?.[1]??"Цвет не указан";
-  const sim=simSpec(tail+" "+terms);
+    :"Samsung Galaxy "+(sFold?"Z "+cap(sFold)+sNum:sSeries!.toUpperCase()+(sSuffix?" "+(sSuffix==="+"?"Plus":/^fe$/i.test(sSuffix)?"FE":cap(sSuffix)):""));
+  const meta=splitGluedSim(tail+" "+terms);
+  const color=PALETTE.find(([r])=>r.test(meta))?.[1]??"Цвет не указан";
+  const sim=simSpec(meta);
   const variant=i?(sim||"SIM не указана"):(slash?slash[1]+" ГБ ОЗУ":sim||"");
   const priceContext=title+" "+terms;
   const eligible=confirmed&&stock&&color!=="Цвет не указан"&&(!i||!!sim)&&!CONDITIONS.test(priceContext)&&!isBundlePrice(priceContext);
