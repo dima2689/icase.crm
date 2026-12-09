@@ -285,9 +285,9 @@ VIEWS.pos={
             ${App.fld("posName","Имя",App.inp("posName",P.name,"text","Как обращаться",'data-pos="name" autocomplete="off"'))}
           </details>
           ${c?`<div class="hint ${c.blacklisted?"bad":"ok"}">${c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":""}${esc(c.name)}${num(c.discount)?" · скидка "+num(c.discount)+"%":""}${App.bonusOn&&App.bonusOn()?" · бонусов "+App.bonusBal(c.id):""}</div>`:App.phoneKey(P.phone).length===10?'<div class="hint">Новый клиент добавится при продаже</div>':""}
-        ${pilot&&c?`<button class="btn" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>
-          ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&o.pointId===App.point()?.id).map(o=>`<button class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
-          ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===App.point()?.id).map(r=>`<button class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}`:""}
+        ${c?`<div class="row-f wrap"><button type="button" class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>
+          ${S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&(!o.pointId||o.pointId===App.point()?.id)).map(o=>`<button type="button" class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Забрать предзаказ ${esc(o.num)}</button>`).join("")}
+          ${S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&(!r.pointId||r.pointId===App.point()?.id)).map(r=>`<button type="button" class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Забрать ремонт ${esc(r.num)}</button>`).join("")}</div>`:""}
         </div>`;
     return `${sh?"":shiftBlocksPayment?'<div class="pos-shift-notice"><b>Смена закрыта.</b> Чек можно собрать.</div>':shiftBar}
     ${wh?"":`<div class="pos-shift-notice" role="status"><b>${POS_WAREHOUSE_ERROR}.</b> ${App.can("settings")?"Укажите склад в «Настройки → Точки и склады».":"Попросите управляющего назначить склад."}</div>`}
@@ -453,18 +453,28 @@ VIEWS.pos={
       },true);
       box.addEventListener("click",e=>{if(e.target.closest("[data-work-hit]")){const hit=lookup(mainSearch.value);if(hit)choose(hit)}});
     }
-    const customerSearch=$("#posCustQ");
-    if(customerSearch){
-      customerSearch.addEventListener("input",()=>{App.ui.posCustQ=customerSearch.value;App.schedule()});
+    const customerSearch=$("#posCustQ"),custPick=$("#posCustPick");
+    if(customerSearch&&custPick){
+      const drawCust=()=>{
+        App.ui.posCustQ=customerSearch.value;
+        const m=custMatches(App.ui.posCustQ);
+        custPick.innerHTML=m.map(c=>`<button type="button" data-act="posCustPick" data-id="${esc(c.id)}"><span>${esc(c.name)}<small> · ${esc(c.phone?App.fmtPhone(c.phone):"без телефона")}${num(c.discount)?" · скидка "+num(c.discount)+"%":""}</small></span></button>`).join("");
+        custPick.hidden=!m.length;
+      };
+      customerSearch.addEventListener("input",drawCust);
+      customerSearch.addEventListener("focus",()=>{if(customerSearch.value.trim())drawCust()});
+      custPick.addEventListener("pointerdown",()=>{custPick._picking=true;setTimeout(()=>{custPick._picking=false},400)});
+      custPick.addEventListener("mousedown",e=>{if(e.target.closest("button"))e.preventDefault()});
       customerSearch.closest(".pos-customer-search").addEventListener("focusout",e=>{
+        if(custPick._picking)return;
         if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget)){
           App.ui.posCustQ="";
           customerSearch.value="";
-          $("#posCustPick").hidden=true;
+          custPick.hidden=true;
         }
       });
       customerSearch.addEventListener("keydown",e=>{
-        if(e.key==="Escape"){App.ui.posCustQ="";customerSearch.value="";$("#posCustPick").hidden=true}
+        if(e.key==="Escape"&&!custPick.hidden){e.preventDefault();e.stopPropagation();App.ui.posCustQ="";customerSearch.value="";custPick.hidden=true}
         if(e.key==="Enter"){const first=$("#posCustPick:not([hidden]) button");if(first){e.preventDefault();first.click()}}
       });
     }
@@ -516,14 +526,14 @@ ACT.posAdd=id=>posAdd(id);
 ACT.posListT=()=>{App.ui.posListOpen=!App.ui.posListOpen;App.ui._plFocus=0;App.render()};
 ACT.posPickL=id=>{if(App.workflowPilot?.()&&!App.posWide()){App.ui.posListOpen=false;App.render()}posAdd(id)};
 /* произвольная позиция: услуга или товар, которого нет в справочнике (без списания со склада) */
-const PC={kind:"service"};
+const PC={kind:"service"},PC_FALLBACK_SVC=[{name:"Наклейка защитного стекла",price:500},{name:"Наклейка гидрогелевой плёнки",price:1000},{name:"Перенос данных",price:1500},{name:"Настройка устройства",price:1000}];
 ACT.posCustom=()=>{
-  const svc=S.services||[],cost=App.can("cost");
+  const cost=App.can("cost"),svcList=()=>(S.services&&S.services.length?S.services.filter(s=>s.active!==false):PC_FALLBACK_SVC);
+  if((!S.services||!S.services.length)&&App.reload)App.reload(["services"]).then(()=>{const el=document.getElementById("pcName");if(el&&document.activeElement===el)el.dispatchEvent(new Event("focus"))}).catch(()=>{});
   App.openModal(App.head("Позиция вне каталога")+`
     <div class="chips" style="margin-bottom:12px"><button class="chip ${PC.kind==="service"?"on":""}" data-act="pcKind" data-id="service">Услуга</button><button class="chip ${PC.kind==="goods"?"on":""}" data-act="pcKind" data-id="goods">Товар</button></div>
     <div class="form">
-      ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Например: наклейка плёнки":"Например: чехол без штрихкода",'list="pcSvc" autocomplete="off"'),"full")}
-      <datalist id="pcSvc">${svc.map(x=>`<option value="${esc(x.name)}">${money(x.price)}</option>`).join("")}</datalist>
+      ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Например: наклейка плёнки":"Например: чехол без штрихкода",'autocomplete="off"'),"full")}
       ${App.fld("pcPrice","Цена, ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
       ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0"))}
       ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
@@ -531,7 +541,8 @@ ACT.posCustom=()=>{
     <p class="muted" style="margin:10px 0 0">Позиция попадёт в чек и выручку, но не спишется со склада${PC.kind==="goods"?". Если товар будет продаваться регулярно — заведите его в каталоге":""}.</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pcAdd">Добавить в чек</button></div>`);
   const nm=document.getElementById("pcName");
-  nm.addEventListener("input",()=>{const x=svc.find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
+  if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(p=>!p.archived).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!=null)pr.value=num(it.price)||""}});
+  nm.addEventListener("input",()=>{const x=svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
   setTimeout(()=>nm.focus(),0);
 };
 ACT.pcKind=k=>{PC.kind=k;ACT.posCustom()};

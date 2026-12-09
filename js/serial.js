@@ -192,11 +192,8 @@ ACT.modelSave=async(id,btn)=>{
 };
 ACT.modelDel=async(id,el)=>{if(!App.confirm2(el,"Удалить модель? Нажмите ещё раз"))return;
   try{await App.api.remove("apple_models",id);await App.reload(["models"]);App.closeModal();App.toast("Модель удалена")}catch(e){App.toast(e.message)}};
-})();
 
 /* ======================= Б/у устройства: параметры экземпляра ======================= */
-(function(){
-const {S,$,esc,num,ACT}=App;
 App.USED={
   body:["Как новый","Мелкие потёртости","Заметные царапины","Сколы / вмятины"],
   screen:["Без царапин","Микроцарапины","Царапины","Трещина"],

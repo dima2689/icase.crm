@@ -243,14 +243,20 @@ ACT.debtNew=dir=>{
     <div class="seg wide3">${[["in","Нам должны"],["out","Мы должны"]].map(([v,l])=>`<button class="${v===dir?"on":""}" data-act="debtNew" data-id="${v}">${l}</button>`).join("")}</div>
     <div class="form">
       ${App.fld("dnKind","Кто",App.sel("dnKind",(dir==="in"?[["customer","Клиент"],["staff","Сотрудник"],["loan","Займ (мы дали)"],["other","Другое"]]:[["supplier","Поставщик"],["loan","Займ (нам дали)"],["staff","Сотрудник"],["other","Другое"]]),dir==="in"?"customer":"supplier"))}
-      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Например: Иван, ООО «Опт»")+(dir==="out"?`<datalist id="dnSup">${S.suppliers.map(s=>`<option value="${esc(s.name)}">`).join("")}</datalist>`:""),"")}
+      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Например: Иван, ООО «Опт»"),"")}
       ${App.fld("dnAmt","Сумма, ₽",App.inp("dnAmt","","number","0"))}
       ${App.fld("dnDue","Вернуть до",App.inp("dnDue","","date"))}
       ${App.fld("dnNote","За что",App.inp("dnNote","","text","Например: займ на закупку, аванс"),"full")}
     </div>
     <p class="muted">Деньги этой записью не двигаются. Если долг возник из-за выдачи или получения денег (займ), запишите ещё приход или расход.</p>
     <div class="acts"><button class="btn pri" data-act="debtCreate" data-id="${dir}">Записать</button></div>`);
-  const cp=$("#dnCp");if(cp&&dir==="out")cp.setAttribute("list","dnSup");
+  if(App.comboPicker)App.comboPicker("dnCp",()=>{
+    const kind=App.val("dnKind");
+    if(kind==="supplier")return S.suppliers.map(s=>({value:s.name,label:s.name,sub:"поставщик"}));
+    if(kind==="staff")return S.staff.filter(s=>s.active!==false).map(s=>({value:s.fullName,label:s.fullName,sub:App.ROLES[s.role]||""}));
+    if(kind==="customer")return S.customers.filter(c=>!c.mergedInto).slice(0,60).map(c=>({value:c.name,label:c.name,sub:c.phone||""}));
+    return [...S.suppliers.map(s=>({value:s.name,label:s.name,sub:"поставщик"})),...S.customers.filter(c=>!c.mergedInto).slice(0,30).map(c=>({value:c.name,label:c.name,sub:c.phone||""}))];
+  });
 };
 ACT.debtCreate=(dir,btn)=>run(btn,async()=>{const V=App.val,cp=V("dnCp").trim(),sup=S.suppliers.find(s=>s.name===cp);
   await App.api.rpc("debt_create",{p:{direction:dir,kind:V("dnKind"),counterparty:cp,supplier_id:sup&&V("dnKind")==="supplier"?sup.id:null,amount:num(V("dnAmt")),due_date:V("dnDue")||null,note:V("dnNote")||null}});

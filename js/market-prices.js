@@ -114,7 +114,7 @@ VIEWS[VIEW]={
       <p class="muted market-intro">Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и версию.</p>
       <form class="market-search" id="marketPriceForm">
         <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
-        <input id="marketPriceQuery" type="search" maxlength="100" placeholder="Например, iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
+        <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
         <button class="btn pri" type="submit">Найти</button>
       </form>
       <p class="market-status muted" id="marketPriceStatus" role="status">${esc(view.status)}</p>

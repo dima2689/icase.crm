@@ -395,7 +395,7 @@ function productForm(id,opener){
     ${App.fld("pModel","Модель",App.inp("pModel",p.model,"text","iPhone 15 Pro",edit?"":"disabled"))}
     ${App.fld("pMem","Память",App.inp("pMem",p.memory,"text","256 ГБ",edit?"":"disabled"))}
     ${App.fld("pColor","Цвет",App.inp("pColor",p.color,"text","натуральный титан",edit?"":"disabled"))}
-    ${App.fld("pBrand","Бренд",App.inp("pBrand",p.brand,"text","Apple",(edit?"":"disabled ")+'list="brandList"')+`<datalist id="brandList">${[...new Set(["Apple",...S.products.map(x=>x.brand).filter(Boolean)])].sort().map(b=>`<option value="${esc(b)}">`).join("")}</datalist>`)}
+    ${App.fld("pBrand","Бренд",App.inp("pBrand",p.brand,"text","Apple",edit?"":"disabled"))}
     ${App.fld("pBar","Штрихкод",App.inp("pBar",p.barcode,"text","отсканируйте",edit?"":"disabled"))}
     <div class="fld full">${App.chk("pTrack","Поштучный учёт — каждый экземпляр отдельно (IMEI у телефонов, серийный номер у остальной техники)",p.trackSerial).replace("<input",edit?"<input":"<input disabled")}</div>
     ${p.trackSerial?"":App.fld("pSerial",(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)",App.inp("pSerial",p.serial,"text","",edit?"":"disabled"))}
@@ -430,6 +430,7 @@ function productForm(id,opener){
     ${id&&App.can("stock")?`<button class="btn" data-act="quickDoc" data-id="in|${esc(id)}">Приход</button><button class="btn" data-act="quickDoc" data-id="transfer|${esc(id)}">Переместить</button><button class="btn" data-act="quickDoc" data-id="writeoff|${esc(id)}">Списать</button>`:""}
     ${edit||price?`<button class="btn pri" data-act="saveProduct" data-id="${esc(id||"")}">Сохранить</button>`:""}
   </div>`,{wide:true,opener});
+  if(edit&&App.comboPicker)App.comboPicker("pBrand",()=>[...new Set(["Apple","Samsung","Dyson","Xiaomi","Sony","JBL","Baseus","Anker","Pitaka",...S.products.map(x=>x.brand).filter(Boolean)])].sort());
   const mk=()=>{const h=$("#pMk");if(!h||!cost)return;const c=num(App.val("pCost")),pr=num(App.val("pPrice"));if(!c||!pr){h.textContent="";return}
     const d=pr-c;
     h.textContent="Наценка "+money(d)+" ("+Math.round(d/c*100)+"%)"+(d<0?" · ниже закупки":"");h.className="hint "+(d<0?"bad":"ok")};

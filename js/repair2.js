@@ -211,6 +211,6 @@ ACT.mpSave=(_,btn)=>run(btn,async()=>{const cur=new Map(S.svcprices.filter(x=>x.
     const row={service_id:sid,model_id:MP.modelId,price:num(v),part_product_id:part};
     if(x){if(num(v)!==x.price||(part||"")!==(x.partId||"")){await App.api.update("service_prices",x.id,{price:row.price,part_product_id:part});n++}}else{await App.api.insert("service_prices",row);n++}}
   await App.reload(["svcprices"]);App.toast(n?"Сохранено: "+n:"Без изменений");drawMP()});
-})();
 /* открывая новое окно, закрываем просмотр документа — иначе он остаётся поверх */
-(function(){const om=App.openModal;App.openModal=function(){const p=document.getElementById("prv");if(p)p.remove();return om.apply(this,arguments)}})();
+const om=App.openModal;App.openModal=function(){const p=document.getElementById("prv");if(p)p.remove();return om.apply(this,arguments)};
+})();

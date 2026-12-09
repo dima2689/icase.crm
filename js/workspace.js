@@ -18,16 +18,15 @@ const WS={
 };
 const catalogNav=["stock","market","receive","docs","suppliers","print","tasks","help"];
 const workspaces={
-  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","sales","preorders","orders","clients","stock","market","tasks","print","help"],skip:WS.pos.skip},
+  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","repairs","receive","sales","preorders","orders","clients","stock","market","tasks","print","help"],skip:WS.pos.skip},
   service:{...WS.service,title:"Сервис",nav:[...WS.service.nav,"help"],skip:WS.service.skip.filter(k=>k!=="bonusops")},
   inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
-  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","analytics","market","finance","reports","orders","clients","tasks","settings","help"],skip:[]}
+  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","pos","repairs","sales","orders","preorders","stock","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],skip:[]}
 };
 const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);
 App.posWorkspaceRequested=()=>params().get("ws")==="pos";
-App.workflowPilot=()=>S.points.length>0&&params().get("classic")!=="1"&&
-  App.point()?.id==="69cd3890-5578-4228-bde5-6428708b4f48";
+App.workflowPilot=()=>S.points.length>0&&(params().get("pilot")==="1"||params().has("pilot"));
 App.WS=WS;
 App.ws="crm";
 const defaultWs=()=>({seller:"pos",master:"service",storekeeper:App.workflowPilot()?"inventory":"crm"})[App.me.role]||"crm";

@@ -49,9 +49,10 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
   const chips=(kind,vals,cur)=>vals.map(v=>`<button type="button" class="chip ${cur===v?"on":""}" data-act="pzSet" data-id="${esc(kind+"|"+v)}">${esc(v)}</button>`).join("");
   const html=App.head("Новый предзаказ")+`<div class="form">
     ${App.fld("pzPhone","Телефон клиента",App.inp("pzPhone",PZ.phone,"tel","+7 900 000-00-00",'autocomplete="off"'))}${App.fld("pzName","Имя",App.inp("pzName",PZ.name,"text","Как обращаться"))}
+    <div class="fld full"><span class="hint" id="pzPhoneHint"></span></div>
     <div class="fld full"><label>Устройство</label><div class="seg"><button type="button" class="${PZ.mode==="apple"?"on":""}" data-act="pzMode" data-id="apple">Apple по модели</button><button type="button" class="${PZ.mode==="search"?"on":""}" data-act="pzMode" data-id="search">Найти товар</button></div></div>
     ${PZ.mode==="apple"?`<div class="fld full"><div class="chips">${App.FAMILIES.filter(f=>App.models(f).length).map(f=>`<button type="button" class="chip ${PZ.family===f?"on":""}" data-act="pzFamily" data-id="${esc(f)}">${esc(f)}</button>`).join("")}</div></div>
-      ${App.fld("pzModel","Модель",App.sel("pzModel",[["","Выберите модель (например, iPhone 16 Pro 256GB)"],...App.models(PZ.family).map(x=>[x.id,x.name])],PZ.modelId),"full")}
+      ${App.fld("pzModel","Модель",App.sel("pzModel",[["","Выберите модель…"],...App.models(PZ.family).map(x=>[x.id,x.name])],PZ.modelId),"full")}
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,PZ.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,PZ.color)}</div></div>`:""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
@@ -64,7 +65,7 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
   if($("#scrim").hidden)App.openModal(html,{wide:true});else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
   const ms=$("#pzModel");if(ms)ms.onchange=()=>{PZ.modelId=ms.value;PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
   if(PZ.mode==="search"&&$("#pzQ2"))App.productPicker("pzQ2","pzBox",{inStock:false,onPick:p=>{PZ.productId=p.id;PZ.price=num(p.price)?String(num(p.price)):"";drawNew()}});
-  const ph=$("#pzPhone");if(ph)ph.onchange=()=>{const c=App.findCustomerByPhone(ph.value),n=$("#pzName");if(c&&n&&!n.value)n.value=c.name||""};const pr=$("#pzPrice"),dp=$("#pzDep");if(pr)pr.oninput=()=>{PZ.price=pr.value;pr.classList.remove("err")};if(dp)dp.oninput=()=>{PZ.deposit=dp.value;dp.classList.remove("err")}}
+  const ph=$("#pzPhone");if(ph){const updPh=()=>{PZ.phone=ph.value;const c=App.findCustomerByPhone(ph.value),n=$("#pzName"),h=$("#pzPhoneHint");if(c){if(n&&!n.value){n.value=c.name||"";PZ.name=n.value}if(h){h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> · ':'')+"В базе: <b>"+esc(c.name)+"</b>";h.className="hint "+(c.blacklisted?"bad":"ok")}}else if(h){h.textContent=App.phoneKey(ph.value).length===10?"Новый клиент — добавится при сохранении":"";h.className="hint"}};ph.addEventListener("input",updPh);if(ph.value)updPh()}const pr=$("#pzPrice"),dp=$("#pzDep");if(pr)pr.oninput=()=>{PZ.price=pr.value;pr.classList.remove("err")};if(dp)dp.oninput=()=>{PZ.deposit=dp.value;dp.classList.remove("err")}}
 ACT.pzMode=k=>{PZ.mode=k;PZ.price="";drawNew()};
 ACT.pzFamily=f=>{PZ.family=f;PZ.modelId=(App.models(f)[0]||{}).id||"";PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
 ACT.pzSet=v=>{const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);PZ.opts[o]=PZ.opts[o]===val?"":val}else PZ[k]=PZ[k]===val?"":val;PZ.price="";drawNew()};

@@ -80,7 +80,7 @@ ACT.newRepair=(arg)=>{
       ${App.fld("rName","Имя",App.inp("rName",c?c.name:"","text","Как обращаться"))}
       <div class="full" id="rCust"></div>`)}
     ${sec(2,"Устройство",`<div class="fld"><label for="rImei">IMEI / серийный номер</label><div class="row-f">${App.inp("rImei",pre.imei||"","text","Сканируйте или введите",'autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
-      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, синий, 128 ГБ",'list="rDevList" autocomplete="off"'))}
+      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, синий, 128 ГБ",'autocomplete="off"'))}
       <div class="full" id="rInModel"></div><div class="full" id="rPrev"></div>
       <div class="fld full"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp("rPass","","text","Если клиент оставляет")}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>`,"IMEI подскажет модель")}
     ${sec(3,"Неисправность",`<div class="fld full"><label for="rProblem">Со слов клиента</label>${App.area("rProblem",pre.problem||"","Что случилось и когда")}${chips("rProblem")}</div>`)}
@@ -93,7 +93,7 @@ ACT.newRepair=(arg)=>{
       ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
       <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>${App.shiftNote()}</div>
       <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays||90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
-    </div><datalist id="rDevList">${[...new Set(S.repairs.map(r=>r.device))].slice(0,200).map(d=>`<option value="${esc(d)}">`).join("")}</datalist>
+    </div>
     <div class="acts rin-acts"><span class="rin-sum" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять и распечатать квитанцию</button></div>`,{wide:true});
   const ph=$("#rPhone");
   const who=()=>{const c2=App.findCustomerByPhone(ph.value),box=$("#rCust");if(!box)return;
@@ -104,6 +104,14 @@ ACT.newRepair=(arg)=>{
   if(ph){ph.addEventListener("input",who);who()}
   const sum=()=>{const e=Math.max(0,num(App.val("rEst"))),p=Math.max(0,num(App.val("rPre"))),b=$("#rSum");if(b)b.innerHTML=e||p?`${e?"Стоимость <b>"+money(e)+"</b>":""}${p?" · предоплата <b>"+money(p)+"</b>":""}`:""};
   ["rEst","rPre"].forEach(k=>{const e=document.getElementById(k);if(e){e.addEventListener("keydown",ev=>{if(ev.key==="-"||ev.key==="e"||ev.key==="E")ev.preventDefault()});e.addEventListener("input",sum)}});
+  if(App.comboPicker)App.comboPicker("rDevice",()=>{
+    const seen=new Set(),out=[],push=(val,sub="")=>{const k=String(val||"").trim();if(!k||seen.has(k.toLowerCase()))return;seen.add(k.toLowerCase());out.push({value:k,label:k,sub})};
+    S.models.filter(m=>m.active!==false).forEach(m=>push(m.name,m.family||""));
+    S.repairs.forEach(r=>push(r.device,"ранее в ремонте"));
+    S.products.filter(x=>!x.archived&&App.isDevice(x)).slice(0,80).forEach(x=>push(x.name,App.catName(x)));
+    ["iPhone 16 Pro Max","iPhone 16 Pro","iPhone 16","iPhone 15 Pro Max","iPhone 15 Pro","iPhone 15","iPhone 14 Pro","iPhone 14","iPhone 13","iPhone 12","iPhone 11","iPad Air","MacBook Air","Apple Watch","Samsung Galaxy S24","Xiaomi Redmi Note 13"].forEach(n=>push(n));
+    return out;
+  });
   if(App.repIntakeBind)App.repIntakeBind();
   if(!pre.warrantyOf){const prev=()=>{const box=$("#rPrev");if(box)box.innerHTML=prevHtml(App.val("rImei"),App.findCustomerByPhone(App.val("rPhone")),App.val("rDevice"))};
     ["rImei","rDevice","rPhone"].forEach(k=>{const e=document.getElementById(k);if(e)e.addEventListener("input",prev)});prev()}
@@ -224,6 +232,7 @@ ACT.openRepair=id=>{
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);
+    const svcSel=document.getElementById("rsSvc");if(svcSel)svcSel.addEventListener("change",()=>{const sv=App.byId("services",svcSel.value),pr=document.getElementById("rsPrice");if(sv&&pr&&!pr.value)pr.value=num(sv.price)||""});
     if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{wh:()=>App.serviceWhOf(r),inStock:true,showCost:cost,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };

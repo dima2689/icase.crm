@@ -1,4 +1,4 @@
-/* iCase CRM v3 · интерфейс: вход, отрисовка, окна, формы, поиск */
+/* iCase CRM v3 · интерфейс: вход, отрисовка, окна, формы, выпадающие списки, поиск */
 "use strict";
 (function(){
 const {S,$,esc,num,money}=App;
@@ -29,7 +29,7 @@ App.navAllowed = v=>{const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0]));
-  if(App.workflowPilot?.()){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
+  if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
@@ -88,8 +88,10 @@ App.render = function(){
   const ctreeSc=sameView?($("#view .ctree")?.scrollTop||0):0;
   const whSc=sameView?($("#view .whlist")?.scrollTop||0):0;
   const tblLeft=sameView?($("#view .tbl-wrap")?.scrollLeft||0):0;
-  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null;let pos0=null,pos1=null;try{if(fid){pos0=a.selectionStart;pos1=a.selectionEnd}}catch(e){}
+  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null,rawVal=fid&&a.value!==undefined?a.value:null;
+  let pos0=null,pos1=null;try{if(fid){pos0=a.selectionStart;pos1=a.selectionEnd}}catch(e){}
   const reopenPosPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posQ"&&$("#posPick")?.hidden===false;
+  const reopenCustPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posCustQ"&&$("#posCustPick")?.hidden===false;
   const dirty={};if(sameView)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
   const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
@@ -102,10 +104,18 @@ App.render = function(){
   if(matchMedia("(max-width:760px)").matches)$("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
-  if(fid){const n=document.getElementById(fid);if(n){n.focus({preventScroll:true});try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}}}
+  if(fid){
+    const n=document.getElementById(fid);
+    if(n){
+      if(rawVal===null){}else if(n.type==="number"&&rawVal===""&&!n.dataset.cart)n.value="";
+      n.focus({preventScroll:true});
+      try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}
+    }
+  }
   if(V&&V.after)V.after();
   if(mainSc!=null&&mainEl)mainEl.scrollTop=mainSc;
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
+  if(reopenCustPick){const cp=$("#posCustPick");if(cp&&cp.children.length)cp.hidden=false}
 };
 App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}const prev=App.ui.view;App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");if(prev!==App.ui.view){const g=$("#gsearch"),r=$("#gresults");if(g)g.value="";if(r)r.hidden=true;if(App.ui.posSearch)App.ui.posSearch="";if(App.ui.helpQ)App.ui.helpQ="";if(App.ui.q)App.ui.q=""}App.render();$("#main").scrollTop=0;App.menuSet(false)};
 
@@ -121,7 +131,6 @@ function restoreModalFocus(){
     let target=saved.el;
     if(!target.isConnected){
       target=target.id?document.getElementById(target.id):null;
-      // Заголовок раздела и его кнопки могут быть перерисованы, пока окно открыто.
       if(!target&&saved.el.dataset.act){
         const {act,id}=saved.el.dataset;
         const matches=[...$(".app").querySelectorAll("[data-act]")].filter(el=>el.dataset.act===act&&el.dataset.id===id&&focusVisible(el));
@@ -230,33 +239,106 @@ App.bindCustomer = function(prefix,onFound){
   if(!ph)return;
   const upd=()=>{const c=App.findCustomerByPhone(ph.value);
     if(c){const sales=S.sales.filter(s=>s.customerId===c.id).length,reps=S.repairs.filter(r=>r.customerId===c.id).length;
-      h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":"")+"В базе: <b>"+esc(c.name)+"</b> · покупок "+sales+", ремонтов "+reps+(num(c.discount)?" · скидка "+num(c.discount)+"%":"")+((c.tags||[]).length?" · "+esc(c.tags.join(", ")):"");
-      h.className="hint "+(c.blacklisted?"bad":"ok");if(!nm.value)nm.value=c.name}
-    else{h.textContent=App.phoneKey(ph.value).length===10?"Новый клиент: добавится в базу":"";h.className="hint"}
+      if(h){h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":"")+"В базе: <b>"+esc(c.name)+"</b> · покупок "+sales+", ремонтов "+reps+(num(c.discount)?" · скидка "+num(c.discount)+"%":"")+((c.tags||[]).length?" · "+esc(c.tags.join(", ")):"");
+        h.className="hint "+(c.blacklisted?"bad":"ok")}
+      if(nm&&!nm.value)nm.value=c.name}
+    else if(h){h.textContent=App.phoneKey(ph.value).length===10?"Новый клиент: добавится в базу":"";h.className="hint"}
     if(onFound)onFound(c)};
   ph.addEventListener("input",upd);if(ph.value)upd();
 };
 
-/* ---------- выбор товара (поиск + сканер) ---------- */
+/* ---------- закрытие открытых выпадающих списков при клике вне поля ---------- */
+document.addEventListener("pointerdown",e=>{
+  document.querySelectorAll(".pick:not([hidden]),.cpick-list:not([hidden]),.combo-list:not([hidden])").forEach(b=>{
+    if(b.id==="mPick"||b.closest("#impMap"))return;
+    const wrap=b.closest(".fld,.pos-search-field,.pos-customer-search,.scanbar,.cpick")||b.parentElement;
+    if(wrap&&!wrap.contains(e.target))b.hidden=true;
+  });
+});
+
+/* ---------- универсальный комбобокс со стрелкой (замена нестабильного <datalist>) ---------- */
+App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
+  const q=document.getElementById(inputId);if(!q||q.disabled||q.dataset.comboBound)return;
+  q.dataset.comboBound="1";q.classList.add("combo-inp");q.setAttribute("autocomplete","off");
+  const host=q.closest(".fld")||q.parentElement;
+  let box=host.querySelector(":scope > .combo-list");
+  if(!box){box=document.createElement("div");box.className="pick combo-list";box.setAttribute("role","listbox");box.hidden=true;q.insertAdjacentElement("afterend",box)}
+  let shown=[],openedAt=0,suppressInput=false;
+  const norm=raw=>(Array.isArray(raw)?raw:[]).map(x=>typeof x==="string"?{value:x,label:x,sub:""}:{value:String(x.value??x.label??""),label:String(x.label??x.value??""),sub:String(x.sub||""),raw:x}).filter(x=>x.value);
+  const draw=(showAll=false)=>{
+    const wasHidden=box.hidden;
+    const all=norm(typeof getItems==="function"?getItems():getItems);
+    const v=q.value.trim().toLowerCase();
+    const words=v?v.split(/\s+/):[];
+    const matches=(showAll||!words.length)?all:all.filter(it=>{const hay=(it.label+" "+it.sub).toLowerCase();return words.every(w=>hay.includes(w))});
+    shown=(!matches.length&&showAll?all:matches).slice(0,limit);
+    if(!shown.length){box.hidden=true;return}
+    box.dataset.all=showAll?"1":"0";
+    box.innerHTML=shown.map((it,i)=>`<button type="button" role="option" data-combo-idx="${i}"><span>${esc(it.label)}${it.sub?`<small> · ${esc(it.sub)}</small>`:""}</span></button>`).join("");
+    box.hidden=false;
+    if(wasHidden)openedAt=Date.now();
+  };
+  q.addEventListener("focus",()=>draw(true));
+  q.addEventListener("click",e=>{
+    const rect=q.getBoundingClientRect(),arrowTap=rect.width>0&&(rect.right-e.clientX<=44);
+    if(arrowTap&&!box.hidden&&box.dataset.all==="1"&&Date.now()-openedAt>180){box.hidden=true;return}
+    draw(arrowTap||!q.value.trim());
+  });
+  q.addEventListener("input",()=>{if(!suppressInput)draw(false)});
+  q.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();box.hidden=true;return}
+    if(e.key==="ArrowDown"&&box.hidden){e.preventDefault();draw(true)}
+  });
+  box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
+  box.addEventListener("mousedown",e=>{if(e.target.closest("[data-combo-idx]"))e.preventDefault()});
+  box.addEventListener("click",e=>{
+    const b=e.target.closest("[data-combo-idx]");if(!b)return;
+    e.preventDefault();e.stopPropagation();
+    const it=shown[+b.dataset.comboIdx];if(!it)return;
+    q.value=it.value;box.hidden=true;
+    if(onPick)onPick(it.raw||it);
+    suppressInput=true;
+    try{
+      q.dispatchEvent(new Event("input",{bubbles:true}));
+      q.dispatchEvent(new Event("change",{bubbles:true}));
+    }finally{suppressInput=false}
+  });
+};
+
+/* ---------- выбор товара (поиск + сканер + начальный список) ---------- */
 App.pickerMatches=(text,wh,inStock=false)=>{
   const qty=p=>wh?App.qtyIn(p,wh):App.qtyTotal(p);
   return App.searchProducts(text,{wh,inStock,limit:12}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup}){
-  const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q)return;
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
+  const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
+  if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
+  let lastList=[],openedAt=0;
   const paint=(list,details,warehouse)=>{
+    const wasHidden=box.hidden;
+    lastList=list;
     box.innerHTML=list.length?list.map(p=>{const {here,other,category}=details(p);
       const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${warehouse?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
       const cls=here<=0&&!p.serviceKind?"zero":"";
       return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
-    box.hidden=false};
+    box.hidden=false;
+    if(wasHidden)openedAt=Date.now()};
   let timer,request=0,pending;
-  const draw=()=>{
+  const draw=(allowEmpty=false)=>{
     clearTimeout(timer);
     pending?.abort();
     const current=++request,s=q.value.trim();
-    if(!s){box.hidden=true;return}
+    if(!s){
+      if(allowEmpty&&showInitial&&!lookup){
+        const whv=typeof wh==="function"?wh():wh;
+        const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
+        const init=S.products.filter(p=>!p.archived&&(!inStock||hereOf(p)>0))
+          .sort((a,b)=>(hereOf(b)>0)-(hereOf(a)>0)||App.coll(a.name,b.name)).slice(0,12);
+        if(init.length){paint(init,p=>({here:hereOf(p),other:whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);return}
+      }
+      box.hidden=true;return;
+    }
     if(lookup){
       box.innerHTML='<div class="empty" role="status">Ищем товар…</div>';
       box.hidden=false;
@@ -284,11 +366,24 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
     const list=App.pickerMatches(s,whv,inStock);
     paint(list,p=>({here:hereOf(p),other:whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);
   };
-  q.addEventListener("input",draw);
+  q.addEventListener("input",()=>draw(false));
+  if(showInitial&&!lookup){
+    q.addEventListener("focus",()=>{if(!q.value.trim())draw(true)});
+    q.addEventListener("click",e=>{
+      const rect=q.getBoundingClientRect(),arrowTap=rect.width>0&&(rect.right-e.clientX<=44);
+      if(arrowTap&&!box.hidden&&!q.value.trim()&&Date.now()-openedAt>180){box.hidden=true;return}
+      if(!q.value.trim()&&box.hidden)draw(true);
+    });
+  }
+  q.addEventListener("keydown",e=>{if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();box.hidden=true}});
+  box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
+  box.addEventListener("mousedown",e=>{if(e.target.closest("[data-pick],button"))e.preventDefault()});
   if(!onPick)return;
   q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
     if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
-  box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();const p=App.byId("products",b.dataset.pick);q.value="";box.hidden=true;if(p)onPick(p);q.focus()});
+  box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
+    const p=App.byId("products",b.dataset.pick)||lastList.find(x=>String(x.id)===b.dataset.pick);
+    q.value="";box.hidden=true;if(p)onPick(p);q.focus()});
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
@@ -297,14 +392,16 @@ App.bindPosSearch=onPick=>{
   const query=$("#posQ");
   if(!query)return;
   const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,onPick:onPick&&((product,unit)=>{
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,showInitial:false,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);
   })});
   query.addEventListener("input",()=>{App.ui.posSearch=query.value});
   query.closest(".pos-search-field").addEventListener("focusout",e=>{
-    if(!e.currentTarget.contains(e.relatedTarget))$("#posPick").hidden=true;
+    const pick=$("#posPick");
+    if(pick?._picking)return;
+    if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))pick.hidden=true;
   });
   query.addEventListener("focus",()=>{if(query.value)query.dispatchEvent(new Event("input"))});
 };
@@ -404,7 +501,7 @@ function gsearch(){
   App.searchProducts(q,{limit:8}).forEach(p=>out.push(`<button data-act="openProduct" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${App.qtyTotal(p)} шт · ${money(p.price)}</small></button>`));
   S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
   (S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});
-  (S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ сайта ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});
+  (S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});
   (S.siteinquiries||[]).forEach(i=>{if([i.num,i.extId,i.title,i.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(i.phone).includes(k)))out.push(`<button data-act="openSI" data-id="${esc(i.id)}"><b>Заявка ${esc(i.num)}</b> <small>${esc(i.title||"")} · ${esc(i.name||"")}</small></button>`)});
   S.docs.forEach(d=>{if(String(d.num).toLowerCase().includes(q))out.push(`<button data-act="openDoc" data-id="${esc(d.id)}"><b>${esc(App.DOCT[d.type].one)} ${esc(d.num)}</b> <small>${App.dt(d.createdAt)}</small></button>`)});
   box.innerHTML=out.slice(0,14).join("")||'<div class="empty">Ничего не найдено</div>';box.hidden=false;
@@ -434,6 +531,7 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.filterSel){App.ui[t.dataset.filterSel]=t.type==="checkbox"?t.checked:t.value;App.render()}});
 document.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&e.target&&e.target.matches&&e.target.matches("textarea.namearea")){e.preventDefault();return}
   if(!$("#scrim").hidden){
     if($("#prv")||$(".camscrim"))return;
     if(e.key==="Escape"){e.preventDefault();App.closeModal()}
@@ -449,45 +547,27 @@ document.addEventListener("keydown",e=>{
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();const own=$("#view input[type=search]");(own&&own.offsetParent?own:$("#gsearch")).focus()}
 });
 window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});
-})();
 
 /* ---------- таблицы на телефоне: каждая строка — карточка «подпись: значение» ---------- */
-(function(){
-  const SKIP="table.kv,table.stbl,table.sitbl,table.nostack,table.it,table.stock-table";
-  App.stackTables=root=>{(root||document).querySelectorAll("table:not([data-st])").forEach(t=>{
-    if(t.matches(SKIP)||t.closest("#prv"))return;t.dataset.st="1";
-    const hr=t.tHead?t.tHead.rows[0]:(t.rows[0]&&[...t.rows[0].cells].every(c=>c.tagName==="TH")?t.rows[0]:null);
-    if(!hr){if(t.rows[0]&&t.rows[0].cells.length>=3)t.classList.add("rtbl-nh");return}
-    const hs=[];[...hr.cells].forEach(c=>{for(let k=0;k<(c.colSpan||1);k++)hs.push(c.textContent.trim())});
-    if(hs.length<3)return;t.classList.add("rtbl");if(!t.tHead)hr.classList.add("rtbl-h");
-    [...t.rows].forEach(tr=>{if(tr===hr)return;let i=0;[...tr.cells].forEach(td=>{if(!td.hasAttribute("data-label"))td.setAttribute("data-label",td.colSpan>1?"":(hs[i]||""));i+=td.colSpan||1;
-      if(td.textContent.trim().length<=22&&!td.querySelector("input,select,textarea,.sub,small,br"))td.classList.add("nw")})})})};
-  // телефон не разрывается посередине строки; номера документов (П-5783, Р-1004, ПЗ-1002) и коды (IMEI, штрихкод) —
-  // моноширинным шрифтом: фирменная деталь «кассового» характера CRM
-  const PHG=/\+7 \d{3} \d{3}-\d{2}-\d{2}|(?<![\wА-Яа-яЁё-])[А-ЯЁ]{1,3}-\d{1,7}(?![\wА-Яа-яЁё])|(?<![\d\w])\d{13,15}(?![\d\w])/g;
-  App.noBreakPhones=root=>{const w=document.createTreeWalker(root||document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;
-      if(!p||p.closest("script,style,textarea,input,select,option,.nwsp,.idn,svg,[contenteditable]"))return NodeFilter.FILTER_REJECT;PHG.lastIndex=0;return PHG.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP}});
-    const list=[];while(w.nextNode())list.push(w.currentNode);
-    list.forEach(n=>{const f=document.createDocumentFragment();let last=0;const t=n.nodeValue;PHG.lastIndex=0;let m;
-      while((m=PHG.exec(t))){if(m.index>last)f.appendChild(document.createTextNode(t.slice(last,m.index)));const sp=document.createElement("span");sp.className=m[0][0]==="+"?"nwsp":"idn";sp.textContent=m[0];f.appendChild(sp);last=m.index+m[0].length}
-      if(last<t.length)f.appendChild(document.createTextNode(t.slice(last)));n.parentNode.replaceChild(f,n)})};
-  let q=0;new MutationObserver(()=>{if(q)return;q=requestAnimationFrame(()=>{q=0;App.stackTables(document);App.noBreakPhones(document)})}).observe(document.documentElement,{childList:true,subtree:true});
-})();
-document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target&&e.target.matches&&e.target.matches("textarea.namearea"))e.preventDefault()});
+const SKIP_STACK="table.kv,table.stbl,table.sitbl,table.nostack,table.it,table.stock-table";
+App.stackTables=root=>{(root||document).querySelectorAll("table:not([data-st])").forEach(t=>{
+  if(t.matches(SKIP_STACK)||t.closest("#prv"))return;t.dataset.st="1";
+  const hr=t.tHead?t.tHead.rows[0]:(t.rows[0]&&[...t.rows[0].cells].every(c=>c.tagName==="TH")?t.rows[0]:null);
+  if(!hr){if(t.rows[0]&&t.rows[0].cells.length>=3)t.classList.add("rtbl-nh");return}
+  const hs=[];[...hr.cells].forEach(c=>{for(let k=0;k<(c.colSpan||1);k++)hs.push(c.textContent.trim())});
+  if(hs.length<3)return;t.classList.add("rtbl");if(!t.tHead)hr.classList.add("rtbl-h");
+  [...t.rows].forEach(tr=>{if(tr===hr)return;let i=0;[...tr.cells].forEach(td=>{if(!td.hasAttribute("data-label"))td.setAttribute("data-label",td.colSpan>1?"":(hs[i]||""));i+=td.colSpan||1;
+    if(td.textContent.trim().length<=22&&!td.querySelector("input,select,textarea,.sub,small,br"))td.classList.add("nw")})})})};
+const PHG=/\+7 \d{3} \d{3}-\d{2}-\d{2}|(?<![\wА-Яа-яЁё-])[А-ЯЁ]{1,3}-\d{1,7}(?![\wА-Яа-яЁё])|(?<![\d\w])\d{13,15}(?![\d\w])/g;
+App.noBreakPhones=root=>{const w=document.createTreeWalker(root||document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;
+    if(!p||p.closest("script,style,textarea,input,select,option,.nwsp,.idn,svg,[contenteditable]"))return NodeFilter.FILTER_REJECT;PHG.lastIndex=0;return PHG.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP}});
+  const list=[];while(w.nextNode())list.push(w.currentNode);
+  list.forEach(n=>{const f=document.createDocumentFragment();let last=0;const t=n.nodeValue;PHG.lastIndex=0;let m;
+    while((m=PHG.exec(t))){if(m.index>last)f.appendChild(document.createTextNode(t.slice(last,m.index)));const sp=document.createElement("span");sp.className=m[0][0]==="+"?"nwsp":"idn";sp.textContent=m[0];f.appendChild(sp);last=m.index+m[0].length}
+    if(last<t.length)f.appendChild(document.createTextNode(t.slice(last)));n.parentNode.replaceChild(f,n)})};
+let mq=0;new MutationObserver(()=>{if(mq)return;mq=requestAnimationFrame(()=>{mq=0;App.stackTables(document);App.noBreakPhones(document)})}).observe(document.documentElement,{childList:true,subtree:true});
 
 /* кнопки раздела без шума: видна главная (синяя) и одна-две частые, остальное — в «Ещё» */
-App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matches(".btn,a.btn"));
-  const keep=matchMedia("(max-width:700px)").matches?1:3;if(all.length<=keep+1)return;
-  const pri=all.filter(b=>b.classList.contains("pri"));
-  const util=b=>/Печать|Экспорт|Импорт|Выписк|Скачать|Ценники|каталог|Загрузить/i.test(b.textContent);
-  const rest=all.filter(b=>!b.classList.contains("pri")).sort((a,b)=>util(a)-util(b));
-  const vis=rest.slice(0,Math.max(0,keep-pri.length)),hid=rest.slice(vis.length);if(hid.length<2)return;
-  const d=document.createElement("details");d.className="moreacts";d.innerHTML='<summary class="btn" aria-label="Ещё действия">Ещё</summary><div class="ma-pop"></div>';
-  const pop=d.querySelector(".ma-pop");
-  hid.forEach(b=>{b.classList.remove("pri","sm");pop.appendChild(b)});
-  d.addEventListener("toggle",()=>{if(d.open)fitActMenu(d)});
-  d.addEventListener("keydown",e=>{if(e.key==="Escape"&&d.open){d.open=false;d.querySelector("summary").focus()}});
-  box.insertBefore(d,pri[0]||null)};
 function fitActMenu(d){
   const pop=d.querySelector(".ma-pop"),main=d.closest(".main");
   const area=main?.getBoundingClientRect();
@@ -498,30 +578,44 @@ function fitActMenu(d){
   const shift=Math.max(left-rect.left,Math.min(0,right-rect.right));
   pop.style.setProperty("--ma-shift",`${shift}px`);
 }
+App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matches(".btn,a.btn"));
+  const keep=matchMedia("(max-width:700px)").matches?1:3;if(all.length<=keep+1)return;
+  const pri=all.filter(b=>b.classList.contains("pri"));
+  const util=b=>/Печать|Экспорт|Импорт|Выписк|Скачать|Ценники|каталог|Загрузить/i.test(b.textContent);
+  const rest=all.filter(b=>!b.classList.contains("pri")).sort((a,b)=>util(a)-util(b));
+  const vis=rest.slice(0,Math.max(0,keep-pri.length)),hid=rest.slice(vis.length);if(hid.length<2)return;
+  const d=document.createElement("details");d.className="moreacts";d.innerHTML='<summary class="btn" aria-label="Ещё действия">Ещё</summary><div class="ma-pop"></div>';
+  const pop=d.querySelector(".ma-pop");
+  hid.forEach(b=>{b.classList.remove("pri","sm");pop.appendChild(b)});
+  d.addEventListener("toggle",()=>{if(d.open)fitActMenu(d)});
+  d.addEventListener("keydown",e=>{if(e.key==="Escape"&&d.open){e.stopPropagation();d.open=false;d.querySelector("summary").focus()}});
+  box.insertBefore(d,pri[0]||null)};
 window.addEventListener("resize",()=>document.querySelectorAll("details.moreacts[open]").forEach(fitActMenu));
 document.addEventListener("click",e=>{document.querySelectorAll("details.moreacts[open]").forEach(d=>{if(!d.contains(e.target)||e.target.closest(".ma-pop .btn"))d.open=false})});
 
-/* ---------- выбор категории с поиском: над списком категорий — поле «Найти категорию» с подсказками полного пути ---------- */
-(function(){
-  const IDS=["pCat","niCat","cmTo","cmgTo","kParent","dCat","impCat"];
-  const esc=App.esc;
-  function decorate(sel){
-    if(sel.dataset.cpick||sel.disabled)return;sel.dataset.cpick="1";
-    const box=document.createElement("div");box.className="cpick";
-    box.innerHTML='<input type="search" class="cpick-q" placeholder="Найти категорию — начните вводить" autocomplete="off" aria-label="Найти категорию"><div class="cpick-list" role="listbox" hidden></div>';
-    sel.parentNode.insertBefore(box,sel);
-    const q=box.querySelector(".cpick-q"),list=box.querySelector(".cpick-list");
-    const opts=()=>[...sel.options].filter(o=>o.value&&o.value.length>8&&App.cat(o.value));
-    const draw=()=>{const v=q.value.trim().toLowerCase();if(!v){list.hidden=true;return}
-      const words=v.split(/\s+/),hit=opts().filter(o=>{const p=App.catPath(o.value).toLowerCase();return words.every(w=>p.includes(w))}).slice(0,12);
-      list.innerHTML=hit.map(o=>{const a=App.catAnc(o.value);return `<button type="button" role="option" data-v="${esc(o.value)}"><b>${esc(a[a.length-1].name)}</b><small>${esc(a.slice(0,-1).map(x=>x.name).join(" / "))}</small></button>`}).join("")||'<div class="muted">Не найдено</div>';
-      list.hidden=false};
-    const pick=v=>{sel.value=v;sel.dispatchEvent(new Event("change",{bubbles:true}));sel.dispatchEvent(new Event("input",{bubbles:true}));q.value="";list.hidden=true;q.placeholder="Выбрано: "+App.catPath(v)};
-    q.addEventListener("input",draw);
-    q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"){q.value="";list.hidden=true}});
-    list.addEventListener("click",e=>{const b=e.target.closest("button[data-v]");if(b){e.preventDefault();pick(b.dataset.v)}});
-    if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)+" — введите, чтобы найти другую";
-    sel.addEventListener("change",()=>{if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)})}
-  let pend=0;const scan=()=>{pend=0;IDS.forEach(id=>{const s=document.getElementById(id);if(s&&s.tagName==="SELECT"&&s.options.length>8)decorate(s)})};
-  new MutationObserver(()=>{if(!pend)pend=requestAnimationFrame(scan)}).observe(document.documentElement,{childList:true,subtree:true});
+/* ---------- выбор категории с поиском ---------- */
+const CAT_PICK_IDS=["pCat","niCat","cmTo","cmgTo","kParent","dCat","impCat"];
+function decorateCatSelect(sel){
+  if(sel.dataset.cpick||sel.disabled)return;sel.dataset.cpick="1";
+  const box=document.createElement("div");box.className="cpick";
+  box.innerHTML='<input type="search" class="cpick-q" placeholder="Найти категорию — начните вводить" autocomplete="off" aria-label="Найти категорию"><div class="cpick-list" role="listbox" hidden></div>';
+  sel.parentNode.insertBefore(box,sel);
+  const q=box.querySelector(".cpick-q"),list=box.querySelector(".cpick-list");
+  const opts=()=>[...sel.options].filter(o=>o.value&&o.value.length>8&&App.cat(o.value));
+  const draw=(showAll=false)=>{const v=q.value.trim().toLowerCase();
+    const words=v?v.split(/\s+/):[];
+    const hit=(showAll&&!words.length?opts():words.length?opts().filter(o=>{const p=App.catPath(o.value).toLowerCase();return words.every(w=>p.includes(w))}):[]).slice(0,14);
+    if(!hit.length&&!v){list.hidden=true;return}
+    list.innerHTML=hit.map(o=>{const a=App.catAnc(o.value);return `<button type="button" role="option" data-v="${esc(o.value)}"><b>${esc(a[a.length-1].name)}</b><small>${esc(a.slice(0,-1).map(x=>x.name).join(" / "))}</small></button>`}).join("")||'<div class="muted">Не найдено</div>';
+    list.hidden=false};
+  const pick=v=>{sel.value=v;sel.dispatchEvent(new Event("change",{bubbles:true}));sel.dispatchEvent(new Event("input",{bubbles:true}));q.value="";list.hidden=true;q.placeholder="Выбрано: "+App.catPath(v)};
+  q.addEventListener("focus",()=>{if(!q.value.trim())draw(true)});
+  q.addEventListener("input",()=>draw(false));
+  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();q.value="";list.hidden=true}});
+  list.addEventListener("mousedown",e=>{if(e.target.closest("button[data-v]"))e.preventDefault()});
+  list.addEventListener("click",e=>{const b=e.target.closest("button[data-v]");if(b){e.preventDefault();pick(b.dataset.v)}});
+  if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)+" — введите, чтобы найти другую";
+  sel.addEventListener("change",()=>{if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)})}
+let catPend=0;const scanCats=()=>{catPend=0;CAT_PICK_IDS.forEach(id=>{const s=document.getElementById(id);if(s&&s.tagName==="SELECT"&&s.options.length>8)decorateCatSelect(s)})};
+new MutationObserver(()=>{if(!catPend)catPend=requestAnimationFrame(scanCats)}).observe(document.documentElement,{childList:true,subtree:true});
 })();

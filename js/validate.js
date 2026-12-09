@@ -60,7 +60,7 @@ const R=App.FORM_RULES={
   cpCreate:{cpPrice:"money",cpWarr:"int"},
   pcAdd:{pcName:"req",pcPrice:"req money",pcQty:"posint",pcCost:"money",pcWar:"int"},
   staffCreate:{snName:"req",snEmail:"req email",snPhone:"phone",snPass:"req pass8"},
-  planSave:{plName:"req",plAmt:"req pos",plDate:"req date",plAcc:"req"},
+  planSave:{plName:"req",plAmt:"req pos",plDate:"req date"},
   rqSave:{rqQty:"posint"},
   repPayOk:{rpAmt:"req pos"},
   pzPayGo:{ppAmt:"req pos"},
@@ -78,6 +78,9 @@ const R=App.FORM_RULES={
   posPay:{posPhone:"phone"},
   prodReqGo:{prdNote:"req"},
   rcvPost:{rcvInvT:"money"},
+  soSave:{soPhone:"req phone",soName:"req",soEmail:"email"},
+  siBuyoutOk:{sibDev:"req",sibImei:"imeiSn",sibBat:"batt",sibAmt:"req pos",sibPrice:"money"},
+  siPreorderOk:{siPzPrice:"req pos",siPzDep:"money",siPzDue:"date"},
 };
 
 function holder(el){return el.closest(".fld")||el.parentElement}
