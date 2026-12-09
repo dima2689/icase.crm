@@ -2665,3 +2665,212 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     pointer-events:none !important;
   }
 }
+
+/* ======================= v52: РЕДИЗАЙН СКЛАДА, МАССОВАЯ ПРАВКА И АНАЛИЗ ЦЕН ======================= */
+.wh-nav-strip{
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;
+  margin-bottom:12px;padding:4px;border:1px solid var(--line);border-radius:12px;background:#fff;
+}
+.wh-nav-strip::-webkit-scrollbar{display:none}
+.wh-nav-pill{
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;text-decoration:none;
+  padding:7px 13px;border-radius:9px;font-size:13px;font-weight:500;color:var(--muted);
+  transition:background-color .14s ease,color .14s ease;
+}
+.wh-nav-pill:hover{background:#f1f5f9;color:var(--ink)}
+.wh-nav-pill.on{background:#eff6ff;color:#1d4ed8;font-weight:600}
+.wh-nav-pill b{
+  display:inline-block;padding:1px 6px;border-radius:999px;font-size:11.5px;
+  background:rgba(15,23,42,.06);color:inherit;font-variant-numeric:tabular-nums;
+}
+.wh-nav-pill.on b{background:rgba(37,99,235,.14);color:#1d4ed8}
+
+.stock-tools-card{padding:12px 14px;margin-bottom:10px}
+.stock-tools-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stock-tools-top>input[type="search"]{flex:1 1 280px;min-width:0}
+.stock-kpis,.docs-kpis,.pa-kpis{margin-bottom:10px}
+.stock-kpis .tile b,.docs-kpis .tile b,.pa-kpis .tile b{font-variant-numeric:tabular-nums}
+.warn-txt{color:#b45309 !important}
+.ok-txt{color:#047857 !important}
+
+/* Улучшенная читаемость таблицы товаров */
+.stock-table-card{padding:6px 12px}
+.stock-table th,.stock-table td{padding:11px 8px;vertical-align:top}
+.stock-table thead th{
+  font-size:12px;font-weight:600;letter-spacing:.01em;color:var(--muted);
+  border-bottom:1px solid #e2e8f0;padding-block:10px;
+}
+.stock-table th.stock-cat-col,.stock-table td.stock-cat-cell{width:15%}
+.stock-table th.stock-col-qty,.stock-table td.stock-col-qty{width:116px}
+.stock-table th.stock-col-cost,.stock-table td.stock-col-cost{width:124px}
+.stock-table th.stock-col-price,.stock-table td.stock-col-price{width:158px}
+.stock-table tbody tr{transition:background-color .12s ease}
+.stock-table tbody tr.rowlink:hover td{background:#f8fafc}
+.stock-table tbody tr.is-picked td,.pcard.is-picked,.pa-mcard.is-picked{
+  background:#f0fdf4 !important;
+}
+.pcard.is-picked,.pa-mcard.is-picked{border-color:#86efac}
+.stock-name-top b{font-size:14px;font-weight:600;color:var(--ink);line-height:1.35}
+.stock-cost-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-variant-numeric:tabular-nums}
+.stock-sup-sub{font-size:11.5px;color:#0369a1;white-space:nowrap}
+.stock-price-top{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;font-variant-numeric:tabular-nums}
+.stock-price-top b{font-size:14.5px;font-weight:700;color:var(--ink)}
+.stock-qedit{
+  min-width:26px !important;min-height:26px !important;height:26px;padding:0 6px !important;
+  font-size:13px;line-height:1;opacity:.65;border-radius:7px;
+}
+.stock-table tr:hover .stock-qedit,.pcard:hover .stock-qedit,.stock-qedit:focus-visible{opacity:1;background:#eff6ff;color:#1d4ed8}
+.stock-price-meta{display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-top:3px}
+.stock-margin-tag,.stock-mkt-tag{
+  display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;line-height:1.35;
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.stock-margin-tag.ok{background:#ecfdf5;color:#065f46}
+.stock-margin-tag.warn{background:#fffbeb;color:#92400e}
+.stock-margin-tag.bad{background:#fef2f2;color:#991b1b}
+.stock-mkt-tag.ok{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.stock-mkt-tag.warn{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
+.stock-mkt-tag.info{background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.stock-mkt-tag.mute{background:#f1f5f9;color:#475569}
+.stock-mob-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:4px 2px 10px;border-bottom:1px solid var(--line);margin-bottom:8px;
+}
+
+/* Плавающая панель массовых действий */
+.stock-pickbar{
+  position:sticky;bottom:12px;z-index:22;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 14px;border:1px solid #93c5fd;border-radius:14px;
+  background:rgba(255,255,255,.97);backdrop-filter:blur(8px);
+  box-shadow:0 12px 32px rgba(15,23,42,.15);
+}
+.stock-pick-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stock-pick-acts{gap:6px}
+
+/* Модалка массового редактирования */
+.bulk-modal{display:grid;gap:12px}
+.bulk-sec{
+  padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#f8fafc;
+}
+.bulk-sec .sub-h{margin:0 0 10px;font-size:14px}
+.bulk-preview{
+  padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;
+  display:grid;gap:8px;
+}
+.bulk-prev-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bulk-prev-tbl th,.bulk-prev-tbl td{padding:7px 8px;font-size:12.5px}
+.bulk-prev-tbl .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Блок сверки цен с iPhoriya и поставщиками внутри карточки товара */
+.pintel-card{
+  border:1px solid #dbeafe;border-radius:14px;background:linear-gradient(180deg,#f8fbff 0%,#ffffff 100%);
+  padding:12px 14px;display:grid;gap:10px;
+}
+.pintel-card.compact{padding:10px 12px}
+.pintel-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pintel-top b{font-size:13.5px;color:#0f172a}
+.pintel-link{font-size:12.5px;font-weight:500;color:#2563eb;text-decoration:none}
+.pintel-link:hover{text-decoration:underline}
+.pintel-metrics{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px;
+}
+.pintel-box{
+  padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;
+  display:flex;flex-direction:column;gap:3px;min-width:0;
+}
+.pintel-box.pintel-iph{border-color:#bfdbfe;background:#f8fbff}
+.pintel-box>span,.pintel-metrics>div>span{font-size:11.5px;font-weight:500;color:var(--muted)}
+.pintel-val{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.pintel-val b{font-size:16px;font-weight:700;color:var(--ink)}
+.pintel-box small,.pintel-metrics>div>small{font-size:11.5px;color:var(--muted);line-height:1.35}
+.pintel-acts{
+  border-top:1px solid #e2e8f0;padding-top:10px;display:grid;gap:8px;
+}
+.pintel-advice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.pintel-head{font-size:12.5px;font-weight:600;color:var(--ink)}
+.pintel-btns{gap:8px}
+.pintel-seller{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin:8px 0;padding:8px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--line);
+  font-size:13px;font-variant-numeric:tabular-nums;
+}
+
+/* Раздел «Анализ цен» (#pricing и вкладка в #stock) */
+.pa-wrap{display:grid;gap:10px;min-width:0}
+.pa-table{table-layout:auto !important;min-width:860px}
+.pa-table th,.pa-table td{vertical-align:middle}
+.pa-col-name{min-width:210px}
+.pa-col-cost,.pa-col-sup,.pa-col-our,.pa-col-iph{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pa-col-act{min-width:250px}
+.pa-prod-link{
+  border:0;background:none;padding:0;font:inherit;color:var(--ink);text-align:left;cursor:pointer;
+}
+.pa-prod-link:hover b{color:#2563eb;text-decoration:underline}
+.pa-sup-btn{
+  display:inline-flex;flex-direction:column;align-items:flex-end;gap:1px;
+  border:1px solid transparent;border-radius:8px;background:none;padding:3px 6px;
+  font:inherit;color:inherit;cursor:pointer;text-align:right;font-variant-numeric:tabular-nums;
+}
+.pa-sup-btn:hover{background:#f1f5f9;border-color:#cbd5e1}
+.pa-sup-btn small,.pa-col-our small,.pa-col-iph small{display:block;font-size:11.5px;line-height:1.3}
+.pa-margin.ok,.pa-sup-btn small.ok{color:#047857}
+.pa-margin.warn{color:#b45309}
+.pa-margin.bad{color:#b91c1c}
+.pa-iph-price{font-size:14.5px;color:#0f172a}
+.pa-diff-row{margin-bottom:5px}
+.pa-row-acts{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.pa-row-acts .btn.sm{padding:4px 8px;min-height:30px;font-size:12px;font-variant-numeric:tabular-nums}
+.pa-empty{padding:28px 16px;text-align:center}
+
+/* Карточки анализа цен на телефоне */
+.pa-mcard{
+  border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;
+  display:grid;gap:10px;
+}
+.pa-mcard+.pa-mcard{margin-top:8px}
+.pa-mcard-top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:start}
+.pa-mcard-title{
+  border:0;background:none;padding:0;font:inherit;text-align:left;cursor:pointer;
+  display:flex;flex-direction:column;gap:2px;min-width:0;
+}
+.pa-mcard-title b{font-size:14px;line-height:1.3;color:var(--ink)}
+.pa-mcard-title small{font-size:12px;color:var(--muted)}
+.pa-mcard-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+}
+.pa-mcard-grid>div{
+  padding:8px 10px;border-radius:9px;background:#f8fafc;border:1px solid #eef2f6;
+  display:flex;flex-direction:column;gap:2px;min-width:0;font-variant-numeric:tabular-nums;
+}
+.pa-mcard-grid>div>span{font-size:11px;color:var(--muted)}
+.pa-mcard-grid>div>b{font-size:14px;color:var(--ink)}
+.pa-mcard-grid>div>small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pa-mcard-grid>div>small.ok{color:#047857}
+.pa-mcard-grid>div>small.bad{color:#b91c1c}
+
+/* Улучшенные карточки складов и переключатель разделов в #docs */
+.wh-cards-grid{margin-top:12px}
+.whc-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+.whc-foot{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.whc-foot b{color:var(--ink)}
+.docs-tabbar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  margin:14px 0 10px;
+}
+.docs-tabbar .seg button b{
+  margin-left:4px;padding:1px 6px;border-radius:999px;font-size:11.5px;
+  background:rgba(15,23,42,.07);font-variant-numeric:tabular-nums;
+}
+
+.stock-mode{flex-wrap:wrap;max-width:100%}
+.stock-mode button{white-space:nowrap}
+.pa-wrap .stock-tools-row select{max-width:100%}
+.stock-filter-grid select{min-width:0}
+@media(max-width:560px){
+  .stock-mode button{padding:6px 10px;font-size:12.5px}
+  .wh-nav-pill{padding:6px 10px;font-size:12.5px}
+  .stock-filter-grid{grid-template-columns:minmax(0,1fr)}
+}
+
+.docs-tabbar .seg{flex-wrap:wrap;max-width:100%}
