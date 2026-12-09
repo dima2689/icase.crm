@@ -1102,7 +1102,6 @@ a248e1b670
 a547b36d71
 a88083628e
 aa9050b703
-aac876ca30
 befbe4c99a
 ca749c96ca
 caae13671f
@@ -1115,3 +1114,7 @@ e54af7bd99
 e6d5cd2c1d
 f1c867c377
 f3ac53ed79
+# 0021_unlock_legacy_fence_and_crm_orders: crm_order_save и обновлённый site_order_complete.
+1b8e690011
+4a00b01116
+969b5646d6
