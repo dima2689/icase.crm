@@ -2588,3 +2588,80 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .market-top-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
 .market-top-row .market-intro{flex:1 1 240px;min-width:0}
 .market-top-row #marketRefresh{flex:0 0 auto;min-height:38px;white-space:nowrap}
+
+/* ===== v50: Автоскрытие и выезд бокового меню (#rail) при наведении мыши на ПК ===== */
+.rail-pin{display:none}
+@media (min-width:761px){
+  .rail-pin{
+    margin-left:auto;width:28px;height:28px;min-height:28px !important;padding:0 !important;
+    border-radius:8px;border:1px solid transparent;background:transparent;color:#64748b;
+    display:inline-grid;place-items:center;cursor:pointer;flex-shrink:0;
+    transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+  }
+  .rail-pin svg{width:15px;height:15px}
+  .rail-pin:hover{background:#e2e8f0;color:#0f172a}
+  html[data-rail="pinned"] .rail-pin{background:#eff6ff;border-color:#bfdbfe;color:#2563eb}
+
+  /* Режим автоскрытия на ПК (по умолчанию) */
+  html:not([data-rail="pinned"]) .app,
+  html:not([data-rail="pinned"])[data-workflows] .app{
+    grid-template-columns:minmax(0,1fr) !important;
+  }
+  html:not([data-rail="pinned"]) .top .btn.menu-btn{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:36px;height:36px;min-height:36px !important;padding:0 !important;flex-shrink:0;
+  }
+  html:not([data-rail="pinned"]) #rail.rail,
+  html:not([data-rail="pinned"])[data-ws] .app #rail.rail{
+    position:fixed;inset:0 auto 0 0;width:236px;height:100dvh;z-index:44;
+    padding:14px 0 !important;
+    transform:translateX(calc(-100% + 12px));
+    background-color:transparent !important;
+    border-right:1px solid transparent !important;
+    box-shadow:none !important;
+    transition:transform .18s cubic-bezier(.22,1,.36,1),background-color .15s ease,box-shadow .18s ease,border-color .15s ease;
+  }
+  html:not([data-rail="pinned"]) #rail.rail .brand,
+  html:not([data-rail="pinned"]) #rail.rail #who{
+    margin-inline:12px;
+  }
+  html:not([data-rail="pinned"]) #rail.rail #navlist{
+    padding-inline:0;
+  }
+  html:not([data-rail="pinned"]) #rail.rail .nav{
+    margin-inline:0;
+    border-inline:10px solid transparent;
+    background-clip:padding-box;
+    border-radius:18px;
+    padding:8px 12px;
+  }
+  /* Когда курсор не наведён — меню визуально полностью скрыто, у левого края видна лишь тонкая метка */
+  html:not([data-rail="pinned"]) #rail.rail:not(:hover):not(:has(:focus-visible)):not(:has(select:focus)):not(.open):not(.rail-peek)>*{
+    opacity:0;
+    transition:opacity .12s ease;
+  }
+  html:not([data-rail="pinned"]) #rail.rail::after{
+    content:"";position:absolute;right:4px;top:50%;width:4px;height:48px;
+    transform:translateY(-50%);border-radius:999px;
+    background:rgba(148,163,184,.55);pointer-events:none;
+    transition:opacity .15s ease,background-color .15s ease;
+  }
+  /* При наведении мыши, фокусе или клике — плавно выезжает поверх страницы */
+  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek),
+  html:not([data-rail="pinned"])[data-ws] .app #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek){
+    transform:translateX(0);
+    background-color:#ffffff !important;
+    border-right:1px solid #e2e8f0 !important;
+    box-shadow:0 16px 40px rgba(15,23,42,.14),0 4px 12px rgba(15,23,42,.06) !important;
+  }
+  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)>*{
+    opacity:1;
+    transition:opacity .14s ease;
+  }
+  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)::after{
+    opacity:0;
+  }
+  body.modal-open #rail.rail{
+    pointer-events:none !important;
+  }
+}
