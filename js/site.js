@@ -15,6 +15,8 @@ App.SI_KIND={
   callback:["Обратный звонок","mute"]
 };
 const SRC_LBL={site:"Сайт",store:"Магазин",cms:"CMS",woocommerce:"WooCommerce"};
+const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
+const dayIso=n=>{const d=new Date(Date.now()+n*864e5);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const soSt=o=>{const s=App.SO_ST[o.status]||[o.status,""];return `<span class="pill ${s[1]}">${esc(s[0])}</span>`};
 const siSt=q=>{const s=App.SI_ST[q.status]||[q.status,""];return `<span class="pill ${s[1]}">${esc(s[0])}</span>`};
 const siKind=q=>{const k=App.SI_KIND[q.kind]||[q.kind,"mute"];return `<span class="pill ${k[1]}">${esc(k[0])}</span>`};
@@ -47,15 +49,28 @@ VIEWS.orders={
   render(){
     const u=App.ui,st=App.settings();
     const inqs=S.siteinquiries||[];
-    const ordOpen=S.siteorders.filter(o=>["new","confirmed"].includes(o.status)).length;
-    const tiOpen=inqs.filter(i=>i.kind==="trade_in"&&["new","in_progress"].includes(i.status)).length;
+    const ordOpenList=S.siteorders.filter(o=>["new","confirmed"].includes(o.status));
+    const ordOpen=ordOpenList.length;
+    const ordOpenSum=ordOpenList.reduce((a,o)=>a+num(o.total),0);
+    const ordProbs=ordOpenList.filter(o=>o.problems).length;
+    const paidOpen=ordOpenList.filter(o=>o.paid).length;
+    const tiList=inqs.filter(i=>i.kind==="trade_in"&&["new","in_progress"].includes(i.status));
+    const tiOpen=tiList.length;
+    const tiSum=tiList.reduce((a,i)=>a+num(i.finalEstimate!=null?i.finalEstimate:i.estimate),0);
     const reqOpen=inqs.filter(i=>i.kind!=="trade_in"&&["new","in_progress"].includes(i.status)).length;
     const mode=u.soMode||"orders";
 
-    const modeTabs=`<div class="tabs">
-      <button type="button" class="tab ${mode==="orders"?"on":""}" data-act="soMode" data-id="orders">Заказы${ordOpen?` <b>${ordOpen}</b>`:""}</button>
-      <button type="button" class="tab ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in">Трейд-ин${tiOpen?` <b>${tiOpen}</b>`:""}</button>
-      <button type="button" class="tab ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests">Сервис и предзаказы${reqOpen?` <b>${reqOpen}</b>`:""}</button>
+    const kpiStrip=`<div class="tiles so-kpi">
+      <button type="button" class="tile tlink ${mode==="orders"&&u.soSt==="open"?"on":""}" data-act="soKpi" data-id="orders"><span>Заказы в работе</span><b class="num">${ordOpen}</b><small>${ordProbs?`<span class="badc">внимание: ${ordProbs}</span>`:ordOpenSum?"на "+money(ordOpenSum):"очередь пуста"}</small></button>
+      <button type="button" class="tile tlink" data-act="soKpi" data-id="paid"><span>Оплачены / к выдаче</span><b class="num ${paidOpen?"okc":""}">${paidOpen}</b><small>${paidOpen?"готовы к проведению":"ожидают оплаты"}</small></button>
+      <button type="button" class="tile tlink ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in"><span>Трейд-ин с сайта</span><b class="num">${tiOpen}</b><small>${tiSum?"оценки на "+money(tiSum):"заявки на выкуп"}</small></button>
+      <button type="button" class="tile tlink ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests"><span>Сервис и предзаказы</span><b class="num">${reqOpen}</b><small>${inqs.length?"всего заявок: "+inqs.length:"обращения с сайта"}</small></button>
+    </div>`;
+
+    const modeTabs=kpiStrip+`<div class="tabs">
+      <button type="button" class="tab ${mode==="orders"?"on":""}" data-act="soMode" data-id="orders">Заказы${ordOpen?` <b class="num">${ordOpen}</b>`:""}</button>
+      <button type="button" class="tab ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in">Трейд-ин${tiOpen?` <b class="num">${tiOpen}</b>`:""}</button>
+      <button type="button" class="tab ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests">Сервис и предзаказы${reqOpen?` <b class="num">${reqOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="all_inquiries"?"on":""}" data-act="soMode" data-id="all_inquiries">Все заявки${inqs.length?` (${inqs.length})`:""}</button>
     </div>`;
 
@@ -77,7 +92,7 @@ VIEWS.orders={
           <span class="cav ${i.status==="new"?"":"mute"}">${App.ico(i.kind==="trade_in"?"swap":i.kind==="service"?"pencil":"clock")}</span>
           <span class="cnm"><b>${esc(i.num)} · ${esc(i.title||"Заявка")}</b>
             <span class="cpills">${mode==="trade_in"?"":siKind(i)+" "}${siSt(i)}${srcPill(i.source)}</span>
-            <small>${App.dtt(i.createdAt)} · ${esc(i.name||"Без имени")}${i.phone?" · +7 "+esc(i.phone):""}${sub?" · "+esc(sub):""}</small>
+            <small>${App.dtt(i.createdAt)} · ${esc(i.name||"Без имени")}${i.phone?" · "+esc(fmtPh(i.phone)):""}${sub?" · "+esc(sub):""}</small>
             ${i.managerNote?`<small class="muted">Ответ: ${esc(i.managerNote)}</small>`:""}
           </span>
           <span class="csum">${priceVal!=null?money(priceVal):"—"}${i.finalEstimate!=null&&i.estimate!=null&&i.finalEstimate!==i.estimate?`<br><small class="muted">сайт: ${money(i.estimate)}</small>`:""}</span>
@@ -95,12 +110,13 @@ VIEWS.orders={
     <div class="row-f"><input id="soQ" type="search" placeholder="№ заказа, имя, телефон, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
     <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
         <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
-        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">оплачен</span>':""}${o.tradeIn?' <span class="pill info">Trade-In</span>':""}${srcPill(o.source)}</span><small>${App.dtt(o.createdAt)} · ${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
+        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">оплачен</span>':""}${o.tradeIn?' <span class="pill info">Trade-In</span>':""}${srcPill(o.source)}</span><small>${App.dtt(o.createdAt)}${o.phone?" · "+esc(fmtPh(o.phone)):""}${o.delivery?" · "+esc(o.delivery):""}</small><small>${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
         <span class="csum">${money(o.total)}</span></button>`).join("")||'<div class="empty">Заказов пока нет. Нажмите «+ Оформить заказ» сверху или дождитесь заказа с сайта.</div>'}</section>`;
   }
 };
 
 ACT.soMode=k=>{App.ui.soMode=k;App.render()};
+ACT.soKpi=k=>{App.ui.soMode="orders";App.ui.soSt="open";App.render()};
 ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
@@ -113,7 +129,7 @@ ACT.openSO=id=>{
     const ti=o.tradeIn;
     App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">оплачен на сайте</span>':"")+srcPill(o.source))+`
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
-      <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?"+7 "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</small></div>
+      <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?`<a class="num" href="tel:+7${App.phoneKey(o.phone)}">${esc(fmtPh(o.phone))}</a>`:""}${o.email?" · "+esc(o.email):""}</small></div>
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}${o.promoCode?" · промокод "+esc(o.promoCode):""}${o.bonusUsed?" · бонусы "+money(o.bonusUsed):""}</small></div>
         <div class="tile"><span>Получение</span><b class="mid">${esc(o.delivery||"—")}</b><small>${esc(o.address||"")}</small></div></div>
       ${o.note?`<p class="muted">Комментарий покупателя: ${esc(o.note)}</p>`:""}
@@ -121,7 +137,7 @@ ACT.openSO=id=>{
       <div class="whlist" style="margin-top:12px">${(o.items||[]).map(i=>{const p=i.productId?App.byId("products",i.productId):null;const reserved=(i.from||[]).reduce((a,f)=>a+num(f.qty),0);
         return `<div class="whr"><span class="whr-main" style="cursor:default"><b>${esc(i.name)}</b><small>${p?esc(App.catName(p)):"нет в CRM"}${i.sku?" · "+esc(i.sku):""}${(i.from||[]).length?" · резерв: "+(i.from||[]).map(f=>esc(App.whName(f.wh))+(f.qty>1?" ×"+f.qty:"")).join(", "):""}</small>${i.problem?`<small class="bad">${esc(i.problem)}</small>`:""}</span>
           <span class="whr-q ${reserved<i.qty&&open?"bad":""}">${i.qty} шт</span><span class="whr-p">${money(i.price*i.qty)}</span></div>`}).join("")}</div>
-      ${c||o.extId?`<p style="margin-top:10px">${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button> `:""}${sale?`<button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">Продажа ${esc(sale.num)}</button> `:""}${o.extId?`<small class="muted">ID на сайте: ${esc(o.extId)}</small>`:""}</p>`:""}
+      <div class="row-f wrap" style="margin-top:10px">${o.phone?`<button class="btn sm" data-act="soMsg" data-id="${esc(o.id)}">Написать покупателю</button>`:""}${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`:""}${sale?`<button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">Продажа ${esc(sale.num)}</button>`:""}${o.extId?`<small class="muted">ID на сайте: ${esc(o.extId)}</small>`:""}</div>
       ${open&&can?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="soEdit" data-id="${esc(id)}">Изменить</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}">Провести продажу</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
@@ -143,7 +159,7 @@ ACT.soNew=(cid)=>{
   if(!App.can("sale"))return App.toast("Нет права оформлять заказы");
   const c=typeof cid==="string"&&cid?App.cust(cid):null;
   const pt=App.point(),whs=soWhList(),defWh=(pt&&pt.cashWh&&whs.some(w=>w.id===pt.cashWh)?pt.cashWh:(whs[0]&&whs[0].id))||"";
-  SOF={id:null,num:"",phone:c?c.phone:"",name:c?c.name:"",email:c?c.email||"":"",delivery:"Самовывоз в магазине",whId:defWh,
+  SOF={id:null,num:"",phone:c?fmtPh(c.phone):"",name:c?c.name:"",email:c?c.email||"":"",delivery:"Самовывоз в магазине",whId:defWh,
     address:pt?(pt.address||pt.name||""):"",payment:"При получении",paid:false,note:"",customOpen:false,items:[]};
   drawSOForm();
 };
@@ -329,14 +345,14 @@ ACT.openSI=id=>{
 
     App.redrawModal(App.head(esc(q.num)+" · "+esc(q.title||"Заявка"),siKind(q)+" "+siSt(q)+srcPill(q.source))+`
       <div class="tiles">
-        <div class="tile"><span>Клиент</span><b class="mid">${esc(q.name||"—")}</b><small>${q.phone?"+7 "+esc(q.phone):""}${q.email?" · "+esc(q.email):""}</small></div>
+        <div class="tile"><span>Клиент</span><b class="mid">${esc(q.name||"—")}</b><small>${q.phone?`<a class="num" href="tel:+7${App.phoneKey(q.phone)}">${esc(fmtPh(q.phone))}</a>`:""}${q.email?" · "+esc(q.email):""}</small></div>
         <div class="tile"><span>Предварительно на сайте</span><b>${q.estimate!=null?money(q.estimate):"—"}</b><small>${App.dtt(q.createdAt)}</small></div>
         <div class="tile"><span>Оценка / итог CRM</span><b>${q.finalEstimate!=null?money(q.finalEstimate):"—"}</b><small>${esc(q.extId?"ID: "+q.extId:"")}</small></div>
       </div>
       ${q.note?`<p class="muted" style="margin-top:8px">Комментарий клиента: ${esc(q.note)}</p>`:""}
       ${details.length?`<dl class="kv" style="margin-top:10px">${details.map(([k,lbl])=>`<dt>${esc(lbl)}</dt><dd>${esc(Array.isArray(p[k])?p[k].join(", "):String(p[k]))}</dd>`).join("")}</dl>`:""}
       <div class="row-f" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-        ${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`:""}
+        ${q.phone?`<button class="btn sm" data-act="siMsg" data-id="${esc(q.id)}">Написать клиенту</button>`:""}${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`:""}
         ${ord?`<button class="btn sm" data-act="openSO" data-id="${esc(ord.id)}">Заказ ${esc(ord.num)}</button>`:""}
         ${prod?`<button class="btn sm" data-act="openProduct" data-id="${esc(prod.id)}">Товар: ${esc(prod.name)}</button>`:""}
         ${rep?`<button class="btn sm ok" data-act="openRepair" data-id="${esc(rep.id)}">Ремонт ${esc(rep.num)}</button>`:""}
@@ -475,13 +491,33 @@ ACT.siPreorder=id=>{
         ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","number"))}
         ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","number"))}
         ${App.fld("siPzM","Способ предоплаты",App.sel("siPzM",Object.entries(App.PAY),"card"))}
-        ${App.fld("siPzDue","Ожидаемая дата",App.inp("siPzDue","","date"))}
+        <div class="fld"><label for="siPzDue">Ожидаемая дата</label>${App.inp("siPzDue",dayIso(7),"date")}<div class="qk"><button type="button" class="chip" data-act="siPzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="siPzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="siPzDueQ" data-id="14">2 недели</button></div></div>
+        <div class="fld full">${App.shiftNote()}</div>
       </div>
       <div class="acts"><button class="btn" data-act="openSI" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="siPreorderOk" data-id="${esc(id)}">Создать предзаказ</button></div>`,{wide:true});
     if(!prod&&App.productPicker)App.productPicker("siPzQ","siPzBox",{inStock:false,onPick:p=>{SIPZ.productId=p.id;drawPz()}});
   };
   drawPz();
 };
+ACT.siPzDueQ=n=>{const e=$("#siPzDue");if(e)e.value=dayIso(+n)};
+ACT.soMsg=id=>{
+  const o=App.byId("siteorders",id);if(!o)return;
+  const st=App.settings(),tel=App.phoneKey(o.phone);
+  const txt=`Здравствуйте${o.name?", "+o.name:""}! ${st.shopName||"iCase"}: ваш заказ ${o.num} на сумму ${money(o.total)} ${o.status==="confirmed"?"подтверждён и зарезервирован":"принят в обработку"}. ${o.delivery?"Способ получения: "+o.delivery+". ":""}Ждём вас!`;
+  App.openModal(App.head("Сообщение покупателю · "+esc(o.num))+`${App.fld("somT","Текст сообщения",`<textarea id="somT" rows="4">${esc(txt)}</textarea>`,"full")}
+    <div class="acts"><button class="btn" data-act="openSO" data-id="${esc(id)}">Назад</button><button class="btn" data-act="soMsgCopy">Скопировать</button>
+      ${tel?`<a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a><a class="btn pri" href="sms:+7${tel}?body=${encodeURIComponent(txt)}">SMS</a>`:""}</div>`);
+};
+ACT.soMsgCopy=()=>ACT.copyTxt(App.val("somT"));
+ACT.siMsg=id=>{
+  const q=App.byId("siteinquiries",id);if(!q)return;
+  const st=App.settings(),tel=App.phoneKey(q.phone),est=q.finalEstimate!=null?q.finalEstimate:q.estimate;
+  const txt=`Здравствуйте${q.name?", "+q.name:""}! ${st.shopName||"iCase"}: по вашей заявке ${q.num} (${q.title||"обращение"})${est!=null?" предварительная оценка "+money(est):""}.${q.managerNote?" "+q.managerNote:""} Ждём вас в магазине!`;
+  App.openModal(App.head("Сообщение клиенту · "+esc(q.num))+`${App.fld("simT","Текст сообщения",`<textarea id="simT" rows="4">${esc(txt)}</textarea>`,"full")}
+    <div class="acts"><button class="btn" data-act="openSI" data-id="${esc(id)}">Назад</button><button class="btn" data-act="siMsgCopy">Скопировать</button>
+      ${tel?`<a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a><a class="btn pri" href="sms:+7${tel}?body=${encodeURIComponent(txt)}">SMS</a>`:""}</div>`);
+};
+ACT.siMsgCopy=()=>ACT.copyTxt(App.val("simT"));
 ACT.siPzClear=()=>{SIPZ.productId="";if(SIPZ.inqId)ACT.siPreorder(SIPZ.inqId)};
 ACT.siPreorderOk=(id,btn)=>run(btn,async()=>{
   const q=App.byId("siteinquiries",id);if(!q)return;

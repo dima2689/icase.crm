@@ -5,67 +5,72 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.reports="Отчёты";
 Object.assign(App.ui,{repPeriod:"month",repFrom:"",repTo:"",repPoint:""});
 const reportRange=()=>App.periodRange(App.ui.repPeriod,App.ui.repFrom,App.ui.repTo);
+const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 function bars(rows,fmt=money){const max=Math.max(1,...rows.map(r=>Math.abs(r[1])));
-  return `<div class="hbars">${rows.map(([l,v,sub])=>`<div class="hb"><span class="hb-l">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="hb-t"><i style="width:${Math.max(1,Math.abs(v)/max*100)}%"></i></span><b>${fmt(v)}</b></div>`).join("")||'<div class="empty sm">Нет данных</div>'}</div>`}
+  return `<div class="hbars">${rows.map(([l,v,sub])=>`<div class="hb"><span class="hb-l">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="hb-t"><i style="width:${Math.max(1,Math.abs(v)/max*100)}%"></i></span><b class="num">${fmt(v)}</b></div>`).join("")||'<div class="empty sm">Нет данных</div>'}</div>`}
+ACT.repPerSet=k=>{App.ui.repPeriod=k;App.render()};
 VIEWS.reports={
   actions(){
     const disabled=App.periodError(...reportRange())?" disabled":"";
     return `<button class="btn" data-act="printView"${disabled}>Печать</button>`+(App.can("io")?`<button class="btn" data-act="exportDlg"${disabled}>Экспорт данных</button>`:"");
   },
   render(){
-    const u=App.ui,[from,to]=reportRange(),error=App.periodError(from,to);
+    const u=App.ui,pt=u.repPoint||"",[from,to]=reportRange(),error=App.periodError(from,to);
     const invalid=error?' aria-invalid="true" aria-describedby="repPeriodError"':"";
-    const filters=`<div class="row-f">${App.sel("repPoint",[["","Все точки"],...App.points(true).map(p=>[p.id,p.name])],u.repPoint,'data-filter-sel="repPoint" aria-label="Точка"')}${App.sel("repPeriod",[...App.PERIODS,["custom","Свой период"]],u.repPeriod,'data-filter-sel="repPeriod" aria-label="Период"')}
+    const qPers=[["today","Сегодня"],["week","Неделя"],["month","Этот месяц"],["prev_month","Прошлый месяц"]];
+    const filters=`<div class="anbar">${App.sel("repPoint",[["","Все точки"],...App.points(true).map(p=>[p.id,p.name])],pt,'data-filter-sel="repPoint" aria-label="Точка"')}${App.sel("repPeriod",[...App.PERIODS,["custom","Свой период"]],u.repPeriod,'data-filter-sel="repPeriod" aria-label="Период"')}
+      <div class="chips an-qper">${qPers.filter(([k])=>App.PERIODS.some(x=>x[0]===k)).map(([k,l])=>`<button type="button" class="chip ${u.repPeriod===k?"on":""}" data-act="repPerSet" data-id="${k}">${l}</button>`).join("")}</div>
       ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"'+invalid)+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'+invalid):""}
       ${error?`<span class="hint bad" id="repPeriodError" role="alert">${error}</span>`:`<span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span>`}</div>`;
     if(error)return filters;
-    const st=App.periodStats(from,to,u.repPoint||null),cost=App.can("cost");
+    const st=App.periodStats(from,to,pt||null),cost=App.can("cost");
     const byPoint=App.points(true).map(p=>[p.name,App.periodStats(from,to,p.id).rev]);
-    // по категориям и товарам
     const byCat={},byProd={},bySeller={},byPay={};
     st.sales.forEach(s=>{(s.items||[]).forEach(i=>{const p=App.byId("products",i.productId)||{};const k=i.productId?App.catName(p).split(" / ")[0]:(i.kind==="goods"?"Товары вне каталога":"Услуги");const v=i.qty*i.price-num(i.disc);
       byCat[k]=(byCat[k]||0)+v;const pk=i.name;byProd[pk]=byProd[pk]||{v:0,q:0,pr:0};byProd[pk].v+=v;byProd[pk].q+=i.qty;byProd[pk].pr+=v-num(i.cost)*i.qty});
       bySeller[s.by||""]=(bySeller[s.by||""]||0)+num(s.total);(s.payments||[]).forEach(p=>byPay[p.method]=(byPay[p.method]||0)+num(p.amount))});
-    st.rets.forEach(r=>{const ra=num(r.amount??r.total),orig=r.saleId?(App.byId("sales",r.saleId)||{}):{},sb=r.by||orig.by||"";bySeller[sb]=(bySeller[sb]||0)-ra;if((r.payments||[]).length)r.payments.forEach(p=>byPay[p.method]=(byPay[p.method]||0)-num(p.amount));else if(r.method)byPay[r.method]=(byPay[r.method]||0)-ra;else if((orig.payments||[]).length){const op=orig.payments.reduce((a,p)=>a+num(p.amount),0);orig.payments.forEach(p=>byPay[p.method]=(byPay[p.method]||0)-(op?ra*num(p.amount)/op:0))}else byPay.cash=(byPay.cash||0)-ra;const items=(r.items||[]).length?r.items:(orig.items||[]),hasR=(r.items||[]).length>0,iv=i=>i.price!=null?num(i.qty)*num(i.price)-num(i.disc):num(i.amount),sumI=items.reduce((a,i)=>a+iv(i),0);if(items.length&&sumI>0){const sc=ra/sumI;items.forEach(i=>{const p=App.byId("products",i.productId)||{},k=i.productId?App.catName(p).split(" / ")[0]:(i.kind==="goods"?"Товары вне каталога":"Услуги"),v=iv(i)*sc;byCat[k]=(byCat[k]||0)-v;const pk=i.name;byProd[pk]=byProd[pk]||{v:0,q:0,pr:0};byProd[pk].v-=v;if(hasR)byProd[pk].q-=num(i.qty);byProd[pk].pr-=v-num(i.cost)*num(i.qty)*(hasR?1:sc)})}else if(ra)byCat["Прочее"]=(byCat["Прочее"]||0)-ra});const top=Object.entries(byProd).filter(([,x])=>x.v>0||x.q>0).sort((a,b)=>b[1].v-a[1].v).slice(0,10);
+    st.rets.forEach(r=>{const ra=num(r.amount??r.total),orig=r.saleId?(App.byId("sales",r.saleId)||{}):{},sb=r.by||orig.by||"";bySeller[sb]=(bySeller[sb]||0)-ra;if((r.payments||[]).length)r.payments.forEach(p=>byPay[p.method]=(byPay[p.method]||0)-num(p.amount));else if(r.method)byPay[r.method]=(byPay[r.method]||0)-ra;else if((orig.payments||[]).length){const op=orig.payments.reduce((a,p)=>a+num(p.amount),0);orig.payments.forEach(p=>byPay[p.method]=(byPay[p.method]||0)-(op?ra*num(p.amount)/op:0))}else byPay.cash=(byPay.cash||0)-ra;const items=(r.items||[]).length?r.items:(orig.items||[]),hasR=(r.items||[]).length>0,iv=i=>i.price!=null?num(i.qty)*num(i.price)-num(i.disc):num(i.amount),sumI=items.reduce((a,i)=>a+iv(i),0);if(items.length&&sumI>0){const sc=ra/sumI;items.forEach(i=>{const p=App.byId("products",i.productId)||{},k=i.productId?App.catName(p).split(" / ")[0]:(i.kind==="goods"?"Товары вне каталога":"Услуги"),v=iv(i)*sc;byCat[k]=(byCat[k]||0)-v;const pk=i.name;byProd[pk]=byProd[pk]||{v:0,q:0,pr:0};byProd[pk].v-=v;if(hasR)byProd[pk].q-=num(i.qty);byProd[pk].pr-=v-num(i.cost)*num(i.qty)*(hasR?1:sc)})}else if(ra)byCat["Прочее"]=(byCat["Прочее"]||0)-ra});
+    const top=Object.entries(byProd).filter(([,x])=>x.v>0||x.q>0).sort((a,b)=>b[1].v-a[1].v).slice(0,10);
     const repByMaster={};st.reps.forEach(r=>{const k=r.master||"Без мастера";repByMaster[k]=repByMaster[k]||{v:0,n:0,d:0};repByMaster[k].v+=num(r.finalPrice);repByMaster[k].n++;repByMaster[k].d+=App.days(r.createdAt,r.closedAt)});
     const inP=d=>{const t=new Date(d);return t>=from&&t<to};
-    const accepted=S.repairs.filter(r=>inP(r.createdAt)).length;
-    const whVal=App.whs().map(w=>{let c=0,p=0;S.products.forEach(x=>{const q=App.qtyIn(x,w.id);if(q>0){c+=q*num(x.cost);p+=q*num(x.price)}});return[w.name,c,p]});
-    const shifts=S.shifts.filter(s=>s.status==="closed"&&inP(s.closedAt));
+    const whOnPt=whId=>!pt||(App.byId("warehouses",whId)||{}).pointId===pt;
+    const accepted=S.repairs.filter(r=>inP(r.createdAt)&&(!pt||r.pointId===pt)).length;
+    const whVal=App.whs().filter(w=>!pt||w.pointId===pt).map(w=>{let c=0,p=0;S.products.forEach(x=>{const q=App.qtyIn(x,w.id);if(q>0){c+=q*num(x.cost);p+=q*num(x.price)}});return[w.name,c,p]});
+    const shifts=S.shifts.filter(s=>s.status==="closed"&&inP(s.closedAt)&&(!pt||s.pointId===pt));
     const shortage=shifts.reduce((a,s)=>a+num(s.diff),0);
-    const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at));
+    const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at)&&whOnPt(m.whId));
     const woSum=wo.reduce((a,m)=>{const p=App.byId("products",m.productId);return a+(p?-num(m.qty)*num(p.cost):0)},0);
-    const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt));
+    const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt)&&whOnPt(d.whTo));
     return `${filters}
     <div class="tiles">
-      <div class="tile"><span>Выручка</span><b>${money(st.rev)}</b><small>продажи ${money(st.saleRev)} · ремонт ${money(st.repRev)}</small></div>
-      ${cost?`<div class="tile"><span>Валовая прибыль</span><b>${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small></div>`:""}
-      <div class="tile"><span>Чеков</span><b>${st.count}</b><small>средний ${money(st.avg)}</small></div>
-      <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b>${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
-      <div class="tile"><span>Ремонт</span><b>${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>
-      ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b>${money(woSum)}</b><small>по закупке</small></div>`:""}
+      <div class="tile"><span>Выручка</span><b class="num">${money(st.rev)}</b><small>продажи ${money(st.saleRev)} · ремонт ${money(st.repRev)}</small></div>
+      ${cost?`<div class="tile"><span>Валовая прибыль</span><b class="num">${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small></div>`:""}
+      <div class="tile"><span>Чеков</span><b class="num">${st.count}</b><small>средний ${money(st.avg)}</small></div>
+      <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b class="num">${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
+      <div class="tile"><span>Ремонт</span><b class="num">${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>
+      ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b class="num">${money(woSum)}</b><small>по закупке</small></div>`:""}
     </div>
-    ${!u.repPoint&&byPoint.length>1?`<section class="card"><div class="card-h"><h2>Выручка по точкам</h2></div>${bars(byPoint.sort((a,b)=>b[1]-a[1]))}</section>`:""}
+    ${!pt&&byPoint.length>1?`<section class="card"><div class="card-h"><h2>Выручка по точкам</h2></div>${bars(byPoint.sort((a,b)=>b[1]-a[1]))}</section>`:""}
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Продажи по категориям</h2></div>${bars(Object.entries(byCat).sort((a,b)=>b[1]-a[1]))}</section>
       <section class="card"><div class="card-h"><h2>По способам оплаты</h2><span class="pill">продажи</span></div>${bars(Object.entries(byPay).map(([m,v])=>[App.payLabel(m),v]).sort((a,b)=>b[1]-a[1]))}</section>
     </div>
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Топ товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Шт</th><th class="n">Выручка</th>${cost?'<th class="n">Прибыль</th>':""}</tr></thead><tbody>
-      ${top.map(([n,x])=>`<tr><td>${esc(n)}</td><td class="n">${x.q}</td><td class="n">${money(x.v)}</td>${cost?`<td class="n">${money(x.pr)}</td>`:""}</tr>`).join("")||'<tr><td colspan="4" class="empty">Нет продаж</td></tr>'}</tbody></table></div></section>
+      ${top.map(([n,x])=>`<tr><td>${esc(n)}</td><td class="n num">${x.q}</td><td class="n num">${money(x.v)}</td>${cost?`<td class="n num">${money(x.pr)}</td>`:""}</tr>`).join("")||'<tr><td colspan="4" class="empty">Нет продаж</td></tr>'}</tbody></table></div></section>
       <section class="card"><div class="card-h"><h2>Продавцы</h2></div>${bars(Object.entries(bySeller).map(([id,v])=>[App.nameOf(id),v]).sort((a,b)=>b[1]-a[1]))}</section>
     </div>
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Ремонт по мастерам</h2></div><div class="tbl-wrap"><table><thead><tr><th>Мастер</th><th class="n">Закрыто</th><th class="n">Выручка</th><th class="n">Средний срок</th></tr></thead><tbody>
-      ${Object.entries(repByMaster).map(([m,x])=>`<tr><td>${esc(m)}</td><td class="n">${x.n}</td><td class="n">${money(x.v)}</td><td class="n">${Math.round(x.d/x.n*10)/10} дн.</td></tr>`).join("")||'<tr><td colspan="4" class="empty">Нет закрытых ремонтов</td></tr>'}</tbody></table></div></section>
+      ${Object.entries(repByMaster).map(([m,x])=>`<tr><td>${esc(m)}</td><td class="n num">${x.n}</td><td class="n num">${money(x.v)}</td><td class="n num">${Math.round(x.d/x.n*10)/10} дн.</td></tr>`).join("")||'<tr><td colspan="4" class="empty">Нет закрытых ремонтов</td></tr>'}</tbody></table></div></section>
       <section class="card"><div class="card-h"><h2>Склады сейчас</h2></div><div class="tbl-wrap"><table><thead><tr><th>Склад</th>${cost?'<th class="n">В закупке</th>':""}<th class="n">В рознице</th></tr></thead><tbody>
-      ${whVal.map(([n,c,p])=>`<tr><td>${esc(n)}</td>${cost?`<td class="n">${money(c)}</td>`:""}<td class="n">${money(p)}</td></tr>`).join("")}</tbody></table></div></section>
+      ${whVal.map(([n,c,p])=>`<tr><td>${esc(n)}</td>${cost?`<td class="n num">${money(c)}</td>`:""}<td class="n num">${money(p)}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">Нет складов</td></tr>'}</tbody></table></div></section>
     </div>
     <div class="grid g2">
-      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill ${Math.abs(shortage)>=1?"bad":"ok"}">расхождения ${money(shortage)}</span></div><div class="list-mini">
-      ${App.sortDesc(shifts,"closedAt").slice(0,8).map(s=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.openedAt)}<small>${esc(App.nameOf(s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill ${Math.abs(num(s.diff))<1?"ok":"bad"}">${money(s.diff)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
+      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill num ${Math.abs(shortage)>=1?"bad":"ok"}">расхождения ${money(shortage)}</span></div><div class="list-mini">
+      ${App.sortDesc(shifts,"closedAt").slice(0,8).map(s=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.openedAt)}<small>${esc(App.nameOf(s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill num ${Math.abs(num(s.diff))<1?"ok":"bad"}">${money(s.diff)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
       <section class="card"><div class="card-h"><h2>Инвентаризации</h2></div><div class="list-mini">
-      ${inv.map(d=>{const diff=(d.lines||[]).reduce((a,l)=>a+(num(l.counted)-num(l.expected))*num(l.cost),0);return `<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(d.num)} · ${esc(App.whName(d.whTo))}<small>${App.dt(d.postedAt)} · ${(d.lines||[]).length} ${App.nw((d.lines||[]).length,"позиция","позиции","позиций")}</small></span>${cost?`<span class="pill ${diff<0?"bad":"ok"}">${money(diff)}</span>`:""}</button>`}).join("")||'<div class="empty sm">Не проводились</div>'}</div></section>
+      ${inv.map(d=>{const diff=(d.lines||[]).reduce((a,l)=>a+(num(l.counted)-num(l.expected))*num(l.cost),0);return `<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(d.num)} · ${esc(App.whName(d.whTo))}<small>${App.dt(d.postedAt)} · ${(d.lines||[]).length} ${App.nw((d.lines||[]).length,"позиция","позиции","позиций")}</small></span>${cost?`<span class="pill num ${diff<0?"bad":"ok"}">${money(diff)}</span>`:""}</button>`}).join("")||'<div class="empty sm">Не проводились</div>'}</div></section>
     </div>`;
   }
 };
@@ -75,11 +80,11 @@ const EXPORTS={
   products:["Товары и остатки",()=>{const whs=App.whs();return[["Название","Категория","Бренд","Состояние","Артикул","Штрихкод","IMEI",...(App.can("cost")?["Закупка"]:[]),"Цена",...whs.map(w=>"Остаток: "+w.name),"Всего","Мин. остаток","Сайт","Авито","Архив"],
     ...S.products.map(p=>[p.name,App.catName(p),p.brand,p.condition,p.sku,p.barcode,p.serial,...(App.can("cost")?[num(p.cost)]:[]),num(p.price),...whs.map(w=>App.qtyIn(p,w.id)),App.qtyTotal(p),num(p.minQty),p.onSite?"да":"",p.onAvito?"да":"",p.archived?"да":""])]}],
   customers:["Клиенты",()=>[["Имя","Телефон","Доп. телефон","Email","День рождения","Откуда","Скидка %","Метки","Чёрный список","Заметка","Создан"],
-    ...S.customers.filter(c=>!c.mergedInto).map(c=>[c.name,c.phone,c.phone2,c.email,c.birthday,c.source,num(c.discount),(c.tags||[]).join(", "),c.blacklisted?"да":"",c.note,App.dt(c.createdAt)])]],
+    ...S.customers.filter(c=>!c.mergedInto).map(c=>[c.name,fmtPh(c.phone),fmtPh(c.phone2),c.email,c.birthday,c.source,num(c.discount),(c.tags||[]).join(", "),c.blacklisted?"да":"",c.note,App.dt(c.createdAt)])]],
   sales:["Продажи (построчно)",()=>[["Чек","Дата","Клиент","Телефон","Товар","IMEI","Кол-во","Цена","Скидка строки","Сумма строки",...(App.can("cost")?["Себестоимость"]:[]),"Итог чека","Оплата","Продавец","Статус"],
-    ...App.sortDesc(S.sales).flatMap(s=>{const c=App.cust(s.customerId)||{};return(s.items||[]).map(i=>[s.num,App.dtt(s.createdAt),c.name,c.phone,i.name,i.serial,i.qty,i.price,num(i.disc),i.qty*i.price-num(i.disc),...(App.can("cost")?[num(i.cost)*i.qty]:[]),s.total,App.paysText(s.payments),App.nameOf(s.by),s.status==="returned"?"возврат":s.status==="partial"?"частичный возврат":""])})]],
+    ...App.sortDesc(S.sales).flatMap(s=>{const c=App.cust(s.customerId)||{};return(s.items||[]).map(i=>[s.num,App.dtt(s.createdAt),c.name,fmtPh(c.phone),i.name,i.serial,i.qty,i.price,num(i.disc),i.qty*i.price-num(i.disc),...(App.can("cost")?[num(i.cost)*i.qty]:[]),s.total,App.paysText(s.payments),App.nameOf(s.by),s.status==="returned"?"возврат":s.status==="partial"?"частичный возврат":""])})]],
   repairs:["Ремонты",()=>[["№","Принят","Клиент","Телефон","Устройство","IMEI","Неисправность","Статус","Мастер","Работы","Запчасти","Итог","Закрыт"],
-    ...App.sortDesc(S.repairs).map(r=>{const c=App.cust(r.customerId)||{};return[r.num,App.dtt(r.createdAt),c.name,c.phone,r.device,r.imei,r.problem,(App.RS[r.status]||{}).label,r.master,App.repairWorksSum(r),App.repairPartsSum(r),App.repairTotal(r),App.dtt(r.closedAt)]})]],
+    ...App.sortDesc(S.repairs).map(r=>{const c=App.cust(r.customerId)||{};return[r.num,App.dtt(r.createdAt),c.name,fmtPh(c.phone),r.device,r.imei,r.problem,(App.RS[r.status]||{}).label,r.master,App.repairWorksSum(r),App.repairPartsSum(r),App.repairTotal(r),App.dtt(r.closedAt)]})]],
   movements:["Движение товара",()=>[["Когда","Товар","Операция","Склад","Кол-во","Основание","Комментарий","Сотрудник"],
     ...App.sortDesc(S.movements,"at").map(m=>[App.dtt(m.at),m.productName,App.MOVE[m.type]||m.type,App.whName(m.whId),m.qty,m.ref,m.note,App.nameOf(m.by)])]],
   cashops:["Кассовые операции",()=>[["Когда","Смена","Операция","Способ","Сумма","Основание","Комментарий","Сотрудник"],
@@ -88,7 +93,8 @@ const EXPORTS={
 ACT.exportDlg=pre=>{
   if(!App.can("io"))return App.toast("Экспорт доступен управляющему и владельцу");
   App.openModal(App.head("Экспорт в CSV")+`<p class="muted">Файл откроется в Excel и Google Таблицах (разделитель «;», кодировка UTF-8).</p>
-  <div class="list-mini">${Object.entries(EXPORTS).map(([k,[l]])=>`<button data-act="exportGo" data-id="${k}"><span>${l}<small>${k==="products"?S.products.length:k==="customers"?S.customers.length:k==="sales"?S.sales.length:k==="repairs"?S.repairs.length:k==="movements"?S.movements.length:S.cashops.length} записей</small></span><span class="pill ${pre===k?"dark":""}">Скачать</span></button>`).join("")}</div>`);
+  <div class="list-mini">${Object.entries(EXPORTS).map(([k,[l]])=>`<button data-act="exportGo" data-id="${k}"><span>${l}<small>${k==="products"?S.products.length:k==="customers"?S.customers.length:k==="sales"?S.sales.length:k==="repairs"?S.repairs.length:k==="movements"?S.movements.length:S.cashops.length} записей</small></span><span class="pill ${pre===k?"dark":""}">Скачать</span></button>`).join("")}</div>
+  <div class="acts"><button class="btn" data-act="close">Закрыть</button></div>`);
 };
 ACT.exportGo=async k=>{const [l,fn]=EXPORTS[k];const d=new Date().toISOString().slice(0,10);App.download(`icase-${k}-${d}.csv`,App.toCSV(fn()));await App.api.audit("Экспорт",l,"")};
 
@@ -106,7 +112,7 @@ ACT.importDlg=kind=>{
   <input type="file" id="impFile" accept=".csv,.txt,text/csv" aria-label="Файл CSV для импорта">
   <div id="impMap"></div>`,{wide:true});
   $("#impFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
-    let text=await f.text();if(text.includes("�")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}
+    let text=await f.text();if(text.includes("")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}
     const rows=App.parseCSV(text);if(rows.length<2)return App.toast("В файле нет данных");
     mapStep(kind,rows)});
 };
@@ -118,7 +124,7 @@ function mapStep(kind,rows){
   $("#impMap").innerHTML=`<h3 class="sub-h">Сопоставление колонок · строк: ${rows.length-1}</h3><div class="form">${F.map(f=>App.fld("im_"+f[0],f[1],App.sel("im_"+f[0],[["-1","— не загружать —"],...head.map((h,i)=>[String(i),h||"Колонка "+(i+1)])],String(guess(f))))).join("")}
   ${kind==="products"?App.fld("impWh","Остатки на склад",App.sel("impWh",App.whs().map(w=>[w.id,w.name]),App.cashWh()))+App.fld("impCat","Категория по умолчанию",App.sel("impCat",App.catOpts(),"")):""}</div>
   <div class="tbl-wrap"><table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.slice(1,6).map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-  <div class="acts"><button class="btn pri" data-act="importGo" data-id="${kind}">Загрузить ${rows.length-1} строк</button></div>`;
+  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="importGo" data-id="${kind}">Загрузить ${rows.length-1} строк</button></div>`;
   App.impRows=rows;
 }
 ACT.importGo=async(kind,btn)=>{

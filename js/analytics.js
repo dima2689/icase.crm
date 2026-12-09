@@ -19,6 +19,7 @@ const dTag=(c,p,inv)=>{if(!p)return "";const d=delta(c,p),good=inv?d<0:d>0;retur
 const short=v=>{const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(1).replace(".",",")+" млн":a>=1e4?Math.round(v/1e3)+" тыс":Math.round(v).toLocaleString("ru-RU")};
 const saleVal=s=>num(s.total)+num(s.tradeIn&&s.tradeIn.amount);
 const plural=(n,a,b,c)=>{const x=n%10,y=n%100;return x===1&&y!==11?a:x>=2&&x<=4&&(y<12||y>14)?b:c};
+const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 
 /* ---------- период ---------- */
 const PERS=[["7","7 дней"],["30","30 дней"],["90","90 дней"],["180","Полгода"],["365","Год"],["month","Этот месяц"],["prev","Прошлый месяц"],["all","Всё время"],["custom","Свой период"]];
@@ -169,13 +170,15 @@ VIEWS.analytics={
     const per=hasPeriod(t)?App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"'):"";
     const pt=pts.length>1&&t!=="stock"?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
     const TB=[...TABS,...(App.AN_TABS||[]).map(x=>[x[0],x[1]])];
-    const controls=`<div class="tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
-      ${per||pt?`<div class="anbar">${per}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
+    const qPers=[["7","7 дн."],["30","30 дн."],["month","Этот месяц"],["prev","Прошлый месяц"],["90","90 дн."]];
+    const controls=`<div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
+      ${per||pt?`<div class="anbar">${per}${per?`<div class="chips an-qper">${qPers.map(([k,l])=>`<button type="button" class="chip ${u.anPer===k?"on":""}" data-act="anPerSet" data-id="${k}">${l}</button>`).join("")}</div>`:""}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
     if(error)return controls;
     return controls+`<div class="an" data-nodirty>${S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
   }
 };
 ACT.anTab=k=>{App.ui.anTab=k;App.render()};
+ACT.anPerSet=k=>{App.ui.anPer=k;App.render()};
 function perText([f,t]){return `${f.toLocaleDateString("ru-RU")} — ${new Date(+t-1).toLocaleDateString("ru-RU")}, сравнение с таким же периодом до него`}
 const prevRange=(f,t)=>[new Date(+f-(t-f)),f];
 
@@ -401,7 +404,7 @@ function cust(){
     <section class="card"><div class="card-h"><h2>Сегменты клиентов</h2><span class="muted">по давности, частоте и сумме покупок</span></div>
       <div class="segs">${["Чемпионы","Лояльные","Перспективные","Новые","Под угрозой ухода","Ушедшие","Обычные"].filter(k=>segs[k]).map(k=>`<button class="seg-c" data-act="anSeg" data-id="${esc(k)}"><b>${esc(k)}</b><span>${segs[k].n} ${plural(segs[k].n,"клиент","клиента","клиентов")} · ${money(segs[k].sum)}</span><small>${SEG[k]}</small></button>`).join("")||'<div class="empty">Клиентов с телефоном пока нет</div>'}</div></section>
     <div class="fgrid">
-      <section class="card"><div class="card-h"><h2>Лучшие покупатели за период</h2></div>${hbars(top.map(([id,a])=>{const cc=App.cust(id)||{};return [cc.name||cc.phone||"Клиент",a.sum,`${a.n} ${plural(a.n,"покупка","покупки","покупок")}${cc.phone?" · "+esc(cc.phone):""}`,["openClient",id]]}))}</section>
+      <section class="card"><div class="card-h"><h2>Лучшие покупатели за период</h2></div>${hbars(top.map(([id,a])=>{const cc=App.cust(id)||{};return [cc.name||fmtPh(cc.phone)||"Клиент",a.sum,`${a.n} ${plural(a.n,"покупка","покупки","покупок")}${cc.phone?" · "+esc(fmtPh(cc.phone)):""}`,["openClient",id]]}))}</section>
       <section class="card"><div class="card-h"><h2>Новые клиенты по месяцам</h2></div>${chart({labels:ml,series:[{name:"Новых клиентов",values:mv,kind:"bar"}],w:420,h:200,fmt:v=>String(Math.round(v)),intY:true})}
         <h3 class="sub-h">Откуда клиенты (выручка)</h3>${hbars(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</section>
     </div>`;
@@ -415,10 +418,10 @@ function custStats(){const k=[S.sales,S.returns,S.customers];if(sameRefs(csCache
 const segOf=a=>{const r=(Date.now()-a.last)/DAY;return a.n>=3&&r<=30?"Чемпионы":a.n>=3&&r<=90?"Лояльные":a.n===1&&r<=30?"Новые":a.n===2&&r<=60?"Перспективные":a.n>=2&&r<=180?"Под угрозой ухода":r>180||(a.n===1&&r>90)?"Ушедшие":"Обычные"};
 const segList=k=>Object.entries(custStats()).filter(([,a])=>segOf(a)===k).sort((a,b)=>b[1].sum-a[1].sum);
 ACT.anSeg=k=>{const list=segList(k);
-  App.openModal(App.head(esc(k)+" · "+list.length)+`<div class="flist">${list.slice(0,300).map(([id,a])=>{const c=App.cust(id)||{};return `<button class="frow" data-act="openClient" data-id="${esc(id)}"><span class="fic">${esc((c.name||"?").slice(0,1))}</span><span class="cnm"><b>${esc(c.name||"Клиент")}</b><small>${esc(c.phone||"")} · ${a.n} ${plural(a.n,"покупка","покупки","покупок")} · последняя ${App.dt(new Date(a.last).toISOString())}</small></span><span class="csum">${money(a.sum)}</span></button>`}).join("")}</div>
+  App.openModal(App.head(esc(k)+" · "+list.length)+`<div class="flist">${list.slice(0,300).map(([id,a])=>{const c=App.cust(id)||{};return `<button class="frow" data-act="openClient" data-id="${esc(id)}"><span class="fic">${esc((c.name||"?").slice(0,1))}</span><span class="cnm"><b>${esc(c.name||"Клиент")}</b><small>${esc(fmtPh(c.phone))} · ${a.n} ${plural(a.n,"покупка","покупки","покупок")} · последняя ${App.dt(new Date(a.last).toISOString())}</small></span><span class="csum">${money(a.sum)}</span></button>`}).join("")}</div>
     ${list.length>300?`<p class="muted">Показаны первые 300 из ${list.length} — полный список в файле.</p>`:""}
     <div class="acts"><button class="btn" data-act="anSegCsv" data-id="${esc(k)}">Скачать список с телефонами</button></div>`,{wide:true})};
-ACT.anSegCsv=k=>{const rows=[["Имя","Телефон","Покупок","Сумма","Последняя покупка","Сегмент"],...segList(k).map(([id,a])=>{const c=App.cust(id)||{};return [c.name,c.phone,a.n,Math.round(a.sum),new Date(a.last).toLocaleDateString("ru-RU"),k]})];
+ACT.anSegCsv=k=>{const rows=[["Имя","Телефон","Покупок","Сумма","Последняя покупка","Сегмент"],...segList(k).map(([id,a])=>{const c=App.cust(id)||{};return [c.name,fmtPh(c.phone),a.n,Math.round(a.sum),new Date(a.last).toLocaleDateString("ru-RU"),k]})];
   App.download(`icase-clients-${k}.csv`,App.toCSV(rows));App.api.audit("Экспорт","Клиенты: "+k,rows.length-1+" шт")};
 
 /* --- время --- */
