@@ -4,23 +4,24 @@
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.print="Печать";
 const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"null");localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
-Object.assign(App.ui,{tagSel:null,tagGuide:[],printTab:"tags",tagQ:"",tagTpl:LS("icase_tagtpl")||"dev70",tagQueue:LS("icase_tagq")||[],tagPick:new Set(),tagEdit:null,docEdit:null,docPrev:"a4"});
+Object.assign(App.ui,{tagSel:null,tagGuide:[],printTab:"tags",tagQ:"",tagTpl:LS("icase_tagtpl")||"dev70",tagQueue:LS("icase_tagq")||[],tagPick:new Set(),tagEdit:null,docFormType:"receipt",docEdit:null,docEditType:null,docPrev:"a4",docPrevBlank:false,docFocusField:null});
 const saveQueue=()=>LS("icase_tagq",App.ui.tagQueue);
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const canTpl=()=>App.can("price")||App.can("settings");
 
-const TABS=()=>[["tags","Ценники",true],["tagtpl","Шаблоны ценников",canTpl()],["receipt","Товарный чек",App.can("settings")]].filter(t=>t[2]);
+const TABS=()=>[["tags","Ценники",true],["tagtpl","Шаблоны ценников",canTpl()],["doctpl","Шаблоны документов",canTpl()]].filter(t=>t[2]);
 VIEWS.print={
   ownSearch:true,
   render(){
+    if(App.ui.printTab==="receipt")App.ui.printTab="doctpl";
     if(!TABS().some(t=>t[0]===App.ui.printTab))App.ui.printTab="tags";
     const t=App.ui.printTab;
     return `<div class="tabs">${TABS().map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="printTab" data-id="${k}">${l}</button>`).join("")}</div>
-    <div data-nodirty>${{tags,tagtpl,receipt}[t]()}</div>`;
+    <div data-nodirty>${{tags,tagtpl,doctpl}[t]()}</div>`;
   },
   after(){updatePreview()}
 };
-ACT.printTab=k=>{App.ui.printTab=k;if(App.ui.view!=="print")location.hash="print";else App.render()};
+ACT.printTab=k=>{App.ui.printTab=k==="receipt"?"doctpl":k;if(App.ui.view!=="print")location.hash="print";else App.render()};
 
 /* ---------- очередь ценников ---------- */
 const queueItems=()=>App.ui.tagQueue.map(q=>({q,p:App.byId("products",q.id)})).filter(x=>x.p);
@@ -290,7 +291,7 @@ document.addEventListener("keydown",e=>{
   else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();ACT.tbHide()}
   else if(e.key==="Escape"){App.ui.tagSel=null;drawEd()}
 });
-window.addEventListener("resize",()=>{if(App.ui.view!=="print")return;if(App.ui.printTab==="tagtpl")drawCanvas();if(App.ui.printTab==="receipt")fitReceipt()});
+window.addEventListener("resize",()=>{if(App.ui.view!=="print")return;if(App.ui.printTab==="tagtpl")drawCanvas();if(App.ui.printTab==="doctpl"||App.ui.printTab==="receipt")fitReceipt()});
 /* логотип: уменьшаем до 600 px, чтобы шаблон оставался лёгким */
 document.addEventListener("change",e=>{const t=e.target;if(t.id!=="tcLogo"||!t.files||!t.files[0])return;
   const file=t.files[0];if(file.size>5e6){App.toast("Файл больше 5 МБ");return}
@@ -319,40 +320,193 @@ ACT.tagTplDel=(_,btn)=>run(btn,async()=>{const id=tagDraft().id;if(!confirm("У�
   await saveTagTemplates(custom().filter(x=>x.id!==id));App.ui.tagEdit=null;if(App.ui.tagTpl===id){App.ui.tagTpl="dev70";LS("icase_tagtpl","dev70")}App.render();App.toast("Шаблон удалён")});
 ACT.tagTplUse=()=>{const t=tagDraft(),error=sizeError(t);if(error)return App.toast(error);App.ui.tagTpl=t.id;LS("icase_tagtpl",t.id);App.ui.printTab="tags";App.render()};
 
-/* ---------- редактор товарного чека ---------- */
-function docDraft(){if(!App.ui.docEdit)App.ui.docEdit=App.docCfg();return App.ui.docEdit}
-function receipt(){
-  const d=docDraft();
-  const ck=(k,l)=>`<label class="chk"><input type="checkbox" data-dcfg="${k}" ${d[k]?"checked":""}> ${l}</label>`;
-  const tx=(k,l,ph="")=>App.fld("dc_"+k,l,`<input id="dc_${k}" type="text" value="${esc(d[k]||"")}" data-dcfg="${k}" placeholder="${esc(ph)}">`,"full");
-  return `<div class="pgrid pset">
-  <section class="card"><div class="card-h"><h2>Товарный чек</h2></div>
-    <div class="tsec"><h3 class="sub">Шаблон</h3><div class="tplpick">${App.DOC_TEMPLATES.map(([k,l])=>`<button class="tplbtn ${d.template===k?"on":""}" data-act="docTpl" data-id="${k}"><span class="tpl-${k}"></span>${l}</button>`).join("")}</div></div>
-    <div class="tsec"><h3 class="sub">Тексты</h3><div class="form">
-      ${tx("title","Заголовок","Товарный чек")}
-      ${App.fld("dc_ackText","Отметка покупателя",`<textarea id="dc_ackText" rows="3" data-dcfg="ackText">${esc(d.ackText||"")}</textarea>`,"full")}
-      ${tx("thanks","Надпись внизу","Спасибо за покупку!")}
-      ${tx("legal1","Юридическая строка 1")}${tx("legal2","Юридическая строка 2")}
-    </div></div>
-    <div class="tsec"><h3 class="sub">Вид</h3><div class="form">
-      ${App.fld("dc_scale","Размер текста: <b id=\"dcScaleV\">"+num(d.scale)+"%</b>",`<input id="dc_scale" type="range" min="85" max="115" step="5" value="${num(d.scale)||100}" data-dcfg="scale">`,"full")}
-      <div class="fld full"><label>Что печатать</label><div class="chips">
-        ${ck("showPoint","Название точки")}${ck("showStaff","Имя продавца")}${ck("chips","Память, цвет, гарантия")}${ck("tradein","Блок trade-in")}
-        ${ck("words","Сумма прописью")}${ck("ack","Отметка покупателя")}${ck("legal","Юридические строки")}${ck("qrSite","QR на сайт")}${ck("qrReview","QR на отзывы")}</div></div>
-    </div>
-    <p class="szhint">Реквизиты ИП, адрес и ссылки для QR-кодов — в «Настройки → Магазин». QR без ссылки не печатается.</p></div>
-    <div class="acts"><button class="btn" data-act="docReset">Стандартные настройки</button><button class="btn pri" data-act="receiptTemplateSave">Сохранить</button></div>
-  </section>
-  <section class="card"><div class="card-h"><h2>Предпросмотр</h2><div class="seg"><button class="${App.ui.docPrev==="a4"?"on":""}" data-act="docPrev" data-id="a4">A4</button><button class="${App.ui.docPrev==="80"?"on":""}" data-act="docPrev" data-id="80">80 мм</button></div></div>
-    <div class="tsec"><div class="prevbox doc ${App.ui.docPrev==="80"?"tape":""}"><iframe id="docPrev" title="Предпросмотр товарного чека"></iframe></div>
-    <p class="szhint">${S.sales.length?"Показана последняя продажа":"Продаж ещё нет — показан пример"}.</p></div></section></div>`;
+/* ---------- студия гибкой настройки всех 8 шаблонов документов ---------- */
+function curDocType(){
+  const forms=App.DOC_FORMS||{};
+  if(!App.ui.docFormType||!forms[App.ui.docFormType])App.ui.docFormType="receipt";
+  return App.ui.docFormType;
 }
+function docDraft(){
+  const t=curDocType();
+  if(!App.ui.docEdit||App.ui.docEditType!==t){
+    App.ui.docEdit=App.formCfg?App.formCfg(t):App.docCfg();
+    App.ui.docEditType=t;
+  }
+  return App.ui.docEdit;
+}
+function doctpl(){
+  const forms=App.DOC_FORMS||{};
+  const type=curDocType();
+  const meta=forms[type]||{id:"receipt",name:"Товарный чек",allow80:true,fields:[],toggles:[]};
+  const d=docDraft();
+  if(!meta.allow80&&App.ui.docPrev==="80")App.ui.docPrev="a4";
+  const canSave=App.can("settings");
+  const vNames=App.DOC_VARIANT_NAMES||{brand:["Фирменный",""],classic:["Классический",""],minimal:["Минимал",""]};
+  const macros=App.DOC_MACROS_FOR?App.DOC_MACROS_FOR(type):[];
+
+  const typeCards=Object.values(forms).map(f=>{
+    const fc=f.id===type?d:(App.formCfg?App.formCfg(f.id):{template:"brand",copies:1});
+    const vLbl=(vNames[fc.template]||vNames.brand)[0];
+    const cp=Number(fc.copies)===2?" · 2 экз.":"";
+    return `<button type="button" class="doc-type-btn ${f.id===type?"on":""}" data-act="docFormPick" data-id="${esc(f.id)}">
+      <b>${esc(f.short||f.name)}</b>
+      <small>${esc(vLbl)}${cp}</small>
+    </button>`;
+  }).join("");
+
+  const renderField=([k,label,kind,ph])=>{
+    const val=d[k]==null?"":d[k];
+    if(kind==="area"){
+      return App.fld("dc_"+k,label,`<textarea id="dc_${k}" rows="3" data-dcfg="${esc(k)}" placeholder="${esc(ph||"")}" ${canSave?"":"readonly"}>${esc(val)}</textarea>`,"full");
+    }
+    if(kind==="number"){
+      return App.fld("dc_"+k,label,`<input id="dc_${k}" type="number" min="0" max="365" value="${esc(val)}" data-dcfg="${esc(k)}" ${canSave?"":"readonly"}>`,"full");
+    }
+    return App.fld("dc_"+k,label,`<textarea id="dc_${k}" rows="2" class="ta-compact" data-dcfg="${esc(k)}" placeholder="${esc(ph||"")}" ${canSave?"":"readonly"}>${esc(val)}</textarea>`,"full");
+  };
+
+  const ck=([k,l])=>`<label class="chk"><input type="checkbox" data-dcfg="${esc(k)}" ${d[k]?"checked":""} ${canSave?"":"disabled"}><span>${esc(l)}</span></label>`;
+
+  return `<section class="card doc-picker-card">
+    <div class="card-h">
+      <div><h2>Выберите документ для настройки</h2><small class="muted">8 документов · у каждого 3 вида оформления (Фирменный, Классический, Минимал), гибкие тексты и печать 1 или 2 экз. на A4</small></div>
+      <div class="row-f wrap">
+        ${meta.sectionHref?`<a class="btn sm" href="${esc(meta.sectionHref)}">Перейти в раздел →</a>`:""}
+        <button type="button" class="btn sm" data-act="printBlankForm" data-id="${esc(type)}">Пустой бланк</button>
+      </div>
+    </div>
+    <div class="doc-type-grid" role="tablist" aria-label="Типы документов">${typeCards}</div>
+  </section>
+
+  <div class="pgrid pset">
+    <section class="card">
+      <div class="card-h">
+        <h2>${esc(meta.name)}</h2>
+        <span class="pill">${esc(meta.group||"Документ")}</span>
+      </div>
+
+      <div class="tsec">
+        <h3 class="sub">1. Вид и вариант оформления (3 стиля)</h3>
+        <div class="tplpick doc-var-pick">
+          ${App.DOC_TEMPLATES.map(([k,l])=>`<button type="button" class="tplbtn ${d.template===k?"on":""}" data-act="docTpl" data-id="${k}">
+            <span class="tpl-${k}"></span>
+            <b>${esc(l)}</b>
+            <small class="tpl-desc">${esc((vNames[k]||[])[1]||"")}</small>
+          </button>`).join("")}
+        </div>
+        <div class="form" style="margin-top:10px">
+          <div class="fld">
+            <label>Экземпляров на листе A4</label>
+            <div class="seg">
+              <button type="button" class="${Number(d.copies)!==2?"on":""}" data-act="docCopies" data-id="1">1 экз. на A4</button>
+              <button type="button" class="${Number(d.copies)===2?"on":""}" data-act="docCopies" data-id="2">2 экз. ✂</button>
+            </div>
+          </div>
+          ${App.fld("dc_scale",'Масштаб текста: <b id="dcScaleV">'+(num(d.scale)||100)+"%</b>",`<input id="dc_scale" type="range" min="85" max="115" step="5" value="${num(d.scale)||100}" data-dcfg="scale" ${canSave?"":"disabled"}>`)}
+        </div>
+      </div>
+
+      <div class="tsec">
+        <h3 class="sub">2. Заголовок, условия, пункты и подписи</h3>
+        ${macros.length&&canSave?`<div class="macro-bar"><span class="muted">Вставить переменную в текст:</span><div class="macro-chips">${macros.map(([m,lbl])=>`<button type="button" class="chip sm" data-act="docMacro" data-id="${esc(m)}" title="${esc(lbl)}"><code>${esc(m)}</code> ${esc(lbl)}</button>`).join("")}</div></div>`:""}
+        <div class="form">${(meta.fields||[]).map(renderField).join("")}</div>
+      </div>
+
+      <div class="tsec">
+        <h3 class="sub">3. Блоки и поля документа</h3>
+        <div class="chips doc-toggles">${(meta.toggles||[]).map(ck).join("")}</div>
+        <p class="szhint">Реквизиты ИП/ООО, ИНН, адрес и ссылки для QR-кодов подставляются из «Настройки → Магазин» и карточки точки. При печати любого документа вариант («Фирменный», «Классический», «Минимал») также можно переключить прямо в окне предпросмотра.</p>
+      </div>
+
+      <div class="acts">
+        <button type="button" class="btn" data-act="docPrintSample">Печать образца</button>
+        <button type="button" class="btn" data-act="printBlankForm" data-id="${esc(type)}">Пустой бланк</button>
+        ${canSave?`<button type="button" class="btn" data-act="docReset">Сбросить шаблон</button><button type="button" class="btn pri" data-act="docTemplateSave">Сохранить шаблон</button>`:`<span class="muted">Сохранение шаблона доступно управляющему и владельцу</span>`}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <h2>Живой предпросмотр</h2>
+        <div class="row-f wrap">
+          <div class="seg" role="group" aria-label="Данные предпросмотра">
+            <button type="button" class="${!App.ui.docPrevBlank?"on":""}" data-act="docPrevMode" data-id="sample">С данными</button>
+            <button type="button" class="${App.ui.docPrevBlank?"on":""}" data-act="docPrevMode" data-id="blank">Бланк</button>
+          </div>
+          ${meta.allow80?`<div class="seg" role="group" aria-label="Формат бумаги"><button type="button" class="${App.ui.docPrev==="a4"?"on":""}" data-act="docPrev" data-id="a4">A4</button><button type="button" class="${App.ui.docPrev==="80"?"on":""}" data-act="docPrev" data-id="80">80 мм</button></div>`:""}
+        </div>
+      </div>
+      <div class="tsec">
+        <div class="prevbox doc ${meta.allow80&&App.ui.docPrev==="80"?"tape":""}">
+          <iframe id="docPrev" title="Предпросмотр шаблона документа"></iframe>
+        </div>
+        <p class="szhint">${App.ui.docPrevBlank?"Показан пустой бланк для ручного заполнения":"Показан образец документа на реальных или демонстрационных данных CRM"} · стиль «${esc((vNames[d.template]||vNames.brand)[0])}»${Number(d.copies)===2&&!(meta.allow80&&App.ui.docPrev==="80")?" · 2 экз. на листе A4":""}.</p>
+      </div>
+    </section>
+  </div>`;
+}
+
+ACT.docFormPick=type=>{
+  if(!App.DOC_FORMS||!App.DOC_FORMS[type])return;
+  App.ui.docFormType=type;
+  App.ui.docEdit=null;
+  App.ui.docEditType=null;
+  App.ui.docFocusField=null;
+  if(!App.DOC_FORMS[type].allow80)App.ui.docPrev="a4";
+  App.render();
+};
 ACT.docTpl=k=>{docDraft().template=k;App.render()};
+ACT.docCopies=n=>{docDraft().copies=Number(n)===2?2:1;App.render()};
 ACT.docPrev=k=>{App.ui.docPrev=k;App.render()};
-ACT.docReset=()=>{App.ui.docEdit=Object.assign({},App.DOC_DEFAULT,{ackText:App.DEFAULTS.receiptAck,thanks:App.DEFAULTS.receiptFooter});App.render()};
-ACT.receiptTemplateSave=(_,btn)=>run(btn,async()=>{const d=Object.assign({},docDraft());const ack=d.ackText,thanks=d.thanks;delete d.ackText;delete d.thanks;
-  await App.api.update("settings",1,{doc_config:d,receipt_ack:ack||App.DEFAULTS.receiptAck,receipt_footer:thanks||null});
-  await App.api.audit("Шаблон товарного чека изменён","","");await App.reload(["settings"]);App.ui.docEdit=null;App.render();App.toast("Шаблон чека сохранён")});
+ACT.docPrevMode=m=>{App.ui.docPrevBlank=(m==="blank");App.render()};
+ACT.docPrintSample=()=>{
+  const type=curDocType(),d=Object.assign({},docDraft());
+  const ent=App.demoDocEntity?App.demoDocEntity(type,App.ui.docPrevBlank):App.demoSale();
+  const allow80=type==="receipt";
+  const initVar=(allow80&&App.ui.docPrev==="80")?"80":(d.template||"brand");
+  const initCp=Number(d.copies)===2?2:1;
+  const renderFn=(v,cp)=>v==="80"?App.receipt80(ent,d):App.renderDocForm(type,ent,Object.assign({},d,{template:v,copies:cp}));
+  App.printHtml(renderFn(initVar,initCp),{docType:type,renderFn,initVariant:initVar,initCopies:initCp,allow80,printLabel:"Печать образца"});
+};
+ACT.docMacro=macro=>{
+  const type=curDocType(),meta=(App.DOC_FORMS||{})[type];if(!meta)return;
+  const d=docDraft();
+  const fallback=((meta.fields||[]).find(f=>f[2]==="area")||(meta.fields||[])[0]||[])[0];
+  const key=(App.ui.docFocusField&&(meta.fields||[]).some(f=>f[0]===App.ui.docFocusField))?App.ui.docFocusField:fallback;
+  if(!key)return;
+  const el=document.getElementById("dc_"+key);
+  if(el&&!el.readOnly){
+    const s=el.selectionStart!=null?el.selectionStart:el.value.length;
+    const e=el.selectionEnd!=null?el.selectionEnd:el.value.length;
+    el.value=el.value.slice(0,s)+macro+el.value.slice(e);
+    d[key]=el.value;
+    el.focus();
+    const pos=s+macro.length;
+    try{el.setSelectionRange(pos,pos)}catch(err){}
+    previewSoon();
+  }
+};
+ACT.docReset=()=>{
+  const type=curDocType(),meta=(App.DOC_FORMS||{})[type];
+  App.ui.docEdit=meta?meta.defaults():Object.assign({},App.DOC_DEFAULT,{ackText:App.DEFAULTS.receiptAck,thanks:App.DEFAULTS.receiptFooter});
+  App.ui.docEditType=type;
+  App.render();
+  App.toast("Подставлены стандартные настройки — нажмите «Сохранить шаблон», чтобы закрепить");
+};
+ACT.docTemplateSave=(_,btn)=>run(btn,async()=>{
+  if(!App.can("settings"))return App.toast("Сохранять шаблоны может управляющий или владелец");
+  const type=curDocType(),meta=(App.DOC_FORMS||{})[type];
+  await App.saveDocFormCfg(type,docDraft());
+  App.ui.docEdit=null;App.ui.docEditType=null;
+  App.render();
+  App.toast(`Шаблон «${meta?meta.name:"Документ"}» сохранён`);
+});
+ACT.receiptTemplateSave=ACT.docTemplateSave;
+
+document.addEventListener("focusin",e=>{
+  const t=e.target;
+  if(t&&t.dataset&&t.dataset.dcfg&&(t.tagName==="TEXTAREA"||t.type==="text"))App.ui.docFocusField=t.dataset.dcfg;
+});
 
 /* ---------- живые изменения без перерисовки ---------- */
 document.addEventListener("input",e=>{const t=e.target;
@@ -371,7 +525,7 @@ document.addEventListener("input",e=>{const t=e.target;
     App.render();return}
   if(t.dataset.tbn){const b=selB();if(!b)return;const v=num(t.value);if(!(v>0)&&t.dataset.tbn!=="x"&&t.dataset.tbn!=="y")return;b[t.dataset.tbn]=v;if(t.dataset.tbn!=="fs")b.m=1;clampB(b,tagDraft());drawCanvas();return}
   if(t.dataset.tbcolor){const a=t.dataset.tbcolor;if(a==="tagBg")tagDraft().bg=t.value;else{const b=selB();if(!b)return;b[a==="tbC"?"c":"bg"]=t.value}drawCanvas();return}
-  if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
+  if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"||t.type==="number"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
   if(t.dataset&&t.dataset.tagcopy!=null){t.value=copyCount(t.value);return}
@@ -389,7 +543,15 @@ function fitReceipt(){
 }
 function updatePreview(){
   if(App.ui.view!=="print")return;
-  if(App.ui.printTab==="receipt"){const s=App.demoSale(),d=docDraft();setFrame("docPrev",App.ui.docPrev==="80"?App.receipt80(s,d):App.receiptA4(s,d));fitReceipt()}
+  if(App.ui.printTab==="doctpl"||App.ui.printTab==="receipt"){
+    const type=curDocType(),d=docDraft();
+    const ent=App.demoDocEntity?App.demoDocEntity(type,App.ui.docPrevBlank):App.demoSale();
+    const html=(type==="receipt"&&App.ui.docPrev==="80")
+      ?App.receipt80(ent,d)
+      :(App.renderDocForm?App.renderDocForm(type,ent,d):App.receiptA4(ent,d));
+    setFrame("docPrev",html);
+    fitReceipt();
+  }
   else if(App.ui.printTab==="tagtpl")drawEd();
   else if(App.ui.printTab==="tags"){
     const list=printList().slice(0,8).map(x=>({p:x.p,copies:1})),t=App.tagTemplate(App.ui.tagTpl);

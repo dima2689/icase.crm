@@ -51,7 +51,7 @@ function repKpiHtml(base,cur){
 }
 VIEWS.repairs={
   ownSearch:true,
-  actions:()=>App.can("repair")?'<button class="btn pri" data-act="newRepair">+ Принять в ремонт</button>':"",
+  actions:()=>(App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="repair_order">Шаблоны бланков</button>':'<button class="btn" data-act="printBlankForm" data-id="repair_intake">Пустой бланк</button>')+(App.can("repair")?'<button class="btn pri" data-act="newRepair">+ Принять в ремонт</button>':""),
   render(){
     const u=App.ui,q=u.repQ.trim().toLowerCase(),qk=App.phoneKey(u.repQ),pt=App.can("allPoints")?null:(App.point()||{}).id;
     const base=S.repairs.filter(r=>{
@@ -262,7 +262,7 @@ ACT.openRepair=id=>{
         ${canEdit?`<div class="row-f addrow"><input id="reNote" placeholder="Заметка: позвонили клиенту, согласовал замену…" aria-label="Заметка в историю"><button class="btn sm" data-act="repNote" aria-label="Добавить заметку" data-id="${r.id}">Добавить</button></div>`:""}
         <div class="rhst">${histRows(r)}</div></details>
       <div class="acts racts">
-        ${nb(r.id,"repReceipt","Квитанция")}${nb(r.id,"repLabel","Наклейка")}${r.status==="done"?nb(r.id,"repAct","Акт выдачи"):""}
+        ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${nb(r.id,"repAct","Акт работ")}${nb(r.id,"repLabel","Наклейка")}
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);
@@ -428,6 +428,7 @@ function doc(r,kind){
     p{font-size:9.5pt;margin:6px 0}.sg{display:flex;justify-content:space-between;margin-top:26px}.cut{border-top:1px dashed #999;margin:18px 0;position:relative}`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(r.num)}</title><style>${css}</style></head><body>${body}${kind==="act"?"":`<div class="cut"></div>${body}`}</body></html>`;
 }
-ACT.repReceipt=id=>{const r=App.byId("repairs",id);if(r)App.printHtml(doc(r,"receipt"))};
-ACT.repAct=id=>{const r=App.byId("repairs",id);if(r)App.printHtml(doc(r,"act"))};
+ACT.repReceipt=id=>{const r=App.byId("repairs",id);if(!r)return;if(App.printDocForm)App.printDocForm("repair_order",r);else App.printHtml(doc(r,"receipt"))};
+ACT.repIntakeAct=id=>{const r=App.byId("repairs",id);if(!r)return;if(App.printDocForm)App.printDocForm("repair_intake",r);else App.printHtml(doc(r,"receipt"))};
+ACT.repAct=id=>{const r=App.byId("repairs",id);if(!r)return;if(App.printDocForm)App.printDocForm("repair_works",r);else App.printHtml(doc(r,"act"))};
 })();

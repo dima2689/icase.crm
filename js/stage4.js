@@ -80,7 +80,7 @@ ACT.dealsList=()=>{const list=S.deals.slice().sort((a,b)=>String(b.createdAt).lo
   App.openModal(App.head("Выкуп и комиссия")+`<div class="tiles"><div class="tile"><span>На комиссии сейчас</span><b>${onc.length}</b><small>выплатим при продаже ${money(onc.reduce((a,d)=>a+d.amount,0))}</small></div><div class="tile"><span>Продано — надо выплатить</span><b class="${pay.length?"badc":""}">${money(pay.reduce((a,d)=>a+d.amount,0))}</b><small>${pay.length} клиентам</small></div></div>
     <div class="flist">${list.map(d=>{const c=App.cust(d.customerId)||{};return `<button class="frow" data-act="dealOpen" data-id="${d.id}"><span class="fic">${App.ico(d.kind==="buyout"?"cash":"file")}</span>
       <span class="cnm"><b>${esc(d.num)} · ${esc(d.device)} ${dPill(d)}</b><small>${d.kind==="buyout"?"выкуп":"комиссия"} · ${esc(c.name||"")} · ${App.dt(d.createdAt)}${d.imei?" · "+esc(d.imei):""}</small></span><span class="csum">${money(d.amount)}</span></button>`}).join("")||'<div class="empty">Сделок пока нет</div>'}</div>
-    <div class="acts"><button class="btn pri" data-act="dealNew">+ Выкуп или комиссия</button></div>`,{wide:true})};
+    <div class="acts"><button class="btn" data-act="printBlankForm" data-id="buyout">Бланк выкупа</button><button class="btn" data-act="printBlankForm" data-id="commission">Бланк комиссии</button>${App.can("settings")?`<button class="btn" data-act="openDocTpl" data-id="buyout">Шаблоны договоров</button>`:""}<button class="btn pri" data-act="dealNew">+ Выкуп или комиссия</button></div>`,{wide:true})};
 ACT.dealOpen=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const c=App.cust(d.customerId)||{},u=d.unitId?App.byId("units",d.unitId):null,sale=d.saleId?App.byId("sales",d.saleId):null,debt=d.debtId?S.debts.find(x=>x.id===d.debtId):null;
   const sp=sale&&u?(sale.items||[]).find(i=>i.unitId===u.id):null,sold=sp?num(sp.price)-num(sp.disc):0;
   App.openModal(App.head(`${esc(d.num)} · ${d.kind==="buyout"?"выкуп":"комиссия"}`,dPill(d))+`
@@ -90,7 +90,7 @@ ACT.dealOpen=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const c=App.cu
       ${sale?`<div><span>Продан</span><b><a href="#" data-act="openSale" data-id="${sale.id}">${esc(sale.num)}</a> за ${money(sold)}${App.can("cost")?" · магазину "+money(sold-d.amount):""}</b></div>`:""}
       ${debt?`<div><span>Выплата клиенту</span><b><a href="#" data-act="debtOpen" data-id="${debt.id}">${esc(debt.num)}</a> · ${debt.status==="closed"?"выплачено":"осталось "+money(App.debtLeft?App.debtLeft(debt):debt.amount)}</b></div>`:""}
       ${d.note?`<div><span>Комментарий</span><b>${esc(d.note)}</b></div>`:""}<div><span>Оформил</span><b>${esc(App.nameOf(d.by))} · ${App.dtt(d.createdAt)}</b></div></div>
-    <div class="acts"><button class="btn" data-act="dealPrint" data-id="${d.id}">Договор</button>${d.status==="sold"||d.status==="paid"?`<button class="btn" data-act="dealReport" data-id="${d.id}">Отчёт комиссионера</button>`:""}
+    <div class="acts"><button class="btn pri" data-act="dealPrint" data-id="${d.id}">${d.kind==="commission"?"Договор комиссии":"Договор выкупа"}</button>${d.status==="sold"||d.status==="paid"||d.kind==="commission"?`<button class="btn" data-act="dealReport" data-id="${d.id}">Отчёт комиссионера</button>`:""}${App.can("settings")?`<button class="btn ghost" data-act="openDocTpl" data-id="${d.kind==="commission"?"commission":"buyout"}">⚙ Шаблон</button>`:""}
       ${u?`<button class="btn" data-act="unitHist" data-id="${u.id}">История экземпляра</button>`:""}
       ${d.kind==="commission"&&d.status==="open"?`<button class="btn danger" data-act="dealReturn" data-id="${d.id}">Клиент забрал устройство</button>`:""}
       ${debt&&debt.status==="open"&&App.can("finance")?`<button class="btn pri" data-act="debtPay" data-id="${debt.id}">Выплатить клиенту</button>`:""}</div>`,{wide:true})};
@@ -102,7 +102,7 @@ const shopLine=()=>{const s=st();return [s.legalName||("ИП "+(s.shopName||""))
 const personLine=p=>[p.name,p.birth?"дата рождения "+App.dt(p.birth):"","паспорт "+(p.doc||"________"),p.issued?"выдан "+p.issued:"",p.issued_date?App.dt(p.issued_date):"",p.address?"зарегистрирован(а) по адресу: "+p.address:""].filter(Boolean).join(", ");
 const devLine=(d,u)=>`${d.device}${d.imei?", IMEI/серийный номер "+d.imei:""}${u&&u.condition?", состояние: "+u.condition:""}${u&&u.batteryHealth?", ёмкость АКБ "+u.batteryHealth+"%":""}${u&&u.kit?", комплектация: "+u.kit:""}`;
 const words=v=>App.rubWords?" ("+App.rubWords(v)+")":"";
-ACT.dealPrint=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const u=d.unitId?App.byId("units",d.unitId):null,p=d.person||{},date=App.dt(d.createdAt),city=st().city||"";
+ACT.dealPrint=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;if(App.printDocForm)return App.printDocForm(d.kind==="commission"?"commission":"buyout",d);const u=d.unitId?App.byId("units",d.unitId):null,p=d.person||{},date=App.dt(d.createdAt),city=st().city||"";
   const H=App.docHead,sg=(a,b)=>`<div class="sg"><div>${a}</div><div>${b}</div></div>`;
   let body;
   if(d.kind==="buyout")body=H("Договор купли-продажи бывшего в употреблении товара",d.num,date)
@@ -127,7 +127,7 @@ ACT.dealPrint=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const u=d.uni
     <h3>Акт приёма-передачи</h3><p class="note">Комитент передал, Комиссионер принял товар: ${esc(devLine(d,u))}. Внешний вид и работоспособность проверены.</p>`
     +sg("Комитент<br><br>____________ / "+esc(p.name||""),"Комиссионер<br><br>____________ / "+esc(App.nameOf(d.by))+" · М.П.");
   App.printHtml(App.docPage(d.num,body))};
-ACT.dealReport=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const sale=App.byId("sales",d.saleId)||{},u=App.byId("units",d.unitId),it=(sale.items||[]).find(i=>u&&i.unitId===u.id)||{},sold=num(it.price)-num(it.disc),p=d.person||{};
+ACT.dealReport=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;if(App.printCommissionReport)return App.printCommissionReport(d);const sale=App.byId("sales",d.saleId)||{},u=App.byId("units",d.unitId),it=(sale.items||[]).find(i=>u&&i.unitId===u.id)||{},sold=num(it.price)-num(it.disc),p=d.person||{};
   App.printHtml(App.docPage("Отчёт "+d.num,App.docHead("Отчёт комиссионера",d.num,App.dt(new Date().toISOString()))
     +App.docMeta([["Комитент",p.name||""],["Договор",d.num+" от "+App.dt(d.createdAt)],["Товар",devLine(d,u)],["Продан",(sale.num||"")+" от "+App.dt(sale.createdAt)]])
     +App.docTable([["Показатель"],["Сумма","n"]],[["Цена продажи",money(sold)],["Вознаграждение комиссионера",money(sold-d.amount)],["К выплате комитенту",money(d.amount)]])
@@ -161,7 +161,7 @@ ACT.bankImport=()=>{const accs=S.finaccounts.filter(a=>a.active&&a.kind!=="drawe
     <div class="fld"><label for="bkFile">Файл выписки (формат 1С, .txt)</label><input id="bkFile" type="file" accept=".txt,text/plain"></div></div>
     <p class="muted">В интернет-банке: «Выписка» → «Экспорт в 1С» (файл kl_to_1c.txt). CRM сама разнесёт платежи по статьям, найдёт оплаты поставщикам и долгам и пропустит поступления от эквайринга — они уже учтены как безнал с касс. Повторная загрузка той же выписки дублей не создаёт.</p>
     <div id="bkPrev"></div>`,{wide:true});
-  $("#bkFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;const buf=await f.arrayBuffer();let txt=new TextDecoder("utf-8").decode(buf);if(!/1CClientBankExchange/.test(txt)||/�/.test(txt))txt=new TextDecoder("windows-1251").decode(buf);
+  $("#bkFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;const buf=await f.arrayBuffer();let txt=new TextDecoder("utf-8").decode(buf);if(!/1CClientBankExchange/.test(txt)||/\uFFFD/.test(txt))txt=new TextDecoder("windows-1251").decode(buf);
     if(!/1CClientBankExchange/.test(txt))return App.toast("Это не выписка в формате 1С");const r=App.parse1C(txt);BK2={rows:r.rows.map(x=>Object.assign(x,classify(x)))};drawBank()})};
 function drawBank(){const cats=k=>S.fincats.filter(c=>c.active&&c.kind===k);const rows=BK2.rows;
   const ins=rows.filter(r=>!r.out&&!r.skip).reduce((a,r)=>a+r.amount,0),outs=rows.filter(r=>r.out&&!r.skip).reduce((a,r)=>a+r.amount,0);
@@ -180,7 +180,7 @@ ACT.bankGo=(_,btn)=>run(btn,async()=>{const acc=App.val("bkAcc"),list=BK2.rows.f
   await App.reload(["finops","debts","finaccounts"]);App.closeModal();App.render();App.toast(`Загружено ${ok}${dup?", уже были: "+dup:""}`)});
 
 /* --- точки входа --- */
-if(App.VIEWS.receive){const a=App.VIEWS.receive.actions;App.VIEWS.receive.actions=()=>`<button class="btn" data-act="dealsList">Выкуп и комиссия</button>`+a()}
+if(App.VIEWS.receive){const a=App.VIEWS.receive.actions;App.VIEWS.receive.actions=()=>`<button class="btn" data-act="dealsList">Выкуп и комиссия</button>`+(App.can("settings")?`<button class="btn" data-act="openDocTpl" data-id="buyout">Шаблоны договоров</button>`:"")+a()}
 if(App.VIEWS.finance){const a=App.VIEWS.finance.actions;App.VIEWS.finance.actions=()=>(App.can("finance")?`<button class="btn" data-act="bankImport">Выписка банка</button>`:"")+a()}
 const ce=App.clientExtra;App.clientExtra=function(id){const ds=App.grpOf(S.deals,"customerId",id),b=App.bonusOn()?App.bonusBal(id):null;
   return (b!=null||S.bonusops.some(o=>o.customerId===id)?`<section><h3 class="sub-h">Бонусы</h3><div class="list-mini"><button data-act="bonusHist" data-id="${esc(id)}"><span>На счёте <b>${App.bonusBal(id)}</b> бонусов<small>история и корректировка</small></span><span class="pill ok">бонусы</span></button></div></section>`:"")

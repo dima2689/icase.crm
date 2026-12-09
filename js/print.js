@@ -51,7 +51,7 @@ const siteLabel=u=>String(u||"").replace(/^https?:\/\//,"").replace(/\/$/,"");
    ТОВАРНЫЙ ЧЕК: настройки и три шаблона (фирменный, классический, минимал)
    ===================================================================== */
 App.DOC_TEMPLATES=[["brand","Фирменный"],["classic","Классический"],["minimal","Минимал"]];
-App.DOC_DEFAULT={template:"brand",title:"Товарный чек",showPoint:true,showStaff:true,chips:true,words:true,tradein:true,ack:true,legal:true,qrSite:true,qrReview:true,scale:100,
+App.DOC_DEFAULT={template:"brand",copies:1,title:"Товарный чек",showPoint:true,showStaff:true,chips:true,words:true,tradein:true,ack:true,legal:true,qrSite:true,qrReview:true,scale:100,
   legal1:"Товарный чек выдан в дополнение к кассовому чеку и не заменяет его.",
   legal2:"Отметка покупателя не ограничивает его права по Закону РФ «О защите прав потребителей»."};
 App.docCfg=function(over){
@@ -213,7 +213,12 @@ function minimal(s,cfg){
   <div class="foot"><div>${cfg.thanks?`<b style="font-size:.62rem;color:#000;font-weight:600">${esc(cfg.thanks)}</b><br>`:""}${P.legal.map(esc).join("<br>")}</div>
     ${P.qrs.length?`<div class="qrs">${P.qrs.map(([u,l])=>`<div class="qr">${App.qrSvg(u)}${esc(l)}</div>`).join("")}</div>`:""}</div>`);
 }
-App.receiptA4=function(s,over){const cfg=App.docCfg(over);return ({brand,classic,minimal}[cfg.template]||brand)(s,cfg)};
+App.receiptA4=function(s,over){
+  const cfg=App.docCfg(over);
+  const html=({brand,classic,minimal}[cfg.template]||brand)(s,cfg);
+  if(Number(cfg.copies)===2&&App.twoUpHtml)return App.twoUpHtml(html);
+  return html;
+};
 
 /* ---------- лента 80 мм ---------- */
 const CSS_80=`@page{size:80mm auto;margin:3mm 4mm}
@@ -440,23 +445,79 @@ App.tagsHtml=function(list,t0){
 /* ---------- печать через скрытый фрейм ---------- */
 /* печать через окно просмотра: документ виден на экране, печать по кнопке.
    Скрытое окно печати блокируют iPhone и встроенные окна — поэтому всегда показываем документ. */
-App.printHtml=function(html,{printLabel="Печать"}={}){
+App.twoUpHtml=function(singleHtml){
+  const mBody=String(singleHtml).match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  if(!mBody)return singleHtml;
+  const inner=mBody[1];
+  const extraCss=`@page{size:A4;margin:8mm !important}
+    .twoup-wrap{display:flex;flex-direction:column;gap:5mm}
+    .twoup-half{zoom:.74;max-height:134mm;overflow:hidden}
+    .twoup-half .page{min-height:0 !important;width:100% !important;padding:6mm 8mm !important;box-shadow:none !important;margin:0 !important}
+    .twoup-cut{border-top:1px dashed #64748b;text-align:center;font:8pt/1 Arial,sans-serif;color:#64748b;margin:2mm 0;position:relative}
+    .twoup-cut span{background:#fff;padding:0 8px;position:relative;top:-5px}`;
+  return singleHtml
+    .replace("</style>",extraCss+"</style>")
+    .replace(mBody[0],`<body><div class="twoup-wrap"><div class="twoup-half">${inner}</div><div class="twoup-cut"><span>✂ линия отреза · 2-й экземпляр</span></div><div class="twoup-half">${inner}</div></div></body>`);
+};
+
+App.printHtml=function(html,opts={}){
+  const {printLabel="Печать",docType="",renderFn=null,initVariant="",initCopies=1,allow80=false}=opts;
+  let curHtml=html,curVar=initVariant||"brand",curCopies=Number(initCopies)===2?2:1;
   let box=document.getElementById("prv");if(box)box.remove();
-  const t=(String(html).match(/<title>([^<]*)<\/title>/i)||[])[1]||"Документ";
+  const t=(String(curHtml).match(/<title>([^<]*)<\/title>/i)||[])[1]||"Документ";
+  const canCfg=docType&&(App.can("price")||App.can("settings"));
+  const varBtns=renderFn?`<div class="seg prv-seg" role="group" aria-label="Вариант шаблона">
+    ${App.DOC_TEMPLATES.map(([k,l])=>`<button type="button" class="${curVar===k?"on":""}" data-prv-var="${k}">${App.esc(l)}</button>`).join("")}
+    ${allow80?`<button type="button" class="${curVar==="80"?"on":""}" data-prv-var="80">80 мм</button>`:""}
+  </div>
+  <div class="seg prv-seg prv-copies" role="group" aria-label="Экземпляров на листе" ${curVar==="80"?"hidden":""}>
+    <button type="button" class="${curCopies===1?"on":""}" data-prv-cp="1">1 экз.</button>
+    <button type="button" class="${curCopies===2?"on":""}" data-prv-cp="2">2 экз.</button>
+  </div>`:"";
   box=document.createElement("div");box.id="prv";box.className="prv";box.setAttribute("role","dialog");box.setAttribute("aria-label","Просмотр: "+t);
-  box.innerHTML=`<div class="prv-bar"><b>${App.esc(t)}</b><span class="prv-sp"></span><button class="btn pri" data-prv="print">${App.esc(printLabel)}</button><button class="btn" data-prv="open">Открыть отдельно</button><button class="btn" data-prv="close" aria-label="Закрыть просмотр">Закрыть</button></div>
+  box.innerHTML=`<div class="prv-bar"><b>${App.esc(t)}</b>${varBtns}<span class="prv-sp"></span>${canCfg?`<button type="button" class="btn sm" data-prv="cfg" title="Настроить текст и блоки шаблона">⚙ Шаблон</button>`:""}<button type="button" class="btn pri" data-prv="print">${App.esc(printLabel)}</button><button type="button" class="btn" data-prv="open">Открыть отдельно</button><button type="button" class="btn" data-prv="close" aria-label="Закрыть просмотр">Закрыть</button></div>
     <div class="prv-body"><iframe title="${App.esc(t)}"></iframe></div><p class="prv-hint" hidden>Окно печати не появилось? Нажмите «Открыть отдельно» и печатайте оттуда (Ctrl+P / «Поделиться → Напечатать» на iPhone).</p>`;
   document.body.appendChild(box);
-  const f=box.querySelector("iframe"),w=f.contentWindow;w.document.open();w.document.write(html);w.document.close();
-  const fit=()=>{try{f.style.height=Math.max(400,w.document.documentElement.scrollHeight+20)+"px"}catch(e){}};setTimeout(fit,60);setTimeout(fit,400);
-  const close=()=>{box.remove();document.removeEventListener("keydown",esc)},esc=e=>{if(e.key==="Escape"){e.stopPropagation();close()}};
-  document.addEventListener("keydown",esc);
-  box.addEventListener("click",e=>{const a=e.target.closest("[data-prv]");if(!a)return;const k=a.dataset.prv;
+  const f=box.querySelector("iframe");
+  const writeFrame=h=>{
+    curHtml=h;
+    const w=f.contentWindow;w.document.open();w.document.write(h);w.document.close();
+    const fit=()=>{try{f.style.height=Math.max(420,w.document.documentElement.scrollHeight+24)+"px"}catch(e){}};
+    setTimeout(fit,50);setTimeout(fit,350);
+  };
+  writeFrame(curHtml);
+  const close=()=>{box.remove();document.removeEventListener("keydown",onEsc)},onEsc=e=>{if(e.key==="Escape"){e.stopPropagation();close()}};
+  document.addEventListener("keydown",onEsc);
+  box.addEventListener("click",e=>{
+    const vb=e.target.closest("[data-prv-var]");
+    if(vb&&renderFn){
+      curVar=vb.dataset.prvVar;
+      box.querySelectorAll("[data-prv-var]").forEach(b=>b.classList.toggle("on",b.dataset.prvVar===curVar));
+      const cpWrap=box.querySelector(".prv-copies");if(cpWrap)cpWrap.hidden=(curVar==="80");
+      writeFrame(renderFn(curVar,curCopies));
+      return;
+    }
+    const cb=e.target.closest("[data-prv-cp]");
+    if(cb&&renderFn){
+      curCopies=Number(cb.dataset.prvCp)===2?2:1;
+      box.querySelectorAll("[data-prv-cp]").forEach(b=>b.classList.toggle("on",Number(b.dataset.prvCp)===curCopies));
+      writeFrame(renderFn(curVar,curCopies));
+      return;
+    }
+    const a=e.target.closest("[data-prv]");if(!a)return;const k=a.dataset.prv;
     if(k==="close")close();
-    else if(k==="print"){try{w.focus();w.print()}catch(err){}setTimeout(()=>{const h=box.querySelector(".prv-hint");if(h)h.hidden=false},1200)}
-    else if(k==="open"){const u=URL.createObjectURL(new Blob([html],{type:"text/html"}));const nw=window.open(u,"_blank");if(!nw)App.toast("Браузер не дал открыть вкладку — разрешите всплывающие окна");setTimeout(()=>URL.revokeObjectURL(u),60000)}});
+    else if(k==="cfg"){close();if(App.ACT.openDocTpl)App.ACT.openDocTpl(docType);}
+    else if(k==="print"){try{f.contentWindow.focus();f.contentWindow.print()}catch(err){}setTimeout(()=>{const h=box.querySelector(".prv-hint");if(h)h.hidden=false},1200)}
+    else if(k==="open"){const u=URL.createObjectURL(new Blob([curHtml],{type:"text/html"}));const nw=window.open(u,"_blank");if(!nw)App.toast("Браузер не дал открыть вкладку — разрешите всплывающие окна");setTimeout(()=>URL.revokeObjectURL(u),60000)}
+  });
   setTimeout(()=>{const b=box.querySelector('[data-prv="print"]');if(b)b.focus()},50);
 };
-App.ACT.printReceipt=(arg)=>{const [id,fmt]=String(arg).split("|");const s=App.byId("sales",id);if(!s)return;
-  App.printHtml(fmt==="80"?App.receipt80(s):App.receiptA4(s))};
+App.ACT.printReceipt=(arg)=>{
+  const [id,fmt]=String(arg).split("|");const s=App.byId("sales",id);if(!s)return;
+  const cfg=App.docCfg();
+  const initVar=fmt==="80"?"80":(cfg.template||"brand");
+  const initCp=Number(cfg.copies)===2?2:1;
+  const renderFn=(v,cp)=>v==="80"?App.receipt80(s):App.receiptA4(s,{template:v,copies:cp});
+  App.printHtml(renderFn(initVar,initCp),{docType:"receipt",renderFn,initVariant:initVar,initCopies:initCp,allow80:true});
+};
 })();

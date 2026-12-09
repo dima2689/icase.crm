@@ -4,12 +4,12 @@
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.settings="Настройки";
 App.ui.setTab="shop";
-const TABS=[["shop","Магазин"],["points","Точки и склады"],["categories","Категории"],["catalog","Каталог Apple"],["suppliers","Поставщики"],["services","Прайс работ"],["loyalty","Бонусы"],["evotor","Эвотор"],["site","Сайт"],["staff","Сотрудники"],["log","Журнал"],["data","Данные"]];
+const TABS=[["shop","Магазин"],["points","Точки и склады"],["docs","Шаблоны документов"],["categories","Категории"],["catalog","Каталог Apple"],["suppliers","Поставщики"],["services","Прайс работ"],["loyalty","Бонусы"],["evotor","Эвотор"],["site","Сайт"],["staff","Сотрудники"],["log","Журнал"],["data","Данные"]];
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 VIEWS.settings={
   render(){
     const t=App.ui.setTab;
-    const body={shop,points,categories,catalog:()=>App.catalogTab(),site:()=>App.siteTab(),suppliers,services,staff,log,data,loyalty:()=>App.loyaltyTab?App.loyaltyTab():"",evotor:()=>App.evoTab?App.evoTab():""}[t]();
+    const body={shop,points,docs:docsTplTab,categories,catalog:()=>App.catalogTab(),site:()=>App.siteTab(),suppliers,services,staff,log,data,loyalty:()=>App.loyaltyTab?App.loyaltyTab():"",evotor:()=>App.evoTab?App.evoTab():""}[t]();
     return `<div class="tabs">${TABS.filter(([k])=>k!=="staff"||App.can("staff")).filter(([k])=>!["site","evotor","loyalty"].includes(k)||App.can("settings")).filter(([k])=>k!=="log"||App.can("log")).map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="settingsTab" data-id="${k}">${l}</button>`).join("")}</div>${body}`;
   }
 };
@@ -126,6 +126,67 @@ ACT.whSave=(id,btn)=>run(btn,async()=>{
   const data={name:App.val("wName"),kind:App.val("wKind"),address:App.val("wAddr")||null,point_id:App.val("wPoint")||null,sort:num(App.val("wOrder")),is_active:App.checked("wAct")};
   if(id)await App.api.update("warehouses",id,data);else await App.api.insert("warehouses",data);
   await App.api.audit(id?"Склад изменён":"Новый склад",data.name,"");App.closeModal();App.toast("Сохранено");
+});
+
+
+/* ---------- шаблоны документов (реестр всех 8 форм в 3 вариантах) ---------- */
+function docsTplTab(){
+  const forms=Object.values(App.DOC_FORMS||{});
+  const ed=App.can("settings");
+  const vNames=App.DOC_VARIANT_NAMES||{brand:["Фирменный",""],classic:["Классический",""],minimal:["Минимал",""]};
+  return `<section class="card">
+    <div class="card-h">
+      <div>
+        <h2>Шаблоны печатных документов</h2>
+        <small class="muted">Все 8 документов доступны в 3 вариантах оформления («Фирменный», «Классический», «Минимал») с гибкой настройкой текстов, условий, подписей и количества экземпляров на листе</small>
+      </div>
+      <button type="button" class="btn pri sm" data-act="openDocTpl" data-id="receipt">Открыть конструктор →</button>
+    </div>
+    <div class="doc-settings-grid">
+      ${forms.map(f=>{
+        const cfg=App.formCfg?App.formCfg(f.id):{template:"brand",copies:1};
+        const curV=cfg.template||"brand";
+        const curCp=Number(cfg.copies)===2?2:1;
+        return `<div class="doc-tpl-card">
+          <div class="doc-tpl-top">
+            <span class="pill mute">${esc(f.group||"Документ")}</span>
+            <span class="pill">${esc((vNames[curV]||vNames.brand)[0])}${curCp===2?" · 2 экз.":" · 1 экз."}</span>
+          </div>
+          <h3>${esc(f.name)}</h3>
+          <p class="muted">${esc(cfg.title||f.name)}</p>
+          <div class="doc-tpl-vars" role="group" aria-label="Стиль по умолчанию: ${esc(f.name)}">
+            ${(App.DOC_TEMPLATES||[]).map(([vk,vl])=>`<button type="button" class="chip sm ${curV===vk?"on":""}" ${ed?`data-act="setDocQuickVar" data-id="${esc(f.id)}|${vk}"`:"disabled"}>${esc(vl)}</button>`).join("")}
+            <button type="button" class="chip sm ${curCp===2?"on":""}" ${ed?`data-act="setDocQuickCp" data-id="${esc(f.id)}|${curCp===2?1:2}"`:"disabled"} title="Переключить 1 или 2 экземпляра на листе A4">${curCp===2?"2 экз. ✂":"1 экз."}</button>
+          </div>
+          <div class="doc-tpl-acts">
+            <button type="button" class="btn sm pri" data-act="openDocTpl" data-id="${esc(f.id)}">Настроить шаблон</button>
+            <button type="button" class="btn sm" data-act="printBlankForm" data-id="${esc(f.id)}">Пустой бланк</button>
+          </div>
+        </div>`;
+      }).join("")}
+    </div>
+  </section>`;
+}
+ACT.setDocQuickVar=(arg,btn)=>run(btn,async()=>{
+  if(!App.can("settings")||!App.saveDocFormCfg)return;
+  const [type,variant]=String(arg||"").split("|");
+  if(!App.DOC_FORMS||!App.DOC_FORMS[type])return;
+  const cfg=Object.assign({},App.formCfg(type),{template:variant});
+  await App.saveDocFormCfg(type,cfg);
+  if(App.ui.docEditType===type)App.ui.docEdit=null;
+  App.render();
+  App.toast(`${App.DOC_FORMS[type].short||App.DOC_FORMS[type].name}: стиль «${(App.DOC_VARIANT_NAMES[variant]||[variant])[0]}»`);
+});
+ACT.setDocQuickCp=(arg,btn)=>run(btn,async()=>{
+  if(!App.can("settings")||!App.saveDocFormCfg)return;
+  const [type,cp]=String(arg||"").split("|");
+  if(!App.DOC_FORMS||!App.DOC_FORMS[type])return;
+  const copies=Number(cp)===2?2:1;
+  const cfg=Object.assign({},App.formCfg(type),{copies});
+  await App.saveDocFormCfg(type,cfg);
+  if(App.ui.docEditType===type)App.ui.docEdit=null;
+  App.render();
+  App.toast(`${App.DOC_FORMS[type].short||App.DOC_FORMS[type].name}: ${copies} экз. на листе A4`);
 });
 
 /* ---------- категории ---------- */

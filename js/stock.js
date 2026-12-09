@@ -1899,12 +1899,14 @@ VIEWS.docs={
         <button type="button" class="${tab==="docs"?"on":""}" data-act="docsTab" data-id="docs">Документы <b>${S.docs.length}</b></button>
         <button type="button" class="${tab==="moves"?"on":""}" data-act="docsTab" data-id="moves">Движения <b>${S.movements.length}</b></button>
       </div>
-      ${App.can("stock")&&cw?`<div class="row-f wrap">
-        <button type="button" class="btn sm pri" data-act="whDoc" data-id="in|${esc(cw.id)}">+ Приход</button>
+      <div class="row-f wrap">
+        ${App.can("stock")&&cw?`<button type="button" class="btn sm pri" data-act="whDoc" data-id="in|${esc(cw.id)}">+ Приход</button>
         <button type="button" class="btn sm" data-act="whDoc" data-id="transfer|${esc(cw.id)}">⇄ Перемещение</button>
         <button type="button" class="btn sm" data-act="whDoc" data-id="inventory|${esc(cw.id)}">Инвентаризация</button>
-        <button type="button" class="btn sm" data-act="whDoc" data-id="writeoff|${esc(cw.id)}">− Списание</button>
-      </div>`:""}
+        <button type="button" class="btn sm" data-act="whDoc" data-id="writeoff|${esc(cw.id)}">− Списание</button>`:""}
+        <button type="button" class="btn sm" data-act="printBlankForm" data-id="transfer">Бланк перемещения</button>
+        ${App.can("settings")?`<button type="button" class="btn sm" data-act="openDocTpl" data-id="transfer">Шаблоны накладных</button>`:""}
+      </div>
     </div>`;
 
     const docsBlock=`<div class="card stock-tools-card">
@@ -1920,11 +1922,11 @@ VIEWS.docs={
         </div>
       </div>
     </div>
-    <section class="card stock-table-card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Поставщик / основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${showCost?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}</tr></thead><tbody>
+    <section class="card stock-table-card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Поставщик / основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${showCost?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}<th class="n">Печать</th></tr></thead><tbody>
       ${list.map(d=>{const DT=App.DOCT[d.type];const qty=docQty(d),sum=docSum(d);
         return `<tr class="rowlink" data-act="openDoc" data-id="${esc(d.id)}"><td><span class="pill ${DT.cls}">${DT.one}</span> <b>${esc(d.num)}</b></td><td>${App.dtt(d.createdAt)}<span class="sub">${esc(App.nameOf(d.by))}</span></td>
         <td>${d.type==="transfer"?esc(App.whName(d.whFrom))+" → "+esc(App.whName(d.whTo)):esc(App.whName(App.docWarehouse(d)))}</td><td>${esc((App.byId("suppliers",d.supplierId)||{}).name||d.reason||d.note||"—")}</td>
-        <td class="n num">${(d.lines||[]).length}</td><td class="n num">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${showCost?`<td class="n num">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td></tr>`}).join("")||'<tr><td colspan="8" class="empty">Документов по выбранному фильтру нет. Создайте приход, перемещение или инвентаризацию.</td></tr>'}
+        <td class="n num">${(d.lines||[]).length}</td><td class="n num">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${showCost?`<td class="n num">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td><td class="n"><button type="button" class="btn sm ghost" data-act="printStockDoc" data-id="${esc(d.id)}">Печать</button></td></tr>`}).join("")||'<tr><td colspan="9" class="empty">Документов по выбранному фильтру нет. Создайте приход, перемещение или инвентаризацию.</td></tr>'}
     </tbody></table></div></section>`;
 
     const movesBlock=`<section class="card stock-table-card"><div class="card-h" style="padding:10px 10px 4px"><h2>Последние 50 движений товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Товар</th><th>Операция</th><th>Склад</th><th class="n">Кол-во</th><th>Документ / основание</th><th>Сотрудник</th></tr></thead><tbody>
@@ -1999,7 +2001,7 @@ function docEditor(editedField){
     <div class="sumlines" id="docTotals">${totals}</div>
     ${D.postedAt?`<p class="muted">Проведён ${App.dtt(D.postedAt)}${D.cancelledAt?" · отменён "+App.dtt(D.cancelledAt):""}</p>`:""}
     <div class="acts">
-      ${D.id?`<button class="btn" data-act="printStockDoc" data-id="${esc(D.id)}">Печать</button>`:""}
+      ${D.id?`<button class="btn" data-act="printStockDoc" data-id="${esc(D.id)}">Печать</button>`:""}${App.can("settings")?`<button class="btn ghost" data-act="openDocTpl" data-id="transfer">⚙ Шаблон</button>`:""}
       ${D.id&&D.status==="draft"?`<button class="btn danger" data-act="docDelete">Удалить черновик</button>`:""}
       ${D.status==="posted"&&App.can("docCancel")?`<button class="btn danger" data-act="docCancel">Отменить проведение</button>`:""}
       ${!ro?`<button class="btn" data-act="stockDocSave">Сохранить черновик</button>${App.can("docPost")?`<button class="btn pri" data-act="docPost">Провести</button>`:""}`:""}
