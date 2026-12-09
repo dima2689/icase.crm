@@ -38,6 +38,7 @@ const R=App.FORM_RULES={
   saveRepair:{rPhone:"req phone",rImei:"imeiSn",rDevice:"req",rProblem:"req",rEst:"money",rDue:"future",rPre:"money"},
   pzSave:{pzPhone:"req phone",pzPrice:"req pos",pzDue:"future",pzDep:"money"},
   taskSave:{tkT:"req",tkD:"future",tkPh:"phone"},
+  taskUpdate:{tkT:"req",tkD:"date",tkPh:"phone"},
   lostSave:{lReq:"req",lQty:"posint"},
   dealSave:{dlPhone:"req phone",dlName:"req name2",dlDoc:"req passport",dlIssD:"past",dlBirth:"past",dlDev:"req",dlCode:"req imeiSn",dlBatt:"batt",dlAmt:"req pos",dlPrice:"money",dlTerm:"posint"},
   debtCreate:{dnCp:"req",dnAmt:"req pos",dnDue:"date"},

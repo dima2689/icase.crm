@@ -68,118 +68,717 @@ ACT.unitPrepOk=(_,btn)=>run(btn,async()=>{const lab=num(App.val("ppLabor"));if(!
   await App.reload(["units","unitcosts","products","movements"]);App.toast("Добавлено к себестоимости: "+money(tot));ACT.unitHist(PR.id)});
 
 /* =================== ЛИСТ ОЖИДАНИЯ И УПУЩЕННЫЙ СПРОС =================== */
-const WST={open:["Ждёт товар","warn"],ready:["Пришло — позвонить","ok"],done:["Выполнено","mute"],cancelled:["Отменено","mute"]};
+const WST={open:["Ждёт товар","warn"],ready:["Пришло — позвонить","ok"],done:["Купил / закрыто","mute"],cancelled:["Отменено","mute"]};
 const wPill=s=>`<span class="pill ${(WST[s]||[])[1]||""}">${(WST[s]||[s])[0]}</span>`;
-let WP=null;
-ACT.waitNew=(arg)=>{const c=typeof arg==="string"&&arg?App.cust(arg):null;WP={productId:""};
-  App.openModal(App.head("Лист ожидания: клиент ждёт товар")+`<div class="form">
-    ${App.fld("wPhone","Телефон клиента",App.inp("wPhone",c?c.phone:"","tel","+7 900 000-00-00"))}${App.fld("wName","Имя",App.inp("wName",c?c.name:""))}
-    <div class="fld full"><label for="wQ">Товар из базы (если есть) или опишите ниже</label><input id="wQ" type="search" placeholder="Найти товар" autocomplete="off"><div id="wBox" class="pick" hidden></div><small id="wPicked" class="muted"></small></div>
-    ${App.fld("wReq","Что нужно",App.inp("wReq","","text","iPhone 16 Pro 256 ГБ, белый"),"full")}
-    ${App.fld("wQty","Количество",App.inp("wQty",1,"number"))}${App.fld("wMax","Готов заплатить до, ₽",App.inp("wMax","","number","необязательно"))}
-    ${App.fld("wNote","Комментарий",App.inp("wNote","","text","Звонить после 18:00"),"full")}</div>
-    <p class="muted">Когда товар придёт на склад, заявка станет «Пришло — позвонить», и в «Задачах» появится напоминание.</p>
-    <div class="acts"><button class="btn pri" data-act="waitSave">Записать</button></div>`);
-  App.productPicker("wQ","wBox",{onPick:p=>{WP.productId=p.id;$("#wPicked").textContent="Выбран: "+p.name;if(!App.val("wReq"))$("#wReq").value=p.name}})};
-ACT.waitSave=(_,btn)=>run(btn,async()=>{const V=App.val;if(App.phoneKey(V("wPhone")).length!==10)throw new Error("Укажите телефон клиента");if(!V("wReq"))throw new Error("Опишите, что нужно");
-  const cid=await App.api.customer(V("wPhone"),V("wName"),"Магазин");
-  await App.api.insert("waitlist",{customer_id:cid,product_id:WP.productId||null,request:V("wReq"),qty:Math.max(1,num(V("wQty"))),max_price:V("wMax")?num(V("wMax")):null,point_id:(App.point()||{}).id||null,note:V("wNote")||null});
-  await App.reload(["waitlist","customers"]);App.closeModal();App.toast("Записано в лист ожидания")});
-ACT.waitOpen=id=>{const w=S.waitlist.find(x=>x.id===id);if(!w)return;const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null,tel=App.phoneKey(c.phone);
-  const txt=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: пришёл товар, который вы ждали — ${w.request}${p?" · "+money(p.price):""}. Отложим для вас?`;
-  App.openModal(App.head("Ожидание: "+esc(w.request),wPill(w.status))+`<div class="kv"><div><span>Клиент</span><b><a href="#" data-act="openClient" data-id="${esc(w.customerId)}">${esc(c.name||"—")}</a> · ${esc(c.phone||"")}</b></div>
-    <div><span>Записан</span><b>${App.dtt(w.createdAt)} · ${esc(App.nameOf(w.by))}</b></div>${p?`<div><span>Товар</span><b>${esc(p.name)} · в наличии ${App.qtyTotal(p)} шт</b></div>`:""}
-    <div><span>Количество</span><b>${w.qty}</b></div>${w.maxPrice?`<div><span>Бюджет</span><b>до ${money(w.maxPrice)}</b></div>`:""}${w.note?`<div><span>Комментарий</span><b>${esc(w.note)}</b></div>`:""}</div>
-    <div class="acts">${tel?`<a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="sms:+7${tel}?body=${encodeURIComponent(txt)}">SMS</a>`:""}
-      ${["open","ready"].includes(w.status)?`<button class="btn danger" data-act="waitSt" data-id="${w.id}|cancelled">Отменить</button><button class="btn pri" data-act="waitSt" data-id="${w.id}|done">Клиент купил / вопрос закрыт</button>`:""}</div>`)};
-ACT.waitSt=(arg,btn)=>run(btn,async()=>{const [id,st]=arg.split("|");await App.api.update("waitlist",id,{status:st,closed_at:new Date().toISOString()});
-  const t=S.tasks.find(x=>x.autoKey==="wl-"+id&&x.status==="open");if(t)await App.api.update("tasks",t.id,{status:"done",done_at:new Date().toISOString(),done_by:App.me.id});
-  await App.reload(["waitlist","tasks"]);App.closeModal();App.toast("Готово")});
-let LP=null;
-ACT.lostNew=()=>{LP={productId:""};App.openModal(App.head("Спрашивали, но не было")+`<div class="form">
-    <div class="fld full"><label for="lQ">Товар из базы (если есть)</label><input id="lQ" type="search" placeholder="Найти товар" autocomplete="off"><div id="lBox" class="pick" hidden></div></div>
-    ${App.fld("lReq","Что спрашивали",App.inp("lReq","","text","AirPods Pro 3 / чехол на Galaxy S25"),"full")}
-    ${App.fld("lQty","Сколько",App.inp("lQty",1,"number"))}${App.fld("lWhy","Почему не купили",App.sel("lWhy",["нет в наличии","нет нужного цвета/памяти","дорого","нет такой модели в ассортименте","другое"]))}</div>
-    <p class="muted">Это учитывается в «Аналитика → Спрос» и в списке «Что заказать». Если клиент готов ждать — лучше запишите его в лист ожидания.</p>
-    <div class="acts"><button class="btn" data-act="waitNew">В лист ожидания</button><button class="btn pri" data-act="lostSave">Записать</button></div>`);
-  App.productPicker("lQ","lBox",{onPick:p=>{LP.productId=p.id;$("#lReq").value=p.name}})};
-ACT.lostSave=(_,btn)=>run(btn,async()=>{const V=App.val;if(!V("lReq"))throw new Error("Опишите, что спрашивали");
-  await App.api.insert("lost_demand",{request:V("lReq"),product_id:LP.productId||null,qty:Math.max(1,num(V("lQty"))),reason:V("lWhy"),point_id:(App.point()||{}).id||null});
-  await App.reload(["lostdemand"]);App.closeModal();App.toast("Записано")});
+const addDaysIso=n=>{const d=new Date();d.setDate(d.getDate()+n);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const extractUrls=s=>String(s||"").match(/https?:\/\/[^\s<>"']+/g)||[];
+const cleanText=s=>String(s||"").replace(/\bRUB\b/g,"₽");
 
-/* =================== ЗАДАЧИ И АВТОНАПОМИНАНИЯ =================== */
+let WP=null;
+ACT.waitNew=(arg)=>{
+  const pre=(arg&&typeof arg==="object"&&!arg.nodeType)?arg:{};
+  const c=(typeof arg==="string"&&arg)?App.cust(arg):(pre.customerId?App.cust(pre.customerId):null);
+  const initProd=pre.productId?App.byId("products",pre.productId):null;
+  WP={productId:initProd?initProd.id:""};
+  App.openModal(App.head("Лист ожидания · клиент ждёт товар")+`<div class="form">
+    ${App.fld("wPhone","Телефон клиента",App.inp("wPhone",c?c.phone:"","tel","+7 900 000-00-00"))}
+    ${App.fld("wName","Имя клиента",App.inp("wName",c?c.name:"","text","Алексей"))}
+    <div class="fld full"><label for="wQ">Привязать к товару из каталога (авто-уведомление при приходе)</label><input id="wQ" type="search" placeholder="Найти товар в базе" autocomplete="off"><div id="wBox" class="pick" hidden></div><small id="wPicked" class="muted">${initProd?"Выбран: "+esc(initProd.name):""}</small></div>
+    ${App.fld("wReq","Что ждёт клиент",App.inp("wReq",pre.request||(initProd?initProd.name:""),"text","iPhone 17 Pro 256 ГБ"),"full")}
+    ${App.fld("wQty","Количество, шт.",App.inp("wQty",1,"number"))}
+    ${App.fld("wMax","Бюджет до, ₽",App.inp("wMax","","number","Необязательно"))}
+    ${App.fld("wNote","Комментарий",App.inp("wNote","","text","Позвонить после 18:00"),"full")}</div>
+    <p class="muted">Как только привязанный товар поступит на склад, заявка загорится статусом «Пришло — позвонить», а в задачах создастся напоминание.</p>
+    <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="waitSave">Записать в ожидание</button></div>`);
+  App.productPicker("wQ","wBox",{onPick:p=>{WP.productId=p.id;$("#wPicked").textContent="Выбран: "+p.name;if(!App.val("wReq"))$("#wReq").value=p.name}});
+};
+ACT.waitFromLost=key=>{
+  const p=App.byId("products",key);
+  ACT.waitNew(p?{productId:p.id,request:p.name}:{request:key});
+};
+ACT.waitSave=(_,btn)=>run(btn,async()=>{
+  const V=App.val;
+  if(App.phoneKey(V("wPhone")).length!==10)throw new Error("Укажите телефон клиента");
+  if(!V("wReq").trim())throw new Error("Опишите, что ждёт клиент");
+  const cid=await App.api.customer(V("wPhone"),V("wName"),"Магазин");
+  await App.api.insert("waitlist",{customer_id:cid,product_id:WP.productId||null,request:V("wReq").trim(),qty:Math.max(1,num(V("wQty"))),max_price:V("wMax")?num(V("wMax")):null,point_id:(App.point()||{}).id||null,note:V("wNote")||null});
+  await App.reload(["waitlist","customers"]);App.closeModal();App.toast("Записано в лист ожидания");
+});
+ACT.waitOpen=id=>{
+  const w=S.waitlist.find(x=>x.id===id);if(!w)return;
+  const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null,tel=App.phoneKey(c.phone);
+  const inStock=p?App.qtyTotal(p):0;
+  const txt=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: поступил товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
+  App.openModal(App.head("Ожидание · "+esc(w.request),wPill(w.status))+`<div class="kv">
+    <div><span>Клиент</span><b>${w.customerId?`<a href="#" data-act="openClient" data-id="${esc(w.customerId)}">${esc(c.name||"Клиент")}</a>`:esc(c.name||"—")}${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}</b></div>
+    <div><span>Записан</span><b>${App.dtt(w.createdAt)}${w.by?" · "+esc(App.nameOf(w.by)):""}</b></div>
+    ${p?`<div><span>Товар в базе</span><b><a href="#" data-act="openProduct" data-id="${esc(p.id)}">${esc(p.name)}</a> · <span class="${inStock>0?"okc":"muted"}">в наличии ${inStock} шт.</span>${num(p.price)?" · "+money(p.price):""}</b></div>`:""}
+    <div><span>Количество</span><b>${w.qty} шт.</b></div>
+    ${w.maxPrice?`<div><span>Бюджет клиента</span><b>до ${money(w.maxPrice)}</b></div>`:""}
+    ${w.note?`<div><span>Комментарий</span><b>${esc(w.note)}</b></div>`:""}</div>
+    <div class="acts">
+      ${tel?`<a class="btn" href="tel:+7${tel}">Позвонить</a><a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a>`:""}
+      ${["open","ready"].includes(w.status)?`<button type="button" class="btn danger" data-act="waitSt" data-id="${w.id}|cancelled">Отменить</button><button type="button" class="btn pri" data-act="waitSt" data-id="${w.id}|done">Клиент купил / закрыть</button>`:""}
+    </div>`);
+};
+ACT.waitSt=(arg,btn)=>run(btn,async()=>{
+  const [id,st]=arg.split("|");
+  await App.api.update("waitlist",id,{status:st,closed_at:new Date().toISOString()});
+  const t=S.tasks.find(x=>x.autoKey==="wl-"+id&&x.status==="open");
+  if(t)await App.api.update("tasks",t.id,{status:"done",done_at:new Date().toISOString(),done_by:App.me.id});
+  await App.reload(["waitlist","tasks"]);App.closeModal();App.toast(st==="done"?"Заявка закрыта":"Заявка отменена");
+});
+
+let LP=null;
+ACT.lostNew=()=>{
+  LP={productId:""};
+  App.openModal(App.head("Спрашивали, но не купили")+`<div class="form">
+    <div class="fld full"><label for="lQ">Товар из каталога (если уже заведён)</label><input id="lQ" type="search" placeholder="Найти товар" autocomplete="off"><div id="lBox" class="pick" hidden></div></div>
+    ${App.fld("lReq","Что спрашивал клиент",App.inp("lReq","","text","AirPods Pro 3 / чехол S25"),"full")}
+    ${App.fld("lQty","Количество, шт.",App.inp("lQty",1,"number"))}
+    ${App.fld("lWhy","Причина отказа",App.sel("lWhy",["нет в наличии","нет нужного цвета/памяти","дорого","нет такой модели в ассортименте","другое"]))}</div>
+    <p class="muted">Запрос попадёт в сводку спроса и подскажет, что докупить у поставщиков. Если клиент готов подождать поставку — запишите его в лист ожидания.</p>
+    <div class="acts"><button type="button" class="btn" data-act="waitNew">В лист ожидания</button><button type="button" class="btn pri" data-act="lostSave">Записать спрос</button></div>`);
+  App.productPicker("lQ","lBox",{onPick:p=>{LP.productId=p.id;$("#lReq").value=p.name}});
+};
+ACT.lostSave=(_,btn)=>run(btn,async()=>{
+  const V=App.val;if(!V("lReq").trim())throw new Error("Опишите, что спрашивали");
+  await App.api.insert("lost_demand",{request:V("lReq").trim(),product_id:LP.productId||null,qty:Math.max(1,num(V("lQty"))),reason:V("lWhy"),point_id:(App.point()||{}).id||null});
+  await App.reload(["lostdemand"]);App.closeModal();App.toast("Запрос учтён");
+});
+
+/* =================== ЗАДАЧИ И АВТОНАПОМИНАНИЯ (v54 HUB) =================== */
 TITLES.tasks="Задачи";
-Object.assign(App.ui,{tkTab:"tasks",tkWho:"all",wlSt:"active"});
+Object.assign(App.ui,{
+  tkTab:"tasks",
+  tkWho:"all",
+  tkBucket:"open",
+  tkCat:"all",
+  tkMode:"list",
+  tkQ:"",
+  wlSt:"active",
+  wlQ:"",
+  lostQ:"",
+  lostWhy:""
+});
 App.NAV.splice(App.NAV.findIndex(n=>n[0]==="clients")+1,0,["tasks","Задачи",'<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',null]);
+
 const myTasks=()=>S.tasks.filter(t=>t.status==="open"&&(!t.assignee||t.assignee===App.me.id||App.can("allPoints")));
 App.tasksDue=()=>myTasks().filter(t=>!t.dueDate||t.dueDate<=today()).length;
-/* автозадачи: формируются из данных, повторно не создаются (auto_key) */
+
+/* автозадачи: формируются из данных, повторно не создаются (auto_key уникален даже для скрытых/выполненных) */
 let autoAt=0;
-App.autoTasks=async function(force){if(!App.me.role||(!force&&Date.now()-autoAt<10*60e3))return;autoAt=Date.now();
-  const rows=[],t0=today(),add=(key,title,o={})=>{if(!S.tasks.some(x=>x.autoKey===key))rows.push({auto_key:key,title,due_date:o.due||t0,note:o.note||null,customer_id:o.c||null,ref_type:o.rt||null,ref_id:o.ri||null,point_id:o.pt||null,assignee:o.who||null})};
-  const st=App.settings();
-  S.repairs.forEach(r=>{const c=App.cust(r.customerId)||{};
+App.autoTasks=async function(force){
+  if(!App.me.role||(!force&&Date.now()-autoAt<10*60e3))return 0;
+  autoAt=Date.now();
+  const rows=[],t0=today();
+  const add=(key,title,o={})=>{if(!S.tasks.some(x=>x.autoKey===key))rows.push({auto_key:key,title,due_date:o.due||t0,note:o.note||null,customer_id:o.c||null,ref_type:o.rt||null,ref_id:o.ri||null,point_id:o.pt||null,assignee:o.who||null})};
+  S.repairs.forEach(r=>{
+    const c=App.cust(r.customerId)||{};
     if(r.status==="ready"&&r.readyAt&&App.days(r.readyAt)>=3)add("rep-wait-"+r.id,`Напомнить забрать ремонт ${r.num} (${r.device})`,{c:r.customerId,rt:"repair",ri:r.id,pt:r.pointId,note:"Готов с "+App.dt(r.readyAt)+(c.phone?" · "+c.phone:"")});
     if(App.isLate(r))add("rep-late-"+r.id,`Просрочен ремонт ${r.num}: предупредить клиента о сроке`,{c:r.customerId,rt:"repair",ri:r.id,pt:r.pointId,who:r.masterId||null});
-    if(r.status==="approve"&&App.days(r.updatedAt||r.createdAt)>=1)add("rep-appr-"+r.id,`Согласовать цену ремонта ${r.num}`,{c:r.customerId,rt:"repair",ri:r.id,pt:r.pointId})});
+    if(r.status==="approve"&&App.days(r.updatedAt||r.createdAt)>=1)add("rep-appr-"+r.id,`Согласовать цену ремонта ${r.num}`,{c:r.customerId,rt:"repair",ri:r.id,pt:r.pointId});
+  });
   S.waitlist.filter(w=>w.status==="ready").forEach(w=>add("wl-"+w.id,`Пришло для клиента: ${w.request} — позвонить`,{c:w.customerId,rt:"waitlist",ri:w.id,pt:w.pointId}));
-  if(App.can("finance")){S.debts.filter(d=>d.status==="open"&&d.dueDate&&d.dueDate<t0).forEach(d=>add("debt-"+d.id,d.direction==="in"?`Напомнить о долге: ${d.counterparty} (${money(App.debtLeft(d))})`:`Оплатить долг: ${d.counterparty} (${money(App.debtLeft(d))})`,{rt:"debt",ri:d.id,c:d.customerId||null}));
-    if(App.finCfg)App.finCfg().psn.patents.forEach((p,i)=>{if(p.to&&new Date(p.to)-Date.now()<30*DAY&&new Date(p.to)>Date.now()-DAY)add(`psn-${i}-${p.to}`,`Продлить патент ПСН${p.pointId?" · "+((App.byId("points",p.pointId)||{}).name||""):""} (до ${App.dt(p.to)})`,{rt:"psn"})})}
+  if(App.can("finance")){
+    S.debts.filter(d=>d.status==="open"&&d.dueDate&&d.dueDate<t0).forEach(d=>add("debt-"+d.id,d.direction==="in"?`Напомнить о долге: ${d.counterparty} (${money(App.debtLeft(d))})`:`Оплатить долг: ${d.counterparty} (${money(App.debtLeft(d))})`,{rt:"debt",ri:d.id,c:d.customerId||null}));
+    if(App.finCfg)App.finCfg().psn.patents.forEach((p,i)=>{if(p.to&&new Date(p.to)-Date.now()<30*DAY&&new Date(p.to)>Date.now()-DAY)add(`psn-${i}-${p.to}`,`Продлить патент ПСН${p.pointId?" · "+((App.byId("points",p.pointId)||{}).name||""):""} (до ${App.dt(p.to)})`,{rt:"psn"})});
+  }
   if(App.can("stock"))S.porders.filter(o=>["sent","partial"].includes(o.status)&&o.expectedDate&&o.expectedDate<t0).forEach(o=>add("po-"+o.id,`Поставка по заказу ${o.num} опаздывает — связаться с поставщиком`,{rt:"po",ri:o.id}));
-  // повторные продажи: замена АКБ через ~18 мес после покупки телефона, новое стекло через год, день рождения
-  const now=Date.now();S.sales.forEach(s=>{if(!s.customerId)return;const age=(now-new Date(s.createdAt))/DAY;
+  const now=Date.now();
+  S.sales.forEach(s=>{
+    if(!s.customerId)return;
+    const age=(now-new Date(s.createdAt))/DAY;
     if(age>=540&&age<570&&(s.items||[]).some(i=>i.serial&&App.isPhone(i.productId)))add("rs-bat-"+s.id,`Предложить замену АКБ или trade-in: телефон куплен ${App.dt(s.createdAt)}`,{c:s.customerId,rt:"sale",ri:s.id,pt:s.pointId});
-    if(age>=365&&age<380&&(s.items||[]).some(i=>/стекл/i.test(i.name)))add("rs-glass-"+s.id,`Предложить новое защитное стекло (куплено ${App.dt(s.createdAt)})`,{c:s.customerId,rt:"sale",ri:s.id,pt:s.pointId})});
-  const md=t0.slice(5),y=t0.slice(0,4);S.customers.filter(c=>c.birthday&&!c.mergedInto&&c.birthday.slice(5)===md).forEach(c=>add(`bd-${c.id}-${y}`,`День рождения: поздравить ${c.name}${num(c.discount)?"":", предложить скидку"}`,{c:c.id,rt:"customer",ri:c.id}));
-  if(rows.length)try{await App.api.tasksAuto(rows);await App.reload(["tasks"])}catch(e){console.warn(e)}};
+    if(age>=365&&age<380&&(s.items||[]).some(i=>/стекл/i.test(i.name)))add("rs-glass-"+s.id,`Предложить новое защитное стекло (куплено ${App.dt(s.createdAt)})`,{c:s.customerId,rt:"sale",ri:s.id,pt:s.pointId});
+  });
+  const md=t0.slice(5),y=t0.slice(0,4);
+  S.customers.filter(c=>c.birthday&&!c.mergedInto&&c.birthday.slice(5)===md).forEach(c=>add(`bd-${c.id}-${y}`,`День рождения: поздравить ${c.name}${num(c.discount)?"":", предложить скидку"}`,{c:c.id,rt:"customer",ri:c.id}));
+  if(rows.length){
+    try{await App.api.tasksAuto(rows);await App.reload(["tasks"])}catch(e){console.warn(e)}
+  }
+  return rows.length;
+};
 const autoWhenLoaded=()=>{if(!App.posStartup)App.autoTasks()};
-const fmtTask=s=>s?String(s).split(/(https?:\/\/[^\s<>"']+)/g).map((p,i)=>i%2?`<a href="${esc(p)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(p)}</a>`:esc(p.replace(/\bRUB\b/g,"₽"))).join(""):"";const tkRow=t=>{const c=t.customerId?App.cust(t.customerId):null,late=t.status==="open"&&t.dueDate&&t.dueDate<today();
-  return `<div class="frow tkrow ${t.status!=="open"?"off":""}"><button class="tkchk" data-act="taskDone" data-id="${t.id}" aria-label="${t.status==="open"?"Выполнено":"Вернуть"}">${t.status==="done"?"✓":""}</button>
-    <button class="cnm" data-act="taskOpen" data-id="${t.id}" style="text-align:left;background:none;border:0;font:inherit;color:inherit;cursor:pointer;padding:0"><b>${fmtTask(t.title)}</b>
-    <small>${t.dueDate?`<span class="${late?"badc":""}">${late?"просрочено · ":""}${App.dt(t.dueDate)}</span>`:"без срока"}${c?" · "+esc(c.name)+(c.phone?" "+esc(c.phone):""):""}${t.assignee?" · "+esc(App.nameOf(t.assignee)):""}${t.autoKey?' · <span class="muted">авто</span>':""}</small>
-    ${t.note?`<small>${fmtTask(t.note)}</small>`:""}</button></div>`};
+
+/* Классификация задачи по источнику и связанному документу CRM */
+const TASK_CATS=[
+  ["all","Все"],
+  ["manual","Свои задачи"],
+  ["repair","Ремонт"],
+  ["waitlist","Ожидание"],
+  ["deal","Выкуп и комиссия"],
+  ["orders","Предзаказы и сайт"],
+  ["finance","Долги и поставки"],
+  ["crm","Клиенты и продажи"]
+];
+
+function taskSourceMeta(t){
+  const rt=t.refType||"";
+  if(rt==="repair"){
+    const r=t.refId?App.byId("repairs",t.refId):null;
+    return {cat:"repair",badge:"Ремонт",cls:"info",hasRef:!!r,openLbl:r?`Ремонт ${r.num} →`:"К ремонту →"};
+  }
+  if(rt==="waitlist"){
+    const w=t.refId?S.waitlist.find(x=>x.id===t.refId):null;
+    return {cat:"waitlist",badge:"Лист ожидания",cls:"ok",hasRef:!!w,openLbl:"К ожиданию →"};
+  }
+  if(rt==="deal"){
+    const d=t.refId?S.deals.find(x=>x.id===t.refId):null;
+    return {cat:"deal",badge:"Выкуп / Комиссия",cls:"warn",hasRef:!!d,openLbl:d?`Сделка ${d.num} →`:"К сделке →"};
+  }
+  if(rt==="preorder"){
+    const pz=t.refId?App.byId("preorders",t.refId):null;
+    return {cat:"orders",badge:"Предзаказ",cls:"info",hasRef:!!pz,openLbl:pz?`Предзаказ ${pz.num} →`:"К предзаказу →"};
+  }
+  if(rt==="site_order"){
+    const so=t.refId?App.byId("siteorders",t.refId):null;
+    return {cat:"orders",badge:"Заказ сайта",cls:"info",hasRef:!!so,openLbl:so?`Заказ ${so.num} →`:"К заказу →"};
+  }
+  if(rt==="site_inquiry"){
+    const si=t.refId?App.byId("siteinquiries",t.refId):null;
+    return {cat:"orders",badge:"Заявка сайта",cls:"info",hasRef:!!si,openLbl:si?`Заявка ${si.num} →`:"К заявке →"};
+  }
+  if(rt==="debt"){
+    const db=t.refId?S.debts.find(x=>x.id===t.refId):null;
+    return {cat:"finance",badge:"Долг",cls:"bad",hasRef:!!db,openLbl:db?`Долг ${db.num} →`:"К долгу →"};
+  }
+  if(rt==="po"){
+    const po=t.refId?S.porders.find(x=>x.id===t.refId):null;
+    return {cat:"finance",badge:"Поставка",cls:"warn",hasRef:!!po,openLbl:po?`Поставка ${po.num} →`:"К поставке →"};
+  }
+  if(rt==="psn"){
+    return {cat:"finance",badge:"Патент ПСН",cls:"warn",hasRef:false,openLbl:""};
+  }
+  if(rt==="sale"){
+    const sl=t.refId?App.byId("sales",t.refId):null;
+    return {cat:"crm",badge:"Повторная продажа",cls:"mute",hasRef:!!sl,openLbl:sl?`Чек ${sl.num} →`:"К чеку →"};
+  }
+  if(rt==="customer"){
+    const cu=t.refId?App.cust(t.refId):null;
+    return {cat:"crm",badge:"Клиент",cls:"ok",hasRef:!!cu,openLbl:"Карточка клиента →"};
+  }
+  return {cat:"manual",badge:t.autoKey?"Авто-напоминание":"Задача",cls:"mute",hasRef:false,openLbl:""};
+}
+
+function taskDueMeta(t,t0,t1){
+  if(t.status==="done")return {label:t.doneAt?"Выполнено "+App.dt(t.doneAt):"Выполнено",cls:"ok",bucket:"done",late:false};
+  if(!t.dueDate)return {label:"Без срока",cls:"mute",bucket:"upcoming",late:false};
+  if(t.dueDate<t0){
+    const diff=Math.max(1,Math.round((new Date(t0+"T12:00:00")-new Date(t.dueDate+"T12:00:00"))/DAY));
+    return {label:`Просрочено · ${diff} дн.`,cls:"bad",bucket:"overdue",late:true};
+  }
+  if(t.dueDate===t0)return {label:"Сегодня",cls:"warn",bucket:"today",late:false};
+  if(t.dueDate===t1)return {label:"Завтра",cls:"info",bucket:"upcoming",late:false};
+  return {label:App.dt(t.dueDate),cls:"mute",bucket:"upcoming",late:false};
+}
+
+function renderTaskCard(t,t0,t1,compact=false){
+  const c=t.customerId?App.cust(t.customerId):null;
+  const tel=c?App.phoneKey(c.phone):"";
+  const src=taskSourceMeta(t);
+  const due=taskDueMeta(t,t0,t1);
+  const isOpen=t.status==="open";
+  const whoName=t.assignee?App.nameOf(t.assignee):"";
+  const ptName=(App.can("allPoints")&&t.pointId)?((App.byId("points",t.pointId)||{}).name||""):"";
+  const urls=[...new Set([...extractUrls(t.title),...extractUrls(t.note)])];
+
+  return `<article class="tk-card ${isOpen?"":"is-done"} ${due.late?"is-late":due.bucket==="today"?"is-today":""}">
+    <button type="button" class="tkchk" data-act="taskDone" data-id="${esc(t.id)}" aria-label="${isOpen?"Отметить выполненной":"Вернуть в работу"}">${t.status==="done"?"✓":""}</button>
+    <div class="tk-main">
+      <div class="tk-meta-top">
+        <span class="pill ${src.cls}">${esc(src.badge)}</span>
+        <span class="pill ${due.cls} num">${esc(due.label)}</span>
+        ${whoName?`<span class="tk-who">${esc(whoName)}</span>`:`<span class="tk-who muted">Общая</span>`}
+        ${ptName?`<span class="tk-pt muted">· ${esc(ptName)}</span>`:""}
+        ${t.autoKey?`<span class="tk-auto" title="Создано автоматически">авто</span>`:""}
+      </div>
+      <button type="button" class="tk-title-btn" data-act="taskEdit" data-id="${esc(t.id)}">
+        <span class="tk-title-txt">${esc(cleanText(t.title))}</span>
+      </button>
+      ${t.note?`<div class="tk-note">${esc(cleanText(t.note))}</div>`:""}
+      <div class="tk-foot">
+        ${src.hasRef?`<button type="button" class="btn sm pri tk-act-ref" data-act="taskOpen" data-id="${esc(t.id)}">${esc(src.openLbl)}</button>`:""}
+        ${c?`<button type="button" class="chip sm" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}</button>`:""}
+        ${tel&&!compact?`<a class="chip sm" href="tel:+7${tel}">Позвонить</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WhatsApp</a>`:""}
+        ${urls.map(u=>`<a class="chip sm" href="${esc(u)}" target="_blank" rel="noopener">Ссылка ↗</a>`).join("")}
+        <span class="tk-spacer"></span>
+        ${isOpen&&!compact?`<button type="button" class="btn sm ghost" data-act="taskSnooze" data-id="${esc(t.id)}|1" title="Перенести на завтра">Завтра</button>`:""}
+        <button type="button" class="btn sm ghost" data-act="taskEdit" data-id="${esc(t.id)}">Изменить</button>
+      </div>
+    </div>
+  </article>`;
+}
+
 VIEWS.tasks={
   ownSearch:true,
-  actions:()=>'<button class="btn" data-act="lostNew">Спрашивали, не было</button><button class="btn" data-act="waitNew">+ Лист ожидания</button><button class="btn pri" data-act="taskNew">+ Задача</button>',
-  render(){const u=App.ui,t=u.tkTab;
-    const wlN=S.waitlist.filter(w=>w.status==="ready").length;
-    return `<div class="tabs"><button class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Задачи${App.tasksDue()?` <b>${App.tasksDue()}</b>`:""}</button><button class="tab ${t==="wait"?"on":""}" data-act="tkTab" data-id="wait">Лист ожидания${wlN?' <span class="dot ok"></span>':""}</button><button class="tab ${t==="lost"?"on":""}" data-act="tkTab" data-id="lost">Спрашивали</button></div>`
-      +(t==="wait"?waitView():t==="lost"?lostView():taskView())},
-  after:autoWhenLoaded
+  actions:()=>'<button type="button" class="btn" data-act="lostNew">Спрашивали</button><button type="button" class="btn" data-act="waitNew">+ Ожидание</button><button type="button" class="btn pri" data-act="taskNew">+ Задача</button>',
+  render(){
+    const u=App.ui,t=u.tkTab;
+    const dueCnt=App.tasksDue();
+    const wlReady=S.waitlist.filter(w=>w.status==="ready").length;
+    const wlActive=S.waitlist.filter(w=>["open","ready"].includes(w.status)).length;
+    const lostCnt=S.lostdemand.length;
+    return `<div class="tabs tk-main-tabs">
+      <button type="button" class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Задачи${dueCnt?` <b class="num">${dueCnt}</b>`:""}</button>
+      <button type="button" class="tab ${t==="wait"?"on":""}" data-act="tkTab" data-id="wait">Лист ожидания${wlReady?` <span class="pill ok sm num">${wlReady} пришло</span>`:wlActive?` <b class="num">${wlActive}</b>`:""}</button>
+      <button type="button" class="tab ${t==="lost"?"on":""}" data-act="tkTab" data-id="lost">Спрашивали${lostCnt?` <b class="num">${lostCnt}</b>`:""}</button>
+    </div>`+(t==="wait"?waitView():t==="lost"?lostView(false):taskView());
+  },
+  after(){
+    autoWhenLoaded();
+    const qInp=document.getElementById("tkQuickT");
+    if(qInp)qInp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=document.querySelector('[data-act="taskQuickAdd"]');if(b)b.click()}});
+  }
 };
 ACT.tkTab=k=>{App.ui.tkTab=k;App.render()};
-function taskView(){const u=App.ui,t0=today();
-  let list=S.tasks.filter(t=>u.tkWho==="mine"?(!t.assignee||t.assignee===App.me.id):true);
-  const open=list.filter(t=>t.status==="open").sort((a,b)=>String(a.dueDate||"9").localeCompare(b.dueDate||"9"));
-  const grp=[["Просрочено",open.filter(t=>t.dueDate&&t.dueDate<t0)],["Сегодня",open.filter(t=>t.dueDate===t0)],["Позже",open.filter(t=>t.dueDate&&t.dueDate>t0)],["Без срока",open.filter(t=>!t.dueDate)]];
-  const done=App.sortDesc(list.filter(t=>t.status==="done").map(t=>Object.assign({},t,{createdAt:t.doneAt||t.createdAt}))).slice(0,20);
-  return `<div class="anbar"><div class="seg"><button class="${u.tkWho==="all"?"on":""}" data-act="tkWho" data-id="all">Все</button><button class="${u.tkWho==="mine"?"on":""}" data-act="tkWho" data-id="mine">Мои</button></div>
-      <span class="muted">Напоминания о ремонтах, листе ожидания, долгах, поставках, патентах и поводах для повторных продаж создаются сами.</span></div>
-    ${grp.filter(g=>g[1].length).map(([l,g])=>`<section class="card"><div class="card-h"><h2>${l} <span class="muted">${g.length}</span></h2></div><div class="flist">${g.map(tkRow).join("")}</div></section>`).join("")||'<section class="card"><div class="empty">Открытых задач нет</div></section>'}
-    ${done.length?`<section class="card"><div class="card-h"><h2>Недавно выполнены</h2></div><div class="flist">${done.map(tkRow).join("")}</div></section>`:""}`}
+
+function matchTaskWho(t,who){
+  if(!who||who==="all")return true;
+  if(who==="mine")return !t.assignee||t.assignee===App.me.id;
+  if(who==="only_mine")return t.assignee===App.me.id;
+  if(who==="free")return !t.assignee;
+  return t.assignee===who;
+}
+
+function taskView(){
+  const u=App.ui,t0=today(),t1=addDaysIso(1);
+  const q=(u.tkQ||"").trim().toLowerCase(),qk=App.phoneKey(u.tkQ||"");
+
+  // Базовая выборка с учётом фильтра сотрудника и поиска (без учёта плитки статуса, чтобы KPI показывали живые цифры)
+  const scoped=S.tasks.filter(t=>{
+    if(t.status==="cancelled")return false;
+    if(!matchTaskWho(t,u.tkWho))return false;
+    const src=taskSourceMeta(t);
+    if(u.tkCat&&u.tkCat!=="all"&&src.cat!==u.tkCat)return false;
+    if(!q)return true;
+    const c=t.customerId?App.cust(t.customerId):null;
+    const hay=[t.title,t.note,c?.name,c?.phone,App.nameOf(t.assignee),src.badge].join(" ").toLowerCase();
+    return hay.includes(q)||(qk.length>=4&&c?.phone&&App.phoneKey(c.phone).includes(qk));
+  });
+
+  const overdue=scoped.filter(t=>t.status==="open"&&t.dueDate&&t.dueDate<t0).sort((a,b)=>String(a.dueDate).localeCompare(b.dueDate));
+  const dueToday=scoped.filter(t=>t.status==="open"&&t.dueDate===t0);
+  const upcoming=scoped.filter(t=>t.status==="open"&&(!t.dueDate||t.dueDate>t0)).sort((a,b)=>String(a.dueDate||"9999").localeCompare(b.dueDate||"9999"));
+  const openAll=[...overdue,...dueToday,...upcoming];
+  const doneAll=App.sortDesc(scoped.filter(t=>t.status==="done").map(t=>Object.assign({},t,{_sortAt:t.doneAt||t.createdAt})),"_sortAt");
+  const doneTodayCnt=doneAll.filter(t=>String(t.doneAt||"").slice(0,10)===t0).length;
+
+  // Счётчики по категориям (без фильтра tkCat, но с фильтром сотрудника)
+  const catScoped=S.tasks.filter(t=>t.status==="open"&&matchTaskWho(t,u.tkWho));
+  const catCounts={all:catScoped.length};
+  catScoped.forEach(t=>{const k=taskSourceMeta(t).cat;catCounts[k]=(catCounts[k]||0)+1});
+
+  const kpis=`<div class="tiles tk-kpis">
+    <button type="button" class="tile tlink ${u.tkBucket==="open"?"on":""}" data-act="tkBucket" data-id="open">
+      <span>Все открытые</span>
+      <b class="num">${openAll.length}</b>
+      <small>${overdue.length+dueToday.length?`актуально сегодня: ${overdue.length+dueToday.length}`:"всё по графику"}</small>
+    </button>
+    <button type="button" class="tile tlink ${u.tkBucket==="overdue"?"on":""}" data-act="tkBucket" data-id="overdue">
+      <span>Просрочено</span>
+      <b class="num ${overdue.length?"badc":""}">${overdue.length}</b>
+      <small>${overdue.length?"требуют внимания":"просрочек нет"}</small>
+    </button>
+    <button type="button" class="tile tlink ${u.tkBucket==="today"?"on":""}" data-act="tkBucket" data-id="today">
+      <span>На сегодня</span>
+      <b class="num ${dueToday.length?"okc":""}">${dueToday.length}</b>
+      <small>${upcoming.length?`далее в плане: ${upcoming.length}`:"план на день"}</small>
+    </button>
+    <button type="button" class="tile tlink ${u.tkBucket==="done"?"on":""}" data-act="tkBucket" data-id="done">
+      <span>Выполнено</span>
+      <b class="num">${doneAll.length}</b>
+      <small>${doneTodayCnt?`сегодня закрыто: ${doneTodayCnt}`:"архив задач"}</small>
+    </button>
+  </div>`;
+
+  const staffOpts=[
+    ["all","Все сотрудники"],
+    ["mine","Мои и общие"],
+    ["only_mine","Только мои"],
+    ["free","Без ответственного"],
+    ...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])
+  ];
+  const quickWhoOpts=[
+    ["mine","Мне"],
+    ["","Всем"],
+    ...S.staff.filter(s=>s.active!==false&&s.id!==App.me.id).map(s=>[s.id,s.fullName])
+  ];
+
+  const quickBar=`<div class="card tk-quick-card" data-nodirty>
+    <div class="tk-quick-row">
+      <input id="tkQuickT" type="text" placeholder="Что нужно сделать…" aria-label="Быстрая задача">
+      ${App.sel("tkQuickDue",[["today","Сегодня"],["tomorrow","Завтра"],["plus3","Через 3 дня"],["none","Без срока"]],"today",'aria-label="Срок быстрой задачи"')}
+      ${App.sel("tkQuickWho",quickWhoOpts,"mine",'aria-label="Исполнитель быстрой задачи"')}
+      <button type="button" class="btn pri" data-act="taskQuickAdd">+ Добавить</button>
+    </div>
+  </div>`;
+
+  const hasFilters=u.tkQ||u.tkCat!=="all"||u.tkWho!=="all"||u.tkBucket!=="open";
+  const toolsBar=`<div class="card tk-tools-card">
+    <div class="tk-tools-top">
+      <input id="tkQ" type="search" placeholder="Задача, клиент, телефон" value="${esc(u.tkQ)}" data-filter="tkQ" aria-label="Поиск по задачам">
+      ${App.sel("tkWhoSel",staffOpts,u.tkWho,'data-filter-sel="tkWho" aria-label="Сотрудник"')}
+      <div class="seg" role="group" aria-label="Вид задач">
+        <button type="button" class="${u.tkMode!=="board"?"on":""}" data-act="tkMode" data-id="list">Список</button>
+        <button type="button" class="${u.tkMode==="board"?"on":""}" data-act="tkMode" data-id="board">Доска</button>
+      </div>
+      <button type="button" class="btn sm ghost" data-act="taskSyncAuto" title="Проверить ремонты, ожидание, долги и предзаказы">↻ Автозадачи</button>
+      ${hasFilters?`<button type="button" class="btn sm ghost" data-act="tkReset">Сбросить ×</button>`:""}
+    </div>
+    <div class="chips tk-cat-chips">
+      ${TASK_CATS.filter(([k])=>k==="all"||u.tkCat===k||catCounts[k]).map(([k,l])=>`<button type="button" class="chip ${u.tkCat===k?"on":""}" data-act="tkCat" data-id="${k}">${esc(l)} <b class="num">${catCounts[k]||0}</b></button>`).join("")}
+    </div>
+  </div>`;
+
+  if(u.tkMode==="board"){
+    const cols=[
+      ["overdue","Просрочено",overdue,"bad"],
+      ["today","На сегодня",dueToday,"warn"],
+      ["upcoming","Предстоящие",upcoming,""],
+      ["done","Выполнено",doneAll.slice(0,15),"ok"]
+    ];
+    return kpis+quickBar+toolsBar+`<div class="tk-board">
+      ${cols.map(([,title,items,cls])=>`<section class="tk-col ${items.length?"has-items":"is-empty"}">
+        <header class="tk-col-h"><span>${esc(title)}</span><b class="pill ${cls} sm num">${items.length}</b></header>
+        <div class="tk-col-body">${items.map(t=>renderTaskCard(t,t0,t1,true)).join("")||'<div class="tk-col-empty">Пусто</div>'}</div>
+      </section>`).join("")}
+    </div>`;
+  }
+
+  let sectionsHtml="";
+  if(u.tkBucket==="done"){
+    sectionsHtml=doneAll.length
+      ?`<section class="card tk-sec"><div class="card-h"><h2>Выполненные задачи <span class="pill mute num">${doneAll.length}</span></h2></div><div class="tk-list">${doneAll.slice(0,40).map(t=>renderTaskCard(t,t0,t1)).join("")}</div></section>`
+      :`<section class="card"><div class="empty">Выполненных задач по выбранному фильтру пока нет.</div></section>`;
+  }else{
+    const groups=u.tkBucket==="overdue"
+      ?[["Просрочено","bad",overdue]]
+      :u.tkBucket==="today"
+        ?[["На сегодня","ok",dueToday]]
+        :[
+            ["Просрочено","bad",overdue],
+            ["На сегодня","ok",dueToday],
+            ["Предстоящие", "info", upcoming.filter(t=>!!t.dueDate)],
+            ["Без срока","mute",upcoming.filter(t=>!t.dueDate)]
+          ];
+    const nonEmpty=groups.filter(g=>g[2].length);
+    sectionsHtml=nonEmpty.length
+      ?nonEmpty.map(([title,cls,items])=>`<section class="card tk-sec"><div class="card-h"><h2>${esc(title)}</h2><span class="pill ${cls} num">${items.length}</span></div><div class="tk-list">${items.map(t=>renderTaskCard(t,t0,t1)).join("")}</div></section>`).join("")
+      :`<section class="card"><div class="empty">Все задачи выполнены! Добавьте новую задачу в строке выше или нажмите «+ Задача».</div></section>`;
+
+    if(u.tkBucket==="open"&&doneAll.length){
+      sectionsHtml+=`<details class="card tk-done-fold"><summary><span>Недавно выполненные</span><span class="pill mute num">${Math.min(doneAll.length,20)}</span></summary><div class="tk-list">${doneAll.slice(0,20).map(t=>renderTaskCard(t,t0,t1)).join("")}</div></details>`;
+    }
+  }
+
+  return kpis+quickBar+toolsBar+sectionsHtml;
+}
+
 ACT.tkWho=k=>{App.ui.tkWho=k;App.render()};
-function waitView(){const u=App.ui;const list=App.sortDesc(S.waitlist.filter(w=>u.wlSt==="active"?["open","ready"].includes(w.status):u.wlSt==="all"||w.status===u.wlSt));
-  return `<div class="chips rchips">${[["active","Активные"],["ready","Пришло"],["open","Ждут"],["done","Выполнены"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.wlSt===k?"on":""}" data-act="wlSt" data-id="${k}">${l} <b>${S.waitlist.filter(w=>k==="active"?["open","ready"].includes(w.status):k==="all"||w.status===k).length}</b></button>`).join("")}</div>
-    <section class="card">${list.length?`<div class="flist">${list.map(w=>{const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null;return `<button class="frow" data-act="waitOpen" data-id="${w.id}"><span class="fic">${App.ico("clock")}</span>
-      <span class="cnm"><b>${esc(w.request)}${w.qty>1?" ×"+w.qty:""} ${wPill(w.status)}</b><small>${esc(c.name||"")} ${esc(c.phone||"")} · с ${App.dt(w.createdAt)}${p?" · в наличии "+App.qtyTotal(p):" · не привязан к товару"}</small></span><span class="csum">${w.maxPrice?"до "+money(w.maxPrice):""}</span></button>`}).join("")}</div>`:'<div class="empty">Никто не ждёт. Если клиент спрашивает товар, которого нет, — запишите его, и CRM напомнит позвонить, когда товар придёт.</div>'}</section>`}
+ACT.tkBucket=k=>{App.ui.tkBucket=(App.ui.tkBucket===k&&k!=="open")?"open":k;App.render()};
+ACT.tkCat=k=>{App.ui.tkCat=k;App.render()};
+ACT.tkMode=m=>{App.ui.tkMode=m;App.render()};
+ACT.tkReset=()=>{Object.assign(App.ui,{tkQ:"",tkCat:"all",tkWho:"all",tkBucket:"open"});App.render()};
+ACT.taskSyncAuto=(_,btn)=>run(btn,async()=>{
+  const added=await App.autoTasks(true);
+  App.render();
+  App.toast(added?`Создано новых автонапоминаний: ${added}`:"Все автонапоминания актуальны");
+});
+
+ACT.taskQuickAdd=(_,btn)=>run(btn,async()=>{
+  const inp=document.getElementById("tkQuickT");
+  const title=(inp?inp.value:"").trim();
+  if(!title){if(inp)inp.focus();return App.toast("Напишите, что нужно сделать")}
+  const dueMode=App.val("tkQuickDue")||"today";
+  const due=dueMode==="today"?today():dueMode==="tomorrow"?addDaysIso(1):dueMode==="plus3"?addDaysIso(3):null;
+  const whoVal=App.val("tkQuickWho");
+  const assignee=whoVal==="mine"?App.me.id:(whoVal||null);
+  await App.api.insert("tasks",{
+    title,
+    due_date:due,
+    assignee,
+    point_id:(App.point()||{}).id||null
+  });
+  if(inp)inp.value="";
+  await App.reload(["tasks"]);
+  App.render();
+  App.toast("Задача добавлена");
+});
+
+ACT.taskSnooze=(arg,btn)=>run(btn,async()=>{
+  const [id, shift]=String(arg||"").split("|");
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const nextDue=shift==="none"?null:addDaysIso(Number(shift)||1);
+  await App.api.update("tasks",id,{due_date:nextDue});
+  await App.reload(["tasks"]);
+  if(!$("#scrim").hidden&&document.getElementById("tkD")){
+    document.getElementById("tkD").value=nextDue||"";
+  }
+  App.render();
+  App.toast(nextDue?"Срок перенесён на "+App.dt(nextDue):"Срок снят");
+});
+
+ACT.taskDatePreset=val=>{
+  const el=document.getElementById("tkD");if(!el)return;
+  el.value=val==="none"?"":addDaysIso(Number(val)||0);
+};
+
+function openTaskModal(t,pre={}){
+  const isEdit=Boolean(t&&t.id);
+  const c=isEdit?(t.customerId?App.cust(t.customerId):null):(pre.phone?App.findCustomerByPhone(pre.phone):null);
+  const tel=c?App.phoneKey(c.phone):(pre.phone?App.phoneKey(pre.phone):"");
+  const src=isEdit?taskSourceMeta(t):null;
+  const dueVal=isEdit?(t.dueDate||""):(pre.due!==undefined?pre.due:today());
+  const whoVal=isEdit?(t.assignee||""):(pre.who||"");
+
+  App.openModal(App.head(isEdit?"Задача":"Новая задача",isEdit&&src?`<span class="pill ${src.cls}">${esc(src.badge)}</span>`:"")+`
+    ${isEdit&&(src.hasRef||c)?`<div class="tk-modal-links">
+      ${src.hasRef?`<button type="button" class="btn sm pri" data-act="taskOpen" data-id="${esc(t.id)}">${esc(src.openLbl)}</button>`:""}
+      ${c?`<button type="button" class="btn sm" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}</button>`:""}
+      ${tel?`<a class="btn sm" href="tel:+7${tel}">Позвонить</a><a class="btn sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WhatsApp</a><a class="btn sm" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a>`:""}
+    </div>`:""}
+    <div class="form">
+      ${App.fld("tkT","Что нужно сделать",`<textarea id="tkT" rows="2" class="ta-compact" placeholder="Перезвонить клиенту">${esc(isEdit?t.title:(pre.title||""))}</textarea>`,"full")}
+      <div class="fld">
+        <label for="tkD">Срок выполнения</label>
+        ${App.inp("tkD",dueVal,"date")}
+        <div class="qk">
+          <button type="button" class="chip sm" data-act="taskDatePreset" data-id="0">Сегодня</button>
+          <button type="button" class="chip sm" data-act="taskDatePreset" data-id="1">Завтра</button>
+          <button type="button" class="chip sm" data-act="taskDatePreset" data-id="3">+3 дня</button>
+          <button type="button" class="chip sm" data-act="taskDatePreset" data-id="7">+7 дней</button>
+          <button type="button" class="chip sm" data-act="taskDatePreset" data-id="none">Без срока</button>
+        </div>
+      </div>
+      ${App.fld("tkW","Ответственный",App.sel("tkW",[["","Любому сотруднику"],...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])],whoVal))}
+      ${App.fld("tkPh","Телефон клиента (необязательно)",App.inp("tkPh",c?c.phone:(pre.phone||""),"tel","+7 900 000-00-00"),"full")}
+      ${App.fld("tkN","Комментарий и детали",`<textarea id="tkN" rows="3" placeholder="Договорённости, сумма, детали">${esc(isEdit?(t.note||""):(pre.note||""))}</textarea>`,"full")}
+    </div>
+    ${isEdit?`<p class="muted" style="margin:8px 0 0">Создана ${App.dtt(t.createdAt)}${t.by?" · "+esc(App.nameOf(t.by)):""}${t.doneAt?" · выполнена "+App.dtt(t.doneAt)+(t.doneBy?" ("+esc(App.nameOf(t.doneBy))+")":""):""}</p>`:""}
+    <div class="acts">
+      ${isEdit?`<button type="button" class="btn danger ghost" data-act="taskCancel" data-id="${esc(t.id)}">${t.autoKey?"Скрыть":"Удалить"}</button>
+        <button type="button" class="btn" data-act="taskDoneModal" data-id="${esc(t.id)}">${t.status==="open"?"✓ Выполнено":"Вернуть в работу"}</button>
+        <button type="button" class="btn pri" data-act="taskUpdate" data-id="${esc(t.id)}">Сохранить</button>`
+      :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать задачу</button>`}
+    </div>`);
+}
+
+ACT.taskNew=(arg)=>{
+  const pre=arg&&typeof arg==="object"&&!arg.nodeType?arg:{};
+  openTaskModal(null,pre);
+};
+ACT.taskEdit=id=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  openTaskModal(t);
+};
+ACT.taskSave=(_,btn)=>run(btn,async()=>{
+  const V=App.val;if(!V("tkT").trim())throw new Error("Опишите задачу");
+  let cid=null;
+  if(V("tkPh").trim()){
+    const c=App.findCustomerByPhone(V("tkPh"));
+    cid=c?c.id:await App.api.customer(V("tkPh"),"","Магазин");
+  }
+  await App.api.insert("tasks",{title:V("tkT").trim(),due_date:V("tkD")||null,assignee:V("tkW")||null,customer_id:cid,note:V("tkN").trim()||null,point_id:(App.point()||{}).id||null});
+  await App.reload(["tasks","customers"]);App.closeModal();App.toast("Задача создана");
+});
+ACT.taskUpdate=(id,btn)=>run(btn,async()=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const V=App.val;if(!V("tkT").trim())throw new Error("Опишите задачу");
+  let cid=t.customerId||null;
+  const ph=V("tkPh").trim();
+  if(ph){
+    const c=App.findCustomerByPhone(ph);
+    cid=c?c.id:await App.api.customer(ph,"","Магазин");
+  }else{
+    cid=null;
+  }
+  await App.api.update("tasks",id,{
+    title:V("tkT").trim(),
+    due_date:V("tkD")||null,
+    assignee:V("tkW")||null,
+    customer_id:cid,
+    note:V("tkN").trim()||null
+  });
+  await App.reload(["tasks","customers"]);App.closeModal();App.toast("Задача обновлена");
+});
+ACT.taskCancel=(id,btn)=>run(btn,async()=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  // Автозадачи переводим в cancelled (чтобы auto_key остался и они не пересоздавались), ручные удаляем
+  if(t.autoKey){
+    await App.api.update("tasks",id,{status:"cancelled"});
+  }else if(App.api.remove){
+    await App.api.remove("tasks",id);
+  }else{
+    await App.api.update("tasks",id,{status:"cancelled"});
+  }
+  await App.reload(["tasks"]);App.closeModal();App.toast(t.autoKey?"Напоминание скрыто":"Задача удалена");
+});
+ACT.taskDone=(id,btn)=>run(btn,async()=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const open=t.status==="open";
+  await App.api.update("tasks",id,open?{status:"done",done_at:new Date().toISOString(),done_by:App.me.id}:{status:"open",done_at:null,done_by:null});
+  await App.reload(["tasks"]);App.render();
+});
+ACT.taskDoneModal=(id,btn)=>run(btn,async()=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const open=t.status==="open";
+  await App.api.update("tasks",id,open?{status:"done",done_at:new Date().toISOString(),done_by:App.me.id}:{status:"open",done_at:null,done_by:null});
+  await App.reload(["tasks"]);App.closeModal();App.render();
+  App.toast(open?"Задача выполнена":"Задача возвращена в работу");
+});
+ACT.taskOpen=id=>{
+  const t=S.tasks.find(x=>x.id===id);if(!t)return;
+  const go={
+    repair:"openRepair",
+    waitlist:"waitOpen",
+    debt:"debtOpen",
+    po:"poOpen",
+    sale:"openSale",
+    customer:"openClient",
+    deal:"dealOpen",
+    preorder:"pzOpen",
+    site_order:"openSO",
+    site_inquiry:"openSI"
+  }[t.refType];
+  if(go&&ACT[go]&&t.refId)return ACT[go](t.refId);
+  return ACT.taskEdit(id);
+};
+
+/* --- Вкладка 2: Лист ожидания (современные карточки + KPI + поиск + остаток на складе) --- */
+function waitView(){
+  const u=App.ui;
+  const q=(u.wlQ||"").trim().toLowerCase(),qk=App.phoneKey(u.wlQ||"");
+  const readyCnt=S.waitlist.filter(w=>w.status==="ready").length;
+  const openCnt=S.waitlist.filter(w=>w.status==="open").length;
+  const doneCnt=S.waitlist.filter(w=>w.status==="done").length;
+
+  const list=App.sortDesc(S.waitlist.filter(w=>{
+    const stOk=u.wlSt==="active"?["open","ready"].includes(w.status):(u.wlSt==="all"||w.status===u.wlSt);
+    if(!stOk)return false;
+    if(!q)return true;
+    const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null;
+    return [w.request,w.note,c.name,c.phone,p?.name].join(" ").toLowerCase().includes(q)||(qk.length>=4&&c.phone&&App.phoneKey(c.phone).includes(qk));
+  }));
+
+  return `<div class="tiles tk-kpis">
+    <button type="button" class="tile tlink ${u.wlSt==="ready"?"on":""}" data-act="wlSt" data-id="ready">
+      <span>Пришло — позвонить</span>
+      <b class="num ${readyCnt?"okc":""}">${readyCnt}</b>
+      <small>${readyCnt?"товар уже на складе":"ожидают поставки"}</small>
+    </button>
+    <button type="button" class="tile tlink ${u.wlSt==="open"?"on":""}" data-act="wlSt" data-id="open">
+      <span>Ждут поступления</span>
+      <b class="num">${openCnt}</b>
+      <small>активные заявки</small>
+    </button>
+    <button type="button" class="tile tlink ${u.wlSt==="done"?"on":""}" data-act="wlSt" data-id="done">
+      <span>Купили по листу</span>
+      <b class="num">${doneCnt}</b>
+      <small>${S.waitlist.length?`всего заявок: ${S.waitlist.length}`:"конверсия ожидания"}</small>
+    </button>
+  </div>
+  <div class="card tk-tools-card">
+    <div class="tk-tools-top">
+      <input id="wlQ" type="search" placeholder="Клиент, телефон, товар" value="${esc(u.wlQ)}" data-filter="wlQ" aria-label="Поиск в листе ожидания">
+      <button type="button" class="btn pri" data-act="waitNew">+ Записать клиента</button>
+    </div>
+    <div class="chips tk-cat-chips">
+      ${[["active","Активные"],["ready","Пришло"],["open","Ждут"],["done","Выполнены"],["all","Все"]].map(([k,l])=>`<button type="button" class="chip ${u.wlSt===k?"on":""}" data-act="wlSt" data-id="${k}">${l} <b class="num">${S.waitlist.filter(w=>k==="active"?["open","ready"].includes(w.status):k==="all"||w.status===k).length}</b></button>`).join("")}
+    </div>
+  </div>
+  <section class="card tk-sec">
+    ${list.length?`<div class="wl-list">${list.map(w=>{
+      const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null;
+      const tel=App.phoneKey(c.phone);
+      const stockQty=p?App.qtyTotal(p):0;
+      const msg=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: пришёл товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
+      return `<article class="wl-card ${w.status==="ready"?"is-ready":""}">
+        <div class="wl-body">
+          <div class="tk-meta-top">
+            ${wPill(w.status)}
+            ${p?`<span class="pill ${stockQty>0?"ok":"mute"} num">${stockQty>0?"На складе "+stockQty+" шт.":"0 шт. на складе"}</span>`:`<span class="pill mute">Свободный запрос</span>`}
+            ${w.maxPrice?`<span class="pill mute num">Бюджет до ${money(w.maxPrice)}</span>`:""}
+            <span class="muted">с ${App.dt(w.createdAt)}</span>
+          </div>
+          <button type="button" class="tk-title-btn" data-act="waitOpen" data-id="${esc(w.id)}">
+            <span class="tk-title-txt">${esc(w.request)}${w.qty>1?" × "+w.qty+" шт.":""}</span>
+          </button>
+          <div class="wl-sub">
+            <b>${esc(c.name||"Клиент")}</b>${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}${w.note?" · "+esc(w.note):""}
+          </div>
+        </div>
+        <div class="wl-acts">
+          ${tel?`<a class="btn sm" href="tel:+7${tel}">Позвонить</a><a class="btn sm" href="https://wa.me/7${tel}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a>`:""}
+          ${["open","ready"].includes(w.status)?`<button type="button" class="btn sm pri" data-act="waitSt" data-id="${esc(w.id)}|done">Купил ✓</button>`:""}
+          <button type="button" class="btn sm ghost" data-act="waitOpen" data-id="${esc(w.id)}">Детали</button>
+        </div>
+      </article>`;
+    }).join("")}</div>`:'<div class="empty">В листе ожидания пока пусто. Записывайте сюда клиентов, которые ждут поставку нужной модели или цвета — CRM сама напомнит позвонить при приходе товара.</div>'}
+  </section>`;
+}
 ACT.wlSt=k=>{App.ui.wlSt=k;App.render()};
-function lostView(){const g={};S.lostdemand.forEach(x=>{const k=x.productId||x.request.toLowerCase().trim();(g[k]=g[k]||{name:x.productId?((App.byId("products",x.productId)||{}).name||x.request):x.request,n:0,q:0,last:"",why:{}});g[k].n++;g[k].q+=x.qty;g[k].why[x.reason]=(g[k].why[x.reason]||0)+1;if(x.createdAt>g[k].last)g[k].last=x.createdAt});
+
+/* --- Вкладка 3: Упущенный спрос («Спрашивали») --- */
+function lostView(embedded=false){
+  const u=App.ui;
+  const q=embedded?"":(u.lostQ||"").trim().toLowerCase();
+  const whyFilter=embedded?"":(u.lostWhy||"");
+  const g={},reasonsAll={};
+  S.lostdemand.forEach(x=>{
+    reasonsAll[x.reason||"другое"]=(reasonsAll[x.reason||"другое"]||0)+num(x.qty||1);
+    if(whyFilter&&(x.reason||"")!==whyFilter)return;
+    const p=x.productId?App.byId("products",x.productId):null;
+    const name=p?p.name:x.request;
+    if(q&&!String(name+" "+(x.reason||"")).toLowerCase().includes(q))return;
+    const k=x.productId||x.request.toLowerCase().trim();
+    if(!g[k])g[k]={key:x.productId||x.request,productId:x.productId||"",name,n:0,q:0,last:"",why:{}};
+    g[k].n++;
+    g[k].q+=num(x.qty||1);
+    g[k].why[x.reason]=(g[k].why[x.reason]||0)+1;
+    if(x.createdAt>g[k].last)g[k].last=x.createdAt;
+  });
   const rows=Object.values(g).sort((a,b)=>b.q-a.q);
-  return `<section class="card"><div class="card-h"><h2>Что спрашивали, а купить не смогли</h2><button class="btn sm" data-act="lostNew">+ Записать</button></div>${rows.length?`<div class="tbl-wrap"><table><thead><tr><th>Товар / запрос</th><th class="n">Раз</th><th class="n">Штук</th><th>Причины</th><th>Последний раз</th></tr></thead><tbody>
-    ${rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="n">${r.n}</td><td class="n">${r.q}</td><td>${esc(Object.entries(r.why).map(([k,v])=>k+(v>1?" ×"+v:"")).join(", "))}</td><td>${App.dt(r.last)}</td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Пока ничего. Записывайте каждый раз, когда клиент ушёл без покупки, — так видно, что докупить.</div>'}</section>`}
-ACT.taskNew=(arg)=>{const pre=arg&&typeof arg==="object"&&!arg.nodeType?arg:{};
-  App.openModal(App.head("Новая задача")+`<div class="form">${App.fld("tkT","Что сделать",App.inp("tkT",pre.title||"","text","Перезвонить клиенту по чехлу"),"full")}
-    ${App.fld("tkD","Срок",App.inp("tkD",pre.due||today(),"date"))}${App.fld("tkW","Кому",App.sel("tkW",[["","Любому сотруднику"],...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])],pre.who||""))}
-    ${App.fld("tkPh","Клиент (телефон, необязательно)",App.inp("tkPh",pre.phone||"","tel"))}${App.fld("tkN","Подробности",App.inp("tkN",""),"full")}</div>
-    <div class="acts"><button class="btn pri" data-act="taskSave">Создать</button></div>`)};
-ACT.taskSave=(_,btn)=>run(btn,async()=>{const V=App.val;if(!V("tkT"))throw new Error("Опишите задачу");let cid=null;
-  if(V("tkPh")){const c=App.findCustomerByPhone(V("tkPh"));cid=c?c.id:await App.api.customer(V("tkPh"),"","Магазин")}
-  await App.api.insert("tasks",{title:V("tkT"),due_date:V("tkD")||null,assignee:V("tkW")||null,customer_id:cid,note:V("tkN")||null,point_id:(App.point()||{}).id||null});
-  await App.reload(["tasks"]);App.closeModal();App.toast("Задача создана")});
-ACT.taskDone=(id,btn)=>run(btn,async()=>{const t=S.tasks.find(x=>x.id===id);const open=t.status==="open";
-  await App.api.update("tasks",id,open?{status:"done",done_at:new Date().toISOString(),done_by:App.me.id}:{status:"open",done_at:null,done_by:null});await App.reload(["tasks"]);App.render()});
-ACT.taskOpen=id=>{const t=S.tasks.find(x=>x.id===id);if(!t)return;const go={repair:"openRepair",waitlist:"waitOpen",debt:"debtOpen",po:"poOpen",sale:"openSale",customer:"openClient"}[t.refType];
-  if(go&&ACT[go]&&t.refId)return ACT[go](t.refId);if(t.customerId)return ACT.openClient(t.customerId);App.toast(t.note||t.title)};
+  const maxQ=rows.length?Math.max(1,rows[0].q):1;
+  const totalQty=S.lostdemand.reduce((a,x)=>a+num(x.qty||1),0);
+  const topReason=Object.entries(reasonsAll).sort((a,b)=>b[1]-a[1])[0];
+  const nowInStockCnt=rows.filter(r=>r.productId&&App.qtyTotal(App.byId("products",r.productId))>0).length;
+
+  const headerKpis=embedded?"":`<div class="tiles tk-kpis">
+    <div class="tile"><span>Запросов записано</span><b class="num">${S.lostdemand.length}</b><small>обращений без покупки</small></div>
+    <div class="tile"><span>Упущено единиц</span><b class="num">${totalQty} шт.</b><small>потенциал дозаказа</small></div>
+    <div class="tile"><span>Главная причина</span><b>${esc(topReason?topReason[0]:"—")}</b><small>${topReason?topReason[1]+" шт.":"нет данных"}</small></div>
+    <div class="tile"><span>Уже есть на складе</span><b class="num ${nowInStockCnt?"okc":""}">${nowInStockCnt}</b><small>из спрашиваемых позиций</small></div>
+  </div>
+  <div class="card tk-tools-card">
+    <div class="tk-tools-top">
+      <input id="lostQ" type="search" placeholder="Товар или запрос" value="${esc(u.lostQ)}" data-filter="lostQ" aria-label="Поиск упущенного спроса">
+      <button type="button" class="btn pri" data-act="lostNew">+ Записать запрос</button>
+    </div>
+    ${Object.keys(reasonsAll).length?`<div class="chips tk-cat-chips">
+      <button type="button" class="chip ${!u.lostWhy?"on":""}" data-act="lostWhy" data-id="">Все причины <b class="num">${S.lostdemand.length}</b></button>
+      ${Object.entries(reasonsAll).sort((a,b)=>b[1]-a[1]).map(([r,cnt])=>`<button type="button" class="chip ${u.lostWhy===r?"on":""}" data-act="lostWhy" data-id="${esc(r)}">${esc(r)} <b class="num">${cnt}</b></button>`).join("")}
+    </div>`:""}
+  </div>`;
+
+  return headerKpis+`<section class="card"><div class="card-h"><h2>Что спрашивали, но не купили</h2>${embedded?`<button type="button" class="btn sm" data-act="lostNew">+ Записать</button>`:""}</div>
+    ${rows.length?`<div class="tbl-wrap"><table><thead><tr><th>Товар / запрос</th><th class="n">Спрос</th><th class="n">Штук</th><th>Причины</th><th class="n">На складе</th><th>Последний раз</th><th class="n">Действие</th></tr></thead><tbody>
+    ${rows.map(r=>{
+      const p=r.productId?App.byId("products",r.productId):null;
+      const have=p?App.qtyTotal(p):null;
+      const barW=Math.max(12,Math.round((r.q/maxQ)*100));
+      return `<tr>
+        <td><b>${p?`<a href="#" data-act="openProduct" data-id="${esc(p.id)}">${esc(r.name)}</a>`:esc(r.name)}</b></td>
+        <td class="n num"><div class="lost-bar-cell"><span>${r.n} раз</span><i class="lost-bar"><b style="width:${barW}%"></b></i></div></td>
+        <td class="n num"><b>${r.q}</b></td>
+        <td>${Object.entries(r.why).map(([k,v])=>`<span class="pill mute sm">${esc(k)}${v>1?" ×"+v:""}</span>`).join(" ")}</td>
+        <td class="n num">${have==null?'<span class="muted">—</span>':have>0?`<span class="pill ok sm">${have} шт.</span>`:'<span class="pill warn sm">0 шт.</span>'}</td>
+        <td class="num">${App.dt(r.last)}</td>
+        <td class="n"><button type="button" class="btn sm ghost" data-act="waitFromLost" data-id="${esc(r.key)}">+ Ожидание</button></td>
+      </tr>`;
+    }).join("")}</tbody></table></div>`:'<div class="empty">Пока записей нет. Фиксируйте случаи, когда покупатель ушёл без нужного товара — CRM покажет, какие позиции выгоднее всего привезти.</div>'}</section>`;
+}
+ACT.lostWhy=w=>{App.ui.lostWhy=w;App.render()};
 
 /* =================== АНАЛИТИКА: новые вкладки =================== */
 const per=()=>{const u=App.ui;return App.anRange(u.anPer)};
@@ -260,7 +859,7 @@ function dem(){const R=per();const lost=S.lostdemand.filter(l=>inR(l.createdAt,R
   return tiles([["Ушли без покупки",lost.reduce((a,l)=>a+l.qty,0),"записей "+lost.length],["Записались в ожидание",wl.length,"купили "+conv+(wl.length?" · "+pct(conv/wl.length):"")],["Ждут сейчас",S.waitlist.filter(w=>w.status==="open").length],["Пришло — позвонить",S.waitlist.filter(w=>w.status==="ready").length]])
     +`<section class="card"><div class="card-h"><h2>Почему не купили</h2></div>${App.anHbars(Object.entries(why).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,v,""]),v=>v+" шт")||'<div class="empty">Нет записей</div>'}</section>`
     +tbl("Спрос на товары из базы (90 дней)",[["Товар"],["Ждут, шт","n"],["Не купили, шт","n"],["В наличии","n"]],rows.map(x=>[esc(x.p.name),x.wait,x.lost,App.qtyTotal(x.p)]),"Этот спрос добавляется в «Склад → Список к заказу».")
-    +lostView()}
+    +lostView(true)}
 
 App.AN_TABS=[["used","Б/у и trade-in",used],["svc","Сервис",svc],["sup","Поставщики",sup],["ads","Реклама",ads],["dem","Спрос",dem]];
 
