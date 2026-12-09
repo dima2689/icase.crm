@@ -37,6 +37,10 @@ select set_config('request.jwt.claim.sub', 'b1020000-0000-4000-8000-000000000001
 do $$
 declare result jsonb;
 begin
+  result := public.market_prices_search('*');
+  if jsonb_array_length(result->'items') <> 5 or coalesce((result->>'more')::boolean, true) then
+    raise exception 'Полная выгрузка среза (*) вернула неверный объём';
+  end if;
   result := public.market_prices_search('iPhone 17 Pro 256 гб eSIM');
   if result->>'failedSources' <> '1' or jsonb_array_length(result->'items') <> 1
     or result #>> '{items,0,memory}' <> '256GB' or result #>> '{items,0,variant}' <> 'eSIM' then
