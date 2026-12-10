@@ -81,9 +81,10 @@ function normalizeDeviceWords(raw){
     .replace(/(?<![a-zа-я0-9])мини(?![a-zа-я0-9])/g,"mini");
 }
 function extractSim(blob){
-  if(/(?:nano[\s-]*)?(?:sim|сим)\s*[+/&]\s*(?:e[\s-]*sim|е[\s-]*сим)/.test(blob))return "sim+esim";
-  if(/(?<![a-zа-я0-9])(?:2|dual)\s*(?:nano[\s-]*)?(?:sim|сим)(?![a-zа-я0-9])/.test(blob)&&!/(?:dual|2)\s*e[\s-]*sim/.test(blob))return "2 sim";
-  if(/(?<![a-zа-я0-9])(?:dual\s*)?(?:e[\s-]*sim|е[\s-]*сим)(?![a-zа-я0-9])/.test(blob))return "esim";
+  if(/(?<![a-zа-я0-9])(?:(?:e[\s-]*sim|е[\s-]*сим)\s*[+/&]\s*(?:e[\s-]*sim|е[\s-]*сим)|(?:2|dual)\s*(?:e[\s-]*sim|е[\s-]*сим))(?![a-zа-я0-9])/.test(blob))return "esim";
+  if(/(?<![a-zа-я0-9])(?:nano[\s-]*)?(?:sim|сим)\s*[+/&]\s*(?:e[\s-]*sim|е[\s-]*сим)(?![a-zа-я0-9])/.test(blob))return "sim+esim";
+  if(/(?<![a-zа-я0-9])(?:2|dual)\s*(?:nano[\s-]*)?(?:sim|сим)(?![a-zа-я0-9])/.test(blob)&&!/(?:dual|2)\s*(?:e[\s-]*sim|е[\s-]*сим)/.test(blob))return "2 sim";
+  if(/(?<![a-zа-я0-9])(?:(?:2|dual)\s*)?(?:e[\s-]*sim|е[\s-]*сим)(?![a-zа-я0-9])/.test(blob))return "esim";
   return "";
 }
 function extractMemory(blob){

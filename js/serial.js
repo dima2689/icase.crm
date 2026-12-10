@@ -9,9 +9,11 @@ App.unitCode=u=>u?(u.imei||u.serialNo||""):"";
 /* IMEI — только у телефонов; у остальной техники серийный номер */
 App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return false;
   const m=p.catalogId&&App.byId("models",p.catalogId);if(m)return m.family==="iPhone";
-  const nm=App.catPath(p.categoryId);
-  if(/аксесс|чехл|стекл|плён|плен|кабел|заряд|наушн|ремешк|сервис|услуг/i.test(nm))return false;
-  return /iphone|телефон|смартфон/i.test(nm)};
+  const nm=App.catPath(p.categoryId),pn=String(p.name||"");
+  if(/аксесс|чехл|стекл|плён|плен|кабел|заряд|наушн|ремешк|сервис|услуг|часы|watch|ipad|mac|планшет|ноутбук|dyson|дайсон/i.test(nm))return false;
+  if(/iphone|телефон|смартфон/i.test(nm))return true;
+  if(/(?<![a-zа-я0-9])(?:чехол|кейс|стекло|пленк|плёнк|кабел|заряд|ремешок|браслет|buds|watch|tab|pad|airpods|dyson)(?![a-zа-я0-9])/i.test(pn))return false;
+  return /\b(?:iphone|galaxy\s*(?:s\d|a\d|z\s*(?:fold|flip)|m\d)|s2[1-9]\b|s[79]\d{2}b\b|a1[4-9]\b|a[235][4-9]\b|redmi\s*note|redmi\s*\d|poco\s*[fxmc]?\d|xiaomi\s*1[2-9]|pixel\s*\d|honor\s*(?:\d|magic|x\d)|huawei\s*(?:pura|mate|nova|p\d)|nothing\s*phone)\b/i.test(pn)};
 App.codeLbl=p=>App.isPhone(p)?"IMEI":"S/N";
 App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
 App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(!status||u.status===status)&&(!wh||u.whId===wh));
