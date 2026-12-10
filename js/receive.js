@@ -39,6 +39,44 @@ const lineQty=l=>isSer(l)?(l.units||[]).length:Math.max(0,num(l.qty));
 const codeOf=u=>u.imei||u.serial_no||"";
 const allCodes=()=>R.lines.flatMap(l=>(l.units||[]).map(codeOf)).filter(Boolean);
 
+App.rcvState=()=>R;
+
+/* заполнить приёмку распознанной фото-накладной или документом */
+App.rcvApplyInvoice=function(o){
+  const base=o.replace?Object.assign(blank(),{wh:R.wh,def:R.def}):R;
+  if(o.supplierId)base.supplierId=o.supplierId;
+  if(o.invoice)base.invoice=o.invoice;
+  if(o.invTotal!==undefined&&o.invTotal!=="")base.invTotal=String(o.invTotal);
+  for(const inc of (o.lines||[])){
+    const p=P(inc.productId);if(!p)continue;
+    const ex=base.lines.find(x=>x.productId===p.id);
+    if(ex){
+      if(!p.trackSerial)ex.qty=num(ex.qty)+num(inc.qty||1);
+      else ex.invQty=num(ex.invQty)+num(inc.invQty||inc.qty||1);
+      if(num(inc.cost)>0){ex.cost=String(inc.cost);ex.costSrc=""}
+      if(inc.price){ex.price=String(inc.price);ex.priceSrc=""}
+    }else{
+      const row={
+        productId:p.id,
+        qty:p.trackSerial?0:Math.max(1,num(inc.qty)||1),
+        cost:num(inc.cost)>0?String(inc.cost):"",
+        price:inc.price?String(inc.price):"",
+        units:[],
+        invQty:p.trackSerial?Math.max(1,num(inc.invQty||inc.qty)||1):0
+      };
+      if(!row.cost)autoCost(row);
+      if(!row.price)autoPrice(row);
+      base.lines.push(row);
+    }
+  }
+  R=base;
+  if(R.payMode==="full")syncFullPay();
+  App.ui.rcvTab="work";
+  App.ui.rcvLineFilter="all";
+  save();
+  if(App.ui.view==="receive")App.render();
+};
+
 /* заполнить приёмку остатком заказа поставщику */
 App.rcvLoad=function(o){
   R=Object.assign(blank(),{
@@ -205,7 +243,7 @@ function readiness(){
 
 VIEWS.receive={
   ownSearch:true,
-  actions:()=>`<button class="btn" data-act="rcvDevice">+ Устройство Apple</button><button class="btn pri" data-act="rcvNewItem">+ Новый товар</button>`,
+  actions:()=>`<button class="btn" data-act="rcvScanDoc">Распознать накладную</button><button class="btn" data-act="rcvDevice">+ Устройство Apple</button><button class="btn pri" data-act="rcvNewItem">+ Новый товар</button>`,
   render(){
     if(!R.wh||!App.byId("warehouses",R.wh)||!rcvWhOpts().some(o=>o[0]===R.wh)){
       R.wh=(rcvWhOpts().find(o=>o[0]===App.cashWh())||rcvWhOpts()[0]||[""])[0];
@@ -322,6 +360,7 @@ function renderWorkTab(tq){
         <div class="rcv-step-head">
           <div class="rcv-step-title"><span class="rcv-step-num">2</span><div><h2>Товары и сканирование IMEI / ШК</h2><small class="muted">Сканируйте штрихкод, 15-значный IMEI, код коробки Apple или ищите по названию</small></div></div>
           <div class="rcv-quick-btns">
+            <button type="button" class="btn sm pri" data-act="rcvScanDoc">Фото / документ</button>
             <button type="button" class="btn sm" data-act="rcvDevice">+ Apple по каталогу</button>
             <button type="button" class="btn sm" data-act="rcvNewItem">+ Новый товар</button>
             <button type="button" class="btn sm" data-act="rcvBulkModal">Вставить списком</button>
@@ -407,6 +446,10 @@ function renderEmptyIntake(supPricesCnt){
     <b>Начните добавлять товары в накладную</b>
     <p class="muted">Кликните в строку поиска выше, отсканируйте штрихкод или 15-значный IMEI сканером/камерой либо выберите быстрый способ:</p>
     <div class="rcv-empty-cards">
+      <button type="button" class="rcv-ecard featured" data-act="rcvScanDoc">
+        <b>Распознать фото / накладную</b>
+        <small>Фото, скриншот, PDF, Excel, Word — автоматически заполнит товары, количество, цены и сумму</small>
+      </button>
       <button type="button" class="rcv-ecard" data-act="rcvDevice">
         <b>+ Техника Apple</b>
         <small>iPhone, iPad, Mac, Watch, AirPods — автоопределение модели по IMEI или коду коробки</small>
@@ -616,10 +659,15 @@ function loadDrafts(force){
 
 function diffHtml(tc){
   if(R.invTotal===""||R.invTotal==null)return "";
-  const d=Math.round(tc-num(R.invTotal));
-  return Math.abs(d)<1
-    ?'<p class="hint ok">Сумма сходится с накладной ✓</p>'
-    :`<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`;
+  const invT=num(R.invTotal);
+  const d=Math.round(tc-invT);
+  if(Math.abs(d)<1)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
+  const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*num(l.cost),0);
+  const unscanned=R.lines.reduce((x,l)=>x+(isSer(l)?Math.max(0,num(l.invQty||l.poQty)-lineQty(l)):0),0);
+  if(unscanned>0&&Math.abs(Math.round(planned-invT))<1){
+    return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) ✓ — отсканируйте коды ещё для ${unscanned} устр.</p>`;
+  }
+  return `<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`;
 }
 
 const markup=(c,pr)=>c>0&&pr>0?Math.round((pr-c)/c*100):null;
@@ -645,7 +693,7 @@ function lineHtml(l,i,{cost,price}){
         <div class="rcv-line-badges">
           <span class="rcv-idx num">#${i+1}</span>
           <b>${esc(p.name)}</b>
-          ${l.poQty?`<span class="pill ${q>=l.poQty?"ok":"info"} num">по заказу: ${q} из ${l.poQty} шт</span>`:""}
+          ${l.poQty?`<span class="pill ${q>=l.poQty?"ok":"info"} num">по заказу: ${q} из ${l.poQty} шт</span>`:l.invQty?`<span class="pill ${q>=l.invQty?"ok":"warn"} num">по накладной: ${q} из ${l.invQty} шт</span>`:""}
           ${dem.pre.length?`<span class="pill warn">предзаказ: ${dem.pre.length} шт (в резерв)</span>`:""}
           ${dem.wait.length?`<span class="pill info">лист ожидания: ${dem.wait.length}</span>`:""}
         </div>
@@ -1604,4 +1652,6 @@ ACT.dpAdd=async(_,btn)=>{
     App.toast(addedHere>1?`Добавлено устройств: ${addedHere}`:"Добавлено: "+code);
   }catch(e){if(btn)btn.disabled=false;App.toast(e.message)}
 };
+document.addEventListener("dragover",e=>{if(App.ui.view==="receive"&&$("#scrim").hidden&&e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()});
+document.addEventListener("drop",e=>{if(App.ui.view==="receive"&&$("#scrim").hidden&&e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]&&ACT.rcvScanDoc){e.preventDefault();ACT.rcvScanDoc(null,null,e.dataTransfer.files[0])}});
 })();
