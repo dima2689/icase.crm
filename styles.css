@@ -3413,3 +3413,57 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rsum .payrow select{flex:1 1 100% !important;width:100% !important}
 .rsum .payrow input{flex:1 1 120px !important}
 #receiptDetails .form{grid-template-columns:1fr}
+
+/* === v59 Invoice Photo & Document Recognition Studio === */
+.ocr-dropzone{border:2px dashed #94A3B8;border-radius:16px;padding:24px 16px;background:#F8FAFC;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;transition:border-color .15s,background .15s}
+.ocr-dropzone.drag{border-color:#2563EB;background:#EFF6FF}
+.ocr-drop-ico{width:56px;height:56px;border-radius:14px;background:#EFF6FF;color:#2563EB;display:flex;align-items:center;justify-content:center;margin-bottom:2px}
+.ocr-dropzone>b{font-size:15px}
+.ocr-dropzone>span{font-size:12.5px;max-width:520px;line-height:1.4}
+.ocr-upload-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
+.ocr-paste-box{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.ocr-paste-box textarea{width:100%;font-size:13px}
+
+.ocr-loading{padding:24px 12px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.ocr-loading p{margin:0;font-size:13.5px}
+.ocr-prog{width:100%;max-width:420px;height:10px;border-radius:99px;background:#E2E8F0;overflow:hidden}
+.ocr-prog-fill{height:100%;background:#2563EB;border-radius:99px;transition:width .2s ease}
+
+.ocr-summary-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;margin-bottom:12px;font-size:13.5px}
+.ocr-summary-bar.ok{background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46}
+.ocr-summary-bar.warn{background:#FFFBEB;border:1px solid #FDE68A;color:#92400E}
+.ocr-summary-bar b{display:block}
+.ocr-summary-bar small{display:block;margin-top:2px;font-size:12px}
+.ocr-top-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.ocr-img-box{margin-bottom:12px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#0F172A;padding:6px;text-align:center}
+.ocr-img-box img{max-width:100%;height:auto;border-radius:6px;display:inline-block}
+
+.ocr-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin-bottom:10px}
+.ocr-serial-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#F1F5F9;font-size:12.5px;margin-bottom:10px}
+
+.ocr-rows-wrap{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;padding-right:2px;margin-bottom:12px}
+@media (max-width:760px){.ocr-rows-wrap{max-height:none;overflow-y:visible}}
+.ocr-row{border:1px solid #E2E8F0;border-radius:12px;padding:10px 12px;background:#fff;display:flex;flex-direction:column;gap:8px}
+.ocr-row.off{opacity:.48;background:#F8FAFC}
+.ocr-r-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ocr-chk{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:#475569;cursor:pointer;flex-shrink:0}
+.ocr-name-inp{flex:1 1 220px;min-width:0;font-weight:500}
+.ocr-r-fields{display:grid;grid-template-columns:92px minmax(0,1fr) minmax(0,1fr) auto auto;gap:8px 10px;align-items:end}
+.ocr-r-fields .mini{min-width:0;width:100%}
+.ocr-r-fields .mini input{width:100%;min-width:0}
+.ocr-r-sum{align-items:flex-end;text-align:right;justify-content:center;min-height:38px}
+.ocr-r-sum b{font-size:14px}
+.ocr-ser-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#334155;cursor:pointer;min-height:38px;white-space:nowrap}
+.ocr-ser-static{font-size:12px;display:inline-flex;align-items:center;min-height:38px;white-space:nowrap}
+@media (max-width:680px){
+  .ocr-r-fields{grid-template-columns:1fr 1fr}
+  .ocr-r-sum{align-items:flex-start;text-align:left}
+}
+@media (max-width:380px){
+  .ocr-r-fields{grid-template-columns:1fr}
+}
+.rcv-ecard.featured{border-color:#93C5FD;background:linear-gradient(180deg,#EFF6FF 0%,#FFFFFF 100%)}
+
+.ocr-name-inp{resize:vertical;min-height:42px;line-height:1.35;padding:7px 10px}
+@media (max-width:560px){.ocr-r-head .ocr-name-inp{flex:1 1 100%;order:3}}
