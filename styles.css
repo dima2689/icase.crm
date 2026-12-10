@@ -3245,3 +3245,18 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   .tk-col.is-empty .tk-col-empty{padding:10px 8px}
   .tk-grip{display:none}
 }
+
+/* === v57 Full Audit Mobile & Layout Fixes === */
+.view>*,.fin,.fin>*,.card{min-width:0}
+.pay-norule{white-space:nowrap;display:inline-block}
+.list-mini .lrow{flex-wrap:wrap}
+@media (max-width:600px){
+  .list-mini .lrow>span:first-child{flex:1 1 100%;min-width:0}
+  .list-mini .lrow>.row-f{width:100%;flex-wrap:wrap}
+}
+@media (max-width:560px){
+  .cfilt.fin4{grid-template-columns:1fr}
+  .dhead .seg.big{display:flex;width:100%;max-width:100%;flex-shrink:1}
+  .dhead .seg.big button{flex:1;min-width:0;padding:7px 8px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+.steps li{line-height:1.9}
