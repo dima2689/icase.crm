@@ -436,8 +436,10 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
   q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
     if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
   box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
+    const raw=q.value.trim();
+    const u=raw&&App.findUnit?App.findUnit(raw):null;
     const p=App.byId("products",b.dataset.pick)||lastList.find(x=>String(x.id)===b.dataset.pick);
-    q.value="";box.hidden=true;if(p)onPick(p);q.focus()});
+    q.value="";box.hidden=true;if(p)onPick(p,u&&u.productId===p.id?u:null);q.focus()});
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
