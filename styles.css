@@ -3467,3 +3467,212 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 .ocr-name-inp{resize:vertical;min-height:42px;line-height:1.35;padding:7px 10px}
 @media (max-width:560px){.ocr-r-head .ocr-name-inp{flex:1 1 100%;order:3}}
+
+/* === v60 POS Cash Desk Workstation Redesign === */
+.pos-topbar{
+  background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;
+  padding:8px 12px;margin-bottom:12px;box-shadow:0 1px 2px rgba(15,23,42,.03);
+}
+.pos-topbar.is-closed{background:#FFFBEB;border-color:#FDE68A}
+.pos-tb-main{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.pos-tb-shift{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;min-width:0}
+.pos-tb-sep{color:#94A3B8}
+.pos-tb-cash b{color:#0F172A}
+.pos-dot{width:9px;height:9px;border-radius:999px;flex-shrink:0;display:inline-block}
+.pos-dot.ok{background:#16A34A;box-shadow:0 0 0 3px rgba(22,163,74,.16)}
+.pos-dot.bad{background:#DC2626;box-shadow:0 0 0 3px rgba(220,38,38,.16)}
+.pos-dot.mute{background:#94A3B8}
+.pos-tb-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
+.pos-today-pill{
+  display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;
+  border-radius:8px;border:1px solid #CBD5E1;background:#F8FAFC;color:#0F172A;
+  font:500 12.5px/1.2 var(--f-body);cursor:pointer;transition:background .15s,border-color .15s;
+}
+.pos-today-pill:hover,.pos-today-pill.on{background:#EFF6FF;border-color:#93C5FD;color:#1E3A8A}
+.pos-today-pill small{color:#64748B;font-weight:500}
+.pos-today-drawer{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));
+  gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #E2E8F0;
+}
+.ptd-cell{
+  display:flex;flex-direction:column;gap:2px;padding:8px 10px;
+  border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12px;
+}
+.ptd-cell span{color:#64748B}
+.ptd-cell b{font-size:15px;color:#0F172A}
+.ptd-cell small{color:#64748B;font-size:11.5px}
+
+.pos-kind-bar{
+  display:flex;align-items:center;gap:6px;overflow-x:auto;max-width:100%;
+  scrollbar-width:none;padding-bottom:2px;
+}
+.pos-kind-bar::-webkit-scrollbar{display:none}
+.pos-kind-pill{
+  flex:none;display:inline-flex;align-items:center;gap:5px;min-height:32px;
+  padding:4px 11px;border-radius:999px;border:1px solid #E2E8F0;background:#F8FAFC;
+  color:#475569;font:500 12.5px/1.2 var(--f-body);cursor:pointer;white-space:nowrap;
+  transition:background .15s,border-color .15s,color .15s;
+}
+.pos-kind-pill b{font-size:11.5px;opacity:.75}
+.pos-kind-pill:hover{background:#F1F5F9;border-color:#CBD5E1;color:#0F172A}
+.pos-kind-pill.on{background:#2563EB;border-color:#2563EB;color:#FFFFFF;font-weight:600}
+.pos-kind-pill.on b{opacity:1;color:#DBEAFE}
+
+.pos-favorite-grid .pos-fav-chip.is-svc{background:#F8FAFC;border-color:#DBEAFE}
+.pos-kbd-inline{
+  font:600 10.5px/1 var(--f-mono,monospace);padding:2px 5px;border-radius:4px;
+  background:#F1F5F9;border:1px solid #CBD5E1;color:#475569;margin-left:3px;
+}
+@media (max-width:960px){
+  .pos-kbd-inline{display:none}
+  .pos-today-pill,.pos-kind-pill{min-height:44px}
+}
+
+/* Чек: карточки позиций, мета-бейджи, гарантия и блок допродажи */
+.app .pos-checkout .clist{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.app .pos-checkout .cline{
+  display:flex;flex-direction:column;gap:6px;padding:10px 11px !important;
+  border:1px solid #E2E8F0 !important;border-radius:10px !important;
+  background:#F8FAFC !important;transition:border-color .15s,background .15s;
+}
+.app .pos-checkout .cline:hover{background:#FFFFFF !important;border-color:#CBD5E1 !important}
+.app .pos-checkout .cline.noprice{border-color:#FCA5A5 !important;background:#FEF2F2 !important}
+.cl-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:3px;font-size:12px;color:#475569}
+.cl-tag{
+  display:inline-flex;align-items:center;padding:1px 6px;border-radius:5px;
+  background:#E2E8F0;color:#334155;font-size:11px;font-weight:500;
+}
+.pos-ser-one{
+  display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;
+  background:#EFF6FF;color:#1D4ED8;font-size:11.5px;font-weight:600;white-space:nowrap;
+}
+.pos-line-bottom{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px dashed #E2E8F0}
+.pos-line-edit{min-width:0;flex:1}
+.pos-line-edit summary{cursor:pointer;font-size:12px;color:#475569;user-select:none}
+.pos-line-edit summary:hover{color:#1D4ED8}
+.pos-line-fields{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,86px),1fr));
+  gap:6px;margin-top:6px;
+}
+.pos-line-fields label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:#475569}
+.pos-line-fields input{width:100%;min-width:0;padding:5px 7px;font-size:13px}
+.pos-line-sum{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;line-height:1.2}
+.pos-line-sum s{font-size:11.5px}
+.pos-line-total{font-size:14.5px;color:#0F172A}
+
+.pos-cart-empty{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:4px;text-align:center;padding:24px 12px !important;border:1px dashed #CBD5E1 !important;
+  border-radius:12px !important;
+}
+.pos-cart-empty b{color:#0F172A;font-size:14px}
+.pos-cart-empty span{font-size:12.5px;color:#64748B;max-width:260px;line-height:1.35}
+
+.pos-upsell{
+  margin-top:8px;padding:8px 10px;border-radius:10px;background:#EFF6FF;border:1px solid #BFDBFE;
+  display:flex;flex-direction:column;gap:6px;
+}
+.pos-upsell>span{font-size:11.5px;font-weight:600;color:#1E40AF}
+.pos-upsell-chips{display:flex;flex-wrap:wrap;gap:5px}
+.pos-upsell-chips .chip{background:#FFFFFF;border-color:#93C5FD;color:#1E3A8A;font-size:12px;min-height:30px;padding:3px 9px}
+.pos-upsell-chips .chip:hover{background:#DBEAFE}
+
+/* Клиент, программа лояльности, скидки, Trade-In и пульт оплаты 2×2 */
+.pos-pay-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pos-pay-head h2{margin:0}
+.pos-phone-row{display:flex;align-items:center;gap:6px}
+.pos-phone-row input{flex:1;min-width:0}
+.pos-cust-clear{flex-shrink:0;padding-inline:8px}
+
+.pos-client-card{
+  display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+  border-radius:12px;background:#F0FDF4;border:1px solid #BBF7D0;
+}
+.pos-client-card.is-bad{background:#FEF2F2;border-color:#FECACA}
+.pcc-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.pcc-ava{
+  width:34px;height:34px;border-radius:999px;background:#16A34A;color:#FFFFFF;
+  font:700 13px/1 var(--f-display);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.pos-client-card.is-bad .pcc-ava{background:#DC2626}
+.pcc-info{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.25}
+.pcc-info b{font-size:13.5px;color:#0F172A;overflow-wrap:anywhere}
+.pcc-info small{font-size:12px;color:#475569}
+.pcc-badges,.pcc-alerts{display:flex;flex-wrap:wrap;gap:5px}
+
+.pos-adj-drawer summary{font-weight:600;font-size:13px;cursor:pointer}
+.pos-adj-body{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.pos-two-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media (max-width:359px){.pos-two-cols{grid-template-columns:1fr}}
+.pos-two-cols .fld{min-width:0}
+.pos-two-cols input{width:100%;min-width:0}
+.pos-ti-box{
+  display:flex;flex-direction:column;gap:8px;padding:10px;
+  border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;
+}
+.pos-ti-title{font-size:12px;font-weight:600;color:#334155}
+
+.pos-sum-breakdown{padding:8px 10px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;margin-bottom:4px}
+.app .pos-checkout .pos-total-row{
+  display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  padding:10px 0 6px;
+}
+.ptr-lbl{display:flex;flex-direction:column;gap:1px}
+.ptr-lbl span{font-weight:600;color:#0F172A;font-size:14px}
+.ptr-lbl small{font-size:12px;color:#64748B}
+
+.app .pos-checkout-standard .settlement .pos-payment-buttons{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,154px),1fr));gap:8px;
+}
+@media (max-width:345px){
+  .app .pos-checkout-standard .settlement .pos-payment-buttons{grid-template-columns:minmax(0,1fr)}
+}
+.app .pos-checkout .pos-payment-buttons .pos-cash{
+  background-color:#16A34A !important;border-color:#16A34A !important;color:#FFFFFF !important;
+  justify-content:space-between;padding-inline:12px;
+}
+.app .pos-checkout .pos-payment-buttons .pos-cash:hover:not(:disabled){
+  background-color:#15803D !important;border-color:#15803D !important;
+}
+.app .pos-checkout .pos-payment-buttons .pos-noncash{
+  background-color:#2563EB !important;border-color:#2563EB !important;color:#FFFFFF !important;
+  justify-content:space-between;padding-inline:12px;
+}
+.app .pos-checkout .pos-payment-buttons .pos-noncash:hover:not(:disabled){
+  background-color:#1D4ED8 !important;border-color:#1D4ED8 !important;
+}
+.app .pos-checkout .pos-payment-buttons :is(.pos-cash,.pos-noncash) kbd{
+  background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.32);color:#FFFFFF;
+  border-radius:4px;padding:1px 5px;font-size:11px;
+}
+.app .pos-checkout .pos-payment-buttons :is(.pos-sbp,.pos-split){
+  justify-content:center;font-weight:600;background:#F8FAFC;border-color:#CBD5E1;color:#0F172A;
+}
+.app .pos-checkout .pos-payment-buttons :is(.pos-sbp,.pos-split):hover:not(:disabled){
+  background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8;
+}
+
+@media (max-width:359px){
+  .app .pos-search{grid-template-columns:minmax(0,1fr) auto}
+  .app .pos-search .pos-custom{grid-column:1/-1;justify-content:center}
+}
+
+@media (max-width:420px){
+  .pcc-top>[data-act="openClient"]{flex:1 1 100%;justify-content:center}
+}
+
+.pcc-badges{align-items:center}
+.pcc-open{margin-left:auto}
+.app .pos-checkout .pos-payment-buttons .btn{padding-inline:10px;font-size:13px;white-space:nowrap}
+
+/* v60 Visual Polish: symmetric 2x2 payment grid, crisp IMEI spacing, mobile 1-row topbar, full-width client card button */
+.app .pos-checkout-standard .pos-payment-buttons .pos-cash{grid-column:auto}
+.cl-tag.mono{word-spacing:3.5px;letter-spacing:.01em}
+.pcc-open{margin-left:0;flex:1 1 100%;justify-content:center;background:#FFFFFF !important;border-color:#86EFAC !important;color:#166534 !important;font-weight:600}
+.pcc-open:hover{background:#DCFCE7 !important}
+.pos-client-card.is-bad .pcc-open{border-color:#FCA5A5 !important;color:#991B1B !important}
+@media (max-width:960px){
+  .pos-tb-acts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;width:100%}
+  .pos-tb-acts::-webkit-scrollbar{display:none}
+  .pos-tb-acts>*{flex:none;white-space:nowrap}
+}
