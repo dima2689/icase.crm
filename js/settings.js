@@ -93,7 +93,7 @@ ACT.pointSave=(id,btn)=>run(btn,async()=>{
   if(!name)return App.toast("Укажите название");
   const data={name,phone:V("ptPhone")||null,address:V("ptAddr")||null,patent_no:V("ptPatent")||null,evotor_store_id:V("ptEvo")||null,is_active:App.checked("ptAct")};
   if(!id){
-    const pointId=btn.dataset.pointId||=crypto.randomUUID();
+    const pointId=btn.dataset.pointId||=(App.uuid?App.uuid():crypto.randomUUID());
     const created=await App.api.rpc("create_point_with_warehouse",{
       p_id:pointId,p_name:data.name,p_address:data.address,p_phone:data.phone,
       p_patent_no:data.patent_no,p_evotor_store_id:data.evotor_store_id,p_is_active:data.is_active
@@ -350,7 +350,7 @@ ACT.staffEmailOk=(id,btn)=>run(btn,async()=>{await sa({action:"change_email",id,
 ACT.staffBlock=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз — сотрудник сразу потеряет доступ"))return;run(btn,async()=>{await sa({action:"block",id});App.toast("Доступ заблокирован")})};
 ACT.staffUnblock=(id,btn)=>run(btn,async()=>{await sa({action:"unblock",id});App.toast("Доступ восстановлен")});
 ACT.staffOwner=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз: сотрудник станет владельцем, а вы — управляющим"))return;
-  run(btn,async()=>{await App.api.rpc("transfer_owner",{p_to:id},["staff","log"]);App.toast("Права владельца переданы");setTimeout(()=>location.reload(),900)})};
+  run(btn,async()=>{await App.api.rpc("transfer_owner",{p_to:id},["staff","audit_log"]);App.toast("Права владельца переданы");setTimeout(()=>location.reload(),900)})};
 ACT.staffAdd=(id,btn)=>run(btn,async()=>{
   const r=App.byId("staffreq",id),role=App.val("rq_"+id),pt=App.val("rqp_"+id)||null;
   if(["seller","master","storekeeper"].includes(role)&&!pt)return App.toast("Для этой роли выберите точку");

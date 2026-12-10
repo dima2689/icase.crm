@@ -76,7 +76,7 @@ VIEWS.receive={
       ${!App.can("stock")?'<p class="muted">Закупочные цены подставятся из карточек товаров — управляющий проверит их по задаче. Новые товары могут потребовать подтверждения.</p>':""}
       ${defHtml()}
       <div class="scanbar">${scanButton("rcvQ","Сканировать камерой")}
-        <input id="rcvQ" class="combo-inp" type="search" autocomplete="off" placeholder="Штрихкод, IMEI или товар" aria-label="Сканер или поиск товара"><div class="pick" id="rcvPick" hidden></div></div>
+        <input id="rcvQ" class="combo-inp" type="search" autocomplete="off" placeholder="ШК, IMEI, товар" aria-label="Сканер или поиск товара"><div class="pick" id="rcvPick" hidden></div></div>
       <p class="muted hintline">Нажмите в поле для выбора из каталога либо отсканируйте штрихкод / 15-значный IMEI / код коробки Apple.</p>
       <div class="rlines">${R.lines.map((l,i)=>lineHtml(l,i,{cost,price})).join("")||`<div class="empty big">Выберите товар из выпадающего списка выше, отсканируйте штрихкод/IMEI или нажмите «+ Новый товар».</div>`}</div>
       ${R.lines.length?`<div class="rcv-float-bar"><div class="pos-fc-info"><span>Приёмка: ${R.lines.length} поз. · ${tq} шт.</span><b>${cost?money(grand()):tq+" шт."}</b></div><button type="button" class="btn pri" data-act="rcvPost">Провести →</button></div>`:""}

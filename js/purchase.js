@@ -2,7 +2,7 @@
 "use strict";
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS}=App;
-Object.assign(App.ui,{supTab:"prices",poSt:"open"});
+Object.assign(App.ui,{supTab:"prices",poSt:"open",_supUnifiedTabs:true});
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const POST={draft:["Черновик","mute"],sent:["Отправлен","info"],partial:["Частично принят","warn"],done:["Принят","ok"],cancelled:["Отменён","mute"]};
 const pill=s=>`<span class="pill ${(POST[s]||[])[1]||""}">${esc((POST[s]||[s])[0])}</span>`;
@@ -17,10 +17,10 @@ const base=VIEWS.suppliers.render,baseActs=VIEWS.suppliers.actions;
 VIEWS.suppliers.actions=()=>App.ui.supTab==="po"?(App.can("stock")?'<button class="btn pri" data-act="poNew">+ Заказ поставщику</button>':""):baseActs();
 VIEWS.suppliers.render=function(){
   const n=S.porders.filter(isOpen).length,lt=S.porders.some(late);
-  return `<div class="tabs"><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab!=="suppliers"?"on":""}" data-act="supTab" data-id="prices">Прайсы</button><button type="button" class="tab ${App.ui.supTab==="po"?"on":""}" data-act="supTab" data-id="po">Заказы${n?` <b>${n}</b>`:""}${lt?' <span class="dot bad"></span>':""}</button><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab==="suppliers"?"on":""}" data-act="supTab" data-id="suppliers">Поставщики${(S.suppliers||[]).length?` (${S.suppliers.length})`:""}</button></div>`
+  return `<div class="tabs"><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab!=="suppliers"?"on":""}" data-act="supTab" data-id="prices">Прайс-листы <b>${(S.sprices||[]).length}</b></button><button type="button" class="tab ${App.ui.supTab==="po"?"on":""}" data-act="supTab" data-id="po">Заказы${n?` <b>${n}</b>`:""}${lt?' <span class="dot bad"></span>':""}</button><button type="button" class="tab ${App.ui.supTab!=="po"&&App.ui.spTab==="suppliers"?"on":""}" data-act="supTab" data-id="suppliers">Поставщики <b>${(S.suppliers||[]).length}</b></button>${VIEWS.pricing?'<a class="tab" href="#pricing">Анализ цен с iPhoriya →</a>':""}</div>`
     +(App.ui.supTab==="po"?poList():base.call(this));
 };
-ACT.supTab=k=>{App.ui.supTab=k;if(k==="prices"||k==="suppliers")App.ui.spTab=k;if(App.ui.view!=="suppliers")location.hash="suppliers";else App.render()};
+ACT.supTab=k=>{App.ui.supTab=k;if(k==="prices"||k==="suppliers")App.ui.spTab=k;if(App.ui.view!=="suppliers"){if(location.hash==="#suppliers")App.route();else location.hash="suppliers"}else App.render()};
 function poList(){
   const u=App.ui,list=App.sortDesc(S.porders.filter(o=>u.poSt==="all"||(u.poSt==="open"?isOpen(o):o.status===u.poSt)));
   const sumOpen=S.porders.filter(o=>["sent","partial"].includes(o.status)).reduce((a,o)=>a+o.lines.reduce((b,l)=>b+Math.max(0,l.qty-l.received)*l.cost,0),0);
@@ -46,7 +46,7 @@ function draw(){
       ${App.fld("poWh","Склад приёмки",App.sel("poWh",App.whOpts(),F.whId))}
       ${App.fld("poDate","Ожидаем поставку",App.inp("poDate",F.expectedDate||"","date"))}
       ${App.fld("poNote","Комментарий",App.inp("poNote",F.note||"","text","Условия, оплата, контакт"))}</div>
-    <div class="fld addrow"><input id="poQ" type="search" placeholder="Добавить товар: название, артикул, штрихкод" autocomplete="off" aria-label="Товар"><div id="poBox" class="pick" hidden></div></div>
+    <div class="fld addrow"><input id="poQ" type="search" placeholder="Товар, артикул, ШК" autocomplete="off" aria-label="Товар"><div id="poBox" class="pick" hidden></div></div>
     <div class="tbl-wrap"><table class="potbl"><thead><tr><th>Товар</th><th class="n">У нас</th><th class="n">Кол-во</th>${cost?'<th class="n">Цена закупки</th><th class="n">Сумма</th>':""}<th></th></tr></thead><tbody>
       ${F.lines.map((l,i)=>{const p=App.byId("products",l.productId)||{};const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];
         return `<tr><td>${esc(p.name||"—")}${o&&cost&&Math.abs(o.price-num(l.cost))>=1?`<small class="muted"> · в прайсе ${money(o.price)}</small>`:""}</td><td class="n">${App.qtyTotal(p)}</td>

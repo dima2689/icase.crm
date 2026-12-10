@@ -43,10 +43,11 @@ App.finPnl=function(from,to,pointId){
 App.finPointsTable=function(from,to){
   const pts=points();if(pts.length<2)return"";const tot=App.finPnl(from,to),cost=App.can("cost");
   const rows=pts.map(p=>[p,App.finPnl(from,to,p.id)]);
+  const totDirect=Math.round(rows.reduce((s,[,r])=>s+r.direct,0)),totShared=Math.round(rows.reduce((s,[,r])=>s+r.shared,0));
   const td=v=>`<td class="n ${v<0?"badc":""}">${money(v)}</td>`;
   return `<section class="card"><div class="card-h"><h2>Прибыль по точкам</h2></div><div class="tbl-wrap"><table><thead><tr><th>Точка</th><th class="n">Выручка</th>${cost?'<th class="n">Валовая</th>':""}<th class="n">Свои расходы</th><th class="n">Доля общих</th><th class="n">Эквайринг</th><th class="n">Патент</th><th class="n">Чистая</th><th class="n">Рентаб.</th></tr></thead><tbody>
     ${rows.map(([p,r])=>`<tr><td>${esc(p.name)}<small class="muted"> · ${Math.round(r.share*100)}% общих</small></td>${td(r.rev)}${cost?td(r.gross):""}${td(-r.direct)}${td(-r.shared)}${td(-r.acq)}${td(-r.pat)}${td(r.net)}<td class="n">${r.rev?Math.round(r.net/r.rev*100)+"%":"—"}</td></tr>`).join("")}
-    <tr class="f"><td><b>Вся сеть</b></td>${td(tot.rev)}${cost?td(tot.gross):""}<td class="n">${money(0)}</td><td class="n">${money(-(tot.expSum-tot.acq-tot.pat))}</td>${td(-tot.acq)}${td(-tot.pat)}${td(tot.net)}<td class="n">${tot.rev?Math.round(tot.net/tot.rev*100)+"%":"—"}</td></tr></tbody></table></div>
+    <tr class="f"><td><b>Вся сеть</b></td>${td(tot.rev)}${cost?td(tot.gross):""}${td(-totDirect)}${td(-totShared)}${td(-tot.acq)}${td(-tot.pat)}${td(tot.net)}<td class="n">${tot.rev?Math.round(tot.net/tot.rev*100)+"%":"—"}</td></tr></tbody></table></div>
     <p class="muted">Расходы с указанной точкой относятся к ней. Общие (без точки: бухгалтерия, реклама на всю сеть, владелец) делятся ${App.finCfg().alloc==="equal"?"поровну":"пропорционально выручке"} — это меняется в «Счета и статьи → Учёт прибыли». Зарплата идёт на точку сотрудника.</p></section>`;
 };
 

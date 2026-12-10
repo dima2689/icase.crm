@@ -112,7 +112,7 @@ ACT.rxAdd=(arg,btn)=>run(btn,async()=>{const [id,sid]=arg.split("|"),r=App.byId(
     if(useWh&&App.can("repairWork")){await App.api.insert("repair_parts",{repair_id:id,product_id:x.part.id,warehouse_id:useWh,name:x.part.name,qty:1,price:0,cost:num(x.part.cost)});msg+=`, запчасть списана со склада «${App.whName(useWh)}»`}
     else if(!useWh){await App.api.rpc("repair_part_request",{p_repair:id,p_product:x.part.id,p_name:null,p_qty:1,p_note:null});msg+=" · запчасти нет — заявка создана, статус «Ждёт запчасть»"}}
   if(!r.modelId)await App.api.rpc("repair_set",{p_id:id,p:{model_id:m.id}});
-  await App.reload(["repairs","products","stock","movements"]);App.toast(msg)});
+  await App.reload(["repairs","products","movements"]);App.toast(msg)});
 document.addEventListener("change",async e=>{if(e.target.id!=="rxModel"||!e.target.dataset.rid)return;
   try{await App.api.rpc("repair_set",{p_id:e.target.dataset.rid,p:{model_id:e.target.value||null}});await App.reload(["repairs"])}catch(err){App.toast(err.message)}});
 

@@ -238,7 +238,7 @@ function reportLoadFailures(){
 const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
-  cols=[...new Set(cols)].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
+  cols=[...new Set(cols.flatMap(c=>L[c]?[c]:(T[c]||[])))].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
   const useCatalogueFields=startupCatalogue||App.posStartup==="search";
@@ -276,7 +276,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
-App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||[t]));
+App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||(L[t]?[t]:[])));
 
 let channel=null;
 function subscribe(){

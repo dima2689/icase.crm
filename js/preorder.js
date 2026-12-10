@@ -51,7 +51,7 @@ VIEWS.preorders={
     return `${pzKpiHtml(base,u.pzTab)}
     <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${u.pzTab===k?"on":""}" data-act="pzTab" data-id="${k}">${l}${cnt(k)?` <b class="num">${cnt(k)}</b>`:""}</button>`).join("")}</div>
     <section class="card"><div class="card-h pzh">
-      <input type="search" id="pzQ" placeholder="№, IMEI, клиент, телефон, устройство" value="${esc(u.pzQ)}" data-filter="pzQ" aria-label="Поиск предзаказов">
+      <input type="search" id="pzQ" placeholder="№, IMEI, клиент" value="${esc(u.pzQ)}" data-filter="pzQ" aria-label="Поиск предзаказов">
       ${showPts?App.sel("pzPt",[["","Все точки"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],u.pzPt,'data-filter-sel="pzPt" aria-label="Точка"'):""}
     </div>
     <div class="tbl-wrap pz-desk-wrap"><table class="pztbl"><thead><tr><th>№</th><th>Клиент</th><th>Устройство и резерв</th><th class="n">Цена</th><th class="n">Внесено</th><th class="n">К доплате</th><th>Статус</th><th>Срок</th></tr></thead><tbody>
@@ -72,6 +72,7 @@ VIEWS.preorders={
       </button>`}).join("")||'<div class="empty">Предзаказов нет</div>'}</div></section>`}
 };
 ACT.pzTab=k=>{App.ui.pzTab=k;App.render()};
+ACT.pzGoReceive=()=>{App.closeModal();location.hash="receive"};
 
 /* ---------- новый предзаказ ---------- */
 let PZ=null;
@@ -147,7 +148,7 @@ ACT.pzOpen=id=>{const o=App.byId("preorders",id);if(!o)return;
   const banner=o.status==="arrived"
     ?`<div class="rnext ok"><p>Устройство поступило и забронировано${un?` (<b>${esc(App.unitCode(un))}</b> · ${esc(App.whName(un.whId))})`:""}. ${left?`К доплате <b>${money(left)}</b>.`:"Оплачено полностью."}</p><div class="rnext-b">${App.can("sale")?`<button class="btn pri" data-act="pzSell" data-id="${esc(o.id)}">Выдать клиенту</button>`:""}<button class="btn" data-act="pzMsg" data-id="${esc(o.id)}">Сообщить клиенту</button></div></div>`
     :o.status==="waiting"
-    ?`<div class="rnext ${late?"bad":"warn"}"><p>${late?`Поставка задерживается (срок был ${App.dt(o.dueDate)}). Предупредите клиента или обновите дату.`:`Ожидаем поступление устройства${o.dueDate?" до "+App.dt(o.dueDate):""}. При приёмке на склад CRM автоматически поставит экземпляр в резерв.`}</p><div class="rnext-b"><button class="btn sm" data-act="pzMsg" data-id="${esc(o.id)}">Написать клиенту</button>${App.can("receive")?`<a class="btn sm" href="#receive" onclick="App.closeModal()">Перейти в приёмку</a>`:""}</div></div>`
+    ?`<div class="rnext ${late?"bad":"warn"}"><p>${late?`Поставка задерживается (срок был ${App.dt(o.dueDate)}). Предупредите клиента или обновите дату.`:`Ожидаем поступление устройства${o.dueDate?" до "+App.dt(o.dueDate):""}. При приёмке на склад CRM автоматически поставит экземпляр в резерв.`}</p><div class="rnext-b"><button class="btn sm" data-act="pzMsg" data-id="${esc(o.id)}">Написать клиенту</button>${App.can("receive")?`<button type="button" class="btn sm" data-act="pzGoReceive">Перейти в приёмку</button>`:""}</div></div>`
     :"";
   App.openModal(App.head("Предзаказ "+esc(o.num),pill(o))+`
     ${pzFlowHtml(o)}${banner}

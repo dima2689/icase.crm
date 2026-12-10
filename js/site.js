@@ -293,7 +293,7 @@ ACT.soSave=(_,btn)=>run(btn,async()=>{
 
 ACT.soConfirm=(id,btn)=>run(btn,async()=>{await App.api.rpc("site_order_confirm",{p_id:id},["site_orders"]);await App.reload(["siteorders"]);App.toast("Заказ подтверждён, статус отправлен на сайт")});
 ACT.soCancel=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз: резерв снимется, на сайте заказ станет «Отменён»"))return;
-  run(btn,async()=>{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","movements","tasks"]);await App.reload(["siteorders","products","units","movements","tasks"]);App.toast("Заказ отменён, резерв снят")})};
+  run(btn,async()=>{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","stock_movements","tasks"]);await App.reload(["siteorders","products","units","movements","tasks"]);App.toast("Заказ отменён, резерв снят")})};
 ACT.soPay=id=>{
   const o=App.byId("siteorders",id);if(!o)return;
   const defM=o.paid?"transfer":/карт/i.test(o.payment||"")?"card":/сбп|qr/i.test(o.payment||"")?"sbp":/перевод|онлайн/i.test(o.payment||"")?"transfer":"cash";
@@ -323,7 +323,7 @@ ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const sum=pays.reduce((a,p)=>a+p.amount,0);
   if((!pays.length&&num(o.total)>0)||Math.abs(sum-num(o.total))>=0.5)return App.toast("Сумма оплаты ("+money(sum)+") должна совпадать с суммой заказа ("+money(o.total)+")");
   if(pays.some(p=>p.method==="cash")&&App.settings().requireShift&&!App.openShift())return App.toast("Для наличной оплаты сначала откройте кассовую смену");
-  const sid=await App.api.rpc("site_order_complete",{p_id:id,p_payments:pays},["site_orders","sales","products","units","cash_ops","movements","tasks"]);
+  const sid=await App.api.rpc("site_order_complete",{p_id:id,p_payments:pays},["site_orders","sales","products","units","cash_ops","stock_movements","tasks"]);
   await App.reload(["siteorders","sales","products","units","cashops","movements","tasks"]);
   App.closeModal();App.toast("Заказ проведён");
   if(sid&&ACT.openSale)ACT.openSale(sid);
@@ -361,7 +361,7 @@ ACT.openSI=id=>{
       </div>
       <div class="form" style="margin-top:12px">
         ${App.fld("siEst",q.kind==="trade_in"?"Подтверждённая оценка Trade-In, ₽":"Согласованная сумма, ₽",App.inp("siEst",q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:""),"number","0"))}
-        ${App.fld("siNote","Ответ / комментарий клиенту (отправится на сайт)",App.inp("siNote",q.managerNote||"","text","Например: Оценка подтверждена, ждём вас в ТЦ Союз")) }
+        ${App.fld("siNote","Ответ / комментарий клиенту (отправится на сайт)",App.inp("siNote",q.managerNote||"","text","Ответ клиенту")) }
       </div>
       <div class="acts" style="flex-wrap:wrap">
         ${active?`<button class="btn danger" data-act="siCancel" data-id="${esc(q.id)}">Отменить</button>
@@ -469,7 +469,7 @@ ACT.siBuyoutOk=(id,btn)=>run(btn,async()=>{
     note:"По заявке с сайта "+q.num
   }});
   await App.api.rpc("site_inquiry_update",{p_id:id,p_status:"converted",p_final_estimate:amt,p_manager_note:"Оформлен выкуп",p_deal_id:dealId,p_preorder_id:null});
-  await App.reload(["siteinquiries","deals","products","units","stock","movements","cashops","tasks","customers"]);
+  await App.reload(["siteinquiries","deals","products","units","movements","cashops","tasks","customers"]);
   App.closeModal();
   App.toast("Выкуп по Trade-In оформлен");
 });
@@ -572,12 +572,12 @@ App.siteTab=()=>{
   return `<section class="card"><div class="card-h"><h2>Обмен с сайтом</h2>${custom?'<span class="pill info">свой сайт · API</span>':(st&&st.has_keys?'<span class="pill ok">ключи WooCommerce сохранены</span>':'<span class="pill warn">ключи не заданы</span>')}</div>
     ${window.ICASE_CONFIG&&window.ICASE_CONFIG.testDb?`<div class="banner warn">Сейчас база CRM — тестовая (Supabase, Франкфурт). Каталог отдавать можно, а <b>приём заказов с настоящего сайта включайте только после переезда базы на российский сервер</b>: в заказах есть персональные данные покупателей (152-ФЗ).</div>`:""}
     <div class="form">
-      ${App.fld("ssMode","Какой сайт",App.sel("ssMode",[["custom","Свой сайт (Next.js, icase-store, CMS) — обмен по API и вебхукам"],["woocommerce","WordPress + WooCommerce — CRM сама обновляет товары на сайте"]],custom?"custom":"woocommerce"),"full")}
+      ${App.fld("ssMode","Какой сайт",App.sel("ssMode",[["custom","Свой сайт (Next.js / API)"],["woocommerce","WordPress + WooCommerce"]],custom?"custom":"woocommerce"),"full")}
       <div class="fld full">${App.chk("ssSync",custom?"Отдавать каталог сайту и сообщать об изменениях":"Выгружать на сайт цены, остатки и новые товары",s.siteSync)}</div>
       <div class="fld full">${App.chk("ssOrders","Принимать заказы с сайта (резерв товара и раздел «Заказы»)",s.siteOrders)}</div>
       <div class="fld full">${App.chk("ssInquiries","Принимать заявки Trade-In, ремонт, предзаказы и обратные звонки",s.siteInquiries!==false)}</div>
-      ${custom?"":App.fld("ssNew","Новые товары появляются на сайте",App.sel("ssNew",[["draft","Черновиком — проверю фото и опубликую сам"],["publish","Сразу опубликованными"]],s.siteNewStatus))}
-      <div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>`<label class="chip ${s.siteWarehouses.includes(w.id)?"on":""}"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${s.siteWarehouses.includes(w.id)?"checked":""} style="display:none">${esc(w.name)}</label>`).join("")}</div>
+      ${custom?"":App.fld("ssNew","Новые товары появляются на сайте",App.sel("ssNew",[["draft","Черновиком (проверю сам)"],["publish","Сразу опубликованными"]],s.siteNewStatus))}
+      <div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>{const swh=Array.isArray(s.siteWarehouses)?s.siteWarehouses:[];return `<label class="chip ${swh.includes(w.id)?"on":""}"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${swh.includes(w.id)?"checked":""} style="display:none">${esc(w.name)}</label>`}).join("")}</div>
         <small class="muted">На сайте наличие = сумма по отмеченным складам. Заказ с сайта резервирует товар с этих складов на склад «Резерв · сайт».</small></div>
     </div>
     <div class="acts">${ed?'<button class="btn pri" data-act="siteSave">Сохранить</button>':""}</div></section>
@@ -587,7 +587,7 @@ App.siteTab=()=>{
     <ol class="steps">
       <li>В проект сайта добавьте готовые файлы из <code>integrations/nextjs</code> и переменные окружения <code>ICASE_API_URL</code>, <code>ICASE_API_KEY</code>, <code>ICASE_HOOK_SECRET</code> — значения ниже.</li>
       <li>Сайт берёт каталог, б/у экземпляры, категории, модели для калькулятора Trade-In и бонусы клиента по API, а по уведомлению CRM мгновенно сбрасывает кэш и обновляет статусы заказов и заявок.</li>
-      <li>Если используется headless WordPress с плагином <code>icase-bridge</code> (например, <code>адрес CMS с https</code>), укажите его адрес — CRM каждые 2 минуты забирает новые заявки из <code>/wp-json/icase/v1/crm/pending</code> и подтверждает их через <code>/crm/ack</code>.</li>
+      <li>Если используется headless WordPress с плагином <code>icase-bridge</code> (полный адрес CMS с https), укажите его адрес — CRM каждые 2 минуты забирает новые заявки из <code>/wp-json/icase/v1/crm/pending</code> и подтверждает их через <code>/crm/ack</code>.</li>
     </ol>
     ${copy("Адрес API (ICASE_API_URL)",api)}
     ${own?secret("Ключ API (ICASE_API_KEY)","siteKey","siteKeyShow","siteKeyNew")+secret("Секрет уведомлений (ICASE_HOOK_SECRET)","siteHookKey","siteHookShow","siteHookNew"):'<p class="muted">Ключи показываются только владельцу.</p>'}

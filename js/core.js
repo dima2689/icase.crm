@@ -42,8 +42,12 @@ const PERMS = {
 App.can = a => a==="receive"?(PERMS.stock.includes(App.me.role)||(App.me.role==="seller"&&(App.settings().approvals||{}).sellerReceive!==false)):(PERMS[a]||[]).includes(App.me.role);
 
 App.DEFAULTS = {shopName:"iCase", city:"", address:"", phone:"", inn:"", deviceWarrantyMonths:0,
-  repairWarrantyDays:90, requireShift:true, storageDays:30, deadDays:60, receiptFooter:"Спасибо за покупку!",legalName:"",ogrnip:"",siteUrl:"",reviewUrl:"",
-  receiptAck:"Устройство осмотрено, проверено, претензий к внешнему виду и комплектации не имею."};
+  repairWarrantyDays:90, requireShift:true, approvals:{}, storageDays:30, deadDays:60, receiptFooter:"Спасибо за покупку!",
+  finConfig:{}, loyalty:{}, evotor:{}, legalName:"", ogrnip:"", siteUrl:"", reviewUrl:"",
+  receiptAck:"Устройство осмотрено, проверено, претензий к внешнему виду и комплектации не имею.",
+  docConfig:{}, siteSync:false, siteOrders:false, siteWarehouses:[], siteNewStatus:"draft", siteReserveWh:"",
+  siteLastSync:"", siteLastError:"", siteFields:null, siteMode:"custom", siteHookUrl:"", siteInquiries:true,
+  siteCmsUrl:"", tagTemplates:[], receive:{markup:0,round:10}};
 
 /* ---------- состояние ---------- */
 App.COLS = ["settings","points","warehouses","categories","suppliers","services","products","customers","sales","returns","docs","movements","shifts","cashops","staff","staffreq","log","repairs","units","models","siteorders","siteinquiries","sprices","finaccounts","fincats","finops","debts","finplans","porders","payrules","unitcosts","waitlist","lostdemand","tasks","bonusops","deals","evotor","preorders","svcprices"];
@@ -58,6 +62,7 @@ const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=
 const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:0});
 const money = App.money = n=>_nf.format(Math.round(num(n))||0)+" ₽";
 App.uid = p=>p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+App.uuid = ()=>typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(+c^(typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(1))[0]:Math.random()*256)&15>>(+c/4)).toString(16));
 App.nowISO = ()=>new Date().toISOString();
 /* даты: форматтеры создаются один раз, разбор ISO-строк кэшируется */
 const _df=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",month:"2-digit",year:"2-digit"}),_dtf=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});

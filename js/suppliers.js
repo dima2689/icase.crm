@@ -3,7 +3,7 @@
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.suppliers="Поставщики";
-Object.assign(App.ui,{spQ:"",spSup:"",spSort:"price",spTab:"prices"});ACT.spTab=id=>{App.ui.spTab=id||"prices";App.render();};
+Object.assign(App.ui,{spQ:"",spSup:"",spSort:"price",spTab:"prices"});ACT.spTab=id=>{App.ui.spTab=id||"prices";App.ui.supTab=App.ui.spTab;App.render();};
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const norm=s=>String(s||"").toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-я0-9]+/g," ").trim();
 const supName=id=>(App.byId("suppliers",id)||{}).name||"—";
@@ -67,12 +67,12 @@ VIEWS.suppliers={
     const multi={};list.forEach(o=>{const k=offerKey(o);multi[k]=(multi[k]||0)+1});
     list.sort(u.spSort==="name"?(a,b)=>String(a.name).localeCompare(b.name):u.spSort==="supplier"?(a,b)=>supName(a.supplierId).localeCompare(supName(b.supplierId))||a.price-b.price:(a,b)=>(a.price||1e12)-(b.price||1e12));
     const shown=list.slice(0,300),cur=u.spSup?App.byId("suppliers",u.spSup):null,tab=u.spTab==="suppliers"?"suppliers":"prices";
-    const tabs=`<div class="tabs" style="margin-bottom:10px">
+    const tabs=u._supUnifiedTabs?"":`<div class="tabs" style="margin-bottom:10px">
       <button type="button" class="tab ${tab==="prices"?"on":""}" data-act="spTab" data-id="prices">Прайс-листы <b>${S.sprices.length}</b></button>
       <button type="button" class="tab ${tab==="suppliers"?"on":""}" data-act="spTab" data-id="suppliers">Поставщики <b>${sups.length}</b></button>
       ${VIEWS.pricing?'<a class="tab" href="#pricing">Анализ цен с iPhoriya →</a>':""}
     </div>`;
-    if(tab==="suppliers"){const rows=sups.filter(s=>!words.length||words.every(w=>norm([s.name,s.contact,s.phone,s.notes,s.note].filter(Boolean).join(" ")).includes(w)));return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Поиск по поставщикам" value="${esc(u.spQ)}" data-filter-key="spQ"></div><section class="card"><div class="tbl-wrap"><table><thead><tr><th>Название</th><th>Контакты / телефон</th><th>Заметки</th><th></th></tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="muted"><small>Позиций в прайсе: ${cnt(s.id)}</small></div></td><td>${esc([s.contact,s.phone].filter(Boolean).join(" · ")||"—")}</td><td>${esc(s.notes||s.note||"—")}</td><td class="acts"><button type="button" class="btn sm" data-act="supForm" data-id="${esc(s.id)}">Открыть</button></td></tr>`).join(""):'<tr><td colspan="4" class="empty">Поставщики не найдены</td></tr>'}</tbody></table></div></section>`;}
+    if(tab==="suppliers"){const rows=sups.filter(s=>!words.length||words.every(w=>norm([s.name,s.contact,s.phone,s.notes,s.note].filter(Boolean).join(" ")).includes(w)));return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Поиск по поставщикам" value="${esc(u.spQ)}" data-filter="spQ" aria-label="Поиск по поставщикам"></div><section class="card"><div class="tbl-wrap"><table><thead><tr><th>Название</th><th>Контакты / телефон</th><th>Заметки</th><th></th></tr></thead><tbody>${rows.length?rows.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="muted"><small>Позиций в прайсе: ${cnt(s.id)}</small></div></td><td>${esc([s.contact,s.phone].filter(Boolean).join(" · ")||"—")}</td><td>${esc(s.notes||s.note||"—")}</td><td class="acts"><button type="button" class="btn sm" data-act="supForm" data-id="${esc(s.id)}">Открыть</button></td></tr>`).join(""):'<tr><td colspan="4" class="empty">Поставщики не найдены</td></tr>'}</tbody></table></div></section>`;}
     return tabs+`<div class="cfilt"><input id="spQ" type="search" placeholder="Модель, память, цвет" value="${esc(u.spQ)}" data-filter="spQ" aria-label="Поиск по прайсам">
       ${App.sel("spSup",[["","Все ("+S.sprices.length+")"],...sups.map(s=>[s.id,s.name+" ("+cnt(s.id)+")"])],u.spSup,'data-filter-sel="spSup" aria-label="Поставщик"')}
       ${App.sel("spSort",[["price","Дешевле"],["name","По названию"],["supplier","По поставщику"]],u.spSort,'data-filter-sel="spSort" aria-label="Сортировка"')}</div>

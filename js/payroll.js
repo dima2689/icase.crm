@@ -48,7 +48,7 @@ App.payrollView=function(){
   return `<div class="anbar">${App.sel("payM",mOpts(),m,'data-filter-sel="payM" aria-label="Месяц"')}<span class="muted">Начисляется по правилам каждого сотрудника. Продажи — по тому, кто пробил чек; работы — по мастеру выданного ремонта.</span></div>
     <div class="tiles"><div class="tile"><span>Начислено</span><b>${money(tot)}</b></div><div class="tile"><span>Выплачено</span><b>${money(paid)}</b></div><div class="tile"><span>Осталось выплатить</span><b class="${tot-paid>0?"badc":""}">${money(Math.max(0,tot-paid))}</b></div></div>
     <section class="card"><div class="flist">${rows.map(([s,c])=>`<button class="frow" data-act="payOpen" data-id="${esc(s.id)}"><span class="fic">${esc((s.fullName||"?").slice(0,1))}</span>
-      <span class="cnm"><b>${esc(s.fullName)}</b><small>${esc(ROLE[s.role]||s.role)} · ${c.r.none?'<span class="badc">правила не заданы</span>':ruleText(c.r)}</small>
+      <span class="cnm"><b>${esc(s.fullName)}</b><small>${esc(ROLE[s.role]||s.role)} · ${c.r.none?'<span class="badc pay-norule">правила не заданы</span>':ruleText(c.r)}</small>
       <small>смен ${c.shifts} · продаж ${c.nSales} на ${money(c.rev)}${c.nRep?` · ремонтов ${c.nRep}, работы ${money(c.works)}`:""}</small></span>
       <span class="csum">${money(c.total)}<small class="${c.left>0?"badc":"okc"}">${c.left>0?"к выплате "+money(c.left):c.total?"выплачено":""}</small></span></button>`).join("")||'<div class="empty">Сотрудников нет — добавьте их в «Настройки → Сотрудники»</div>'}</div></section>
     ${owner?"":'<p class="muted">Правила начисления меняет только владелец.</p>'}`;

@@ -65,7 +65,7 @@ const ct=App.catalogTab;if(ct)App.catalogTab=function(){loadStats();const n=x=>(
     <p class="muted">IMEI, серийный номер или артикул с коробки (MTUV3ZD/A) определяют модель при приёмке, ремонте, выкупе и trade-in.
     Память и цвет CRM узнаёт сама: каждый принятый экземпляр запоминается, и следующий с тем же кодом заполнится автоматически.</p>
     ${stats?(stats.err?'<p class="muted">Статистика недоступна</p>':`<div class="kpis sm"><div><b>${n(stats.tac)}</b><span>моделей в справочнике IMEI (Apple — ${n(stats.apple)})</span></div><div><b>${n(stats.learned)}</b><span>кодов выучено на приёмках</span></div><div><b>${n(stats.parts)}</b><span>артикулов коробок</span></div></div>`):'<p class="muted">Загрузка…</p>'}
-    <div class="row-f"><div class="fld grow"><label for="imeiProbe">Проверить код</label><input id="imeiProbe" class="mono" autocomplete="off" placeholder="IMEI, серийный номер или артикул" value="${esc(probe&&probe.q||"")}"></div><button class="btn" data-act="imeiProbe">Проверить</button></div>
+    <div class="row-f"><div class="fld grow"><label for="imeiProbe">Проверить код</label><input id="imeiProbe" class="mono" autocomplete="off" placeholder="IMEI, серийный №" value="${esc(probe&&probe.q||"")}"></div><button class="btn" data-act="imeiProbe">Проверить</button></div>
     <div id="imeiProbeOut">${probe&&probe.info?App.devHint(probe.info):probe&&probe.q?'<p class="muted">Ничего не найдено</p>':""}</div></div>`+ct.apply(this,arguments)};
 ACT.imeiProbe=async()=>{const q=App.val("imeiProbe");if(!q)return;const info=await App.deviceLookup(q);probe={q,info};
   const o=$("#imeiProbeOut");if(o)o.innerHTML=info?App.devHint(info):'<p class="muted">Не похоже на IMEI, серийный номер или артикул</p>'};

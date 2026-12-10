@@ -119,7 +119,7 @@ ACT.newRepair=(arg)=>{
         <div class="qk"><button type="button" class="chip" data-act="repPreQ" data-id="0">Без предоплаты</button><button type="button" class="chip" data-act="repPreQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="1000">1 000 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="50%">50%</button></div>${App.shiftNote()}</div>
       <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays||90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
     </div>
-    <div class="acts rin-acts"><span class="rin-sum num" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять и распечатать квитанцию</button></div>`,{wide:true});
+    <div class="acts rin-acts"><span class="rin-sum num" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять в ремонт</button></div>`,{wide:true});
   const ph=$("#rPhone");
   const who=()=>{const c2=App.findCustomerByPhone(ph.value),box=$("#rCust");if(!box)return;
     if(c2){if(!App.val("rName"))$("#rName").value=c2.name;const n=S.repairs.filter(r=>r.customerId===c2.id).length,ds=App.clientDevices?App.clientDevices(c2.id):[];
@@ -329,7 +329,7 @@ async function partAdd(r,p){try{
   }
   const inSvc=!!document.getElementById("rpInSvc")?.checked;
   await App.api.insert("repair_parts",{repair_id:r.id,product_id:p.id,warehouse_id:whId,name:p.name,qty:1,price:inSvc?0:num(p.price),cost:num(p.cost)});
-  await App.reload(["repairs","products","stock","movements"]);
+  await App.reload(["repairs","products","movements"]);
   App.toast(`Списано со склада «${App.whName(whId)}»: ${p.name}`)}catch(e){App.toast(e.message)}}
 ACT.repPartPrice=(arg,btn)=>run(btn,async()=>{
   const [rid,pid]=ref(arg),r=App.byId("repairs",rid),pt=(r?.parts||[]).find(x=>String(x.id)===String(pid));if(!pt)return;
@@ -339,7 +339,7 @@ ACT.repPartPrice=(arg,btn)=>run(btn,async()=>{
   await App.reload(["repairs"]);
   App.toast(nextPrice?`Запчасть выставлена клиенту: ${money(nextPrice)}`:"Запчасть включена в стоимость работы (0 ₽)");
 });
-ACT.repPartBack=(arg,btn)=>run(btn,async()=>{const [,pid]=ref(arg);await App.api.update("repair_parts",pid,{returned:true});await App.reload(["repairs","products","stock","movements"]);App.toast("Запчасть вернулась на склад")});
+ACT.repPartBack=(arg,btn)=>run(btn,async()=>{const [,pid]=ref(arg);await App.api.update("repair_parts",pid,{returned:true});await App.reload(["repairs","products","movements"]);App.toast("Запчасть вернулась на склад")});
 
 /* ---------- оплата, выдача, отказ ---------- */
 ACT.repPayQ=v=>{const e=$("#rpAmt");if(e)e.value=String(num(v)||"")};
