@@ -12,3 +12,9 @@
 ## 3. Verification
 
 - [x] 3.1 Run browser checkout and cold startup checks, OpenSpec validation and Principal Gate.
+
+## 4. Checkout before other screens
+
+- [x] 4.1 Reproduce the wait with the last script held in Chromium.
+- [x] 4.2 Separate checkout code and preserve startup, navigation and recovery.
+- [x] 4.3 Verify payment, cold start and shell updates before release.

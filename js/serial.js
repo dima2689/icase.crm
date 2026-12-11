@@ -19,6 +19,9 @@ App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
 App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(!status||u.status===status)&&(!wh||u.whId===wh));
 App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!=null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
 App.luhn=s=>{if(!/^\d{15}$/.test(s))return false;let sum=0;for(let i=0;i<15;i++){let d=+s[14-i];if(i%2){d*=2;if(d>9)d-=9}sum+=d}return sum%10===0};
+App.luhnOk=v=>App.luhn(String(v||""));
+/* ёмкость АКБ: пусто или целое 0–100 */
+App.battOk=v=>{const s=String(v==null?"":v).trim();return !s||(/^\d{1,3}$/.test(s)&&+s<=100)};
 /* код со сканера → поле: 15 цифр — IMEI, иначе серийный номер */
 App.parseCode=(raw,phone=true)=>{const s=String(raw||"").trim().replace(/\s+/g,"");if(!s)return null;
   if(!phone)return {serial_no:s.toUpperCase(),warn:""};

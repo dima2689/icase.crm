@@ -49,7 +49,7 @@
 <script>
 window.addEventListener("error",function(event){
   const script=event.target;
-  if(script?.tagName!=="SCRIPT")return;
+  if(script?.tagName!=="SCRIPT"||script.dataset.background)return;
   const source=script.getAttribute("src");
   if(!source?.startsWith("js/"))return;
   const version=new URL(source,location.href).searchParams.get("v");

@@ -14,3 +14,7 @@ Start historical data separately from transaction data. Guard history-dependent 
 ## Risks / Trade-offs
 
 A failed history read must surface a retry and keep history-dependent controls unavailable. Browser tests replace the sale request with a controlled response.
+
+## Checkout scripts
+
+Build a dedicated versioned bundle for receipt editing, serial selection and validation. Load it alongside catalog reads. Keep required data, permissions, prices, loyalty and existing sale checks on the critical path. Load the remaining screens in the background and keep active drafts and payment dialogs intact across completion and retries. Keep a single execution of each script and retain previous version bundles across updates.

@@ -82,8 +82,12 @@ function feed(el,code){el.focus({preventScroll:true});el.value=code;el.dispatchE
 /* поиск кода по всей базе: экземпляр, товар, ремонт, продажа */
 App.lookupCode=code=>{const c=String(code||"").trim();if(!c)return false;const lc=c.toLowerCase();
   const u=App.findUnit&&App.findUnit(c);if(u){ACT.openUnit(u.id);return true}
-  const p=App.findByCode(c);if(p){ACT.openProduct(p.id);return true}
-  const r=S.repairs.find(x=>String(x.num||"").toLowerCase()===lc||(x.imei&&String(x.imei).trim().toLowerCase()===lc));if(r){ACT.openRepair(r.id);return true}
+  const open=(fn,id)=>{
+    if(!fn){App.toast("Раздел ещё загружается…");return false}
+    fn(id);return true;
+  };
+  const p=App.findByCode(c);if(p)return open(ACT.openProduct,p.id);
+  const r=S.repairs.find(x=>String(x.num||"").toLowerCase()===lc||(x.imei&&String(x.imei).trim().toLowerCase()===lc));if(r)return open(ACT.openRepair,r.id);
   const s=S.sales.find(x=>String(x.num||"").toLowerCase()===lc);if(s&&ACT.openSale){ACT.openSale(s.id);return true}
   const g=$("#gsearch");if(g){g.value=c;g.dispatchEvent(new Event("input",{bubbles:true}));g.focus()}
   App.toast("Код «"+c+"» в базе не найден");return false};

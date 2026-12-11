@@ -17,3 +17,7 @@ The register waits for sales history before the cashier can add a product, accep
 ### Modified Capabilities
 
 None.
+
+## Follow-up on slow networks
+
+A cold checkout still waits for the scripts of unrelated screens for about 8.5 seconds after a search result appears. Prioritize the checkout scripts and allow payment while the remaining screens load.

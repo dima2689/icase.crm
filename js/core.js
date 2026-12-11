@@ -106,6 +106,11 @@ App.sameDay = (a,b)=>{a=new Date(a);b=new Date(b);return a.toDateString()===b.to
 App.ensureLocal = (col,obj)=>{if(!App.byId(col,obj.id))S[col].push(Object.assign({},obj))};
 
 App.settings = ()=>Object.assign({},App.DEFAULTS,S.settings[0]||{});
+const LDEF={on:false,earn_pct:3,max_pay_pct:30,welcome:0};
+App.loyalty=()=>({...LDEF,...(App.settings().loyalty||{})});
+App.bonusOn=()=>!!App.loyalty().on;
+App.bonusBal=cid=>Math.round(App.grpOf(S.bonusops,"customerId",cid).reduce((a,o)=>a+num(o.amount),0));
+
 App.nameOf = id=>{if(!id)return "Не указан";const s=App.byId("staff",id);return s?s.fullName:(id===App.me.id?App.me.name||"Вы":"Сотрудник")};
 
 /* ---------- точки и склады ---------- */

@@ -436,7 +436,7 @@ VIEWS.pos={
               ${c.blacklisted?`<span class="pill bad">Чёрный список${c.blackReason?": "+esc(c.blackReason):""}</span>`:""}
               ${num(c.discount)?`<span class="pill ok">Скидка клиента ${num(c.discount)}%</span>`:""}
               ${App.bonusOn&&App.bonusOn()?`<span class="pill info num">Бонусы: ${custBonus}</span>`:""}
-              <button type="button" class="btn sm pcc-open" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>
+              <button type="button" class="btn sm pcc-open" data-act="openClient" ${ACT.openClient?"":'disabled title="Карточка ещё загружается"'} data-id="${esc(c.id)}">Карточка клиента</button>
             </div>
             ${readyPreorders.length||readyRepairs.length?`<div class="pcc-alerts">
               ${readyPreorders.map(o=>`<button type="button" class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Приехал предзаказ ${esc(o.num)}</button>`).join("")}
