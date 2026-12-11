@@ -84,15 +84,20 @@ App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=p.amount;else if(p.method==="debt")r.debt+=p.amount;else r.non+=p.amount})});
   S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=x.amount;if(x.method==="cash")r.cash-=x.amount;else r.non-=x.amount});
   r.total=r.cash+r.non;return r};
-function posToday(){const pt=App.point();if(!pt)return "";const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
+const posHistoryReady=()=>App.posSalesReady?.()!==false;
+const posHistoryNotice=()=>App.posHistoryPending?.()?"Загружаем историю продаж…":"История продаж недоступна. Повторите запрос.";
+function posToday(){const pt=App.point();if(!pt)return "";if(!posHistoryReady())return `<p class="muted" role="status">${posHistoryNotice()}</p>`;const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
   const nw=t.n%10===1&&t.n%100!==11?"чек":t.n%10>=2&&t.n%10<=4&&(t.n%100<10||t.n%100>=20)?"чека":"чеков";
-  return `<div class="totbox todaybox ${open?"open":""}"><button class="fsh" data-act="posTodayT" aria-expanded="${open}"><span class="ft">Сегодня</span><span class="fsum">получено ${money(t.total)} · нал. ${money(t.cash)} · безнал ${money(t.non)}${t.debt?" · в долг "+money(t.debt):""}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>
+  return `<div class="totbox todaybox ${open?"open":""}"><button class="fsh" data-act="posTodayT" aria-expanded="${open}"><span class="ft">Сегодня</span><span class="fsum">получено ${posMoney(t.total)} · нал. ${money(t.cash)} · безнал ${money(t.non)}${t.debt?" · в долг "+money(t.debt):""}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>
     ${open?`<div class="tb-body"><div class="tb-h muted">${esc(pt.name)} · ${t.n} ${nw}${t.ret?" · возвраты "+money(t.ret):""}${t.debt?" · продано в долг "+money(t.debt):""}</div>
-    <div class="tb-row"><div><span>Наличные</span><b>${money(t.cash)}</b>${sh?`<small>в ящике ${money(App.shiftTotals(sh).expectedCash)}</small>`:""}</div><div><span>Безналичные</span><b>${money(t.non)}</b><small>карта, СБП, перевод</small></div><div class="tb-tot"><span>Всего</span><b>${money(t.total)}</b></div></div></div>`:""}</div>`}
+    <div class="tb-row"><div><span>Наличные</span><b>${money(t.cash)}</b>${sh?`<small>в ящике ${money(App.shiftTotals(sh).expectedCash)}</small>`:""}</div><div><span>Безналичные</span><b>${money(t.non)}</b><small>карта, СБП, перевод</small></div><div class="tb-tot"><span>Всего</span><b>${posMoney(t.total)}</b></div></div></div>`:""}</div>`}
 ACT.posTodayT=()=>{App.ui.posTodayOpen=!App.ui.posTodayOpen;App.render()};
 /* проверки чека перед оплатой: цена, trade-in */
 function posCheck(){
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
+  if(P.phone&&App.phoneKey(P.phone).length!==10)return "Укажите телефон покупателя из 10 цифр";
+  const invalid=P.cart.find(i=>!Number.isInteger(i.qty)||i.qty<1||posCents(i.disc)>posCents(i.price)*i.qty);
+  if(invalid)return "Проверьте количество и скидку «"+invalid.name+"»";
   const ti=num(P.tiAmt),dev=String(P.tiDev||"").trim(),code=String(P.tiImei||"").trim();
   if(ti<0)return "Зачёт trade-in не может быть меньше нуля";
   if(dev&&!(ti>0))return "Укажите сумму зачёта trade-in";
@@ -207,11 +212,14 @@ function custBox(){
 }
 ACT.posCustPick=id=>{App.ui.posCustQ="";const c=App.cust(id);if(!c)return;P.phone=c.phone||"";P.name=c.name||"";if(!P.manualPct)P.discPct=num(c.discount);const b=document.getElementById("posCustPick");if(b)b.hidden=true;App.schedule()};
 
+const posCatalogWarranty=p=>num(p.warrantyMonths)||(App.isDevice(p)?num(App.settings().deviceWarrantyMonths):0);
+const posCents=n=>Math.round(num(n)*100);
+const posMoney=n=>Number.isInteger(n)?money(n):n.toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 function posTotals(){
-  const sub=P.cart.reduce((a,i)=>a+num(i.qty)*num(i.price)-num(i.disc),0);
-  const disc=Math.round(sub*num(P.discPct)/100)+num(P.discSum);
-  const total=Math.max(0,sub-disc-num(P.tiAmt));
-  return{sub,disc,total};
+  const sub=P.cart.reduce((a,i)=>a+num(i.qty)*posCents(i.price)-posCents(i.disc),0);
+  const disc=Math.round(sub*num(P.discPct)/10000)*100+posCents(P.discSum);
+  const totalCents=Math.max(0,sub-disc-posCents(P.tiAmt));
+  return {sub:sub/100,disc:disc/100,total:totalCents/100,totalCents};
 }
 const posScanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M7 9v6m4-6v6m3-6v6m3-6v6"/></svg>';
 
@@ -260,7 +268,7 @@ ACT.posQuote=()=>{
 };
 function posSalesFreq(){
   const freq=Object.create(null);
-  const recent=(S.sales||[]).slice(0,120);
+  const recent=posHistoryReady()?S.sales.slice(0,120):[];
   for(const s of recent){
     for(const it of (s.items||[])){
       if(it.productId)freq[it.productId]=(freq[it.productId]||0)+num(it.qty||1);
@@ -288,10 +296,10 @@ function posQuickPick(products){
 }
 
 function posTopbarHtml(point,sh,st){
-  const t=App.posToday(point.id),open=!!App.ui.posTodayOpen;
+  const historyReady=posHistoryReady(),t=historyReady?App.posToday(point.id):null,open=historyReady&&App.ui.posTodayOpen;
   const shiftCash=sh?App.shiftTotals(sh).expectedCash:0;
   const staleShift=sh&&!App.sameDay(sh.openedAt,new Date());
-  const todayCnt=S.sales.filter(x=>x.pointId===point.id&&App.sameDay(x.createdAt,new Date())).length;
+  const todayCnt=historyReady?S.sales.filter(x=>x.pointId===point.id&&App.sameDay(x.createdAt,new Date())).length:0;
 
   return `<div class="pos-topbar ${sh?"is-open":"is-closed"}">
     <div class="pos-tb-main">
@@ -301,11 +309,11 @@ function posTopbarHtml(point,sh,st){
           :`<span class="pos-dot ${st.requireShift?"bad":"mute"}" aria-hidden="true"></span><b>Смена закрыта</b><span class="muted">${st.requireShift?"· чек можно собрать заранее, оплата после открытия":"· продажа без смены разрешена"}</span>`}
       </div>
       <div class="pos-tb-acts">
-        <button type="button" class="pos-today-pill ${open?"on":""}" data-act="posTodayT" aria-expanded="${open}">
-          <span>Сегодня: <b class="num">${money(t.total)}</b> <small class="num">(${App.nw(t.n,"чек","чека","чеков")})</small></span>
+        ${historyReady?`<button type="button" class="pos-today-pill ${open?"on":""}" data-act="posTodayT" aria-expanded="${open}">
+          <span>Сегодня: <b class="num">${posMoney(t.total)}</b> <small class="num">(${App.nw(t.n,"чек","чека","чеков")})</small></span>
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-        ${S.sales.length?`<button type="button" class="btn sm" data-act="posSalesDlg">Чеки и возврат${todayCnt?` <b class="num">· ${todayCnt}</b>`:""}</button>`:""}
+        </button>`:`<span class="muted" role="status">${posHistoryNotice()}</span>`}
+        ${historyReady&&S.sales.length?`<button type="button" class="btn sm" data-act="posSalesDlg">Чеки и возврат${todayCnt?` <b class="num">· ${todayCnt}</b>`:""}</button>`:""}
         ${sh?`
           <button type="button" class="btn sm" data-act="cashMove" data-id="in" title="Внести размен или наличные">+ Внесение</button>
           ${App.can("cashout")?'<button type="button" class="btn sm" data-act="cashMove" data-id="out" title="Инкассация или расход из ящика">− Изъятие</button>':""}
@@ -315,7 +323,7 @@ function posTopbarHtml(point,sh,st){
       </div>
     </div>
     ${open?`<div class="pos-today-drawer">
-      <div class="ptd-cell"><span>Выручка точки «${esc(point.name)}»</span><b class="num">${money(t.total)}</b><small>${App.nw(t.n,"продажа","продажи","продаж")} за сегодня</small></div>
+      <div class="ptd-cell"><span>Выручка точки «${esc(point.name)}»</span><b class="num">${posMoney(t.total)}</b><small>${App.nw(t.n,"продажа","продажи","продаж")} за сегодня</small></div>
       <div class="ptd-cell"><span>Наличными</span><b class="num">${money(t.cash)}</b><small>${sh?"в кассе сейчас "+money(shiftCash):"смена закрыта"}</small></div>
       <div class="ptd-cell"><span>Карта / СБП / Перевод</span><b class="num">${money(t.non)}</b><small>безналичные оплаты</small></div>
       ${t.ret||t.debt?`<div class="ptd-cell">${t.ret?`<span>Возвраты: <b class="badc num">−${money(t.ret)}</b></span>`:""}${t.debt?`<span>В долг: <b class="num">${money(t.debt)}</b></span>`:""}</div>`:""}
@@ -336,9 +344,18 @@ VIEWS.pos={
 
     const sortProd=(a,b)=>App.catName(a).localeCompare(App.catName(b))||App.coll(a.name,b.name);
     const activeProds=S.products.filter(p=>!p.archived);
-    const unitQtyIn=(p,w)=>p.trackSerial?S.units.filter(u=>u.productId===p.id&&u.status==="in_stock"&&(!w||u.whId===w)).length:0;
-    const effQtyIn=(p,w)=>w?Math.max(App.qtyIn(p,w),unitQtyIn(p,w)):0;
-    const effQtyTotal=p=>Math.max(App.qtyTotal(p),unitQtyIn(p,null));
+    const unitsByProduct=new Map(),unitCounts=new Map();
+    for(const u of S.units){
+      if(u.status!=="in_stock")continue;
+      unitCounts.set(u.productId,(unitCounts.get(u.productId)||0)+1);
+      if(!unitsByProduct.has(u.productId))unitsByProduct.set(u.productId,new Map());
+      const byWarehouse=unitsByProduct.get(u.productId);
+      if(!byWarehouse.has(u.whId))byWarehouse.set(u.whId,[]);
+      byWarehouse.get(u.whId).push(u);
+    }
+    const stockUnits=(p,w)=>p.trackSerial?(unitsByProduct.get(p.id)?.get(w)||[]):[];
+    const effQtyIn=(p,w)=>w?Math.max(App.qtyIn(p,w),stockUnits(p,w).length):0;
+    const effQtyTotal=p=>Math.max(App.qtyTotal(p),p.trackSerial?(unitCounts.get(p.id)||0):0);
 
     const inStock=wh?activeProds.filter(p=>effQtyIn(p,wh)>0).sort(sortProd):[];
     const otherStock=activeProds.filter(p=>effQtyIn(p,wh)<=0&&effQtyTotal(p)>0).sort(sortProd);
@@ -396,7 +413,7 @@ VIEWS.pos={
 
     // Карточка клиента и программа лояльности
     const initials=c?String(c.name||"К").trim().split(/\s+/).slice(0,2).map(w=>w[0]||"").join("").toUpperCase()||"К":"";
-    const custSalesCnt=c?S.sales.filter(s=>s.customerId===c.id).length:0;
+    const custSalesCnt=c&&posHistoryReady()?S.sales.filter(s=>s.customerId===c.id).length:0;
     const custBonus=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0;
     const readyPreorders=c?S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&(!o.pointId||o.pointId===point.id)):[];
     const readyRepairs=c?S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&(!r.pointId||r.pointId===point.id)):[];
@@ -412,7 +429,7 @@ VIEWS.pos={
               <span class="pcc-ava" aria-hidden="true">${esc(initials)}</span>
               <div class="pcc-info">
                 <b>${esc(c.name)}</b>
-                <small>${[c.phone&&App.fmtPhone(c.phone),custSalesCnt?App.nw(custSalesCnt,"покупка","покупки","покупок"):"новый"].filter(Boolean).map(esc).join(" · ")}</small>
+                <small>${[c.phone&&App.fmtPhone(c.phone),posHistoryReady()?(custSalesCnt?App.nw(custSalesCnt,"покупка","покупки","покупок"):"новый"):""].filter(Boolean).map(esc).join(" · ")}</small>
               </div>
             </div>
             <div class="pcc-badges">
@@ -473,10 +490,11 @@ VIEWS.pos={
         ?Object.keys(groups).map(g=>`<div class="pl-grp" data-g="${esc(g)}"><div class="pl-gh"><span>${esc(g)}</span><span class="num">${groups[g].length}</span></div>${groups[g].map(p=>{
             const qHere=effQtyIn(p,wh),inCart=cartByPid[p.id]||0;
             const otherTxt=qHere<=0?App.whereElse(p,wh):"";
-            const localUnits=p.trackSerial&&wh?S.units.filter(u=>u.productId===p.id&&u.whId===wh&&u.status==="in_stock"):[];
+            const localUnits=stockUnits(p,wh);
             const singleBatt=localUnits.length===1&&localUnits[0].batteryHealth!=null&&localUnits[0].batteryHealth!==""?`АКБ ${localUnits[0].batteryHealth}%`:"";
-            const unitPrices=localUnits.length>1?[...new Set(localUnits.map(u=>App.unitPrice(u,p)).filter(v=>v>0))]:[];
-            const priceLabel=unitPrices.length>1?`от ${money(Math.min(...unitPrices))}`:(num(p.price)>0?money(p.price):'<span class="badc">нет цены</span>');
+            const unitPrices=[...new Set(localUnits.map(u=>App.unitPrice(u,p)).filter(v=>v>0))];
+            const price=localUnits.length?unitPrices[0]:num(p.price);
+            const priceLabel=unitPrices.length>1?`от ${posMoney(Math.min(...unitPrices))}`:(price>0?posMoney(price):'<span class="badc">нет цены</span>');
             const stockBadge=qHere>0
               ?`<span class="pl-q ${qHere<=num(p.minQty)?"low":"ok"}">${qHere} шт.</span>`
               :otherTxt?`<span class="pill warn">На складе: ${esc(otherTxt)}</span>`
@@ -529,7 +547,7 @@ VIEWS.pos={
           const qtyDisabled=i.productId&&!wh?"disabled":"";
           const lineGross=num(i.qty)*num(i.price);
           const lineNet=Math.max(0,lineGross-num(i.disc));
-          const warr=num(i.warranty);
+          const warr=p?posCatalogWarranty(p):num(i.warranty);
           return `<div class="cline ${num(i.price)>0?"":"noprice"}">
             <div class="cl-top">
               <div class="cl-name">
@@ -553,14 +571,14 @@ VIEWS.pos={
                 <div class="pos-line-fields">
                   ${App.can("price")?`<label>Цена, ₽<input type="number" min="0" value="${num(i.price)}" data-cart="${k}" data-f="price" id="cp${k}"></label>`:""}
                   <label>Скидка, ₽<input type="number" min="0" value="${num(i.disc)||""}" data-cart="${k}" data-f="disc" id="cd${k}" placeholder="0"></label>
-                  <label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>
+                  ${i.productId?`<div><span class="muted">Гарантия по каталогу</span> <b>${warr?warr+" мес.":"Без гарантии"}</b></div>`:`<label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>`}
                 </div>
                 ${lineGross>0?`<div class="qk pos-disc-chips">${[[5,"−5%"],[10,"−10%"],[15,"−15%"],[-100,"−100 ₽"],[-500,"−500 ₽"],[0,"Без скидки"]].map(([v,lbl])=>`<button type="button" class="chip" data-act="posLineDiscQ" data-id="${k}|${v}">${lbl}</button>`).join("")}</div>`:""}
-                <div class="qk pos-disc-chips">${[[0,"Без гар."],[1,"1 мес."],[3,"3 мес."],[12,"12 мес."]].map(([m,lbl])=>`<button type="button" class="chip ${warr===m&&m>0?"on":""}" data-act="posLineWarrQ" data-id="${k}|${m}">${lbl}</button>`).join("")}</div>
+                ${i.productId?"":`<div class="qk pos-disc-chips">${[[0,"Без гар."],[1,"1 мес."],[3,"3 мес."],[12,"12 мес."]].map(([m,lbl])=>`<button type="button" class="chip ${warr===m&&m>0?"on":""}" data-act="posLineWarrQ" data-id="${k}|${m}">${lbl}</button>`).join("")}</div>`}
               </details>
               <div class="pos-line-sum">
-                ${num(i.disc)>0?`<s class="muted num">${money(lineGross)}</s>`:""}
-                <b class="pos-line-total num">${money(lineNet)}</b>
+                ${num(i.disc)>0?`<s class="muted num">${posMoney(lineGross)}</s>`:""}
+                <b class="pos-line-total num">${posMoney(lineNet)}</b>
               </div>
             </div>
           </div>`;
@@ -575,7 +593,7 @@ VIEWS.pos={
           <div class="pos-upsell-chips">${upsellSvcs.map(sv=>`<button type="button" class="chip" data-act="posQuickService" data-id="${esc(sv.id)}">+ ${esc(sv.name)} · <b class="num">${money(sv.price)}</b></button>`).join("")}</div>
         </div>`:""}
         ${pilot?"":`<div class="pos-cart-next">
-          ${nPos?`<span>Итого <b>${money(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
+          ${nPos?`<span>Итого <b>${posMoney(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
         </div>`}
       </section>
 
@@ -619,7 +637,7 @@ VIEWS.pos={
 
           <div class="pos-total-row">
             <div class="ptr-lbl"><span>Итого к оплате</span><small>${App.nw(nPos,"товар","товара","товаров")}</small></div>
-            <b id="posTotal" class="num">${money(t.total)}</b>
+            <b id="posTotal" class="num">${posMoney(t.total)}</b>
           </div>
 
           ${shiftBlocksPayment?`<div class="pos-shift-block">
@@ -627,21 +645,21 @@ VIEWS.pos={
             ${App.can("shift")?'<button type="button" class="btn pri" data-act="openShiftDlg">Открыть смену</button>':""}
           </div>`:`<div class="pos-payment-buttons">
             <button type="button" class="btn pri pos-cash" data-act="posPay" data-id="cash" ${paymentDisabled}><span>Наличные</span> <kbd>F8</kbd></button>
-            <button type="button" class="btn pri pos-noncash" data-act="posPay" data-id="noncash" ${paymentDisabled}><span>Карта / СБП</span> <kbd>F9</kbd></button>
-            <button type="button" class="btn pos-sbp" data-act="posPay" data-id="sbp" ${paymentDisabled}>QR-код СБП</button>
+            <button type="button" class="btn pri pos-noncash" data-act="posPay" data-id="noncash" ${paymentDisabled}><span>Карта</span> <kbd>F9</kbd></button>
+            <button type="button" class="btn pos-sbp" data-act="posPay" data-id="sbp" ${paymentDisabled}>Оплата по СБП</button>
             <button type="button" class="btn pos-split" data-act="posPay" data-id="split" ${paymentDisabled}>Смешанная оплата</button>
           </div>`}
         </div>
       </section>
     </div>
     ${!pilot&&step==="catalog"&&nPos>0?`<div class="pos-float-cart" role="region" aria-label="Текущий чек">
-      <div class="pfc-info"><span>В чеке ${App.nw(nPos,"позиция","позиции","позиций")}</span><b>${money(t.total)}</b></div>
+      <div class="pfc-info"><span>В чеке ${App.nw(nPos,"позиция","позиции","позиций")}</span><b>${posMoney(t.total)}</b></div>
       <div class="pfc-acts">
         <button type="button" class="btn sm" data-act="posStep" data-id="cart">Чек</button>
         <button type="button" class="btn sm pri" data-act="posStep" data-id="pay">Оплата →</button>
       </div>
     </div>`:""}
-    ${pilot&&P.cart.length?`<div class="paybar"><span class="pb-n">${App.nw(nPos,"товар","товара","товаров")}</span><b>${money(t.total)}</b><button class="btn pri" data-act="posPay" ${paymentDisabled}>Оплата</button></div>`:""}
+    ${pilot&&P.cart.length?`<div class="paybar"><span class="pb-n">${App.nw(nPos,"товар","товара","товаров")}</span><b>${posMoney(t.total)}</b><button class="btn pri" data-act="posPay" ${paymentDisabled}>Оплата</button></div>`:""}
     ${pilot?`<details class="shift-tools" id="shiftTools"><summary class="btn">Операции смены и итоги</summary><div>${posToday()}${sh?`<div class="shiftbottom">${shiftBar}<div class="sb-acts"><button class="btn" data-act="posSalesDlg">Чеки и возврат</button><button class="btn" data-act="cashMove" data-id="in">Внесение</button>${App.can("cashout")?'<button class="btn" data-act="cashMove" data-id="out">Изъятие</button>':""}<button class="btn" data-act="xReport">X-отчёт</button><button class="btn" data-act="closeShift">Закрыть смену</button></div></div>`:""}</div></details>`:""}`;
   },
   after(){
@@ -778,7 +796,7 @@ VIEWS.pos={
       App.schedule()}));
     document.querySelectorAll("[data-cart]").forEach(el=>el.addEventListener("input",()=>{
       const i=P.cart[+el.dataset.cart];if(!i)return;
-      const v=num(el.value);
+      const v=el.dataset.f==="qty"?Math.floor(num(el.value)):num(el.value);
       if(el.dataset.f==="qty"&&i.productId){
         const wh=posWh();
         if(!wh){el.value=i.qty;return App.toast(POS_WAREHOUSE_ERROR)}
@@ -786,7 +804,8 @@ VIEWS.pos={
         i.qty=Math.max(1,Math.min(v||1,max));
         if(v>max)App.toast("На складе только "+max);
       }else if(el.dataset.f==="qty")i.qty=Math.max(1,v||1);
-      else i[el.dataset.f]=Math.max(0,v);
+      else if(el.dataset.f==="warranty"&&!i.productId)i.warranty=Math.max(0,Math.min(60,Math.floor(v)));
+      else if(el.dataset.f==="price"||el.dataset.f==="disc")i[el.dataset.f]=Math.max(0,posCents(v)/100);
       App.schedule();
     }));
   }
@@ -808,7 +827,7 @@ ACT.posLineDiscQ=arg=>{
 };
 ACT.posLineWarrQ=arg=>{
   const [k,m]=String(arg).split("|"),i=P.cart[+k];if(!i)return;
-  i.warranty=Math.max(0,Math.round(num(m)));
+  if(!i.productId)i.warranty=Math.max(0,Math.min(60,Math.floor(num(m))));
   App.schedule();
 };
 ACT.posDiscPctQ=v=>{
@@ -905,6 +924,7 @@ ACT.posStockFixOk=async(arg,btn)=>{
 
 /* Быстрый журнал чеков точки и возврат прямо из интерфейса кассы */
 ACT.posSalesDlg=()=>{
+  if(!posHistoryReady())return App.toast(posHistoryNotice());
   const pt=App.point();
   const draw=(qText="")=>{
     const q=qText.trim().toLowerCase();
@@ -949,7 +969,7 @@ function posAdd(pid,unit){
       if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
       if(u.whId!==wh)return App.toast("Этот экземпляр на складе «"+App.whName(u.whId)+"» — сделайте перемещение");
       P.cart.push({line:App.uid("ln"),productId:pid,unitId:u.id,name:p.name,qty:1,price:App.unitPrice(u,p),cost:num(u.cost),disc:0,serial:App.unitCode(u),
-        battery:u.batteryHealth,warranty:App.isDevice(p)?(num(p.warrantyMonths)||App.settings().deviceWarrantyMonths):num(p.warrantyMonths)});App.schedule()};
+        battery:u.batteryHealth,warranty:posCatalogWarranty(p)});App.schedule()};
     if(unit&&typeof unit==="object"&&unit.id)return add(unit);
     return App.chooseUnit({productId:pid,wh,exclude:P.cart.map(i=>i.unitId).filter(Boolean),title:"Какой экземпляр продаём?",onPick:add});
   }
@@ -957,7 +977,7 @@ function posAdd(pid,unit){
   if(have<=0)return openPosStockHelper(p,wh);
   const ex=P.cart.find(i=>i.productId===pid);
   if(ex){if(ex.qty>=have){App.toast("На складе только "+have);return}ex.qty++}
-  else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:App.isDevice(p)?(num(p.warrantyMonths)||App.settings().deviceWarrantyMonths):num(p.warrantyMonths)});
+  else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:posCatalogWarranty(p)});
   App.schedule();
 }
 ACT.posAdd=id=>posAdd(id);
@@ -973,7 +993,7 @@ ACT.posCustom=()=>{
     <div class="form">
       ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Например: наклейка плёнки":"Например: чехол без штрихкода",'autocomplete="off"'),"full")}
       ${App.fld("pcPrice","Цена, ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
-      ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0"))}
+      ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
       ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
     </div>
     <p class="muted" style="margin:10px 0 0">Позиция попадёт в чек и выручку, но не спишется со склада${PC.kind==="goods"?". Если товар будет продаваться регулярно — заведите его в каталоге":""}.</p>
@@ -988,8 +1008,10 @@ ACT.pcAdd=()=>{
   if(!canOperatePos())return;
   const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=Math.max(1,Math.round(num(App.val("pcQty"))||1));
   if(!name)return App.toast("Укажите название");
-  if(price<0)return App.toast("Цена не может быть отрицательной");
-  P.cart.push({line:App.uid("ln"),productId:null,kind:PC.kind,name,qty,price,cost:num(App.val("pcCost")),disc:0,serial:App.val("pcSn").toUpperCase(),warranty:num(App.val("pcWar"))});
+  if(price<=0)return App.toast("Укажите цену больше нуля");
+  const warranty=num(App.val("pcWar"));
+  if(!$("#pcWar").validity.valid||!Number.isInteger(warranty))return App.toast("Укажите гарантию от 0 до 60 месяцев");
+  P.cart.push({line:App.uid("ln"),productId:null,kind:PC.kind,name,qty,price:posCents(price)/100,cost:App.can("cost")?posCents(App.val("pcCost"))/100:0,disc:0,serial:App.val("pcSn").toUpperCase(),warranty});
   App.closeModal();App.schedule();
 };
 ACT.posDel=k=>{P.cart.splice(+k,1);App.schedule()};
@@ -1041,7 +1063,24 @@ ACT.posStep=(key,trigger)=>{
 ACT.posCat=id=>{App.ui.posCat=id;App.render()};
 ACT.saleFor=id=>{if(!canOperatePos())return;const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
 
-const PAYK=()=>Object.keys(App.PAY).concat(document.getElementById("pay_debt")?["debt"]:[]);
+const PAYK=()=>Object.keys(App.PAY).concat($("#pay_debt")?["debt"]:[]);
+const tenderAttrs='min="0" max="9999999999.99"';
+const validTender=el=>el.validity.valid&&Math.abs(num(el.value)*100-posCents(el.value))<0.001;
+function posPayment(totalCents){
+  const methods=PAYK(),amount=m=>posCents(App.val("pay_"+m));
+  const payments=methods.map(method=>({method,amount:amount(method)/100})).filter(p=>p.amount);
+  const bonus=num(App.val("pay_bonus")),paid=methods.reduce((a,m)=>a+amount(m),0);
+  const left=totalCents-posCents(bonus)-paid,cash=amount("cash"),got=posCents(App.val("payGot"));
+  const received=App.val("payGot")!=="";
+  let error="";
+  if([...methods.map(m=>$("#pay_"+m)),$("#pay_bonus")].some(el=>el&&!validTender(el))||!Number.isInteger(bonus))error="Проверьте суммы оплаты и бонусов";
+  else if(left!==0)error=paid||bonus?(left>0?"Осталось распределить":"Распределено лишнее"):"Выберите способ оплаты";
+  else if(cash&&!App.openShift())error="Для оплаты наличными откройте смену";
+  else if(cash&&!validTender($("#payGot")))error="Проверьте сумму полученных наличных";
+  else if(cash&&!received)error="Укажите полученные наличные";
+  else if(cash&&cash>got)error="Недостаточно полученных наличных";
+  return {payments,bonus,left,cash,got,received,error};
+}
 ACT.posPay=mode=>{
   if(!canOperatePos())return;
   if(!App.can("sale"))return App.toast("Нет права проводить продажи");
@@ -1054,79 +1093,72 @@ ACT.posPay=mode=>{
   for(const i of P.cart){const p=App.byId("products",i.productId);if(p&&num(i.price)-num(i.disc)/Math.max(1,num(i.qty))<num(i.unitId?i.cost:p.cost)&&!App.can("belowCost"))return App.toast("«"+i.name+"» дешевле закупки: продать так может только управляющий")}
   const c=App.findCustomerByPhone(P.phone);
   const bal=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0,bmax=bal?Math.min(bal,Math.floor(t.total*num((App.settings().loyalty||{}).max_pay_pct||100)/100)):0;
-  App.openModal(App.head("Оплата · "+money(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
+  App.openModal(App.head("Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
+    <div id="posPayment">
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
-    <div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}">${l}</button>`).join("")}</div>
+    <div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${l}</button>`).join("")}</div>
+    <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
-      <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","number","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000,'inputmode="numeric"')}
+      <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","number","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000,tenderAttrs)}
         <div class="qk" id="payNotes"></div>
       </div>
       <div class="fld"><label>Сдача клиенту</label><b id="payChange" class="big-n num">—</b></div>
     </div>
     <details class="paysplit" id="paySplit" ${mode==="split"?"open":""}><summary>Разделить оплату по способам${App.phoneKey(P.phone).length===10?" или продать в долг":""}</summary>
-    <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","number","0")}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
-    ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","number","0")}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
+    <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","number","0",tenderAttrs)}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
+    ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","number","0",tenderAttrs)}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
       ${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div>`:`<p class="muted paydebt-hint">Продать в долг можно, если в чеке указан телефон покупателя.</p>`}</details>
-    <div class="total pos-modal-total"><span id="payLeftL">Выберите способ оплаты</span><b id="payLeft" class="num">${money(t.total)}</b></div>
-    <div class="acts"><button type="button" class="btn" data-act="close">Назад</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}">Провести продажу</button></div>`);
-  const bon=()=>Math.max(0,Math.min(bmax,Math.round(num(App.val("pay_bonus")))));
+    <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
+    <div class="acts"><button type="button" class="btn" data-act="close">Назад</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
+  const form=$("#posPayment");
+  const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
   const upd=()=>{
-    const paid=PAYK().reduce((a,m)=>a+num(App.val("pay_"+m)),0);
-    const left=t.total-bon()-paid;
-    const done=Math.abs(left)<0.5;
-    $("#payLeft").textContent=done?"":money(left);
-    $("#payLeft").className="num "+(done?"ok":"bad");
-    $("#payLeftL").textContent=done?"Оплата распределена ✓":paid?"Осталось распределить":"Выберите способ оплаты";
-    document.querySelectorAll("#modal .paybtn").forEach(b=>{
+    const payment=posPayment(t.totalCents),{cash,got}=payment;
+    $("#payLeft").textContent=payment.left?posMoney(Math.abs(payment.left)/100):"";
+    $("#payLeft").className="num "+(payment.error?"bad":"ok");
+    $("#payLeftL").textContent=payment.error||"Оплата распределена";
+    form.querySelectorAll(".paybtn").forEach(b=>{
       const v=num(App.val("pay_"+b.dataset.id));
       b.classList.toggle("on",v>0);
-      b.querySelector("small")&&b.querySelector("small").remove();
-      if(v>0&&v<t.total-bon()-0.5)b.insertAdjacentHTML("beforeend",`<small>${money(v)}</small>`);
+      b.setAttribute("aria-pressed",String(v>0));
+      b.querySelector("small")?.remove();
+      if(v>0&&posCents(v)<t.totalCents-posCents(bon()))b.insertAdjacentHTML("beforeend",`<small>${posMoney(v)}</small>`);
     });
-    const cash=num(App.val("pay_cash"));
-    $("#payCash").hidden=!cash;
-    if(cash){
-      const notes=[...new Set([cash,Math.ceil(cash/100)*100,Math.ceil(cash/500)*500,Math.ceil(cash/1000)*1000,Math.ceil(cash/5000)*5000])].filter(v=>v>=cash).slice(0,5);
+    $("#paySbpHint").hidden=!payment.payments.some(p=>p.method==="sbp");
+    $("#payCash").hidden=cash<=0;
+    if(cash>0){
+      const notes=[...new Set([cash,...[100,500,1000,5000].map(n=>Math.ceil(cash/(n*100))*n*100)])];
       const nb=$("#payNotes");
-      if(nb&&nb.dataset.k!==String(cash)){
+      if(nb.dataset.k!==String(cash)){
         nb.dataset.k=cash;
-        nb.innerHTML=notes.map(v=>`<button type="button" class="chip" data-act="payGotQ" data-id="${v}">${v===cash?"Без сдачи":money(v)}</button>`).join("");
+        nb.innerHTML=notes.map(v=>`<button type="button" class="chip" data-act="payGotQ" data-id="${v/100}">${v===cash?"Без сдачи":posMoney(v/100)}</button>`).join("");
       }
     }
-    const got=num(App.val("payGot"));
-    $("#payChange").textContent=got?(got<cash?"не хватает "+money(cash-got):money(got-cash)):"—";
-    $("#payChange").className="big-n num "+(got&&got<cash?"badc":got>=cash&&cash>0?"okc":"");
+    const short=cash>got&&payment.received;
+    $("#payChange").textContent=payment.received?(short?"не хватает "+posMoney((cash-got)/100):posMoney((got-cash)/100)):"—";
+    $("#payChange").className="big-n num "+(short?"badc":payment.received?"okc":"");
     const ok=$("#payOk");
-    if(ok){
-      ok.textContent=done?"Провести продажу · "+money(t.total):"Провести продажу";
-      ok.classList.toggle("dim",!done);
-    }
+    if($("#modal").hasAttribute("aria-busy"))return;
+    ok.disabled=Boolean(payment.error);
+    ok.textContent=payment.error?"Провести продажу":"Провести продажу · "+posMoney(t.total);
   };
-  document.querySelectorAll("#modal input").forEach(el=>el.addEventListener("input",upd));
-  const modalEl=$("#modal");
-  if(modalEl){
-    modalEl.onkeydown=e=>{
-      if(e.key==="Enter"&&!e.shiftKey){
-        const tg=e.target;
-        if(tg&&tg.tagName==="BUTTON")return;
-        const paid=PAYK().reduce((a,m)=>a+num(App.val("pay_"+m)),0);
-        if(Math.abs(t.total-bon()-paid)<0.5&&$("#payOk")&&!$("#payOk").disabled){
-          e.preventDefault();
-          $("#payOk").click();
-        }
-      }
-    };
-  }
-  ACT.payAll=m=>{PAYK().forEach(k=>{document.getElementById("pay_"+k).value=k===m?t.total-bon():""});upd()};
-  ACT.payOne=m=>{ACT.payAll(m);if(m==="cash"){const g=$("#payGot");if(g){g.value="";setTimeout(()=>g.focus(),30)}}upd()};
-  ACT.payGotQ=v=>{const g=$("#payGot");if(g){g.value=v;upd()}};
+  form.addEventListener("input",upd);
+  form.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&e.target.matches("input")&&!$("#payOk").disabled){
+      e.preventDefault();
+      $("#payOk").click();
+    }
+  });
+  ACT.payAll=m=>{PAYK().forEach(k=>{$("#pay_"+k).value=k===m?(t.totalCents-posCents(bon()))/100:""});upd()};
+  ACT.payOne=m=>{ACT.payAll(m);if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}};
+  ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
   if(mode==="cash"&&t.total>0)ACT.payOne("cash");
   else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus()}
   else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus()}
   else if(mode==="split")$("#paySplit summary")?.focus();
-  if(t.total===0)upd();
+  upd();
 };
 ACT.posConfirm=async(_,btn)=>{
   if(btn.disabled||!canOperatePos())return;
@@ -1135,49 +1167,54 @@ ACT.posConfirm=async(_,btn)=>{
     App.closeModal();
     return App.toast(wh?POS_WAREHOUSE_CHANGED:POS_WAREHOUSE_ERROR);
   }
-  const t=posTotals();
-  const payments=PAYK().map(m=>({method:m,amount:num(App.val("pay_"+m))})).filter(p=>p.amount);
-  const paid=payments.reduce((a,p)=>a+p.amount,0),debt=payments.filter(p=>p.method==="debt").reduce((a,p)=>a+p.amount,0);
-  const bonus=Math.max(0,Math.round(num(App.val("pay_bonus"))));
-  if(payments.some(p=>p.amount<0))return App.toast("Суммы оплат не могут быть отрицательными");
+  const t=posTotals(),bad=posCheck();
+  if(bad)return App.toast(bad);
+  if(t.totalCents!==Number(btn.dataset.total)){App.closeModal();return App.toast("Сумма чека изменилась. Откройте оплату заново")}
+  const {payments,bonus,cash,got,error}=posPayment(t.totalCents);
+  if(error)return App.toast(error);
+  const debt=payments.some(p=>p.method==="debt");
   if(debt&&App.phoneKey(P.phone).length!==10)return App.toast("Для продажи в долг укажите телефон покупателя");
-  if(!paid&&!bonus&&t.total>0)return App.toast("Выберите, как платит клиент: наличные, карта, QR или перевод");
-  if(Math.abs(paid+bonus-t.total)>=0.5)return App.toast("Сумма оплат ("+money(paid+bonus)+") не равна сумме чека ("+money(t.total)+")");
-  const sh=App.openShift();
-  if(!sh&&(App.settings().requireShift||payments.some(p=>p.method==="cash")))return App.toast("Для этой оплаты нужна открытая смена");
+  if(!App.openShift()&&App.settings().requireShift)return App.toast("Для этой оплаты нужна открытая смена");
+  const modal=$("#modal"),form=$("#posPayment");
+  const items=P.cart.map(i=>i.productId?{product_id:i.productId,unit_id:i.unitId||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100}
+    :{product_id:null,name:i.name,kind:i.kind,serial:i.serial||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100,cost:num(i.cost),warranty:num(i.warranty)});
+  const change=cash?Math.max(0,got-cash)/100:0,phone=P.phone,name=P.name;
+  const args={p_wh:wh,p_customer:null,p_items:items,p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:P.tiImei||null};
+  if(debt)args.p_due=App.val("payDue")||null;
   btn.disabled=true;btn.textContent="Проводим…";
+  form.inert=true;
+  modal.setAttribute("aria-busy","true");
+  let id;
   try{
-    const customerId=(P.phone||P.name)?await App.api.customer(P.phone,P.name,"Магазин"):null;
-    const items=P.cart.map(i=>i.productId?{product_id:i.productId,unit_id:i.unitId||null,qty:num(i.qty),price:num(i.price),discount:num(i.disc)}
-      :{product_id:null,name:i.name,kind:i.kind,serial:i.serial||null,qty:num(i.qty),price:num(i.price),discount:num(i.disc),cost:num(i.cost),warranty:num(i.warranty)});
-    const args={p_wh:wh,p_customer:customerId,p_items:items,p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:num(P.tiAmt),p_tradein_imei:P.tiImei||null};
-    if(debt)args.p_due=App.val("payDue")||null;
+    if(phone||name)args.p_customer=await App.api.customer(phone,name,"Магазин");
     const refresh=["sales","stock","stock_movements","cash_ops","products","audit_log","units","debts"];
     if(bonus)refresh.push("bonus_ops");
-    const id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
-    if(bonus)App.toast("Списано бонусов: "+bonus);
-    if(debt)App.toast("В долг: "+money(debt));
-    const cashPaid=payments.filter(p=>p.method==="cash").reduce((a,p)=>a+p.amount,0),got=num(App.val("payGot"));
-    const change=cashPaid&&got>cashPaid?got-cashPaid:0;
-    ACT.posClear();App.closeModal();
-    await App.reload(["sales","products","cashops","units","debts","bonusops","deals"]);
-    if(App.byId("sales",id))App.saleDone(id,change);else App.toast("Продажа проведена");
+    id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
   }catch(e){
+    modal.removeAttribute("aria-busy");
     if(e.message===POS_WAREHOUSE_ERROR){
       if(btn.isConnected)App.closeModal();
       await App.reload(["points","warehouses"]);
       return App.toast(POS_WAREHOUSE_CHANGED);
     }
-    btn.disabled=false;btn.textContent="Провести продажу";App.toast(e.message||"Ошибка продажи");
+    form.inert=false;
+    form.dispatchEvent(new Event("input"));
+    return App.toast(e.message||"Ошибка продажи");
   }
+  modal.removeAttribute("aria-busy");
+  ACT.posClear();App.closeModal();
+  App.toast("Продажа проведена"+(change?" · сдача "+posMoney(change):""));
+  try{await App.reload(["sales","products","cashops","units","debts","bonusops","deals"])}
+  catch(e){console.warn("Не удалось обновить данные после продажи",e)}
+  if(App.ui.view==="pos"&&!P.cart.length&&$("#scrim").hidden&&App.byId("sales",id))App.saleDone(id,change);
 };
 /* экран «Продано»: итог крупно, сдача, печать одним нажатием, «Следующий покупатель» */
 App.saleDone=function(id,change){
   const s=App.byId("sales",id);if(!s)return;
   const dev=(s.items||[]).some(i=>num(i.warranty)>0||i.serial);
   App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">✓</div><h2>Продано · ${esc(s.num)}</h2>
-    <div class="sd-sum num">${money(s.total)}</div><div class="muted">${esc(App.paysText(s.payments))}</div>
-    ${change?`<div class="sd-change">Сдача <b class="num">${money(change)}</b></div>`:""}
+    <div class="sd-sum num">${posMoney(s.total)}</div><div class="muted">${esc(App.paysText(s.payments))}</div>
+    ${change?`<div class="sd-change">Сдача <b class="num">${posMoney(change)}</b></div>`:""}
     <div class="sd-print"><span class="muted">Печать:</span>${(s.items||[]).length||dev?`<button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button>`:""}<button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button></div>
     <div class="acts"><button class="btn ghost" data-act="openSale" data-id="${esc(id)}">Чек / Возврат</button><button class="btn pri big" data-act="saleNext" id="sdNext">Следующий покупатель</button></div></div>`);
   setTimeout(()=>{const b=document.getElementById("sdNext");if(b)b.focus()},50);
@@ -1293,6 +1330,7 @@ VIEWS.sales={
     const u=App.ui,[from,to]=App.periodRange(u.salesPeriod);
     const q=u.salesQ.toLowerCase();
     const tabs=`<div class="tabs">${[["sales","Чеки"],["returns","Возвраты"],["shifts","Смены"],["cash","Кассовые операции"],...(App.evoOn&&App.evoOn()?[["evotor","Сверка с Эвотором"]]:[])].map(([k,l])=>`<button class="tab ${u.salesTab===k?"on":""}" data-act="salesTab" data-id="${k}">${l}</button>`).join("")}</div>`;
+    if(["sales","returns"].includes(u.salesTab)&&!posHistoryReady())return tabs+`<div class="card empty" role="status">${posHistoryNotice()}</div>`;
     const filt=`<div class="row-f salesf">${App.sel("salesPeriod",App.PERIODS,u.salesPeriod,'data-filter-sel="salesPeriod" aria-label="Период"')}${u.salesTab==="sales"?App.sel("salesPay",[["","Любая оплата"],...Object.entries(App.PAY)],u.salesPay,'data-filter-sel="salesPay" aria-label="Оплата"'):""}${u.salesTab==="sales"&&App.can("reports")?App.sel("salesBy",[["","Все продавцы"],...S.staff.filter(x=>S.sales.some(y=>y.by===x.id)).map(x=>[x.id,x.fullName])],u.salesBy,'data-filter-sel="salesBy" aria-label="Продавец"'):""}<input id="salesQ" type="search" placeholder="№, клиент, товар" value="${esc(u.salesQ)}" data-filter="salesQ" aria-label="Поиск"></div>`;
     const inP0=d=>{const t=new Date(d);return t>=from&&t<to};
     const myPt=App.can("allPoints")?null:(App.point()||{}).id;
@@ -1333,7 +1371,9 @@ VIEWS.sales={
 ACT.salesTab=k=>{App.ui.salesTab=k;App.render()};
 
 ACT.openSale=id=>{
+  if(!posHistoryReady())return App.toast(posHistoryNotice());
   const draw=()=>{
+    if(!posHistoryReady())return App.redrawModal(App.head("Продажа")+`<p role="status">${posHistoryNotice()}</p>`);
     const s=App.byId("sales",id);if(!s)return App.closeModal();
     const c=App.cust(s.customerId),rets=S.returns.filter(r=>r.saleId===id);
     const canRet=App.can("ret")&&(s.items||[]).some(i=>num(i.qty)-App.returnedQty(id,i.productId,i.line)>0);
@@ -1354,6 +1394,7 @@ ACT.saleReceipt=id=>{const s=App.byId("sales",id);App.textModal("Чек "+s.num,
 
 /* ---------- возврат ---------- */
 ACT.returnDlg=id=>{
+  if(!posHistoryReady())return App.toast(posHistoryNotice());
   const s=App.byId("sales",id);if(!s)return;
   const lines=(s.items||[]).map(i=>Object.assign({},i,{left:num(i.qty)-App.returnedQty(id,i.productId,i.line)})).filter(i=>i.left>0);
   if(!lines.length)return App.toast("По продаже "+s.num+" всё уже возвращено");

@@ -30,6 +30,7 @@ window.supabase={createClient(){
   const data={
     staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
     settings:[{require_shift:true}],
+    shifts:(params.has("holdSales")||params.has("openShift"))?[{id:"shift",point_id:point,status:"open",num:"1",opened_at:new Date().toISOString()}]:[],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point}],
     products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101'}],
@@ -152,7 +153,7 @@ async def check_cold_start(browser, origin, assets):
 
         await page.route("**" + runtime + "?*", hold_runtime)
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        url = origin + "/?ws=pos" + ("&signedOut" if signed_out else "") + "#pos"
+        url = origin + "/?ws=pos&openShift" + ("&signedOut" if signed_out else "") + "#pos"
         try:
             await page.goto(url, wait_until="commit")
             if signed_out:
@@ -182,7 +183,14 @@ async def check_cold_start(browser, origin, assets):
             await expect(query).to_have_value("Чехол")
             await expect(query).to_be_focused()
             assert await query.evaluate("(el) => el.selectionStart") == 2
-            await expect(panel.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы"))).to_be_visible()
+            hit = panel.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы"))
+            await hit.click()
+            await expect(page.locator(".clist")).to_contain_text("Чехол для кассы")
+            await expect(page.locator("#posTotal")).to_have_text(re.compile(r"500\s*₽"))
+            await page.keyboard.press("F9")
+            await expect(page.get_by_role("dialog").locator("#payOk")).to_be_enabled()
+            await page.get_by_role("button", name="Назад", exact=True).click()
+            assert not await page.evaluate("window.cashierReads.includes('create_pos_sale')")
             await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
         finally:
             release.set()
@@ -276,11 +284,15 @@ async def check_browser(origin, assets, directory, server):
         await slow_data.wait_for_function("typeof App.ACT.posPay === 'function'")
         await slow_data.locator("#posQ").fill("Чехол")
         await expect(slow_data.locator("#posPick")).to_contain_text("в наличии: 2 шт")
-        await slow_data.keyboard.press("F9")
-        await expect(slow_data.get_by_role("dialog")).to_have_count(0)
-        await expect(slow_data.locator("#pos-panel-cart")).to_have_count(0)
-        await slow_data.evaluate("window.releaseSales()")
         await expect(slow_data.locator("#pos-panel-cart")).to_be_visible()
+        await slow_data.locator("#posPick [data-pick]").first.click()
+        await expect(slow_data.locator(".clist")).to_contain_text("Чехол")
+        await slow_data.keyboard.press("F9")
+        await expect(slow_data.get_by_role("dialog").locator("#payOk")).to_be_enabled()
+        await slow_data.get_by_role("button", name="Назад", exact=True).click()
+        await expect(slow_data.get_by_text("Загружаем историю продаж…")).to_be_visible()
+        await slow_data.evaluate("window.releaseSales()")
+        await expect(slow_data.get_by_text("Загружаем историю продаж…")).to_have_count(0)
         await slow_data.close()
 
         stock_error = await browser.new_page(service_workers="block")
@@ -291,9 +303,10 @@ async def check_browser(origin, assets, directory, server):
         await stock_error.get_by_role("button", name="Повторить запрос").click()
         await stock_error.locator("#posQ").fill("Чехол")
         await expect(stock_error.locator("#posPick")).to_contain_text("в наличии: 2 шт")
-        await expect(stock_error.locator("#pos-panel-cart")).to_have_count(0)
-        await stock_error.evaluate("window.releaseSales()")
         await expect(stock_error.locator("#pos-panel-cart")).to_be_visible()
+        await expect(stock_error.get_by_text("Загружаем историю продаж…")).to_be_visible()
+        await stock_error.evaluate("window.releaseSales()")
+        await expect(stock_error.get_by_text("Загружаем историю продаж…")).to_have_count(0)
         await stock_error.close()
 
         shift_error = await browser.new_page(service_workers="block")

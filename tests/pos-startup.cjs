@@ -8,11 +8,14 @@ const source = readFileSync(join(__dirname, "../js/db.js"), "utf8");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(role, held = [], hash = null) {
-  const gates = new Map(held.map(key => {
+  const gates = new Map();
+  const hold = key => {
     let release;
     const wait = new Promise(resolve => { release = resolve; });
-    return [key, {wait, release}];
-  }));
+    gates.set(key,{wait,release});
+    return release;
+  };
+  held.forEach(hold);
   const calls = [];
   const warnings = [];
   const data = {
@@ -63,7 +66,7 @@ function fixture(role, held = [], hash = null) {
   };
   vm.runInNewContext(source, context);
   return {
-    App, calls, data, warnings, rendered,
+    App, calls, data, warnings, rendered, hold,
     called:key=>calls.some(call=>call.key===key),
     enter:()=>App.enter({id:"staff",email:"test@example.invalid"}),
     release:(key,error)=>gates.get(key).release(error),
@@ -190,4 +193,33 @@ test("прямой вход в продажи дожидается истори�
     await entered;
   }
   assert.deepEqual(f.rendered,[50]);
+});
+
+test("касса не открывает историю с незагруженной себестоимостью более свежих продаж", async () => {
+  const f=fixture("owner", [], "#pos");
+  const releaseStartup=f.hold("costs_sale_items");
+  const entered=f.enter();
+  let releaseRecent, recent;
+  try{
+    await tick();
+    assert.ok(f.called("costs_sale_items"));
+    assert.equal(f.App.posOperationsReady(),true);
+    assert.equal(f.App.posSalesReady(),false);
+    f.data.sales=[{id:"sale",sale_items:[{id:7}]}];
+    releaseRecent=f.hold("costs_sale_items");
+    recent=f.App.reload(["sales"]);
+    await tick();
+    assert.equal(f.calls.filter(call=>call.key==="costs_sale_items").length,2);
+    releaseStartup();
+    await entered;
+    assert.equal(f.App.posSalesReady(),false);
+    releaseRecent();
+    await recent;
+    assert.equal(f.App.posSalesReady(),true);
+    assert.equal(f.App.S.sales[0].items[0].cost,70);
+  }finally{
+    releaseStartup();
+    releaseRecent?.();
+    await Promise.all([entered,recent]);
+  }
 });

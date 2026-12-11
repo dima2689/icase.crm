@@ -222,7 +222,12 @@ const posCatalogueFields=new Map([
     "created_at","updated_at","on_site","woo_id","origin_ref"
   ].join(",")]
 ]);
-const posTransactionData=["settings","shifts","cashops","customers","bonusops","sales","returns"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
+const posSalesHistory=["sales","returns"];
+let posHistoryLoading=false;
+const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();
+App.posHistoryPending=()=>posHistoryLoading||posSalesHistory.some(col=>!failedLoads.has(col)&&loadedVersions.get(col)!==historyVersions.get(col));
+App.posSalesReady=()=>!App.posHistoryPending()&&posSalesHistory.every(col=>!failedLoads.has(col));
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
@@ -235,7 +240,6 @@ function reportLoadFailures(){
     document.getElementById("banner").append(retry);
   }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
-const loadedVersions=new Map(),costVersions=new Map();
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
   cols=[...new Set(cols.flatMap(c=>L[c]?[c]:(T[c]||[])))].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
@@ -271,6 +275,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   }
   // названия товаров в документах и движениях
   if(cols.includes("returns")||cols.includes("sales"))S.returns.forEach(r=>r.saleNum=(App.byId("sales",r.saleId)||{}).num||"");
+  for(const col of posSalesHistory)if(loadedVersions.get(col)===version)historyVersions.set(col,version);
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule(cols);
 };
@@ -405,8 +410,10 @@ async function readStartupData(subscribeOnce,startupPoints){
     App.render();
   }
   const background=cols.filter(col=>posDeferred.has(col)&&!App.wsSkip?.(col));
-  const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col));
-  await readPosCatalogue(()=>{
+  const history=cols.filter(col=>posSalesHistory.includes(col)&&!App.wsSkip?.(col));
+  const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col)&&!posSalesHistory.includes(col));
+  posHistoryLoading=history.length>0;
+  const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
       App.posStartup="search";
@@ -414,9 +421,10 @@ async function readStartupData(subscribeOnce,startupPoints){
       App.render();
       subscribeOnce();
     }
-    return Promise.all([App.reload(operations,{render:false}),App.loadApplication?.()]);
+    return App.reload(operations,{render:false});
   });
-  return background;
+  await Promise.all([catalogue,App.loadApplication?.()]);
+  return [...history,...background];
 }
 let recovering=false;
 App.start = async function(){
@@ -471,9 +479,16 @@ App.enter = async function(user){
   if(!failedLoads.size)App.banner("");
   subscribeOnce();App.route();App.registerWorker?.();
   if(background.length){
-    try{await App.reload(background,{render:false})}
-    catch(e){console.warn("pos background",e);App.banner("Не удалось загрузить данные остальных разделов","err");return}
-    finally{App.posStartup=null;if(App.ws==="pos")App.schedule()}
+    const history=background.filter(col=>posSalesHistory.includes(col));
+    const other=background.filter(col=>!posSalesHistory.includes(col));
+    const readHistory=async()=>{
+      try{await App.reload(history,{render:false})}
+      finally{posHistoryLoading=false;App.schedule()}
+    };
+    const results=await Promise.allSettled([history.length&&readHistory(),other.length&&App.reload(other,{render:false})]);
+    App.posStartup=null;
+    if(App.ws==="pos")App.schedule();
+    for(const result of results)if(result.status==="rejected")console.warn("pos background",result.reason);
   }
   if(!failedLoads.has("tasks")&&!failedLoads.has("waitlist"))App.autoTasks?.();
 };

@@ -1,0 +1,21 @@
+## ADDED Requirements
+
+### Requirement: Checkout readiness
+The register SHALL enable adding an in-stock product and opening payment once the active warehouse, catalog, configuration, shift and customer data are ready. The register SHALL guard actions that depend on sales and return history until that data is ready.
+
+#### Scenario: History response is delayed
+- **WHEN** sales history is pending and transaction data are available
+- **THEN** the cashier can search for an available product, add it to the receipt and choose a valid payment method
+- **AND** history-dependent figures and actions show a loading or retry state
+
+### Requirement: Validated payment and receipt fields
+The register SHALL confirm a sale only when its allocation matches the amount due to the kopeck and the declared cash tender covers the cash portion. It SHALL show the catalog warranty as read-only and send edited warranty for manual lines to the server.
+
+#### Scenario: Mixed payment includes insufficient received cash
+- **WHEN** the allocation matches the amount due but the cashier enters less cash than the cash allocation
+- **THEN** the register displays the shortfall and does not send the sale request
+- **AND** entering sufficient cash displays change and enables confirmation
+
+#### Scenario: Warranty in the receipt
+- **WHEN** the receipt has catalog and manual lines
+- **THEN** the catalog line displays its configured warranty and the manual line accepts a warranty in whole months
