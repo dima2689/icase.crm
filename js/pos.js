@@ -212,6 +212,7 @@ function custBox(){
 }
 ACT.posCustPick=id=>{App.ui.posCustQ="";const c=App.cust(id);if(!c)return;P.phone=c.phone||"";P.name=c.name||"";if(!P.manualPct)P.discPct=num(c.discount);const b=document.getElementById("posCustPick");if(b)b.hidden=true;App.schedule()};
 
+const posCatalogWarranty=p=>num(p.warrantyMonths)||(App.isDevice(p)?num(App.settings().deviceWarrantyMonths):0);
 const posCents=n=>Math.round(num(n)*100);
 const posMoney=n=>Number.isInteger(n)?money(n):n.toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 function posTotals(){
@@ -546,7 +547,7 @@ VIEWS.pos={
           const qtyDisabled=i.productId&&!wh?"disabled":"";
           const lineGross=num(i.qty)*num(i.price);
           const lineNet=Math.max(0,lineGross-num(i.disc));
-          const warr=num(i.warranty);
+          const warr=p?posCatalogWarranty(p):num(i.warranty);
           return `<div class="cline ${num(i.price)>0?"":"noprice"}">
             <div class="cl-top">
               <div class="cl-name">
@@ -968,7 +969,7 @@ function posAdd(pid,unit){
       if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
       if(u.whId!==wh)return App.toast("Этот экземпляр на складе «"+App.whName(u.whId)+"» — сделайте перемещение");
       P.cart.push({line:App.uid("ln"),productId:pid,unitId:u.id,name:p.name,qty:1,price:App.unitPrice(u,p),cost:num(u.cost),disc:0,serial:App.unitCode(u),
-        battery:u.batteryHealth,warranty:App.isDevice(p)?(num(p.warrantyMonths)||App.settings().deviceWarrantyMonths):num(p.warrantyMonths)});App.schedule()};
+        battery:u.batteryHealth,warranty:posCatalogWarranty(p)});App.schedule()};
     if(unit&&typeof unit==="object"&&unit.id)return add(unit);
     return App.chooseUnit({productId:pid,wh,exclude:P.cart.map(i=>i.unitId).filter(Boolean),title:"Какой экземпляр продаём?",onPick:add});
   }
@@ -976,7 +977,7 @@ function posAdd(pid,unit){
   if(have<=0)return openPosStockHelper(p,wh);
   const ex=P.cart.find(i=>i.productId===pid);
   if(ex){if(ex.qty>=have){App.toast("На складе только "+have);return}ex.qty++}
-  else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:App.isDevice(p)?(num(p.warrantyMonths)||App.settings().deviceWarrantyMonths):num(p.warrantyMonths)});
+  else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:posCatalogWarranty(p)});
   App.schedule();
 }
 ACT.posAdd=id=>posAdd(id);

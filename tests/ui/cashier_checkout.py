@@ -309,6 +309,7 @@ def payment_checkout(page):
     query.fill("123456")
     query.press("Enter")
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"990,25\s*₽"))
+    page.evaluate("App.pos.cart[0].warranty = 12; App.render()")
     page.locator(".pos-line-edit summary").click()
     expect(page.get_by_text("6 мес.", exact=True)).to_be_visible()
     expect(page.locator("#cw0")).to_have_count(0)
