@@ -163,6 +163,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   (firstField||stops[0]||m).focus();
 };
 App.closeModal = ()=>{
+  if($("#modal").hasAttribute("aria-busy"))return;
   const scrim=$("#scrim"),wasOpen=!scrim.hidden;
   scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
   $(".app").inert=false;document.body.classList.remove("modal-open");

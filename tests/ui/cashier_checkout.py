@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://cashier.test"
-SCRIPTS = {"js/core.js", "js/ui.js", "js/pos.js"}
+SCRIPTS = {"js/core.js", "js/ui.js", "js/pos.js", "js/serial.js"}
 TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml",
          ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
@@ -191,7 +191,7 @@ def warehouse_checkout(page):
     if narrow:
         page.locator("#pos-step-pay").click()
     pay = page.locator("#pos-panel-pay")
-    card = pay.get_by_role("button", name="Карта / СБП")
+    card = pay.get_by_role("button", name=re.compile(r"^Карта"))
     dialog = page.get_by_role("dialog")
     notice = page.get_by_text("Для точки нужен действующий склад кассы.", exact=False)
     expect(card).to_be_enabled()
@@ -245,6 +245,126 @@ def warehouse_checkout(page):
     assert call["args"]["p_point"] == "point"
     assert call["args"]["p"]["p_wh"] == "wh"
     assert call["args"]["p"]["p_payments"] == [{"method": "card", "amount": 990}]
+
+
+def serial_price_checkout(page):
+    page.evaluate("""() => {
+        App.S.products.push({id:"device", categoryId:"cables", name:"Тестовый смартфон",
+                             trackSerial:true, price:0, stock:{wh:1}});
+        App.S.units.push({id:"device-unit",productId:"device",whId:"wh",status:"in_stock",
+                          imei:"123456789012347",price:2500});
+        App.render();
+    }""")
+    row = page.locator('.pl-row[data-id="device"]')
+    expect(row.locator(".pl-pr")).to_have_text(re.compile(r"2\s500\s*₽"))
+    query = page.locator("#posQ")
+    query.fill("123456789012347")
+    query.press("Enter")
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"2\s500\s*₽"))
+    assert page.evaluate("App.pos.cart[0].unitId") == "device-unit"
+
+
+def debt_checkout(page):
+    page.evaluate("""() => {
+        App.S.shifts.push({id:"shift", pointId:"point", status:"open"});
+        App.testSales = [];
+        App.api = {
+            customer: () => new Promise(resolve => { App.testCustomer = resolve; }),
+            rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }
+        };
+        App.reload = async () => {};
+        App.render();
+    }""")
+    query = page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    page.locator("#posPhone").fill("89123456789")
+    page.get_by_role("button", name="Смешанная оплата").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("#pay_debt").fill("990")
+    dialog.locator("#payDue").fill("2027-01-01")
+    dialog.locator("#payOk").click()
+    expect(dialog.locator("#posPayment")).to_have_attribute("inert", "")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_visible()
+    dialog.locator("#payDue").evaluate("(field) => { field.value = '2027-05-01'; }")
+    page.evaluate('App.testCustomer("client")')
+    expect(dialog).to_be_hidden()
+    calls = page.evaluate("App.testSales")
+    assert len(calls) == 1
+    assert calls[0]["args"]["p"]["p_due"] == "2027-01-01"
+
+
+def payment_checkout(page):
+    page.evaluate("""() => {
+        App.S.products[0].price = 990.25;
+        App.S.products[0].warrantyMonths = 6;
+        App.S.shifts.push({id:"shift", pointId:"point", status:"open"});
+        App.testSales = [];
+        App.api = {rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }};
+        App.reload = async () => {};
+        App.render();
+    }""")
+    query = page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990,25\s*₽"))
+    page.locator(".pos-line-edit summary").click()
+    expect(page.get_by_text("6 мес.", exact=True)).to_be_visible()
+    expect(page.locator("#cw0")).to_have_count(0)
+    expect(page.locator('[data-act="posLineWarrQ"][data-id^="0|"]')).to_have_count(0)
+
+    page.locator('[data-act="posCustom"]').first.click()
+    page.locator("#pcName").fill("Услуга вручную")
+    page.locator("#pcPrice").fill("100")
+    page.locator("#pcWar").fill("3")
+    page.get_by_role("button", name="Добавить в чек").click()
+    page.locator(".pos-line-edit summary").nth(1).click()
+    page.locator('[data-act="posLineWarrQ"][data-id="1|12"]').click()
+    expect(page.locator("#cw1")).to_have_value("12")
+
+    page.get_by_role("button", name="Оплата по СБП").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("#paySbpHint")).to_be_visible()
+    expect(dialog.locator("#pay_sbp")).to_have_value("1090.25")
+    dialog.get_by_role("button", name="Назад", exact=True).click()
+    page.keyboard.press("F8")
+    expect(dialog.locator("#payOk")).to_be_disabled()
+    dialog.get_by_role("button", name="Без сдачи", exact=True).click()
+    expect(dialog.locator("#payOk")).to_be_enabled()
+    dialog.get_by_role("button", name="Назад", exact=True).click()
+
+    page.get_by_role("button", name="Смешанная оплата").click()
+    dialog = page.get_by_role("dialog")
+    confirm = dialog.locator("#payOk")
+    cash = dialog.locator("#pay_cash")
+    card = dialog.locator("#pay_card")
+    got = dialog.locator("#payGot")
+    expect(confirm).to_be_disabled()
+    cash.fill("500.10")
+    card.fill("590")
+    got.fill("500.10")
+    expect(confirm).to_be_disabled()
+    card.fill("590.15")
+    got.fill("500")
+    expect(dialog.locator("#payChange")).to_contain_text("0,1")
+    expect(confirm).to_be_disabled()
+    got.press("Enter")
+    assert page.evaluate("App.testSales.length") == 0
+    got.fill("501")
+    expect(dialog.locator("#payChange")).to_have_text(re.compile(r"0,9\s*₽"))
+    expect(confirm).to_be_enabled()
+    confirm.click()
+    calls = page.evaluate("App.testSales")
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["name"] == "create_pos_sale"
+    assert call["args"]["p"]["p_payments"] == [
+        {"method": "cash", "amount": 500.10}, {"method": "card", "amount": 590.15}
+    ]
+    items = call["args"]["p"]["p_items"]
+    assert "warranty" not in items[0]
+    assert items[1]["warranty"] == 12
 
 
 def parked_checkout(page):
@@ -375,6 +495,20 @@ def main():
             warehouse_checkout(page)
             ctx.close()
             print(f"{width}px warehouse guard: OK",flush=True)
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
+        ctx.route("**/*", fixture)
+        page = ctx.new_page()
+        payment_errors = []
+        page.on("pageerror", lambda error: payment_errors.append(str(error)))
+        page.goto(ORIGIN + "/#pos")
+        payment_checkout(page)
+        page.reload()
+        debt_checkout(page)
+        page.reload()
+        serial_price_checkout(page)
+        assert not payment_errors, payment_errors
+        ctx.close()
+        print("Payment and receipt fields: OK", flush=True)
         if os.getenv("CASHIER_VISUAL_OUTPUT"): capture_reference(browser,os.environ["CASHIER_VISUAL_OUTPUT"])
         browser.close()
 
