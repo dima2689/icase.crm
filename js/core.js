@@ -145,7 +145,7 @@ App.catDesc = id=>{if(catIdx.src!==S.categories){const kids=new Map();S.categori
 App.inCat = (p,catId)=>!catId||(!!p.categoryId&&App.catDesc(catId).has(p.categoryId));
 
 /* ---------- остатки ---------- */
-App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh]):0;
+App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh])-(App.localPos?.reserved(wh,p.id)||0):0;
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
 App.isLow = p=>!p.archived&&num(p.minQty)>0&&App.qtyTotal(p)<=num(p.minQty);
 App.whereElse = (p,except)=>App.whs().filter(w=>w.id!==except&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");

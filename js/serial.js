@@ -16,7 +16,7 @@ App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return fal
   return /\b(?:iphone|galaxy\s*(?:s\d|a\d|z\s*(?:fold|flip)|m\d)|s2[1-9]\b|s[79]\d{2}b\b|a1[4-9]\b|a[235][4-9]\b|redmi\s*note|redmi\s*\d|poco\s*[fxmc]?\d|xiaomi\s*1[2-9]|pixel\s*\d|honor\s*(?:\d|magic|x\d)|huawei\s*(?:pura|mate|nova|p\d)|nothing\s*phone)\b/i.test(pn)};
 App.codeLbl=p=>App.isPhone(p)?"IMEI":"S/N";
 App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
-App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(!status||u.status===status)&&(!wh||u.whId===wh));
+App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(status!=="in_stock"||!App.localPos?.held(u.id))&&(!status||u.status===status)&&(!wh||u.whId===wh));
 App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!=null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
 App.luhn=s=>{if(!/^\d{15}$/.test(s))return false;let sum=0;for(let i=0;i<15;i++){let d=+s[14-i];if(i%2){d*=2;if(d>9)d-=9}sum+=d}return sum%10===0};
 App.luhnOk=v=>App.luhn(String(v||""));
