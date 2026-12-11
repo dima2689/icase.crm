@@ -57,6 +57,12 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(name==="sync_pos_sale"){
+        (window.syncCalls??=[]).push(args);
+        if(window.syncCalls.length===2&&!window.allowSync)
+          return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
+        return Promise.resolve({data:"confirmed-sale"}).then(resolve);
+      }
       if(name==="api_cols"&&params.has("holdColumnMap")){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
       }
@@ -136,6 +142,110 @@ def stage(directory, version, previous=None):
     return SCRIPTS.findall((directory / "index.html").read_text(encoding="utf-8"))
 
 
+async def check_offline_checkout(browser, origin):
+    context = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 850})
+    page = await context.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+    url = origin + "/?ws=pos&openShift&offlineTest#pos"
+    await page.goto(url, wait_until="commit")
+    await page.wait_for_function("window.App?.posStartup === null")
+    await context.set_offline(True)
+
+    async def pick():
+        await page.locator("#posQ").fill("100101")
+        await page.locator("#posPick [data-pick]").first.click()
+        await expect(page.locator(".clist .cline")).to_have_count(1)
+
+    await pick()
+    await page.keyboard.press("F8")
+    await page.locator("#payGot").fill("600")
+    await page.locator("#payOk").click()
+    copy = page.locator("#localReceipt")
+    await expect(copy).to_contain_text("Ожидает синхронизации")
+    await expect(copy).to_contain_text("Сдача 100")
+    await expect(copy).to_contain_text("Чехол для кассы")
+    await page.locator("[data-act=localNext]").click()
+    await expect(page.locator(".clist .cline")).to_have_count(0)
+    await page.locator("#posQ").fill("100101")
+    await expect(page.locator("#posPick")).to_contain_text("в наличии: 1 шт")
+    await pick()
+    await page.keyboard.press("F9")
+    await expect(page.locator("#payOk")).to_be_disabled()
+    await page.locator("#externalPaid").check()
+    await expect(page.locator("#payOk")).to_be_enabled()
+    await page.locator('[data-act="payOne"][data-id="sbp"]').click()
+    await expect(page.locator("#payOk")).to_be_disabled()
+    await page.locator("#externalPaid").check()
+    await page.locator("#payOk").click()
+    await expect(copy).to_contain_text("СБП")
+    await page.locator("[data-act=localNext]").click()
+    await page.locator("#posQ").fill("100101")
+    await expect(page.locator("#posPick")).to_contain_text("в наличии: 0 шт")
+    await page.evaluate("App.ACT.closeShift()")
+    await expect(page.locator("#csCash")).to_have_count(0)
+    await expect(page.locator("[data-act=localQueue]")).to_contain_text("2")
+    assert not await page.evaluate("window.cashierReads.includes('sync_pos_sale')")
+    await page.close()
+    await context.set_offline(False)
+    page = await context.new_page()
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+    await page.goto(url, wait_until="commit")
+    await page.wait_for_function("window.syncCalls?.length === 2", timeout=10000)
+    await page.locator("[data-act=localQueue]").click()
+    await expect(page.get_by_role("dialog")).to_contain_text("Смена уже закрыта")
+    await page.evaluate("window.allowSync=true")
+    await page.locator("[data-act=localRetry]").click()
+    await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
+    calls = await page.evaluate("window.syncCalls")
+    assert len(calls) == 3 and calls[1] == calls[2] and calls[0]["p_request"] != calls[1]["p_request"]
+    assert calls[0]["p"]["p_payments"] == [{"method": "cash", "amount": 500}]
+    assert calls[1]["p"]["p_payments"] == [{"method": "sbp", "amount": 500}]
+    # Simulate a committed card payment with no reply while Wi-Fi remains up.
+    await page.locator("#localList").wait_for()
+    await page.get_by_role("button", name="Закрыть", exact=True).last.click()
+    await page.evaluate("""() => {
+        window.loseReply=true;
+        const rpc=App.sb.rpc;
+        App.sb.rpc=(fn,args)=>{
+            if(fn==='sync_pos_sale' && window.loseReply){
+                window.syncCalls.push(args);
+                window.loseReply=false;
+                return Promise.resolve({error:{message:'Failed to fetch'},status:0});
+            }
+            return rpc(fn,args);
+        };
+    }""")
+    await pick()
+    await page.keyboard.press("F9")
+    await expect(page.locator("#payOk")).to_be_disabled()
+    await page.locator("#externalPaid").check()
+    await page.locator("#payOk").click()
+    await expect(page.locator("#localReceipt")).to_contain_text("Карта")
+    await page.locator("[data-act=localNext]").click()
+    await context.set_offline(True)
+    await context.set_offline(False)
+    await page.wait_for_function("window.syncCalls.length === 5")
+    await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
+    assert await page.evaluate("JSON.stringify(syncCalls[3])===JSON.stringify(syncCalls[4])")
+    # Device storage failure must keep the draft and never dispatch a second sale.
+    await context.set_offline(True)
+    await pick()
+    await page.keyboard.press("F8")
+    await page.locator("#payGot").fill("500")
+    await page.evaluate("""() => {
+        IDBObjectStore.prototype.add=function(){throw new Error('Нет места на устройстве')};
+    }""")
+    await page.locator("#payOk").click()
+    await expect(page.locator("#toast")).to_have_text("Нет места на устройстве")
+    await expect(page.locator("#posPayment")).to_be_visible()
+    assert await page.evaluate("App.pos.cart.length===1 && syncCalls.length===5")
+    assert not errors, errors
+    await context.close()
+
+
 async def check_cold_start(browser, origin, assets):
     printing = next(src for src in assets if src.startswith("js/vendor/qrcode.js?"))
     for signed_out, blocked in ((False, assets[-1]), (True, printing)):
@@ -184,6 +294,8 @@ async def check_cold_start(browser, origin, assets):
             await expect(page.locator(".clist")).to_contain_text("Чехол для кассы")
             await expect(page.locator("#posTotal")).to_have_text(re.compile(r"500\s*₽"))
             await page.keyboard.press("F9")
+            await expect(page.locator("#payOk")).to_be_disabled()
+            await page.locator("#externalPaid").check()
             await expect(page.get_by_role("dialog").locator("#payOk")).to_be_enabled()
             release.set()
             await page.wait_for_function("App.posStartup === null")
@@ -202,6 +314,7 @@ async def check_cold_start(browser, origin, assets):
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
+        await check_offline_checkout(browser, origin)
         await check_cold_start(browser, origin, assets)
         remote_search = await browser.new_page(service_workers="block")
         await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
@@ -295,6 +408,7 @@ async def check_browser(origin, assets, directory, server):
         await slow_data.locator("#posPick [data-pick]").first.click()
         await expect(slow_data.locator(".clist")).to_contain_text("Чехол")
         await slow_data.keyboard.press("F9")
+        await slow_data.locator("#externalPaid").check()
         await expect(slow_data.get_by_role("dialog").locator("#payOk")).to_be_enabled()
         await slow_data.get_by_role("button", name="Назад", exact=True).click()
         await expect(slow_data.get_by_text("Загружаем историю продаж…")).to_be_visible()
@@ -408,7 +522,18 @@ async def check_browser(origin, assets, directory, server):
             assert len(attempts) == 2, attempts
             await retry.close()
 
-        await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
+        # History cases must not inherit the worker update from the version test.
+        await page.close()
+
+        async def history_page(suffix):
+            tab = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
+            tab.set_default_timeout(8000)
+            tab.on("pageerror", lambda error: errors.append(str(error)))
+            await tab.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+            await tab.goto(origin + "/?ws=pos&holdHistory" + suffix + "#pos", wait_until="commit")
+            return tab
+
+        page = await history_page("")
         await expect(page.locator("#posQ")).to_be_visible(timeout=12000)
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
         draft = page.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
@@ -421,7 +546,8 @@ async def check_browser(origin, assets, directory, server):
         await page.get_by_role("link",name="Касса",exact=True).click()
         await expect(draft).to_be_visible()
 
-        await page.goto(origin + "/?ws=pos&holdHistory&check=client#pos", wait_until="commit")
+        await page.close()
+        page = await history_page("&check=client")
         await expect(page.locator("#posQ")).to_be_visible()
         await page.locator("#posPhone").fill("9000000000")
         await page.get_by_role("button",name="Карточка клиента",exact=True).click()
@@ -430,7 +556,8 @@ async def check_browser(origin, assets, directory, server):
         await page.evaluate("window.releaseHistory()")
         await expect(dialog.get_by_text("Контрольный звонок",exact=True)).to_be_visible()
 
-        await page.goto(origin + "/?ws=pos&holdHistory&check=search#pos", wait_until="commit")
+        await page.close()
+        page = await history_page("&check=search")
         await expect(page.locator("#pos-panel-cart")).to_be_visible()
         query = page.locator("#posQ")
         await query.fill("Чехол")
@@ -448,6 +575,7 @@ async def check_browser(origin, assets, directory, server):
         await expect(query).to_have_value("Чехол")
         assert await query.evaluate("(el) => el.selectionStart") == 2
         await expect(page.locator("#posPick")).to_be_visible()
+        assert not errors, errors
         await browser.close()
 
 

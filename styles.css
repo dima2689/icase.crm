@@ -3676,3 +3676,13 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   .pos-tb-acts::-webkit-scrollbar{display:none}
   .pos-tb-acts>*{flex:none;white-space:nowrap}
 }
+
+/* Receipt queue during connectivity loss */
+.pos-outbox{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 14px;margin-bottom:10px;border:1px solid #e4bd63;background:#fff6dd;color:#674300;border-radius:12px;font-size:14px}
+#localReceipt{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#externalLabel:not([hidden]){display:flex;align-items:flex-start;gap:10px;margin-top:10px;cursor:pointer}
+#externalPaid{width:20px;height:20px;flex:none}
+@media print{
+  body:has(#localReceipt) > :not(#scrim),#modal:has(#localReceipt)>:not(#localReceipt){display:none!important}
+  body:has(#localReceipt),#scrim:has(#localReceipt),#modal:has(#localReceipt),#localReceipt{position:static!important;display:block!important;overflow:visible!important;max-height:none!important;height:auto!important;width:auto!important;box-shadow:none!important;background:white!important;color:black!important;padding:0!important}
+}

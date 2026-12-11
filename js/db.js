@@ -13,7 +13,7 @@ function err(e,ctx){
   if(/duplicate key.*customers_phone/i.test(m))return new Error("Клиент с таким телефоном уже есть");
   if(/duplicate key.*(sku|barcode|serial)/i.test(m))return new Error("Товар с таким артикулом, штрихкодом или IMEI уже есть");
   if(/duplicate key.*one_open_shift/i.test(m))return new Error("На этой точке уже открыта смена");
-  if(/Failed to fetch|NetworkError|network/i.test(m))return new Error("Нет связи с базой. Проверьте интернет");
+  if(/Failed to fetch|NetworkError|network|load failed|timed? ?out/i.test(m))return Object.assign(new Error("Нет связи с базой. Проверьте интернет"),{transport:true});
   if(/numeric field overflow|out of range/i.test(m))return new Error("Слишком большое число");
   if(/battery_health_check/i.test(m))return new Error("Ёмкость АКБ — число от 0 до 100 %");
   if(/discount_check/i.test(m))return new Error("Скидка — от 0 до 100 %");
@@ -202,7 +202,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
   purchase_orders:["porders"],purchase_order_lines:["porders"],pay_rules:["payrules"],
   unit_costs:["unitcosts"],waitlist:["waitlist"],lost_demand:["lostdemand"],tasks:["tasks"],bonus_ops:["bonusops"],buy_deals:["deals"],preorders:["preorders"],evotor_receipts:["evotor"]};
 
-const failedLoads=new Set();
+const failedLoads=new Set(),lastGood=new Set();
 const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor","siteinquiries"
@@ -259,7 +259,12 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
     const key=cols[i];
     if(loadedVersions.get(key)>version)return;
     loadedVersions.set(key,version);
-    if(r.status==="fulfilled"){S[key]=r.value;failedLoads.delete(key)}
+    if(r.status==="fulfilled"){S[key]=r.value;lastGood.add(key);failedLoads.delete(key)}
+    else if(App.localPos?.available()&&lastGood.has(key)&&!failedLoads.has(key)&&
+        (posCatalogue.includes(key)||posTransactionData.includes(key))&&
+        (r.reason?.transport||/failed to fetch|networkerror|load failed/i.test(r.reason?.message))){
+      App.localPos.interrupted();
+    }
     else{failedLoads.add(key);console.warn(key,r.reason)}
   });
   reportLoadFailures();
@@ -280,6 +285,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   for(const col of posSalesHistory)if(loadedVersions.get(col)===version)historyVersions.set(col,version);
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule(cols);
+  return res.every(r=>r.status==="fulfilled");
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
@@ -478,6 +484,8 @@ App.enter = async function(user){
     App.banner("Не удалось загрузить операции кассы. Обновите страницу.","err");
     return;
   }
+  if(recovering)return;
+  await App.localPos?.start();
   if(recovering)return;
   App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");

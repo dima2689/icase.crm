@@ -45,6 +45,9 @@ declare
     "p_items":[{"name":"Тест: услуга кассы","kind":"service","qty":1,"price":100}],
     "p_payments":[{"method":"card","amount":100}]
   }';
+  request_id constant uuid := 'b1070000-0000-4000-8000-000000000091';
+  shift_id uuid := (select id from public.shifts where point_id=checkout_point and status='open');
+  operator_id uuid := auth.uid();
   invalid record;
   checkout_sale uuid;
 begin
@@ -81,6 +84,31 @@ begin
   checkout_sale := public.create_pos_sale(checkout_point, checkout || '{"p_payments":[{"method":"card","amount":80}]}', 20);
   if not exists (select 1 from public.bonus_ops b where b.sale_id = checkout_sale and b.kind = 'spend' and b.amount = -20) then
     raise exception 'Продажа с бонусами не списала бонусы';
+  end if;
+
+  checkout_sale := public.sync_pos_sale(request_id, operator_id, checkout_point, shift_id, now(), checkout);
+  if public.sync_pos_sale(request_id, operator_id, checkout_point, shift_id, now(), checkout) is distinct from checkout_sale
+    or (select count(*) from public.sales s where s.customer_id = (checkout->>'p_customer')::uuid) <> 4 then
+    raise exception 'Повтор создал второй чек';
+  end if;
+  begin
+    perform public.sync_pos_sale(request_id, operator_id, checkout_point, shift_id, now(), checkout || '{"p_discount":1}');
+    raise exception 'Принято изменение проведённого чека';
+  exception when unique_violation then null;
+  end;
+  begin
+    perform public.sync_pos_sale(gen_random_uuid(), operator_id, checkout_point, gen_random_uuid(), now(), checkout);
+    raise exception 'Принята чужая смена';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.sync_pos_sale(gen_random_uuid(), gen_random_uuid(), checkout_point, shift_id, now(), checkout);
+    raise exception 'Подмена кассира';
+  exception when insufficient_privilege then null;
+  end;
+  if has_function_privilege('anon','public.sync_pos_sale(uuid,uuid,uuid,uuid,timestamptz,jsonb)','execute')
+    or has_table_privilege('authenticated','public.pos_receipt_requests','insert') then
+    raise exception 'Нарушены права очереди';
   end if;
 
   if has_function_privilege('anon', 'public.create_pos_sale(uuid,jsonb,numeric)', 'execute') then

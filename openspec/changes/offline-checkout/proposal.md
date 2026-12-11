@@ -1,0 +1,17 @@
+## Why
+
+A cashier with a loaded register and an open shift needs to finish serving shoppers through connection loss, including when the response to a sale is lost.
+
+## What Changes
+
+- Persist confirmed sales on the device and show a printable provisional copy until the server acknowledges them.
+- Replay with a stable identifier and the original operator, warehouse and shift. Surface conflicts for manual review.
+
+## Capabilities
+
+### New Capabilities
+- `offline-checkout` covers interrupted connectivity in the active register.
+
+## Impact
+
+POS, startup, local browser storage, PWA, PostgreSQL migration, checkout regression tests. No offline authentication or payment processing.
