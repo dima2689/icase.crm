@@ -231,14 +231,16 @@ App.posSalesReady=()=>!App.posHistoryPending()&&posSalesHistory.every(col=>!fail
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
+let screenWarning="";
 function reportLoadFailures(){
   if(failedLoads.size){
-    App.banner("Часть данных не загрузилась. ","err");
+    App.banner(screenWarning+"Часть данных не загрузилась. ","err");
     const retry=document.createElement("button");
     retry.type="button";retry.className="btn sm";retry.textContent="Повторить запрос";
     retry.onclick=async()=>{retry.disabled=true;try{await App.reload([...failedLoads])}finally{retry.disabled=false}};
     document.getElementById("banner").append(retry);
-  }else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
+  }else if(screenWarning)App.banner(screenWarning,"err");
+  else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
@@ -423,7 +425,8 @@ async function readStartupData(subscribeOnce,startupPoints){
     }
     return App.reload(operations,{render:false});
   });
-  await Promise.all([catalogue,App.loadApplication?.()]);
+  await Promise.all([catalogue,App.loadCheckout?.()??App.loadApplication?.()]);
+  if(!openingPos())await App.loadApplication?.();
   return [...history,...background];
 }
 let recovering=false;
@@ -449,6 +452,7 @@ App.enter = async function(user){
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;
   const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
   App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
+  if(cashierHome)App.preloadCheckout?.();
   const context=cashierHome?await readPosRpc("pos_startup_context"):null;
   const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
@@ -475,17 +479,28 @@ App.enter = async function(user){
     return;
   }
   if(recovering)return;
-  App.posStartup=background.length?"background":null;
+  App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribeOnce();App.route();App.registerWorker?.();
-  if(background.length){
+  subscribeOnce();App.route();
+  if(!deferApplication)App.registerWorker?.();
+  if(App.posStartup==="background"){
+    const loadScreens=async()=>{
+      await App.loadApplication?.();
+      App.registerWorker?.();
+      if(!openingPos()&&App.ui.view!==location.hash.slice(1))App.route();
+      else App.schedule();
+    };
     const history=background.filter(col=>posSalesHistory.includes(col));
     const other=background.filter(col=>!posSalesHistory.includes(col));
     const readHistory=async()=>{
       try{await App.reload(history,{render:false})}
       finally{posHistoryLoading=false;App.schedule()}
     };
-    const results=await Promise.allSettled([history.length&&readHistory(),other.length&&App.reload(other,{render:false})]);
+    const results=await Promise.allSettled([deferApplication&&loadScreens(),history.length&&readHistory(),other.length&&App.reload(other,{render:false})]);
+    if(results[0].status==="rejected"){
+      screenWarning="Не удалось загрузить остальные разделы. Завершите чек и обновите страницу. ";
+      reportLoadFailures();
+    }
     App.posStartup=null;
     if(App.ws==="pos")App.schedule();
     for(const result of results)if(result.status==="rejected")console.warn("pos background",result.reason);

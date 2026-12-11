@@ -107,10 +107,7 @@ window.supabase={createClient(){
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.server.requests[self.path] += 1
-        if self.path in self.server.fail_once:
-            self.server.fail_once.remove(self.path)
-            self.send_error(503)
-        elif self.path in self.server.unavailable:
+        if self.path in self.server.unavailable:
             self.send_error(503)
         else:
             try:
@@ -140,8 +137,9 @@ def stage(directory, version, previous=None):
 
 
 async def check_cold_start(browser, origin, assets):
-    runtime = "/" + urlsplit(assets[-1]).path
-    for signed_out in (False, True):
+    printing = next(src for src in assets if src.startswith("js/vendor/qrcode.js?"))
+    for signed_out, blocked in ((False, assets[-1]), (True, printing)):
+        runtime = "/" + urlsplit(blocked).path
         page = await browser.new_page()
         release = asyncio.Event()
         requested = asyncio.Event()
@@ -149,9 +147,12 @@ async def check_cold_start(browser, origin, assets):
         async def hold_runtime(route):
             requested.set()
             await release.wait()
-            await route.continue_()
+            if signed_out:
+                await route.fulfill(status=503, body="")
+            else:
+                await route.continue_()
 
-        await page.route("**" + runtime + "?*", hold_runtime)
+        await page.route("**" + runtime + "?*", hold_runtime, times=1)
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         url = origin + "/?ws=pos&openShift" + ("&signedOut" if signed_out else "") + "#pos"
         try:
@@ -167,29 +168,30 @@ async def check_cold_start(browser, origin, assets):
             query = page.locator("#posQ")
             panel = page.locator("#pos-panel-catalog")
             await expect(query).to_be_visible(timeout=10000)
-            await expect(page.locator("#pos-panel-cart")).to_have_count(0)
-            await expect(page.locator("[data-act=posPay], [data-act=openShiftDlg]")).to_have_count(0)
-            result = panel.get_by_text("Чехол для кассы", exact=False)
-            for text in ("Чехол", "100101", "123456789012347"):
-                await query.fill(text)
-                await expect(result.first).to_contain_text("в наличии: 2 шт")
-            await query.press("Enter")
-            await expect(query).to_have_value("123456789012347")
-            await query.fill("Чехол")
-            await query.evaluate("(el) => el.setSelectionRange(2,2)")
+            await query.fill("100101")
+            await expect(panel.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+            await expect(page.locator("#pos-panel-cart")).to_be_visible(timeout=3000)
+            assert not release.is_set()
             assert await page.evaluate("navigator.serviceWorker.getRegistration().then(reg => !reg)")
-            release.set()
-            await expect(page.locator("#pos-panel-cart")).to_be_visible(timeout=8000)
-            await expect(query).to_have_value("Чехол")
-            await expect(query).to_be_focused()
-            assert await query.evaluate("(el) => el.selectionStart") == 2
+            if signed_out:
+                assert await page.evaluate("typeof App.ACT.openClient === 'undefined'")
+                assert await page.evaluate("App.battOk('99') && !App.battOk('101')")
+                assert not await page.evaluate("App.lookupCode('100101')")
+                await expect(page.locator("#toast")).to_have_text("Раздел ещё загружается…")
+            assert await page.evaluate("typeof App.validateFor === 'function' && typeof App.bonusBal === 'function'")
             hit = panel.locator("#posPick").get_by_role("button", name=re.compile("Чехол для кассы"))
             await hit.click()
             await expect(page.locator(".clist")).to_contain_text("Чехол для кассы")
             await expect(page.locator("#posTotal")).to_have_text(re.compile(r"500\s*₽"))
             await page.keyboard.press("F9")
             await expect(page.get_by_role("dialog").locator("#payOk")).to_be_enabled()
+            release.set()
+            await page.wait_for_function("App.posStartup === null")
+            assert await page.evaluate("typeof App.ACT.openClient === 'function'")
+            await expect(page.locator("#pay_card")).to_have_value("500")
+            await expect(page.locator("#payOk")).to_be_enabled()
             await page.get_by_role("button", name="Назад", exact=True).click()
+            await expect(page.locator(".clist .cline")).to_have_count(1)
             assert not await page.evaluate("window.cashierReads.includes('create_pos_sale')")
             await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
         finally:
@@ -216,9 +218,14 @@ async def check_browser(origin, assets, directory, server):
         await remote_search.evaluate("window.changeStock(1)")
         await live_query.fill("Чехол")
         await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 1 шт")
+        await live_query.press("Enter")
+        await live_query.evaluate("el => el.setSelectionRange(2,2)")
         await remote_search.evaluate("window.releaseCatalogue()")
         await expect(remote_search.locator("#pos-panel-cart")).to_be_visible()
         await expect(live_query).to_have_value("Чехол")
+        await expect(live_query).to_be_focused()
+        assert await live_query.evaluate("el => el.selectionStart") == 2
+        await expect(remote_search.locator(".clist")).not_to_contain_text("Чехол для кассы")
         await expect(remote_search.locator("#posPick")).to_contain_text("Чехол для кассы · Чехлы · в наличии: 1 шт")
         assert await remote_search.evaluate("window.cashierReads.filter(name => name === 'stock').length === 2")
         await remote_search.close()
@@ -311,6 +318,7 @@ async def check_browser(origin, assets, directory, server):
 
         shift_error = await browser.new_page(service_workers="block")
         await shift_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        await shift_error.route(origin + "/" + assets[-1], lambda route: route.fulfill(status=503, body=""))
         await shift_error.goto(origin + "/?ws=pos&flakyShifts#pos", wait_until="commit")
         await shift_error.wait_for_function("window.App?.posStartup === null")
         await expect(shift_error.locator("#posQ")).to_be_visible()
@@ -320,6 +328,7 @@ async def check_browser(origin, assets, directory, server):
         await expect(shift_error.get_by_role("dialog")).to_have_count(0)
         await shift_error.get_by_role("button", name="Повторить запрос").click()
         await expect(shift_error.locator("#pos-panel-cart")).to_be_visible()
+        await expect(shift_error.locator("#banner")).to_contain_text("Не удалось загрузить остальные разделы")
         await shift_error.close()
         page = await browser.new_page(viewport={"width":1440,"height":900})
         errors = []
@@ -370,20 +379,33 @@ async def check_browser(origin, assets, directory, server):
         next_dir.rename(directory)
         await page.goto(origin + "/?ws=pos#pos", wait_until="commit")
         await expect(page.locator("#pos-panel-cart")).to_be_visible()
+        await page.wait_for_function("window.App?.posStartup === null")
         for path in next_assets:
             if path.startswith("js/runtime-"):
                 assert server.requests["/" + path] >= 1, server.requests
         assert not errors, errors
 
         printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
-        for number, src in enumerate((next_assets[-1], printing_vendor)):
-            server.fail_once.add("/" + src)
+        checkout = next(src for src in next_assets if src.startswith("js/runtime-pos-"))
+        for number, src in enumerate((next_assets[-1], printing_vendor, checkout)):
+            attempts = []
+
+            async def fail_once(route):
+                attempts.append(route.request.url)
+                if len(attempts) == 1:
+                    await route.fulfill(status=503, body="")
+                else:
+                    await route.continue_()
+
             retry = await browser.new_page(service_workers="block", viewport={"width":1440,"height":900})
             await retry.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+            await retry.route(origin + "/" + src, fail_once)
             retry_path = f"/?ws=pos&test=shell-retry-{number}"
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
             await expect(retry.locator("#pos-panel-cart")).to_be_visible(timeout=10000)
-            assert server.requests[retry_path] == 2, server.requests
+            await retry.wait_for_function("window.App?.posStartup === null")
+            assert server.requests[retry_path] == (2 if src == checkout else 1), server.requests
+            assert len(attempts) == 2, attempts
             await retry.close()
 
         await page.goto(origin + "/?ws=pos&holdHistory#pos", wait_until="commit")
@@ -412,7 +434,12 @@ async def check_browser(origin, assets, directory, server):
         await expect(page.locator("#pos-panel-cart")).to_be_visible()
         query = page.locator("#posQ")
         await query.fill("Чехол")
-        await query.evaluate("(el) => { el.dataset.beforeBackground='yes'; el.setSelectionRange(2,2); }")
+        # A background render may replace the input between resolving a locator and evaluating on it.
+        await page.evaluate("""() => {
+            const el = document.querySelector('#posQ');
+            el.dataset.beforeBackground = 'yes';
+            el.setSelectionRange(2, 2);
+        }""")
         await expect(page.locator("#posPick")).to_be_visible()
         await page.evaluate("window.releaseHistory()")
         await page.wait_for_function("App.posStartup === null")
@@ -436,7 +463,6 @@ def main():
         with ThreadingHTTPServer(("127.0.0.1",0), partial(Handler, directory=directory)) as server:
             server.requests = Counter()
             server.unavailable = set()
-            server.fail_once = set()
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 asyncio.run(check_browser(f"http://localhost:{server.server_port}", scripts, directory, server))

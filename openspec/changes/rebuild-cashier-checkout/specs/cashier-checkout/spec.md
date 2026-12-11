@@ -8,6 +8,11 @@ The register SHALL enable adding an in-stock product and opening payment once th
 - **THEN** the cashier can search for an available product, add it to the receipt and choose a valid payment method
 - **AND** history-dependent figures and actions show a loading or retry state
 
+#### Scenario: Other CRM screens load slowly
+- **WHEN** the last CRM script is delayed and the checkout code and transaction data are ready
+- **THEN** the cashier can add the search result and open payment for the exact total
+- **AND** completion of the remaining scripts preserves the draft and payment dialog
+
 ### Requirement: Validated payment and receipt fields
 The register SHALL confirm a sale only when its allocation matches the amount due to the kopeck and the declared cash tender covers the cash portion. It SHALL show the catalog warranty as read-only and send edited warranty for manual lines to the server.
 

@@ -569,7 +569,11 @@ function gsearch(){
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]");
   if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
-  const fn=App.ACT[el.dataset.act];if(!fn)return;
+  const fn=App.ACT[el.dataset.act];
+  if(!fn){
+    if(App.posStartup==="background")App.toast("Раздел ещё загружается…");
+    return;
+  }
   if(el.type!=="checkbox"&&el.type!=="radio")e.preventDefault();$("#gresults").hidden=true;
   if(App.validateFor&&!App.validateFor(el.dataset.act))return;
   const opener=["openRepair","openClient","openProduct","openSale","openDoc","openShift"].includes(el.dataset.act);

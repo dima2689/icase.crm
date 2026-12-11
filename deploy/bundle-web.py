@@ -8,7 +8,7 @@ import sys
 
 SCRIPT = re.compile(r'^<script (src|data-src)="(js/[^"?#]+\.js)(?:\?[^"]*)?"></script>\n', re.MULTILINE)
 STRICT = re.compile(r"""(?:\s+|//[^\n]*\n|/\*[\s\S]*?\*/)*(?:"use strict"|'use strict')\s*;""")
-RUNTIME = re.compile(r"js/runtime-(?:boot-)?\d+-[A-Za-z0-9._-]+\.js")
+RUNTIME = re.compile(r"js/runtime-(?:boot-|pos-)?\d+-[A-Za-z0-9._-]+\.js")
 
 
 def replace_once(pattern, replacement, text):
@@ -71,7 +71,15 @@ def prepare(stage, version, previous=None):
         raise ValueError("Скрипты запуска должны быть перед скриптами рабочих экранов")
 
     startup_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, startup, version, "runtime-boot")]
-    runtime_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, runtime, version, "runtime")]
+    checkout = ["js/serial.js", "js/pos.js", "js/validate.js", "js/mobile.js"]
+    if any(runtime.count(path) != 1 for path in checkout):
+        raise ValueError("Не найден однозначный набор скриптов кассы")
+    other = [path for path in runtime if path not in checkout]
+    cashier = bundle_scripts(stage, checkout, version, "runtime-pos")
+    if len(cashier) != 1:
+        raise ValueError("Скрипты кассы должны собираться в один пакет")
+    deferred = cashier + bundle_scripts(stage, other, version, "runtime")
+    runtime_urls = [f"{path}?v={version}" for path in deferred]
     scripts = startup_urls + runtime_urls
     styles = f"styles.css?v={version}"
     tags = "".join(f'<script src="{src}"></script>\n' for src in startup_urls)

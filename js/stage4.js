@@ -6,10 +6,6 @@ const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;t
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 
 /* =========================== БОНУСЫ =========================== */
-const LDEF={on:false,earn_pct:3,max_pay_pct:30,welcome:0};
-App.loyalty=()=>({...LDEF,...(App.settings().loyalty||{})});
-App.bonusOn=()=>!!App.loyalty().on;
-App.bonusBal=cid=>Math.round(App.grpOf(S.bonusops,"customerId",cid).reduce((a,o)=>a+num(o.amount),0));
 const BK={earn:"Начислено",spend:"Оплата бонусами",return:"Возврат покупки",manual:"Корректировка",welcome:"Приветственные"};
 App.loyaltyTab=function(){const l=App.loyalty(),ed=App.can("settings"),dis=ed?"":"disabled";
   const total=S.customers.reduce((a,c)=>a+Math.max(0,App.bonusBal(c.id)),0),m0=new Date(new Date().getFullYear(),new Date().getMonth(),1);
