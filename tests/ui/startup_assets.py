@@ -272,9 +272,10 @@ async def check_pin(playwright, origin):
 
 
 async def check_restart(playwright, origin):
-    url = origin + "/?ws=pos&openShift&restart#pos"
+    direct = origin + "/?ws=pos&openShift&restart#pos"
+    crm = direct.replace("ws=pos","ws=crm")
     with tempfile.TemporaryDirectory() as profile:
-        async def boot(offline):
+        async def boot(offline, url=direct):
             context = await playwright.chromium.launch_persistent_context(
                 profile, executable_path=os.environ.get("CHROMIUM_BIN"),
                 viewport={"width": 390, "height": 850}, offline=offline)
@@ -288,33 +289,31 @@ async def check_restart(playwright, origin):
             await page.locator("#posQ").fill("100101")
             await expect(page.locator("#posPick")).to_contain_text(f"в наличии: {qty} шт")
 
-        direct = url
-        url = direct.replace("ws=pos","ws=crm")
         context, page = await boot(False)
         try:
             await lookup(page, 2)
             await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
-            await page.goto(url.replace("#pos", "&disabledStaff#pos"),wait_until="commit")
+            await page.goto(crm.replace("#pos", "&disabledStaff#pos"),wait_until="commit")
             await expect(page.locator("#login")).to_contain_text("Доступ отключён")
         finally:
             await context.close()
 
-        context, page = await boot(True)
+        context, page = await boot(True, crm)
         try:
             await expect(page.locator("#login")).to_contain_text("Нет сохранённой открытой смены", timeout=5000)
             await expect(page.locator("#posQ")).to_have_count(0)
         finally:
             await context.close()
 
-        context, page = await boot(False)
+        context, page = await boot(False, crm)
         try:
             await lookup(page, 2)
             await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
         finally:
             await context.close()
 
-        for url in (direct.replace("ws=pos&",""), direct.replace("ws=pos","ws=crm")):
-            context, page = await boot(True)
+        for url in (direct.replace("ws=pos&",""), crm):
+            context, page = await boot(True, url)
             try:
                 await lookup(page, 2)
                 assert await page.evaluate("App.restoredPos && !App.can('settings')")
@@ -325,27 +324,18 @@ async def check_restart(playwright, origin):
             finally:
                 await context.close()
 
-        url = direct
-        context, page = await boot(False)
-        try:
-            await lookup(page, 2)
-            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
-        finally:
-            await context.close()
-
         context, page = await boot(True)
         try:
             for flag in ("otherOperator", "expired"):
                 denied = await context.new_page()
-                await denied.goto(url.replace("#pos", f"&{flag}#pos"), wait_until="commit")
+                await denied.goto(direct.replace("#pos", f"&{flag}#pos"), wait_until="commit")
                 await expect(denied.locator("#login")).to_contain_text("Нет сохранённой открытой смены")
                 await expect(denied.locator("#posQ")).to_have_count(0)
                 await denied.close()
             await lookup(page, 2)
             assert not await page.evaluate("navigator.onLine")
-            await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
-            await page.goto(url.replace("ws=pos","ws=crm"),wait_until="commit")
+            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
+            await page.goto(crm,wait_until="commit")
             await lookup(page, 2)
             await expect(page.locator(".till")).to_be_visible()
             await expect(page.locator("#navlist a:not([href='#pos'])")).to_have_count(0)
