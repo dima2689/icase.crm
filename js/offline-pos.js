@@ -6,12 +6,13 @@ const dbName="icase-pos-"+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
 const money=n=>Number(n).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 const disconnected=()=>navigator.onLine===false;
 let unreachable=false;
-const offline=()=>unreachable||disconnected();
+const offline=()=>App.restoredPos||unreachable||disconnected();
 // Keep reservations after an acknowledgement until this tab receives fresh stock.
 const stale=new Map();
 function heldRows(list){
   const ids=new Set(list.map(r=>r.id));
-  return [...list,...[...stale.values()].filter(row=>!ids.has(row.id))];
+  return [...list,...[...stale.values()].filter(row=>!ids.has(row.id))]
+    .filter(row=>!App.posCache?.included(row.id));
 }
 let db,rows=[],busy=false,ready=false,running,channel;
 const mine=r=>r.args.p_operator===App.me.id;
@@ -109,15 +110,22 @@ function acknowledge(row){
 }
 async function refreshStock(){
   const ids=[...stale.keys()];
-  if(disconnected()||!ids.length)return;
-  const ok=await App.reload(["products","units","cashops","shifts"],{render:false});
+  if(disconnected()||App.restoredPos||!ids.length)return;
+  const ok=await App.reload(["products","units","cashops","shifts"],{render:false,applied:ids});
   if(!ok)return;
+  // Only drop a confirmed reservation after the new device snapshot is durable.
+  // A restart in between replays the same idempotent request.
+  await transaction((list,store)=>{
+    const done=new Set(ids);
+    for(const row of list)if(done.has(row.id)&&mine(row))store.delete(row.id);
+    return list.filter(row=>!done.has(row.id)||!mine(row));
+  });
   for(const id of ids)stale.delete(id);
   update(rows);
   redraw();
 }
 async function drain(manual){
-  if(!ready||busy||disconnected()||!App.me.role)return;
+  if(!ready||busy||App.restoredPos||disconnected()||!App.me.role)return;
   let sent=0;
   try{
     await transaction();
@@ -127,7 +135,7 @@ async function drain(manual){
       const result=await send(row);
       if(!result.id&&!result.error)break;
       if(result.id){acknowledge(row);sent++}
-      await finish(row,result.error);
+      else await finish(row,result.error);
     }
     await refreshStock();
     if(sent){
@@ -159,7 +167,6 @@ async function start(){
         transaction().then(()=>{redraw();if(data.ack)return refreshStock()}).catch(()=>App.toast("Проверьте очередь чеков"));
       };
     }
-    if(pending().length)sync();
   }catch(e){App.toast("Автономная касса недоступна. Проверьте хранилище браузера")}
 }
 function interrupted(){
@@ -167,6 +174,7 @@ function interrupted(){
   $("#posPayment")?.dispatchEvent(new Event("input"));
 }
 function network(){
+  if(App.restoredPos){if(!disconnected())App.resumeRegister();return}
   if(!disconnected())unreachable=false;
   $("#posPayment")?.dispatchEvent(new Event("input"));
   if(App.ui.view==="pos")App.schedule();
@@ -176,6 +184,7 @@ window.addEventListener("online",network);
 window.addEventListener("offline",network);
 setInterval(()=>{
   if(!ready||disconnected())return;
+  if(App.restoredPos){App.resumeRegister();return}
   if(stale.size||pending().some(row=>!row.error))sync();
   if(unreachable)App.reload(["shifts"],{render:false}).then(ok=>{if(ok)network()}).catch(()=>{});
 },30000);
@@ -200,6 +209,7 @@ ACT.localQueue=()=>{
 };
 ACT.localRetry=async(_,btn)=>{
   if(disconnected())return App.toast("Дождитесь подключения к интернету");
+  if(App.restoredPos)return App.resumeRegister();
   btn.disabled=true;
   try{await sync(true)}finally{btn.disabled=false}
 };
@@ -231,15 +241,16 @@ async function checkout(args,point,shift,total,change,cart){
     }
     const result=await send(row);
     if(result.id)acknowledge(row);
-    if(result.id||result.error){
+    if(result.error){
       try{await finish(row)}
       catch(e){return {pending:row}}
-      if(result.error)throw new Error(result.error);
+      throw new Error(result.error);
     }
     if(result.id)refreshStock().catch(()=>App.toast("Нужно обновить остатки"));
     return result.id?result:{pending:row};
   }finally{busy=false}
 }
-App.localPos={start,interrupted,checkout,showCopy,notice,forShift,offline,
+App.localPos={start,interrupted,checkout,showCopy,notice,forShift,offline,resume:()=>{unreachable=false;if(pending().length||stale.size)return sync()},
+  reconciled:ids=>pending().every(row=>row.error||ids.includes(row.id)),
   available:()=>ready,reserved:(wh,id)=>quantities.get(sku(wh,id))||0,held:id=>units.has(id)};
 })();

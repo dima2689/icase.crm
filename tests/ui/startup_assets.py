@@ -21,7 +21,7 @@ SCRIPTS = re.compile(r'<script (?:src|data-src)="(js/[^"]+)"></script>')
 MOCK_DB = """
 window.supabase={createClient(){
   const params=new URLSearchParams(location.search);
-  const active={user:{id:'owner'}};
+  const active={user:{id:params.has("otherOperator")?"other":"owner"},expires_at:params.has("expired")?1:Math.floor(Date.now()/1000)+3600};
   let session=params.has("signedOut")?null:active;
   let authListener;
   let contextReads=0, productReads=0, stockReads=0, shiftReads=0;
@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
@@ -57,8 +58,11 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(params.has("restart")&&!navigator.onLine)
+        return Promise.resolve({error:{message:"Failed to fetch"},status:0}).then(resolve);
       if(name==="sync_pos_sale"){
         (window.syncCalls??=[]).push(args);
+        if(params.has("restart")&&args.p_request!==window.alreadySold)data.stock[0].qty-=args.p.p_items[0].qty;
         if(window.syncCalls.length===2&&!window.allowSync)
           return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
         return Promise.resolve({data:"confirmed-sale"}).then(resolve);
@@ -140,6 +144,112 @@ def stage(directory, version, previous=None):
         command.append(previous)
     subprocess.run(command, check=True)
     return SCRIPTS.findall((directory / "index.html").read_text(encoding="utf-8"))
+
+
+async def check_restart(playwright, origin):
+    url = origin + "/?ws=pos&openShift&restart#pos"
+    with tempfile.TemporaryDirectory() as profile:
+        async def boot(offline):
+            context = await playwright.chromium.launch_persistent_context(
+                profile, executable_path=os.environ.get("CHROMIUM_BIN"),
+                viewport={"width": 390, "height": 850}, offline=offline)
+            page = context.pages[0]
+            await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+            await page.goto(url, wait_until="commit")
+            return context, page
+
+        async def lookup(page, qty):
+            await expect(page.locator("#pos-panel-cart")).to_have_count(1, timeout=10000)
+            await page.locator("#posQ").fill("100101")
+            await expect(page.locator("#posPick")).to_contain_text(f"в наличии: {qty} шт")
+
+        context, page = await boot(False)
+        try:
+            await lookup(page, 2)
+            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            for flag in ("otherOperator", "expired"):
+                denied = await context.new_page()
+                await denied.goto(url.replace("#pos", f"&{flag}#pos"), wait_until="commit")
+                await expect(denied.locator("#login")).to_contain_text("Нет сохранённой открытой смены")
+                await expect(denied.locator("#posQ")).to_have_count(0)
+                await denied.close()
+            await lookup(page, 2)
+            assert not await page.evaluate("navigator.onLine")
+            await expect(page.locator("#registerCache")).to_contain_text("Остатки на")
+            assert await page.evaluate("App.restoredPos && !App.can('settings') && !App.S.customers.length")
+            assert not await page.evaluate("window.cashierReads.length")
+            assert await page.evaluate("!('cost' in App.S.products[0]) && !('cost' in App.S.units[0])")
+            await page.locator("#posQ").fill("123456789012347")
+            await expect(page.locator("#posPick")).to_contain_text("Чехол для кассы")
+            await page.locator("#posPick [data-pick]").first.click()
+            await page.keyboard.press("F8")
+            await page.locator("#payGot").fill("500")
+            await page.locator("#payOk").click()
+            await expect(page.locator("#localReceipt")).to_contain_text("Ожидает синхронизации")
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            await lookup(page, 1)
+            await expect(page.locator("[data-act=localQueue]")).to_contain_text("1")
+            # Interrupt cleanup after inventory was durably refreshed.
+            await page.evaluate("""() => {
+                window.changeStock(6);
+                const remove=IDBObjectStore.prototype.delete;
+                IDBObjectStore.prototype.delete=function(key){
+                    if(this.name!=="receipts")return remove.call(this,key);
+                    window.cleanupInterrupted=key;
+                    throw new Error("Interrupted");
+                };
+            }""")
+            await context.set_offline(False)
+            await page.wait_for_function("!!window.cleanupInterrupted", timeout=15000)
+            sent = await page.evaluate("window.syncCalls")
+            assert len(sent) == 1 and sent[0]["p_request"] == await page.evaluate("cleanupInterrupted")
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            await lookup(page, 5)
+            await page.evaluate("id => {window.alreadySold=id; window.changeStock(5)}", sent[0]["p_request"])
+            await context.set_offline(False)
+            await page.wait_for_function("window.syncCalls?.length === 1", timeout=15000)
+            assert sent == await page.evaluate("window.syncCalls")
+            await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
+            await lookup(page, 5)
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+            await page.wait_for_function("!App.restoredPos && App.posStartup === null")
+            assert await page.evaluate("App.S.customers.length===1 && syncCalls[0].p_shift==='shift'")
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            await lookup(page, 5)
+            await page.evaluate("window.changeStock(3)")
+            await context.set_offline(False)
+            await page.wait_for_function("!App.restoredPos && App.posStartup === null")
+            await lookup(page, 3)
+            assert not await page.evaluate("window.syncCalls?.length")
+            await page.evaluate("window.endShift(); App.reload(['shifts'])")
+            await expect(page.locator("#registerCache")).to_have_count(0)
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой открытой смены")
+            await expect(page.locator("#pos-panel-cart")).to_have_count(0)
+        finally:
+            await context.close()
 
 
 async def check_offline_checkout(browser, origin):
@@ -313,6 +423,7 @@ async def check_cold_start(browser, origin, assets):
 
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
+        await check_restart(playwright, origin)
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
         await check_cold_start(browser, origin, assets)

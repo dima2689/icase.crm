@@ -4,4 +4,11 @@
 - [x] 1.3 Integrate local storage, confirmation, copy, stock guards, sync and shift protection.
 ## 2. Release
 - [x] 2.1 Validate browser behavior, SQL, OpenSpec and principal gate.
-- [ ] 2.2 Deploy after CI and check the served release with isolated sales.
+- [x] 2.2 Deploy after CI and check the served release with isolated sales. Release 68dd93a, migration 0025 and deployment run 48882186721 verified.
+
+## 3. Restart without network
+- [x] 3.1 Reproduce a complete browser restart with the network disconnected.
+- [x] 3.2 Persist only the active register's catalog, warehouse stock, serials and shift data.
+- [x] 3.3 Restore the register and reservations with a visible snapshot date and access boundary.
+- [x] 3.4 Reconcile queued receipts, validate server access and refresh the snapshot on reconnect.
+- [x] 3.5 Verify restart, access isolation, shift closure, reconnection, interrupted receipt cleanup and cold start in the browser suite used by CI.

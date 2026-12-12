@@ -8,7 +8,8 @@ const sb=App.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey,{au
 /* ---------- ошибки ---------- */
 function err(e,ctx){
   const m=(e&&(e.message||e.error_description||e.details))||String(e||"Ошибка");
-  if(/JWT|session|not authenticated/i.test(m))return new Error("Сессия истекла, войдите снова");
+  if(/JWT|session|not authenticated/i.test(m)||[401,403].includes(e?.status)||e?.code==="42501")
+    return Object.assign(new Error("Проверьте доступ и войдите снова"),{denied:true});
   if(/row-level security|permission denied/i.test(m))return new Error("Нет прав на это действие"+(ctx?" ("+ctx+")":""));
   if(/duplicate key.*customers_phone/i.test(m))return new Error("Клиент с таким телефоном уже есть");
   if(/duplicate key.*(sku|barcode|serial)/i.test(m))return new Error("Товар с таким артикулом, штрихкодом или IMEI уже есть");
@@ -41,8 +42,8 @@ async function readCosts(fn){
     return new Map((await allRpc(fn)).map(row=>[row.id,row]));
   }catch(e){console.warn(fn,e);return new Map()}
 }
-async function loadCosts(reads){
-  if(!secured()||!App.can("cost"))return [];
+async function loadCosts(reads,authorizedCosts){
+  if(!secured()||(!authorizedCosts&&!App.can("cost")))return [];
   const groups=Object.entries(costGroups).filter(([,cols])=>cols.some(col=>reads.has(col)));
   return Promise.all(groups.map(async ([fn,cols])=>{
     await Promise.allSettled(cols.map(col=>reads.get(col)));
@@ -227,7 +228,7 @@ const posSalesHistory=["sales","returns"];
 let posHistoryLoading=false;
 const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();
 App.posHistoryPending=()=>posHistoryLoading||posSalesHistory.some(col=>!failedLoads.has(col)&&loadedVersions.get(col)!==historyVersions.get(col));
-App.posSalesReady=()=>!App.posHistoryPending()&&posSalesHistory.every(col=>!failedLoads.has(col));
+App.posSalesReady=()=>!App.restoredPos&&!App.posHistoryPending()&&posSalesHistory.every(col=>!failedLoads.has(col));
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
@@ -243,7 +244,7 @@ function reportLoadFailures(){
   else if(document.querySelector("#banner.err button"))App.banner(App.posStartup==="search"?"Загружаем данные для продажи…":"");
 }
 let reloadVersion=0;
-App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}={}){
+App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,applied,authorizedCosts=false}={}){
   cols=[...new Set(cols.flatMap(c=>L[c]?[c]:(T[c]||[])))].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
   const version=++reloadVersion;
   const fields=loadCols();
@@ -253,8 +254,21 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
     if(select)return [col,L[col](select)];
     return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
   }));
-  const pendingCosts=fields.then(()=>loadCosts(reads));
+  const pendingCosts=fields.then(()=>loadCosts(reads,authorizedCosts));
   const res=await Promise.allSettled(reads.values());
+  // Keep the offline catalog intact if reconnect only fetched part of the inventory.
+  if(App.restoredPos&&res.some(r=>r.status==="rejected")){
+    await pendingCosts;
+    const denied=res.find(r=>r.reason?.denied);
+    if(denied)throw denied.reason;
+    const shift=res[cols.indexOf("shifts")];
+    if(shift?.status==="fulfilled"&&!shift.value.some(s=>s.id===App.openShift()?.id&&s.status==="open")){
+      S.shifts=[];
+      await App.posCache.invalidate();
+      App.schedule();
+    }
+    return false;
+  }
   res.forEach((r,i)=>{
     const key=cols[i];
     if(loadedVersions.get(key)>version)return;
@@ -285,7 +299,17 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false}=
   for(const col of posSalesHistory)if(loadedVersions.get(col)===version)historyVersions.set(col,version);
   if(cols.includes("products")){S.movements.forEach(m=>{const p=App.byId("products",m.productId);if(p)m.productName=p.name});S.docs.forEach(d=>d.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.name=p.name}))}
   if(render)App.schedule(cols);
-  return res.every(r=>r.status==="fulfilled");
+  const complete=res.every(r=>r.status==="fulfilled");
+  const shiftRead=cols.includes("shifts")&&loadedVersions.get("shifts")===version&&!failedLoads.has("shifts");
+  if(App.posCache&&shiftRead&&(App.ws==="pos"||App.localPos?.available())&&!App.openShift()){
+    const removed=await App.posCache.invalidate();
+    if(applied&&!removed)return false;
+    if(App.restoredPos)App.schedule();
+  }else if(complete){
+    const saved=await App.posCache?.changed(cols,applied);
+    if(applied&&saved===false)return false;
+  }
+  return complete;
 };
 let pend=new Set(),pt=0;
 function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setTimeout(()=>{const c=[...pend];pend.clear();App.reload(c)},350)}
@@ -334,12 +358,12 @@ function subscribe(){
 App.auth = {
   async signIn(email,password){const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw new Error(/Invalid login/i.test(error.message)?"Неверный email или пароль":/confirm/i.test(error.message)?"Подтвердите email по ссылке из письма":error.message)},
   async signUp(email,password,name){const {data,error}=await sb.auth.signUp({email,password,options:{data:{full_name:name}}});if(error)throw new Error(/registered/i.test(error.message)?"Этот email уже зарегистрирован":error.message);return data},
-  async signOut(){await sb.auth.signOut();location.reload()},
+  async signOut(){await App.posCache?.forget();await sb.auth.signOut();location.reload()},
   async reset(email){const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw new Error(/rate limit/i.test(error.message)?"Слишком много писем — подождите несколько минут или попросите владельца прислать ссылку для входа":error.message)},
   async setPassword(pw){const {error}=await sb.auth.updateUser({password:pw});if(error)throw new Error(/different|same/i.test(error.message)?"Новый пароль должен отличаться от старого":/weak|short|least/i.test(error.message)?"Слишком простой пароль: минимум 8 символов":error.message);try{await sb.rpc("staff_password_changed")}catch(e){}},
   async checkPassword(pw){const {error}=await sb.auth.signInWithPassword({email:App.me.email,password:pw});if(error)throw new Error("Текущий пароль неверный")},
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
-  async signOutAll(){await sb.auth.signOut({scope:"global"});location.reload()},
+  async signOutAll(){await App.posCache?.forget();await sb.auth.signOut({scope:"global"});location.reload()},
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
 async function requestPosRead(name,args,signal){
@@ -361,7 +385,8 @@ async function readPosRpc(name,args,signal){
   }
   const {data,error,timedOut,cancelled}=response;
   if(cancelled)return null;
-  if(timedOut)throw new Error("База не ответила при открытии кассы. Повторите попытку.");
+  if(timedOut||[0,502,503,504].includes(response.status))throw Object.assign(new Error("База не ответила при открытии кассы. Повторите попытку."),{transport:true});
+  if([401,403].includes(response.status))throw err(response,name);
   if(error?.code==="PGRST202")return null;
   if(error)throw err(error,name);
   return data;
@@ -445,11 +470,76 @@ App.start = async function(){
   try{
     const {data}=await sb.auth.getSession();
     if(recovering)return;
-    if(!data.session){App.showLogin();return}
+    const home=App.posWorkspaceRequested?.()&&openingPos();
+    if(!data.session){
+      App.showLogin("",home&&navigator.onLine===false?{error:"Для входа подключитесь к сети. Неотправленные чеки сохранены."}:{});
+      return;
+    }
     if(data.session.access_token)sb.realtime?.setAuth?.(data.session.access_token);
-    await App.enter(data.session.user);
+    if(home&&navigator.onLine===false)return await restoreRegister(data.session);
+    try{await App.enter(data.session.user)}
+    catch(e){
+      if(home&&e.denied){await App.loadCheckout();await App.posCache.forget()}
+      if(!home||!e.transport||recovering)throw e;
+      await restoreRegister(data.session);
+    }
   }catch(e){if(!recovering)throw e}
 };
+async function restoreRegister(session){
+  await App.loadCheckout();
+  if(recovering)return;
+  if(!await App.posCache.restore(session)){
+    App.showLogin("",{error:"Нет сохранённой открытой смены для этого входа. Подключитесь к сети и откройте кассу."});
+    return;
+  }
+  for(const key of [...posCatalogue,"settings","shifts"])lastGood.add(key);
+}
+let reconnecting;
+App.resumeRegister=()=>{
+  if(!App.restoredPos||recovering)return;
+  return reconnecting??=resumeRegister().catch(async e=>{
+    if(e.denied){
+      await App.posCache.forget();
+      location.reload();
+      return;
+    }
+    if(!e.transport)App.banner("Не удалось проверить доступ. Подключитесь к сети и повторите вход.","err");
+  }).finally(()=>{reconnecting=null});
+};
+async function resumeRegister(){
+  const {data,error}=await sb.auth.getSession();
+  if(error)throw err(error,"session");
+  const user=data.session?.user;
+  const context=user?.id===App.me.id?await readPosRpc("pos_startup_context"):null;
+  const st=context?.employee,point=App.point(),wh=App.posWarehouse();
+  if(!st||st.id!==App.me.id||st.is_active===false||st.must_change_password||
+     !["owner","manager","seller"].includes(st.role)||(st.role==="seller"&&st.point_id!==point.id)){
+    await App.posCache.forget();
+    location.reload();return;
+  }
+  const current=context.points.find(p=>p.id===point.id);
+  if(!current||!current.is_active||current.cash_wh!==wh){
+    await App.posCache.forget();
+    App.closeModal();App.ACT.posClear();
+    location.reload();return;
+  }
+  const cols=[...posCatalogue,...posTransactionData,"services"];
+  const authorizedCosts=st.role==="manager"||st.role==="owner";
+  if(!await App.reload(cols,{render:false,authorizedCosts}))return;
+  if(recovering||!App.restoredPos)return;
+  S.points=context.points.map(M.points);
+  Object.assign(App.me,{role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
+  App.restoredPos=false;
+  App.posStartup="background";
+  App.banner("");
+  subscribe();
+  App.posCache.start();
+  App.localPos.resume();
+  App.schedule();
+  const other=Object.keys(L).filter(k=>k!=="points"&&!cols.includes(k)&&!App.wsSkip(k));
+  try{await Promise.all([App.reload(other,{render:false}),App.loadApplication()]);App.registerWorker?.()}
+  finally{App.posStartup=null;App.schedule()}
+}
 App.enter = async function(user){
   if(recovering)return;
   App.posStartup="core";
@@ -463,12 +553,16 @@ App.enter = async function(user){
   const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){
+    if(cashierHome){await App.loadCheckout?.();await App.posCache?.forget()}
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
     if(!recovering)App.showPending(!exists,st&&st.is_active===false);
     return;
   }
   App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
-  if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
+  if(st.must_change_password||(cashierHome&&!App.can("sale"))){
+    if(cashierHome){await App.loadCheckout?.();await App.posCache?.forget()}
+    if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
+  }
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
   let subscribed=false;
@@ -489,7 +583,7 @@ App.enter = async function(user){
   if(recovering)return;
   App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");
-  subscribeOnce();App.route();
+  subscribeOnce();App.route();App.posCache?.start();App.localPos?.resume();
   if(!deferApplication)App.registerWorker?.();
   if(App.posStartup==="background"){
     const loadScreens=async()=>{
