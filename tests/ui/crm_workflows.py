@@ -173,6 +173,20 @@ def payments(page, errors):
           eq(await invoke(submit,id),rpc,act+' split');
         }
         open('repIssue','repair');
+        const repair=App.byId('repairs','repair'),original={warrantyOf:repair.warrantyOf,approvedSum:repair.approvedSum};
+        const summary=()=>document.querySelector('#modal .rlns').textContent;
+        eq(summary().includes('Гарантийный'),false,'paid repair incorrectly marked as warranty');
+        eq(summary().includes('Предварительная оценка'),true,'estimate source');
+        eq(el('riDue').textContent,App.money(100.25),'estimate due after deposit');
+        repair.approvedSum=105.35;open('repIssue','repair');
+        eq(summary().includes('Согласованная стоимость'),true,'approved source');
+        eq(el('riDue').textContent,App.money(105.25),'approved due after deposit');
+        repair.warrantyOf='previous';open('repIssue','repair');
+        eq(summary().includes('Гарантийный ремонт'),true,'actual warranty');
+        eq(el('riFinal').value,'0','warranty default');
+        input('riFinal','11.30');
+        eq(summary().includes('без оплаты'),false,'edited warranty price');
+        Object.assign(repair,original);open('repIssue','repair');
         input('riFinal','0.10');input('riFinal','11.30');
         ACT.riAll('card');eq(el('ri_card').value,'11.2','exact repair remainder');
         open('soEdit','web');

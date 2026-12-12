@@ -351,9 +351,10 @@ ACT.repPayOk=(id,btn)=>run(btn,async()=>{await App.api.rpc("repair_pay",{p_id:id
 ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App.repairPaid(r),ck=r.checklist||{};
   if(needPrice(r))return App.toast("Не указана стоимость — добавьте выполненные работы"),ACT.openRepair(id);
   const rows=[...(r.services||[]).map(s=>[s.name,num(s.price)*num(s.qty||1)]),...(r.parts||[]).filter(p=>!p.returned&&num(p.price)).map(p=>[p.name,num(p.price)*num(p.qty)])];
+  const source=r.warrantyOf?"Гарантийный ремонт":num(r.approvedSum)?"Согласованная стоимость":"Предварительная оценка";
   if(App.repIssueCheckInit)App.repIssueCheckInit(r);
   App.openModal(App.head("Выдача · "+esc(r.num)+" · "+esc(r.device))+`
-    <section class="rblk"><h3>За что платит клиент</h3><div class="rlns">${rows.map(([n,v])=>`<div class="rln"><span class="rln-n">${esc(n)}</span><b class="num">${money(v)}</b><i></i></div>`).join("")||'<div class="muted">Гарантийный ремонт — без оплаты</div>'}</div>
+    <section class="rblk"><h3>Стоимость ремонта</h3><div class="rlns">${rows.map(([n,v])=>`<div class="rln"><span class="rln-n">${esc(n)}</span><b class="num">${money(v)}</b><i></i></div>`).join("")||`<div class="muted">${source}</div>`}</div>
       <div class="rtot num"><span>Сумма</span><b>${money(tot)}</b></div>${r.diagnosis?`<p class="muted">Сделано: ${esc(r.diagnosis)}</p>`:""}</section>
     <section class="rblk"><h3>Проверьте устройство вместе с клиентом</h3>${ck.intake&&App.checkSummary?`<p class="muted">При приёме: ${esc(App.checkSummary(ck.intake))}</p>`:""}
       ${App.repIssueCheckHtml?App.repIssueCheckHtml():""}</section>
@@ -363,7 +364,7 @@ ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App
       <div id="riMethods"><div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="riAll" data-id="${m}">${l}</button>`).join("")}</div>
       <details class="paysplit"><summary>Разделить оплату</summary><div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="ri_${m}">${l}</label><div class="row-f">${App.inp("ri_"+m,"","number","0")}<button class="btn sm" data-act="riAll" data-id="${m}" aria-label="Всё — ${l}">Всё</button></div></div>`).join("")}</div></details>
       </div>${App.shiftNote()}</section>
-    <p class="muted">После выдачи начнётся гарантия ${num(r.warrantyDays)} дн. Откроется акт выдачи — клиент подписывает, что устройство получил и претензий нет.</p>
+    <p class="muted">${num(r.warrantyDays)>0?`Гарантия после выдачи — ${num(r.warrantyDays)} дн. `:""}Откроется акт выдачи для подписи клиента.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repIssueOk" data-id="${id}">Выдать и открыть акт</button></div>`,{wide:true});
   const upd=()=>{
     const due=App.moneyDiff(App.val("riFinal"),paid),el=$("#riDue");
