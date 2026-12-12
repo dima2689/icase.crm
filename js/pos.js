@@ -306,12 +306,12 @@ function posTopbarHtml(point,sh,st){
   const staleShift=sh&&!App.sameDay(sh.openedAt,new Date());
   const todayCnt=historyReady?S.sales.filter(x=>x.pointId===point.id&&App.sameDay(x.createdAt,new Date())).length:0;
 
-  return `<div class="pos-topbar ${sh?"is-open":"is-closed"}">
+  return `<div class="pos-topbar pos-desk-status ${sh?"is-open":"is-closed"}">
     <div class="pos-tb-main">
-      <div class="pos-tb-shift">
+      <div class="pos-tb-shift"><span class="pos-desk-site">${esc(point.name)}</span>
         ${sh
           ?`<span class="pos-dot ok" aria-hidden="true"></span><b>Смена ${esc(sh.num)}</b><span class="pos-tb-sep">·</span><span class="muted">${esc(App.nameOf(sh.openedBy))}</span><span class="pos-tb-sep">·</span><span class="pos-tb-cash">в ящике <b class="num">${money(shiftCash)}</b></span>${staleShift?' <span class="pill warn">не закрыта со вчера</span>':""}`
-          :`<span class="pos-dot ${st.requireShift?"bad":"mute"}" aria-hidden="true"></span><b>Смена закрыта</b><span class="muted">${st.requireShift?"· чек можно собрать заранее, оплата после открытия":"· продажа без смены разрешена"}</span>`}
+          :`<span class="pos-dot ${st.requireShift?"bad":"mute"}" aria-hidden="true"></span><b>Смена закрыта</b><span class="muted">${st.requireShift?"· оплата после открытия":"· продажа без смены разрешена"}</span>`}
       </div>
       <div class="pos-tb-acts">
         ${historyReady?`<button type="button" class="pos-today-pill ${open?"on":""}" data-act="posTodayT" aria-expanded="${open}">
@@ -320,10 +320,15 @@ function posTopbarHtml(point,sh,st){
         </button>`:`<span class="muted" role="status">${posHistoryNotice()}</span>`}
         ${historyReady&&S.sales.length?`<button type="button" class="btn sm" data-act="posSalesDlg">Чеки и возврат${todayCnt?` <b class="num">· ${todayCnt}</b>`:""}</button>`:""}
         ${sh&&!App.restoredPos?`
+          <details class="pos-desk-shift-ops" id="posDeskShiftOps" ${App.posWide()?"open":""}>
+           <summary>Операции смены</summary>
+           <div class="pos-desk-shift-buttons">
           <button type="button" class="btn sm" data-act="cashMove" data-id="in" title="Внести размен или наличные">+ Внесение</button>
           ${App.can("cashout")?'<button type="button" class="btn sm" data-act="cashMove" data-id="out" title="Инкассация или расход из ящика">− Изъятие</button>':""}
           <button type="button" class="btn sm" data-act="xReport">X-отчёт</button>
           <button type="button" class="btn sm ghost danger" data-act="closeShift">Закрыть смену</button>
+           </div>
+          </details>
         `:""}
       </div>
     </div>
@@ -512,10 +517,10 @@ VIEWS.pos={
 
     return `${App.posCache?.status()||""}${App.localPos?.notice()||""}${!pilot?posTopbarHtml(point,sh,st):""}
     ${wh?"":`<div class="pos-shift-notice" role="status"><b>${POS_WAREHOUSE_ERROR}.</b> ${App.can("settings")?'Выберите склад кнопкой «Выбрать склад» или в «Настройки → Точки и склады».':"Попросите управляющего назначить склад."}</div>`}
-    <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}${key==="cart"&&parkedCount?`<small>Отложено: ${parkedCount}</small>`:""}</button>`).join("")}</nav>
-    <div class="pos pos-checkout${pilot?"":" pos-checkout-standard"}" data-step="${step}">
+    <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" aria-current="${step===key?"step":"false"}" data-act="posStep" data-id="${key}">${title}${key==="cart"&&parkedCount?`<small>Отложено: ${parkedCount}</small>`:""}</button>`).join("")}</nav>
+    <div class="pos pos-checkout${pilot?"":" pos-checkout-standard pos-desk"}" data-step="${step}">
       <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
-        ${pilot?"":`<div class="pos-panel-head"><div class="pos-head-left"><h2>Витрина и каталог</h2>${whBadge}</div><div class="pos-head-right"><button type="button" class="btn sm pos-quote-entry" data-act="posQuote">Узнать цену</button></div></div>`}
+        ${pilot?"":`<div class="pos-panel-head"><div class="pos-head-left"><div><span class="pos-desk-kicker" aria-hidden="true">01</span><h2>Каталог</h2></div>${whBadge}</div><div class="pos-head-right"><button type="button" class="btn sm pos-quote-entry" data-act="posQuote">Узнать цену</button></div></div>`}
         <div class="pos-search">
           ${App.posSearchField(pilot)}
           <button type="button" class="btn pos-custom" data-act="posCustom" title="Добавить разовую услугу или товар без остатка">+ Своя услуга</button>
@@ -539,7 +544,7 @@ VIEWS.pos={
 
       <section class="card cartcard ${P.cart.length?"":"is-empty"}" id="pos-panel-cart" aria-label="Чек" tabindex="-1">
         <div class="card-h">
-          <h2>Чек${nPos?` <span class="pos-cart-badge">${nPos}</span>`:""}</h2>
+          <h2>${pilot?"":'<span class="pos-desk-kicker" aria-hidden="true">02</span>'}Чек${nPos?` <span class="pos-cart-badge">${nPos}</span>`:""}</h2>
           <span class="row-f">
             ${P.cart.length?`<button type="button" class="btn sm ghost" data-act="posPark" title="Отложить чек (F4)">Отложить <kbd class="pos-kbd-inline">F4</kbd></button><button type="button" class="btn sm ghost danger" data-act="${pilot?"posClear":"posAskClear"}" aria-label="Очистить чек" title="Очистить чек">${App.ico("x","sm")}</button>`:""}
           </span>
@@ -559,6 +564,7 @@ VIEWS.pos={
                 <b>${esc(i.name)}${num(i.price)>0?"":' <span class="pill bad">нет цены</span>'}${i.productId?"":` <span class="pill ${i.kind==="goods"?"":"info"}">${i.kind==="goods"?"вне каталога":"услуга"}</span>`}</b>
                 <div class="cl-meta">
                   <span class="num" data-line-unit-price>${posMoney(num(i.price))} × ${num(i.qty)} шт.</span>
+                  ${!pilot&&App.can("price")?`<button type="button" class="pos-price-link" data-act="posEditPrice" data-id="${k}" aria-label="Изменить цену: ${esc(i.name)}">Изменить цену</button>`:""}
                   ${i.serial?`<span class="cl-tag mono num">${esc(App.codeLbl(i.productId)+" "+i.serial)}</span>`:""}
                   ${i.battery!=null&&i.battery!==""?`<span class="cl-tag num">АКБ ${esc(i.battery)}%</span>`:""}
                   ${warr>0?`<span class="cl-tag">гар. ${warr} мес.</span>`:""}
@@ -576,7 +582,7 @@ VIEWS.pos={
                 <div class="pos-line-fields">
                   ${App.can("price")?`<label>Цена в этом чеке, ₽<input type="text" inputmode="decimal" dir="ltr" autocomplete="off" value="${num(i.price)||""}" data-cart="${k}" data-f="price" data-receipt-price="${esc(i.line||String(k))}" id="cp${k}" aria-describedby="cpHelp${k}"><small id="cpHelp${k}" class="badc" hidden>Введите цену больше нуля, не больше двух знаков после запятой.</small></label>`:""}
                   <label>Скидка, ₽<input type="number" min="0" value="${num(i.disc)||""}" data-cart="${k}" data-f="disc" id="cd${k}" placeholder="0"></label>
-                  ${i.productId?`<div><span class="muted">Гарантия по каталогу</span> <b>${warr?warr+" мес.":"Без гарантии"}</b></div>`:`<label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>`}
+                  ${i.productId?`<div class="pos-desk-warranty"><span class="muted">Гарантия по каталогу</span><b>${warr?warr+" мес.":"Без гарантии"}</b></div>`:`<label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>`}
                 </div>
                 ${lineGross>0?`<div class="qk pos-disc-chips">${[[5,"−5%"],[10,"−10%"],[15,"−15%"],[-100,"−100 ₽"],[-500,"−500 ₽"],[0,"Без скидки"]].map(([v,lbl])=>`<button type="button" class="chip" data-act="posLineDiscQ" data-id="${k}|${v}">${lbl}</button>`).join("")}</div>`:""}
                 ${i.productId?"":`<div class="qk pos-disc-chips">${[[0,"Без гар."],[1,"1 мес."],[3,"3 мес."],[12,"12 мес."]].map(([m,lbl])=>`<button type="button" class="chip ${warr===m&&m>0?"on":""}" data-act="posLineWarrQ" data-id="${k}|${m}">${lbl}</button>`).join("")}</div>`}
@@ -590,7 +596,7 @@ VIEWS.pos={
         }).join("")
         :`<div class="empty pos-cart-empty">
             <b>Чек пока пуст</b>
-            <span>Отсканируйте штрихкод / IMEI, выберите товар слева или нажмите клавишу <kbd>F2</kbd></span>
+            <span>Найдите товар по названию или отсканируйте код.</span><button type="button" class="btn pos-desk-find" data-act="posFocusCatalog">К поиску товара</button>
           </div>`}
         </div>
         ${upsellSvcs.length?`<div class="pos-upsell">
@@ -598,16 +604,16 @@ VIEWS.pos={
           <div class="pos-upsell-chips">${upsellSvcs.map(sv=>`<button type="button" class="chip" data-act="posQuickService" data-id="${esc(sv.id)}">+ ${esc(sv.name)} · <b class="num">${money(sv.price)}</b></button>`).join("")}</div>
         </div>`:""}
         ${pilot?"":`<div class="pos-cart-next">
-          ${nPos?`<span>Итого <b>${posMoney(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
+          ${nPos?`<span>Итого <b data-receipt-total>${posMoney(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
         </div>`}
       </section>
 
       <section class="card settlement" id="pos-panel-pay" aria-label="Клиент и расчёт" tabindex="-1">
         <div class="pos-pay-head">
-          <h2>Клиент и расчёт</h2>
+          <h2>${pilot?"":'<span class="pos-desk-kicker" aria-hidden="true">03</span>'}Расчёт</h2>
           ${(P.discPct||P.discSum||P.tiAmt)?`<button type="button" class="btn sm ghost" data-act="posDiscPctQ" data-id="0" title="Сбросить общую скидку">Сброс скидки</button>`:""}
         </div>
-        ${clientPanel}
+        ${pilot?clientPanel:`<details class="pos-desk-customer" id="posDeskCustomer" open><summary>Клиент <span>${c?esc(c.name):"необязательно"}</span></summary>${clientPanel}</details>`}
         <div class="pos-payment">
           <details class="more pos-adj-drawer" id="posMore" ${P.discPct||P.discSum||P.tiDev||P.tiImei||P.tiAmt?"open":""}>
             <summary>Скидка на чек и trade-in${(t.disc||num(P.tiAmt))?` <span class="okc num">(−${money(t.disc+num(P.tiAmt))})</span>`:""}</summary>
@@ -658,7 +664,7 @@ VIEWS.pos={
       </section>
     </div>
     ${!pilot&&step==="catalog"&&nPos>0?`<div class="pos-float-cart" role="region" aria-label="Текущий чек">
-      <div class="pfc-info"><span>В чеке ${App.nw(nPos,"позиция","позиции","позиций")}</span><b>${posMoney(t.total)}</b></div>
+      <div class="pfc-info"><span>В чеке ${App.nw(nPos,"позиция","позиции","позиций")}</span><b data-receipt-total>${posMoney(t.total)}</b></div>
       <div class="pfc-acts">
         <button type="button" class="btn sm" data-act="posStep" data-id="cart">Чек</button>
         <button type="button" class="btn sm pri" data-act="posStep" data-id="pay">Оплата →</button>
@@ -820,7 +826,7 @@ VIEWS.pos={
         const gross=row.querySelector(".pos-line-sum s");
         if(gross)gross.textContent=posMoney(posCents(item.price)*num(item.qty)/100);
         const total=posMoney(posTotals().total);
-        document.querySelectorAll("#posTotal,.pos-float-cart .pfc-info b,.paybar>b").forEach(node=>{node.textContent=total});
+        document.querySelectorAll("#posTotal,[data-receipt-total],.paybar>b").forEach(node=>{node.textContent=total});
       });
       el.addEventListener("blur",()=>{
         const price=receiptPrice(el.value);
@@ -846,6 +852,18 @@ VIEWS.pos={
   }
 };
 
+ACT.posEditPrice=k=>{
+  if(!App.can("price")||!/^\d+$/.test(String(k)))return;
+  const input=document.getElementById("cp"+k),details=input?.closest("details");
+  if(!details)return;
+  details.open=true;
+  input.focus();
+  input.select();
+};
+ACT.posFocusCatalog=()=>{
+  ACT.posStep("catalog");
+  $("#posQ")?.focus();
+};
 ACT.posScope=k=>{App.ui.posScope=k;App.ui.plGrp="";App.render()};
 ACT.posKind=k=>{App.ui.posKind=k||"all";App.ui.plGrp="";App.render()};
 ACT.posCustClear=()=>{

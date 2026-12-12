@@ -469,9 +469,11 @@ def price_edit(page):
     query.press("Enter")
     if page.viewport_size["width"]<=960:
         page.locator("#pos-step-cart").click()
-    page.locator(".pos-line-edit summary").click()
+    page.get_by_role("button",name=re.compile("Изменить цену:")).click()
     price=page.locator('[data-f=price]')
+    expect(price).to_be_focused()
     expect(price).to_have_value("990")
+    assert price.evaluate("(e)=>e.selectionStart===0&&e.selectionEnd===e.value.length")
     price.press("ControlOrMeta+a")
     for key in ("1","2","5","0"):
         page.keyboard.press(key)

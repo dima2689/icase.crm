@@ -3698,3 +3698,128 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 /* Keep the on-screen keyboard open and avoid focus zoom while editing a receipt price. */
 .pos-line-fields input[data-receipt-price]{font-size:16px;text-align:start;font-variant-numeric:tabular-nums}
 .pos-line-fields input[data-receipt-price][aria-invalid="true"]{border-color:#b91c1c}
+
+/* iCase cashier workspace. Scoped to the checkout, not the other CRM modules. */
+.pos-desk,.pos-desk-status,.pos-steps-standard,#posPayment{
+  --desk-bg:#f5f7fa;--desk-ink:#17293c;--desk-muted:#506176;--desk-line:#d6dfe9;
+  --desk-accent:#174aa4;--desk-accent-soft:#e8f0fd;--desk-soft:#eef3f9;--desk-paper:#fff;
+}
+.app .pos-desk-status{
+  padding:7px 10px;border-radius:8px;border-color:var(--desk-line);
+  box-shadow:none;background:var(--desk-paper);color:var(--desk-ink)
+}
+.app .pos-desk-status.is-closed{background:#fffaf0}
+.pos-desk-site{font-weight:750;padding-right:8px;border-right:1px solid var(--desk-line);overflow-wrap:anywhere}
+.app .pos-desk{gap:12px;align-items:start}
+.app .pos-desk>:is(.pos-catalog,.cartcard,.settlement){
+  border:1px solid var(--desk-line)!important;border-radius:10px!important;box-shadow:none!important;
+  background:var(--desk-paper)!important;padding:12px!important;min-width:0;color:var(--desk-ink)
+}
+.app .pos-desk :is(.pos-panel-head,.card-h,.pos-pay-head){
+  min-height:36px;margin:0 0 8px;padding:0 0 7px;border-bottom:1px solid var(--desk-line);
+  align-items:center;flex-wrap:wrap;gap:5px
+}
+.app .pos-desk :is(.pos-panel-head,.card-h,.pos-pay-head) h2{
+  display:inline-flex;align-items:center;gap:6px;font-size:15px;line-height:1.2;letter-spacing:0;margin:0
+}
+.pos-desk .pos-head-left>div{display:flex;align-items:center;gap:6px}
+.pos-desk-kicker{
+  display:inline-grid;place-items:center;width:23px;height:23px;flex:none;border-radius:5px;
+  background:var(--desk-soft);color:var(--desk-muted);
+  font:700 11px/1 var(--f-mono,monospace);font-variant-numeric:tabular-nums
+}
+.app .pos-desk .pos-search{border:0;background:transparent;padding:0;gap:6px}
+.app .pos-desk :is(.pos-search input,.pos-phone-row input,.pos-customer-search input){
+  font-size:16px;color:var(--desk-ink);min-width:0
+}
+.app .pos-desk .pos-scope-bar{background:var(--desk-soft);border:0;box-shadow:none;border-radius:7px;padding:3px}
+.app .pos-desk :is(.pos-scope-btn,.pos-kind-pill){font-size:12px;min-height:34px;border-radius:6px}
+.app .pos-desk :is(.pos-scope-btn,.pos-kind-pill).on{
+  color:var(--desk-accent);background:var(--desk-accent-soft);border-color:#bbcff2
+}
+.app .pos-desk .pos-stock-tip{padding:6px 8px;border-radius:6px;font-size:12px}
+.app .pos-desk .pos-favorites{margin:0;padding:5px 0 1px;border:0;background:none}
+.app .pos-desk .pos-favorite-grid .pos-fav-chip{
+  min-height:38px!important;flex-direction:row;align-items:center;justify-content:space-between;
+  gap:6px;padding:6px 8px!important;border:1px solid var(--desk-line)!important;border-radius:6px
+}
+.app .pos-desk .pos-favorite-grid .pos-fav-chip .pf-nm{min-width:0;overflow-wrap:anywhere}
+.app .pos-desk .pos-favorite-grid .pos-fav-chip b{margin:0;flex:none;color:var(--desk-accent)}
+.app .pos-desk .pl-pop{border:1px solid var(--desk-line);border-radius:7px!important;box-shadow:none}
+.app .pos-desk .pl-head{padding:6px 7px;background:var(--desk-soft)}
+.app .pos-desk .pl-gh{color:var(--desk-muted);font-size:12px;font-weight:650;background:#f8fafc}
+.app .pos-desk .pl-row{padding-block:7px;border-radius:0!important}
+.app .pos-desk .pl-add{border-radius:5px;color:var(--desk-accent);background:var(--desk-accent-soft)}
+.app .pos-desk .pos-cart-empty{
+  min-height:145px;align-items:center;justify-content:center;text-align:center;
+  color:var(--desk-muted);background:var(--desk-bg)!important;border:1px dashed var(--desk-line)!important
+}
+.app .pos-desk .pos-cart-empty b{font-size:14px;color:var(--desk-ink)}
+.app .pos-desk .pos-cart-empty .pos-desk-find{margin-top:4px;min-height:40px;border-radius:6px}
+.app .pos-desk .clist{gap:0;margin-top:2px}
+.app .pos-desk .cline{border:0!important;border-bottom:1px solid var(--desk-line)!important;border-radius:0!important;
+  padding:9px 2px!important;background:transparent!important}
+.app .pos-desk .cline:last-child{border-bottom:0!important}
+.app .pos-desk .cl-name b{font-size:14px;color:var(--desk-ink)}
+.app .pos-desk .cl-meta{color:var(--desk-muted);font-size:12px}
+.app .pos-desk .pos-line-bottom{border-top:0}
+.app .pos-desk .pos-line-edit[open]{padding:6px;border:1px solid var(--desk-line);border-radius:6px;background:var(--desk-bg)}
+.app .pos-desk .pos-line-fields input{font-size:16px}
+.pos-desk .pos-price-link{
+  background:none;color:var(--desk-accent);border:0;text-decoration:underline;text-underline-offset:2px;
+  padding:3px 2px;cursor:pointer;font:inherit;font-weight:650;min-height:27px
+}
+.app .pos-desk .pos-desk-customer,.app .pos-desk .pos-adj-drawer{
+  border:1px solid var(--desk-line);background:var(--desk-bg);border-radius:7px;padding:6px 8px;min-width:0
+}
+.app .pos-desk .pos-desk-customer>summary{font-size:13px;color:var(--desk-ink);cursor:pointer;font-weight:650;padding-block:4px}
+.app .pos-desk .pos-desk-customer>summary span{font-size:12px;font-weight:400;color:var(--desk-muted);overflow-wrap:anywhere}
+.app .pos-desk .pos-desk-customer .posclient{margin-top:6px}
+.app .pos-desk .pos-total-row{
+  padding:10px 9px;background:var(--desk-soft)!important;border:1px solid var(--desk-line)!important;
+  border-radius:7px;color:var(--desk-ink);gap:5px;flex-wrap:wrap;align-items:center
+}
+.app .pos-desk #posTotal{font-size:clamp(19px,1.8vw,28px);line-height:1.15;letter-spacing:-.02em}
+.app .pos-desk .pos-payment-buttons .btn{
+  border-radius:6px!important;white-space:normal!important;min-height:44px;font-size:13px
+}
+.app .pos-desk .pos-payment-buttons .btn.pri:not(:disabled){background:var(--desk-accent)!important;border-color:var(--desk-accent)!important}
+.app .pos-desk .pos-shift-block{border-radius:7px;box-shadow:none}
+#posPayment :is(.paybtn,#payOk){border-radius:7px;min-height:44px}
+#posPayment .paybtn[aria-pressed="true"]{background:var(--desk-accent-soft);color:var(--desk-accent);border-color:#acc8f4}
+#posPayment :is(.paycash,.paysplit,.pos-modal-total){border-radius:7px;border-color:var(--desk-line)}
+.app .pos-desk :is(button,input,summary):focus-visible,#posPayment :is(button,input,summary):focus-visible{
+  outline:2px solid #2465c8;outline-offset:2px
+}
+@media (min-width:1280px){
+  .app .pos-desk{grid-template-columns:minmax(0,1.13fr) minmax(0,1fr) minmax(0,.83fr)}
+}
+@media (max-width:960px){
+  .app .pos-steps-standard{gap:3px;padding:3px;background:var(--desk-soft);border:1px solid var(--desk-line);border-radius:8px}
+  .app .pos-steps-standard .btn{border-radius:6px!important;font-size:13px}
+  .app .pos-steps-standard .btn[aria-current=step]{color:var(--desk-accent);background:var(--desk-paper);border-color:#bbcff2}
+  .app .pos-desk .pos-favorite-grid .pos-fav-chip{min-height:44px!important}
+  .app .pos-desk .pos-price-link{min-height:44px}
+  .app .pos-desk #posTotal{font-size:26px}
+  .app .pos-desk :is(.pos-scope-btn,.pos-kind-pill){min-height:44px}
+}
+.pos-desk .pos-desk-warranty{display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.3}
+.pos-desk-shift-buttons{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+@media (min-width:961px){
+  .pos-desk-shift-ops>summary{display:none}
+}
+@media (max-width:960px){
+  .app .pos-desk-status .pos-tb-acts{overflow:visible;white-space:normal;flex-wrap:wrap;align-items:flex-start}
+  .pos-desk-shift-ops{max-width:100%}
+  .pos-desk-shift-ops>summary{display:list-item;cursor:pointer;border:1px solid var(--desk-line);
+    border-radius:7px;padding:10px 8px;min-height:44px;font-size:12px;line-height:22px}
+  .pos-desk-shift-ops[open]{flex:1 1 100%;white-space:normal}
+  .pos-desk-shift-ops[open] .pos-desk-shift-buttons{padding-top:5px}
+  .app .pos-desk[data-step=cart]>.cartcard:not(.is-empty){padding-bottom:76px!important}
+  .app .pos-desk[data-step=cart]>.cartcard:not(.is-empty) .pos-cart-next{
+    position:fixed;z-index:29;inset:auto 12px calc(8px + env(safe-area-inset-bottom,0px));padding:8px;
+    border:1px solid var(--desk-line);border-radius:8px;background:var(--desk-paper);
+    box-shadow:0 -2px 10px #17293c14
+  }
+  .app .pos-desk[data-step=cart]>.cartcard .pos-cart-next b{display:block;font-variant-numeric:tabular-nums}
+}
