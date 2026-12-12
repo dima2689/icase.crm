@@ -3688,3 +3688,9 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 }
 
 #registerCache:not(:empty){display:block;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;margin:0 0 6px}
+.register-access{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin-bottom:6px;color:var(--muted)}
+.register-access #registerCache:not(:empty){margin:0}
+.register-access button{white-space:normal}
+#pinForm{display:grid;gap:14px}
+#pinForm p{margin:0;color:var(--muted)}
+#pinForm input,#offlinePin{letter-spacing:.3em;font-variant-numeric:tabular-nums}

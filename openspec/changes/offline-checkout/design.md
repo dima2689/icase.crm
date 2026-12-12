@@ -4,7 +4,7 @@ The PWA caches code. Only a successful server sale writes stock, units and the c
 
 ## Goals / Non-Goals
 
-Allow sales during an outage in a loaded shift. Preserve the queue across restart. No storage of session tokens, customer contacts or a full offline CRM. A fresh login and opening a new shift require connectivity. A valid existing cashier session can resume the saved open shift offline.
+Allow sales during an outage in a loaded shift. Preserve the queue across restart. No storage of session tokens, customer contacts or a full offline CRM. A fresh login and opening a new shift require connectivity. The saved open shift can resume offline with a valid cashier session or a time-limited local PIN.
 
 ## Decisions
 
@@ -27,3 +27,9 @@ Apply an additive migration before the versioned shell. Existing clients still c
 ## Restart
 
 Use the existing IndexedDB and PWA support. Store one complete, versioned point snapshot on the device. Select fields explicitly, excluding credentials, clients, purchase prices and sales. Save raw server quantities, reapply the receipt queue at startup and retain reservations until stock refresh is committed. Record acknowledged request IDs in the snapshot before removing their reservations so that a crash between writes cannot apply the same deduction twice. Restore only for the same operator with an unexpired session. Recheck access and refresh inventory even without receipts on reconnection. Keep service worker fallback local to the shell. Verify browser restarts with a persistent profile, service worker, changing mock inventory and actual network isolation.
+
+## PIN after session expiry
+
+Keep the existing online login and the valid-session restart path. Set or replace a six-digit PIN after online operator and shift verification in the POS. Store an operator-specific salted Web Crypto verifier and persistent failure count in the register database. Limit entry to five consecutive mistakes before online authentication. Only the current snapshot can unlock. Bind its authorization to the operator, point, warehouse and shift. Expire after 12 hours from the online check, never from catalog writes or PIN use. Reject backwards clock changes before authorization. Check expiry at unlock, on foreground and at payment. Recheck access when online. Retain receipts if reauthentication is needed.
+
+This is a local screen lock for a trusted device. It cannot protect against a person with control of browser storage, code or the device clock. A server-side revocation during an outage is discoverable only on reconnection.

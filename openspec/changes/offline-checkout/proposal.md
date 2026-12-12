@@ -16,3 +16,5 @@ A cashier with a loaded register and an open shift needs to finish serving shopp
 ## Impact
 
 POS, startup, local browser storage, PWA, PostgreSQL migration, checkout regression tests. No offline authentication or payment processing.
+
+Extend the existing offline register with a six-digit device PIN for the original operator when the server session expires. The PIN only unlocks the saved shift for up to 12 hours from online authorization. It cannot authenticate to the server.

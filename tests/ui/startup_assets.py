@@ -106,7 +106,10 @@ window.supabase={createClient(){
     }
   });
   return {
-    auth:{getSession:async()=>({data:{session}}),onAuthStateChange(fn){authListener=fn},
+    auth:{getSession:async()=>{
+      if(params.has("lateIdentity"))await new Promise(resolve=>window.releaseIdentity=resolve);
+      return {data:{session}};
+    },onAuthStateChange(fn){authListener=fn;window.emitLogout=()=>fn("SIGNED_OUT",null)},
       signInWithPassword:async()=>{session=active;return {error:null}}},
     from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
   };
@@ -144,6 +147,126 @@ def stage(directory, version, previous=None):
         command.append(previous)
     subprocess.run(command, check=True)
     return SCRIPTS.findall((directory / "index.html").read_text(encoding="utf-8"))
+
+
+async def check_pin(playwright, origin):
+    url = origin + "/?ws=pos&openShift&restart"
+    with tempfile.TemporaryDirectory() as profile:
+        async def boot(offline, flags=""):
+            context = await playwright.chromium.launch_persistent_context(
+                profile, executable_path=os.environ.get("CHROMIUM_BIN"),
+                viewport={"width": 390, "height": 850}, offline=offline)
+            page = context.pages[0]
+            await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+            await page.goto(url + flags + "#pos", wait_until="commit")
+            return context, page
+
+        async def unlock(page, pin):
+            await page.locator("#offlinePin").fill(pin, timeout=6000)
+            await page.locator("#unlockRegister").click()
+
+        context, page = await boot(False)
+        try:
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
+            await page.locator("[data-act=pinSetup]").click(timeout=3000)
+            await page.locator("#newPosPin").fill("084763")
+            await page.locator("#repeatPosPin").fill("084762")
+            await page.locator("#savePosPin").click()
+            await expect(page.locator("#pinError")).to_contain_text("не совпадают")
+            await page.locator("#repeatPosPin").fill("084763")
+            await page.locator("#savePosPin").click()
+            await expect(page.locator("[data-act=pinSetup]")).to_contain_text("Изменить ПИН")
+        finally:
+            await context.close()
+
+        context, page = await boot(True, "&expired")
+        try:
+            await unlock(page, "084762")
+            await expect(page.locator("#pinError")).to_contain_text("Неверный")
+            await expect(page.locator("#posQ")).to_have_count(0)
+            await page.goto(url + "&otherOperator&expired#pos")
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой")
+            await expect(page.locator("#offlinePin")).to_have_count(0)
+            await page.goto(url + "&otherOperator&expired&lateIdentity#pos")
+            await expect(page.locator("#offlinePin")).to_be_visible(timeout=8000)
+            await page.evaluate("window.releaseIdentity()")
+            await expect(page.locator("#offlinePin")).to_have_count(0)
+            await page.goto(url + "&expired#pos")
+            await unlock(page, "084763")
+            await expect(page.locator("#posQ")).to_be_visible()
+            assert await page.evaluate("App.restoredPos && !App.can('settings') && !window.cashierReads.length")
+            await page.locator("#posQ").fill("100101")
+            await page.locator("#posPick [data-pick]").first.click()
+            await page.keyboard.press("F8")
+            await page.locator("#payGot").fill("500")
+            await page.locator("#payOk").click()
+            await expect(page.locator("#localReceipt")).to_contain_text("Ожидает синхронизации")
+            await page.locator("[data-act=localNext]").click()
+            await context.set_offline(False)
+            await expect(page.locator("[data-act=pinLogin]")).to_be_visible()
+            assert not await page.evaluate("window.syncCalls?.length")
+            await context.set_offline(True)
+            await page.evaluate("Date.now = ((now) => () => now + 43200000)(Date.now())")
+            await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            await expect(page.locator("#posQ")).not_to_be_visible()
+        finally:
+            await context.close()
+
+        context, page = await boot(True, "&signedOut")
+        try:
+            await expect(page.locator("#offlinePin")).to_be_visible()
+            for i in range(5):
+                await unlock(page, "777777")
+                await expect(page.locator("#pinError")).to_contain_text(
+                    f"Осталось попыток — {4-i}" if i < 4 else "Войдите с интернетом")
+            await page.reload()
+            await expect(page.locator("#login")).to_contain_text("Войдите с интернетом")
+            await expect(page.locator("#offlinePin")).to_have_count(0)
+        finally:
+            await context.close()
+
+        context, page = await boot(False)
+        try:
+            await page.wait_for_function("window.syncCalls?.length === 1", timeout=15000)
+            assert await page.evaluate("syncCalls[0].p_operator==='owner' && syncCalls[0].p_shift==='shift'")
+            await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
+            await context.set_offline(True)
+            await page.add_init_script("Date.now = ((now) => () => now + 43200000)(Date.now())")
+            await page.goto(url + "&expired#pos")
+            await expect(page.locator("#login")).to_contain_text("12 часов")
+            await expect(page.locator("#offlinePin")).to_have_count(0)
+        finally:
+            await context.close()
+
+
+        context, page = await boot(True, "&expired")
+        try:
+            await unlock(page, "084763")
+            await expect(page.locator("#posQ")).to_be_visible()
+            await page.locator("#posQ").fill("100101")
+            await page.locator("#posPick [data-pick]").first.click()
+            await page.keyboard.press("F8")
+            await page.locator("#payGot").fill("500")
+            other = await context.new_page()
+            await other.goto(url + "#pos", wait_until="commit")
+            await expect(other.locator("#posQ")).to_be_visible()
+            await other.evaluate("App.posCache.invalidate()")
+            await page.evaluate("document.getElementById('payOk')?.click()")
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой", timeout=8000)
+        finally:
+            await context.close()
+
+        context, page = await boot(False)
+        try:
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+            assert not await page.evaluate("window.syncCalls?.length")
+            await context.set_offline(True)
+            await page.goto(url + "&expired#pos")
+            await expect(page.locator("#offlinePin")).to_be_visible()
+            await page.evaluate("window.emitLogout()")
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой", timeout=8000)
+        finally:
+            await context.close()
 
 
 async def check_restart(playwright, origin):
@@ -423,6 +546,7 @@ async def check_cold_start(browser, origin, assets):
 
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
+        await check_pin(playwright, origin)
         await check_restart(playwright, origin)
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
