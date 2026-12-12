@@ -13,8 +13,12 @@ begin
     raise exception 'Проверьте целое количество и цену каждой позиции' using errcode='23514';
   end if;
   if p_id is null then
-    insert into purchase_orders(supplier_id,wh_id,status,expected_date,note)
-      values(h.supplier_id,h.wh_id,h.status,h.expected_date,h.note) returning id into saved;
+    insert into purchase_orders(id,supplier_id,wh_id,status,expected_date,note)
+      values(coalesce((p_head->>'request_id')::uuid,gen_random_uuid()),h.supplier_id,h.wh_id,h.status,h.expected_date,h.note)
+      on conflict(id) do nothing returning id into saved;
+    if saved is null then
+      raise exception 'Заказ уже сохранён. Проверьте список заказов поставщикам' using errcode='23505';
+    end if;
   else
     select id into saved from purchase_orders where id=p_id and status='draft' for update;
     if saved is null or exists(select 1 from purchase_order_lines where po_id=saved and received>0) then
@@ -43,20 +47,28 @@ begin
   if not warehouse_staff and (can_receive and h.type='in' and seller_wh_ok(h.wh_to)) is not true then
     raise exception 'Нет права на складскую операцию' using errcode='42501';
   end if;
+  if exists(select 1 from jsonb_to_recordset(coalesce(h.payments,'[]')) as t(account_id uuid,amount numeric)
+            where account_id is null or coalesce(amount,0)<=0 or amount<>round(amount,2)) then
+    raise exception 'Проверьте счёт и сумму оплаты поставщику' using errcode='23514';
+  end if;
   if h.type is null or jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines)=0 then
     raise exception 'Добавьте позиции в документ' using errcode='23514';
   end if;
   if exists (select 1 from jsonb_to_recordset(p_lines) as l(product_id uuid,qty numeric,counted numeric,cost numeric,sale_price numeric)
       where product_id is null or qty<>trunc(qty) or qty<0 or counted<>trunc(counted) or counted<0
-         or cost<0 or sale_price<0 or (h.type<>'inventory' and coalesce(qty,0)=0 and
+         or cost<0 or cost<>round(cost,2) or sale_price<0 or sale_price<>round(sale_price,2) or (h.type<>'inventory' and coalesce(qty,0)=0 and
            (p_post or not exists(select 1 from products p where p.id=l.product_id and p.track_serial)))
          or (h.type='inventory' and p_post and counted is null)) then
     raise exception 'Проверьте количество и цены в документе' using errcode='23514';
   end if;
   if p_id is null then
-    insert into stock_docs(type,wh_from,wh_to,supplier_id,invoice,reason,category_id,note,po_id,extra_cost,payments)
-      values(h.type,h.wh_from,h.wh_to,h.supplier_id,h.invoice,h.reason,h.category_id,h.note,h.po_id,
-             coalesce(h.extra_cost,0),coalesce(h.payments,'[]')) returning * into d;
+    insert into stock_docs(id,type,wh_from,wh_to,supplier_id,invoice,reason,category_id,note,po_id,extra_cost,payments)
+      values(coalesce((p_head->>'request_id')::uuid,gen_random_uuid()),h.type,h.wh_from,h.wh_to,h.supplier_id,h.invoice,h.reason,h.category_id,h.note,h.po_id,
+             coalesce(h.extra_cost,0),coalesce(h.payments,'[]'))
+      on conflict(id) do nothing returning * into d;
+    if d.id is null then
+      raise exception 'Документ уже сохранён. Проверьте список документов и черновиков' using errcode='23505';
+    end if;
   else
     select * into d from stock_docs where id=p_id for update;
     if d.id is null or d.status<>'draft' or d.type<>h.type then

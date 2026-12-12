@@ -29,3 +29,7 @@ Stock documents SHALL keep header, products, lines and posting consistent on fai
 - **WHEN** a supplier invoice differs by one kopek or contains fractional quantities
 - **THEN** show the discrepancy and reject fractional units
 - **AND** a failed posting preserves the original draft and stock
+
+#### Scenario: Lost response
+- **WHEN** the same new receipt or purchase form is resubmitted after a committed request
+- **THEN** the same request ID prevents a duplicate document, stock movement or payment and the user can inspect the saved record

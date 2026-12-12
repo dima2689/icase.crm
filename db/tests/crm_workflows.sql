@@ -138,6 +138,33 @@ begin
   assert (select status='draft' and invoice='saved' from stock_docs where id=doc);
   assert (select count(*)=1 and sum(qty)=1 from stock_doc_lines where doc_id=doc);
 
+  -- An acknowledged commit can lose its response. The next click must not post again.
+  payload:=payload||jsonb_build_object('invoice','retry','request_id',gen_random_uuid());
+  foreach bad in array array[-1,10.251] loop
+    begin
+      perform save_stock_document(null,payload||jsonb_build_object('payments',
+        jsonb_build_array(jsonb_build_object('account_id',acct,'amount',bad))),jsonb_build_array(item||'{"cost":10.25}'),true);
+      raise exception 'Invalid supplier payment accepted';
+    exception when check_violation then null;
+    end;
+  end loop;
+  payload:=payload||jsonb_build_object('payments',jsonb_build_array(jsonb_build_object('account_id',acct,'amount',10.25)));
+  doc:=(save_stock_document(null,payload,jsonb_build_array(item||'{"cost":10.25}'),true)->>'id')::uuid;
+  begin
+    perform save_stock_document(null,payload,jsonb_build_array(item||'{"cost":10.25}'),true);
+    raise exception 'Duplicate receipt accepted';
+  exception when unique_violation then null;
+  end;
+  assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  assert (select count(*)=1 and sum(f.amount)=10.25 from fin_ops f join debts d on d.id=f.debt_id where d.doc_id=doc);
+  payload:=jsonb_build_object('supplier_id',sup,'wh_id',wh,'status','sent','request_id',gen_random_uuid());
+  po:=save_purchase_order(null,payload,jsonb_build_array(item));
+  begin
+    perform save_purchase_order(null,payload,jsonb_build_array(item));
+    raise exception 'Duplicate purchase order accepted';
+  exception when unique_violation then null;
+  end;
+
   -- Reassigning the same customer or merging into an old duplicate must not create a cycle.
   begin
     perform merge_customers(cid,alt);

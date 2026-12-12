@@ -184,6 +184,7 @@ def payments(page, errors):
         eq(await invoke('poSave','draft'),null,'fractional purchase quantity');
         const orderQty=document.querySelector('#modal input[data-k=qty]');
         orderQty.value='2';orderQty.dispatchEvent(new Event('input',{bubbles:true}));
+        eq(orderQty.closest('tr').innerText.includes(App.money(200.5)),true,'purchase line total');
         eq(await invoke('poSave','draft'),'save_purchase_order','purchase single request');
         App.closeModal();
         history.replaceState(null,'','#receive');
@@ -195,6 +196,55 @@ def payments(page, errors):
         await ACT.rcvDraft('',document.createElement('button'));
         eq(calls.length,1,'draft retry must not recreate document');
         eq(calls[0]?.[0],'doc','draft save');
+        ACT.rcvSetCost('0|99.25');ACT.rcvSetPrice('0|125.75');
+        eq(App.rcvState().lines[0].cost,'99.25','receipt cost');
+        eq(App.rcvState().lines[0].price,'125.75','receipt price');
+        ACT.rcvNewItem();input('niName','Товар');input('niQty','0.5');
+        eq(await invoke('rcvNewItemSave',''),null,'invalid quantity before new product creation');
+        App.closeModal();
+        const state=App.rcvState(), saveReceipt=()=>ACT.rcvDraft('',document.createElement('button'));
+        state.draftId='';state.payMode='split';
+        for(const amt of ['-1','10.001']){
+          state.pays=[{acc:'bank',amt},{acc:'cash',amt:'10.25'}];
+          calls.length=0;await saveReceipt();
+          eq(calls.length,0,'invalid payment '+amt);
+        }
+        state.pays=[{acc:'cash',amt:'10.25'}];
+        calls.length=0;await saveReceipt();await saveReceipt();
+        eq(calls.length,2,'retry on lost response');
+        eq(!!calls[0]?.[1].request_id,true,'new receipt request ID');
+        eq(calls[1]?.[1].request_id,calls[0]?.[1].request_id,'stable receipt ID');
+        const xml='<?xml version="1.0"?><Файл ВерсФорм="5"><СвТов НаимТов="Чехол для кассы" КолТов="1.5" ЦенаТов="100.25"/></Файл>';
+        ACT.rcvScanDoc('',null,new File([xml],'invoice.xml',{type:'application/xml'}));
+        for(let i=0;i<100&&!el('ocrApplyBtn');i++)await new Promise(r=>setTimeout(r,20));
+        const change=(field,v)=>{
+          const e=document.querySelector('[data-ocr="0|'+field+'"]');
+          e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));
+        };
+        eq(document.querySelector('[data-ocr="0|qty"]').value,'1.5','XML fractional quantity');
+        change('salePrice','125.75');change('qty','1.5');calls.length=0;
+        const apply=App.rcvApplyInvoice;let invoice=null;
+        App.rcvApplyInvoice=o=>{invoice=o};
+        try{
+          await ACT.ocrApplyGo('',el('ocrApplyBtn'));
+          eq(calls.length,0,'invalid import writes');eq(invoice,null,'fractional import');
+          if(el('ocrApplyBtn')){
+            change('qty','2');await ACT.ocrApplyGo('',el('ocrApplyBtn'));
+            eq(invoice?.lines[0].price,'125.75','import retail price');
+            eq(invoice?.lines[0].qty,2,'import quantity');
+          }
+        }finally{App.rcvApplyInvoice=apply}
+        App.closeModal();
+        const reload=App.reload;
+        try{
+          history.replaceState(null,'','#suppliers');App.route();
+          const lines=[{productId:'product',qty:2,cost:100.25,received:0}];
+          App.api={...old,rpc:async name=>name==='save_purchase_order'?'order-a':null};
+          App.reload=async()=>{S.porders=[{id:'order-a',num:'QA-567',status:'sent',supplierId:'supplier',whId:'wh',lines}]};
+          ACT.poNew(null,null,{supplierId:'supplier',whId:'wh',lines});
+          await ACT.poSave('sent',document.querySelector('[data-act=poSave][data-id=sent]'));
+          eq(!el('scrim').hidden&&el('modal').innerText.includes('QA-567'),true,'open sent order');
+        }finally{App.reload=reload}
       }finally{App.api=old;App.closeModal()}
       return issues
     }""")

@@ -2135,7 +2135,9 @@ function docLines(){return D.lines.map(l=>{const p=App.byId("products",l.product
   return Object.assign({product_id:l.productId,qty:ser?(D.type==="in"?(l.newUnits||[]).length:(l.unitIds||[]).length):num(l.qty),cost:num(l.cost)},extra)})}
 const cleanUnit=u=>{const o={};["imei","imei2","serial_no","condition","battery_health","price","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});return o};
 async function saveStockDoc(post){
-  const d=await App.api.doc(docHead(),docLines(),post,D.id||null);
+  const head=docHead();
+  if(!D.id)head.request_id=D.requestId||(D.requestId=App.uuid());
+  const d=await App.api.doc(head,docLines(),post,D.id||null);
   D.id=d.id;D.num=d.num;
 }
 function docCheck(){

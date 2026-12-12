@@ -9,3 +9,5 @@ Run the shell with the existing Playwright fixture and an isolated PostgreSQL sc
 
 ## Risks / Trade-offs
 Stale clients may submit rounded amounts. Deploy server and versioned assets together. Gate rollout on local checks and CI. Restore the previous web release in case of regression and preserve transaction records.
+
+Use a UUID per new document in the interactive form. Preserve the receiving UUID with the local draft. Reject an already committed ID without updating lines. Preserve explicit XML quantities until review and reject fractional units and invalid payments before writing data.

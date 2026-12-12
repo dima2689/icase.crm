@@ -366,7 +366,7 @@ function reconcileNums(o1,o2,oSum){
   const rawP=o1?o1.val:0;
   const altCost=(rawP>0&&Math.abs(rawP-p)>=1)?Math.round(rawP*100)/100:0;
   if(!(s>0)&&p>0&&q>0)s=Math.round(p*q*100)/100;
-  return {cost:Math.max(0,Math.round(p*100)/100),qty:Math.max(1,Math.round(q)),sum:Math.max(0,Math.round(s*100)/100),altCost,noDec:!h1&&!hS};
+  return {cost:Math.max(0,Math.round(p*100)/100),qty:q,sum:Math.max(0,Math.round(s*100)/100),altCost,noDec:!h1&&!hS};
 }
 
 const UNIT_RE=/^(?:шт\.?|штук[аи]?|ед\.?|уп\.?|упак\.?|компл\.?|к-т|пар[аы]?|wr|wt|wт|шг|шr|щт|pcs\.?|pc\.?|ea\.?)$/i;
@@ -836,10 +836,10 @@ function parseXmlOrHtml(text){
   if(updGoods.length){
     const items=updGoods.map(g=>{
       const name=cleanProdName(g.getAttribute("НаимТов")||"");
-      const qty=Math.max(1,Math.round(num(g.getAttribute("КолТов"))||1));
+      const qty=num(g.getAttribute("КолТов")??1);
       const sumWithVat=num(g.getAttribute("СтТовУчНал"))||num(g.getAttribute("СтТовБезНДС"));
       const rawPrice=num(g.getAttribute("ЦенаТов"));
-      const cost=sumWithVat>0?Math.round((sumWithVat/qty)*100)/100:rawPrice;
+      const cost=sumWithVat>0&&qty>0?Math.round((sumWithVat/qty)*100)/100:rawPrice;
       const dop=g.getElementsByTagName("ДопСведТов")[0];
       const sku=sanitizeCode(dop&&(dop.getAttribute("КодТов")||dop.getAttribute("АртикулТов"))||"");
       return name?{name,sku,barcode:"",qty,cost,sum:sumWithVat||Math.round(qty*cost*100)/100}:null;
@@ -857,7 +857,7 @@ function parseXmlOrHtml(text){
     const gTag=(el,nm)=>{const x=el.getElementsByTagName(nm)[0];return x?x.textContent.trim():""};
     const items=goods.map(g=>{
       const name=cleanProdName(gTag(g,"Наименование"));
-      const qty=Math.max(1,Math.round(num(gTag(g,"Количество"))||1));
+      const qty=num(gTag(g,"Количество")||1);
       const cost=Math.max(0,num(gTag(g,"ЦенаЗаЕдиницу")||gTag(g,"Цена")));
       const sum=num(gTag(g,"Сумма"))||Math.round(qty*cost*100)/100;
       return name?{name,sku:sanitizeCode(gTag(g,"Артикул")),barcode:sanitizeCode(gTag(g,"Штрихкод")),qty,cost,sum}:null;
@@ -1181,8 +1181,8 @@ function buildReviewRow(it,idx){
     name:it.name,
     sku:sanitizeCode(it.sku),
     barcode:sanitizeCode(it.barcode),
-    qty:Math.max(1,Math.round(num(it.qty)||1)),
-    cost:Math.max(0,num(it.cost)),
+    qty:num(it.qty??1),
+    cost:num(it.cost),
     salePrice:salePrice||"",
     productId:matched?matched.id:"",
     brand:matched?matched.brand:inf.brand,
@@ -1357,8 +1357,8 @@ function drawModal(){
             </div>
             <div class="ocr-r-fields">
               <label class="mini">Кол-во, шт<input type="number" min="1" value="${r.qty}" data-ocr="${i}|qty"></label>
-              ${cost?`<label class="mini">Закупка, ₽<input type="number" min="0" value="${r.cost}" data-ocr="${i}|cost"></label>`:""}
-              ${price?`<label class="mini">Розница, ₽<input type="number" min="0" value="${esc(r.salePrice)}" placeholder="${ex&&num(ex.price)?num(ex.price):"авто"}" data-ocr="${i}|salePrice"></label>`:""}
+              ${cost?`<label class="mini">Закупка, ₽<input type="number" min="0" step="0.01" value="${r.cost}" data-ocr="${i}|cost"></label>`:""}
+              ${price?`<label class="mini">Розница, ₽<input type="number" min="0" step="0.01" value="${esc(r.salePrice)}" placeholder="${ex&&num(ex.price)?num(ex.price):"авто"}" data-ocr="${i}|salePrice"></label>`:""}
               ${cost?`<div class="mini ocr-r-sum"><span>Сумма</span><b class="num" data-ocr-sum="${i}">${money(num(r.qty)*num(r.cost))}</b></div>`:""}
               <span data-ocr-ser="${i}">${!ex
                 ?`<label class="ocr-ser-chk" title="Требовать сканирование IMEI / серийного номера при приёмке"><input type="checkbox" data-ocr="${i}|trackSerial" ${r.trackSerial?"checked":""}><span>По IMEI/SN</span></label>`
@@ -1458,11 +1458,11 @@ function bindModalEvents(){
         const card=el.closest("[data-ocr-row]");
         if(card&&field==="on")card.classList.toggle("off",!row.on);
       }else if(field==="qty"){
-        row.qty=Math.max(1,Math.round(num(el.value)||1));
+        row.qty=el.valueAsNumber;
       }else if(field==="cost"){
-        row.cost=Math.max(0,num(el.value));
+        row.cost=el.valueAsNumber;
       }else if(field==="salePrice"){
-        row.salePrice=el.value===""?"":Math.max(0,num(el.value));
+        row.salePrice=el.value===""&&!el.validity.badInput?"":el.valueAsNumber;
       }else if(field==="name"){
         row.name=el.value;
       }
@@ -1533,6 +1533,10 @@ ACT.ocrApplyGo=async(_,btn)=>{
   const selected=STATE.rows.filter(r=>r.on&&String(r.name||"").trim());
   if(!selected.length)return App.toast("Отметьте хотя бы одну позицию с названием");
 
+  if(selected.some(r=>!Number.isSafeInteger(r.qty)||r.qty<1))
+    return App.toast("Укажите целое положительное количество для каждой позиции");
+  if(selected.some(r=>!App.isAmount(r.cost)||(r.salePrice!==""&&!App.isAmount(r.salePrice))))
+    return App.toast("Проверьте закупочные и розничные цены до копейки");
   btn.disabled=true;btn.textContent="Заполняем приёмку…";
   try{
     let supId=STATE.supplierId||"";
@@ -1627,10 +1631,10 @@ ACT.ocrApplyGo=async(_,btn)=>{
     const canCost=App.can("cost");
     const readyLines=selected.map((r,i)=>({
       productId:resolvedProd[i].id,
-      qty:Math.max(1,Math.round(num(r.qty)||1)),
+      qty:r.qty,
       cost:canCost?num(r.cost):0,
-      price:num(r.salePrice)>0?String(Math.round(num(r.salePrice))):"",
-      invQty:Math.max(1,Math.round(num(r.qty)||1))
+      price:num(r.salePrice)>0?String(r.salePrice):"",
+      invQty:r.qty
     }));
 
     if(App.rcvApplyInvoice){

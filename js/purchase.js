@@ -51,7 +51,7 @@ function draw(){
       ${F.lines.map((l,i)=>{const p=App.byId("products",l.productId)||{};const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];
         return `<tr><td>${esc(p.name||"—")}${o&&cost&&App.moneyDiff(o.price,l.cost)!==0?`<small class="muted"> · в прайсе ${money(o.price)}</small>`:""}</td><td class="n">${App.qtyTotal(p)}</td>
         <td class="n"><input class="poq" data-i="${i}" data-k="qty" type="number" inputmode="numeric" min="1" value="${l.qty}" aria-label="Количество"></td>
-        ${cost?`<td class="n"><input class="poq" data-i="${i}" data-k="cost" type="number" inputmode="decimal" value="${l.cost}" aria-label="Цена"></td><td class="n">${money(num(l.qty)*num(l.cost))}</td>`:""}
+        ${cost?`<td class="n"><input class="poq" data-i="${i}" data-k="cost" type="number" inputmode="decimal" value="${l.cost}" aria-label="Цена"></td><td class="n" data-po-line="${i}">${money(num(l.qty)*num(l.cost))}</td>`:""}
         <td><button class="btn sm ghost" data-act="poDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`}).join("")||`<tr><td colspan="6" class="muted">Добавьте товары поиском выше</td></tr>`}
     </tbody></table></div>
     ${cost&&F.lines.length?`<div class="total"><span>Итого</span><b id="poTotal">${money(tot)}</b></div>`:""}
@@ -60,6 +60,8 @@ function draw(){
   App.productPicker("poQ","poBox",{showCost:cost,onPick:p=>{const ex=F.lines.find(l=>l.productId===p.id);if(ex)ex.qty=num(ex.qty)+1;else{const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];F.lines.push({productId:p.id,qty:1,cost:o?o.price:num(p.cost)})}keep();draw();setTimeout(()=>{const q=$("#poQ");if(q)q.focus()},0)}});
   document.querySelectorAll(".poq").forEach(el=>el.addEventListener("input",()=>{
     F.lines[+el.dataset.i][el.dataset.k]=el.value===""?null:el.valueAsNumber;
+    const row=F.lines[+el.dataset.i],sum=$('[data-po-line="'+el.dataset.i+'"]');
+    if(sum)sum.textContent=money(num(row.qty)*num(row.cost));
     if($("#poTotal"))$("#poTotal").textContent=money(App.poSum(F));
   }));
   const sp=$("#poSup");if(sp)sp.addEventListener("change",()=>{keep();draw()});
@@ -72,7 +74,8 @@ ACT.poSave=(st,btn)=>run(btn,async()=>{keep();
     throw new Error("Проверьте целое количество и цену каждой позиции");
   const row={supplier_id:F.supplierId,wh_id:F.whId||null,expected_date:F.expectedDate||null,note:F.note||null,status:st};
   const lines=F.lines.map(l=>({product_id:l.productId,qty:l.qty,cost:l.cost}));
-  await App.api.rpc("save_purchase_order",{p_id:F.id,p_head:row,p_lines:lines});
+  if(!F.id)row.request_id=F.requestId||(F.requestId=App.uuid());
+  const id=await App.api.rpc("save_purchase_order",{p_id:F.id,p_head:row,p_lines:lines});
   await App.reload(["porders"]);App.toast(st==="sent"?"Заказ отправлен — распечатайте или скопируйте его для поставщика":"Черновик сохранён");
   App.ui.supTab="po";App.closeModal();if(App.ui.view!=="suppliers")location.hash="suppliers";else App.render();
   if(st==="sent")view(App.byId("porders",id));
