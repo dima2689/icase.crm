@@ -377,22 +377,27 @@ function openingPos(){return !location.hash||location.hash==="#pos"}
 function openingRegister(){
   return (App.ws==="pos"&&openingPos())||(App.ws==="crm"&&location.hash==="#pos"&&App.can("sale"));
 }
-async function requestPosRead(name,args,signal){
+async function requestPosRead(name,args,signal,timeout=6000){
   if(signal?.aborted)return {cancelled:true};
   const controller=new AbortController();
   let settle;
   const stopped=new Promise(resolve=>{settle=resolve});
   const stop=result=>{settle(result);controller.abort()};
   const cancel=()=>stop({cancelled:true});
-  const deadline=setTimeout(()=>stop({timedOut:true}),6000);
+  const deadline=setTimeout(()=>stop({timedOut:true}),timeout);
   signal?.addEventListener("abort",cancel,{once:true});
   try{return await Promise.race([sb.rpc(name,args).abortSignal(controller.signal),stopped])}
   finally{clearTimeout(deadline);signal?.removeEventListener("abort",cancel)}
 }
-async function readPosRpc(name,args,signal){
-  let response=await requestPosRead(name,args,signal);
+async function readPosRpc(name,args,{signal,openingOperator}={}){
+  // A connected Wi-Fi interface can still have no route to the server.
+  // Only the initial context lookup can defer its retry to offline reconciliation.
+  const prepared=openingOperator&&navigator.serviceWorker?.controller;
+  let response=await requestPosRead(name,args,signal,prepared?2400:6000);
   if(response.timedOut||response.status===0||[502,503,504].includes(response.status)){
-    response=await requestPosRead(name,args,signal);
+    if(!prepared||!await App.posCache?.hasShift(openingOperator)){
+      response=await requestPosRead(name,args,signal);
+    }
   }
   const {data,error,timedOut,cancelled}=response;
   if(cancelled)return null;
@@ -406,7 +411,7 @@ let lastOpeningLookup;
 App.lookupPosProducts=async(text,signal)=>{
   const point=App.point();
   if(!point)return null;
-  const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},signal);
+  const rows=await readPosRpc("pos_opening_search",{p_query:text,p_point:point.id},{signal});
   if(!signal.aborted&&App.posOpeningLookup&&Array.isArray(rows))lastOpeningLookup={text,rows};
   return rows;
 };
@@ -617,7 +622,7 @@ App.enter = async function(user){
   const cashierHome=App.posWorkspaceRequested?.()&&openingPos();
   App.showApp();App.banner(cashierHome?"Проверяем доступ и точку кассы…":"Загружаем данные…");
   if(cashierHome)App.preloadCheckout?.();
-  const context=cashierHome?await readPosRpc("pos_startup_context"):null;
+  const context=cashierHome?await readPosRpc("pos_startup_context",undefined,{openingOperator:user.id}):null;
   const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){

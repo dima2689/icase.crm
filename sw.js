@@ -1,10 +1,52 @@
 /* iCase CRM · service worker: оболочка приложения открывается без сети; запросы к базе остаются сетевыми */
-const VER="icase-v73";
-const SHELL=["./", "index.html", "styles.css?v=70", "manifest.webmanifest", "manifest-pos.webmanifest", "manifest-service.webmanifest", "icons/pos-192.png", "icons/service-192.png", "icons/icon-192.png", "icons/apple-touch-icon.png", "icons/logo.svg", "js/vendor/supabase.js", "js/config.js", "js/core.js?v=72", "js/brand.js?v=60", "js/db.js?v=72", "js/ui.js?v=71", "js/workspace.js?v=71", "js/pos-cache.js?v=67", "js/app.js?v=68", "js/serial.js?v=67", "js/offline-pos.js?v=67", "js/pos-cart.js?v=67", "js/vendor/qrcode.js", "js/vendor/jsbarcode.min.js", "js/print.js?v=60", "js/pos-pin.js?v=65", "js/pos.js?v=71", "js/till.js?v=69", "js/stock.js?v=72", "js/market-prices.js?v=60", "js/receive.js?v=72", "js/invoice-ocr.js?v=72", "js/clients.js?v=72", "js/reports.js?v=72", "js/moysklad.js?v=60", "js/settings.js?v=60", "js/site.js?v=72", "js/suppliers.js?v=60", "js/printui.js?v=60", "js/finance.js?v=72", "js/finlinks.js?v=60", "js/analytics.js?v=60", "js/repairs.js?v=73", "js/purchase.js?v=72", "js/payroll.js?v=60", "js/docs.js?v=60", "js/links.js?v=60", "js/stage4.js?v=72", "js/evotor.js?v=60", "js/imei.js?v=60", "js/validate.js?v=72", "js/approval.js?v=60", "js/preorder.js?v=72", "js/repair2.js?v=60", "js/workspace-views.js?v=69", "js/help.js?v=69", "js/mobile.js?v=60"];
+const VER="icase-v74";
+const SHELL=["./", "index.html", "styles.css?v=70", "manifest.webmanifest", "manifest-pos.webmanifest", "manifest-service.webmanifest", "icons/pos-192.png", "icons/service-192.png", "icons/icon-192.png", "icons/apple-touch-icon.png", "icons/logo.svg", "js/vendor/supabase.js", "js/config.js", "js/core.js?v=72", "js/brand.js?v=60", "js/db.js?v=74", "js/ui.js?v=71", "js/workspace.js?v=71", "js/pos-cache.js?v=74", "js/app.js?v=68", "js/serial.js?v=67", "js/offline-pos.js?v=67", "js/pos-cart.js?v=67", "js/vendor/qrcode.js", "js/vendor/jsbarcode.min.js", "js/print.js?v=60", "js/pos-pin.js?v=65", "js/pos.js?v=71", "js/till.js?v=69", "js/stock.js?v=72", "js/market-prices.js?v=60", "js/receive.js?v=72", "js/invoice-ocr.js?v=72", "js/clients.js?v=72", "js/reports.js?v=72", "js/moysklad.js?v=60", "js/settings.js?v=60", "js/site.js?v=72", "js/suppliers.js?v=60", "js/printui.js?v=60", "js/finance.js?v=72", "js/finlinks.js?v=60", "js/analytics.js?v=60", "js/repairs.js?v=73", "js/purchase.js?v=72", "js/payroll.js?v=60", "js/docs.js?v=60", "js/links.js?v=60", "js/stage4.js?v=72", "js/evotor.js?v=60", "js/imei.js?v=60", "js/validate.js?v=72", "js/approval.js?v=60", "js/preorder.js?v=72", "js/repair2.js?v=60", "js/workspace-views.js?v=69", "js/help.js?v=69", "js/mobile.js?v=60"];
 const VERSIONED=new Set([]);
-self.addEventListener("install",e=>{e.waitUntil(caches.open(VER).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
-self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==VER).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+const configPath=SHELL.find(path=>path.split("?")[0]==="js/config.js");
+const appRoot=new URL("./",self.location.href).pathname;
 const isScriptOrStyle=response=>response?.ok&&/javascript|text\/css/i.test(response.headers.get("Content-Type")||"");
+
+// HTML and configuration block parsing before the register can check its local shift.
+// A successful fetch only guarantees headers. Check the complete body before using it.
+async function completeShell(response,html){
+  if(!response?.ok||response.redirected)return false;
+  const type=response.headers.get("Content-Type")||"";
+  const expected=html?/text\/html/i:/javascript/i;
+  if(!expected.test(type))return false;
+  const body=await response.clone().text();
+  return html?body.includes("js/config.js")&&body.includes("</html>"):
+    body.includes("window.ICASE_CONFIG")&&body.includes("supabaseUrl")&&body.includes("supabaseKey")&&/}\s*;?\s*$/.test(body);
+}
+async function installShell(){
+  const cache=await caches.open(VER);
+  await cache.addAll(SHELL);
+  const assets=await Promise.all([...VERSIONED].map(path=>cache.match(path)));
+  if(!assets.every(isScriptOrStyle)||
+     !await completeShell(await cache.match("index.html"),true)||
+     !await completeShell(await cache.match(configPath),false)){
+    throw new Error("Получена неполная версия приложения");
+  }
+  await self.skipWaiting();
+}
+self.addEventListener("install",e=>e.waitUntil(installShell()));
+self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==VER).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+async function loadShell(request,html){
+  // Use only the installed pair. Never overwrite it with a partial or newer navigation.
+  const saved=await caches.match(html?"index.html":request,{cacheName:VER}).catch(()=>null);
+  if(!saved)return fetch(request);
+  if(self.navigator.onLine===false)return saved;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),1500);
+  try{
+    const response=await fetch(request,{signal:controller.signal});
+    if(response.status===401||response.status===403)return response;
+    return await completeShell(response,html)?response:saved;
+  }catch{
+    return saved;
+  }finally{
+    clearTimeout(timer);
+  }
+}
 async function versionedAsset(request){
   const cache=await caches.open(VER).catch(()=>null);
   const hit=cache&&await cache.match(request).catch(()=>null);
@@ -16,8 +58,15 @@ async function versionedAsset(request){
 self.addEventListener("fetch",e=>{const r=e.request;if(r.method!=="GET")return;const u=new URL(r.url);
   /* шрифты — из кэша */
   if(u.host==="fonts.googleapis.com"||u.host==="fonts.gstatic.com"){e.respondWith(caches.open(VER).then(c=>c.match(r).then(hit=>hit||fetch(r).then(res=>{if(res.ok||res.type==="opaque")c.put(r,res.clone());return res}))));return}
-  if(u.origin!==self.location.origin)return; /* Supabase и прочее — только сеть */
-  if(VERSIONED.has(u.pathname.slice(1)+u.search)){e.respondWith(versionedAsset(r));return}
+  if(u.origin!==self.location.origin||!u.pathname.startsWith(appRoot))return; /* Supabase и прочее — только сеть */
+  const path=u.pathname.slice(appRoot.length);
+  if(r.mode==="navigate"&&(path===""||path==="index.html")){
+    e.respondWith(loadShell(r,true));return;
+  }
+  if(path==="js/config.js"){
+    e.respondWith(loadShell(r,false));return;
+  }
+  if(VERSIONED.has(path+u.search)){e.respondWith(versionedAsset(r));return}
   const versioned=u.searchParams.has("v")&&/\.(?:js|css)$/.test(u.pathname);
   /* свои файлы: сначала сеть (всегда свежая версия), без сети — кэш */
   e.respondWith(fetch(r).then(res=>{if(res.ok&&(!versioned||isScriptOrStyle(res))){const cp=res.clone();caches.open(VER).then(c=>c.put(r,cp))}return res})

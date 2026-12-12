@@ -18,3 +18,9 @@
 - [x] 4.2 Enroll and rate-limit a local six-digit verifier under an online operator.
 - [x] 4.3 Restrict offline access by shift, time and account. Reauthorize before replay.
 - [x] 4.4 Verify expiry, retry lockout, payment, reconnect, current session and login regressions.
+
+## 5. Offline boot resilience
+- [x] 5.1 Trace the pre-boot timeout and measure prepared register restarts on mobile and desktop.
+- [x] 5.2 Reproduce unresponsive and failed shell requests in a browser test before the fix.
+- [x] 5.3 Make the saved shell available without waiting for a failed connection. Preserve online updates and server authorization.
+- [ ] 5.4 Verify restarts, payment readiness, credentials, queue replay, cache upgrade, repository gates and release.

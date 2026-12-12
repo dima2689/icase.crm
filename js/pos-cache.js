@@ -136,6 +136,7 @@ async function activate(snapshot){
 }
 navigator.serviceWorker?.addEventListener("controllerchange",showState);
 App.posCache={start,changed,restore,forget,database:open,
+  hasShift:operator=>access("get").then(s=>usable(s)&&s.operator===operator).catch(()=>false),
   authorize:()=>{verifiedAt=Date.now();return save()},
   invalidate:()=>store(null),
   included:id=>App.restoredPos&&represented.has(id),
