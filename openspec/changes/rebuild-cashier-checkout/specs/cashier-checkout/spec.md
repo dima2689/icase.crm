@@ -36,6 +36,15 @@ The CRM SHALL show a single responsive register for authorized users in the navi
 #### Scenario: CRM tab restarted offline
 - **WHEN** a cashier reopens the CRM register tab offline with an eligible saved shift
 - **THEN** the same cashier screen is restored with only authorized offline operations and queued sales survive reconnect
+- **AND** successful reauthorization restores the explicit or saved CRM workspace
+
+#### Scenario: Online access revoked
+- **WHEN** the server denies staff access or requires a password change
+- **THEN** a subsequent offline restart cannot reopen the previous shift even with a cached session
+
+#### Scenario: Short landscape window
+- **WHEN** a cashier rotates a phone to landscape
+- **THEN** products and receipt actions remain reachable by scrolling
 
 #### Scenario: Touch and desktop sale
 - **WHEN** the cashier browses categories, tiles, favorites or all items and selects an item

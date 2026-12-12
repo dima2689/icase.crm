@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("disabledStaff"))data.staff.is_active=false;
   if(params.has("serialized"))data.products[0].track_serial=true;
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
@@ -287,6 +288,44 @@ async def check_restart(playwright, origin):
             await page.locator("#posQ").fill("100101")
             await expect(page.locator("#posPick")).to_contain_text(f"в наличии: {qty} шт")
 
+        direct = url
+        url = direct.replace("ws=pos","ws=crm")
+        context, page = await boot(False)
+        try:
+            await lookup(page, 2)
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
+            await page.goto(url.replace("#pos", "&disabledStaff#pos"),wait_until="commit")
+            await expect(page.locator("#login")).to_contain_text("Доступ отключён")
+        finally:
+            await context.close()
+
+        context, page = await boot(True)
+        try:
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой открытой смены", timeout=5000)
+            await expect(page.locator("#posQ")).to_have_count(0)
+        finally:
+            await context.close()
+
+        context, page = await boot(False)
+        try:
+            await lookup(page, 2)
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+        finally:
+            await context.close()
+
+        for url in (direct.replace("ws=pos&",""), direct.replace("ws=pos","ws=crm")):
+            context, page = await boot(True)
+            try:
+                await lookup(page, 2)
+                assert await page.evaluate("App.restoredPos && !App.can('settings')")
+                await context.set_offline(False)
+                await page.wait_for_function("!App.restoredPos && App.posStartup === null")
+                assert await page.evaluate("App.ws === 'crm' && App.navAllowed('settings')")
+                await expect(page.locator(".till")).to_be_visible()
+            finally:
+                await context.close()
+
+        url = direct
         context, page = await boot(False)
         try:
             await lookup(page, 2)
@@ -755,11 +794,23 @@ async def check_till(browser, origin):
         await expect(page.locator(".till")).to_be_visible()
         await expect(page.locator(".pos-checkout-standard,[data-act=tLayout]")).to_have_count(0)
         await page.locator('[data-act=tMode][data-id=all]').click()
-        await page.locator("#plist [data-act=posAdd]").first.click()
+        if width < 961:
+            for landscape in [(640,360),(810,390)]:
+                await page.set_viewport_size({"width":landscape[0],"height":landscape[1]})
+                assert await page.locator("#plist").evaluate("el => el.clientHeight >= 100")
+                await page.locator(".t-mobile-total").scroll_into_view_if_needed()
+                await expect(page.locator(".t-mobile-total")).to_be_in_viewport(ratio=0.95)
+            await page.locator("#plist [data-act=posAdd]").first.click()
+            await page.locator(".t-mobile-total").click()
+            await page.locator("#tPay").scroll_into_view_if_needed()
+            await expect(page.locator("#tPay")).to_be_in_viewport(ratio=0.95)
+            await page.set_viewport_size({"width":width,"height":850})
+        else:
+            await page.locator("#plist [data-act=posAdd]").first.click()
         await page.locator(nav+" a[href='#repairs']").click()
         await expect(page.locator(".till")).to_have_count(0)
         await page.locator(nav+" a[href='#pos']").click()
-        if width < 961:
+        if width < 961 and await page.locator("#pos-step-cart").is_visible():
             await page.locator("#pos-step-cart").click()
         await expect(page.locator("#posTotal")).to_contain_text("500")
         await page.locator("#tPay").click()

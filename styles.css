@@ -3846,3 +3846,10 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
  .till .t-icon{width:36px}
  .till .t-product b{font-size:13px}
 }
+/* В низком окне оставляем место для товаров и прокручиваем панель до итоговой кнопки. */
+@media(max-height:560px){
+ .till>section{overflow-y:auto}
+ .till .t-results,.till .clist{min-height:clamp(136px,44dvh,240px);overscroll-behavior-y:auto}
+ .till #pos-panel-pay{max-height:none;overflow:visible}
+ .till .t-mobile-total{flex-shrink:0}
+}
