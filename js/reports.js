@@ -67,8 +67,8 @@ VIEWS.reports={
       ${whVal.map(([n,c,p])=>`<tr><td>${esc(n)}</td>${cost?`<td class="n num">${money(c)}</td>`:""}<td class="n num">${money(p)}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">Нет складов</td></tr>'}</tbody></table></div></section>
     </div>
     <div class="grid g2">
-      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill num ${Math.abs(shortage)>=1?"bad":"ok"}">расхождения ${money(shortage)}</span></div><div class="list-mini">
-      ${App.sortDesc(shifts,"closedAt").slice(0,8).map(s=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.openedAt)}<small>${esc(App.nameOf(s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill num ${Math.abs(num(s.diff))<1?"ok":"bad"}">${money(s.diff)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
+      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill num ${App.kopeks(shortage)!==0?"bad":"ok"}">расхождения ${money(shortage)}</span></div><div class="list-mini">
+      ${App.sortDesc(shifts,"closedAt").slice(0,8).map(s=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.openedAt)}<small>${esc(App.nameOf(s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill num ${App.kopeks(s.diff)===0?"ok":"bad"}">${money(s.diff)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
       <section class="card"><div class="card-h"><h2>Инвентаризации</h2></div><div class="list-mini">
       ${inv.map(d=>{const diff=(d.lines||[]).reduce((a,l)=>a+(num(l.counted)-num(l.expected))*num(l.cost),0);return `<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(d.num)} · ${esc(App.whName(d.whTo))}<small>${App.dt(d.postedAt)} · ${(d.lines||[]).length} ${App.nw((d.lines||[]).length,"позиция","позиции","позиций")}</small></span>${cost?`<span class="pill num ${diff<0?"bad":"ok"}">${money(diff)}</span>`:""}</button>`}).join("")||'<div class="empty sm">Не проводились</div>'}</div></section>
     </div>`;

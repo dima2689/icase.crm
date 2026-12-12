@@ -222,18 +222,18 @@ function readiness(){
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
   if(needSerial.length)issues.push(`Не отсканирован IMEI / S/N у ${needSerial.length} поз.`);
-  const badQty=R.lines.filter(l=>!isSer(l)&&num(l.qty)<1);
-  if(badQty.length)issues.push(`Нулевое количество у ${badQty.length} поз.`);
+  const badQty=R.lines.filter(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1));
+  if(badQty.length)issues.push(`Неверное количество у ${badQty.length} поз.`);
   if(canPay()&&R.payMode!=="debt"){
     if(R.pays.some(p=>num(p.amt)>0&&!p.acc))issues.push("Выберите счёт оплаты");
-    if(paidSum()>grand()+0.5)issues.push("Сумма оплаты превышает сумму прихода");
+    if(App.kopeks(paidSum())>App.kopeks(grand()))issues.push("Сумма оплаты превышает сумму прихода");
   }
   if(App.can("cost")){
     const noCost=R.lines.filter(l=>!(num(l.cost)>0)).length;
     if(noCost)warns.push(`Без цены закупки: ${noCost} поз.`);
     if(R.invTotal!==""&&R.invTotal!=null){
-      const d=Math.round(goodsSum()-num(R.invTotal));
-      if(Math.abs(d)>=1)warns.push(`Расхождение с суммой накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
+      const d=App.moneyDiff(goodsSum(),R.invTotal);
+      if(d!==0)warns.push(`Расхождение с суммой накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
     }
   }
   const noPrice=R.lines.filter(l=>{const p=P(l.productId);return p&&!p.trackSerial&&!(num(l.price)||num(p.price))}).length;
@@ -633,8 +633,8 @@ function payHtml(){
       :'<p class="muted">Нет активных счетов — создайте их в «Финансы → Счета и статьи».</p>'):""}
     ${mode==="split"?`
       ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="number" min="0" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
-      <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0.5?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
-      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<-0.5?"badc":""}">${left<-0.5?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
+      <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
+      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<0?"badc":""}">${left<0?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
     `:""}
   </div>`;
 }
@@ -660,11 +660,11 @@ function loadDrafts(force){
 function diffHtml(tc){
   if(R.invTotal===""||R.invTotal==null)return "";
   const invT=num(R.invTotal);
-  const d=Math.round(tc-invT);
-  if(Math.abs(d)<1)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
+  const d=App.moneyDiff(tc,invT);
+  if(d===0)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
   const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*num(l.cost),0);
   const unscanned=R.lines.reduce((x,l)=>x+(isSer(l)?Math.max(0,num(l.invQty||l.poQty)-lineQty(l)):0),0);
-  if(unscanned>0&&Math.abs(Math.round(planned-invT))<1){
+  if(unscanned>0&&App.moneyDiff(planned,invT)===0){
     return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) ✓ — отсканируйте коды ещё для ${unscanned} устр.</p>`;
   }
   return `<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`;
@@ -1144,8 +1144,8 @@ function totals(){
   set("rcvPd",money(pd));
   const db=$("#rcvDebt");
   if(db){
-    db.textContent=R.payMode==="debt"?money(Math.max(0,tot)):left<-0.5?"переплата "+money(-left):money(Math.max(0,left));
-    db.className="num "+(left<-0.5&&R.payMode!=="debt"?"badc":"");
+    db.textContent=R.payMode==="debt"?money(Math.max(0,tot)):left<0?"переплата "+money(-left):money(Math.max(0,left));
+    db.className="num "+(left<0&&R.payMode!=="debt"?"badc":"");
   }
   const d=$("#rcvDiff");if(d)d.innerHTML=diffHtml(tc);
 }
@@ -1224,16 +1224,7 @@ async function saveDoc(forPost){
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
   });
-  let doc=null,created=false;
-  if(R.draftId){
-    try{await App.api.update("stock_docs",R.draftId,head);doc={id:R.draftId,num:R.draftNum}}
-    catch(e){R.draftId="";R.draftNum=""}
-  }
-  if(doc)await App.api.remove("stock_doc_lines",doc.id,"doc_id");
-  else{doc=await App.api.insert("stock_docs",head);created=true}
-  try{await App.api.insertMany("stock_doc_lines",lines.map(l=>Object.assign({doc_id:doc.id},l)))}
-  catch(e){if(created)try{await App.api.remove("stock_docs",doc.id)}catch(x){}throw e}
-  return {id:doc.id,num:doc.num,created};
+  return App.api.doc(head,lines,forPost,R.draftId||null);
 }
 
 ACT.rcvDraft=async(_,btn)=>{
@@ -1282,12 +1273,12 @@ ACT.rcvPost=async(_,btn)=>{
   for(const l of R.lines){
     const p=P(l.productId);
     if(p.trackSerial&&!(l.units||[]).length)return App.toast("Отсканируйте "+App.codeName(p)+" для «"+p.name+"»");
-    if(!p.trackSerial&&num(l.qty)<1)return App.toast("Укажите количество для «"+p.name+"»");
+    if(!p.trackSerial&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1))return App.toast("Укажите целое количество для «"+p.name+"»");
   }
   if(canPay()&&R.payMode!=="debt"){
     if(R.payMode==="full")syncFullPay();
     if(R.pays.some(p=>num(p.amt)>0&&!p.acc))return App.toast("Выберите счёт оплаты поставщику");
-    if(paidSum()>grand()+0.5)return App.toast("Сумма оплаты больше суммы прихода на "+money(paidSum()-grand()));
+    if(App.kopeks(paidSum())>App.kopeks(grand()))return App.toast("Сумма оплаты больше суммы прихода на "+money(paidSum()-grand()));
   }
   {
     const w=[];
@@ -1296,8 +1287,8 @@ ACT.rcvPost=async(_,btn)=>{
     if(noCost)w.push("без закупки: "+noCost);
     if(noPrice)w.push("без цены продажи: "+noPrice);
     if(App.can("cost")&&R.invTotal!==""&&R.invTotal!=null){
-      const d=Math.round(goodsSum()-num(R.invTotal));
-      if(Math.abs(d)>=1)w.push("расхождение с накладной на "+money(Math.abs(d)));
+      const d=App.moneyDiff(goodsSum(),R.invTotal);
+      if(d!==0)w.push("расхождение с накладной на "+money(Math.abs(d)));
     }
     if(w.length&&!btn.dataset.sure){
       App.toast("Проверьте: "+w.join(", ")+". Нажмите ещё раз, чтобы провести как есть");
@@ -1306,18 +1297,8 @@ ACT.rcvPost=async(_,btn)=>{
     }
   }
   if(btn.disabled)return;btn.disabled=true;btn.textContent="Проводим…";
-  let doc=null;const hadDraft=!!R.draftId;
   try{
-    if(App.can("price")){
-      for(const l of R.lines){
-        const p=P(l.productId);
-        if(l.price!==""&&l.price!=null&&num(l.price)!==num(p.price)&&(!p.trackSerial||isNewC(p.condition))){
-          await App.api.update("products",p.id,{price:num(l.price)});
-        }
-      }
-    }
-    doc=await saveDoc(true);
-    await App.api.rpc("post_doc",{p_doc:doc.id},["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts"]);
+    const doc=await saveDoc(true);
     const codes=new Set(R.lines.flatMap(l=>(l.units||[]).map(u=>String(codeOf(u)).toLowerCase())));
     last={
       id:doc.id,num:doc.num,wh:R.wh,qty:R.lines.reduce((a,l)=>a+lineQty(l),0),
@@ -1331,8 +1312,6 @@ ACT.rcvPost=async(_,btn)=>{
     await App.reload(["products","units","docs","porders","preorders","waitlist"]);
     loadDrafts(true);App.render();postDone();
   }catch(e){
-    if(doc&&doc.created&&!hadDraft)try{await App.api.remove("stock_docs",doc.id)}catch(x){}
-    else if(doc){R.draftId=doc.id;R.draftNum=doc.num;save()}
     btn.disabled=false;btn.textContent="Провести приёмку";
     App.toast(e.message||"Ошибка проведения приёмки");
   }

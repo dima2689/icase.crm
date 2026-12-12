@@ -711,11 +711,9 @@ App.api = {
     App.ensureLocal("customers",M.customers(d));return d.id;
   },
   /* складской документ: создать (черновик) с позициями и при необходимости провести */
-  doc:async(head,lines,post)=>{
-    const d=await q(sb.from("stock_docs").insert(snake(head)).select().single(),"stock_docs");
-    if(lines.length)await q(sb.from("stock_doc_lines").insert(lines.map(l=>snake(Object.assign({doc_id:d.id},l)))),"stock_doc_lines");
-    if(post)await q(sb.rpc("post_doc",{p_doc:d.id}),"post_doc");
-    App.refresh("stock_docs","stock","stock_movements","products","audit_log");return d;
+  doc:async(head,lines,post,id=null)=>{
+    const refresh=["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts","purchase_orders"];
+    return App.api.rpc("save_stock_document",{p_id:id,p_head:head,p_lines:lines,p_post:post},refresh);
   }
 };
 App.mapRow = M;

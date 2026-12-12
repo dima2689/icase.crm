@@ -89,7 +89,9 @@ ACT.mergeDlg=id=>{
 };
 ACT.mergeOk=async(arg,el)=>{
   const [from,to]=arg.split("|");if(!App.confirm2(el,"Подтвердите: нажмите ещё раз"))return;
-  try{await App.api.rpc("merge_customers",{p_from:from,p_to:to},["customers","sales","returns","audit_log"]);App.closeModal();App.toast("Клиенты объединены");ACT.openClient(to)}
+  try{await App.api.rpc("merge_customers",{p_from:from,p_to:to},["audit_log"]);
+    await App.reload(["customers","sales","returns","products","repairs","tasks","preorders","siteorders","siteinquiries","waitlist","debts","bonusops","deals"]);
+    App.closeModal();App.toast("Клиенты объединены");ACT.openClient(to)}
   catch(e){App.toast(e.message)}
 };
 })();

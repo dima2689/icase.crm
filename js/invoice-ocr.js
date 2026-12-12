@@ -1311,16 +1311,16 @@ function drawModal(){
     const sumQty=activeRows.reduce((s,r)=>s+num(r.qty),0);
     const sumCost=Math.round(activeRows.reduce((s,r)=>s+num(r.qty)*num(r.cost),0)*100)/100;
     const invT=cost?num(STATE.invTotal):0;
-    const diff=invT>0?Math.round(sumCost-invT):0;
+    const diff=invT>0?App.moneyDiff(sumCost,invT):0;
     const matchedCnt=activeRows.filter(r=>r.productId).length;
     const newCnt=activeRows.length-matchedCnt;
     const anyNewSerial=STATE.rows.some(r=>!r.productId&&r.trackSerial);
 
     html=App.head("Проверка распознанной накладной",`<span class="pill info">${esc(STATE.fileName)}</span>`)+`
-      <div class="ocr-summary-bar ${cost&&invT>0&&Math.abs(diff)>=1?"warn":"ok"}">
+      <div class="ocr-summary-bar ${cost&&invT>0&&diff!==0?"warn":"ok"}">
         <div>
           <b>Позиций: <span class="num" id="ocrSumCnt">${activeRows.length}</span> · Штук: <span class="num" id="ocrSumQty">${sumQty}</span>${cost?` · Сумма: <span class="num" id="ocrSumRub">${money(sumCost)}</span>`:""}</b>
-          <small id="ocrSumCheck">${cost&&invT>0?(Math.abs(diff)<1?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`):`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`}</small>
+          <small id="ocrSumCheck">${cost&&invT>0?(diff===0?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`):`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`}</small>
         </div>
         <div class="ocr-top-tools">
           ${STATE.previewUrl?`<button type="button" class="btn sm" data-act="ocrToggleImg">${STATE.showPreview?"Скрыть фото":"Фото оригинала"}</button>`:""}
@@ -1386,7 +1386,7 @@ function refreshReviewTotals(){
   const sumQty=active.reduce((s,r)=>s+num(r.qty),0);
   const sumCost=Math.round(active.reduce((s,r)=>s+num(r.qty)*num(r.cost),0)*100)/100;
   const invT=cost?num(STATE.invTotal):0;
-  const diff=invT>0?Math.round(sumCost-invT):0;
+  const diff=invT>0?App.moneyDiff(sumCost,invT):0;
   const matchedCnt=active.filter(r=>r.productId).length;
   const newCnt=active.length-matchedCnt;
   const set=(id,v)=>{const el=$("#"+id);if(el)el.textContent=v};
@@ -1397,10 +1397,10 @@ function refreshReviewTotals(){
   const chk=$("#ocrSumCheck"),bar=$(".ocr-summary-bar");
   if(chk){
     chk.textContent=cost&&invT>0
-      ?(Math.abs(diff)<1?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`)
+      ?(diff===0?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`)
       :`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`;
   }
-  if(bar)bar.className="ocr-summary-bar "+(cost&&invT>0&&Math.abs(diff)>=1?"warn":"ok");
+  if(bar)bar.className="ocr-summary-bar "+(cost&&invT>0&&diff!==0?"warn":"ok");
   const btn=$("#ocrApplyBtn");
   if(btn){btn.disabled=!active.length;btn.textContent=`Заполнить приёмку (${active.length} поз.)`}
 }

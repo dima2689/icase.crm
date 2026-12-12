@@ -1,0 +1,222 @@
+"""Exercise the CRM shell on local files with all external requests blocked."""
+import os
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+from cashier_checkout import ORIGIN, ROOT, fixture
+from startup_assets import MOCK_DB
+
+SAMPLE = """
+    apple_models:[{id:'model',name:'Тест',family:'iPhone',memories:['128'],colors:['Синий']}],
+    fin_accounts:[{id:'account',name:'Банк',kind:'bank',is_active:true}],
+    suppliers:[{id:'supplier',name:'Тестовый поставщик'}],
+    repairs:[{id:'repair',num:'Р-1',point_id:point,device:'Телефон',customer_id:'client',
+      estimate:100.35,created_at:new Date().toISOString(),problem:'Экран',status:'ready'}],
+    preorders:[{id:'pre',num:'ПЗ-1',point_id:point,product_id:'product',customer_id:'client',
+      price:100.35,created_at:new Date().toISOString(),status:'arrived'}],
+    site_orders:[{id:'web',num:'З-1',total:100.25,status:'confirmed',payment:'Карта',
+      items:[{name:'Кабель',product_id:'product',price:100.25,qty:1}],created_at:new Date().toISOString()}],
+    cash_ops:['Р-1','ПЗ-1'].map((ref,i)=>({id:i+1,ref,type:'prepay',amount:0.10,method:'card',
+      point_id:point,created_at:new Date().toISOString(),shift_id:'shift'})),
+"""
+ROLES = ['owner','manager','seller','master','storekeeper']
+
+
+def setup(browser, width, role, errors):
+    page=browser.new_page(viewport={'width':width,'height':860},has_touch=width<500,
+                          is_mobile=width<500,service_workers='block')
+    page.set_default_timeout(5000)
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    mock=MOCK_DB.replace("  const data={","  const data={"+SAMPLE).replace(
+        "role:params.has('seller')?'seller':'owner'",f"role:'{role}'")
+    def route(r):
+        url=urlsplit(r.request.url)
+        if r.request.method!='GET' or url.netloc!=urlsplit(ORIGIN).netloc:
+            return r.abort()
+        if url.path=='/':
+            return r.fulfill(body=(ROOT/'index.html').read_text(),content_type='text/html; charset=utf-8')
+        if url.path=='/js/vendor/supabase.js':
+            return r.fulfill(body=mock,content_type='application/javascript')
+        return fixture(r)
+    page.route('**/*',route)
+    page.goto(ORIGIN+'/?ws=crm&openShift#dashboard')
+    page.wait_for_function('window.App?.posStartup===null && App.me.role')
+    assert page.evaluate('App.me.role')==role
+    return page
+
+
+def navigation(page, role, width, errors):
+    result=page.evaluate("""async () => {
+      const views=App.NAV.map(n=>n[0]).filter(k=>k!=='pos'&&App.navAllowed(k));
+      const errors=[],tabs=new Set(),acts=new Set();
+      function check(view,label){
+        if(App.ui.view!==view||!document.querySelector('#main').innerText.trim())errors.push(label+' blank');
+        if(document.documentElement.scrollWidth>innerWidth+1)errors.push(label+' overflow');
+        for(const el of document.querySelectorAll('#main [data-act],#actions [data-act]')){
+          const act=el.dataset.act;
+          if(!act||el.disabled||!el.getClientRects().length)continue;
+          acts.add(act);
+          if(typeof App.ACT[act]!=='function')errors.push(label+' missing '+act);
+        }
+      }
+      for(const view of views){
+        try{
+          App.closeModal();
+          history.replaceState(null,'','#'+view);App.route();
+          check(view,view);
+          if(App.me.role!=='owner')continue;
+          const controls=[...document.querySelectorAll('[data-act$="Tab"][data-id]')]
+            .filter(e=>e.getClientRects().length).map(e=>[e.dataset.act,e.dataset.id]);
+          for(const [act,id] of controls){
+            const label=view+'/'+act+'/'+id;
+            if(tabs.has(label))continue;
+            tabs.add(label);
+            try{await App.ACT[act](id);check(view,label)}catch(e){errors.push(label+' '+e.message)}
+          }
+        }catch(e){errors.push(view+' '+e.message)}
+      }
+      return {views,tabs:tabs.size,acts:acts.size,errors:[...new Set(errors)]}
+    }""")
+    print(width,role,len(result['views']),result['tabs'],result['acts'],result['errors'],flush=True)
+    if role=='owner':
+        assert len(result['views'])>=19 and result['tabs']>=45
+        print(result['views'],flush=True)
+    errors.extend(result['errors'])
+
+
+def dialogs(page, errors):
+    actions='newRepair openRepair:repair repIssue:repair repPay:repair repCancel:repair repCheck:repair repMsg:repair rqNew:repair mpOpen openClient:client editClient:client mergeDlg:client waitNew:client openProduct:product prodReqDel:product pzNew pzOpen:pre pzEdit:pre pzPay:pre pzCancel:pre pzSell:pre taskNew taskEdit:task lostNew dealNew dealsList debtNew finOp:out finOp:in finOp:transfer accForm fcatForm finPlan rcvNewItem rcvSupNew exportDlg importDlg catalogNew modelForm catForm pointForm whForm svcForm supForm staffNew profile bonusHist:client openSO:web soNew soEdit:web soPay:web spImport bankImport showDups anBuy poNew'.split()
+    issues=page.evaluate('''async actions=>{
+      const issues=[];
+      for(const pair of actions){
+        const [act,id]=pair.split(':');
+        App.closeModal();
+        try{
+          await App.ACT[act](id||'');
+          const modal=document.querySelector('#modal');
+          if(document.querySelector('#scrim').hidden)issues.push(pair+' did not open');
+          if(modal.scrollWidth>modal.clientWidth+2)issues.push(pair+' overflow');
+          for(const e of modal.querySelectorAll('[data-act]')){
+            if(e.dataset.act&&!App.ACT[e.dataset.act])issues.push(pair+' missing '+e.dataset.act);
+          }
+        }catch(e){issues.push(pair+' '+e.message)}
+      }
+      App.closeModal();return issues;
+    }''',actions)
+    print('dialogs',len(actions),issues,flush=True)
+    errors.extend(issues)
+
+
+def payments(page, errors):
+    failures=page.evaluate("""async () => {
+      const {ACT,S}=App, issues=[], calls=[];
+      const eq=(value,want,label)=>{if(value!==want)issues.push(label+' '+String(value)+' expected '+String(want))};
+      const old=App.api;
+      App.api=new Proxy(old,{get:(_,key)=>async(name,p)=>{
+        calls.push([key,name,p]);throw new Error("Тестовая остановка записи");
+      }});
+      const el=id=>document.getElementById(id);
+      const input=(id,v)=>{
+        const e=el(id);e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}));
+      };
+      function open(act,id){App.closeModal();ACT[act](id)}
+      async function invoke(act,id){
+        const btn=document.querySelector('#modal [data-act="'+act+'"]');
+        calls.length=0;await ACT[act](id,btn);
+        await new Promise(resolve=>setTimeout(resolve,5));
+        return calls[0]?.[1]||null;
+      }
+      try{
+        for(const [act,id,fields,save,table] of [
+          ['editClient','client',{cName:'Новое имя'},'saveClient','customers'],
+          ['taskNew','',{tkT:'Контрольный звонок'},'taskSave','tasks'],
+          ['supForm','',{uName:'Тестовый поставщик 2'},'supSave','suppliers'],
+          ['catForm','',{kName:'Тестовая категория'},'catSave','categories'],
+          ['finOp','in',{foAmt:'100.25'},'finOpSave','fin_op_create_payee'],
+          ['debtNew','in',{dnCp:'Клиент',dnAmt:'100.25'},'debtCreate','debt_create']
+        ]){
+          App.closeModal();await ACT[act](id);
+          for(const [key,value] of Object.entries(fields))input(key,value);
+          eq(await invoke(save,id),table,act+' save');
+        }
+        App.closeModal();
+        const offers=App.offersFor;
+        App.offersFor=()=>[{supplierId:'supplier',price:15.25}];
+        calls.length=0;
+        try{await App.poFromNeeds([{p:S.products[0],need:2}])}catch(e){
+          if(e.message!=="Тестовая остановка записи")throw e;
+        }finally{App.offersFor=offers}
+        eq(calls[0]?.[1],'save_purchase_order','analytics draft single request');
+        S.finops=[{id:'instalment',amount:0.1,debtId:'debt'}];
+        eq(App.debtLeft({id:'debt',amount:11.3}),11.2,'remaining debt');
+        open('openProduct','product');
+        ACT.pSetCost('100.25');ACT.pSetPrice('125.75');
+        eq(el('pCost').value,'100.25','supplier cost');
+        eq(el('pPrice').value,'125.75','catalog price');
+        open('quickPrice','product');ACT.qpSetPrice('125.75');
+        eq(el('qpPrice').value,'125.75','quick price');
+        open('pzPay','pre');eq(el('ppAmt').value,'100.25','preorder balance');
+        open('pzCancel','pre');eq(el('pcR').value,'0.1','preorder cancellation');
+        open('repPay','repair');eq(el('rpAmt').value,'100.25','repair balance');
+        eq(document.querySelector('[data-act=repPayQ]:last-child').dataset.id,'100.25','repair shortcut');
+        for(const [act,id,field,summary,submit,rpc] of [
+          ['repIssue','repair','ri_','riDue','repIssueOk','repair_issue'],
+          ['pzSell','pre','ps_','psDue','pzSellGo','preorder_sell'],
+          ['soPay','web','sop_','soPayLeft','soPayOk','site_order_complete']]){
+          open(act,id);
+          for(const bad of ['100.24','100.26','100.249']){
+            input(field+'card',bad);
+            eq(el(summary).classList.contains('ok'),false,act+' indicator '+bad);
+            eq(await invoke(submit,id),null,act+' rejected '+bad);
+          }
+          input(field+'cash','10.1');input(field+'card','90.15');
+          eq(el(summary).classList.contains('ok'),true,act+' exact');
+          eq(await invoke(submit,id),rpc,act+' split');
+        }
+        open('repIssue','repair');
+        input('riFinal','0.10');input('riFinal','11.30');
+        ACT.riAll('card');eq(el('ri_card').value,'11.2','exact repair remainder');
+        open('soEdit','web');
+        const qty=document.querySelector('[data-so-k=qty]');
+        qty.value='1.5';qty.dispatchEvent(new Event('input',{bubbles:true}));
+        eq(await invoke('soSave',''),null,'fractional order quantity');
+        App.closeModal();
+        ACT.poNew(null,null,{supplierId:'supplier',whId:'wh',lines:[{productId:'product',qty:1.5,cost:100.25}]});
+        eq(await invoke('poSave','draft'),null,'fractional purchase quantity');
+        const orderQty=document.querySelector('#modal input[data-k=qty]');
+        orderQty.value='2';orderQty.dispatchEvent(new Event('input',{bubbles:true}));
+        eq(await invoke('poSave','draft'),'save_purchase_order','purchase single request');
+        App.closeModal();
+        history.replaceState(null,'','#receive');
+        App.rcvLoad({wh:'wh',supplierId:'supplier',lines:[{productId:'product',qty:1,cost:100.25}]});
+        App.rcvState().invTotal='100.26';App.route();
+        eq(document.querySelector('#main').textContent.includes('Расхождение с накладной'),true,'invoice off by one kopek');
+        App.rcvState().draftId='draft';
+        calls.length=0;
+        await ACT.rcvDraft('',document.createElement('button'));
+        eq(calls.length,1,'draft retry must not recreate document');
+        eq(calls[0]?.[0],'doc','draft save');
+      }finally{App.api=old;App.closeModal()}
+      return issues
+    }""")
+    print("settlement tests",failures,flush=True)
+    errors.extend(failures)
+
+
+def main():
+    errors=[]
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (390,1440):
+            for role in ROLES:
+                page=setup(browser,width,role,errors)
+                navigation(page,role,width,errors)
+                if role=='owner':
+                    dialogs(page,errors)
+                    payments(page,errors)
+                page.close()
+        browser.close()
+    assert not errors,errors
+
+
+if __name__=='__main__':
+    main()

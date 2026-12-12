@@ -709,12 +709,12 @@ function buildBulkPlan(products,cfg){
     let nextCost=num(p.cost);
     if(canCost&&cfg.costMode!=="keep"){
       if(cfg.costMode==="set"&&cfg.costVal!==""&&num(cfg.costVal)>=0){
-        const nc=Math.round(num(cfg.costVal));
-        if(nc!==Math.round(nextCost)){patch.cost=nc;nextCost=nc;}
+        const nc=App.kopeks(cfg.costVal)/100;
+        if(nc!==App.kopeks(nextCost)/100){patch.cost=nc;nextCost=nc;}
       }else if(cfg.costMode==="from_sup"){
         const sup=App.offersFor?App.offersFor(p).find(o=>num(o.price)>0):null;
-        if(sup&&Math.round(num(sup.price))!==Math.round(nextCost)){
-          patch.cost=Math.round(num(sup.price));nextCost=patch.cost;
+        if(sup&&App.kopeks(sup.price)/100!==App.kopeks(nextCost)/100){
+          patch.cost=App.kopeks(sup.price)/100;nextCost=patch.cost;
         }
       }
     }
@@ -1053,7 +1053,7 @@ ACT.quickPrice=(id,btn)=>{
 ACT.qpSetPrice=val=>{
   const el=document.getElementById("qpPrice");
   if(!el||el.disabled)return;
-  el.value=String(Math.round(num(val)));
+  el.value=String(App.kopeks(val)/100);
   el.dispatchEvent(new Event("input",{bubbles:true}));
 };
 ACT.quickPriceSave=async(id,btn)=>{
@@ -1355,7 +1355,7 @@ ACT.paQuickSet=async(arg,btn)=>{
   if(!App.can("price")||btn.disabled)return;
   const [pid,rawPrice]=String(arg||"").split("|");
   const p=App.byId("products",pid);
-  const nextPrice=Math.round(num(rawPrice));
+  const nextPrice=App.kopeks(rawPrice)/100;
   if(!p||!(nextPrice>0))return;
   const cost=num(p.cost);
   if(cost>0&&nextPrice<cost&&!App.can("belowCost")){
@@ -1633,7 +1633,7 @@ function renderProductPriceIntel(draft,showCost,canPrice){
       <div class="pintel-box">
         <span>Лучший поставщик</span>
         ${bestSup
-          ?`<div class="pintel-val"><b class="num">${money(bestSup.price)}</b>${canPrice&&Math.round(num(bestSup.price))!==Math.round(curCost)?`<button type="button" class="btn sm ghost" data-act="pSetCost" data-id="${Math.round(num(bestSup.price))}" title="Подставить в поле Закупка">← В закупку</button>`:""}</div>
+          ?`<div class="pintel-val"><b class="num">${money(bestSup.price)}</b>${canPrice&&App.kopeks(bestSup.price)/100!==App.kopeks(curCost)/100?`<button type="button" class="btn sm ghost" data-act="pSetCost" data-id="${App.kopeks(bestSup.price)/100}" title="Подставить в поле Закупка">← В закупку</button>`:""}</div>
             <small>${esc(supName)}${supOffers.length>1?` · ещё ${supOffers.length-1} предл.`:""}</small>`
           :`<span class="muted">Нет в прайсах</span><small class="muted">Загрузите прайс в «Поставщиках»</small>`}
       </div>`:""}
@@ -1661,14 +1661,14 @@ function renderProductPriceIntel(draft,showCost,canPrice){
 ACT.pSetPrice=val=>{
   const el=document.getElementById("pPrice");
   if(!el||el.disabled)return;
-  el.value=String(Math.round(num(val)));
+  el.value=String(App.kopeks(val)/100);
   el.dispatchEvent(new Event("input",{bubbles:true}));
   App.toast(`Подставлена цена ${money(val)} — нажмите «Сохранить»`);
 };
 ACT.pSetCost=val=>{
   const el=document.getElementById("pCost");
   if(!el||el.disabled)return;
-  el.value=String(Math.round(num(val)));
+  el.value=String(App.kopeks(val)/100);
   el.dispatchEvent(new Event("input",{bubbles:true}));
   App.toast(`Закупка обновлена: ${money(val)}`);
 };
@@ -2134,11 +2134,9 @@ function docLines(){return D.lines.map(l=>{const p=App.byId("products",l.product
   if(D.type==="inventory")return Object.assign({product_id:l.productId,expected:num(l.expected),counted:ser?(l.foundCodes||[]).length:(l.counted===""||l.counted==null?null:num(l.counted)),cost:num(l.cost)},extra);
   return Object.assign({product_id:l.productId,qty:ser?(D.type==="in"?(l.newUnits||[]).length:(l.unitIds||[]).length):num(l.qty),cost:num(l.cost)},extra)})}
 const cleanUnit=u=>{const o={};["imei","imei2","serial_no","condition","battery_health","price","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});return o};
-async function persistDraft(){
-  if(!D.id){const d=await App.api.doc(docHead(),docLines(),false);D.id=d.id;D.num=d.num;return}
-  await App.api.update("stock_docs",D.id,docHead());
-  await App.api.remove("stock_doc_lines",D.id,"doc_id");
-  await App.api.insertMany("stock_doc_lines",docLines().map(l=>Object.assign({doc_id:D.id},l)));
+async function saveStockDoc(post){
+  const d=await App.api.doc(docHead(),docLines(),post,D.id||null);
+  D.id=d.id;D.num=d.num;
 }
 function docCheck(){
   if(!D.lines.length)return "Добавьте хотя бы одну строку";
@@ -2146,22 +2144,21 @@ function docCheck(){
   for(let i=0;i<D.lines.length;i++){const l=D.lines[i],p=App.byId("products",l.productId),ser=p&&p.trackSerial;if(ser){
     if(D.type==="in"&&!(l.newUnits||[]).length)return "Отсканируйте "+App.codeName(p)+" для «"+p.name+"»";
     if(["transfer","writeoff","supret"].includes(D.type)&&!(l.unitIds||[]).length)return "Отметьте экземпляры ("+App.codeLbl(p)+") для «"+p.name+"»"}
-  else if(D.type==="inventory"){if(l.counted!==""&&l.counted!=null&&num(l.counted)<0){const el=document.getElementById("lc"+i);if(el)el.focus();return "Фактическое количество не может быть меньше нуля"}}else if(num(l.qty)<=0){const el=document.getElementById("lq"+i);if(el)el.focus();return "Количество должно быть больше нуля"}if(D.type==="in"&&num(l.cost)<0){const el=document.getElementById("lk"+i);if(el)el.focus();return "Закупка: не может быть меньше нуля"}}
+  else if(D.type==="inventory"){if(l.counted!==""&&l.counted!=null&&(!Number.isSafeInteger(num(l.counted))||num(l.counted)<0)){const el=document.getElementById("lc"+i);if(el)el.focus();return "Введите целое фактическое количество от нуля"}}else if(!Number.isSafeInteger(num(l.qty))||num(l.qty)<=0){const el=document.getElementById("lq"+i);if(el)el.focus();return "Введите целое количество больше нуля"}if(D.type==="in"&&num(l.cost)<0){const el=document.getElementById("lk"+i);if(el)el.focus();return "Закупка: не может быть меньше нуля"}}
   return "";
 }
 ACT.stockDocSave=async(_,btn)=>{
   const e=docCheck();if(e)return App.toast(e);if(btn.disabled)return;btn.disabled=true;
-  try{await persistDraft();App.toast("Черновик "+D.num+" сохранён");App.closeModal()}catch(x){btn.disabled=false;App.toast(x.message)}
+  try{await saveStockDoc(false);App.toast("Черновик "+D.num+" сохранён");App.closeModal()}catch(x){btn.disabled=false;App.toast(x.message)}
 };
 ACT.docPost=async(_,btn)=>{
   const e=docCheck();if(e)return App.toast(e);
   if(D.type==="inventory"&&D.lines.some(l=>{const p=App.byId("products",l.productId);return !(p&&p.trackSerial)&&(l.counted===""||l.counted==null)}))return App.toast("Не все строки посчитаны. Введите факт или нажмите «Непосчитанные = 0»");
   if(btn.disabled)return;btn.disabled=true;
   try{
-    await persistDraft();
-    await App.api.rpc("post_doc",{p_doc:D.id},["stock_docs","stock","stock_movements","products","audit_log","units"]);
+    await saveStockDoc(true);
     App.toast("Документ "+D.num+" проведён");App.closeModal();
-  }catch(x){btn.disabled=false;App.toast(x.message+(D.id?". Документ сохранён как черновик":""))}
+  }catch(x){btn.disabled=false;App.toast(x.message)}
 };
 ACT.docCancel=async(_,el)=>{
   if(!App.confirm2(el,"Откатить все движения? Нажмите ещё раз"))return;
