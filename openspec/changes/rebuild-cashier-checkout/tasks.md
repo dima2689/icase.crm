@@ -18,3 +18,9 @@
 - [x] 4.1 Reproduce the wait with the last script held in Chromium.
 - [x] 4.2 Separate checkout code and preserve startup, navigation and recovery.
 - [x] 4.3 Verify payment, cold start and shell updates before release.
+
+## 5. Responsive register
+- [x] 5.1 Add mobile and desktop browser journeys for catalog, receipt editing and layout switching.
+- [x] 5.2 Build two responsive layouts on the shared POS controller and add a reversible preference.
+- [x] 5.3 Connect menu, shift, history, discounts, payment and offline states.
+- [x] 5.4 Verify responsive layouts, offline access, checkout and release gates.

@@ -24,3 +24,19 @@ The register SHALL confirm a sale only when its allocation matches the amount du
 #### Scenario: Warranty in the receipt
 - **WHEN** the receipt has catalog and manual lines
 - **THEN** the catalog line displays its configured warranty and the manual line accepts a warranty in whole months
+
+### Requirement: Responsive register and fallback
+The POS SHALL show catalog and cart together on desktop and allow moving between them on a phone. The new and classic layouts SHALL share a draft and existing transaction controls.
+
+#### Scenario: Cashier changes layout
+- **WHEN** a cashier picks a product, edits quantity and discounts and toggles the layout
+- **THEN** the same lines and amount remain available and the per-user preference survives reopening
+
+#### Scenario: Touch and desktop sale
+- **WHEN** the cashier browses categories, tiles, favorites or all items and selects an item
+- **THEN** the register enforces inventory and serial restrictions, shows the adjusted total and offers existing payment methods
+- **AND** the menu exposes shift, history, returns and local synchronization according to permissions
+
+#### Scenario: Fractional discount
+- **WHEN** the cashier enters a 2.5 percent discount on a receipt of 900 rubles
+- **THEN** the preview and shared checkout use the same total of 877 rubles and 50 kopecks
