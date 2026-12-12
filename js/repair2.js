@@ -12,7 +12,7 @@ App.detectModel=text=>{const t=mk(text);if(!t)return null;let best=null;
   if(!best)S.models.forEach(m=>{const n=mk(m.name);if(n&&t.includes(n)&&(!best||n.length>mk(best.name).length))best=m});return best};
 App.repModel=r=>(r.modelId&&App.byId("models",r.modelId))||App.detectModel(r.device);
 /* прайс работ для модели: [{svc, price, part}] — цена модели, иначе базовая */
-App.modelPrice=modelId=>{const rows=S.svcprices.filter(x=>x.modelId===modelId);return rows.map(x=>({svc:App.byId("services",x.serviceId),price:x.price,part:x.partId?App.byId("products",x.partId):null})).filter(x=>x.svc)
+App.modelPrice=modelId=>{const rows=S.svcprices.filter(x=>x.modelId===modelId);return rows.map(x=>({svc:App.byId("services",x.serviceId),price:x.price,part:x.partId?App.byId("products",x.partId):null})).filter(x=>x.svc&&x.svc.active!==false)
   .sort((a,b)=>String(a.svc.group||"").localeCompare(b.svc.group||"")||String(a.svc.name).localeCompare(b.svc.name))};
 const partStock=(p,wh)=>p?(wh?App.qtyIn(p,wh):App.qtyTotal(p)):0;
 
@@ -66,10 +66,10 @@ document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset||!t.
 ACT.phView=path=>{const u=URLS.get(path);if(!u)return;const w=window.open("","_blank");if(w){w.document.write(`<title>Фото</title><body style="margin:0;background:#111;display:grid;place-items:center;min-height:100vh"><img src="${esc(u.url)}" style="max-width:100%;max-height:100vh">`);w.document.close()}};
 
 /* ---------- приём ---------- */
-let NEWPH=[],SEL=new Set(),INMODEL=null;
+let NEWPH=[],SEL=new Map(),INMODEL=null;
 App.checkSummary=st=>checkSummary(st);
 App.repPhotosHtml=r=>`<div class="rph"><small class="muted">Фото${(r.photos||[]).length?" · "+r.photos.length:""}</small>${photosHtml(r)}</div>`;
-App.repIntakeCheck=()=>{NEWPH=[];SEL=new Set();INMODEL=null;CK.in={};PAT=[];
+App.repIntakeCheck=()=>{NEWPH=[];SEL=new Map();INMODEL=null;CK.in={};PAT=[];
   return `<div id="chk_in">${App.checkHtml("in",{})}</div>
     <div class="qk"><button type="button" class="chip" data-act="chkAll" data-id="in|ok">Всё в порядке</button><button type="button" class="chip" data-act="chkAll" data-id="in|na">Не включается — проверить нельзя</button></div>`};
 App.repIntakePhotos=()=>`<div class="phgrid" id="rPhPrev"><label class="ph add"><input type="file" accept="image/*" capture="environment" multiple id="rPhIn" hidden><span>+ Фото</span></label></div>`;
@@ -79,19 +79,32 @@ function drawInModel(){const box=$("#rInModel");if(!box)return;const m=INMODEL;
   box.innerHTML=`<div class="inmodel"><b>${esc(m.name)}</b>${rows.length?` <span class="muted">— отметьте работы, стоимость посчитается</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh)||partStock(x.part,null);
     return `<button type="button" class="chip ${SEL.has(x.svc.id)?"on":""}" data-act="inSvc" data-id="${esc(x.svc.id)}">${esc(x.svc.name)} · ${money(x.price)}${x.part?` <small class="${st>0?"okc":"badc"}">${st>0?"запчасть есть":"запчасти нет"}</small>`:""}</button>`}).join("")}</div>`
     :` <span class="muted">· цен по этой модели пока нет</span>`}</div>`}
-ACT.inSvc=id=>{SEL.has(id)?SEL.delete(id):SEL.add(id);drawInModel();const sum=App.modelPrice(INMODEL.id).filter(x=>SEL.has(x.svc.id)).reduce((a,x)=>a+x.price,0);const e=$("#rEst");if(e){e.value=sum||"";e.dispatchEvent(new Event("input",{bubbles:true}))}};
+ACT.inSvc=id=>{const row=App.modelPrice(INMODEL.id).find(x=>x.svc.id===id);
+  if(SEL.has(id))SEL.delete(id);else if(row)SEL.set(id,row.price);
+  drawInModel();const sum=[...SEL.values()].reduce((a,price)=>a+App.kopeks(price),0)/100;const e=$("#rEst");if(e){e.value=sum||"";e.dataset.modelPrice=e.value;e.dispatchEvent(new Event("input",{bubbles:true}))}};
 App.repIntakeBind=()=>{
-  const dev=$("#rDevice");if(dev){const upd=()=>{const m=App.detectModel(dev.value);if((m&&m.id)!==(INMODEL&&INMODEL.id)){INMODEL=m;SEL=new Set();drawInModel()}};dev.addEventListener("input",upd);dev.addEventListener("change",upd);upd()}
+  const dev=$("#rDevice");if(dev){const upd=()=>{const m=App.detectModel(dev.value);if((m&&m.id)!==(INMODEL&&INMODEL.id)){
+    const estimate=$("#rEst");
+    if(estimate.dataset.modelPrice&&estimate.value===estimate.dataset.modelPrice){
+      estimate.value="";estimate.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    delete estimate.dataset.modelPrice;
+    INMODEL=m;SEL=new Map();drawInModel()}};dev.addEventListener("input",upd);dev.addEventListener("change",upd);upd()}
   const fi=$("#rPhIn");if(fi)fi.addEventListener("change",()=>{NEWPH.push(...fi.files);const pv=$("#rPhPrev");[...fi.files].forEach(f=>{const u=URL.createObjectURL(f);pv.insertAdjacentHTML("afterbegin",`<span class="ph"><img src="${u}" alt="Новое фото"></span>`)});fi.value=""});
 };
-ACT.inDev=i=>{const box=$("#rCust");const d=box&&box._ds&&box._ds[+i];if(!d)return;const dv=$("#rDevice"),im=$("#rImei");if(dv){dv.value=d.name;dv.dispatchEvent(new Event("input",{bubbles:true}))}if(im&&d.code)im.value=d.code};
-App.repAfterCreate=async id=>{if(!id)return;const r={id};
+ACT.inDev=i=>{const box=$("#rCust");const d=box&&box._ds&&box._ds[+i];if(!d)return;const dv=$("#rDevice"),im=$("#rImei");if(dv){dv.value=d.name;dv.dispatchEvent(new Event("input",{bubbles:true}))}if(im){im.value=d.code||"";im.dispatchEvent(new Event("input",{bubbles:true}))}};
+App.repIntakeData=()=>{
   const rows=INMODEL?App.modelPrice(INMODEL.id).filter(x=>SEL.has(x.svc.id)):[];
-  if(rows.length)await App.api.insertMany("repair_services",rows.map(x=>({repair_id:id,service_id:x.svc.id,name:x.svc.name,price:x.price,qty:1})));
-  const p={};if(INMODEL)p.model_id=INMODEL.id;if(Object.keys(CK.in||{}).length)p.checklist={intake:CK.in};
-  if(Object.keys(p).length)await App.api.rpc("repair_set",{p_id:id,p});
-  if(NEWPH.length){try{await App.repUploadPhotos(r,NEWPH,"intake")}catch(e){App.toast(e.message)}}
-  NEWPH=[]};
+  if(rows.length!==SEL.size||rows.some(x=>SEL.get(x.svc.id)!==x.price)){
+    SEL.clear();drawInModel();
+    const estimate=$("#rEst");
+    if(estimate.dataset.modelPrice===estimate.value){estimate.value="";estimate.dispatchEvent(new Event("input",{bubbles:true}))}
+    throw new Error("Прайс изменился. Выберите работы заново");
+  }
+  const fields={model_id:INMODEL?.id||null,checklist:{intake:{...CK.in}},
+    services:rows.map(x=>({service_id:x.svc.id,price:x.price}))};
+  return {fields,photos:NEWPH.slice()};
+};
 
 /* ---------- карточка ремонта: модель, прайс модели ---------- */
 App.repModelSel=(r,m)=>App.sel("rxModel",[["","— не определена —"],...App.models(m?m.family:"").map(x=>[x.id,x.name])],m?m.id:"",'aria-label="Модель устройства" data-rid="'+esc(r.id)+'"');
@@ -104,14 +117,11 @@ App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn 
   <details class="issmore"><summary>Есть замечания — отметить по пунктам</summary><div id="chk_out">${App.checkHtml("out",CK.out||{})}</div></details></div>`;
 App.repIssueCheckSave=async id=>{if(Object.keys(CK.out||{}).length)await App.api.rpc("repair_set",{p_id:id,p:{checklist:{issue:CK.out}}})};
 ACT.rxAdd=(arg,btn)=>run(btn,async()=>{const [id,sid]=arg.split("|"),r=App.byId("repairs",id),m=App.repModel(r),x=App.modelPrice(m.id).find(y=>y.svc.id===sid);if(!x)return;
-  await App.api.insert("repair_services",{repair_id:id,service_id:sid,name:x.svc.name,price:x.price,qty:1});
+  const wh=App.serviceWhOf(r);
+  const available=x.part&&(partStock(x.part,wh)>0?wh:S.warehouses.find(w=>w.active!==false&&w.pointId===r.pointId&&App.qtyIn(x.part,w.id)>0)?.id);
+  await App.api.rpc("repair_set",{p_id:id,p:{model_id:m.id,model_service:sid,price:x.price,part_id:x.part?.id||null,warehouse_id:available||null}});
   let msg="Работа добавлена";
-  if(x.part){
-    const svcWh=App.serviceWhOf(r);
-    const useWh=partStock(x.part,svcWh)>0?svcWh:(S.warehouses.find(w=>w.active!==false&&w.pointId===r.pointId&&App.qtyIn(x.part,w.id)>0)||{}).id||"";
-    if(useWh&&App.can("repairWork")){await App.api.insert("repair_parts",{repair_id:id,product_id:x.part.id,warehouse_id:useWh,name:x.part.name,qty:1,price:0,cost:num(x.part.cost)});msg+=`, запчасть списана со склада «${App.whName(useWh)}»`}
-    else if(!useWh){await App.api.rpc("repair_part_request",{p_repair:id,p_product:x.part.id,p_name:null,p_qty:1,p_note:null});msg+=" · запчасти нет — заявка создана, статус «Ждёт запчасть»"}}
-  if(!r.modelId)await App.api.rpc("repair_set",{p_id:id,p:{model_id:m.id}});
+  if(x.part)msg+=!available?" · заявка на запчасть создана":App.can("repairWork")?", запчасть списана со склада «"+App.whName(available)+"»":" · запчасть должен списать мастер";
   await App.reload(["repairs","products","movements"]);App.toast(msg)});
 document.addEventListener("change",async e=>{if(e.target.id!=="rxModel"||!e.target.dataset.rid)return;
   try{await App.api.rpc("repair_set",{p_id:e.target.dataset.rid,p:{model_id:e.target.value||null}});await App.reload(["repairs"])}catch(err){App.toast(err.message)}});
@@ -126,10 +136,15 @@ ACT.rqNew=(id,pre)=>{
     ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13, оригинал"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
     <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="rqSave">Заказать</button></div>`);
-  App.productPicker("rqQ","rqBox",{inStock:false,onPick:pr=>{RQ.productId=pr.id;$("#rqPicked").textContent="Выбрано: "+pr.name+" · в наличии "+App.qtyTotal(pr)+" шт";$("#rqQ").value=pr.name}})};
+  const clearPick=()=>{RQ.productId="";$("#rqPicked").textContent=""};
+  $("#rqQ").addEventListener("input",clearPick);
+  $("#rqName").addEventListener("input",()=>{if(App.val("rqName").trim())clearPick()});
+  App.productPicker("rqQ","rqBox",{inStock:false,onPick:pr=>{$("#rqName").value="";RQ.productId=pr.id;$("#rqPicked").textContent="Выбрано: "+pr.name+" · в наличии "+App.qtyTotal(pr)+" шт";$("#rqQ").value=pr.name}})};
 ACT.rqSave=(_,btn)=>run(btn,async()=>{if(!RQ.productId&&!App.val("rqName")&&!App.val("rqQ").trim())throw new Error("Выберите запчасть или впишите название");
+  const qty=num(App.val("rqQty"));
+  if(!Number.isInteger(qty)||qty<1)throw new Error("Укажите целое количество от 1");
   const manualName=App.val("rqName").trim()||(!RQ.productId?App.val("rqQ").trim():"");
-  await App.api.rpc("repair_part_request",{p_repair:RQ.id,p_product:RQ.productId||null,p_name:manualName||null,p_qty:Math.max(1,num(App.val("rqQty"))),p_note:App.val("rqNote")||null});
+  await App.api.rpc("repair_part_request",{p_repair:RQ.id,p_product:RQ.productId||null,p_name:manualName||null,p_qty:qty,p_note:App.val("rqNote")||null});
   await App.reload(["repairs"]);App.toast("Запчасть заказана");ACT.openRepair(RQ.id)});
 ACT.rqSet=(arg,btn)=>run(btn,async()=>{const [id,s]=arg.split("|");await App.api.rpc("repair_part_request_set",{p_id:id,p_status:s});await App.reload(["repairs","tasks"]);App.toast(s==="arrived"?"Отмечено: запчасть пришла":"Заказ запчасти отменён")});
 

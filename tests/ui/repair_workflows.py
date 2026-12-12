@@ -1,0 +1,171 @@
+"""Service workspace scenarios. Local assets and synthetic data only."""
+from crm_workflows import os, setup, sync_playwright
+
+
+def exercise(page, width, role):
+    page.wait_for_selector('#repQ')
+    assert page.evaluate("App.ws==='service' && App.ui.view==='repairs'")
+    assert page.locator('[data-act=newRepair]').count()
+    page.locator('[data-act=repView][data-id=board]').click()
+    page.wait_for_selector('.rboard')
+    page.locator('[data-act=repFilter][data-id=ready]').last.click()
+    assert page.locator('.rlist').is_visible()
+    page.locator('#repQ').fill('нет такой квитанции')
+    page.wait_for_selector('.rlist .empty')
+    page.locator('#repQ').fill('9000000000')
+    page.wait_for_function("App.ui.repQ==='9000000000'")
+    page.locator('[data-act=repView][data-id=list]').click()
+    page.locator('[data-act=openRepair][data-id=repair]').first.click()
+    page.wait_for_selector('#reDiag')
+    assert page.locator('#rpQ').count()==int(role!='seller')
+    if role!='owner':
+        return []
+    return page.evaluate("""async () => {
+      const {S,ACT}=App, r=S.repairs[0], issues=[], calls=[];
+      const check=(ok,label)=>{if(!ok)issues.push(label)};
+      const el=id=>document.getElementById(id);
+      const input=(id,v,type='input')=>{
+        const node=el(id);node.value=v;node.dispatchEvent(new Event(type,{bubbles:true}));
+      };
+      const open=(name,id=r.id)=>{
+        App.closeModal();ACT[name](id);
+        check(el('modal').scrollWidth<=el('modal').clientWidth+2,name+' width');
+        for(const b of el('modal').querySelectorAll('[data-act]'))check(!!ACT[b.dataset.act],b.dataset.act+' missing');
+      };
+      const call=name=>calls.filter(c=>c[0]===name).at(-1)?.[1];
+      const old=App.api, reload=App.reload, print=App.printDocForm;
+      App.api={
+        rpc:async(k,p)=>{calls.push([k,p]);if(k==='repair_create')return 'fresh'},
+        insert:async(k,p)=>calls.push([k,p]),update:async(k,i,p)=>calls.push([k,p]),
+        remove:async(k,i)=>calls.push([k,i]),insertMany:async(k,p)=>calls.push([k,p]),
+        customer:async()=>'client'
+      };
+      App.reload=async()=>true;
+      App.printDocForm=(type,row)=>calls.push([type,row.id]);
+      try{
+        if(!S.staff.some(m=>m.id==='owner'))S.staff.push({id:'owner',role:'owner',fullName:'Владелец'});
+        S.customers.push({id:'second',name:'Анна',phone:'9000000001'});
+        S.settings[0].repairWarrantyDays=0;
+        S.services.push({id:'a',name:'Работа А',price:0.1},{id:'b',name:'Работа Б',price:0.2});
+        S.svcprices.push(...S.services.map(x=>({modelId:'model',serviceId:x.id,price:x.price})));
+        open('newRepair');
+        const scanner=App.scan;
+        try{
+          App.scan=({onCode})=>onCode("123456789012347");
+          ACT.repScanImei();
+          check(el('rImei').value==='123456789012347','scan result');
+        }finally{App.scan=scanner}
+        ACT.repQk('rKit|Без SIM');ACT.repQk('rKit|Без SIM');ACT.repQk('rLook|Царапины');
+        check(el('rKit').value==='Без SIM'&&el('rLook').value==='Царапины','intake chips');
+        const canvas=document.createElement('canvas'),files=new DataTransfer();
+        files.items.add(new File([await new Promise(ok=>canvas.toBlob(ok))],'photo.png',{type:'image/png'}));
+        el('rPhIn').files=files.files;el('rPhIn').dispatchEvent(new Event('change'));
+        check(!!el('rPhPrev').querySelector('img')&&App.repIntakeData().photos.length===1,'photo preview');
+        open('newRepair');check(!App.repIntakeData().photos.length,'photo carried over');
+        input('rPhone','9000000000'); input('rPhone','9000000001');
+        check(el('rName').value==='Анна','stale name');
+        input('rPhone','9000000002');check(!el('rName').value,'name copied to new client');
+        input('rName','Своё имя');input('rPhone','9000000003');check(el('rName').value==='Своё имя','manual name');
+        check(el('rWar').value==='0','zero warranty');
+        input('rDevice','Тест'); ACT.inSvc('a');ACT.inSvc('b');
+        check(el('rEst').value==='0.3','model total');
+        input('rDevice','Другая модель');check(!el('rEst').value,'stale estimate');
+        input('rImei','OLD12345678');el('rCust')._ds=[{name:'Тест',code:''}];ACT.inDev('0');
+        check(!el('rImei').value,'stale serial');
+        input('rDevice','Тест');ACT.inSvc('a');input('rProblem','Не включается');
+        ACT.repDueQ('3');ACT.repPreQ('50%');check(el('rPre').value==='0.05','half advance');
+        ACT.chkToggle('in|Экран');ACT.chkToggle('in|Экран');
+        ACT.patOpen();ACT.patTap('1');ACT.patTap('2');ACT.patTap('5');ACT.patTap('8');ACT.patOk();
+        check(!!App.patSvg(el('rPass').value),'pattern');
+        input('rWar','-1');check(!App.validateFor('saveRepair'),'negative warranty');
+        input('rWar','0');
+        const entry=S.svcprices.find(x=>x.serviceId==='a');
+        entry.price=1;await ACT.saveRepair('');check(!call('repair_create'),'changed quote');
+        entry.price=0.1;ACT.inSvc('a');input('rEst','1');input('rPre','0.15');
+        await ACT.saveRepair('');check(!call('repair_create'),'advance above work');
+        input('rEst','0.1');input('rPre','0.05');await ACT.saveRepair('');
+        const intake=call('repair_create')?.p;
+        check(intake?.request_id && intake.services?.[0]?.service_id==='a' && intake.checklist?.intake?.['Экран']==='bad','atomic intake');
+        open('openRepair');
+        input('reDiag','Черновик');input('rsName','Чистка');input('rsPrice','-1');
+        await ACT.repSvcAdd(r.id);check(!call('repair_services'),'negative work price');
+        input('rsPrice','1.005');await ACT.repSvcAdd(r.id);check(!call('repair_services'),'subkopeck work');
+        input('rsPrice','10.01');await ACT.repSvcAdd(r.id);
+        check(call('repair_services')?.price===10.01 && !el('rsName').value,'work reset');
+        check(el('reDiag').value==='Черновик','lost diagnosis');
+        const before=calls.length;
+        input('reWar','-2','change');await Promise.resolve();
+        check(calls.length===before,'negative edited warranty');
+        input('reDue','2028-11-12','change');await Promise.resolve();
+        check(call('repair_update')?.p.due_date==='2028-11-12','due date');
+        input('rsName','Новая работа');r.masterId='owner';r.dueDate='2028-12-13';
+        App.modalRefresh();
+        check(el('reDue').value===r.dueDate && el('reMaster').value==='owner','stale status fields '+el('reDue').value+' '+el('reMaster').value);
+        check(el('rsName').value==='Новая работа','lost work draft');
+        r.parts=[{id:1,productId:'product',price:990.90,qty:2,whId:'wh',name:'Защитное стекло'}]
+        r.partReqs=[{id:'q',status:'ordered',name:'Дисплей',qty:1}];open('openRepair');r.partReqs=[];
+        r.parts=[{id:1,returned:true,price:5,qty:1,name:'Деталь'}];open('openRepair');
+        check(!!el('reEst'),'returned part prevents quote');r.parts=[];
+        ACT.rqNew(r.id,S.products[0]);input('rqQ','Другой модуль');input('rqQty','2');
+        await ACT.rqSave();
+        const request=call('repair_part_request');
+        check(!request.p_product && request.p_name==='Другой модуль' && request.p_qty===2,'wrong part');
+        open('rqNew');input('rqQty','');check(!App.validateFor('rqSave'),'empty quantity');
+        r.checklist={intake:{'Экран':'bad'}};open('repCheck');ACT.chkAll('co|ok');await ACT.repCheckSave(r.id);
+        check(call('repair_set')?.p.checklist.issue['Экран']==='ok','checklist');
+        open('repPay');input('rpAmt','101');await ACT.repPayOk(r.id);check(!call('repair_pay_once'),'advance exceeds quote');
+        open('repPay');ACT.repPayQ('100.25');const requestId=el('rpAmt').dataset.requestId;
+        await ACT.repPayOk(r.id);check(requestId&&call('repair_pay_once')?.p_request===requestId&&call('repair_pay_once')?.p_amount===100.25,'advance');
+        open('repIssue');input('riFinal','0');
+        check(!!el('riRefund')&&!el('riRefund').closest('[hidden]'),'refund selector');
+        if(el('riRefund'))input('riRefund','card','change');
+        await ACT.repIssueOk(r.id);
+        check(call('repair_issue')?.p_payments[0]?.method==='card','forced cash refund');
+        open('repCancel');input('rcWhy','Отказ');input('rcFee','1.25');
+        check(el('modal').innerText.includes('1,15'),'missing cancellation balance');
+        await ACT.repCancelOk(r.id);check(call('repair_cancel')?.p_fee===1.25,'diagnostics fee');
+        r.status='done';r.closedAt=new Date().toISOString();r.warrantyDays=0;
+        check(!App.repWarrantyEnd(r),'phantom warranty');
+        for(const [a,type] of [['repReceipt','repair_order'],['repIntakeAct','repair_intake'],['repAct','repair_works']]){
+          ACT[a](r.id);check(call(type)===r.id && App.renderDocForm(type,r).includes(r.num),type);
+        }
+        r.warrantyDays=30;open('repWarranty');check(el('rDevice').value===r.device,'warranty intake');
+        const printLabel=App.printHtml;
+        try{
+          let label='';App.printHtml=html=>{label=html};ACT.repLabel(r.id);
+          check(label.includes(r.num)&&label.includes('<svg'),'QR label');
+        }finally{App.printHtml=printLabel}
+        r.status='new';open('openRepair');await ACT.repNext(r.id);
+        check(call('repair_update')?.p.status==='diag','diagnostics');
+        r.status='diag';r.approveToken='qa';S.settings[0].siteUrl='https://shop.example';
+        await ACT.repToApprove(r.id);
+        check(call('repair_update')?.p.status==='approve'&&el('rlT')?.value.includes(App.repApproveLink(r)),'approval');
+        await ACT.repAgree(r.id);
+        check(call('repair_update')?.p.approved_sum===100.35,'approved amount');
+        r.status='work';await ACT.repReady(r.id);
+        check(call('repair_update')?.p.status==='ready','ready');
+        open('repMsg');check(el('rmT').value.includes(r.num),'message');
+        r.status='work';r.partReqs=[{status:'ordered'}];const n=calls.length;
+        await ACT.repReady(r.id);check(calls.length===n,'pending parts');
+      }finally{App.api=old;App.reload=reload;App.printDocForm=print;App.closeModal()}
+      return issues;
+    }""")
+
+
+def main():
+    errors=[]
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (390,1440,320):
+            for role in (['owner'] if width==320 else ['owner','seller','master']):
+                page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
+                issues=exercise(page,width,role)
+                print(width,role,issues,flush=True)
+                errors.extend(issues)
+                page.close()
+        browser.close()
+    assert not errors,errors
+
+
+if __name__=='__main__':
+    main()

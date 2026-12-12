@@ -21,7 +21,7 @@ SAMPLE = """
 ROLES = ['owner','manager','seller','master','storekeeper']
 
 
-def setup(browser, width, role, errors):
+def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard'):
     page=browser.new_page(viewport={'width':width,'height':860},has_touch=width<500,
                           is_mobile=width<500,service_workers='block')
     page.set_default_timeout(5000)
@@ -38,7 +38,7 @@ def setup(browser, width, role, errors):
             return r.fulfill(body=mock,content_type='application/javascript')
         return fixture(r)
     page.route('**/*',route)
-    page.goto(ORIGIN+'/?ws=crm&openShift#dashboard')
+    page.goto(ORIGIN+route_path)
     page.wait_for_function('window.App?.posStartup===null && App.me.role')
     assert page.evaluate('App.me.role')==role
     return page

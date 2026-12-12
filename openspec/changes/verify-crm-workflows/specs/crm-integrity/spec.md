@@ -40,3 +40,16 @@ The repair issue screen SHALL distinguish an estimate, an approved price and a w
 - **WHEN** a repair has only an estimate or approved price
 - **THEN** the summary identifies that price source and the payment section shows the remaining balance
 - **AND** warranty wording appears only for a warranty repair and never promises free service when the amount changes
+
+### Requirement: Repair workspace integrity
+The repair workspace SHALL keep customer, device, work items, parts and payment information consistent across supported screen sizes.
+#### Scenario: Intake and diagnostics
+- **WHEN** an operator changes a matched phone, device, model or part selection
+- **THEN** the previous match cannot silently supply stale details or prices
+- **AND** changing a field or receiving refreshed data does not erase unrelated unfinished input
+#### Scenario: Settlement and inventory
+- **WHEN** staff take an advance, issue a device or cancel a repair
+- **THEN** only valid amounts are accepted, outstanding requests do not survive cancellation, and stock and payments reflect each operation once
+#### Scenario: Mobile and desktop access
+- **WHEN** authorized staff search, inspect, edit, check or print a repair
+- **THEN** controls remain reachable and the chosen record and documents show consistent data

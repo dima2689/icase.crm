@@ -729,7 +729,7 @@ function renderRepairOrderDoc(rep,cfg){
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(r.createdAt)||"__.__.20__",client:c.name||"__________________",
     device:r.device||"__________________",imei:r.imei||"—",
-    storage_days:num(ctx.st.storageDays)||30,warranty_days:num(r.warrantyDays)||num(ctx.st.repairWarrantyDays)||90
+    storage_days:num(ctx.st.storageDays)||30,warranty_days:num(r.warrantyDays??ctx.st.repairWarrantyDays??90)
   };
   const kv=[
     ["Устройство",r.device||"____________________________"],
@@ -848,7 +848,7 @@ function renderRepairWorksDoc(rep,cfg){
   const c=App.cust(r.customerId)||{};
   const paid=r.id&&!r._blank?App.repairPaid(r):num(r._demoPaid);
   const tot=r.status==="done"&&num(r.finalPrice)>=0?num(r.finalPrice):(App.repairTotal?App.repairTotal(r):0);
-  const wDays=num(r.warrantyDays)!=null&&r.warrantyDays!==""?num(r.warrantyDays):(num(ctx.st.repairWarrantyDays)||90);
+  const wDays=num(r.warrantyDays??ctx.st.repairWarrantyDays??90);
   const closeIso=r.closedAt||new Date().toISOString();
   const wEndDate=wDays>0?App.dt(new Date(+new Date(closeIso)+wDays*864e5).toISOString()):"—";
   const vars={
@@ -1200,7 +1200,7 @@ App.demoDocEntity=function(type,blank=false){
       device:"____________________________________",imei:"____________________",
       problem:"____________________________________________________________________",
       kit:"____________________________________",appearance:"____________________________________",
-      estimate:0,warrantyDays:App.settings().repairWarrantyDays||90,checklist:{intake:{}},
+      estimate:0,warrantyDays:App.settings().repairWarrantyDays??90,checklist:{intake:{}},
       services:[{name:"________________________________________",qty:1,price:0}]
     };
     const real=App.sortDesc?App.sortDesc(S.repairs,"createdAt")[0]:S.repairs[0];
@@ -1215,7 +1215,7 @@ App.demoDocEntity=function(type,blank=false){
       appearance:"Скол в правом нижнем углу стекла, мелкие потёртости на рамке",
       diagnosis:"Выполнена замена дисплейного модуля Original и калибровка АКБ, герметизация корпуса восстановлена",
       estimate:18900,finalPrice:18900,status:type==="repair_works"?"done":"diag",
-      warrantyDays:App.settings().repairWarrantyDays||90,
+      warrantyDays:App.settings().repairWarrantyDays??90,
       checklist:{
         intake:{screen:"bad",touch:"ok",body:"Потёртости",faceid:"ok",cams:"ok",sound:"ok",charge:"ok",net:"ok",btns:"ok"},
         issue:{screen:"ok",touch:"ok",body:"ok",faceid:"ok",cams:"ok",sound:"ok",charge:"ok",net:"ok",btns:"ok"}
