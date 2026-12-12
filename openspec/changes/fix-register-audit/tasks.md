@@ -8,4 +8,6 @@
 - [x] 2.3 Prioritize CRM register startup and preserve the explicit offline workspace.
 
 ## 3. Verify
-- [ ] 3.1 Exercise the browser, local database, offline queue, deployment checks and review.
+- [x] 3.1 Exercise the browser, local database, offline queue, deployment checks and review.
+
+Local verification passed with the four browser suites, eight Node tests, PostgreSQL transaction tests and the release asset checks. Two simultaneous cash returns of 70 against an opening balance of 100 left 30, with one rejection. Review findings on shift locking and missing point assignment were addressed and rechecked.
