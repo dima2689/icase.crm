@@ -7,4 +7,4 @@
 - [x] 2.3 Correct other confirmed screen and workflow issues.
 ## 3. Verify
 - [x] 3.1 Verify role navigation, phone and desktop workflows and SQL on disposable data.
-- [ ] 3.2 Verify cached asset versions, repository gates and review.
+- [x] 3.2 Verify cached asset versions, repository gates and review.
