@@ -28,7 +28,7 @@ window.supabase={createClient(){
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
-    staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
+    staff:{id:'owner',role:params.has('seller')?'seller':'owner',point_id:point,full_name:'Владелец'},
     settings:[{require_shift:true}],
     shifts:(params.has("holdSales")||params.has("openShift"))?[{id:"shift",point_id:point,status:"open",num:"1",opened_at:new Date().toISOString()}]:[],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
@@ -492,7 +492,7 @@ async def check_offline_checkout(browser, origin):
 
 async def check_early_cart(browser, origin, assets):
     checkout = next(src for src in assets if src.startswith("js/runtime-pos-"))
-    for width, serial in ((390, False), (1440, True)):
+    for width, serial, implicit in ((390, False, False), (1440, True, False), (390, True, True)):
         page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -507,10 +507,11 @@ async def check_early_cart(browser, origin, assets):
             else:
                 await route.continue_()
 
-        await page.route(origin + "/" + checkout, hold_checkout, times=1)
+        await page.route(origin + "/" + checkout, hold_checkout, times=2 if serial else 1)
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
         try:
-            await page.goto(origin + "/?ws=pos&openShift" + ("&serialized" if serial else "") + "#pos", wait_until="commit")
+            path = "/?seller&holdColumnMap&openShift" if implicit else "/?ws=pos&openShift"
+            await page.goto(origin + path + ("&serialized" if serial else "") + "#pos", wait_until="commit")
             await asyncio.wait_for(requested.wait(), timeout=12)
             query = page.locator("#posQ")
             code = "123456789012347" if serial else "100101"
@@ -539,7 +540,15 @@ async def check_early_cart(browser, origin, assets):
             await page.keyboard.press("F9")
             await expect(page.locator("#payOk")).to_have_count(0)
             assert not release.is_set()
+            if implicit:
+                assert not await page.evaluate("cashierReads.some(n=>n.startsWith('costs_'))")
+                await page.evaluate("window.releaseColumnMap()")
             release.set()
+            if serial:
+                retry = page.get_by_role("button", name="Повторить загрузку оплаты")
+                await expect(retry).to_be_visible()
+                assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
+                await retry.click()
             await expect(page.locator(".till")).to_be_visible()
             if width < 961:
                 await page.locator("#pos-step-cart").click()
@@ -550,6 +559,14 @@ async def check_early_cart(browser, origin, assets):
             await page.locator("#externalPaid").check()
             await expect(page.locator("#payOk")).to_be_enabled()
             assert not await page.evaluate("cashierReads.some(n=>['create_pos_sale','sync_pos_sale'].includes(n))")
+            await page.locator("#payOk").click()
+            await page.wait_for_function("window.syncCalls?.length && !App.pos.cart.length")
+            sent = await page.evaluate("window.syncCalls.map(c=>c.p)")
+            assert len(sent) == 1
+            assert len(sent[0]["p_items"]) == 1
+            item = sent[0]["p_items"][0]
+            assert item["qty"] == qty and item["unit_id"] == ("unit" if serial else None)
+            assert sent[0]["p_payments"][0]["amount"] == qty * 500
             assert not errors, errors
         finally:
             release.set()

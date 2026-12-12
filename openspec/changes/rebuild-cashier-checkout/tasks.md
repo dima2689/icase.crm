@@ -28,4 +28,4 @@
 ## 6. Cold search to cart
 - [x] 6.1 Reproduce the gap by holding the payment script and checking the visible draft.
 - [x] 6.2 Share validated cart additions across startup and full checkout without bypassing payment or inventory checks.
-- [ ] 6.3 Verify cold mobile and desktop checkout, offline reservations, failed reads and release gates.
+- [x] 6.3 Verify cold mobile and desktop checkout, offline reservations, failed reads and release gates.

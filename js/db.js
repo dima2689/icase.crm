@@ -260,7 +260,9 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,a
     if(select)return [col,L[col](select)];
     return [col,protectedReads.has(col)?fields.then(()=>L[col]()):L[col]()];
   }));
-  const pendingCosts=fields.then(()=>loadCosts(reads,authorizedCosts));
+  const needsCosts=(authorizedCosts||App.can("cost"))&&
+    Object.values(costGroups).some(group=>group.some(col=>reads.has(col)));
+  const pendingCosts=needsCosts?fields.then(()=>loadCosts(reads,authorizedCosts)):[];
   const res=await Promise.allSettled(reads.values());
   // Keep the offline catalog intact if reconnect only fetched part of the inventory.
   if(App.restoredPos&&res.some(r=>r.status==="rejected")){
@@ -626,10 +628,11 @@ App.enter = async function(user){
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
   let subscribed=false;
   const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
-  const deferApplication=App.posWorkspaceRequested?.()&&openingPos()&&App.can("sale");
+  // A seller may also open a saved register without a workspace in the URL.
+  const mayOpenRegister=App.posWorkspaceRequested?.(true)&&openingPos()&&App.can("sale");
   let background;
   try{
-    [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),deferApplication?null:App.loadApplication?.()]);
+    [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),mayOpenRegister?null:App.loadApplication?.()]);
   }catch(e){
     if(recovering)return;
     if(App.posStartup!=="search")throw e;
@@ -640,6 +643,7 @@ App.enter = async function(user){
   if(recovering)return;
   await App.localPos?.start();
   if(recovering)return;
+  const deferApplication=mayOpenRegister&&App.ws==="pos";
   App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");
   subscribeOnce();App.route();App.posCache?.start();App.localPos?.resume();

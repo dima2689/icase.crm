@@ -27,21 +27,36 @@ App.preloadCheckout=()=>{
   }
 };
 App.loadCart=()=>{
-  if(application)return application;
-  if(cart)return cart;
   const src=scripts().find(isCart);
-  cart=src?load(src):App.loadApplication();
-  return cart;
+  if(!src)return App.loadApplication();
+  return cart??=load(src);
 };
 App.loadCheckout=()=>{
   const src=scripts().find(isCheckout);
   if(application)return application;
   if(!src)return App.loadApplication();
   // Preloads overlap. Execute checkout only after the shared draft exists.
-  return checkout??=App.loadCart().then(()=>load(src).catch(error=>{
-    if(!App.pos.cart.length)throw error;
-    return load(src,true);
-  }));
+  return checkout??=App.loadCart().then(async()=>{
+    try{await load(src)}
+    catch(error){
+      if(!App.pos.cart.length)throw error;
+      // A transient failure gets one automatic retry. Keep the same startup
+      // promise and draft alive for user-triggered retries on longer outages.
+      while(true){
+        try{await load(src,true);return}
+        catch{
+          await new Promise(resolve=>{
+            App.ACT.retryCheckout=()=>{
+              delete App.ACT.retryCheckout;
+              App.schedule();
+              resolve();
+            };
+            App.schedule();
+          });
+        }
+      }
+    }
+  });
 };
 async function loadRemaining(){
   // Preserve execution order on retry without reloading a cashier's active draft.
@@ -51,7 +66,7 @@ async function loadRemaining(){
 }
 App.loadApplication=()=>application??=checkout
   ?checkout.then(loadRemaining)
-  :Promise.all(scripts().map(src=>load(src)));
+  :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src)));
 document.addEventListener("DOMContentLoaded",()=>{
   App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})});
 },{once:true});

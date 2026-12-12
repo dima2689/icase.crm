@@ -470,7 +470,8 @@ function openingReceipt(){
       <b>${esc(i.name)}</b><span>${i.serial?esc(i.serial)+" · ":""}${i.qty} × ${posMoney(i.price)}</span>
     </div>`).join("")}</div>
     <p>Итого <b id="posTotal">${posMoney(posTotals().total)}</b></p>
-    <small class="muted">Загружаем оплату…</small></section>`;
+    ${App.ACT.retryCheckout?'<button type="button" class="btn pri" data-act="retryCheckout">Повторить загрузку оплаты</button>':
+      '<small class="muted">Загружаем оплату…</small>'}</section>`;
 }
 App.posSearchView={
   ownSearch:true,

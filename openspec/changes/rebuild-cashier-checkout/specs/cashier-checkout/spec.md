@@ -49,3 +49,8 @@ An authorized cashier SHALL be able to add a verified in-stock search result wit
 - **THEN** a tap or exact barcode adds a line and displays the total without another request
 - **AND** duplicate serials and quantities above available stock remain blocked
 - **AND** no sale is sent and payment is unavailable until all mandatory checks are ready
+
+#### Scenario: Payment bundle unavailable twice
+- **WHEN** the payment bundle fails on the first load and automatic retry with items already in the draft
+- **THEN** the cashier can retry in place, including when opening the seller's default workspace
+- **AND** confirming after recovery submits the unchanged lines once and clears the draft on acknowledgment
