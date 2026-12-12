@@ -34,3 +34,8 @@
 - [x] 7.1 Trace first-load requests and reproduce competition for bandwidth in a browser test.
 - [x] 7.2 Defer optional downloads and reduce transfer bytes while keeping session and checkout safeguards.
 - [x] 7.3 Verify compressed and ordinary delivery, cold payment, offline startup and release gates.
+
+## 8. One CRM register tab
+- [x] 8.1 Cover CRM navigation, former preferences, direct entry, expanded view and offline restart.
+- [x] 8.2 Retire the duplicate renderer and integrate the responsive register with shared navigation, styling and offline access.
+- [x] 8.3 Verify mobile and desktop register, checkout guards, cache, replay and release checks.

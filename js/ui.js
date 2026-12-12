@@ -31,7 +31,7 @@ function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0]));
   if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
-  $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
+  $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
   const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -41,6 +41,7 @@ function drawNav(){
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
     <a class="whorow shift ${sh?"on":""}" href="#pos" title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>
   </div>`;
+  if(App.restoredPos){$("#who").replaceChildren();return}
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
     const target=ps.value;
     if(App.pos?.cart.length&&!App.ACT.posPark()){ps.value=cur.id;return}
@@ -84,6 +85,7 @@ App.render = function(){
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
+  if(App.ui.view!=="pos")$("#main").classList.remove("t-expanded");
   const sameView=lastView===App.ui.view;
   const mainEl=$("#main"),mainSc=sameView&&mainEl?mainEl.scrollTop:null;
   const ctreeSc=sameView?($("#view .ctree")?.scrollTop||0):0;

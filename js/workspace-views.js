@@ -5,15 +5,6 @@ const {S,esc,ACT}=App;
 const pv=App.VIEWS.pos;
 /* касса: одна строка быстрых действий — принять ремонт или предзаказ и выдать то, что ждёт клиента */
 if(pv){
-const a0=pv.actions.bind(pv);
-pv.actions=function(){
-  const actions=a0();
-  const point=App.point();
-  if(!point)return actions;
-  const repairs=App.can("repair")?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===point.id)).length:0;
-  const preorders=App.can("sale")&&App.pzArrived?App.pzArrived(point.id).length:0;
-  return `${App.can("repair")?`<button class="btn pos-act-repair" data-act="newRepair">Ремонт${repairs?` (${repairs})`:""}</button>`:""}${App.can("sale")&&App.pzStrip?`<button class="btn pos-act-preorder" data-act="pzNew">Предзаказ${preorders?` (${preorders})`:""}</button>`:""}${actions}`;
-};
 const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point())return html;
   const pt=(App.point()||{}).id,canR=App.can("repair"),canS=App.can("sale");
   const ready=canR?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===pt)).sort((a,b)=>String(a.readyAt||"").localeCompare(String(b.readyAt||""))):[];

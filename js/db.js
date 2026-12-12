@@ -502,7 +502,8 @@ App.start = async function(){
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
   try{
-    const home=App.posWorkspaceRequested?.()&&openingPos();
+    // A saved CRM tab may reopen offline. Restore only the restricted POS workspace.
+    const home=location.hash==="#pos"||App.posWorkspaceRequested?.()&&openingPos();
     const disconnected=home&&navigator.onLine===false;
     // An expired token may cause the SDK to wait for an unreachable refresh endpoint.
     const sessionRead=sb.auth.getSession().then(result=>{
@@ -590,6 +591,7 @@ async function resumeRegister(){
   S.points=context.points.map(M.points);
   Object.assign(App.me,{role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
   App.restoredPos=false;
+  if(new URLSearchParams(location.search).get("ws")==="crm")App.pickWs("crm");
   App.posStartup="background";
   App.banner("");
   subscribe();

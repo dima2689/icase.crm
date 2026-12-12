@@ -25,12 +25,17 @@ The register SHALL confirm a sale only when its allocation matches the amount du
 - **WHEN** the receipt has catalog and manual lines
 - **THEN** the catalog line displays its configured warranty and the manual line accepts a warranty in whole months
 
-### Requirement: Responsive register and fallback
-The POS SHALL show catalog and cart together on desktop and allow moving between them on a phone. The new and classic layouts SHALL share a draft and existing transaction controls.
+### Requirement: One register tab
+The CRM SHALL show a single responsive register for authorized users in the navigation and on direct entry, regardless of stored layout choices.
 
-#### Scenario: Cashier changes layout
-- **WHEN** a cashier picks a product, edits quantity and discounts and toggles the layout
-- **THEN** the same lines and amount remain available and the per-user preference survives reopening
+#### Scenario: Changing tabs and expanding the register
+- **WHEN** a cashier adds goods, adjusts discounts, expands and restores the screen and visits a different tab
+- **THEN** returning to the register keeps the same receipt and amount
+- **AND** there is no alternate checkout selector
+
+#### Scenario: CRM tab restarted offline
+- **WHEN** a cashier reopens the CRM register tab offline with an eligible saved shift
+- **THEN** the same cashier screen is restored with only authorized offline operations and queued sales survive reconnect
 
 #### Scenario: Touch and desktop sale
 - **WHEN** the cashier browses categories, tiles, favorites or all items and selects an item

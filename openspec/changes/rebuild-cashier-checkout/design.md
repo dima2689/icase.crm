@@ -21,7 +21,7 @@ Build a dedicated versioned bundle for receipt editing, serial selection and val
 
 ## Responsive register
 
-Desktop [catalog | receipt + fixed total], mobile [sale → receipt → payment]. Use the existing Onest font with system fallback, ink #162437, paper #ffffff, dividers #dde5eb, blue #087faf for touch controls and teal #007e86 for the desktop total. Keep the total visible and prices right aligned. Use color strips on category tiles, readable stock counts, a separate editor and a compact shift summary. Preserve the existing early search, data model, offline restrictions, stock, serial picker, validation and payment transaction. Reuse the product form for authorized staff. Provide menu access to cash movements, history, returns, parked receipts, synchronization and classic layout. Keep the CRM and pilot workflows independent.
+Use the shared CRM navigation, header, palette, cards and controls. Keep the catalog and receipt side by side on wide screens and switch between them on phones. Expand the current tab by hiding navigation only, retaining the active draft. Ignore the former layout preference. Keep the direct #pos link, local shift, PIN checks, stock and sync queue. Offline CRM links restore the restricted register only.
 
 ## Early draft
 
