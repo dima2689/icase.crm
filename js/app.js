@@ -6,9 +6,10 @@ const scripts=()=>Array.from(document.querySelectorAll("script[data-src]"),entry
 const isCart=src=>src.startsWith("js/runtime-cart-");
 const isCheckout=src=>src.startsWith("js/runtime-pos-");
 // Keep optional font files out of the cart and payment downloads.
-function loadFont(){
-  const font=document.getElementById("appFont");
-  if(font&&!font.hasAttribute("href"))font.href=font.dataset.href;
+function loadFonts(){
+  for(const font of document.querySelectorAll("link:is(#appFont,#workflow-font)[data-href]:not([href])")){
+    font.href=font.dataset.href;
+  }
 }
 function load(src,background=false){
   return new Promise((resolve,reject)=>{
@@ -61,7 +62,7 @@ App.loadCheckout=()=>{
         }
       }
     }
-  }).then(loadFont);
+  }).then(loadFonts);
 };
 async function loadRemaining(){
   // Preserve execution order on retry without reloading a cashier's active draft.
@@ -70,12 +71,12 @@ async function loadRemaining(){
   }
 }
 App.loadApplication=()=>{
-  if(!checkout)loadFont();
+  if(!checkout)loadFonts();
   return application??=checkout
     ?checkout.then(loadRemaining)
     :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src)));
 };
 document.addEventListener("DOMContentLoaded",()=>{
-  App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})}).finally(loadFont);
+  App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})}).finally(loadFonts);
 },{once:true});
 })();
