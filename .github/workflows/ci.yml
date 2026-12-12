@@ -64,6 +64,7 @@ jobs:
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/crm_workflows.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/repair_workflows.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/startup_assets.py
