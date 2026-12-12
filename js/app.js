@@ -5,6 +5,11 @@ let application,checkout,cart;
 const scripts=()=>Array.from(document.querySelectorAll("script[data-src]"),entry=>entry.dataset.src);
 const isCart=src=>src.startsWith("js/runtime-cart-");
 const isCheckout=src=>src.startsWith("js/runtime-pos-");
+// Keep optional font files out of the cart and payment downloads.
+function loadFont(){
+  const font=document.getElementById("appFont");
+  if(font&&!font.hasAttribute("href"))font.href=font.dataset.href;
+}
 function load(src,background=false){
   return new Promise((resolve,reject)=>{
     const script=document.createElement("script");
@@ -56,7 +61,7 @@ App.loadCheckout=()=>{
         }
       }
     }
-  });
+  }).then(loadFont);
 };
 async function loadRemaining(){
   // Preserve execution order on retry without reloading a cashier's active draft.
@@ -64,10 +69,13 @@ async function loadRemaining(){
     await load(src,true).catch(()=>load(src,true));
   }
 }
-App.loadApplication=()=>application??=checkout
-  ?checkout.then(loadRemaining)
-  :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src)));
+App.loadApplication=()=>{
+  if(!checkout)loadFont();
+  return application??=checkout
+    ?checkout.then(loadRemaining)
+    :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src)));
+};
 document.addEventListener("DOMContentLoaded",()=>{
-  App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})});
+  App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})}).finally(loadFont);
 },{once:true});
 })();

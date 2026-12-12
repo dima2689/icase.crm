@@ -508,7 +508,13 @@ async def check_early_cart(browser, origin, assets):
                 await route.continue_()
 
         await page.route(origin + "/" + checkout, hold_checkout, times=2 if serial else 1)
-        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        font_requested = asyncio.Event()
+
+        async def font(route):
+            font_requested.set()
+            await route.fulfill(content_type="text/css", body="")
+
+        await page.route("https://fonts.googleapis.com/**", font)
         try:
             path = "/?seller&holdColumnMap&openShift" if implicit else "/?ws=pos&openShift"
             await page.goto(origin + path + ("&serialized" if serial else "") + "#pos", wait_until="commit")
@@ -540,6 +546,7 @@ async def check_early_cart(browser, origin, assets):
             await page.keyboard.press("F9")
             await expect(page.locator("#payOk")).to_have_count(0)
             assert not release.is_set()
+            assert not font_requested.is_set(), "Шрифт делит канал с загрузкой оплаты"
             if implicit:
                 assert not await page.evaluate("cashierReads.some(n=>n.startsWith('costs_'))")
                 await page.evaluate("window.releaseColumnMap()")
@@ -567,6 +574,7 @@ async def check_early_cart(browser, origin, assets):
             item = sent[0]["p_items"][0]
             assert item["qty"] == qty and item["unit_id"] == ("unit" if serial else None)
             assert sent[0]["p_payments"][0]["amount"] == qty * 500
+            await asyncio.wait_for(font_requested.wait(), timeout=5)
             assert not errors, errors
         finally:
             release.set()
