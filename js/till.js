@@ -1,0 +1,327 @@
+/* Рабочее место продавца. Состояние чека и проведение продажи общие с прежним видом. */
+"use strict";
+(function(){
+const {$,esc,num,ACT,pos:P}=App;
+const cents=v=>Math.round(num(v)*100);
+const sum=v=>Number(v).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
+const key=name=>"icase_till_"+name+"_"+App.me.id;
+function read(name,fallback){try{return JSON.parse(localStorage.getItem(key(name)))??fallback}catch{return fallback}}
+function write(name,value){try{localStorage.setItem(key(name),JSON.stringify(value))}catch{App.toast("Настройка действует до перезапуска")}}
+let owner,classic,mode,stars,folder="",scroll=0,page=0,context,previous,section="";
+const modes={all:"Список",folders:"Категории",grid:"Плитки",favorites:"Избранное"};
+function enabled(){
+  if(App.ws!=="pos"||App.workflowPilot?.())return false;
+  if(owner!==App.me.id){
+    owner=App.me.id;classic=read("classic",false);
+    mode=read("mode",App.posWide()?"all":"grid");
+    if(!Object.hasOwn(modes,mode))mode="all";
+    const savedStars=read("stars",[]);
+    stars=new Set(Array.isArray(savedStars)?savedStars:[]);folder=section="";page=scroll=0;
+  }
+  return !classic;
+}
+const paths={
+ menu:"M3 5h18M3 12h18M3 19h18",back:"M20 12H4m7-7-7 7 7 7",
+ grid:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+ folders:"M3 6h6l2 2h10v12H3zM5 3h5l2 2h7",all:"M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11",
+ favorites:"M12 2l3.1 6.5 7.1 1-5.1 5 1.2 7L12 18l-6.3 3.5 1.2-7-5.1-5 7.1-1z",
+ plus:"M4 12h16M12 4v16",scan:"M3 4v16M7 4v12M10 4v12M15 4v12M17 4v12M21 4v16",
+ bag:"M2 9h20l-3 12H5zM6 9l4-6m8 6-4-6M10 13v4m4-4v4",
+ trash:"M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7",
+ hold:"M8 6v12m8-12v12M3 3h18v18H3z",next:"M9 5l7 7-7 7",
+ person:"M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21v-2a8 6 0 0 1 16 0v2",
+ discount:"M5 19 19 5M4 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M14 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+ box:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 5l9 5"
+};
+const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
+const ib=(act,k,label,id="",attrs="")=>`<button class="t-icon" type="button" data-act="${act}" data-id="${esc(id)}" title="${label}" aria-label="${label}" ${attrs}>${icon(k)}</button>`;
+const row=(act,label,id="",attrs="")=>`<button type="button" class="t-row" data-act="${act}" data-id="${esc(id)}" ${attrs}>${label}${icon("next")}</button>`;
+function badge(name){
+  const hue=Array.from(name).reduce((h,c)=>(h*31+c.codePointAt(0))%360,0);
+  return `<span class="t-badge" aria-hidden="true" style="--h:${hue}">${esc(name.slice(0,2))}</span>`;
+}
+const colors=["#f09474","#9298d6","#55b3aa","#efb657","#be80ce","#78cbe4","#91ba67","#729ad7"];
+function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
+  const folders=new Map(),entries=[];
+  for(const p of allCatalog){
+    const path=App.catName(p);
+    const inFolder=!folder||path===folder||path.startsWith(folder+" / ");
+    if(mode==="folders"||mode==="grid"){
+      if(!inFolder)continue;
+      if(path!==folder&&path!=="Без категории"){
+        const next=path.slice(folder?folder.length+3:0).split(" / ")[0];
+        const full=folder?folder+" / "+next:next;
+        folders.set(full,next);continue;
+      }
+    }
+    if(mode!=="favorites"||stars.has("p:"+p.id))entries.push([p,false]);
+  }
+  if(activeServices.length){
+    if((mode==="folders"||mode==="grid")&&!folder)folders.set("Услуги","Услуги");
+    else if(!folder||folder==="Услуги")for(const s of activeServices)
+      if(mode!=="favorites"||stars.has("s:"+s.id))entries.push([s,true]);
+  }
+  if(mode==="all")entries.sort(([a],[b])=>App.coll(a.name,b.name));
+  const cards=[...folders].map(([full,title],i)=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}" style="--stripe:${colors[i%colors.length]}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`);
+  const limit=60,count=cards.length+entries.length;
+  page=Math.min(page,Math.max(0,Math.ceil(count/limit)-1));
+  const start=page*limit;
+  const html=cards.slice(start,start+limit).concat(entries.slice(Math.max(0,start-cards.length),Math.max(0,start+limit-cards.length)).map(([p,service])=>{
+    const id=(service?"s:":"p:")+p.id,favorite=stars.has(id);
+    const units=service?[]:stockUnits(p,wh);
+    const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
+    const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
+    const meta=service?"Услуга":`${icon("box")} ${available} шт.${p.sku&&mode!=="grid"?" · "+esc(p.sku):""}`;
+    return `<div class="t-item"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
+      ${badge(p.name)}<span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button>
+      ${ib("tStar","favorites",favorite?"Убрать из избранного":"В избранное",id,`aria-pressed="${favorite}"`)}</div>`;
+  }));
+  return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>ib("tMode",k,l,k,`aria-pressed="${mode===k}"`)).join("")}
+    ${ib("camScan","scan","Сканировать штрихкод","posQ")}${ib("tAdd","plus","Добавить позицию")}</div>
+    ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
+    <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${html.join("")||'<p class="t-empty">'+(mode==="favorites"?"Отметьте товары звёздочкой в каталоге":"Здесь пока нет товаров")+'</p>'}</div>
+    ${count>limit?`<div class="t-pages"><button data-act="tPage" data-id="-1" ${!page?"disabled":""}>Назад</button>${page+1} / ${Math.ceil(count/limit)}<button data-act="tPage" data-id="1" ${start+limit>=count?"disabled":""}>Дальше</button></div>`:""}`;
+}
+function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount}){
+  const closed=!sh&&st.requireShift;
+  return `<section id="pos-panel-cart" tabindex="-1" aria-label="Чек">
+    <header class="t-bar">${ib("posStep","back","Вернуться в каталог","catalog",'id="tBack"')}<strong>Чек${nPos?" · "+nPos:""}</strong>
+      ${parkedCount?row("tHeld","Отложено · "+parkedCount):""}
+      ${ib("tPark","hold","Отложить чек · F4","",nPos?"":"disabled")}
+      ${ib("posAskClear","trash","Очистить чек","",nPos?"":"disabled")}</header>
+    <div class="clist">${P.cart.map((i,k)=>`<button class="cline" data-act="tEdit" data-id="${k}">
+      <span class="t-index">${k+1}.</span>${badge(i.name)}<span class="t-caption"><b>${esc(i.name)}</b>
+      <small>${i.serial?esc(i.serial)+" · ":""}${i.qty} × ${sum(i.price)}${i.disc?" − "+sum(i.disc):""}</small></span>
+      <strong>${sum((cents(i.price)*i.qty-cents(i.disc))/100)}</strong>${icon("next")}</button>`).join("")||
+      '<div class="t-blank">'+icon("bag")+'<b>Чек пока пуст</b><span>Выберите товар в каталоге или отсканируйте штрихкод</span></div>'}</div>
+    <div id="pos-panel-pay" tabindex="-1">
+      ${section?`<div class="t-options"><button class="btn" data-act="tSection">Готово</button>${section==="customer"?clientPanel:trade}</div>`:""}
+      ${row("tDiscount",icon("discount")+"Скидка на чек <b>"+(t.disc?sum(t.disc):"")+"</b>","",""+(nPos?"":"disabled"))}
+      ${row("tSection",icon("person")+esc(P.name||P.phone||"Покупатель"),"customer")}
+      ${P.tiAmt||P.tiDev?row("tSection","Trade-in · "+sum(P.tiAmt),"trade"):""}
+      <button class="t-total" id="tPay" data-act="${closed?"tShift":"tPay"}" ${!wh||(!closed&&!nPos)?"disabled":""}>
+        <span>${closed?"Открыть смену":"Итого"}</span><b id="posTotal">${sum(t.total)}</b>${icon("next")}</button>
+    </div></section>`;
+}
+function render(c){
+  context=c;
+  const {sh,wh,point,nPos,t,history}=c;
+  if(previous!==point.id){previous=point.id;folder=section="";scroll=page=0}
+  const screen=App.ui.posStep==="cart"||App.ui.posStep==="pay"?"cart":"catalog";
+  const search=App.posSearchField().replace("Товар / код","Название, артикул, штрихкод или IMEI");
+  return `<div class="till" data-screen="${screen}">
+    <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
+      <header class="t-bar">${ib("tMenu","menu","Меню кассы")}<strong>Продажа</strong>
+        <button data-act="tShift" class="t-state" ${App.restoredPos?"disabled":""}>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</button>
+        <button id="pos-step-cart" class="t-icon" data-act="posStep" data-id="cart" aria-label="Чек">${icon("bag")}${nPos?`<b>${nPos}</b>`:""}</button></header>
+      <button class="t-mobile-total" data-act="posStep" data-id="cart" ${!nPos?"disabled":""}>Итого: ${sum(t.total)}</button>
+      <div class="pos-search">${search}</div>
+      ${!wh?row("posWhDlg","Выбрать склад кассы","",""+(App.can("settings")?"":"disabled")):""}
+      ${catalog(c)}
+      <footer class="t-status">${!history&&!App.restoredPos?`<small>${esc(c.notice)}</small>`:""}${App.posCache?.status()||""}</footer>
+    </section>${receipt(c)}
+    </div>`;
+}
+function after(){
+  const list=$("#plist");if(!list)return;
+  list.scrollTop=scroll;
+  list.onscroll=()=>{if(list.isConnected)scroll=list.scrollTop};
+  const lines=$(".till .clist");
+  lines.scrollTop=App.ui.tLineScroll||0;
+  lines.onscroll=()=>{if(lines.isConnected)App.ui.tLineScroll=lines.scrollTop};
+}
+function reset(){section="";App.ui.tLineScroll=0}
+function refresh(){page=scroll=0;App.render()}
+ACT.tMode=k=>{if(k==="all"||k==="favorites"||k===mode)folder="";mode=k;write("mode",mode);refresh()};
+ACT.tStar=id=>{if(stars.has(id))stars.delete(id);else stars.add(id);write("stars",[...stars]);App.render()};
+ACT.tFolder=id=>{folder=id;refresh()};
+ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
+ACT.tPage=dir=>{page=Math.max(0,page+Number(dir));scroll=0;App.render()};
+ACT.tLayout=()=>{
+  App.closeModal();classic=!classic;write("classic",classic);reset();
+  App.ui.posStep=P.cart.length?"cart":"catalog";App.render();
+};
+ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
+  if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
+ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};
+ACT.tHeld=()=>App.openModal(App.head("Отложенные чеки")+(context.drafts()||"<p>Нет отложенных чеков</p>"));
+ACT.tAdd=()=>App.openModal(App.head("Добавить позицию")+`<div class="t-dialog">
+  ${row("posCustom","Разовая позиция или услуга")}
+  ${App.can("stock")&&!App.localPos?.offline()?row("newProduct","Новый товар на складе"):""}
+  </div>`);
+
+
+// Work in kopecks. Only mutate the receipt on explicit save.
+function decimal(value){
+  const s=String(value).trim().replace(/\s/g,"").replace(",",".");
+  if(!/^\d{1,10}(?:\.\d{0,2})?$/.test(s))return NaN;
+  const [a,b=""]=s.split(".");
+  return Number(a)*100+Number(b.padEnd(2,"0"));
+}
+function edit(k){
+  const item=k==null?null:P.cart[k];
+  if(k!=null&&!item)return;
+  const totals=context.totals(),cart=P.cart.slice(),before=JSON.stringify(P);
+  const product=item?.productId?App.byId("products",item.productId):null;
+  const lineDiscounts=P.cart.reduce((a,b)=>a+cents(b.disc),0);
+  let percent=item?!item.disc:!P.discSum;
+  const discount=item?num(item.disc):P.discSum?totals.disc:num(P.discPct);
+  const priceEditable=App.can("price");
+  const number=(id,v,attrs="")=>`<input type="text" inputmode="decimal" autocomplete="off" id="${id}" value="${esc(String(v).replace(".",","))}" ${attrs}>`;
+  App.openModal(App.head(item?"Позиция":"Скидка на чек")+`<form id="tEdit" class="t-dialog">
+    ${item?`<div class="t-summary">${badge(item.name)}<strong>${esc(item.name)}</strong>
+      ${item.serial?`<small>${esc(item.serial)}</small>`:""}<span id="tBalance"></span></div>
+      <label>Цена за единицу, ₽${number("tPrice",item.price,priceEditable?"":"readonly")}</label>
+      <label for="tQty">Количество</label>
+      <div class="t-stepper"><button type="button" id="tMinus" aria-label="Уменьшить">−</button>
+      ${number("tQty",item.qty,item.unitId?"readonly":"")}<button type="button" id="tPlus" aria-label="Увеличить">+</button></div>
+      ${item.productId?`<small>Гарантия · ${context.warranty(product)||0} мес.</small>`:`<label>Гарантия, мес.${number("tWarranty",num(item.warranty))}</label>`}`:
+      `<div class="t-sums"><span>Без скидок<b>${sum((cents(totals.sub)+lineDiscounts)/100)}</b></span>
+      <span>Скидки на позиции<b>${sum(lineDiscounts/100)}</b></span><span>Подытог<b>${sum(totals.sub)}</b></span></div>`}
+    <label for="tDiscount">Скидка</label>
+    <div class="t-amount">${number("tDiscount",discount||"")}<button type="button" id="tPct">%</button><button type="button" id="tRub">₽</button></div>
+    <div role="alert" class="badc" id="tProblem"></div><strong id="tPreview"></strong>
+    <button class="btn pri big" id="tApply" type="submit">Сохранить</button>
+    ${item?'<button type="button" class="btn danger" id="tRemove">Удалить позицию</button>':""}</form>`);
+  const form=$("#tEdit"),field=$("#tDiscount");
+  const valid=()=>cart.length===P.cart.length&&cart.every((line,i)=>line===P.cart[i])&&before===JSON.stringify(P);
+  const preview=()=>{
+    const price=item?decimal($("#tPrice").value):0,qty=item?Number($("#tQty").value):1;
+    const value=decimal(field.value||"0"),gross=item?qty*price:cents(totals.sub);
+    const disc=percent?context.pct(gross,value/100):value;
+    const warranty=$("#tWarranty")?Number($("#tWarranty").value):null;
+    let error="";
+    if(item){
+      const available=item.unitId?1:product?App.qtyIn(product,App.posWarehouse()):Infinity;
+      $("#tBalance").textContent=product?"Остаток после продажи · "+Math.max(0,available-(qty||0))+" шт.":"";
+      $("#tMinus").disabled=item.unitId||qty<=1;
+      $("#tPlus").disabled=item.unitId||qty>=available;
+      if(!Number.isInteger(qty)||qty<1||qty>available||qty>999999)error="Проверьте количество и остаток";
+      if(!price||!Number.isSafeInteger(gross)||gross>999999999999)error="Укажите корректную цену";
+      if(warranty!==null&&(!Number.isInteger(warranty)||warranty<0||warranty>60))error="Гарантия от 0 до 60 месяцев";
+    }
+    if(!Number.isFinite(value)||percent&&value>10000||disc>gross)error="Проверьте размер скидки";
+    $("#tProblem").textContent=error;$("#tApply").disabled=!!error;
+    $("#tPreview").textContent=error?"":"Итого: "+sum((gross-disc)/100);
+    $("#tPct").setAttribute("aria-pressed",percent);
+    $("#tRub").setAttribute("aria-pressed",!percent);
+    return error?null:{qty,price,disc,warranty,value};
+  };
+  form.oninput=preview;
+  for(const id of ["tPct","tRub"])$("#"+id).onclick=()=>{percent=id==="tPct";preview();field.select()};
+  if(item){
+    for(const id of ["tMinus","tPlus"])$("#"+id).onclick=()=>{$("#tQty").value=Number($("#tQty").value)+(id==="tPlus"?1:-1);preview()};
+    $("#tRemove").onclick=()=>{App.closeModal();if(valid())ACT.posDel(k);else App.toast("Чек изменился")};
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(!valid()){App.closeModal();return App.toast("Чек изменился. Проверьте позиции")}
+    const next=preview();if(!next)return;
+    if(item){
+      if(priceEditable&&App.can("price"))item.price=next.price/100;
+      item.qty=next.qty;item.disc=next.disc/100;
+      if(!item.productId)item.warranty=next.warranty;
+    }else{
+      P.manualPct=true;P.discPct=percent?next.value/100:0;P.discSum=percent?0:next.value/100;
+    }
+    App.closeModal();App.schedule();
+  };
+  preview();
+}
+ACT.tEdit=k=>edit(+k);
+ACT.tDiscount=()=>edit(null);
+ACT.tPay=()=>{
+  if(!P.cart.length||!context.ready())return;
+  const t=context.totals();
+  App.openModal(App.head("Оплата")+`<div class="t-dialog t-payment">
+    ${row("tSection",icon("person")+esc(P.name||P.phone||"Покупатель"),"customer")}
+    ${row("tDiscount",icon("discount")+"Скидка на чек"+(t.disc?" · "+sum(t.disc):""))}
+    <strong>Итого: ${sum(t.total)}</strong>
+    <div class="t-methods">${[["exact","Без сдачи"],["cash","Другая сумма"],["noncash","Картой"],["sbp","СБП"],["split","Смешанная оплата"]].map(([id,label])=>
+      `<button data-act="tTender" data-id="${id}">${label}</button>`).join("")}</div>
+    </div>`);
+};
+ACT.tTender=id=>{
+  App.closeModal();
+  ACT.posPay(id==="exact"?"cash":id);
+  if(id==="exact"&&$("#payGot"))ACT.payGotQ($("#pay_cash").value);
+};
+ACT.tShift=()=>{
+  if(App.restoredPos||!App.can("shift")||!context.ready())return;
+  const sh=App.openShift();
+  if(!sh)return ACT.openShiftDlg();
+  const t=App.shiftTotals(sh),ops=t.ops;
+  function details(type,label){
+    const rows=ops.filter(o=>o.type===type);
+    const cash=rows.filter(o=>o.method==="cash").reduce((a,o)=>a+cents(o.amount),0);
+    const total=rows.reduce((a,o)=>a+cents(o.amount),0);
+    const count=new Set(rows.map(o=>o.ref||o.id)).size;
+    return `<span><b>${label} · ${count}</b><b>${sum(Math.abs(total)/100)}</b></span>
+      <span>Наличными<small>${sum(Math.abs(cash)/100)}</small></span>
+      <span>Безналичными<small>${sum(Math.abs(total-cash)/100)}</small></span>`;
+  }
+  App.openModal(App.head("Смена "+esc(sh.num))+`<div class="t-dialog">
+    <small>Открыта ${esc(App.dtt(sh.openedAt))} · ${esc(App.point()?.name)}</small>
+    ${App.localPos?.forShift(sh)?"<p>В итогах учтены только отправленные чеки.</p>":""}
+    <div class="t-sums">${details("sale","Продажи")}${details("refund","Возвраты")}
+      <span>Внесения<b>${sum(t.cashin)}</b></span><span>Выплаты<b>${sum(t.cashout)}</b></span>
+      <span>Выручка от продаж<b>${sum((cents(t.sales)-cents(t.refunds))/100)}</b></span>
+      <span><b>Денег в кассе</b><b>${sum(t.expectedCash)}</b></span>
+    </div>
+    ${row("xReport","Полный отчёт")}
+    ${App.localPos?.offline()?"<p>Для операций со сменой подключитесь к сети.</p>":
+      row("cashMove","Внести деньги","in")+(App.can("cashout")?row("cashMove","Выплатить деньги","out"):"")+
+      '<button class="btn pri big" data-act="closeShift">Закрыть смену</button>'}</div>`);
+};
+ACT.tMenu=()=>{
+  const online=!App.restoredPos;
+  const links=online?App.NAV.filter(([k])=>k!=="pos"&&App.navAllowed(k)).map(([k,l])=>
+    `<a href="#${esc(k)}">${esc(l)}</a>`).join(""):"";
+  App.openModal(App.head("Касса")+`<nav class="t-menu">
+    <div><strong>${esc(App.me.name)}</strong><small>${esc(App.point()?.name)} · ${esc(App.whName(App.posWarehouse()))}</small></div>
+    ${row("close","Продажа")}
+    ${online&&App.can("shift")?row("tShift","Смена"):""}
+    ${online?row("posSalesDlg","История и возвраты"):""}
+    ${row("tHeld","Отложенные чеки · "+context.parkedCount)}
+    ${row("tSync","Синхронизация")}
+    ${online?row("tSection","Trade-in","trade")+row("posQuote","Узнать цену"):""}
+    ${online&&App.can("settings")?row("posWhDlg","Склад кассы"):""}
+    <details><summary>Все разделы</summary>${links}${online?App.wsSwitch?.()||"":""}</details>
+    ${row("tLayout","Прежний вид")}
+    ${online?row("profile","Мой профиль"):""}
+    ${row("logout","Выйти")}
+    </nav>`);
+  const selector=$("#pointSel");
+  if(online&&selector){
+    const clone=selector.cloneNode(true);
+    clone.id="tPoint";clone.value=selector.value;
+    clone.onchange=()=>{
+      const current=$("#pointSel");if(!current)return;
+      current.value=clone.value;
+      current.dispatchEvent(new Event("change"));
+      clone.value=current.value;
+    };
+    $("#modal .t-menu>div").append(clone);
+  }
+  $("#modal .t-menu").addEventListener("click",e=>{if(e.target.closest("a,[data-act=wsGo]"))App.closeModal()});
+};
+ACT.tSync=()=>{
+  App.openModal(App.head("Синхронизация")+`<div class="t-dialog">
+    <p>${esc($("#registerCache")?.textContent||"Локальная копия пока недоступна")}</p>
+    ${App.localPos?.available()?row("localQueue","Чеки на устройстве"):""}
+    <button class="btn pri" data-act="tRefresh">Обновить данные</button></div>`);
+};
+ACT.tRefresh=async(_,btn)=>{
+  if(navigator.onLine===false)return App.toast("Нет подключения к сети");
+  btn.disabled=true;
+  try{
+    if(App.restoredPos){await App.resumeRegister();if(App.restoredPos)return App.toast("Проверьте подключение и доступ")}
+    else{
+      if(!await App.reload(["points","warehouses","products","categories","services","units","shifts","cashops","settings"]))return App.toast("Не все данные загрузились");
+      await App.localPos?.resume();
+    }
+    if(btn.isConnected)App.closeModal();App.toast("Данные кассы обновлены");
+  }finally{btn.disabled=false}
+};
+App.till={render,enabled,reset,after};
+})();

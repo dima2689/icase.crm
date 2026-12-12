@@ -21,3 +21,7 @@ None.
 ## Follow-up on slow networks
 
 A cold checkout still waits for the scripts of unrelated screens for about 8.5 seconds after a search result appears. Prioritize the checkout scripts and allow payment while the remaining screens load.
+
+## Register layouts
+
+Make the cashier's primary workspace a split catalog and receipt on wide screens and a sequence of touch screens on phones. Keep the former checkout available per cashier on the device. No schema, permissions or payment provider changes.

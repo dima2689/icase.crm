@@ -18,3 +18,7 @@ A failed history read must surface a retry and keep history-dependent controls u
 ## Checkout scripts
 
 Build a dedicated versioned bundle for receipt editing, serial selection and validation. Load it alongside catalog reads. Keep required data, permissions, prices, loyalty and existing sale checks on the critical path. Load the remaining screens in the background and keep active drafts and payment dialogs intact across completion and retries. Keep a single execution of each script and retain previous version bundles across updates.
+
+## Responsive register
+
+Desktop [catalog | receipt + fixed total], mobile [sale → receipt → payment]. Use the existing Onest font with system fallback, ink #162437, paper #ffffff, dividers #dde5eb, blue #087faf for touch controls and teal #007e86 for the desktop total. Keep the total visible and prices right aligned. Use color strips on category tiles, readable stock counts, a separate editor and a compact shift summary. Preserve the existing early search, data model, offline restrictions, stock, serial picker, validation and payment transaction. Reuse the product form for authorized staff. Provide menu access to cash movements, history, returns, parked receipts, synchronization and classic layout. Keep the CRM and pilot workflows independent.
