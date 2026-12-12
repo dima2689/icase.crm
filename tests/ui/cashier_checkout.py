@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://cashier.test"
-SCRIPTS = {"js/core.js", "js/ui.js", "js/pos.js", "js/serial.js"}
+SCRIPTS = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/serial.js"}
 TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml",
          ".png": "image/png", ".webmanifest": "application/manifest+json"}
 

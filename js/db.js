@@ -232,6 +232,12 @@ App.posSalesReady=()=>!App.restoredPos&&!App.posHistoryPending()&&posSalesHistor
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
+// Preview rows from pos_opening_search are never sufficient to edit a receipt.
+let draftOperator=null;
+App.posDraftReady=()=>App.posStartup==="search"&&!App.posOpeningLookup&&
+  !!draftOperator&&draftOperator===App.me.id&&App.can("sale")&&App.localPos?.available()&&
+  !recovering&&!signingOut&&openingPos()&&!!App.posWarehouse()&&App.posCatalogueReady()&&
+  posTransactionData.every(col=>!failedLoads.has(col));
 let screenWarning="";
 function reportLoadFailures(){
   if(failedLoads.size){
@@ -446,6 +452,10 @@ async function readStartupData(subscribeOnce,startupPoints){
   const history=cols.filter(col=>posSalesHistory.includes(col)&&!App.wsSkip?.(col));
   const operations=cols.filter(col=>!posDeferred.has(col)&&!posCatalogue.includes(col)&&!posSalesHistory.includes(col));
   posHistoryLoading=history.length>0;
+  const operator=App.me.id;
+  const checkout=App.loadCheckout?.()??App.loadApplication?.();
+  const rest=operations.filter(col=>col!=="settings"&&col!=="shifts");
+  let remaining;
   const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
     if(openingPos()&&App.posSearchView&&(!App.posCatalogueReady()||App.posWarehouse?.())){
@@ -454,9 +464,18 @@ async function readStartupData(subscribeOnce,startupPoints){
       App.render();
       subscribeOnce();
     }
-    return App.reload(operations,{render:false});
+    // Keep transaction reads parallel with the protected catalog price reads.
+    remaining=App.reload(rest,{render:false});
   });
-  await Promise.all([catalogue,App.loadCheckout?.()??App.loadApplication?.()]);
+  // Read the shift and settings with the catalog. The draft needs local holds
+  // and catalog costs, but must not wait for the payment UI or unrelated views.
+  const setup=App.reload(["settings","shifts"],{render:false});
+  const reservations=App.loadCart?.().then(()=>App.localPos.start());
+  const draft=Promise.all([catalogue,setup,reservations]).then(()=>{
+    draftOperator=operator;
+    if(App.posDraftReady())App.schedule();
+  });
+  await Promise.all([draft,catalogue.then(()=>remaining),checkout]);
   if(!openingPos())await App.loadApplication?.();
   return [...history,...background];
 }
@@ -582,6 +601,7 @@ async function resumeRegister(){
 App.enter = async function(user){
   if(recovering)return;
   App.posStartup="core";
+  draftOperator=null;
   App.posOpeningLookup=false;
   lastOpeningLookup=null;
   App.me.id=user.id;App.me.email=user.email;App.me.name=(user.user_metadata&&user.user_metadata.full_name)||user.email;

@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("serialized"))data.products[0].track_serial=true;
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
@@ -489,6 +490,72 @@ async def check_offline_checkout(browser, origin):
     await context.close()
 
 
+async def check_early_cart(browser, origin, assets):
+    checkout = next(src for src in assets if src.startswith("js/runtime-pos-"))
+    for width, serial in ((390, False), (1440, True)):
+        page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        release = asyncio.Event()
+        requested = asyncio.Event()
+
+        async def hold_checkout(route):
+            requested.set()
+            await release.wait()
+            if serial:
+                await route.fulfill(status=503, body="")
+            else:
+                await route.continue_()
+
+        await page.route(origin + "/" + checkout, hold_checkout, times=1)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        try:
+            await page.goto(origin + "/?ws=pos&openShift" + ("&serialized" if serial else "") + "#pos", wait_until="commit")
+            await asyncio.wait_for(requested.wait(), timeout=12)
+            query = page.locator("#posQ")
+            code = "123456789012347" if serial else "100101"
+            await query.fill(code)
+            await expect(page.locator("#posPick")).to_contain_text("Чехол для кассы")
+            hit = page.locator("#posPick [data-pick]").first
+            await expect(hit).to_be_visible(timeout=1500)
+            if serial:
+                await page.evaluate("window.origHeld=App.localPos.held; App.localPos.held=id=>id==='unit'")
+                await query.press("Enter")
+                assert await page.evaluate("!App.pos.cart.length")
+                await page.evaluate("App.localPos.held=window.origHeld")
+                await query.fill(code)
+                await query.press("Enter")
+            else:
+                await hit.click()
+            await expect(page.locator(".clist .cline")).to_be_visible(timeout=1000)
+            await expect(page.locator("#posTotal")).to_have_text(re.compile(r"500\s*₽"))
+            for _ in range(2):
+                await query.fill(code)
+                await query.press("Enter")
+            qty = 1 if serial else 2
+            assert await page.evaluate("App.pos.cart.map(i=>i.qty)") == [qty]
+            if serial:
+                assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
+            await page.keyboard.press("F9")
+            await expect(page.locator("#payOk")).to_have_count(0)
+            assert not release.is_set()
+            release.set()
+            await expect(page.locator(".till")).to_be_visible()
+            if width < 961:
+                await page.locator("#pos-step-cart").click()
+            await expect(page.locator(".clist .cline")).to_have_count(1)
+            await page.locator("#tPay").click()
+            await page.locator("[data-act=tTender][data-id=noncash]").click()
+            await expect(page.locator("#pay_card")).to_have_value(str(qty * 500))
+            await page.locator("#externalPaid").check()
+            await expect(page.locator("#payOk")).to_be_enabled()
+            assert not await page.evaluate("cashierReads.some(n=>['create_pos_sale','sync_pos_sale'].includes(n))")
+            assert not errors, errors
+        finally:
+            release.set()
+            await page.close()
+
+
 async def check_cold_start(browser, origin, assets):
     printing = next(src for src in assets if src.startswith("js/vendor/qrcode.js?"))
     for signed_out, blocked in ((False, assets[-1]), (True, printing)):
@@ -656,6 +723,7 @@ async def check_browser(origin, assets, directory, server):
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
         await check_till(browser, origin)
+        await check_early_cart(browser, origin, assets)
         await check_cold_start(browser, origin, assets)
         remote_search = await browser.new_page(service_workers="block")
         await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
@@ -778,6 +846,8 @@ async def check_browser(origin, assets, directory, server):
         await shift_error.wait_for_function("window.App?.posStartup === null")
         await expect(shift_error.locator("#posQ")).to_be_visible()
         await expect(shift_error.locator("[data-act=openShiftDlg]")).to_have_count(0)
+        await shift_error.locator("#posQ").fill("100101")
+        await expect(shift_error.locator("#posPick [data-pick]")).to_have_count(0)
         await shift_error.evaluate('App.ACT.posAdd("product"); App.ACT.openShiftDlg()')
         assert await shift_error.evaluate("App.pos.cart.length") == 0
         await expect(shift_error.get_by_role("dialog")).to_have_count(0)
@@ -842,7 +912,8 @@ async def check_browser(origin, assets, directory, server):
 
         printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
         checkout = next(src for src in next_assets if src.startswith("js/runtime-pos-"))
-        for number, src in enumerate((next_assets[-1], printing_vendor, checkout)):
+        cart = next(src for src in next_assets if src.startswith("js/runtime-cart-"))
+        for number, src in enumerate((next_assets[-1], printing_vendor, checkout, cart)):
             attempts = []
 
             async def fail_once(route):
@@ -859,7 +930,7 @@ async def check_browser(origin, assets, directory, server):
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
             await expect(retry.locator("#pos-panel-cart")).to_be_visible(timeout=10000)
             await retry.wait_for_function("window.App?.posStartup === null")
-            assert server.requests[retry_path] == (2 if src == checkout else 1), server.requests
+            assert server.requests[retry_path] == (2 if src in (checkout, cart) else 1), server.requests
             assert len(attempts) == 2, attempts
             await retry.close()
 

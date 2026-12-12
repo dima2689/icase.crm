@@ -8,7 +8,7 @@ import sys
 
 SCRIPT = re.compile(r'^<script (src|data-src)="(js/[^"?#]+\.js)(?:\?[^"]*)?"></script>\n', re.MULTILINE)
 STRICT = re.compile(r"""(?:\s+|//[^\n]*\n|/\*[\s\S]*?\*/)*(?:"use strict"|'use strict')\s*;""")
-RUNTIME = re.compile(r"js/runtime-(?:boot-|pos-)?\d+-[A-Za-z0-9._-]+\.js")
+RUNTIME = re.compile(r"js/runtime-(?:boot-|cart-|pos-)?\d+-[A-Za-z0-9._-]+\.js")
 
 
 def replace_once(pattern, replacement, text):
@@ -71,14 +71,16 @@ def prepare(stage, version, previous=None):
         raise ValueError("Скрипты запуска должны быть перед скриптами рабочих экранов")
 
     startup_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, startup, version, "runtime-boot")]
-    checkout = ["js/serial.js", "js/pos-pin.js", "js/pos-cache.js", "js/offline-pos.js", "js/pos.js", "js/till.js", "js/validate.js", "js/mobile.js"]
-    if any(runtime.count(path) != 1 for path in checkout):
+    draft = ["js/serial.js", "js/offline-pos.js", "js/pos-cart.js"]
+    checkout = ["js/pos-pin.js", "js/pos.js", "js/till.js", "js/validate.js", "js/mobile.js"]
+    if any(runtime.count(path) != 1 for path in draft + checkout):
         raise ValueError("Не найден однозначный набор скриптов кассы")
-    other = [path for path in runtime if path not in checkout]
+    other = [path for path in runtime if path not in draft + checkout]
+    cart = bundle_scripts(stage, draft, version, "runtime-cart")
     cashier = bundle_scripts(stage, checkout, version, "runtime-pos")
-    if len(cashier) != 1:
-        raise ValueError("Скрипты кассы должны собираться в один пакет")
-    deferred = cashier + bundle_scripts(stage, other, version, "runtime")
+    if len(cart) != 1 or len(cashier) != 1:
+        raise ValueError("Для корзины и оплаты требуется по одному пакету")
+    deferred = cart + cashier + bundle_scripts(stage, other, version, "runtime")
     runtime_urls = [f"{path}?v={version}" for path in deferred]
     scripts = startup_urls + runtime_urls
     styles = f"styles.css?v={version}"
