@@ -24,7 +24,7 @@ A cold checkout still waits for the scripts of unrelated screens for about 8.5 s
 
 ## Register layouts
 
-Make the cashier's primary workspace a split catalog and receipt on wide screens and a sequence of touch screens on phones. Keep the former checkout available per cashier on the device. No schema, permissions or payment provider changes.
+Expose a single responsive register tab in CRM. Use the same screen for direct links, the seller workspace, pilot and offline restore. Replace layout switching with an optional expanded view.
 
 ## First search result
 

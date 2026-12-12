@@ -502,7 +502,8 @@ App.start = async function(){
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
   try{
-    const home=App.posWorkspaceRequested?.()&&openingPos();
+    // A saved CRM tab may reopen offline. Restore only the restricted POS workspace.
+    const home=location.hash==="#pos"||App.posWorkspaceRequested?.()&&openingPos();
     const disconnected=home&&navigator.onLine===false;
     // An expired token may cause the SDK to wait for an unreachable refresh endpoint.
     const sessionRead=sb.auth.getSession().then(result=>{
@@ -520,7 +521,7 @@ App.start = async function(){
     if(data.session.access_token)sb.realtime?.setAuth?.(data.session.access_token);
     try{await App.enter(data.session.user)}
     catch(e){
-      if(home&&e.denied){await App.loadCheckout();await App.posCache.forget()}
+      if(e.denied)await App.posCache?.forget();
       if(!home||!e.transport||recovering)throw e;
       await restoreRegister(data.session);
     }
@@ -590,6 +591,9 @@ async function resumeRegister(){
   S.points=context.points.map(M.points);
   Object.assign(App.me,{role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
   App.restoredPos=false;
+  // Restore the URL or the employee's saved workspace only after rechecking access.
+  App.pickWs();
+  if(!App.wsHas("pos"))App.pickWs("pos");
   App.posStartup="background";
   App.banner("");
   subscribe();
@@ -614,14 +618,14 @@ App.enter = async function(user){
   const st=context?context.employee:await q(sb.from("staff").select("*").eq("id",user.id).maybeSingle(),"staff");
   if(recovering)return;
   if(!st||st.is_active===false){
-    if(cashierHome){await App.loadCheckout?.();await App.posCache?.forget()}
+    await App.posCache?.forget();
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
     if(!recovering)App.showPending(!exists,st&&st.is_active===false);
     return;
   }
   App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
-  if(st.must_change_password||(cashierHome&&!App.can("sale"))){
-    if(cashierHome){await App.loadCheckout?.();await App.posCache?.forget()}
+  if(st.must_change_password||!App.can("sale")){
+    await App.posCache?.forget();
     if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   }
   sb.rpc("staff_touch").then(()=>{},()=>{});

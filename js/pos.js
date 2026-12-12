@@ -85,12 +85,6 @@ App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   r.total=r.cash+r.non;return r};
 const posHistoryReady=()=>App.posSalesReady?.()!==false;
 const posHistoryNotice=()=>App.restoredPos?"История доступна после подключения":App.posHistoryPending?.()?"Загружаем историю продаж…":"История продаж недоступна. Повторите запрос.";
-function posToday(){const pt=App.point();if(!pt)return "";if(!posHistoryReady())return `<p class="muted" role="status">${posHistoryNotice()}</p>`;const t=App.posToday(pt.id),sh=App.openShift(),open=!!App.ui.posTodayOpen;
-  const nw=t.n%10===1&&t.n%100!==11?"чек":t.n%10>=2&&t.n%10<=4&&(t.n%100<10||t.n%100>=20)?"чека":"чеков";
-  return `<div class="totbox todaybox ${open?"open":""}"><button class="fsh" data-act="posTodayT" aria-expanded="${open}"><span class="ft">Сегодня</span><span class="fsum">получено ${posMoney(t.total)} · нал. ${money(t.cash)} · безнал ${money(t.non)}${t.debt?" · в долг "+money(t.debt):""}</span><span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span><span class="totbtn">${open?"Свернуть":"Развернуть"}</span></button>
-    ${open?`<div class="tb-body"><div class="tb-h muted">${esc(pt.name)} · ${t.n} ${nw}${t.ret?" · возвраты "+money(t.ret):""}${t.debt?" · продано в долг "+money(t.debt):""}</div>
-    <div class="tb-row"><div><span>Наличные</span><b>${money(t.cash)}</b>${sh?`<small>в ящике ${money(App.shiftTotals(sh).expectedCash)}</small>`:""}</div><div><span>Безналичные</span><b>${money(t.non)}</b><small>карта, СБП, перевод</small></div><div class="tb-tot"><span>Всего</span><b>${posMoney(t.total)}</b></div></div></div>`:""}</div>`}
-ACT.posTodayT=()=>{App.ui.posTodayOpen=!App.ui.posTodayOpen;App.render()};
 /* проверки чека перед оплатой: цена, trade-in */
 function posCheck(){
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
@@ -114,8 +108,6 @@ const parked=()=>App.restoredPos?allParked().filter(x=>x.by===App.me.id):allPark
 const parkSave=l=>{
   if(App.restoredPos)l=l.concat(allParked().filter(x=>x.by!==App.me.id));
   try{localStorage.setItem(parkKey(),JSON.stringify(l));return true}catch(e){App.toast("Не удалось сохранить отложенный чек в браузере");return false}};
-function pilotParkedHtml(){const l=parked();if(!l.length)return "";
-  return `<div class="parked"><span class="muted">Отложены:</span>${l.map(x=>`<span class="chip"><button type="button" class="linklike" data-act="posResume" data-id="${esc(x.id)}" title="Вернуть в кассу">${esc(x.name||x.phone||"чек")} · ${money(x.total)} · ${App.tm?App.tm(x.at):new Date(x.at).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})}</button><button type="button" class="linklike" data-act="posParkDel" data-id="${esc(x.id)}" aria-label="Удалить отложенный чек">×</button></span>`).join("")}</div>`}
 function parkSnapshot(){
   const at=Date.now();
   const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct}));
@@ -165,9 +157,9 @@ ACT.posResume=id=>{
   Object.assign(P,st);App.ui.posCustQ="";
   const message=lost?"Чек восстановлен частично: отсутствующих позиций — "+lost+". Проверьте сумму.":"";
   App.ui.posParkNotice=message?{scope:parkKey(),text:message}:null;
-  if(!App.workflowPilot?.())App.ui.posStep="cart";
+  App.ui.posStep="cart";
   App.schedule();App.toast(message||"Чек возвращён в кассу");
-  if(!App.workflowPilot?.())requestAnimationFrame(()=>{if(App.ui.view==="pos")$("#pos-panel-cart")?.focus({preventScroll:true})});
+  requestAnimationFrame(()=>{if(App.ui.view==="pos")$("#pos-panel-cart")?.focus({preventScroll:true})});
   return true;
 };
 ACT.posAskParkDel=id=>{
@@ -198,7 +190,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="F8")ACT.posPay("cash");
   if(e.key==="F9")ACT.posPay("noncash");
 });
-ACT.posParkDel=id=>{parkSave(parked().filter(y=>y.id!==id));App.schedule()};
+
 
 /* подсказка клиента по имени или телефону */
 function custMatches(q){q=String(q||"").trim().toLowerCase();const d=q.replace(/\D/g,"");if(q.length<2&&d.length<3)return [];
@@ -259,151 +251,32 @@ ACT.posQuote=()=>{
   input.addEventListener("input",draw);
   draw();
 };
-function posSalesFreq(){
-  const freq=Object.create(null);
-  const recent=posHistoryReady()?S.sales.slice(0,120):[];
-  for(const s of recent){
-    for(const it of (s.items||[])){
-      if(it.productId)freq[it.productId]=(freq[it.productId]||0)+num(it.qty||1);
-    }
-  }
-  return freq;
-}
-
-function posQuickPick(products){
-  const services=(S.services||[]).filter(x=>x.active!==false&&num(x.price)>0&&(x.name||"").trim()).slice(0,4);
-  const freq=posSalesFreq();
-  const maxGoods=Math.max(2,6-services.length);
-  const goods=products
-    .filter(p=>!p.trackSerial&&p.approval!=="pending_create"&&num(p.price)>0&&(p.name||p.title||p.model||"").trim())
-    .slice()
-    .sort((a,b)=>(freq[b.id]||0)-(freq[a.id]||0)||App.coll(a.name,b.name))
-    .slice(0,maxGoods);
-  const item=(x,act,service)=>{
-    const nm=(x.name||x.title||x.model||"").trim();
-    return `<button type="button" class="btn pos-fav-chip ${service?"is-svc":""}" data-act="${act}" data-id="${esc(x.id)}" title="${esc(nm)}"><span class="pf-nm">${service?'<i class="pf-tag">Услуга</i> ':""}${esc(nm)}</span><b>${money(x.price)}</b></button>`;
-  };
-  return services.length||goods.length
-    ?`<section class="pos-favorites" aria-label="Быстрый выбор"><div class="pos-fav-head"><h2>Быстрый выбор</h2><small class="muted">в чек в 1 нажатие</small></div><div class="pos-favorite-grid">${services.map(x=>item(x,"posQuickService",true)).join("")}${goods.map(x=>item(x,"posAdd",false)).join("")}</div></section>`
-    :"";
-}
-
-function posTopbarHtml(point,sh,st){
-  const historyReady=posHistoryReady(),t=historyReady?App.posToday(point.id):null,open=historyReady&&App.ui.posTodayOpen;
-  const shiftCash=sh?App.shiftTotals(sh).expectedCash:0;
-  const staleShift=sh&&!App.sameDay(sh.openedAt,new Date());
-  const todayCnt=historyReady?S.sales.filter(x=>x.pointId===point.id&&App.sameDay(x.createdAt,new Date())).length:0;
-
-  return `<div class="pos-topbar ${sh?"is-open":"is-closed"}">
-    <div class="pos-tb-main">
-      <div class="pos-tb-shift">
-        ${sh
-          ?`<span class="pos-dot ok" aria-hidden="true"></span><b>Смена ${esc(sh.num)}</b><span class="pos-tb-sep">·</span><span class="muted">${esc(App.nameOf(sh.openedBy))}</span><span class="pos-tb-sep">·</span><span class="pos-tb-cash">в ящике <b class="num">${money(shiftCash)}</b></span>${staleShift?' <span class="pill warn">не закрыта со вчера</span>':""}`
-          :`<span class="pos-dot ${st.requireShift?"bad":"mute"}" aria-hidden="true"></span><b>Смена закрыта</b><span class="muted">${st.requireShift?"· чек можно собрать заранее, оплата после открытия":"· продажа без смены разрешена"}</span>`}
-      </div>
-      <div class="pos-tb-acts">
-        ${historyReady?`<button type="button" class="pos-today-pill ${open?"on":""}" data-act="posTodayT" aria-expanded="${open}">
-          <span>Сегодня: <b class="num">${posMoney(t.total)}</b> <small class="num">(${App.nw(t.n,"чек","чека","чеков")})</small></span>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg>
-        </button>`:`<span class="muted" role="status">${posHistoryNotice()}</span>`}
-        ${historyReady&&S.sales.length?`<button type="button" class="btn sm" data-act="posSalesDlg">Чеки и возврат${todayCnt?` <b class="num">· ${todayCnt}</b>`:""}</button>`:""}
-        ${sh&&!App.restoredPos?`
-          <button type="button" class="btn sm" data-act="cashMove" data-id="in" title="Внести размен или наличные">+ Внесение</button>
-          ${App.can("cashout")?'<button type="button" class="btn sm" data-act="cashMove" data-id="out" title="Инкассация или расход из ящика">− Изъятие</button>':""}
-          <button type="button" class="btn sm" data-act="xReport">X-отчёт</button>
-          <button type="button" class="btn sm ghost danger" data-act="closeShift">Закрыть смену</button>
-        `:""}
-      </div>
-    </div>
-    ${open?`<div class="pos-today-drawer">
-      <div class="ptd-cell"><span>Выручка точки «${esc(point.name)}»</span><b class="num">${posMoney(t.total)}</b><small>${App.nw(t.n,"продажа","продажи","продаж")} за сегодня</small></div>
-      <div class="ptd-cell"><span>Наличными</span><b class="num">${money(t.cash)}</b><small>${sh?"в кассе сейчас "+money(shiftCash):"смена закрыта"}</small></div>
-      <div class="ptd-cell"><span>Карта / СБП / Перевод</span><b class="num">${money(t.non)}</b><small>безналичные оплаты</small></div>
-      ${t.ret||t.debt?`<div class="ptd-cell">${t.ret?`<span>Возвраты: <b class="badc num">−${money(t.ret)}</b></span>`:""}${t.debt?`<span>В долг: <b class="num">${money(t.debt)}</b></span>`:""}</div>`:""}
-    </div>`:""}
-  </div>`;
-}
-
 TITLES.pos="Касса";
 VIEWS.pos={
   ownSearch:true,
-  actions(){const sh=App.openShift();return sh||(!App.workflowPilot?.()&&!App.can("shift"))?"":`<button class="btn pri" data-act="openShiftDlg">Открыть смену</button>`},
+  actions(){return App.point()?App.till.actions():""},
   render(){
     const point=App.point(),sh=App.openShift(),wh=posWh(point),t=posTotals(),c=App.findCustomerByPhone(P.phone);
     const st=App.settings();
     if(!point)return '<div class="card empty">Нет торговых точек. Владелец добавляет их в «Настройки → Точки и склады».</div>';
-    const shiftBar=sh?`<div class="shiftbar ok"><i class="dot ok" aria-hidden="true"></i><b>Смена ${esc(sh.num)}</b> · ${esc(App.nameOf(sh.openedBy))} · в ящике ≈ <b>${money(App.shiftTotals(sh).expectedCash)}</b>${!App.sameDay(sh.openedAt,new Date())?' <span class="pill warn">открыта не сегодня</span>':""}</div>`
-      :`<div class="shiftbar ${st.requireShift?"bad":""}"><b>Смена закрыта.</b> ${st.requireShift?"Продажи и наличные операции недоступны, пока смена не открыта.":"Продажи без смены разрешены настройками, но наличные операции требуют смены."}</div>`;
-
     const sortProd=(a,b)=>App.catName(a).localeCompare(App.catName(b))||App.coll(a.name,b.name);
     const activeProds=S.products.filter(p=>!p.archived);
-    const unitsByProduct=new Map(),unitCounts=new Map();
+    const unitsByProduct=new Map();
     for(const u of S.units){
       if(u.status!=="in_stock"||App.localPos?.held(u.id))continue;
-      unitCounts.set(u.productId,(unitCounts.get(u.productId)||0)+1);
       if(!unitsByProduct.has(u.productId))unitsByProduct.set(u.productId,new Map());
       const byWarehouse=unitsByProduct.get(u.productId);
       if(!byWarehouse.has(u.whId))byWarehouse.set(u.whId,[]);
       byWarehouse.get(u.whId).push(u);
     }
     const stockUnits=(p,w)=>p.trackSerial?(unitsByProduct.get(p.id)?.get(w)||[]):[];
-    const effQtyIn=(p,w)=>w?Math.max(App.qtyIn(p,w),stockUnits(p,w).length):0;
-    const effQtyTotal=p=>Math.max(App.qtyTotal(p),p.trackSerial?(unitCounts.get(p.id)||0):0);
-
-    const useTill=App.till?.enabled();
-    const inStock=!useTill&&wh?activeProds.filter(p=>effQtyIn(p,wh)>0).sort(sortProd):[];
-    const otherStock=useTill?[]:activeProds.filter(p=>effQtyIn(p,wh)<=0&&effQtyTotal(p)>0).sort(sortProd);
     const allCatalog=activeProds.slice().sort(sortProd);
     const activeServices=(S.services||[]).filter(x=>x.active!==false&&num(x.price)>0&&(x.name||"").trim());
 
-    let scope=App.ui.posScope||"here";
-    if(scope==="other"&&!otherStock.length)scope="here";
-    if(scope==="all"&&!allCatalog.length)scope="here";
-    const baseList=scope==="all"?allCatalog:scope==="other"?otherStock:inStock;
-
-    const isDevProd=p=>Boolean(p.trackSerial||(App.isDevice&&App.isDevice(p)));
-    const isUsedProd=p=>Boolean(p.condition&&p.condition!=="Новый");
-    const cntDev=baseList.filter(isDevProd).length;
-    const cntAcc=baseList.filter(p=>!isDevProd(p)).length;
-    const cntUsed=baseList.filter(isUsedProd).length;
-
-    let kind=App.ui.posKind||"all";
-    if(kind==="devices"&&!cntDev)kind="all";
-    if(kind==="acc"&&!cntAcc)kind="all";
-    if(kind==="used"&&!cntUsed)kind="all";
-    if(kind==="services"&&!activeServices.length)kind="all";
-    App.ui.posKind=kind;
-
-    const shownList=kind==="devices"?baseList.filter(isDevProd)
-      :kind==="acc"?baseList.filter(p=>!isDevProd(p))
-      :kind==="used"?baseList.filter(isUsedProd)
-      :baseList;
-
-    const groups=Object.create(null);
-    shownList.forEach(p=>{const k=App.catName(p);(groups[k]=groups[k]||[]).push(p)});
-    const topCats=[...new Set(Object.keys(groups).map(g=>g.split(" / ")[0]))];
-    const catCount=cat=>!cat?shownList.length:Object.keys(groups).filter(g=>g===cat||g.startsWith(cat+" / ")).reduce((s,g)=>s+groups[g].length,0);
-
-    const wide=App.posWide(),lo=wide||App.ui.posListOpen!==false,nPos=P.cart.reduce((a,i)=>a+num(i.qty),0);
+    const nPos=P.cart.reduce((a,i)=>a+num(i.qty),0);
+    const parkedCount=parked().length;
     const cartByPid=Object.create(null);
     P.cart.forEach(i=>{if(i.productId)cartByPid[i.productId]=(cartByPid[i.productId]||0)+num(i.qty)});
-
-    const pilot=App.workflowPilot?.();
-    const step=App.ui.posStep||"catalog";
-    const shiftBlocksPayment=!pilot&&!sh&&st.requireShift;
-    const paymentDisabled=wh&&P.cart.length?"":"disabled";
-    const parkedCount=pilot?0:parked().length;
-    const steps=[["catalog","Каталог"],["cart","Чек"+(nPos?" · "+nPos:"")],["pay","Расчёт"]];
-    const otherWhsWithStock=useTill?[]:App.whs().filter(w=>w.id!==wh&&activeProds.some(p=>effQtyIn(p,w.id)>0));
-
-    // Суммарная скидка (по строкам + на весь чек) для наглядного показа выгоды клиента
-    const lineDiscTotal=P.cart.reduce((a,i)=>a+num(i.disc),0);
-    const totalClientSavings=lineDiscTotal+t.disc;
-
-    // Умная допродажа услуг к смартфонам/устройствам в чеке
-    const hasDeviceInCart=P.cart.some(i=>{const p=i.productId&&App.byId("products",i.productId);return Boolean(i.serial||(p&&isDevProd(p)))});
-    const hasServiceInCart=P.cart.some(i=>!i.productId&&i.kind!=="goods");
-    const upsellSvcs=(!pilot&&hasDeviceInCart&&!hasServiceInCart)?activeServices.slice(0,3):[];
 
     // Карточка клиента и программа лояльности
     const initials=c?String(c.name||"К").trim().split(/\s+/).slice(0,2).map(w=>w[0]||"").join("").toUpperCase()||"К":"";
@@ -457,268 +330,17 @@ VIEWS.pos={
                   ${App.fld("posTiA","Зачёт, ₽",App.inp("posTiA",P.tiAmt||"","number","0",'data-pos="tiAmt" min="0"'))}
                 </div>
               </div>`;
-    if(useTill)return (App.localPos?.notice()||"")+App.till.render({
+    return (App.localPos?.notice()||"")+App.till.render({
       point,sh,st,wh,nPos,t,clientPanel,trade,parkedCount,cartByPid,allCatalog,activeServices,stockUnits,
       ready:canOperatePos,totals:posTotals,pct:percentDiscount,warranty:posCatalogWarranty,drafts:parkedHtml,
-      history:posHistoryReady(),notice:posHistoryNotice()
+      history:posHistoryReady(),notice:posHistoryNotice(),
+      parkNotice:App.ui.posParkNotice?.scope===parkKey()?App.ui.posParkNotice.text:""
     });
-
-    const whBadge=wh
-      ?(App.can("settings")&&App.whs().length>1
-        ?`<button type="button" class="pos-wh-pill" data-act="posWhDlg" title="Сменить склад кассы"><b>${esc(App.whName(wh))}</b> ▾</button>`
-        :`<span class="pos-wh-pill static"><b>${esc(App.whName(wh))}</b></span>`)
-      :(App.can("settings")&&App.whs().length
-        ?`<button type="button" class="pos-wh-pill warn" data-act="posWhDlg">Выбрать склад ▾</button>`:"");
-
-    const showScopeBar=!pilot&&(otherStock.length>0||allCatalog.length>inStock.length);
-    const scopeBar=showScopeBar?`<div class="pos-scope-bar" role="group" aria-label="Режим показа остатков">
-      <button type="button" class="pos-scope-btn ${scope==="here"?"on":""}" data-act="posScope" data-id="here">На кассе <b>${inStock.length}</b></button>
-      ${otherStock.length?`<button type="button" class="pos-scope-btn ${scope==="other"?"on":""}" data-act="posScope" data-id="other">Другие склады <b>${otherStock.length}</b></button>`:""}
-      ${allCatalog.length>inStock.length?`<button type="button" class="pos-scope-btn ${scope==="all"?"on":""}" data-act="posScope" data-id="all">Все товары <b>${allCatalog.length}</b></button>`:""}
-    </div>`:"";
-
-    const kindOptions=[
-      ["all","Все",baseList.length],
-      ...(cntDev&&cntAcc?[["devices","Устройства",cntDev],["acc","Аксессуары",cntAcc]]:[]),
-      ...(cntUsed?[["used","Б/у",cntUsed]]:[]),
-      ...(activeServices.length?[["services","Услуги",activeServices.length]]:[])
-    ];
-    const kindBar=!pilot&&kindOptions.length>1?`<div class="pos-kind-bar" role="group" aria-label="Тип позиций">
-      ${kindOptions.map(([k,lbl,cnt])=>`<button type="button" class="pos-kind-pill ${kind===k?"on":""}" data-act="posKind" data-id="${k}">${lbl} <b class="num">${cnt}</b></button>`).join("")}
-    </div>`:"";
-
-    const lowLocalBanner=!pilot&&wh&&scope==="here"&&inStock.length<=1&&(otherStock.length>0||allCatalog.length>inStock.length)
-      ?`<div class="pos-stock-tip"><span>На складе «${esc(App.whName(wh))}» сейчас ${inStock.length?`только ${inStock.length} поз.`:`нет остатков`}${otherWhsWithStock.length?` (товары есть на: ${otherWhsWithStock.map(w=>esc(w.name)).join(", ")})`:""}.</span>
-        <div class="row-f wrap">${otherStock.length?`<button type="button" class="btn sm pri" data-act="posScope" data-id="other">Показать другие склады (${otherStock.length})</button>`:`<button type="button" class="btn sm pri" data-act="posScope" data-id="all">Показать весь каталог (${allCatalog.length})</button>`}
-        ${App.can("settings")&&otherWhsWithStock.length?`<button type="button" class="btn sm" data-act="posWhDlg">Сменить склад кассы</button>`:""}</div></div>`:"";
-
-    const catalogRowsHtml=kind==="services"
-      ?`<div class="pl-grp" data-g="Услуги"><div class="pl-gh"><span>Услуги магазина</span><span class="num">${activeServices.length}</span></div>${activeServices.map(sv=>{
-          const inCartSvc=P.cart.filter(i=>!i.productId&&i.name===sv.name).reduce((s,i)=>s+num(i.qty),0);
-          return `<button type="button" class="pl-row ${inCartSvc?"in-cart":""}" data-act="posQuickService" data-id="${esc(sv.id)}" data-s="${esc([sv.name,sv.group,"услуга"].filter(Boolean).join(" ").toLowerCase())}">
-            <span class="pl-nm"><b>${esc(sv.name)}</b><small><span class="pill info">Услуга</span>${sv.group?" "+esc(sv.group):""}${inCartSvc?` <span class="pill ok">В чеке: ${inCartSvc}</span>`:""}</small></span>
-            <span class="pl-pr num">${money(sv.price)}</span><span class="pl-add" aria-hidden="true">+</span>
-          </button>`;
-        }).join("")}</div><div class="pl-empty" hidden>По запросу ничего не найдено</div>`
-      :(shownList.length
-        ?Object.keys(groups).map(g=>`<div class="pl-grp" data-g="${esc(g)}"><div class="pl-gh"><span>${esc(g)}</span><span class="num">${groups[g].length}</span></div>${groups[g].map(p=>{
-            const qHere=effQtyIn(p,wh),inCart=cartByPid[p.id]||0;
-            const otherTxt=qHere<=0?App.whereElse(p,wh):"";
-            const localUnits=stockUnits(p,wh);
-            const singleBatt=localUnits.length===1&&localUnits[0].batteryHealth!=null&&localUnits[0].batteryHealth!==""?`АКБ ${localUnits[0].batteryHealth}%`:"";
-            const unitPrices=[...new Set(localUnits.map(u=>App.unitPrice(u,p)).filter(v=>v>0))];
-            const price=localUnits.length?unitPrices[0]:num(p.price);
-            const priceLabel=unitPrices.length>1?`от ${posMoney(Math.min(...unitPrices))}`:(price>0?posMoney(price):'<span class="badc">нет цены</span>');
-            const stockBadge=qHere>0
-              ?`<span class="pl-q ${qHere<=num(p.minQty)?"low":"ok"}">${qHere} шт.</span>`
-              :otherTxt?`<span class="pill warn">На складе: ${esc(otherTxt)}</span>`
-              :`<span class="pill mute">0 шт.</span>`;
-            return `<button type="button" class="pl-row ${inCart?"in-cart":""} ${qHere<=0?"not-here":""}" data-act="posPickL" data-id="${esc(p.id)}" data-s="${esc([p.name,p.brand,p.sku,p.barcode,p.serial,g].filter(Boolean).join(" ").toLowerCase())}">
-            <span class="pl-nm"><b>${esc(p.name)}</b><small>${[App.skuShow(p.sku)?`Арт. ${esc(App.skuShow(p.sku))}`:"",p.brand?esc(p.brand):"",p.condition&&p.condition!=="Новый"?`<span class="pill warn">${esc(p.condition)}</span>`:"",singleBatt?`<span class="pill mute">${esc(singleBatt)}</span>`:"",p.trackSerial?`<span class="pill info">${App.codeLbl(p)}</span>`:"",stockBadge,inCart?`<span class="pill ok">В чеке: ${inCart}</span>`:""].filter(Boolean).join(" ")}</small></span>
-            <span class="pl-pr num">${priceLabel}</span><span class="pl-add" aria-hidden="true">${qHere>0?"+":"→"}</span></button>`;
-          }).join("")}</div>`).join("")+'<div class="pl-empty" hidden>По запросу ничего не найдено</div>'
-        :`<div class="pl-empty">${wh?"На складе «"+esc(App.whName(wh))+"» пока нет товаров в наличии.":"Назначьте склад кассы, чтобы видеть остатки."}${allCatalog.length?` <div style="margin-top:8px"><button type="button" class="btn sm pri" data-act="posScope" data-id="${otherStock.length?"other":"all"}">Показать ${otherStock.length?"товары на других складах ("+otherStock.length+")":"весь каталог ("+allCatalog.length+")"}</button></div>`:""}</div>`);
-
-    return `${App.till&&App.ws==="pos"&&!pilot?'<button type="button" class="btn sm" data-act="tLayout">Новый вид кассы</button>':""}${App.posCache?.status()||""}${App.localPos?.notice()||""}${!pilot?posTopbarHtml(point,sh,st):""}
-    ${wh?"":`<div class="pos-shift-notice" role="status"><b>${POS_WAREHOUSE_ERROR}.</b> ${App.can("settings")?'Выберите склад кнопкой «Выбрать склад» или в «Настройки → Точки и склады».':"Попросите управляющего назначить склад."}</div>`}
-    <nav class="pos-steps${pilot?"":" pos-steps-standard"}" aria-label="Шаги продажи">${steps.map(([key,title])=>`<button type="button" class="btn" id="pos-step-${key}" aria-controls="pos-panel-${key}" aria-pressed="${step===key}" data-act="posStep" data-id="${key}">${title}${key==="cart"&&parkedCount?`<small>Отложено: ${parkedCount}</small>`:""}</button>`).join("")}</nav>
-    <div class="pos pos-checkout${pilot?"":" pos-checkout-standard"}" data-step="${step}">
-      <section class="pos-catalog" id="pos-panel-catalog" aria-label="Товары и услуги" tabindex="-1">
-        ${pilot?"":`<div class="pos-panel-head"><div class="pos-head-left"><h2>Витрина и каталог</h2>${whBadge}</div><div class="pos-head-right"><button type="button" class="btn sm pos-quote-entry" data-act="posQuote">Узнать цену</button></div></div>`}
-        <div class="pos-search">
-          ${App.posSearchField(pilot)}
-          <button type="button" class="btn pos-custom" data-act="posCustom" title="Добавить разовую услугу или товар без остатка">+ Своя услуга</button>
-          <button type="button" class="btn pos-scan" data-act="camScan" data-id="posQ" aria-label="Сканировать штрихкод или IMEI" title="Сканировать камерой">${posScanIcon}</button>
-        </div>
-        ${pilot?'<button type="button" class="btn pos-quote-entry" data-act="posQuote">Узнать цену</button>':""}
-        ${scopeBar}
-        ${kindBar}
-        ${lowLocalBanner}
-        ${posQuickPick(inStock.length?inStock:otherStock)}
-        <div class="plist ${lo?"open":""} ${wide?"inline":""}" id="plist">
-          <button type="button" class="pl-trig" data-act="posListT" aria-expanded="${!!lo}" ${wide?"hidden":""}><span class="pl-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="pl-t">${lo?"Товары по категориям":"Выбрать из списка"}</span><span class="pl-n">${kind==="services"?activeServices.length:shownList.length} поз.</span><svg class="pl-car" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          ${lo?`<div class="pl-pop">
-            ${kind!=="services"?`<div class="pl-head">
-              <div class="chips">${[["","Все"],...topCats.map(g=>[g,g])].map(([k,l])=>`<button type="button" class="chip ${k?"":"on"}" data-plg="${esc(k)}">${esc(l)}<b>${catCount(k)}</b></button>`).join("")}</div>
-            </div>`:""}
-            <div class="pl-body">${catalogRowsHtml}</div>
-          </div>`:""}
-        </div>
-      </section>
-
-      <section class="card cartcard ${P.cart.length?"":"is-empty"}" id="pos-panel-cart" aria-label="Чек" tabindex="-1">
-        <div class="card-h">
-          <h2>Чек${nPos?` <span class="pos-cart-badge">${nPos}</span>`:""}</h2>
-          <span class="row-f">
-            ${P.cart.length?`<button type="button" class="btn sm ghost" data-act="posPark" title="Отложить чек (F4)">Отложить <kbd class="pos-kbd-inline">F4</kbd></button><button type="button" class="btn sm ghost danger" data-act="${pilot?"posClear":"posAskClear"}" aria-label="Очистить чек" title="Очистить чек">${App.ico("x","sm")}</button>`:""}
-          </span>
-        </div>
-        ${pilot?pilotParkedHtml():parkedHtml()}
-        <div class="clist">
-        ${P.cart.length?P.cart.map((i,k)=>{
-          const p=App.byId("products",i.productId);
-          const below=p&&num(i.price)-num(i.disc)/Math.max(1,num(i.qty))<num(i.unitId?i.cost:p.cost);
-          const qtyDisabled=i.productId&&!wh?"disabled":"";
-          const lineGross=num(i.qty)*num(i.price);
-          const lineNet=Math.max(0,lineGross-num(i.disc));
-          const warr=p?posCatalogWarranty(p):num(i.warranty);
-          return `<div class="cline ${num(i.price)>0?"":"noprice"}">
-            <div class="cl-top">
-              <div class="cl-name">
-                <b>${esc(i.name)}${num(i.price)>0?"":' <span class="pill bad">нет цены</span>'}${i.productId?"":` <span class="pill ${i.kind==="goods"?"":"info"}">${i.kind==="goods"?"вне каталога":"услуга"}</span>`}</b>
-                <div class="cl-meta">
-                  <span class="num">${money(i.price)} × ${num(i.qty)} шт.</span>
-                  ${i.serial?`<span class="cl-tag mono num">${esc(App.codeLbl(i.productId)+" "+i.serial)}</span>`:""}
-                  ${i.battery!=null&&i.battery!==""?`<span class="cl-tag num">АКБ ${esc(i.battery)}%</span>`:""}
-                  ${warr>0?`<span class="cl-tag">гар. ${warr} мес.</span>`:""}
-                  ${below?'<span class="pill bad">ниже закупки</span>':""}
-                </div>
-              </div>
-              <div class="pos-line-actions">
-                <div class="cl-q">${i.serial?'<span class="pos-ser-one">1 экз.</span>':`<button type="button" class="btn sm" data-act="posQty" data-id="${k}|-1" aria-label="Уменьшить количество" ${qtyDisabled}>−</button><input type="number" min="1" value="${num(i.qty)}" data-cart="${k}" data-f="qty" id="cq${k}" inputmode="numeric" aria-label="Количество" ${qtyDisabled}><button type="button" class="btn sm" data-act="posQty" data-id="${k}|1" aria-label="Увеличить количество" ${qtyDisabled}>+</button>`}</div>
-                <button type="button" class="btn sm ghost danger" data-act="posDel" data-id="${k}" aria-label="Убрать из чека">${App.ico("x","sm")}</button>
-              </div>
-            </div>
-            <div class="pos-line-bottom">
-              <details class="pos-line-edit" id="posEdit${esc(i.line||k)}" ${!num(i.price)&&App.can("price")?"open":""}>
-                <summary>${App.can("price")?"Цена, скидка и гарантия":"Скидка и гарантия"}${num(i.disc)?` <span class="okc num">(−${money(i.disc)})</span>`:""}</summary>
-                <div class="pos-line-fields">
-                  ${App.can("price")?`<label>Цена, ₽<input type="number" min="0" value="${num(i.price)}" data-cart="${k}" data-f="price" id="cp${k}"></label>`:""}
-                  <label>Скидка, ₽<input type="number" min="0" value="${num(i.disc)||""}" data-cart="${k}" data-f="disc" id="cd${k}" placeholder="0"></label>
-                  ${i.productId?`<div><span class="muted">Гарантия по каталогу</span> <b>${warr?warr+" мес.":"Без гарантии"}</b></div>`:`<label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>`}
-                </div>
-                ${lineGross>0?`<div class="qk pos-disc-chips">${[[5,"−5%"],[10,"−10%"],[15,"−15%"],[-100,"−100 ₽"],[-500,"−500 ₽"],[0,"Без скидки"]].map(([v,lbl])=>`<button type="button" class="chip" data-act="posLineDiscQ" data-id="${k}|${v}">${lbl}</button>`).join("")}</div>`:""}
-                ${i.productId?"":`<div class="qk pos-disc-chips">${[[0,"Без гар."],[1,"1 мес."],[3,"3 мес."],[12,"12 мес."]].map(([m,lbl])=>`<button type="button" class="chip ${warr===m&&m>0?"on":""}" data-act="posLineWarrQ" data-id="${k}|${m}">${lbl}</button>`).join("")}</div>`}
-              </details>
-              <div class="pos-line-sum">
-                ${num(i.disc)>0?`<s class="muted num">${posMoney(lineGross)}</s>`:""}
-                <b class="pos-line-total num">${posMoney(lineNet)}</b>
-              </div>
-            </div>
-          </div>`;
-        }).join("")
-        :`<div class="empty pos-cart-empty">
-            <b>Чек пока пуст</b>
-            <span>Отсканируйте штрихкод / IMEI, выберите товар слева или нажмите клавишу <kbd>F2</kbd></span>
-          </div>`}
-        </div>
-        ${upsellSvcs.length?`<div class="pos-upsell">
-          <span class="muted">Добавить к устройству:</span>
-          <div class="pos-upsell-chips">${upsellSvcs.map(sv=>`<button type="button" class="chip" data-act="posQuickService" data-id="${esc(sv.id)}">+ ${esc(sv.name)} · <b class="num">${money(sv.price)}</b></button>`).join("")}</div>
-        </div>`:""}
-        ${pilot?"":`<div class="pos-cart-next">
-          ${nPos?`<span>Итого <b>${posMoney(t.total)}</b></span><button class="btn pri" data-act="posStep" data-id="pay">К расчёту</button>`:'<button class="btn" data-act="posStep" data-id="catalog">Перейти в каталог</button>'}
-        </div>`}
-      </section>
-
-      <section class="card settlement" id="pos-panel-pay" aria-label="Клиент и расчёт" tabindex="-1">
-        <div class="pos-pay-head">
-          <h2>Клиент и расчёт</h2>
-          ${(P.discPct||P.discSum||P.tiAmt)?`<button type="button" class="btn sm ghost" data-act="posDiscPctQ" data-id="0" title="Сбросить общую скидку">Сброс скидки</button>`:""}
-        </div>
-        ${clientPanel}
-        <div class="pos-payment">
-          <details class="more pos-adj-drawer" id="posMore" ${P.discPct||P.discSum||P.tiDev||P.tiImei||P.tiAmt?"open":""}>
-            <summary>Скидка на чек и trade-in${(t.disc||num(P.tiAmt))?` <span class="okc num">(−${money(t.disc+num(P.tiAmt))})</span>`:""}</summary>
-            <div class="pos-adj-body">
-              <div class="qk pos-disc-chips">${[[3,"3%"],[5,"5%"],[7,"7%"],[10,"10%"],[0,"Сброс"]].map(([v,lbl])=>`<button type="button" class="chip ${num(P.discPct)===v&&v>0?"on":""}" data-act="posDiscPctQ" data-id="${v}">${lbl}</button>`).join("")}</div>
-              <div class="pos-two-cols">
-                ${App.fld("posPct","Скидка, %",App.inp("posPct",P.discPct||"","number","0",'data-pos="discPct" min="0" max="100"'))}
-                ${App.fld("posDsum","Скидка, ₽",App.inp("posDsum",P.discSum||"","number","0",'data-pos="discSum" min="0"'))}
-              </div>
-              ${trade}
-            </div>
-          </details>
-
-          ${totalClientSavings>0||num(P.tiAmt)>0?`<div class="sumlines pos-sum-breakdown">
-            <span>Сумма позиций</span><span class="num">${money(t.sub+lineDiscTotal)}</span>
-            ${totalClientSavings>0?`<span>Выгода клиента (скидка)</span><span class="okc num">−${money(totalClientSavings)}</span>`:""}
-            ${num(P.tiAmt)>0?`<span>Зачёт Trade-In</span><span class="okc num">−${money(P.tiAmt)}</span>`:""}
-          </div>`:""}
-
-          <div class="pos-total-row">
-            <div class="ptr-lbl"><span>Итого к оплате</span><small>${App.nw(nPos,"товар","товара","товаров")}</small></div>
-            <b id="posTotal" class="num">${posMoney(t.total)}</b>
-          </div>
-
-          ${shiftBlocksPayment?`<div class="pos-shift-block">
-            <div><strong>Оплата после открытия смены</strong><p>${App.can("shift")?"Позиции и данные клиента останутся в чеке.":"Попросите ответственного открыть смену."}</p></div>
-            ${App.can("shift")?'<button type="button" class="btn pri" data-act="openShiftDlg">Открыть смену</button>':""}
-          </div>`:`<div class="pos-payment-buttons">
-            <button type="button" class="btn pri pos-cash" data-act="posPay" data-id="cash" ${paymentDisabled}><span>Наличные</span> <kbd>F8</kbd></button>
-            <button type="button" class="btn pri pos-noncash" data-act="posPay" data-id="noncash" ${paymentDisabled}><span>Карта</span> <kbd>F9</kbd></button>
-            <button type="button" class="btn pos-sbp" data-act="posPay" data-id="sbp" ${paymentDisabled}>Оплата по СБП</button>
-            <button type="button" class="btn pos-split" data-act="posPay" data-id="split" ${paymentDisabled}>Смешанная оплата</button>
-          </div>`}
-        </div>
-      </section>
-    </div>
-    ${!pilot&&step==="catalog"&&nPos>0?`<div class="pos-float-cart" role="region" aria-label="Текущий чек">
-      <div class="pfc-info"><span>В чеке ${App.nw(nPos,"позиция","позиции","позиций")}</span><b>${posMoney(t.total)}</b></div>
-      <div class="pfc-acts">
-        <button type="button" class="btn sm" data-act="posStep" data-id="cart">Чек</button>
-        <button type="button" class="btn sm pri" data-act="posStep" data-id="pay">Оплата →</button>
-      </div>
-    </div>`:""}
-    ${pilot&&P.cart.length?`<div class="paybar"><span class="pb-n">${App.nw(nPos,"товар","товара","товаров")}</span><b>${posMoney(t.total)}</b><button class="btn pri" data-act="posPay" ${paymentDisabled}>Оплата</button></div>`:""}
-    ${pilot&&!App.restoredPos?`<details class="shift-tools" id="shiftTools"><summary class="btn">Операции смены и итоги</summary><div>${posToday()}${sh?`<div class="shiftbottom">${shiftBar}<div class="sb-acts"><button class="btn" data-act="posSalesDlg">Чеки и возврат</button><button class="btn" data-act="cashMove" data-id="in">Внесение</button>${App.can("cashout")?'<button class="btn" data-act="cashMove" data-id="out">Изъятие</button>':""}<button class="btn" data-act="xReport">X-отчёт</button><button class="btn" data-act="closeShift">Закрыть смену</button></div></div>`:""}</div></details>`:""}`;
   },
   after(){
     if($(".till"))App.till.after();
-    const box=$("#plist"), mainSearch=$("#posQ");
+    const mainSearch=$("#posQ");
     App.bindPosSearch((product,unit)=>posAdd(product.id,unit));
-    if(box&&box.querySelector(".pl-body")){
-      const q=mainSearch,body=box.querySelector(".pl-body");
-      let grp=App.ui.plGrp||"";
-      const apply=()=>{
-        const raw=q?q.value.trim().toLowerCase():"";
-        const words=raw.split(/\s+/).filter(Boolean);
-        let any=false;
-        box.querySelectorAll(".pl-grp").forEach(g=>{
-          let n=0;
-          g.querySelectorAll(".pl-row").forEach(r=>{
-            const ok=(!grp||g.dataset.g===grp||g.dataset.g.startsWith(grp+" / "))&&words.every(w=>r.dataset.s.includes(w));
-            r.hidden=!ok;
-            if(ok)n++;
-          });
-          g.hidden=!n;
-          if(n)any=true;
-        });
-        const empty=box.querySelector(".pl-empty");
-        if(empty&&box.querySelector(".pl-grp"))empty.hidden=any;
-      };
-      const chips=box.querySelectorAll("[data-plg]");
-      if(chips.length){
-        if(grp&&![...chips].some(c=>c.dataset.plg===grp))grp=App.ui.plGrp="";
-        const syncChips=()=>chips.forEach(c=>{
-          const active=c.dataset.plg===grp;
-          c.classList.toggle("on",active);
-          c.setAttribute("aria-pressed",active);
-        });
-        chips.forEach(c=>c.addEventListener("click",()=>{
-          grp=App.ui.plGrp=c.dataset.plg;
-          syncChips();apply();
-          body.scrollTop=0;
-        }));
-        syncChips();
-      }else{
-        grp="";
-      }
-      apply();
-      body.scrollTop=App.ui.posListScroll||0;
-      body.addEventListener("scroll",()=>{App.ui.posListScroll=body.scrollTop});
-      if(q){
-        q.addEventListener("input",()=>{apply();body.scrollTop=0});
-        q.addEventListener("keydown",e=>{
-          if(e.key!=="Escape")return;
-          if(q.value){
-            q.value=App.ui.posSearch="";
-            if($("#posPick"))$("#posPick").hidden=true;
-            apply();
-          }
-        });
-      }
-    }
     if(App.workflowPilot?.()&&mainSearch){
       const lookup=raw=>{
         const code=raw.trim().toUpperCase();
@@ -796,49 +418,15 @@ VIEWS.pos={
       if(f==="discPct")P.manualPct=true;
       if(f==="whId"){P.cart=P.cart.filter(i=>{const p=App.byId("products",i.productId);if(i.unitId){const u=App.byId("units",i.unitId);return u&&u.status==="in_stock"&&u.whId===el.value}return p&&App.qtyIn(p,el.value)>=num(i.qty)});}
       App.schedule()}));
-    document.querySelectorAll("[data-cart]").forEach(el=>el.addEventListener("input",()=>{
-      const i=P.cart[+el.dataset.cart];if(!i)return;
-      const v=el.dataset.f==="qty"?Math.floor(num(el.value)):num(el.value);
-      if(el.dataset.f==="qty"&&i.productId){
-        const wh=posWh();
-        if(!wh){el.value=i.qty;return App.toast(POS_WAREHOUSE_ERROR)}
-        const max=App.qtyIn(App.byId("products",i.productId),wh);
-        i.qty=Math.max(1,Math.min(v||1,max));
-        if(v>max)App.toast("На складе только "+max);
-      }else if(el.dataset.f==="qty")i.qty=Math.max(1,v||1);
-      else if(el.dataset.f==="warranty"&&!i.productId)i.warranty=Math.max(0,Math.min(60,Math.floor(v)));
-      else if(el.dataset.f==="price"||el.dataset.f==="disc")i[el.dataset.f]=Math.max(0,posCents(v)/100);
-      App.schedule();
-    }));
   }
 };
 
-ACT.posScope=k=>{App.ui.posScope=k;App.ui.plGrp="";App.render()};
-ACT.posKind=k=>{App.ui.posKind=k||"all";App.ui.plGrp="";App.render()};
 ACT.posCustClear=()=>{
   const oldC=App.findCustomerByPhone(P.phone);
   P.phone="";P.name="";App.ui.posCustQ="";
   if(oldC&&!P.manualPct&&num(P.discPct)===num(oldC.discount))P.discPct=0;
   App.schedule();
 };
-ACT.posLineDiscQ=arg=>{
-  const [k,v]=String(arg).split("|"),i=P.cart[+k];if(!i)return;
-  const n=num(v),gross=num(i.qty)*num(i.price);
-  i.disc=n===0?0:n>0?Math.round(gross*n/100):Math.min(gross,Math.abs(n));
-  App.schedule();
-};
-ACT.posLineWarrQ=arg=>{
-  const [k,m]=String(arg).split("|"),i=P.cart[+k];if(!i)return;
-  if(!i.productId)i.warranty=Math.max(0,Math.min(60,Math.floor(num(m))));
-  App.schedule();
-};
-ACT.posDiscPctQ=v=>{
-  const n=num(v);
-  P.discPct=n;P.manualPct=n>0;
-  if(n===0)P.discSum=0;
-  App.schedule();
-};
-
 /* Быстрое переключение склада кассы прямо с экрана кассы (для владельца/управляющего) */
 ACT.posWhDlg=()=>{
   if(!App.can("settings"))return;
@@ -965,7 +553,7 @@ ACT.posSalesDlg=()=>{
 };
 
 ACT.posAdd=id=>posAdd(id);
-ACT.posListT=()=>{App.ui.posListOpen=App.ui.posListOpen===true?false:true;App.ui._plFocus=0;App.render()};
+
 ACT.posPickL=id=>posAdd(id);
 /* произвольная позиция: услуга или товар, которого нет в справочнике (без списания со склада) */
 const PC={kind:"service"},PC_FALLBACK_SVC=[{name:"Наклейка защитного стекла",price:500},{name:"Наклейка гидрогелевой плёнки",price:1000},{name:"Перенос данных",price:1500},{name:"Настройка устройства",price:1000}];
@@ -1042,9 +630,9 @@ ACT.posStep=(key,trigger)=>{
   App.ui.posStep=key;
   App.render();
   $("#main").scrollTop=0;
-  if(trigger)$(trigger.closest(".pos-steps")?"#pos-step-"+key:"#pos-panel-"+key)?.focus({preventScroll:true});
+  if(trigger)$("#pos-panel-"+key)?.focus({preventScroll:true});
 };
-ACT.posCat=id=>{App.ui.posCat=id;App.render()};
+
 ACT.saleFor=id=>{if(!canOperatePos())return;const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
 
 const PAYK=()=>Object.keys(App.PAY).concat($("#pay_debt")?["debt"]:[]);

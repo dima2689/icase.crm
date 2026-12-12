@@ -24,7 +24,7 @@ test("cashier catches up after losing a subscription without hiding another data
       return channel;
     },
   };
-  const App = {S:{},me:{},ui:{},showApp(){},route(){},banner(text) { banner.textContent=text; button=null; }};
+  const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},banner(text) { banner.textContent=text; button=null; }};
   const context = {App, document, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../js/db.js"),"utf8"),context);
   App.reload=async cols=>{reloads.push(Array.from(cols));};

@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("disabledStaff"))data.staff.is_active=false;
   if(params.has("serialized"))data.products[0].track_serial=true;
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
@@ -271,9 +272,10 @@ async def check_pin(playwright, origin):
 
 
 async def check_restart(playwright, origin):
-    url = origin + "/?ws=pos&openShift&restart#pos"
+    direct = origin + "/?ws=pos&openShift&restart#pos"
+    crm = direct.replace("ws=pos","ws=crm")
     with tempfile.TemporaryDirectory() as profile:
-        async def boot(offline):
+        async def boot(offline, url=direct):
             context = await playwright.chromium.launch_persistent_context(
                 profile, executable_path=os.environ.get("CHROMIUM_BIN"),
                 viewport={"width": 390, "height": 850}, offline=offline)
@@ -290,21 +292,54 @@ async def check_restart(playwright, origin):
         context, page = await boot(False)
         try:
             await lookup(page, 2)
-            await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
+            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
+            await page.goto(crm.replace("#pos", "&disabledStaff#pos"),wait_until="commit")
+            await expect(page.locator("#login")).to_contain_text("Доступ отключён")
+        finally:
+            await context.close()
+
+        context, page = await boot(True, crm)
+        try:
+            await expect(page.locator("#login")).to_contain_text("Нет сохранённой открытой смены", timeout=5000)
+            await expect(page.locator("#posQ")).to_have_count(0)
+        finally:
+            await context.close()
+
+        context, page = await boot(False, crm)
+        try:
+            await lookup(page, 2)
             await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
         finally:
             await context.close()
+
+        for url in (direct.replace("ws=pos&",""), crm):
+            context, page = await boot(True, url)
+            try:
+                await lookup(page, 2)
+                assert await page.evaluate("App.restoredPos && !App.can('settings')")
+                await context.set_offline(False)
+                await page.wait_for_function("!App.restoredPos && App.posStartup === null")
+                assert await page.evaluate("App.ws === 'crm' && App.navAllowed('settings')")
+                await expect(page.locator(".till")).to_be_visible()
+            finally:
+                await context.close()
 
         context, page = await boot(True)
         try:
             for flag in ("otherOperator", "expired"):
                 denied = await context.new_page()
-                await denied.goto(url.replace("#pos", f"&{flag}#pos"), wait_until="commit")
+                await denied.goto(direct.replace("#pos", f"&{flag}#pos"), wait_until="commit")
                 await expect(denied.locator("#login")).to_contain_text("Нет сохранённой открытой смены")
                 await expect(denied.locator("#posQ")).to_have_count(0)
                 await denied.close()
             await lookup(page, 2)
             assert not await page.evaluate("navigator.onLine")
+            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
+            await page.goto(crm,wait_until="commit")
+            await lookup(page, 2)
+            await expect(page.locator(".till")).to_be_visible()
+            await expect(page.locator("#navlist a:not([href='#pos'])")).to_have_count(0)
+            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
             await expect(page.locator("#registerCache")).to_contain_text("Остатки на")
             assert await page.evaluate("App.restoredPos && !App.can('settings') && !App.S.customers.length")
             assert not await page.evaluate("window.cashierReads.length")
@@ -561,15 +596,6 @@ async def check_early_cart(browser, origin, assets):
                 await expect(retry).to_be_visible()
                 assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
                 await retry.click()
-            if pilot:
-                await expect(page.locator("#pos-panel-cart")).to_be_visible()
-                await expect(page.locator("#workflow-font")).to_have_attribute("href", re.compile("Montserrat"))
-                await page.keyboard.press("F9")
-                await expect(page.locator("#payOk")).to_be_disabled()
-                await page.locator("#externalPaid").check()
-                await expect(page.locator("#payOk")).to_be_enabled()
-                assert not errors, errors
-                continue
             await expect(page.locator(".till")).to_be_visible()
             if width < 961:
                 await page.locator("#pos-step-cart").click()
@@ -740,17 +766,47 @@ async def check_till(browser, origin):
         await expect(page.locator("#modal tbody")).to_contain_text("Смена 1")
         await page.keyboard.press("Escape")
         await page.locator("[data-act=tMenu]").click()
-        await page.locator("[data-act=tLayout]").click()
-        await expect(page.locator(".pos-checkout-standard")).to_have_count(1)
-        assert await page.evaluate("App.pos.cart[0].qty === 2 && App.pos.discSum === 50.25")
-        await page.locator("[data-act=tLayout]").click()
+        await expect(page.locator("[data-act=tLayout]")).to_have_count(0)
+        await page.keyboard.press("Escape")
+        nav = "#tabbar" if width < 761 else "#navlist"
+        await expect(page.locator(nav+" a.on[href='#pos']")).to_be_visible()
+        await page.locator("[data-act=tExpand]").click()
+        await expect(page.locator(nav)).to_be_hidden()
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
+        await page.locator("[data-act=tExpand]").click()
+        await expect(page.locator(nav)).to_be_visible()
+        assert await page.evaluate("App.pos.cart[0].qty === 2 && App.pos.discSum === 50.25")
+        await page.evaluate("localStorage.setItem('icase_till_classic_owner','true'); localStorage.setItem('icase_rail_pin','1')")
+        await page.goto(origin+"/?ws=crm&openShift#settings",wait_until="commit")
+        await expect(page.locator("#title")).to_have_text("Настройки",timeout=15000)
+        await expect(page.locator("#who [data-act=wsGo][data-id=pos]")).to_have_count(0)
+        await page.locator(nav+" a[href='#pos']").click()
+        await expect(page.locator(".till")).to_be_visible()
+        await expect(page.locator(".pos-checkout-standard,[data-act=tLayout]")).to_have_count(0)
+        await page.locator('[data-act=tMode][data-id=all]').click()
         if width < 961:
-            await page.locator("#tBack").click()
-        await page.locator("[data-act=tMenu]").click()
-        await page.locator("[data-act=tLayout]").click()
-        await page.reload(wait_until="commit")
-        await expect(page.locator(".pos-checkout-standard")).to_have_count(1)
+            for landscape in [(640,360),(810,390)]:
+                await page.set_viewport_size({"width":landscape[0],"height":landscape[1]})
+                assert await page.locator("#plist").evaluate("el => el.clientHeight >= 100")
+                await page.locator(".t-mobile-total").scroll_into_view_if_needed()
+                await expect(page.locator(".t-mobile-total")).to_be_in_viewport(ratio=0.95)
+            await page.locator("#plist [data-act=posAdd]").first.click()
+            await page.locator(".t-mobile-total").click()
+            await page.locator("#tPay").scroll_into_view_if_needed()
+            await expect(page.locator("#tPay")).to_be_in_viewport(ratio=0.95)
+            await page.set_viewport_size({"width":width,"height":850})
+        else:
+            await page.locator("#plist [data-act=posAdd]").first.click()
+        await page.locator(nav+" a[href='#repairs']").click()
+        await expect(page.locator(".till")).to_have_count(0)
+        await page.locator(nav+" a[href='#pos']").click()
+        if width < 961 and await page.locator("#pos-step-cart").is_visible():
+            await page.locator("#pos-step-cart").click()
+        await expect(page.locator("#posTotal")).to_contain_text("500")
+        await page.locator("#tPay").click()
+        await page.locator("[data-act=tTender][data-id=noncash]").click()
+        await page.locator("#externalPaid").check()
+        await expect(page.locator("#payOk")).to_be_enabled()
         assert not errors, errors
         await page.close()
 
@@ -990,14 +1046,16 @@ async def check_browser(origin, assets, directory, server):
         await page.locator("#plist").get_by_role("button",name=re.compile("Чехол для кассы")).click()
         draft = page.locator("#pos-panel-cart").get_by_text("Чехол для кассы",exact=True)
         await expect(draft).to_be_visible()
-        await page.locator("[data-act=tMenu]").click()
-        await page.locator(".t-menu summary").click()
-        await page.get_by_role("link",name="Продажи",exact=True).click()
+        await page.mouse.move(3, 100)
+        await expect(page.locator("#rail")).to_have_class(re.compile(r"\brail-peek\b"))
+        await page.locator("#navlist a[href='#sales']").click()
         await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_be_visible()
         await page.evaluate("window.releaseHistory()")
         await expect(page.get_by_text("Загружаем данные раздела…",exact=True)).to_have_count(0)
         await expect(page.get_by_role("heading",name="Продажи",exact=True)).to_be_visible()
-        await page.get_by_role("link",name="Касса",exact=True).click()
+        await page.mouse.move(3, 100)
+        await expect(page.locator("#rail")).to_have_class(re.compile(r"\brail-peek\b"))
+        await page.locator("#navlist a[href='#pos']").click()
         await expect(draft).to_be_visible()
 
         await page.close()

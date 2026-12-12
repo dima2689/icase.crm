@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/market-prices.js", "js/serial.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
@@ -90,10 +90,12 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
             draft = page.locator("#posTotal")
-            page.get_by_role("button", name="Узнать цену", exact=True).click()
-            quick = page.get_by_role("region", name="Быстрый выбор")
+            page.locator('[data-act=tMode][data-id=all]').click()
+            quick = page.locator("#plist")
             expect(quick.get_by_role("button", name=re.compile("Перенос данных"))).to_have_count(1)
             expect(quick.locator('[data-id="blank-quick"]')).to_have_count(0)
+            page.locator("[data-act=tMenu]").click()
+            page.locator("[data-act=posQuote]").click()
             quote = page.get_by_role("searchbox", name="Модель, артикул или IMEI")
             result = page.locator("#posQuoteResults")
             quote.fill("18 Pro 256 Glacier")

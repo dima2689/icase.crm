@@ -50,7 +50,7 @@ App.pickWs=function(preferred){
   if(!App.wsAllowed(w)){try{w=localStorage.getItem(wsKey())}catch(e){}}
   if(!App.wsAllowed(w))w=defaultWs();
   App.ws=w;
-  try{localStorage.setItem(wsKey(),w)}catch(e){}
+  if(!App.restoredPos)try{localStorage.setItem(wsKey(),w)}catch(e){}
   document.documentElement.dataset.ws=w;
   const title=App.WS[w].title;
   document.title="iCase · "+title;
@@ -90,7 +90,10 @@ ACT.wsGo=w=>{
   const url=new URL(location.href);url.searchParams.set("ws",w);url.hash=App.WS[w].home;
   location.href=url;
 };
-App.wsSwitch=()=>{const l=App.wsList();if(l.length<2)return "";
+App.wsSwitch=()=>{
+  // In CRM the register is already a tab. Switching workspaces would reload the active receipt.
+  const l=App.wsList().filter(w=>w!=="pos"||App.ws!=="crm"||!App.wsHas("pos"));
+  if(l.length<2)return "";
   if(App.workflowPilot())return `<label class="workspace-choice">Рабочее место<select id="workspaceSelect">${l.map(w=>`<option value="${w}" ${w===App.ws?"selected":""}>${App.WS[w].title}</option>`).join("")}</select></label>`;
   return `<div class="wsswitch" role="group" aria-label="Рабочее место">${l.map(w=>`<button type="button" class="${App.ws===w?"on":""}" data-act="wsGo" data-id="${w}"${App.ws===w?' aria-current="true"':""}>${App.WS[w].title}</button>`).join("")}</div>`;
 };
