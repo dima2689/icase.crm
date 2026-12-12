@@ -214,6 +214,11 @@ ACT.posCustPick=id=>{App.ui.posCustQ="";const c=App.cust(id);if(!c)return;P.phon
 
 const posCatalogWarranty=p=>num(p.warrantyMonths)||(App.isDevice(p)?num(App.settings().deviceWarrantyMonths):0);
 const posCents=n=>Math.round(num(n)*100);
+const receiptPrice=text=>{
+  const raw=String(text).trim().replace(/[ \u00a0\u202f]/g,"").replace(",",".");
+  if(!/^\d{1,10}(?:\.\d{0,2})?$/.test(raw))return null;
+  return posCents(raw)/100;
+};
 const posMoney=n=>Number.isInteger(n)?money(n):n.toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 function posTotals(){
   const sub=P.cart.reduce((a,i)=>a+num(i.qty)*posCents(i.price)-posCents(i.disc),0);
@@ -553,7 +558,7 @@ VIEWS.pos={
               <div class="cl-name">
                 <b>${esc(i.name)}${num(i.price)>0?"":' <span class="pill bad">нет цены</span>'}${i.productId?"":` <span class="pill ${i.kind==="goods"?"":"info"}">${i.kind==="goods"?"вне каталога":"услуга"}</span>`}</b>
                 <div class="cl-meta">
-                  <span class="num">${money(i.price)} × ${num(i.qty)} шт.</span>
+                  <span class="num" data-line-unit-price>${posMoney(num(i.price))} × ${num(i.qty)} шт.</span>
                   ${i.serial?`<span class="cl-tag mono num">${esc(App.codeLbl(i.productId)+" "+i.serial)}</span>`:""}
                   ${i.battery!=null&&i.battery!==""?`<span class="cl-tag num">АКБ ${esc(i.battery)}%</span>`:""}
                   ${warr>0?`<span class="cl-tag">гар. ${warr} мес.</span>`:""}
@@ -569,7 +574,7 @@ VIEWS.pos={
               <details class="pos-line-edit" id="posEdit${esc(i.line||k)}" ${!num(i.price)&&App.can("price")?"open":""}>
                 <summary>${App.can("price")?"Цена, скидка и гарантия":"Скидка и гарантия"}${num(i.disc)?` <span class="okc num">(−${money(i.disc)})</span>`:""}</summary>
                 <div class="pos-line-fields">
-                  ${App.can("price")?`<label>Цена, ₽<input type="number" min="0" value="${num(i.price)}" data-cart="${k}" data-f="price" id="cp${k}"></label>`:""}
+                  ${App.can("price")?`<label>Цена в этом чеке, ₽<input type="text" inputmode="decimal" dir="ltr" autocomplete="off" value="${num(i.price)||""}" data-cart="${k}" data-f="price" data-receipt-price="${esc(i.line||String(k))}" id="cp${k}" aria-describedby="cpHelp${k}"><small id="cpHelp${k}" class="badc" hidden>Введите цену больше нуля, не больше двух знаков после запятой.</small></label>`:""}
                   <label>Скидка, ₽<input type="number" min="0" value="${num(i.disc)||""}" data-cart="${k}" data-f="disc" id="cd${k}" placeholder="0"></label>
                   ${i.productId?`<div><span class="muted">Гарантия по каталогу</span> <b>${warr?warr+" мес.":"Без гарантии"}</b></div>`:`<label>Гарантия, мес.<input type="number" min="0" max="60" value="${warr||""}" data-cart="${k}" data-f="warranty" id="cw${k}" placeholder="0"></label>`}
                 </div>
@@ -794,7 +799,37 @@ VIEWS.pos={
       if(f==="discPct")P.manualPct=true;
       if(f==="whId"){P.cart=P.cart.filter(i=>{const p=App.byId("products",i.productId);if(i.unitId){const u=App.byId("units",i.unitId);return u&&u.status==="in_stock"&&u.whId===el.value}return p&&App.qtyIn(p,el.value)>=num(i.qty)});}
       App.schedule()}));
-    document.querySelectorAll("[data-cart]").forEach(el=>el.addEventListener("input",()=>{
+    // A receipt price editor keeps the same input node while typing, including on mobile.
+    document.querySelectorAll("[data-receipt-price]").forEach(el=>{
+      const row=el.closest(".cline"), help=document.getElementById("cpHelp"+el.dataset.cart);
+      const updateValidity=()=>{
+        const price=receiptPrice(el.value);
+        const invalid=!(price>0);
+        if(invalid)el.setAttribute("aria-invalid","true");
+        else el.removeAttribute("aria-invalid");
+        help.hidden=!invalid;
+        return price;
+      };
+      if(document.activeElement===el)updateValidity();
+      el.addEventListener("input",()=>{
+        const item=P.cart[+el.dataset.cart];
+        if(!App.can("price")||!item||String(item.line||el.dataset.cart)!==el.dataset.receiptPrice)return;
+        item.price=updateValidity()??0;
+        row.querySelector("[data-line-unit-price]").textContent=posMoney(item.price)+" × "+num(item.qty)+" шт.";
+        row.querySelector(".pos-line-total").textContent=posMoney(Math.max(0,posCents(item.price)*num(item.qty)-posCents(item.disc))/100);
+        const gross=row.querySelector(".pos-line-sum s");
+        if(gross)gross.textContent=posMoney(posCents(item.price)*num(item.qty)/100);
+        const total=posMoney(posTotals().total);
+        document.querySelectorAll("#posTotal,.pos-float-cart .pfc-info b,.paybar>b").forEach(node=>{node.textContent=total});
+      });
+      el.addEventListener("blur",()=>{
+        const price=receiptPrice(el.value);
+        if(price>0)el.value=String(price).replace(".",",");
+        App.schedule();
+      });
+      el.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();e.stopPropagation();el.blur()}});
+    });
+    document.querySelectorAll("[data-cart]:not([data-receipt-price])").forEach(el=>el.addEventListener("input",()=>{
       const i=P.cart[+el.dataset.cart];if(!i)return;
       const v=el.dataset.f==="qty"?Math.floor(num(el.value)):num(el.value);
       if(el.dataset.f==="qty"&&i.productId){
@@ -805,7 +840,7 @@ VIEWS.pos={
         if(v>max)App.toast("На складе только "+max);
       }else if(el.dataset.f==="qty")i.qty=Math.max(1,v||1);
       else if(el.dataset.f==="warranty"&&!i.productId)i.warranty=Math.max(0,Math.min(60,Math.floor(v)));
-      else if(el.dataset.f==="price"||el.dataset.f==="disc")i[el.dataset.f]=Math.max(0,posCents(v)/100);
+      else if(el.dataset.f==="disc")i[el.dataset.f]=Math.max(0,posCents(v)/100);
       App.schedule();
     }));
   }
@@ -1284,13 +1319,18 @@ ACT.openShiftDlg=()=>{
   const last=App.sortDesc(S.shifts.filter(s=>s.pointId===App.point().id),"closedAt").find(s=>s.status==="closed");
   App.openModal(App.head("Открыть смену")+`<div class="form">${App.fld("shCash","Наличные в кассе на начало, ₽",App.inp("shCash",last?num(last.countedCash):0,"number"))}${App.fld("shNote","Комментарий",App.inp("shNote"))}</div>
   ${last?`<p class="muted">При закрытии прошлой смены ${esc(last.num)} было ${money(last.countedCash)}.</p>`:""}
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk">Открыть</button></div>`);
+  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk" data-id="${esc(App.point().id)}">Открыть</button></div>`);
 };
-ACT.openShiftOk=async(_,btn)=>{
+ACT.openShiftOk=async(pointId,btn)=>{
   if(!canOperatePos())return;
-  const p=App.point();if(!p)return App.toast("Выберите точку");if(btn.disabled)return;btn.disabled=true;
-  try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:num(App.val("shCash"))});
-    await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+money(App.val("shCash")));
+  if(!App.can("shift"))return App.toast("Нет права открывать смену");
+  const p=App.point();
+  if(!p||p.id!==pointId||App.openShift())return App.toast("Точка или смена изменилась. Откройте окно заново");
+  if(btn.disabled)return;
+  const cash=num(App.val("shCash")),note=App.val("shNote").trim();
+  btn.disabled=true;
+  try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:cash});
+    await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+posMoney(cash)+(note?" · "+note:""));
     App.closeModal();App.toast("Смена "+d.num+" открыта");App.reload(["shifts"]);
   }catch(e){btn.disabled=false;App.toast(e.message)}
 };
@@ -1301,12 +1341,14 @@ ACT.cashMove=dir=>{
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
   App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, оплата курьеру…"))}</div>
   <div class="qk">${(dir==="in"?["Размен","Возврат из инкассации","Внёс владелец"]:["Инкассация","Оплата курьеру","Хозяйственные расходы"]).map(x=>`<button type="button" class="chip" data-act="cmNoteQ" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
+  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}" data-shift="${esc(sh.id)}">Провести</button></div>`);
 };
 ACT.cashMoveOk=async(dir,btn)=>{
   if(!canOperatePos())return;
   const a=num(App.val("cmSum"));if(a<=0)return App.toast("Укажите сумму");
   const sh=App.openShift();
+  if(!sh||sh.id!==btn.dataset.shift||sh.pointId!==App.point()?.id)return App.toast("Смена изменилась. Откройте окно заново");
+  if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
   if(dir==="out"&&a>App.shiftTotals(sh).expectedCash)return App.toast("В кассе нет столько наличных");
   if(!App.val("cmNote"))return App.toast("Укажите основание");
   if(btn.disabled)return;btn.disabled=true;
@@ -1343,13 +1385,15 @@ ACT.closeShift=()=>{
   App.openModal(App.head("Закрыть смену "+esc(sh.num))+`${shiftHtml(sh)}
   <div class="form">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","number",String(Math.round(t.expectedCash))))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n">—</b></div>
   ${App.fld("csNote","Комментарий (обязательно при расхождении)",App.inp("csNote"),"full")}</div>
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk">Закрыть смену</button></div>`);
+  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk" data-id="${esc(sh.id)}">Закрыть смену</button></div>`);
   $("#csCash").addEventListener("input",()=>{const d=num(App.val("csCash"))-t.expectedCash;$("#csDiff").textContent=(d>0?"+":"")+money(d)+(Math.abs(d)<1?" · сходится":d>0?" · излишек":" · недостача");$("#csDiff").className="big-n "+(Math.abs(d)<1?"ok":"bad")});
 };
-ACT.closeShiftOk=async(_,btn)=>{
-  if(App.localPos?.forShift(App.openShift()))return App.toast("Сначала отправьте чеки с этого устройства");
+ACT.closeShiftOk=async(shiftId,btn)=>{
   if(!canOperatePos())return;
-  const sh=App.openShift();const t=App.shiftTotals(sh);
+  const sh=App.openShift();
+  if(!sh||sh.id!==shiftId||sh.pointId!==App.point()?.id)return App.toast("Смена изменилась. Откройте окно заново");
+  if(App.localPos?.forShift(sh))return App.toast("Сначала отправьте чеки с этого устройства");
+  const t=App.shiftTotals(sh);
   if(App.val("csCash")==="")return App.toast("Пересчитайте наличные и введите сумму");
   const counted=num(App.val("csCash")),diff=counted-t.expectedCash;
   if(Math.abs(diff)>=1&&!App.val("csNote"))return App.toast("Опишите причину расхождения");

@@ -2636,7 +2636,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     padding:8px 12px;
   }
   /* Когда курсор не наведён — меню визуально полностью скрыто, у левого края видна лишь тонкая метка */
-  html:not([data-rail="pinned"]) #rail.rail:not(:hover):not(:has(:focus-visible)):not(:has(select:focus)):not(.open):not(.rail-peek)>*{
+  html:not([data-rail="pinned"]) #rail.rail:not(:has(:focus-visible)):not(:has(select:focus)):not(.open):not(.rail-peek)>*{
     opacity:0;
     transition:opacity .12s ease;
   }
@@ -2646,19 +2646,19 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     background:rgba(148,163,184,.55);pointer-events:none;
     transition:opacity .15s ease,background-color .15s ease;
   }
-  /* При наведении мыши, фокусе или клике — плавно выезжает поверх страницы */
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek),
-  html:not([data-rail="pinned"])[data-ws] .app #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek){
+  /* Выезд по фокусу, клику или сигналу наведения вне кассы */
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek),
+  html:not([data-rail="pinned"])[data-ws] .app #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek){
     transform:translateX(0);
     background-color:#ffffff !important;
     border-right:1px solid #e2e8f0 !important;
     box-shadow:0 16px 40px rgba(15,23,42,.14),0 4px 12px rgba(15,23,42,.06) !important;
   }
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)>*{
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)>*{
     opacity:1;
     transition:opacity .14s ease;
   }
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)::after{
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)::after{
     opacity:0;
   }
   body.modal-open #rail.rail{
@@ -3694,3 +3694,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 #pinForm{display:grid;gap:14px}
 #pinForm p{margin:0;color:var(--muted)}
 #pinForm input,#offlinePin{letter-spacing:.3em;font-variant-numeric:tabular-nums}
+
+/* Keep the on-screen keyboard open and avoid focus zoom while editing a receipt price. */
+.pos-line-fields input[data-receipt-price]{font-size:16px;text-align:start;font-variant-numeric:tabular-nums}
+.pos-line-fields input[data-receipt-price][aria-invalid="true"]{border-color:#b91c1c}
