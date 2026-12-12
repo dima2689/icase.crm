@@ -68,10 +68,9 @@ App.barChart = function(days,vals){
 ACT.lowStock=()=>{Object.assign(App.ui.sf,{avail:"low",cat:""});location.hash="stock";App.render()};
 
 /* ======================= КАССА ======================= */
-App.pos={cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",whId:null,manualPct:false};
 const P=App.pos;
+const {posAdd,posCatalogWarranty,posCents,posMoney,percentDiscount,posTotals,POS_WAREHOUSE_ERROR}=App.posCart;
 App.pointWhOpts=()=>{const p=App.point();const ws=App.whs().filter(w=>p&&w.pointId===p.id);return (ws.length?ws:App.whs()).map(w=>[w.id,w.name])};
-const POS_WAREHOUSE_ERROR="Для точки нужен действующий склад кассы";
 const POS_WAREHOUSE_CHANGED="Точка или склад изменились. Откройте оплату заново";
 const posWh=App.posWarehouse;
 function canOperatePos(){
@@ -215,16 +214,6 @@ function custBox(){
 }
 ACT.posCustPick=id=>{App.ui.posCustQ="";const c=App.cust(id);if(!c)return;P.phone=c.phone||"";P.name=c.name||"";if(!P.manualPct)P.discPct=num(c.discount);const b=document.getElementById("posCustPick");if(b)b.hidden=true;App.schedule()};
 
-const posCatalogWarranty=p=>num(p.warrantyMonths)||(App.isDevice(p)?num(App.settings().deviceWarrantyMonths):0);
-const posCents=n=>Math.round(num(n)*100);
-const posMoney=n=>Number.isInteger(n)?money(n):n.toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
-const percentDiscount=(base,pct)=>Math.round(base*Math.round(num(pct)*100)/10000);
-function posTotals(){
-  const sub=P.cart.reduce((a,i)=>a+num(i.qty)*posCents(i.price)-posCents(i.disc),0);
-  const disc=percentDiscount(sub,P.discPct)+posCents(P.discSum);
-  const totalCents=Math.max(0,sub-disc-posCents(P.tiAmt));
-  return {sub:sub/100,disc:disc/100,total:totalCents/100,totalCents};
-}
 const posScanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M7 9v6m4-6v6m3-6v6m3-6v6"/></svg>';
 
 /* Только просмотр цены из кассового каталога, без изменения чека. */
@@ -883,7 +872,7 @@ ACT.posWhSet=async(whId,btn)=>{
 };
 
 /* Быстрое перемещение с другого склада или оприходование товара прямо в чек */
-function openPosStockHelper(p,wh){
+App.openPosStockHelper=(p,wh)=>{
   const canMove=App.can("stock");
   const canRcv=canMove||(App.settings().approvals?.sellerReceive!==false);
   const otherWhs=App.whs().filter(w=>w.id!==wh&&App.qtyIn(p,w.id)>0);
@@ -905,7 +894,7 @@ function openPosStockHelper(p,wh){
       ${App.can("settings")&&otherWhs.length?`<button type="button" class="btn" data-act="posWhSet" data-id="${esc(otherWhs[0].id)}">Сделать «${esc(otherWhs[0].name)}» складом кассы</button>`:""}
       <button type="button" class="btn pri" data-act="posStockFixOk" data-id="${esc(p.id)}|${mode}">${mode==="transfer"?"Переместить и в чек":"Оприходовать и в чек"}</button>
     </div>`);
-}
+};
 ACT.posStockFixOk=async(arg,btn)=>{
   if(btn?.disabled)return;
   const [pid,mode]=String(arg).split("|");
@@ -975,31 +964,6 @@ ACT.posSalesDlg=()=>{
   draw("");
 };
 
-function posAdd(pid,unit){
-  if(!canOperatePos())return;
-  const p=App.byId("products",pid),wh=posWh();if(!p)return;
-  if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
-  if(p.approval==="pending_create")return App.toast("«"+p.name+"» ещё не подтверждён управляющим — продать его нельзя");
-  if(p.trackSerial){
-    const add=u=>{
-      if(!canOperatePos())return;
-      if(posWh()!==wh)return App.toast("Склад изменился. Выберите экземпляр заново");
-      if(App.localPos?.held(u.id))return App.toast("Экземпляр уже выдан по чеку на устройстве");
-      if(P.cart.some(i=>i.unitId===u.id))return App.toast("Этот экземпляр уже в чеке");
-      if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
-      if(u.whId!==wh)return App.toast("Этот экземпляр на складе «"+App.whName(u.whId)+"» — сделайте перемещение");
-      P.cart.push({line:App.uid("ln"),productId:pid,unitId:u.id,name:p.name,qty:1,price:App.unitPrice(u,p),cost:num(u.cost),disc:0,serial:App.unitCode(u),
-        battery:u.batteryHealth,warranty:posCatalogWarranty(p)});App.schedule()};
-    if(unit&&typeof unit==="object"&&unit.id)return add(unit);
-    return App.chooseUnit({productId:pid,wh,exclude:P.cart.map(i=>i.unitId).filter(Boolean),title:"Какой экземпляр продаём?",onPick:add});
-  }
-  const have=App.qtyIn(p,wh);
-  if(have<=0)return openPosStockHelper(p,wh);
-  const ex=P.cart.find(i=>i.productId===pid);
-  if(ex){if(ex.qty>=have){App.toast("На складе только "+have);return}ex.qty++}
-  else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:posCatalogWarranty(p)});
-  App.schedule();
-}
 ACT.posAdd=id=>posAdd(id);
 ACT.posListT=()=>{App.ui.posListOpen=App.ui.posListOpen===true?false:true;App.ui._plFocus=0;App.render()};
 ACT.posPickL=id=>posAdd(id);

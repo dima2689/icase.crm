@@ -25,3 +25,7 @@ A cold checkout still waits for the scripts of unrelated screens for about 8.5 s
 ## Register layouts
 
 Make the cashier's primary workspace a split catalog and receipt on wide screens and a sequence of touch screens on phones. Keep the former checkout available per cashier on the device. No schema, permissions or payment provider changes.
+
+## First search result
+
+Allow adding a stock-checked result during cold startup, even when the remaining checkout script takes several seconds to arrive. Keep the existing payment gate.

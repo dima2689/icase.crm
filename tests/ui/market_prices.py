@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/pos.js", "js/market-prices.js", "js/serial.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/market-prices.js", "js/serial.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """

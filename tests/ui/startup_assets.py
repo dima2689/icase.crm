@@ -28,7 +28,7 @@ window.supabase={createClient(){
   window.cashierReads=[];
   const point='69cd3890-5578-4228-bde5-6428708b4f48';
   const data={
-    staff:{id:'owner',role:'owner',point_id:point,full_name:'Владелец'},
+    staff:{id:'owner',role:params.has('seller')?'seller':'owner',point_id:point,full_name:'Владелец'},
     settings:[{require_shift:true}],
     shifts:(params.has("holdSales")||params.has("openShift"))?[{id:"shift",point_id:point,status:"open",num:"1",opened_at:new Date().toISOString()}]:[],
     points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'wh'}],
@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("serialized"))data.products[0].track_serial=true;
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
@@ -489,6 +490,89 @@ async def check_offline_checkout(browser, origin):
     await context.close()
 
 
+async def check_early_cart(browser, origin, assets):
+    checkout = next(src for src in assets if src.startswith("js/runtime-pos-"))
+    for width, serial, implicit in ((390, False, False), (1440, True, False), (390, True, True)):
+        page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        release = asyncio.Event()
+        requested = asyncio.Event()
+
+        async def hold_checkout(route):
+            requested.set()
+            await release.wait()
+            if serial:
+                await route.fulfill(status=503, body="")
+            else:
+                await route.continue_()
+
+        await page.route(origin + "/" + checkout, hold_checkout, times=2 if serial else 1)
+        await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
+        try:
+            path = "/?seller&holdColumnMap&openShift" if implicit else "/?ws=pos&openShift"
+            await page.goto(origin + path + ("&serialized" if serial else "") + "#pos", wait_until="commit")
+            await asyncio.wait_for(requested.wait(), timeout=12)
+            query = page.locator("#posQ")
+            code = "123456789012347" if serial else "100101"
+            await query.fill(code)
+            await expect(page.locator("#posPick")).to_contain_text("Чехол для кассы")
+            hit = page.locator("#posPick [data-pick]").first
+            await expect(hit).to_be_visible(timeout=1500)
+            if serial:
+                await page.evaluate("window.origHeld=App.localPos.held; App.localPos.held=id=>id==='unit'")
+                await query.press("Enter")
+                assert await page.evaluate("!App.pos.cart.length")
+                await page.evaluate("App.localPos.held=window.origHeld")
+                await query.fill(code)
+                await query.press("Enter")
+            else:
+                await hit.click()
+            await expect(page.locator(".clist .cline")).to_be_visible(timeout=1000)
+            await expect(page.locator("#posTotal")).to_have_text(re.compile(r"500\s*₽"))
+            for _ in range(2):
+                await query.fill(code)
+                await query.press("Enter")
+            qty = 1 if serial else 2
+            assert await page.evaluate("App.pos.cart.map(i=>i.qty)") == [qty]
+            if serial:
+                assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
+            await page.keyboard.press("F9")
+            await expect(page.locator("#payOk")).to_have_count(0)
+            assert not release.is_set()
+            if implicit:
+                assert not await page.evaluate("cashierReads.some(n=>n.startsWith('costs_'))")
+                await page.evaluate("window.releaseColumnMap()")
+            release.set()
+            if serial:
+                retry = page.get_by_role("button", name="Повторить загрузку оплаты")
+                await expect(retry).to_be_visible()
+                assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
+                await retry.click()
+            await expect(page.locator(".till")).to_be_visible()
+            if width < 961:
+                await page.locator("#pos-step-cart").click()
+            await expect(page.locator(".clist .cline")).to_have_count(1)
+            await page.locator("#tPay").click()
+            await page.locator("[data-act=tTender][data-id=noncash]").click()
+            await expect(page.locator("#pay_card")).to_have_value(str(qty * 500))
+            await page.locator("#externalPaid").check()
+            await expect(page.locator("#payOk")).to_be_enabled()
+            assert not await page.evaluate("cashierReads.some(n=>['create_pos_sale','sync_pos_sale'].includes(n))")
+            await page.locator("#payOk").click()
+            await page.wait_for_function("window.syncCalls?.length && !App.pos.cart.length")
+            sent = await page.evaluate("window.syncCalls.map(c=>c.p)")
+            assert len(sent) == 1
+            assert len(sent[0]["p_items"]) == 1
+            item = sent[0]["p_items"][0]
+            assert item["qty"] == qty and item["unit_id"] == ("unit" if serial else None)
+            assert sent[0]["p_payments"][0]["amount"] == qty * 500
+            assert not errors, errors
+        finally:
+            release.set()
+            await page.close()
+
+
 async def check_cold_start(browser, origin, assets):
     printing = next(src for src in assets if src.startswith("js/vendor/qrcode.js?"))
     for signed_out, blocked in ((False, assets[-1]), (True, printing)):
@@ -656,6 +740,7 @@ async def check_browser(origin, assets, directory, server):
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
         await check_till(browser, origin)
+        await check_early_cart(browser, origin, assets)
         await check_cold_start(browser, origin, assets)
         remote_search = await browser.new_page(service_workers="block")
         await remote_search.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
@@ -778,6 +863,8 @@ async def check_browser(origin, assets, directory, server):
         await shift_error.wait_for_function("window.App?.posStartup === null")
         await expect(shift_error.locator("#posQ")).to_be_visible()
         await expect(shift_error.locator("[data-act=openShiftDlg]")).to_have_count(0)
+        await shift_error.locator("#posQ").fill("100101")
+        await expect(shift_error.locator("#posPick [data-pick]")).to_have_count(0)
         await shift_error.evaluate('App.ACT.posAdd("product"); App.ACT.openShiftDlg()')
         assert await shift_error.evaluate("App.pos.cart.length") == 0
         await expect(shift_error.get_by_role("dialog")).to_have_count(0)
@@ -842,7 +929,8 @@ async def check_browser(origin, assets, directory, server):
 
         printing_vendor = next(src for src in next_assets if src.startswith("js/vendor/qrcode.js?"))
         checkout = next(src for src in next_assets if src.startswith("js/runtime-pos-"))
-        for number, src in enumerate((next_assets[-1], printing_vendor, checkout)):
+        cart = next(src for src in next_assets if src.startswith("js/runtime-cart-"))
+        for number, src in enumerate((next_assets[-1], printing_vendor, checkout, cart)):
             attempts = []
 
             async def fail_once(route):
@@ -859,7 +947,7 @@ async def check_browser(origin, assets, directory, server):
             await retry.goto(origin + retry_path + "#pos", wait_until="commit")
             await expect(retry.locator("#pos-panel-cart")).to_be_visible(timeout=10000)
             await retry.wait_for_function("window.App?.posStartup === null")
-            assert server.requests[retry_path] == (2 if src == checkout else 1), server.requests
+            assert server.requests[retry_path] == (2 if src in (checkout, cart) else 1), server.requests
             assert len(attempts) == 2, attempts
             await retry.close()
 

@@ -22,3 +22,9 @@ Build a dedicated versioned bundle for receipt editing, serial selection and val
 ## Responsive register
 
 Desktop [catalog | receipt + fixed total], mobile [sale → receipt → payment]. Use the existing Onest font with system fallback, ink #162437, paper #ffffff, dividers #dde5eb, blue #087faf for touch controls and teal #007e86 for the desktop total. Keep the total visible and prices right aligned. Use color strips on category tiles, readable stock counts, a separate editor and a compact shift summary. Preserve the existing early search, data model, offline restrictions, stock, serial picker, validation and payment transaction. Reuse the product form for authorized staff. Provide menu access to cash movements, history, returns, parked receipts, synchronization and classic layout. Keep the CRM and pilot workflows independent.
+
+## Early draft
+
+Start settings, shifts and local reservations alongside the catalog after authorization. Share one cart, price calculation and serial picker between startup and the full register. Only enable draft edits against the validated local catalog and warehouse. Opening RPC hints alone are insufficient. Do not replay clicks or persist a separate provisional sale. Payment still waits for the transaction data, online and offline validation, and checkout script.
+
+Preload the smaller cart bundle at high priority alongside the payment bundle and the employee check. Execute it first. Retry a failed payment bundle in place when the cashier already has items.

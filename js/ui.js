@@ -462,10 +462,21 @@ App.bindPosSearch=onPick=>{
   });
   query.addEventListener("focus",()=>{if(query.value)query.dispatchEvent(new Event("input"))});
 };
+function openingReceipt(){
+  if(!App.pos?.cart.length)return "";
+  const {posTotals,posMoney}=App.posCart;
+  return `<section class="card" id="pos-panel-cart" aria-label="Чек" aria-live="polite">
+    <h3>Чек</h3><div class="clist">${App.pos.cart.map(i=>`<div class="cline">
+      <b>${esc(i.name)}</b><span>${i.serial?esc(i.serial)+" · ":""}${i.qty} × ${posMoney(i.price)}</span>
+    </div>`).join("")}</div>
+    <p>Итого <b id="posTotal">${posMoney(posTotals().total)}</b></p>
+    ${App.ACT.retryCheckout?'<button type="button" class="btn pri" data-act="retryCheckout">Повторить загрузку оплаты</button>':
+      '<small class="muted">Загружаем оплату…</small>'}</section>`;
+}
 App.posSearchView={
   ownSearch:true,
-  render:()=>`<section class="card" id="pos-panel-catalog" aria-label="Товары и услуги"><div class="pos-search">${App.posSearchField()}</div></section>`,
-  after:()=>App.bindPosSearch()
+  render:()=>`<section class="card" id="pos-panel-catalog" aria-label="Товары и услуги"><div class="pos-search">${App.posSearchField()}</div></section>${openingReceipt()}`,
+  after:()=>App.bindPosSearch(App.posDraftReady?.()?(product,unit)=>App.posCart.posAdd(product.id,unit):null)
 };
 
 /* ---------- вход ---------- */

@@ -127,6 +127,7 @@ async function refreshStock(){
 }
 async function drain(manual){
   if(!ready||busy||App.restoredPos||disconnected()||!App.me.role)return;
+  if(App.posStartup==="core"||App.posStartup==="search")return;
   let sent=0;
   try{
     await transaction();

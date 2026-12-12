@@ -40,3 +40,17 @@ The POS SHALL show catalog and cart together on desktop and allow moving between
 #### Scenario: Fractional discount
 - **WHEN** the cashier enters a 2.5 percent discount on a receipt of 900 rubles
 - **THEN** the preview and shared checkout use the same total of 877 rubles and 50 kopecks
+
+### Requirement: Draft before the payment script
+An authorized cashier SHALL be able to add a verified in-stock search result without waiting for the payment script. The draft SHALL preserve its lines, serial numbers and total when the full checkout becomes ready.
+
+#### Scenario: Payment script stalled on a cold connection
+- **WHEN** the register has confirmed catalog, warehouse, local reservations, settings and shifts while the checkout script is held
+- **THEN** a tap or exact barcode adds a line and displays the total without another request
+- **AND** duplicate serials and quantities above available stock remain blocked
+- **AND** no sale is sent and payment is unavailable until all mandatory checks are ready
+
+#### Scenario: Payment bundle unavailable twice
+- **WHEN** the payment bundle fails on the first load and automatic retry with items already in the draft
+- **THEN** the cashier can retry in place, including when opening the seller's default workspace
+- **AND** confirming after recovery submits the unchanged lines once and clears the draft on acknowledgment
