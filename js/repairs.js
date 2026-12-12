@@ -9,7 +9,7 @@ const RL=["repairs","cashops","products","stock","movements","log"];
 const masters=()=>S.staff.filter(s=>s.active!==false&&["master","owner","manager"].includes(s.role));
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 App.repDue=r=>Math.max(0,App.moneyDiff(App.repairTotal(r),App.repairPaid(r)));
-App.repWarrantyEnd=r=>r.status==="done"&&r.closedAt?new Date(+new Date(r.closedAt)+num(r.warrantyDays)*864e5):null;
+App.repWarrantyEnd=r=>r.status==="done"&&r.closedAt&&num(r.warrantyDays)>0?new Date(+new Date(r.closedAt)+num(r.warrantyDays)*864e5):null;
 const inWarranty=r=>{const e=App.repWarrantyEnd(r);return e&&e>new Date()};
 
 /* ---------- список и KPI ---------- */
@@ -117,12 +117,16 @@ ACT.newRepair=(arg)=>{
       ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
       <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>
         <div class="qk"><button type="button" class="chip" data-act="repPreQ" data-id="0">Без предоплаты</button><button type="button" class="chip" data-act="repPreQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="1000">1 000 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="50%">50%</button></div>${App.shiftNote()}</div>
-      <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays||90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
+      <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays??90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
     </div>
     <div class="acts rin-acts"><span class="rin-sum num" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять в ремонт</button></div>`,{wide:true});
-  const ph=$("#rPhone");
+  const ph=$("#rPhone"),name=$("#rName");
+  ph.dataset.requestId=App.uuid();
+  let matchedName=c?.name||"";
   const who=()=>{const c2=App.findCustomerByPhone(ph.value),box=$("#rCust");if(!box)return;
-    if(c2){if(!App.val("rName"))$("#rName").value=c2.name;const n=S.repairs.filter(r=>r.customerId===c2.id).length,ds=App.clientDevices?App.clientDevices(c2.id):[];
+    if(!name.value||name.value===matchedName)name.value=c2?.name||"";
+    matchedName=c2?.name||"";
+    if(c2){const n=S.repairs.filter(r=>r.customerId===c2.id).length,ds=App.clientDevices?App.clientDevices(c2.id):[];
       box.innerHTML=`<div class="rcust ${c2.blacklisted?"bad":""}"><span>Клиент найден: <b>${esc(c2.name)}</b>${n?` · ремонтов: ${n}`:""}${c2.blacklisted?' · <b class="badc">в чёрном списке</b>'+(c2.blackReason?" — "+esc(c2.blackReason):""):""}</span>
         ${ds.length?`<div class="qk"><small class="muted">Его устройства:</small>${ds.slice(0,6).map((d,i)=>`<button type="button" class="chip" data-act="inDev" data-id="${i}">${esc(d.name)}${d.code?` <small>…${esc(String(d.code).slice(-4))}</small>`:""}</button>`).join("")}</div>`:""}</div>`;box._ds=ds}
     else{box.innerHTML=App.phoneKey(ph.value).length===10?'<span class="muted">Новый клиент — карточка создастся при приёме</span>':"";box._ds=[]}};
@@ -163,11 +167,21 @@ ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   if(pre<0)bad("rPre","Предоплата не может быть меньше нуля");
   if(est>0&&pre>est)bad("rPre","Предоплата не может быть больше стоимости");
   const pt=App.point();if(!pt)throw new Error("Выберите точку");
-  const cid=await App.api.customer(V("rPhone"),V("rName"),V("rSrc")||"Магазин");
-  const id=await App.api.rpc("repair_create",{p:{customer_id:cid,point_id:pt.id,device:V("rDevice"),imei:V("rImei"),problem:V("rProblem"),kit:V("rKit"),appearance:V("rLook"),
-    device_pass:V("rPass"),master_id:V("rMaster"),estimate:V("rEst"),due_date:V("rDue"),warranty_days:V("rWar"),source:V("rSrc"),warranty_of:warrantyOf||null,prepay:V("rPre"),prepay_method:V("rPreM")}});
-  if(App.repAfterCreate)try{await App.repAfterCreate(id)}catch(e){App.toast(e.message)}
-  await App.reload(["repairs","cashops","customers"]);App.closeModal();App.toast("Принят в ремонт");
+  const phone=$("#rPhone"),intake=App.repIntakeData();
+  const quote=intake.fields.services.reduce((total,item)=>total+App.kopeks(item.price),0);
+  if(quote&&App.kopeks(pre)>quote)bad("rPre","Предоплата превышает стоимость выбранных работ");
+  const payload={request_id:phone.dataset.requestId,...intake.fields,point_id:pt.id,device:V("rDevice"),imei:V("rImei"),problem:V("rProblem"),kit:V("rKit"),appearance:V("rLook"),
+    device_pass:V("rPass"),master_id:V("rMaster"),estimate:V("rEst"),due_date:V("rDue"),warranty_days:V("rWar"),source:V("rSrc"),warranty_of:warrantyOf||null,prepay:V("rPre"),prepay_method:V("rPreM")};
+  payload.customer_id=await App.api.customer(phone.value,V("rName"),V("rSrc")||"Магазин");
+  if(!phone.isConnected)return;
+  const id=await App.api.rpc("repair_create",{p:payload});
+  let warning="";
+  if(intake.photos.length)try{await App.repUploadPhotos({id},intake.photos,"intake")}
+  catch(e){warning="Не все фото загружены. Проверьте карточку ремонта и добавьте недостающие фото."}
+  await App.reload(["repairs","cashops","customers"]);
+  App.toast("Принят в ремонт. "+warning);
+  if(!phone.isConnected)return;
+  App.closeModal();
   const r=App.byId("repairs",id);if(r){ACT.openRepair(id);ACT.repReceipt(id)}
 });
 
@@ -197,8 +211,8 @@ function lineRows(r,open,cost){
   const w=(r.services||[]).map(s=>`<div class="rln"><span class="rln-k">работа</span><span class="rln-n">${esc(s.name)}${num(s.qty)>1?" × "+s.qty:""}</span><b class="num">${num(s.price)?money(num(s.price)*num(s.qty||1)):'<span class="muted">бесплатно</span>'}</b>${open?`<button class="btn sm ghost" data-act="repSvcDel" data-id="${r.id}|${s.id}" aria-label="Убрать работу">${App.ico("x","sm")}</button>`:"<i></i>"}</div>`);
   const p=(r.parts||[]).map(x=>{
     const prod=x.productId?App.byId("products",x.productId):null;
-    const canTogglePrice=open&&!x.returned&&(num(x.price)>0||(prod&&num(prod.price)>0));
-    return `<div class="rln ${x.returned?"off":""}"><span class="rln-k">запчасть</span><span class="rln-n">${esc(x.name)}${num(x.qty)>1?" × "+x.qty:""}<small>${x.returned?"возвращена на склад":"со склада "+esc(App.whName(x.whId))}${cost?" · закупка "+money(x.cost):""}${canTogglePrice?` · <button type="button" class="linkbtn rep-pprice" data-act="repPartPrice" data-id="${r.id}|${x.id}">${num(x.price)?"включить в работу (0 ₽)":"выставить "+money(prod.price)}</button>`:""}</small></span><b class="num">${num(x.price)?money(num(x.price)*num(x.qty)):'<span class="muted">в цене работы</span>'}</b>${open&&!x.returned?`<button class="btn sm ghost" data-act="repPartBack" data-id="${r.id}|${x.id}" title="Вернуть на склад" aria-label="Вернуть запчасть на склад">↩</button>`:"<i></i>"}</div>`;
+    const canTogglePrice=open&&App.can("repairWork")&&!x.returned&&(num(x.price)>0||(prod&&num(prod.price)>0));
+    return `<div class="rln ${x.returned?"off":""}"><span class="rln-k">запчасть</span><span class="rln-n">${esc(x.name)}${num(x.qty)>1?" × "+x.qty:""}<small>${x.returned?"возвращена на склад":"со склада "+esc(App.whName(x.whId))}${cost?" · закупка "+money(x.cost):""}${canTogglePrice?` · <button type="button" class="linkbtn rep-pprice" data-act="repPartPrice" data-id="${r.id}|${x.id}">${num(x.price)?"включить в работу (0 ₽)":"выставить "+money(prod.price)}</button>`:""}</small></span><b class="num">${num(x.price)?money(num(x.price)*num(x.qty)):'<span class="muted">в цене работы</span>'}</b>${open&&App.can("repairWork")&&!x.returned?`<button class="btn sm ghost" data-act="repPartBack" data-id="${r.id}|${x.id}" title="Вернуть на склад" aria-label="Вернуть запчасть на склад">↩</button>`:"<i></i>"}</div>`;
   });
   const RQ={ordered:["заказана","warn"],arrived:["пришла","ok"],cancelled:["заказ отменён","mute"]};
   const q=(r.partReqs||[]).filter(x=>x.status!=="arrived"||!(r.parts||[]).some(p=>p.productId&&p.productId===x.productId)).map(x=>`<div class="rln ${x.status==="cancelled"?"off":""}"><span class="rln-k">под заказ</span><span class="rln-n">${esc(x.name)}${x.qty>1?" × "+x.qty:""}<small>заказана ${App.dt(x.at)}${x.arrivedAt?" · пришла "+App.dt(x.arrivedAt):""}${x.note?" · "+esc(x.note):""}</small></span><span class="pill ${RQ[x.status][1]}">${RQ[x.status][0]}</span>${x.status==="ordered"&&open?`<span class="rln-a"><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|arrived" title="Пришла">✓</button><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|cancelled" title="Отменить заказ">${App.ico("x","sm")}</button></span>`:"<i></i>"}</div>`);
@@ -207,7 +221,12 @@ ACT.openRepair=id=>{
   const draw=()=>{const r=App.byId("repairs",id);if(!r)return App.closeModal();
     const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),open=App.ACTIVE.includes(r.status),paid=App.repairPaid(r),tot=App.repairTotal(r),due=App.repDue(r);
     const canEdit=open||App.can("del"),cost=App.can("cost"),canW=App.can("repairWork"),m=App.repModel?App.repModel(r):null,ck=r.checklist||{};
-    const hasLines=(r.services||[]).length||(r.parts||[]).length;
+    const hasLines=(r.services||[]).length||(r.parts||[]).some(p=>!p.returned);
+    // Refresh saved fields, but leave unrelated drafts and edits in progress intact.
+    for(const field of document.querySelectorAll("#modal [data-rsave],#reStatus,#rxModel")){
+      const initial=field.tagName==="SELECT"?[...field.options].find(o=>o.defaultSelected)?.value:field.defaultValue;
+      if(field.value===(initial??""))field.dataset.live="1";
+    }
     App.redrawModal(App.head(`${esc(r.num)} · ${esc(r.device)}`,App.statusPill(r.status)+(r.warrantyOf?' <span class="pill info">гарантийный</span>':""))+`
       ${flowHtml(r)}${App.isLate(r)&&canEdit?`<div class="rnext bad"><p>Срок ${App.dt(r.dueDate)} прошёл. Перенесите срок — CRM подготовит сообщение клиенту с новой датой.</p><div class="rnext-b">${[[1,"+1 день"],[3,"+3 дня"],[7,"+7 дней"]].map(([n,l])=>nb(r.id+"|"+n,"repShift",l,"sm")).join("")}</div></div>`:""}${nextHtml(r)}
       <div class="rgrid">
@@ -253,7 +272,7 @@ ACT.openRepair=id=>{
               ${r.devicePass?`<dt>Пароль</dt><dd class="rpass">${App.patSvg&&App.patSvg(r.devicePass)||esc(r.devicePass)}</dd>`:""}
               <dt>Неисправность</dt><dd>${esc(r.problem)}</dd><dt>Внешний вид</dt><dd>${esc(r.appearance||"—")}</dd><dt>Оставили</dt><dd>${esc(r.kit||"—")}</dd>
               <dt>Осмотр</dt><dd>${ck.intake&&App.checkSummary?esc(App.checkSummary(ck.intake)):"не заполнен"}${ck.issue&&App.checkSummary?`<br><small>при выдаче: ${esc(App.checkSummary(ck.issue))}</small>`:""} <button class="btn sm ghost" data-act="repCheck" data-id="${r.id}">${ck.intake?"Открыть":"Заполнить"}</button></dd>
-              <dt>Точка, принял</dt><dd>${esc((App.byId("points",r.pointId)||{}).name||"")}${r.createdBy?" · "+esc(App.nameOf(r.createdBy)):""}</dd></dl>
+              <dt>Точка, принял</dt><dd>${esc((App.byId("points",r.pointId)||{}).name||"")}${r.by?" · "+esc(App.nameOf(r.by)):""}</dd></dl>
             ${App.repPhotosHtml?App.repPhotosHtml(r):""}
           </section>
         </aside>
@@ -285,7 +304,15 @@ App.serviceWhOf=r=>{const p=App.byId("points",r.pointId);return p&&p.serviceWh?p
 document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset)return;
   if(t.id==="reStatus"&&t.dataset.rid){try{await App.api.rpc("repair_update",{p_id:t.dataset.rid,p:{status:t.value,note:"Статус изменён вручную"}});await App.reload(["repairs"]);App.toast("Статус: "+App.RS[t.value].label)}catch(err){App.toast(err.message)}return}
   if(!t.dataset.rsave)return;const btn=document.querySelector('#modal [data-act="repReceipt"]');const id=btn&&btn.dataset.id;if(!id)return;
-  try{await App.api.rpc("repair_update",{p_id:id,p:{[t.dataset.rsave]:t.value}});await App.reload(["repairs"]);App.toast("Сохранено")}catch(err){App.toast(err.message)}});
+  const key=t.dataset.rsave,value=t.value;
+  if((key==="warranty_days"&&(!value||!Number.isInteger(Number(value))||Number(value)<0||Number(value)>100000))
+    ||(key==="estimate"&&(!App.isAmount(Number(value))||t.validity.badInput))){
+    t.value=t.defaultValue;
+    App.toast(key==="estimate"?"Укажите стоимость до копейки":"Укажите целое число дней от нуля");
+    return;
+  }
+  try{await App.api.rpc("repair_update",{p_id:id,p:{[key]:key==="estimate"&&!value?"0":value}});
+    if(t.value===value)t.dataset.live="1";await App.reload(["repairs"]);App.toast("Сохранено")}catch(err){App.toast(err.message)}});
 function histRows(r){
   const pays=S.cashops.filter(o=>o.ref===r.num&&["prepay","repair","refund"].includes(o.type)).map(o=>({at:o.at,t:`${o.amount<0?"Возврат":App.CASHOP[o.type]||"Оплата"}: ${money(Math.abs(o.amount))} · ${App.payLabel(o.method)}`,cls:o.amount<0?"bad":"ok",by:o.by||o.staffId}));
   const hs=(r.history||[]).map(h=>({at:h.at,t:h.note?`${esc(h.note)}`:`Статус: ${esc((App.RS[h.status]||{}).label||h.status)}`,by:h.by,cls:h.note?"":"mute"}));
@@ -310,7 +337,11 @@ ACT.repStatus=(arg,btn)=>run(btn,async()=>{const [id,s]=ref(arg);await setSt(id,
 ACT.repSave=(id,btn)=>run(btn,async()=>{App.toast("Изменения сохраняются сразу")});
 ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.byId("services",sid):null,name=(App.val("rsName")||"").trim()||(s&&s.name),price=App.val("rsPrice")!==""?num(App.val("rsPrice")):s?num(s.price):0;
   if(!name)throw new Error("Выберите работу из прайса или впишите свою");
-  await App.api.insert("repair_services",{repair_id:id,service_id:s?s.id:null,name,price,qty:1});await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
+  if(!App.isAmount(price)||$("#rsPrice").validity.badInput)throw new Error("Проверьте стоимость работы до копейки");
+  const fields=["rsSvc","rsName","rsPrice"].map(k=>document.getElementById(k)),values=fields.map(e=>e.value);
+  await App.api.insert("repair_services",{repair_id:id,service_id:s?s.id:null,name,price,qty:1});
+  if(fields.every((e,i)=>e.value===values[i]))fields.forEach(e=>e.value="");
+  await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
 ACT.repSvcDel=(arg,btn)=>run(btn,async()=>{const [id,sid]=ref(arg);await App.api.remove("repair_services",sid);await App.reload(["repairs"])});
 function pickPartWarehouse(r,p){
   const svcWh=App.serviceWhOf(r);
@@ -346,8 +377,14 @@ ACT.repPayQ=v=>{const e=$("#rpAmt");if(e)e.value=String(num(v)||"")};
 ACT.repPay=id=>{const r=App.byId("repairs",id),due=App.repDue(r);
   App.openModal(App.head("Предоплата · "+esc(r.num))+`<div class="form">${App.fld("rpAmt","Сумма, ₽",App.inp("rpAmt",due>0?String(due):"","number","0",'autofocus'))}${App.fld("rpM","Способ",App.sel("rpM",Object.entries(App.PAY)))}
     <div class="fld full"><div class="qk"><button type="button" class="chip" data-act="repPayQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPayQ" data-id="1000">1 000 ₽</button>${due>0?`<button type="button" class="chip" data-act="repPayQ" data-id="${due}">Весь остаток (${money(due)})</button>`:""}</div>${App.shiftNote()}</div></div>
-    <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repPayOk" data-id="${id}">Принять оплату</button></div>`)};
-ACT.repPayOk=(id,btn)=>run(btn,async()=>{await App.api.rpc("repair_pay",{p_id:id,p_amount:num(App.val("rpAmt")),p_method:App.val("rpM")});await App.reload(RL);App.toast("Оплата принята");ACT.openRepair(id)});
+    <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repPayOk" data-id="${id}">Принять оплату</button></div>`);
+  $("#rpAmt").dataset.requestId=App.uuid();
+};
+ACT.repPayOk=(id,btn)=>run(btn,async()=>{
+  const r=App.byId("repairs",id),amount=num(App.val("rpAmt"));
+  if(!App.isAmount(amount)||amount<=0)throw new Error("Укажите сумму до копейки");
+  if(App.repairTotal(r)>0&&amount>App.repDue(r))throw new Error("Предоплата превышает остаток по ремонту");
+  await App.api.rpc("repair_pay_once",{p_request:$("#rpAmt").dataset.requestId,p_id:id,p_amount:amount,p_method:App.val("rpM")});await App.reload(RL);App.toast("Оплата принята");ACT.openRepair(id)});
 ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App.repairPaid(r),ck=r.checklist||{};
   if(needPrice(r))return App.toast("Не указана стоимость — добавьте выполненные работы"),ACT.openRepair(id);
   const rows=[...(r.services||[]).map(s=>[s.name,num(s.price)*num(s.qty||1)]),...(r.parts||[]).filter(p=>!p.returned&&num(p.price)).map(p=>[p.name,num(p.price)*num(p.qty)])];
@@ -361,6 +398,7 @@ ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App
     <section class="rblk"><h3>Оплата</h3>
       <div class="form">${(["owner","manager"].includes(App.me.role)||r.warrantyOf?App.fld("riFinal","Итого за ремонт, ₽",App.inp("riFinal",r.warrantyOf?0:tot,"number","")):`<div class="fld"><label>Итого за ремонт</label><b class="big-n num">${money(tot)}</b><input type="hidden" id="riFinal" value="${tot}"><small class="muted">скидку даёт управляющий</small></div>`)}<div class="fld"><label>Уже оплачено</label><b class="big-n num">${money(paid)}</b></div></div>
       <div class="total num"><span>К оплате</span><b id="riDue">${money(Math.max(0,tot-paid))}</b></div>
+      <div id="riRefundBox" hidden>${App.fld("riRefund","Как вернуть переплату",App.sel("riRefund",[["","Выберите способ"],...Object.entries(App.PAY)]))}</div>
       <div id="riMethods"><div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="riAll" data-id="${m}">${l}</button>`).join("")}</div>
       <details class="paysplit"><summary>Разделить оплату</summary><div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="ri_${m}">${l}</label><div class="row-f">${App.inp("ri_"+m,"","number","0")}<button class="btn sm" data-act="riAll" data-id="${m}" aria-label="Всё — ${l}">Всё</button></div></div>`).join("")}</div></details>
       </div>${App.shiftNote()}</section>
@@ -369,6 +407,8 @@ ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App
   const upd=()=>{
     const due=App.moneyDiff(App.val("riFinal"),paid),el=$("#riDue");
     $("#riMethods").hidden=due<=0;
+    $("#riRefundBox").hidden=due>=0;
+    if(due>=0)$("#riRefund").value="";
     if(due<=0)document.querySelectorAll('#riMethods input').forEach(e=>e.value="");
     const {valid,rest,got}=App.splitPayment("ri_",due);
     el.textContent=!valid?"Проверьте суммы до копейки":due<0?"вернуть клиенту "+money(-due):rest===0?(due?"✓ "+money(due):"доплаты нет"):!got?money(due):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
@@ -383,7 +423,8 @@ ACT.repIssueOk=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id),fin=nu
   if(!App.val("riFinal")||!App.isAmount(fin)||!split.valid)throw new Error("Проверьте суммы до копейки");
   if(due>0&&!split.got)throw new Error("Выберите, как платит клиент: наличные, карта, QR или перевод");
   if(due>=0&&split.rest!==0)throw new Error("Сумма оплаты не сходится с остатком "+money(due));
-  const pays=due<0?[{method:"cash",amount:due}]:split.payments;
+  if(due<0&&!App.val("riRefund"))throw new Error("Выберите способ возврата переплаты");
+  const pays=due<0?[{method:App.val("riRefund"),amount:due}]:split.payments;
   if(App.repIssueCheckSave)await App.repIssueCheckSave(id);
   await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});await App.reload(RL);App.toast("Выдан клиенту");ACT.openRepair(id);ACT.repAct(id)});
 ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);
@@ -391,9 +432,16 @@ ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);
     ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Например: дорого для клиента"),"full")}
     ${App.fld("rcFee","Плата за диагностику, ₽",App.inp("rcFee",0,"number"))}
     ${App.fld("rcM","Как вернуть / получить деньги",App.sel("rcM",Object.entries(App.PAY)))}</div>
-    <p class="muted">Предоплата ${money(paid)}. Клиенту вернётся предоплата минус плата за диагностику. Запчасти вернутся на склад.</p>
+    <p class="muted">Предоплата ${money(paid)}. Запчасти вернутся на склад, открытые заявки будут отменены.</p>
+    <p id="rcBalance" class="num" aria-live="polite"></p>
     ${App.shiftNote()}
-    <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn danger" data-act="repCancelOk" data-id="${id}">Оформить отказ</button></div>`)};
+    <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn danger" data-act="repCancelOk" data-id="${id}">Оформить отказ</button></div>`);
+  const update=()=>{
+    const fee=num(App.val("rcFee")),diff=App.moneyDiff(fee,paid);
+    $("#rcBalance").textContent=!App.isAmount(fee)?"Проверьте сумму":diff>0?"Получить от клиента "+money(diff):diff<0?"Вернуть клиенту "+money(-diff):"Расчёт без доплаты";
+  };
+  $("#rcFee").addEventListener("input",update);update();
+};
 ACT.repCancelOk=(id,btn)=>run(btn,async()=>{await App.api.rpc("repair_cancel",{p_id:id,p_reason:App.val("rcWhy"),p_fee:num(App.val("rcFee")),p_method:App.val("rcM")});await App.reload(RL);App.closeModal();App.toast("Отказ оформлен")});
 ACT.repCopy=()=>ACT.copyTxt(App.val("rmT"));
 ACT.repWarranty=id=>{const r=App.byId("repairs",id);App.closeModal();ACT.newRepair({warrantyOf:r.id,warrantyNum:r.num,customerId:r.customerId,device:r.device,imei:r.imei,problem:"Гарантия по "+r.num+": "})};

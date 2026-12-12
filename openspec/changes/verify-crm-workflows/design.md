@@ -11,3 +11,8 @@ Run the shell with the existing Playwright fixture and an isolated PostgreSQL sc
 Stale clients may submit rounded amounts. Deploy server and versioned assets together. Gate rollout on local checks and CI. Restore the previous web release in case of regression and preserve transaction records.
 
 Use a UUID per new document in the interactive form. Preserve the receiving UUID with the local draft. Reject an already committed ID without updating lines. Preserve explicit XML quantities until review and reject fractional units and invalid payments before writing data.
+
+## Repair workflow checks
+Use service workspace URLs and the existing Chromium suite with synthetic customers, intercepted writes and print previews. Verify persisted transitions in a disposable database with rollback. Preserve entered data during background refreshes, recalculate derived amounts in kopeks and keep order selections consistent when inputs change. Exercise owner, master and seller paths. Do not contact customers or modify real records.
+
+Attach one request ID to each intake or advance form. Use the existing repair ID constraint for intake and an RLS-protected acknowledgement for advances. Lock the repair before recording an advance and lock the active shift before posting cash. Save model, inspection and selected services with the intake. Check the displayed price and linked part against the current catalogue before committing a model-priced work item. Upload photos separately with an explicit failure notice.

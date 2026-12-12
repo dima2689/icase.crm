@@ -8,6 +8,7 @@ do $$
 declare
   pt uuid; wh uuid; cid uuid; prod uuid; sup uuid; acct uuid; doc uuid;
   rp uuid; po uuid; web uuid; op uuid; dbt uuid; pz uuid; tid uuid; alt uuid;
+  pay_request uuid:=gen_random_uuid(); model uuid; svc uuid; req uuid;
   serial_id uuid; item jsonb; base jsonb; payload jsonb; bad numeric; sale uuid;
 begin
   insert into points(name) values ('CRM QA') returning id into pt;
@@ -65,6 +66,94 @@ begin
   sale:=create_sale(wh,cid,jsonb_build_array(item),'[{"method":"card","amount":100.25}]');
   assert (select total=100.25 from sales where id=sale);
   assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  -- Intake through diagnostics, spare parts, settlement and a warranty return.
+  insert into apple_models(family,name) values('iPhone','Repair QA 76') returning id into model;
+  insert into services(name,price) values('Диагностика',100) returning id into svc;
+  insert into service_prices(model_id,service_id,price) values(model,svc,100.35);
+  payload:=base||jsonb_build_object('request_id',gen_random_uuid(),'model_id',model,'device','QA',
+    'problem','Экран','estimate',100.35,'prepay',0.1,'prepay_method','card',
+    'checklist','{"intake":{"Экран":"bad"}}'::jsonb,
+    'services',jsonb_build_array(jsonb_build_object('service_id',svc,'price',100.35)));
+  begin
+    perform repair_create(payload||'{"estimate":200,"prepay":150}');
+    raise exception 'Advance exceeds selected work';
+  exception when check_violation then null; end;
+  rp:=repair_create(payload);
+  assert exists(select 1 from repairs where id=rp and model_id=model and checklist#>>'{intake,Экран}'='bad'),'missing model/checklist';
+  assert (select count(*)=1 from repair_services where repair_id=rp and price=100.35),'missing work';
+  begin
+    perform repair_create(payload);
+    raise exception 'Duplicate intake accepted';
+  exception when unique_violation then null; end;
+  assert repair_paid(rp)=0.1;
+  perform repair_update(rp,'{"status":"diag","diagnosis":"Экран","warranty_days":0}');
+  perform repair_update(rp,'{"status":"approve"}');
+  perform repair_update(rp,'{"status":"work","approved":true,"approved_sum":100.35}');
+  insert into repair_parts(repair_id,product_id,warehouse_id,name,price,qty) values (rp,prod,wh,'Кабель',0,1);
+  assert (select qty=8 from stock where product_id=prod and warehouse_id=wh);
+  perform repair_pay_once(pay_request,rp,10,'card');
+  perform repair_pay_once(pay_request,rp,10,'card');
+  assert repair_paid(rp)=10.10;
+  begin
+    perform repair_pay_once(pay_request,rp,11,'card');
+    raise exception 'Changed payment accepted';
+  exception when check_violation then null; end;
+  perform repair_pay(rp,90.25,'card');
+  begin
+    perform repair_pay(rp,0.01,'card');
+    raise exception 'Overpayment accepted';
+  exception when check_violation then null; end;
+  req:=repair_part_request(rp,prod,null,1,null);
+  begin
+    perform repair_update(rp,'{"status":"ready"}');
+    raise exception 'Pending part ignored';
+  exception when check_violation then null; end;
+  begin
+    perform repair_cancel(rp,'QA',-0.01,'card');
+    raise exception 'Negative diagnostic fee accepted';
+  exception when check_violation then null; end;
+  perform repair_cancel(rp,'QA',10.10,'card');
+  assert repair_paid(rp)=10.10;
+  assert (select status='cancelled' from repair_part_requests where id=req);
+  assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  assert (select count(*)=1 from cash_ops where ref=(select num from repairs where id=rp) and type='refund' and amount=-90.25 and method='card');
+  payload:=payload||jsonb_build_object('request_id',gen_random_uuid());
+  rp:=repair_create(payload);
+  req:=repair_part_request(rp,prod,null,1,null);
+  perform repair_part_request_set(req,'arrived');
+  assert (select status='work' from repairs where id=rp);
+  perform repair_update(rp,'{"status":"ready"}');
+  perform repair_issue(rp,0,'[{"method":"card","amount":-0.10}]');
+  assert (select status='done' and final_price=0 from repairs where id=rp);
+  assert repair_paid(rp)=0;
+  req:=repair_create(base||jsonb_build_object('device','QA','problem','Гарантия','warranty_of',rp));
+  assert (select warranty_of=rp from repairs where id=req);
+  -- Linked work must not be left behind by a failed warehouse move.
+  update service_prices set part_product_id=prod where model_id=model and service_id=svc;
+  payload:=jsonb_build_object('model_id',model,'model_service',svc,'price',100.35);
+  begin
+    perform repair_set(req,payload||jsonb_build_object('warehouse_id',wh));
+    raise exception 'Changed part accepted';
+  exception when check_violation then null; end;
+  payload:=payload||jsonb_build_object('part_id',prod);
+  begin
+    perform repair_set(req,payload||jsonb_build_object('warehouse_id',gen_random_uuid()));
+    raise exception 'Unknown warehouse accepted';
+  exception when raise_exception then
+    if sqlerrm not like 'Проверьте склад%' then raise; end if;
+  end;
+  assert not exists(select 1 from repair_services where repair_id=req);
+  perform repair_set(req,payload||jsonb_build_object('warehouse_id',wh));
+  assert (select count(*)=1 from repair_services where repair_id=req);
+  assert (select count(*)=1 from repair_parts where repair_id=req and not returned);
+  assert (select qty=8 from stock where product_id=prod and warehouse_id=wh);
+  perform repair_cancel(req,'QA',0,'cash');
+  assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  req:=repair_create(base||'{"device":"QA","problem":"Проверка заказа"}');
+  perform repair_set(req,payload);
+  assert exists(select 1 from repair_part_requests where repair_id=req and status='ordered');
+  perform repair_cancel(req,'QA',0,'cash');
+  assert not exists(select 1 from repair_part_requests where repair_id=req and status='ordered');
   payload:=jsonb_build_object('supplier_id',sup,'wh_id',wh,'status','draft','note','v1');
   po:=save_purchase_order(null,payload,jsonb_build_array(item||'{"cost":10.25}'));
   begin

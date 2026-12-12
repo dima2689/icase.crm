@@ -35,7 +35,7 @@ const LEN={text:200,textarea:2000,tel:20,email:120};
 
 /* правила форм: кнопка → поле → "req тип" */
 const R=App.FORM_RULES={
-  saveRepair:{rPhone:"req phone",rImei:"imeiSn",rDevice:"req",rProblem:"req",rEst:"money",rDue:"future",rPre:"money"},
+  saveRepair:{rPhone:"req phone",rImei:"imeiSn",rDevice:"req",rProblem:"req",rEst:"money",rDue:"future",rPre:"money",rWar:"int"},
   pzSave:{pzPhone:"req phone",pzPrice:"req pos",pzDue:"future",pzDep:"money"},
   taskSave:{tkT:"req",tkD:"future",tkPh:"phone"},
   taskUpdate:{tkT:"req",tkD:"date",tkPh:"phone"},
@@ -62,7 +62,7 @@ const R=App.FORM_RULES={
   pcAdd:{pcName:"req",pcPrice:"req money",pcQty:"posint",pcCost:"money",pcWar:"int"},
   staffCreate:{snName:"req",snEmail:"req email",snPhone:"phone",snPass:"req pass8"},
   planSave:{plName:"req",plAmt:"req pos",plDate:"req date"},
-  rqSave:{rqQty:"posint"},
+  rqSave:{rqQty:"req posint"},
   repPayOk:{rpAmt:"req pos"},
   pzPayGo:{ppAmt:"req pos"},
   repCancelOk:{rcWhy:"req",rcFee:"money"},
@@ -101,8 +101,10 @@ function check(el,spec){
   return ""}
 /* проверить форму кнопки act; вернуть true, если всё верно */
 App.validateFor=act=>{const rules=R[act];if(!rules)return true;let first=null,n=0;
-  for(const [id,spec] of Object.entries(rules)){const el=document.getElementById(id);if(!visible(el))continue;
-    const e=check(el,spec);setErr(el,e);if(e){n++;if(!first)first=el}}
+  for(const [id,spec] of Object.entries(rules)){const el=document.getElementById(id);
+    const folded=act==="saveRepair"&&id==="rWar"&&el?.closest("details:not([open])");
+    if(!visible(el)&&!folded)continue;
+    const e=check(el,spec);if(e&&folded)folded.open=true;setErr(el,e);if(e){n++;if(!first)first=el}}
   if(first){first.focus();try{first.scrollIntoView({block:"center",behavior:"smooth"})}catch(e){}
     App.toast(n>1?"Проверьте выделенные поля: "+n:"Проверьте поле: "+((holder(first).querySelector("label")||{}).textContent||"").replace(/\s*\*$/,""));return false}
   return true};

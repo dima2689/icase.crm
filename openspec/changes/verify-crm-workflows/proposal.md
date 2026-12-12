@@ -12,3 +12,6 @@ The cashier audit did not exercise the other CRM screens, linked dialogs or sett
 
 ## Impact
 Shared browser helpers, CRM views, PostgreSQL operations, tests and cached assets. No historical data corrections or live business operations.
+
+## Repair workspace follow-up
+Check the dedicated repair workspace from intake to handover or cancellation, including employee roles, inventory, customer records, documents and responsive controls.
