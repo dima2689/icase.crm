@@ -200,4 +200,21 @@ begin
   assert (select sum(amount)=2 from returns where sale_id=sale);
 end $$;
 
+-- Missing point assignment must not authorize returns.
+select set_config('test.returns_sale',create_pos_sale('b1070000-0000-4000-8000-000000000010',
+  '{"p_wh":"b1070000-0000-4000-8000-000000000020",
+    "p_items":[{"name":"Товар","price":1,"qty":1}],"p_payments":[{"method":"card","amount":1}]}')::text,true);
+select set_config('test.returns_line',id::text,true) from sale_items where sale_id=current_setting('test.returns_sale')::uuid;
+reset role;
+update staff set point_id=null where id='b1070000-0000-4000-8000-000000000002';
+set local role authenticated;
+do $$
+begin
+  perform create_return(current_setting('test.returns_sale')::uuid,
+    jsonb_build_array(jsonb_build_object('sale_item_id',current_setting('test.returns_line')::bigint,'qty',1)),
+    1,'card','Без точки');
+  raise exception 'Требуется назначенная точка';
+exception when insufficient_privilege then null;
+end $$;
+
 rollback;

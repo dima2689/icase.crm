@@ -12,8 +12,8 @@ begin
   if not has_role('owner','manager','seller') then raise exception 'Нет права оформлять возвраты'; end if;
   select * into s from sales where id = p_sale for update;
   if s.id is null then raise exception 'Продажа не найдена'; end if;
-  if not has_role('owner','manager') and not can_work_at(coalesce(s.point_id,(select point_id from warehouses where id = s.warehouse_id))) then
-    raise exception 'Возврат оформляют на точке, где была продажа'; end if;
+  if can_work_at(coalesce(s.point_id,(select point_id from warehouses where id = s.warehouse_id))) is not true then
+    raise exception 'Возврат оформляют на точке, где была продажа' using errcode='42501'; end if;
   if p_amount is null or p_amount < 0 or p_amount <> round(p_amount,2) then
     raise exception 'Введите сумму возврата с точностью до копейки' using errcode='23514';
   end if;
@@ -60,7 +60,10 @@ begin
   if p_amount*100 > max_cents or (p_amount*100 <> max_cents and not has_role('owner','manager')) then
     raise exception 'Проверьте сумму возврата. Расчётная сумма % ₽', round(max_cents/100::numeric,2) using errcode='23514';
   end if;
-  v_shift := current_shift(coalesce(s.point_id,(select point_id from warehouses where id = s.warehouse_id)));
+  -- Serialize drawer changes on different receipts with each other and close_shift.
+  select sh.id into v_shift from shifts sh
+    where sh.point_id=coalesce(s.point_id,(select point_id from warehouses where id=s.warehouse_id))
+      and sh.status='open' for update;
   if p_method = 'cash' and (v_shift is null or shift_expected_cash(v_shift) < p_amount) then raise exception 'Нет открытой смены или наличных в кассе'; end if;
   v_wh := coalesce(p_wh, s.warehouse_id);
   insert into returns(sale_id,customer_id,amount,method,reason,note,warehouse_id,is_defect,shift_id)

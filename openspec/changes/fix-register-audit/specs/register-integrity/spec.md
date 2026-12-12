@@ -9,6 +9,12 @@ The register SHALL use whole quantities and exact kopeks across display, reporti
 #### Scenario: Indivisible discounts
 - **WHEN** discounted items are returned separately
 - **THEN** cumulative allocations equal the discounted value and cannot exceed the remaining receipt balance
+#### Scenario: Authorized cash returns
+- **WHEN** the seller has no assigned point
+- **THEN** deny the return
+- **WHEN** two returns draw against the same shift concurrently
+- **THEN** the second checks the balance after the first commits
+
 #### Scenario: Counted cash
 - **WHEN** the amount counted differs by one kopek
 - **THEN** show the actual shortage or surplus and require an explanation from one ruble
