@@ -460,23 +460,43 @@ async function readStartupData(subscribeOnce,startupPoints){
   if(!openingPos())await App.loadApplication?.();
   return [...history,...background];
 }
-let recovering=false;
+let recovering=false,signingOut=false;
+function observeSession(session){
+  if(!session?.user?.id)return;
+  App.sessionOperator=session.user.id;
+  App.registerPin?.checkOperator();
+}
+async function clearRegister(){
+  signingOut=true;
+  try{
+    if(!App.posCache)await App.loadCheckout();
+    await App.posCache.forget();
+  }finally{location.reload()}
+}
 App.start = async function(){
   sb.auth.onAuthStateChange((ev,session)=>{
     if(session?.access_token)sb.realtime?.setAuth?.(session.access_token);
-    if(ev==="SIGNED_OUT")location.reload();
+    if(ev==="SIGNED_OUT"){void clearRegister();return}
+    observeSession(session);
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
   try{
-    const {data}=await sb.auth.getSession();
-    if(recovering)return;
     const home=App.posWorkspaceRequested?.()&&openingPos();
+    const disconnected=home&&navigator.onLine===false;
+    // An expired token may cause the SDK to wait for an unreachable refresh endpoint.
+    const sessionRead=sb.auth.getSession().then(result=>{
+      observeSession(result.data?.session);
+      return result;
+    });
+    const {data,error}=disconnected?await Promise.race([sessionRead.catch(()=>({data:{}})),
+      new Promise(resolve=>setTimeout(()=>resolve({data:{}}),1800))]):await sessionRead;
+    if(recovering||signingOut)return;
+    if(disconnected||home&&error&&err(error).transport)return await restoreRegister(data?.session);
     if(!data.session){
-      App.showLogin("",home&&navigator.onLine===false?{error:"Для входа подключитесь к сети. Неотправленные чеки сохранены."}:{});
+      App.showLogin("");
       return;
     }
     if(data.session.access_token)sb.realtime?.setAuth?.(data.session.access_token);
-    if(home&&navigator.onLine===false)return await restoreRegister(data.session);
     try{await App.enter(data.session.user)}
     catch(e){
       if(home&&e.denied){await App.loadCheckout();await App.posCache.forget()}
@@ -488,11 +508,11 @@ App.start = async function(){
 async function restoreRegister(session){
   await App.loadCheckout();
   if(recovering)return;
-  if(!await App.posCache.restore(session)){
+  const restored=()=>{for(const key of [...posCatalogue,"settings","shifts"])lastGood.add(key)};
+  if(!await App.posCache.restore(session,restored)){
     App.showLogin("",{error:"Нет сохранённой открытой смены для этого входа. Подключитесь к сети и откройте кассу."});
     return;
   }
-  for(const key of [...posCatalogue,"settings","shifts"])lastGood.add(key);
 }
 let reconnecting;
 App.resumeRegister=()=>{
@@ -506,19 +526,38 @@ App.resumeRegister=()=>{
     if(!e.transport)App.banner("Не удалось проверить доступ. Подключитесь к сети и повторите вход.","err");
   }).finally(()=>{reconnecting=null});
 };
+function permittedRegister(context,operator,point,wh){
+  const st=context?.employee,current=context?.points?.find(p=>p.id===point?.id);
+  return !!(st&&st.id===operator&&st.is_active!==false&&!st.must_change_password&&
+    ["owner","manager","seller"].includes(st.role)&&(st.role!=="seller"||st.point_id===point?.id)&&
+    current?.is_active&&current.cash_wh===wh);
+}
+App.verifyPinSetup=async(id,shift)=>{
+  const {data,error}=await sb.auth.getSession();
+  if(error||data?.session?.user.id!==id||!(data.session.expires_at*1000>Date.now())||App.restoredPos)
+    throw new Error("Для настройки ПИН войдите с интернетом");
+  const context=await readPosRpc("pos_startup_context");
+  if(!permittedRegister(context,id,App.point(),App.posWarehouse())){
+    await App.posCache.forget();
+    throw new Error("Не удалось подтвердить доступ к кассе");
+  }
+  if(!await App.reload(["shifts"],{render:false})||App.openShift()?.id!==shift||App.me.id!==id||
+     !await App.posCache.authorize())throw new Error("Не удалось сохранить смену. Обновите кассу с интернетом");
+};
 async function resumeRegister(){
   const {data,error}=await sb.auth.getSession();
+  if(data?.session&&data.session.user?.id!==App.me.id){
+    await clearRegister();return;
+  }
+  if(App.registerPin?.active()&&(!data?.session||!(data.session.expires_at*1000>Date.now()))){
+    App.registerPin.requireLogin();
+    return;
+  }
   if(error)throw err(error,"session");
   const user=data.session?.user;
   const context=user?.id===App.me.id?await readPosRpc("pos_startup_context"):null;
   const st=context?.employee,point=App.point(),wh=App.posWarehouse();
-  if(!st||st.id!==App.me.id||st.is_active===false||st.must_change_password||
-     !["owner","manager","seller"].includes(st.role)||(st.role==="seller"&&st.point_id!==point.id)){
-    await App.posCache.forget();
-    location.reload();return;
-  }
-  const current=context.points.find(p=>p.id===point.id);
-  if(!current||!current.is_active||current.cash_wh!==wh){
+  if(!permittedRegister(context,App.me.id,point,wh)){
     await App.posCache.forget();
     App.closeModal();App.ACT.posClear();
     location.reload();return;

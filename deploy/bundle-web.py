@@ -71,7 +71,7 @@ def prepare(stage, version, previous=None):
         raise ValueError("Скрипты запуска должны быть перед скриптами рабочих экранов")
 
     startup_urls = [f"{path}?v={version}" for path in bundle_scripts(stage, startup, version, "runtime-boot")]
-    checkout = ["js/serial.js", "js/pos-cache.js", "js/offline-pos.js", "js/pos.js", "js/validate.js", "js/mobile.js"]
+    checkout = ["js/serial.js", "js/pos-pin.js", "js/pos-cache.js", "js/offline-pos.js", "js/pos.js", "js/validate.js", "js/mobile.js"]
     if any(runtime.count(path) != 1 for path in checkout):
         raise ValueError("Не найден однозначный набор скриптов кассы")
     other = [path for path in runtime if path not in checkout]

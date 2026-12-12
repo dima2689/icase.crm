@@ -55,6 +55,7 @@ function transaction(edit){
 }
 function reserve(row){
   return transaction((list,store)=>{
+    if(App.registerPin?.expire())throw new Error("Время доступа по ПИН истекло");
     const p=row.args.p,wh=p.p_wh,used=new Map(),serials=new Set();
     for(const {args} of heldRows(list))if(args.p.p_wh===wh)for(const i of args.p.p_items){
       used.set(i.product_id,(used.get(i.product_id)||0)+i.qty);
@@ -234,6 +235,7 @@ async function checkout(args,point,shift,total,change,cart){
     args:{p_request:id,p_operator:App.me.id,p_point:point.id,p_shift:shift.id,p_confirmed:new Date().toISOString(),p:args}};
   busy=true;
   try{
+    if(App.registerPin?.active()&&!await App.registerPin.validate())throw new Error("Проверьте смену");
     await reserve(row);
     if(offline()){
       if(!disconnected())setTimeout(()=>sync(),0);

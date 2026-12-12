@@ -5,6 +5,7 @@ const {S,esc}=App;
 const database="icase-inventory-"+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
 const columns=["points","warehouses","categories","products","units","shifts","settings","services"];
 const pick=(item,fields)=>Object.fromEntries(fields.split(" ").map(key=>[key,item[key]]));
+let verifiedAt=0;
 let connection,stockReadAt=0,since=0,failed=false,active=false,writing=Promise.resolve(true);
 function open(){
   return connection??=new Promise((resolve,reject)=>{
@@ -29,7 +30,7 @@ function capture(applied){
   const point=App.point(),wh=App.posWarehouse(point),shift=App.openShift();
   if(!point||!wh||!shift||!App.can("sale"))return null;
   const warehouse=App.byId("warehouses",wh);
-  return {version:1,operator:App.me.id,at:stockReadAt,applied,data:{
+  return {version:1,operator:App.me.id,verifiedAt,at:stockReadAt,applied,data:{
     points:[pick(point,"id name active cashWh")],
     warehouses:[pick(warehouse,"id name active pointId")],
     shifts:[pick(shift,"id num pointId status openedAt")],
@@ -80,6 +81,8 @@ function forget(){
 function start(){
   if(!App.localPos?.available()||App.restoredPos)return;
   stockReadAt=Date.now();
+  verifiedAt=Date.now();
+  App.registerPin.online();
   active=true;
   save();
 }
@@ -89,16 +92,32 @@ function changed(keys,applied){
   if(keys.includes("products"))stockReadAt=Date.now();
   return save(applied);
 }
-async function restore(session){
-  const snapshot=await access("get");
-  if(!snapshot||snapshot.version!==1||snapshot.operator!==session.user.id||
-    !(session.expires_at*1000>Date.now()))return false;
+function usable(snapshot){
+  if(!snapshot||snapshot.version!==1||!snapshot.operator)return false;
   const d=snapshot.data,pt=d?.points?.[0],sh=d?.shifts?.[0],wh=d?.warehouses?.[0];
   if(!columns.every(key=>Array.isArray(d?.[key]))||!pt?.active||!wh?.active||
     wh.pointId!==pt.id||pt.cashWh!==wh.id||sh?.status!=="open"||sh.pointId!==pt.id)return false;
   let selected;
   try{selected=localStorage.getItem("icase_point")}catch(e){}
   if(selected&&selected!==pt.id)return false;
+  return true;
+}
+async function restore(session,restored){
+  const snapshot=await access("get");
+  if(!usable(snapshot)||(session&&snapshot.operator!==session.user?.id))return false;
+  if(!(session?.expires_at*1000>Date.now())){
+    return App.registerPin.offer(snapshot,async fresh=>{
+      if(!usable(fresh))throw new Error("Обновите кассу с интернетом");
+      await activate(fresh);
+      restored();
+    });
+  }
+  await activate(snapshot);
+  restored();
+  return true;
+}
+async function activate(snapshot){
+  const d=snapshot.data,pt=d.points[0];
   represented=new Set(snapshot.applied||[]);
   since=snapshot.at;
   App.restoredPos=true;
@@ -116,7 +135,9 @@ async function restore(session){
   return true;
 }
 navigator.serviceWorker?.addEventListener("controllerchange",showState);
-App.posCache={start,changed,restore,forget,invalidate:()=>store(null),
+App.posCache={start,changed,restore,forget,database:open,
+  authorize:()=>{verifiedAt=Date.now();return save()},
+  invalidate:()=>store(null),
   included:id=>App.restoredPos&&represented.has(id),
-  status:()=>App.openShift()?`<small id="registerCache" role="status">${esc(label())}</small>`:""};
+  status:()=>App.openShift()?`<div class="register-access"><small id="registerCache" role="status">${esc(label())}</small>${App.registerPin.status()}</div>`:""};
 })();

@@ -30,3 +30,15 @@ A prepared register SHALL reopen on the same device after a browser restart with
 - **WHEN** connectivity returns
 - **THEN** the register verifies the operator, reconciles receipts with original identifiers and refreshes catalog and inventory even if the queue is empty
 - **AND** a closed shift or access denial cannot revive an earlier active snapshot
+
+### Requirement: Offline PIN for an expired session
+A cashier SHALL be able to set a six-digit PIN online on the prepared register. Offline PIN access SHALL be limited to that employee and the saved shift for 12 hours from verified online access.
+
+#### Scenario: Session expires offline
+- **WHEN** the session expires and the same employee provides the correct device PIN within 12 hours
+- **THEN** only the saved register resumes and ordinary sales can be queued
+- **AND** synchronization requires a valid server session for that operator
+
+#### Scenario: Refuse access
+- **WHEN** five wrong attempts are recorded, another operator is identified, the time window ends, the user signs out or the shift closes
+- **THEN** PIN access is unavailable and queued sales remain on the device

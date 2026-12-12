@@ -12,3 +12,9 @@
 - [x] 3.3 Restore the register and reservations with a visible snapshot date and access boundary.
 - [x] 3.4 Reconcile queued receipts, validate server access and refresh the snapshot on reconnect.
 - [x] 3.5 Verify restart, access isolation, shift closure, reconnection, interrupted receipt cleanup and cold start in the browser suite used by CI.
+
+## 4. Offline PIN
+- [x] 4.1 Reproduce refusal after session expiry with persistent Chromium profiles.
+- [x] 4.2 Enroll and rate-limit a local six-digit verifier under an online operator.
+- [x] 4.3 Restrict offline access by shift, time and account. Reauthorize before replay.
+- [x] 4.4 Verify expiry, retry lockout, payment, reconnect, current session and login regressions.
