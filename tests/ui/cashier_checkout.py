@@ -151,7 +151,14 @@ def desktop(page, width):
     }""")
     expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
     expect(pay.get_by_role("button", name="Наличные")).to_be_enabled()
+    page.mouse.move(6, 400)
     page.locator(".pl-head button[data-plg=Чехлы]").click()
+    expect(page.locator(".pl-head button[data-plg=Чехлы]")).to_have_attribute("aria-pressed", "true")
+    menu = page.get_by_role("button", name="Меню", exact=True)
+    menu.click()
+    expect(page.locator("#rail")).to_have_class(re.compile(r"\bopen\b"))
+    page.keyboard.press("Escape")
+    expect(page.locator("#rail")).not_to_have_class(re.compile(r"\bopen\b"))
     page.evaluate("App.S.products.find(p=>p.id==='cover').stock.wh=0; App.render()")
     expect(page.locator('.pl-head button[data-plg=""]')).to_have_attribute("aria-pressed", "true")
     expect(page.locator(".pl-row[data-id=cable]")).to_be_visible()
@@ -455,10 +462,114 @@ def capture_reference(browser, directory):
         ctx.close()
 
 
+def price_edit(page):
+    page.evaluate("App.me.role='owner'; App.S.settings[0].requireShift=false; App.render()")
+    query=page.locator("#posQ")
+    query.fill("123456")
+    query.press("Enter")
+    if page.viewport_size["width"]<=960:
+        page.locator("#pos-step-cart").click()
+    page.locator(".pos-line-edit summary").click()
+    price=page.locator('[data-f=price]')
+    expect(price).to_have_value("990")
+    price.press("ControlOrMeta+a")
+    for key in ("1","2","5","0"):
+        page.keyboard.press(key)
+        page.evaluate("new Promise(requestAnimationFrame)")
+    expect(price).to_have_value("1250")
+    price.press("Home")
+    price.press("ArrowRight")
+    price.press("Delete")
+    page.evaluate("new Promise(requestAnimationFrame)")
+    page.keyboard.press("3")
+    expect(price).to_have_value("1350")
+    price.fill("1 250,")
+    price.press("End")
+    page.evaluate("App.render()")
+    expect(price).to_be_focused()
+    expect(price).to_have_value("1 250,")
+    page.keyboard.insert_text("49")
+    expect(price).to_have_value("1 250,49")
+    price.fill("1250,499")
+    expect(price).to_have_attribute("aria-invalid","true")
+    assert page.evaluate("App.pos.cart[0].price")==0
+    page.keyboard.press("F9")
+    expect(page.get_by_role("dialog")).to_be_hidden()
+    price.fill("1 250,49")
+    price.press("Enter")
+    expect(page.locator(".pos-line-total")).to_have_text(re.compile(r"1\s250,49\s*₽"))
+    assert page.evaluate("App.S.products.find(p=>p.id==='cover').price")==990
+    no_overflow(page)
+    if page.viewport_size["width"]<=960:
+        page.locator("#pos-step-pay").click()
+    page.get_by_role("button",name="Карта",exact=False).first.click()
+    expect(page.get_by_role("dialog")).to_contain_text(re.compile(r"1\s250,49\s*₽"))
+    page.get_by_role("button",name="Назад",exact=True).click()
+    page.evaluate("App.me.role='seller'; App.render()")
+    expect(page.locator('[data-f=price]')).to_have_count(0)
+
+
+def shift_editor(page):
+    page.evaluate("""() => {
+      App.me.role='owner'; App.testShiftWrites=[];
+      App.api={
+        insert:async (...args)=>{App.testShiftWrites.push(['insert',...args]);return {num:'01'}},
+        audit:async (...args)=>{App.testShiftWrites.push(['audit',...args])},
+        rpc:async (...args)=>{App.testShiftWrites.push(['rpc',...args])}
+      };
+      App.reload=async()=>{};
+      App.render();
+    }""")
+    page.evaluate("App.ACT.openShiftDlg()")
+    page.locator("#shCash").fill("200")
+    page.locator("#shNote").fill("Размен на открытии")
+    page.locator("[data-act=openShiftOk]").click()
+    expect(page.get_by_role("dialog")).to_be_hidden()
+    writes=page.evaluate("App.testShiftWrites")
+    assert writes[0]==["insert","shifts",{"point_id":"point","open_cash":200}]
+    assert "Размен на открытии" in writes[1][-1]
+    page.evaluate("""() => {
+      App.testShiftWrites.length=0;
+      const shift=(id,status)=>({id,pointId:"point",status,num:id,openedAt:new Date().toISOString(),openCash:200});
+      App.S.shifts.push(shift('A','open'),shift('B','closed'));
+    }""")
+    for direction in ("in","out"):
+        page.evaluate("(direction)=>App.ACT.cashMove(direction)",direction)
+        page.locator("#cmSum").fill("9.50")
+        page.locator("#cmNote").fill("Тестовое основание")
+        page.evaluate("App.S.shifts[0].status='closed'; App.S.shifts[1].status='open'")
+        page.locator("[data-act=cashMoveOk]").click()
+        expect(page.locator("#toast")).to_contain_text("Смена изменилась")
+        assert page.evaluate("App.testShiftWrites.length")==0
+        page.get_by_role("button", name="Отмена",exact=True).click()
+        page.evaluate("App.S.shifts[0].status='open'; App.S.shifts[1].status='closed'")
+    page.evaluate("App.ACT.closeShift()")
+    page.locator("#csCash").fill("200")
+    page.evaluate("App.S.shifts[0].status='closed'; App.S.shifts[1].status='open'")
+    page.locator("[data-act=closeShiftOk]").click()
+    expect(page.locator("#toast")).to_contain_text("Смена изменилась")
+    assert page.evaluate("App.testShiftWrites.length")==0
+    page.get_by_role("button", name="Отмена",exact=True).click()
+    page.evaluate("App.ACT.closeShift()")
+    page.locator("#csCash").fill("200")
+    page.locator("[data-act=closeShiftOk]").click()
+    expect(page.get_by_role("dialog")).to_be_hidden()
+    writes=page.evaluate("App.testShiftWrites")
+    assert writes[0][0:3]==["rpc","close_shift",{"p_point":"point","p_counted":200,"p_note":None}]
+
+
 def main():
     with sync_playwright() as p:
         executable = os.environ.get("CHROMIUM_BIN")
         browser = p.chromium.launch(executable_path=executable)
+        for width in (360,390,1440):
+            ctx=browser.new_context(viewport={"width":width,"height":900},has_touch=width<=760,service_workers="block")
+            ctx.route("**/*",fixture)
+            page=ctx.new_page()
+            page.goto(ORIGIN+"/#pos")
+            price_edit(page)
+            ctx.close()
+            print(f"{width}px receipt price editing: OK",flush=True)
         for width, pilot in ((360, False), (390, False), (768, False), (960, False),
                              (961, False), (1280, False), (1440, False), (390, True)):
             ctx = browser.new_context(viewport={"width": width, "height": 900},
@@ -502,6 +613,8 @@ def main():
         payment_errors = []
         page.on("pageerror", lambda error: payment_errors.append(str(error)))
         page.goto(ORIGIN + "/#pos")
+        shift_editor(page)
+        page.reload()
         payment_checkout(page)
         page.reload()
         debt_checkout(page)

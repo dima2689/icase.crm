@@ -107,8 +107,9 @@ App.render = function(){
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){
     const n=document.getElementById(fid);
-    if(n){
-      if(rawVal===null){}else if(n.type==="number"&&rawVal===""&&!n.dataset.cart)n.value="";
+    if(n&&(!a.dataset.receiptPrice||(sameView&&a.dataset.receiptPrice===n.dataset.receiptPrice))){
+      if(n.dataset.receiptPrice&&rawVal!==null)n.value=rawVal;
+      else if(n.type==="number"&&rawVal===""&&!n.dataset.cart)n.value="";
       n.focus({preventScroll:true});
       try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}
     }
@@ -256,7 +257,7 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
   let x0=null,hideT=0;
   document.addEventListener("touchstart",e=>{const r=$("#rail");x0=r&&r.classList.contains("open")?e.touches[0].clientX:null},{passive:true});
   document.addEventListener("touchend",e=>{if(x0!=null&&e.changedTouches[0].clientX-x0<-60)App.menuSet(false);x0=null},{passive:true});
-  const canHoverRail=()=>isDesktopRail()&&document.documentElement.dataset.rail!=="pinned"&&!document.body.classList.contains("modal-open");
+  const canHoverRail=()=>isDesktopRail()&&App.ws!=="pos"&&App.ui.view!=="pos"&&document.documentElement.dataset.rail!=="pinned"&&!document.body.classList.contains("modal-open");
   const showPeek=()=>{const r=$("#rail");if(!r||!canHoverRail())return;clearTimeout(hideT);r.classList.add("rail-peek")};
   const scheduleHide=()=>{clearTimeout(hideT);hideT=setTimeout(()=>{
     const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
@@ -276,8 +277,9 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
   const bindHover=()=>{
     syncRailPinBtn();
     const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
-    if(r){r.addEventListener("mouseenter",showPeek);r.addEventListener("mouseleave",scheduleHide)}
-    if(mb){mb.addEventListener("mouseenter",showPeek);mb.addEventListener("mouseleave",scheduleHide)}
+    // Opening is driven by a real mouse move at the edge, not layout-triggered mouseenter.
+    r?.addEventListener("mouseleave",scheduleHide);
+    mb?.addEventListener("mouseleave",scheduleHide);
   };
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bindHover,{once:true});
   else bindHover();
