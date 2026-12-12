@@ -33,3 +33,5 @@ Allow adding a stock-checked result during cold startup, even when the remaining
 ## Cold payment
 
 Reduce the elapsed time from opening the register with no cache to a usable payment confirmation on constrained connections, on narrow and wide screens.
+
+Restore the three standard workspace choices Ремонт, Касса and CRM. Keep a single responsive checkout, current permissions and offline recovery.
