@@ -63,6 +63,8 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/crm_workflows.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/startup_assets.py
       - uses: actions/upload-artifact@v4
         with:
@@ -97,6 +99,7 @@ jobs:
         run: |
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_warehouse.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/crm_workflows.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |

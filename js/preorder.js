@@ -8,7 +8,7 @@ Object.assign(App.ui,{pzTab:"open",pzQ:"",pzPt:""});
 const ST={waiting:["Ждём поставку","warn"],arrived:["Пришёл — в резерве","ok"],done:["Выдан","mute"],cancelled:["Отменён","mute"]};
 const run=(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;return Promise.resolve().then(fn).catch(e=>App.toast(e.message||String(e))).finally(()=>{if(btn&&document.body.contains(btn))btn.disabled=false})};
 const RL=["preorders","cashops","units","products","tasks","log","customers"];
-App.pzPaid=o=>S.cashops.filter(c=>c.ref===o.num&&(c.type==="prepay"||c.type==="refund")).reduce((a,c)=>a+num(c.amount),0);
+App.pzPaid=o=>S.cashops.filter(c=>c.ref===o.num&&(c.type==="prepay"||c.type==="refund")).reduce((a,c)=>a+App.kopeks(c.amount),0)/100;
 App.pzArrived=pt=>S.preorders.filter(o=>o.status==="arrived"&&(!pt||!o.pointId||o.pointId===pt));
 const pill=o=>`<span class="pill ${(ST[o.status]||ST.waiting)[1]}">${(ST[o.status]||ST.waiting)[0]}</span>`;
 const unitOf=o=>o.unitId?App.byId("units",o.unitId):null;
@@ -25,7 +25,7 @@ function pzKpiHtml(base,curTab){
   const late=waiting.filter(isLate).length;
   const openSum=open.reduce((a,o)=>a+num(o.price),0);
   const paidOpen=open.reduce((a,o)=>a+App.pzPaid(o),0);
-  const leftOpen=open.reduce((a,o)=>a+Math.max(0,num(o.price)-App.pzPaid(o)),0);
+  const leftOpen=open.reduce((a,o)=>a+Math.max(0,App.moneyDiff(o.price,App.pzPaid(o))),0);
   return `<div class="tiles pz-kpi">
     <button type="button" class="tile tlink ${curTab==="open"?"on":""}" data-act="pzTab" data-id="open"><span>Открытые</span><b class="num">${open.length}</b><small class="num">${openSum?"на "+money(openSum):"нет активных"}</small></button>
     <button type="button" class="tile tlink ${curTab==="arrived"?"on":""}" data-act="pzTab" data-id="arrived"><span>Пришли — к выдаче</span><b class="num ${arrived.length?"okc":""}">${arrived.length}</b><small>${arrived.length?"в резерве по IMEI":"ожидают поставки"}</small></button>
@@ -55,13 +55,13 @@ VIEWS.preorders={
       ${showPts?App.sel("pzPt",[["","Все точки"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],u.pzPt,'data-filter-sel="pzPt" aria-label="Точка"'):""}
     </div>
     <div class="tbl-wrap pz-desk-wrap"><table class="pztbl"><thead><tr><th>№</th><th>Клиент</th><th>Устройство и резерв</th><th class="n">Цена</th><th class="n">Внесено</th><th class="n">К доплате</th><th>Статус</th><th>Срок</th></tr></thead><tbody>
-    ${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,num(o.price)-paid),un=unitOf(o),late=isLate(o);
+    ${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),late=isLate(o);
       return `<tr class="rowlink" data-act="pzOpen" data-id="${esc(o.id)}"><td><b>${esc(o.num)}</b><span class="sub num">${App.dt(o.createdAt)}</span></td><td>${esc(c.name||"—")}<span class="sub num">${esc(fmtPh(c.phone))}</span></td>
         <td><b>${esc(p.name||"—")}</b>${un?`<span class="sub"><span class="mono num">${esc(App.unitCode(un))}</span> · ${esc(App.whName(un.whId))}${pzAway(o)?' · <b class="warnc">другая точка</b>':""}</span>`:o.note?`<span class="sub">${esc(o.note)}</span>`:""}</td>
         <td class="n num">${money(o.price)}</td><td class="n num">${money(paid)}</td><td class="n num">${left?`<b>${money(left)}</b>`:'<span class="okc">оплачен</span>'}</td><td>${pill(o)}</td>
         <td class="num">${o.dueDate?`<span class="${late?"badc":""}">${App.dt(o.dueDate)}${late?" · просрочен":""}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="8" class="empty">Предзаказов по выбранному фильтру нет</td></tr>'}
     </tbody></table></div>
-    <div class="pz-mob-list">${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,num(o.price)-paid),un=unitOf(o),late=isLate(o);
+    <div class="pz-mob-list">${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),late=isLate(o);
       return `<button type="button" class="pz-mcard ${o.status==="arrived"?"ready":late?"late":""}" data-act="pzOpen" data-id="${esc(o.id)}">
         <div class="pz-mc-top"><b>${esc(o.num)}</b><span class="muted num">${App.dt(o.createdAt)}</span>${pill(o)}</div>
         <div class="pz-mc-dev">${esc(p.name||"—")}</div>
@@ -84,7 +84,7 @@ function pzName(){if(PZ.mode==="search"){const p=App.byId("products",PZ.productI
 function keep(){[["pzPhone","phone"],["pzName","name"],["pzPrice","price"],["pzDep","deposit"],["pzMethod","method"],["pzDue","due"],["pzNote","note"]].forEach(([id,k])=>{const el=document.getElementById(id);if(el)PZ[k]=el.value})}
 ACT.pzDueQ=n=>{const e=$("#pzDue");if(e){e.value=dayIso(+n);PZ.due=e.value;e.dispatchEvent(new Event("input",{bubbles:true}))}};
 ACT.pzDepQ=v=>{const e=$("#pzDep");if(!e)return;const pr=Math.max(0,num(App.val("pzPrice")));
-  const next=v.endsWith("%")?(pr>0?Math.round(pr*(num(v.slice(0,-1))/100)):0):num(v);
+  const next=v.endsWith("%")?(pr>0?Math.round(App.kopeks(pr)*num(v.slice(0,-1))/100)/100:0):num(v);
   e.value=next>0?String(next):"0";PZ.deposit=e.value;e.classList.remove("err");e.dispatchEvent(new Event("input",{bubbles:true}))};
 function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.products.find(p=>!p.archived&&p.name===name&&p.condition==="Новый"):PZ.mode==="search"?App.byId("products",PZ.productId):null;
   const stock=ex?(ex.trackSerial?S.units.filter(u=>u.productId===ex.id&&u.status==="in_stock").length:App.qtyTotal(ex)):0;
@@ -140,7 +140,7 @@ function pzFlowHtml(o){
   return `<ol class="rflow">${PZ_FLOW.map(([k,l],i)=>`<li class="${i<idx?"done":i===idx?"cur":""}">${l}</li>`).join("")}</ol>`;
 }
 ACT.pzOpen=id=>{const o=App.byId("preorders",id);if(!o)return;
-  const c=App.cust(o.customerId)||{},ph=fmtPh(c.phone),p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,num(o.price)-paid),un=unitOf(o),open=["waiting","arrived"].includes(o.status),late=isLate(o);
+  const c=App.cust(o.customerId)||{},ph=fmtPh(c.phone),p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),open=["waiting","arrived"].includes(o.status),late=isLate(o);
   const ops=S.cashops.filter(x=>x.ref===o.num).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
   const byName=o.by&&App.nameOf(o.by)!=="Не указан"?App.nameOf(o.by):"";
   const ptName=o.pointId?(App.byId("points",o.pointId)||{}).name||"":"";
@@ -180,7 +180,7 @@ ACT.pzOpen=id=>{const o=App.byId("preorders",id);if(!o)return;
 ACT.pzMsg=id=>{
   const o=App.byId("preorders",id);if(!o)return;
   const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},st=App.settings(),pt=App.byId("points",o.pointId)||{};
-  const paid=App.pzPaid(o),left=Math.max(0,num(o.price)-paid),tel=App.phoneKey(c.phone),addr=pt.address||st.address||"";
+  const paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),tel=App.phoneKey(c.phone),addr=pt.address||st.address||"";
   const txt=o.status==="arrived"
     ?`Здравствуйте${c.name?", "+c.name:""}! ${st.shopName||"iCase"}: ваше устройство ${p.name||""} по предзаказу ${o.num} поступило и забронировано за вами.${left?" К доплате при получении "+money(left)+".":" Заказ полностью оплачен."} Ждём вас${addr?" по адресу "+addr:""}!`
     :isLate(o)
@@ -196,8 +196,8 @@ ACT.pzMsg=id=>{
 };
 ACT.pzMsgCopy=()=>ACT.copyTxt?ACT.copyTxt(App.val("pzmT")):navigator.clipboard.writeText(App.val("pzmT"));
 
-ACT.pzPay=id=>{const o=App.byId("preorders",id),left=Math.max(0,o.price-App.pzPaid(o));
-  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(Math.round(left)),"number"))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
+ACT.pzPay=id=>{const o=App.byId("preorders",id),left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
+  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"number"))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzPayGo" data-id="${esc(id)}">Принять доплату</button></div>`)};
 ACT.pzPayGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("preorder_pay",{p_id:id,p_amount:num(App.val("ppAmt")),p_method:App.val("ppM")});await App.reload(RL);App.toast("Доплата принята");ACT.pzOpen(id)});
 
@@ -210,7 +210,7 @@ ACT.pzEditGo=(id,btn)=>run(btn,async()=>{const o=App.byId("preorders",id),p={due
 
 /* ---------- выдача предзаказа с поддержкой разделения оплаты ---------- */
 ACT.pzSell=id=>{
-  const o=App.byId("preorders",id),p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,num(o.price)-paid),un=unitOf(o);
+  const o=App.byId("preorders",id),p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o);
   App.openModal(App.head("Выдача · "+esc(o.num))+`
     <section class="rblk">
       <dl class="kv">
@@ -228,10 +228,10 @@ ACT.pzSell=id=>{
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzSellGo" data-id="${esc(id)}">Продать и выдать чек</button></div>`,{wide:true});
   if(left>0){
     const upd=()=>{
-      const got=Object.keys(App.PAY).reduce((a,m)=>a+num(App.val("ps_"+m)),0),rest=left-got,el=$("#psDue");
+      const {valid,got,rest}=App.splitPayment("ps_",left),el=$("#psDue");
       if(el){
-        el.textContent=Math.abs(rest)<0.5?"✓ "+money(left):!got?money(left):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
-        el.className=Math.abs(rest)<0.5?"ok":got?"bad":"";
+        el.textContent=!valid?"Проверьте суммы до копейки":rest===0?"✓ "+money(left):!got?money(left):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
+        el.className=!valid?"bad":rest===0?"ok":got?"bad":"";
       }
       document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("ps_"+b.dataset.id))>0));
     };
@@ -241,24 +241,26 @@ ACT.pzSell=id=>{
   }
 };
 ACT.pzSellGo=(id,btn)=>run(btn,async()=>{
-  const o=App.byId("preorders",id),left=Math.max(0,num(o.price)-App.pzPaid(o));
+  const o=App.byId("preorders",id),left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
   let pays=[];
   if(left>0){
-    pays=Object.keys(App.PAY).map(m=>({method:m,amount:num(App.val("ps_"+m))})).filter(x=>x.amount>0);
-    const got=pays.reduce((a,x)=>a+x.amount,0);
-    if(!got)throw new Error("Выберите способ оплаты остатка");
-    if(Math.abs(left-got)>=0.5)throw new Error("Сумма оплаты не сходится с остатком "+money(left));
+    const split=App.splitPayment("ps_",left);
+    if(!split.valid)throw new Error("Проверьте суммы до копейки");
+    if(!split.got)throw new Error("Выберите способ оплаты остатка");
+    if(split.rest!==0)throw new Error("Сумма оплаты не сходится с остатком "+money(left));
+    pays=split.payments;
   }
   const sid=await App.api.rpc("preorder_sell",{p_id:id,p_payments:pays,p_wh:null});
   await App.reload(RL.concat(["sales","stock","movements","bonusops"]));App.closeModal();App.toast("Предзаказ выдан, чек оформлен");if(sid&&ACT.openSale)ACT.openSale(sid)});
 
 ACT.pzCancel=id=>{const o=App.byId("preorders",id),paid=App.pzPaid(o),mgr=App.isApprover&&App.isApprover();
-  App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(Math.round(paid)),"number","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
+  App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(paid),"number","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
     ${App.fld("pcW","Причина",App.inp("pcW","","text","Передумал, не дождался, нашёл дешевле…"),"full")}</div>
     ${paid>0&&!mgr?'<p class="muted">Удержать часть предоплаты может только управляющий.</p>':""}${o.unitId?'<p class="muted">Бронь снимется — экземпляр перейдёт следующему в очереди или вернётся в свободную продажу.</p>':""}
     ${paid>0?App.shiftNote():""}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn danger" data-act="pzCancelGo" data-id="${esc(id)}">Отменить предзаказ</button></div>`)};
 ACT.pzCancelGo=(id,btn)=>run(btn,async()=>{if(!App.confirm2(btn,"Отменить? Нажмите ещё раз"))return;const o=App.byId("preorders",id),paid=App.pzPaid(o);
+  if(paid>0&&(!App.isAmount($("#pcR").valueAsNumber)||num(App.val("pcR"))>paid))throw new Error("Проверьте сумму возврата");
   if(paid>0&&App.val("pcM")==="cash"){const m=App.drawerShort(num(App.val("pcR")),o.pointId);if(m)throw new Error(m)}
   await App.api.rpc("preorder_cancel",{p_id:id,p_refund:paid>0?num(App.val("pcR")):0,p_method:paid>0?App.val("pcM"):"cash",p_reason:App.val("pcW")});
   await App.reload(RL);App.toast("Предзаказ отменён");ACT.pzOpen(id)});
@@ -297,7 +299,7 @@ ACT.pzPrint=id=>{const o=App.byId("preorders",id),c=App.cust(o.customerId)||{},p
   if(un)meta.push(["Забронирован IMEI / S/N",App.unitCode(un)]);
   const body=App.docHead("Предзаказ",o.num,App.dt(o.createdAt),o.pointId)
     +App.docMeta(meta)
-    +App.docTable([["Устройство"],["Цена","n"],["Внесено","n"],["К доплате","n"]],[[p.name||"",money(o.price),money(paid),money(Math.max(0,o.price-paid))]])
+    +App.docTable([["Устройство"],["Цена","n"],["Внесено","n"],["К доплате","n"]],[[p.name||"",money(o.price),money(paid),money(Math.max(0,App.moneyDiff(o.price,paid)))]])
     +`<p class="note">Цена устройства зафиксирована на дату предзаказа. Когда устройство поступит, мы забронируем его за вами и сообщим по телефону ${esc(fmtPh(c.phone))}. Предоплата возвращается при отмене предзаказа.</p>`
     +(o.note?`<p class="note">Комментарий: ${esc(o.note)}</p>`:"")+`<div class="sg"><div>Продавец</div><div>Клиент</div></div>`;
   App.printHtml(App.docPage("Предзаказ "+o.num,body))};

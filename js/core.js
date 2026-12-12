@@ -59,6 +59,23 @@ App.me = {id:null, role:null, pointId:null, name:"", email:""};
 const $ = App.$ = s=>document.querySelector(s);
 const esc = App.esc = v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=Number(String(v==null?"":v).replace(/\s/g,"").replace(",","."));return isFinite(n)?n:0};
+App.kopeks = value=>Math.round(num(value)*100);
+App.moneyDiff = (a,b)=>(App.kopeks(a)-App.kopeks(b))/100;
+App.isAmount = value=>Number.isFinite(value)&&value>=0&&value===App.kopeks(value)/100;
+// Both the preview and submission must validate every tender before summing.
+App.splitPayment = (prefix,due)=>{
+  const payments=[];
+  let cents=0,valid=true;
+  for(const method of Object.keys(App.PAY)){
+    const input=document.getElementById(prefix+method);
+    if(!input)continue;
+    const amount=input.value===""?0:input.valueAsNumber;
+    if(!input.validity.valid||!App.isAmount(amount)){valid=false;continue}
+    if(amount>0)payments.push({method,amount});
+    cents+=App.kopeks(amount);
+  }
+  return {payments,valid,got:cents/100,rest:(App.kopeks(due)-cents)/100};
+};
 const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:2});
 const money = App.money = n=>_nf.format(num(n)||0)+" ₽";
 App.uid = p=>p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -195,8 +212,8 @@ App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).
 App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.cost)*num(p.qty),0);
 App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.price)*num(p.qty),0);
 App.repairWorksSum = r=>(r.services||[]).reduce((a,s)=>a+num(s.price)*num(s.qty||1),0);
-App.repairTotal = r=>r.status==="done"||r.status==="cancel"?num(r.finalPrice):(App.repairWorksSum(r)+App.repairPartsSum(r))||num(r.approvedSum)||num(r.estimate);
-App.repairPaid = r=>S.cashops.filter(o=>o.ref===r.num&&(o.type==="prepay"||o.type==="repair"||o.type==="refund")).reduce((a,o)=>a+num(o.amount),0);
+App.repairTotal = r=>r.status==="done"||r.status==="cancel"?num(r.finalPrice):(App.kopeks(App.repairWorksSum(r))+App.kopeks(App.repairPartsSum(r)))/100||num(r.approvedSum)||num(r.estimate);
+App.repairPaid = r=>S.cashops.filter(o=>o.ref===r.num&&(o.type==="prepay"||o.type==="repair"||o.type==="refund")).reduce((a,o)=>a+App.kopeks(o.amount),0)/100;
 App.isLate = r=>App.ACTIVE.includes(r.status)&&r.status!=="ready"&&r.dueDate&&new Date(r.dueDate)<new Date(new Date().toDateString());
 App.isStored = r=>r.status==="ready"&&r.readyAt&&App.days(r.readyAt)>App.settings().storageDays;
 

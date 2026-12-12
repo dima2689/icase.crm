@@ -251,7 +251,7 @@ function drawSOForm(){
   document.querySelectorAll("#modal [data-so-i]").forEach(inp=>inp.addEventListener("input",()=>{
     const it=SOF.items[+inp.dataset.soI];if(!it)return;
     const k=inp.dataset.soK,v=num(inp.value);
-    it[k]=k==="qty"?Math.max(1,Math.round(v||1)):Math.max(0,v);
+    it[k]=inp.value===""?null:v;
     const cell=document.querySelector(`#modal [data-so-line="${inp.dataset.soI}"]`);
     if(cell)cell.textContent=money(num(it.qty)*num(it.price));
     const totEl=$("#soFormTot");
@@ -270,6 +270,8 @@ ACT.soLineDel=idx=>{if(!SOF)return;soKeep();SOF.items.splice(+idx,1);drawSOForm(
 ACT.soSave=(_,btn)=>run(btn,async()=>{
   if(!SOF)return;soKeep();
   if(!SOF.items.length)throw new Error("Добавьте хотя бы один товар в заказ");
+  if(SOF.items.some(i=>!Number.isSafeInteger(i.qty)||i.qty<1||!App.isAmount(i.price)))
+    throw new Error("Проверьте целое количество и цену каждой позиции");
   const pt=App.point();
   const savedId=await App.api.rpc("crm_order_save",{p:{
     id:SOF.id||null,
@@ -283,7 +285,7 @@ ACT.soSave=(_,btn)=>run(btn,async()=>{
     payment:SOF.payment,
     paid:!!SOF.paid,
     note:SOF.note||null,
-    items:SOF.items.map(i=>({product_id:i.productId||null,unit_id:i.unitId||null,name:i.name,sku:i.sku||null,qty:Math.max(1,Math.round(num(i.qty)||1)),price:Math.max(0,num(i.price))}))
+    items:SOF.items.map(i=>({product_id:i.productId||null,unit_id:i.unitId||null,name:i.name,sku:i.sku||null,qty:i.qty,price:i.price}))
   }},["site_orders","products","units","stock","stock_movements","tasks","customers"]);
   await App.reload(["siteorders","products","units","movements","tasks","customers"]);
   App.closeModal();
@@ -307,11 +309,10 @@ ACT.soPay=id=>{
     <div class="total"><span id="soPayLbl">Оплата распределена ✓</span><b id="soPayLeft" class="ok">${money(o.total)}</b></div>
     <div class="acts"><button class="btn" data-act="openSO" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="soPayOk" data-id="${esc(id)}">Провести продажу</button></div>`);
   const upd=()=>{
-    const sum=Object.keys(App.PAY).reduce((a,m)=>a+Math.max(0,num(App.val("sop_"+m))),0);
-    const left=num(o.total)-sum,ok=Math.abs(left)<0.5;
+    const {valid,rest:left}=App.splitPayment("sop_",o.total),ok=valid&&left===0;
     const lbl=$("#soPayLbl"),val=$("#soPayLeft");
-    if(lbl)lbl.textContent=ok?"Оплата распределена ✓":"Осталось распределить";
-    if(val){val.textContent=ok?money(o.total):money(left);val.className=ok?"ok":"bad"}
+    if(lbl)lbl.textContent=!valid?"Проверьте суммы до копейки":ok?"Оплата распределена ✓":left<0?"Переплата":"Осталось распределить";
+    if(val){val.textContent=!valid?"—":ok?money(o.total):money(Math.abs(left));val.className=ok?"ok":"bad"}
     document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("sop_"+b.dataset.id))>0));
   };
   document.querySelectorAll('#modal [id^="sop_"]').forEach(el=>el.addEventListener("input",upd));
@@ -319,9 +320,9 @@ ACT.soPay=id=>{
 };
 ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const o=App.byId("siteorders",id);if(!o)return;
-  const pays=Object.keys(App.PAY).map(m=>({method:m,amount:Math.max(0,num(App.val("sop_"+m)))})).filter(p=>p.amount>0);
-  const sum=pays.reduce((a,p)=>a+p.amount,0);
-  if((!pays.length&&num(o.total)>0)||Math.abs(sum-num(o.total))>=0.5)return App.toast("Сумма оплаты ("+money(sum)+") должна совпадать с суммой заказа ("+money(o.total)+")");
+  const {payments:pays,valid,rest,got:sum}=App.splitPayment("sop_",o.total);
+  if(!valid)return App.toast("Проверьте суммы до копейки");
+  if(rest!==0)return App.toast("Сумма оплаты ("+money(sum)+") должна совпадать с суммой заказа ("+money(o.total)+")");
   if(pays.some(p=>p.method==="cash")&&App.settings().requireShift&&!App.openShift())return App.toast("Для наличной оплаты сначала откройте кассовую смену");
   const sid=await App.api.rpc("site_order_complete",{p_id:id,p_payments:pays},["site_orders","sales","products","units","cash_ops","stock_movements","tasks"]);
   await App.reload(["siteorders","sales","products","units","cashops","movements","tasks"]);

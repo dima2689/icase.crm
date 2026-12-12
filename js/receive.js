@@ -173,16 +173,25 @@ function syncFullPay(){
   const g=Math.round(grand()*100)/100;
   R.pays=curAcc||g>0?[{acc:curAcc,amt:g>0?String(g):""}]:[];
 }
+const validPayment=p=>App.isAmount(Number(String(p.amt).replace(",",".")));
+const paymentError=()=>{
+  if(!canPay()||R.payMode==="debt")return "";
+  if(R.payMode==="full")syncFullPay();
+  if(R.pays.some(p=>!validPayment(p)))return "Укажите неотрицательные суммы оплаты до копейки";
+  if(R.pays.some(p=>num(p.amt)>0&&!p.acc))return "Выберите счёт оплаты поставщику";
+  if(App.kopeks(paidSum())>App.kopeks(grand()))return "Сумма оплаты превышает сумму прихода";
+  return "";
+};
 const paidSum=()=>{
   if(R.payMode==="debt")return 0;
   if(R.payMode==="full")syncFullPay();
-  return R.pays.reduce((a,p)=>a+num(p.amt),0);
+  return R.pays.reduce((a,p)=>a+(validPayment(p)?App.kopeks(p.amt):0),0)/100;
 };
 const canPay=()=>App.can("finance")&&!!R.supplierId;
 const payList=()=>{
   if(!canPay()||R.payMode==="debt")return [];
   if(R.payMode==="full")syncFullPay();
-  return R.pays.filter(p=>p.acc&&num(p.amt)>0).map(p=>({account_id:p.acc,amount:Math.round(num(p.amt)*100)/100}));
+  return R.pays.filter(p=>p.acc&&num(p.amt)>0).map(p=>({account_id:p.acc,amount:num(p.amt)}));
 };
 
 /* предзаказы и лист ожидания для подсказок на строках приёмки */
@@ -222,18 +231,15 @@ function readiness(){
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
   if(needSerial.length)issues.push(`Не отсканирован IMEI / S/N у ${needSerial.length} поз.`);
-  const badQty=R.lines.filter(l=>!isSer(l)&&num(l.qty)<1);
-  if(badQty.length)issues.push(`Нулевое количество у ${badQty.length} поз.`);
-  if(canPay()&&R.payMode!=="debt"){
-    if(R.pays.some(p=>num(p.amt)>0&&!p.acc))issues.push("Выберите счёт оплаты");
-    if(paidSum()>grand()+0.5)issues.push("Сумма оплаты превышает сумму прихода");
-  }
+  const badQty=R.lines.filter(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1));
+  if(badQty.length)issues.push(`Неверное количество у ${badQty.length} поз.`);
+  const error=paymentError();if(error)issues.push(error);
   if(App.can("cost")){
     const noCost=R.lines.filter(l=>!(num(l.cost)>0)).length;
     if(noCost)warns.push(`Без цены закупки: ${noCost} поз.`);
     if(R.invTotal!==""&&R.invTotal!=null){
-      const d=Math.round(goodsSum()-num(R.invTotal));
-      if(Math.abs(d)>=1)warns.push(`Расхождение с суммой накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
+      const d=App.moneyDiff(goodsSum(),R.invTotal);
+      if(d!==0)warns.push(`Расхождение с суммой накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
     }
   }
   const noPrice=R.lines.filter(l=>{const p=P(l.productId);return p&&!p.trackSerial&&!(num(l.price)||num(p.price))}).length;
@@ -632,9 +638,9 @@ function payHtml(){
       <span hidden id="rcvPd">${money(pd)}</span><span hidden id="rcvDebt">${money(0)}</span></div>`
       :'<p class="muted">Нет активных счетов — создайте их в «Финансы → Счета и статьи».</p>'):""}
     ${mode==="split"?`
-      ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="number" min="0" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
-      <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0.5?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
-      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<-0.5?"badc":""}">${left<-0.5?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
+      ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="number" min="0" step="0.01" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
+      <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
+      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<0?"badc":""}">${left<0?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
     `:""}
   </div>`;
 }
@@ -660,11 +666,11 @@ function loadDrafts(force){
 function diffHtml(tc){
   if(R.invTotal===""||R.invTotal==null)return "";
   const invT=num(R.invTotal);
-  const d=Math.round(tc-invT);
-  if(Math.abs(d)<1)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
+  const d=App.moneyDiff(tc,invT);
+  if(d===0)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
   const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*num(l.cost),0);
   const unscanned=R.lines.reduce((x,l)=>x+(isSer(l)?Math.max(0,num(l.invQty||l.poQty)-lineQty(l)):0),0);
-  if(unscanned>0&&Math.abs(Math.round(planned-invT))<1){
+  if(unscanned>0&&App.moneyDiff(planned,invT)===0){
     return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) ✓ — отсканируйте коды ещё для ${unscanned} устр.</p>`;
   }
   return `<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`;
@@ -677,7 +683,7 @@ function lineHtml(l,i,{cost,price}){
   const p=P(l.productId),ser=p.trackSerial,q=lineQty(l);
   const cVal=num(l.cost),ldVal=landed(l);
   const pr=num(l.price)||num(p.price),mk=markup(ldVal||cVal,pr);
-  const marginRub=(ldVal||cVal)>0&&pr>0?Math.round(pr-(ldVal||cVal)):null;
+  const marginRub=(ldVal||cVal)>0&&pr>0?App.moneyDiff(pr,(ldVal||cVal)):null;
   const lineCostSum=q*ldVal,lineRetSum=q*pr;
   const qStock=R.wh?App.qtyIn(p,R.wh):App.qtyTotal(p);
   const dem=demandInfo(p.id);
@@ -814,13 +820,13 @@ ACT.rcvScanAdd=i=>{
 ACT.rcvSetPrice=arg=>{
   const [i,pr]=String(arg).split("|");
   const l=R.lines[+i];if(!l||!(num(pr)>0))return;
-  l.price=String(Math.round(num(pr)));l.priceSrc="mkt";
+  l.price=String(num(pr));l.priceSrc="mkt";
   save();App.render();
 };
 ACT.rcvSetCost=arg=>{
   const [i,c]=String(arg).split("|");
   const l=R.lines[+i];if(!l||!(num(c)>0))return;
-  l.cost=String(Math.round(num(c)));l.costSrc="any_sup";
+  l.cost=String(num(c));l.costSrc="any_sup";
   autoPrice(l);save();App.render();
 };
 ACT.rcvMassPrice=mode=>{
@@ -829,7 +835,7 @@ ACT.rcvMassPrice=mode=>{
     const p=P(l.productId);if(!p)return;
     if(mode==="market"){
       const m=marketRef(p);
-      if(m&&m.price>0){l.price=String(Math.round(m.price));l.priceSrc="mkt";n++}
+      if(m&&m.price>0){l.price=String(m.price);l.priceSrc="mkt";n++}
     }else{
       const pct=num(mode);
       if(pct>0&&num(l.cost)>0){l.price=String(roundPrice(num(l.cost)*(1+pct/100)));l.priceSrc="mk";n++}
@@ -1069,13 +1075,13 @@ document.addEventListener("input",e=>{
   if(t.dataset.rp){
     const [k,f]=t.dataset.rp.split("|");
     if(!R.pays[+k])R.pays[+k]={acc:"",amt:""};
-    R.pays[+k][f]=t.value;
+    R.pays[+k][f]=f==="amt"&&t.validity.badInput?null:t.value;
     save();totals();return;
   }
   if(t.dataset.rl){
     const [i,f]=t.dataset.rl.split("|");
     const l=R.lines[+i];if(!l)return;
-    l[f]=f==="qty"?Math.max(1,num(t.value)):t.value;
+    l[f]=f==="qty"?num(t.value):t.value;
     if(f==="cost")l.costSrc="";
     if(f==="price")l.priceSrc="";
     if(f==="cost"){
@@ -1091,7 +1097,7 @@ document.addEventListener("input",e=>{
       const m=document.querySelector(`[data-mk="${i}"]`),baseC=ld||num(l.cost),mk=markup(baseC,pr);
       if(m){
         if(mk!=null){
-          m.textContent=mk<0?"ниже закупки!":`+${money(Math.round(pr-baseC))} (${mk}%)`;
+          m.textContent=mk<0?"ниже закупки!":`+${money(App.moneyDiff(pr,baseC))} (${mk}%)`;
           m.className="num "+(mk<0?"badc":"okc");
         }else{
           m.textContent=!pr?"цена не задана":"";
@@ -1144,8 +1150,8 @@ function totals(){
   set("rcvPd",money(pd));
   const db=$("#rcvDebt");
   if(db){
-    db.textContent=R.payMode==="debt"?money(Math.max(0,tot)):left<-0.5?"переплата "+money(-left):money(Math.max(0,left));
-    db.className="num "+(left<-0.5&&R.payMode!=="debt"?"badc":"");
+    db.textContent=R.payMode==="debt"?money(Math.max(0,tot)):left<0?"переплата "+money(-left):money(Math.max(0,left));
+    db.className="num "+(left<0&&R.payMode!=="debt"?"badc":"");
   }
   const d=$("#rcvDiff");if(d)d.innerHTML=diffHtml(tc);
 }
@@ -1212,6 +1218,11 @@ const clean=u=>{
 };
 
 async function saveDoc(forPost){
+  const error=paymentError();if(error)throw new Error(error);
+  if(R.lines.some(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1)))
+    throw new Error("Укажите целое положительное количество");
+  if(R.lines.some(l=>!App.isAmount(num(l.cost))||!App.isAmount(num(l.price)))||!App.isAmount(num(R.extra)))
+    throw new Error("Проверьте цены и дополнительные расходы до копейки");
   const head={
     type:"in",wh_to:R.wh,supplier_id:R.supplierId||null,invoice:R.invoice||null,note:R.note||"Приёмка",po_id:R.poId||null,
     extra_cost:App.can("cost")?Math.max(0,num(R.extra)):0,payments:payList()
@@ -1224,16 +1235,11 @@ async function saveDoc(forPost){
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
   });
-  let doc=null,created=false;
-  if(R.draftId){
-    try{await App.api.update("stock_docs",R.draftId,head);doc={id:R.draftId,num:R.draftNum}}
-    catch(e){R.draftId="";R.draftNum=""}
+  if(!R.draftId){
+    if(!R.requestId){R.requestId=App.uuid();save()}
+    head.request_id=R.requestId;
   }
-  if(doc)await App.api.remove("stock_doc_lines",doc.id,"doc_id");
-  else{doc=await App.api.insert("stock_docs",head);created=true}
-  try{await App.api.insertMany("stock_doc_lines",lines.map(l=>Object.assign({doc_id:doc.id},l)))}
-  catch(e){if(created)try{await App.api.remove("stock_docs",doc.id)}catch(x){}throw e}
-  return {id:doc.id,num:doc.num,created};
+  return App.api.doc(head,lines,forPost,R.draftId||null);
 }
 
 ACT.rcvDraft=async(_,btn)=>{
@@ -1270,7 +1276,7 @@ ACT.rcvDraftDel=async(id,el)=>{
   if(!App.confirm2(el,"Удалить черновик? Нажмите ещё раз"))return;
   try{
     await App.api.remove("stock_docs",id);
-    if(R.draftId===id){R.draftId="";R.draftNum=""}
+    if(R.draftId===id){R.draftId="";R.draftNum="";delete R.requestId}
     save();loadDrafts(true);App.toast("Черновик удалён");
   }catch(e){App.toast(e.message)}
 };
@@ -1282,13 +1288,9 @@ ACT.rcvPost=async(_,btn)=>{
   for(const l of R.lines){
     const p=P(l.productId);
     if(p.trackSerial&&!(l.units||[]).length)return App.toast("Отсканируйте "+App.codeName(p)+" для «"+p.name+"»");
-    if(!p.trackSerial&&num(l.qty)<1)return App.toast("Укажите количество для «"+p.name+"»");
+    if(!p.trackSerial&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1))return App.toast("Укажите целое количество для «"+p.name+"»");
   }
-  if(canPay()&&R.payMode!=="debt"){
-    if(R.payMode==="full")syncFullPay();
-    if(R.pays.some(p=>num(p.amt)>0&&!p.acc))return App.toast("Выберите счёт оплаты поставщику");
-    if(paidSum()>grand()+0.5)return App.toast("Сумма оплаты больше суммы прихода на "+money(paidSum()-grand()));
-  }
+  const error=paymentError();if(error)return App.toast(error);
   {
     const w=[];
     const noCost=App.can("cost")?R.lines.filter(l=>!(num(l.cost)>0)).length:0;
@@ -1296,8 +1298,8 @@ ACT.rcvPost=async(_,btn)=>{
     if(noCost)w.push("без закупки: "+noCost);
     if(noPrice)w.push("без цены продажи: "+noPrice);
     if(App.can("cost")&&R.invTotal!==""&&R.invTotal!=null){
-      const d=Math.round(goodsSum()-num(R.invTotal));
-      if(Math.abs(d)>=1)w.push("расхождение с накладной на "+money(Math.abs(d)));
+      const d=App.moneyDiff(goodsSum(),R.invTotal);
+      if(d!==0)w.push("расхождение с накладной на "+money(Math.abs(d)));
     }
     if(w.length&&!btn.dataset.sure){
       App.toast("Проверьте: "+w.join(", ")+". Нажмите ещё раз, чтобы провести как есть");
@@ -1306,18 +1308,8 @@ ACT.rcvPost=async(_,btn)=>{
     }
   }
   if(btn.disabled)return;btn.disabled=true;btn.textContent="Проводим…";
-  let doc=null;const hadDraft=!!R.draftId;
   try{
-    if(App.can("price")){
-      for(const l of R.lines){
-        const p=P(l.productId);
-        if(l.price!==""&&l.price!=null&&num(l.price)!==num(p.price)&&(!p.trackSerial||isNewC(p.condition))){
-          await App.api.update("products",p.id,{price:num(l.price)});
-        }
-      }
-    }
-    doc=await saveDoc(true);
-    await App.api.rpc("post_doc",{p_doc:doc.id},["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts"]);
+    const doc=await saveDoc(true);
     const codes=new Set(R.lines.flatMap(l=>(l.units||[]).map(u=>String(codeOf(u)).toLowerCase())));
     last={
       id:doc.id,num:doc.num,wh:R.wh,qty:R.lines.reduce((a,l)=>a+lineQty(l),0),
@@ -1331,8 +1323,6 @@ ACT.rcvPost=async(_,btn)=>{
     await App.reload(["products","units","docs","porders","preorders","waitlist"]);
     loadDrafts(true);App.render();postDone();
   }catch(e){
-    if(doc&&doc.created&&!hadDraft)try{await App.api.remove("stock_docs",doc.id)}catch(x){}
-    else if(doc){R.draftId=doc.id;R.draftNum=doc.num;save()}
     btn.disabled=false;btn.textContent="Провести приёмку";
     App.toast(e.message||"Ошибка проведения приёмки");
   }
@@ -1422,8 +1412,10 @@ ACT.rcvNewItemSave=async(_,btn)=>{
     on_site:document.getElementById("niSite")?App.checked("niSite"):true
   };
   if(data.category_id==="__new"&&(!App.can("settings")||!categoryName))return App.toast("Введите название новой категории");
+  const qty=num(V("niQty")),cost=num(V("niCost"));
+  if(!data.track_serial&&(!Number.isSafeInteger(qty)||qty<1))return App.toast("Укажите целое положительное количество");
+  if(!App.isAmount(cost)||!App.isAmount(data.price))return App.toast("Проверьте цены до копейки");
   btn.disabled=true;
-  const qty=Math.max(1,num(V("niQty"))),cost=num(V("niCost"))||"";
   try{
     if(data.category_id==="__new"){
       const c=await App.api.insertAndCache("categories",{name:categoryName});
@@ -1594,8 +1586,8 @@ function drawDP(){
   }
 }
 
-ACT.dpFillCost=v=>{if(!DP)return;DP.cost=String(Math.round(num(v)));drawDP()};
-ACT.dpFillPrice=v=>{if(!DP)return;DP.price=String(Math.round(num(v)));DP.priceManual=true;drawDP()};
+ACT.dpFillCost=v=>{if(!DP)return;DP.cost=String(num(v));drawDP()};
+ACT.dpFillPrice=v=>{if(!DP)return;DP.price=String(num(v));DP.priceManual=true;drawDP()};
 ACT.dpFamily=f=>{DP.family=f;DP.modelId=(App.models(f)[0]||{}).id||"";DP.mem="";DP.color="";DP.opts={};drawDP()};
 ACT.dpSet=v=>{const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);DP.opts[o]=DP.opts[o]===val?"":val}else DP[k]=DP[k]===val?"":val;drawDP()};
 ACT.dpDone=()=>{App.closeModal();App.render();setTimeout(()=>focus("#rcvQ"),0)};

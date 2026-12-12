@@ -8,7 +8,7 @@ const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;t
 const RL=["repairs","cashops","products","stock","movements","log"];
 const masters=()=>S.staff.filter(s=>s.active!==false&&["master","owner","manager"].includes(s.role));
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
-App.repDue=r=>Math.max(0,App.repairTotal(r)-App.repairPaid(r));
+App.repDue=r=>Math.max(0,App.moneyDiff(App.repairTotal(r),App.repairPaid(r)));
 App.repWarrantyEnd=r=>r.status==="done"&&r.closedAt?new Date(+new Date(r.closedAt)+num(r.warrantyDays)*864e5):null;
 const inWarranty=r=>{const e=App.repWarrantyEnd(r);return e&&e>new Date()};
 
@@ -91,7 +91,7 @@ ACT.repQk=v=>{const [id,t]=v.split(/\|(.*)/s),el=document.getElementById(id);if(
 const dayIso=n=>{const d=new Date(Date.now()+n*864e5);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 ACT.repDueQ=n=>{const e=$("#rDue");if(e){e.value=dayIso(+n);e.dispatchEvent(new Event("input",{bubbles:true}))}};
 ACT.repPreQ=v=>{const e=$("#rPre");if(!e)return;const est=Math.max(0,num(App.val("rEst")));
-  const next=v==="50%"?(est>0?Math.round(est*0.5):0):num(v);
+  const next=v==="50%"?(est>0?Math.round(App.kopeks(est)/2)/100:0):num(v);
   e.value=next>0?String(next):"";e.dispatchEvent(new Event("input",{bubbles:true}))};
 ACT.repScanImei=()=>{if(!App.scan)return App.toast("Сканер недоступен");App.scan({title:"Наведите на IMEI или серийный номер",onCode:c=>{const i=$("#rImei");if(i){i.value=c;i.dispatchEvent(new Event("input",{bubbles:true}))}return false}})};
 const sec=(n,t,body,note="")=>`<section class="rsec"><h3><i>${n}</i>${t}${note?`<small>${note}</small>`:""}</h3><div class="form">${body}</div></section>`;
@@ -344,8 +344,8 @@ ACT.repPartBack=(arg,btn)=>run(btn,async()=>{const [,pid]=ref(arg);await App.api
 /* ---------- оплата, выдача, отказ ---------- */
 ACT.repPayQ=v=>{const e=$("#rpAmt");if(e)e.value=String(num(v)||"")};
 ACT.repPay=id=>{const r=App.byId("repairs",id),due=App.repDue(r);
-  App.openModal(App.head("Предоплата · "+esc(r.num))+`<div class="form">${App.fld("rpAmt","Сумма, ₽",App.inp("rpAmt",due>0?String(Math.round(due)):"","number","0",'autofocus'))}${App.fld("rpM","Способ",App.sel("rpM",Object.entries(App.PAY)))}
-    <div class="fld full"><div class="qk"><button type="button" class="chip" data-act="repPayQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPayQ" data-id="1000">1 000 ₽</button>${due>0?`<button type="button" class="chip" data-act="repPayQ" data-id="${Math.round(due)}">Весь остаток (${money(due)})</button>`:""}</div>${App.shiftNote()}</div></div>
+  App.openModal(App.head("Предоплата · "+esc(r.num))+`<div class="form">${App.fld("rpAmt","Сумма, ₽",App.inp("rpAmt",due>0?String(due):"","number","0",'autofocus'))}${App.fld("rpM","Способ",App.sel("rpM",Object.entries(App.PAY)))}
+    <div class="fld full"><div class="qk"><button type="button" class="chip" data-act="repPayQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPayQ" data-id="1000">1 000 ₽</button>${due>0?`<button type="button" class="chip" data-act="repPayQ" data-id="${due}">Весь остаток (${money(due)})</button>`:""}</div>${App.shiftNote()}</div></div>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repPayOk" data-id="${id}">Принять оплату</button></div>`)};
 ACT.repPayOk=(id,btn)=>run(btn,async()=>{await App.api.rpc("repair_pay",{p_id:id,p_amount:num(App.val("rpAmt")),p_method:App.val("rpM")});await App.reload(RL);App.toast("Оплата принята");ACT.openRepair(id)});
 ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App.repairPaid(r),ck=r.checklist||{};
@@ -360,23 +360,29 @@ ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App
     <section class="rblk"><h3>Оплата</h3>
       <div class="form">${(["owner","manager"].includes(App.me.role)||r.warrantyOf?App.fld("riFinal","Итого за ремонт, ₽",App.inp("riFinal",r.warrantyOf?0:tot,"number","")):`<div class="fld"><label>Итого за ремонт</label><b class="big-n num">${money(tot)}</b><input type="hidden" id="riFinal" value="${tot}"><small class="muted">скидку даёт управляющий</small></div>`)}<div class="fld"><label>Уже оплачено</label><b class="big-n num">${money(paid)}</b></div></div>
       <div class="total num"><span>К оплате</span><b id="riDue">${money(Math.max(0,tot-paid))}</b></div>
-      ${tot-paid>0?`<div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="riAll" data-id="${m}">${l}</button>`).join("")}</div>`:""}
-      <details class="paysplit" ${tot-paid>0?"":"hidden"}><summary>Разделить оплату</summary><div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="ri_${m}">${l}</label><div class="row-f">${App.inp("ri_"+m,"","number","0")}<button class="btn sm" data-act="riAll" data-id="${m}" aria-label="Всё — ${l}">Всё</button></div></div>`).join("")}</div></details>
-      ${App.shiftNote()}</section>
+      <div id="riMethods"><div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="riAll" data-id="${m}">${l}</button>`).join("")}</div>
+      <details class="paysplit"><summary>Разделить оплату</summary><div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="ri_${m}">${l}</label><div class="row-f">${App.inp("ri_"+m,"","number","0")}<button class="btn sm" data-act="riAll" data-id="${m}" aria-label="Всё — ${l}">Всё</button></div></div>`).join("")}</div></details>
+      </div>${App.shiftNote()}</section>
     <p class="muted">После выдачи начнётся гарантия ${num(r.warrantyDays)} дн. Откроется акт выдачи — клиент подписывает, что устройство получил и претензий нет.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repIssueOk" data-id="${id}">Выдать и открыть акт</button></div>`,{wide:true});
-  const upd=()=>{const due=num(App.val("riFinal"))-paid,got=Object.keys(App.PAY).reduce((a,m)=>a+num(App.val("ri_"+m)),0);const el=$("#riDue");const rest=due-got;
-    el.textContent=due<0?"вернуть клиенту "+money(-due):Math.abs(rest)<0.5?(due?"✓ "+money(due):"доплаты нет"):!got?money(due):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);el.className=Math.abs(due-got)<0.5||due<0?"ok":got?"bad":"";
+  const upd=()=>{
+    const due=App.moneyDiff(App.val("riFinal"),paid),el=$("#riDue");
+    $("#riMethods").hidden=due<=0;
+    if(due<=0)document.querySelectorAll('#riMethods input').forEach(e=>e.value="");
+    const {valid,rest,got}=App.splitPayment("ri_",due);
+    el.textContent=!valid?"Проверьте суммы до копейки":due<0?"вернуть клиенту "+money(-due):rest===0?(due?"✓ "+money(due):"доплаты нет"):!got?money(due):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
+    el.className=!valid?"bad":rest===0||due<0?"ok":got?"bad":"";
     document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("ri_"+b.dataset.id))>0))};
   document.querySelectorAll("#modal input").forEach(e=>e.addEventListener("input",upd));
-  ACT.riAll=m=>{const due=Math.max(0,num(App.val("riFinal"))-paid);Object.keys(App.PAY).forEach(k=>{document.getElementById("ri_"+k).value=k===m?due:""});upd()};
+  ACT.riAll=m=>{const due=Math.max(0,App.moneyDiff(App.val("riFinal"),paid));Object.keys(App.PAY).forEach(k=>{document.getElementById("ri_"+k).value=k===m?due:""});upd()};
   upd();
 };
 ACT.repIssueOk=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id),fin=num(App.val("riFinal")),paid=App.repairPaid(r);
-  let pays=Object.keys(App.PAY).map(m=>({method:m,amount:num(App.val("ri_"+m))})).filter(p=>p.amount);
-  if(fin<paid)pays=[{method:"cash",amount:-(paid-fin)}];
-  const got=pays.reduce((a,p)=>a+p.amount,0);if(fin>paid&&!got)throw new Error("Выберите, как платит клиент: наличные, карта, QR или перевод");
-  if(fin>=paid&&Math.abs(fin-paid-got)>=.5)throw new Error("Сумма оплаты не сходится с остатком "+money(fin-paid));
+  const due=App.moneyDiff(fin,paid),split=App.splitPayment("ri_",due);
+  if(!App.val("riFinal")||!App.isAmount(fin)||!split.valid)throw new Error("Проверьте суммы до копейки");
+  if(due>0&&!split.got)throw new Error("Выберите, как платит клиент: наличные, карта, QR или перевод");
+  if(due>=0&&split.rest!==0)throw new Error("Сумма оплаты не сходится с остатком "+money(due));
+  const pays=due<0?[{method:"cash",amount:due}]:split.payments;
   if(App.repIssueCheckSave)await App.repIssueCheckSave(id);
   await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});await App.reload(RL);App.toast("Выдан клиенту");ACT.openRepair(id);ACT.repAct(id)});
 ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);

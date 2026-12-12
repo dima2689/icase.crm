@@ -34,8 +34,8 @@ App.finBalance=a=>{
   if(a.noncash){const t0=a.createdAt||"";b+=S.cashops.filter(c=>NONCASH.includes(c.method)&&String(c.at)>=t0).reduce((s,c)=>s+num(c.amount),0)}
   return b;
 };
-App.debtPaid=d=>S.finops.filter(o=>live(o)&&o.debtId===d.id).reduce((s,o)=>s+o.amount,0);
-App.debtLeft=d=>Math.max(0,num(d.amount)-App.debtPaid(d));
+App.debtPaid=d=>S.finops.filter(o=>live(o)&&o.debtId===d.id).reduce((s,o)=>s+App.kopeks(o.amount),0)/100;
+App.debtLeft=d=>Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
 const overdue=d=>d.status==="open"&&d.dueDate&&d.dueDate<today();
 const openDebts=dir=>S.debts.filter(d=>d.direction===dir&&d.status==="open");
 const sumLeft=list=>list.reduce((s,d)=>s+App.debtLeft(d),0);
