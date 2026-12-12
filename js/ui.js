@@ -368,17 +368,20 @@ App.pickerMatches=(text,wh,inStock=false)=>{
   return App.searchProducts(text,{wh,inStock,limit:12}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCost=false,lookup,services=null,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
   const paint=(list,details,warehouse)=>{
     const wasHidden=box.hidden;
     lastList=list;
-    box.innerHTML=list.length?list.map(p=>{const {here,other,category}=details(p);
+    const goods=list.map(p=>{const {here,other,category}=details(p);
       const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${warehouse?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
       const cls=here<=0&&!p.serviceKind?"zero":"";
-      return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
+      return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join("");
+    const methods=services?.matches(q.value)||[];
+    const extra=methods.map(x=>`<button type="button" data-pick-service="${esc(x.id)}"><span>${esc(x.name)}<small> · Услуга</small></span><b>${money(x.price)}</b></button>`).join("");
+    box.innerHTML=goods+extra||'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
     box.hidden=false;
     if(wasHidden)openedAt=Date.now()};
   let timer,request=0,pending;
@@ -436,9 +439,27 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
   box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
   box.addEventListener("mousedown",e=>{if(e.target.closest("[data-pick],button"))e.preventDefault()});
   if(!onPick)return;
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const p=App.findByCode(q.value)||(App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:2}).length===1?App.searchProducts(q.value,{wh:typeof wh==="function"?wh():wh,inStock,limit:1})[0]:null);
-    if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
-  box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
+  const servicePick=id=>{
+    q.value="";box.hidden=true;q.dispatchEvent(new Event("input"));
+    if(App.posWide?.())q.focus();else q.blur();
+    services.pick(id);
+  };
+  q.addEventListener("keydown",e=>{
+    if(e.key!=="Enter"||e.isComposing)return;
+    e.preventDefault();
+    const raw=q.value.trim(),u=App.findUnit?App.findUnit(raw):null,exact=App.findByCode(raw);
+    const found=App.searchProducts(raw,{wh:typeof wh==="function"?wh():wh,inStock,limit:2});
+    const extra=services?.matches(raw)||[];
+    const serviceExact=extra.filter(x=>x.name.toLocaleLowerCase("ru-RU").replace(/ё/g,"е")===raw.toLocaleLowerCase("ru-RU").replace(/ё/g,"е"));
+    if(exact||(found.length===1&&!extra.length)){
+      q.value="";box.hidden=true;onPick(exact||found[0],u||null);
+    }else if(serviceExact.length===1||(extra.length===1&&!found.length))servicePick((serviceExact[0]||extra[0]).id);
+    else App.toast("Выберите точную позицию из списка");
+  });
+  box.addEventListener("click",e=>{
+    const sb=e.target.closest("[data-pick-service]");
+    if(sb&&services){e.preventDefault();e.stopPropagation();return servicePick(sb.dataset.pickService)}
+    const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
     const raw=q.value.trim();
     const u=raw&&App.findUnit?App.findUnit(raw):null;
     const p=App.byId("products",b.dataset.pick)||lastList.find(x=>String(x.id)===b.dataset.pick);
@@ -446,12 +467,12 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,showCos
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
-App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ":"Товар / код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
-App.bindPosSearch=onPick=>{
+App.posSearchField=(extra=false,serviceSearch=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ":serviceSearch?"Товар, услуга или код":"Товар / код"}" value="${esc(App.ui.posSearch||"")}" aria-label="${serviceSearch?"Поиск товара или услуги":"Поиск товара по названию, штрихкоду или IMEI"}" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
+App.bindPosSearch=(onPick,services)=>{
   const query=$("#posQ");
   if(!query)return;
   const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,showInitial:false,onPick:onPick&&((product,unit)=>{
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,services,showInitial:false,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);

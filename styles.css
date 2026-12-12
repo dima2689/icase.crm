@@ -3823,3 +3823,73 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   }
   .app .pos-desk[data-step=cart]>.cartcard .pos-cart-next b{display:block;font-variant-numeric:tabular-nums}
 }
+
+/* Fast sale: browse on the left, active receipt and payment on the right. */
+.app .pos-quick-flow>.cartcard .settlement{display:block;min-width:0;margin:10px 0 0;padding:0;border:0;background:none}
+.app .pos-quick-flow .settlement .pos-pay-head{display:none}
+.app .pos-quick-flow .settlement .pos-payment{
+  display:grid;gap:7px;padding:0;border:0!important;background:none!important;
+}
+.app .pos-quick-flow .settlement .pos-payment-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}
+.app .pos-quick-flow .settlement .pos-payment-buttons .pos-cash{grid-column:auto}
+.app .pos-quick-flow .pos-desk-customer{margin-top:5px}
+.app .pos-quick-flow .pos-desk-customer:not([open])>summary{
+  display:list-item;min-height:35px;line-height:24px
+}
+@media (min-width:961px){
+  .app .pos-quick-flow{
+    grid-template-columns:minmax(0,1.18fr) minmax(325px,1fr);
+    grid-template-areas:"catalog cart";grid-template-rows:auto
+  }
+  .app .pos-quick-flow .cartcard .clist{max-height:min(45dvh,470px);overflow:auto;scrollbar-gutter:stable}
+}
+@media (max-width:960px){
+  .app .pos-steps-standard:has(+.pos-quick-flow){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .app .pos-quick-flow[data-step=cart]>.cartcard:not(.is-empty){padding-bottom:12px!important}
+  .app .pos-quick-flow[data-step=catalog]{margin-bottom:76px}
+  .pos-quick-dock{
+    position:fixed;bottom:calc(61px + env(safe-area-inset-bottom,0px));left:10px;right:10px;
+    z-index:25;margin:0;min-width:0;gap:5px;padding:6px 7px;border-radius:8px;
+  }
+  .pos-quick-dock .pfc-info{
+    min-height:44px;border:0;padding:3px 6px;background:none;color:#fff;text-align:start;flex:0 1 auto
+  }
+  .pos-quick-dock .pfc-info b{white-space:nowrap;font-size:15px}
+  .pos-quick-dock .pfc-acts .btn{min-height:44px;padding-inline:7px;font-size:12px;border-radius:6px!important}
+  .pos-quick-dock .pos-dock-note{font-size:12px;color:#fff;text-align:right}
+  body:has(.pos-quick-dock) #toast{bottom:calc(126px + env(safe-area-inset-bottom,0px))}
+}
+@media (min-width:761px) and (max-width:960px){.pos-quick-dock{bottom:10px}}
+
+.pos-item-name{padding:0;border:0;background:none;color:inherit;text-align:start;font:inherit;cursor:pointer}
+.pos-item-name:hover{text-decoration:underline;text-underline-offset:2px}
+.pos-item-editor{display:grid;gap:8px;max-width:460px;margin-inline:auto;color:#17293c}
+.pos-item-editor header{display:grid;gap:3px;margin-bottom:6px;font-size:17px}
+.pos-item-editor label{font-size:13px;font-weight:650;color:#506176;margin-top:3px}
+.pos-item-editor input{min-height:44px;width:100%;min-width:0;font-size:17px}
+.pos-item-editor .pos-item-step{display:grid;grid-template-columns:50px minmax(0,1fr) 50px;gap:5px}
+.pos-item-editor .pos-item-step input{text-align:center}
+.pos-item-editor .pos-item-discount{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.pos-item-editor .pos-item-discount>div,.pos-item-editor .pos-item-actions{display:flex;gap:5px}
+.pos-item-editor .pos-item-discount button,.pos-item-editor .pos-item-actions button{min-height:44px}
+.pos-item-editor button[aria-pressed=true]{background:#e8f0fd!important;color:#174aa4!important;border-color:#aac3ed!important}
+.pos-item-editor .pos-item-total{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:9px 8px;background:#eef3f9;border-radius:6px;margin-top:4px}
+.pos-item-editor .pos-item-total b{font-size:22px}
+.pos-item-editor .pos-item-actions{margin-top:4px;justify-content:space-between}
+.pos-item-editor .pos-item-actions .pri{min-width:115px}
+@media(max-width:960px){
+  .app .pos-quick-flow .pos-item-name{min-height:44px;width:100%}
+  .app .pos-quick-flow .pos-line-actions,.app .pos-quick-flow .pos-line-edit,.app .pos-quick-flow .pos-price-link{display:none}
+  .app .pos-quick-flow .cl-top{display:block}
+}
+.app .pos-quick-flow .pos-payment-buttons .pos-cash:not(:disabled),
+.pos-quick-dock .pfc-acts button[data-id="cash"]:not(:disabled){
+  background:#14654f!important;border-color:#14654f!important;color:#fff!important
+}
+.pos-quick-dock .pfc-info b{font-size:18px}
+@media(max-width:960px){
+  .app .pos-quick-flow :is(.pos-panel-head,.card-h){padding-bottom:5px;margin-bottom:5px}
+  .app .pos-quick-flow .pos-search{display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+  .app .pos-quick-flow .pos-search-field input::placeholder{font-size:13px}
+  .app .pos-quick-flow .pos-favorite-grid .pos-fav-chip .pf-nm{display:block;white-space:normal}
+}
