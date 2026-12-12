@@ -124,10 +124,18 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.server.requests[self.path] += 1
         fault = getattr(self.server, "shell_fault", None)
+        if fault and fault[1] == "next-release" and self.path.startswith("/?"):
+            html = Path(self.translate_path("/index.html")).read_text(encoding="utf-8")
+            html = html.replace("js/config.js?v=", "js/config.js?v=next-")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode())
+            return
         if fault and urlsplit(self.path).path == fault[0]:
             _, mode, release = fault
             self.server.shell_hit = True
-            if mode == "partial":
+            if mode in ("partial", "next-release"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html" if self.path.startswith("/?") else "application/javascript")
                 self.send_header("Content-Length", "2000")
@@ -857,6 +865,8 @@ async def check_shell_restart(playwright, origin, server):
                     await page.locator("#posQ").fill("100101", timeout=4500)
                     if fault:
                         assert server.shell_hit, (fault, mode)
+                    if mode == "next-release":
+                        assert await page.locator('script[src*="config.js?v=next-"]').count() == 1
                     await expect(page.locator("#posPick")).to_contain_text("в наличии: 2 шт")
                     assert await page.evaluate("!!window.ICASE_CONFIG && !!window.App")
                     if mode == "stalled-api":
@@ -883,6 +893,7 @@ async def check_shell_restart(playwright, origin, server):
                     await ctx.close()
 
             await restart(False)
+            await restart(False, "/js/config.js", "next-release")
             await restart(False, mode="stalled-api")
             for path in ("/", "/js/config.js"):
                 for mode in ("partial", "503", "portal"):

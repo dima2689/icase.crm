@@ -57,3 +57,7 @@ A device with a successfully installed application shell SHALL be able to load i
 - **WHEN** the initial server context lookup stalls on a device with a saved shift for the current operator
 - **THEN** the restricted register can resume without waiting for a second network timeout
 - **AND** an explicit server access denial never triggers this fallback
+
+#### Scenario: Release transition
+- **WHEN** a new HTML page asks for a new configuration URL while the old worker still controls the register
+- **THEN** if that request stalls, the worker falls back to its installed configuration within the same deadline

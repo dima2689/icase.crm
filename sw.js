@@ -32,7 +32,7 @@ self.addEventListener("install",e=>e.waitUntil(installShell()));
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==VER).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 async function loadShell(request,html){
   // Use only the installed pair. Never overwrite it with a partial or newer navigation.
-  const saved=await caches.match(html?"index.html":request,{cacheName:VER}).catch(()=>null);
+  const saved=await caches.match(html?"index.html":configPath,{cacheName:VER}).catch(()=>null);
   if(!saved)return fetch(request);
   if(self.navigator.onLine===false)return saved;
   const controller=new AbortController();
