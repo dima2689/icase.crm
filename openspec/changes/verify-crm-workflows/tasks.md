@@ -8,3 +8,4 @@
 ## 3. Verify
 - [x] 3.1 Verify role navigation, phone and desktop workflows and SQL on disposable data.
 - [x] 3.2 Verify cached asset versions, repository gates and review.
+- [x] 3.3 Correct and verify the repair issue summary for estimate-only, approved and warranty repairs.

@@ -33,3 +33,10 @@ Stock documents SHALL keep header, products, lines and posting consistent on fai
 #### Scenario: Lost response
 - **WHEN** the same new receipt or purchase form is resubmitted after a committed request
 - **THEN** the same request ID prevents a duplicate document, stock movement or payment and the user can inspect the saved record
+
+### Requirement: Repair issue summary
+The repair issue screen SHALL distinguish an estimate, an approved price and a warranty case without assuming the absence of itemised work means free service.
+#### Scenario: Repairs without itemised lines
+- **WHEN** a repair has only an estimate or approved price
+- **THEN** the summary identifies that price source and the payment section shows the remaining balance
+- **AND** warranty wording appears only for a warranty repair and never promises free service when the amount changes
