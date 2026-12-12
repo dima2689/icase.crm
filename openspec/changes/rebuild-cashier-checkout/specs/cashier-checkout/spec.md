@@ -81,3 +81,12 @@ A cold register SHALL let the cashier reach payment independently of the externa
 - **WHEN** a client requests a startup asset with compression enabled
 - **THEN** it receives HTTP 200 and its decoded bytes match the original versioned file
 - **AND** the same URL works without compression and from the offline shell
+
+### Requirement: Three workspace choices
+The standard workspace switcher SHALL show Ремонт, Касса and CRM in that order, restricted to authorized choices.
+#### Scenario: Return to a draft
+- **WHEN** a cashier moves between these workspaces and returns to Касса
+- **THEN** the selected workspace, URL, title and home screen agree, the draft remains and the receipt can be paid
+#### Scenario: Restricted access
+- **WHEN** an employee lacks a permission or opens a restored register offline
+- **THEN** the switcher cannot grant access to the restricted workspace

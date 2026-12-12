@@ -33,13 +33,14 @@ function drawNav(){
   if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
+  const shiftLink=(!App.wsHas||App.wsHas("pos"))?'href="#pos"':'href="?ws=pos#pos" data-act="wsGo" data-id="pos"';
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
   const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   $("#who").innerHTML=(App.wsSwitch?App.wsSwitch():"")+`<div class="whocard">
     <div class="whotop"><button type="button" class="whobtn" data-act="profile" title="Мой профиль"><span class="ava" aria-hidden="true">${esc(ini)}</span><span class="whonm"><b>${esc(App.me.name)}</b><small>${esc((App.ROLES[App.me.role]||"")!==App.me.name?App.ROLES[App.me.role]||"":"Мой профиль")}</small></span></button>
       <button type="button" class="iconbtn" data-act="logout" title="Выйти" aria-label="Выйти">${ico('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>')}</button></div>
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
-    <a class="whorow shift ${sh?"on":""}" href="#pos" title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>
+    ${App.can("sale")?`<a class="whorow shift ${sh?"on":""}" ${shiftLink} title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>`:""}
   </div>`;
   if(App.restoredPos){$("#who").replaceChildren();return}
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
@@ -248,7 +249,7 @@ App.menuSet = on=>{const r=$("#rail");if(!r)return;
   if(d)d.classList.toggle("on",!desk&&on);
   document.body.classList.toggle("menu-open",!desk&&on);
 };
-App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!(r.classList.contains("open")||r.classList.contains("rail-peek")))};
+App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.contains("open"))};
 document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
   if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href]"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);

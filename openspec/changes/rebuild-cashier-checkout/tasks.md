@@ -39,3 +39,8 @@
 - [x] 8.1 Cover CRM navigation, former preferences, direct entry, expanded view and offline restart.
 - [x] 8.2 Retire the duplicate renderer and integrate the responsive register with shared navigation, styling and offline access.
 - [x] 8.3 Verify mobile and desktop register, checkout guards, cache, replay and release checks.
+
+## 9. Restore three workspaces
+- [x] 9.1 Reproduce the missing selector and cover permissions and switching on mobile and desktop.
+- [x] 9.2 Restore the three labels, URLs, installed app metadata and navigation without dropping an active receipt.
+- [x] 9.3 Verify the release build, checkout, offline restrictions and review.

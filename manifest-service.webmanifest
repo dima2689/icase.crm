@@ -1,6 +1,6 @@
 {
-  "name": "iCase Сервис",
-  "short_name": "Сервис",
+  "name": "iCase Ремонт",
+  "short_name": "Ремонт",
   "description": "Касса, склад, ремонт и клиенты сети iCase",
   "lang": "ru",
   "id": "./?ws=service",

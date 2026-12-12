@@ -44,6 +44,66 @@ def setup(browser, width, role, errors):
     return page
 
 
+def workspaces(page, role, width):
+    buttons=page.locator('#who .wsswitch [data-act=wsGo]')
+    labels=['Ремонт','Касса','CRM']
+    if role=='master':
+        labels=['Ремонт','CRM']
+    if role=='storekeeper':
+        labels=[]
+    assert buttons.all_text_contents()==labels,(role,buttons.all_text_contents())
+    if role in ('master','storekeeper'):
+        assert page.locator("#who .shift").count()==0
+        page.evaluate("App.ACT.wsGo('pos')")
+        assert page.evaluate("App.ws==='crm' && !App.navAllowed('pos')")
+    if role!='owner':
+        return
+    page.evaluate('window.switchTest=true')
+
+    def switch(key,view,title):
+        if width < 761:
+            page.locator('#tabbar [data-act=menu]').click()
+        else:
+            page.mouse.move(4,80)
+        page.locator(f'#who .wsswitch [data-act=wsGo][data-id={key}]').click()
+        assert f"ws={key}" in urlsplit(page.url).query.split("&") and urlsplit(page.url).fragment==view,(page.url,page.evaluate("App.ws"))
+        assert page.evaluate('window.switchTest && App.ws')==key
+        assert page.evaluate('App.ui.view')==view
+        assert page.locator('#who .wsswitch [data-act=wsGo].on').text_content()==title
+        assert page.title()=='iCase · '+title
+        assert page.locator('#lnkManifest').get_attribute('href')==('manifest.webmanifest' if key=='crm' else f'manifest-{key}.webmanifest')
+
+    switch('pos','pos','Касса')
+    # A purchase order that was visible in CRM must still refresh after receiving it.
+    assert page.evaluate("""async () => {
+        App.S.porders.push({id:'previous',status:'sent'});
+        await App.reload(['porders']);
+        return !App.S.porders.some(order=>order.id==='previous')
+    }""")
+    page.locator('#posQ').fill('100101')
+    page.locator('#posPick [data-pick]').first.click()
+    switch('service','repairs','Ремонт')
+    switch('crm','dashboard','CRM')
+    switch('pos','pos','Касса')
+    if width < 961:
+        page.locator('#pos-step-cart').click()
+    assert '500' in page.locator('#posTotal').text_content()
+    page.locator('#tPay').click()
+    page.locator('[data-act=tTender][data-id=exact]').click()
+    assert page.locator('#payGot').input_value()=='500'
+    page.keyboard.press('Escape')
+    switch('crm','dashboard','CRM')
+    page.evaluate("location.hash='clients'")
+    page.wait_for_function("App.ui.view==='clients'")
+    switch('service','repairs','Ремонт')
+    page.go_back(wait_until='commit')
+    page.wait_for_function("App.ws==='crm' && App.ui.view==='clients'")
+    page.go_forward(wait_until='commit')
+    page.wait_for_function("App.ws==='service' && App.ui.view==='repairs'")
+    switch('crm','dashboard','CRM')
+    print('workspaces',width,'OK',flush=True)
+
+
 def navigation(page, role, width, errors):
     result=page.evaluate("""async () => {
       const views=App.NAV.map(n=>n[0]).filter(k=>k!=='pos'&&App.navAllowed(k));
@@ -273,6 +333,7 @@ def main():
         for width in (390,1440):
             for role in ROLES:
                 page=setup(browser,width,role,errors)
+                workspaces(page,role,width)
                 navigation(page,role,width,errors)
                 if role=='owner':
                     dialogs(page,errors)

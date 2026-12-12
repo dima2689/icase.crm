@@ -1,18 +1,18 @@
-/* iCase CRM v3 · рабочие места: «Касса», «Сервис» и полная CRM на одной базе
+/* iCase CRM v3 · рабочие места: «Ремонт», «Касса» и полная CRM на одной базе
    Адрес: ?ws=pos | ?ws=service | ?ws=crm. Без параметра — последнее выбранное или по роли:
-   продавец → Касса, мастер → Сервис, остальные → CRM. Каждое место грузит только нужные данные. */
+   продавец → Касса, мастер → Ремонт, остальные → CRM. Каждое место грузит только нужные данные. */
 "use strict";
 (function(){
 const {S,$,esc,ACT}=App;
 const WS={
+  service:{title:"Ремонт",home:"repairs",need:"repair",
+    nav:["repairs","stock","clients","tasks","print"],
+    tabs:[["repairs","Ремонт"],["stock","Запчасти"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],
+    skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","log","staffreq","docs","evotor","deals","siteorders","bonusops","lostdemand"]},
   pos:{title:"Касса",home:"pos",need:"sale",
     nav:["pos","repairs","preorders","receive","sales","orders","stock","market","pricing","clients","tasks","print"],
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["clients","Клиенты"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
-  service:{title:"Сервис",home:"repairs",need:"repair",
-    nav:["repairs","stock","clients","tasks","print"],
-    tabs:[["repairs","Ремонт"],["stock","Запчасти"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],
-    skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","log","staffreq","docs","evotor","deals","siteorders","bonusops","lostdemand"]},
   crm:{title:"CRM",home:"dashboard",need:null,nav:null,
     tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],skip:[]}
 };
@@ -42,7 +42,8 @@ App.wsAllowed=w=>{
 };
 App.wsList=()=>Object.keys(App.WS).filter(App.wsAllowed);
 const wsKey=()=>(App.workflowPilot()?"icase_workflows_":"icase_ws_")+App.me.id;
-App.pickWs=function(preferred){
+let skipped=WS.crm.skip, initialWorkspace;
+App.pickWs=function(preferred,{switching=false}={}){
   const pilot=App.workflowPilot();
   App.WS=pilot?workspaces:WS;
   document.documentElement.toggleAttribute("data-workflows",pilot);
@@ -50,11 +51,15 @@ App.pickWs=function(preferred){
   if(!App.wsAllowed(w)){try{w=localStorage.getItem(wsKey())}catch(e){}}
   if(!App.wsAllowed(w))w=defaultWs();
   App.ws=w;
+  // Keep refreshing collections already visible to this employee until the next sign-in.
+  if(!switching)initialWorkspace=w;
+  skipped=switching?skipped.filter(c=>App.WS[w].skip.includes(c)):App.WS[w].skip;
   // An explicit CRM link can replace a stale preference, never the offline permissions.
   const remembered=App.restoredPos?(params().get("ws")==="crm"&&location.hash==="#pos"?"crm":null):w;
   if(remembered)try{localStorage.setItem(wsKey(),remembered)}catch(e){}
   document.documentElement.dataset.ws=w;
   const title=App.WS[w].title;
+  window.setWorkspaceIcon?.(remembered||w);
   document.title="iCase · "+title;
   $(".rail .brand span").textContent=title;
   if(pilot&&!document.querySelector("#workflow-font")){
@@ -66,7 +71,7 @@ App.pickWs=function(preferred){
   }
   return w;
 };
-App.wsSkip=c=>(App.WS[App.ws]||WS.crm).skip.includes(c);
+App.wsSkip=c=>skipped.includes(c);
 App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
 App.wsHas=v=>!App.WS[App.ws]?.nav||App.WS[App.ws].nav.includes(v);
 App.wsTabs=()=>App.restoredPos?[["pos","Касса"],["__scan","Скан"]]:App.workflowPilot()?mobileTabs:App.WS[App.ws].tabs;
@@ -76,25 +81,33 @@ App.workspaceFor=view=>{
   if(App.wsHas(view))return App.ws;
   return App.wsList().find(w=>App.WS[w].nav?.includes(view))||null;
 };
-let switching=0;
-App.changeWorkspace=async(w,view)=>{
-  if(!App.wsAllowed(w)||!App.WS[w].nav?.includes(view))return;
-  const seq=++switching;
-  App.pickWs(w);
-  const url=new URL(location.href);url.searchParams.set("ws",w);url.hash=view;
-  history.replaceState(null,"",url);
-  App.ui.view=view;App.menuSet(false);App.route();
-  try{const cols=Array.isArray(App.COLS)?App.COLS:(typeof L!=="undefined"?Object.keys(L):[]);if(cols.length&&typeof App.reload==="function"){await App.reload(cols);if(seq===switching)App.route();}}catch(e){console.warn(e);}
-};
-ACT.wsGo=w=>{
+async function activateWorkspace(w){
+  const previous=skipped;
+  App.pickWs(w,{switching:true});
+  App.route();
+  const cols=previous.filter(c=>!App.wsSkip(c));
+  if(cols.length)try{await App.reload(cols)}catch(e){console.warn(e)}
+}
+App.changeWorkspace=(w,view)=>{
   if(!App.wsAllowed(w))return;
-  if(App.workflowPilot())return App.changeWorkspace(w,App.WS[w].home);
-  const url=new URL(location.href);url.searchParams.set("ws",w);url.hash=App.WS[w].home;
-  location.href=url;
+  const target=App.WS[w];
+  if(target.nav ? !target.nav.includes(view) : view!==target.home)return;
+  const url=new URL(location.href);
+  url.searchParams.set("ws",w);
+  url.hash=view;
+  if(url.href!==location.href)history.pushState(null,"",url);
+  return activateWorkspace(w);
+};
+window.addEventListener("popstate",()=>{
+  if(!App.me.role||App.restoredPos||!initialWorkspace)return;
+  const w=params().get("ws")||initialWorkspace;
+  if(w!==App.ws&&App.wsAllowed(w))activateWorkspace(w);
+});
+ACT.wsGo=w=>{
+  if(App.wsAllowed(w))return App.changeWorkspace(w,App.WS[w].home);
 };
 App.wsSwitch=()=>{
-  // In CRM the register is already a tab. Switching workspaces would reload the active receipt.
-  const l=App.wsList().filter(w=>w!=="pos"||App.ws!=="crm"||!App.wsHas("pos"));
+  const l=App.wsList();
   if(l.length<2)return "";
   if(App.workflowPilot())return `<label class="workspace-choice">Рабочее место<select id="workspaceSelect">${l.map(w=>`<option value="${w}" ${w===App.ws?"selected":""}>${App.WS[w].title}</option>`).join("")}</select></label>`;
   return `<div class="wsswitch" role="group" aria-label="Рабочее место">${l.map(w=>`<button type="button" class="${App.ws===w?"on":""}" data-act="wsGo" data-id="${w}"${App.ws===w?' aria-current="true"':""}>${App.WS[w].title}</button>`).join("")}</div>`;
