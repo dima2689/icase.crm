@@ -23,4 +23,4 @@
 - [x] 5.1 Trace the pre-boot timeout and measure prepared register restarts on mobile and desktop.
 - [x] 5.2 Reproduce unresponsive and failed shell requests in a browser test before the fix.
 - [x] 5.3 Make the saved shell available without waiting for a failed connection. Preserve online updates and server authorization.
-- [ ] 5.4 Verify restarts, payment readiness, credentials, queue replay, cache upgrade, repository gates and release.
+- [x] 5.4 Verify restarts, payment readiness, credentials, queue replay, cache upgrade, repository gates and release build.
