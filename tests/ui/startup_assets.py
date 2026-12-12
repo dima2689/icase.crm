@@ -784,6 +784,7 @@ async def check_browser(origin, assets, directory, server):
         await page.close()
         page = await history_page("&check=client")
         await expect(page.locator("#posQ")).to_be_visible()
+        await page.locator("#posDeskCustomer:not([open]) > summary").click()
         await page.locator("#posPhone").fill("9000000000")
         await page.get_by_role("button",name="Карточка клиента",exact=True).click()
         dialog = page.get_by_role("dialog")

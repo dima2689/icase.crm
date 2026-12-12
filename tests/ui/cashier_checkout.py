@@ -80,9 +80,8 @@ def mobile(page):
     expect(catalog).to_be_hidden()
     expect(cart.locator("input[data-f=qty]")).to_have_value("2")
     no_overflow(page)
-    cart.get_by_role("button", name="К расчёту").click()
-    expect(pay).to_be_focused()
-    expect(cart).to_be_hidden()
+    expect(pay).to_be_visible()
+    expect(page.locator("#pos-step-pay")).to_have_count(0)
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s980\s*₽"))
     expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
     expect(pay.locator("[data-act=posPay]")).to_have_count(0)
@@ -104,11 +103,12 @@ def mobile(page):
     pay.get_by_role("button", name="Смешанная оплата").click()
     expect(page.get_by_role("dialog").locator("#paySplit")).to_have_attribute("open", "")
     page.get_by_role("button", name="Назад", exact=True).click()
+    page.locator("#posDeskCustomer:not([open]) > summary").click()
     pay.locator("#posPhone").fill("89123456789")
     page.keyboard.press("F2")
     expect(catalog).to_be_visible()
     expect(page.locator("#posQ")).to_be_focused()
-    page.locator("#pos-step-pay").click()
+    page.locator("#pos-step-cart").click()
     expect(pay.locator("#posPhone")).to_have_value("89123456789")
     no_overflow(page)
     page.locator("#pos-step-cart").click()
@@ -119,7 +119,7 @@ def mobile(page):
     cart.get_by_role("button", name="Очистить чек").click()
     page.get_by_role("button", name="Очистить", exact=True).click()
     expect(page.locator("#posQ")).to_be_focused()
-    page.locator("#pos-step-pay").click()
+    page.locator("#pos-step-cart").click()
     expect(pay.locator("#posPhone")).to_have_value("")
     expect(pay.get_by_role("button", name="Смешанная оплата")).to_be_disabled()
 
@@ -131,12 +131,8 @@ def desktop(page, width):
     expect(page.locator(".pos-steps-standard")).to_be_hidden()
     boxes = [panel.bounding_box() for panel in (catalog, cart, pay)]
     assert boxes[0]["x"] < boxes[1]["x"]
-    if width >= 1280:
-        assert boxes[1]["x"] < boxes[2]["x"]
-        assert abs(boxes[1]["y"] - boxes[2]["y"]) < 2
-    else:
-        assert abs(boxes[1]["x"] - boxes[2]["x"]) < 2
-        assert boxes[1]["y"] + boxes[1]["height"] < boxes[2]["y"]
+    assert boxes[1]["x"]<=boxes[2]["x"] and boxes[2]["x"]+boxes[2]["width"]<=boxes[1]["x"]+boxes[1]["width"]+1
+    assert boxes[1]["y"]<boxes[2]["y"]
     query = page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
@@ -196,7 +192,7 @@ def warehouse_checkout(page):
     query.press("Enter")
     narrow = page.viewport_size["width"] <= 960
     if narrow:
-        page.locator("#pos-step-pay").click()
+        page.locator("#pos-step-cart").click()
     pay = page.locator("#pos-panel-pay")
     card = pay.get_by_role("button", name=re.compile(r"^Карта"))
     dialog = page.get_by_role("dialog")
@@ -215,12 +211,19 @@ def warehouse_checkout(page):
     if narrow:
         page.locator("#pos-step-cart").click()
     cart = page.locator("#pos-panel-cart")
-    expect(cart.get_by_role("button", name="Увеличить количество")).to_be_disabled(timeout=2000)
-    expect(cart.locator('[data-f="qty"]')).to_be_disabled()
+    if narrow:
+        cart.locator(".pos-item-name").click()
+        expect(dialog.get_by_role("button", name="Увеличить количество")).to_be_disabled()
+        expect(dialog.locator("#posItemQty")).to_be_disabled()
+        expect(dialog.locator("#posItemApply")).to_be_disabled()
+        page.keyboard.press("Escape")
+    else:
+        expect(cart.get_by_role("button", name="Увеличить количество")).to_be_disabled(timeout=2000)
+        expect(cart.locator('[data-f="qty"]')).to_be_disabled()
     page.evaluate('App.ACT.posQty("0|1")')
     assert page.evaluate("App.pos.cart[0].qty") == 1
     if narrow:
-        page.locator("#pos-step-pay").click()
+        page.locator("#pos-step-cart").click()
 
     page.evaluate('App.S.warehouses[0].active = true; App.S.points[0].cashWh = "wh"; App.render()')
     card.click()
@@ -285,6 +288,7 @@ def debt_checkout(page):
     query = page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
+    page.locator("#posDeskCustomer:not([open]) > summary").click()
     page.locator("#posPhone").fill("89123456789")
     page.get_by_role("button", name="Смешанная оплата").click()
     dialog = page.get_by_role("dialog")
@@ -380,7 +384,8 @@ def parked_checkout(page):
     query=page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
-    page.locator("#pos-step-pay").click()
+    page.locator("#pos-step-cart").click()
+    page.locator("#posDeskCustomer:not([open]) > summary").click()
     pay.locator("#posPhone").fill("89123456789")
     page.keyboard.press("F4")
     expect(query).to_be_focused()
@@ -415,7 +420,7 @@ def parked_checkout(page):
     expect(cart).to_be_focused()
     expect(cart.locator(".clist")).to_contain_text("противоударный чехол")
     expect(cart.locator(".pos-drafts li")).to_have_count(1)
-    page.locator("#pos-step-pay").click()
+    page.locator("#pos-step-cart").click()
     expect(pay.locator("#posPhone")).to_have_value("89123456789")
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
 
@@ -456,7 +461,7 @@ def capture_reference(browser, directory):
         expect(page.locator("#toast")).to_be_hidden(timeout=5000)
         no_overflow(page)
         page.screenshot(path=str(path/f"cashier-held-{width}.png"),animations="disabled")
-        if width<=960: page.locator("#pos-step-pay").click()
+        if width<=960: page.locator("#pos-step-cart").click()
         no_overflow(page)
         page.screenshot(path=str(path/f"cashier-shift-{width}.png"),animations="disabled")
         ctx.close()
@@ -469,9 +474,39 @@ def price_edit(page):
     query.press("Enter")
     if page.viewport_size["width"]<=960:
         page.locator("#pos-step-cart").click()
-    page.locator(".pos-line-edit summary").click()
+    if page.viewport_size["width"]<=960:
+        page.locator("#pos-panel-cart .pos-item-name").click()
+        dialog=page.get_by_role("dialog")
+        price=dialog.locator("#posItemPrice")
+        expect(price).to_be_focused()
+        expect(price).to_have_value("990")
+        price.press("ControlOrMeta+a")
+        for key in ("1","2","5","0"):
+            page.keyboard.press(key)
+            page.evaluate("new Promise(requestAnimationFrame)")
+        expect(price).to_have_value("1250")
+        dialog.get_by_role("button",name="Увеличить количество").click()
+        expect(dialog.locator("#posItemQty")).to_have_value("2")
+        dialog.get_by_role("button",name="Уменьшить количество").click()
+        dialog.get_by_role("button",name="%",exact=True).click()
+        dialog.locator("#posItemDisc").fill("10")
+        expect(dialog.locator("#posItemTotal")).to_have_text(re.compile(r"1\s125\s*₽"))
+        dialog.locator("#posItemDisc").fill("0")
+        price.fill("1250,499")
+        expect(dialog.locator("#posItemApply")).to_be_disabled()
+        price.fill("1 250,49")
+        expect(dialog.locator("#posItemTotal")).to_have_text(re.compile(r"1\s250,49"))
+        dialog.get_by_role("button",name="Применить").click()
+        expect(dialog).to_be_hidden()
+        assert page.evaluate("App.S.products.find(p=>p.id==='cover').price")==990
+        expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s250,49"))
+        no_overflow(page)
+        return
+    page.get_by_role("button",name=re.compile("Изменить цену:")).click()
     price=page.locator('[data-f=price]')
+    expect(price).to_be_focused()
     expect(price).to_have_value("990")
+    assert price.evaluate("(e)=>e.selectionStart===0&&e.selectionEnd===e.value.length")
     price.press("ControlOrMeta+a")
     for key in ("1","2","5","0"):
         page.keyboard.press(key)
@@ -501,7 +536,7 @@ def price_edit(page):
     assert page.evaluate("App.S.products.find(p=>p.id==='cover').price")==990
     no_overflow(page)
     if page.viewport_size["width"]<=960:
-        page.locator("#pos-step-pay").click()
+        page.locator("#pos-step-cart").click()
     page.get_by_role("button",name="Карта",exact=False).first.click()
     expect(page.get_by_role("dialog")).to_contain_text(re.compile(r"1\s250,49\s*₽"))
     page.get_by_role("button",name="Назад",exact=True).click()
@@ -558,6 +593,48 @@ def shift_editor(page):
     assert writes[0][0:3]==["rpc","close_shift",{"p_point":"point","p_counted":200,"p_note":None}]
 
 
+def quick_sale(page):
+    page.evaluate("""() => {
+      App.S.shifts.push({id:'quick',pointId:'point',num:'Q',status:'open',openCash:1000});
+      App.testQuickSales=[];
+      App.api={rpc:async(name,args)=>{App.testQuickSales.push([name,args]); return 'synthetic-sale'}};
+      App.reload=async()=>{};
+      App.render();
+    }""")
+    query=page.locator("#posQ")
+    expect(query).to_have_attribute("aria-label","Поиск товара или услуги")
+    query.fill("наклейка")
+    page.locator("#posPick").get_by_role("button",name=re.compile("Наклейка стекла")).click()
+    expect(page.locator("#pos-step-pay")).to_have_count(0)
+    narrow=page.viewport_size["width"]<=960
+    surface=page.get_by_role("region",name="Текущий чек") if narrow else page.locator("#pos-panel-pay")
+    if narrow:
+        expect(page.locator("#pos-panel-catalog")).to_be_visible()
+        expect(page.locator("#pos-panel-cart")).to_be_hidden()
+        bounds=surface.bounding_box()
+        assert bounds and bounds["y"]>=0 and bounds["y"]+bounds["height"]<=page.viewport_size["height"]
+    surface.get_by_role("button",name=re.compile("^Карта")).click()
+    dialog=page.get_by_role("dialog")
+    expect(dialog).to_contain_text(re.compile(r"400\s*₽"))
+    expect(dialog.get_by_role("button",name="Карта",exact=True)).to_have_attribute("aria-pressed","true")
+    assert page.evaluate("App.testQuickSales.length")==0
+    dialog.get_by_role("button",name="Назад",exact=True).click()
+    surface.get_by_role("button",name=re.compile("^Наличные")).click()
+    expect(dialog.get_by_role("button",name="Наличные",exact=True)).to_have_attribute("aria-pressed","true")
+    expect(dialog.locator("#payOk")).to_be_disabled()
+    dialog.get_by_role("button",name="Без сдачи",exact=True).click()
+    expect(dialog.locator("#payOk")).to_be_enabled()
+    assert page.evaluate("App.testQuickSales.length")==0
+    dialog.locator("#payOk").click()
+    expect(dialog).to_be_hidden()
+    posted=page.evaluate("App.testQuickSales")
+    assert len(posted)==1 and posted[0][0]=="create_pos_sale"
+    assert posted[0][1]["p"]["p_payments"]==[{"method":"cash","amount":400}]
+    assert posted[0][1]["p"]["p_items"][0]["name"]=="Наклейка стекла"
+    assert page.evaluate("App.pos.cart.length")==0
+    no_overflow(page)
+
+
 def main():
     with sync_playwright() as p:
         executable = os.environ.get("CHROMIUM_BIN")
@@ -568,6 +645,8 @@ def main():
             page=ctx.new_page()
             page.goto(ORIGIN+"/#pos")
             price_edit(page)
+            page.reload()
+            quick_sale(page)
             ctx.close()
             print(f"{width}px receipt price editing: OK",flush=True)
         for width, pilot in ((360, False), (390, False), (768, False), (960, False),
