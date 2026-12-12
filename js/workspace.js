@@ -31,6 +31,7 @@ App.WS=WS;
 App.ws="crm";
 const defaultWs=()=>({seller:"pos",master:"service",storekeeper:App.workflowPilot()?"inventory":"crm"})[App.me.role]||"crm";
 App.wsAllowed=w=>{
+  if(App.restoredPos&&w!=="pos")return false;
   const ws=App.WS[w];
   if(!ws)return false;
   if(w==="inventory")return App.can("receive")||App.can("stock");
@@ -62,7 +63,7 @@ App.pickWs=function(preferred){
 App.wsSkip=c=>(App.WS[App.ws]||WS.crm).skip.includes(c);
 App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
 App.wsHas=v=>!App.WS[App.ws]?.nav||App.WS[App.ws].nav.includes(v);
-App.wsTabs=()=>App.workflowPilot()?mobileTabs:App.WS[App.ws].tabs;
+App.wsTabs=()=>App.restoredPos?[["pos","Касса"],["__scan","Скан"]]:App.workflowPilot()?mobileTabs:App.WS[App.ws].tabs;
 App.workspaceFor=view=>{
   const nav=App.NAV.find(n=>n[0]===view);
   if(!nav||!App.VIEWS[view]||(nav[3]&&!App.can(nav[3])))return null;

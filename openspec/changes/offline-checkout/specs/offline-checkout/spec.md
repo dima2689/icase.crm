@@ -17,3 +17,16 @@ The register SHALL retry pending receipts for the same operator on reconnection 
 #### Scenario: Conflict
 - **WHEN** the shift or stock is no longer valid
 - **THEN** the receipt remains visible with its error and the system does not move it to another shift
+
+### Requirement: Resume an existing register offline
+A prepared register SHALL reopen on the same device after a browser restart without connectivity. It SHALL show when the inventory was last synchronized and reflect local reservations exactly once. A new shift and access to other CRM screens SHALL require online authorization.
+
+#### Scenario: Resume and continue a sale
+- **WHEN** a cashier reopens the prepared register offline with unsent receipts
+- **THEN** the point, warehouse, shift, product search, prices and available units reflect the last good catalog minus locally reserved stock
+- **AND** new eligible receipts join the existing queue
+
+#### Scenario: Recover the connection
+- **WHEN** connectivity returns
+- **THEN** the register verifies the operator, reconciles receipts with original identifiers and refreshes catalog and inventory even if the queue is empty
+- **AND** a closed shift or access denial cannot revive an earlier active snapshot

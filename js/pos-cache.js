@@ -1,0 +1,122 @@
+/* A single device-local register. Server stock is stored before local reservations. */
+"use strict";
+(function(){
+const {S,esc}=App;
+const database="icase-inventory-"+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
+const columns=["points","warehouses","categories","products","units","shifts","settings","services"];
+const pick=(item,fields)=>Object.fromEntries(fields.split(" ").map(key=>[key,item[key]]));
+let connection,stockReadAt=0,since=0,failed=false,active=false,writing=Promise.resolve(true);
+function open(){
+  return connection??=new Promise((resolve,reject)=>{
+    const request=indexedDB.open(database,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore("register");
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=request.onblocked=()=>reject(new Error("Хранилище каталога недоступно"));
+  });
+}
+async function access(action,value){
+  const db=await open();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("register",action==="get"?"readonly":"readwrite",{durability:"strict"});
+    const store=tx.objectStore("register");
+    const req=action==="put"?store.put(value,"active"):store[action]("active");
+    tx.oncomplete=()=>resolve(req.result);
+    tx.onabort=()=>reject(tx.error||new Error("Не удалось сохранить каталог"));
+  });
+}
+let represented=new Set();
+function capture(applied){
+  const point=App.point(),wh=App.posWarehouse(point),shift=App.openShift();
+  if(!point||!wh||!shift||!App.can("sale"))return null;
+  const warehouse=App.byId("warehouses",wh);
+  return {version:1,operator:App.me.id,at:stockReadAt,applied,data:{
+    points:[pick(point,"id name active cashWh")],
+    warehouses:[pick(warehouse,"id name active pointId")],
+    shifts:[pick(shift,"id num pointId status openedAt")],
+    settings:[{deviceWarrantyMonths:App.settings().deviceWarrantyMonths,requireShift:true}],
+    categories:S.categories.map(c=>pick(c,"id name parentId isDevice isUsed")),
+    services:S.services.map(s=>pick(s,"id name group price")),
+    products:S.products.filter(p=>!p.archived).map(p=>({
+      ...pick(p,"id name categoryId brand condition sku barcode serial price oldPrice warrantyMonths trackSerial catalogId model memory color approval"),
+      stock:{[wh]:App.num(p.stock?.[wh])}
+    })),
+    units:S.units.filter(u=>u.whId===wh&&u.status==="in_stock").map(u=>
+      pick(u,"id productId imei imei2 serialNo partNo whId status condition batteryHealth price"))
+  }};
+}
+function showState(){
+  const el=document.getElementById("registerCache");
+  if(el)el.textContent=label();
+}
+function label(){
+  if(failed)return "Не удалось обновить копию кассы";
+  if(!since)return "";
+  const date=App.dtt(new Date(since).toISOString());
+  if(App.restoredPos||App.localPos?.offline())return "Остатки на "+date;
+  if(navigator.serviceWorker?.controller)return "Доступна без сети · "+date;
+  return "Каталог сохранён · "+date;
+}
+function store(value){
+  writing=writing.then(async()=>{
+    try{
+      await access(value?"put":"delete",value);
+      since=value?.at||0;failed=false;
+    }catch(e){failed=true;console.warn("Не удалось обновить копию кассы",e.name)}
+    showState();
+    return !failed;
+  });
+  return writing;
+}
+function save(applied=[]){
+  if(!active||App.restoredPos||App.localPos?.offline()||!App.posOperationsReady())return false;
+  // Don't replace the last coherent copy with stock of unknown commit status.
+  if(!App.localPos.reconciled(applied))return false;
+  return store(capture(applied));
+}
+function forget(){
+  active=false;
+  return store(null);
+}
+function start(){
+  if(!App.localPos?.available()||App.restoredPos)return;
+  stockReadAt=Date.now();
+  active=true;
+  save();
+}
+function changed(keys,applied){
+  if(!active||App.restoredPos||!keys.some(key=>columns.includes(key)))return;
+  if(!App.openShift()||!App.posWarehouse())return store(null);
+  if(keys.includes("products"))stockReadAt=Date.now();
+  return save(applied);
+}
+async function restore(session){
+  const snapshot=await access("get");
+  if(!snapshot||snapshot.version!==1||snapshot.operator!==session.user.id||
+    !(session.expires_at*1000>Date.now()))return false;
+  const d=snapshot.data,pt=d?.points?.[0],sh=d?.shifts?.[0],wh=d?.warehouses?.[0];
+  if(!columns.every(key=>Array.isArray(d?.[key]))||!pt?.active||!wh?.active||
+    wh.pointId!==pt.id||pt.cashWh!==wh.id||sh?.status!=="open"||sh.pointId!==pt.id)return false;
+  let selected;
+  try{selected=localStorage.getItem("icase_point")}catch(e){}
+  if(selected&&selected!==pt.id)return false;
+  represented=new Set(snapshot.applied||[]);
+  since=snapshot.at;
+  App.restoredPos=true;
+  App.posStartup="core";
+  Object.assign(S,d);
+  Object.assign(App.me,{id:snapshot.operator,pointId:pt.id,role:"seller",name:"Кассир"});
+  App.ui.pointId=pt.id;
+  App.pickWs("pos");
+  await App.localPos.start();
+  if(!App.localPos.available())throw new Error("Нет доступа к очереди чеков. Подключитесь к сети.");
+  App.showApp();
+  App.posStartup=null;
+  App.banner("");
+  App.route();
+  return true;
+}
+navigator.serviceWorker?.addEventListener("controllerchange",showState);
+App.posCache={start,changed,restore,forget,invalidate:()=>store(null),
+  included:id=>App.restoredPos&&represented.has(id),
+  status:()=>App.openShift()?`<small id="registerCache" role="status">${esc(label())}</small>`:""};
+})();

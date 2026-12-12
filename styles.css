@@ -3686,3 +3686,5 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   body:has(#localReceipt) > :not(#scrim),#modal:has(#localReceipt)>:not(#localReceipt){display:none!important}
   body:has(#localReceipt),#scrim:has(#localReceipt),#modal:has(#localReceipt),#localReceipt{position:static!important;display:block!important;overflow:visible!important;max-height:none!important;height:auto!important;width:auto!important;box-shadow:none!important;background:white!important;color:black!important;padding:0!important}
 }
+
+#registerCache:not(:empty){display:block;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;margin:0 0 6px}

@@ -46,7 +46,7 @@ const dash=App.VIEWS.dashboard;if(dash){const r0=dash.render.bind(dash);dash.ren
 
 /* ---------- нет сети ---------- */
 let offShown=false;
-function netState(){if(!navigator.onLine){offShown=true;if(App.ui.view==="pos"&&App.localPos)return;App.banner("Нет интернета. Данные на экране могут быть устаревшими, сохранение не выполнится — дождитесь связи.","warn")}
+function netState(){if(App.restoredPos)return;if(!navigator.onLine){offShown=true;if(App.ui.view==="pos"&&App.localPos)return;App.banner("Нет интернета. Данные на экране могут быть устаревшими, сохранение не выполнится — дождитесь связи.","warn")}
   else if(offShown){offShown=false;App.banner("");if(App.me.role&&App.reload)App.reload(App.COLS).then(()=>App.toast("Связь восстановлена, данные обновлены")).catch(()=>{})}}
 window.addEventListener("online",netState);window.addEventListener("offline",netState);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!navigator.onLine)netState()});

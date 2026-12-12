@@ -4,6 +4,7 @@ A cashier with a loaded register and an open shift needs to finish serving shopp
 
 ## What Changes
 
+- Reopen a prepared register in the same valid session after a complete restart. Keep its catalog and stock current on reconnect, including when there are no pending sales.
 - Persist confirmed sales on the device and show a printable provisional copy until the server acknowledges them.
 - Replay with a stable identifier and the original operator, warehouse and shift. Surface conflicts for manual review.
 
