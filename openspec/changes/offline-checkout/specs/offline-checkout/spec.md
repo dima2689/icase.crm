@@ -42,3 +42,22 @@ A cashier SHALL be able to set a six-digit PIN online on the prepared register. 
 #### Scenario: Refuse access
 - **WHEN** five wrong attempts are recorded, another operator is identified, the time window ends, the user signs out or the shift closes
 - **THEN** PIN access is unavailable and queued sales remain on the device
+
+### Requirement: Bounded register boot
+A device with a successfully installed application shell SHALL be able to load it offline and through a stalled connection.
+#### Scenario: Reopen saved register
+- **WHEN** a phone or desktop reopens a prepared register and HTML or configuration cannot be fetched or stops mid-response
+- **THEN** startup uses the complete installed shell within a bounded wait
+- **AND** the original session, PIN, shift and replay checks still apply
+#### Scenario: Healthy connection
+- **WHEN** the network answers successfully on time
+- **THEN** the current page and configuration are used and API responses are never taken from the application shell cache
+
+#### Scenario: Wi-Fi without a server response
+- **WHEN** the initial server context lookup stalls on a device with a saved shift for the current operator
+- **THEN** the restricted register can resume without waiting for a second network timeout
+- **AND** an explicit server access denial never triggers this fallback
+
+#### Scenario: Release transition
+- **WHEN** a new HTML page asks for a new configuration URL while the old worker still controls the register
+- **THEN** if that request stalls, the worker falls back to its installed configuration within the same deadline

@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, expect
@@ -73,6 +73,7 @@ window.supabase={createClient(){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
       }
       if(name==="pos_startup_context"){
+        if(params.has("deniedContext"))return Promise.resolve({status:403,error:{message:"Forbidden"}}).then(resolve);
         if(params.has("recoverPassword"))return Promise.resolve({error:{code:"PGRST202"}}).then(resolve);
         const context={data:{employee:data.staff,points:data.points}};
         if(params.has("stallContext")&&contextReads++===0){
@@ -122,6 +123,34 @@ window.supabase={createClient(){
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.server.requests[self.path] += 1
+        fault = getattr(self.server, "shell_fault", None)
+        if fault and fault[1] == "next-release" and self.path.startswith("/?"):
+            html = Path(self.translate_path("/index.html")).read_text(encoding="utf-8")
+            html = html.replace("js/config.js?v=", "js/config.js?v=next-")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode())
+            return
+        if fault and urlsplit(self.path).path == fault[0]:
+            _, mode, release = fault
+            self.server.shell_hit = True
+            if mode in ("partial", "next-release"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html" if self.path.startswith("/?") else "application/javascript")
+                self.send_header("Content-Length", "2000")
+                self.end_headers()
+                self.wfile.write(b" ")
+                self.wfile.flush()
+                release.wait(10)
+            elif mode == "portal":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html>Wi-Fi login</html>")
+            else:
+                self.send_error(503)
+            return
         if self.path in self.server.unavailable:
             self.send_error(503)
         else:
@@ -813,8 +842,69 @@ async def check_till(browser, origin):
         await page.close()
 
 
+async def check_shell_restart(playwright, origin, server):
+    for width in (390, 1440):
+        with tempfile.TemporaryDirectory() as profile:
+            async def restart(offline, fault=None, mode=None):
+                ctx = await playwright.chromium.launch_persistent_context(
+                    profile, executable_path=os.environ.get("CHROMIUM_BIN"), offline=offline,
+                    viewport={"width": width, "height": 850}, is_mobile=width < 500, has_touch=width < 500)
+                release = Event()
+                server.shell_hit = False
+                server.shell_fault = (fault, mode, release) if fault else None
+                try:
+                    page = ctx.pages[0]
+                    await page.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(content_type="text/css", body=""))
+                    start = asyncio.get_running_loop().time()
+                    flags = {"stalled-api": "&holdContext", "denied": "&deniedContext"}.get(mode, "")
+                    await page.goto(origin + "/?ws=crm&openShift&restart" + flags + "#pos", wait_until="commit", timeout=5000)
+                    if mode == "denied":
+                        await expect(page.locator("#login")).to_contain_text("Проверьте доступ")
+                        await expect(page.locator("#posQ")).to_have_count(0)
+                        return
+                    await page.locator("#posQ").fill("100101", timeout=4500)
+                    if fault:
+                        assert server.shell_hit, (fault, mode)
+                    if mode == "next-release":
+                        assert await page.locator('script[src*="config.js?v=next-"]').count() == 1
+                    await expect(page.locator("#posPick")).to_contain_text("в наличии: 2 шт")
+                    assert await page.evaluate("!!window.ICASE_CONFIG && !!window.App")
+                    if mode == "stalled-api":
+                        assert await page.evaluate("navigator.onLine && App.restoredPos && !App.can('settings')")
+                    elif offline:
+                        assert await page.evaluate("App.restoredPos && !window.cashierReads.length")
+                    else:
+                        await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=15000)
+                    if not mode and not offline:
+                        return
+                    await page.locator("#posPick [data-pick]").first.click()
+                    if width < 961:
+                        await page.locator("#pos-step-cart").click()
+                    await page.locator("#tPay").click()
+                    await page.locator("[data-act=tTender][data-id=sbp]").click()
+                    await expect(page.locator("#pay_sbp")).to_have_value("500")
+                    await expect(page.locator("#payOk")).to_be_disabled()
+                    await page.locator("#externalPaid").check()
+                    await expect(page.locator("#payOk")).to_be_enabled()
+                    print("restart", width, fault or ("offline" if offline else "online"), mode, round(asyncio.get_running_loop().time()-start, 2), flush=True)
+                finally:
+                    server.shell_fault = None
+                    release.set()
+                    await ctx.close()
+
+            await restart(False)
+            await restart(False, "/js/config.js", "next-release")
+            await restart(False, mode="stalled-api")
+            for path in ("/", "/js/config.js"):
+                for mode in ("partial", "503", "portal"):
+                    await restart(False, path, mode)
+            await restart(True)
+            await restart(False, mode="denied")
+
+
 async def check_browser(origin, assets, directory, server):
     async with async_playwright() as playwright:
+        await check_shell_restart(playwright, origin, server)
         await check_pin(playwright, origin)
         await check_restart(playwright, origin)
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))

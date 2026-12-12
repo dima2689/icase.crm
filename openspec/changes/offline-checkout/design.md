@@ -33,3 +33,9 @@ Use the existing IndexedDB and PWA support. Store one complete, versioned point 
 Keep the existing online login and the valid-session restart path. Set or replace a six-digit PIN after online operator and shift verification in the POS. Store an operator-specific salted Web Crypto verifier and persistent failure count in the register database. Limit entry to five consecutive mistakes before online authentication. Only the current snapshot can unlock. Bind its authorization to the operator, point, warehouse and shift. Expire after 12 hours from the online check, never from catalog writes or PIN use. Reject backwards clock changes before authorization. Check expiry at unlock, on foreground and at payment. Recheck access when online. Retain receipts if reauthentication is needed.
 
 This is a local screen lock for a trusted device. It cannot protect against a person with control of browser storage, code or the device clock. A server-side revocation during an outage is discoverable only on reconnection.
+
+## Startup resilience
+
+The HTML parser loads configuration before the boot bundle. Measure both stages independently. Use the installed application's own cache for offline navigation and configuration and limit the network wait, including response body delivery. Keep a complete fallback independent of runtime navigation writes. Do not cache API data or change authentication, PIN, inventory or queue ownership.
+
+Allow up to 1.5 seconds per network-first shell response when a local copy exists. If the service worker reports no network, return the installed copy immediately. During the initial register context request on a controlled page, wait up to 2.4 seconds and check for a usable shift for this operator before skipping the standard retry. On reconnect, revalidate access as usual. Requests for other screens, the first visit and normal reconciliation keep the regular retry policy.
