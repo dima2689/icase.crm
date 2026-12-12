@@ -33,4 +33,4 @@
 ## 7. Cold payment
 - [x] 7.1 Trace first-load requests and reproduce competition for bandwidth in a browser test.
 - [x] 7.2 Defer optional downloads and reduce transfer bytes while keeping session and checkout safeguards.
-- [ ] 7.3 Verify compressed and ordinary delivery, cold payment, offline startup and release gates.
+- [x] 7.3 Verify compressed and ordinary delivery, cold payment, offline startup and release gates.
