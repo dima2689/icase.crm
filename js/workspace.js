@@ -58,7 +58,8 @@ App.pickWs=function(preferred){
   if(pilot&&!document.querySelector("#workflow-font")){
     const font=document.createElement("link");
     font.id="workflow-font";font.rel="stylesheet";
-    font.href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap";
+    font.dataset.href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap";
+    if(w!=="pos"||App.posStartup!=="core")font.href=font.dataset.href;
     document.head.append(font);
   }
   return w;

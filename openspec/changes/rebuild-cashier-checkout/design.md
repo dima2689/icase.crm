@@ -28,3 +28,7 @@ Desktop [catalog | receipt + fixed total], mobile [sale → receipt → payment]
 Start settings, shifts and local reservations alongside the catalog after authorization. Share one cart, price calculation and serial picker between startup and the full register. Only enable draft edits against the validated local catalog and warehouse. Opening RPC hints alone are insufficient. Do not replay clicks or persist a separate provisional sale. Payment still waits for the transaction data, online and offline validation, and checkout script.
 
 Preload the smaller cart bundle at high priority alongside the payment bundle and the employee check. Execute it first. Retry a failed payment bundle in place when the cashier already has items.
+
+## Payment on a constrained connection
+
+Keep the session gate before requesting register code. Reserve bandwidth for the early cart and payment scripts by postponing Onest and the pilot Montserrat font on register starts. Use the system font during startup. Compress the static CRM responses at the existing proxy with zstd better or gzip 6. Keep API compression unchanged. Precompressed sidecars returned HTTP 206 on the deployed proxy version in a local test, which prevents Cache Storage from installing the shell. Require full HTTP 200 responses for normal GETs and preserve fallback and service worker keys. Compare fresh Chromium contexts with 512 kbit/s downstream, 320 ms latency and controlled API responses. Measure from navigation to an enabled payment after selecting a real draft line and acknowledging an external test payment.

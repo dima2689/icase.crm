@@ -29,3 +29,7 @@ Make the cashier's primary workspace a split catalog and receipt on wide screens
 ## First search result
 
 Allow adding a stock-checked result during cold startup, even when the remaining checkout script takes several seconds to arrive. Keep the existing payment gate.
+
+## Cold payment
+
+Reduce the elapsed time from opening the register with no cache to a usable payment confirmation on constrained connections, on narrow and wide screens.

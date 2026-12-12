@@ -9,7 +9,6 @@
 }
 
 (common) {
-	encode zstd gzip
 	header {
 		-Server
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -28,6 +27,10 @@
 
 {$ICASE_SITE_SCHEME:https}://{$CRM_DOMAIN} {
 	import common crm
+	encode {
+		zstd better
+		gzip 6
+	}
 	root * /srv/icase/crm
 	header {
 		X-Frame-Options "DENY"
@@ -46,6 +49,7 @@
 
 {$ICASE_SITE_SCHEME:https}://{$API_DOMAIN} {
 	import common api
+	encode zstd gzip
 	# Studio и служебные пути наружу не открываем: Studio доступна только через SSH-туннель (127.0.0.1:3000)
 	@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1
 	handle @api {

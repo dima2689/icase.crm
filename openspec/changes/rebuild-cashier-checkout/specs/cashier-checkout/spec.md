@@ -54,3 +54,16 @@ An authorized cashier SHALL be able to add a verified in-stock search result wit
 - **WHEN** the payment bundle fails on the first load and automatic retry with items already in the draft
 - **THEN** the cashier can retry in place, including when opening the seller's default workspace
 - **AND** confirming after recovery submits the unchanged lines once and clears the draft on acknowledgment
+
+### Requirement: Prioritize payment over optional downloads
+A cold register SHALL let the cashier reach payment independently of the external font and SHALL retain all session, inventory, shift and tender checks.
+
+#### Scenario: Opening a direct register link
+- **WHEN** a signed-in cashier opens the register while the payment bundle is pending
+- **THEN** optional typography does not consume the checkout connection
+- **AND** after checkout initializes, the font may load without blocking receipt editing or payment
+
+#### Scenario: Static release variants
+- **WHEN** a client requests a startup asset with compression enabled
+- **THEN** it receives HTTP 200 and its decoded bytes match the original versioned file
+- **AND** the same URL works without compression and from the offline shell

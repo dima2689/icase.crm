@@ -29,3 +29,8 @@
 - [x] 6.1 Reproduce the gap by holding the payment script and checking the visible draft.
 - [x] 6.2 Share validated cart additions across startup and full checkout without bypassing payment or inventory checks.
 - [x] 6.3 Verify cold mobile and desktop checkout, offline reservations, failed reads and release gates.
+
+## 7. Cold payment
+- [x] 7.1 Trace first-load requests and reproduce competition for bandwidth in a browser test.
+- [x] 7.2 Defer optional downloads and reduce transfer bytes while keeping session and checkout safeguards.
+- [x] 7.3 Verify compressed and ordinary delivery, cold payment, offline startup and release gates.
