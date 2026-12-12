@@ -637,7 +637,7 @@ ACT.saleFor=id=>{if(!canOperatePos())return;const c=App.cust(id);ACT.posClear();
 
 const PAYK=()=>Object.keys(App.PAY).concat($("#pay_debt")?["debt"]:[]);
 const tenderAttrs='min="0" max="9999999999.99"';
-const validTender=el=>el.validity.valid&&Math.abs(num(el.value)*100-posCents(el.value))<0.001;
+const validTender=el=>el.validity.valid&&num(el.value)===posCents(el.value)/100;
 function posPayment(totalCents){
   const methods=PAYK(),amount=m=>posCents(App.val("pay_"+m));
   const payments=methods.map(method=>({method,amount:amount(method)/100})).filter(p=>p.amount);
@@ -888,7 +888,7 @@ ACT.cashMoveOk=async(dir,btn)=>{
 };
 function shiftReport(sh,title){
   const t=App.shiftTotals(sh);
-  return [`${title} · смена ${sh.num}`,`Открыта: ${App.dtt(sh.openedAt)} · ${App.nameOf(sh.openedBy)}`,sh.closedAt?`Закрыта: ${App.dtt(sh.closedAt)} · ${App.nameOf(sh.closedBy)}`:"","",
+  return [title,`Открыта: ${App.dtt(sh.openedAt)} · ${App.nameOf(sh.openedBy)}`,sh.closedAt?`Закрыта: ${App.dtt(sh.closedAt)} · ${App.nameOf(sh.closedBy)}`:"","",
     `Чеков продажи: ${t.count}`,`Продажи: ${money(t.sales)}`,`Возвраты: −${money(t.refunds)}`,`Ремонт (оплаты и предоплаты): ${money(t.repairs)}`,...(t.preorders?[`Предоплаты за предзаказы: ${money(t.preorders)}`]:[]),"",
     "По способам оплаты:",...Object.entries(App.PAY).map(([m,l])=>`  ${l}: ${money(t.byPay[m]||0)}`),"",
     `Наличные на начало: ${money(sh.openCash)}`,`Внесения: ${money(t.cashin)}`,`Изъятия: −${money(t.cashout)}`,`Должно быть наличных: ${money(t.expectedCash)}`,
@@ -901,7 +901,7 @@ function shiftHtml(sh){const t=App.shiftTotals(sh),R=(l,v,cls="")=>`<div class="
     <section><h3>Выручка</h3>${R("Продажи · "+App.nw(t.count,"чек","чека","чеков"),money(t.sales))}${t.refunds?R("Возвраты","−"+money(t.refunds),"badc"):""}${t.repairs?R("Ремонт: оплаты и предоплаты",money(t.repairs)):""}${t.preorders?R("Предоплаты за предзаказы",money(t.preorders)):""}</section>
     ${pays.length?`<section><h3>Как платили клиенты</h3>${pays.join("")}</section>`:""}${t.payouts?`<section><h3>Выплаты не из кассы</h3>${R("Выкуп, комиссия и др. безналом",money(t.payouts))}</section>`:""}
     <section><h3>Наличные в кассе</h3>${R("На начало смены",money(sh.openCash))}${t.cashin?R("Внесли",money(t.cashin)):""}${t.cashout?R("Изъяли","−"+money(t.cashout)):""}${R("Должно быть в ящике",money(t.expectedCash),"tot")}
-      ${sh.status==="closed"?R("Пересчитали",money(sh.countedCash))+R("Расхождение",(sh.diff>0?"+":"")+money(sh.diff),Math.abs(num(sh.diff))<1?"okc":"badc"):""}</section>
+      ${sh.status==="closed"?R("Пересчитали",money(sh.countedCash))+R("Расхождение",(sh.diff>0?"+":"")+money(sh.diff),posCents(sh.diff)===0?"okc":"badc"):""}</section>
     ${sh.closeNote?`<p class="muted">Комментарий: ${esc(sh.closeNote)}</p>`:""}</div>`}
 App.shiftModal=(sh,title)=>App.openModal(App.head(esc(title))+shiftHtml(sh)+`<pre id="copytext" hidden>${esc(shiftReport(sh,title)+(sh.closeNote?"\nКомментарий: "+sh.closeNote:""))}</pre>
   <div class="acts"><button class="btn" data-act="printShift" data-id="${esc(sh.id)}">Печать A4</button><button class="btn" data-act="copy">Скопировать текстом</button><button class="btn pri" data-act="close">Готово</button></div>`);
@@ -912,24 +912,33 @@ ACT.closeShift=()=>{
   const sh=App.openShift();if(!sh)return;
   const t=App.shiftTotals(sh);
   App.openModal(App.head("Закрыть смену "+esc(sh.num))+`${shiftHtml(sh)}
-  <div class="form">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","number",String(Math.round(t.expectedCash))))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n">—</b></div>
-  ${App.fld("csNote","Комментарий (обязательно при расхождении)",App.inp("csNote"),"full")}</div>
+  <div class="form">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","number",String(t.expectedCash)))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n">—</b></div>
+  ${App.fld("csNote","Комментарий (обязателен при расхождении от 1 ₽)",App.inp("csNote"),"full")}</div>
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk">Закрыть смену</button></div>`);
-  $("#csCash").addEventListener("input",()=>{const d=num(App.val("csCash"))-t.expectedCash;$("#csDiff").textContent=(d>0?"+":"")+money(d)+(Math.abs(d)<1?" · сходится":d>0?" · излишек":" · недостача");$("#csDiff").className="big-n "+(Math.abs(d)<1?"ok":"bad")});
+  $("#csCash").addEventListener("input",()=>{
+    const field=$("#csCash"),out=$("#csDiff");
+    if(!field.value||field.valueAsNumber<0||!validTender(field)){
+      out.textContent="—";out.className="big-n";return;
+    }
+    const d=posCents(field.value)-posCents(t.expectedCash);
+    out.textContent=(d>0?"+":"")+money(d/100)+(d===0?" · сходится":d>0?" · излишек":" · недостача");
+    out.className="big-n "+(d===0?"ok":"bad");
+  });
 };
 ACT.closeShiftOk=async(_,btn)=>{
   if(App.localPos?.forShift(App.openShift()))return App.toast("Сначала отправьте чеки с этого устройства");
   if(!canOperatePos())return;
   const sh=App.openShift();const t=App.shiftTotals(sh);
   if(App.val("csCash")==="")return App.toast("Пересчитайте наличные и введите сумму");
-  const counted=num(App.val("csCash")),diff=counted-t.expectedCash;
+  const counted=num(App.val("csCash")),diff=(posCents(counted)-posCents(t.expectedCash))/100;
+  if(counted<0||!validTender($("#csCash")))return App.toast("Проверьте сумму наличных");
   if(Math.abs(diff)>=1&&!App.val("csNote"))return App.toast("Опишите причину расхождения");
   if(btn.disabled)return;btn.disabled=true;
   try{await App.api.rpc("close_shift",{p_point:sh.pointId,p_counted:counted,p_note:App.val("csNote")||null},["shifts"]);
     sh.status="closed";
     await App.posCache?.invalidate();
     App.schedule();
-    await App.api.audit("Закрытие смены",sh.num,"наличных "+money(counted)+(Math.abs(diff)>=1?" · расхождение "+money(diff):""));
+    await App.api.audit("Закрытие смены",sh.num,"наличных "+money(counted)+(diff!==0?" · расхождение "+money(diff):""));
     App.closeModal();App.toast("Смена "+sh.num+" закрыта");App.reload(["shifts"]);
   }catch(e){btn.disabled=false;App.toast(e.message)}
 };
@@ -979,7 +988,7 @@ VIEWS.sales={
     }else if(u.salesTab==="shifts"){
       const list=App.sortDesc(S.shifts.filter(s=>inP(s.openedAt,s)),"openedAt");
       body=`<section class="card"><div class="tbl-wrap"><table><thead><tr><th>Смена</th><th>Открыта</th><th>Закрыта</th><th class="n">Продажи</th><th class="n">Наличные ожид.</th><th class="n">Пересчитано</th><th class="n">Расхождение</th></tr></thead><tbody>
-      ${list.map(s=>{const t=App.shiftTotals(s);const exp=s.status==="open"?App.shiftTotals(s).expectedCash:s.expectedCash;return `<tr class="rowlink" data-act="openShift" data-id="${esc(s.id)}"><td><b>${esc(s.num)}</b> ${s.status==="open"?'<span class="pill ok">открыта</span>':""}<span class="sub">${esc(App.pointName(s.pointId))}</span></td><td>${App.dtt(s.openedAt)}<span class="sub">${esc(App.nameOf(s.openedBy))}</span></td><td>${App.dtt(s.closedAt)}<span class="sub">${s.closedBy?esc(App.nameOf(s.closedBy)):""}</span></td><td class="n">${money(t.sales)}</td><td class="n">${money(exp)}</td><td class="n">${s.status==="closed"?money(s.countedCash):"—"}</td><td class="n">${s.status==="closed"?`<span class="pill ${Math.abs(num(s.diff))<1?"ok":"bad"}">${money(s.diff)}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="7" class="empty">Смен нет</td></tr>'}
+      ${list.map(s=>{const t=App.shiftTotals(s);const exp=s.status==="open"?App.shiftTotals(s).expectedCash:s.expectedCash;return `<tr class="rowlink" data-act="openShift" data-id="${esc(s.id)}"><td><b>${esc(s.num)}</b> ${s.status==="open"?'<span class="pill ok">открыта</span>':""}<span class="sub">${esc(App.pointName(s.pointId))}</span></td><td>${App.dtt(s.openedAt)}<span class="sub">${esc(App.nameOf(s.openedBy))}</span></td><td>${App.dtt(s.closedAt)}<span class="sub">${s.closedBy?esc(App.nameOf(s.closedBy)):""}</span></td><td class="n">${money(t.sales)}</td><td class="n">${money(exp)}</td><td class="n">${s.status==="closed"?money(s.countedCash):"—"}</td><td class="n">${s.status==="closed"?`<span class="pill ${posCents(s.diff)===0?"ok":"bad"}">${money(s.diff)}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="7" class="empty">Смен нет</td></tr>'}
       </tbody></table></div></section>`;
     }else{
       const list=App.sortDesc(S.cashops.filter(o=>inP(o.at,o)&&(!q||[o.ref,o.note].join(" ").toLowerCase().includes(q))),"at");
@@ -1015,18 +1024,40 @@ ACT.openSale=id=>{
 ACT.saleReceipt=id=>{const s=App.byId("sales",id);App.textModal("Чек "+s.num,App.saleText(s))};
 
 /* ---------- возврат ---------- */
+// Match create_return: round cumulative kopeks, then subtract adjacent endpoints.
+// BigInt keeps the intermediate product exact even for large discounted receipts.
+function allocatedCents(total,part,whole){
+  if(!whole)return 0;
+  const d=BigInt(whole);
+  return Number((2n*BigInt(total)*BigInt(part)+d)/(2n*d));
+}
+function returnQuote(sale){
+  const net=posCents(sale.total)+posCents(sale.tradeIn?.amount);
+  const items=[...(sale.items||[])].sort((a,b)=>a.line-b.line);
+  const gross=i=>i.qty*posCents(i.price)-posCents(i.disc);
+  const subtotal=items.reduce((v,i)=>v+gross(i),0);
+  const paid=App.grpOf(S.returns,"saleId",sale.id).reduce((v,r)=>v+posCents(r.amount),0);
+  let running=0,assigned=0;
+  const lines=items.map(i=>{
+    running+=gross(i);
+    const end=allocatedCents(net,running,subtotal);
+    const value=end-assigned;
+    assigned=end;
+    const done=App.returnedQty(sale.id,i.productId,i.line);
+    const at=q=>allocatedCents(value,q,i.qty);
+    return {...i,left:i.qty-done,refund:q=>at(done+q)-at(done)};
+  }).filter(i=>i.left>0);
+  return {lines,remaining:Math.max(0,net-paid)};
+}
 ACT.returnDlg=id=>{
   if(!posHistoryReady())return App.toast(posHistoryNotice());
   const s=App.byId("sales",id);if(!s)return;
-  const lines=(s.items||[]).map(i=>Object.assign({},i,{left:num(i.qty)-App.returnedQty(id,i.productId,i.line)})).filter(i=>i.left>0);
+  const {lines,remaining}=returnQuote(s);
   if(!lines.length)return App.toast("По продаже "+s.num+" всё уже возвращено");
-  const sub=num(s.subtotal)||(s.items||[]).reduce((a,i)=>a+i.qty*i.price-num(i.disc),0);
-  const k=sub?(num(s.total)+num(s.tradeIn&&s.tradeIn.amount))/sub:1;
-  const unit=i=>(num(i.price)-num(i.disc)/Math.max(1,num(i.qty)))*k;
   const firstPay=((s.payments||[])[0]||{}).method||"cash";
   App.openModal(App.head("Возврат по продаже "+esc(s.num),lines.length>1?'<button type="button" class="btn sm" data-act="retAllLines">Вернуть весь чек</button>':"")+`
     <div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Куплено</th><th class="n">Вернуть</th><th class="n">Сумма</th></tr></thead><tbody>
-    ${lines.map((i,n)=>`<tr><td><b>${esc(i.name)}</b>${i.serial?`<span class="sub">${esc(i.serial)}</span>`:""}</td><td class="n">${i.left} шт.</td><td class="n"><div class="cl-q" style="justify-content:flex-end"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|-1" aria-label="Меньше">−</button><input type="number" min="0" max="${i.left}" value="${i.left}" id="rq${n}" data-unit="${unit(i)}" aria-label="Количество к возврату" style="width:54px;text-align:center"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|1" aria-label="Больше">+</button></div></td><td class="n"><b id="rs${n}">—</b></td></tr>`).join("")}
+    ${lines.map((i,n)=>`<tr><td><b>${esc(i.name)}</b>${i.serial?`<span class="sub">${esc(i.serial)}</span>`:""}</td><td class="n">${i.left} шт.</td><td class="n"><div class="cl-q" style="justify-content:flex-end"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|-1" aria-label="Меньше">−</button><input type="number" min="0" max="${i.left}" value="${i.left}" id="rq${n}" step="1" inputmode="numeric" aria-label="Количество к возврату" style="width:54px;text-align:center"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|1" aria-label="Больше">+</button></div></td><td class="n"><b id="rs${n}">—</b></td></tr>`).join("")}
     </tbody></table></div>
     <div class="form">
       ${App.fld("rReason","Причина",App.sel("rReason",App.RETURN_REASONS))}
@@ -1036,20 +1067,53 @@ ACT.returnDlg=id=>{
       ${App.fld("rNote","Комментарий",App.inp("rNote","","text","Необязательно"),"full")}
     </div>
     ${s.tradeIn?'<p class="muted">В чеке был trade-in: сумма возврата пересчитана с учётом зачёта, проверьте её.</p>':""}
+    <div id="returnProblem" role="alert" class="badc"></div>
     <div class="acts"><button class="btn" data-act="openSale" data-id="${esc(id)}">Назад к чеку</button><button class="btn pri danger-bg" data-act="returnOk" data-id="${esc(id)}">Оформить возврат</button></div>`,{wide:true});
-  const upd=()=>{let tot=0;lines.forEach((i,n)=>{const q=Math.min(i.left,Math.max(0,num(App.val("rq"+n))));const v=Math.round(q*unit(i));tot+=v;$("#rs"+n).textContent=money(v)});$("#rAmount").value=Math.round(tot)};
-  document.querySelectorAll("#modal [id^=rq]").forEach(el=>el.addEventListener("input",upd));
-  ACT.retStep=arg=>{const [n,d]=String(arg).split("|"),el=document.getElementById("rq"+n),ln=lines[+n];if(!el||!ln)return;el.value=Math.min(ln.left,Math.max(0,Math.round(num(el.value))+ +d));upd()};
-  ACT.retAllLines=()=>{lines.forEach((ln,n)=>{const el=document.getElementById("rq"+n);if(el)el.value=ln.left});upd()};
+  const field=$("#rAmount"),submit=$('#modal [data-act="returnOk"]');
+  let busy=false;
+  function quote(resetAmount){
+    let total=0,error="";
+    const items=[];
+    lines.forEach((line,n)=>{
+      const input=$("#rq"+n),qty=input.valueAsNumber;
+      const valid=Number.isInteger(qty)&&qty>=0&&qty<=line.left;
+      input.setAttribute("aria-invalid",String(!valid));
+      if(!valid)error="Укажите целое количество в пределах остатка по чеку";
+      const cents=valid?line.refund(qty):0;
+      $("#rs"+n).textContent=valid?money(cents/100):"—";
+      if(valid&&qty>0)items.push({sale_item_id:line.line,qty});
+      total+=cents;
+    });
+    const limit=Math.min(total,remaining);
+    if(resetAmount)field.value=error?"":String(limit/100);
+    const value=field.valueAsNumber;
+    if(!error&&!items.length)error="Укажите количество к возврату";
+    if(!error&&(!Number.isFinite(value)||value<0||!validTender(field)||posCents(value)>limit||
+       (field.disabled&&posCents(value)!==limit)))error="Проверьте сумму возврата. Максимум "+money(limit/100);
+    $("#returnProblem").textContent=error||(total>remaining?"Сумма ограничена с учётом предыдущих возвратов":"");
+    submit.disabled=busy||!!error;
+    return error?null:items;
+  }
+  const upd=()=>quote(true);
+  field.addEventListener("input",()=>quote(false));
+  lines.forEach((_,n)=>$("#rq"+n).addEventListener("input",upd));
+  ACT.retStep=arg=>{
+    const [n,d]=String(arg).split("|"),el=$("#rq"+n);
+    if(!el||!lines[n])return;
+    el.value=Math.min(lines[n].left,Math.max(0,(Number.isInteger(el.valueAsNumber)?el.valueAsNumber:0)+Number(d)));
+    upd();
+  };
+  ACT.retAllLines=()=>{lines.forEach((ln,n)=>{$("#rq"+n).value=ln.left});upd()};
   upd();
   ACT.returnOk=async(_,btn)=>{
-    const items=lines.map((i,n)=>({sale_item_id:i.line,qty:Math.min(i.left,Math.max(0,Math.floor(num(App.val("rq"+n)))))})).filter(i=>i.qty>0);
-    if(!items.length)return App.toast("Укажите количество к возврату");
+    if(busy)return;
+    const items=quote(false);
+    if(!items)return;
     const amount=num(App.val("rAmount")),method=App.val("rMethod"),wh=App.val("rWh"),defect=wh==="__defect";
     const sh=App.openShift(s.pointId);
     if(method==="cash"&&!sh)return App.toast("Наличный возврат требует открытой смены на точке продажи");
     if(method==="cash"&&sh&&amount>App.shiftTotals(sh).expectedCash)return App.toast("В кассе недостаточно наличных для возврата");
-    if(btn.disabled)return;btn.disabled=true;btn.textContent="Оформляем…";
+    if(btn.disabled)return;busy=true;btn.disabled=true;btn.textContent="Оформляем…";
     try{
       await App.api.rpc("create_return",{p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
         ["returns","sales","stock","stock_movements","cash_ops","audit_log","units"]);
@@ -1057,7 +1121,7 @@ ACT.returnDlg=id=>{
       App.closeModal();
       App.toast("Возврат оформлен · товар возвращён на склад");
       if(App.byId("sales",s.id))ACT.openSale(s.id);
-    }catch(e){btn.disabled=false;btn.textContent="Оформить возврат";App.toast(e.message)}
+    }catch(e){busy=false;if(btn.isConnected)quote(false);btn.textContent="Оформить возврат";App.toast(e.message)}
   };
 };
 })();

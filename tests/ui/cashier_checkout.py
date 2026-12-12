@@ -439,6 +439,78 @@ def parked_checkout(page):
     no_overflow(page)
 
 
+def refund_checkout(page):
+    page.evaluate("""() => {
+      App.S.sales=[{id:"audit",num:"T1",pointId:"point",whId:"wh",total:200.50,subtotal:200.50,
+        items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:100.25,disc:0}],
+        payments:[{method:"card",amount:200.50}]}];
+      App.S.cashops=["cash","card","card"].map((method,i)=>({
+        shiftId:"shift",ref:i===2?"T2":"T1",type:"sale",amount:i===0?100:100.5,method
+      }));
+      App.ACT.returnDlg("audit");
+    }""")
+    amount=page.locator("#rAmount")
+    qty=page.locator("#rq0")
+    submit=page.locator("[data-act=returnOk]")
+    expect(amount).to_be_disabled()
+    assert amount.input_value() in ("200.5","200.50"),amount.input_value()
+    for bad in ("-1","0","1.5","3",""):
+        qty.fill(bad)
+        expect(submit).to_be_disabled()
+    qty.fill("1")
+    expect(submit).to_be_enabled()
+    expect(amount).to_have_value("100.25")
+    assert page.evaluate("App.shiftTotals({id:'shift'}).count") == 2
+    assert page.evaluate("App.money(100.25).startsWith('100,25')")
+    page.evaluate("""() => {
+      App.me.role="owner";
+      const sale=App.S.sales[0];
+      sale.subtotal=3; sale.total=2;
+      Object.assign(sale.items[0],{qty:3,price:1});
+      App.S.returns=[{saleId:'audit',amount:0.67,items:[{line:1,qty:1}]}];
+      App.ACT.returnDlg("audit");
+    }""")
+    expect(amount).to_have_value("1.33")
+    qty.fill("1")
+    expect(amount).to_have_value("0.66")
+    for bad in ("", "-1", "0.661", "0.660001", "0.67"):
+        amount.fill(bad)
+        expect(submit).to_be_disabled()
+    amount.fill("0.65")
+    expect(submit).to_be_enabled()
+    page.evaluate("""() => {
+        App.S.returns=[{saleId:'audit',amount:1.50,items:[{line:1,qty:2}]}];
+        App.ACT.returnDlg("audit");
+    }""")
+    assert amount.input_value() in ("0.50","0.5")
+    page.evaluate("""() => {
+      App.S.returns=[];
+      const sale=App.S.sales[0];
+      sale.items=[3,1,2].map(line=>({line,qty:1,name:"Товар "+line,price:1,disc:0}));
+      App.ACT.returnDlg("audit");
+    }""")
+    expect(amount).to_have_value("2")
+    qty.fill("0")
+    page.locator("#rq2").fill("0")
+    expect(amount).to_have_value("0.66")
+    page.locator("[data-act=retAllLines]").click()
+    expect(amount).to_have_value("2")
+    page.keyboard.press("Escape")
+    page.evaluate("""() => {
+        App.S.shifts=[{id:"shift",pointId:"point",status:"open",num:"42",openedAt:new Date().toISOString(),openedBy:"seller",openCash:100.25}];
+        App.ACT.closeShift();
+    }""")
+    counted=page.locator("#csCash")
+    expect(counted).to_have_attribute("placeholder","200.25")
+    counted.fill("200.24")
+    expect(page.locator("#csDiff")).to_contain_text("недостача")
+    counted.fill("200.26")
+    expect(page.locator("#csDiff")).to_contain_text("излишек")
+    counted.fill("200.25")
+    expect(page.locator("#csDiff")).to_contain_text("сходится")
+    page.keyboard.press("Escape")
+
+
 def capture_reference(browser, directory):
     path=Path(directory)
     path.mkdir(parents=True,exist_ok=True)
@@ -475,6 +547,9 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + ("/?pilot#pos" if pilot else "/#pos"))
+            if width in (390,1440) and not pilot:
+                refund_checkout(page)
+                page.reload()
             if pilot:
                 pilot_mobile(page)
             elif width <= 960:

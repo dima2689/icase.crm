@@ -27,7 +27,7 @@ const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","С�
 const params=()=>new URLSearchParams(location.search);
 App.posWorkspaceRequested=(includeDefault=false)=>{
   const ws=params().get("ws");
-  return ws==="pos"||(includeDefault&&!ws);
+  return ws==="pos"||((ws==="crm"||!ws)&&location.hash==="#pos")||(includeDefault&&!ws);
 };
 App.workflowPilot=()=>S.points.length>0&&(params().get("pilot")==="1"||params().has("pilot"));
 App.WS=WS;
@@ -50,7 +50,9 @@ App.pickWs=function(preferred){
   if(!App.wsAllowed(w)){try{w=localStorage.getItem(wsKey())}catch(e){}}
   if(!App.wsAllowed(w))w=defaultWs();
   App.ws=w;
-  if(!App.restoredPos)try{localStorage.setItem(wsKey(),w)}catch(e){}
+  // An explicit CRM link can replace a stale preference, never the offline permissions.
+  const remembered=App.restoredPos?(params().get("ws")==="crm"&&location.hash==="#pos"?"crm":null):w;
+  if(remembered)try{localStorage.setItem(wsKey(),remembered)}catch(e){}
   document.documentElement.dataset.ws=w;
   const title=App.WS[w].title;
   document.title="iCase · "+title;
