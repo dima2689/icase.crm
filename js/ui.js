@@ -77,7 +77,7 @@ App.render = function(){
     if(!App.navAllowed(App.ui.view)){App.ui.view=App.wsHome?App.wsHome():"dashboard"}
     drawNav();
   }
-  const waiting=App.ws==="pos"&&App.posStartup==="background"&&App.ui.view!=="pos";
+  const waiting=App.posStartup==="background"&&App.ui.view!=="pos";
   const searchOnly=App.ui.view==="pos"&&(openingSearch||App.posOperationsReady?.()===false);
   const catalogueFailed=App.ui.view==="pos"&&!App.posOpeningLookup&&
     (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());

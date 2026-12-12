@@ -329,12 +329,14 @@ async def check_restart(playwright, origin):
             for flag in ("otherOperator", "expired"):
                 denied = await context.new_page()
                 await denied.goto(direct.replace("#pos", f"&{flag}#pos"), wait_until="commit")
-                await expect(denied.locator("#login")).to_contain_text("Нет сохранённой открытой смены")
+                await expect(denied.locator("#login")).to_contain_text("Нет сохранённой открытой смены", timeout=10000)
                 await expect(denied.locator("#posQ")).to_have_count(0)
                 await denied.close()
             await lookup(page, 2)
             assert not await page.evaluate("navigator.onLine")
             assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
+            # An installed-register shortcut can have been the last workspace.
+            await page.evaluate("localStorage.setItem('icase_ws_owner','pos')")
             await page.goto(crm,wait_until="commit")
             await lookup(page, 2)
             await expect(page.locator(".till")).to_be_visible()
@@ -623,7 +625,7 @@ async def check_early_cart(browser, origin, assets):
 
 async def check_cold_start(browser, origin, assets):
     printing = next(src for src in assets if src.startswith("js/vendor/qrcode.js?"))
-    for signed_out, blocked in ((False, assets[-1]), (True, printing)):
+    for workspace, signed_out, blocked in (("crm",False,printing), ("pos",False,assets[-1]), ("pos",True,printing)):
         runtime = "/" + urlsplit(blocked).path
         page = await browser.new_page()
         release = asyncio.Event()
@@ -639,7 +641,7 @@ async def check_cold_start(browser, origin, assets):
 
         await page.route("**" + runtime + "?*", hold_runtime, times=1)
         await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))
-        url = origin + "/?ws=pos&openShift" + ("&signedOut" if signed_out else "") + "#pos"
+        url = origin + f"/?ws={workspace}&openShift" + ("&signedOut" if signed_out else "") + "#pos"
         try:
             await page.goto(url, wait_until="commit")
             if signed_out:

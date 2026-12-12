@@ -374,6 +374,9 @@ App.auth = {
   async signOutAll(){await App.posCache?.forget();await sb.auth.signOut({scope:"global"});location.reload()},
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
+function openingRegister(){
+  return (App.ws==="pos"&&openingPos())||(App.ws==="crm"&&location.hash==="#pos"&&App.can("sale"));
+}
 async function requestPosRead(name,args,signal){
   if(signal?.aborted)return {cancelled:true};
   const controller=new AbortController();
@@ -440,7 +443,7 @@ async function readStartupData(subscribeOnce,startupPoints){
     App.pickWs();
   }
   const cols=Object.keys(L).filter(k=>k!=="points");
-  if(App.ws!=="pos"||!openingPos()){
+  if(!openingRegister()){
     await Promise.all([App.reload(cols,{render:false}),App.loadApplication?.()]);
     return [];
   }
@@ -647,7 +650,7 @@ App.enter = async function(user){
   if(recovering)return;
   await App.localPos?.start();
   if(recovering)return;
-  const deferApplication=mayOpenRegister&&App.ws==="pos";
+  const deferApplication=mayOpenRegister&&openingRegister();
   App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");
   subscribeOnce();App.route();App.posCache?.start();App.localPos?.resume();
@@ -671,7 +674,7 @@ App.enter = async function(user){
       reportLoadFailures();
     }
     App.posStartup=null;
-    if(App.ws==="pos")App.schedule();
+    if(App.ws==="pos"||deferApplication)App.schedule();
     for(const result of results)if(result.status==="rejected")console.warn("pos background",result.reason);
   }
   if(!failedLoads.has("tasks")&&!failedLoads.has("waitlist"))App.autoTasks?.();

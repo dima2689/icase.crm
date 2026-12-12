@@ -59,8 +59,8 @@ App.me = {id:null, role:null, pointId:null, name:"", email:""};
 const $ = App.$ = s=>document.querySelector(s);
 const esc = App.esc = v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=Number(String(v==null?"":v).replace(/\s/g,"").replace(",","."));return isFinite(n)?n:0};
-const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:0});
-const money = App.money = n=>_nf.format(Math.round(num(n))||0)+" ₽";
+const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:2});
+const money = App.money = n=>_nf.format(num(n)||0)+" ₽";
 App.uid = p=>p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 App.uuid = ()=>typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(+c^(typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(1))[0]:Math.random()*256)&15>>(+c/4)).toString(16));
 App.nowISO = ()=>new Date().toISOString();
@@ -175,12 +175,16 @@ App.shiftTotals = function(sh){
   const ops=S.cashops.filter(o=>o.shiftId===sh.id);
   const t={ops,byMethod:{},byPay:{},sales:0,refunds:0,repairs:0,cashin:0,cashout:0,payouts:0,count:0};
   Object.keys(App.PAY).forEach(m=>{t.byMethod[m]=0;t.byPay[m]=0});
-  ops.forEach(o=>{const a=num(o.amount);t.byMethod[o.method]=(t.byMethod[o.method]||0)+a;
+  const receipts=new Set();
+  ops.forEach(o=>{const a=Math.round(num(o.amount)*100);t.byMethod[o.method]=(t.byMethod[o.method]||0)+a;
     if(["sale","refund","repair","prepay"].includes(o.type))t.byPay[o.method]=(t.byPay[o.method]||0)+a;
     if((o.type==="cashin"||o.type==="cashout")&&o.method&&o.method!=="cash"){t.payouts+=-a;return}
-    if(o.type==="sale"){t.sales+=a;t.count++}else if(o.type==="refund")t.refunds+=-a;else if(o.type==="prepay"&&/^ПЗ-/.test(o.ref))t.preorders=(t.preorders||0)+a;else if(o.type==="repair"||o.type==="prepay")t.repairs+=a;
+    if(o.type==="sale"){t.sales+=a;receipts.add(o.ref||o.id||o)}else if(o.type==="refund")t.refunds+=-a;else if(o.type==="prepay"&&/^ПЗ-/.test(o.ref))t.preorders=(t.preorders||0)+a;else if(o.type==="repair"||o.type==="prepay")t.repairs+=a;
     else if(o.type==="cashin")t.cashin+=a;else if(o.type==="cashout")t.cashout+=-a});
-  t.expectedCash=num(sh.openCash)+num(t.byMethod.cash);
+  t.count=receipts.size;
+  t.expectedCash=Math.round(num(sh.openCash)*100)+(t.byMethod.cash||0);
+  for(const key of ["sales","refunds","repairs","cashin","cashout","payouts","preorders","expectedCash"])if(key in t)t[key]/=100;
+  for(const group of [t.byMethod,t.byPay])for(const key of Object.keys(group))group[key]/=100;
   return t;
 };
 

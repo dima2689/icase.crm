@@ -116,6 +116,52 @@ begin
   end if;
 end $$;
 
+-- Return amounts must match the discounted entitlement down to one kopek.
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sale uuid; line_id bigint; item jsonb; bad jsonb; paid numeric;
+begin
+  sale:=create_pos_sale(pt,jsonb_build_object('p_wh',wh,
+      'p_items','[{"name":"Кабель","price":100.25,"qty":2}]'::jsonb,
+      'p_payments','[{"method":"card","amount":200.50}]'::jsonb));
+  select id into line_id from sale_items where sale_id=sale;
+  item:=jsonb_build_object('sale_item_id',line_id,'qty',1);
+  foreach paid in array array[100.26,100.251,-1] loop
+    begin
+      perform create_return(sale,jsonb_build_array(item),paid,'card','Проверка');
+      raise exception 'Неверная сумма принята %',paid;
+    exception when check_violation then null;
+    end;
+  end loop;
+  foreach bad in array array[jsonb_build_array(item,item),jsonb_build_array(item||'{"qty":1.5}'),
+        jsonb_build_array(item||'{"qty":0}'),jsonb_build_array(item||'{"qty":-1}')] loop
+    begin
+      perform create_return(sale,bad,0,'card','Проверка');
+      raise exception 'Неверная строка принята %',bad;
+    exception when check_violation then null;
+    end;
+  end loop;
+  perform create_return(sale,jsonb_build_array(item),100.25,'card','Частичный');
+  perform create_return(sale,jsonb_build_array(item),100.25,'card','Остаток');
+  assert (select sum(amount)=200.50 from returns where sale_id=sale);
+  sale:=create_pos_sale(pt,jsonb_build_object('p_wh',wh,'p_discount',1,
+      'p_items','[{"name":"Кабель","price":1,"qty":3}]'::jsonb,
+      'p_payments','[{"method":"card","amount":2}]'::jsonb));
+  select id into line_id from sale_items where sale_id=sale;
+  item:=jsonb_build_array(jsonb_build_object('sale_item_id',line_id,'qty',1));
+  perform create_return(sale,item,0.67,'card','Первый');
+  begin
+    perform create_return(sale,item,0.67,'card','Неверный');
+    raise exception 'Лишняя копейка';
+  exception when check_violation then null;
+  end;
+  perform create_return(sale,item,0.66,'card','Второй');
+  perform create_return(sale,item,0.67,'card','Последний');
+  assert (select sum(amount)=2 from returns where sale_id=sale);
+end $$;
+
 select set_config('request.jwt.claim.sub', 'b1070000-0000-4000-8000-000000000002', true);
 do $$
 begin
@@ -126,6 +172,49 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+end $$;
+
+-- A seller can settle the exact split of a receipt, in any line order.
+reset role;
+update staff set point_id='b1070000-0000-4000-8000-000000000010'
+  where id='b1070000-0000-4000-8000-000000000002';
+set local role authenticated;
+do $$
+declare
+  sale uuid; lines bigint[]; item jsonb;
+begin
+  sale:=create_pos_sale('b1070000-0000-4000-8000-000000000010',
+    '{"p_wh":"b1070000-0000-4000-8000-000000000020","p_discount":1,
+      "p_items":[{"name":"A","price":1,"qty":1},{"name":"B","price":1,"qty":1},{"name":"C","price":1,"qty":1}],
+      "p_payments":[{"method":"card","amount":2}]}');
+  select array_agg(id order by id) into lines from sale_items where sale_id=sale;
+  item:=jsonb_build_array(jsonb_build_object('sale_item_id',lines[2],'qty',1));
+  begin
+    perform create_return(sale,item,0.65,'card','Попытка изменить сумму');
+    raise exception 'Продавец уменьшил возврат';
+  exception when check_violation then null;
+  end;
+  perform create_return(sale,item,0.66,'card','Средняя строка');
+  perform create_return(sale,jsonb_build_array(jsonb_build_object('sale_item_id',lines[3],'qty',1),
+    jsonb_build_object('sale_item_id',lines[1],'qty',1)),1.34,'card','Крайние строки');
+  assert (select sum(amount)=2 from returns where sale_id=sale);
+end $$;
+
+-- Missing point assignment must not authorize returns.
+select set_config('test.returns_sale',create_pos_sale('b1070000-0000-4000-8000-000000000010',
+  '{"p_wh":"b1070000-0000-4000-8000-000000000020",
+    "p_items":[{"name":"Товар","price":1,"qty":1}],"p_payments":[{"method":"card","amount":1}]}')::text,true);
+select set_config('test.returns_line',id::text,true) from sale_items where sale_id=current_setting('test.returns_sale')::uuid;
+reset role;
+update staff set point_id=null where id='b1070000-0000-4000-8000-000000000002';
+set local role authenticated;
+do $$
+begin
+  perform create_return(current_setting('test.returns_sale')::uuid,
+    jsonb_build_array(jsonb_build_object('sale_item_id',current_setting('test.returns_line')::bigint,'qty',1)),
+    1,'card','Без точки');
+  raise exception 'Требуется назначенная точка';
+exception when insufficient_privilege then null;
 end $$;
 
 rollback;
