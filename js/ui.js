@@ -161,6 +161,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   const m=$("#modal"),scrim=$("#scrim");
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
+  m.scrollTop=0;
   $(".app").inert=true;document.body.classList.add("modal-open");
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));
@@ -177,11 +178,11 @@ App.closeModal = ()=>{
 App.redrawModal = function(html,after){
   const m=$("#modal"),keep={};
   m.querySelectorAll("input,select,textarea").forEach(el=>{if(el.id&&el.dataset.live!=="1")keep[el.id]=el.type==="checkbox"?el.checked:el.value});
-  const f=document.activeElement&&document.activeElement.id,sc=m.parentElement.scrollTop;
+  const f=document.activeElement&&document.activeElement.id,sc=m.scrollTop;
   m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);
   Object.keys(keep).forEach(k=>{const el=document.getElementById(k);if(el&&el.dataset.live!=="1"){if(el.type==="checkbox")el.checked=keep[k];else el.value=keep[k]}});
   if(f){const el=document.getElementById(f);if(el)el.focus()}
-  m.parentElement.scrollTop=sc;if(after)after();
+  m.scrollTop=sc;if(after)after();
 };
 App.head = (t,extra="")=>`<div class="m-h"><h2>${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
 /* линейные иконки: один набор, одна толщина линии; цвет — от текста */
@@ -223,6 +224,25 @@ App.textModal = function(title,text,hint,pr){
 };
 App.ACT.copy = async ()=>{const t=$("#copytext").textContent;try{await navigator.clipboard.writeText(t);App.toast("Скопировано")}catch(e){const r=document.createRange();r.selectNodeContents($("#copytext"));const s=getSelection();s.removeAllRanges();s.addRange(r);App.toast("Текст выделен: нажмите Ctrl+C")}};
 App.ACT.close = App.closeModal;
+// Mobile keyboards can shrink the visual viewport without changing 100dvh.
+if(window.visualViewport){
+  const viewport=window.visualViewport;
+  function resizeDialog(){
+    const scrim=$("#scrim"),scaled=viewport.scale!==1;
+    scrim.style.setProperty("--dialog-height",scaled?"100dvh":viewport.height+"px");
+    scrim.classList.toggle("short-dialog",!scaled&&viewport.height<=510);
+    scrim.style.setProperty("--dialog-top",scaled?"0px":viewport.offsetTop+"px");
+    const field=document.activeElement;
+    if(!scaled&&!scrim.hidden&&scrim.contains(field)&&field.matches("input,textarea,select")){
+      requestAnimationFrame(()=>{
+        if(document.activeElement===field)field.scrollIntoView({block:"nearest",inline:"nearest"});
+      });
+    }
+  }
+  viewport.addEventListener("resize",resizeDialog);
+  viewport.addEventListener("scroll",resizeDialog);
+  resizeDialog();
+}
 App.ACT.nav = v=>{location.hash=v};
 /* боковое меню: на телефоне — выдвижной drawer с затемнением, на ПК — автоскрытие и появление при наведении мыши */
 const isDesktopRail=()=>matchMedia("(min-width:761px)").matches;
@@ -676,8 +696,29 @@ function decorateCatSelect(sel){
   if(sel.dataset.cpick||sel.disabled)return;sel.dataset.cpick="1";
   const box=document.createElement("div");box.className="cpick";
   box.innerHTML='<input type="search" class="cpick-q" placeholder="Найти категорию — начните вводить" autocomplete="off" aria-label="Найти категорию"><div class="cpick-list" role="listbox" hidden></div>';
-  sel.parentNode.insertBefore(box,sel);
+  const search=document.createElement("button");
+  search.type="button";search.className="btn cat-search";search.dataset.categorySearch=sel.id;
+  search.setAttribute("aria-label","Найти категорию");
+  search.setAttribute("aria-expanded","false");
+  search.innerHTML='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
+  const row=document.createElement("div");
+  row.className="cat-choice";
+  const display=document.createElement("span"),value=document.createElement("span");
+  display.className="cat-display";value.setAttribute("aria-hidden","true");
+  const sync=()=>{value.textContent=sel.selectedOptions[0]?.textContent.trim()||"Без категории"};
+  sel.before(row);row.append(display,search);display.append(sel,value);row.after(box);box.hidden=true;
+  sync();sel.addEventListener("change",sync);
+  new MutationObserver(sync).observe(sel,{childList:true,subtree:true});
   const q=box.querySelector(".cpick-q"),list=box.querySelector(".cpick-list");
+  q.placeholder="Поиск по категориям";
+  const close=()=>{
+    q.value="";box.hidden=list.hidden=true;search.setAttribute("aria-expanded","false");
+  };
+  search.onclick=()=>{
+    if(!box.hidden){close();return}
+    box.hidden=false;search.setAttribute("aria-expanded","true");q.focus();
+  };
+  sel.addEventListener("change",close);
   const opts=()=>[...sel.options].filter(o=>o.value&&o.value.length>8&&App.cat(o.value));
   const draw=(showAll=false)=>{const v=q.value.trim().toLowerCase();
     const words=v?v.split(/\s+/):[];
@@ -685,14 +726,13 @@ function decorateCatSelect(sel){
     if(!hit.length&&!v){list.hidden=true;return}
     list.innerHTML=hit.map(o=>{const a=App.catAnc(o.value);return `<button type="button" role="option" data-v="${esc(o.value)}"><b>${esc(a[a.length-1].name)}</b><small>${esc(a.slice(0,-1).map(x=>x.name).join(" / "))}</small></button>`}).join("")||'<div class="muted">Не найдено</div>';
     list.hidden=false};
-  const pick=v=>{sel.value=v;sel.dispatchEvent(new Event("change",{bubbles:true}));sel.dispatchEvent(new Event("input",{bubbles:true}));q.value="";list.hidden=true;q.placeholder="Выбрано: "+App.catPath(v)};
+  const pick=v=>{sel.value=v;sel.dispatchEvent(new Event("change",{bubbles:true}));sel.dispatchEvent(new Event("input",{bubbles:true}));close();search.focus({preventScroll:true})};
   q.addEventListener("focus",()=>{if(!q.value.trim())draw(true)});
   q.addEventListener("input",()=>draw(false));
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();q.value="";list.hidden=true}});
+  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();close();search.focus()}});
   list.addEventListener("mousedown",e=>{if(e.target.closest("button[data-v]"))e.preventDefault()});
   list.addEventListener("click",e=>{const b=e.target.closest("button[data-v]");if(b){e.preventDefault();pick(b.dataset.v)}});
-  if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)+" — введите, чтобы найти другую";
-  sel.addEventListener("change",()=>{if(sel.value&&App.cat(sel.value))q.placeholder="Выбрано: "+App.catPath(sel.value)})}
+}
 let catPend=0;const scanCats=()=>{catPend=0;CAT_PICK_IDS.forEach(id=>{const s=document.getElementById(id);if(s&&s.tagName==="SELECT"&&s.options.length>8)decorateCatSelect(s)})};
 new MutationObserver(()=>{if(!catPend)catPend=requestAnimationFrame(scanCats)}).observe(document.documentElement,{childList:true,subtree:true});
 })();

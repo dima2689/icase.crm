@@ -67,7 +67,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
     const units=service?[]:stockUnits(p,wh);
     const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
-    const meta=service?"Услуга":`${icon("box")} ${available} шт.${p.sku&&mode!=="grid"?" · "+esc(p.sku):""}`;
+    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available} шт.</span>${p.sku&&mode!=="grid"?`<span class="t-code" title="Артикул ${esc(p.sku)}">${esc(p.sku)}</span>`:""}`;
     return `<div class="t-item"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
       ${badge(p.name)}<span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button>
       ${ib("tStar","favorites",favorite?"Убрать из избранного":"В избранное",id,`aria-pressed="${favorite}"`)}</div>`;
@@ -118,7 +118,7 @@ function render(c){
   const {sh,wh,point,nPos,t,history}=c;
   if(previous!==point.id){previous=point.id;folder=section="";scroll=page=0}
   const screen=App.ui.posStep==="cart"||App.ui.posStep==="pay"?"cart":"catalog";
-  const search=App.posSearchField().replace("Товар / код","Товар, артикул, штрихкод или IMEI");
+  const search=App.posSearchField().replace("Товар / код","Товар, код или IMEI");
   return `<div class="till" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
       <header class="t-bar"><strong>Каталог</strong>
@@ -284,19 +284,23 @@ ACT.tShift=()=>{
 ACT.tMenu=()=>{
   const online=!App.restoredPos;
   const today=online&&App.posSalesReady?.()&&App.posToday(App.point()?.id);
+  const option=(act,label,key,id="")=>row(act,`<span class="t-option-icon">${App.ico(key)}</span><span>${label}</span>`,id);
   App.openModal(App.head("Операции кассы")+`<nav class="t-menu">
-    <div><strong>${esc(App.point()?.name)}</strong><small>${esc(App.whName(App.posWarehouse()))}</small>
-      ${today?`<span>Выручка за сегодня · <b>${sum(today.total)}</b></span>`:""}</div>
-    ${online&&App.can("shift")?row("tShift","Смена"):""}
-    ${online?row("posSalesDlg","История и возвраты"):""}
-    ${row("tHeld","Отложенные чеки · "+context.parkedCount)}
-    ${row("tSync","Синхронизация")}
-    ${online?row("tSection","Trade-in","trade")+row("posQuote","Узнать цену"):""}
-    ${online&&App.can("repair")&&ACT.newRepair?row("newRepair","Принять ремонт"):""}
-    ${online&&App.can("sale")&&ACT.pzNew?row("pzNew","Создать предзаказ"):""}
-    ${online&&App.can("settings")?row("posWhDlg","Склад кассы"):""}
-    ${online&&ACT.helpGo?row("tHelp","Как работать"):""}
-    ${App.restoredPos?row("logout","Выйти"):""}
+    <div class="t-location"><span>Точка продаж</span><strong>${esc(App.point()?.name||"Не выбрана")}</strong>
+      <span>Склад</span><strong>${esc(App.whName(App.posWarehouse())||"Не выбран")}</strong>
+      ${today?`<span>Выручка сегодня</span><b>${sum(today.total)}</b>`:""}</div>
+    <h3>Смена и чеки</h3>
+    ${online&&App.can("shift")?option("tShift","Смена","clock"):""}
+    ${online?option("posSalesDlg","История и возвраты","receipt"):""}
+    ${option("tHeld","Отложенные чеки · "+context.parkedCount,"cart")}
+    ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}
+    ${online&&App.can("repair")&&ACT.newRepair?option("newRepair","Принять ремонт","pencil"):""}
+    ${online&&App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
+    <h3>Управление кассой</h3>
+    ${option("tSync","Синхронизация","swap")}
+    ${online&&App.can("settings")?option("posWhDlg","Склад кассы","bank"):""}
+    ${online&&ACT.helpGo?option("tHelp","Как работать","menu"):""}
+    ${App.restoredPos?option("logout","Выйти","x"):""}
     </nav>`);
 };
 ACT.tHelp=()=>{App.closeModal();ACT.helpGo("pos")};
