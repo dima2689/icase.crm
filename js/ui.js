@@ -84,6 +84,7 @@ App.render = function(){
     (App.posCatalogueReady?.()===false||searchOnly&&!App.posWarehouse());
   const V=waiting||catalogueFailed?null:searchOnly?App.posSearchView:App.VIEWS[App.ui.view];
   $("#title").textContent=searchOnly?"Касса":App.TITLES[App.ui.view]||"";
+  App.repairInbox?.render();
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   if(App.ui.view!=="pos")$("#main").classList.remove("t-expanded");

@@ -2,6 +2,86 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def check_mentions(page,role):
+    page.wait_for_selector('.rd-home')
+    assert page.locator('#rdBell').is_visible()
+    page.evaluate('App.repairInbox.refresh()')
+    page.evaluate("""()=>{
+      const {S,me}=App;
+      window.oldRpc=App.sb.rpc;
+      window.beforeMentionReload=App.reload;
+      App.reload=async(...args)=>{
+        const result=await beforeMentionReload(...args);
+        if(args[0].includes('repairs'))S.repairs[0].history.push({id:79,note:'Проверьте <экран>',by:'tech',at:new Date().toISOString()});
+        return result;
+      };
+      window.inboxRead=false;
+      window.mentionCalls=[];
+      S.staff.push({id:'tech',fullName:'Аня Тест',active:true,role:'master',pointId:S.repairs[0].pointId},
+                   {id:'foreign',fullName:'Другая точка',active:true,role:'seller',pointId:'elsewhere'});
+      App.sb.rpc=(fn,args)=>{
+        if(fn==='repair_mention_add'){
+          mentionCalls.push(args);
+          return Promise.resolve({data:null});
+        }
+        if(fn==='repair_mention_list')return Promise.resolve({data:[{
+          id:'notice',history_id:'79',recipient_id:me.id,repair_id:'repair',num:'Р-1',author:'Иван',
+          excerpt:'Проверьте <экран>',created_at:new Date().toISOString(),
+          read_at:inboxRead?new Date().toISOString():null,unread:inboxRead?0:1
+        }]});
+        if(fn==='repair_mention_read'){
+          inboxRead=args.p_id==='notice'&&S.repairs[0].history.some(h=>h.id===79);
+          return Promise.resolve({data:inboxRead?'repair':null});
+        }
+        return oldRpc.call(App.sb,fn,args);
+      };
+      window.dispatchEvent(new Event('focus'));
+    }""")
+    try:
+        page.wait_for_function("document.querySelector('#rdBell b')?.textContent==='1'")
+        if role=='owner':
+            page.evaluate("App.changeWorkspace('crm','dashboard')")
+            page.wait_for_function("App.ws==='crm'")
+        if role=='seller':
+            page.locator('#toast [data-act=rdMentionOpen]').click()
+        else:
+            page.evaluate('''()=>{
+              window.beforeList=App.sb.rpc;
+              App.sb.rpc=(fn,args)=>fn==='repair_mention_list'?new Promise(resolve=>window.allowList=()=>resolve(beforeList(fn,args))):beforeList(fn,args);
+            }''')
+            page.locator('#rdBell').click()
+            assert 'Проверьте' not in page.locator('.rd-inbox').inner_text()
+            page.evaluate("()=>{App.sb.rpc=beforeList;allowList()}")
+            note=page.locator('.rd-inbox [data-act=rdMentionOpen]')
+            assert 'Проверьте <экран>' in note.inner_text()
+            assert note.evaluate('n=>n.scrollWidth<=n.clientWidth+1')
+            note.click()
+        page.wait_for_selector('#reDiag')
+        assert page.evaluate("inboxRead && App.ws==='service' && App.ui.view==='repairs'")
+        assert page.locator('#rdBell b').is_hidden()
+        page.locator('[data-act=rdComments]').click()
+        assert not page.locator('#rdTag option[value="foreign"]').count()
+        page.locator('#rdTag').select_option('tech')
+        assert page.locator('#rdNote').input_value().strip()=='@Аня Тест'
+        page.locator('#rdNote').fill('Имя удалено')
+        assert not page.locator('#rdRecipients').is_visible()
+        page.locator('#rdNote').fill('@Аня Тест, проверьте @Аня Тест')
+        page.locator('#rdPrivate').check()
+        assert not page.locator('#rdRecipients').is_visible()
+        page.locator('#rdSend').click()
+        page.wait_for_function("!document.querySelector('#rdNote').value && !document.querySelector('#rdNote').readOnly")
+        assert page.evaluate("!mentionCalls.length")
+        page.locator('#rdPrivate').uncheck()
+        page.locator('#rdNote').fill('@Аня Тест, проверьте @Аня Тест')
+        page.locator('#rdSend').click()
+        page.wait_for_function("mentionCalls.length===1 && !document.querySelector('#rdNote').readOnly")
+        assert page.evaluate('mentionCalls[0].p_recipients')==['tech']
+        page.keyboard.press('Escape')
+        page.keyboard.press('Escape')
+    finally:
+        page.evaluate("()=>{App.reload=beforeMentionReload;App.sb.rpc=oldRpc;App.S.staff=App.S.staff.filter(s=>!['tech','foreign'].includes(s.id))}")
+
+
 def check_desk(page,role):
     def fits(selector):
         assert page.locator(selector).first.evaluate('n=>n.scrollWidth<=n.clientWidth+2'),selector
@@ -74,6 +154,7 @@ def check_desk(page,role):
 
 def exercise(page, width, role):
     page.wait_for_selector('.rd-home')
+    check_mentions(page,role)
     check_desk(page,role)
     assert page.evaluate("App.ws==='service' && App.ui.view==='repairs'")
     assert page.locator('[data-act=newRepair]').count()

@@ -347,13 +347,17 @@ function subscribe(){
     banner.append(button);refreshButton=button;
   }
   current.on("postgres_changes",{event:"*",schema:"public"},p=>{
-    const cols=T[p.table];if(channel===current&&cols)queueReload(cols);
+    if(channel!==current)return;
+    if(p.table==="repair_history")App.repairInbox?.refresh();
+    if(p.table==="staff"||p.table==="repairs"&&p.old?.point_id!==p.new?.point_id)App.repairInbox?.recheck();
+    const cols=T[p.table];if(cols)queueReload(cols);
   }).subscribe(status=>{
     if(channel!==current)return;
     if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){
       interrupted=true;showSyncWarning();
     }else if(status==="SUBSCRIBED"&&interrupted){
       interrupted=false;
+      App.repairInbox?.recheck();
       if(refreshButton&&banner.contains(refreshButton))App.banner("");
       refreshButton=null;
       // Realtime resumes with new events. Reread records changed during the gap.
@@ -680,6 +684,7 @@ App.enter = async function(user){
       reportLoadFailures();
     }
     App.posStartup=null;
+    App.repairInbox?.render();
     if(App.ws==="pos"||deferApplication)App.schedule();
     for(const result of results)if(result.status==="rejected")console.warn("pos background",result.reason);
   }
