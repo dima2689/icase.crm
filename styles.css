@@ -3713,7 +3713,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .app #main.t-expanded:has(.till){padding-bottom:max(12px,env(safe-area-inset-bottom))!important}
 .t-expand svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none}
 .till,.t-dialog,.t-menu{color:var(--ink);font-variant-numeric:tabular-nums}
-.till{display:grid;grid-template-columns:minmax(320px,1.15fr) minmax(350px,1fr);min-height:0;flex:1;gap:16px;font-size:15px}
+.till{display:grid;grid-template-columns:minmax(320px,1.15fr) minmax(350px,1fr);min-height:0;flex:1;gap:12px;font-size:13px}
 .till>section{display:flex;min-height:0;flex-direction:column;min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 3px rgba(15,23,42,.05)}
 .till #pos-panel-pay>.hint{margin:10px 14px}
 .till .clist .cline{flex-shrink:0}
@@ -3721,17 +3721,17 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 @media(max-width:760px){
   .app #main:has(.till){padding:calc(6px + env(safe-area-inset-top)) 10px calc(76px + env(safe-area-inset-bottom))!important}
   #main:has(.till)>.top{margin:0 0 8px!important;padding:0;gap:6px!important}
-  #main:has(.till) #title{font-size:19px!important}
-  #main:has(.till) #top-acts .btn{padding:8px 10px!important;font-size:14px!important}
+  #main:has(.till) #title{font-size:17px!important}
+  #main:has(.till) #top-acts .btn{padding:6px 9px!important;font-size:13px!important}
 }
 :where(.till) button:where(:not(.btn)),.t-row{background:none;border:0;border-radius:0;color:inherit;cursor:pointer;display:flex;align-items:center;gap:10px;font:inherit;text-align:left;min-width:0}
 .till button:disabled{opacity:.55;cursor:default}
 .till button:hover:not(:disabled),.t-dialog .t-row:hover{background-color:var(--pri-soft)}
 .till button:focus-visible,.t-menu :focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
-:is(.till,.t-dialog,.t-menu) svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;flex:none}
+:is(.till,.t-dialog,.t-menu) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;flex:none}
 .till .t-bar,.t-path,.t-pages,.t-filter{display:flex;align-items:center;gap:4px;flex:none}
-.till .t-bar{height:50px;padding:0 10px 0 15px;border-bottom:1px solid var(--line)}
-.t-bar>strong{flex:1;font-size:17px;letter-spacing:-.4px}
+.till .t-bar{height:44px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
+.t-bar>strong{flex:1;font-size:15px;letter-spacing:-.4px}
 .till .t-icon{width:42px;height:42px;justify-content:center;flex:none;position:relative;border-radius:var(--r-control);padding:0}
 .till .t-icon[aria-pressed=true]{color:var(--pri);background:var(--pri-soft)}
 .till .t-state{font-size:13px;color:var(--muted);padding:8px;gap:6px;border-radius:var(--r-control)}
@@ -3748,13 +3748,13 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-results,.till .clist{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .t-results{padding:0 12px 12px}
 .till .t-folder,.t-item,.till .clist .cline{width:100%;border-bottom:1px solid var(--line)}
-.till .t-folder{min-height:58px;padding:8px 12px}
+.till .t-folder{min-height:46px;padding:6px 10px}
 .t-folder svg:first-child{color:var(--pri)}
 .t-folder svg:last-child,.t-row svg:last-child{margin-left:auto;width:16px;opacity:.6}
 .t-item{position:relative}
-.till .t-product{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:5px 10px;width:100%;min-height:64px;padding:10px 40px 10px 6px}
+.till .t-product{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:5px 10px;width:100%;min-height:50px;padding:6px 40px 6px 4px}
 .t-name{overflow-wrap:anywhere;line-height:1.3}
-.t-badge{display:grid;place-items:center;flex:none;grid-row:1/3;width:38px;height:38px;border-radius:50%;font-size:14px;background:var(--pri-soft);color:var(--pri);font-weight:600}
+.t-badge{display:grid;place-items:center;flex:none;grid-row:1/3;width:32px;height:32px;border-radius:50%;font-size:12px;background:var(--pri-soft);color:var(--pri);font-weight:600}
 .t-product b{grid-column:3;grid-row:1/3;white-space:nowrap;font-size:14px}
 .t-product small,.till .clist small,.t-status,.t-empty,.t-sums small{color:var(--muted)}
 .t-product small{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere;font-size:12px}
@@ -3762,13 +3762,13 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-item .t-icon{position:absolute;top:calc(50% - 19px);right:0;color:#83919e;width:38px;height:38px}
 .t-item .t-icon[aria-pressed=true]{background:none;color:#db9100}
 .t-item .t-icon[aria-pressed=true] svg{fill:#ffc342}
-.t-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(120px,auto);align-content:start;gap:6px;padding:8px}
-.t-grid .t-item,.t-grid .t-folder{border:1px solid var(--line);border-radius:var(--r-control);overflow:hidden;min-height:120px}
-.t-grid .t-folder{align-items:flex-start;padding:10px 7px;font-size:14px;overflow-wrap:anywhere}
+.t-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(104px,auto);align-content:start;gap:6px;padding:8px}
+.t-grid .t-item,.t-grid .t-folder{border:1px solid var(--line);border-radius:var(--r-control);overflow:hidden;min-height:104px}
+.t-grid .t-folder{align-items:flex-start;padding:8px 6px;font-size:13px;overflow-wrap:anywhere}
 .t-grid .t-folder b{font-weight:500}
 .t-grid .t-folder{flex-direction:column;justify-content:space-between;background:var(--pri-soft)}
 .t-grid .t-folder svg:last-child,.t-grid .t-badge{display:none}
-.t-grid .t-product{padding:9px 7px;display:flex;flex-direction:column;align-items:start;gap:7px;height:100%;font-size:14px}
+.t-grid .t-product{padding:9px 7px;display:flex;flex-direction:column;align-items:start;gap:5px;height:100%;font-size:13px}
 .t-grid .t-name{padding-right:18px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .t-grid .t-icon{top:0;width:30px;height:34px;align-items:flex-start;padding-top:7px}
 .t-grid .t-icon svg{width:17px;height:17px}
@@ -3781,29 +3781,30 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-dialog [data-act=pinSetup]{min-height:44px;color:var(--pri)}
 .t-status .register-access button{color:var(--pri);font-size:13px}
 .till .clist{gap:0;margin:0}
-.till .clist .cline{display:flex;flex-direction:row;align-items:center;gap:14px;border:0;border-bottom:1px solid var(--line);margin:0;border-radius:0;padding:16px}
+.till .clist .cline{display:flex;flex-direction:row;align-items:center;gap:10px;border:0;border-bottom:1px solid var(--line);margin:0;border-radius:0;padding:10px 12px}
 .till .clist .cline>svg{color:#70808c;width:16px}
 .t-caption{flex:1;display:grid;gap:4px;overflow-wrap:anywhere;min-width:0}
 .t-caption b{font-weight:500}
+.t-caption small{font-size:12px}
 .t-index{color:#718395;font-size:13px}
 .t-blank{display:flex;height:100%;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:8px;padding:16px;color:#667788}
-.t-blank svg{width:48px;height:48px;stroke-width:1.2;color:#7593a6;margin-bottom:6px}
-.t-blank b{font-size:20px;color:var(--ink)}
-.t-blank span{max-width:300px;font-size:14px}
+.t-blank svg{width:40px;height:40px;stroke-width:1.2;color:#7593a6;margin-bottom:6px}
+.t-blank b{font-size:17px;color:var(--ink)}
+.t-blank span{max-width:300px;font-size:13px}
 .till #pos-panel-pay{flex:none;max-height:68%;overflow:auto}
-.till .t-row,.t-row{width:100%;padding:14px 18px;min-height:48px;border-top:1px solid var(--line)}
+.till .t-row,.t-row{width:100%;padding:9px 14px;min-height:44px;border-top:1px solid var(--line)}
 .t-bar .t-row{width:auto;border:0;color:var(--pri);font-size:13px}
 .t-options{border-top:1px solid var(--line);padding:12px 16px;position:relative}
 .t-options>.btn{margin-bottom:10px}
-.till .t-total{width:calc(100% - 28px);margin:14px;font-weight:600;font-size:20px;padding:12px 16px;min-height:56px;background:var(--pri);color:white;border-radius:var(--r-control)}
+.till .t-total{width:calc(100% - 20px);margin:10px;font-weight:600;font-size:17px;padding:9px 12px;min-height:46px;background:var(--pri);color:white;border-radius:var(--r-control)}
 .till .t-total:hover:not(:disabled){background:var(--pri-hover)}
 .t-total b{margin-left:auto}
 .till .t-total:disabled{opacity:1;background:var(--surface-2)}
-.t-dialog,.t-menu,.t-sums{display:flex;flex-direction:column;gap:12px}
+.t-dialog,.t-menu,.t-sums{display:flex;flex-direction:column;gap:9px}
 .t-dialog label{display:grid;gap:6px;color:#516477;font-size:14px}
-.t-dialog input{height:46px;font-size:18px;width:100%;min-width:0}
+.t-dialog input{height:44px;font-size:16px;width:100%;min-width:0}
 .t-summary{display:flex;flex-direction:column;gap:6px;align-items:center;text-align:center;margin-bottom:10px}
-.t-summary .t-badge{width:68px;height:68px;font-size:20px;margin-bottom:6px}
+.t-summary .t-badge{width:54px;height:54px;font-size:17px;margin-bottom:6px}
 .t-stepper,.t-amount{display:grid;grid-template-columns:1fr 2fr 1fr;gap:4px}
 .t-amount{grid-template-columns:2fr 1fr 1fr}
 .t-stepper input,.t-amount input{text-align:center}
@@ -3811,9 +3812,9 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-stepper button{font-size:23px}
 .t-amount button[aria-pressed=false]{background:white;color:var(--pri);border:1px solid var(--pri)}
 .t-stepper button:disabled{opacity:.45}
-.t-dialog>strong{font-size:24px;text-align:center;margin:10px 0}
+.t-dialog>strong{font-size:20px;text-align:center;margin:6px 0}
 .t-methods{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.t-payment .t-methods button{min-height:74px;font-size:16px}
+.t-payment .t-methods button{min-height:60px;font-size:14px}
 
 .t-payment .t-methods button:last-child{grid-column:1/-1;background:var(--pri-soft);color:var(--pri)}
 .t-sums span{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
@@ -3834,15 +3835,15 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
  .till .t-bar{padding:0 6px}
  .till .t-state{font-size:12px;padding:5px}
  .till #pos-step-cart b{position:absolute;right:0;top:0;color:#fff;background:var(--pri);border-radius:20px;padding:2px 5px;font-size:11px}
- .till .t-mobile-total,.till .t-mobile-total:hover:not(:disabled){display:flex;justify-content:center;background:var(--pri);color:white;margin:6px 10px;min-height:46px;border-radius:var(--r-control);font-size:17px;font-weight:600;order:5;flex:none}
+ .till .t-mobile-total,.till .t-mobile-total:hover:not(:disabled){display:flex;justify-content:center;background:var(--pri);color:white;margin:4px 8px;min-height:44px;border-radius:var(--r-control);font-size:15px;font-weight:600;order:5;flex:none}
 
  .till .pos-search{margin:3px 10px 5px;order:3}
  .till .t-filter{order:2;padding:2px 10px;border:none}
  .till :is(.t-results,.t-path,.t-pages,.t-status){order:4}
- .till .t-product{font-size:14px}
- .till .clist .cline{padding:12px 10px;gap:8px;font-size:14px}
+ .till .t-product{font-size:13px}
+ .till .clist .cline{padding:8px 10px;gap:6px;font-size:13px}
  .till .clist .cline>svg{display:none}
- .till .t-total{background:var(--pri);width:calc(100% - 24px);margin:10px 12px;min-height:56px;font-size:20px;border-radius:var(--r-control)}
+ .till .t-total{background:var(--pri);width:calc(100% - 24px);margin:7px 12px;min-height:46px;font-size:17px;border-radius:var(--r-control)}
  .till .t-total b{margin-left:auto}
  .till .t-bar .t-row{padding:4px;font-size:12px;max-width:112px}
  .till .t-bar .t-row svg{display:none}
@@ -3905,13 +3906,13 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rd-revenue{display:flex!important;flex-direction:column;justify-content:space-between;gap:10px}
 .rd-home .rd-number{display:block;align-self:flex-start}
 .rd-number>span,.rd-count>span,.rd-open>span{font-size:14px;font-weight:600;display:block}
-.rd-number strong,.rd-count strong{display:block;margin-top:6px;line-height:1.14;font-size:clamp(23px,2.15vw,34px);font-weight:650;letter-spacing:-.04em}
+.rd-number strong,.rd-count strong{display:block;margin-top:6px;line-height:1.14;font-size:clamp(20px,1.85vw,28px);font-weight:650;letter-spacing:-.04em}
 .rd-home .rd-eye{position:absolute;right:12px;top:10px;border-radius:20px;padding:7px;background:#ffffff17}
 .rd-eye span{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
 .rd-short{gap:6px;align-items:flex-start}
 .rd-home .rd-short button{display:grid;justify-items:center;gap:5px;font-size:12px;flex:1}
 .rd-short svg,.rd-eye svg,.rd-device svg,.rd-identity svg,.rd-dialog header svg,.rd-toolbar svg,.rd-option svg,.rd-reveal svg{width:19px;height:19px;flex-shrink:0}
-.rd-short .ico{padding:8px;width:36px;height:36px;background:#ffffff21;border-radius:50%}
+.rd-short .ico{padding:6px;width:32px;height:32px;background:#ffffff21;border-radius:50%}
 .rd-short button:first-child .ico,.rd-short button:hover .ico{background:white;color:#1d50cf}
 .rd-chart{width:100%;height:54px;display:block}
 .rd-trend{color:#437cf7;padding:18px 0;background:linear-gradient(transparent,#4078ff0a);margin-bottom:10px}
@@ -4020,9 +4021,9 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   .rd-number strong{font-size:27px}
   .rd-chart{height:36px}
   .rd-side{grid-template-columns:minmax(0,1fr);grid-column:auto}
-  .rd-ring{width:88px;height:88px}
-  .rd-ring>span{width:74px;height:74px}
-  .rd-ring b{font-size:23px}
+  .rd-ring{width:76px;height:76px}
+  .rd-ring>span{width:64px;height:64px}
+  .rd-ring b{font-size:20px}
   .rd-count>span,.rd-open>span{font-size:13px}
   .rd-home .rd-card{padding:12px}
   .rd-home .rd-fin button{padding:9px 6px;font-size:12px}
@@ -4077,10 +4078,10 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal>.m-h [data-act=close]{flex:none;width:44px;height:44px;min-height:44px!important;padding:0}
   #modal>.acts{border-top:1px solid #e2e8f0;padding-top:12px}
   #modal :is(.fld,.form,.cpick,.hint)[hidden]{display:none!important}
-  #modal .fld{gap:7px;min-width:0}
-  #modal .fld>label:not(.chk){font-size:14px;color:#34435a;line-height:1.4;font-weight:500}
-  #modal .form{gap:18px 20px}
-  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){font-size:16px;min-height:46px;line-height:1.4;padding:10px 12px;color:#132136;border-color:#bcc9d9}
+  #modal .fld{gap:4px;min-width:0}
+  #modal .fld>label:not(.chk){font-size:13px;color:#34435a;line-height:1.4;font-weight:500}
+  #modal .form{gap:var(--dialog-gap,12px) 12px}
+  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){font-size:16px;min-height:44px;line-height:1.4;padding:8px 10px;color:#132136;border-color:#bcc9d9}
   #modal .form :is(input,textarea)::placeholder{color:#64748b;opacity:1}
   #modal :is(input:not([type=checkbox],[type=radio]),select,textarea):focus,#posQ:focus{border-color:#245de4!important;outline:none!important;box-shadow:0 0 0 3px #245de422!important}
   #modal .form .combo-inp{padding-right:36px!important}
@@ -4108,21 +4109,19 @@ body.modal-open #toast:has(.rd-alert){display:none}
 }
 @media screen and (max-width:760px){
   #scrim{padding:0;align-items:flex-start}
-  #modal{border:0;box-shadow:none;width:100%;height:100%;border-radius:0;padding:0 16px;gap:18px;scroll-padding:84px 0 98px}
+  #modal{border:0;box-shadow:none;width:100%;height:100%;border-radius:0;padding:0 16px;scroll-padding:84px 0 98px}
   #modal>.m-h,#modal>.acts{margin:0 -16px;padding-inline:16px;z-index:15}
   #modal:not(:has(>.acts:last-child)){padding-bottom:calc(18px + env(safe-area-inset-bottom))}
-  #modal>.m-h{position:sticky;top:0;padding-block:calc(10px + env(safe-area-inset-top)) 10px}
+  #modal>.m-h{position:sticky;top:0;padding-block:calc(4px + env(safe-area-inset-top)) 4px}
   /* Reserve space for Close so it cannot wrap below a long title. */
   #modal>.m-h{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}
-  #modal>.m-h h2{font-size:19px;line-height:1.35}
+  #modal>.m-h h2{line-height:1.35}
   #modal>.m-h>[data-act=close]{grid-column:2;grid-row:1;align-self:start}
   #modal>.m-h>:not(h2,[data-act=close]){grid-column:1/-1;justify-self:start;max-width:100%;white-space:normal}
-  #modal>.acts{position:sticky;bottom:0;margin-bottom:0;padding-block:12px calc(12px + env(safe-area-inset-bottom))}
+  #modal>.acts{position:sticky;bottom:0;margin-bottom:0;padding-block:6px calc(6px + env(safe-area-inset-bottom))}
   #modal>.acts:has(>:nth-child(3)),#modal>.m-h:has(>:nth-child(4)),
   #modal>.m-h.tall-heading{position:static}
   #modal:has(.product-fields)>.acts:has(>button:only-child) button{width:100%}
-  #modal .form{row-gap:17px}
-  #modal .form .fld>label:not(.chk){font-size:15px}
   #modal .form .fld>.chk{border-radius:10px;line-height:1.45;white-space:normal}
   #modal .form .fld .combo-list{max-height:min(220px,32dvh)}
   #modal>.acts>.btn{min-height:44px;white-space:normal}
@@ -4158,45 +4157,45 @@ body.modal-open #toast:has(.rd-alert){display:none}
 .cat-display select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .cat-choice .cat-search{align-self:flex-start}
 #modal .product-fields .price-reference summary,#modal .pmore summary{padding:6px 0}
-.t-menu .t-location{display:grid;grid-template-columns:auto minmax(0,1fr);padding:15px;gap:10px 14px;align-items:baseline;background:#f2f6fc;border-radius:12px}
+.t-menu .t-location{display:grid;grid-template-columns:auto minmax(0,1fr);padding:10px;gap:6px 10px;align-items:baseline;background:#f2f6fc;border-radius:12px}
 .t-location>span{font-size:14px;color:#465870}
-.t-location>strong,.t-location>b{text-align:right;overflow-wrap:anywhere;font-size:15px;line-height:1.4}
-.t-location>b{font-size:18px;color:#184aba}
-.t-menu h3{font-size:14px;margin:20px 0 4px;line-height:1.5;color:#516179}
-.t-menu .t-row{padding:10px 2px;min-height:54px;font-size:16px;line-height:1.4;gap:12px;text-align:left}
+.t-location>strong,.t-location>b{text-align:right;overflow-wrap:anywhere;font-size:14px;line-height:1.4}
+.t-location>b{font-size:16px;color:#184aba}
+.t-menu h3{font-size:13px;margin:12px 0 3px;line-height:1.5;color:#516179}
+.t-menu .t-row{padding:6px 2px;min-height:44px;font-size:14px;line-height:1.4;gap:9px;text-align:left}
 .t-menu h3+.t-row{border-top:none}
-.t-menu .t-option-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;color:#2052ba;border-radius:10px;background:#eef4ff}
-.t-menu .t-option-icon svg:last-child{width:20px;height:20px;opacity:1;margin:0}
+.t-menu .t-option-icon{display:grid;place-items:center;flex:none;width:28px;height:28px;color:#2052ba;border-radius:10px;background:#eef4ff}
+.t-menu .t-option-icon svg:last-child{width:17px;height:17px;opacity:1;margin:0}
 .t-menu .t-row>svg{flex:none}
 .till .t-stock{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
 .till .t-code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;border-left:1px solid #cad3e0;padding-left:8px}
-.till .t-product small{min-width:0;color:#52627a;gap:8px;font-size:13px;line-height:1.4}
+.till .t-product small{min-width:0;color:#52627a;gap:6px;font-size:12px;line-height:1.4}
 .till .t-product .t-name{font-weight:500;line-height:1.35}
-.till .t-results:not(.t-grid) .t-product{padding:10px 48px 10px 2px;gap:4px 10px}
-.till .t-results:not(.t-grid) .t-product b{font-size:16px;color:#142139;font-weight:650}
+.till .t-results:not(.t-grid) .t-product{padding:6px 46px 6px 2px;gap:2px 7px}
+.till .t-results:not(.t-grid) .t-product b{font-size:14px;color:#142139;font-weight:650}
 .till .t-results:not(.t-grid) .t-item .t-icon{width:44px;height:44px;top:calc(50% - 22px)}
 .till .t-status .register-access{padding:6px 0;gap:6px;align-items:center}
 .till .t-status #registerCache{flex:1;line-height:1.4;min-width:100px;font-size:13px;color:#495970}
 .till .t-status .register-access button{min-height:44px;padding-inline:10px}
 .till .t-pages button{min-height:44px}
-.till .t-grid .t-product{padding:10px;gap:8px}
+.till .t-grid .t-product{padding:7px;gap:5px}
 .till .t-grid .t-icon{width:44px;height:44px;align-items:center;padding:0}
 .till .t-grid .t-name{padding-right:28px;line-height:1.4}
-.till .t-grid .t-product b{font-size:15px}
+.till .t-grid .t-product b{font-size:14px}
 .till .t-filter .t-icon{height:44px;width:44px}
 #main:has(.till) #top-acts .btn{min-height:44px}
 @media(max-width:760px){
   .till .t-results{padding-inline:10px}
   .till .t-filter{padding-inline:8px;gap:2px}
   .till .t-filter .t-icon{flex:0 1 44px;min-width:0}
-  .till .t-results:not(.t-grid) .t-product{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;padding:9px 44px 9px 2px;font-size:14px}
+  .till .t-results:not(.t-grid) .t-product{grid-template-columns:auto minmax(0,1fr) auto;gap:1px 6px;padding:6px 44px 6px 0;font-size:13px}
   .till .t-results:not(.t-grid) .t-name{grid-column:2/-1;text-align:left}
-  .till .t-results:not(.t-grid) .t-product b{grid-column:3;grid-row:2;font-size:15px}
+  .till .t-results:not(.t-grid) .t-product b{grid-column:3;grid-row:2;font-size:14px}
   .till .t-results:not(.t-grid) .t-product small{grid-column:2;grid-row:2}
-  .till .t-results:not(.t-grid) .t-product .t-badge{height:30px;width:30px;font-size:13px}
+  .till .t-results:not(.t-grid) .t-product .t-badge{height:26px;width:26px;font-size:12px}
   .till .t-product .t-stock{gap:3px}
   .till .t-status .register-access button{font-size:14px}
-  .till .t-pages{font-size:14px}
+  .till .t-pages{font-size:13px}
   #main:has(.till)>.top>#rdBell:not([hidden]){width:36px}
   #main:has(.till)>.top:has(#rdBell:not([hidden])) #top-acts .btn{padding-inline:7px!important}
 }
@@ -4216,20 +4215,28 @@ body.modal-open #toast:has(.rd-alert){display:none}
    keep their own control sizes. */
 @media screen{
   #main:has(>#view:not([data-view=pos])) {
-    --target:34px;--control:38px;--field-type:15px;--label-type:14px;
-    --section-gap:14px;--card-padding:13px;scroll-padding-block:16px 84px;
+    --target:32px;--control:35px;--field-type:14px;--label-type:13px;
+    --section-gap:11px;--card-padding:10px;scroll-padding-block:16px 84px;
   }
-  #main:has(>#view:not([data-view=pos]))>.top{gap:8px!important;padding-bottom:9px;margin-bottom:12px;min-height:48px}
+  #main:has(>#view:not([data-view=pos]))>.top{gap:8px!important;padding-bottom:6px;margin-bottom:9px;min-height:44px}
+  #main,#modal,.rd-dialog{font-size:13px}
+  #view .pos-issue{padding:5px 7px;margin-bottom:6px}
+  #view .pos-issue .pq-w{gap:5px;font-size:12px}
+  #view .pos-issue .wchip{padding-inline:7px;gap:4px;font-size:12px}
+  #modal .paybtn{font-size:14px;min-height:44px}
+  #main>.top h1{font-size:18px}
+  #view .card-h h2,#modal>.m-h h2,.rd-dialog header h2{font-size:16px}
+  #view .rd-card header,#modal .btn,.rd-dialog .btn{font-size:13px}
   #main>.top>.helpbtn{height:40px;min-width:40px}
   #main>.top>#top-acts:empty{display:none!important}
   #main:has(>#view:not([data-view=pos]))>.top .btn,
   #view:not([data-view=pos]) :is(.btn,.chip,.tab,.seg button,.wl,.hnav nav button){
-    min-height:var(--target);font-size:14px;line-height:1.35;
+    min-height:var(--target);font-size:13px;line-height:1.35;
   }
-  #view:not([data-view=pos]) .form{gap:var(--section-gap) 16px}
-  #view:not([data-view=pos]) .fld{gap:5px;min-width:0}
+  #view:not([data-view=pos]) .form{gap:var(--section-gap) 12px}
+  #view:not([data-view=pos]) .fld{gap:4px;min-width:0}
   #view:not([data-view=pos]) .fld>label:not(.chk),#modal :is(.rblk,.radd) .fld>label:not(.chk){
-    font-size:var(--label-type,14px);line-height:1.4;color:#33435a;font-weight:500
+    font-size:var(--label-type,13px);line-height:1.4;color:#33435a;font-weight:500
   }
   #view:not([data-view=pos]) :is(input:not([type=hidden],[type=file],[type=checkbox],[type=radio],[type=range],[type=color]),select,textarea),
   #main:has(>#view:not([data-view=pos])) #gsearch{
@@ -4241,62 +4248,60 @@ body.modal-open #toast:has(.rd-alert){display:none}
   }
   #view:not([data-view=pos]) .form :is(input:not([type=checkbox],[type=radio]),select,textarea){padding-block:7px}
   #view:not([data-view=pos]) .tabs{gap:6px;scroll-padding-inline:8px}
-  #view:not([data-view=pos]) .tab{min-height:var(--control);padding:7px 11px}
-  #view:not([data-view=pos]) .tiles{gap:10px}
-  #view:not([data-view=pos]) .tiles .tile{padding:11px 13px;gap:2px}
+  #view:not([data-view=pos]) .tab{min-height:var(--control);padding:5px 9px}
+  #view:not([data-view=pos]) .tiles{gap:8px}
+  #view:not([data-view=pos]) .tiles .tile{padding:8px 10px;gap:1px}
   #view:not([data-view=pos]) .card-h{gap:8px;margin-bottom:8px}
   #view:not([data-view=pos]) .rcv-step-card{gap:10px}
   #view:not([data-view=pos]) .tk-card{padding:10px;gap:8px}
   #view .tile>span,#view .tiles .tile>small{line-height:1.4}
-  #view .tiles .tile>small{font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-  #view .tile>span{font-size:14px}
+  #view .tiles .tile>small{font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+  #view .tile>span{font-size:13px}
   #view .chips{gap:7px}
-  #view:not([data-view=pos]) .chip{padding:7px 11px}
-  #view:not([data-view=pos]) .tbl-wrap :is(td,th){line-height:1.4;padding-block:8px}
-  #view .tbl-wrap th{font-size:13px}
-  #view .tbl-wrap td{font-size:14px}
-  #view .hnav nav button{line-height:1.4;padding:7px 10px}
+  #view:not([data-view=pos]) .chip{padding:5px 9px}
+  #view:not([data-view=pos]) .tbl-wrap :is(td,th){line-height:1.4;padding-block:6px}
+  #view .tbl-wrap th{font-size:12px}
+  #view .tbl-wrap td{font-size:13px}
+  #view .hnav nav button{line-height:1.4;padding:6px 9px}
   #view .hbody{line-height:1.6}
   /* The surrounding view already spaces adjacent filter rows. */
   #view>.rchips,#view>.repbar,#view>.stock-tools-card{margin-block:0}
   #view .rd-toolbar{margin-bottom:0;gap:7px}
   #view .rd-toolbar .rd-search{padding-block:7px}
   #view .rd-tabs{padding:3px}
-  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side,.rboard){gap:11px}
-  #view .rd-home .rd-card{padding:14px}
+  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side,.rboard){gap:8px}
+  #view .rd-home .rd-card{padding:11px}
   #view .rd-revenue{gap:7px}
   #view .rd-card header{margin-bottom:7px}
   #view .rd-card .rd-fin button{gap:6px;padding-block:9px}
-  #view .rd-trend{padding-block:12px}
-  #view .rd-card :is(.rd-person,.rd-row){padding-block:9px}
-  #view .service-part{padding-block:10px}
+  #view .rd-trend{padding-block:8px}
+  #view .rd-card :is(.rd-person,.rd-row){padding-block:7px}
+  #view .service-part{padding-block:7px;min-height:44px;font-size:13px}
+  #view .service-part small{font-size:12px}
   #view .rd-number strong,#view .rd-count strong{margin-top:4px}
-  #view .rd-tabs button,#view .rd-search{min-height:var(--control);font-size:14px}
-  #view .rd-home :is(.rd-bar,.rd-chip){min-height:var(--target);font-size:14px}
-  #view .rd-card .rd-short button{font-size:13px}
-  #view .rd-record{font-size:14px;line-height:1.4;padding-block:11px}
-  #view :is(.rd-record,.rd-home) small{font-size:13px;line-height:1.45;margin-top:3px}
-  #view .rd-labels{font-size:13px}
+  #view .rd-tabs button{min-height:var(--control);font-size:13px}
+  #view .rd-search{min-height:var(--control);font-size:14px}
+  #view .rd-home :is(.rd-bar,.rd-chip){min-height:var(--target);font-size:13px}
+  #view .rd-card .rd-short button{font-size:12px}
+  #view .rd-record{font-size:13px;line-height:1.4;padding-block:8px}
+  #view :is(.rd-record,.rd-home) small{font-size:12px;line-height:1.45;margin-top:2px}
+  #view .rd-labels{font-size:12px}
   #view .rd-open small{display:flex;justify-content:center;gap:2px 12px;flex-wrap:wrap}
   #view .rd-open small span{white-space:nowrap}
   #view .rd-home .rd-eye{width:44px;min-height:44px;display:grid;place-items:center}
   #view .rd-number{max-width:100%;overflow-wrap:anywhere}
   #view .rd-number>span{padding-right:42px}
-  /* Modal windows sit outside #main. Keep the register and print layouts independent. */
-  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:14px;gap:var(--dialog-gap)}
-  html:has(#view:not([data-view=pos])) #modal .form{gap:var(--dialog-gap) 16px}
-  html:has(#view:not([data-view=pos])) #modal .fld{gap:5px}
-  html:has(#view:not([data-view=pos])) #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){
-    min-height:44px;padding-block:8px
-  }
-  html:has(#view:not([data-view=pos])) #modal .product-section{padding-top:13px;margin-top:3px}
+  /* Dialogs sit outside #main, including those opened from the register. */
+  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:11px}
+  #modal{gap:var(--dialog-gap,12px)}
+  #modal .product-section{padding-top:10px;margin-top:2px}
   #modal :is(.rgrid,.rin){gap:var(--dialog-gap,16px)}
   #modal :is(.rmain,.rside){gap:10px}
-  #modal .rblk{gap:7px;padding-block:10px}
-  #modal .rsec{padding-block:11px}
+  #modal .rblk{gap:5px;padding-block:8px}
+  #modal .rsec{padding-block:8px}
   #modal :is(#rCust,#rInModel,#rPrev):empty{display:none}
-  #modal .rsec h3{font-size:16px;line-height:1.4;flex-wrap:wrap;margin-bottom:10px;gap:4px 10px}
-  #modal .rsec h3 small,#modal .rsec label small{font-size:13px;line-height:1.45}
+  #modal .rsec h3{font-size:15px;line-height:1.4;flex-wrap:wrap;margin-bottom:7px;gap:4px 10px}
+  #modal .rsec h3 small,#modal .rsec label small{font-size:12px;line-height:1.45}
   #modal :is(.rin,.rgrid,.racts,.rd-identity) :is(button,.btn,select,input:not([type=checkbox],[type=radio],[type=file])){
     min-height:36px;font-size:14px;line-height:1.4
   }
@@ -4313,22 +4318,29 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .rd-identity{padding-block:2px}
   .rd-dialog[open]{max-height:calc(var(--dialog-height,100dvh) - 24px);top:var(--dialog-top,0px);bottom:auto;
     margin:0 auto;transform:translateY(calc((var(--dialog-height,100dvh) - 100%) / 2));scroll-padding:12px}
-  .rd-dialog header{padding:10px 12px 10px 18px}
+  .rd-dialog header{padding:6px 10px 6px 14px}
   .rd-dialog header [data-rd=close]{display:grid;place-items:center;width:44px;min-height:44px;flex:none;border-radius:10px}
   .rd-dialog header [data-rd=close]:focus-visible{outline-offset:-2px}
   .rd-dialog .rd-notes label{min-height:44px;font-size:14px;line-height:1.4}
   .rd-dialog .rd-notes [for=rdNote]{font-weight:600;min-height:0;margin-bottom:8px}
   .rd-dialog :is(#rdNote,#rdTag){font-size:16px;min-height:44px;line-height:1.45}
   .rd-dialog #rdTag{flex:1;max-width:none;min-width:0}
-  .rd-dialog footer .btn{min-height:46px;font-size:15px}
+  .rd-dialog footer .btn{min-height:44px;font-size:14px}
   .rd-dialog .rd-pair{line-height:1.45;gap:16px}
   .rd-dialog .rd-pair small{font-size:13px;margin-bottom:4px}
 }
 
 @media screen and (min-width:761px){
-  html:has(#view:not([data-view=pos])) #modal>.m-h{padding-block:12px 9px}
-  html:has(#view:not([data-view=pos])) #modal>.acts{padding-block:9px 12px}
-  #main:has(>#view:not([data-view=pos])){padding-block:16px!important}
+  #view .tiles .tile>b:not(.mid){font-size:20px}
+  #rail .nav{min-height:34px;padding-block:6px;font-size:12px}
+  #modal :where(input,select,textarea){font-size:14px}
+  #main:has(.till)>.top .btn{font-size:13px}
+  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){
+    font-size:14px;min-height:38px;padding-block:7px
+  }
+  #modal>.m-h{padding-block:8px 7px}
+  #modal>.acts{padding-block:7px 8px}
+  #main:has(>#view:not([data-view=pos])){padding-block:12px!important}
 }
 @media screen and (max-width:960px){
   #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) minmax(118px,38%)}
@@ -4336,38 +4348,36 @@ body.modal-open #toast:has(.rd-alert){display:none}
 }
 @media screen and (max-width:760px){
   #main:has(>#view:not([data-view=pos])){
-    --target:44px;--control:44px;--field-type:16px;--label-type:14px;
-    --section-gap:12px;--card-padding:12px;
+    --target:44px;--control:44px;--field-type:16px;--label-type:13px;
+    --section-gap:9px;--card-padding:10px;
     padding-inline:clamp(10px,3vw,16px);padding-bottom:calc(86px + env(safe-area-inset-bottom))
   }
-  #main:has(>#view:not([data-view=pos]))>.top{gap:6px 8px!important;margin-bottom:10px!important;padding-bottom:7px}
-  #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:19px}
+  #main:has(>#view:not([data-view=pos]))>.top{gap:4px 6px!important;margin-bottom:7px!important;padding-bottom:5px}
+  #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:17px}
   #main:has(>#view:not([data-view=pos]))>.top>:is(.menu-btn,.helpbtn,#rdBell){width:44px;height:44px;flex:none;padding:0;justify-content:center}
   #main:has(>#view:not([data-view=pos]))>.top>:is(.search,#top-acts){flex:1 0 100%;width:100%;min-width:0}
-  #main:has(>#view:not([data-view=pos])) #top-acts>.btn{flex:1 1 auto;padding:10px;white-space:normal;overflow-wrap:anywhere}
+  #main:has(>#view:not([data-view=pos])) #top-acts>.btn{flex:1 1 auto;padding:7px;white-space:normal;overflow-wrap:anywhere}
   #main:has(>#view:not([data-view=pos])) #top-acts .ma-pop .btn{white-space:normal}
   #main:has(>#view:not([data-view=pos])) #gsearch{padding-inline:12px}
-  #view:not([data-view=pos]) .tiles .tile{padding:9px 10px;gap:1px;min-width:0;overflow-wrap:anywhere}
-  #view .tiles .tile>b:not(.mid){font-size:clamp(17px,5vw,21px)}
+  #view:not([data-view=pos]) .tiles .tile{padding:7px 8px;gap:1px;min-width:0;overflow-wrap:anywhere}
+  #view .tiles .tile>b:not(.mid){font-size:clamp(16px,4.4vw,18px)}
   #view .tiles:is(.rep-kpi,.pz-kpi){grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:0}
   #view .tiles:is(.rep-kpi,.pz-kpi) .tile>small{font-size:12px}
-  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side){gap:10px}
-  #view .rd-home .rd-card{padding:10px}
+  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side){gap:7px}
+  #view .rd-home .rd-card{padding:8px}
   #view .rd-home .rd-card header{margin-bottom:5px}
-  #view .rd-home .rd-number strong{font-size:25px}
+  #view .rd-home .rd-number strong{font-size:21px}
   #view .rd-home .rd-open small{margin-top:0}
   #view .rd-card :is(.rd-person,.rd-row){min-height:44px}
-  #view:not([data-view=pos]) .tbl-wrap :is(td,th){padding-block:9px}
+  #view:not([data-view=pos]) .tbl-wrap :is(td,th){padding-block:7px}
   #view:not([data-view=pos]) .tiles{gap:8px}
-  #view .rd-toolbar .rd-tabs button{font-size:14px}
-  #view .rd-toolbar .rd-search{font-size:15px}
   #view .rd-fast{gap:7px}
   #view .rd-fast .rd-chip{display:flex;gap:6px;justify-content:space-between;align-items:center;line-height:1.35;min-width:0}
   #view .rd-fast .rd-chip b{margin:0}
   #view .rd-home .rd-hero{grid-template-columns:repeat(2,minmax(0,1fr))}
   #view .rd-card header{flex-wrap:wrap;gap:6px}
   #view .rd-card header button{min-height:44px}
-  #view .rd-record{grid-template-columns:minmax(0,1fr) auto;gap:7px 8px;padding:11px 12px}
+  #view .rd-record{grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;padding:8px 10px}
   #view .rd-record>span:first-child{grid-area:1/1}
   #view .rd-record>span:nth-child(4){grid-area:1/2;max-width:135px}
   #view .rd-record>.rd-line{grid-area:2/1/3/3}
@@ -4386,17 +4396,17 @@ body.modal-open #toast:has(.rd-alert){display:none}
     min-height:44px;height:auto;white-space:normal
   }
   #modal :is(.rin,.rgrid,.racts) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){font-size:16px}
-  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:12px}
-  html:has(#view:not([data-view=pos])) #modal>.m-h{padding-block:calc(6px + env(safe-area-inset-top)) 6px}
-  html:has(#view:not([data-view=pos])) #modal>.acts{padding-block:8px calc(8px + env(safe-area-inset-bottom))}
-  html:has(#view:not([data-view=pos])) #modal .form .fld>label:not(.chk){font-size:14px}
-  #modal .rsec{padding-block:9px}
+  #main :is(input,textarea)::placeholder,#modal :is(input,textarea)::placeholder{font-size:14px}
+  #view .card-h h2{font-size:14px}
+  #modal>.m-h h2{font-size:17px}
+  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:9px}
+  #modal .rsec{padding-block:7px}
   #modal .rsec h3 small{flex-basis:100%}
   #modal .rsec label small{display:block;margin-top:4px}
   #modal .rgrid .rd-payment .btn{width:100%}
   #modal .rd-identity .btn{min-height:44px}
   #modal .rin .btn{padding-inline:11px}
-  .rd-dialog .rd-notes,.rd-dialog .rd-preview{padding:16px}
+  .rd-dialog .rd-notes,.rd-dialog .rd-preview{padding:12px}
   .rd-dialog .rd-mention small{display:none}
   .rd-dialog .rd-notes footer{display:grid;grid-template-columns:1fr}
   .rd-dialog #rdPrivacy{font-size:14px}
@@ -4417,7 +4427,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view .tk-tools-card,#view .tk-quick-card,#view>.tiles,#view>.tabs{margin-bottom:0}
   #view .tk-card .tk-title-btn,#view .tk-col-addbtn{min-height:var(--target)}
   #view .tk-foot .tk-cust-chip{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
-  #view[data-view=print] .form :is(input[type=range],input[type=color]){min-height:var(--target);padding:4px}
+  #view[data-view=print] .form :is(input[type=range],input[type=color]){min-height:var(--target);padding:4px;font-size:var(--field-type)}
   #modal:has(.rgrid)>.m-h{display:grid;grid-template-columns:minmax(0,1fr) auto}
   #modal:has(.rgrid)>.m-h>.btn[data-act=close]{grid-area:1/2}
   #modal:has(.rgrid)>.m-h>.pill{justify-self:start;max-width:100%;white-space:normal}

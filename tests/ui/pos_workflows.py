@@ -10,7 +10,10 @@ def exercise(page, width, role):
     page.locator('[data-act=tMode][data-id=all]').click()
     page.wait_for_selector('#plist .t-product')
     assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
-    assert page.locator('#plist .t-product').first.bounding_box()['height'] <= 68
+    product = page.locator('#plist .t-product').first
+    assert product.bounding_box()['height'] <= 56
+    assert product.locator('.t-name').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)<=13')
+    assert product.locator('b').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)<=14')
     assert page.locator('#plist [data-act=tStar]').first.bounding_box()['height'] >= 44
     page.locator('[data-act=tMenu]').click()
     page.locator('[data-act=tSync]').click()

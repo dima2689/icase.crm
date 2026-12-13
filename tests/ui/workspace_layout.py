@@ -5,7 +5,7 @@ from mobile_readability import resize_viewport
 # Text width in the active browser font, excluding native arrows and internal padding.
 TEXT = """(el)=>{
   const css=getComputedStyle(el),ctx=document.createElement('canvas').getContext('2d');
-  ctx.font=css.font;
+  ctx.font=el.placeholder ? getComputedStyle(el,'::placeholder').font || css.font : css.font;
   const text=el.matches('select')?el.selectedOptions[0]?.textContent:el.placeholder;
   const space=el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
   return !text || ctx.measureText(text).width<=space+2;
@@ -16,7 +16,9 @@ CHECK = """label=>{
   const issues=[], mobile=innerWidth<=760;
   const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
   const view=document.querySelector('#view');
-  if(parseFloat(getComputedStyle(view).rowGap)>14)report(view,'section spacing');
+  const title=document.querySelector('#main .top h1');
+  if(parseFloat(getComputedStyle(title).fontSize)>(mobile?17:18))report(title,'title size');
+  if(parseFloat(getComputedStyle(view).rowGap)>12)report(view,'section spacing');
   if(view.scrollWidth>view.clientWidth+2)report(view,'width');
   for(const el of document.querySelectorAll('#main .top .btn,#rdBell,#gsearch,#view :is(.tab,.chip,.rd-tabs button,.rd-search,.rd-chip,.form input,.form select,.form textarea)')){
     const rect=el.getBoundingClientRect();
@@ -74,7 +76,7 @@ def repair(page, width):
       App.ACT.repView('list');
     }""")
     page.wait_for_selector('.rd-record')
-    assert page.locator('.rd-record').first.evaluate('e=>parseFloat(getComputedStyle(e).paddingTop)<=12')
+    assert page.locator('.rd-record').first.evaluate('e=>parseFloat(getComputedStyle(e).paddingTop)<=9')
     assert page.locator('.rd-record').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     if width<=760:
         assert page.locator('.rep-kpi').bounding_box()['height']<320
@@ -84,7 +86,7 @@ def repair(page, width):
     assert '1заказ' == ''.join(page.locator('.rd-ring').inner_text().split())
     page.evaluate("App.ACT.newRepair()")
     for group in ['#modal .rin','#modal .rsec .form']:
-        assert page.locator(group).first.evaluate('e=>parseFloat(getComputedStyle(e).rowGap)<=14'),group
+        assert page.locator(group).first.evaluate('e=>parseFloat(getComputedStyle(e).rowGap)<=11'),group
     for sel in ['#rImei','#rDevice','#rProblem','[data-act=repQk]']:
         assert page.locator(sel).first.bounding_box()['height']>=(44 if width<=760 else 32),sel
     for selector in ['#rDevice','#rImei','#rLook','#rEst']:
@@ -149,6 +151,9 @@ if __name__=='__main__':
                     p.evaluate('App.ACT.closeShift()')
                     p.wait_for_selector('#modal #csCash')
                     assert not p.locator('#modal').evaluate("el=>getComputedStyle(el).getPropertyValue('--dialog-gap')")
+                    assert p.locator('#modal').evaluate("el=>parseFloat(getComputedStyle(el).rowGap)<=12")
+                    if width<=760:
+                        assert p.locator('#csCash').bounding_box()['height']>=44
                 else:
                     p.evaluate("history.replaceState(null,'','#repairs');App.route()")
                     repair(p,width)
