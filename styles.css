@@ -4035,3 +4035,21 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   .rd-register .rd-record{padding:12px;gap:8px}
   .rd-line{gap:6px}
 }
+
+/* Repair mentions */
+#rdBell{position:relative;flex:none;width:40px;height:40px;color:var(--ink);border:1px solid var(--line);background:var(--surface);border-radius:12px;cursor:pointer}
+#rdBell:hover{color:var(--brand);border-color:currentColor}
+#rdBell .ico{width:21px;height:21px;vertical-align:middle}
+#rdBell b{position:absolute;top:-5px;right:-6px;background:#245be9;color:white;min-width:19px;line-height:19px;font-size:11px;border-radius:12px;padding:0 4px}
+#rdRecipients{color:#2151aa;margin-top:10px}
+.rd-inbox{overflow:auto;max-height:65dvh;overscroll-behavior:contain}
+.rd-inbox p{padding:16px 4px;color:var(--muted)}
+.rd-notice{position:relative;display:grid;gap:6px;width:100%;text-align:left;overflow-wrap:anywhere;font:inherit;font-size:14px;cursor:pointer;color:var(--ink);background:var(--surface);border:0;border-bottom:1px solid var(--line);padding:16px 14px 16px 26px}
+.rd-notice.unread{background:#f2f6ff}
+.rd-notice:hover,.rd-notice:focus-visible{background:#e8efff}
+.rd-notice i{position:absolute;left:9px;top:21px;width:8px;height:8px;border-radius:50%;background:#245be9}
+.rd-notice>span:first-child{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px}
+.rd-notice small,.rd-notice>span:nth-child(3){color:var(--muted)}
+#toast:has(.rd-alert){padding:0}
+#toast .rd-alert{pointer-events:auto;cursor:pointer;padding:12px 18px;background:transparent;color:inherit;border:0;border-radius:inherit;font:inherit}
+body.modal-open #toast:has(.rd-alert){display:none}

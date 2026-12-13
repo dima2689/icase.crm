@@ -332,3 +332,57 @@ begin
   end loop;
 end $$;
 rollback;
+
+-- Shared mentions are durable, recipient-specific and distinct from private notes.
+begin;
+insert into auth.users(id) select ('ca790000-0000-4000-8000-00000000000'||i)::uuid from generate_series(1,6) i;
+insert into points(id,name) values('ca790000-0000-4000-8000-000000000010','QA A'),('ca790000-0000-4000-8000-000000000011','QA B');
+insert into staff(id,full_name,role,point_id,is_active)
+ select ('ca790000-0000-4000-8000-00000000000'||i)::uuid,'QA '||i,
+ (array['owner','master','manager','seller','storekeeper','seller'])[i]::staff_role,
+ ('ca790000-0000-4000-8000-00000000001'||case when i=4 then 1 else 0 end)::uuid,i<>6
+ from generate_series(1,6) i;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ca790000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  cid uuid; rid uuid; req uuid:=gen_random_uuid(); mid uuid; i int;
+  tech uuid:='ca790000-0000-4000-8000-000000000002';
+  mgr uuid:='ca790000-0000-4000-8000-000000000003';
+  msg text:='@QA 2 проверьте, @QA 3, @QA 2';
+begin
+  insert into customers(name,phone) values ('QA','9900000079') returning id into cid;
+  rid:=repair_create(jsonb_build_object('point_id','ca790000-0000-4000-8000-000000000010','customer_id',cid,'device','QA','problem','QA'));
+  perform repair_private_add(rid,gen_random_uuid(),'@QA 2 личное');
+  perform repair_mention_add(rid,req,msg,array[tech,mgr,tech]);
+  perform repair_mention_add(rid,req,msg,array[mgr,tech]);
+  assert (select count(*) from repair_history where repair_id=rid and note=msg)=1;
+  assert not exists(select from repair_mention_list());
+  for i in 4..6 loop
+    begin
+      perform repair_mention_add(rid,gen_random_uuid(),'@QA '||i,array[('ca790000-0000-4000-8000-00000000000'||i)::uuid]);
+      raise exception 'Notified ineligible member';
+    exception when check_violation then null; end;
+  end loop;
+  assert not exists(select from repair_history where repair_id=rid and note like '@QA %' and note<>msg);
+  perform set_config('request.jwt.claim.sub',tech::text,true);
+  assert (select count(*) from repair_mention_list())=1;
+  select id into strict mid from repair_mention_list() where repair_id=rid and unread=1 and excerpt=msg;
+  begin
+    perform 1 from repair_mentions;
+    raise exception 'Raw inbox accessible';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub',mgr::text,true);
+  assert repair_mention_read(mid) is null;
+  assert (select count(*) from repair_mention_list() where id<>mid and unread=1)=1;
+  perform set_config('request.jwt.claim.sub',tech::text,true);
+  assert repair_mention_read(mid)=rid;
+  assert repair_mention_read(mid)=rid;
+  assert (select unread from repair_mention_list())=0;
+  perform set_config('request.jwt.claim.sub','ca790000-0000-4000-8000-000000000001',true);
+  update staff set point_id='ca790000-0000-4000-8000-000000000011' where id=tech;
+  perform set_config('request.jwt.claim.sub',tech::text,true);
+  assert not exists(select from repair_mention_list());
+  assert repair_mention_read(mid) is null;
+end $$;
+rollback;

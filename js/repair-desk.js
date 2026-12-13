@@ -258,6 +258,7 @@ document.addEventListener("keydown",e=>{
 
 // Keep the results and any unsaved order fields mounted underneath the top dialog.
 App.clearRepairDesk=()=>{
+  App.repairInbox?.reset();
   recent=[];concealed=true;
   for(const d of document.querySelectorAll(".rd-dialog")){d.close();d.remove()}
   if($("#modal .rd-identity")||$("#modal .rd-lookup"))App.closeModal();
@@ -267,7 +268,7 @@ function overlay(title,body){
   d.className="rd-dialog";d.setAttribute("aria-label",title);
   d.innerHTML=`<header><h2>${esc(title)}</h2><button type="button" data-rd="close" aria-label="Закрыть">${ico("x")}</button></header>${body}`;
   document.body.append(d);
-  d.onkeydown=e=>e.stopPropagation();
+  d.onkeydown=e=>{if(d.open)e.stopPropagation()};
   d.querySelector('[data-rd="close"]').onclick=()=>d.close();
   d.oncancel=e=>{if(d.getAttribute("aria-busy"))e.preventDefault()};
   const watcher=new MutationObserver(()=>{
@@ -318,12 +319,13 @@ ACT.rdComments=id=>{
   const authorized=()=>operator&&operator===App.me.id&&operator===App.sessionOperator&&service();
   if(!authorized())return App.toast("Войдите заново, чтобы открыть комментарии");
   const r=orders().find(x=>x.id===id);if(!r)return App.toast("Нет доступа к заказу");
-  const canPost=active(r)||App.can("del");
+  const canPost=active(r)||App.can("del"),contacts=App.repairContacts(r);
   const d=overlay("Комментарии · "+r.num,`<div class="rd-notes">
     <div class="rd-thread"></div>
     ${canPost?`<form><textarea id="rdNote" rows="4" maxlength="4000" placeholder="Напишите комментарий…" aria-label="Комментарий"></textarea>
       <div class="rd-mention"><select id="rdTag" aria-label="Упомянуть сотрудника"><option value="">@ Упомянуть</option>
-      ${S.staff.filter(s=>s.active!==false).map(s=>`<option value="${esc(s.fullName)}">${esc(s.fullName)}</option>`).join("")}</select><small>Ctrl / ⌘ + Enter</small></div>
+      ${contacts.map(s=>`<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("")}</select><small>Ctrl / ⌘ + Enter</small></div>
+      <small id="rdRecipients" aria-live="polite" hidden></small>
       <footer><label><input type="checkbox" id="rdPrivate"> Личный комментарий</label>
       <button class="btn pri" id="rdSend" type="submit" disabled>Отправить</button></footer>
       <small id="rdPrivacy" hidden>Доступен только вам и владельцу</small>
@@ -346,9 +348,7 @@ ACT.rdComments=id=>{
   if(!canPost)return;
   const form=d.querySelector("form"),field=$("#rdNote"),send=$("#rdSend"),privateBox=$("#rdPrivate"),tag=$("#rdTag");
   let retry;
-  tag.onchange=()=>{if(tag.value){field.setRangeText("@"+tag.value+" ",field.selectionStart,field.selectionEnd,"end");tag.value="";field.focus();field.oninput()}};
-  field.oninput=()=>{send.disabled=!field.value.trim()};
-  privateBox.onchange=()=>{$("#rdPrivacy").hidden=!privateBox.checked;tag.hidden=privateBox.checked};
+  const recipients=App.bindRepairMentions(contacts,field,tag,privateBox,send);
   field.onkeydown=e=>{if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();if(!send.disabled)form.requestSubmit()}};
   form.onsubmit=async e=>{
     e.preventDefault();
@@ -359,6 +359,9 @@ ACT.rdComments=id=>{
     d.setAttribute("aria-busy","true");send.disabled=true;field.readOnly=true;privateBox.disabled=tag.disabled=d.querySelector("header button").disabled=true;
     try{
       if(secret)await App.api.rpc("repair_private_add",{p_id:id,p_body:body,p_request:retry.key});
+      else if(recipients().length)await App.api.rpc("repair_mention_add",{
+        p_id:id,p_request:retry.key,p_body:body,p_recipients:recipients()
+      },["repair_history"]);
       else await App.api.rpc("repair_update",{p_id:id,p:{note:body}},["repair_history"]);
       field.value="";retry=null;
       if(!secret&&await App.reload(["repairs"])===false)err.textContent="Отправлено. Обновите историю заказа";
