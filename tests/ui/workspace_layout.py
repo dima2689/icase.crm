@@ -89,8 +89,13 @@ def repair(page, width):
     assert page.locator('#rProblem').input_value().startswith('Проверка экрана,')
     page.evaluate("App.closeModal();App.ACT.openRepair('repair')")
     assert page.locator('#reMaster').evaluate(TEXT)
-    assert page.locator('#rsPrice').bounding_box()['width']>=116
-    assert page.locator('#rsName').bounding_box()['height']<=60
+    # A data refresh can replace modal nodes. Measure both current fields in one frame.
+    page.locator('#rsName').wait_for(state='visible')
+    assert page.evaluate("""()=>{
+        const name=document.querySelector('#rsName').getBoundingClientRect();
+        const price=document.querySelector('#rsPrice').getBoundingClientRect();
+        return name.width>0 && name.height>=44 && name.height<=60 && price.width>=116;
+    }""")
     page.locator('#rsPrice').fill('123456.75')
     page.locator('[data-act=rdComments]').click()
     page.locator('#rdNote').fill('Проверить камеру')
