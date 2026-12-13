@@ -62,7 +62,7 @@ def workspaces(page, role, width):
 
     def switch(key,view,title):
         if width < 761:
-            page.locator('#tabbar [data-act=menu]').click()
+            page.locator('.top .menu-btn').click()
         else:
             page.mouse.move(4,80)
         page.locator(f'#who .wsswitch [data-act=wsGo][data-id={key}]').click()

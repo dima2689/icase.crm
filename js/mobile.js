@@ -1,4 +1,4 @@
-/* iCase CRM v3 · приложение на телефоне: установка, работа без сети, сканер камерой, нижняя панель */
+/* iCase CRM v3 · приложение на телефоне: установка, работа без сети, сканер камерой */
 "use strict";
 (function(){
 const {S,$,esc,ACT}=App;
@@ -205,7 +205,11 @@ document.addEventListener("keydown",e=>{
 },true);
 
 /* универсальная кнопка «Скан»: в поле на экране, а если поля нет — поиск по базе */
-ACT.camScan=id=>{
+ACT.camScan=(id,trigger)=>{
+  if(trigger?.closest("#rail")){
+    App.menuSet(false);
+    $(".top .menu-btn")?.focus({preventScroll:true});
+  }
   if(!id&&App.workflowPilot?.()&&App.ui.view==="pos"&&$("#scrim").hidden&&!vis($("#posQ"))&&!vis(target())){
     App.ui.posStep="catalog";App.render();id="posQ";
   }
@@ -220,23 +224,10 @@ ACT.camScan=id=>{
       return multi&&sameScreen()&&(!key||vis(root.querySelector(key)));}})}
   App.scan({onCode:code=>{App.lookupCode(code);return false}})};
 
-/* ---------- нижняя панель на телефоне ---------- */
-const TABS=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]];
-const ICON=v=>{if(v==="__scan")return '<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>';
-  if(v==="__more")return '<path d="M4 6h16M4 12h16M4 18h16"/>';const n=App.NAV.find(x=>x[0]===v);return n?n[2]:""};
-function drawTabs(){let bar=document.getElementById("tabbar");const app=document.querySelector(".app");if(!app||app.hidden||!App.me.role||App.posStartup==="core"||App.posStartup==="search"){if(bar)bar.hidden=true;return}
-  if(!bar){bar=document.createElement("nav");bar.id="tabbar";bar.className="tabbar";bar.setAttribute("aria-label","Быстрые разделы");app.appendChild(bar)}
-  bar.hidden=false;const v=App.ui.view;
-  const pilot=App.workflowPilot?.();
-  const items=(App.wsTabs?App.wsTabs():TABS).filter(([k])=>pilot||k.startsWith("__")||App.navAllowed(k));
-  const due=App.tasksDue?App.tasksDue():0,reps=S.repairs.filter(r=>App.ACTIVE&&App.ACTIVE.includes(r.status)).length;
-  const html=items.map(([k,l])=>{const badge=k==="tasks"&&due?`<em>${due}</em>`:k==="repairs"&&reps?`<em>${reps}</em>`:"";
-    if(k==="__scan")return `<button type="button" class="tb scan" data-act="camScan"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON(k)}</svg></span>${l}</button>`;
-    if(k==="__more")return `<button type="button" class="tb" data-act="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">${ICON(k)}</svg>${l}</button>`;
-    if(pilot&&!App.workspaceFor(k))return `<button type="button" class="tb" disabled aria-label="${l} — недоступно"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">${ICON(k)}</svg>${l}</button>`;
-    return `<a class="tb${v===k?" on":""}" href="#${k}"${v===k?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON(k)}</svg>${l}${badge}</a>`}).join("");
-  if(bar.innerHTML!==html)bar.innerHTML=html}
-const r0=App.render;App.render=function(){const out=r0.apply(this,arguments);drawTabs();return out};
+$("#navlist").insertAdjacentHTML("beforebegin",`<button type="button" class="nav rail-scan" data-act="camScan">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+    <path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M17 8v8"/>
+  </svg>Сканировать</button>`);
 
 /* ярлыки с иконки приложения: #scan открывает сканер после входа */
 let scanOnStart=location.hash==="#scan";

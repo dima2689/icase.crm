@@ -726,22 +726,10 @@ label.chip{cursor:pointer}
 .seg{flex-shrink:0}.modal>*{flex-shrink:0}
 
 /* ---------- приложение на телефоне ---------- */
-.tabbar{display:none}
+#rail button.rail-scan.nav{display:none;flex:none;min-height:44px;border:0;background:transparent;font-family:inherit;cursor:pointer}
 @media (max-width:760px){
-  .tabbar{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;position:fixed;left:0;right:0;bottom:0;z-index:35;background:var(--surface);border-top:1px solid var(--line);
-    padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(15,23,42,.06)}
-  .tabbar[hidden]{display:none}
-  .tb{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;min-height:52px;justify-content:center;border:0;background:none;color:var(--muted);font:500 11px var(--f-body);text-decoration:none;border-radius:12px;cursor:pointer}
-  .tb svg{width:24px;height:24px}
-  .tb.on{color:var(--ink);font-weight:500}
-  .tb.on svg{stroke-width:2.4}
-  .tb em{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--bad);color:#fff;font:500 11px/18px var(--f-body);font-style:normal}
-  .tb.scan{color:var(--ink);font-weight:500}
-  .tb.scan span{display:grid;place-items:center;width:52px;height:40px;border-radius:14px;background:var(--olive);color:var(--bg);margin-top:-16px;box-shadow:0 2px 6px rgba(15,23,42,.16)}
-  .tb.scan span svg{width:26px;height:26px}
-  .app>.main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  #rail button.rail-scan.nav{display:flex}
   .main .top{padding-top:env(safe-area-inset-top)}
-  .toast{bottom:calc(80px + env(safe-area-inset-bottom))}
 }
 .installcard{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .installcard img{border-radius:11px;flex:none}
@@ -984,7 +972,7 @@ input.err,textarea.err,select.err{border-color:var(--bad)!important;box-shadow:0
 .paybar{position:sticky;bottom:0;z-index:25;display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:10px 12px 10px 16px;background:var(--ink);color:#FFFFFF;border-radius:16px;box-shadow:0 10px 30px rgba(15,23,42,.25)}
 .paybar .pb-n{font-size:13px;opacity:.75}.paybar b{font-size:20px;margin-left:auto}
 .paybar .btn.pri{background:#FFFFFF;color:var(--ink);border-color:transparent;font-weight:500;padding:10px 22px}
-@media(max-width:700px){.paybar{bottom:calc(70px + env(safe-area-inset-bottom));margin:12px -4px 0}}
+@media(max-width:700px){.paybar{bottom:calc(12px + env(safe-area-inset-bottom));margin:12px -4px 0}}
 /* сообщения — сверху, чтобы не закрывали кнопки внизу */
 .toast{top:16px;bottom:auto}
 @media(max-width:700px){.toast{top:calc(10px + env(safe-area-inset-top));bottom:auto}}
@@ -1177,10 +1165,6 @@ label,.fld>label{color:#475569}
 .rcard{box-shadow:none}
 .rcol{background:#F1F5F9}
 
-/* телефон: нижняя панель, кнопка «Скан» синяя */
-.tb.scan span{background:var(--olive);color:#fff}
-.tb.on{color:var(--olive)}
-
 /* таблицы */
 th{color:var(--muted);font-weight:500}
 .rcard{border-left:1px solid var(--line)}
@@ -1266,13 +1250,6 @@ details.moreacts[open]>.ma-pop{display:flex}
   .crow{padding:8px 6px;gap:10px;grid-template-columns:34px minmax(0,1fr) auto}
   .cav{width:34px;height:34px;font-size:12px}
   .list-mini button,.list-mini .lrow{padding-top:8px;padding-bottom:8px}
-  /* нижняя панель */
-  .tb{min-height:46px;padding:4px 2px;font-size:10.5px;gap:1px}
-  .tb svg{width:21px;height:21px}
-  .tb.scan span{width:44px;height:34px;border-radius:12px;margin-top:-10px}
-  .tb.scan span svg{width:22px;height:22px}
-  .paybar{bottom:calc(60px + env(safe-area-inset-bottom))}
-  .app>.main{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
   .toast{font-size:13px;padding:8px 14px}
 }
 /* ремонт: блок «Мои ремонты / мастера» — на ПК карточки, на телефоне одна строка компактных фильтров */
@@ -1320,7 +1297,6 @@ b,strong{font-weight:500}
 .shiftbar.ok{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
 .shiftbar .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle}
 .dot.ok{background:var(--ok)}
-.tb em{background:var(--ink);font-weight:500}
 .ico.sm{width:16px;height:16px}
 button .ico{display:inline-block;vertical-align:-3px}
 /* графики: столбики нейтральные, акцент — только у главного (линия тренда, текущий день, лидер списка) */
@@ -1437,7 +1413,7 @@ input.inv,select.inv,textarea.inv{border-color:var(--bad)!important;box-shadow:0
 .stock-pickbar{position:sticky;bottom:10px;z-index:18;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--sage);border-radius:var(--r-control);background:var(--surface);box-shadow:0 8px 24px rgba(15,23,42,.12)}
 .stock-pickbar[hidden]{display:none}
 .stock-pick-cnt{font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
-@media(max-width:760px){.stock-pickbar{bottom:calc(68px + env(safe-area-inset-bottom,0px))}}
+@media(max-width:760px){.stock-pickbar{bottom:calc(12px + env(safe-area-inset-bottom,0px))}}
 .stock-modebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .stock-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
 .stock-filter-btn{min-width:40px;min-height:40px;padding:6px 9px}
@@ -1671,7 +1647,7 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
   [data-workflows] td{height:46px}
 }
 @media(max-width:1199px){
-  [data-workflows] :is(button,input:not([type=hidden]),select,summary,.btn,.nav,.tab,.chip,.pl-row,.tb,[role=button]){min-width:44px;min-height:44px}
+  [data-workflows] :is(button,input:not([type=hidden]),select,summary,.btn,.nav,.tab,.chip,.pl-row,[role=button]){min-width:44px;min-height:44px}
   [data-workflows] :is(.cl-q,.pos-line-actions,.pos-search,.pos-payment-buttons,.top-acts,.chips,.tabs,.acts,.row-f){gap:8px}
   [data-workflows] .pos-checkout .cl-q :is(input,button),[data-workflows] .pos-line-actions>.btn,[data-workflows] .pos-search .pos-scan{min-width:44px;min-height:44px}
   [data-workflows] .pos-checkout .pl-row{row-gap:0}
@@ -1680,8 +1656,9 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
   [data-workflows] .settlement{grid-column:1/-1}
 }
 @media(max-width:767px){
+  [data-workflows] #rail button.rail-scan.nav{display:flex}
   [data-workflows] .app{grid-template-columns:1fr;height:100dvh}
-  [data-workflows] .app>.main{min-width:0;padding:calc(8px + env(safe-area-inset-top)) 12px calc(88px + env(safe-area-inset-bottom))}
+  [data-workflows] .app>.main{min-width:0;padding:calc(8px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom))}
   [data-workflows] h1{font-size:20px}
   [data-workflows] .pos-checkout{grid-template-columns:minmax(0,1fr)}
   [data-workflows] .pos-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
@@ -1689,16 +1666,12 @@ html[data-workflows] body{font:500 14px/1.4 var(--f-body);font-variant-numeric:t
   [data-workflows] .pos-checkout:not([data-step=catalog])>.pos-catalog,[data-workflows] .pos-checkout:not([data-step=cart])>.cartcard,[data-workflows] .pos-checkout:not([data-step=pay])>.settlement,[data-workflows] .pos-checkout+.paybar{display:none}
   [data-workflows] .pos-checkout .cl-top{flex-wrap:wrap}
   [data-workflows] .pos-checkout .pos-line-actions{margin-left:auto}
-  [data-workflows] .tabbar{display:grid;position:fixed;inset:auto 0 0;grid-template-columns:repeat(5,minmax(0,1fr));z-index:35;min-height:54px;gap:8px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));background:white;border-top:1px solid var(--line)}
-  [data-workflows] .tabbar .tb{min-width:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:500 12px/1.35 var(--f-body);background:white;color:var(--muted);border:0}
-  [data-workflows] .tabbar .tb svg{width:20px;height:20px}
-  [data-workflows] .tabbar .tb.on{color:var(--olive)}
   [data-workflows] .rail{width:min(280px,85vw);position:fixed;inset:0 auto 0 0;z-index:61;transform:translateX(-100%);background:white}
   [data-workflows] .rail.open{transform:none}
   [data-workflows] .menu-btn{display:inline-flex}
-  [data-workflows] .toast{top:auto;bottom:calc(76px + env(safe-area-inset-bottom));right:12px;left:12px;text-align:center}
+  [data-workflows] .toast{top:auto;bottom:calc(12px + env(safe-area-inset-bottom));right:12px;left:12px;text-align:center}
   [data-workflows] .scrim:has(.workflow-drawer){align-items:flex-end}
-  [data-workflows] .workflow-drawer{width:100%;height:auto;max-height:90dvh;padding:14px 12px calc(88px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
+  [data-workflows] .workflow-drawer{width:100%;height:auto;max-height:90dvh;padding:14px 12px calc(12px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
   [data-workflows] .workflow-drawer .m-h{touch-action:pan-x}
   [data-workflows] .rail-dim.on{display:block;position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.35);opacity:1;pointer-events:auto}
 }
@@ -2072,7 +2045,7 @@ input[type="checkbox"],input[type="radio"]{
 }
 .btn.pri,.btn.primary,button.pri,button.btn.pri,html[data-workflows] .btn.pri,html[data-ws] .btn.pri,
 .seg button.on,.chip.on,.app .pos-checkout .pl-head .chip.on,.pos-checkout .pl-head .chip.on,
-#tabbar .tb.scan span,.tb.scan span,.top-acts .pos-act-preorder,.pos-act-preorder,
+.top-acts .pos-act-preorder,.pos-act-preorder,
 .app .pos-checkout .pos-payment-buttons .pos-cash,.pos-payment-buttons .pos-cash{
   background-color:#2563eb !important;border-color:#2563eb !important;color:#ffffff !important;
 }
@@ -2116,10 +2089,14 @@ input[type="checkbox"],input[type="radio"]{
   font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.08) !important;
 }
 
-/* Левая навигация (#rail), карточка сотрудника/точки (#who) и мобильный таббар (#tabbar) */
+/* Левая навигация (#rail), карточка сотрудника/точки (#who) */
 #rail,.app .rail,html[data-ws] .app .rail{
   background-color:#ffffff !important;border-right:1px solid #e2e8f0 !important;color:#0f172a !important;
   gap:6px;padding:14px 12px;
+}
+@media (max-width:760px) and (max-height:480px){
+  #rail.rail{overflow-y:auto;overscroll-behavior:contain}
+  #rail #navlist{flex:none;overflow:visible}
 }
 #rail .brand{
   background-color:#f8fafc !important;color:#0f172a !important;border:1px solid #e2e8f0;
@@ -2171,11 +2148,6 @@ input[type="checkbox"],input[type="radio"]{
   background-image:var(--chevron-svg) !important;background-repeat:no-repeat !important;
   background-position:right 8px center !important;background-size:14px 14px !important;
 }
-#tabbar{background-color:#ffffff !important;border-top:1px solid #e2e8f0 !important}
-#tabbar .tb{color:#475569 !important}
-#tabbar .tb.on,#tabbar .on,#tabbar button.on,#tabbar a.on{color:#2563eb !important;background-color:#eff6ff !important;font-weight:600}
-#tabbar .tb.scan,.tb.scan{color:#0f172a !important;background:transparent !important}
-#tabbar .tb.scan span,.tb.scan span{box-shadow:0 4px 12px rgba(37,99,235,.28) !important}
 
 /* Модальные окна, касса и аналитика */
 .doc-wh-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;max-width:260px;white-space:normal}
@@ -2199,7 +2171,7 @@ input[type="checkbox"],input[type="radio"]{
   .modal .acts{position:sticky;bottom:0;background-color:#ffffff;z-index:12;padding-bottom:18px}
 }
 
-/* Уведомления #toast — никогда не перекрывают кнопки модалок (.acts) и мобильный #tabbar */
+/* Уведомления #toast — никогда не перекрывают кнопки модалок (.acts) */
 #toast,.toast,[data-workflows] .toast{
   top:auto !important;right:auto !important;bottom:24px !important;left:50% !important;
   transform:translateX(-50%) !important;max-width:min(440px,calc(100vw - 32px));
@@ -2220,16 +2192,10 @@ body.modal-open #toast,body.modal-open .toast,body.modal-open[data-workflows] .t
 .pos-quote-results li b{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 
 @media (max-width:760px){
-  #tabbar{
-    position:fixed;left:0;right:0;bottom:0;z-index:40;background-color:rgba(255,255,255,.96) !important;
-    backdrop-filter:blur(8px);padding:6px 8px calc(6px + env(safe-area-inset-bottom));
-    box-shadow:0 -4px 16px rgba(15,23,42,.06);display:flex;justify-content:space-around;gap:4px;
-  }
-  #tabbar .tab,#tabbar button{min-height:40px;height:40px;border-radius:10px;font-size:12px;font-weight:500}
   .kpi-grid,.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .bar select,.filters select,.row select:only-child{width:100% !important;max-width:100% !important;flex:1 1 100%}
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="hidden"]),select,textarea{font-size:16px !important}
-  .app .main,#main,.main,main{padding:12px 12px calc(88px + env(safe-area-inset-bottom,0px)) !important}
+  .app .main,#main,.main,main{padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px)) !important}
   #view,.view{padding-bottom:0 !important}
   .pos-catalog,.app .pos-checkout>.pos-catalog,.app .pos-checkout-standard>.pos-catalog{
     padding:0 !important;background:transparent !important;border:0 !important;box-shadow:none !important;
@@ -2239,7 +2205,7 @@ body.modal-open #toast,body.modal-open .toast,body.modal-open[data-workflows] .t
   .pos-favorites{margin-top:0}
   .modal{border-radius:0;padding:14px 14px calc(20px + env(safe-area-inset-bottom,0px))}
   .modal .acts{position:sticky;bottom:0;background-color:#ffffff;z-index:12;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid #e2e8f0}
-  #toast,.toast,[data-workflows] .toast{bottom:calc(84px + env(safe-area-inset-bottom,0px)) !important}
+  #toast,.toast,[data-workflows] .toast{bottom:calc(12px + env(safe-area-inset-bottom,0px)) !important}
   body.modal-open #toast,body.modal-open .toast{bottom:calc(92px + env(safe-area-inset-bottom,0px)) !important}
 }
 
@@ -2349,7 +2315,7 @@ body.modal-open #toast,body.modal-open .toast,body.modal-open[data-workflows] .t
 @media (max-width:960px){
   .pos-checkout #plist .pl-body{max-height:none}
   .pos-float-cart{
-    position:sticky;bottom:calc(62px + env(safe-area-inset-bottom,0px));z-index:25;
+    position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:25;
     display:flex;align-items:center;justify-content:space-between;gap:10px;
     padding:10px 14px;margin-top:8px;border-radius:14px;
     background-color:#0f172a;color:#ffffff;box-shadow:0 10px 25px rgba(15,23,42,.24);
@@ -2438,7 +2404,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rcv-float-bar{display:none}
 @media (max-width:1100px){
   .rcv-float-bar{
-    position:sticky;bottom:calc(62px + env(safe-area-inset-bottom,0px));z-index:24;
+    position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:24;
     display:flex;align-items:center;justify-content:space-between;gap:10px;
     margin-top:12px;padding:10px 12px;border-radius:14px;
     background-color:#0f172a;color:#ffffff;box-shadow:0 10px 24px rgba(15,23,42,.24);
@@ -3709,7 +3675,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 #main:has(.till) #top-acts{margin-left:auto;flex-wrap:nowrap!important}
 #main #view:has(.till){padding:0;max-width:none;width:100%;margin:0;display:flex;flex-direction:column;flex:1;min-height:0;gap:0}
 .app:has(.t-expanded .till){grid-template-columns:minmax(0,1fr)!important}
-.app:has(.t-expanded .till) :is(#rail,#tabbar,.menu-btn){display:none!important}
+.app:has(.t-expanded .till) :is(#rail,.menu-btn){display:none!important}
 .app #main.t-expanded:has(.till){padding-bottom:max(12px,env(safe-area-inset-bottom))!important}
 .t-expand svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none}
 .till,.t-dialog,.t-menu{color:var(--ink);font-variant-numeric:tabular-nums}
@@ -3728,7 +3694,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   font-size:13px;line-height:1.35;overflow-wrap:anywhere;text-align:center
 }
 @media(max-width:760px){
-  .app #main:has(.till){padding:calc(6px + env(safe-area-inset-top)) 10px calc(76px + env(safe-area-inset-bottom))!important}
+  .app #main:has(.till){padding:calc(6px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom))!important}
   #main:has(.till)>.top{margin:0 0 8px!important;padding:0;gap:6px!important}
   #main:has(.till) #title{font-size:17px!important}
   #main:has(.till) #top-acts .btn{padding:6px 9px!important;font-size:13px!important}
@@ -4374,7 +4340,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #main:has(>#view:not([data-view=pos])){
     --target:44px;--control:44px;--field-type:16px;--label-type:13px;
     --section-gap:9px;--card-padding:10px;
-    padding-inline:clamp(10px,3vw,16px);padding-bottom:calc(86px + env(safe-area-inset-bottom))
+    scroll-padding-block:16px;padding-inline:clamp(10px,3vw,16px);padding-bottom:calc(12px + env(safe-area-inset-bottom))
   }
   #main:has(>#view:not([data-view=pos]))>.top{gap:4px 6px!important;margin-bottom:7px!important;padding-bottom:5px}
   #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:17px}

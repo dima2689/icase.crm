@@ -824,8 +824,17 @@ async def check_till(browser, origin):
         await page.locator("[data-act=tMenu]").click()
         await expect(page.locator("[data-act=tLayout]")).to_have_count(0)
         await page.keyboard.press("Escape")
-        nav = "#tabbar" if width < 761 else "#navlist"
-        await expect(page.locator(nav+" a.on[href='#pos']")).to_be_visible()
+        nav = ".top .menu-btn" if width < 761 else "#navlist"
+        await expect(page.locator("#tabbar")).to_have_count(0)
+        await expect(page.locator("#navlist a.on[href='#pos']")).to_have_count(1)
+
+        async def navigate_to(view):
+            if width < 761:
+                await page.locator(nav).click()
+                await expect(page.locator("#rail.open")).to_be_in_viewport()
+            await page.locator(f"#navlist a[href='#{view}']").click()
+
+        await expect(page.locator(nav)).to_be_visible()
         await page.locator("[data-act=tExpand]").click()
         await expect(page.locator(nav)).to_be_hidden()
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
@@ -836,7 +845,7 @@ async def check_till(browser, origin):
         await page.goto(origin+"/?ws=crm&openShift#settings",wait_until="commit")
         await expect(page.locator("#title")).to_have_text("Настройки",timeout=15000)
         await expect(page.locator("#who [data-act=wsGo]")).to_have_text(["Ремонт", "Касса", "CRM"])
-        await page.locator(nav+" a[href='#pos']").click()
+        await navigate_to("pos")
         await expect(page.locator(".till")).to_be_visible()
         await expect(page.locator(".pos-checkout-standard,[data-act=tLayout]")).to_have_count(0)
         await page.locator('[data-act=tMode][data-id=all]').click()
@@ -853,9 +862,9 @@ async def check_till(browser, origin):
             await page.set_viewport_size({"width":width,"height":850})
         else:
             await page.locator("#plist [data-act=posAdd]").first.click()
-        await page.locator(nav+" a[href='#repairs']").click()
+        await navigate_to("repairs")
         await expect(page.locator(".till")).to_have_count(0)
-        await page.locator(nav+" a[href='#pos']").click()
+        await navigate_to("pos")
         if width < 961 and await page.locator("#pos-step-cart").is_visible():
             await page.locator("#pos-step-cart").click()
         await expect(page.locator("#posTotal")).to_contain_text("500")
