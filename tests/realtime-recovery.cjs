@@ -11,8 +11,8 @@ test("cashier catches up after losing a subscription without hiding another data
     append(el) { button = el; },
     contains(el) { return button === el; },
   };
-  const reloads = [];
-  const document = {getElementById: () => banner, createElement: () => ({})};
+  const reloads = [], messages = [];
+  const document = {getElementById: () => banner, createElement: () => ({setAttribute(key,val){this[key]=val;}})};
   const staff = {select() { return this; }, eq() { return this; }, async maybeSingle() { return {data:{role:"seller"}}; }};
   const sb = {
     from() { return staff; },
@@ -24,10 +24,10 @@ test("cashier catches up after losing a subscription without hiding another data
       return channel;
     },
   };
-  const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},banner(text) { banner.textContent=text; button=null; }};
+  const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},toast(text){messages.push(text);},banner(text) { banner.textContent=text; button=null; }};
   const context = {App, document, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../js/db.js"),"utf8"),context);
-  App.reload=async cols=>{reloads.push(Array.from(cols));};
+  App.reload=async cols=>{reloads.push(Array.from(cols));return true;};
   await App.enter({id:"a",email:"test@example.invalid"});
   reloads.length=0;
   active.notify("SUBSCRIBED");
@@ -38,6 +38,11 @@ test("cashier catches up after losing a subscription without hiding another data
   assert.equal(button,original);
   await button.onclick();
   assert.equal(reloads.length,1);
+  assert.equal(button,original);
+  assert.equal(button["aria-label"],"Обновить данные");
+  assert.equal(button.disabled,false);
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/вручную/);
   active.notify("SUBSCRIBED");
   assert.equal(banner.textContent,"");
   assert.ok(pending);

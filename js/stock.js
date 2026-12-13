@@ -1472,7 +1472,7 @@ ACT.catMoveGo=async(_,btn)=>{if(btn.disabled)return;btn.disabled=true;const to=A
     await App.api.audit("Перенос товаров в категорию",App.catPath(to)||"Без категории",n+" шт.");
     App.ui.tagPick.clear();await App.reload(["products"]);App.closeModal();App.toast(`Перенесено: ${n} → ${App.catPath(to)||"Без категории"}`)}
   catch(e){btn.disabled=false;App.toast((n?`Перенесено ${n} из ${ids.length}. `:"")+e.message)}};
-ACT.subCatNew=parent=>{ACT.catForm("");setTimeout(()=>{const s=document.getElementById("kParent");if(s)s.value=parent},0)};
+ACT.subCatNew=parent=>{ACT.catForm("");const s=document.getElementById("kParent");if(s){s.value=parent;s.dispatchEvent(new Event("change"))}};
 
 let wasMob=isNarrow();
 window.addEventListener("resize",()=>{const m=isNarrow();if(m!==wasMob){wasMob=m;if(App.ui.view==="stock"||App.ui.view==="pricing")App.render()}});
@@ -1621,7 +1621,7 @@ function renderProductPriceIntel(draft,showCost,canPrice){
 
   return `<div class="pintel-card">
     <div class="pintel-top">
-      <b>Ценовой ориентир и сверка с конкурентами</b>
+      <b>Цены и маржа</b>
       ${VIEWS.pricing&&showCost?'<a class="pintel-link" href="#pricing" data-act="pOpenPricing">Открыть «Анализ цен» →</a>':""}
     </div>
     <div class="pintel-metrics">
@@ -1688,26 +1688,29 @@ function productForm(id,opener){
   ${id?`<div class="pstock"><b>Остаток: ${App.qtyTotal(p)} шт</b>${App.whs().map(w=>{const q=App.qtyIn(p,w.id);return `<button type="button" class="chip ${q?"":"off"}" data-act="whOpen" data-id="${esc(w.id)}" title="Открыть склад">${esc(w.name)} <b>${q}</b></button>`}).join("")}</div>`:""}
   ${id&&p.onSite&&App.can("settings")?`<div class="row-f" style="margin:8px 0 0"><button type="button" class="btn sm" data-act="sitePreview" data-id="${esc(id)}">Как уйдёт на сайт</button></div>`:""}
   ${id&&cost&&App.offersFor?(()=>{const of=App.offersFor(p).filter(o=>o.price>0).slice(0,5);return of.length?`<div class="offers"><span class="muted">Прайсы поставщиков:</span> ${of.map((o,i)=>`<button type="button" class="pill ${i?"":"ok"}" data-act="spOpen" data-id="${o.id}">${esc((App.byId("suppliers",o.supplierId)||{}).name||"")} — ${money(o.price)}</button>`).join(" ")}</div>`:""})():""}
-  <div class="form">
-    ${App.fld("pName","Название",`<textarea id="pName" rows="2" class="namearea" placeholder="iPhone 17 Pro 256 ГБ, натуральный титан" ${edit?"":"disabled"}>${esc(p.name||"")}</textarea>`,"full")}
+  <div class="form product-fields">
+    ${App.fld("pName","Название",`<textarea id="pName" rows="2" class="namearea" placeholder="Например, iPhone 17 Pro 256 ГБ" ${edit?"":"disabled"}>${esc(p.name||"")}</textarea>`,"full")}
     ${App.fld("pCat","Категория",App.sel("pCat",App.catOpts(),p.categoryId||"",edit?"":"disabled"))}
     ${App.fld("pCond","Состояние",App.sel("pCond",App.CONDS,p.condition,edit?"":"disabled"))}
+    <h3 class="full product-section">Характеристики</h3>
+    ${App.fld("pBrand","Бренд",App.inp("pBrand",p.brand,"text","Apple",edit?"":"disabled"))}
     ${App.fld("pModel","Модель",App.inp("pModel",p.model,"text","iPhone 17 Pro",edit?"":"disabled"))}
     ${App.fld("pMem","Память",App.inp("pMem",p.memory,"text","256 ГБ",edit?"":"disabled"))}
     ${App.fld("pColor","Цвет",App.inp("pColor",p.color,"text","натуральный титан",edit?"":"disabled"))}
-    ${App.fld("pBrand","Бренд",App.inp("pBrand",p.brand,"text","Apple",edit?"":"disabled"))}
-    ${App.fld("pBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("pBar",p.barcode,"text","скан или кнопка ШК",edit?"":"disabled")}${edit?'<button type="button" class="btn sm" data-act="genBarcode" data-id="pBar" title="Сгенерировать внутренний EAN-13">ШК</button>':""}</div>`)}
-    <div class="fld full">${App.chk("pTrack","Поштучный учёт — каждый экземпляр отдельно (IMEI у телефонов, серийный номер у остальной техники)",p.trackSerial).replace("<input",edit?"<input":"<input disabled")}</div>
-    <div id="pSerialWrap" class="fld" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
-    ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
+    <h3 class="full product-section">Цены</h3>
     ${cost?App.fld("pCost","Закупка, ₽",App.inp("pCost",p.cost||"","number","",price?"":"disabled")):""}
     ${App.fld("pPrice","Цена продажи, ₽",App.inp("pPrice",p.price||"","number","",price?"":"disabled"))}
     <span class="hint" id="pMk" hidden></span>
-    <div class="fld full" id="pPriceIntel"></div>
-    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Начальный остаток (шт.)",App.inp("pQty","","number","0"))}${App.fld("pWh","На склад",App.sel("pWh",App.whs().map(w=>[w.id,w.name]),App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
+    <details class="more full price-reference"><summary>Маржа и сравнение цен</summary><div id="pPriceIntel"></div></details>
+    <h3 class="full product-section">Склад и учёт</h3>
+    ${App.fld("pBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("pBar",p.barcode,"text","Код товара",edit?"":"disabled")}${edit?'<button type="button" class="btn sm" data-act="genBarcode" data-id="pBar" title="Сгенерировать внутренний EAN-13">Создать</button>':""}</div>`,"full")}
+    <div class="fld full"><label class="serial-check"><input type="checkbox" id="pTrack" ${edit?"":"disabled"} ${p.trackSerial?"checked":""}><span><strong>Поштучный учёт</strong><small>У каждого устройства свой IMEI или серийный номер</small></span></label></div>
+    <div id="pSerialWrap" class="fld full" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
+    ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
+    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.whs().map(w=>[w.id,w.name]),App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
     <div class="fld full"><label>Где продаём</label><div class="chips">${App.chk("pSite","Сайт",p.onSite)}${App.chk("pOnAvito","Авито",p.onAvito)}</div></div>
   </div>
-  <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно: артикул, гарантия, б/у, Авито, описание</summary><div class="form">
+  <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно</summary><div class="form">
     ${App.fld("pSku","Артикул",App.inp("pSku",p.sku,"text","",edit?"":"disabled"))}
     ${App.fld("pOld","Старая цена, ₽ (для ценника со скидкой)",App.inp("pOld",p.oldPrice||"","number","пусто — без скидки",price?"":"disabled"))}
     ${App.fld("pMin","Минимальный остаток (всего)",App.inp("pMin",p.minQty||0,"number","",edit?"":"disabled"))}
@@ -1763,14 +1766,15 @@ function productForm(id,opener){
       price:num(App.val("pPrice")),
     };
     box.innerHTML=renderProductPriceIntel(draft,cost,price);
+    box.closest("details").hidden=!box.textContent.trim();
     const h=$("#pMk");
     if(h&&cost){
       const c=draft.cost,pr=draft.price;
       if(c>0&&pr>0){
         const d=pr-c;
-        h.textContent="Наценка "+money(d)+" ("+Math.round(d/c*100)+"%)"+(d<0?" · ниже закупки":"");
+        h.hidden=false;h.textContent="Наценка "+money(d)+" ("+Math.round(d/c*100)+"%)"+(d<0?" · ниже закупки":"");
         h.className="hint "+(d<0?"bad":"ok");
-      }else h.textContent="";
+      }else{h.textContent="";h.hidden=true}
     }
   };
   App.ui._priceIntelUpdate=updatePriceIntel;

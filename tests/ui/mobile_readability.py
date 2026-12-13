@@ -1,0 +1,102 @@
+"""Geometry and interactions on long product and repair forms. Synthetic data only."""
+from crm_workflows import setup, os, sync_playwright
+
+
+def visible_field(p, selector):
+    p.locator(selector).evaluate("el=>el.scrollIntoView({block:'center'})")
+    assert p.locator(selector).evaluate("""el=>{
+      const modal=document.querySelector('#modal'),box=modal.getBoundingClientRect();
+      const r=el.getBoundingClientRect();
+      const top=Math.max(0,box.top),bottom=Math.min(innerHeight,box.bottom);
+      return r.top>=top && r.bottom<=bottom && r.left>=box.left && r.right<=box.right+1 &&
+        el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)) &&
+        modal.scrollWidth<=modal.clientWidth+1;
+    }"""),selector
+
+
+def exercise(p,w):
+    p.wait_for_function("!!App.ACT.newProduct")
+    p.evaluate("""()=>{
+      for(let i=0;i<12;i++)App.S.categories.push({id:'category_'+i,name:'Тестовая группа '+i});
+      App.ACT.newProduct();
+    }""")
+    p.wait_for_selector('#pName')
+    for sel in ['#pName','#pModel','#pPrice','#pQty','#pWh']:
+        visible_field(p,sel)
+    p.locator('#pName').fill('Смартфон для проверки полей')
+    p.locator('[data-category-search]').click()
+    p.locator('.cpick-q').fill('группа 7')
+    p.locator('.cpick-list button').first.click()
+    assert p.locator('#pCat').input_value()=='category_7'
+    p.locator('#pTrack').check()
+    assert p.locator('#pQty').is_hidden() and p.locator('#pSerial').is_hidden()
+    p.locator('#pTrack').uncheck()
+    p.locator('[data-act=genBarcode]').click()
+    assert p.locator('#pBar').input_value()
+    p.locator('#pQty').fill('2')
+    p.locator('#pCost').fill('120.25')
+    p.locator('#pPrice').fill('150.75')
+    p.locator('.price-reference summary').click()
+    assert p.locator('#pPriceIntel').is_visible()
+    assert p.locator('#pMk').is_visible()
+    visible_field(p,'#pQty')
+    if w<500:
+        p.set_viewport_size({'width':w,'height':375})
+        visible_field(p,'#pPrice')
+        p.set_viewport_size({'width':w,'height':860})
+    p.locator('.pmore summary').click()
+    visible_field(p,'#pSku')
+    assert p.locator('#pPrice').input_value()=='150.75'
+    visible_field(p,'[data-act=saveProduct]')
+    p.evaluate('''()=>{
+        window.savedApi=App.api;
+        App.api={...App.api,insert:async(t,data)=>{window.productDraft=data;return {id:'temp'}},
+          doc:async(head,lines)=>{window.stockLines=lines},audit:async()=>{}};
+    }''')
+    p.locator('[data-act=saveProduct]').click()
+    p.wait_for_selector('#scrim',state='hidden')
+    assert p.evaluate('''productDraft.category_id==='category_7' && !!productDraft.barcode &&
+      productDraft.price===150.75 && productDraft.cost===120.25 && stockLines[0].qty===2''')
+    p.evaluate('App.api=savedApi;App.ACT.subCatNew("category_7")')
+    p.wait_for_selector('.cat-display')
+    assert p.locator('#kParent').input_value()=='category_7'
+    assert 'группа 7' in p.locator('.cat-display span').inner_text()
+    p.evaluate('App.closeModal();App.ACT.openRepair("repair")')
+    visible_field(p,'#reDiag')
+    visible_field(p,'#rsName')
+    p.evaluate("App.closeModal()")
+    p.locator('[data-act=tMenu]').click()
+    visible_field(p,'.t-menu [data-act=tSync]')
+    visible_field(p,'.t-menu [data-act=pzNew]')
+    p.keyboard.press('Escape')
+    if w<=960:
+        p.evaluate("App.ACT.tDiscount()")
+        p.wait_for_selector('#tApply')
+        p.evaluate("document.querySelector('#scrim').style.setProperty('--dialog-height','320px')")
+        visible_field(p,'#tApply')
+        assert p.locator('#modal').evaluate('el=>el.getBoundingClientRect().bottom<=320.5')
+        p.evaluate("App.closeModal();window.visualViewport.dispatchEvent(new Event('resize'))")
+    p.locator('[data-act=tMode][data-id=all]').click()
+    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
+
+    p.evaluate("emitSyncStatus('CHANNEL_ERROR')")
+    retry=p.locator('#banner button')
+    retry.wait_for()
+    assert p.locator('#banner').bounding_box()['height']<=76
+    retry.click()
+    p.wait_for_function("document.querySelector('#banner button:enabled')!==null")
+    p.evaluate("emitSyncStatus('SUBSCRIBED')")
+    assert retry.count()==0
+
+
+if __name__=='__main__':
+    errors=[]
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for w in [390,320,768,1440]:
+            p=setup(b,w,'owner',errors,'/?ws=pos&openShift#pos')
+            exercise(p,w)
+            print(w,'fields, scroll and menu OK',flush=True)
+            p.close()
+        b.close()
+    assert not errors,errors

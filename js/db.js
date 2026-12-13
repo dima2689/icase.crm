@@ -335,13 +335,17 @@ function subscribe(){
   function showSyncWarning(){
     if(refreshButton&&banner.contains(refreshButton))return;
     if(banner.textContent.trim())return;
-    App.banner("Связь с обновлениями прервана. ","warn");
+    App.banner("Нет автообновления","warn sync-warning");
     const button=document.createElement("button");
-    button.type="button";button.className="btn sm";button.textContent="Обновить данные";
+    button.type="button";button.className="btn sm";button.textContent="Обновить";
+    button.setAttribute("aria-label","Обновить данные");
     button.onclick=async()=>{
       if(button.disabled)return;
       button.disabled=true;
-      try{await App.reload(Object.keys(L));if(refreshButton&&banner.contains(refreshButton))App.banner("");refreshButton=null;}
+      try{
+        const ok=await App.reload(Object.keys(L));
+        if(banner.contains(button))App.toast(ok?"Данные обновлены вручную":"Не удалось обновить все данные");
+      }catch{if(banner.contains(button))App.toast("Не удалось обновить данные")}
       finally{button.disabled=false}
     };
     banner.append(button);refreshButton=button;
