@@ -133,7 +133,7 @@ ACT.rqNew=(id,pre)=>{
   RQ={id,productId:p?p.id:""};
   const r=App.byId("repairs",id),m=App.repModel(r);
   App.openModal(App.head("Заказать запчасть · "+esc(r.num))+`<div class="form"><div class="fld full"><label for="rqQ">Товар из каталога (если есть)</label><input id="rqQ" type="search" autocomplete="off" value="${esc(p?p.name:"")}" placeholder="${esc(m?"Дисплей "+m.name:"Название запчасти")}"><div id="rqBox" class="pick" hidden></div><small id="rqPicked" class="muted">${p?esc("Выбрано: "+p.name+" · в наличии "+App.qtyTotal(p)+" шт"):""}</small></div>
-    ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13, оригинал"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
+    ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
     <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="rqSave">Заказать</button></div>`);
   const clearPick=()=>{RQ.productId="";$("#rqPicked").textContent=""};

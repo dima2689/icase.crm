@@ -208,7 +208,7 @@ function debts(){
   return `<div class="dhead"><div class="seg big">${[["in","Нам должны · "+money(sumLeft(openDebts("in")))],["out","Мы должны · "+money(sumLeft(openDebts("out")))]].map(([v,l])=>`<button class="${u.debtDir===v?"on":""}" data-act="debtDir" data-id="${v}">${l}</button>`).join("")}</div>
       <button class="btn pri" data-act="debtNew" data-id="${u.debtDir}">+ ${u.debtDir==="in"?"Долг нам":"Наш долг"}</button></div>
     ${top.length>1?`<div class="chips cps">${top.map(([n,s])=>`<button class="chip" data-act="debtCp" data-id="${esc(n)}">${esc(n)} · <b class="num">${money(s)}</b></button>`).join("")}</div>`:""}
-    <div class="cfilt fin2"><input id="debtQ" type="search" placeholder="${u.debtDir==="in"?"Кто должен":"Кому должны"}, номер, комментарий" value="${esc(u.debtQ)}" data-filter="debtQ" aria-label="Поиск">
+    <div class="cfilt fin2"><input id="debtQ" type="search" placeholder="${u.debtDir==="in"?"Кто должен":"Кому должны"}, №, комментарий" value="${esc(u.debtQ)}" data-filter="debtQ" aria-label="Поиск">
       ${App.sel("debtSt",[["open","Не погашены"],["closed","Погашены"],["cancelled","Отменённые"],["all","Все"]],u.debtSt,'data-filter-sel="debtSt" aria-label="Статус"')}</div>
     <section class="card">${list.length?`<div class="flist">${list.map(debtRow).join("")}</div>`:`<div class="empty">${u.debtSt==="open"?(u.debtDir==="in"?"Вам никто не должен":"Вы никому не должны"):"Ничего не найдено"}</div>`}</section>
     <p class="muted">${u.debtDir==="in"?"Долги клиентов появляются сами, когда на кассе часть чека оплачена «В долг». Займы, долги сотрудников и прочее записывайте кнопкой выше.":"Долг поставщику появляется сам при проведении приёмки с указанным поставщиком, если при приёмке не выбрано «Оплачено сразу». Займы и прочее записывайте кнопкой выше."}</p>`;
@@ -245,10 +245,10 @@ ACT.debtNew=dir=>{
     <div class="seg wide3">${[["in","Нам должны"],["out","Мы должны"]].map(([v,l])=>`<button class="${v===dir?"on":""}" data-act="debtNew" data-id="${v}">${l}</button>`).join("")}</div>
     <div class="form">
       ${App.fld("dnKind","Кто",App.sel("dnKind",(dir==="in"?[["customer","Клиент"],["staff","Сотрудник"],["loan","Займ (мы дали)"],["other","Другое"]]:[["supplier","Поставщик"],["loan","Займ (нам дали)"],["staff","Сотрудник"],["other","Другое"]]),dir==="in"?"customer":"supplier"))}
-      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Например: Иван, ООО «Опт»"),"")}
+      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Иван или ООО «Опт»"),"")}
       ${App.fld("dnAmt","Сумма, ₽",App.inp("dnAmt","","number","0"))}
       ${App.fld("dnDue","Вернуть до",App.inp("dnDue","","date"))}
-      ${App.fld("dnNote","За что",App.inp("dnNote","","text","Например: займ на закупку, аванс"),"full")}
+      ${App.fld("dnNote","За что",App.inp("dnNote","","text","Аванс, заём на закупку"),"full")}
     </div>
     <p class="muted">Деньги этой записью не двигаются. Если долг возник из-за выдачи или получения денег (займ), запишите ещё приход или расход.</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="debtCreate" data-id="${dir}">Записать</button></div>`);

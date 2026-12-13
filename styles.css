@@ -4347,6 +4347,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view .wh-nav-pill{min-height:var(--target)}
   #view .tk-tools-card,#view .tk-quick-card,#view>.tiles,#view>.tabs{margin-bottom:0}
   #view .tk-card .tk-title-btn,#view .tk-col-addbtn{min-height:var(--target)}
+  #view .tk-foot .tk-cust-chip{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
   #view[data-view=print] .form :is(input[type=range],input[type=color]){min-height:var(--target);padding:4px}
   #modal:has(.rgrid)>.m-h{display:grid;grid-template-columns:minmax(0,1fr) auto}
   #modal:has(.rgrid)>.m-h>.btn[data-act=close]{grid-area:1/2}
@@ -4384,4 +4385,14 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .rep-part-top .chk{min-height:44px;white-space:normal;border-radius:10px}
   #modal:has(.rgrid)>.m-h h2{font-size:17px}
   #modal:has(.rgrid)>.m-h:has(>.pill:only-of-type)>.pill{flex-shrink:0;max-width:38%}
+}
+
+@media screen and (max-width:370px){
+  #view .salesf>select{flex-basis:100%}
+  #view .market-search,#view .tk-quick-v56{grid-template-columns:minmax(0,1fr)}
+  #view .doc-var-pick{grid-template-columns:minmax(0,1fr)}
+  #view .doc-var-pick .tplbtn{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;padding:8px;gap:12px}
+  #view .doc-var-pick .tplbtn span{width:56px;flex:none}
+  #modal .row-f:has(>#reMaster){flex-wrap:wrap}
+  #modal .row-f>#reMaster{width:100%;flex:1 0 100%}
 }

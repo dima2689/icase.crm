@@ -104,15 +104,15 @@ ACT.newRepair=(arg)=>{
       ${App.fld("rName","Имя",App.inp("rName",c?c.name:"","text","Как обращаться"))}
       <div class="full" id="rCust"></div>`)}
     ${sec(2,"Устройство",`<div class="fld"><label for="rImei">IMEI / серийный номер</label><div class="row-f">${App.inp("rImei",pre.imei||"","text","Введите номер",'autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
-      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, синий, 128 ГБ",'autocomplete="off"'))}
+      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, 128 ГБ",'autocomplete="off"'))}
       <div class="full" id="rInModel"></div><div class="full" id="rPrev"></div>
       <div class="fld full"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp("rPass","","text","Если указан")}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>`,"IMEI подскажет модель")}
     ${sec(3,"Неисправность",`<div class="fld full"><label for="rProblem">Со слов клиента</label>${App.area("rProblem",pre.problem||"","Что случилось и когда")}${chips("rProblem")}</div>`)}
     ${sec(4,"Осмотр и комплектация",`<div class="fld full"><label>Проверка при клиенте <small class="muted">нажатие: ✓ в порядке → ✕ дефект → ? не проверить</small></label>${App.repIntakeCheck()}</div>
-      <div class="fld full"><label for="rLook">Внешний вид</label>${App.inp("rLook","","text","Состояние корпуса и экрана")}${chips("rLook")}</div>
+      <div class="fld full"><label for="rLook">Внешний вид</label>${App.inp("rLook","","text","Корпус и экран")}${chips("rLook")}</div>
       <div class="fld full"><label for="rKit">Что оставили вместе с устройством</label>${App.inp("rKit","","text","Только устройство")}${chips("rKit")}</div>
       <div class="fld full"><label>Фото <small class="muted">экран, корпус со всех сторон — защита от споров при выдаче</small></label>${App.repIntakePhotos()}</div>`)}
-    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","После диагностики или по прайсу",'min="0"'))}
+    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","По итогам диагностики",'min="0"'))}
       <div class="fld"><label for="rDue">Срок готовности</label>${App.inp("rDue",dayIso(3),"date")}<div class="qk"><button type="button" class="chip" data-act="repDueQ" data-id="0">Сегодня</button><button type="button" class="chip" data-act="repDueQ" data-id="1">Завтра</button><button type="button" class="chip" data-act="repDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="repDueQ" data-id="7">Неделя</button></div></div>
       ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
       <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>

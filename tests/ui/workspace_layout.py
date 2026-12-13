@@ -1,7 +1,17 @@
 """Regression checks for CRM sections and the repair workspace with synthetic records."""
 from crm_workflows import setup, os, sync_playwright
 
+# Text width in the active browser font, excluding native arrows and internal padding.
+TEXT = """(el)=>{
+  const css=getComputedStyle(el),ctx=document.createElement('canvas').getContext('2d');
+  ctx.font=css.font;
+  const text=el.matches('select')?el.selectedOptions[0]?.textContent:el.placeholder;
+  const space=el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
+  return !text || ctx.measureText(text).width<=space+2;
+}"""
+
 CHECK = """label=>{
+  const fits=__TEXT__;
   const issues=[], mobile=innerWidth<=760;
   const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
   const view=document.querySelector('#view');
@@ -11,6 +21,14 @@ CHECK = """label=>{
     if(!rect.width||!rect.height||el.matches('[type=checkbox],[type=radio],[type=file]'))continue;
     if(rect.height<(mobile?43.9:31.9))report(el,'height '+rect.height);
     if(el.matches('input,textarea,select')&&parseFloat(getComputedStyle(el).fontSize)<(mobile?16:14))report(el,'font');
+  }
+  for(const el of view.querySelectorAll('input[placeholder],select')){
+    if(!el.clientWidth||el.closest('.cat-display'))continue;
+    if(el.matches('input:placeholder-shown,select:not([multiple])')&&!fits(el))
+      report(el,'default text clipped');
+  }
+  for(const button of view.querySelectorAll('.tplbtn,.tk-cust-chip')){
+    if(button.clientWidth&&button.scrollWidth>button.clientWidth+2)report(button,'button text clipped');
   }
   const tab=view.querySelector('.tabs .tab.on');
   if(tab&&tab.parentElement.scrollWidth>tab.parentElement.clientWidth){
@@ -42,7 +60,7 @@ def inspect(page):
       }
       return [views.length,tabs.size,issues]
     }"""
-    return page.evaluate(script.replace('__CHECK__',CHECK))
+    return page.evaluate(script.replace('__CHECK__',CHECK.replace('__TEXT__',TEXT)))
 
 
 def repair(page, width):
@@ -64,10 +82,13 @@ def repair(page, width):
     page.evaluate("App.ACT.newRepair()")
     for sel in ['#rImei','#rDevice','#rProblem','[data-act=repQk]']:
         assert page.locator(sel).first.bounding_box()['height']>=(44 if width<=760 else 32),sel
+    for selector in ['#rDevice','#rImei','#rLook','#rEst']:
+        assert page.locator(selector).evaluate(TEXT),selector
     page.locator('#rProblem').fill('Проверка экрана')
     page.locator('[data-act=repQk]').first.click()
     assert page.locator('#rProblem').input_value().startswith('Проверка экрана,')
     page.evaluate("App.closeModal();App.ACT.openRepair('repair')")
+    assert page.locator('#reMaster').evaluate(TEXT)
     assert page.locator('#rsPrice').bounding_box()['width']>=116
     assert page.locator('#rsName').bounding_box()['height']<=60
     page.locator('#rsPrice').fill('123456.75')
@@ -96,7 +117,7 @@ if __name__=='__main__':
     errors=[]
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
-        for width in (320,390,768,1440):
+        for width in (320,390,760,768,1024,1440):
             for ws,route in [('crm','dashboard'),('service','repairs')]:
                 p=setup(b,width,'owner',errors,'/?ws='+ws+'&openShift#'+route)
                 count,tabs,issues=inspect(p)
@@ -104,6 +125,14 @@ if __name__=='__main__':
                 assert count>=(19 if ws=='crm' else 6)
                 if ws=='crm':
                     assert tabs>=45
+                    for action,arg,selectors in [
+                        ('rqNew','repair',['#rqName']),('pzCancel','pre',['#pcW']),
+                        ('debtNew','',['#dnCp','#dnNote']),('soEdit','web',['#soAddr','#soNote','#soItemQ'])
+                    ]:
+                        p.evaluate("([a,id])=>{App.closeModal();return App.ACT[a](id)}",[action,arg])
+                        for selector in selectors:
+                            assert p.locator(selector).evaluate(TEXT),selector
+                    p.evaluate("App.closeModal()")
                 else:
                     p.evaluate("history.replaceState(null,'','#repairs');App.route()")
                     repair(p,width)

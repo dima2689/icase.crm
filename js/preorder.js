@@ -255,7 +255,7 @@ ACT.pzSellGo=(id,btn)=>run(btn,async()=>{
 
 ACT.pzCancel=id=>{const o=App.byId("preorders",id),paid=App.pzPaid(o),mgr=App.isApprover&&App.isApprover();
   App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(paid),"number","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
-    ${App.fld("pcW","Причина",App.inp("pcW","","text","Передумал, не дождался, нашёл дешевле…"),"full")}</div>
+    ${App.fld("pcW","Причина",App.inp("pcW","","text","Причина отмены"),"full")}</div>
     ${paid>0&&!mgr?'<p class="muted">Удержать часть предоплаты может только управляющий.</p>':""}${o.unitId?'<p class="muted">Бронь снимется — экземпляр перейдёт следующему в очереди или вернётся в свободную продажу.</p>':""}
     ${paid>0?App.shiftNote():""}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn danger" data-act="pzCancelGo" data-id="${esc(id)}">Отменить предзаказ</button></div>`)};

@@ -185,15 +185,15 @@ function drawSOForm(){
       <div class="fld full"><span class="hint" id="soHint"></span></div>
       ${App.fld("soDelivery","Способ получения",App.sel("soDelivery",delivOpts,SOF.delivery))}
       ${App.fld("soWh","Склад резерва",App.sel("soWh",whs.map(w=>[w.id,w.name]),SOF.whId))}
-      ${App.fld("soAddr","Адрес доставки / пункт выдачи",App.inp("soAddr",SOF.address,"text","ТЦ Союз или адрес доставки"),"full")}
+      ${App.fld("soAddr","Адрес доставки / пункт выдачи",App.inp("soAddr",SOF.address,"text","Адрес доставки"),"full")}
       ${App.fld("soPayName","Способ оплаты",App.sel("soPayName",payOpts,SOF.payment))}
       ${App.fld("soEmail","Email (необязательно)",App.inp("soEmail",SOF.email,"email","client@mail.ru"))}
       <div class="fld full">${App.chk("soPaid","Заказ уже оплачен покупателем",SOF.paid)}</div>
-      ${App.fld("soNote","Комментарий к заказу",App.inp("soNote",SOF.note,"text","Пожелания, время доставки, домофон…"),"full")}
+      ${App.fld("soNote","Комментарий к заказу",App.inp("soNote",SOF.note,"text","Время, домофон"),"full")}
     </div>
     <h3 class="sub-h">Состав заказа</h3>
     <div class="row-f addrow" style="align-items:flex-end">
-      <div class="fld grow" style="flex:1 1 240px"><label for="soItemQ">Добавить товар из каталога</label><input id="soItemQ" type="search" autocomplete="off" data-live="1" placeholder="Поиск товара или артикула"><div id="soItemBox" class="pick" hidden></div></div>
+      <div class="fld grow" style="flex:1 1 240px"><label for="soItemQ">Добавить товар из каталога</label><input id="soItemQ" type="search" autocomplete="off" data-live="1" placeholder="Товар или артикул"><div id="soItemBox" class="pick" hidden></div></div>
       <button type="button" class="btn" data-act="soCustomToggle">${SOF.customOpen?"Скрыть свою позицию":"+ Своя позиция"}</button>
     </div>
     ${SOF.customOpen?`<div class="row-f addrow fbox" style="margin-bottom:10px;align-items:flex-end">
@@ -487,7 +487,7 @@ ACT.siPreorder=id=>{
       <div class="form">
         <div class="fld full"><label>Товар каталога</label>
           ${prod?`<div class="fbox" style="display:flex;justify-content:space-between;align-items:center"><b>${esc(prod.name)}</b><button class="btn sm" data-act="siPzClear">Сменить</button></div>`
-            :`<input id="siPzQ" type="search" autocomplete="off" placeholder="Поиск товара или артикула"><div id="siPzBox" class="pick" hidden></div>`}
+            :`<input id="siPzQ" type="search" autocomplete="off" placeholder="Товар или артикул"><div id="siPzBox" class="pick" hidden></div>`}
         </div>
         ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","number"))}
         ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","number"))}
@@ -593,7 +593,7 @@ App.siteTab=()=>{
     ${copy("Адрес API (ICASE_API_URL)",api)}
     ${own?secret("Ключ API (ICASE_API_KEY)","siteKey","siteKeyShow","siteKeyNew")+secret("Секрет уведомлений (ICASE_HOOK_SECRET)","siteHookKey","siteHookShow","siteHookNew"):'<p class="muted">Ключи показываются только владельцу.</p>'}
     <div class="form" style="margin-top:10px">
-      ${App.fld("ssHook","Адрес вебхука уведомлений сайта",App.inp("ssHook",s.siteHookUrl,"url","/api/icase (полный адрес с https)",ed?"":"disabled"),"full")}
+      ${App.fld("ssHook","Адрес вебхука уведомлений сайта",App.inp("ssHook",s.siteHookUrl,"url","https://example.org/api",ed?"":"disabled"),"full")}
       ${App.fld("ssCmsUrl","Адрес моста WordPress / icase-bridge (необязательно)",App.inp("ssCmsUrl",s.siteCmsUrl||"","url","адрес CMS с https",ed?"":"disabled"),"full")}
     </div>
     <div class="acts">${ed?'<button class="btn" data-act="siteTest">Проверить подключение</button><button class="btn pri" data-act="siteHookSave">Сохранить адреса</button>':""}<a class="btn" href="${esc(App.NEXT_KIT||"#")}" download="icase-nextjs.zip" ${App.NEXT_KIT?"":'data-act="siteKitInfo"'}>Файлы для Next.js</a></div>
