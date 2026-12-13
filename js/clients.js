@@ -81,9 +81,14 @@ ACT.openClient=id=>{
 ACT.mergeDlg=id=>{
   const c=App.cust(id);
   App.openModal(App.head("Объединить «"+esc(c.name)+"»")+`<p class="muted">Эта карточка станет дубликатом: её покупки, ремонты и возвраты перейдут к выбранному клиенту.</p>
-  <div class="fld"><label for="mQ">Основной клиент (телефон или имя)</label><input id="mQ" type="search" autocomplete="off"><div class="pick" id="mPick"></div></div>`);
+  <div class="fld"><label for="mQ">Основной клиент (телефон или имя)</label><input id="mQ" type="search" autocomplete="off"><div class="pick" id="mPick" hidden></div></div>`);
   const q=$("#mQ"),box=$("#mPick");
+  q.parentElement.addEventListener("keydown",e=>{
+    if(e.key!=="Escape"||box.hidden)return;
+    e.preventDefault();e.stopPropagation();box.hidden=true;q.focus();
+  });
   q.addEventListener("input",()=>{const s=q.value.toLowerCase(),k=App.phoneKey(q.value);
+    box.hidden=false;
     box.innerHTML=S.customers.filter(x=>x.id!==id&&!x.mergedInto&&(String(x.name).toLowerCase().includes(s)||(k.length>=4&&App.phoneKey(x.phone).includes(k)))).slice(0,8)
       .map(x=>`<button data-act="mergeOk" data-id="${esc(id)}|${esc(x.id)}"><span>${esc(x.name)}<small> · ${esc(x.phone)}</small></span></button>`).join("")||'<div class="empty">Не найдено</div>'});
 };

@@ -463,7 +463,8 @@ App.twoUpHtml=function(singleHtml){
 App.printHtml=function(html,opts={}){
   const {printLabel="Печать",docType="",renderFn=null,initVariant="",initCopies=1,allow80=false}=opts;
   let curHtml=html,curVar=initVariant||"brand",curCopies=Number(initCopies)===2?2:1;
-  let box=document.getElementById("prv");if(box)box.remove();
+  const previous=document.getElementById("prv");
+  if(previous){previous.close();previous.remove()}
   const t=(String(curHtml).match(/<title>([^<]*)<\/title>/i)||[])[1]||"Документ";
   const canCfg=docType&&(App.can("price")||App.can("settings"));
   const varBtns=renderFn?`<div class="seg prv-seg" role="group" aria-label="Вариант шаблона">
@@ -474,20 +475,24 @@ App.printHtml=function(html,opts={}){
     <button type="button" class="${curCopies===1?"on":""}" data-prv-cp="1">1 экз.</button>
     <button type="button" class="${curCopies===2?"on":""}" data-prv-cp="2">2 экз.</button>
   </div>`:"";
-  box=document.createElement("div");box.id="prv";box.className="prv";box.setAttribute("role","dialog");box.setAttribute("aria-label","Просмотр: "+t);
+  const box=document.createElement("dialog");box.id="prv";box.className="prv";box.setAttribute("aria-label","Просмотр: "+t);
   box.innerHTML=`<div class="prv-bar"><b>${App.esc(t)}</b>${varBtns}<span class="prv-sp"></span>${canCfg?`<button type="button" class="btn sm" data-prv="cfg" title="Настроить текст и блоки шаблона">⚙ Шаблон</button>`:""}<button type="button" class="btn pri" data-prv="print">${App.esc(printLabel)}</button><button type="button" class="btn" data-prv="open">Открыть отдельно</button><button type="button" class="btn" data-prv="close" aria-label="Закрыть просмотр">Закрыть</button></div>
-    <div class="prv-body"><iframe title="${App.esc(t)}"></iframe></div><p class="prv-hint" hidden>Окно печати не появилось? Нажмите «Открыть отдельно» и печатайте оттуда (Ctrl+P / «Поделиться → Напечатать» на iPhone).</p>`;
+    <div class="prv-body"><iframe title="${App.esc(t)}"></iframe></div><p class="prv-hint" role="status" hidden>Окно печати не появилось? Нажмите «Открыть отдельно» и печатайте оттуда (Ctrl+P / «Поделиться → Напечатать» на iPhone).</p>`;
   document.body.appendChild(box);
+  const close=()=>{box.close();box.remove()};
+  box.addEventListener("cancel",e=>{e.preventDefault();close()});
+  box.showModal();
   const f=box.querySelector("iframe");
   const writeFrame=h=>{
     curHtml=h;
     const w=f.contentWindow;w.document.open();w.document.write(h);w.document.close();
+    w.document.addEventListener("keydown",e=>{
+      if(e.key==="Escape"){e.preventDefault();close()}
+    });
     const fit=()=>{try{f.style.height=Math.max(420,w.document.documentElement.scrollHeight+24)+"px"}catch(e){}};
     setTimeout(fit,50);setTimeout(fit,350);
   };
   writeFrame(curHtml);
-  const close=()=>{box.remove();document.removeEventListener("keydown",onEsc)},onEsc=e=>{if(e.key==="Escape"){e.stopPropagation();close()}};
-  document.addEventListener("keydown",onEsc);
   box.addEventListener("click",e=>{
     const vb=e.target.closest("[data-prv-var]");
     if(vb&&renderFn){
@@ -507,10 +512,18 @@ App.printHtml=function(html,opts={}){
     const a=e.target.closest("[data-prv]");if(!a)return;const k=a.dataset.prv;
     if(k==="close")close();
     else if(k==="cfg"){close();if(App.ACT.openDocTpl)App.ACT.openDocTpl(docType);}
-    else if(k==="print"){try{f.contentWindow.focus();f.contentWindow.print()}catch(err){}setTimeout(()=>{const h=box.querySelector(".prv-hint");if(h)h.hidden=false},1200)}
-    else if(k==="open"){const u=URL.createObjectURL(new Blob([curHtml],{type:"text/html"}));const nw=window.open(u,"_blank");if(!nw)App.toast("Браузер не дал открыть вкладку — разрешите всплывающие окна");setTimeout(()=>URL.revokeObjectURL(u),60000)}
+    else if(k==="print"){
+      try{f.contentWindow.focus();f.contentWindow.print()}catch(err){}
+      a.focus();
+      setTimeout(()=>{if(box.open)box.querySelector(".prv-hint").hidden=false},1200);
+    }
+    else if(k==="open"){const u=URL.createObjectURL(new Blob([curHtml],{type:"text/html"}));const nw=window.open(u,"_blank");if(!nw){
+      const hint=box.querySelector(".prv-hint");
+      hint.textContent="Браузер заблокировал вкладку. Разрешите всплывающие окна или нажмите «Печать».";
+      hint.hidden=false;
+    }setTimeout(()=>URL.revokeObjectURL(u),60000)}
   });
-  setTimeout(()=>{const b=box.querySelector('[data-prv="print"]');if(b)b.focus()},50);
+  box.querySelector('[data-prv="print"]').focus();
 };
 App.ACT.printReceipt=(arg)=>{
   const [id,fmt]=String(arg).split("|");const s=App.byId("sales",id);if(!s)return;

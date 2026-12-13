@@ -748,7 +748,11 @@ label.chip{cursor:pointer}
 .installcard>div:nth-child(2){flex:1 1 180px}.installcard p{margin:2px 0 0;font-size:13px}
 .installcard .acts{margin:0}
 ol.steps{padding-left:20px;line-height:1.6}ol.steps li{margin-bottom:6px}
-.camscrim{position:fixed;inset:0;z-index:10000;background:#000}
+.camscrim{position:fixed;inset:var(--dialog-top,0px) 0 auto;height:var(--dialog-height,100dvh);z-index:10000;background:#000}
+.camscrim .cam{overflow:auto;overscroll-behavior:contain}
+.camscrim .camtop .btn[data-cam=close]{color:white!important;min-width:44px}
+.camscrim :is(.btn,input){min-height:44px!important}
+.cam:has(.camstatus:not([hidden])) .camframe,.cambot:has(.camtype:not([hidden])) [data-cam=type]{display:none}
 .cam{position:absolute;inset:0;display:flex;flex-direction:column}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .camframe{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
@@ -849,7 +853,7 @@ html[data-ws="pos"] .ava{background:var(--ink)}html[data-ws="service"] .ava{back
 .wl.on{border-color:var(--olive);box-shadow:inset 0 0 0 1px var(--olive)}.wl.warn{background:var(--warn-soft)}
 
 /* просмотр документа перед печатью */
-.prv{position:fixed;inset:0;z-index:70;background:rgba(15,23,42,.55);display:flex;flex-direction:column}
+dialog.prv[open]{position:fixed;inset:0;width:100%;height:100%;max-height:none;max-width:none;padding:0;margin:0;border:0;color:inherit;z-index:70;background:rgba(15,23,42,.55);display:flex;flex-direction:column}
 .prv-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--surface);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .prv-bar b{font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prv-sp{flex:1}
 .prv-body{flex:1;overflow:auto;padding:18px;display:flex;justify-content:center;-webkit-overflow-scrolling:touch}
@@ -2942,7 +2946,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 @media (max-width:600px){
   .doc-var-pick .tpl-desc{display:none}
   .doc-settings-grid{grid-template-columns:minmax(0,1fr)}
-  .prv-bar .prv-seg{flex:1 1 auto;justify-content:center}
+  .prv-bar .prv-seg{flex:1 1 auto;justify-content:safe center}
   .prv-bar .prv-seg button{padding:5px 8px;font-size:12px}
 }
 @media (max-width:400px){
@@ -3955,6 +3959,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rd-hint{padding-top:10px;text-align:center}
 .rd-master,.rd-balance{margin:10px 0;background:var(--bg);border-radius:10px;padding:12px}
 #modal:has(.rd-lookup){max-width:540px}
+#modal #rdQuery{width:100%;min-width:0}
 .rd-dialog{width:min(510px,calc(100vw - 24px));max-height:90dvh;margin:auto;border:0;border-radius:18px;box-shadow:0 16px 70px #0f203e40;background:var(--surface);color:var(--ink);font:inherit;padding:0;overflow:auto;overscroll-behavior:contain}
 .rd-dialog::backdrop{background:#11204035;backdrop-filter:blur(4px)}
 .rd-dialog header{background:#f5f8fc;padding:14px 18px;border-bottom:1px solid var(--line)}
@@ -4060,6 +4065,8 @@ body.modal-open #toast:has(.rd-alert){display:none}
 @media screen{
   #scrim{top:var(--dialog-top,0);bottom:auto;height:var(--dialog-height,100dvh);overflow:hidden}
   #modal{max-height:100%;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:80px 0 94px}
+  #modal,.rd-dialog{overflow-wrap:anywhere}
+  #modal :is(button,.btn),.rd-dialog button{overflow-wrap:anywhere}
   #modal .acts:not(#modal>.acts){position:static}
   #modal>.m-h,#modal>.acts{flex-shrink:0;background:white}
   #modal>.m-h{padding-right:0}
@@ -4105,15 +4112,26 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal>.m-h,#modal>.acts{margin:0 -16px;padding-inline:16px;z-index:15}
   #modal:not(:has(>.acts:last-child)){padding-bottom:calc(18px + env(safe-area-inset-bottom))}
   #modal>.m-h{position:sticky;top:0;padding-block:calc(10px + env(safe-area-inset-top)) 10px}
+  /* Reserve space for Close so it cannot wrap below a long title. */
+  #modal>.m-h{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}
   #modal>.m-h h2{font-size:19px;line-height:1.35}
+  #modal>.m-h>[data-act=close]{grid-column:2;grid-row:1;align-self:start}
+  #modal>.m-h>:not(h2,[data-act=close]){grid-column:1/-1;justify-self:start;max-width:100%;white-space:normal}
   #modal>.acts{position:sticky;bottom:0;margin-bottom:0;padding-block:12px calc(12px + env(safe-area-inset-bottom))}
-  #modal>.acts:has(>:nth-child(3)),#modal>.m-h:has(>:nth-child(4)){position:static}
+  #modal>.acts:has(>:nth-child(3)),#modal>.m-h:has(>:nth-child(4)),
+  #modal>.m-h:has(>button:not([data-act=close])){position:static}
   #modal:has(.product-fields)>.acts:has(>button:only-child) button{width:100%}
   #modal .form{row-gap:17px}
   #modal .form .fld>label:not(.chk){font-size:15px}
   #modal .form .fld>.chk{border-radius:10px;line-height:1.45;white-space:normal}
   #modal .form .fld .combo-list{max-height:min(220px,32dvh)}
   #modal>.acts>.btn{min-height:44px;white-space:normal}
+  #modal :is(button,a.btn,select,textarea,input:not([type=checkbox],[type=radio],[type=hidden],[type=file])),
+  .rd-dialog button,#login .login-card :is(button,input){min-height:44px!important}
+  #login .pwbox input{padding-right:56px}
+  #modal summary{min-height:44px;line-height:1.45;padding-block:10px}
+  #modal .paysplit summary{margin-block:4px}
+  #prv .prv-bar button{min-height:44px!important}
 }
 @media screen and (max-width:960px){
   #modal:has(.t-dialog){height:100%;max-height:100%}

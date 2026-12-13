@@ -176,7 +176,7 @@ function matches(r,q){
 }
 function lookup(title,rows,search=false,extra="",amounts=null){
   App.openModal(App.head(ico(search?"rdFind":"file")+" "+esc(title))+`<div class="rd-lookup">${extra}
-    <input id="rdQuery" type="search" aria-label="Поиск" placeholder="${search?"Заказ, клиент, запчасть или команда":"Номер, устройство или клиент"}" autocomplete="off">
+    <input id="rdQuery" type="search" aria-label="${search?"Заказ, клиент, запчасть или команда":"Номер, устройство или клиент"}" placeholder="${search?"Заказ, клиент, запчасть":"№, устройство, клиент"}" autocomplete="off">
     <div id="rdResults"></div><small class="rd-hint">↑ ↓ Выбор · Enter Открыть · Esc Закрыть</small></div>`);
   const input=$("#rdQuery"),out=$("#rdResults");
   let index=0,limit=40;

@@ -173,8 +173,11 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   m.scrollTop=0;
   $(".app").inert=true;document.body.classList.add("modal-open");
   const stops=modalStops(m);
-  const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"]),select,textarea'));
-  (firstField||stops[0]||m).focus();
+  const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"],[type="file"]),select,textarea'));
+  // A notes field below the checklist must not jump past the inspection steps.
+  const visibleEnd=m.querySelector(":scope > .acts:last-child")?.getBoundingClientRect().top??Infinity;
+  const inView=firstField&&firstField.getBoundingClientRect().bottom<=Math.min(visibleEnd,m.getBoundingClientRect().bottom);
+  (inView?firstField:stops[0]||m).focus({preventScroll:true});
 };
 App.closeModal = ()=>{
   if($("#modal").hasAttribute("aria-busy"))return;
@@ -193,7 +196,7 @@ App.redrawModal = function(html,after){
   if(f){const el=document.getElementById(f);if(el)el.focus()}
   m.scrollTop=sc;if(after)after();
 };
-App.head = (t,extra="")=>`<div class="m-h"><h2>${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
+App.head = (t,extra="")=>`<div class="m-h"><h2 id="modalTitle">${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
 /* линейные иконки: один набор, одна толщина линии; цвет — от текста */
 App.ICO={receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z"/><path d="M9 9h6M9 13h6"/>',
   bank:'<path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-6 10 6z"/>',
@@ -344,6 +347,16 @@ document.addEventListener("pointerdown",e=>{
   });
 });
 
+// Escape on a focused suggestion belongs to the picker, not the parent dialog.
+function dismissOptions(box,input){
+  box.addEventListener("keydown",e=>{
+    if(e.key!=="Escape"||box.hidden)return;
+    e.preventDefault();e.stopPropagation();
+    input.focus();
+    box.hidden=true;
+  });
+}
+
 /* ---------- универсальный комбобокс со стрелкой (замена нестабильного <datalist>) ---------- */
 App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
   const q=document.getElementById(inputId);if(!q||q.disabled||q.dataset.comboBound)return;
@@ -351,6 +364,8 @@ App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
   const host=q.closest(".fld")||q.parentElement;
   let box=host.querySelector(":scope > .combo-list");
   if(!box){box=document.createElement("div");box.className="pick combo-list";box.setAttribute("role","listbox");box.hidden=true;q.insertAdjacentElement("afterend",box)}
+  box.setAttribute("aria-label",q.labels?.[0]?.textContent.trim()||q.getAttribute("aria-label")||"Подсказки");
+  dismissOptions(box,q);
   let shown=[],openedAt=0,suppressInput=false;
   const norm=raw=>(Array.isArray(raw)?raw:[]).map(x=>typeof x==="string"?{value:x,label:x,sub:""}:{value:String(x.value??x.label??""),label:String(x.label??x.value??""),sub:String(x.sub||""),raw:x}).filter(x=>x.value);
   const draw=(showAll=false)=>{
@@ -383,7 +398,7 @@ App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
     const b=e.target.closest("[data-combo-idx]");if(!b)return;
     e.preventDefault();e.stopPropagation();
     const it=shown[+b.dataset.comboIdx];if(!it)return;
-    q.value=it.value;box.hidden=true;
+    q.value=it.value;q.focus({preventScroll:true});box.hidden=true;
     if(onPick)onPick(it.raw||it);
     suppressInput=true;
     try{
@@ -465,6 +480,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
       if(!q.value.trim()&&box.hidden)draw(true);
     });
   }
+  dismissOptions(box,q);
   q.addEventListener("keydown",e=>{if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();box.hidden=true}});
   box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
   box.addEventListener("mousedown",e=>{if(e.target.closest("[data-pick],button"))e.preventDefault()});
@@ -709,7 +725,7 @@ const CAT_PICK_IDS=["pCat","niCat","cmTo","cmgTo","kParent","dCat","impCat"];
 function decorateCatSelect(sel){
   if(sel.dataset.cpick||sel.disabled)return;sel.dataset.cpick="1";
   const box=document.createElement("div");box.className="cpick";
-  box.innerHTML='<input type="search" class="cpick-q" placeholder="Найти категорию — начните вводить" autocomplete="off" aria-label="Найти категорию"><div class="cpick-list" role="listbox" hidden></div>';
+  box.innerHTML='<input type="search" class="cpick-q" placeholder="Найти категорию — начните вводить" autocomplete="off" aria-label="Найти категорию"><div class="cpick-list" role="listbox" aria-label="Категории" hidden></div>';
   const search=document.createElement("button");
   search.type="button";search.className="btn cat-search";search.dataset.categorySearch=sel.id;
   search.setAttribute("aria-label","Найти категорию");
@@ -743,7 +759,7 @@ function decorateCatSelect(sel){
   const pick=v=>{sel.value=v;sel.dispatchEvent(new Event("change",{bubbles:true}));sel.dispatchEvent(new Event("input",{bubbles:true}));close();search.focus({preventScroll:true})};
   q.addEventListener("focus",()=>{if(!q.value.trim())draw(true)});
   q.addEventListener("input",()=>draw(false));
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();close();search.focus()}});
+  box.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target===q){e.preventDefault();const b=list.querySelector("button");if(b)pick(b.dataset.v)}else if(e.key==="Escape"&&!box.hidden){e.preventDefault();e.stopPropagation();close();search.focus()}});
   list.addEventListener("mousedown",e=>{if(e.target.closest("button[data-v]"))e.preventDefault()});
   list.addEventListener("click",e=>{const b=e.target.closest("button[data-v]");if(b){e.preventDefault();pick(b.dataset.v)}});
 }

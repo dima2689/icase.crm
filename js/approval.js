@@ -47,7 +47,7 @@ let MG=null;
 ACT.prodMergeDlg=id=>{const p=App.byId("products",id);if(!p)return;MG={from:id,to:null};drawMerge()};
 function drawMerge(){const a=App.byId("products",MG.from),b=MG.to&&App.byId("products",MG.to);
   App.openModal(App.head("Объединить карточки")+`<p class="muted">Всё, что есть у «${esc(a.name)}» — остатки, IMEI, продажи, приёмки, история, — перейдёт в выбранный товар, а эта карточка будет удалена. Отменить нельзя.</p>
-    <div class="fld full"><label for="mgQ">Оставить товар</label><input id="mgQ" type="search" autocomplete="off" placeholder="Название, артикул, штрихкод"><div id="mgBox" class="pick" hidden></div></div>
+    <div class="fld full"><label for="mgQ">Оставить товар</label><input id="mgQ" type="search" autocomplete="off" placeholder="Товар или код" title="Поиск по названию, артикулу или штрихкоду"><div id="mgBox" class="pick" hidden></div></div>
     ${b?`<div class="apprbox"><div><b>${esc(a.name)}</b><span>${App.qtyTotal(a)} шт → будет удалён</span></div><div style="font-size:20px">→</div><div><b>${esc(b.name)}</b><span>${App.qtyTotal(b)} шт, станет ${App.qtyTotal(a)+App.qtyTotal(b)} шт</span></div></div>`:""}
     <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(MG.from)}">Назад</button><button class="btn pri" data-act="prodMergeGo" ${b?"":"disabled"}>Объединить</button></div>`);
   App.productPicker("mgQ","mgBox",{inStock:false,onPick:p=>{if(p.id===MG.from)return App.toast("Выберите другой товар");if(!!p.trackSerial!==!!a.trackSerial)return App.toast("Нельзя объединить товар с IMEI и товар без IMEI");MG.to=p.id;drawMerge()}})}

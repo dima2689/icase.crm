@@ -485,7 +485,7 @@ ACT.siPreorder=id=>{
     const price=q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:(prod?prod.price:0));
     App.openModal(App.head("Оформить предзаказ · "+esc(q.num))+`
       <div class="form">
-        <div class="fld full"><label>Товар каталога</label>
+        <div class="fld full"><label${prod?"":' for="siPzQ"'}>Товар каталога</label>
           ${prod?`<div class="fbox" style="display:flex;justify-content:space-between;align-items:center"><b>${esc(prod.name)}</b><button class="btn sm" data-act="siPzClear">Сменить</button></div>`
             :`<input id="siPzQ" type="search" autocomplete="off" placeholder="Товар или артикул"><div id="siPzBox" class="pick" hidden></div>`}
         </div>
