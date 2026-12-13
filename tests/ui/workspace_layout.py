@@ -1,0 +1,113 @@
+"""Regression checks for CRM sections and the repair workspace with synthetic records."""
+from crm_workflows import setup, os, sync_playwright
+
+CHECK = """label=>{
+  const issues=[], mobile=innerWidth<=760;
+  const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
+  const view=document.querySelector('#view');
+  if(view.scrollWidth>view.clientWidth+2)report(view,'width');
+  for(const el of document.querySelectorAll('#main .top .btn,#rdBell,#gsearch,#view :is(.tab,.chip,.rd-tabs button,.rd-search,.rd-chip,.form input,.form select,.form textarea)')){
+    const rect=el.getBoundingClientRect();
+    if(!rect.width||!rect.height||el.matches('[type=checkbox],[type=radio],[type=file]'))continue;
+    if(rect.height<(mobile?43.9:31.9))report(el,'height '+rect.height);
+    if(el.matches('input,textarea,select')&&parseFloat(getComputedStyle(el).fontSize)<(mobile?16:14))report(el,'font');
+  }
+  const tab=view.querySelector('.tabs .tab.on');
+  if(tab&&tab.parentElement.scrollWidth>tab.parentElement.clientWidth){
+    const outer=tab.parentElement.getBoundingClientRect(),r=tab.getBoundingClientRect();
+    if(r.left<outer.left-1||r.right>outer.right+1)report(tab,'selected tab out of view');
+  }
+  return issues
+}"""
+
+
+def inspect(page):
+    script="""async ()=>{
+      const check=__CHECK__;
+      const issues=[],tabs=new Set();
+      const views=App.NAV.map(n=>n[0]).filter(k=>k!=='pos'&&App.navAllowed(k));
+      for(const key of views){
+        history.replaceState(null,'','#'+key);
+        App.route();
+        issues.push(...check(key));
+        const controls=[...document.querySelectorAll('#view [data-act$="Tab"][data-id]')]
+          .filter(el=>el.getClientRects().length).map(el=>[el.dataset.act,el.dataset.id]);
+        for(const [act,id] of controls){
+          const label=[key,act,id].join('/');
+          if(tabs.has(label))continue;
+          tabs.add(label);
+          await App.ACT[act](id);
+          issues.push(...check(label));
+        }
+      }
+      return [views.length,tabs.size,issues]
+    }"""
+    return page.evaluate(script.replace('__CHECK__',CHECK))
+
+
+def repair(page, width):
+    page.evaluate("""()=>{
+      const r=App.S.repairs[0];
+      r.device='Apple iPhone 17 Pro Max 256 ГБ, натуральный титан';
+      r.problem='Не работает камера после замены дисплея';
+      r.estimate=123456.75;
+      App.ACT.repView('list');
+    }""")
+    page.wait_for_selector('.rd-record')
+    assert page.locator('.rd-record').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    if width<=760:
+        assert page.locator('.rep-kpi').bounding_box()['height']<320
+    page.evaluate("App.ACT.repView('board')")
+    page.wait_for_selector('.rboard')
+    page.evaluate("App.ACT.repView('home')")
+    assert '1заказ' == ''.join(page.locator('.rd-ring').inner_text().split())
+    page.evaluate("App.ACT.newRepair()")
+    for sel in ['#rImei','#rDevice','#rProblem','[data-act=repQk]']:
+        assert page.locator(sel).first.bounding_box()['height']>=(44 if width<=760 else 32),sel
+    page.locator('#rProblem').fill('Проверка экрана')
+    page.locator('[data-act=repQk]').first.click()
+    assert page.locator('#rProblem').input_value().startswith('Проверка экрана,')
+    page.evaluate("App.closeModal();App.ACT.openRepair('repair')")
+    assert page.locator('#rsPrice').bounding_box()['width']>=116
+    assert page.locator('#rsName').bounding_box()['height']<=60
+    page.locator('#rsPrice').fill('123456.75')
+    page.locator('[data-act=rdComments]').click()
+    page.locator('#rdNote').fill('Проверить камеру')
+    page.locator('#rdPrivate').check()
+    page.wait_for_selector('#rdPrivacy')
+    if width<=760:
+        page.evaluate("""()=>{
+          document.documentElement.style.setProperty('--dialog-height','350px');
+          document.documentElement.style.setProperty('--dialog-top','80px');
+        }""")
+        assert page.locator('dialog[open]').evaluate('e=>e.getBoundingClientRect().top>=80 && e.getBoundingClientRect().bottom<=430')
+        page.set_viewport_size({'width':width,'height':350})
+        page.locator('#rdSend').scroll_into_view_if_needed()
+        assert page.locator('#rdSend').evaluate("""e=>{
+          const r=e.getBoundingClientRect();
+          return r.height>=44&&r.bottom<=innerHeight&&e.contains(document.elementFromPoint(r.x+12,r.y+12))
+        }""")
+        page.set_viewport_size({'width':width,'height':860})
+    page.locator('dialog[open] [data-rd=close]').click()
+    assert page.locator('#rsPrice').input_value()=='123456.75'
+
+
+if __name__=='__main__':
+    errors=[]
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (320,390,768,1440):
+            for ws,route in [('crm','dashboard'),('service','repairs')]:
+                p=setup(b,width,'owner',errors,'/?ws='+ws+'&openShift#'+route)
+                count,tabs,issues=inspect(p)
+                print(width,ws,count,tabs,len(issues),issues[:5],flush=True)
+                assert count>=(19 if ws=='crm' else 6)
+                if ws=='crm':
+                    assert tabs>=45
+                else:
+                    p.evaluate("history.replaceState(null,'','#repairs');App.route()")
+                    repair(p,width)
+                errors.extend(issues)
+                p.close()
+        b.close()
+    assert not errors,errors[:15]

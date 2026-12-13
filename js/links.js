@@ -566,7 +566,7 @@ function taskView(){
     <button type="button" class="tile tlink ${u.tkBucket==="open"?"on":""}" data-act="tkBucket" data-id="open">
       <span>В работе на доске</span>
       <b class="num">${openAll.length}</b>
-      <small>${overdue.length+dueToday.length?`горит и сегодня: ${overdue.length+dueToday.length}`:"перетаскивайте карточки мышью"}</small>
+      <small>${overdue.length+dueToday.length?`горит и сегодня: ${overdue.length+dueToday.length}`:"открытые задачи"}</small>
     </button>
     <button type="button" class="tile tlink ${u.tkBucket==="overdue"?"on":""}" data-act="tkBucket" data-id="overdue">
       <span>Просрочено</span>

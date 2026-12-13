@@ -69,6 +69,8 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/mobile_readability.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/workspace_layout.py
+          CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/pos_workflows.py
           CHROMIUM_BIN="$(command -v google-chrome)" \
             "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/startup_assets.py

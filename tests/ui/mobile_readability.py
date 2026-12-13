@@ -75,7 +75,7 @@ def exercise(p,w):
         p.evaluate("document.querySelector('#scrim').style.setProperty('--dialog-height','320px')")
         visible_field(p,'#tApply')
         assert p.locator('#modal').evaluate('el=>el.getBoundingClientRect().bottom<=320.5')
-        p.evaluate("App.closeModal();window.visualViewport.dispatchEvent(new Event('resize'))")
+        p.evaluate("App.closeModal();document.querySelector('#scrim').style.removeProperty('--dialog-height')")
     p.locator('[data-act=tMode][data-id=all]').click()
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
 

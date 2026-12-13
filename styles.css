@@ -711,7 +711,7 @@ label.chip{cursor:pointer}
 .rpl{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
 .rpr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .rpr small{display:block;color:var(--muted);font-size:12px}.rpr.off{opacity:.55}.rpr.off b{text-decoration:line-through}
-.addrow{margin-bottom:16px}.row-f.addrow{display:flex;gap:8px;flex-wrap:wrap}.row-f.addrow select{flex:1 1 220px}.row-f.addrow #rsName{flex:1 1 160px}
+.addrow{margin-bottom:16px}.row-f.addrow{display:flex;gap:8px;flex-wrap:wrap}.row-f.addrow select{flex:1 1 220px}
 .rhst{display:flex;flex-direction:column;gap:4px;font-size:13.5px;max-height:260px;overflow:auto;margin-bottom:12px}
 .rhr{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:10px;padding:4px 0;border-bottom:1px dashed var(--line)}.rhr-d{color:var(--muted)}.rhr small{color:var(--muted)}
 @media (max-width:600px){.rhr{grid-template-columns:1fr}.rboard{grid-template-columns:1fr}}
@@ -4187,4 +4187,201 @@ body.modal-open #toast:has(.rd-alert){display:none}
   .till .t-results:not(.t-grid) .t-product small{grid-column:1}
   .till .t-results:not(.t-grid) .t-product b{grid-column:2}
   .till .t-filter{padding-inline:4px}
+}
+
+/* CRM and service share a header and forms. The till and printed documents
+   keep their own control sizes. */
+@media screen{
+  #main:has(>#view:not([data-view=pos])) {
+    --target:36px;--control:40px;--field-type:15px;--label-type:14px;
+    --section-gap:18px;scroll-padding-block:16px 84px;
+  }
+  #main:has(>#view:not([data-view=pos]))>.top{gap:10px!important;padding-bottom:14px}
+  #main>.top>.helpbtn{height:40px;min-width:40px}
+  #main>.top>#top-acts:empty{display:none!important}
+  #main:has(>#view:not([data-view=pos]))>.top .btn,
+  #view:not([data-view=pos]) :is(.btn,.chip,.tab,.seg button,.wl,.hnav nav button){
+    min-height:var(--target);font-size:14px;line-height:1.35;
+  }
+  #view:not([data-view=pos]) .form{gap:18px 20px}
+  #view:not([data-view=pos]) .fld{gap:7px;min-width:0}
+  #view:not([data-view=pos]) .fld>label:not(.chk),#modal :is(.rblk,.radd) .fld>label:not(.chk){
+    font-size:var(--label-type,14px);line-height:1.4;color:#33435a;font-weight:500
+  }
+  #view:not([data-view=pos]) :is(input:not([type=hidden],[type=file],[type=checkbox],[type=radio],[type=range],[type=color]),select,textarea),
+  #main:has(>#view:not([data-view=pos])) #gsearch{
+    min-height:var(--control);font-size:var(--field-type);line-height:1.4;border-color:#bbc9db;color:#14233c
+  }
+  #view:not([data-view=pos]) :is(input,textarea)::placeholder,#main #gsearch::placeholder,.rd-notes textarea::placeholder{color:#627189;opacity:1}
+  #view:not([data-view=pos]) :is(input,textarea,select):focus-visible,.rd-notes :is(select,textarea):focus-visible{
+    border-color:#245de4;outline:none;box-shadow:0 0 0 3px #245de422
+  }
+  #view:not([data-view=pos]) .form :is(input:not([type=checkbox],[type=radio]),select,textarea){padding-block:9px}
+  #view:not([data-view=pos]) .tabs{gap:6px;scroll-padding-inline:8px}
+  #view:not([data-view=pos]) .tab{min-height:44px;padding:10px 13px}
+  #view .tile>span,#view .tiles .tile>small{line-height:1.4}
+  #view .tiles .tile>small{font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+  #view .tile>span{font-size:14px}
+  #view .chips{gap:7px}
+  #view:not([data-view=pos]) .chip{padding:7px 11px}
+  #view .tbl-wrap :is(td,th){line-height:1.45;padding-block:11px}
+  #view .tbl-wrap th{font-size:13px}
+  #view .tbl-wrap td{font-size:14px}
+  #view .hnav nav button{line-height:1.4;padding:9px 12px}
+  #view .hbody{line-height:1.6}
+  #view .rd-toolbar{margin-bottom:0}
+  #view .rd-tabs button,#view .rd-search{min-height:var(--control);font-size:14px}
+  #view .rd-home :is(.rd-bar,.rd-chip){min-height:var(--target);font-size:14px}
+  #view .rd-card .rd-short button{font-size:13px}
+  #view .rd-record{font-size:14px;line-height:1.45;padding-block:16px}
+  #view :is(.rd-record,.rd-home) small{font-size:13px;line-height:1.45;margin-top:3px}
+  #view .rd-labels{font-size:13px}
+  #view .rd-open small{display:flex;justify-content:center;gap:2px 12px;flex-wrap:wrap}
+  #view .rd-open small span{white-space:nowrap}
+  #view .rd-home .rd-eye{width:44px;min-height:44px;display:grid;place-items:center}
+  #view .rd-number{max-width:100%;overflow-wrap:anywhere}
+  #view .rd-number>span{padding-right:42px}
+  #modal :is(#rCust,#rInModel,#rPrev):empty{display:none}
+  #modal .rsec h3{font-size:16px;line-height:1.4;flex-wrap:wrap;margin-bottom:16px;gap:7px 10px}
+  #modal .rsec h3 small,#modal .rsec label small{font-size:13px;line-height:1.45}
+  #modal :is(.rin,.rgrid,.racts,.rd-identity) :is(button,.btn,select,input:not([type=checkbox],[type=radio],[type=file])){
+    min-height:36px;font-size:14px;line-height:1.4
+  }
+  #modal :is(.rin,.rgrid) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){min-height:44px;font-size:16px}
+  #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) 136px auto;gap:12px;align-items:end}
+  #modal .radd .addrow .btn{min-height:44px}
+  #modal .rblk h3{font-size:15px;margin-bottom:10px;font-weight:600}
+  #modal .rgrid .rpay{grid-template-columns:1fr;gap:0}
+  #modal .rgrid .rpay>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 0;background:none}
+  #modal .rpay span{font-size:14px;flex-shrink:0}
+  #modal .rpay b{font-size:16px;text-align:right}
+  #modal .rpay>div:last-child{border-top:1px solid #ffffff55}
+  #modal .rpay>div:last-child b{font-size:19px}
+  #modal .rd-identity{padding-block:2px}
+  .rd-dialog[open]{max-height:calc(var(--dialog-height,100dvh) - 24px);top:var(--dialog-top,0px);bottom:auto;
+    margin:0 auto;transform:translateY(calc((var(--dialog-height,100dvh) - 100%) / 2));scroll-padding:12px}
+  .rd-dialog header{padding:10px 12px 10px 18px}
+  .rd-dialog header [data-rd=close]{display:grid;place-items:center;width:44px;min-height:44px;flex:none;border-radius:10px}
+  .rd-dialog header [data-rd=close]:focus-visible{outline-offset:-2px}
+  .rd-dialog .rd-notes label{min-height:44px;font-size:14px;line-height:1.4}
+  .rd-dialog .rd-notes [for=rdNote]{font-weight:600;min-height:0;margin-bottom:8px}
+  .rd-dialog :is(#rdNote,#rdTag){font-size:16px;min-height:44px;line-height:1.45}
+  .rd-dialog #rdTag{flex:1;max-width:none;min-width:0}
+  .rd-dialog footer .btn{min-height:46px;font-size:15px}
+  .rd-dialog .rd-pair{line-height:1.45;gap:16px}
+  .rd-dialog .rd-pair small{font-size:13px;margin-bottom:4px}
+}
+
+@media screen and (max-width:960px){
+  #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) minmax(118px,38%)}
+  #modal .radd .addrow .btn{grid-column:1/-1}
+}
+@media screen and (max-width:760px){
+  #main:has(>#view:not([data-view=pos])){
+    --target:44px;--control:46px;--field-type:16px;--label-type:15px;
+    padding-inline:clamp(12px,4vw,20px);padding-bottom:calc(94px + env(safe-area-inset-bottom))
+  }
+  #main:has(>#view:not([data-view=pos]))>.top{gap:10px 8px!important;margin-bottom:15px!important;padding-bottom:12px}
+  #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:20px}
+  #main:has(>#view:not([data-view=pos]))>.top>:is(.menu-btn,.helpbtn,#rdBell){width:44px;height:44px;flex:none;padding:0;justify-content:center}
+  #main:has(>#view:not([data-view=pos]))>.top>:is(.search,#top-acts){flex:1 0 100%;width:100%;min-width:0}
+  #main:has(>#view:not([data-view=pos])) #top-acts>.btn{flex:1 1 auto;padding:10px;white-space:normal;overflow-wrap:anywhere}
+  #main:has(>#view:not([data-view=pos])) #top-acts .ma-pop .btn{white-space:normal}
+  #main:has(>#view:not([data-view=pos])) #gsearch{padding-inline:12px}
+  #view .tiles .tile{padding:12px;min-width:0;overflow-wrap:anywhere}
+  #view .tiles .tile>b:not(.mid){font-size:clamp(18px,5.4vw,22px)}
+  #view .tiles:is(.rep-kpi,.pz-kpi){grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:0}
+  #view .repbar{margin-bottom:0}
+  #view .tiles:is(.rep-kpi,.pz-kpi) .tile>small{font-size:12px}
+  #view .rd-home,#view .rd-panels{gap:15px}
+  #view .rd-toolbar .rd-tabs button{font-size:14px}
+  #view .rd-toolbar .rd-search{font-size:15px}
+  #view .rd-fast{gap:9px}
+  #view .rd-fast .rd-chip{display:flex;gap:6px;justify-content:space-between;align-items:center;line-height:1.35;min-width:0}
+  #view .rd-fast .rd-chip b{margin:0}
+  #view .rd-home .rd-hero{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view .rd-card header{flex-wrap:wrap;gap:6px}
+  #view .rd-card header button{min-height:44px}
+  #view .rd-record{grid-template-columns:minmax(0,1fr) auto;gap:12px 8px;padding:14px}
+  #view .rd-record>span:first-child{grid-area:1/1}
+  #view .rd-record>span:nth-child(4){grid-area:1/2;max-width:135px}
+  #view .rd-record>.rd-line{grid-area:2/1/3/3}
+  #view .rd-record>span:nth-child(2){grid-area:3/1/4/3}
+  #view .rd-record>span:nth-child(5){grid-area:4/1/5/3}
+  #view .rd-record>span:nth-child(6){grid-area:5/1;text-align:left}
+  #view .rd-record>b{grid-area:5/2;max-width:140px}
+  #view .rd-record>span:nth-child(5)::before{content:"Срок · ";color:var(--muted)}
+  #view .rboard>.rcol.has-items{min-width:min(280px,88%)}
+  #view .rboard>.rcol.is-empty{min-width:146px}
+  #view .rboard .rcol-h>span{white-space:normal;overflow-wrap:anywhere}
+  #view .hnav nav{gap:8px}
+  #view .form{row-gap:17px}
+  #view .form .fld .chk{min-height:44px;white-space:normal;line-height:1.4}
+  #view:not([data-view=pos]) summary:not(.btn){min-height:44px;line-height:1.45;padding-block:11px}
+  #modal :is(.rin,.rgrid,.racts,.rd-identity) :is(button,.btn,select,input:not([type=checkbox],[type=radio],[type=file])){
+    min-height:44px;height:auto;white-space:normal
+  }
+  #modal :is(.rin,.rgrid,.racts) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){font-size:16px}
+  #modal .rsec h3 small{flex-basis:100%}
+  #modal .rsec label small{display:block;margin-top:4px}
+  #modal .rgrid .rd-payment .btn{width:100%}
+  #modal .rd-identity .btn{min-height:44px}
+  #modal .rin .btn{padding-inline:11px}
+  .rd-dialog .rd-notes,.rd-dialog .rd-preview{padding:16px}
+  .rd-dialog .rd-mention small{display:none}
+  .rd-dialog .rd-notes footer{display:grid;grid-template-columns:1fr}
+  .rd-dialog #rdPrivacy{font-size:14px}
+}
+@media screen and (max-width:420px){
+  #modal .radd .row-f.addrow{grid-template-columns:1fr}
+  #view .rd-home .rd-fast .rd-chip{font-size:13px}
+  .rd-dialog .rd-pair{grid-template-columns:1fr;gap:12px}
+}
+
+@media screen{
+  #view .pl.num{align-items:baseline;white-space:normal;line-height:1.45}
+  #view .pl.num>span{min-width:0;overflow-wrap:anywhere}
+  #view .pl.num>b{flex:none;max-width:56%;overflow-wrap:anywhere;text-align:right}
+  #view .tiles .tile :is(b,small){white-space:normal;overflow-wrap:anywhere}
+  #view .wh-nav-strip{margin-bottom:0}
+  #view .wh-nav-pill{min-height:var(--target)}
+  #view .tk-tools-card,#view .tk-quick-card,#view>.tiles,#view>.tabs{margin-bottom:0}
+  #view .tk-card .tk-title-btn,#view .tk-col-addbtn{min-height:var(--target)}
+  #view[data-view=print] .form :is(input[type=range],input[type=color]){min-height:var(--target);padding:4px}
+  #modal:has(.rgrid)>.m-h{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  #modal:has(.rgrid)>.m-h>.btn[data-act=close]{grid-area:1/2}
+  #modal:has(.rgrid)>.m-h>.pill{justify-self:start;max-width:100%;white-space:normal}
+  #modal:has(.rgrid)>.m-h:has(>.pill:only-of-type){display:flex;flex-wrap:nowrap}
+  #modal .rnext-b button,#modal .rd-lookup button{min-height:38px}
+  #modal .rnext-b{max-width:100%}
+  #modal .rnext-b button{white-space:normal;line-height:1.35}
+  #modal .radd .fld>label{font-size:14px}
+  #modal .radd .row-f.addrow input{height:44px}
+  #modal .radd .row-f.addrow .fld{min-width:0}
+  #modal .rep-part-box .rep-part-top{gap:8px}
+  #modal .rep-part-box .rep-part-top label{font-size:14px}
+  #modal .rgrid .rd-payment .btn.pri{background:#fff!important;color:#164ab8!important}
+  #modal .rgrid .rd-payment .btn:not(.pri){background:#153eae;border:1px solid #ffffffa0;color:white}
+}
+@media screen and (max-width:760px){
+  #view .wh-nav-strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+  #view .wh-nav-pill{flex:none;font-size:14px}
+  #view .seg.stock-mode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view .seg.stock-mode button{white-space:normal;line-height:1.4}
+  #view .tk-tools-top .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  #view .tk-tools-top .seg button{min-width:0;white-space:normal;padding:5px 3px;font-size:13px}
+  #view .tk-left-col{flex-basis:44px}
+  #view .tk-card .tkchk{width:44px;flex-basis:44px}
+  #view .scanbar #rcvQ{font-size:16px!important}
+  #view [data-act=rcvSupNew]{min-width:44px}
+  #view :is([data-act=quickPrice],[data-act=quickDoc]){min-height:44px!important;min-width:44px!important;font-size:17px;opacity:1}
+  #view .sw{gap:10px}
+  #view .sw .swb,#view .sw input[type=color]{width:44px;height:44px}
+  #modal .rd-lookup :is(button,input),#modal .rnext-b button,#modal .rgrid summary,#modal .rin summary{min-height:44px}
+  #modal .rhist summary,#modal .rgrid summary,#modal .rin summary{min-height:44px;padding-block:11px;line-height:1.4}
+  #modal .rnext-b button{flex:1 1 130px}
+  #modal .rnext-b{width:100%}
+  #modal .rep-part-top .chk{min-height:44px;white-space:normal;border-radius:10px}
+  #modal:has(.rgrid)>.m-h h2{font-size:17px}
+  #modal:has(.rgrid)>.m-h:has(>.pill:only-of-type)>.pill{flex-shrink:0;max-width:38%}
 }
