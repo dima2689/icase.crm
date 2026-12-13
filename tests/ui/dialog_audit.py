@@ -98,7 +98,7 @@ PROBE = """async actions=>{
         }
         if(e.matches('input:placeholder-shown,select:not([multiple])')&&!e.closest('.cat-display')){
           const ctx=document.createElement('canvas').getContext('2d');
-          ctx.font=c.font;
+          ctx.font=e.placeholder ? getComputedStyle(e,'::placeholder').font || c.font : c.font;
           const text=e.placeholder||e.selectedOptions?.[0]?.textContent||'';
           const room=e.clientWidth-parseFloat(c.paddingLeft)-parseFloat(c.paddingRight);
           if(ctx.measureText(text).width>room+2)report('hint',key);
