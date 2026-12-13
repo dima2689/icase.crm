@@ -59,7 +59,7 @@ const R=App.FORM_RULES={
   closeShiftOk:{csCash:"req money"},
   modelSave:{mName:"req",mYear:"year",mSort:"int"},
   cpCreate:{cpPrice:"money",cpWarr:"int"},
-  pcAdd:{pcName:"req",pcPrice:"req money",pcQty:"posint",pcCost:"money",pcWar:"int"},
+  pcAdd:{pcName:"req",pcPrice:"req money",pcQty:"req posint",pcCost:"money",pcWar:"int"},
   staffCreate:{snName:"req",snEmail:"req email",snPhone:"phone",snPass:"req pass8"},
   planSave:{plName:"req",plAmt:"req pos",plDate:"req date"},
   rqSave:{rqQty:"req posint"},

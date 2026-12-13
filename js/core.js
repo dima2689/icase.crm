@@ -188,6 +188,7 @@ App.cust = id=>App.byId("customers",id);
 
 /* ---------- касса ---------- */
 App.openShift = (pointId)=>{const pid=pointId||(App.point()||{}).id;return S.shifts.find(s=>s.status==="open"&&s.pointId===pid)||null};
+App.saleRefund = o=>o.type==="refund"&&!/^(Р|ПЗ)-/.test(o.ref);
 App.shiftTotals = function(sh){
   const ops=S.cashops.filter(o=>o.shiftId===sh.id);
   const t={ops,byMethod:{},byPay:{},sales:0,refunds:0,repairs:0,cashin:0,cashout:0,payouts:0,count:0};
@@ -196,7 +197,9 @@ App.shiftTotals = function(sh){
   ops.forEach(o=>{const a=Math.round(num(o.amount)*100);t.byMethod[o.method]=(t.byMethod[o.method]||0)+a;
     if(["sale","refund","repair","prepay"].includes(o.type))t.byPay[o.method]=(t.byPay[o.method]||0)+a;
     if((o.type==="cashin"||o.type==="cashout")&&o.method&&o.method!=="cash"){t.payouts+=-a;return}
-    if(o.type==="sale"){t.sales+=a;receipts.add(o.ref||o.id||o)}else if(o.type==="refund")t.refunds+=-a;else if(o.type==="prepay"&&/^ПЗ-/.test(o.ref))t.preorders=(t.preorders||0)+a;else if(o.type==="repair"||o.type==="prepay")t.repairs+=a;
+    if(o.type==="sale"){t.sales+=a;receipts.add(o.ref||o.id||o)}else if(App.saleRefund(o))t.refunds+=-a;
+    else if(["prepay","refund"].includes(o.type)&&/^ПЗ-/.test(o.ref))t.preorders=(t.preorders||0)+a;
+    else if(["repair","prepay","refund"].includes(o.type))t.repairs+=a;
     else if(o.type==="cashin")t.cashin+=a;else if(o.type==="cashout")t.cashout+=-a});
   t.count=receipts.size;
   t.expectedCash=Math.round(num(sh.openCash)*100)+(t.byMethod.cash||0);

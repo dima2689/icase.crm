@@ -638,7 +638,7 @@ async def check_early_cart(browser, origin, assets):
             await expect(page.locator("#pay_card")).to_have_value(str(qty * 500))
             await page.locator("#externalPaid").check()
             await expect(page.locator("#payOk")).to_be_enabled()
-            assert not await page.evaluate("cashierReads.some(n=>['create_pos_sale','sync_pos_sale'].includes(n))")
+            assert not await page.evaluate("cashierReads.some(n=>['create_pos_sale','create_pos_sale_once','sync_pos_sale'].includes(n))")
             await page.locator("#payOk").click()
             await page.wait_for_function("window.syncCalls?.length && !App.pos.cart.length")
             sent = await page.evaluate("window.syncCalls.map(c=>c.p)")
@@ -712,7 +712,7 @@ async def check_cold_start(browser, origin, assets):
             await expect(page.locator("#payOk")).to_be_enabled()
             await page.get_by_role("button", name="Назад", exact=True).click()
             await expect(page.locator(".clist .cline")).to_have_count(1)
-            assert not await page.evaluate("window.cashierReads.includes('create_pos_sale')")
+            assert not await page.evaluate("window.cashierReads.some(n=>['create_pos_sale','create_pos_sale_once'].includes(n))")
             await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
         finally:
             release.set()

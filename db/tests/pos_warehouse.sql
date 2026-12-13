@@ -218,3 +218,70 @@ exception when insufficient_privilege then null;
 end $$;
 
 rollback;
+-- Disposable data, including the authenticated operator. Never run against the live database.
+begin;
+insert into auth.users(id) values ('ca770000-0000-4000-8000-000000000001');
+insert into staff(id,full_name,role) values ('ca770000-0000-4000-8000-000000000001','CRM QA','owner');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ca770000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  pt uuid; wh uuid; sh uuid; req uuid:=gen_random_uuid(); payload jsonb; sale uuid; closing uuid:=gen_random_uuid();
+begin
+  insert into points(name) values('POS QA') returning id into pt;
+  insert into warehouses(name,point_id) values('POS QA',pt) returning id into wh;
+  update points set cash_wh=wh where id=pt;
+  perform pos_shift_operation(req,pt,null,'open',100.25,'Начало');
+  perform pos_shift_operation(req,pt,null,'open',100.25,'Начало');
+  select id into strict sh from shifts where point_id=pt;
+  assert exists(select 1 from audit_log where ref=(select num from shifts where id=sh) and details like '%Начало%');
+  req:=gen_random_uuid();
+  perform pos_shift_operation(req,pt,sh,'in',10.20,'Размен');
+  perform pos_shift_operation(req,pt,sh,'in',10.20,'Размен');
+  assert shift_expected_cash(sh)=110.45;
+  begin
+    perform pos_shift_operation(req,pt,sh,'in',11,'Размен');
+    raise exception 'Conflicting retry accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform pos_shift_operation(gen_random_uuid(),pt,sh,'out',110.46,'Изъятие');
+    raise exception 'Overdraft accepted';
+  exception when check_violation then null; end;
+  begin
+    perform pos_shift_operation(gen_random_uuid(),pt,sh,'in',1.001,'Размен');
+    raise exception 'Fractional kopeks accepted';
+  exception when check_violation then null; end;
+  perform pos_shift_operation(gen_random_uuid(),pt,sh,'out',10.45,'Изъятие');
+  req:=gen_random_uuid();
+  payload:=jsonb_build_object('p_wh',wh,
+    'p_items','[{"name":"Чехол","price":1.25,"qty":2}]'::jsonb,
+    'p_payments','[{"method":"cash","amount":2.50}]'::jsonb);
+  sale:=create_pos_sale_once(req,pt,sh,payload);
+  assert sale=create_pos_sale_once(req,pt,sh,payload);
+  assert shift_expected_cash(sh)=102.50;
+  begin
+    perform pos_shift_operation(gen_random_uuid(),pt,sh,'close',100,'',100);
+    raise exception 'Stale total accepted';
+  exception when check_violation then null; end;
+  perform pos_shift_operation(closing,pt,sh,'close',102.50,'',102.50);
+  perform pos_shift_operation(gen_random_uuid(),pt,null,'open',30,'');
+  perform pos_shift_operation(closing,pt,sh,'close',102.50,'',102.50);
+  assert sale=create_pos_sale_once(req,pt,sh,payload);
+  begin
+    perform create_pos_sale_once(gen_random_uuid(),pt,sh,payload);
+    raise exception 'Sale for replacement shift accepted';
+  exception when check_violation then null; end;
+  begin
+    perform pos_shift_operation(gen_random_uuid(),pt,sh,'in',1,'Размен');
+    raise exception 'Stale shift accepted';
+  exception when check_violation then null; end;
+  assert pos_register_result(req)=sale::text;
+  assert pos_register_result(gen_random_uuid()) is null;
+  sh:=current_shift(pt);
+  req:=gen_random_uuid();
+  payload:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=sale),'qty',1));
+  perform pos_return_once(req,sh,sale,payload,1.25,'cash','Возврат',wh,false,null);
+  assert pos_return_once(req,sh,sale,payload,1.25,'cash','Возврат',wh,false,null)::text=pos_register_result(req);
+  assert shift_expected_cash(sh)=28.75;
+end $$;
+rollback;
