@@ -12,3 +12,6 @@ The register audit reproduced rounded refunds and history, inconsistent mixed pa
 
 ## Impact
 Browser bundles, offline shell, create_return RPC implementation and schema fingerprints. No history rewrite or change of RPC signature.
+
+## POS workspace follow-up
+Protect cash operations and online sales against stale dialogs and retries. Verify the dedicated POS workspace with mobile and desktop layouts, including offline checkout.

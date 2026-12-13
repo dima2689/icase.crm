@@ -12,3 +12,6 @@ A cached older client can present a rounded quote. Reject an incorrect seller am
 
 ## Migration Plan
 Apply the additive numbered function replacement in the normal deployment. Refresh clients via the versioned worker. No ledger backfill. If necessary restore the prior function definition in a forward migration after accounting review.
+
+## POS workspace follow-up
+Capture point, shift and opening balance snapshot for closing. Validate server cash under the shift lock. Save the operation and its audit row in one transaction. Reuse a request UUID for retries from the same form and reject conflicting reuse. Keep the existing offline queue and legacy RPC compatibility. Recheck the receipt at confirmation and require explicit card and SBP acknowledgement on every payment path.

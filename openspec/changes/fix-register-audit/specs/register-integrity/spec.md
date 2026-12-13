@@ -31,3 +31,24 @@ The CRM register SHALL remain available during deferred loading and restricted o
 #### Scenario: Reopening CRM offline
 - **WHEN** a saved shift reopens using the explicit CRM register link
 - **THEN** only the register is available offline and the verified workspace returns on authorized reconnect
+
+### Requirement: Consistent register writes
+The register SHALL bind writes to the reviewed shift and receipt, record shift notes and avoid duplicate writes on unchanged form retries.
+#### Scenario: Replacement shift
+- **WHEN** the current shift has changed since the cashier opened a cash movement or closing dialog
+- **THEN** the operation is rejected and the replacement shift is unchanged
+#### Scenario: Interrupted acknowledgement
+- **WHEN** a cashier repeats a committed shift operation or online sale with the same request and payload
+- **THEN** the original result is returned without a second ledger entry
+#### Scenario: Card or SBP with online-only features
+- **WHEN** the cashier selects an external payment with a new customer or without local storage
+- **THEN** checkout requires acknowledgement and any allocation change clears that acknowledgement
+#### Scenario: Stale receipt
+- **WHEN** the customer, stock or items changed after opening payment
+- **THEN** the cashier must review the receipt before submission
+#### Scenario: Interrupted partial return
+- **WHEN** a partial return succeeds before connectivity is lost
+- **THEN** retrying from its form retrieves the original return without increasing the returned quantity
+#### Scenario: Advance refunds in shift report
+- **WHEN** a repair or preorder advance is refunded
+- **THEN** the refund offsets that category without reducing retail sales revenue

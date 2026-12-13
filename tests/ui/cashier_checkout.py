@@ -212,6 +212,7 @@ def warehouse_checkout(page):
     card.click()
     page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.locator("#externalPaid").check()
     page.evaluate('App.S.points[0].cashWh = "second"; App.render()')
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden(timeout=2000)
@@ -224,6 +225,7 @@ def warehouse_checkout(page):
     card.click()
     page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden(timeout=2000)
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
@@ -233,11 +235,13 @@ def warehouse_checkout(page):
     card.click()
     page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden()
     stale, call = page.evaluate("App.testSales")
+    assert stale["args"].pop("p_request") != call["args"].pop("p_request")
     assert stale == call
-    assert call["name"] == "create_pos_sale"
+    assert call["name"] == "create_pos_sale_once"
     assert call["args"]["p_point"] == "point"
     assert call["args"]["p"]["p_wh"] == "wh"
     assert call["args"]["p"]["p_payments"] == [{"method": "card", "amount": 990}]
@@ -354,12 +358,14 @@ def payment_checkout(page):
     assert page.evaluate("App.testSales.length") == 0
     got.fill("501")
     expect(dialog.locator("#payChange")).to_have_text(re.compile(r"0,9\s*₽"))
+    expect(confirm).to_be_disabled()
+    dialog.locator("#externalPaid").check()
     expect(confirm).to_be_enabled()
     confirm.click()
     calls = page.evaluate("App.testSales")
     assert len(calls) == 1
     call = calls[0]
-    assert call["name"] == "create_pos_sale"
+    assert call["name"] == "create_pos_sale_once"
     assert call["args"]["p"]["p_payments"] == [
         {"method": "cash", "amount": 500.10}, {"method": "card", "amount": 590.15}
     ]
@@ -526,10 +532,10 @@ def capture_reference(browser, directory):
         if width<=960: page.locator("#pos-step-cart").click()
         expect(page.locator("#toast")).to_be_hidden(timeout=5000)
         no_overflow(page)
-        page.screenshot(path=str(path/f"cashier-held-{width}.png"),animations="disabled")
+        page.screenshot(path=str(path/f"cashier-cart-{width}.png"),animations="disabled")
         page.locator("#pos-panel-cart [data-act=tHeld]").click()
         no_overflow(page)
-        page.screenshot(path=str(path/f"cashier-shift-{width}.png"),animations="disabled")
+        page.screenshot(path=str(path/f"cashier-held-{width}.png"),animations="disabled")
         ctx.close()
 
 

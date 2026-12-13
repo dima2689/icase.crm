@@ -945,7 +945,11 @@ input.err,textarea.err,select.err{border-color:var(--bad)!important;box-shadow:0
 .paym{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .paybtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:58px;border:2px solid var(--line);border-radius:14px;background:var(--surface);font:500 16px var(--f-body);cursor:pointer;color:var(--ink)}
 .paybtn.on{border-color:var(--olive);background:var(--sage-soft)}.paybtn small{font-size:12px;font-weight:500;color:var(--muted)}
+#posPayment [hidden]{display:none}
+#payLeftL{white-space:normal;overflow-wrap:anywhere}
+#payChange{overflow-wrap:anywhere;white-space:normal}
 .paycash{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px;border-radius:12px;background:var(--bg)}
+@media(max-width:420px){.paycash{grid-template-columns:minmax(0,1fr)}}
 .paysplit summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:500;padding:4px 0}.paysplit .paygrid{margin-top:10px}
 .btn.pri.dim{opacity:.55}
 @media(min-width:560px){.paym{grid-template-columns:repeat(4,1fr)}}

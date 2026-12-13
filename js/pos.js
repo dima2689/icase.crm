@@ -80,23 +80,42 @@ function canOperatePos(){
 }
 /* выручка точки за сегодня: продажи минус возвраты, по способам оплаты */
 App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
-  S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=p.amount;else if(p.method==="debt")r.debt+=p.amount;else r.non+=p.amount})});
-  S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=x.amount;if(x.method==="cash")r.cash-=x.amount;else r.non-=x.amount});
-  r.total=r.cash+r.non;return r};
+  S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=posCents(p.amount);else if(p.method==="debt")r.debt+=posCents(p.amount);else r.non+=posCents(p.amount)})});
+  S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=posCents(x.amount);if(x.method==="cash")r.cash-=posCents(x.amount);else r.non-=posCents(x.amount)});
+  r.total=r.cash+r.non;for(const k of ["total","cash","non","ret","debt"])r[k]/=100;return r};
 const posHistoryReady=()=>App.posSalesReady?.()!==false;
 const posHistoryNotice=()=>App.restoredPos?"История доступна после подключения":App.posHistoryPending?.()?"Загружаем историю продаж…":"История продаж недоступна. Повторите запрос.";
 /* проверки чека перед оплатой: цена, trade-in */
+function usableUnit(i,wh){
+  const u=App.byId("units",i.unitId);
+  return u&&u.productId===i.productId&&u.whId===wh&&u.status==="in_stock"&&!App.localPos?.held(u.id);
+}
 function posCheck(){
+  const wh=posWh(),required=new Map(),units=new Set();
+  for(const i of P.cart){
+    if(!i.productId)continue;
+    const p=App.byId("products",i.productId);
+    if(!p||p.archived||p.approval==="pending_create")return "Товар недоступен: "+i.name;
+    if(i.unitId||p.trackSerial){
+      if(!i.unitId||i.qty!==1||units.has(i.unitId)||!usableUnit(i,wh))return "Выберите доступный экземпляр: "+i.name;
+      units.add(i.unitId);
+    }else{
+      const qty=(required.get(p.id)||0)+i.qty;
+      if(qty>App.qtyIn(p,wh))return "Недостаточно товара на складе: "+i.name;
+      required.set(p.id,qty);
+    }
+  }
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
   if(P.phone&&!/^[78]?\d{10}$/.test(String(P.phone).replace(/\D/g,"")))return "Укажите телефон покупателя из 10 цифр";
-  const invalid=P.cart.find(i=>!Number.isInteger(i.qty)||i.qty<1||posCents(i.disc)>posCents(i.price)*i.qty);
+  const invalid=P.cart.find(i=>!Number.isInteger(i.qty)||i.qty<1||!App.isAmount(num(i.price))||!App.isAmount(num(i.disc))||posCents(i.disc)>posCents(i.price)*i.qty);
   if(invalid)return "Проверьте количество и скидку «"+invalid.name+"»";
   const ti=num(P.tiAmt),dev=String(P.tiDev||"").trim(),code=String(P.tiImei||"").trim();
   if(ti<0)return "Зачёт trade-in не может быть меньше нуля";
   if(dev&&!(ti>0))return "Укажите сумму зачёта trade-in";
   if((ti>0||code)&&!dev)return "Укажите устройство, принятое в trade-in";
   if(code){const e=/^\d+$/.test(code)?(code.length!==15?"IMEI trade-in — 15 цифр":App.luhnOk&&!App.luhnOk(code)?"IMEI trade-in с ошибкой: не сходится контрольная цифра":""):(/^[A-Za-z0-9]{8,14}$/.test(code)?"":"Серийный номер trade-in: 8–14 латинских букв и цифр");if(e)return e}
-  const t=posTotals(),sub=t.sub-t.disc;
+  if(!App.isAmount(ti)||!App.isAmount(num(P.discSum))||!App.isAmount(num(P.discPct))||num(P.discPct)>100)return "Проверьте скидку и сумму зачёта";
+  const t=posTotals(),sub=(posCents(t.sub)-posCents(t.disc))/100;
   if(t.disc>t.sub)return "Скидка больше суммы чека";
   if(ti>sub)return "Зачёт trade-in ("+money(ti)+") больше суммы покупки ("+money(sub)+"). Уменьшите зачёт или оформите устройство через «Выкуп»";
   return ""}
@@ -152,7 +171,11 @@ ACT.posResume=id=>{
   const rest=l.filter(y=>y.id!==id);
   if(P.cart.length)rest.unshift(parkSnapshot());
   const st=x.state;let lost=0;
-  st.cart=st.cart.filter(i=>{if(i.unitId){const u=App.byId("units",i.unitId);if(!u||u.status!=="in_stock"){lost++;return false}}if(i.productId&&!App.byId("products",i.productId)){lost++;return false}return true});
+  st.cart=st.cart.filter(i=>{
+    const p=i.productId&&App.byId("products",i.productId);
+    if((i.unitId&&!usableUnit(i,posWh()))||(i.productId&&(!p||p.archived))){lost++;return false}
+    return true;
+  });
   if(!parkSave(rest))return false;
   Object.assign(P,st);App.ui.posCustQ="";
   const message=lost?"Чек восстановлен частично: отсутствующих позиций — "+lost+". Проверьте сумму.":"";
@@ -578,7 +601,9 @@ ACT.posCustom=()=>{
 ACT.pcKind=k=>{PC.kind=k;ACT.posCustom()};
 ACT.pcAdd=()=>{
   if(!canOperatePos())return;
-  const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=Math.max(1,Math.round(num(App.val("pcQty"))||1));
+  const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=num(App.val("pcQty"));
+  if(!Number.isInteger(qty)||qty<1)return App.toast("Укажите целое количество больше нуля");
+  if(!App.isAmount(price)||!App.isAmount(num(App.val("pcCost"))))return App.toast("Проверьте цену и себестоимость");
   if(!name)return App.toast("Укажите название");
   if(price<=0)return App.toast("Укажите цену больше нуля");
   const warranty=num(App.val("pcWar"));
@@ -597,6 +622,8 @@ ACT.posQty=v=>{
     const max=App.qtyIn(App.byId("products",i.productId),wh);
     if(q>max){App.toast("На складе только "+max);if(max<1)return;q=max}
   }
+  if(i.unitId&&q!==1)return App.toast("Добавьте другой экземпляр");
+  if(posCents(i.disc)>posCents(i.price)*q)return App.toast("Сначала уменьшите скидку позиции");
   i.qty=q;App.schedule();
 };
 ACT.posClear=()=>{App.till?.reset();App.ui.posStep="catalog";App.ui.posCustQ="";App.ui.posParkNotice=null;Object.assign(P,{cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",manualPct:false});App.schedule()};
@@ -661,10 +688,11 @@ function localRestriction(payments,bonus){
   if((P.phone||P.name)&&!App.findCustomerByPhone(P.phone))return "Для нового клиента нужна сеть. Можно оформить без клиента";
   return "";
 }
+const needsConfirmation=payments=>payments.some(p=>["card","sbp","transfer"].includes(p.method)&&p.amount>0);
 function offlinePaymentError(payments,bonus){
   const limitation=localRestriction(payments,bonus);
-  if(limitation)return App.localPos?.offline()?limitation:"";
-  if(payments.some(p=>p.method!=="cash")&&!$("#externalPaid")?.checked)
+  if(limitation&&App.localPos?.offline())return limitation;
+  if(needsConfirmation(payments)&&!$("#externalPaid")?.checked)
     return "Подтвердите поступление безналичной оплаты";
   return "";
 }
@@ -702,6 +730,9 @@ ACT.posPay=mode=>{
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Назад</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
+  form.receipt=JSON.stringify(P);
+  form.reviewedCustomer=c?.id||null;
+  form.request=App.uuid();
   const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
   const upd=()=>{
     const payment=posPayment(t.totalCents),{cash,got}=payment;
@@ -731,7 +762,7 @@ ACT.posPay=mode=>{
     const ok=$("#payOk");
     if($("#modal").hasAttribute("aria-busy"))return;
     const local=App.localPos?.offline(),external=$("#externalPaid");
-    const confirm=!localRestriction(payment.payments,payment.bonus)&&payment.payments.some(p=>p.method!=="cash");
+    const confirm=needsConfirmation(payment.payments);
     $("#localPayment").hidden=!local&&!confirm;
     $("#localMode").hidden=!local;
     $("#externalLabel").hidden=!confirm;
@@ -739,6 +770,9 @@ ACT.posPay=mode=>{
     if(external.dataset.key!==key){external.dataset.key=key;external.checked=false}
     const reason=offlinePaymentError(payment.payments,payment.bonus);
     if(reason&&!payment.error)$("#payLeftL").textContent=reason;
+    if(ok.pendingRequest){
+      ok.disabled=false;ok.textContent="Проверить и повторить оплату";return;
+    }
     ok.disabled=Boolean(payment.error||reason);
     if(local){ok.textContent="Сохранить на устройстве · "+posMoney(t.total);return}
     ok.textContent=payment.error?"Провести продажу":"Провести продажу · "+posMoney(t.total);
@@ -760,8 +794,35 @@ ACT.posPay=mode=>{
   else if(mode==="split")$("#paySplit summary")?.focus();
   upd();
 };
+async function reloadAfterCommit(cols,message){
+  try{if(await App.reload(cols)!==false)return true}
+  catch(e){console.warn("Не удалось обновить кассу",e)}
+  App.toast(message+". Обновите данные кассы");
+  return false;
+}
+// The original operation may already have changed stock, cash or the active shift.
+async function reconcile(btn){
+  const pending=btn.pendingRequest,modal=$("#modal");
+  btn.disabled=true;modal.inert=true;modal.setAttribute("aria-busy","true");
+  let result;
+  try{
+    result=await App.api.rpc("pos_register_result",{p_request:pending.id});
+  }catch(e){
+    App.toast("Не удалось проверить операцию. Повторите проверку после подключения");
+    return true;
+  }finally{btn.disabled=false;modal.inert=false;modal.removeAttribute("aria-busy")}
+  delete btn.pendingRequest;
+  if(result==null)return false;
+  await pending.done(result);
+  return true;
+}
 ACT.posConfirm=async(_,btn)=>{
   if(btn.disabled||!canOperatePos())return;
+  if(btn.pendingRequest){
+    if(await reconcile(btn))return;
+    $("#posPayment").dispatchEvent(new Event("input"));
+    if(btn.disabled)return;
+  }
   const point=App.point(),wh=posWh(point);
   if(btn.dataset.shift!==(App.openShift()?.id||"")){
     App.closeModal();return App.toast("Смена изменилась. Проверьте чек и откройте оплату заново");
@@ -770,8 +831,13 @@ ACT.posConfirm=async(_,btn)=>{
     App.closeModal();
     return App.toast(wh?POS_WAREHOUSE_CHANGED:POS_WAREHOUSE_ERROR);
   }
+  const modal=$("#modal"),form=$("#posPayment");
+  const customer=App.findCustomerByPhone(P.phone)?.id||null;
+  if(form.receipt!==JSON.stringify(P)||customer!==(form.customerId&&App.phoneKey(P.phone).length===10?form.customerId:form.reviewedCustomer)){
+    App.closeModal();return App.toast("Чек изменился. Проверьте позиции и покупателя");
+  }
   const t=posTotals(),bad=posCheck();
-  if(bad)return App.toast(bad);
+  if(bad){App.closeModal();return App.toast(bad)}
   if(t.totalCents!==Number(btn.dataset.total)){App.closeModal();return App.toast("Сумма чека изменилась. Откройте оплату заново")}
   const {payments,bonus,cash,got,error}=posPayment(t.totalCents);
   if(error)return App.toast(error);
@@ -780,7 +846,6 @@ ACT.posConfirm=async(_,btn)=>{
   const debt=payments.some(p=>p.method==="debt");
   if(debt&&App.phoneKey(P.phone).length!==10)return App.toast("Для продажи в долг укажите телефон покупателя");
   if(!App.openShift()&&App.settings().requireShift)return App.toast("Для этой оплаты нужна открытая смена");
-  const modal=$("#modal"),form=$("#posPayment");
   const items=P.cart.map(i=>i.productId?{product_id:i.productId,unit_id:i.unitId||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100}
     :{product_id:null,name:i.name,kind:i.kind,serial:i.serial||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100,cost:num(i.cost),warranty:num(i.warranty)});
   const change=cash?Math.max(0,got-cash)/100:0,phone=P.phone,name=P.name;
@@ -792,8 +857,9 @@ ACT.posConfirm=async(_,btn)=>{
   let id;
   try{
     const refresh=["sales","stock","stock_movements","cash_ops","products","audit_log","units","debts"];
-    if(!localRestriction(payments,bonus)){
-      args.p_customer=App.findCustomerByPhone(phone)?.id||null;
+    // Never switch a submitted online request to a different retry queue.
+    if(!form.onlineOnly&&!localRestriction(payments,bonus)){
+      args.p_customer=customer;
       const result=await App.localPos.checkout(args,point,App.openShift(),t.total,change,P.cart);
       if(result.pending){
         modal.removeAttribute("aria-busy");
@@ -803,9 +869,15 @@ ACT.posConfirm=async(_,btn)=>{
       id=result.id;
       App.refresh(...refresh);
     }else{
-      if(phone||name)args.p_customer=await App.api.customer(phone,name,"Магазин");
+      form.onlineOnly=true;
+      if(App.localPos?.offline())throw new Error("Для повтора этой оплаты нужна связь");
+      if(phone||name){
+        form.customerId ||= await App.api.customer(phone,name,"Магазин");
+        args.p_customer=form.customerId;
+      }
       if(bonus)refresh.push("bonus_ops");
-      id=await App.api.rpc("create_pos_sale",{p_point:point.id,p:args,p_bonus:bonus},refresh);
+      btn.pendingRequest={id:form.request,done:finish};
+      id=await App.api.rpc("create_pos_sale_once",{p_request:form.request,p_point:point.id,p_shift:btn.dataset.shift||null,p:args,p_bonus:bonus},refresh);
     }
   }catch(e){
     modal.removeAttribute("aria-busy");
@@ -819,11 +891,14 @@ ACT.posConfirm=async(_,btn)=>{
     return App.toast(e.message||"Ошибка продажи");
   }
   modal.removeAttribute("aria-busy");
-  ACT.posClear();App.closeModal();
-  App.toast("Продажа проведена"+(change?" · сдача "+posMoney(change):""));
-  try{await App.reload(["sales","products","cashops","units","debts","bonusops","deals"])}
-  catch(e){console.warn("Не удалось обновить данные после продажи",e)}
-  if(App.ui.view==="pos"&&!P.cart.length&&$("#scrim").hidden&&App.byId("sales",id))App.saleDone(id,change);
+  await finish(id);
+  async function finish(id){
+    if(form.receipt===JSON.stringify(P))ACT.posClear();
+    App.closeModal();
+    App.toast("Продажа проведена"+(change?" · сдача "+posMoney(change):""));
+    if(!await reloadAfterCommit(["sales","products","cashops","units","debts","bonusops","deals"],"Продажа проведена"))return;
+    if(App.ui.view==="pos"&&!P.cart.length&&$("#scrim").hidden&&App.byId("sales",id))App.saleDone(id,change);
+  }
 };
 /* экран «Продано»: итог крупно, сдача, печать одним нажатием, «Следующий покупатель» */
 App.saleDone=function(id,change){
@@ -847,6 +922,50 @@ App.saleText=function(s){
 };
 
 /* ---------- смены ---------- */
+function bindShiftForm(button,kind,sh,expected=null){
+  $(button).operation={p_request:App.uuid(),p_point:App.point().id,p_shift:sh?.id||null,p_kind:kind,p_expected:expected};
+}
+async function submitShift(btn,field,note){
+  if(btn.disabled||!canOperatePos())return;
+  if(btn.pendingRequest&&await reconcile(btn))return;
+  const op=btn.operation,sh=App.openShift();
+  if(App.restoredPos||App.localPos?.offline())return App.toast("Для операций со сменой нужна связь");
+  if(!op||op.p_point!==App.point()?.id||op.p_shift!==(sh?.id||null)){
+    App.closeModal();return App.toast("Смена изменилась. Откройте операцию заново");
+  }
+  const kind=op.p_kind,amount=num(App.val(field)),text=App.val(note);
+  if(App.val(field)===""||!validTender($("#"+field))||!App.isAmount(amount))return App.toast("Проверьте сумму наличных");
+  if(kind==="in"||kind==="out"){
+    if(!amount||!text)return App.toast("Укажите сумму и основание");
+    if(kind==="out"&&amount>App.shiftTotals(sh).expectedCash)return App.toast("В кассе нет столько наличных");
+  }
+  if(kind==="close"){
+    if(App.localPos?.forShift(sh))return App.toast("Сначала отправьте чеки с этого устройства");
+    if(op.p_expected!==App.shiftTotals(sh).expectedCash){
+      App.closeModal();return App.toast("Остаток изменился. Пересчитайте наличные");
+    }
+    if(Math.abs(posCents(amount)-posCents(op.p_expected))>=100&&!text)return App.toast("Опишите причину расхождения");
+  }
+  const modal=$("#modal"),refresh=["shifts","cashops"];
+  btn.disabled=true;modal.setAttribute("aria-busy","true");modal.inert=true;
+  btn.pendingRequest={id:op.p_request,done:finishShift};
+  let number;
+  try{
+    number=await App.api.rpc("pos_shift_operation",{...op,p_amount:amount,p_note:text},["shifts","cash_ops","audit_log"]);
+  }catch(e){btn.disabled=false;return App.toast(e.message||"Ошибка кассовой операции")}
+  finally{modal.inert=false;modal.removeAttribute("aria-busy")}
+  await finishShift(number);
+  async function finishShift(number){
+    App.closeModal();
+    if(kind==="close"&&App.openShift()?.id===op.p_shift){
+      App.openShift().status="closed";
+      App.schedule();
+      try{await App.posCache?.invalidate()}catch(e){console.warn("Не удалось обновить сохранённую смену",e)}
+    }
+    App.toast(kind==="open"?"Смена "+number+" открыта":kind==="close"?"Смена "+number+" закрыта":"Проведено");
+    await reloadAfterCommit(refresh,"Операция проведена");
+  }
+}
 ACT.openShiftDlg=()=>{
   if(!canOperatePos())return;
   if(!App.point())return App.toast("Нет торговой точки");
@@ -856,15 +975,9 @@ ACT.openShiftDlg=()=>{
   App.openModal(App.head("Открыть смену")+`<div class="form">${App.fld("shCash","Наличные в кассе на начало, ₽",App.inp("shCash",last?num(last.countedCash):0,"number"))}${App.fld("shNote","Комментарий",App.inp("shNote"))}</div>
   ${last?`<p class="muted">При закрытии прошлой смены ${esc(last.num)} было ${money(last.countedCash)}.</p>`:""}
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk">Открыть</button></div>`);
+  bindShiftForm("[data-act=openShiftOk]","open",null);
 };
-ACT.openShiftOk=async(_,btn)=>{
-  if(!canOperatePos())return;
-  const p=App.point();if(!p)return App.toast("Выберите точку");if(btn.disabled)return;btn.disabled=true;
-  try{const d=await App.api.insert("shifts",{point_id:p.id,open_cash:num(App.val("shCash"))});
-    await App.api.audit("Открытие смены",d.num,p.name+" · в кассе "+money(App.val("shCash")));
-    App.closeModal();App.toast("Смена "+d.num+" открыта");App.reload(["shifts"]);
-  }catch(e){btn.disabled=false;App.toast(e.message)}
-};
+ACT.openShiftOk=(_,btn)=>submitShift(btn,"shCash","shNote");
 ACT.cmNoteQ=v=>{const i=document.getElementById("cmNote");if(i)i.value=v};
 ACT.cashMove=dir=>{
   if(!canOperatePos())return;
@@ -873,19 +986,9 @@ ACT.cashMove=dir=>{
   App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, оплата курьеру…"))}</div>
   <div class="qk">${(dir==="in"?["Размен","Возврат из инкассации","Внёс владелец"]:["Инкассация","Оплата курьеру","Хозяйственные расходы"]).map(x=>`<button type="button" class="chip" data-act="cmNoteQ" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
+  bindShiftForm("[data-act=cashMoveOk]",dir,sh);
 };
-ACT.cashMoveOk=async(dir,btn)=>{
-  if(!canOperatePos())return;
-  const a=num(App.val("cmSum"));if(a<=0)return App.toast("Укажите сумму");
-  const sh=App.openShift();
-  if(dir==="out"&&a>App.shiftTotals(sh).expectedCash)return App.toast("В кассе нет столько наличных");
-  if(!App.val("cmNote"))return App.toast("Укажите основание");
-  if(btn.disabled)return;btn.disabled=true;
-  try{await App.api.insert("cash_ops",{point_id:sh.pointId,shift_id:sh.id,type:dir==="in"?"cashin":"cashout",method:"cash",amount:dir==="in"?a:-a,ref:sh.num,note:App.val("cmNote")});
-    await App.api.audit(dir==="in"?"Внесение":"Изъятие",sh.num,money(a)+" · "+App.val("cmNote"));
-    App.closeModal();App.toast("Проведено");App.reload(["cashops"]);
-  }catch(e){btn.disabled=false;App.toast(e.message)}
-};
+ACT.cashMoveOk=(_,btn)=>submitShift(btn,"cmSum","cmNote");
 function shiftReport(sh,title){
   const t=App.shiftTotals(sh);
   return [title,`Открыта: ${App.dtt(sh.openedAt)} · ${App.nameOf(sh.openedBy)}`,sh.closedAt?`Закрыта: ${App.dtt(sh.closedAt)} · ${App.nameOf(sh.closedBy)}`:"","",
@@ -915,6 +1018,7 @@ ACT.closeShift=()=>{
   <div class="form">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","number",String(t.expectedCash)))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n">—</b></div>
   ${App.fld("csNote","Комментарий (обязателен при расхождении от 1 ₽)",App.inp("csNote"),"full")}</div>
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk">Закрыть смену</button></div>`);
+  bindShiftForm("[data-act=closeShiftOk]","close",sh,t.expectedCash);
   $("#csCash").addEventListener("input",()=>{
     const field=$("#csCash"),out=$("#csDiff");
     if(!field.value||field.valueAsNumber<0||!validTender(field)){
@@ -925,23 +1029,7 @@ ACT.closeShift=()=>{
     out.className="big-n "+(d===0?"ok":"bad");
   });
 };
-ACT.closeShiftOk=async(_,btn)=>{
-  if(App.localPos?.forShift(App.openShift()))return App.toast("Сначала отправьте чеки с этого устройства");
-  if(!canOperatePos())return;
-  const sh=App.openShift();const t=App.shiftTotals(sh);
-  if(App.val("csCash")==="")return App.toast("Пересчитайте наличные и введите сумму");
-  const counted=num(App.val("csCash")),diff=(posCents(counted)-posCents(t.expectedCash))/100;
-  if(counted<0||!validTender($("#csCash")))return App.toast("Проверьте сумму наличных");
-  if(Math.abs(diff)>=1&&!App.val("csNote"))return App.toast("Опишите причину расхождения");
-  if(btn.disabled)return;btn.disabled=true;
-  try{await App.api.rpc("close_shift",{p_point:sh.pointId,p_counted:counted,p_note:App.val("csNote")||null},["shifts"]);
-    sh.status="closed";
-    await App.posCache?.invalidate();
-    App.schedule();
-    await App.api.audit("Закрытие смены",sh.num,"наличных "+money(counted)+(diff!==0?" · расхождение "+money(diff):""));
-    App.closeModal();App.toast("Смена "+sh.num+" закрыта");App.reload(["shifts"]);
-  }catch(e){btn.disabled=false;App.toast(e.message)}
-};
+ACT.closeShiftOk=(_,btn)=>submitShift(btn,"csCash","csNote");
 ACT.openShift=id=>{const sh=App.byId("shifts",id);if(sh)App.shiftModal(sh,(sh.status==="open"?"X-отчёт":"Z-отчёт")+" · смена "+sh.num)};
 
 /* ======================= ПРОДАЖИ ======================= */
@@ -1052,6 +1140,7 @@ function returnQuote(sale){
 ACT.returnDlg=id=>{
   if(!posHistoryReady())return App.toast(posHistoryNotice());
   const s=App.byId("sales",id);if(!s)return;
+  const shiftId=App.openShift(s.pointId)?.id||null,request=App.uuid();
   const {lines,remaining}=returnQuote(s);
   if(!lines.length)return App.toast("По продаже "+s.num+" всё уже возвращено");
   const firstPay=((s.payments||[])[0]||{}).method||"cash";
@@ -1106,22 +1195,32 @@ ACT.returnDlg=id=>{
   ACT.retAllLines=()=>{lines.forEach((ln,n)=>{$("#rq"+n).value=ln.left});upd()};
   upd();
   ACT.returnOk=async(_,btn)=>{
-    if(busy)return;
+    if(busy||btn.disabled)return;
+    if(btn.pendingRequest&&await reconcile(btn))return;
     const items=quote(false);
     if(!items)return;
     const amount=num(App.val("rAmount")),method=App.val("rMethod"),wh=App.val("rWh"),defect=wh==="__defect";
     const sh=App.openShift(s.pointId);
+    if((sh?.id||null)!==shiftId){App.closeModal();return App.toast("Смена изменилась. Проверьте возврат")}
     if(method==="cash"&&!sh)return App.toast("Наличный возврат требует открытой смены на точке продажи");
     if(method==="cash"&&sh&&amount>App.shiftTotals(sh).expectedCash)return App.toast("В кассе недостаточно наличных для возврата");
     if(btn.disabled)return;busy=true;btn.disabled=true;btn.textContent="Оформляем…";
+    const modal=$("#modal");
+    modal.setAttribute("aria-busy","true");modal.inert=true;
+    btn.pendingRequest={id:request,done:finishReturn};
     try{
-      await App.api.rpc("create_return",{p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
+      await App.api.rpc("pos_return_once",{p_request:request,p_shift:shiftId,p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
         ["returns","sales","stock","stock_movements","cash_ops","audit_log","units"]);
-      await App.reload(["returns","sales","products","cashops","units"]);
+    }catch(e){
+      busy=false;if(btn.isConnected)quote(false);btn.textContent="Проверить и повторить возврат";return App.toast(e.message);
+    }finally{modal.inert=false;modal.removeAttribute("aria-busy")}
+    await finishReturn();
+    async function finishReturn(){
       App.closeModal();
-      App.toast("Возврат оформлен · товар возвращён на склад");
-      if(App.byId("sales",s.id))ACT.openSale(s.id);
-    }catch(e){busy=false;if(btn.isConnected)quote(false);btn.textContent="Оформить возврат";App.toast(e.message)}
+      if(!await reloadAfterCommit(["returns","sales","products","cashops","units"],"Возврат оформлен"))return;
+      App.toast(defect?"Возврат оформлен · списание брака":"Возврат оформлен");
+      if(App.ui.view==="pos"&&$("#scrim").hidden&&App.byId("sales",s.id))ACT.openSale(s.id);
+    }
   };
 };
 })();

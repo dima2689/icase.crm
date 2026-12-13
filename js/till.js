@@ -260,7 +260,7 @@ ACT.tShift=()=>{
   if(!sh)return ACT.openShiftDlg();
   const t=App.shiftTotals(sh),ops=t.ops;
   function details(type,label){
-    const rows=ops.filter(o=>o.type===type);
+    const rows=ops.filter(o=>type==="refund"?App.saleRefund(o):o.type===type);
     const cash=rows.filter(o=>o.method==="cash").reduce((a,o)=>a+cents(o.amount),0);
     const total=rows.reduce((a,o)=>a+cents(o.amount),0);
     const count=new Set(rows.map(o=>o.ref||o.id)).size;
