@@ -47,7 +47,15 @@ function capture(applied){
 }
 function showState(){
   const el=document.getElementById("registerCache");
-  if(el)el.textContent=label();
+  if(el)el.textContent=notice();
+  const sync=document.getElementById("syncCache");
+  if(sync)sync.textContent=syncLabel();
+}
+function notice(){
+  return failed||App.restoredPos||App.localPos?.offline()?label():"";
+}
+function syncLabel(){
+  return label()||"Локальная копия пока недоступна";
 }
 function label(){
   if(failed)return "Не удалось обновить копию кассы";
@@ -135,10 +143,10 @@ async function activate(snapshot){
   return true;
 }
 navigator.serviceWorker?.addEventListener("controllerchange",showState);
-App.posCache={start,changed,restore,forget,database:open,
+App.posCache={start,changed,restore,forget,database:open,label:syncLabel,
   hasShift:operator=>access("get").then(s=>usable(s)&&s.operator===operator).catch(()=>false),
   authorize:()=>{verifiedAt=Date.now();return save()},
   invalidate:()=>store(null),
   included:id=>App.restoredPos&&represented.has(id),
-  status:()=>App.openShift()?`<div class="register-access"><small id="registerCache" role="status">${esc(label())}</small>${App.registerPin.status()}</div>`:""};
+  status:()=>App.openShift()?`<div class="register-access"><small id="registerCache" role="status">${esc(notice())}</small>${App.registerPin.status()}</div>`:""};
 })();

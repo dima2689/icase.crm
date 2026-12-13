@@ -3726,19 +3726,19 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .till button:focus-visible,.t-menu :focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
 :is(.till,.t-dialog,.t-menu) svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;flex:none}
 .till .t-bar,.t-path,.t-pages,.t-filter{display:flex;align-items:center;gap:4px;flex:none}
-.till .t-bar{height:57px;padding:0 10px 0 15px;border-bottom:1px solid var(--line)}
-.t-bar>strong{flex:1;font-size:18px;letter-spacing:-.4px}
+.till .t-bar{height:50px;padding:0 10px 0 15px;border-bottom:1px solid var(--line)}
+.t-bar>strong{flex:1;font-size:17px;letter-spacing:-.4px}
 .till .t-icon{width:42px;height:42px;justify-content:center;flex:none;position:relative;border-radius:var(--r-control);padding:0}
 .till .t-icon[aria-pressed=true]{color:var(--pri);background:var(--pri-soft)}
 .till .t-state{font-size:13px;color:var(--muted);padding:8px;gap:6px;border-radius:var(--r-control)}
 .t-state:before{content:"";background:var(--faint);width:7px;height:7px;border-radius:50%}
 .t-state.is-open:before{background:var(--ok)}
 .till .t-mobile-total,.till #pos-step-cart,.till #tBack{display:none}
-.till .pos-search{padding:0;border:0;box-shadow:none;background:transparent;display:flex;margin:12px 14px 4px;position:relative;z-index:2}
+.till .pos-search{padding:0;border:0;box-shadow:none;background:transparent;display:flex;margin:8px 12px 3px;position:relative;z-index:2}
 .till .pos-search-field{position:relative;width:100%;flex:1}
 .till #posQ{height:44px;font-weight:400;font-size:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding-left:40px}
 .till #posPick{max-height:min(50dvh,450px);left:0;right:0}
-.t-filter{padding:5px 12px 10px;border-bottom:1px solid var(--line);justify-content:space-between}
+.t-filter{padding:3px 12px 5px;border-bottom:1px solid var(--line);justify-content:space-between}
 .t-filter button:nth-child(5){margin-left:auto}
 .t-path{padding:4px 10px;border-bottom:1px solid var(--line)}
 .t-results,.till .clist{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -3748,7 +3748,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-folder svg:first-child{color:var(--pri)}
 .t-folder svg:last-child,.t-row svg:last-child{margin-left:auto;width:16px;opacity:.6}
 .t-item{position:relative}
-.till .t-product{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:5px 10px;width:100%;min-height:76px;padding:10px 40px 10px 6px}
+.till .t-product{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:5px 10px;width:100%;min-height:64px;padding:10px 40px 10px 6px}
 .t-name{overflow-wrap:anywhere;line-height:1.3}
 .t-badge{display:grid;place-items:center;flex:none;grid-row:1/3;width:38px;height:38px;border-radius:50%;font-size:14px;background:var(--pri-soft);color:var(--pri);font-weight:600}
 .t-product b{grid-column:3;grid-row:1/3;white-space:nowrap;font-size:14px}
@@ -3758,8 +3758,8 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-item .t-icon{position:absolute;top:calc(50% - 19px);right:0;color:#83919e;width:38px;height:38px}
 .t-item .t-icon[aria-pressed=true]{background:none;color:#db9100}
 .t-item .t-icon[aria-pressed=true] svg{fill:#ffc342}
-.t-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(129px,auto);align-content:start;gap:6px;padding:9px}
-.t-grid .t-item,.t-grid .t-folder{border:1px solid var(--line);border-radius:var(--r-control);overflow:hidden;min-height:130px}
+.t-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(120px,auto);align-content:start;gap:6px;padding:8px}
+.t-grid .t-item,.t-grid .t-folder{border:1px solid var(--line);border-radius:var(--r-control);overflow:hidden;min-height:120px}
 .t-grid .t-folder{align-items:flex-start;padding:10px 7px;font-size:14px;overflow-wrap:anywhere}
 .t-grid .t-folder b{font-weight:500}
 .t-grid .t-folder{flex-direction:column;justify-content:space-between;background:var(--pri-soft)}
@@ -3773,6 +3773,8 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-pages button{padding:10px 16px;color:var(--pri)}
 .t-status{border-top:1px solid var(--line);padding:0 12px;font-size:13px}
 .t-status .register-access{margin:0;gap:2px}
+.till .t-status:not(:has(small:not(:empty),button)){display:none}
+.t-dialog [data-act=pinSetup]{min-height:44px;color:var(--pri)}
 .t-status .register-access button{color:var(--pri);font-size:13px}
 .till .clist{gap:0;margin:0}
 .till .clist .cline{display:flex;flex-direction:row;align-items:center;gap:14px;border:0;border-bottom:1px solid var(--line);margin:0;border-radius:0;padding:16px}
@@ -3828,10 +3830,10 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
  .till .t-bar{padding:0 6px}
  .till .t-state{font-size:12px;padding:5px}
  .till #pos-step-cart b{position:absolute;right:0;top:0;color:#fff;background:var(--pri);border-radius:20px;padding:2px 5px;font-size:11px}
- .till .t-mobile-total,.till .t-mobile-total:hover:not(:disabled){display:flex;justify-content:center;background:var(--pri);color:white;margin:8px 12px;min-height:48px;border-radius:var(--r-control);font-size:17px;font-weight:600;order:5;flex:none}
+ .till .t-mobile-total,.till .t-mobile-total:hover:not(:disabled){display:flex;justify-content:center;background:var(--pri);color:white;margin:6px 10px;min-height:46px;border-radius:var(--r-control);font-size:17px;font-weight:600;order:5;flex:none}
 
- .till .pos-search{margin:4px 10px 8px;order:3}
- .till .t-filter{order:2;padding:5px 10px;border:none}
+ .till .pos-search{margin:3px 10px 5px;order:3}
+ .till .t-filter{order:2;padding:2px 10px;border:none}
  .till :is(.t-results,.t-path,.t-pages,.t-status){order:4}
  .till .t-product{font-size:14px}
  .till .clist .cline{padding:12px 10px;gap:8px;font-size:14px}
@@ -4147,15 +4149,15 @@ body.modal-open #toast:has(.rd-alert){display:none}
 .till .t-stock{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
 .till .t-code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;border-left:1px solid #cad3e0;padding-left:8px}
 .till .t-product small{min-width:0;color:#52627a;gap:8px;font-size:13px;line-height:1.4}
-.till .t-product .t-name{font-weight:500;line-height:1.4}
-.till .t-results:not(.t-grid) .t-product{padding:14px 50px 14px 2px;gap:6px 12px}
+.till .t-product .t-name{font-weight:500;line-height:1.35}
+.till .t-results:not(.t-grid) .t-product{padding:10px 48px 10px 2px;gap:4px 10px}
 .till .t-results:not(.t-grid) .t-product b{font-size:16px;color:#142139;font-weight:650}
 .till .t-results:not(.t-grid) .t-item .t-icon{width:44px;height:44px;top:calc(50% - 22px)}
 .till .t-status .register-access{padding:6px 0;gap:6px;align-items:center}
 .till .t-status #registerCache{flex:1;line-height:1.4;min-width:100px;font-size:13px;color:#495970}
 .till .t-status .register-access button{min-height:44px;padding-inline:10px}
 .till .t-pages button{min-height:44px}
-.till .t-grid .t-product{padding:12px;gap:10px}
+.till .t-grid .t-product{padding:10px;gap:8px}
 .till .t-grid .t-icon{width:44px;height:44px;align-items:center;padding:0}
 .till .t-grid .t-name{padding-right:28px;line-height:1.4}
 .till .t-grid .t-product b{font-size:15px}
@@ -4165,14 +4167,13 @@ body.modal-open #toast:has(.rd-alert){display:none}
   .till .t-results{padding-inline:10px}
   .till .t-filter{padding-inline:8px;gap:2px}
   .till .t-filter .t-icon{flex:0 1 44px;min-width:0}
-  .till .t-results:not(.t-grid) .t-product{grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;padding-right:44px;font-size:15px}
+  .till .t-results:not(.t-grid) .t-product{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;padding:9px 44px 9px 2px;font-size:14px}
   .till .t-results:not(.t-grid) .t-name{grid-column:2/-1;text-align:left}
   .till .t-results:not(.t-grid) .t-product b{grid-column:3;grid-row:2;font-size:15px}
   .till .t-results:not(.t-grid) .t-product small{grid-column:2;grid-row:2}
-  .till .t-results:not(.t-grid) .t-product .t-badge{height:34px;width:34px}
+  .till .t-results:not(.t-grid) .t-product .t-badge{height:30px;width:30px;font-size:13px}
   .till .t-product .t-stock{gap:3px}
   .till .t-status .register-access button{font-size:14px}
-  .till .t-mobile-total{font-size:18px}
   .till .t-pages{font-size:14px}
   #main:has(.till)>.top>#rdBell:not([hidden]){width:36px}
   #main:has(.till)>.top:has(#rdBell:not([hidden])) #top-acts .btn{padding-inline:7px!important}

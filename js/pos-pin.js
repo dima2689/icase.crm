@@ -166,10 +166,10 @@ async function offer(snapshot,unlock){
 ACT.pinLogin=()=>location.reload();
 App.registerPin={offer,online,expire,checkOperator,validate,active:()=>!!deadline,
   requireLogin(){needsLogin=true;App.schedule()},
-  status(){
-    if(deadline)return needsLogin?'<button data-act="pinLogin" class="btn sm">Войти для отправки чеков</button>':
-      '<small>Вход по ПИН до '+esc(App.dtt(new Date(deadline).toISOString()))+'</small>';
-    if(App.restoredPos||!crypto.subtle||App.localPos?.offline())return "";
+  status(settings=false){
+    if(!settings)return deadline&&needsLogin?'<button data-act="pinLogin" class="btn sm">Войти для отправки чеков</button>':"";
+    if(deadline)return '<small>Вход по ПИН до '+esc(App.dtt(new Date(deadline).toISOString()))+'</small>';
+    if(App.restoredPos||!crypto.subtle||App.localPos?.offline()||!App.can("sale"))return "";
     return '<button class="btn sm ghost" type="button" data-act="pinSetup">'+label()+'</button>';
   }};
 })();

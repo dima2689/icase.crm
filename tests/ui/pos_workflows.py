@@ -7,6 +7,17 @@ def exercise(page, width, role):
         page.set_viewport_size({'width':810,'height':390})
     if width==320:
         page.set_viewport_size({'width':320,'height':568})
+    page.locator('[data-act=tMode][data-id=all]').click()
+    page.wait_for_selector('#plist .t-product')
+    assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
+    assert page.locator('#plist .t-product').first.bounding_box()['height'] <= 68
+    assert page.locator('#plist [data-act=tStar]').first.bounding_box()['height'] >= 44
+    page.locator('[data-act=tMenu]').click()
+    page.locator('[data-act=tSync]').click()
+    page.wait_for_selector('#modal #syncCache')
+    if page.evaluate('!!crypto.subtle'):
+        page.wait_for_selector('#modal [data-act=pinSetup]')
+    page.keyboard.press('Escape')
     page.locator('#posQ').fill('100101')
     page.locator('#posPick [data-pick]').first.click()
     page.wait_for_function('App.pos.cart.length===1')
