@@ -1,5 +1,6 @@
 """Regression checks for CRM sections and the repair workspace with synthetic records."""
 from crm_workflows import setup, os, sync_playwright
+from mobile_readability import resize_viewport
 
 # Text width in the active browser font, excluding native arrows and internal padding.
 TEXT = """(el)=>{
@@ -107,13 +108,13 @@ def repair(page, width):
           document.documentElement.style.setProperty('--dialog-top','80px');
         }""")
         assert page.locator('dialog[open]').evaluate('e=>e.getBoundingClientRect().top>=80 && e.getBoundingClientRect().bottom<=430')
-        page.set_viewport_size({'width':width,'height':350})
+        resize_viewport(page,width,350)
         page.locator('#rdSend').scroll_into_view_if_needed()
         assert page.locator('#rdSend').evaluate("""e=>{
           const r=e.getBoundingClientRect();
           return r.height>=44&&r.bottom<=innerHeight&&e.contains(document.elementFromPoint(r.x+12,r.y+12))
         }""")
-        page.set_viewport_size({'width':width,'height':860})
+        resize_viewport(page,width,860)
     page.locator('dialog[open] [data-rd=close]').click()
     assert page.locator('#rsPrice').input_value()=='123456.75'
 
