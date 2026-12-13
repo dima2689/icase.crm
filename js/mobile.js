@@ -104,7 +104,7 @@ App.scan=async(opts={})=>{
     <div class="camtop"><b>${esc(opts.title||"Наведите на штрихкод, IMEI или QR")}</b><button class="btn ghost" data-cam="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>
     <p class="camstatus" role="status" hidden></p>
     <div class="camlast" hidden></div>
-    <div class="cambot"><div class="camtype" hidden><input type="text" autocomplete="off" placeholder="Код, IMEI или серийный номер" aria-label="Код вручную"><button class="btn pri" data-cam="ok">Ввести</button></div>
+    <div class="cambot"><div class="camtype" hidden><input type="text" autocomplete="off" placeholder="Код, IMEI или S/N" aria-label="Код, IMEI или серийный номер"><button class="btn pri" data-cam="ok">Ввести</button></div>
     <div class="camactions"><button class="btn" data-cam="torch" hidden>Фонарик</button><button class="btn" data-cam="flip" hidden>Сменить камеру</button><button class="btn" data-cam="retry" hidden>Повторить запуск</button><button class="btn" data-cam="type">Ввести вручную</button></div></div></div>`;
   const session=cam={box,stream:null,facing:"environment",timer:0,last:"",lastAt:0,focus:document.activeElement};
   document.body.appendChild(box);

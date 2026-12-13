@@ -86,7 +86,8 @@ ACT.pzDueQ=n=>{const e=$("#pzDue");if(e){e.value=dayIso(+n);PZ.due=e.value;e.dis
 ACT.pzDepQ=v=>{const e=$("#pzDep");if(!e)return;const pr=Math.max(0,num(App.val("pzPrice")));
   const next=v.endsWith("%")?(pr>0?Math.round(App.kopeks(pr)*num(v.slice(0,-1))/100)/100:0):num(v);
   e.value=next>0?String(next):"0";PZ.deposit=e.value;e.classList.remove("err");e.dispatchEvent(new Event("input",{bubbles:true}))};
-function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.products.find(p=>!p.archived&&p.name===name&&p.condition==="Новый"):PZ.mode==="search"?App.byId("products",PZ.productId):null;
+// Save the previous fields before changing the selection, never over the new price.
+function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.products.find(p=>!p.archived&&p.name===name&&p.condition==="Новый"):PZ.mode==="search"?App.byId("products",PZ.productId):null;
   const stock=ex?(ex.trackSerial?S.units.filter(u=>u.productId===ex.id&&u.status==="in_stock").length:App.qtyTotal(ex)):0;
   if(ex&&!PZ.price&&num(ex.price))PZ.price=String(num(ex.price));
   const chips=(kind,vals,cur)=>vals.map(v=>`<button type="button" class="chip ${cur===v?"on":""}" data-act="pzSet" data-id="${esc(kind+"|"+v)}">${esc(v)}</button>`).join("");
@@ -99,7 +100,7 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,PZ.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,PZ.color)}</div></div>`:""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
-    :`<div class="fld full"><input id="pzQ2" type="search" autocomplete="off" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
+    :`<div class="fld full"><label for="pzQ2">Товар каталога</label><input id="pzQ2" type="search" autocomplete="off" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
     <div class="full dpname">${name?`<b>${esc(name)}</b> ${ex?(stock?`<span class="pill ok">в наличии ${stock} — сразу забронируем</span>`:'<span class="pill warn">нет в наличии — ждём поставку</span>'):'<span class="pill info">карточка будет создана</span>'}`:'<span class="muted">Выберите устройство</span>'}</div>
     ${App.fld("pzPrice","Цена для клиента, ₽",App.inp("pzPrice",PZ.price,"number","0"))}
     <div class="fld"><label for="pzDue">Ожидаемая дата поставки</label>${App.inp("pzDue",PZ.due,"date")}<div class="qk"><button type="button" class="chip" data-act="pzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="pzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="pzDueQ" data-id="14">2 недели</button><button type="button" class="chip" data-act="pzDueQ" data-id="30">Месяц</button></div></div>
@@ -108,14 +109,19 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
     ${App.fld("pzNote","Комментарий",App.inp("pzNote",PZ.note,"text","Пожелания клиента"),"full")}
   </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pzSave">Принять предзаказ</button></div>`;
   if($("#scrim").hidden)App.openModal(html,{wide:true});else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
-  const ms=$("#pzModel");if(ms)ms.onchange=()=>{PZ.modelId=ms.value;PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
-  if(PZ.mode==="search"&&$("#pzQ2"))App.productPicker("pzQ2","pzBox",{inStock:false,onPick:p=>{PZ.productId=p.id;PZ.price=num(p.price)?String(num(p.price)):"";drawNew()}});
+  const ms=$("#pzModel");if(ms)ms.onchange=()=>{keep();PZ.modelId=ms.value;PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew();$("#pzModel").focus()};
+  if(PZ.mode==="search"&&$("#pzQ2"))App.productPicker("pzQ2","pzBox",{inStock:false,onPick:p=>{keep();PZ.productId=p.id;PZ.price=num(p.price)?String(num(p.price)):"";drawNew();$("#pzPrice").focus()}});
   const ph=$("#pzPhone");if(ph){const updPh=()=>{PZ.phone=ph.value;const c=App.findCustomerByPhone(ph.value),n=$("#pzName"),h=$("#pzPhoneHint");if(c){if(n&&!n.value){n.value=c.name||"";PZ.name=n.value}if(h){h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> · ':'')+"В базе: <b>"+esc(c.name)+"</b>";h.className="hint "+(c.blacklisted?"bad":"ok")}}else if(h){h.textContent=App.phoneKey(ph.value).length===10?"Новый клиент — добавится при сохранении":"";h.className="hint"}};ph.addEventListener("input",updPh);if(ph.value)updPh()}
   const pr=$("#pzPrice"),dp=$("#pzDep");if(pr)pr.oninput=()=>{PZ.price=pr.value;pr.classList.remove("err")};if(dp)dp.oninput=()=>{PZ.deposit=dp.value;dp.classList.remove("err")}
 }
-ACT.pzMode=k=>{PZ.mode=k;PZ.price="";drawNew()};
-ACT.pzFamily=f=>{PZ.family=f;PZ.modelId=(App.models(f)[0]||{}).id||"";PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
-ACT.pzSet=v=>{const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);PZ.opts[o]=PZ.opts[o]===val?"":val}else PZ[k]=PZ[k]===val?"":val;PZ.price="";drawNew()};
+ACT.pzMode=k=>{
+  if(PZ.mode!==k){keep();PZ.mode=k;PZ.price="";drawNew()}
+  $(k==="search"?"#pzQ2":"#pzModel").focus();
+};
+ACT.pzFamily=f=>{keep();PZ.family=f;PZ.modelId=(App.models(f)[0]||{}).id||"";PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew();$("#pzModel").focus()};
+ACT.pzSet=v=>{keep();const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);PZ.opts[o]=PZ.opts[o]===val?"":val}else PZ[k]=PZ[k]===val?"":val;PZ.price="";drawNew();
+  [...document.querySelectorAll('#modal [data-act=pzSet]')].find(b=>b.dataset.id===v)?.focus();
+};
 ACT.pzSave=(_,btn)=>run(btn,async()=>{keep();
   if(App.phoneKey(PZ.phone).length!==10)throw new Error("Укажите телефон клиента — по нему сообщим о поступлении");
   const bad=(id,msg)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err")}throw new Error(msg)};

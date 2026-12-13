@@ -148,7 +148,7 @@ ACT.finOp=async(kind,_,pre)=>{
       ${App.fld("foAcc",k==="in"?"Куда пришли деньги":k==="out"?"Откуда платим":"Откуда",App.sel("foAcc",list.map(a=>[a.id,a.name+" · "+money(App.finBalance(a))]),def.id),k==="transfer"?"":"full")}
       ${k==="transfer"?App.fld("foTo","Куда",App.sel("foTo",list.map(a=>[a.id,a.name+" · "+money(App.finBalance(a))]),toDef.id)):""}
       ${k!=="transfer"?App.fld("foCat","Статья",App.sel("foCat",[["","— без статьи —"],...cats.map(c=>[c.id,c.name])],pre.cat||(d?(cats.find(c=>c.name===(d.direction==="in"?"Оплата долга клиентом":d.kind==="supplier"?"Закупка товара":d.kind==="loan"?"Возврат займа":""))||{}).id:"")||""))
-        +App.fld("foCp",k==="in"?"От кого":"Кому",App.inp("foCp",d?d.counterparty:pre.plan?pre.plan.counterparty||"":pre.cp||"","text",k==="in"?"Клиент, банк, владелец…":"Арендодатель, поставщик…")):""}
+        +App.fld("foCp",k==="in"?"От кого":"Кому",App.inp("foCp",d?d.counterparty:pre.plan?pre.plan.counterparty||"":pre.cp||"","text",k==="in"?"Клиент, банк, владелец…":"Поставщик, арендодатель")):""}
       ${k!=="transfer"?App.fld("foPoint","Точка",App.sel("foPoint",[["","Общий для всех точек"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],pre.point||(def.kind==="drawer"?def.pointId:"")||"")):""}
       ${k==="out"?`<div class="fld" id="foChW" hidden><label for="foCh">Рекламный канал</label>${App.sel("foCh",[["","—"],...App.SOURCES.map(s=>[s,s])],"")}</div>`:""}
       ${App.fld("foNote","Комментарий",App.inp("foNote","","text","Необязательно"),"full")}

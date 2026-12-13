@@ -143,8 +143,11 @@ def navigation(page, role, width, errors):
     errors.extend(result['errors'])
 
 
+CRM_DIALOGS = 'newRepair openRepair:repair repIssue:repair repPay:repair repCancel:repair repCheck:repair repMsg:repair rqNew:repair mpOpen openClient:client editClient:client mergeDlg:client waitNew:client openProduct:product prodReqDel:product pzNew pzOpen:pre pzEdit:pre pzPay:pre pzCancel:pre pzSell:pre taskNew taskEdit:task lostNew dealNew dealsList debtNew finOp:out finOp:in finOp:transfer accForm fcatForm finPlan rcvNewItem rcvSupNew exportDlg importDlg catalogNew modelForm catForm pointForm whForm svcForm supForm staffNew profile bonusHist:client openSO:web soNew soEdit:web soPay:web spImport bankImport showDups anBuy poNew'.split()
+
+
 def dialogs(page, errors):
-    actions='newRepair openRepair:repair repIssue:repair repPay:repair repCancel:repair repCheck:repair repMsg:repair rqNew:repair mpOpen openClient:client editClient:client mergeDlg:client waitNew:client openProduct:product prodReqDel:product pzNew pzOpen:pre pzEdit:pre pzPay:pre pzCancel:pre pzSell:pre taskNew taskEdit:task lostNew dealNew dealsList debtNew finOp:out finOp:in finOp:transfer accForm fcatForm finPlan rcvNewItem rcvSupNew exportDlg importDlg catalogNew modelForm catForm pointForm whForm svcForm supForm staffNew profile bonusHist:client openSO:web soNew soEdit:web soPay:web spImport bankImport showDups anBuy poNew'.split()
+    actions=CRM_DIALOGS
     issues=page.evaluate('''async actions=>{
       const issues=[];
       for(const pair of actions){

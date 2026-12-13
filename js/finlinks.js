@@ -89,7 +89,7 @@ ACT.psnDel=(i,btn)=>run(btn,async()=>{const c=readCfg();c.psn.patents.splice(+i,
 /* ---------- точка и канал у операции ---------- */
 App.finOpTagForm=function(o){const ed=App.can("finance");if(!ed||o.kind==="transfer")return "";
   const c=S.fincats.find(x=>x.id===o.catId),ad=c&&/реклам/i.test(c.name);
-  return `<div class="form">${App.fld("ftPoint","Точка",App.sel("ftPoint",[["","Общий расход (делится между точками)"],...points().map(p=>[p.id,p.name])],o.pointId))}
+  return `<div class="form">${App.fld("ftPoint","Точка",App.sel("ftPoint",[["","Разделить между точками"],...points().map(p=>[p.id,p.name])],o.pointId))}
     ${ad||o.channel?App.fld("ftCh","Рекламный канал",App.sel("ftCh",[["","—"],...App.SOURCES.map(s=>[s,s])],o.channel)):""}
     <div class="fld"><label>&nbsp;</label><button class="btn" data-act="finOpTag" data-id="${o.id}">Сохранить точку${ad?" и канал":""}</button></div></div>`};
 ACT.finOpTag=(id,btn)=>run(btn,async()=>{await App.api.rpc("fin_op_tag",{p_id:id,p_point:App.val("ftPoint")||null,p_channel:App.val("ftCh")||null},["fin_ops"]);await App.reload(["finops"]);App.toast("Сохранено")});

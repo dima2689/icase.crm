@@ -78,7 +78,7 @@ ACT.thermalTag=id=>{
   const templates=thermalTemplates(),last=LS("icase_thermaltpl"),selected=templates.some(t=>t.id===last)?last:(p.trackSerial?"unit58":"label40");
   const units=p.trackSerial?App.unitsOf(id):[];
   App.openModal(App.head("Термоэтикетка")+`<p><b>${esc(p.name)}</b></p><div class="form">
-    ${App.fld("thermalTpl","Шаблон",App.sel("thermalTpl",templates.map(t=>[t.id,t.name]),selected),"full")}
+    ${App.fld("thermalTpl","Шаблон",App.sel("thermalTpl",templates.map(t=>[t.id,t.name.replace(/ \(термопринтер\)$/,"")]),selected),"full")}
     ${units.length?App.fld("thermalUnit","Экземпляр",App.sel("thermalUnit",[["","Общая этикетка товара"],...units.map(u=>[u.id,`${App.unitCode(u)} · ${App.whName(u.whId)}`])],units.length===1?units[0].id:""),"full"):""}
     ${App.fld("thermalCopies","Копий",App.inp("thermalCopies","1","number","",'min="1" max="200"'))}
     </div><details><summary>Если принтер не отображается</summary>

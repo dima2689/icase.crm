@@ -28,7 +28,7 @@ App.prodDelBtn=(p,moves)=>{if(p.approval==="pending_delete")return "";
 
 ACT.prodReqDel=id=>{const p=App.byId("products",id);if(!p)return;
   App.openModal(App.head("Запрос на удаление")+`<p><b>${esc(p.name)}</b></p><p class="muted">Управляющий или владелец получат запрос и решат: удалить, отправить в архив или оставить.</p>
-    ${App.fld("prdNote","Причина",App.inp("prdNote","","text","Дубль или больше не продаём"),"full")}
+    ${App.fld("prdNote","Причина",App.inp("prdNote","","text","Дубль или снят с продажи"),"full")}
     <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(id)}">Назад</button><button class="btn danger" data-act="prodReqGo" data-id="${esc(id)}">Отправить запрос</button></div>`)};
 ACT.prodReqGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("product_request_delete",{p_id:id,p_note:App.val("prdNote")||null});await App.reload(RL);App.closeModal();App.toast("Запрос отправлен")});
 ACT.prodCancelReq=(id,btn)=>run(btn,async()=>{await App.api.rpc("product_cancel_request",{p_id:id});await App.reload(RL);App.closeModal();App.toast("Запрос отозван")});
@@ -47,7 +47,7 @@ let MG=null;
 ACT.prodMergeDlg=id=>{const p=App.byId("products",id);if(!p)return;MG={from:id,to:null};drawMerge()};
 function drawMerge(){const a=App.byId("products",MG.from),b=MG.to&&App.byId("products",MG.to);
   App.openModal(App.head("Объединить карточки")+`<p class="muted">Всё, что есть у «${esc(a.name)}» — остатки, IMEI, продажи, приёмки, история, — перейдёт в выбранный товар, а эта карточка будет удалена. Отменить нельзя.</p>
-    <div class="fld full"><label for="mgQ">Оставить товар</label><input id="mgQ" type="search" autocomplete="off" placeholder="Название, артикул, штрихкод"><div id="mgBox" class="pick" hidden></div></div>
+    <div class="fld full"><label for="mgQ">Оставить товар</label><input id="mgQ" type="search" autocomplete="off" placeholder="Товар или код" title="Поиск по названию, артикулу или штрихкоду"><div id="mgBox" class="pick" hidden></div></div>
     ${b?`<div class="apprbox"><div><b>${esc(a.name)}</b><span>${App.qtyTotal(a)} шт → будет удалён</span></div><div style="font-size:20px">→</div><div><b>${esc(b.name)}</b><span>${App.qtyTotal(b)} шт, станет ${App.qtyTotal(a)+App.qtyTotal(b)} шт</span></div></div>`:""}
     <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(MG.from)}">Назад</button><button class="btn pri" data-act="prodMergeGo" ${b?"":"disabled"}>Объединить</button></div>`);
   App.productPicker("mgQ","mgBox",{inStock:false,onPick:p=>{if(p.id===MG.from)return App.toast("Выберите другой товар");if(!!p.trackSerial!==!!a.trackSerial)return App.toast("Нельзя объединить товар с IMEI и товар без IMEI");MG.to=p.id;drawMerge()}})}

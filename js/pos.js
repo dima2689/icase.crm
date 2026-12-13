@@ -561,7 +561,7 @@ ACT.posSalesDlg=()=>{
       </tr>`;
     }).join("")||'<tr><td colspan="4" class="empty">Чеков по этой точке пока нет</td></tr>';
     const bodyHtml=App.head("Чеки и возврат"+(pt?" · "+esc(pt.name):""))+`
-      <div class="row-f"><input id="posSalesQ" type="search" value="${esc(qText)}" placeholder="Номер, товар, сумма или покупатель" autocomplete="off" style="flex:1"></div>
+      <div class="row-f"><input id="posSalesQ" type="search" aria-label="Поиск по чекам" value="${esc(qText)}" placeholder="№, товар, сумма, клиент" autocomplete="off" style="flex:1"></div>
       <div class="tbl-wrap"><table><thead><tr><th>Чек</th><th>Товары и клиент</th><th class="n">Сумма</th><th class="n">Действия</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="acts"><button type="button" class="btn" data-act="close">Закрыть</button></div>`;
     if(!$("#scrim").hidden&&$("#posSalesQ")){$("#modal").querySelector("tbody").innerHTML=rows}
@@ -584,7 +584,7 @@ ACT.posCustom=()=>{
   App.openModal(App.head("Позиция вне каталога")+`
     <div class="chips" style="margin-bottom:12px"><button class="chip ${PC.kind==="service"?"on":""}" data-act="pcKind" data-id="service">Услуга</button><button class="chip ${PC.kind==="goods"?"on":""}" data-act="pcKind" data-id="goods">Товар</button></div>
     <div class="form">
-      ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Например: наклейка плёнки":"Например: чехол без штрихкода",'autocomplete="off"'),"full")}
+      ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Наклейка плёнки":"Чехол без штрихкода",'autocomplete="off"'),"full")}
       ${App.fld("pcPrice","Цена, ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
       ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
       ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
@@ -902,7 +902,7 @@ ACT.posConfirm=async(_,btn)=>{
 App.saleDone=function(id,change){
   const s=App.byId("sales",id);if(!s)return;
   const dev=(s.items||[]).some(i=>num(i.warranty)>0||i.serial);
-  App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">✓</div><h2>Продано · ${esc(s.num)}</h2>
+  App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">✓</div><h2 id="modalTitle">Продано · ${esc(s.num)}</h2>
     <div class="sd-sum num">${posMoney(s.total)}</div><div class="muted">${esc(App.paysText(s.payments))}</div>
     ${change?`<div class="sd-change">Сдача <b class="num">${posMoney(change)}</b></div>`:""}
     <div class="sd-print"><span class="muted">Печать:</span>${(s.items||[]).length||dev?`<button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button>`:""}<button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button></div>
@@ -981,7 +981,7 @@ ACT.cashMove=dir=>{
   if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return App.toast("Смена закрыта");
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
-  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, оплата курьеру…"))}</div>
+  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, курьер"))}</div>
   <div class="qk">${(dir==="in"?["Размен","Возврат из инкассации","Внёс владелец"]:["Инкассация","Оплата курьеру","Хозяйственные расходы"]).map(x=>`<button type="button" class="chip" data-act="cmNoteQ" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
   bindShiftForm("[data-act=cashMoveOk]",dir,sh);
