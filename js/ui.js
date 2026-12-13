@@ -399,10 +399,10 @@ App.pickerMatches=(text,wh,inStock=false,accept=null)=>{
   return App.searchProducts(text,{wh,inStock,limit:12,accept}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
-  const accept=partsOnly?p=>App.servicePart(p,warehouseId()):inputId==="posQ"?App.retailProduct:null;
+  const accept=partsOnly?p=>App.servicePart(p,warehouseId()):inputId==="posQ"?App.retailProduct:filterProduct;
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
   const paint=(list,details,warehouse)=>{

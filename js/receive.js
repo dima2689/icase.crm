@@ -728,7 +728,7 @@ function lineHtml(l,i,{cost,price}){
       </label>`:""}
 
       ${price?`<div class="rcv-econ-cell">
-        <label class="rcv-lbl" for="rl_pr_${i}">Цена продажи, ₽ ${num(p.price)?`<small class="muted num">(сейчас ${money(p.price)})</small>`:""}</label>
+        <label class="rcv-lbl" for="rl_pr_${i}">Цена продажи, ₽ ${serviceReceipt()?"(общая с магазином) ":""}${num(p.price)?`<small class="muted num">(сейчас ${money(p.price)})</small>`:""}</label>
         <input id="rl_pr_${i}" type="number" min="0" value="${num(l.price)||""}" data-rl="${i}|price" placeholder="${num(p.price)||0}">
         <div class="rcv-price-tools">
           ${cost&&mk!=null?`<small class="num ${mk<0?"badc":"okc"}" data-mk="${i}">${mk<0?"ниже закупки!":`+${money(marginRub)} (${mk}%)`}</small>`:!pr?'<small class="badc" data-mk="'+i+'">цена не задана</small>':`<small class="muted" data-mk="${i}"></small>`}
@@ -850,6 +850,7 @@ ACT.rcvFromSupOffer=oid=>{
   const o=S.sprices.find(x=>String(x.id)===String(oid));if(!o)return;
   let p=o.productId?P(o.productId):S.products.find(x=>!x.archived&&(x.name.toLowerCase()===o.name.toLowerCase()||(o.sku&&x.sku&&x.sku.toLowerCase()===o.sku.toLowerCase())));
   if(p){
+    if(!receiveCandidate(p))return wrongWarehouse();
     const i=ensureLine(p);
     R.lines[i].cost=String(num(o.price));
     R.lines[i].costSrc="sup";
@@ -883,14 +884,16 @@ ACT.rcvBulkRun=()=>{
     const u=App.findUnit(raw);
     if(u){const p=P(u.productId);if(p&&addUnit(p,raw))added++;continue}
     const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===raw.toLowerCase()));
+    if(p&&!receiveCandidate(p)){unknownOther.push(raw);continue}
     if(p){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++;continue}
     if(/^\d{15}$/.test(raw))unknownImeis.push(raw);
     else unknownOther.push(raw);
   }
   save();App.render();soldAsk();
   if(unknownImeis.length){
+    if(serviceReceipt())return App.toast(`Добавлено: ${added}. IMEI принимаются на складе магазина`);
     ACT.rcvDevice(unknownImeis[0]);
-    if(unknownImeis.length>1){
+    if(DP&&unknownImeis.length>1){
       DP.pendingCodes=unknownImeis.slice(1);
       drawDP();
     }
@@ -910,7 +913,11 @@ function ensureLine(p){
   }
   return i;
 }
+const serviceReceipt=()=>App.isServiceWarehouse(R.wh);
+const receiveCandidate=p=>!serviceReceipt()||App.eligibleServicePart(p);
+const wrongWarehouse=()=>App.toast("Для устройства или серийного товара выберите склад магазина");
 function addProduct(p,{focusScan=true}={}){
+  if(!receiveCandidate(p))return wrongWarehouse();
   App.ui.rcvTab="work";
   const i=ensureLine(p);
   if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;
@@ -918,6 +925,7 @@ function addProduct(p,{focusScan=true}={}){
   setTimeout(()=>focus(p.trackSerial&&focusScan?`[data-rscan="${i}"]`:"#rcvQ"),0);
 }
 function addUnit(p,code,extra={}){
+  if(serviceReceipt()){wrongWarehouse();return false}
   const pc=App.parseCode(code,App.isPhone(p));if(!pc)return false;
   const c=pc.imei||pc.serial_no;
   if(allCodes().some(x=>x.toLowerCase()===c.toLowerCase())){App.toast(App.codeLbl(p)+" "+c+" уже есть в текущей приёмке");return false}
@@ -968,7 +976,7 @@ function handleCode(raw){
       const u=App.findUnit(code);
       if(u){const p=P(u.productId);if(p&&addUnit(p,code))added++;continue}
       const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===code.toLowerCase()));
-      if(p){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++}
+      if(p&&receiveCandidate(p)){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++}
     }
     if(added){save();App.render();soldAsk();App.toast(`Добавлено кодов: ${added} из ${parts.length}`);return}
   }
@@ -978,9 +986,9 @@ function handleCode(raw){
   if(p)return addProduct(p);
   const digits=v.replace(/\s/g,"");
   if(/^\d{15}$/.test(digits))return ACT.rcvDevice(digits);
-  if(App.isPartNo(digits))return App.rcvDevicePart(digits);
+  if(App.isPartNo(digits))return serviceReceipt()?wrongWarehouse():App.rcvDevicePart(digits);
   if(/^\d{8,14}$/.test(digits))return ACT.rcvNewItem(digits);
-  const found=App.searchProducts(v,{limit:2});
+  const found=App.searchProducts(v,{limit:2,accept:receiveCandidate});
   if(found.length===1)return addProduct(found[0]);
   if(/^[A-Z0-9]{8,14}$/i.test(digits)&&/\d/.test(digits)&&/[A-Z]/i.test(digits))return ACT.rcvDevice(digits.toUpperCase());
   App.toast(found.length?"Найдено несколько товаров — выберите нужный из выпадающего списка":"Не найдено в каталоге — нажмите «+ Новый товар»");
@@ -1003,8 +1011,8 @@ function bind(){
     const s=q.value.trim();
     if(!s&&!showInitial){box.hidden=true;return}
     const list=s
-      ?App.searchProducts(s,{limit:12})
-      :S.products.filter(p=>!p.archived).sort((a,b)=>(supCost(b)!=null)-(supCost(a)!=null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
+      ?App.searchProducts(s,{limit:12,accept:receiveCandidate})
+      :S.products.filter(p=>!p.archived&&receiveCandidate(p)).sort((a,b)=>(supCost(b)!=null)-(supCost(a)!=null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
     box.innerHTML=list.map(p=>{
       const qHere=R.wh?App.qtyIn(p,R.wh):App.qtyTotal(p);
       const sc=supCost(p);
@@ -1013,7 +1021,7 @@ function bind(){
       const demBadge=dem.pre.length?` · предзаказ ${dem.pre.length}`:"";
       return `<button type="button" data-rpick="${esc(p.id)}"><span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.trackSerial?" · "+App.codeLbl(p):""} · остаток ${qHere} шт.${cVal}${demBadge}</small></span><b class="num">${money(p.price)}</b></button>`;
     }).join("")
-      +`<button type="button" data-rpick="__dev"><span><b>+ Устройство Apple по каталогу / IMEI…</b><small> · выбор модели, памяти и цвета</small></span></button>`
+      +(serviceReceipt()?"":`<button type="button" data-rpick="__dev"><span><b>+ Устройство Apple по каталогу / IMEI…</b><small> · выбор модели, памяти и цвета</small></span></button>`)
       +`<button type="button" data-rpick="__item"><span><b>+ Создать новый товар${s?` «${esc(s)}»`:""}</b><small> · аксессуар, запчасть или другое устройство</small></span></button>`;
     box.hidden=false;
   };
@@ -1219,6 +1227,8 @@ const clean=u=>{
 };
 
 async function saveDoc(forPost){
+  if(serviceReceipt()&&R.lines.some(l=>!receiveCandidate(P(l.productId))))
+    throw new Error("На склад сервиса можно принять только действующие запчасти без серийного учёта");
   const error=paymentError();if(error)throw new Error(error);
   if(R.lines.some(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1)))
     throw new Error("Укажите целое положительное количество");
@@ -1232,7 +1242,7 @@ async function saveDoc(forPost){
     const p=P(l.productId);
     return {
       product_id:p.id,qty:lineQty(l),cost:forPost?landed(l):num(l.cost),
-      sale_price:l.price!==""&&l.price!=null?num(l.price):null,
+      sale_price:l.price!==""&&l.price!=null&&(!serviceReceipt()||num(l.price)!==num(p.price))?num(l.price):null,
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
   });
@@ -1321,7 +1331,7 @@ ACT.rcvPost=async(_,btn)=>{
       serial:R.lines.filter(l=>isSer(l)).reduce((a,l)=>a+lineQty(l),0)
     };
     R=Object.assign(blank(),{wh:R.wh,def:R.def});save();
-    await App.reload(["products","units","docs","porders","preorders","waitlist"]);
+    await App.reload(["products","units","docs","porders","preorders","waitlist","repairs","tasks"]);
     loadDrafts(true);App.render();postDone();
   }catch(e){
     btn.disabled=false;btn.textContent="Провести приёмку";
@@ -1385,7 +1395,7 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
     ${App.fld("niQty","Количество в приёмку, шт.",App.inp("niQty","1","number","1",'min="1"'))}
     ${App.fld("niCond","Состояние",App.sel("niCond",App.CONDS,"Новый"))}
     <div class="fld full">${App.chk("niSer","Поштучный учёт по IMEI / серийному номеру",false)}</div>
-    <div class="fld full">${App.chk("niSite","Показывать товар на сайте",true)}</div>
+    <div class="fld full">${App.chk("niSite","Показывать товар на сайте",!serviceReceipt())}</div>
   </div>
   <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="rcvNewItemSave">Создать и добавить</button></div>`,{wide:true});
 
@@ -1410,8 +1420,9 @@ ACT.rcvNewItemSave=async(_,btn)=>{
   const data={
     name:V("niName"),category_id:select.value||null,brand:V("niBrand")||null,barcode:V("niBar")||null,sku:V("niSku")||null,
     condition:V("niCond"),price:num(V("niPrice")),track_serial:App.checked("niSer"),
-    on_site:document.getElementById("niSite")?App.checked("niSite"):true
+    on_site:document.getElementById("niSite")?App.checked("niSite"):!serviceReceipt()
   };
+  if(!receiveCandidate({categoryId:data.category_id,trackSerial:data.track_serial}))return wrongWarehouse();
   if(data.category_id==="__new"&&(!App.can("settings")||!categoryName))return App.toast("Введите название новой категории");
   const qty=num(V("niQty")),cost=num(V("niCost"));
   if(!data.track_serial&&(!Number.isSafeInteger(qty)||qty<1))return App.toast("Укажите целое положительное количество");
@@ -1439,6 +1450,7 @@ ACT.rcvNewItemSave=async(_,btn)=>{
 /* ---------- УСТРОЙСТВО APPLE: МОДЕЛЬ → ПАМЯТЬ → ЦВЕТ → IMEI ---------- */
 let DP=null;
 ACT.rcvDevice=(code="")=>{
+  if(serviceReceipt())return wrongWarehouse();
   if(typeof code!=="string")code="";
   if(!S.models.length)return App.toast("Каталог моделей пуст: «Настройки → Каталог Apple»");
   const prev=DP||{};

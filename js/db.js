@@ -130,7 +130,7 @@ const M={
     dueDate:r.due_date||"",readyAt:r.ready_at||"",closedAt:r.closed_at||"",warrantyDays:num(r.warranty_days),warrantyOf:r.warranty_of||"",cancelReason:r.cancel_reason||"",source:r.source||"",diagFee:num(r.diag_fee),saleId:r.sale_id||"",unitId:r.unit_id||"",
     by:r.created_by,createdAt:r.created_at,checklist:r.checklist||{},modelId:r.model_id||"",approveToken:r.approve_token||"",clientDecision:r.client_decision||null,
     photos:(r.repair_photos||[]).map(x=>({id:x.id,path:x.path,kind:x.kind,by:x.created_by,at:x.created_at})).sort((a,b)=>String(a.at).localeCompare(b.at)),
-    partReqs:(r.repair_part_requests||[]).map(x=>({id:x.id,productId:x.product_id||"",name:x.name,qty:num(x.qty)||1,status:x.status,note:x.note||"",at:x.created_at,arrivedAt:x.arrived_at||""})).sort((a,b)=>String(a.at).localeCompare(b.at)),
+    partReqs:(r.repair_part_requests||[]).map(x=>({id:x.id,productId:x.product_id||"",name:x.name,qty:num(x.qty)||1,receivedQty:num(x.received_qty),status:x.status,note:x.note||"",at:x.created_at,arrivedAt:x.arrived_at||""})).sort((a,b)=>String(a.at).localeCompare(b.at)),
     services:(r.repair_services||[]).map(x=>({id:x.id,serviceId:x.service_id||"",name:x.name,price:num(x.price),qty:num(x.qty)||1})).sort((a,b)=>a.id-b.id),
     parts:(r.repair_parts||[]).map(x=>({id:x.id,productId:x.product_id,whId:x.warehouse_id,name:x.name,qty:num(x.qty),price:num(x.price),cost:num(x.cost),returned:!!x.returned})).sort((a,b)=>a.id-b.id),
     history:(r.repair_history||[]).map(h=>({id:h.id,status:h.status,note:h.note||"",by:h.staff_id,at:h.created_at})).sort((a,b)=>String(a.at).localeCompare(b.at))}),
@@ -727,7 +727,7 @@ App.api = {
   },
   /* складской документ: создать (черновик) с позициями и при необходимости провести */
   doc:async(head,lines,post,id=null)=>{
-    const refresh=["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts","purchase_orders"];
+    const refresh=["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts","purchase_orders","repairs","tasks"];
     return App.api.rpc("save_stock_document",{p_id:id,p_head:head,p_lines:lines,p_post:post},refresh);
   }
 };

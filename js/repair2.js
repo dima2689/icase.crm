@@ -135,7 +135,7 @@ ACT.rqNew=(id,pre)=>{
   const r=App.byId("repairs",id),m=App.repModel(r);
   App.openModal(App.head("Заказать запчасть · "+esc(r.num))+`<div class="form"><div class="fld full"><label for="rqQ">Запчасть из каталога сервиса</label><input id="rqQ" type="search" autocomplete="off" value="${esc(p?p.name:"")}" placeholder="${esc(m?"Дисплей "+m.name:"Название запчасти")}"><div id="rqBox" class="pick" hidden></div><small id="rqPicked" class="muted">${p?esc("Выбрано: "+p.name+" · в наличии "+partStock(p,wh)+" шт"):""}</small></div>
     ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
-    <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад сервиса этой точки, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
+    <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Приход и перемещение на склад сервиса засчитываются по очереди заявок. Когда все детали поступят, ремонт вернётся в работу. Для заявки по названию отметьте получение вручную. Заявка не резервирует остаток.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="rqSave">Заказать</button></div>`);
   const clearPick=()=>{RQ.productId="";$("#rqPicked").textContent=""};
   $("#rqQ").addEventListener("input",clearPick);
