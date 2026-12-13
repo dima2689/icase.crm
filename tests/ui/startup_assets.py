@@ -180,6 +180,11 @@ def stage(directory, version, previous=None):
     return SCRIPTS.findall((directory / "index.html").read_text(encoding="utf-8"))
 
 
+async def wait_for_copy(page, timeout=15000):
+    await page.wait_for_function("window.App?.posCache?.label().includes('Доступна без сети')", timeout=timeout)
+    await expect(page.locator('#registerCache')).to_be_hidden()
+
+
 async def check_pin(playwright, origin):
     url = origin + "/?ws=pos&openShift&restart"
     with tempfile.TemporaryDirectory() as profile:
@@ -198,7 +203,19 @@ async def check_pin(playwright, origin):
 
         context, page = await boot(False)
         try:
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
+            await wait_for_copy(page, timeout=20000)
+            async def open_sync():
+                await expect(page.locator("#pos-panel-catalog [data-act=pinSetup]")).to_have_count(0)
+                await page.locator("[data-act=tMenu]").click()
+                await page.locator("[data-act=tSync]").click()
+                await expect(page.locator("#syncCache")).to_contain_text("Доступна без сети")
+            await open_sync()
+            await expect(page.locator("[data-act=pinSetup]")).to_be_visible()
+            await context.set_offline(True)
+            await expect(page.locator("#syncCache")).to_contain_text("Остатки на")
+            await expect(page.locator("[data-act=pinSetup]")).to_have_count(0)
+            await context.set_offline(False)
+            await expect(page.locator("#syncCache")).to_contain_text("Доступна без сети")
             await page.locator("[data-act=pinSetup]").click(timeout=3000)
             await page.locator("#newPosPin").fill("084763")
             await page.locator("#repeatPosPin").fill("084762")
@@ -206,6 +223,8 @@ async def check_pin(playwright, origin):
             await expect(page.locator("#pinError")).to_contain_text("не совпадают")
             await page.locator("#repeatPosPin").fill("084763")
             await page.locator("#savePosPin").click()
+            await expect(page.locator("#pinForm")).to_have_count(0)
+            await open_sync()
             await expect(page.locator("[data-act=pinSetup]")).to_contain_text("Изменить ПИН")
         finally:
             await context.close()
@@ -225,6 +244,8 @@ async def check_pin(playwright, origin):
             await page.goto(url + "&expired#pos")
             await unlock(page, "084763")
             await expect(page.locator("#posQ")).to_be_visible()
+            await expect(page.locator("#pos-panel-catalog")).not_to_contain_text("ПИН")
+            await expect(page.locator("#registerCache")).to_be_visible()
             assert await page.evaluate("App.restoredPos && !App.can('settings') && !window.cashierReads.length")
             await page.locator("#posQ").fill("100101")
             await page.locator("#posPick [data-pick]").first.click()
@@ -289,7 +310,7 @@ async def check_pin(playwright, origin):
 
         context, page = await boot(False)
         try:
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+            await wait_for_copy(page)
             assert not await page.evaluate("window.syncCalls?.length")
             await context.set_offline(True)
             await page.goto(url + "&expired#pos")
@@ -321,7 +342,7 @@ async def check_restart(playwright, origin):
         context, page = await boot(False)
         try:
             await lookup(page, 2)
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=20000)
+            await wait_for_copy(page, timeout=20000)
             await page.goto(crm.replace("#pos", "&disabledStaff#pos"),wait_until="commit")
             await expect(page.locator("#login")).to_contain_text("Доступ отключён")
         finally:
@@ -337,7 +358,7 @@ async def check_restart(playwright, origin):
         context, page = await boot(False, crm)
         try:
             await lookup(page, 2)
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+            await wait_for_copy(page)
         finally:
             await context.close()
 
@@ -372,6 +393,8 @@ async def check_restart(playwright, origin):
             await expect(page.locator("#navlist a:not([href='#pos'])")).to_have_count(0)
             assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
             await expect(page.locator("#registerCache")).to_contain_text("Остатки на")
+            await expect(page.locator("#registerCache")).to_be_visible()
+            await expect(page.locator("#pos-panel-catalog")).not_to_contain_text("Вход по ПИН")
             assert await page.evaluate("App.restoredPos && !App.can('settings') && !App.S.customers.length")
             await expect(page.locator("#who [data-act=wsGo]")).to_have_count(0)
             assert await page.evaluate("App.wsList().join() === 'pos'")
@@ -427,7 +450,7 @@ async def check_restart(playwright, origin):
             assert sent == await page.evaluate("window.syncCalls")
             await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
             await lookup(page, 5)
-            await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети")
+            await wait_for_copy(page)
             await page.wait_for_function("!App.restoredPos && App.posStartup === null")
             assert await page.evaluate("App.S.customers.length===1 && syncCalls[0].p_shift==='shift'")
         finally:
@@ -876,7 +899,7 @@ async def check_shell_restart(playwright, origin, server):
                     elif offline:
                         assert await page.evaluate("App.restoredPos && !window.cashierReads.length")
                     else:
-                        await expect(page.locator("#registerCache")).to_contain_text("Доступна без сети", timeout=15000)
+                        await wait_for_copy(page, timeout=15000)
                     if not mode and not offline:
                         return
                     await page.locator("#posPick [data-pick]").first.click()

@@ -305,10 +305,19 @@ ACT.tMenu=()=>{
 };
 ACT.tHelp=()=>{App.closeModal();ACT.helpGo("pos")};
 ACT.tSync=()=>{
+  const refresh=()=>{
+    $("#syncCache").textContent=App.posCache?.label()||"Локальная копия пока недоступна";
+    const pin=$("#syncPin");
+    const control=App.openShift()?App.registerPin?.status(true)||"":"";
+    if(pin.innerHTML!==control)pin.innerHTML=control;
+    pin.hidden=!control;
+  };
   App.openModal(App.head("Синхронизация")+`<div class="t-dialog">
-    <p>${esc($("#registerCache")?.textContent||"Локальная копия пока недоступна")}</p>
+    <p id="syncCache" role="status"></p>
+    <div id="syncPin" hidden></div>
     ${App.localPos?.available()?row("localQueue","Чеки на устройстве"):""}
-    <button class="btn pri" data-act="tRefresh">Обновить данные</button></div>`);
+    <button class="btn pri" data-act="tRefresh">Обновить данные</button></div>`,{refresh});
+  refresh();
 };
 ACT.tRefresh=async(_,btn)=>{
   if(navigator.onLine===false)return App.toast("Нет подключения к сети");
