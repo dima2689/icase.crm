@@ -1,0 +1,157 @@
+"""Stress compact layouts using synthetic records in the existing isolated browser."""
+from crm_workflows import os, setup, sync_playwright
+from dialog_audit import PREP
+
+
+CHECK = """async ws=>{
+  const failures=[];
+  const visible=e=>e.offsetWidth>0 && e.offsetHeight>0;
+  const check=(selector,required=true)=>{
+    const nodes=[...document.querySelectorAll(selector)].filter(visible);
+    if(required&&!nodes.length)failures.push('missing '+selector);
+    for(const e of nodes){
+      if(e.scrollWidth>e.clientWidth+2 || e.scrollHeight>e.clientHeight+2)
+        failures.push([selector,e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]);
+    }
+  };
+  const route=k=>{
+    App.closeModal();
+    history.replaceState(null,'','#'+k);
+    App.route();
+    if(document.querySelector('#main').scrollWidth>innerWidth+2)failures.push('scroll '+k);
+  };
+  const fits=(selector,parent)=>{
+    const e=document.querySelector(selector),p=document.querySelector(parent);
+    if(!e||!p){failures.push('missing '+selector);return}
+    const a=e.getBoundingClientRect(),b=p.getBoundingClientRect();
+    if(a.left<b.left-1||a.right>b.right+1)failures.push('outside '+selector);
+  };
+  if(ws==='crm'){
+    route('dashboard');
+    check('.list-mini [data-act=openRepair]');
+    route('repairs');
+    check('.rcard');
+    check('.rcard .rc-m');
+    route('docs');
+    check('.whsum .fsum');
+    route('suppliers');
+    App.ACT.supTab('po');
+    check('[data-act=poOpen] .cnm b');
+    route('tasks');
+    App.ACT.tkTab('wait');
+    check('.wl-body');
+    route('stock');
+    check('.pcard,.pcard .pci',innerWidth<=390);
+    for(const key of ['stock','pricing']){
+      if(key!=='stock')route(key);
+      const bar=document.querySelector('#stockPickBar');
+      if(!bar||!visible(bar))failures.push('selection '+key);
+      else if(getComputedStyle(bar).position==='sticky'&&bar.offsetHeight>innerHeight*.2)
+        failures.push('oversized toolbar '+key);
+      if(key==='pricing')check('.pa-mcard-title',innerWidth<=390);
+    }
+    route('print');
+    App.ACT.printTab('tagtpl');
+    check('.tcard>p.muted');
+    route('preorders');
+    await App.ACT.pzOpen('pre');
+    check('#modal .rpay>div');
+    check('#modal .rpay span');
+  }else if(ws==='service'){
+    App.ACT.repView('list');
+    check('.rd-record');
+    fits('.rd-record>b','.rd-record');
+    route('clients');
+    check('[data-act=openClient] .cnm b');
+  }else{
+    App.S.categories[0].name='БезПробеловОченьДлиннаяКатегорияАксессуаровДляМобильныхТелефонов';
+    App.ACT.tMode('folders');
+    check('#plist .t-folder');
+    App.ACT.tFolder(App.catName(App.S.products[0]));
+    check('.t-path');
+    App.ACT.tMode('grid');
+    check('.t-grid .t-name');
+    App.ACT.tMode('all');
+    check('.t-results .t-product');
+    check('.t-results .t-code');
+    App.toast('Чек отложен. Его можно вернуть в разделе «Чек»');
+    const toast=document.querySelector('#toast').getBoundingClientRect();
+    const total=[...document.querySelectorAll('.t-mobile-total,#tPay')].find(visible);
+    if(!total)failures.push('missing total');
+    else{
+      const r=total.getBoundingClientRect();
+      if(r.bottom<=innerHeight&&r.top<toast.bottom&&r.bottom>toast.top&&r.right>toast.left&&r.left<toast.right)
+        failures.push('toast over total');
+    }
+    App.ACT.tMenu();
+    App.toast('Не все данные загрузились');
+    if(document.querySelector('.app').contains(document.querySelector('#toast')))failures.push('inert toast');
+    App.closeModal();
+    if(!document.querySelector('#main>#toast:not([hidden])'))failures.push('toast after close');
+    App.ACT.posStep('cart');
+    check('.clist .cline');
+    check('#tPay');
+  }
+  return failures;
+}"""
+
+
+def exercise(page, ws):
+    page.wait_for_selector({'pos':'#posQ','crm':'#view .tile','service':'.rd-home'}[ws])
+    page.evaluate("""()=>{
+      const s=App.S;
+      s.products[0].price=1234567.89;
+      s.products[0].sku='SERIAL12345678901';
+      s.repairs[0].estimate=s.preorders[0].price=1234567.89;
+      s.repairs[0].problem='НеВключаетсяПослеПаденияВВодуПроверитьОсновнуюПлатуИЗаменитьДисплей';
+    }""")
+    page.evaluate(PREP,ws)
+    page.evaluate('App.render()')
+    issues=page.evaluate(CHECK,ws)
+    if ws=='pos':
+        page.evaluate("""()=>{
+          const s=App.S;
+          for(let i=0;i<65;i++)s.products.push({...s.products[0],id:'extra'+i,barcode:String(100103+i)});
+          App.ACT.posStep('catalog');
+        }""")
+        page.locator('#posQ').fill('Чехол')
+        page.locator('#posPick [data-pick]').first.wait_for()
+        if not page.evaluate('''()=>{
+          const pick=document.querySelector('#posPick'),cart=document.querySelector('.t-mobile-total');
+          return pick.scrollWidth<=pick.clientWidth+1 && (!cart.offsetWidth ||
+             pick.getBoundingClientRect().bottom<=cart.getBoundingClientRect().top);
+        }'''):
+            issues.append('search overflow')
+        page.locator('#posQ').fill('')
+        page.wait_for_selector('#plist .t-product')
+        page.wait_for_selector('.t-pages')
+        if page.viewport_size['width']==390:
+            page.set_viewport_size({'width':390,'height':320})
+            page.evaluate("App.toast('Товар '+ 'Описание'.repeat(25))")
+            if page.locator('.till').bounding_box()['height']<100:
+                issues.append('collapsed register')
+            page.locator('.t-mobile-total').click(timeout=4000)
+            page.wait_for_selector('#tPay')
+    return issues
+
+
+def run(browser):
+    errors=[]
+    for width,height in [(320,568),(360,800),(390,844),(810,390),(1024,768),(1440,900)]:
+        for ws,route in [('crm','dashboard'),('service','repairs'),('pos','pos')]:
+            page=setup(browser,width,'owner',errors,'/?ws='+ws+'&openShift#'+route)
+            try:
+                page.set_viewport_size({'width':width,'height':height})
+                issues=exercise(page,ws)
+                print(width,ws,issues,flush=True)
+                errors.extend(issues)
+            finally:
+                page.close()
+    assert not errors,errors[:8]
+
+
+if __name__=='__main__':
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        run(browser)
+        browser.close()

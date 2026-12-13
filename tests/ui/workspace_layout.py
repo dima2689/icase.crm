@@ -1,6 +1,7 @@
 """Regression checks for CRM sections and the repair workspace with synthetic records."""
 from crm_workflows import setup, os, sync_playwright
 from mobile_readability import resize_viewport
+from compact_geometry import run as check_compact_layout
 
 # Text width in the active browser font, excluding native arrows and internal padding.
 TEXT = """(el)=>{
@@ -159,5 +160,6 @@ if __name__=='__main__':
                     repair(p,width)
                 errors.extend(issues)
                 p.close()
+        check_compact_layout(b)
         b.close()
     assert not errors,errors[:15]
