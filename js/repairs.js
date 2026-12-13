@@ -247,7 +247,7 @@ ACT.openRepair=id=>{
               ${canW?`<div class="fld addrow rep-part-box">
                 <div class="rep-part-top"><label for="rpQ">Списать запчасть со склада</label>
                   <label class="chk sm"><input type="checkbox" id="rpInSvc" ${App.ui.repPartInSvc?"checked":""}><span>В цене работы (0 ₽ клиенту)</span></label></div>
-                <input id="rpQ" type="search" placeholder="Название или артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div></div>`:""}
+                <input id="rpQ" type="search" placeholder="Запчасть, артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div></div>`:""}
               <div class="row-f wrap"><button class="btn sm ghost" data-act="rqNew" data-id="${r.id}">+ Заказать запчасть под ремонт</button></div>
             </div>`:""}
           </section>
@@ -431,7 +431,7 @@ ACT.repIssueOk=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id),fin=nu
   await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});await App.reload(RL);App.toast("Выдан клиенту");ACT.openRepair(id);ACT.repAct(id)});
 ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);
   App.openModal(App.head("Отказ от ремонта · "+esc(r.num))+`<div class="form">
-    ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Например: дорого для клиента"),"full")}
+    ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Дорого для клиента"),"full")}
     ${App.fld("rcFee","Плата за диагностику, ₽",App.inp("rcFee",0,"number"))}
     ${App.fld("rcM","Как вернуть / получить деньги",App.sel("rcM",Object.entries(App.PAY)))}</div>
     <p class="muted">Предоплата ${money(paid)}. Запчасти вернутся на склад, открытые заявки будут отменены.</p>

@@ -152,7 +152,7 @@ ACT.rqSet=(arg,btn)=>run(btn,async()=>{const [id,s]=arg.split("|");await App.api
 ACT.repCheck=id=>{const r=App.byId("repairs",id),ck=r.checklist||{};CK.ci=Object.assign({},ck.intake||{});CK.co=Object.assign({},ck.issue||{});
   App.openModal(App.head("Осмотр · "+esc(r.num))+`<h3 class="sub-h">При приёме</h3><div id="chk_ci">${App.checkHtml("ci",CK.ci)}</div>
     <h3 class="sub-h">При выдаче</h3><div id="chk_co">${App.checkHtml("co",CK.co)}</div><div class="row-f"><button type="button" class="btn sm ghost" data-act="chkAll" data-id="co|ok">Всё в порядке</button></div>
-    ${App.fld("ckNote","Заметка",App.inp("ckNote",ck.note||"","text","Например: царапина на рамке"),"full")}
+    ${App.fld("ckNote","Заметка",App.inp("ckNote",ck.note||"","text","Царапина на рамке"),"full")}
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="repCheckSave" data-id="${esc(id)}">Сохранить</button></div>`,{wide:true})};
 ACT.repCheckSave=(id,btn)=>run(btn,async()=>{const c={intake:CK.ci||{},note:App.val("ckNote")||""};if(Object.keys(CK.co||{}).length)c.issue=CK.co;
   await App.api.rpc("repair_set",{p_id:id,p:{checklist:c}});await App.reload(["repairs"]);App.toast("Осмотр сохранён");ACT.openRepair(id)});

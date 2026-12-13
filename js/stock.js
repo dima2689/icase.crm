@@ -231,7 +231,7 @@ ACT.sfQuickReset=()=>{
 };
 function stockToolbar(narrow){
   const {sf:f,stockWh,stockQ}=App.ui;
-  const search=`<input id="stockQ" type="search" placeholder="Товар, ШК, IMEI" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
+  const search=`<input id="stockQ" type="search" placeholder="Товар, код" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
   if(narrow)return `<div class="card stock-tools-card"><div class="stock-tools"><div class="stock-toolbar">${stockMode("products")}${search}${filterButton()}</div>${stockQuickChips(true)}</div></div>`;
   return `<div class="card stock-tools-card"><div class="stock-tools">
     <div class="stock-tools-top">${search}${stockMode("products")}</div>

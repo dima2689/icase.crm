@@ -377,7 +377,7 @@ function renderWorkTab(tq){
 
         <div class="scanbar rcv-scanbar">
           ${scanButton("rcvQ","Сканировать камерой")}
-          <input id="rcvQ" class="combo-inp" type="search" autocomplete="off" placeholder="ШК, IMEI, товар" aria-label="Сканер или поиск товара">
+          <input id="rcvQ" class="combo-inp" type="search" autocomplete="off" placeholder="Товар, код" aria-label="Сканер или поиск товара">
           <div class="pick" id="rcvPick" hidden></div>
         </div>
 

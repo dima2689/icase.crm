@@ -4396,3 +4396,12 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .row-f:has(>#reMaster){flex-wrap:wrap}
   #modal .row-f>#reMaster{width:100%;flex:1 0 100%}
 }
+@media screen and (max-width:1220px) and (min-width:901px){
+  #view .cfilt.fin4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view .cfilt.fin4>input{grid-column:1/-1}
+}
+@media screen and (max-width:370px){
+  #view .cfilt:has(#clientTag),#view .rep3:has(#repMaster){grid-template-columns:minmax(0,1fr)}
+  #view .rep3>.seg{width:100%}
+  #view .rep3>.seg button{flex:1}
+}
