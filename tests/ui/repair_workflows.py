@@ -385,7 +385,7 @@ def stock_flow(page,width,role):
     assert len(calls)==2 and calls[0]==calls[1] and calls[0]['p_request'],calls
     assert calls[0]['p_wh']=='svc' and calls[0]['p_price']==500 and 'cost' not in calls[0]
     page.evaluate("finishInstall();App.closeModal()")
-    if role=='owner':
+    if role in ('owner','manager'):
         page.locator('[data-act=serviceDoc][data-id=transfer]').click()
         page.wait_for_selector('#dTo')
         assert page.locator('#dFrom').input_value()=='wh'
@@ -448,6 +448,10 @@ def main():
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440,320):
+            if width!=320:
+                page=setup(browser,width,'manager',errors,'/?ws=service&openShift#repairs')
+                stock_flow(page,width,'manager')
+                page.close()
             for role in (['owner'] if width==320 else ['owner','seller','master']):
                 page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
                 if role in ('master','owner'):

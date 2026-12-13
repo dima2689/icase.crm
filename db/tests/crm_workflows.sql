@@ -460,7 +460,7 @@ set local role authenticated;
 do $$
 declare
   pt points; repair uuid; other uuid; cust uuid; part uuid; device uuid; item jsonb; arrival jsonb; transfer jsonb;
-  po uuid; doc uuid; tr uuid; rq uuid; ticket uuid:=gen_random_uuid(); installed bigint; owner_id uuid:=auth.uid();
+  supplier uuid; bank uuid; po uuid; doc uuid; tr uuid; rq uuid; ticket uuid:=gen_random_uuid(); installed bigint; owner_id uuid:=auth.uid();
 begin
   select * into pt from points where name='QA Stock';
   insert into customers(name) values('QA Stock') returning id into cust;
@@ -566,10 +566,21 @@ begin
     perform cancel_doc(doc);
     assert (select qty=2 from stock where product_id=part and warehouse_id=pt.service_wh);
   end loop;
-  insert into purchase_orders(wh_id,status) values(pt.service_wh,'sent') returning id into po;
+  insert into suppliers(name) values('QA Stock') returning id into supplier;
+  insert into fin_accounts(name,kind) values('QA Stock','bank') returning id into bank;
+  insert into purchase_orders(wh_id,status,supplier_id) values(pt.service_wh,'sent',supplier) returning id into po;
   insert into purchase_order_lines(po_id,product_id,qty,cost) values(po,part,2,100.50);
-  arrival:=jsonb_build_object('po_id',po,'type','in','wh_to',pt.service_wh,'request_id',gen_random_uuid());
-  doc:=(save_stock_document(null,arrival,jsonb_build_array(item||'{"cost":100.50}'),true)->>'id')::uuid;
+  arrival:=jsonb_build_object('po_id',po,'supplier_id',supplier,'type','in','wh_to',pt.service_wh,'request_id',gen_random_uuid());
+  begin
+    perform save_stock_document(null,arrival||jsonb_build_object('payments',jsonb_build_array(
+      jsonb_build_object('account_id',bank,'amount',100.51))),jsonb_build_array(item||'{"cost":100.50}'),true);
+    raise exception 'Overpayment accepted';
+  exception when others then if sqlerrm='Overpayment accepted' then raise; end if; end;
+  doc:=(save_stock_document(null,arrival||jsonb_build_object('payments',jsonb_build_array(
+    jsonb_build_object('account_id',bank,'amount',25.25))),jsonb_build_array(item||'{"cost":100.50}'),true)->>'id')::uuid;
+  assert exists(select from debts where doc_id=doc and amount=100.50 and status='open');
+  assert exists(select from fin_ops f join debts d on d.id=f.debt_id
+    where d.doc_id=doc and f.amount=25.25 and f.cancelled_at is null);
   assert (select cost=80.30 from costs_products() where id=part);
   begin
     perform save_stock_document(null,arrival,jsonb_build_array(item),true);
@@ -588,6 +599,9 @@ begin
   assert (select received=1 from purchase_order_lines where po_id=po);
   perform cancel_doc(doc);
   assert (select status='sent' from purchase_orders where id=po);
+  assert exists(select from debts where doc_id=doc and status='cancelled');
+  assert not exists(select from fin_ops f join debts d on d.id=f.debt_id
+    where d.doc_id=doc and f.cancelled_at is null);
   assert (select received=0 from purchase_order_lines where po_id=po);
   assert (select cost=75.25 from costs_products() where id=part),'cancelled receipt distorted cost';
   begin
