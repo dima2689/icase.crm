@@ -84,9 +84,7 @@
 14deccff0c
 3fd14e2999
 1504c35402
-4ff6634b46
 1525442a6b
-15557276e8
 15976ba7ea
 15e5c4b18d
 163b760a5e
@@ -689,7 +687,6 @@ ad94675ea3
 ae0a53375f
 ae0bbc19a5
 ae86a4b2bf
-aec40b95fc
 af2071ba5a
 af323f684c
 af6a39d454
@@ -880,7 +877,6 @@ df9fac0ca8
 dfab816f97
 dfaf3f8ad3
 dfed0d208b
-e016f25750
 e0406c3211
 e0ac870bcf
 e0dac61a3b
@@ -892,7 +888,6 @@ e1bd24ccc0
 e1c0e4f6af
 e21b528bde
 e2874dfb1e
-e2c2910518
 e2d28322c1
 e2d5b764d2
 e37349b468
@@ -1049,7 +1044,6 @@ f5c6847a4c
 3988b36dbe
 # 0016_point_with_warehouse: операция создания точки и право вызова.
 66d2faec10
-60ceb72a61
 # 0017_guard_pos_warehouse: кассовая операция и право вызова.
 a3d5e12ff4
 aa186483a4
@@ -1057,7 +1051,6 @@ aa186483a4
 3c28a8dcde
 4e956d65d9
 # 0019_pos_opening_search: поиск кассы и право вызова.
-db671c9a28
 f93b77f9c1
 0406760b8b
 04c408e85e
@@ -1117,7 +1110,6 @@ f3ac53ed79
 # 0021_unlock_legacy_fence_and_crm_orders: crm_order_save и обновлённый site_order_complete.
 812be3d652
 4a00b01116
-969b5646d6
 f1380f7cd3
 b2410fc868
 fed00cd8db
@@ -1174,3 +1166,22 @@ d09e70d1fc
 d7a5fb59b7
 db63d736d5
 de89b1e423
+# 0033_separate_service_stock
+004c4a5bbb
+0bd5b01240
+26b9169a48
+34090eae6f
+366ae4bcf1
+3f37e5ac23
+4646e1b3db
+4a4763216c
+4b3d41bbfa
+62c2cd0a4c
+84bc37edf7
+971b9880f3
+9856ea9e7c
+cb2ed27350
+cb4e797b0e
+d64965a796
+f03f4313a7
+f886c3107e

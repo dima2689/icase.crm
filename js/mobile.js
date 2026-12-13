@@ -68,7 +68,7 @@ App.makeDecoder=async()=>{
     return reader.decodeWithState(bmp).getText()}catch(e){return null}finally{reader.reset()}}}};
 
 /* куда отдать код: поле сканирования на экране, иначе — поиск по базе */
-const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#niBar,#poQ,#ppQ,#wQ,#lQ,#repQ,#mQ";
+const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#niBar,#poQ,#ppQ,#rpQ,#rqQ,#serviceStockQ,#wQ,#lQ,#repQ,#mQ";
 let lastFocus=null;
 document.addEventListener("focusin",e=>{const t=e.target;if(t.matches&&t.matches("input")&&t.matches(SCAN_SEL))lastFocus=desc(t)});
 function desc(el){return el.id?"#"+el.id:el.dataset.rscan!=null?`[data-rscan="${el.dataset.rscan}"]`:el.dataset.uscan!=null?`[data-uscan="${el.dataset.uscan}"]`:null}
@@ -81,12 +81,13 @@ function feed(el,code){el.focus({preventScroll:true});el.value=code;el.dispatchE
   el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",keyCode:13,which:13,bubbles:true,cancelable:true}))}
 /* поиск кода по всей базе: экземпляр, товар, ремонт, продажа */
 App.lookupCode=code=>{const c=String(code||"").trim();if(!c)return false;const lc=c.toLowerCase();
-  const u=App.findUnit&&App.findUnit(c);if(u){ACT.openUnit(u.id);return true}
+  const service=App.ws==="service";
+  const u=!service&&App.findUnit&&App.findUnit(c);if(u){ACT.openUnit(u.id);return true}
   const open=(fn,id)=>{
     if(!fn){App.toast("Раздел ещё загружается…");return false}
     fn(id);return true;
   };
-  const p=App.findByCode(c);if(p)return open(ACT.openProduct,p.id);
+  const p=App.findByCode(c,service?p=>App.servicePart(p,App.serviceWh()):null);if(p)return open(service?ACT.rdStock:ACT.openProduct,p.id);
   const r=S.repairs.find(x=>String(x.num||"").toLowerCase()===lc||(x.imei&&String(x.imei).trim().toLowerCase()===lc));if(r)return open(ACT.openRepair,r.id);
   const s=S.sales.find(x=>String(x.num||"").toLowerCase()===lc);if(s&&ACT.openSale){ACT.openSale(s.id);return true}
   const g=$("#gsearch");if(g){g.value=c;g.dispatchEvent(new Event("input",{bubbles:true}));g.focus()}

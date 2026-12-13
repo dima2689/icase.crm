@@ -14,7 +14,7 @@ App.repModel=r=>(r.modelId&&App.byId("models",r.modelId))||App.detectModel(r.dev
 /* прайс работ для модели: [{svc, price, part}] — цена модели, иначе базовая */
 App.modelPrice=modelId=>{const rows=S.svcprices.filter(x=>x.modelId===modelId);return rows.map(x=>({svc:App.byId("services",x.serviceId),price:x.price,part:x.partId?App.byId("products",x.partId):null})).filter(x=>x.svc&&x.svc.active!==false)
   .sort((a,b)=>String(a.svc.group||"").localeCompare(b.svc.group||"")||String(a.svc.name).localeCompare(b.svc.name))};
-const partStock=(p,wh)=>p?(wh?App.qtyIn(p,wh):App.qtyTotal(p)):0;
+const partStock=(p,wh)=>App.servicePart(p,wh)?App.qtyIn(p,wh):0;
 
 /* ---------- чек-лист осмотра ---------- */
 App.CHECK=["Экран","Сенсор","Корпус / рамка","Задняя крышка","Камеры","Face ID / Touch ID","Кнопки","Динамики и микрофон","Зарядка","Wi-Fi / Bluetooth","Связь / SIM","Следы влаги"];
@@ -75,8 +75,8 @@ App.repIntakeCheck=()=>{NEWPH=[];SEL=new Map();INMODEL=null;CK.in={};PAT=[];
 App.repIntakePhotos=()=>`<div class="phgrid" id="rPhPrev"><label class="ph add"><input type="file" accept="image/*" capture="environment" multiple id="rPhIn" hidden><span>+ Фото</span></label></div>`;
 function drawInModel(){const box=$("#rInModel");if(!box)return;const m=INMODEL;
   if(!m){box.innerHTML="";return}
-  const pt=App.point(),wh=pt&&pt.serviceWh?pt.serviceWh:pt&&pt.cashWh,rows=App.modelPrice(m.id);
-  box.innerHTML=`<div class="inmodel"><b>${esc(m.name)}</b>${rows.length?` <span class="muted">— отметьте работы, стоимость посчитается</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh)||partStock(x.part,null);
+  const wh=App.serviceWh(),rows=App.modelPrice(m.id);
+  box.innerHTML=`<div class="inmodel"><b>${esc(m.name)}</b>${rows.length?` <span class="muted">— отметьте работы, стоимость посчитается</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh);
     return `<button type="button" class="chip ${SEL.has(x.svc.id)?"on":""}" data-act="inSvc" data-id="${esc(x.svc.id)}">${esc(x.svc.name)} · ${money(x.price)}${x.part?` <small class="${st>0?"okc":"badc"}">${st>0?"запчасть есть":"запчасти нет"}</small>`:""}</button>`}).join("")}</div>`
     :` <span class="muted">· цен по этой модели пока нет</span>`}</div>`}
 ACT.inSvc=id=>{const row=App.modelPrice(INMODEL.id).find(x=>x.svc.id===id);
@@ -110,7 +110,7 @@ App.repIntakeData=()=>{
 App.repModelSel=(r,m)=>App.sel("rxModel",[["","— не определена —"],...App.models(m?m.family:"").map(x=>[x.id,x.name])],m?m.id:"",'aria-label="Модель устройства" data-rid="'+esc(r.id)+'"');
 App.repModelChips=r=>{const m=App.repModel(r);if(!m)return "";const rows=App.modelPrice(m.id);if(!rows.length)return "";
   const wh=App.serviceWhOf(r),have=new Set((r.services||[]).map(s=>s.serviceId));
-  return `<div class="inmodel"><span class="muted">Прайс ${esc(m.name)} — нажмите, чтобы добавить:</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh)||S.warehouses.filter(w=>w.active!==false&&w.pointId===r.pointId).reduce((a,w)=>a+App.qtyIn(x.part,w.id),0);
+  return `<div class="inmodel"><span class="muted">Прайс ${esc(m.name)} — нажмите, чтобы добавить:</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh);
     return `<button type="button" class="chip ${have.has(x.svc.id)?"on":""}" data-act="rxAdd" data-id="${esc(r.id)}|${esc(x.svc.id)}" ${have.has(x.svc.id)?"disabled":""}>${esc(x.svc.name)} · ${money(x.price)}${x.part?` <small class="${st>0?"okc":"badc"}">${st>0?"+ запчасть со склада":"запчасть закажем"}</small>`:""}</button>`}).join("")}</div></div>`};
 App.repIssueCheckInit=r=>{CK.out=Object.assign({},((r.checklist||{}).issue)||{})};
 App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn issok" data-act="chkAll" data-id="out|ok" id="issOk"><i aria-hidden="true">✓</i> Клиент проверил — всё работает</button>
@@ -118,7 +118,7 @@ App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn 
 App.repIssueCheckSave=async id=>{if(Object.keys(CK.out||{}).length)await App.api.rpc("repair_set",{p_id:id,p:{checklist:{issue:CK.out}}})};
 ACT.rxAdd=(arg,btn)=>run(btn,async()=>{const [id,sid]=arg.split("|"),r=App.byId("repairs",id),m=App.repModel(r),x=App.modelPrice(m.id).find(y=>y.svc.id===sid);if(!x)return;
   const wh=App.serviceWhOf(r);
-  const available=x.part&&(partStock(x.part,wh)>0?wh:S.warehouses.find(w=>w.active!==false&&w.pointId===r.pointId&&App.qtyIn(x.part,w.id)>0)?.id);
+  const available=partStock(x.part,wh)>0?wh:null;
   await App.api.rpc("repair_set",{p_id:id,p:{model_id:m.id,model_service:sid,price:x.price,part_id:x.part?.id||null,warehouse_id:available||null}});
   let msg="Работа добавлена";
   if(x.part)msg+=!available?" · заявка на запчасть создана":App.can("repairWork")?", запчасть списана со склада «"+App.whName(available)+"»":" · запчасть должен списать мастер";
@@ -129,17 +129,18 @@ document.addEventListener("change",async e=>{if(e.target.id!=="rxModel"||!e.targ
 /* заявка на запчасть */
 let RQ=null;
 ACT.rqNew=(id,pre)=>{
-  const p=pre&&typeof pre==="object"&&!pre.nodeType&&pre.id?pre:null;
+  const wh=App.serviceWhOf(App.byId("repairs",id));
+  const p=pre?.id&&App.servicePart(pre,wh)?pre:null;
   RQ={id,productId:p?p.id:""};
   const r=App.byId("repairs",id),m=App.repModel(r);
-  App.openModal(App.head("Заказать запчасть · "+esc(r.num))+`<div class="form"><div class="fld full"><label for="rqQ">Товар из каталога (если есть)</label><input id="rqQ" type="search" autocomplete="off" value="${esc(p?p.name:"")}" placeholder="${esc(m?"Дисплей "+m.name:"Название запчасти")}"><div id="rqBox" class="pick" hidden></div><small id="rqPicked" class="muted">${p?esc("Выбрано: "+p.name+" · в наличии "+App.qtyTotal(p)+" шт"):""}</small></div>
+  App.openModal(App.head("Заказать запчасть · "+esc(r.num))+`<div class="form"><div class="fld full"><label for="rqQ">Запчасть из каталога сервиса</label><input id="rqQ" type="search" autocomplete="off" value="${esc(p?p.name:"")}" placeholder="${esc(m?"Дисплей "+m.name:"Название запчасти")}"><div id="rqBox" class="pick" hidden></div><small id="rqPicked" class="muted">${p?esc("Выбрано: "+p.name+" · в наличии "+partStock(p,wh)+" шт"):""}</small></div>
     ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
-    <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
+    <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад сервиса этой точки, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="rqSave">Заказать</button></div>`);
   const clearPick=()=>{RQ.productId="";$("#rqPicked").textContent=""};
   $("#rqQ").addEventListener("input",clearPick);
   $("#rqName").addEventListener("input",()=>{if(App.val("rqName").trim())clearPick()});
-  App.productPicker("rqQ","rqBox",{inStock:false,onPick:pr=>{$("#rqName").value="";RQ.productId=pr.id;$("#rqPicked").textContent="Выбрано: "+pr.name+" · в наличии "+App.qtyTotal(pr)+" шт";$("#rqQ").value=pr.name}})};
+  App.productPicker("rqQ","rqBox",{partsOnly:true,wh:()=>App.serviceWhOf(r),inStock:false,onPick:pr=>{$("#rqName").value="";RQ.productId=pr.id;$("#rqPicked").textContent="Выбрано: "+pr.name+" · в наличии "+partStock(pr,App.serviceWhOf(r))+" шт";$("#rqQ").value=pr.name}})};
 ACT.rqSave=(_,btn)=>run(btn,async()=>{if(!RQ.productId&&!App.val("rqName")&&!App.val("rqQ").trim())throw new Error("Выберите запчасть или впишите название");
   const qty=num(App.val("rqQty"));
   if(!Number.isInteger(qty)||qty<1)throw new Error("Укажите целое количество от 1");
@@ -212,14 +213,14 @@ let MP=null;
 ACT.mpOpen=()=>{MP={family:"iPhone",modelId:(App.models("iPhone")[0]||{}).id||""};drawMP()};
 function drawMP(){const m=App.byId("models",MP.modelId),svcs=S.services.filter(s=>s.active!==false).sort((a,b)=>String(a.group||"").localeCompare(b.group||"")||String(a.name).localeCompare(b.name));
   const cur=new Map(S.svcprices.filter(x=>x.modelId===MP.modelId).map(x=>[x.serviceId,x]));
-  const parts=m?S.products.filter(p=>!p.archived&&!p.trackSerial&&mk(p.name).includes(mk(m.name))):[];
+  const wh=App.serviceWh(),parts=m?S.products.filter(p=>App.servicePart(p,wh)):[];
   const html=App.head("Цены работ по моделям")+`<div class="chips">${App.FAMILIES.filter(f=>App.models(f).length).map(f=>`<button class="chip ${MP.family===f?"on":""}" data-act="mpFam" data-id="${esc(f)}">${esc(f)}</button>`).join("")}</div>
     ${App.fld("mpModel","Модель",App.sel("mpModel",App.models(MP.family).map(x=>[x.id,x.name]),MP.modelId),"full")}
     ${svcs.length?`<div class="tbl-wrap"><table><thead><tr><th>Работа</th><th class="n">Базовая</th><th class="n">Для модели, ₽</th><th>Запчасть со склада</th></tr></thead><tbody>
     ${svcs.map(s=>{const x=cur.get(s.id);return `<tr><td>${esc(s.name)}${s.group?`<span class="sub">${esc(s.group)}</span>`:""}</td><td class="n num">${money(s.price)}</td>
       <td class="n"><input type="number" inputmode="decimal" data-mp="${esc(s.id)}" aria-label="Цена «${esc(s.name)}» для модели" value="${x?num(x.price):""}" placeholder="—" style="width:110px;text-align:right"></td>
-      <td>${App.sel("mpPart_"+s.id,[["","—"],...parts.map(p=>[p.id,p.name+" · "+App.qtyTotal(p)+" шт"])],x?x.partId:"",'data-mpp="'+esc(s.id)+'" aria-label="Запчасть для работы «'+esc(s.name)+'»"')}</td></tr>`}).join("")}</tbody></table></div>
-    <p class="muted">Пустая цена — работа для этой модели не показывается. Запчасть: товары, в названии которых есть «${esc(m?m.name:"")}». Выбранная запчасть списывается со склада сервиса при добавлении работы в ремонт, а если её нет — создаётся заявка.</p>`:'<p class="muted">Сначала добавьте работы в прайс.</p>'}
+      <td>${App.sel("mpPart_"+s.id,[["","—"],...(x?.partId&&!parts.some(p=>p.id===x.partId)?[[x.partId,"Назначена вне этого склада"]]:[]),...parts.map(p=>[p.id,p.name+" · "+partStock(p,wh)+" шт"])],x?x.partId:"",'data-mpp="'+esc(s.id)+'" aria-label="Запчасть для работы «'+esc(s.name)+'»"')}</td></tr>`}).join("")}</tbody></table></div>
+    <p class="muted">Пустая цена — работа для этой модели не показывается. В списке доступны запчасти склада сервиса этой точки. Выбранная запчасть списывается со склада сервиса при добавлении работы в ремонт, а если её нет — создаётся заявка.</p>`:'<p class="muted">Сначала добавьте работы в прайс.</p>'}
     <div class="acts"><button class="btn" data-act="close">Закрыть</button><button class="btn pri" data-act="mpSave">Сохранить цены для модели</button></div>`;
   if($("#scrim").hidden)App.openModal(html,{wide:true});else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
   const ms=$("#mpModel");if(ms)ms.onchange=()=>{MP.modelId=ms.value;drawMP()}}

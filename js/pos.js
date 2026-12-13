@@ -249,8 +249,8 @@ ACT.posQuote=()=>{
     const matches=S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===key));
     if(matches.length>1)return message("Найдено несколько экземпляров с этим кодом. Уточните IMEI.");
     const unit=matches[0],product=unit&&App.byId("products",unit.productId);
-    const codes=unit?[]:S.products.filter(p=>!p.archived&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===key));
-    const found=unit?(product&&!product.archived?[product]:[]):codes.length?codes.slice(0,9):App.searchProducts(query,{limit:9});
+    const codes=unit?[]:S.products.filter(p=>App.retailProduct(p)&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===key));
+    const found=unit?(App.retailProduct(product)?[product]:[]):codes.length?codes.slice(0,9):App.searchProducts(query,{limit:9,accept:App.retailProduct});
     if(!found.length)return message("Не найдено. Уточните модель, память, цвет или тип SIM. Цену под заказ не обещайте.");
     const rows=found.slice(0,8).map(p=>{
       const qty=App.qtyIn(p,wh);
@@ -283,7 +283,7 @@ VIEWS.pos={
     const st=App.settings();
     if(!point)return '<div class="card empty">Нет торговых точек. Владелец добавляет их в «Настройки → Точки и склады».</div>';
     const sortProd=(a,b)=>App.catName(a).localeCompare(App.catName(b))||App.coll(a.name,b.name);
-    const activeProds=S.products.filter(p=>!p.archived);
+    const activeProds=S.products.filter(App.retailProduct);
     const unitsByProduct=new Map();
     for(const u of S.units){
       if(u.status!=="in_stock"||App.localPos?.held(u.id))continue;
@@ -454,7 +454,7 @@ ACT.posCustClear=()=>{
 ACT.posWhDlg=()=>{
   if(!App.can("settings"))return;
   const pt=App.point();if(!pt)return;
-  const whs=App.whs();
+  const whs=App.whs().filter(w=>w.pointId===pt.id&&!App.isServiceWarehouse(w.id));
   App.openModal(App.head("Склад кассы · "+esc(pt.name))+`
     <p class="muted">Выберите склад, с которого касса показывает наличие и списывает продажи этой точки.</p>
     <div class="whlist">${whs.map(w=>{
@@ -471,10 +471,8 @@ ACT.posWhSet=async(whId,btn)=>{
   const pt=App.point(),w=App.byId("warehouses",whId);if(!pt||!w)return;
   btn.disabled=true;
   try{
-    if(w.pointId!==pt.id)await App.api.update("warehouses",w.id,{point_id:pt.id});
-    const upd={cash_wh:w.id};
-    if(!pt.serviceWh||pt.serviceWh===pt.cashWh)upd.service_wh=w.id;
-    await App.api.update("points",pt.id,upd);
+    if(w.active===false||w.pointId!==pt.id||App.isServiceWarehouse(w.id))return App.toast("Выберите склад магазина этой точки");
+    await App.api.update("points",pt.id,{cash_wh:w.id});
     await App.reload(["points","warehouses","products"]);
     App.ui.posScope="here";
     App.closeModal();
@@ -486,7 +484,7 @@ ACT.posWhSet=async(whId,btn)=>{
 App.openPosStockHelper=(p,wh)=>{
   const canMove=App.can("stock");
   const canRcv=canMove||(App.settings().approvals?.sellerReceive!==false);
-  const otherWhs=App.whs().filter(w=>w.id!==wh&&App.qtyIn(p,w.id)>0);
+  const otherWhs=App.whs().filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==wh&&App.qtyIn(p,w.id)>0);
   if((!canMove&&!canRcv)||p.trackSerial){
     const o=App.whereElse(p,wh);
     return App.toast("Нет на складе «"+App.whName(wh)+"»"+(o?". Есть: "+o+" — сделайте перемещение":""));
@@ -594,7 +592,7 @@ ACT.posCustom=()=>{
     <p class="muted" style="margin:10px 0 0">Позиция попадёт в чек и выручку, но не спишется со склада${PC.kind==="goods"?". Если товар будет продаваться регулярно — заведите его в каталоге":""}.</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pcAdd">Добавить в чек</button></div>`);
   const nm=document.getElementById("pcName");
-  if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(p=>!p.archived).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!=null)pr.value=num(it.price)||""}});
+  if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(App.retailProduct).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!=null)pr.value=num(it.price)||""}});
   nm.addEventListener("input",()=>{const x=svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
   setTimeout(()=>nm.focus(),0);
 };
@@ -1150,7 +1148,7 @@ ACT.returnDlg=id=>{
     </tbody></table></div>
     <div class="form">
       ${App.fld("rReason","Причина",App.sel("rReason",App.RETURN_REASONS))}
-      ${App.fld("rWh","Куда вернуть товар",App.sel("rWh",[...App.whs().map(w=>[w.id,w.name]),["__defect","Не на склад: списать как брак"]],s.whId))}
+      ${App.fld("rWh","Куда вернуть товар",App.sel("rWh",[...App.whs().filter(w=>!App.isServiceWarehouse(w.id)).map(w=>[w.id,w.name]),["__defect","Не на склад: списать как брак"]],s.whId))}
       ${App.fld("rMethod","Как вернуть деньги",App.sel("rMethod",Object.entries(App.PAY),firstPay))}
       ${App.fld("rAmount","Сумма возврата, ₽",App.inp("rAmount","","number","",App.can("price")?"":"disabled"))}
       ${App.fld("rNote","Комментарий",App.inp("rNote","","text","Необязательно"),"full")}

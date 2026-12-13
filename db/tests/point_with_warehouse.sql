@@ -24,19 +24,27 @@ begin
 
   if not exists (
     select 1 from public.points p
-    join public.warehouses w on w.id = p.cash_wh and w.id = p.service_wh
+    join public.warehouses w on w.id = p.cash_wh join public.warehouses sw on sw.id=p.service_wh and sw.point_id=p.id and sw.is_active and sw.id<>w.id
     where p.id = new_point_id and w.point_id = p.id
       and w.name = p.name and w.address = p.address and w.is_active
   ) then
-    raise exception 'Склад должен быть одноимённым и общим для кассы и сервиса';
+    raise exception 'Нужны разные склады кассы и сервиса';
   end if;
 
+  begin
+    update points set service_wh=cash_wh where id=new_point_id;
+    raise exception 'Shared warehouse accepted';
+  exception when check_violation then null; end;
+  begin
+    update warehouses set is_active=false where id=(select service_wh from points where id=new_point_id);
+    raise exception 'Disabled assigned service warehouse';
+  exception when check_violation then null; end;
   if public.create_point_with_warehouse(new_point_id, 'Тест: новая точка', 'Тестовый адрес',
       null, null, null, true) is distinct from false then
     raise exception 'Повтор уже выполненной операции должен вернуть прежний результат';
   end if;
 
-  if (select count(*) from public.warehouses w where w.point_id = new_point_id) <> 1
+  if (select count(*) from public.warehouses w where w.point_id = new_point_id) <> 2
     or (select count(*) from public.audit_log a where a.staff_id = auth.uid()
       and a.action = 'Новая точка' and a.ref = 'Тест: новая точка') <> 1 then
     raise exception 'Повтор создал дубликат склада или записи в журнале';
@@ -73,7 +81,7 @@ begin
     raise exception 'Управляющий не смог создать точку';
   end if;
   if not exists (select 1 from public.points p
-    join public.warehouses w on w.id = p.cash_wh and w.id = p.service_wh
+    join public.warehouses w on w.id = p.cash_wh join public.warehouses sw on sw.id=p.service_wh and sw.point_id=p.id and sw.is_active and sw.id<>w.id
     where p.name = 'Тест: точка управляющего' and not p.is_active and w.is_active) then
     raise exception 'Закрытая точка должна получить склад, готовый к открытию точки';
   end if;

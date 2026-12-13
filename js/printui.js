@@ -24,8 +24,9 @@ VIEWS.print={
 ACT.printTab=k=>{App.ui.printTab=k==="receipt"?"doctpl":k;if(App.ui.view!=="print")location.hash="print";else App.render()};
 
 /* ---------- очередь ценников ---------- */
-const queueItems=()=>App.ui.tagQueue.map(q=>({q,p:App.byId("products",q.id)})).filter(x=>x.p);
-const qtyHere=p=>{const pt=App.point();return pt&&pt.cashWh?App.qtyIn(p,pt.cashWh):App.qtyTotal(p)};
+const printable=p=>p&&(App.ws!=="service"||App.servicePart(p,App.serviceWh()));
+const queueItems=()=>App.ui.tagQueue.map((q,i)=>({q,i,p:App.byId("products",q.id)})).filter(x=>printable(x.p));
+const qtyHere=p=>{if(App.ws==="service")return App.qtyIn(p,App.serviceWh());const pt=App.point();return pt&&pt.cashWh?App.qtyIn(p,pt.cashWh):App.qtyTotal(p)};
 App.tagsAdd=ids=>addToQueue(ids);
 /* этикетки после приёмки: устройства — только принятые экземпляры, остальное — по одной */
 App.tagsAddUnits=(ids,units)=>{[...new Set(ids)].forEach(id=>{const p=App.byId("products",id);if(!p)return;const uids=p.trackSerial?units.filter(u=>u.productId===id).map(u=>u.id):null;
@@ -63,12 +64,12 @@ ACT.tagOne=id=>{
 ACT.tagAdd=id=>{addToQueue([id]);App.ui.tagQ="";App.render()};
 ACT.tagAddFound=()=>{addToQueue(found().map(p=>p.id));App.ui.tagQ="";App.render()};
 ACT.tagDel=i=>{App.ui.tagQueue.splice(+i,1);saveQueue();App.render()};
-ACT.tagClear=()=>{App.ui.tagQueue=[];saveQueue();App.render()};
+ACT.tagClear=()=>{App.ui.tagQueue=App.ws==="service"?App.ui.tagQueue.filter(q=>!printable(App.byId("products",q.id))):[];saveQueue();App.render()};
 const copyCount=v=>Math.max(0,Math.min(200,Math.floor(num(v))));
 ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>{
   const qty=copyCount(qtyHere(p));q.copies=p.trackSerial&&q.perUnit!==false?Math.min(qty,1):qty;
 });saveQueue();App.render()};
-ACT.tagOnes=()=>{App.ui.tagQueue.forEach(q=>q.copies=1);saveQueue();App.render()};
+ACT.tagOnes=()=>{queueItems().forEach(({q})=>q.copies=1);saveQueue();App.render()};
 const unitsForTags=(p,q)=>{if(q&&q.unitIds&&q.unitIds.length)return q.unitIds.map(id=>App.byId("units",id)).filter(Boolean);const pt=App.point(),here=pt&&pt.cashWh?App.unitsOf(p.id,{wh:pt.cashWh}):[];return here.length?here:App.unitsOf(p.id)};
 const asUnit=(p,u)=>Object.assign({},p,{uattrs:u.attrs||{},serial:App.unitCode(u),unitBarcode:App.unitCode(u),batteryHealth:u.batteryHealth!=null&&u.batteryHealth!==""?u.batteryHealth:p.batteryHealth,condition:u.condition||p.condition,kit:u.kit||p.kit,price:App.unitPrice(u,p)});
 const thermalTemplates=()=>App.tagTemplates().filter(t=>t.media==="label");
@@ -103,7 +104,7 @@ ACT.tagPrint=()=>{const list=printList();if(!list.length)return App.toast("Не�
   App.printHtml(App.tagsHtml(list,t))};
 function found(){
   const q=App.ui.tagQ.trim().toLowerCase();if(!q)return [];const w=q.split(/\s+/);
-  return S.products.filter(p=>!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
+  return S.products.filter(p=>printable(p)&&!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
 }
 const plural=(n,f=["ценник","ценника","ценников"])=>{const a=n%10,b=n%100;return a===1&&b!==11?f[0]:a>=2&&a<=4&&(b<12||b>14)?f[1]:f[2]};
 function tags(){
@@ -111,11 +112,11 @@ function tags(){
   return `<div class="pgrid pset">
   <section class="card"><div class="card-h"><h2>Что печатаем</h2>${items.length?`<span class="pill">${items.length} ${plural(items.length,["товар","товара","товаров"])} · ${total} ${plural(total)}</span>`:""}</div>
     <div class="tsec"><input type="search" id="tagQ" class="wide" placeholder="Название, штрихкод, IMEI" value="${esc(App.ui.tagQ)}" data-filter="tagQ" aria-label="Поиск товара">
-    ${res.length?`<div class="list-mini tgap">${res.slice(0,8).map(p=>`<button data-act="tagAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${esc(App.catName(p))} · остаток ${App.qtyTotal(p)}</small></span><b>${money(p.price)}</b></button>`).join("")}</div>
+    ${res.length?`<div class="list-mini tgap">${res.slice(0,8).map(p=>`<button data-act="tagAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${esc(App.catName(p))} · остаток ${App.ws==="service"?qtyHere(p):App.qtyTotal(p)}</small></span><b>${money(p.price)}</b></button>`).join("")}</div>
       ${res.length>1?`<div class="tgap"><button class="btn sm" data-act="tagAddFound">Добавить все найденные (${res.length})</button></div>`:""}`:App.ui.tagQ?'<p class="muted">Ничего не найдено</p>':""}
     <p class="szhint">Можно отметить товары галочками в разделе «Товары» и нажать «Ценники».</p></div>
     ${items.length?`<div class="tsec"><div class="tbl-wrap"><table class="tagtbl"><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Остаток</th><th class="n">Копий</th><th></th></tr></thead><tbody>
-      ${items.map(({q,p},i)=>`<tr><td><b>${esc(p.name)}</b><span class="sub">${esc([p.memory,p.color,p.condition].filter(Boolean).join(" · "))}</span>${p.trackSerial?`<label class="unitmode"><input type="checkbox" data-act="tagUnitMode" data-id="${i}" ${q.perUnit!==false?"checked":""}> ${q.unitIds&&q.unitIds.length?"принятые":"по экземплярам"}: ${unitsForTags(p,q).length} шт.<small>свои IMEI, АКБ и цена</small></label>`:""}</td><td class="n">${money(p.price)}</td><td class="n">${qtyHere(p)||App.qtyTotal(p)}</td>
+      ${items.map(({q,p,i})=>`<tr><td><b>${esc(p.name)}</b><span class="sub">${esc([p.memory,p.color,p.condition].filter(Boolean).join(" · "))}</span>${p.trackSerial?`<label class="unitmode"><input type="checkbox" data-act="tagUnitMode" data-id="${i}" ${q.perUnit!==false?"checked":""}> ${q.unitIds&&q.unitIds.length?"принятые":"по экземплярам"}: ${unitsForTags(p,q).length} шт.<small>свои IMEI, АКБ и цена</small></label>`:""}</td><td class="n">${money(p.price)}</td><td class="n">${App.ws==="service"?qtyHere(p):qtyHere(p)||App.qtyTotal(p)}</td>
         <td class="n"><input type="number" min="0" max="200" value="${num(q.copies)}" data-tagcopy="${i}" aria-label="Копий" style="width:70px"></td><td class="n"><button class="btn sm ghost" data-act="tagDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <div class="chips tgap"><button class="btn sm" data-act="tagByStock">Копий по остатку на точке</button><button class="btn sm" data-act="tagOnes">По одному</button><button class="btn sm danger" data-act="tagClear">Очистить</button></div></div>`
@@ -138,7 +139,8 @@ const MM=3.7795;
 const SW=["#000000","#ffffff","#d70015","#ff9500","#ffcc00","#1f9d55","#0a6cff","#8e8e93"];
 function tagDraft(){if(!App.ui.tagEdit)App.ui.tagEdit=App.tagNorm(App.tagTemplate(App.ui.tagTpl));return App.ui.tagEdit}
 const sampleProduct=()=>{const q=queueItems()[0];let p=q?q.p:
-  S.products.find(p=>!p.archived&&p.serial&&num(p.price))||S.products.find(p=>!p.archived&&num(p.price))||
+  S.products.find(p=>printable(p)&&!p.archived&&p.serial&&num(p.price))||S.products.find(p=>printable(p)&&!p.archived&&num(p.price))||
+    App.ws==="service"&&{id:"demo",name:"Шлейф дисплея",price:1500,barcode:"4600000000017"}||
     {id:"demo",name:"iPhone 14 128 ГБ",model:"iPhone 14",memory:"128 ГБ",color:"синий",condition:"Б/у",batteryHealth:89,kit:"Коробка, кабель",serial:"350000000000001",sku:"IP14-128",barcode:"4600000000017",price:47500,warrantyMonths:App.settings().deviceWarrantyMonths||0};
   // старая цена для примера, если у товара её нет
   if(!(num(p.oldPrice)>num(p.price)))p=Object.assign({},p,{oldPrice:Math.round(num(p.price)*1.12/100)*100,_demoOld:true});

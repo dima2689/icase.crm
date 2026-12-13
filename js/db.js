@@ -433,7 +433,7 @@ async function readPosCatalogue(afterRows){
       if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
         const wh=App.posWarehouse();
         const {text,rows}=lastOpeningLookup;
-        const local=new Map(App.pickerMatches(text,wh).map(p=>[p.id,p]));
+        const local=new Map(App.pickerMatches(text,wh,false,App.retailProduct).map(p=>[p.id,p]));
         refresh=rows.length!==local.size||rows.some(row=>{
           const p=local.get(row.id),qty=App.qtyIn(p,wh);
           return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||

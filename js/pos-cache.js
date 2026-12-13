@@ -37,7 +37,7 @@ function capture(applied){
     settings:[{deviceWarrantyMonths:App.settings().deviceWarrantyMonths,requireShift:true}],
     categories:S.categories.map(c=>pick(c,"id name parentId isDevice isUsed")),
     services:S.services.map(s=>pick(s,"id name group price")),
-    products:S.products.filter(p=>!p.archived).map(p=>({
+    products:S.products.filter(App.retailProduct).map(p=>({
       ...pick(p,"id name categoryId brand condition sku barcode serial price oldPrice warrantyMonths trackSerial catalogId model memory color approval"),
       stock:{[wh]:App.num(p.stock?.[wh])}
     })),
