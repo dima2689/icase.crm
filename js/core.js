@@ -145,9 +145,23 @@ App.posWarehouse = (point=App.point())=>{
   const warehouse=App.byId("warehouses",point?.cashWh);
   return warehouse&&warehouse.active!==false&&warehouse.pointId===point.id?warehouse.id:null;
 };
-App.cashWh = ()=>{const p=App.point();if(p&&p.cashWh&&App.byId("warehouses",p.cashWh))return p.cashWh;
-  const w=p&&App.whs().find(w=>w.pointId===p.id);return w?w.id:(App.whs()[0]||{}).id};
-App.serviceWh = ()=>{const p=App.point();return (p&&p.serviceWh&&App.byId("warehouses",p.serviceWh))?p.serviceWh:App.cashWh()};
+App.isServiceWarehouse=id=>!!id&&S.points.some(pt=>pt.serviceWh===id&&pt.cashWh!==id);
+App.cashWh = ()=>App.posWarehouse()||App.whs().find(w=>w.pointId===App.point()?.id&&!App.isServiceWarehouse(w.id))?.id||
+  App.whs().find(w=>!w.pointId&&!App.isServiceWarehouse(w.id))?.id;
+App.serviceWh = (pt=App.point())=>{
+  if(!pt||pt.active===false||!pt.serviceWh||pt.serviceWh===pt.cashWh)return null;
+  const w=App.byId("warehouses",pt.serviceWh);
+  return w&&w.active!==false&&w.pointId===pt.id?w.id:null;
+};
+App.serviceWhOf=r=>r?.pointId?App.serviceWh(App.byId("points",r.pointId)||null):null;
+// A posted receipt/transfer creates stock membership. Keep depleted parts available for reorder.
+App.servicePart=(p,wh)=>!!(wh&&p&&!p.archived&&!p.trackSerial&&!App.isDevice(p)&&
+  Object.prototype.hasOwnProperty.call(p.stock||{},wh));
+App.retailProduct=p=>{
+  if(!p||p.archived)return false;
+  const ids=Object.keys(p.stock||{});
+  return !ids.length||ids.some(id=>!App.isServiceWarehouse(id));
+};
 App.cat = id=>App.byId("categories",id);
 /* дерево категорий любой глубины: Apple / Apple Mac / MacBook / MacBook Air */
 App.catAnc = id=>{const out=[];let c=App.cat(id),g=0;while(c&&g++<12){out.unshift(c);c=App.cat(c.parentId)}return out}; // от корня до самой категории
@@ -165,19 +179,19 @@ App.inCat = (p,catId)=>!catId||(!!p.categoryId&&App.catDesc(catId).has(p.categor
 App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh])-(App.localPos?.reserved(wh,p.id)||0):0;
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
 App.isLow = p=>!p.archived&&num(p.minQty)>0&&App.qtyTotal(p)<=num(p.minQty);
-App.whereElse = (p,except)=>App.whs().filter(w=>w.id!==except&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
+App.whereElse = (p,except)=>App.whs().filter(w=>w.id!==except&&!(App.ui.view==="pos"&&App.isServiceWarehouse(w.id))&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
 App.unitCodes = pid=>S.units.filter(u=>u.productId===pid&&u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
 App.findUnit = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;return S.units.find(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===c))||null};
-App.findByCode = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;
-  const u=App.findUnit?App.findUnit(c):null;if(u){const p=App.byId("products",u.productId);if(p)return p}
-  return S.products.find(p=>!p.archived&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===c))||null};
-App.searchProducts = (q,{wh=null,inStock=false,limit=10}={})=>{
+App.findByCode = (code,accept=null)=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;
+  const u=App.findUnit?App.findUnit(c):null;if(u){const p=App.byId("products",u.productId);if(p&&(!accept||accept(p)))return p}
+  return S.products.find(p=>!p.archived&&(!accept||accept(p))&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===c))||null};
+App.searchProducts = (q,{wh=null,inStock=false,limit=10,accept=null}={})=>{
   const s=String(q||"").trim().toLowerCase();if(!s)return [];
   const words=s.split(/\s+/);
   /* выше — где слова запроса стоят в начале слов названия: «17 pro max» → сначала iPhone 17 Pro Max, а не стекло Remax */
   const esc=w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   const score=p=>{const n=String(p.name||"").toLowerCase();return words.reduce((a,w)=>a+(new RegExp("(^|[^a-zа-яё0-9])"+esc(w)).test(n)?2:n.includes(w)?1:0),0)};
-  return S.products.filter(p=>!p.archived&&(!inStock||(wh?App.qtyIn(p,wh):App.qtyTotal(p))>0)&&
+  return S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||(wh?App.qtyIn(p,wh):App.qtyTotal(p))>0)&&
     words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,App.catName(p),App.unitCodes?App.unitCodes(p.id):""].join(" ").toLowerCase().includes(w)))
     .map((p,i)=>({p,i,s:score(p)})).sort((a,b)=>b.s-a.s||String(a.p.name).length-String(b.p.name).length||a.i-b.i).slice(0,limit).map(x=>x.p);
 };

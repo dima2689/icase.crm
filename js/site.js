@@ -147,7 +147,7 @@ ACT.openSO=id=>{
 const SO_DELIV=["Самовывоз в магазине","Курьер по городу","Доставка СДЭК / ТК","Почта России","Другое"];
 const SO_PAY_LBL=["При получении","Наличные","Карта","QR (СБП)","Перевод","Оплачен онлайн"];
 let SOF=null;
-function soWhList(){const rsv=App.settings().siteReserveWh;return App.whs().filter(w=>w.id!==rsv&&w.kind!=="Резерв")}
+function soWhList(){const rsv=App.settings().siteReserveWh;return App.whs().filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==rsv&&w.kind!=="Резерв")}
 function soKeep(){
   if(!SOF||!document.getElementById("soPhone"))return;
   [["soPhone","phone"],["soName","name"],["soEmail","email"],["soDelivery","delivery"],["soWh","whId"],["soAddr","address"],["soPayName","payment"],["soNote","note"]].forEach(([id,k])=>{
@@ -565,7 +565,7 @@ App.clientExtra=function(cid){
 App.siteTab=()=>{
   const s=App.settings(),own=App.can("staff"),ed=App.can("settings"),st=App.ui.siteStatus,custom=s.siteMode!=="woocommerce";
   if(!st&&!App.ui.siteStatusLoading){App.ui.siteStatusLoading=true;App.api.rpc("site_status",{}).then(r=>{App.ui.siteStatus=r||{};App.ui.siteStatusLoading=false;App.render()}).catch(e=>{App.ui.siteStatus={error:e.message};App.ui.siteStatusLoading=false;App.render()})}
-  const whs=App.whs(true).filter(w=>w.id!==s.siteReserveWh);
+  const whs=App.whs(true).filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==s.siteReserveWh);
   const api=FN()+"site-api",hook=FN()+"site-api/woo-order";
   const copy=(label,val,id)=>`<div class="kvcopy"><span>${label}</span><code${id?` id="${id}"`:""}>${esc(val)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(val)}">Копировать</button></div>`;
   const secret=(label,key,act,actNew)=>`<div class="kvcopy"><span>${label}</span><code>${App.ui[key]?esc(App.ui[key]):"••••••••••••"}</code>${App.ui[key]?`<button class="btn sm" data-act="copyTxt" data-id="${esc(App.ui[key])}">Копировать</button><button class="btn sm ghost" data-act="${actNew}">Новый</button>`:`<button class="btn sm" data-act="${act}">Показать</button>`}</div>`;

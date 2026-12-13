@@ -21,10 +21,11 @@ created=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d "$point_arg
 replayed=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d "$point_args" "$point_rpc")
 [[ "$created" == true && "$replayed" == false ]] && ok "RPC создаёт точку и подтверждает повтор" || bad "RPC создания точки: $created/$replayed"
 assigned=$(curl -fsS "${H[@]}" "$API/rest/v1/points?id=eq.$point_id&select=cash_wh,service_wh" |
-  j 'd[0]["cash_wh"] if len(d) == 1 and d[0]["cash_wh"] == d[0]["service_wh"] else None')
+  j 'd[0]["cash_wh"]+" "+d[0]["service_wh"] if len(d) == 1 and d[0]["cash_wh"] != d[0]["service_wh"] else "None None"')
+read -r assigned service_wh <<< "$assigned"
 warehouse=$(curl -fsS "${H[@]}" "$API/rest/v1/warehouses?point_id=eq.$point_id&select=id" |
-  j 'd[0]["id"] if len(d) == 1 else None')
-[[ "$assigned" != None && "$assigned" == "$warehouse" ]] && ok "у точки один склад для кассы и сервиса" || bad "склад точки не совпал"
+  j "'$assigned' if sorted(w['id'] for w in d) == sorted(['$assigned','$service_wh']) else None")
+[[ "$assigned" != None && "$assigned" == "$warehouse" ]] && ok "у точки два разных склада кассы и сервиса" || bad "склад точки не совпал"
 context_rpc="$API/rest/v1/rpc/pos_startup_context"
 context=$(curl -fsS "${H[@]}" -H "Content-Type: application/json" -d '{}' "$context_rpc")
 valid_context=$(printf '%s' "$context" | j "d['employee']['role'] == 'owner' and any(p['id'] == '$point_id' and p['cash_wh'] == '$assigned' for p in d['points'])")

@@ -8,7 +8,7 @@ const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)|
 
 /* склады для приёмки: продавец — только склады своей точки */
 function rcvWhOpts(){
-  const all=App.whOpts();
+  const all=App.whOpts().filter(([id])=>(App.ws!=="pos"&&App.can("stock"))||!App.isServiceWarehouse(id));
   if(App.can("stock"))return all;
   const pt=(App.point()||{}).id;
   const mine=new Set(S.warehouses.filter(w=>w.pointId===pt).map(w=>w.id));

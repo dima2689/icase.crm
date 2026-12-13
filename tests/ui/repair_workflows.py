@@ -147,13 +147,21 @@ def check_desk(page,role):
             page.evaluate("() => {App.api=rdApi;App.reload=rdReload}")
     page.locator('[data-act=rdSearch]').first.click()
     page.locator('#rdQuery').fill('100101')
-    assert 'Чехол' in page.locator('#rdResults').inner_text()
+    assert 'Чехол' not in page.locator('#rdResults').inner_text()
+    page.locator('#rdQuery').fill('200202')
+    assert 'Шлейф' in page.locator('#rdResults').inner_text()
     page.keyboard.press('Escape')
     fits('#view')
 
 
 def exercise(page, width, role):
     page.wait_for_selector('.rd-home')
+    page.evaluate('''() => {
+        const {S}=App;
+        S.products.push({id:'flex',name:'Шлейф',barcode:'200202',price:590,stock:{svc:2}},
+            {id:'glass',name:'Стекло модуля',price:600,stock:{svc:0,wh:7}},
+            {id:'phone',name:'Телефон IMEI',trackSerial:true,stock:{svc:1}});
+    }''')
     check_mentions(page,role)
     check_desk(page,role)
     assert page.evaluate("App.ws==='service' && App.ui.view==='repairs'")
@@ -170,6 +178,16 @@ def exercise(page, width, role):
     page.locator('[data-act=openRepair][data-id=repair]').first.click()
     page.wait_for_selector('#reDiag')
     assert page.locator('#rpQ').count()==int(role!='seller')
+    if role!='seller':
+        q=page.locator('#rpQ')
+        q.fill('100101')
+        assert 'Чехол' not in page.locator('#rpBox').inner_text()
+        q.press('Enter')
+        q.fill('Стекло модуля')
+        assert '0 шт' in page.locator('#rpBox').inner_text() and '7' not in page.locator('#rpBox').inner_text()
+        q.fill('200202')
+        assert 'Шлейф' in page.locator('#rpBox').inner_text()
+        q.fill('')
     if role!='owner':
         return []
     return page.evaluate("""async () => {
@@ -304,6 +322,60 @@ def exercise(page, width, role):
     }""")
 
 
+def stock_flow(page,width,role):
+    page.wait_for_selector('.rd-home')
+    page.evaluate("""()=>{
+      const {S}=App;
+      S.products.push({id:'only',name:'Шлейф кнопки включения',sku:'SP-12',price:500,stock:{svc:2}},
+        {id:'zero',name:'Дисплей',barcode:'200212',price:7000,stock:{svc:0,wh:5}},
+        {id:'other',name:'Другая точка',stock:{other:3}},
+        {id:'imei',name:'Серийный телефон',trackSerial:true,stock:{svc:1}});
+      App.ACT.rdGo('stock')
+    }""")
+    q=page.locator('#serviceStockQ')
+    q.wait_for()
+    body=page.locator('#serviceRows')
+    assert body.locator('button').count()==2,body.inner_text()
+    assert 'Нет в наличии' in body.inner_text() and '2 шт.' in body.inner_text()
+    assert page.evaluate('document.body.scrollWidth<=innerWidth')
+    page.locator('#serviceOnly').check()
+    assert body.locator('button').count()==1
+    page.locator('#serviceOnly').uncheck()
+    q.fill('100101')
+    assert body.locator('button').count()==0
+    q.fill('SP-12')
+    assert body.locator('button').count()==1
+    q.press('Enter')
+    page.wait_for_selector('.rd-preview')
+    assert '2 шт.' in page.locator('.rd-preview').inner_text()
+    page.keyboard.press('Escape')
+    q.fill('')
+    assert page.evaluate("""()=>{
+      const pt=App.point(),id=pt.id,w=App.byId('warehouses','svc');
+      const initial=App.serviceWhOf({pointId:id})==='svc'&&!App.serviceWhOf({pointId:'missing'});
+      w.active=false;
+      const disabled=!App.serviceWh();
+      w.active=true;
+      pt.serviceWh='wh';
+      const shared=!App.serviceWh();
+      pt.serviceWh='svc';
+      return initial&&disabled&&shared&&!App.retailProduct(App.byId('products','only'))&&App.retailProduct(App.byId('products','zero'));
+    }""")
+    if role=='owner':
+        page.locator('[data-act=serviceDoc][data-id=transfer]').click()
+        page.wait_for_selector('#dTo')
+        assert page.locator('#dFrom').input_value()=='wh'
+        assert page.locator('#dTo').input_value()=='svc'
+        page.evaluate("App.closeModal();App.changeWorkspace('service','stock')")
+        page.locator('[data-act=serviceDoc][data-id=in]').click()
+        page.wait_for_selector('#dTo')
+        assert page.locator('#dTo').input_value()=='svc'
+    else:
+        assert not page.locator('[data-act=serviceDoc]').count()
+    print('service stock',width,role,flush=True)
+
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
@@ -311,6 +383,10 @@ def main():
         for width in (390,1440,320):
             for role in (['owner'] if width==320 else ['owner','seller','master']):
                 page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
+                if role in ('master','owner'):
+                    stock_flow(page,width,role)
+                    page.close()
+                    page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
                 issues=exercise(page,width,role)
                 if role=='owner':
                     page.evaluate('App.closeModal()')

@@ -6,14 +6,26 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','ca720000-0000-4000-8000-000000000001',true);
 do $$
 declare
-  pt uuid; wh uuid; cid uuid; prod uuid; sup uuid; acct uuid; doc uuid;
+  pt uuid; wh uuid; sw uuid; other_sw uuid; cid uuid; prod uuid; sup uuid; acct uuid; doc uuid;
   rp uuid; po uuid; web uuid; op uuid; dbt uuid; pz uuid; tid uuid; alt uuid;
   pay_request uuid:=gen_random_uuid(); model uuid; svc uuid; req uuid;
   serial_id uuid; item jsonb; base jsonb; payload jsonb; bad numeric; sale uuid;
 begin
   insert into points(name) values ('CRM QA') returning id into pt;
   insert into warehouses(name,point_id) values ('CRM QA',pt) returning id into wh;
-  update points set cash_wh=wh where id=pt;
+  insert into warehouses(name,point_id) values ('Сервис QA',pt) returning id into sw;
+  update points set cash_wh=wh,service_wh=sw where id=pt;
+  insert into points(name) values ('Другая точка QA') returning id into alt;
+  insert into warehouses(name,point_id) values ('Сервис другой точки QA',alt) returning id into other_sw;
+  update points set service_wh=other_sw where id=alt;
+  begin
+    update points set service_wh=other_sw where id=pt;
+    raise exception 'Foreign service warehouse accepted';
+  exception when check_violation then null; end;
+  begin
+    update settings set site_warehouses=array[sw] where id=1;
+    raise exception 'Published service stock';
+  exception when check_violation then null; end;
   insert into shifts(point_id,num,open_cash) values(pt,'QA-72',1000);
   insert into customers(name,phone) values ('Клиент','9900000072') returning id into cid;
   insert into customers(name,phone) values ('Дубль','9900000073') returning id into alt;
@@ -44,6 +56,10 @@ begin
   perform preorder_cancel(pz,100.35,'card','QA');
   assert (select sum(amount)=0 from cash_ops where ref=(select num from preorders where id=pz));
   item:=jsonb_build_object('product_id',prod,'qty',1,'price',100.25,'name','Кабель');
+  begin
+    perform crm_order_save(base||jsonb_build_object('warehouse_id',sw,'items',jsonb_build_array(item),'name','Клиент','phone','9900000072'));
+    raise exception 'Reserved service stock';
+  exception when check_violation then null; end;
   web:=crm_order_save(base||jsonb_build_object('warehouse_id',wh,'items',jsonb_build_array(item),'name','Клиент','phone','9900000072'));
   perform site_order_cancel(web,'QA');
   assert (select qty=10 from stock where product_id=prod and warehouse_id=wh);
@@ -64,6 +80,12 @@ begin
   perform repair_issue(rp,100.35,'[{"method":"cash","amount":10.1},{"method":"card","amount":90.15}]');
   assert (select sum(amount)=100.35 from cash_ops where ref=(select num from repairs where id=rp));
   sale:=create_sale(wh,cid,jsonb_build_array(item),'[{"method":"card","amount":100.25}]');
+  begin
+    perform create_return(sale,jsonb_build_array(jsonb_build_object('sale_item_id',
+      (select id from sale_items where sale_id=sale),'qty',1)),100.25,'card','Брак',sw,true);
+    raise exception 'Retail return accepted by service';
+  exception when check_violation then null; end;
+  assert not exists(select 1 from returns where sale_id=sale);
   assert (select total=100.25 from sales where id=sale);
   assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
   -- Intake through diagnostics, spare parts, settlement and a warranty return.
@@ -89,8 +111,23 @@ begin
   perform repair_update(rp,'{"status":"diag","diagnosis":"Экран","warranty_days":0}');
   perform repair_update(rp,'{"status":"approve"}');
   perform repair_update(rp,'{"status":"work","approved":true,"approved_sum":100.35}');
-  insert into repair_parts(repair_id,product_id,warehouse_id,name,price,qty) values (rp,prod,wh,'Кабель',0,1);
-  assert (select qty=8 from stock where product_id=prod and warehouse_id=wh);
+  insert into stock_docs(num,type,wh_to) values('QA-sw-1','in',sw) returning id into doc;
+  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,1,40.25);
+  perform post_doc(doc);
+  insert into stock_docs(num,type,wh_to) values('QA-other_sw-2','in',other_sw) returning id into doc;
+  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,2,40.25);
+  perform post_doc(doc);
+  begin
+    insert into repair_parts(repair_id,product_id,warehouse_id,name,qty) values(rp,prod,other_sw,'Кабель',1);
+    raise exception 'Wrong service warehouse';
+  exception when check_violation then null; end;
+  insert into repair_parts(repair_id,product_id,warehouse_id,name,price,qty) values (rp,prod,sw,'Кабель',0,1);
+  assert (select qty=0 from stock where product_id=prod and warehouse_id=sw);
+  assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  begin
+    update repair_parts set warehouse_id=wh where repair_id=rp;
+    raise exception 'Redirected return';
+  exception when check_violation then null; end;
   perform repair_pay_once(pay_request,rp,10,'card');
   perform repair_pay_once(pay_request,rp,10,'card');
   assert repair_paid(rp)=10.10;
@@ -143,12 +180,33 @@ begin
     if sqlerrm not like 'Проверьте склад%' then raise; end if;
   end;
   assert not exists(select 1 from repair_services where repair_id=req);
-  perform repair_set(req,payload||jsonb_build_object('warehouse_id',wh));
+  begin
+    perform repair_set(req,payload||jsonb_build_object('warehouse_id',wh));
+    raise exception 'Retail source accepted';
+  exception when check_violation then null; end;
+  assert not exists(select 1 from repair_services where repair_id=req);
+  assert (select qty=1 from stock where product_id=prod and warehouse_id=sw);
+  perform repair_set(req,payload||jsonb_build_object('warehouse_id',sw));
   assert (select count(*)=1 from repair_services where repair_id=req);
   assert (select count(*)=1 from repair_parts where repair_id=req and not returned);
-  assert (select qty=8 from stock where product_id=prod and warehouse_id=wh);
+  assert (select qty=0 from stock where product_id=prod and warehouse_id=sw);
   perform repair_cancel(req,'QA',0,'cash');
   assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  req:=repair_create(base||'{"device":"QA","problem":"Заявка сервиса"}');
+  perform repair_set(req,payload);
+  insert into stock_docs(num,type,wh_to) values('QA-wh-1','in',wh) returning id into doc;
+  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,1,40.25);
+  perform post_doc(doc);
+  insert into stock_docs(num,type,wh_to) values('QA-other_sw-1','in',other_sw) returning id into doc;
+  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,1,40.25);
+  perform post_doc(doc);
+  assert exists(select 1 from repair_part_requests where repair_id=req and status='ordered');
+  insert into stock_docs(num,type,wh_from,wh_to) values('QA-transfer','transfer',wh,sw) returning id into doc;
+  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,1,40.25);
+  perform post_doc(doc);
+  assert exists(select 1 from repair_part_requests where repair_id=req and status='arrived');
+
+  perform repair_cancel(req,'QA',0,'cash');
   req:=repair_create(base||'{"device":"QA","problem":"Проверка заказа"}');
   perform repair_set(req,payload);
   assert exists(select 1 from repair_part_requests where repair_id=req and status='ordered');
@@ -193,6 +251,10 @@ begin
   end;
   perform cancel_doc(doc);
   assert (select qty=9 from stock where product_id=prod and warehouse_id=wh);
+  begin
+    perform crm_order_save(base||jsonb_build_object('warehouse_id',sw,'items',jsonb_build_array(item),'name','Клиент','phone','9900000072'));
+    raise exception 'Reserved service stock';
+  exception when check_violation then null; end;
   web:=crm_order_save(base||jsonb_build_object('warehouse_id',wh,'items',jsonb_build_array(item),'name','Клиент','phone','9900000072'));
   begin
     perform site_order_complete(web,'[{"method":"card","amount":100.24}]');

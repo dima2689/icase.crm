@@ -1398,10 +1398,67 @@ VIEWS.pricing={
   after(){bindPriceAnalysisControls()}
 };
 
+// The service workspace never reuses retail filters, selection, or product detail actions.
+let serviceQuery="",servicePoint="",availableOnly=false,serviceLimit=60;
+function serviceResults(){
+  const wh=App.serviceWh();
+  if(!wh)return "";
+  const accept=p=>App.servicePart(p,wh)&&(!availableOnly||App.qtyIn(p,wh)>0);
+  const rows=serviceQuery.trim()?App.searchProducts(serviceQuery,{wh,accept,limit:serviceLimit+1}):
+    S.products.filter(accept).sort((a,b)=>App.coll(a.name,b.name));
+  if(!rows.length)return `<div class="empty">${serviceQuery.trim()?"Запчасть не найдена. Проверьте название или код.":availableOnly?"Нет запчастей в наличии.":"Пока нет запчастей. Оформите поступление или перемещение на этот склад в CRM."}</div>`;
+  return rows.slice(0,serviceLimit).map(p=>{
+    const qty=App.qtyIn(p,wh);
+    return `<button class="service-part" data-act="rdStock" data-id="${esc(p.id)}">
+      <span><strong>${esc(p.name)}</strong><small>${esc([p.sku,p.barcode].filter(Boolean).join(" · "))}</small></span>
+      <span><b>${money(p.price)}</b><small class="${qty?"":"badc"}">${qty?qty+" шт.":"Нет в наличии"}</small></span>
+    </button>`;
+  }).join("")+(rows.length>serviceLimit?'<button class="btn wide" data-act="serviceMore">Показать ещё</button>':"");
+}
+function serviceStock(){
+  const wh=App.serviceWh();
+  if(wh!==servicePoint){servicePoint=wh;serviceQuery="";availableOnly=false;serviceLimit=60}
+  if(!wh)return '<section class="card empty">Для этой точки не настроен склад сервиса. Обратитесь к управляющему.</section>';
+  const target=App.workflowPilot?.()?"inventory":"crm";
+  const manage=App.can("stock")&&App.wsAllowed(target);
+  return `<section class="card service-stock" data-nodirty>
+    <div class="card-h"><h2>${esc(App.whName(wh))}</h2>
+      ${manage?`<button class="btn sm" data-act="serviceDoc" data-id="transfer">Переместить из магазина</button>
+        <button class="btn pri sm" data-act="serviceDoc" data-id="in">Приход запчастей</button>`:""}
+    </div>
+    <div class="service-find">
+      <input type="search" id="serviceStockQ" autocomplete="off" value="${esc(serviceQuery)}" placeholder="Название или код" aria-label="Найти запчасть по названию, артикулу или штрихкоду">
+      <label class="chk"><input type="checkbox" id="serviceOnly" ${availableOnly?"checked":""}> В наличии</label>
+    </div>
+    <div id="serviceRows">${serviceResults()}</div></section>`;
+}
+function bindServiceStock(){
+  const q=$("#serviceStockQ");
+  if(!q)return;
+  const update=()=>{serviceLimit=60;serviceQuery=q.value;availableOnly=$("#serviceOnly").checked;$("#serviceRows").innerHTML=serviceResults()};
+  q.addEventListener("input",update);
+  $("#serviceOnly").addEventListener("change",update);
+  q.addEventListener("keydown",e=>{
+    if(e.key!=="Enter")return;
+    e.preventDefault();
+    const p=App.findByCode(q.value,p=>App.servicePart(p,App.serviceWh()));
+    if(p)ACT.rdStock(p.id);
+  });
+}
+ACT.serviceMore=()=>{serviceLimit+=60;$("#serviceRows").innerHTML=serviceResults()};
+ACT.serviceDoc=async type=>{
+  const wh=App.serviceWh(),cash=App.posWarehouse();
+  if(!wh||!App.can("stock")||!["in","transfer"].includes(type))return;
+  if(type==="transfer"&&!cash)return App.toast("Склад магазина не настроен");
+  await App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","docs");
+  if(App.ui.view!=="docs"||App.serviceWh()!==wh||App.posWarehouse()!==cash)return;
+  ACT.newDoc(type,{destination:wh});
+};
 VIEWS.stock={
   ownSearch:true,
   deps:["products","units","categories","warehouses","points","movements","settings","sprices","suppliers"],
   after(){
+    if(App.ws==="service")return bindServiceStock();
     const count=$("[data-stock-count]")?.dataset.stockCount;if(count!=null)syncTitleCount(count);
     const uq=$("#unitRegQ");
     if(uq){uq.addEventListener("input",()=>{App.ui.unitQ=uq.value;const pos=uq.selectionStart;App.render();const el=$("#unitRegQ");if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(e){}}});}
@@ -1409,13 +1466,14 @@ VIEWS.stock={
     const uc=$("#unitRegCond");if(uc)uc.addEventListener("change",()=>{App.ui.unitCond=uc.value;App.render()});
     bindPriceAnalysisControls();
   },
-  actions:()=>(App.can("stock")?'<a class="btn" href="#docs">Склад и док-ты</a>':"")
+  actions:()=>App.ws==="service"?"":(App.can("stock")?'<a class="btn" href="#docs">Склад и док-ты</a>':"")
     +(App.can("receive")?'<a class="btn" href="#receive">Приёмка / IMEI</a>':"")
     +(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")
     +`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`
     +(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")
     +(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
   render(){
+    if(App.ws==="service")return serviceStock();
     const u=App.ui,f=u.sf,mob=isNarrow();
     if(f.cat&&f.cat!=="__none"&&!App.cat(f.cat)){f.cat="";sfSave()}
     if(f.view==="categories"){u.stockShown=[];return stockCategoryView(mob)}
@@ -1535,7 +1593,7 @@ ACT.whDoc=arg=>{let [type,wh,pid]=arg.split("|");if(!App.byId("warehouses",wh))w
   ACT.newDoc(type,p?{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]}:null);
   if(!D)return;
   if(type==="in"||type==="inventory")D.whTo=wh;
-  else if(type==="transfer"){D.whFrom=wh;const cash=App.cashWh();D.whTo=cash&&cash!==wh?cash:((App.whs().find(x=>x.id!==wh)||{}).id||wh)}
+  else if(type==="transfer"){D.whFrom=wh;const cash=App.cashWh();D.whTo=cash&&cash!==wh?cash:(App.whs().find(x=>x.id!==wh&&!App.isServiceWarehouse(x.id))?.id||"")}
   else{D.whFrom=wh;D.whTo=wh}
   docEditor()};
 ACT.whBoxT=()=>{App.ui.whOpenBox=!App.ui.whOpenBox;App.render()};
@@ -1949,10 +2007,11 @@ ACT.docSort=col=>{const cur=App.ui.docSortCol||"date",curDir=App.ui.docSortDir||
 let D=null;
 App.docSet=fn=>{if(D){fn(D);docEditor()}};
 ACT.newDoc=(type,prefill)=>{
+  const destination=prefill?.destination;
   if(!App.can("stock"))return App.toast("Нет права работать со складом");
-  const wh=App.cashWh(),whs=App.whs();
+  const wh=destination||App.cashWh(),whs=App.whs();
   if(!wh)return App.toast("Сначала создайте склад в «Настройки → Точки и склады»");
-  D={id:null,type,num:"(новый)",status:"draft",whFrom:type==="transfer"?((whs.find(w=>w.id!==wh)||{}).id||wh):wh,whTo:type==="transfer"?wh:wh,
+  D={id:null,type,num:"(новый)",status:"draft",whFrom:type==="transfer"?(destination?App.posWarehouse():(whs.find(w=>w.id!==wh&&!App.isServiceWarehouse(w.id))?.id||"")):wh,whTo:wh,
     supplierId:"",reason:type==="writeoff"?App.WRITEOFF_REASONS[0]:"",note:"",lines:[],catId:""};
   if(type==="inventory")D.whTo=wh;
   if(prefill&&prefill.productId)D.lines.push(prefill);

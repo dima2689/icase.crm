@@ -60,7 +60,7 @@ App.apprTile=()=>{const n=App.apprCount();if(!n)return "";const c=S.products.fil
   return `<button class="tile click" data-act="apprList"><span>Товары ждут решения</span><b>${n}</b><small>${c?"новых "+c:""}${c&&n-c?" · ":""}${n-c?"удалить "+(n-c):""}</small></button>`};
 ACT.apprList=()=>{App.ui.sf.view="products";App.ui.sf.appr=true;App.ui.sf.arch=false;if(App.ui.view!=="stock")location.hash="stock";else App.render()};
 ACT.apprAll=()=>{App.ui.sf.appr=false;App.render()};
-const sv=App.VIEWS.stock;if(sv){const r0=sv.render.bind(sv);sv.render=function(){const n=App.apprCount(),f=App.ui.sf||{};
+const sv=App.VIEWS.stock;if(sv){const r0=sv.render.bind(sv);sv.render=function(){if(App.ws==="service")return r0();const n=App.apprCount(),f=App.ui.sf||{};
   const bar=f.appr?`<div class="apprbar"><b>Показаны товары, ждущие решения</b><button class="btn sm" data-act="apprAll">Показать все</button></div>`
     :n?`<div class="apprbar"><span>Ждут решения управляющего: <b>${n}</b></span><button class="btn sm" data-act="apprList">Показать</button></div>`:"";
   return bar+r0()}}

@@ -27,8 +27,8 @@ App.api = {
     App.testPointRequests.push({data, refresh});
     if (App.testPointRequests.length === 1) throw new Error("Связь прервалась");
     const id = data.p_id;
-    App.S.points.push({id, name:data.p_name, cashWh:"new-wh", serviceWh:"new-wh"});
-    App.S.warehouses.push({id:"new-wh", name:data.p_name, pointId:id});
+    App.S.points.push({id, name:data.p_name, cashWh:"new-wh", serviceWh:"new-srv"});
+    App.S.warehouses.push({id:"new-wh", name:data.p_name, pointId:id}, {id:"new-srv", name:"Сервис", pointId:id});
     App.render();
     return false;
   },
@@ -63,7 +63,7 @@ def check_settings(page):
     page.get_by_role("button", name="Точки и склады").click()
     page.get_by_role("button", name="+ Точка", exact=True).click()
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_text("Касса и сервис будут использовать один склад с названием точки.")).to_be_visible()
+    expect(dialog.get_by_text("Для точки будут созданы два склада. Магазин и сервис ведут остатки отдельно.")).to_be_visible()
     expect(dialog.get_by_role("checkbox")).to_have_count(1)
 
     name = dialog.get_by_label("Название")
@@ -87,15 +87,16 @@ def check_settings(page):
     assert set(after["refresh"]) == {"points", "warehouses", "audit_log"}
 
     page.locator('tr[data-act="pointForm"]').filter(has_text="Новая точка").click()
-    expect(dialog.get_by_role("combobox")).to_have_count(1)
-    shared = dialog.get_by_label("Склад точки")
-    expect(shared).to_have_value("new-wh")
-    shared.select_option("hall")
+    expect(dialog.get_by_role("combobox")).to_have_count(2)
+    expect(dialog.get_by_label("Склад кассы")).to_have_value("new-wh")
+    expect(dialog.get_by_label("Склад сервиса")).to_have_value("new-srv")
+    expect(dialog.locator('option[value="hall"]')).to_have_count(0)
+    expect(dialog.locator('#ptCash option[value="new-srv"]')).to_have_count(0)
     dialog.get_by_role("button", name="Сохранить", exact=True).click()
     expect(dialog).to_be_hidden()
     edited, = page.evaluate("App.testPointEdits")
     assert edited["table"] == "points"
-    assert edited["data"]["cash_wh"] == edited["data"]["service_wh"] == "hall"
+    assert edited["data"]["cash_wh"] == "new-wh" and edited["data"]["service_wh"] == "new-srv"
 
     page.locator('tr[data-act="pointForm"][data-id="legacy"]').click()
     expect(dialog.get_by_label("Склад кассы")).to_have_value("hall")
@@ -105,13 +106,13 @@ def check_settings(page):
 
     page.evaluate('App.S.warehouses = App.S.warehouses.filter(w => w.id === "hall")')
     page.locator('tr[data-act="pointForm"]').filter(has_text="Новая точка").click()
-    expect(dialog.get_by_label("Склад точки")).to_have_value("new-wh")
+    expect(dialog.get_by_label("Склад кассы")).to_have_value("new-wh")
     dialog.get_by_label("Адрес").fill("Новый адрес")
     dialog.get_by_role("button", name="Сохранить", exact=True).click()
     expect(dialog).to_be_hidden()
     saved = page.evaluate("App.testPointEdits.at(-1).data")
     assert saved["address"] == "Новый адрес"
-    assert saved["cash_wh"] == saved["service_wh"] == "new-wh"
+    assert saved["cash_wh"] == "new-wh" and saved["service_wh"] == "new-srv"
 
     page.locator('tr[data-act="pointForm"][data-id="legacy"]').click()
     expect(dialog.get_by_label("Склад кассы")).to_have_value("hall")

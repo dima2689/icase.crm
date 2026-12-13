@@ -48,19 +48,20 @@ ACT.unitHist=id=>{const u=App.byId("units",id);if(!u)return;const p=App.byId("pr
 
 /* подготовка б/у к продаже: запчасти со склада + работа → в себестоимость экземпляра */
 let PR=null;
-ACT.unitPrep=id=>{const u=App.byId("units",id);if(!u)return;PR={id,parts:[],wh:App.serviceWh()||u.whId};drawPrep()};
+ACT.unitPrep=id=>{const u=App.byId("units",id);if(!u)return;const pointId=App.byId("warehouses",u.whId)?.pointId;
+  PR={id,parts:[],wh:App.serviceWh(App.byId("points",pointId)||null)};drawPrep()};
 function drawPrep(){const u=App.byId("units",PR.id),cost=App.can("cost");const ps=PR.parts.reduce((a,x)=>a+num((App.byId("products",x.productId)||{}).cost)*x.qty,0);
   const html=App.head("Подготовка к продаже · "+esc(App.unitCode(u)))+`
     <p class="muted">Запчасти спишутся со склада, их закупочная стоимость и стоимость работы добавятся к себестоимости этого экземпляра. Прибыль с продажи будет считаться честно.</p>
-    <div class="form">${App.fld("ppWh","Склад запчастей",App.sel("ppWh",App.whOpts(),PR.wh))}</div>
-    <div class="fld addrow"><input id="ppQ" type="search" placeholder="Запчасть со склада" autocomplete="off" aria-label="Запчасть"><div id="ppBox" class="pick" hidden></div></div>
+    <div class="form">${App.fld("ppWh","Склад запчастей",App.inp("ppWh",PR.wh?App.whName(PR.wh):"Не настроен","text","","readonly"))}</div>
+    <div class="fld addrow"><input id="ppQ" ${PR.wh?"":"disabled"} type="search" placeholder="Запчасть со склада" autocomplete="off" aria-label="Запчасть"><div id="ppBox" class="pick" hidden></div></div>
     <div class="rpl">${PR.parts.map((x,i)=>{const p=App.byId("products",x.productId)||{};return `<div class="rpr"><span>${esc(p.name)}<small>${x.qty} шт${cost?" · "+money(num(p.cost)*x.qty):""}</small></span><b></b><button class="btn sm ghost" data-act="ppDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`}).join("")||'<div class="muted">Запчастей нет</div>'}</div>
     <div class="form">${App.fld("ppLabor","Стоимость работы (своя), ₽",App.inp("ppLabor","","number","0"))}${App.fld("ppNote","Что сделано",App.inp("ppNote","","text","Замена АКБ, полировка"))}</div>
     ${cost?`<div class="total"><span>Себестоимость станет</span><b id="ppTot">${money(num(u.cost)+ps)}</b></div>`:""}
     <div class="acts"><button class="btn" data-act="unitHist" data-id="${esc(PR.id)}">Назад</button><button class="btn pri" data-act="unitPrepOk">Списать и добавить к себестоимости</button></div>`;
   if($("#ppQ"))App.redrawModal(html);else App.openModal(html,{wide:true});
-  App.productPicker("ppQ","ppBox",{wh:()=>App.val("ppWh"),inStock:true,showCost:cost,onPick:p=>{if(p.trackSerial)return App.toast("Товар с IMEI нельзя списать как запчасть");const ex=PR.parts.find(x=>x.productId===p.id);if(ex)ex.qty++;else PR.parts.push({productId:p.id,qty:1});drawPrep()}});
-  const w=$("#ppWh");if(w)w.addEventListener("change",()=>{PR.wh=w.value});
+  App.productPicker("ppQ","ppBox",{wh:()=>PR.wh,partsOnly:true,inStock:true,showCost:cost,onPick:p=>{if(p.trackSerial)return App.toast("Товар с IMEI нельзя списать как запчасть");const ex=PR.parts.find(x=>x.productId===p.id);if(ex)ex.qty++;else PR.parts.push({productId:p.id,qty:1});drawPrep()}});
+
   const l=$("#ppLabor");if(l&&cost)l.addEventListener("input",()=>{$("#ppTot").textContent=money(num(u.cost)+ps+num(l.value))})}
 ACT.ppDel=i=>{PR.parts.splice(+i,1);drawPrep()};
 ACT.unitPrepOk=(_,btn)=>run(btn,async()=>{const lab=num(App.val("ppLabor"));if(!PR.parts.length&&!lab)throw new Error("Добавьте запчасти или стоимость работы");

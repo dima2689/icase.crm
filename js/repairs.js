@@ -137,7 +137,6 @@ ACT.newRepair=(arg)=>{
     const seen=new Set(),out=[],push=(val,sub="")=>{const k=String(val||"").trim();if(!k||seen.has(k.toLowerCase()))return;seen.add(k.toLowerCase());out.push({value:k,label:k,sub})};
     S.models.filter(m=>m.active!==false).forEach(m=>push(m.name,m.family||""));
     S.repairs.forEach(r=>push(r.device,"ранее в ремонте"));
-    S.products.filter(x=>!x.archived&&App.isDevice(x)).slice(0,80).forEach(x=>push(x.name,App.catName(x)));
     ["iPhone 16 Pro Max","iPhone 16 Pro","iPhone 16","iPhone 15 Pro Max","iPhone 15 Pro","iPhone 15","iPhone 14 Pro","iPhone 14","iPhone 13","iPhone 12","iPhone 11","iPad Air","MacBook Air","Apple Watch","Samsung Galaxy S24","Xiaomi Redmi Note 13"].forEach(n=>push(n));
     return out;
   });
@@ -245,9 +244,10 @@ ACT.openRepair=id=>{
                 <div class="fld"><label for="rsPrice">Цена, ₽</label><input id="rsPrice" type="number" inputmode="decimal" placeholder="0,00"></div>
                 <button class="btn sm pri" data-act="repSvcAdd" data-id="${r.id}">+ Работа</button></div>
               ${canW?`<div class="fld addrow rep-part-box">
-                <div class="rep-part-top"><label for="rpQ">Списать запчасть со склада</label>
+                <div class="rep-part-top"><label for="rpQ">Списать запчасть · ${esc(App.whName(App.serviceWhOf(r)))}</label>
                   <label class="chk sm"><input type="checkbox" id="rpInSvc" ${App.ui.repPartInSvc?"checked":""}><span>В цене работы (0 ₽ клиенту)</span></label></div>
-                <input id="rpQ" type="search" placeholder="Запчасть, артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div></div>`:""}
+                <input id="rpQ" ${App.serviceWhOf(r)?"":"disabled"} type="search" placeholder="Запчасть, артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div>
+                ${App.serviceWhOf(r)?"":'<small>Склад сервиса не настроен. Можно оформить заявку по названию.</small>'}</div>`:""}
               <div class="row-f wrap"><button class="btn sm ghost" data-act="rqNew" data-id="${r.id}">+ Заказать запчасть под ремонт</button></div>
             </div>`:""}
           </section>
@@ -296,12 +296,12 @@ ACT.openRepair=id=>{
     [rsName,rsPrice].forEach(inp=>{if(inp)inp.addEventListener("keydown",ev=>{if(ev.key==="Enter"){ev.preventDefault();const b=document.querySelector('#modal [data-act="repSvcAdd"]');if(b)b.click()}})});
     const inSvcChk=document.getElementById("rpInSvc");
     if(inSvcChk)inSvcChk.addEventListener("change",()=>{App.ui.repPartInSvc=inSvcChk.checked});
-    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{wh:()=>App.serviceWhOf(r),inStock:false,showCost:cost,onPick:p=>partAdd(r,p)});
+    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,wh:()=>App.serviceWhOf(r),inStock:false,showCost:cost,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };
   App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
 };
-App.serviceWhOf=r=>{const p=App.byId("points",r.pointId);return p&&p.serviceWh?p.serviceWh:p&&p.cashWh?p.cashWh:App.serviceWh()};
+
 /* поля карточки сохраняются сразу */
 document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset)return;
   if(t.id==="reStatus"&&t.dataset.rid){try{await App.api.rpc("repair_update",{p_id:t.dataset.rid,p:{status:t.value,note:"Статус изменён вручную"}});await App.reload(["repairs"]);App.toast("Статус: "+App.RS[t.value].label)}catch(err){App.toast(err.message)}return}
@@ -345,20 +345,12 @@ ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.b
   if(fields.every((e,i)=>e.value===values[i]))fields.forEach(e=>e.value="");
   await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
 ACT.repSvcDel=(arg,btn)=>run(btn,async()=>{const [id,sid]=ref(arg);await App.api.remove("repair_services",sid);await App.reload(["repairs"])});
-function pickPartWarehouse(r,p){
-  const svcWh=App.serviceWhOf(r);
-  if(svcWh&&App.qtyIn(p,svcWh)>0)return svcWh;
-  const ptWh=S.warehouses.find(w=>w.active!==false&&w.pointId===r.pointId&&App.qtyIn(p,w.id)>0);
-  if(ptWh)return ptWh.id;
-  if(App.can("allPoints")){const anyWh=S.warehouses.find(w=>w.active!==false&&App.qtyIn(p,w.id)>0);if(anyWh)return anyWh.id}
-  return "";
-}
 async function partAdd(r,p){try{
-  if(p.trackSerial)throw new Error("Устройство с IMEI нельзя списать как запчасть");
-  const whId=pickPartWarehouse(r,p);
-  if(!whId){
-    if(ACT.rqNew){App.toast("На складе 0 шт — оформляем заказ запчасти");ACT.rqNew(r.id,p);return}
-    throw new Error("Запчасти нет на складах точки — закажите её кнопкой ниже");
+  const whId=App.serviceWhOf(r);
+  if(!App.servicePart(p,whId))throw new Error("Запчасть недоступна на складе сервиса");
+  if(App.qtyIn(p,whId)<=0){
+    App.toast("В сервисе нет остатка. Оформите заявку на запчасть");
+    ACT.rqNew(r.id,p);return;
   }
   const inSvc=!!document.getElementById("rpInSvc")?.checked;
   await App.api.insert("repair_parts",{repair_id:r.id,product_id:p.id,warehouse_id:whId,name:p.name,qty:1,price:inSvc?0:num(p.price),cost:num(p.cost)});
