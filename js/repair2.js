@@ -133,7 +133,7 @@ ACT.rqNew=(id,pre)=>{
   RQ={id,productId:p?p.id:""};
   const r=App.byId("repairs",id),m=App.repModel(r);
   App.openModal(App.head("Заказать запчасть · "+esc(r.num))+`<div class="form"><div class="fld full"><label for="rqQ">Товар из каталога (если есть)</label><input id="rqQ" type="search" autocomplete="off" value="${esc(p?p.name:"")}" placeholder="${esc(m?"Дисплей "+m.name:"Название запчасти")}"><div id="rqBox" class="pick" hidden></div><small id="rqPicked" class="muted">${p?esc("Выбрано: "+p.name+" · в наличии "+App.qtyTotal(p)+" шт"):""}</small></div>
-    ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13, оригинал"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
+    ${App.fld("rqName","Или название вручную",App.inp("rqName","","text","Дисплей OLED iPhone 13"),"full")}${App.fld("rqQty","Количество",App.inp("rqQty","1","number"))}${App.fld("rqNote","Комментарий",App.inp("rqNote","","text","Поставщик, срок, цена"))}</div>
     <p class="muted">Ремонт перейдёт в «Ждёт запчасть». Когда запчасть из каталога придёт на склад, заявка закроется сама, ремонт вернётся «в работу» и мастер получит задачу.</p>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="rqSave">Заказать</button></div>`);
   const clearPick=()=>{RQ.productId="";$("#rqPicked").textContent=""};
@@ -152,7 +152,7 @@ ACT.rqSet=(arg,btn)=>run(btn,async()=>{const [id,s]=arg.split("|");await App.api
 ACT.repCheck=id=>{const r=App.byId("repairs",id),ck=r.checklist||{};CK.ci=Object.assign({},ck.intake||{});CK.co=Object.assign({},ck.issue||{});
   App.openModal(App.head("Осмотр · "+esc(r.num))+`<h3 class="sub-h">При приёме</h3><div id="chk_ci">${App.checkHtml("ci",CK.ci)}</div>
     <h3 class="sub-h">При выдаче</h3><div id="chk_co">${App.checkHtml("co",CK.co)}</div><div class="row-f"><button type="button" class="btn sm ghost" data-act="chkAll" data-id="co|ok">Всё в порядке</button></div>
-    ${App.fld("ckNote","Заметка",App.inp("ckNote",ck.note||"","text","Например: царапина на рамке"),"full")}
+    ${App.fld("ckNote","Заметка",App.inp("ckNote",ck.note||"","text","Царапина на рамке"),"full")}
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="repCheckSave" data-id="${esc(id)}">Сохранить</button></div>`,{wide:true})};
 ACT.repCheckSave=(id,btn)=>run(btn,async()=>{const c={intake:CK.ci||{},note:App.val("ckNote")||""};if(Object.keys(CK.co||{}).length)c.issue=CK.co;
   await App.api.rpc("repair_set",{p_id:id,p:{checklist:c}});await App.reload(["repairs"]);App.toast("Осмотр сохранён");ACT.openRepair(id)});

@@ -168,7 +168,7 @@ function tagtpl(){
     <div class="tsec"><div class="form">
       ${App.fld("tcBase","Взять за основу",`<select id="tcBase">${App.tagTemplates().map(x=>`<option value="${esc(x.id)}"${x.id===t.id?" selected":""}>${esc(x.name)}</option>`).join("")}</select>`,"full")}
       ${inp("name","Название шаблона","text","","full")}
-      ${opt("media","Как печатаем",[["sheet","Лист A4 — раскладка, вырезать"],["label","Термопринтер этикеток — по одной"]],"full")}
+      ${opt("media","Как печатаем",[["sheet","Лист A4 для вырезания"],["label","Термопринтер этикеток"]],"full")}
     </div></div>
     <div class="tsec"><h3 class="sub">Размер</h3>
       <div class="sizebox"><label class="szf"><span>Ширина</span><input id="tc_w" type="number" step="0.5" min="${LIM.min}" max="${LIM.max}" value="${num(t.w)}" data-tcfg="w"></label>

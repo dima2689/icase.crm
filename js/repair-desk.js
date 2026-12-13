@@ -118,8 +118,8 @@ function home(){
         ${finance?graph(totals.days):graph(Array.from({length:14},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-13);return rows.filter(r=>App.sameDay(r.createdAt,d)).length}),"orders")}
         <div class="rd-short">${shortcuts.map(([a,i,t,id])=>button(a,id||"",ico(i)+"<span>"+t+"</span>")).join("")}</div>
       </section>
-      ${groupBtn("active",`<span>В работе ${arrow}</span><div class="rd-ring" style="background:conic-gradient(${open?stops:"#e6ecf6"})"><span><b>${open}</b>заказов</span></div>
-        <small>Диагностика ${counts.diag||0} · Ремонт ${counts.work||0}</small>`,"rd-card rd-open")}
+      ${groupBtn("active",`<span>В работе ${arrow}</span><div class="rd-ring" style="background:conic-gradient(${open?stops:"#e6ecf6"})"><span><b>${open}</b>${App.plural(open,"заказ","заказа","заказов")}</span></div>
+        <small><span>Диагностика ${counts.diag||0}</span><span>Ремонт ${counts.work||0}</span></small>`,"rd-card rd-open")}
       <div class="rd-side">${count("today","Заявки сегодня")}${count("ready","Готовы к выдаче")}</div>
     </div>
     <div class="rd-fast">${[["late","Просрочены"],["parts","Ждут запчасть"],["approve","Согласование"],["stored","Не забирают"]].map(([k,l])=>groupBtn(k,`${l} <b>${group(k,rows).length}</b>`,"rd-chip rd-"+k)).join("")}</div>
@@ -322,7 +322,7 @@ ACT.rdComments=id=>{
   const canPost=active(r)||App.can("del"),contacts=App.repairContacts(r);
   const d=overlay("Комментарии · "+r.num,`<div class="rd-notes">
     <div class="rd-thread"></div>
-    ${canPost?`<form><textarea id="rdNote" rows="4" maxlength="4000" placeholder="Напишите комментарий…" aria-label="Комментарий"></textarea>
+    ${canPost?`<form><label for="rdNote">Комментарий</label><textarea id="rdNote" rows="4" maxlength="4000" placeholder="Напишите комментарий" aria-label="Комментарий"></textarea>
       <div class="rd-mention"><select id="rdTag" aria-label="Упомянуть сотрудника"><option value="">@ Упомянуть</option>
       ${contacts.map(s=>`<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("")}</select><small>Ctrl / ⌘ + Enter</small></div>
       <small id="rdRecipients" aria-live="polite" hidden></small>

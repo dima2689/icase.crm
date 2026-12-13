@@ -106,7 +106,16 @@ App.render = function(){
   if(ctreeSc){const nc=$("#view .ctree");if(nc)nc.scrollTop=ctreeSc}
   if(whSc){const nw=$("#view .whlist");if(nw)nw.scrollTop=whSc}
   if(tblLeft){const nt=$("#view .tbl-wrap");if(nt)nt.scrollLeft=tblLeft}
-  if(matchMedia("(max-width:760px)").matches)$("#view .tabs .tab.on")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  // Reveal active sections without scrolling the whole document on a refresh.
+  if(App.ui.view!=="pos"){
+    for(const tab of viewEl.querySelectorAll(".tabs .tab.on,.wh-nav-strip .wh-nav-pill.on")){
+      const strip=tab.parentElement;
+      if(strip.scrollWidth<=strip.clientWidth)continue;
+      const rect=tab.getBoundingClientRect(),frame=strip.getBoundingClientRect();
+      if(rect.left<frame.left||rect.right>frame.right)
+        strip.scrollLeft+=rect.left-frame.left-(frame.width-rect.width)/2;
+    }
+  }
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){
@@ -229,11 +238,11 @@ if(window.visualViewport){
   const viewport=window.visualViewport;
   function resizeDialog(){
     const scrim=$("#scrim"),scaled=viewport.scale!==1;
-    scrim.style.setProperty("--dialog-height",scaled?"100dvh":viewport.height+"px");
+    document.documentElement.style.setProperty("--dialog-height",scaled?"100dvh":viewport.height+"px");
     scrim.classList.toggle("short-dialog",!scaled&&viewport.height<=510);
-    scrim.style.setProperty("--dialog-top",scaled?"0px":viewport.offsetTop+"px");
+    document.documentElement.style.setProperty("--dialog-top",scaled?"0px":viewport.offsetTop+"px");
     const field=document.activeElement;
-    if(!scaled&&!scrim.hidden&&scrim.contains(field)&&field.matches("input,textarea,select")){
+    if(!scaled&&field?.closest("#scrim:not([hidden]),.rd-dialog[open]")&&field.matches("input,textarea,select")){
       requestAnimationFrame(()=>{
         if(document.activeElement===field)field.scrollIntoView({block:"nearest",inline:"nearest"});
       });

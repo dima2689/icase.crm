@@ -2,6 +2,14 @@
 from crm_workflows import setup, os, sync_playwright
 
 
+def resize_viewport(page, width, height):
+    page.set_viewport_size({'width':width,'height':height})
+    # Playwright returns before visualViewport.resize and focus restoration on some hosts.
+    page.evaluate("""()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))""")
+    assert page.evaluate("""()=>Math.abs(parseFloat(getComputedStyle(document.documentElement)
+        .getPropertyValue('--dialog-height'))-visualViewport.height)<1""")
+
+
 def visible_field(p, selector):
     p.locator(selector).evaluate("el=>el.scrollIntoView({block:'center'})")
     assert p.locator(selector).evaluate("""el=>{
@@ -41,9 +49,9 @@ def exercise(p,w):
     assert p.locator('#pMk').is_visible()
     visible_field(p,'#pQty')
     if w<500:
-        p.set_viewport_size({'width':w,'height':375})
+        resize_viewport(p,w,375)
         visible_field(p,'#pPrice')
-        p.set_viewport_size({'width':w,'height':860})
+        resize_viewport(p,w,860)
     p.locator('.pmore summary').click()
     visible_field(p,'#pSku')
     assert p.locator('#pPrice').input_value()=='150.75'
@@ -75,7 +83,7 @@ def exercise(p,w):
         p.evaluate("document.querySelector('#scrim').style.setProperty('--dialog-height','320px')")
         visible_field(p,'#tApply')
         assert p.locator('#modal').evaluate('el=>el.getBoundingClientRect().bottom<=320.5')
-        p.evaluate("App.closeModal();window.visualViewport.dispatchEvent(new Event('resize'))")
+        p.evaluate("App.closeModal();document.querySelector('#scrim').style.removeProperty('--dialog-height')")
     p.locator('[data-act=tMode][data-id=all]').click()
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
 

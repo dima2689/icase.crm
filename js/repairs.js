@@ -51,7 +51,7 @@ function repKpiHtml(base,cur){
 }
 VIEWS.repairs={
   ownSearch:true,
-  actions:()=>(App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="repair_order">Шаблоны бланков</button>':'<button class="btn" data-act="printBlankForm" data-id="repair_intake">Пустой бланк</button>')+(App.can("repair")?'<button class="btn pri" data-act="newRepair">+ Принять в ремонт</button>':""),
+  actions:()=>(App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="repair_order">Бланки</button>':'<button class="btn" data-act="printBlankForm" data-id="repair_intake">Пустой бланк</button>')+(App.can("repair")?'<button class="btn pri" data-act="newRepair">+ Принять в ремонт</button>':""),
   render(){
     const u=App.ui,q=u.repQ.trim().toLowerCase(),qk=App.phoneKey(u.repQ),pt=App.can("allPoints")?null:(App.point()||{}).id;
     const base=S.repairs.filter(r=>{
@@ -103,16 +103,16 @@ ACT.newRepair=(arg)=>{
     ${sec(1,"Клиент",`${App.fld("rPhone","Телефон",App.inp("rPhone",c?fmtPh(c.phone):"","tel","+7 900 000-00-00",'autocomplete="off"'))}
       ${App.fld("rName","Имя",App.inp("rName",c?c.name:"","text","Как обращаться"))}
       <div class="full" id="rCust"></div>`)}
-    ${sec(2,"Устройство",`<div class="fld"><label for="rImei">IMEI / серийный номер</label><div class="row-f">${App.inp("rImei",pre.imei||"","text","Сканируйте или введите",'autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
-      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, синий, 128 ГБ",'autocomplete="off"'))}
+    ${sec(2,"Устройство",`<div class="fld"><label for="rImei">IMEI / серийный номер</label><div class="row-f">${App.inp("rImei",pre.imei||"","text","Введите номер",'autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
+      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, 128 ГБ",'autocomplete="off"'))}
       <div class="full" id="rInModel"></div><div class="full" id="rPrev"></div>
-      <div class="fld full"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp("rPass","","text","Если клиент оставляет")}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>`,"IMEI подскажет модель")}
+      <div class="fld full"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp("rPass","","text","Если указан")}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>`,"IMEI подскажет модель")}
     ${sec(3,"Неисправность",`<div class="fld full"><label for="rProblem">Со слов клиента</label>${App.area("rProblem",pre.problem||"","Что случилось и когда")}${chips("rProblem")}</div>`)}
     ${sec(4,"Осмотр и комплектация",`<div class="fld full"><label>Проверка при клиенте <small class="muted">нажатие: ✓ в порядке → ✕ дефект → ? не проверить</small></label>${App.repIntakeCheck()}</div>
-      <div class="fld full"><label for="rLook">Внешний вид</label>${App.inp("rLook","","text","Что видно на корпусе и экране")}${chips("rLook")}</div>
+      <div class="fld full"><label for="rLook">Внешний вид</label>${App.inp("rLook","","text","Корпус и экран")}${chips("rLook")}</div>
       <div class="fld full"><label for="rKit">Что оставили вместе с устройством</label>${App.inp("rKit","","text","Только устройство")}${chips("rKit")}</div>
       <div class="fld full"><label>Фото <small class="muted">экран, корпус со всех сторон — защита от споров при выдаче</small></label>${App.repIntakePhotos()}</div>`)}
-    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","После диагностики или по прайсу",'min="0"'))}
+    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","number","По итогам диагностики",'min="0"'))}
       <div class="fld"><label for="rDue">Срок готовности</label>${App.inp("rDue",dayIso(3),"date")}<div class="qk"><button type="button" class="chip" data-act="repDueQ" data-id="0">Сегодня</button><button type="button" class="chip" data-act="repDueQ" data-id="1">Завтра</button><button type="button" class="chip" data-act="repDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="repDueQ" data-id="7">Неделя</button></div></div>
       ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
       <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","number","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>
@@ -203,7 +203,7 @@ function nextHtml(r){
     case "work":return box(`Идёт ремонт${r.approvedSum?", согласовано <b>"+money(r.approvedSum)+"</b>":""}.${decLine} Если нужной запчасти нет на складе — закажите её, ремонт подождёт.`,nb(id,"repReady","Ремонт готов","pri")+nb(id,"rqNew","Заказать запчасть"));
     case "parts":{const w=(r.partReqs||[]).filter(q=>q.status==="ordered").map(q=>esc(q.name)).join(", ");
       return box(`Ждём запчасть${w?": <b>"+w+"</b>":""}. Когда она придёт на склад, ремонт сам вернётся в работу, а мастер получит задачу.`,nb(id,"repResume","Запчасть есть — продолжить","pri"),"warn")}
-    case "ready":return box(`Готов ${App.dtt(r.readyAt)}.${App.isStored(r)?` · <b class="badc">не забирают ${App.days(r.readyAt)} дн.</b>`:""} ${due?"К оплате <b>"+money(due)+"</b>.":"Оплачено полностью"}`,nb(id,"repIssue","Выдать клиенту","pri")+nb(id,"repMsg","Напомнить клиенту"),"ok");
+    case "ready":return box(`Готов${r.readyAt?" "+App.dtt(r.readyAt):""}.${App.isStored(r)?` · <b class="badc">не забирают ${App.days(r.readyAt)} дн.</b>`:""} ${due?"К оплате <b>"+money(due)+"</b>.":"Оплачено полностью"}`,nb(id,"repIssue","Выдать клиенту","pri")+nb(id,"repMsg","Напомнить клиенту"),"ok");
     case "done":{const we=App.repWarrantyEnd(r);return box(`Выдан ${App.dtt(r.closedAt)} за <b>${money(r.finalPrice)}</b>.${we?` Гарантия до ${App.dt(we.toISOString())}${inWarranty(r)?"":" — истекла"}.`:""}`,nb(id,"repAct","Акт выдачи")+(inWarranty(r)?nb(id,"repWarranty","Гарантийный ремонт"):""))}
     case "cancel":return box(`Отказ ${App.dtt(r.closedAt)}: ${esc(r.cancelReason||"без причины")}${num(r.diagFee)?" · диагностика "+money(r.diagFee):""}.`,"","bad");
   }return ""}
@@ -241,12 +241,13 @@ ACT.openRepair=id=>{
             ${open?`<div class="radd">
               ${App.repModelChips?App.repModelChips(r):""}
               <div class="row-f addrow">${App.sel("rsSvc",[["","Работа из прайса…"],...S.services.filter(s=>s.active!==false).map(s=>[s.id,s.name+" · "+money(s.price)])],"",'aria-label="Работа из прайса"')}
-                <input id="rsName" placeholder="или своя работа" aria-label="Название работы"><input id="rsPrice" type="number" inputmode="decimal" placeholder="Цена, ₽" aria-label="Цена" style="width:104px">
+                <div class="fld"><label for="rsName">Название работы</label><input id="rsName" placeholder="Своя работа"></div>
+                <div class="fld"><label for="rsPrice">Цена, ₽</label><input id="rsPrice" type="number" inputmode="decimal" placeholder="0,00"></div>
                 <button class="btn sm pri" data-act="repSvcAdd" data-id="${r.id}">+ Работа</button></div>
               ${canW?`<div class="fld addrow rep-part-box">
                 <div class="rep-part-top"><label for="rpQ">Списать запчасть со склада</label>
                   <label class="chk sm"><input type="checkbox" id="rpInSvc" ${App.ui.repPartInSvc?"checked":""}><span>В цене работы (0 ₽ клиенту)</span></label></div>
-                <input id="rpQ" type="search" placeholder="Название или артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div></div>`:""}
+                <input id="rpQ" type="search" placeholder="Запчасть, артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div></div>`:""}
               <div class="row-f wrap"><button class="btn sm ghost" data-act="rqNew" data-id="${r.id}">+ Заказать запчасть под ремонт</button></div>
             </div>`:""}
           </section>
@@ -430,7 +431,7 @@ ACT.repIssueOk=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id),fin=nu
   await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});await App.reload(RL);App.toast("Выдан клиенту");ACT.openRepair(id);ACT.repAct(id)});
 ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);
   App.openModal(App.head("Отказ от ремонта · "+esc(r.num))+`<div class="form">
-    ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Например: дорого для клиента"),"full")}
+    ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Дорого для клиента"),"full")}
     ${App.fld("rcFee","Плата за диагностику, ₽",App.inp("rcFee",0,"number"))}
     ${App.fld("rcM","Как вернуть / получить деньги",App.sel("rcM",Object.entries(App.PAY)))}</div>
     <p class="muted">Предоплата ${money(paid)}. Запчасти вернутся на склад, открытые заявки будут отменены.</p>

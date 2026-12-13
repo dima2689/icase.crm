@@ -67,7 +67,7 @@ App.finConfigCard=function(){const c=App.finCfg(),ed=App.can("settings");const d
       <div class="fld full">${App.chk("fcAcqAuto","Считать комиссию эквайринга автоматически по ставкам банка",c.acqAuto)}</div>
       ${App.fld("fcCard","Карта, %",App.inp("fcCard",c.acq.card,"number","1.8",dis))}${App.fld("fcSbp","QR (СБП), %",App.inp("fcSbp",c.acq.sbp,"number","0.7",dis))}
       ${App.fld("fcTr","Перевод, %",App.inp("fcTr",c.acq.transfer,"number","0",dis))}
-      ${App.fld("fcAlloc","Общие расходы делить между точками",App.sel("fcAlloc",[["revenue","пропорционально выручке"],["equal","поровну"]],c.alloc,dis))}
+      ${App.fld("fcAlloc","Общие расходы делить между точками",App.sel("fcAlloc",[["revenue","По доле выручки"],["equal","поровну"]],c.alloc,dis))}
       <div class="fld full">${App.chk("fcAccr","Зарплата в прибыли — по начислению (по правилам из «Зарплаты»), а не по дате выплаты",c.accrual)}</div>
     </div>
     <p class="muted">Если комиссия считается автоматически, не записывайте её ещё и расходом «Банк и эквайринг» — иначе она учтётся дважды.</p>

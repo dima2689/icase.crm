@@ -105,7 +105,7 @@ function drawNew(){keep();const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&
     <div class="fld"><label for="pzDue">Ожидаемая дата поставки</label>${App.inp("pzDue",PZ.due,"date")}<div class="qk"><button type="button" class="chip" data-act="pzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="pzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="pzDueQ" data-id="14">2 недели</button><button type="button" class="chip" data-act="pzDueQ" data-id="30">Месяц</button></div></div>
     <div class="fld"><label for="pzDep">Предоплата, ₽</label>${App.inp("pzDep",PZ.deposit,"number","0")}<div class="qk"><button type="button" class="chip" data-act="pzDepQ" data-id="0">0 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="5000">5 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="10000">10 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="20%">20%</button><button type="button" class="chip" data-act="pzDepQ" data-id="100%">100%</button></div>${App.shiftNote()}</div>
     ${App.fld("pzMethod","Способ предоплаты",App.sel("pzMethod",payOpts(),PZ.method))}
-    ${App.fld("pzNote","Комментарий",App.inp("pzNote",PZ.note,"text","Пожелания клиента, условия"),"full")}
+    ${App.fld("pzNote","Комментарий",App.inp("pzNote",PZ.note,"text","Пожелания клиента"),"full")}
   </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pzSave">Принять предзаказ</button></div>`;
   if($("#scrim").hidden)App.openModal(html,{wide:true});else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
   const ms=$("#pzModel");if(ms)ms.onchange=()=>{PZ.modelId=ms.value;PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew()};
@@ -255,7 +255,7 @@ ACT.pzSellGo=(id,btn)=>run(btn,async()=>{
 
 ACT.pzCancel=id=>{const o=App.byId("preorders",id),paid=App.pzPaid(o),mgr=App.isApprover&&App.isApprover();
   App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(paid),"number","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
-    ${App.fld("pcW","Причина",App.inp("pcW","","text","Передумал, не дождался, нашёл дешевле…"),"full")}</div>
+    ${App.fld("pcW","Причина",App.inp("pcW","","text","Причина отмены"),"full")}</div>
     ${paid>0&&!mgr?'<p class="muted">Удержать часть предоплаты может только управляющий.</p>':""}${o.unitId?'<p class="muted">Бронь снимется — экземпляр перейдёт следующему в очереди или вернётся в свободную продажу.</p>':""}
     ${paid>0?App.shiftNote():""}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn danger" data-act="pzCancelGo" data-id="${esc(id)}">Отменить предзаказ</button></div>`)};

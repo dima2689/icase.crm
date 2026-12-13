@@ -122,7 +122,7 @@ function ops(){
       ${App.sel("finAcc",[["","Все счета"],...accs(true).map(a=>[a.id,a.name])],u.finAcc,'data-filter-sel="finAcc" aria-label="Счёт"')}
       ${App.sel("finKind",[["","Приход и расход"],["in","Только приход"],["out","Только расход"],["transfer","Переводы"]],u.finKind,'data-filter-sel="finKind" aria-label="Тип"')}
       ${App.sel("finCat",[["","Все статьи"],...S.fincats.map(c=>[c.id,(c.kind==="in"?"+ ":"− ")+c.name])],u.finCat,'data-filter-sel="finCat" aria-label="Статья"')}
-      <input id="finQ" type="search" placeholder="Поиск: кому, за что, номер" value="${esc(u.finQ)}" data-filter="finQ" aria-label="Поиск"></div>
+      <input id="finQ" type="search" placeholder="Кому, за что, №" value="${esc(u.finQ)}" data-filter="finQ" aria-label="Поиск"></div>
     <div class="tiles"><div class="tile"><span>Приход</span><b class="okc num">${money(inS)}</b></div><div class="tile"><span>Расход</span><b class="badc num">${money(outS)}</b></div><div class="tile"><span>Разница</span><b class="num">${money(inS-outS)}</b></div></div>
     <section class="card">${opsList(list.slice(0,300))}${list.length>300?`<div class="empty">Показаны первые 300 из ${list.length}</div>`:""}</section>
     <p class="muted">Продажи и возвраты на кассе здесь не повторяются: наличные видны в остатке кассы точки, безнал — на счёте, куда он поступает.</p>`;
@@ -149,7 +149,7 @@ ACT.finOp=async(kind,_,pre)=>{
       ${k==="transfer"?App.fld("foTo","Куда",App.sel("foTo",list.map(a=>[a.id,a.name+" · "+money(App.finBalance(a))]),toDef.id)):""}
       ${k!=="transfer"?App.fld("foCat","Статья",App.sel("foCat",[["","— без статьи —"],...cats.map(c=>[c.id,c.name])],pre.cat||(d?(cats.find(c=>c.name===(d.direction==="in"?"Оплата долга клиентом":d.kind==="supplier"?"Закупка товара":d.kind==="loan"?"Возврат займа":""))||{}).id:"")||""))
         +App.fld("foCp",k==="in"?"От кого":"Кому",App.inp("foCp",d?d.counterparty:pre.plan?pre.plan.counterparty||"":pre.cp||"","text",k==="in"?"Клиент, банк, владелец…":"Арендодатель, поставщик…")):""}
-      ${k!=="transfer"?App.fld("foPoint","Точка",App.sel("foPoint",[["","Общий (делится между точками)"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],pre.point||(def.kind==="drawer"?def.pointId:"")||"")):""}
+      ${k!=="transfer"?App.fld("foPoint","Точка",App.sel("foPoint",[["","Общий для всех точек"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],pre.point||(def.kind==="drawer"?def.pointId:"")||"")):""}
       ${k==="out"?`<div class="fld" id="foChW" hidden><label for="foCh">Рекламный канал</label>${App.sel("foCh",[["","—"],...App.SOURCES.map(s=>[s,s])],"")}</div>`:""}
       ${App.fld("foNote","Комментарий",App.inp("foNote","","text","Необязательно"),"full")}
     </div>
@@ -208,7 +208,7 @@ function debts(){
   return `<div class="dhead"><div class="seg big">${[["in","Нам должны · "+money(sumLeft(openDebts("in")))],["out","Мы должны · "+money(sumLeft(openDebts("out")))]].map(([v,l])=>`<button class="${u.debtDir===v?"on":""}" data-act="debtDir" data-id="${v}">${l}</button>`).join("")}</div>
       <button class="btn pri" data-act="debtNew" data-id="${u.debtDir}">+ ${u.debtDir==="in"?"Долг нам":"Наш долг"}</button></div>
     ${top.length>1?`<div class="chips cps">${top.map(([n,s])=>`<button class="chip" data-act="debtCp" data-id="${esc(n)}">${esc(n)} · <b class="num">${money(s)}</b></button>`).join("")}</div>`:""}
-    <div class="cfilt fin2"><input id="debtQ" type="search" placeholder="${u.debtDir==="in"?"Кто должен":"Кому должны"}, номер, комментарий" value="${esc(u.debtQ)}" data-filter="debtQ" aria-label="Поиск">
+    <div class="cfilt fin2"><input id="debtQ" type="search" placeholder="${u.debtDir==="in"?"Кто должен":"Кому должны"}, №, комментарий" value="${esc(u.debtQ)}" data-filter="debtQ" aria-label="Поиск">
       ${App.sel("debtSt",[["open","Не погашены"],["closed","Погашены"],["cancelled","Отменённые"],["all","Все"]],u.debtSt,'data-filter-sel="debtSt" aria-label="Статус"')}</div>
     <section class="card">${list.length?`<div class="flist">${list.map(debtRow).join("")}</div>`:`<div class="empty">${u.debtSt==="open"?(u.debtDir==="in"?"Вам никто не должен":"Вы никому не должны"):"Ничего не найдено"}</div>`}</section>
     <p class="muted">${u.debtDir==="in"?"Долги клиентов появляются сами, когда на кассе часть чека оплачена «В долг». Займы, долги сотрудников и прочее записывайте кнопкой выше.":"Долг поставщику появляется сам при проведении приёмки с указанным поставщиком, если при приёмке не выбрано «Оплачено сразу». Займы и прочее записывайте кнопкой выше."}</p>`;
@@ -245,10 +245,10 @@ ACT.debtNew=dir=>{
     <div class="seg wide3">${[["in","Нам должны"],["out","Мы должны"]].map(([v,l])=>`<button class="${v===dir?"on":""}" data-act="debtNew" data-id="${v}">${l}</button>`).join("")}</div>
     <div class="form">
       ${App.fld("dnKind","Кто",App.sel("dnKind",(dir==="in"?[["customer","Клиент"],["staff","Сотрудник"],["loan","Займ (мы дали)"],["other","Другое"]]:[["supplier","Поставщик"],["loan","Займ (нам дали)"],["staff","Сотрудник"],["other","Другое"]]),dir==="in"?"customer":"supplier"))}
-      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Например: Иван, ООО «Опт»"),"")}
+      ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Иван или ООО «Опт»"),"")}
       ${App.fld("dnAmt","Сумма, ₽",App.inp("dnAmt","","number","0"))}
       ${App.fld("dnDue","Вернуть до",App.inp("dnDue","","date"))}
-      ${App.fld("dnNote","За что",App.inp("dnNote","","text","Например: займ на закупку, аванс"),"full")}
+      ${App.fld("dnNote","За что",App.inp("dnNote","","text","Аванс, заём на закупку"),"full")}
     </div>
     <p class="muted">Деньги этой записью не двигаются. Если долг возник из-за выдачи или получения денег (займ), запишите ещё приход или расход.</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="debtCreate" data-id="${dir}">Записать</button></div>`);
@@ -281,7 +281,7 @@ ACT.planPay=id=>{const p=S.finplans.find(x=>x.id===id);if(!p)return;ACT.finOp(p.
 ACT.finPlan=id=>{
   const p=S.finplans.find(x=>x.id===id)||{kind:"out",period:"month",nextDate:today(),active:true,amount:""};
   App.openModal(App.head(p.id?"Регулярный платёж":"Новый регулярный платёж")+`<div class="form">
-    ${App.fld("plName","Название",App.inp("plName",p.name||"","text","Аренда ТЦ, зарплата Ольге…"),"full")}
+    ${App.fld("plName","Название",App.inp("plName",p.name||"","text","Аренда в ТЦ"),"full")}
     ${App.fld("plKind","Тип",App.sel("plKind",[["out","Расход"],["in","Приход"]],p.kind))}
     ${App.fld("plAmt","Сумма, ₽",App.inp("plAmt",p.amount,"number","0"))}
     ${App.fld("plPer","Как часто",App.sel("plPer",Object.entries(PERIOD),p.period))}

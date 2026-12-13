@@ -174,10 +174,13 @@ ACT.helpGo=id=>{App.ui.helpId=id;if(App.ui.view!=="help")location.hash="#help";e
 
 /* кнопка «Как работать» на каждом экране, где есть статья */
 const r0=App.render;App.render=function(){const out=r0.apply(this,arguments);
+  $(".top>.helpbtn")?.remove();
   if(App.posStartup==="core"||App.posStartup==="search")return out;
   if(App.ui.view==="help"){const on=document.querySelector(".hnav nav button.on");if(on&&on.parentElement.scrollWidth>on.parentElement.clientWidth)on.parentElement.scrollLeft=on.offsetLeft-on.parentElement.offsetLeft-12}
   const box=$("#top-acts"),a=App.ui.view!=="help"&&App.helpFor(App.ui.view);
   if(box&&a&&!box.querySelector(".helpbtn,[data-act=tMenu]"))box.insertAdjacentHTML("afterbegin",`<button type="button" class="btn helpbtn" data-act="helpGo" data-id="${a.id}" title="Инструкция к разделу «${esc(a.title)}»" aria-label="Как работать">${App.ico("help")}<span>Как работать</span></button>`);
+  const hint=box?.querySelector(".helpbtn");
+  if(hint&&App.ui.view!=="pos")$(".top .search").before(hint);
   return out};
 App.ICO.help='<circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.3-2.5 3.9"/><path d="M12 17h.01"/>';
 })();

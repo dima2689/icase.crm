@@ -147,7 +147,7 @@ function catTree(modal){
   const ed=App.can("settings"),edit=ed&&!!App.ui.catEdit,open=App.ui.catOpen,list=catTreeItems(modal);
   const gear=`<svg class="ico sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.NAV.find(n=>n[0]==="settings")[2]}</svg>`;
   const head=`<div class="ctree-h">${modal?"":"<b>Категории</b>"}<span class="ctree-actions">${modal&&S.categories.length>1?`<button type="button" class="btn sm ghost" data-act="catAll" data-id="m" title="Раскрыть или свернуть всё">${open.size?"Свернуть":"Раскрыть"}</button>`:""}${ed?`<button type="button" class="btn sm ${edit?"pri":"ghost"}" data-act="catEditToggle" aria-label="${edit?"Готово":"Настроить"}" title="${edit?"Готово":"Настроить категории"}">${edit?"Готово":modal?"Настроить":gear}</button>`:""}</span></div>
-    <input type="search" id="catQ${modal?"M":""}" class="catq" placeholder="Найти категорию" value="${esc(App.ui.catQ||"")}" data-catq="1" aria-label="Найти категорию" autocomplete="off">
+    <input type="search" id="catQ${modal?"M":""}" class="catq" placeholder="Поиск" value="${esc(App.ui.catQ||"")}" data-catq="1" aria-label="Найти категорию" autocomplete="off">
     ${edit?`<div class="cedit-h"><button type="button" class="btn sm" data-act="catForm">+ Категория верхнего уровня</button><small class="muted">+ — подкатегория, ✎ — переименовать или переложить, ⇄ — объединить</small></div>`:""}`;
   if(modal)return head+`<ul class="ctree-l">${list}</ul>`;
   return `<aside class="card ctree${edit?" editing":""}" aria-label="Категории">${head}<ul class="ctree-l" id="ctreeList">${list}</ul><div id="ctreeManage">${catManage()}</div></aside>`;
@@ -231,7 +231,7 @@ ACT.sfQuickReset=()=>{
 };
 function stockToolbar(narrow){
   const {sf:f,stockWh,stockQ}=App.ui;
-  const search=`<input id="stockQ" type="search" placeholder="Товар, ШК, IMEI" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
+  const search=`<input id="stockQ" type="search" placeholder="Товар, код" value="${esc(stockQ)}" data-filter="stockQ" aria-label="Поиск товара">`;
   if(narrow)return `<div class="card stock-tools-card"><div class="stock-tools"><div class="stock-toolbar">${stockMode("products")}${search}${filterButton()}</div>${stockQuickChips(true)}</div></div>`;
   return `<div class="card stock-tools-card"><div class="stock-tools">
     <div class="stock-tools-top">${search}${stockMode("products")}</div>
