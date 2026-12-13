@@ -448,3 +448,175 @@ begin
   assert repair_mention_read(mid) is null;
 end $$;
 rollback;
+
+-- Synthetic stock lifecycle. Disposable databases only.
+begin;
+insert into auth.users(id) values ('aa830000-0000-4000-8000-000000000001'),('aa830000-0000-4000-8000-000000000002');
+insert into staff(id,full_name,role) values ('aa830000-0000-4000-8000-000000000001','QA Stock','owner');
+select set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000001',true);
+select create_point_with_warehouse('aa830000-0000-4000-8000-000000000010','QA Stock',null,null,null,null,true);
+insert into staff(id,full_name,role,point_id) values ('aa830000-0000-4000-8000-000000000002','QA Master','master','aa830000-0000-4000-8000-000000000010');
+set local role authenticated;
+do $$
+declare
+  pt points; repair uuid; other uuid; cust uuid; part uuid; device uuid; item jsonb; arrival jsonb; transfer jsonb;
+  po uuid; doc uuid; tr uuid; rq uuid; ticket uuid:=gen_random_uuid(); installed bigint; owner_id uuid:=auth.uid();
+begin
+  select * into pt from points where name='QA Stock';
+  insert into customers(name) values('QA Stock') returning id into cust;
+  insert into products(name,price,cost) values('Модуль',999.99,75.25) returning id into part;
+  insert into products(name,price,cost,track_serial) values('IMEI',5000,3000,true) returning id into device;
+  insert into repairs(point_id,device,customer_id,problem,status) values(pt.id,'QA',cust,'Экран','work') returning id into repair;
+  insert into repairs(point_id,device,customer_id,problem,status) values(pt.id,'QA 2',cust,'Экран','work') returning id into other;
+  item:=jsonb_build_object('product_id',part,'cost',75.25,'qty',1);
+  arrival:=jsonb_build_object('type','in','wh_to',pt.service_wh);
+  transfer:=jsonb_build_object('type','transfer','wh_to',pt.service_wh,'wh_from',pt.cash_wh);
+  perform save_stock_document(null,jsonb_build_object('type','in','wh_to',pt.cash_wh),jsonb_build_array(item||'{"qty":3}'),true);
+  rq:=repair_part_request(repair,part,null,2,null);
+  doc:=(save_stock_document(null,arrival,jsonb_build_array(item),false)->>'id')::uuid;
+  assert not exists(select from stock where warehouse_id=pt.service_wh);
+  perform save_stock_document(doc,arrival,jsonb_build_array(item),true);
+  assert (select status='ordered' from repair_part_requests where id=rq);
+  assert (select qty=1 from stock where warehouse_id=pt.service_wh and product_id=part);
+  tr:=(save_stock_document(null,transfer,jsonb_build_array(item),true)->>'id')::uuid;
+  assert (select status='arrived' from repair_part_requests where id=rq),'split deliveries lost';
+  assert (select status='work' from repairs where id=repair);
+  perform cancel_doc(tr);
+  assert (select status='ordered' and arrived_at is null from repair_part_requests where id=rq),'request not reopened';
+  assert (select status='parts' from repairs where id=repair);
+  assert (select qty=3 from stock where product_id=part and warehouse_id=pt.cash_wh);
+  begin
+    perform repair_part_request_set(rq,'arrived');
+    raise exception 'Short delivery marked complete';
+  exception when check_violation then null; end;
+  begin
+    perform save_stock_document(null,transfer||jsonb_build_object('wh_from',pt.service_wh),jsonb_build_array(item),true);
+    raise exception 'Self transfer accepted';
+  exception when check_violation then null; end;
+  begin
+    perform save_stock_document(null,transfer,jsonb_build_array(item||'{"qty":4}'),true);
+    raise exception 'Overdraw accepted';
+  exception when others then if sqlerrm='Overdraw accepted' then raise; end if; end;
+  begin
+    perform save_stock_document(null,arrival,jsonb_build_array(item,jsonb_build_object('product_id',device,'qty',1,
+      'new_units',jsonb_build_array(jsonb_build_object('serial_no','QA-STOCK-DEVICE')))),true);
+    raise exception 'Device admitted';
+  exception when check_violation then null; end;
+  assert (select qty=1 from stock where product_id=part and warehouse_id=pt.service_wh);
+  assert (select status='ordered' from repair_part_requests where id=rq);
+  perform save_stock_document(null,transfer,jsonb_build_array(item),true);
+  assert (select count(*)=1 from tasks where ref_id=repair::text and status='open' and starts_with(auto_key,'rep-parts-'));
+  assert (select status='arrived' from repair_part_requests where id=rq);
+  perform set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000002',true);
+  assert not exists(select from costs_products() where id=part);
+  installed:=install_repair_part(ticket,repair,part,pt.service_wh,999.99);
+  assert installed=install_repair_part(ticket,repair,part,pt.service_wh,999.99);
+  assert (select count(*)=1 from repair_parts where repair_id=repair and not returned);
+  assert (select qty=1 from stock where product_id=part and warehouse_id=pt.service_wh);
+  begin
+    perform install_repair_part(ticket,other,part,pt.service_wh,999.99);
+    raise exception 'Replay changed order';
+  exception when check_violation then null; end;
+  begin
+    perform install_repair_part(gen_random_uuid(),other,part,pt.service_wh,500);
+    raise exception 'Stale price accepted';
+  exception when check_violation then null; end;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  assert (select cost=75.25 from costs_repair_parts() where id=installed),'cost lost';
+  delete from repair_parts where id=installed;
+  assert exists(select from repair_parts where id=installed),'direct delete skipped movement';
+  begin
+    perform cancel_doc(doc);
+    raise exception 'Receipt with installed part cancelled';
+  exception when check_violation then null; end;
+  update stock_docs set status='cancelled' where id=doc;
+  delete from stock_doc_lines where doc_id=doc;
+  assert exists(select from stock_doc_lines where doc_id=doc);
+  assert (select status='posted' from stock_docs where id=doc);
+  assert (select qty=1 from stock where product_id=part and warehouse_id=pt.service_wh);
+  update repair_parts set returned=true where id=installed;
+  update repair_parts set returned=true where id=installed;
+  assert (select qty=2 from stock where product_id=part and warehouse_id=pt.service_wh);
+  perform install_repair_part(gen_random_uuid(),repair,part,pt.service_wh,0);
+  perform repair_cancel(repair,'QA',0,'cash');
+  assert (select qty=2 from stock where product_id=part and warehouse_id=pt.service_wh);
+  assert (select count(*)=2 from stock_movements where product_id=part and type='repair_back');
+  assert (select qty=2 from stock where product_id=part and warehouse_id=pt.cash_wh);
+  begin
+    update repair_parts set price=0 where id=installed;
+    raise exception 'Changed historical amount';
+  exception when check_violation then null; end;
+  begin
+    perform install_repair_part(gen_random_uuid(),repair,part,pt.service_wh,0);
+    raise exception 'Closed repair changed';
+  exception when check_violation then null; end;
+  tr:=(save_stock_document(null,transfer||jsonb_build_object('wh_from',pt.service_wh,'wh_to',pt.cash_wh),
+    jsonb_build_array(item),true)->>'id')::uuid;
+  assert (select qty=3 from stock where product_id=part and warehouse_id=pt.cash_wh);
+  assert (select qty=1 from stock where product_id=part and warehouse_id=pt.service_wh);
+  perform cancel_doc(tr);
+  foreach arrival in array array[
+    jsonb_build_object('type','supret','wh_from',pt.service_wh),
+    jsonb_build_object('type','writeoff','wh_from',pt.service_wh,'reason','QA'),
+    jsonb_build_object('type','inventory','wh_to',pt.service_wh)
+  ] loop
+    doc:=(save_stock_document(null,arrival,jsonb_build_array(item||'{"expected":2,"counted":1}'),true)->>'id')::uuid;
+    assert (select qty=1 from stock where product_id=part and warehouse_id=pt.service_wh);
+    assert (select qty=2 from stock where product_id=part and warehouse_id=pt.cash_wh);
+    perform cancel_doc(doc);
+    assert (select qty=2 from stock where product_id=part and warehouse_id=pt.service_wh);
+  end loop;
+  insert into purchase_orders(wh_id,status) values(pt.service_wh,'sent') returning id into po;
+  insert into purchase_order_lines(po_id,product_id,qty,cost) values(po,part,2,100.50);
+  arrival:=jsonb_build_object('po_id',po,'type','in','wh_to',pt.service_wh,'request_id',gen_random_uuid());
+  doc:=(save_stock_document(null,arrival,jsonb_build_array(item||'{"cost":100.50}'),true)->>'id')::uuid;
+  assert (select cost=80.30 from costs_products() where id=part);
+  begin
+    perform save_stock_document(null,arrival,jsonb_build_array(item),true);
+    raise exception 'Duplicate receipt';
+  exception when unique_violation then null; end;
+  assert (select status='partial' from purchase_orders where id=po);
+  tr:=(save_stock_document(null,arrival-'request_id',jsonb_build_array(item),true)->>'id')::uuid;
+  assert (select status='done' from purchase_orders where id=po);
+  begin
+    perform cancel_doc(doc);
+    raise exception 'Earlier cost overwritten';
+  exception when check_violation then null; end;
+  assert (select qty=4 from stock where product_id=part and warehouse_id=pt.service_wh);
+  perform cancel_doc(tr);
+  assert (select status='partial' from purchase_orders where id=po),'supplier order left complete';
+  assert (select received=1 from purchase_order_lines where po_id=po);
+  perform cancel_doc(doc);
+  assert (select status='sent' from purchase_orders where id=po);
+  assert (select received=0 from purchase_order_lines where po_id=po);
+  assert (select cost=75.25 from costs_products() where id=part),'cancelled receipt distorted cost';
+  begin
+    perform repair_part_request(other,device,null,1,null);
+    raise exception 'Device requested as a part';
+  exception when check_violation then null; end;
+  insert into stock_docs(type,wh_from) values('writeoff',pt.service_wh) returning id into doc;
+  begin
+    perform post_doc(doc);
+    raise exception 'Empty draft';
+  exception when check_violation then null; end;
+  begin
+    insert into stock_doc_lines(doc_id,product_id,qty) values(doc,part,-1);
+    perform post_doc(doc);
+    raise exception 'Negative writeoff';
+  exception when check_violation then null; end;
+  assert (select qty=2 from stock where product_id=part and warehouse_id=pt.service_wh);
+  begin
+    delete from repairs where id=repair;
+    assert exists(select from repairs where id=repair),'Deletion erased past installations';
+  exception when check_violation then null; end;
+  update products set is_archived=true where id=part;
+  begin
+    perform save_stock_document(null,arrival-'request_id'-'po_id',jsonb_build_array(item),true);
+    raise exception 'Archived part received';
+  exception when check_violation then null; end;
+  update products set is_archived=false where id=part;
+  rq:=repair_part_request(other,null,'Разъём',1,null);
+  perform repair_part_request_set(rq,'cancelled');
+  assert (select status='work' from repairs where id=other),'stuck waiting after cancellation';
+end $$;
+rollback;

@@ -155,7 +155,8 @@ App.serviceWh = (pt=App.point())=>{
 };
 App.serviceWhOf=r=>r?.pointId?App.serviceWh(App.byId("points",r.pointId)||null):null;
 // A posted receipt/transfer creates stock membership. Keep depleted parts available for reorder.
-App.servicePart=(p,wh)=>!!(wh&&p&&!p.archived&&!p.trackSerial&&!App.isDevice(p)&&
+App.eligibleServicePart=p=>!!(p&&!p.archived&&!p.trackSerial&&!App.isDevice(p));
+App.servicePart=(p,wh)=>!!(wh&&App.eligibleServicePart(p)&&
   Object.prototype.hasOwnProperty.call(p.stock||{},wh));
 App.retailProduct=p=>{
   if(!p||p.archived)return false;

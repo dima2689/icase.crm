@@ -361,15 +361,82 @@ def stock_flow(page,width,role):
       pt.serviceWh='svc';
       return initial&&disabled&&shared&&!App.retailProduct(App.byId('products','only'))&&App.retailProduct(App.byId('products','zero'));
     }""")
+    page.evaluate("""()=>{
+      const r=App.S.repairs[0];
+      r.partReqs=[{id:'partial',productId:'zero',name:'Дисплей',status:'ordered',receivedQty:1,qty:2}];
+      App.ACT.openRepair(r.id);
+      window.installs=[];
+      App.api.insert=async()=>{throw Error('unexpected direct write')};
+      App.api.rpc=async(name,args)=>{
+        if(name!=='install_repair_part')throw Error(name);
+        installs.push(args);
+        if(installs.length===1)throw Error('timeout');
+        await new Promise(done=>window.finishInstall=done);
+        return 123
+      };
+      App.reload=async()=>true;
+    }""")
+    assert 'получено 1 из 2' in page.locator('#modal').inner_text()
+    part=page.locator('#rpQ')
+    for _ in range(3):
+        part.fill('SP-12')
+        part.press('Enter')
+    calls=page.evaluate('installs')
+    assert len(calls)==2 and calls[0]==calls[1] and calls[0]['p_request'],calls
+    assert calls[0]['p_wh']=='svc' and calls[0]['p_price']==500 and 'cost' not in calls[0]
+    page.evaluate("finishInstall();App.closeModal()")
     if role=='owner':
         page.locator('[data-act=serviceDoc][data-id=transfer]').click()
         page.wait_for_selector('#dTo')
         assert page.locator('#dFrom').input_value()=='wh'
+        assert not page.locator('[data-act=trFill]').count()
+        page.locator('#dQ').fill('Шлейф')
+        assert 'Шлейф' not in page.locator('#dPick').inner_text()
+        page.locator('#dQ').fill('200212')
+        page.locator('#dQ').press('Enter')
+        assert page.locator('#lq0').input_value()=='1'
         assert page.locator('#dTo').input_value()=='svc'
+        page.evaluate("""()=>{
+          window.documents=[];
+          App.api.doc=async(...args)=>{
+            documents.push(args);
+            await new Promise(done=>window.finishPost=done);
+            return {id:'doc',num:'T-1'}
+          };
+        }""")
+        page.locator('#lq0').fill('6')
+        page.locator('[data-act=docPost]').click()
+        assert not page.evaluate('documents.length')
+        page.locator('#lq0').fill('2')
+        page.locator('[data-act=docPost]').click()
+        page.locator('[data-act=stockDocSave]').click()
+        assert page.evaluate("""()=>{
+          const [[head,lines,post]]=documents;
+          return documents.length===1&&post&&head.wh_from==='wh'&&head.wh_to==='svc'
+            &&head.request_id&&lines[0].product_id==='zero'&&lines[0].qty===2;
+        }""")
+        page.evaluate('finishPost()')
+        page.wait_for_selector('#dTo',state='hidden')
         page.evaluate("App.closeModal();App.changeWorkspace('service','stock')")
         page.locator('[data-act=serviceDoc][data-id=in]').click()
         page.wait_for_selector('#dTo')
         assert page.locator('#dTo').input_value()=='svc'
+        page.locator('#dQ').fill('Серийный телефон')
+        assert 'Серийный телефон' not in page.locator('#dPick').inner_text()
+        page.evaluate("App.closeModal();App.changeWorkspace('service','stock')")
+        page.locator('[data-act=serviceDoc][data-id=back]').click()
+        assert page.locator('#dFrom').input_value()=='svc'
+        assert page.locator('#dTo').input_value()=='wh'
+        page.evaluate("App.closeModal();App.changeWorkspace('crm','receive')")
+        page.locator('#rcvWh').select_option('svc')
+        page.locator('#rcvQ').fill('Серийный телефон')
+        assert not page.locator('#rcvPick [data-rpick=imei],#rcvPick [data-rpick=__dev]').count()
+        page.evaluate('App.ACT.rcvBulkModal()')
+        page.locator('#rcvBulkTxt').fill('353912109482716 353912109482724')
+        page.locator('[data-act=rcvBulkRun]').click()
+        assert not page.locator('#dpCode').count()
+        page.evaluate('App.ACT.rcvNewItem()')
+        assert not page.locator('#niSite').is_checked()
     else:
         assert not page.locator('[data-act=serviceDoc]').count()
     print('service stock',width,role,flush=True)

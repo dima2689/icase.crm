@@ -68,7 +68,7 @@ App.makeDecoder=async()=>{
     return reader.decodeWithState(bmp).getText()}catch(e){return null}finally{reader.reset()}}}};
 
 /* куда отдать код: поле сканирования на экране, иначе — поиск по базе */
-const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#niBar,#poQ,#ppQ,#rpQ,#rqQ,#serviceStockQ,#wQ,#lQ,#repQ,#mQ";
+const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#dQ,#niBar,#poQ,#ppQ,#rpQ,#rqQ,#serviceStockQ,#wQ,#lQ,#repQ,#mQ";
 let lastFocus=null;
 document.addEventListener("focusin",e=>{const t=e.target;if(t.matches&&t.matches("input")&&t.matches(SCAN_SEL))lastFocus=desc(t)});
 function desc(el){return el.id?"#"+el.id:el.dataset.rscan!=null?`[data-rscan="${el.dataset.rscan}"]`:el.dataset.uscan!=null?`[data-uscan="${el.dataset.uscan}"]`:null}

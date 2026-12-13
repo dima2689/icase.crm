@@ -211,12 +211,13 @@ function lineRows(r,open,cost){
   const p=(r.parts||[]).map(x=>{
     const prod=x.productId?App.byId("products",x.productId):null;
     const canTogglePrice=open&&App.can("repairWork")&&!x.returned&&(num(x.price)>0||(prod&&num(prod.price)>0));
-    return `<div class="rln ${x.returned?"off":""}"><span class="rln-k">запчасть</span><span class="rln-n">${esc(x.name)}${num(x.qty)>1?" × "+x.qty:""}<small>${x.returned?"возвращена на склад":"со склада "+esc(App.whName(x.whId))}${cost?" · закупка "+money(x.cost):""}${canTogglePrice?` · <button type="button" class="linkbtn rep-pprice" data-act="repPartPrice" data-id="${r.id}|${x.id}">${num(x.price)?"включить в работу (0 ₽)":"выставить "+money(prod.price)}</button>`:""}</small></span><b class="num">${num(x.price)?money(num(x.price)*num(x.qty)):'<span class="muted">в цене работы</span>'}</b>${open&&App.can("repairWork")&&!x.returned?`<button class="btn sm ghost" data-act="repPartBack" data-id="${r.id}|${x.id}" title="Вернуть на склад" aria-label="Вернуть запчасть на склад">↩</button>`:"<i></i>"}</div>`;
+    return `<div class="rln ${x.returned?"off":""}"><span class="rln-k">запчасть</span><span class="rln-n">${esc(x.name)}${num(x.qty)>1?" × "+x.qty:""}<small>${x.returned?"возвращена на склад "+esc(App.whName(x.whId)):"со склада "+esc(App.whName(x.whId))}${cost?" · закупка "+money(x.cost):""}${canTogglePrice?` · <button type="button" class="linkbtn rep-pprice" data-act="repPartPrice" data-id="${r.id}|${x.id}">${num(x.price)?"включить в работу (0 ₽)":"выставить "+money(prod.price)}</button>`:""}</small></span><b class="num">${num(x.price)?money(num(x.price)*num(x.qty)):'<span class="muted">в цене работы</span>'}</b>${open&&App.can("repairWork")&&!x.returned?`<button class="btn sm ghost" data-act="repPartBack" data-id="${r.id}|${x.id}" title="Вернуть на склад" aria-label="Вернуть запчасть на склад">↩</button>`:"<i></i>"}</div>`;
   });
   const RQ={ordered:["заказана","warn"],arrived:["пришла","ok"],cancelled:["заказ отменён","mute"]};
-  const q=(r.partReqs||[]).filter(x=>x.status!=="arrived"||!(r.parts||[]).some(p=>p.productId&&p.productId===x.productId)).map(x=>`<div class="rln ${x.status==="cancelled"?"off":""}"><span class="rln-k">под заказ</span><span class="rln-n">${esc(x.name)}${x.qty>1?" × "+x.qty:""}<small>заказана ${App.dt(x.at)}${x.arrivedAt?" · пришла "+App.dt(x.arrivedAt):""}${x.note?" · "+esc(x.note):""}</small></span><span class="pill ${RQ[x.status][1]}">${RQ[x.status][0]}</span>${x.status==="ordered"&&open?`<span class="rln-a"><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|arrived" title="Пришла">✓</button><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|cancelled" title="Отменить заказ">${App.ico("x","sm")}</button></span>`:"<i></i>"}</div>`);
+  const q=(r.partReqs||[]).filter(x=>x.status!=="arrived"||!(r.parts||[]).some(p=>!p.returned&&p.productId&&p.productId===x.productId)).map(x=>`<div class="rln ${x.status==="cancelled"?"off":""}"><span class="rln-k">под заказ</span><span class="rln-n">${esc(x.name)}${x.qty>1?" × "+x.qty:""}<small>заказана ${App.dt(x.at)}${x.status==="ordered"&&x.receivedQty?` · получено ${x.receivedQty} из ${x.qty}`:""}${x.arrivedAt?" · пришла "+App.dt(x.arrivedAt):""}${x.note?" · "+esc(x.note):""}</small></span><span class="pill ${RQ[x.status][1]}">${RQ[x.status][0]}</span>${x.status==="ordered"&&open?`<span class="rln-a"><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|arrived" title="Пришла">✓</button><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|cancelled" title="Отменить заказ">${App.ico("x","sm")}</button></span>`:"<i></i>"}</div>`);
   return [...w,...p,...q].join("")}
 ACT.openRepair=id=>{
+  App.ui.repPartInSvc=false;
   const draw=()=>{const r=App.byId("repairs",id);if(!r)return App.closeModal();
     const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),open=App.ACTIVE.includes(r.status),paid=App.repairPaid(r),tot=App.repairTotal(r),due=App.repDue(r);
     const canEdit=open||App.can("del"),cost=App.can("cost"),canW=App.can("repairWork"),m=App.repModel?App.repModel(r):null,ck=r.checklist||{};
@@ -296,7 +297,7 @@ ACT.openRepair=id=>{
     [rsName,rsPrice].forEach(inp=>{if(inp)inp.addEventListener("keydown",ev=>{if(ev.key==="Enter"){ev.preventDefault();const b=document.querySelector('#modal [data-act="repSvcAdd"]');if(b)b.click()}})});
     const inSvcChk=document.getElementById("rpInSvc");
     if(inSvcChk)inSvcChk.addEventListener("change",()=>{App.ui.repPartInSvc=inSvcChk.checked});
-    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,wh:()=>App.serviceWhOf(r),inStock:false,showCost:cost,onPick:p=>partAdd(r,p)});
+    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,wh:()=>App.serviceWhOf(r),inStock:false,showCost:false,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };
   App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
@@ -345,17 +346,33 @@ ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.b
   if(fields.every((e,i)=>e.value===values[i]))fields.forEach(e=>e.value="");
   await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
 ACT.repSvcDel=(arg,btn)=>run(btn,async()=>{const [id,sid]=ref(arg);await App.api.remove("repair_services",sid);await App.reload(["repairs"])});
-async function partAdd(r,p){try{
+// Keep the key for a retry if the response was lost. A confirmed next scan is a new unit.
+const pendingParts=new Map();
+async function partAdd(r,p){
   const whId=App.serviceWhOf(r);
-  if(!App.servicePart(p,whId))throw new Error("Запчасть недоступна на складе сервиса");
-  if(App.qtyIn(p,whId)<=0){
+  if(!App.servicePart(p,whId))return App.toast("Запчасть недоступна на складе сервиса");
+  const price=document.getElementById("rpInSvc")?.checked?0:num(p.price);
+  const key=[App.me.id,r.id,p.id,whId,price].join("|");
+  let op=pendingParts.get(key);
+  if(op?.busy)return;
+  if(!op&&App.qtyIn(p,whId)<=0){
     App.toast("В сервисе нет остатка. Оформите заявку на запчасть");
     ACT.rqNew(r.id,p);return;
   }
-  const inSvc=!!document.getElementById("rpInSvc")?.checked;
-  await App.api.insert("repair_parts",{repair_id:r.id,product_id:p.id,warehouse_id:whId,name:p.name,qty:1,price:inSvc?0:num(p.price),cost:num(p.cost)});
-  await App.reload(["repairs","products","movements"]);
-  App.toast(`Списано со склада «${App.whName(whId)}»: ${p.name}`)}catch(e){App.toast(e.message)}}
+  if(!op){op={id:App.uuid()};pendingParts.set(key,op)}
+  op.busy=true;
+  try{
+    await App.api.rpc("install_repair_part",{p_request:op.id,p_repair:r.id,p_product:p.id,p_wh:whId,p_price:price});
+    op.confirmed=true;
+    const ok=await App.reload(["repairs","products","movements"]);
+    App.toast(ok===false?"Запчасть списана. Обновите данные заказа":`Списано со склада «${App.whName(whId)}»: ${p.name}`);
+  }catch(e){
+    App.toast(op.confirmed?"Запчасть списана. Обновите данные заказа":e.message);
+  }finally{
+    op.busy=false;
+    if(op.confirmed)pendingParts.delete(key);
+  }
+}
 ACT.repPartPrice=(arg,btn)=>run(btn,async()=>{
   const [rid,pid]=ref(arg),r=App.byId("repairs",rid),pt=(r?.parts||[]).find(x=>String(x.id)===String(pid));if(!pt)return;
   const prod=pt.productId?App.byId("products",pt.productId):null;
@@ -364,7 +381,13 @@ ACT.repPartPrice=(arg,btn)=>run(btn,async()=>{
   await App.reload(["repairs"]);
   App.toast(nextPrice?`Запчасть выставлена клиенту: ${money(nextPrice)}`:"Запчасть включена в стоимость работы (0 ₽)");
 });
-ACT.repPartBack=(arg,btn)=>run(btn,async()=>{const [,pid]=ref(arg);await App.api.update("repair_parts",pid,{returned:true});await App.reload(["repairs","products","movements"]);App.toast("Запчасть вернулась на склад")});
+ACT.repPartBack=(arg,btn)=>run(btn,async()=>{
+  const [rid,pid]=ref(arg),pt=App.byId("repairs",rid)?.parts?.find(x=>String(x.id)===String(pid));
+  if(!pt||pt.returned)return;
+  await App.api.update("repair_parts",pid,{returned:true});
+  const ok=await App.reload(["repairs","products","movements"]);
+  App.toast(ok===false?"Возврат проведён. Обновите данные заказа":`Запчасть вернулась на склад «${App.whName(pt.whId)}»`);
+});
 
 /* ---------- оплата, выдача, отказ ---------- */
 ACT.repPayQ=v=>{const e=$("#rpAmt");if(e)e.value=String(num(v)||"")};
