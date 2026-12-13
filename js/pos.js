@@ -981,7 +981,7 @@ ACT.cashMove=dir=>{
   if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return App.toast("Смена закрыта");
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
-  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, оплата курьеру…"))}</div>
+  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, курьер"))}</div>
   <div class="qk">${(dir==="in"?["Размен","Возврат из инкассации","Внёс владелец"]:["Инкассация","Оплата курьеру","Хозяйственные расходы"]).map(x=>`<button type="button" class="chip" data-act="cmNoteQ" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
   <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
   bindShiftForm("[data-act=cashMoveOk]",dir,sh);

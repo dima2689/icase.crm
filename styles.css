@@ -4119,7 +4119,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal>.m-h>:not(h2,[data-act=close]){grid-column:1/-1;justify-self:start;max-width:100%;white-space:normal}
   #modal>.acts{position:sticky;bottom:0;margin-bottom:0;padding-block:12px calc(12px + env(safe-area-inset-bottom))}
   #modal>.acts:has(>:nth-child(3)),#modal>.m-h:has(>:nth-child(4)),
-  #modal>.m-h:has(>button:not([data-act=close])){position:static}
+  #modal>.m-h.tall-heading{position:static}
   #modal:has(.product-fields)>.acts:has(>button:only-child) button{width:100%}
   #modal .form{row-gap:17px}
   #modal .form .fld>label:not(.chk){font-size:15px}
@@ -4141,6 +4141,10 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #scrim.short-dialog #modal{scroll-padding:12px}
   #banner.sync-warning:not(:empty){display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#774300}
   #banner.sync-warning .btn{flex:none;min-height:44px;padding-inline:12px}
+}
+@media screen and (max-width:400px){
+  #modal .scan-entry:has(#niBar){display:grid;grid-template-columns:1fr 1fr}
+  #modal #niBar{grid-column:1/-1;width:100%}
 }
 @media screen and (max-height:510px){
   #modal>.m-h,#modal>.acts{position:static}

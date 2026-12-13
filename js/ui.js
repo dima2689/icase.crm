@@ -166,12 +166,25 @@ document.addEventListener("touchend",e=>{
   const end=e.changedTouches[0];
   if(end.clientY-start.clientY>90&&Math.abs(end.clientX-start.clientX)<50)App.closeModal();
 },{passive:true});
+// Let a tall heading scroll away instead of covering the fields below it.
+function fitHeading(head){
+  head.classList.toggle("tall-heading",head.offsetHeight>160);
+}
+const headingObserver=typeof ResizeObserver==="undefined"?null:new ResizeObserver(entries=>{
+  for(const {target} of entries)if(target.isConnected)fitHeading(target);
+});
+function watchHeading(modal){
+  headingObserver?.disconnect();
+  const head=modal.querySelector(":scope > .m-h");
+  if(head){fitHeading(head);headingObserver?.observe(head)}
+}
 App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=document.activeElement}={}){
   const m=$("#modal"),scrim=$("#scrim");
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
   m.scrollTop=0;
   $(".app").inert=true;document.body.classList.add("modal-open");
+  watchHeading(m);
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"],[type="file"]),select,textarea'));
   // A notes field below the checklist must not jump past the inspection steps.
@@ -182,6 +195,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
 App.closeModal = ()=>{
   if($("#modal").hasAttribute("aria-busy"))return;
   const scrim=$("#scrim"),wasOpen=!scrim.hidden;
+  headingObserver?.disconnect();
   scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
   $(".app").inert=false;document.body.classList.remove("modal-open");
   if(wasOpen)restoreModalFocus();
@@ -194,6 +208,7 @@ App.redrawModal = function(html,after){
   m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);
   Object.keys(keep).forEach(k=>{const el=document.getElementById(k);if(el&&el.dataset.live!=="1"){if(el.type==="checkbox")el.checked=keep[k];else el.value=keep[k]}});
   if(f){const el=document.getElementById(f);if(el)el.focus()}
+  watchHeading(m);
   m.scrollTop=sc;if(after)after();
 };
 App.head = (t,extra="")=>`<div class="m-h"><h2 id="modalTitle">${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
