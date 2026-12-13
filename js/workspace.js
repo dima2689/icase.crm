@@ -91,7 +91,11 @@ async function activateWorkspace(w){
 App.changeWorkspace=(w,view)=>{
   if(!App.wsAllowed(w))return;
   const target=App.WS[w];
-  if(target.nav ? !target.nav.includes(view) : view!==target.home)return;
+  if(target.nav && !target.nav.includes(view))return;
+  if(!target.nav && view!==target.home){
+    const item=App.NAV.find(n=>n[0]===view);
+    if(!item||!App.VIEWS[view]||(item[3]&&!App.can(item[3])))return;
+  }
   const url=new URL(location.href);
   url.searchParams.set("ws",w);
   url.hash=view;

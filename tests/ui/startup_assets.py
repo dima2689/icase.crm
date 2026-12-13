@@ -112,7 +112,7 @@ window.supabase={createClient(){
     auth:{getSession:async()=>{
       if(params.has("lateIdentity"))await new Promise(resolve=>window.releaseIdentity=resolve);
       return {data:{session}};
-    },onAuthStateChange(fn){authListener=fn;window.emitLogout=()=>fn("SIGNED_OUT",null)},
+    },onAuthStateChange(fn){authListener=fn;window.emitOperator=id=>fn("SIGNED_IN",{user:{id}});window.emitLogout=()=>fn("SIGNED_OUT",null)},
       signInWithPassword:async()=>{session=active;return {error:null}}},
     from:query,rpc:query,channel:()=>({on(){return this},subscribe(){}})
   };

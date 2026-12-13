@@ -2,8 +2,79 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def check_desk(page,role):
+    def fits(selector):
+        assert page.locator(selector).first.evaluate('n=>n.scrollWidth<=n.clientWidth+2'),selector
+    fits('.rd-home')
+    if role=='owner':
+        page.locator('.rd-eye').click()
+        assert page.locator('.rd-number strong').inner_text()==page.evaluate('App.money(0.10)')
+        page.locator('.rd-number').click()
+        assert page.locator('#rdResults .rd-end small').first.inner_text()==page.evaluate('App.money(0.10)')
+        page.keyboard.press('Escape')
+        page.locator('.rd-eye').click()
+    page.locator('[data-act=rdGroup][data-id=ready]').first.click()
+    page.locator('#modal [data-act=rdPreview]').first.click()
+    fits('.rd-dialog')
+    assert 'Телефон' in page.locator('.rd-dialog').inner_text()
+    page.keyboard.press('Escape')
+    assert page.locator('#modal [data-act=rdPreview]').first.is_visible()
+    page.keyboard.press('Escape')
+    page.keyboard.press('Control+k')
+    page.locator('#rdQuery').fill('9000000000')
+    page.keyboard.press('Enter')
+    page.locator('.rd-dialog [data-rd=full]').click()
+    page.locator('#rsName').fill('Черновик')
+    page.locator('[data-act=rdComments]').first.click()
+    assert not page.locator('#rdPrivacy').is_visible()
+    assert page.locator('#rdNote').evaluate('n=>n.offsetWidth>=n.form.clientWidth-2')
+    page.locator('#rdNote').fill('Не отправлено')
+    page.keyboard.press('Escape')
+    assert page.locator('#rsName').input_value()=='Черновик'
+    page.keyboard.press('Escape')
+    if role=='owner':
+        page.evaluate("""() => {
+            window.rdCalls=[];window.rdApi=App.api;window.rdReload=App.reload;
+            App.reload=async()=>true;
+            App.api={rpc:async(fn,args)=>{
+                rdCalls.push([fn,args]);
+                if(fn==='repair_private_list')return [];
+            }};
+        }""")
+        try:
+            page.evaluate("App.ACT.openRepair('repair')")
+            page.locator('[data-act=rdComments]').first.click()
+            page.locator('#rdNote').fill('Личная запись')
+            page.locator('#rdPrivate').check()
+            assert page.locator('#rdPrivacy').is_visible()
+            assert not page.locator('#rdTag').is_visible()
+            page.locator('#rdSend').click()
+            page.wait_for_function("rdCalls.some(c=>c[0]==='repair_private_add')")
+            assert not page.evaluate("rdCalls.some(c=>c[0]==='repair_update')")
+            page.locator('#rdNote').fill('Для команды')
+            page.locator('#rdPrivate').uncheck()
+            page.locator('#rdNote').press('Control+Enter')
+            page.wait_for_function("rdCalls.some(c=>c[0]==='repair_update' && c[1].p.note==='Для команды')")
+            page.locator('#rdNote').fill('Черновик после смены оператора')
+            page.locator('#rdPrivate').check()
+            page.evaluate("emitOperator('replacement')")
+            assert not page.locator('.rd-dialog').count()
+            page.evaluate("App.ACT.rdComments('repair')")
+            assert not page.locator('.rd-dialog').count()
+            page.evaluate("emitOperator(App.me.id)")
+            page.evaluate('App.closeModal()')
+        finally:
+            page.evaluate("() => {App.api=rdApi;App.reload=rdReload}")
+    page.locator('[data-act=rdSearch]').first.click()
+    page.locator('#rdQuery').fill('100101')
+    assert 'Чехол' in page.locator('#rdResults').inner_text()
+    page.keyboard.press('Escape')
+    fits('#view')
+
+
 def exercise(page, width, role):
-    page.wait_for_selector('#repQ')
+    page.wait_for_selector('.rd-home')
+    check_desk(page,role)
     assert page.evaluate("App.ws==='service' && App.ui.view==='repairs'")
     assert page.locator('[data-act=newRepair]').count()
     page.locator('[data-act=repView][data-id=board]').click()
@@ -160,6 +231,11 @@ def main():
             for role in (['owner'] if width==320 else ['owner','seller','master']):
                 page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
                 issues=exercise(page,width,role)
+                if role=='owner':
+                    page.evaluate('App.closeModal()')
+                    page.locator('.rd-tabs [data-id=home]').click()
+                    page.locator('[data-act=rdReports]').click()
+                    page.wait_for_function("App.ws==='crm' && App.ui.view==='reports'")
                 print(width,role,issues,flush=True)
                 errors.extend(issues)
                 page.close()

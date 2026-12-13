@@ -493,6 +493,7 @@ let recovering=false,signingOut=false;
 function observeSession(session){
   if(!session?.user?.id)return;
   App.sessionOperator=session.user.id;
+  if(App.me.id!==App.sessionOperator)App.clearRepairDesk?.();
   App.registerPin?.checkOperator();
 }
 async function clearRegister(){
@@ -505,7 +506,7 @@ async function clearRegister(){
 App.start = async function(){
   sb.auth.onAuthStateChange((ev,session)=>{
     if(session?.access_token)sb.realtime?.setAuth?.(session.access_token);
-    if(ev==="SIGNED_OUT"){void clearRegister();return}
+    if(ev==="SIGNED_OUT"){App.sessionOperator=null;App.clearRepairDesk?.();void clearRegister();return}
     observeSession(session);
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });

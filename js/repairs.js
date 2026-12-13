@@ -68,10 +68,10 @@ VIEWS.repairs={
     return `${repKpiHtml(base,u.repFilter)}
       <div class="cfilt rep3"><input id="repQ" type="search" placeholder="№, IMEI, клиент" value="${esc(u.repQ)}" data-filter="repQ" aria-label="Поиск ремонта">
         ${App.me.role==="seller"?"":App.sel("repMaster",[["","Все мастера"],...(App.can("repairWork")?[["__minefree","Мои и без мастера"]]:[]),...masters().map(m=>[m.id,m.fullName])],u.repMaster,'data-filter-sel="repMaster" aria-label="Мастер"')}
-        <div class="seg"><button class="${u.repView==="board"?"on":""}" data-act="repView" data-id="board">Доска</button><button class="${u.repView==="list"?"on":""}" data-act="repView" data-id="list">Список</button></div></div>
+        ${App.ws==="service"?"":`<div class="seg"><button class="${u.repView==="board"?"on":""}" data-act="repView" data-id="board">Доска</button><button class="${u.repView==="list"?"on":""}" data-act="repView" data-id="list">Список</button></div>`}</div>
       <div class="chips rchips">${FILTERS.map(([k,l])=>{const n=base.filter(r=>flt(k,r)).length;if(!n&&u.repFilter!==k&&!["active","all"].includes(k))return "";return `<button class="chip ${u.repFilter===k?"on":""} ${k==="late"&&n?"bad":""}" data-act="repFilter" data-id="${k}">${l} <b class="num">${n}</b></button>`}).join("")}</div>
       ${board?`<div class="rboard">${cols.map(([s,l])=>{const rs=list.filter(r=>r.status===s);return `<div class="rcol ${rs.length?"has-items":"is-empty"}"><div class="rcol-h"><span>${esc(l)}</span><b class="num">${rs.length}</b></div>${rs.map(card).join("")||'<div class="rcol-e">Пусто</div>'}</div>`}).join("")}</div>`
-        :`<div class="rlist">${list.map(card).join("")||'<section class="card"><div class="empty">Ремонтов по выбранному фильтру нет. Нажмите «+ Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
+        :`<div class="rlist">${list.length&&App.ws==="service"?App.repairDeskRows(list):list.map(card).join("")||'<section class="card"><div class="empty">Ремонтов по выбранному фильтру нет. Нажмите «+ Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
   }
 };
 ACT.repFilter=k=>{App.ui.repFilter=k;if(k!=="active")App.ui.repView="list";if(App.ui.view!=="repairs")location.hash="repairs";else App.render()};
@@ -227,7 +227,8 @@ ACT.openRepair=id=>{
       const initial=field.tagName==="SELECT"?[...field.options].find(o=>o.defaultSelected)?.value:field.defaultValue;
       if(field.value===(initial??""))field.dataset.live="1";
     }
-    App.redrawModal(App.head(`${esc(r.num)} · ${esc(r.device)}`,App.statusPill(r.status)+(r.warrantyOf?' <span class="pill info">гарантийный</span>':""))+`
+    App.redrawModal(App.head(App.ws==="service"?"Заказ "+esc(r.num):`${esc(r.num)} · ${esc(r.device)}`,App.statusPill(r.status)+(r.warrantyOf?' <span class="pill info">гарантийный</span>':""))+`
+      ${App.ws==="service"?App.repairDeskHeader(r):""}
       ${flowHtml(r)}${App.isLate(r)&&canEdit?`<div class="rnext bad"><p>Срок ${App.dt(r.dueDate)} прошёл. Перенесите срок — CRM подготовит сообщение клиенту с новой датой.</p><div class="rnext-b">${[[1,"+1 день"],[3,"+3 дня"],[7,"+7 дней"]].map(([n,l])=>nb(r.id+"|"+n,"repShift",l,"sm")).join("")}</div></div>`:""}${nextHtml(r)}
       <div class="rgrid">
         <div class="rmain">
@@ -256,7 +257,7 @@ ACT.openRepair=id=>{
             ${c.phone?`<p class="num"><a href="tel:+7${App.phoneKey(c.phone)}">${esc(ph)}</a></p>`:""}
             <div class="row-f wrap">${nb(r.id,"repMsg","Написать клиенту","sm")}${["new","diag","approve"].includes(r.status)?nb(r.id,"repLink","Ссылка на согласование","sm"):""}</div>
           </section>
-          <section class="rblk"><h3>Оплата</h3>
+          <section class="rblk ${App.ws==="service"?"rd-payment":""}"><h3>Оплата</h3>
             <div class="rpay num"><div><span>Сумма</span><b>${money(tot)}</b></div><div><span>Оплачено</span><b>${money(paid)}</b></div><div><span>${open?"К оплате":"Остаток"}</span><b class="${due>0&&open?"badc":"okc"}">${money(open?due:0)}</b></div></div>
             ${open?`<div class="row-f wrap" style="margin-top:8px">${nb(r.id,"repPay","Принять предоплату","sm")}${r.status==="ready"?nb(r.id,"repIssue","Выдать и рассчитать","sm pri"):""}</div>`:""}
           </section>
