@@ -4194,18 +4194,18 @@ body.modal-open #toast:has(.rd-alert){display:none}
    keep their own control sizes. */
 @media screen{
   #main:has(>#view:not([data-view=pos])) {
-    --target:36px;--control:40px;--field-type:15px;--label-type:14px;
-    --section-gap:18px;scroll-padding-block:16px 84px;
+    --target:34px;--control:38px;--field-type:15px;--label-type:14px;
+    --section-gap:14px;--card-padding:13px;scroll-padding-block:16px 84px;
   }
-  #main:has(>#view:not([data-view=pos]))>.top{gap:10px!important;padding-bottom:14px}
+  #main:has(>#view:not([data-view=pos]))>.top{gap:8px!important;padding-bottom:9px;margin-bottom:12px;min-height:48px}
   #main>.top>.helpbtn{height:40px;min-width:40px}
   #main>.top>#top-acts:empty{display:none!important}
   #main:has(>#view:not([data-view=pos]))>.top .btn,
   #view:not([data-view=pos]) :is(.btn,.chip,.tab,.seg button,.wl,.hnav nav button){
     min-height:var(--target);font-size:14px;line-height:1.35;
   }
-  #view:not([data-view=pos]) .form{gap:18px 20px}
-  #view:not([data-view=pos]) .fld{gap:7px;min-width:0}
+  #view:not([data-view=pos]) .form{gap:var(--section-gap) 16px}
+  #view:not([data-view=pos]) .fld{gap:5px;min-width:0}
   #view:not([data-view=pos]) .fld>label:not(.chk),#modal :is(.rblk,.radd) .fld>label:not(.chk){
     font-size:var(--label-type,14px);line-height:1.4;color:#33435a;font-weight:500
   }
@@ -4217,24 +4217,42 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view:not([data-view=pos]) :is(input,textarea,select):focus-visible,.rd-notes :is(select,textarea):focus-visible{
     border-color:#245de4;outline:none;box-shadow:0 0 0 3px #245de422
   }
-  #view:not([data-view=pos]) .form :is(input:not([type=checkbox],[type=radio]),select,textarea){padding-block:9px}
+  #view:not([data-view=pos]) .form :is(input:not([type=checkbox],[type=radio]),select,textarea){padding-block:7px}
   #view:not([data-view=pos]) .tabs{gap:6px;scroll-padding-inline:8px}
-  #view:not([data-view=pos]) .tab{min-height:44px;padding:10px 13px}
+  #view:not([data-view=pos]) .tab{min-height:var(--control);padding:7px 11px}
+  #view:not([data-view=pos]) .tiles{gap:10px}
+  #view:not([data-view=pos]) .tiles .tile{padding:11px 13px;gap:2px}
+  #view:not([data-view=pos]) .card-h{gap:8px;margin-bottom:8px}
+  #view:not([data-view=pos]) .rcv-step-card{gap:10px}
+  #view:not([data-view=pos]) .tk-card{padding:10px;gap:8px}
   #view .tile>span,#view .tiles .tile>small{line-height:1.4}
   #view .tiles .tile>small{font-size:13px;margin-top:4px;overflow-wrap:anywhere}
   #view .tile>span{font-size:14px}
   #view .chips{gap:7px}
   #view:not([data-view=pos]) .chip{padding:7px 11px}
-  #view .tbl-wrap :is(td,th){line-height:1.45;padding-block:11px}
+  #view:not([data-view=pos]) .tbl-wrap :is(td,th){line-height:1.4;padding-block:8px}
   #view .tbl-wrap th{font-size:13px}
   #view .tbl-wrap td{font-size:14px}
-  #view .hnav nav button{line-height:1.4;padding:9px 12px}
+  #view .hnav nav button{line-height:1.4;padding:7px 10px}
   #view .hbody{line-height:1.6}
-  #view .rd-toolbar{margin-bottom:0}
+  /* The surrounding view already spaces adjacent filter rows. */
+  #view>.rchips,#view>.repbar,#view>.stock-tools-card{margin-block:0}
+  #view .rd-toolbar{margin-bottom:0;gap:7px}
+  #view .rd-toolbar .rd-search{padding-block:7px}
+  #view .rd-tabs{padding:3px}
+  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side,.rboard){gap:11px}
+  #view .rd-home .rd-card{padding:14px}
+  #view .rd-revenue{gap:7px}
+  #view .rd-card header{margin-bottom:7px}
+  #view .rd-card .rd-fin button{gap:6px;padding-block:9px}
+  #view .rd-trend{padding-block:12px}
+  #view .rd-card :is(.rd-person,.rd-row){padding-block:9px}
+  #view .service-part{padding-block:10px}
+  #view .rd-number strong,#view .rd-count strong{margin-top:4px}
   #view .rd-tabs button,#view .rd-search{min-height:var(--control);font-size:14px}
   #view .rd-home :is(.rd-bar,.rd-chip){min-height:var(--target);font-size:14px}
   #view .rd-card .rd-short button{font-size:13px}
-  #view .rd-record{font-size:14px;line-height:1.45;padding-block:16px}
+  #view .rd-record{font-size:14px;line-height:1.4;padding-block:11px}
   #view :is(.rd-record,.rd-home) small{font-size:13px;line-height:1.45;margin-top:3px}
   #view .rd-labels{font-size:13px}
   #view .rd-open small{display:flex;justify-content:center;gap:2px 12px;flex-wrap:wrap}
@@ -4242,8 +4260,20 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view .rd-home .rd-eye{width:44px;min-height:44px;display:grid;place-items:center}
   #view .rd-number{max-width:100%;overflow-wrap:anywhere}
   #view .rd-number>span{padding-right:42px}
+  /* Modal windows sit outside #main. Keep the register and print layouts independent. */
+  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:14px;gap:var(--dialog-gap)}
+  html:has(#view:not([data-view=pos])) #modal .form{gap:var(--dialog-gap) 16px}
+  html:has(#view:not([data-view=pos])) #modal .fld{gap:5px}
+  html:has(#view:not([data-view=pos])) #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){
+    min-height:44px;padding-block:8px
+  }
+  html:has(#view:not([data-view=pos])) #modal .product-section{padding-top:13px;margin-top:3px}
+  #modal :is(.rgrid,.rin){gap:var(--dialog-gap,16px)}
+  #modal :is(.rmain,.rside){gap:10px}
+  #modal .rblk{gap:7px;padding-block:10px}
+  #modal .rsec{padding-block:11px}
   #modal :is(#rCust,#rInModel,#rPrev):empty{display:none}
-  #modal .rsec h3{font-size:16px;line-height:1.4;flex-wrap:wrap;margin-bottom:16px;gap:7px 10px}
+  #modal .rsec h3{font-size:16px;line-height:1.4;flex-wrap:wrap;margin-bottom:10px;gap:4px 10px}
   #modal .rsec h3 small,#modal .rsec label small{font-size:13px;line-height:1.45}
   #modal :is(.rin,.rgrid,.racts,.rd-identity) :is(button,.btn,select,input:not([type=checkbox],[type=radio],[type=file])){
     min-height:36px;font-size:14px;line-height:1.4
@@ -4251,7 +4281,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal :is(.rin,.rgrid) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){min-height:44px;font-size:16px}
   #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) 136px auto;gap:12px;align-items:end}
   #modal .radd .addrow .btn{min-height:44px}
-  #modal .rblk h3{font-size:15px;margin-bottom:10px;font-weight:600}
+  #modal .rblk h3{font-size:15px;margin-bottom:6px;font-weight:600}
   #modal .rgrid .rpay{grid-template-columns:1fr;gap:0}
   #modal .rgrid .rpay>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 0;background:none}
   #modal .rpay span{font-size:14px;flex-shrink:0}
@@ -4273,37 +4303,49 @@ body.modal-open #toast:has(.rd-alert){display:none}
   .rd-dialog .rd-pair small{font-size:13px;margin-bottom:4px}
 }
 
+@media screen and (min-width:761px){
+  html:has(#view:not([data-view=pos])) #modal>.m-h{padding-block:12px 9px}
+  html:has(#view:not([data-view=pos])) #modal>.acts{padding-block:9px 12px}
+  #main:has(>#view:not([data-view=pos])){padding-block:16px!important}
+}
 @media screen and (max-width:960px){
   #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) minmax(118px,38%)}
   #modal .radd .addrow .btn{grid-column:1/-1}
 }
 @media screen and (max-width:760px){
   #main:has(>#view:not([data-view=pos])){
-    --target:44px;--control:46px;--field-type:16px;--label-type:15px;
-    padding-inline:clamp(12px,4vw,20px);padding-bottom:calc(94px + env(safe-area-inset-bottom))
+    --target:44px;--control:44px;--field-type:16px;--label-type:14px;
+    --section-gap:12px;--card-padding:12px;
+    padding-inline:clamp(10px,3vw,16px);padding-bottom:calc(86px + env(safe-area-inset-bottom))
   }
-  #main:has(>#view:not([data-view=pos]))>.top{gap:10px 8px!important;margin-bottom:15px!important;padding-bottom:12px}
-  #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:20px}
+  #main:has(>#view:not([data-view=pos]))>.top{gap:6px 8px!important;margin-bottom:10px!important;padding-bottom:7px}
+  #main:has(>#view:not([data-view=pos]))>.top h1{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:19px}
   #main:has(>#view:not([data-view=pos]))>.top>:is(.menu-btn,.helpbtn,#rdBell){width:44px;height:44px;flex:none;padding:0;justify-content:center}
   #main:has(>#view:not([data-view=pos]))>.top>:is(.search,#top-acts){flex:1 0 100%;width:100%;min-width:0}
   #main:has(>#view:not([data-view=pos])) #top-acts>.btn{flex:1 1 auto;padding:10px;white-space:normal;overflow-wrap:anywhere}
   #main:has(>#view:not([data-view=pos])) #top-acts .ma-pop .btn{white-space:normal}
   #main:has(>#view:not([data-view=pos])) #gsearch{padding-inline:12px}
-  #view .tiles .tile{padding:12px;min-width:0;overflow-wrap:anywhere}
-  #view .tiles .tile>b:not(.mid){font-size:clamp(18px,5.4vw,22px)}
+  #view:not([data-view=pos]) .tiles .tile{padding:9px 10px;gap:1px;min-width:0;overflow-wrap:anywhere}
+  #view .tiles .tile>b:not(.mid){font-size:clamp(17px,5vw,21px)}
   #view .tiles:is(.rep-kpi,.pz-kpi){grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:0}
-  #view .repbar{margin-bottom:0}
   #view .tiles:is(.rep-kpi,.pz-kpi) .tile>small{font-size:12px}
-  #view .rd-home,#view .rd-panels{gap:15px}
+  #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side){gap:10px}
+  #view .rd-home .rd-card{padding:10px}
+  #view .rd-home .rd-card header{margin-bottom:5px}
+  #view .rd-home .rd-number strong{font-size:25px}
+  #view .rd-home .rd-open small{margin-top:0}
+  #view .rd-card :is(.rd-person,.rd-row){min-height:44px}
+  #view:not([data-view=pos]) .tbl-wrap :is(td,th){padding-block:9px}
+  #view:not([data-view=pos]) .tiles{gap:8px}
   #view .rd-toolbar .rd-tabs button{font-size:14px}
   #view .rd-toolbar .rd-search{font-size:15px}
-  #view .rd-fast{gap:9px}
+  #view .rd-fast{gap:7px}
   #view .rd-fast .rd-chip{display:flex;gap:6px;justify-content:space-between;align-items:center;line-height:1.35;min-width:0}
   #view .rd-fast .rd-chip b{margin:0}
   #view .rd-home .rd-hero{grid-template-columns:repeat(2,minmax(0,1fr))}
   #view .rd-card header{flex-wrap:wrap;gap:6px}
   #view .rd-card header button{min-height:44px}
-  #view .rd-record{grid-template-columns:minmax(0,1fr) auto;gap:12px 8px;padding:14px}
+  #view .rd-record{grid-template-columns:minmax(0,1fr) auto;gap:7px 8px;padding:11px 12px}
   #view .rd-record>span:first-child{grid-area:1/1}
   #view .rd-record>span:nth-child(4){grid-area:1/2;max-width:135px}
   #view .rd-record>.rd-line{grid-area:2/1/3/3}
@@ -4316,13 +4358,17 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view .rboard>.rcol.is-empty{min-width:146px}
   #view .rboard .rcol-h>span{white-space:normal;overflow-wrap:anywhere}
   #view .hnav nav{gap:8px}
-  #view .form{row-gap:17px}
   #view .form .fld .chk{min-height:44px;white-space:normal;line-height:1.4}
   #view:not([data-view=pos]) summary:not(.btn){min-height:44px;line-height:1.45;padding-block:11px}
   #modal :is(.rin,.rgrid,.racts,.rd-identity) :is(button,.btn,select,input:not([type=checkbox],[type=radio],[type=file])){
     min-height:44px;height:auto;white-space:normal
   }
   #modal :is(.rin,.rgrid,.racts) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){font-size:16px}
+  html:has(#view:not([data-view=pos])) #modal{--dialog-gap:12px}
+  html:has(#view:not([data-view=pos])) #modal>.m-h{padding-block:calc(6px + env(safe-area-inset-top)) 6px}
+  html:has(#view:not([data-view=pos])) #modal>.acts{padding-block:8px calc(8px + env(safe-area-inset-bottom))}
+  html:has(#view:not([data-view=pos])) #modal .form .fld>label:not(.chk){font-size:14px}
+  #modal .rsec{padding-block:9px}
   #modal .rsec h3 small{flex-basis:100%}
   #modal .rsec label small{display:block;margin-top:4px}
   #modal .rgrid .rd-payment .btn{width:100%}
@@ -4368,8 +4414,13 @@ body.modal-open #toast:has(.rd-alert){display:none}
 @media screen and (max-width:760px){
   #view .wh-nav-strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
   #view .wh-nav-pill{flex:none;font-size:14px}
-  #view .seg.stock-mode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  #view .seg.stock-mode button{white-space:normal;line-height:1.4}
+  #view .stock-tools-card,#view .tk-tools-card,#view .tk-quick-card{padding:10px}
+  #view .stock-qchips{gap:5px}
+  #view:not([data-view=pos]) .stock-qchips .chip{padding-inline:8px;font-size:13px}
+  #view .stock-wh-mob{min-height:44px!important;font-size:16px!important}
+  #view .seg.stock-mode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  #view .seg.stock-mode:has(>button:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+  #view .seg.stock-mode button{white-space:normal;line-height:1.35;padding:4px 3px;font-size:13px;overflow-wrap:anywhere}
   #view .tk-tools-top .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   #view .tk-tools-top .seg button{min-width:0;white-space:normal;padding:5px 3px;font-size:13px}
   #view .tk-left-col{flex-basis:44px}
@@ -4388,6 +4439,16 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal:has(.rgrid)>.m-h:has(>.pill:only-of-type)>.pill{flex-shrink:0;max-width:38%}
 }
 
+@media screen and (min-width:390px) and (max-width:760px){
+  #view .stock-toolbar .seg.stock-mode:has(>button:nth-child(4)){
+    grid-template-columns:0.9fr 1.15fr 0.9fr 1.1fr
+  }
+  html[data-ws=service] #view .rep3:has(#repMaster){
+    grid-template-columns:minmax(0,1fr) minmax(150px,43%);gap:8px
+  }
+  html[data-ws=service] #view .rep3:has(#repMaster)>#repQ{grid-column:auto}
+  html[data-ws=service] #view .rep3>#repMaster{min-width:0;width:100%}
+}
 @media screen and (max-width:370px){
   #view .salesf>select{flex-basis:100%}
   #view .market-search,#view .tk-quick-v56{grid-template-columns:minmax(0,1fr)}

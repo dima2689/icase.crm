@@ -16,6 +16,7 @@ CHECK = """label=>{
   const issues=[], mobile=innerWidth<=760;
   const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
   const view=document.querySelector('#view');
+  if(parseFloat(getComputedStyle(view).rowGap)>14)report(view,'section spacing');
   if(view.scrollWidth>view.clientWidth+2)report(view,'width');
   for(const el of document.querySelectorAll('#main .top .btn,#rdBell,#gsearch,#view :is(.tab,.chip,.rd-tabs button,.rd-search,.rd-chip,.form input,.form select,.form textarea)')){
     const rect=el.getBoundingClientRect();
@@ -73,6 +74,7 @@ def repair(page, width):
       App.ACT.repView('list');
     }""")
     page.wait_for_selector('.rd-record')
+    assert page.locator('.rd-record').first.evaluate('e=>parseFloat(getComputedStyle(e).paddingTop)<=12')
     assert page.locator('.rd-record').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     if width<=760:
         assert page.locator('.rep-kpi').bounding_box()['height']<320
@@ -81,6 +83,8 @@ def repair(page, width):
     page.evaluate("App.ACT.repView('home')")
     assert '1заказ' == ''.join(page.locator('.rd-ring').inner_text().split())
     page.evaluate("App.ACT.newRepair()")
+    for group in ['#modal .rin','#modal .rsec .form']:
+        assert page.locator(group).first.evaluate('e=>parseFloat(getComputedStyle(e).rowGap)<=14'),group
     for sel in ['#rImei','#rDevice','#rProblem','[data-act=repQk]']:
         assert page.locator(sel).first.bounding_box()['height']>=(44 if width<=760 else 32),sel
     for selector in ['#rDevice','#rImei','#rLook','#rEst']:
@@ -139,6 +143,12 @@ if __name__=='__main__':
                         for selector in selectors:
                             assert p.locator(selector).evaluate(TEXT),selector
                     p.evaluate("App.closeModal()")
+                    # Checkout is also reachable without leaving the CRM workspace.
+                    p.evaluate("history.replaceState(null,'','#pos');App.route()")
+                    p.wait_for_selector('#view[data-view=pos] #posQ')
+                    p.evaluate('App.ACT.closeShift()')
+                    p.wait_for_selector('#modal #csCash')
+                    assert not p.locator('#modal').evaluate("el=>getComputedStyle(el).getPropertyValue('--dialog-gap')")
                 else:
                     p.evaluate("history.replaceState(null,'','#repairs');App.route()")
                     repair(p,width)
