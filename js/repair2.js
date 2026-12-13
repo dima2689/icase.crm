@@ -191,7 +191,7 @@ App.repWorkload=()=>{if(!["owner","manager"].includes(App.me.role))return "";con
 ACT.repMasterPick=id=>{App.ui.repMaster=App.ui.repMaster===id?"":id;App.render()};
 let mineInit=false;
 const rv=VIEWS.repairs;if(rv){const r0=rv.render.bind(rv);rv.render=function(){
-  if(!mineInit){mineInit=true;if(App.me.role==="master")App.ui.repMaster="__minefree"}
+  if(!mineInit){mineInit=true;if(App.me.role==="master"&&App.ws!=="service")App.ui.repMaster="__minefree"}
   const mine=App.can("repairWork");const n=S.repairs.filter(r=>r.masterId===App.me.id&&App.ACTIVE.includes(r.status)).length;const free=S.repairs.filter(r=>!r.masterId&&App.ACTIVE.includes(r.status)&&(!App.point()||r.pointId===App.point().id)).length;
   const bar=mine||App.repWorkload()?`<div class="repbar">${mine?`<button type="button" class="wl ${App.ui.repMaster===App.me.id||App.ui.repMaster==="__minefree"?"on":""}" data-act="repMine"><b class="wl-f">Мои ремонты</b><b class="wl-s">Мои</b><span>${n?n+" в работе":"нет активных"}${free?" · "+free+" без мастера":""}</span><i class="wl-n num">${n+free}</i></button>`:""}${App.repWorkload()}</div>`:"";
   return bar+r0()}}

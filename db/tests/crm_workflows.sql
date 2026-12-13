@@ -292,3 +292,43 @@ begin
   end;
 end $$;
 rollback;
+
+-- Private comments never enter the shared order timeline.
+begin;
+insert into auth.users(id) select ('ca780000-0000-4000-8000-00000000000'||i)::uuid from generate_series(1,4) i;
+insert into points(id,name) values('ca780000-0000-4000-8000-000000000010','Service QA');
+insert into staff(id,full_name,role,point_id)
+ select ('ca780000-0000-4000-8000-00000000000'||i)::uuid,'QA '||i,
+ (array['owner','master','manager','seller'])[i]::staff_role,'ca780000-0000-4000-8000-000000000010'
+ from generate_series(1,4) i;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ca780000-0000-4000-8000-000000000001',true);
+do $$
+declare cid uuid; rid uuid; req uuid:=gen_random_uuid(); i int;
+begin
+  insert into customers(name,phone) values ('QA','9900000078') returning id into cid;
+  rid:=repair_create(jsonb_build_object('point_id','ca780000-0000-4000-8000-000000000010','customer_id',cid,'device','Ноутбук','problem','Диагностика'));
+  perform set_config('request.jwt.claim.sub','ca780000-0000-4000-8000-000000000002',true);
+  perform repair_private_add(rid,req,'Личная запись');
+  perform repair_private_add(rid,req,'Личная запись');
+  assert (select count(*)=1 from repair_private_list(rid) where body='Личная запись');
+  assert not exists(select from repair_history where repair_id=rid and note like '%Личная запись%');
+  for i in 1..4 loop
+    perform set_config('request.jwt.claim.sub','ca780000-0000-4000-8000-00000000000'||i,true);
+    assert (select count(*) from repair_private_list(rid))=case when i in (1,2) then 1 else 0 end;
+    begin
+      perform 1 from repair_private_comments;
+      raise exception 'Raw private table accessible';
+    exception when insufficient_privilege then null; end;
+  end loop;
+  perform repair_cancel(rid,'QA',0,'cash');
+  for i in 2..4 by 2 loop
+    perform set_config('request.jwt.claim.sub','ca780000-0000-4000-8000-00000000000'||i,true);
+    if i=2 then perform repair_private_add(rid,req,'Личная запись'); end if;
+    begin
+      perform repair_private_add(rid,gen_random_uuid(),'Закрытый заказ');
+      raise exception 'Private write on closed order';
+    exception when insufficient_privilege then null; end;
+  end loop;
+end $$;
+rollback;
