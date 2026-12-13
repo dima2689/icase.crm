@@ -9,7 +9,7 @@ const nm=e=>(e.id?'#'+e.id:e.tagName.toLowerCase()+(e.className&&typeof e.classN
 const scrollX=e=>{for(let p=e.parentElement;p&&p!==document.body;p=p.parentElement){const o=getComputedStyle(p).overflowX;if(o==='auto'||o==='scroll'||o==='hidden'||o==='clip')return p}return null};
 const pinned=e=>{for(let p=e;p&&p!==document.body;p=p.parentElement){const ps=getComputedStyle(p).position;if(ps==='sticky'||ps==='fixed')return p}return null};
 if(document.documentElement.scrollWidth>W+1)out.push('page-hscroll '+document.documentElement.scrollWidth);
-const all=[...root.querySelectorAll('*')].filter(e=>!e.closest('#rail,.tabbar,.camscrim')&&!['SCRIPT','STYLE','OPTION','svg','path','SVG','BR'].includes(e.tagName)&&!e.closest('svg'));
+const all=[...root.querySelectorAll('*')].filter(e=>!e.closest('#rail,.camscrim')&&!['SCRIPT','STYLE','OPTION','svg','path','SVG','BR'].includes(e.tagName)&&!e.closest('svg'));
 const V=all.filter(vis);
 // 1 вылезает за экран
 for(const e of V){const r=e.getBoundingClientRect();if((r.right>W+1||r.left<-1)&&!scrollX(e)&&!e.closest('.camscrim'))out.push('offscreen '+nm(e)+' '+Math.round(r.left)+'..'+Math.round(r.right))}

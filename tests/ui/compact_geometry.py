@@ -98,6 +98,24 @@ CHECK = """async ws=>{
 
 def exercise(page, ws):
     page.wait_for_selector({'pos':'#posQ','crm':'#view .tile','service':'.rd-home'}[ws])
+    viewport=page.viewport_size
+    width=viewport['width']
+    assert page.locator('#tabbar,.tabbar').count()==0,(width,ws,'bottom menu')
+    if width<=760:
+        assert page.locator('#main').evaluate('e=>parseFloat(getComputedStyle(e).paddingBottom)<=16'),(width,ws,'reserved space')
+        page.locator('.top .menu-btn').click(timeout=4000)
+        if width==390:
+            page.set_viewport_size({'width':640,'height':360})
+            assert page.locator('#navlist').evaluate('e=>e.clientHeight>=120'),(ws,'landscape menu')
+            last=page.locator('#navlist a').last
+            last.scroll_into_view_if_needed()
+            assert last.evaluate('e=>e.getBoundingClientRect().bottom<=innerHeight'),ws
+            page.set_viewport_size(viewport)
+        page.evaluate("()=>{Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:true})}")
+        page.locator('#rail.open [data-act=camScan]').click(timeout=4000)
+        page.locator('.camscrim [data-cam=close]').click(timeout=4000)
+        assert page.evaluate('!document.querySelector("#rail.open,.camscrim") && document.activeElement.matches(".menu-btn")'),(width,ws,'scanner')
+        page.evaluate("delete navigator.mediaDevices")
     page.evaluate("""()=>{
       const s=App.S;
       s.products[0].price=1234567.89;

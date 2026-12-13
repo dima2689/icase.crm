@@ -7,14 +7,12 @@ const {S,$,esc,ACT}=App;
 const WS={
   service:{title:"Ремонт",home:"repairs",need:"repair",
     nav:["repairs","stock","clients","tasks","print"],
-    tabs:[["repairs","Ремонт"],["stock","Запчасти"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","log","staffreq","docs","evotor","deals","siteorders","bonusops","lostdemand"]},
   pos:{title:"Касса",home:"pos",need:"sale",
     nav:["pos","repairs","preorders","receive","sales","orders","stock","market","pricing","clients","tasks","print"],
-    tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["clients","Клиенты"],["__more","Ещё"]],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
   crm:{title:"CRM",home:"dashboard",need:null,nav:null,
-    tabs:[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Ещё"]],skip:[]}
+    skip:[]}
 };
 const catalogNav=["stock","pricing","market","receive","docs","suppliers","print","tasks","help"];
 const workspaces={
@@ -23,7 +21,6 @@ const workspaces={
   inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
   crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","pos","repairs","sales","orders","preorders","stock","pricing","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],skip:[]}
 };
-const mobileTabs=[["pos","Касса"],["repairs","Ремонт"],["__scan","Скан"],["tasks","Задачи"],["__more","Меню"]];
 const params=()=>new URLSearchParams(location.search);
 App.posWorkspaceRequested=(includeDefault=false)=>{
   const ws=params().get("ws");
@@ -74,7 +71,6 @@ App.pickWs=function(preferred,{switching=false}={}){
 App.wsSkip=c=>skipped.includes(c);
 App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
 App.wsHas=v=>!App.WS[App.ws]?.nav||App.WS[App.ws].nav.includes(v);
-App.wsTabs=()=>App.restoredPos?[["pos","Касса"],["__scan","Скан"]]:App.workflowPilot()?mobileTabs:App.WS[App.ws].tabs;
 App.workspaceFor=view=>{
   const nav=App.NAV.find(n=>n[0]===view);
   if(!nav||!App.VIEWS[view]||(nav[3]&&!App.can(nav[3])))return null;
