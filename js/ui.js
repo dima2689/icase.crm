@@ -3,7 +3,26 @@
 (function(){
 const {S,$,esc,num,money}=App;
 
-App.toast = t=>{const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(App.toast.t);App.toast.t=setTimeout(()=>el.hidden=true,3500)};
+// Keep register messages in the layout and modal feedback outside the inert app.
+function placeToast(){
+  const el=$("#toast");
+  if(!el||el.hidden)return;
+  const view=$("#view");
+  if(view?.querySelector(".till") && $("#scrim").hidden){
+    if(el.nextElementSibling!==view)view.before(el);
+  }else if(el.parentElement!==document.body)document.body.append(el);
+}
+App.toast = t=>{
+  const el=$("#toast");
+  el.textContent=t;
+  el.hidden=false;
+  placeToast();
+  clearTimeout(App.toast.t);
+  App.toast.t=setTimeout(()=>{
+    el.hidden=true;
+    if(el.parentElement!==document.body)document.body.append(el);
+  },3500);
+};
 App.banner = (t,cls)=>{const b=$("#banner");b.textContent=t||"";b.className="banner"+(cls?" "+cls:"")};
 
 /* ---------- навигация ---------- */
@@ -101,6 +120,7 @@ App.render = function(){
   const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
   viewEl.innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
+  placeToast();
   if(App.stackTables)App.stackTables(viewEl);
   if(App.noBreakPhones)App.noBreakPhones(viewEl);
   if(ctreeSc){const nc=$("#view .ctree");if(nc)nc.scrollTop=ctreeSc}
@@ -184,6 +204,7 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
   m.scrollTop=0;
   $(".app").inert=true;document.body.classList.add("modal-open");
+  placeToast();
   watchHeading(m);
   const stops=modalStops(m);
   const firstField=!refresh&&stops.find(el=>el.matches('input:not([type="checkbox"],[type="file"]),select,textarea'));
@@ -198,7 +219,7 @@ App.closeModal = ()=>{
   headingObserver?.disconnect();
   scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
   $(".app").inert=false;document.body.classList.remove("modal-open");
-  if(wasOpen)restoreModalFocus();
+  if(wasOpen){placeToast();restoreModalFocus()}
 };
 /* перерисовка окна без потери введённых значений */
 App.redrawModal = function(html,after){

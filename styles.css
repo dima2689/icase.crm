@@ -3714,10 +3714,19 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-expand svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none}
 .till,.t-dialog,.t-menu{color:var(--ink);font-variant-numeric:tabular-nums}
 .till{display:grid;grid-template-columns:minmax(320px,1.15fr) minmax(350px,1fr);min-height:0;flex:1;gap:12px;font-size:13px}
-.till>section{display:flex;min-height:0;flex-direction:column;min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 3px rgba(15,23,42,.05)}
+.till>section{display:flex;min-height:0;flex-direction:column;min-width:0;overflow:hidden auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 3px rgba(15,23,42,.05)}
 .till #pos-panel-pay>.hint{margin:10px 14px}
 .till .clist .cline{flex-shrink:0}
 .till .t-filter,.till .t-status,.till .pos-search,.till .t-bar{flex-shrink:0}
+/* A long notification must not collapse the register when the keyboard is open. */
+.app #main:has(.till):has(>#toast:not([hidden])){overflow-y:auto}
+#main>#toast:not([hidden])~#view:has(.till){flex:1 0 180px}
+#main>#toast:not([hidden])~#view .till{min-height:144px}
+#main:has(.till)>#toast{
+  position:static;transform:none!important;flex:none;align-self:center;
+  width:fit-content;max-width:100%;margin-bottom:6px;padding:6px 12px;
+  font-size:13px;line-height:1.35;overflow-wrap:anywhere;text-align:center
+}
 @media(max-width:760px){
   .app #main:has(.till){padding:calc(6px + env(safe-area-inset-top)) 10px calc(76px + env(safe-area-inset-bottom))!important}
   #main:has(.till)>.top{margin:0 0 8px!important;padding:0;gap:6px!important}
@@ -3741,14 +3750,28 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .till .pos-search{padding:0;border:0;box-shadow:none;background:transparent;display:flex;margin:8px 12px 3px;position:relative;z-index:2}
 .till .pos-search-field{position:relative;width:100%;flex:1}
 .till #posQ{height:44px;font-weight:400;font-size:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding-left:40px}
-.till #posPick{max-height:min(50dvh,450px);left:0;right:0}
+/* Search replaces the catalog in its own scroll area, leaving the receipt reachable. */
+.till .pos-search:has(#posPick:not([hidden])){flex:1 0 164px;min-height:0;align-items:stretch}
+.till .pos-search:has(#posPick:not([hidden])) .pos-search-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.till .pos-search-field>svg{top:22px}
+.till #posQ{flex:none}
+.till #posPick{position:static;min-width:0;min-height:0;max-height:none;box-shadow:none}
+.till .pos-search:has(#posPick:not([hidden]))~:is(.t-results,.t-path,.t-pages){display:none}
+#posPick :is(button,.pick-result){white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap;gap:4px 10px}
+#posPick :is(button,.pick-result)>span{flex:1 1 165px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#posPick :is(button,.pick-result)>b{margin-left:auto}
+#posPick small{white-space:normal;font-size:12px}
+@media(max-width:420px){
+  #posPick :is(button,.pick-result)>span{flex-basis:100%}
+}
 .t-filter{padding:3px 12px 5px;border-bottom:1px solid var(--line);justify-content:space-between}
 .t-filter button:nth-child(5){margin-left:auto}
 .t-path{padding:4px 10px;border-bottom:1px solid var(--line)}
-.t-results,.till .clist{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.t-results,.till .clist{flex:1;min-height:104px;overflow:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
 .t-results{padding:0 12px 12px}
 .till .t-folder,.t-item,.till .clist .cline{width:100%;border-bottom:1px solid var(--line)}
 .till .t-folder{min-height:46px;padding:6px 10px}
+.t-folder b,.t-path strong{min-width:0;overflow-wrap:anywhere}
 .t-folder svg:first-child{color:var(--pri)}
 .t-folder svg:last-child,.t-row svg:last-child{margin-left:auto;width:16px;opacity:.6}
 .t-item{position:relative}
@@ -3769,10 +3792,10 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .t-grid .t-folder{flex-direction:column;justify-content:space-between;background:var(--pri-soft)}
 .t-grid .t-folder svg:last-child,.t-grid .t-badge{display:none}
 .t-grid .t-product{padding:9px 7px;display:flex;flex-direction:column;align-items:start;gap:5px;height:100%;font-size:13px}
-.t-grid .t-name{padding-right:18px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.t-grid .t-name{max-width:100%}
 .t-grid .t-icon{top:0;width:30px;height:34px;align-items:flex-start;padding-top:7px}
 .t-grid .t-icon svg{width:17px;height:17px}
-.t-grid .t-product b{margin-top:auto;align-self:end;white-space:normal}
+.t-grid .t-product b{margin-top:auto;align-self:end;white-space:normal;max-width:100%;overflow-wrap:anywhere}
 .t-pages{justify-content:space-between;border-top:1px solid var(--line);font-size:13px}
 .t-pages button{padding:10px 16px;color:var(--pri)}
 .t-status{border-top:1px solid var(--line);padding:0 12px;font-size:13px}
@@ -3859,7 +3882,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 }
 /* В низком окне оставляем место для товаров и прокручиваем панель до итоговой кнопки. */
 @media(max-height:560px){
- .till>section{overflow-y:auto}
  .till .t-results,.till .clist{min-height:clamp(136px,44dvh,240px);overscroll-behavior-y:auto}
  .till #pos-panel-pay{max-height:none;overflow:visible}
  .till .t-mobile-total{flex-shrink:0}
@@ -4168,8 +4190,8 @@ body.modal-open #toast:has(.rd-alert){display:none}
 .t-menu .t-option-icon svg:last-child{width:17px;height:17px;opacity:1;margin:0}
 .t-menu .t-row>svg{flex:none}
 .till .t-stock{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
-.till .t-code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;border-left:1px solid #cad3e0;padding-left:8px}
-.till .t-product small{min-width:0;color:#52627a;gap:6px;font-size:12px;line-height:1.4}
+.till .t-code{display:block;overflow-wrap:anywhere;white-space:normal;min-width:0;border-left:1px solid #cad3e0;padding-left:8px}
+.till .t-product small{min-width:0;color:#52627a;flex-wrap:wrap;gap:2px 6px;font-size:12px;line-height:1.4}
 .till .t-product .t-name{font-weight:500;line-height:1.35}
 .till .t-results:not(.t-grid) .t-product{padding:6px 46px 6px 2px;gap:2px 7px}
 .till .t-results:not(.t-grid) .t-product b{font-size:14px;color:#142139;font-weight:650}
@@ -4180,7 +4202,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
 .till .t-pages button{min-height:44px}
 .till .t-grid .t-product{padding:7px;gap:5px}
 .till .t-grid .t-icon{width:44px;height:44px;align-items:center;padding:0}
-.till .t-grid .t-name{padding-right:28px;line-height:1.4}
+.till .t-grid .t-name{padding-right:37px;line-height:1.4}
 .till .t-grid .t-product b{font-size:14px}
 .till .t-filter .t-icon{height:44px;width:44px}
 #main:has(.till) #top-acts .btn{min-height:44px}
@@ -4311,7 +4333,9 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .rblk h3{font-size:15px;margin-bottom:6px;font-weight:600}
   #modal .rgrid .rpay{grid-template-columns:1fr;gap:0}
   #modal .rgrid .rpay>div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 0;background:none}
-  #modal .rpay span{font-size:14px;flex-shrink:0}
+  #modal .rpay{white-space:normal}
+  #modal .rpay span{font-size:14px}
+  #modal .rblk .rpay:not(.rgrid .rpay){grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
   #modal .rpay b{font-size:16px;text-align:right}
   #modal .rpay>div:last-child{border-top:1px solid #ffffff55}
   #modal .rpay>div:last-child b{font-size:19px}
@@ -4512,3 +4536,39 @@ body.modal-open #toast:has(.rd-alert){display:none}
 .service-part small{display:block;margin-top:4px;font-size:14px;color:var(--muted)}
 .service-part:hover,.service-part:focus-visible{background:var(--bg)}
 @media(max-width:540px){.service-stock .card-h h2{flex-basis:100%}.service-stock .btn{min-height:44px}.service-find{gap:4px}.service-part{padding-inline:0}}
+
+
+/* Compact screens must also fit unbroken model codes and full customer names. */
+@media screen{
+  #view :is(.list-mini button,.rcard,.wl-body,.pci,.pa-mcard-title,.cnm,.whsum){
+    overflow-wrap:anywhere;min-width:0
+  }
+  #view .list-mini button>span:first-child{min-width:0}
+  #view .tcard>p.muted{overflow-wrap:anywhere}
+  #view .list-mini button>.num{flex-shrink:0}
+  #view .rcard .rc-m{display:block;overflow:visible;white-space:normal}
+  #view .rcard .rc-f.num,#view .cnm>b,#view .whsum .fsum{white-space:normal}
+  #view .cnm>b{overflow:visible;overflow-wrap:anywhere}
+  #view .cnm .pill{max-width:100%;white-space:normal}
+  #view .pa-mcard-grid .num{white-space:normal;overflow-wrap:anywhere}
+  #view .pcard[data-act=openUnit]{grid-template-columns:minmax(0,1fr) auto}
+  #view .pcard .sub{white-space:normal;overflow-wrap:anywhere}
+}
+@media screen and (max-width:1100px),screen and (max-height:600px){
+  /* Multi-row bulk actions belong after the list on small screens. */
+  #view .stock-pickbar{position:static}
+}
+@media screen and (max-width:600px){
+  #view .pcard[data-act=openProduct]{grid-template-columns:auto minmax(0,1fr);gap:6px 10px}
+  #view .pcard[data-act=openUnit]{grid-template-columns:minmax(0,1fr)}
+  #view .pcard .pcr{
+    grid-column:1/-1;flex-flow:row wrap;justify-content:space-between;align-items:center;
+    gap:6px 10px;min-width:0;white-space:normal;overflow-wrap:anywhere
+  }
+  #view .pcard :is(.stock-qty-wrap,.stock-price-top){flex-wrap:wrap;max-width:100%}
+  #view .whsum{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+  #view .whsum .ft,#view .whsum .fsum{grid-column:1;text-align:left;width:auto}
+  #view .whsum .car{grid-column:2;grid-row:1/3}
+  #view .pa-mcard-top{grid-template-columns:auto minmax(0,1fr)}
+  #view .pa-mcard-top>:nth-child(3){grid-column:2;justify-self:start}
+}
