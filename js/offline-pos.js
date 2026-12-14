@@ -15,7 +15,7 @@ function heldRows(list){
     .filter(row=>!App.posCache?.included(row.id));
 }
 let db,rows=[],busy=false,ready=false,running,channel;
-const mine=r=>r.args.p_operator===App.me.id;
+const mine=r=>r.args.p_operator===App.me.id&&r.args.p_point===App.point()?.id;
 const pending=()=>rows.filter(mine);
 const forShift=sh=>sh&&heldRows(rows).some(r=>r.args.p_shift===sh.id);
 const sku=(wh,id)=>wh+"/"+id;

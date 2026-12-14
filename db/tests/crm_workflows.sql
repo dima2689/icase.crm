@@ -455,12 +455,15 @@ insert into auth.users(id) values ('aa830000-0000-4000-8000-000000000001'),('aa8
 insert into staff(id,full_name,role) values ('aa830000-0000-4000-8000-000000000001','QA Stock','owner');
 select set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000001',true);
 select create_point_with_warehouse('aa830000-0000-4000-8000-000000000010','QA Stock',null,null,null,null,true);
+insert into auth.users(id) values ('aa830000-0000-4000-8000-000000000003');
+select create_point_with_warehouse('aa830000-0000-4000-8000-000000000011','QA Other Stock',null,null,null,null,true);
+insert into staff(id,full_name,role,point_id) values ('aa830000-0000-4000-8000-000000000003','QA Other','storekeeper','aa830000-0000-4000-8000-000000000011');
 insert into staff(id,full_name,role,point_id) values ('aa830000-0000-4000-8000-000000000002','QA Master','master','aa830000-0000-4000-8000-000000000010');
 set local role authenticated;
 do $$
 declare
   pt points; repair uuid; other uuid; cust uuid; part uuid; device uuid; item jsonb; arrival jsonb; transfer jsonb;
-  supplier uuid; bank uuid; po uuid; doc uuid; tr uuid; rq uuid; ticket uuid:=gen_random_uuid(); installed bigint; owner_id uuid:=auth.uid();
+  supplier uuid; bank uuid; po uuid; doc uuid; tr uuid; rq uuid; ticket uuid:=gen_random_uuid(); installed bigint; owner_id uuid:=auth.uid(); part_cat uuid; spare uuid;
 begin
   select * into pt from points where name='QA Stock';
   insert into customers(name) values('QA Stock') returning id into cust;
@@ -472,12 +475,93 @@ begin
   arrival:=jsonb_build_object('type','in','wh_to',pt.service_wh);
   transfer:=jsonb_build_object('type','transfer','wh_to',pt.service_wh,'wh_from',pt.cash_wh);
   perform save_stock_document(null,jsonb_build_object('type','in','wh_to',pt.cash_wh),jsonb_build_array(item||'{"qty":3}'),true);
+  insert into warehouses(name,kind) values ('QA spare','Склад') returning id into spare;
+  perform set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000003',true);
+  begin
+    perform delete_warehouse(spare);
+    raise exception 'storekeeper deleted warehouse';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  begin
+    perform delete_warehouse(pt.service_wh);
+    raise exception 'deleted assigned warehouse';
+  exception when foreign_key_violation then null; end;
+  update settings set site_warehouses=array[spare];
+  assert found;
+  begin
+    perform delete_warehouse(spare);
+    raise exception 'deleted site warehouse';
+  exception when foreign_key_violation then null; end;
+  update settings set site_warehouses='{}';
+  perform delete_warehouse(spare);
+  assert not exists(select from warehouses where id=spare);
+  insert into warehouses(name,kind) values ('QA spare','Склад') returning id into spare;
+  begin
+    update warehouses set point_id=null where id=pt.cash_wh;
+    raise exception 'detached POS warehouse';
+  exception when check_violation then null; end;
+  update warehouses set is_active=false where id=spare;
+  begin
+    perform save_stock_document(null,jsonb_build_object('type','transfer','wh_from',pt.cash_wh,'wh_to',spare),jsonb_build_array(item),true);
+    raise exception 'transfer into inactive warehouse';
+  exception when check_violation then null; end;
+  update warehouses set is_active=true where id=spare;
+  perform save_stock_document(null,jsonb_build_object('type','transfer','wh_from',pt.cash_wh,'wh_to',spare),jsonb_build_array(item),true);
+  assert (select qty=1 from stock where product_id=part and warehouse_id=spare);
+  begin
+    perform delete_warehouse(spare);
+    raise exception 'deleted occupied warehouse';
+  exception when foreign_key_violation then null; end;
+  perform save_stock_document(null,jsonb_build_object('type','transfer','wh_from',spare,'wh_to',pt.cash_wh),jsonb_build_array(item),true);
+  begin
+    perform delete_warehouse(spare);
+    raise exception 'deleted warehouse with history';
+  exception when foreign_key_violation then null; end;
+  assert exists(select from service_part_categories where name='Дисплеи');
+  part_cat:=save_service_category(null,'  QA   модули ');
+  assert (select name='QA модули' from service_part_categories where id=part_cat);
+  begin
+    perform save_service_category(null,'qa модули');
+    raise exception 'Duplicate category accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform set_service_category(part,pt.service_wh,part_cat);
+    raise exception 'Retail product classified before service receipt';
+  exception when check_violation then null; end;
   rq:=repair_part_request(repair,part,null,2,null);
   doc:=(save_stock_document(null,arrival,jsonb_build_array(item),false)->>'id')::uuid;
   assert not exists(select from stock where warehouse_id=pt.service_wh);
   perform save_stock_document(doc,arrival,jsonb_build_array(item),true);
   assert (select status='ordered' from repair_part_requests where id=rq);
   assert (select qty=1 from stock where warehouse_id=pt.service_wh and product_id=part);
+  perform set_service_category(part,pt.service_wh,part_cat);
+  perform save_service_category(part_cat,'QA Шлейфы');
+  assert (select category_id is null from products where id=part);
+  assert (select count(*)=1 from service_part_assignments a join service_part_categories c on c.id=a.category_id
+    where a.product_id=part and c.name='QA Шлейфы');
+  begin
+    perform set_service_category(part,pt.cash_wh,part_cat);
+    raise exception 'Assigned from retail warehouse';
+  exception when check_violation then null; end;
+  perform set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000002',true);
+  assert exists(select from service_part_assignments where product_id=part);
+  begin
+    perform set_service_category(part,pt.service_wh,null);
+    raise exception 'Master edited taxonomy';
+  exception when insufficient_privilege then null; end;
+  begin
+    update service_part_categories set name='Bad' where id=part_cat;
+    raise exception 'Direct write succeeded';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','aa830000-0000-4000-8000-000000000003',true);
+  assert not exists(select from service_part_assignments where product_id=part);
+  begin
+    perform set_service_category(part,pt.service_wh,null);
+    raise exception 'Another point could reclassify this part';
+  exception when check_violation then null; end;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform set_service_category(part,pt.service_wh,null);
+  assert not exists(select from service_part_assignments where product_id=part);
   tr:=(save_stock_document(null,transfer,jsonb_build_array(item),true)->>'id')::uuid;
   assert (select status='arrived' from repair_part_requests where id=rq),'split deliveries lost';
   assert (select status='work' from repairs where id=repair);

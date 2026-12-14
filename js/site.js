@@ -204,7 +204,7 @@ function drawSOForm(){
     <div class="tbl-wrap"><table class="sitbl"><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
       ${SOF.items.map((l,i)=>{
         const p=l.productId?App.byId("products",l.productId):null;
-        const have=p?(SOF.whId?App.qtyIn(p,SOF.whId):App.qtyTotal(p)):null;
+        const have=p?(SOF.whId?App.qtyIn(p,SOF.whId):App.retailQty(p)):null;
         const ser=!!(p&&p.trackSerial);
         return `<tr>
           <td><b>${esc(l.name||(p&&p.name)||"—")}</b>${l.unitId?`<span class="sub">Экземпляр выбран</span>`:p?`<span class="sub">${esc(App.catName(p))}</span>`:'<span class="sub">вне каталога</span>'}</td>
@@ -425,7 +425,7 @@ ACT.siWaitlist=(id,btn)=>run(btn,async()=>{
 ACT.siBuyout=id=>{
   const q=App.byId("siteinquiries",id);if(!q)return;
   const p=q.payload||{};
-  const whs=App.whs(true).filter(w=>w.kind!=="Резерв");
+  const whs=App.retailWhs().filter(w=>w.kind!=="Резерв"&&w.id!==App.settings().siteReserveWh);
   const defWh=App.cashWh()||(whs[0]&&whs[0].id)||"";
   const amt=q.finalEstimate!=null?q.finalEstimate:(q.estimate||0);
   const retail=amt>0?Math.ceil(amt*1.18/100)*100:0;

@@ -332,12 +332,97 @@ def stock_flow(page,width,role):
         {id:'imei',name:'Серийный телефон',trackSerial:true,stock:{svc:1}});
       App.ACT.rdGo('stock')
     }""")
+    assert page.evaluate("""()=>{
+      const retail=App.byId('products','zero'), part=App.byId('products','only');
+      if(App.servicePart(retail,'wh')||App.whereElse(part,'wh'))return false;
+      const mixed={...retail,stock:{wh:5,svc:2}};
+      return App.qtyTotal(mixed)===7&&App.retailQty(mixed)===5&&
+        !App.inRetailCatalog(part)&&App.inRetailCatalog(mixed,'wh')&&!App.inRetailCatalog(mixed,'svc');
+    }""")
+    if role=='manager':
+        assert page.evaluate("""async()=>{
+          const reload=App.reload,open=App.ACT.poOpen;
+          let loaded=false,opened=false;
+          App.S.tasks.push({id:'task-po',refType:'po',refId:'order',title:'Поставка'});
+          App.reload=async cols=>{
+            const ok=await reload(cols);
+            if(cols.includes('porders'))loaded=true;
+            return ok
+          };
+          App.ACT.poOpen=id=>{opened=loaded&&id==='order'&&App.ui.view==='suppliers'};
+          await App.ACT.taskDrill('task-po');
+          App.reload=reload;
+          App.ACT.poOpen=open;
+          await App.changeWorkspace('service','stock');
+          return opened
+        }""")
+        page.evaluate("location.hash='docs'")
+        page.wait_for_function("App.ws==='crm'&&App.ui.view==='docs'",timeout=4000)
+        page.evaluate("App.changeWorkspace('crm','stock')")
+        page.wait_for_function("App.ui.view==='stock'")
+        assert 'Шлейф кнопки включения' not in page.locator('#main').inner_text()
+        assert 'Дисплей' in page.locator('#main').inner_text()
+        assert not page.locator('[data-stock-quick=wh] option[value=svc]').count()
+        page.evaluate("App.changeWorkspace('service','stock')")
+    elif role=='master':
+        assert page.evaluate("App.workspaceFor('docs')===null")
     q=page.locator('#serviceStockQ')
     q.wait_for()
     body=page.locator('#serviceRows')
     assert body.locator('button').count()==2,body.inner_text()
     assert 'Нет в наличии' in body.inner_text() and '2 шт.' in body.inner_text()
     assert page.evaluate('document.body.scrollWidth<=innerWidth')
+    category=page.locator('#serviceCategory')
+    category.select_option('display')
+    assert body.locator('.service-part').count()==1 and 'Дисплей' in body.inner_text()
+    q.fill('SP-12')
+    q.press('Enter')
+    assert not page.locator('.rd-preview').count()
+    q.fill('')
+    category.select_option('none')
+    assert body.locator('.service-part').count()==1 and 'Шлейф' in body.inner_text()
+    category.select_option('')
+    if role=='owner':
+        page.evaluate("""()=>{
+          const original=App.api.rpc;
+          App.api.rpc=async(fn,args)=>{
+            if(fn==='save_service_category'){
+              window.mockCat={id:args.p_id||'extra',name:args.p_name};
+              return mockCat.id
+            }
+            if(fn==='set_service_category'){
+              if(args.p_wh!=='svc'||args.p_product!=='only')throw Error('wrong part');
+              window.mockAssignment=args.p_category;
+              return
+            }
+            return original(fn,args)
+          };
+          const reload=App.reload;
+          App.reload=async(cols,...opts)=>{
+            if(cols.length!==1||!['partcats','partlinks'].includes(cols[0]))return reload(cols,...opts);
+            if(cols[0]==='partcats')App.S.partcats=[App.S.partcats[0],mockCat];
+            else App.S.partlinks=[App.S.partlinks[0],...(mockAssignment?[{id:'only',categoryId:mockAssignment}]:[])];
+            App.render();
+            return true
+          }
+        }""")
+        for current,name in [('', 'Шлейф'),('extra','Шлейфы и кнопки')]:
+            page.locator('[data-act=partCategories]').click()
+            page.locator('#partCategoryId').select_option(current)
+            page.locator('#partCategoryName').fill(name)
+            page.locator('#partCategorySave').click()
+            page.wait_for_selector('#partCategoryName',state='detached')
+        for value in ['extra','']:
+            body.locator('[data-id=only]').click()
+            page.locator('#assignPartCategory').select_option(value)
+            page.locator('#assignPartSave').click()
+            page.wait_for_selector('#assignPartSave',state='detached')
+            category.select_option(value or 'none')
+            assert 'Шлейф кнопки' in body.inner_text()
+            assert ('Шлейфы и кнопки' in body.inner_text())==bool(value)
+            category.select_option('')
+    elif role=='master':
+        assert not page.locator('[data-act=partCategories]').count()
     page.locator('#serviceOnly').check()
     assert body.locator('button').count()==1
     page.locator('#serviceOnly').uncheck()
@@ -378,6 +463,11 @@ def stock_flow(page,width,role):
     }""")
     assert 'получено 1 из 2' in page.locator('#modal').inner_text()
     part=page.locator('#rpQ')
+    page.locator('#rpCategory').select_option('display')
+    part.fill('SP-12')
+    part.press('Enter')
+    assert not page.evaluate('installs.length')
+    page.locator('#rpCategory').select_option('')
     for _ in range(3):
         part.fill('SP-12')
         part.press('Enter')
@@ -437,6 +527,22 @@ def stock_flow(page,width,role):
         assert not page.locator('#dpCode').count()
         page.evaluate('App.ACT.rcvNewItem()')
         assert not page.locator('#niSite').is_checked()
+        assert not page.locator('#niCat').count() and page.locator('#niSer').is_disabled()
+        page.evaluate("""()=>{
+          App.closeModal();
+          App.rcvLoad({wh:'svc',lines:[{productId:'only',qty:1,cost:200}]});
+          return App.changeWorkspace('pos','receive');
+        }""")
+        assert page.evaluate("App.rcvState().wh==='svc' && App.rcvState().lines.length===1")
+        assert not page.locator('#rcvWh').count()
+        page.evaluate("App.changeWorkspace('crm','receive')")
+        assert page.locator('#rcvWh').input_value()=='svc'
+        page.evaluate("""()=>{
+          App.S.docs.push({id:'svc-receipt',num:'A123',whTo:'svc',type:'in',lines:[{productId:'only'}]});
+          App.ACT.rcvDocTags('svc-receipt')
+        }""")
+        page.wait_for_selector('.tagtbl')
+        assert 'Шлейф кнопки' in page.locator('.tagtbl').inner_text()
     else:
         assert not page.locator('[data-act=serviceDoc]').count()
     print('service stock',width,role,flush=True)

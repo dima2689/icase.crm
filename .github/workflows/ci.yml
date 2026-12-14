@@ -20,7 +20,7 @@ jobs:
       - name: Загрузка кассы и восстановление подписки
         run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs
       - name: Shell-скрипты (shellcheck)
-        run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh
+        run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh tests/pilot/check.sh tests/pilot/auth.sh
       - uses: denoland/setup-deno@v2
         with: { deno-version: v2.x }
       - name: Edge-функции (типы и тесты без сети)
@@ -83,6 +83,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  pilot:
+    name: Пилот на двух изолированных базах
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверить сценарии пилота в Chromium и PostgreSQL
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cashier-qa"
+          "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
+          export CHROMIUM_BIN="$(command -v google-chrome)"
+          export PILOT_OUTPUT="$RUNNER_TEMP/pilot"
+          export PILOT_PYTHON="$RUNNER_TEMP/cashier-qa/bin/python"
+          for test in receiving warehouse_routes compact_geometry pilot pilot_map pilot_session; do
+            "$PILOT_PYTHON" "tests/ui/$test.py"
+          done
+          docker pull postgres:18-alpine
+          bash tests/pilot/check.sh
+          docker pull supabase/gotrue:v2.197.0
+          docker pull postgrest/postgrest:v14.18
+          docker pull python:3.12-alpine
+          bash tests/pilot/auth.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-synthetic
+          path: ${{ runner.temp }}/pilot
+          retention-days: 14
+
   stack:
     name: Чистая установка + бэкап/восстановление
     runs-on: ubuntu-24.04
@@ -110,6 +139,7 @@ jobs:
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/point_with_warehouse.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pos_warehouse.sql
           docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/crm_workflows.sql
+          docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < db/tests/pilot_integrity.sql
       - name: Владелец и сквозные проверки
         shell: bash
         run: |

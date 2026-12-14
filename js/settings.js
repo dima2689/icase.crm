@@ -62,8 +62,35 @@ function points(){
   ${App.whs(true).map(w=>{const ps=S.products.filter(p=>App.qtyIn(p,w.id)>0);return `<tr class="rowlink" data-act="whForm" data-id="${esc(w.id)}"><td><b>${esc(w.name)}</b></td><td>${w.pointId?esc(App.pointName(w.pointId)):'<span class="muted">общий</span>'}</td><td>${esc(w.kind)}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a,p)=>a+App.qtyIn(p,w.id),0)}</td><td>${w.active===false?'<span class="pill mute">отключён</span>':'<span class="pill ok">работает</span>'}</td></tr>`}).join("")||'<tr><td colspan="6" class="empty">Складов нет</td></tr>'}
   </tbody></table></div></section>`;
 }
-ACT.pointForm=id=>{
+ACT.companySave=(_,btn)=>run(btn,async()=>{
+  const company=App.val("ptCompany").trim(),point=App.val("ptName").trim(),error=$("#setupError");
+  if(!company||!point){
+    error.textContent=company?"Укажите название точки":"Укажите название компании";
+    $(company?"#ptName":"#ptCompany").focus();
+    return;
+  }
+  const id=btn.dataset.pointId||=App.uuid();
+  error.textContent="";
+  try{
+    await App.api.rpc("setup_first_point",{p_id:id,p_company:company,p_point:point},["points","warehouses","settings","audit_log"]);
+  }catch(e){
+    if(error.isConnected)error.textContent=(e.message||"Нет связи")+". Данные сохранены в форме. Повторите попытку.";
+    return;
+  }
+  if(btn.isConnected)App.closeModal();
+  App.toast("Точка создана. Можно принять товары или оформить ремонт");
+});
+ACT.pointForm=(id,btn)=>{
   if(!App.can("settings"))return;
+  if(!id&&btn?.dataset.setup==="first"&&App.me.role==="owner"&&!S.points.length){
+    const current=App.settings().shopName;
+    return App.openModal(App.head("Первая точка")+`<div class="form">
+      ${App.fld("ptCompany","Название компании",App.inp("ptCompany",current==="iCase"?"":current||"","text","Например, Мастерская"),"full")}
+      ${App.fld("ptName","Название точки",App.inp("ptName","","text","Например, Центр"),"full")}
+      <p class="full muted">Адрес, телефон и реквизиты можно добавить позже в настройках.</p>
+      <div class="full hint bad" id="setupError" role="alert"></div>
+    </div><div class="acts"><button class="btn pri" data-act="companySave">Создать точку</button></div>`);
+  }
   const p=id?App.byId("points",id):{active:true};
   if(!p)return;
   let warehouseFields='<p class="muted full">Для точки будут созданы два склада. Магазин и сервис ведут остатки отдельно.</p>';
@@ -111,21 +138,53 @@ ACT.pointSave=(id,btn)=>run(btn,async()=>{
 ACT.whForm=id=>{
   if(!App.can("settings"))return;
   const w=id?App.byId("warehouses",id):{kind:"Склад",active:true,pointId:(App.point()||{}).id||""};
-  App.openModal(App.head(id?"Склад":"Новый склад")+`<div class="form">${App.fld("wName","Название",App.inp("wName",w.name,"text","Основной склад"))}${App.fld("wKind","Тип",App.sel("wKind",["Торговый зал","Склад","Сервис","Другое"],w.kind))}
+  if(!w)return App.toast("Склад не найден");
+  App.openModal(App.head(id?esc(w.name):"Новый склад")+`<div class="form">${App.fld("wName","Название",App.inp("wName",w.name,"text","Основной склад"))}${App.fld("wKind","Тип",App.sel("wKind",["Торговый зал","Склад","Сервис","Другое"],w.kind))}
   ${App.fld("wPoint","Точка",App.sel("wPoint",[["","Общий (без точки)"],...App.points(true).map(p=>[p.id,p.name])],w.pointId||""))}${App.fld("wOrder","Порядок",App.inp("wOrder",w.order||0,"number"))}
   ${App.fld("wAddr","Адрес",App.inp("wAddr",w.address),"full")}<div class="fld">${App.chk("wAct","Работает",w.active!==false)}</div></div>
-  ${id?"":`<p class="muted" style="margin:10px 0 0">Склад можно привязать к точке или оставить общим (например, основной склад или склад в офисе). Товар на новый склад попадает через приёмку или перемещение.</p>`}
-  <div class="acts">${id?`<button class="btn" data-act="whStock" data-id="${esc(id)}">Товары на складе</button>`:""}<button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="whSave" data-id="${esc(id||"")}">${id?"Сохранить":"Создать склад"}</button></div>`);
+  ${id?"":`<p class="muted" style="margin:10px 0 0">Создайте пустой склад и перенесите товары документом. Для ремонта сначала назначьте склад сервиса в настройках точки.</p>`}
+  <div class="acts">${id?`<button type="button" class="btn danger" data-act="whDelete" data-id="${esc(id)}">Удалить склад</button>${App.ui.view==="docs"?"":`<button class="btn" data-act="whStock" data-id="${esc(id)}">Остатки</button>`}`:""}<button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="whSave" data-id="${esc(id||"")}">${id?"Сохранить":"Создать склад"}</button></div>`);
 };
 ACT.whSave=(id,btn)=>run(btn,async()=>{
+  if(!App.can("settings"))return;
   if(!App.val("wName"))return App.toast("Укажите название");
   const service=id&&S.points.find(p=>p.serviceWh===id);
   if(service&&(!App.checked("wAct")||App.val("wPoint")!==service.id))return App.toast("Сначала назначьте другой склад сервиса в настройках точки");
-  if(id&&!App.checked("wAct")&&S.products.some(p=>App.qtyIn(p,id)>0))return App.toast("На складе есть товар. Переместите его перед отключением");
+  if(id&&!App.checked("wAct")&&S.products.some(p=>App.qtyIn(p,id)!==0))return App.toast("На складе есть товар. Переместите его перед отключением");
   const data={name:App.val("wName"),kind:App.val("wKind"),address:App.val("wAddr")||null,point_id:App.val("wPoint")||null,sort:num(App.val("wOrder")),is_active:App.checked("wAct")};
-  if(id)await App.api.update("warehouses",id,data);else await App.api.insert("warehouses",data);
-  await App.api.audit(id?"Склад изменён":"Новый склад",data.name,"");App.closeModal();App.toast("Сохранено");
+  if(id&&S.points.some(p=>p.cashWh===id&&(!data.is_active||data.point_id!==p.id)))return App.toast("Сначала смените склад кассы в настройках точки");
+  if(id)await App.api.update("warehouses",id,data);
+  else data.id=(await App.api.insert("warehouses",data)).id;
+  await App.api.audit(id?"Склад изменён":"Новый склад",data.name,"");
+  await App.reload(["warehouses"],{render:false});
+  if(!data.is_active&&App.ui.stockWh===id)App.ui.stockWh="";
+  if(btn.isConnected){
+    App.closeModal();
+    if(App.ui.view==="docs"){
+      if(!id)App.ui.docsTab="balance";
+      App.selectWarehouse(id||data.id);
+    }else App.render();
+    App.toast(id?"Сохранено":"Склад создан");
+  }
 });
+ACT.whDelete=(id,btn)=>{
+  const w=App.byId("warehouses",id);
+  if(!w||!App.can("settings"))return;
+  if(S.points.some(p=>p.cashWh===id||p.serviceWh===id))return App.toast("Сначала смените склад в настройках точки");
+  const site=App.settings();
+  if(site.siteReserveWh===id||site.siteWarehouses?.includes(id))return App.toast("Склад используется сайтом. Измените настройки сайта");
+  if(S.products.some(p=>App.qtyIn(p,id)!==0))return App.toast("Сначала переместите остатки со склада");
+  if(!App.confirm2(btn,"Подтвердить удаление"))return;
+  run(btn,async()=>{
+    await App.api.rpc("delete_warehouse",{p_id:id},["audit_log"]);
+    await App.reload(["warehouses"],{render:false});
+    if(App.ui.stockWh===id)App.ui.stockWh="";
+    if(btn.isConnected)App.closeModal();
+    if(App.ui.docWh===id&&App.ui.view==="docs")App.selectWarehouse("","balance");
+    else App.render();
+    App.toast("Склад удалён");
+  });
+};
 
 
 /* ---------- шаблоны документов (реестр всех 8 форм в 3 вариантах) ---------- */

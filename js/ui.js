@@ -45,7 +45,7 @@ App.NAV = [
   ["print","Печать",'<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><path d="M17 12h.01"/>',null],
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
-App.navAllowed = v=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v))};
+App.navAllowed = (v,ws=App.ws)=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
@@ -128,7 +128,7 @@ App.render = function(){
   if(tblLeft){const nt=$("#view .tbl-wrap");if(nt)nt.scrollLeft=tblLeft}
   // Reveal active sections without scrolling the whole document on a refresh.
   if(App.ui.view!=="pos"){
-    for(const tab of viewEl.querySelectorAll(".tabs .tab.on,.wh-nav-strip .wh-nav-pill.on")){
+    for(const tab of viewEl.querySelectorAll(".tabs .tab.on")){
       const strip=tab.parentElement;
       if(strip.scrollWidth<=strip.clientWidth)continue;
       const rect=tab.getBoundingClientRect(),frame=strip.getBoundingClientRect();
@@ -151,7 +151,28 @@ App.render = function(){
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
   if(reopenCustPick){const cp=$("#posCustPick");if(cp&&cp.children.length)cp.hidden=false}
 };
-App.route = function(){if(App.posStartup==="core"||App.posStartup==="search")return;const h=location.hash.slice(1);if(App.workflowPilot?.()&&h&&!App.navAllowed(h)){const w=App.workspaceFor(h);if(w&&w!==App.ws)return App.changeWorkspace(w,h)}const prev=App.ui.view;App.ui.view=App.VIEWS[h]&&App.navAllowed(h)?h:(App.wsHome?App.wsHome():"dashboard");if(prev!==App.ui.view){const g=$("#gsearch"),r=$("#gresults");if(g)g.value="";if(r)r.hidden=true;if(App.ui.posSearch)App.ui.posSearch="";if(App.ui.helpQ)App.ui.helpQ="";if(App.ui.q)App.ui.q=""}App.render();$("#main").scrollTop=0;App.menuSet(false)};
+App.route = function(){
+  if(App.posStartup==="core"||App.posStartup==="search")return;
+  const h=location.hash.slice(1);
+  if(h){
+    const target=App.workspaceFor?.(h);
+    if(target&&target!==App.ws)return App.changeWorkspace(target,h,{replace:true});
+  }
+  const prev=App.ui.view;
+  App.ui.view=App.navAllowed(h)?h:(App.wsHome?.()||"dashboard");
+  if(prev!==App.ui.view){
+    if(prev==="repairs")App.ui.rdMode="home";
+    const search=$("#gsearch"),results=$("#gresults");
+    if(search)search.value="";
+    if(results)results.hidden=true;
+    for(const key of ["posSearch","helpQ","q"])if(App.ui[key])App.ui[key]="";
+  }
+  const loading=App.loadViewData?.(App.ui.view);
+  App.render();
+  $("#main").scrollTop=0;
+  App.menuSet(false);
+  return loading;
+};
 
 /* ---------- модальные окна ---------- */
 App.modalRefresh=null;
@@ -320,6 +341,13 @@ App.menuSet = on=>{const r=$("#rail");if(!r)return;
 };
 App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.contains("open"))};
 document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
+  if(App.ui.view==="repairs"&&e.target.closest('#navlist a[href="#repairs"]')&&!e.metaKey&&!e.ctrlKey){
+    e.preventDefault();
+    App.menuSet(false);
+    App.ACT.repView("home");
+    $("#main").scrollTop=0;
+    return;
+  }
   if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href]"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
 });
@@ -446,14 +474,14 @@ App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
 
 /* ---------- выбор товара (поиск + сканер + начальный список) ---------- */
 App.pickerMatches=(text,wh,inStock=false,accept=null)=>{
-  const qty=p=>wh?App.qtyIn(p,wh):App.qtyTotal(p);
+  const qty=p=>wh?App.qtyIn(p,wh):App.retailQty(p);
   return App.searchProducts(text,{wh,inStock,limit:12,accept}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
 App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
-  const accept=partsOnly?p=>App.servicePart(p,warehouseId()):inputId==="posQ"?App.retailProduct:filterProduct;
+  const accept=partsOnly?p=>App.servicePart(p,warehouseId())&&(!filterProduct||filterProduct(p)):filterProduct||App.retailProduct;
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
   const paint=(list,details,warehouse)=>{
@@ -473,10 +501,10 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
     if(!s){
       if(allowEmpty&&showInitial&&!lookup){
         const whv=typeof wh==="function"?wh():wh;
-        const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
+        const hereOf=p=>whv?App.qtyIn(p,whv):App.retailQty(p);
         const init=S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||hereOf(p)>0))
           .sort((a,b)=>(hereOf(b)>0)-(hereOf(a)>0)||App.coll(a.name,b.name)).slice(0,12);
-        if(init.length){paint(init,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);return}
+        if(init.length){paint(init,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);return}
       }
       box.hidden=true;return;
     }
@@ -503,9 +531,9 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
       return;
     }
     const whv=typeof wh==="function"?wh():wh;
-    const hereOf=p=>whv?App.qtyIn(p,whv):App.qtyTotal(p);
+    const hereOf=p=>whv?App.qtyIn(p,whv):App.retailQty(p);
     const list=App.pickerMatches(s,whv,inStock,accept);
-    paint(list,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:App.catName(p)}),whv);
+    paint(list,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
   };
   q.addEventListener("input",()=>draw(false));
   if(showInitial&&!lookup){
@@ -572,6 +600,9 @@ App.posSearchView={
 App.showApp=()=>{$("#login").hidden=true;$(".app").hidden=false};
 App.showLogin=function(mode,opt){
   opt=opt||{};$(".app").hidden=true;const L=$("#login");L.hidden=false;
+  const signup=window.ICASE_CONFIG?.allowSignup!==false;
+  const recovery=window.ICASE_CONFIG?.emailRecovery!==false;
+  if((mode==="register"&&!signup)||(mode==="forgot"&&!recovery))mode="";
   const reg=mode==="register",np=mode==="newpass",fg=mode==="forgot";
   const eye='<button type="button" class="btn ghost sm pwtoggle" data-pw aria-label="Показать пароль">'+App.ico("eye")+'</button>';
   const pw=(id,label,ac)=>`<div class="fld"><label for="${id}">${label}</label><div class="pwbox">${App.inp(id,"","password","",`autocomplete="${ac}" ${ac==="new-password"?'minlength="8"':""} required`)}${eye}</div></div>`;
@@ -586,7 +617,8 @@ App.showLogin=function(mode,opt){
     <div class="hint bad" id="lgErr" role="alert"></div>
     <button class="btn pri big" type="submit">${np?"Сохранить пароль":fg?"Прислать ссылку":reg?"Зарегистрироваться":"Войти"}</button>
     ${np?(opt.forced?'<div class="acts"><button class="btn ghost sm" type="button" id="lgOut">Выйти</button></div>':""):`<div class="acts" style="justify-content:space-between">
-      ${fg?'<button class="btn ghost sm" type="button" id="lgBack">← Ко входу</button>':`<button class="btn ghost sm" type="button" id="lgSwitch">${reg?"У меня есть аккаунт":"Я новый сотрудник"}</button>${reg?"":'<button class="btn ghost sm" type="button" id="lgForgot">Забыли пароль?</button>'}`}</div>`}
+      ${fg?'<button class="btn ghost sm" type="button" id="lgBack">← Ко входу</button>':`${signup?`<button class="btn ghost sm" type="button" id="lgSwitch">${reg?"У меня есть аккаунт":"Я новый сотрудник"}</button>`:""}${reg||!recovery?"":'<button class="btn ghost sm" type="button" id="lgForgot">Забыли пароль?</button>'}`}</div>`}
+    ${!np&&!fg&&!reg&&!signup?`<p class="muted small">Для первого входа${recovery?"":" или восстановления пароля"} обратитесь к владельцу магазина.</p>`:""}
     ${fg?'<p class="muted small" style="margin-top:10px">Письмо не пришло за 5 минут? Проверьте «Спам» или попросите владельца: в «Настройки → Сотрудники» он может прислать вам ссылку для входа в мессенджер или задать временный пароль.</p>':""}
   </form>`;
   const e=$("#lgErr");
@@ -609,19 +641,20 @@ App.showLogin=function(mode,opt){
   const out=$("#lgOut");if(out)out.onclick=()=>App.auth.signOut();
   const f=L.querySelector("input");if(f)setTimeout(()=>f.focus(),0);
 };
-App.showPending=function(noOwner,disabled){
+App.showPending=function(noOwner,disabled,invited=false){
   $(".app").hidden=true;const L=$("#login");L.hidden=false;
   L.innerHTML=`<div class="login-card"><div class="brand">${App.logo()}<span>CRM</span></div>
     ${disabled?`<h1>Доступ отключён</h1><p>Владелец отключил ваш доступ к CRM. Если это ошибка, свяжитесь с ним.</p>`:
-    noOwner?`<h1>Первый вход</h1><p>В CRM ещё нет сотрудников. Станьте владельцем: вы сможете добавить точки, склады и назначить роли остальным.</p>
-      ${App.fld("ownName","Ваше имя",App.inp("ownName",App.me.name===App.me.email?"":App.me.name,"text"))}<div class="hint bad" id="ownErr"></div><button class="btn pri big" id="ownBtn">Я владелец iCase</button>`:
-    `<h1>Ждём подтверждения</h1><p>Вы вошли как ${App.esc(App.me.email)}. Владелец увидит вашу заявку в «Настройки → Сотрудники» и назначит роль и точку. После этого обновите страницу.</p>
-      ${App.fld("reqName","Как вас зовут",App.inp("reqName",App.me.name===App.me.email?"":App.me.name,"text"))}<div class="hint" id="reqHint"></div><button class="btn pri" id="reqBtn">Отправить заявку</button>`}
+    noOwner&&!invited?`<h1>Ожидается владелец</h1><p>Владелец должен первым войти по подтверждённому приглашению и настроить магазин. После этого обновите страницу.</p>`:
+    noOwner?`<h1>Первый вход</h1><p>В этой CRM пока нет сотрудников. Первый владелец настраивает точки, склады и доступ команды.</p>
+      ${App.fld("ownName","Ваше имя",App.inp("ownName",App.me.name===App.me.email?"":App.me.name,"text"))}<div class="hint bad" id="ownErr"></div><button class="btn pri big" id="ownBtn">Стать владельцем</button>`:
+    `<h1>Ждём подтверждения</h1><p>Вы вошли как ${App.esc(App.me.email)}. Заявка отправляется автоматически. Когда владелец назначит вам роль и точку в разделе «Настройки → Сотрудники», нажмите «Обновить».</p>
+      ${App.fld("reqName","Как вас зовут",App.inp("reqName",App.me.name===App.me.email?"":App.me.name,"text"))}<div class="hint" id="reqHint"></div><button class="btn pri" id="reqBtn">Обновить заявку</button>`}
     <div class="acts" style="margin-top:12px"><button class="btn ghost sm" type="button" id="pendReloadBtn">Обновить</button><button class="btn ghost sm" type="button" id="outBtn">Выйти</button></div></div>`;
   $("#pendReloadBtn").onclick=()=>location.reload();
   $("#outBtn").onclick=()=>App.auth.signOut();
   const ob=$("#ownBtn");if(ob)ob.onclick=async()=>{ob.disabled=true;try{await App.claimOwner(App.val("ownName"))}catch(x){$("#ownErr").textContent=x.message;ob.disabled=false}};
-  const rb=$("#reqBtn");if(rb){const send=async()=>{try{await App.requestAccess(App.val("reqName")||App.me.email);$("#reqHint").className="hint ok";$("#reqHint").textContent="Заявка отправлена владельцу"}catch(x){$("#reqHint").className="hint bad";$("#reqHint").textContent=x.message}};rb.onclick=send;if(!disabled)send()}
+  const rb=$("#reqBtn");if(rb){const send=async()=>{try{await App.requestAccess(App.val("reqName")||App.me.email);$("#reqHint").className="hint ok";$("#reqHint").textContent="Заявка отправлена владельцу"}catch(x){$("#reqHint").className="hint bad";$("#reqHint").textContent=x.message}};rb.onclick=async()=>{if(rb.disabled)return;rb.disabled=true;await send();rb.disabled=false};if(!disabled)rb.click()}
 };
 App.ACT.logout=()=>App.auth.signOut();
 /* ---------- мой профиль ---------- */
@@ -657,7 +690,7 @@ function gsearch(){
   S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
   const service=App.ws==="service",wh=App.serviceWh();
   if(!service&&q.length>=4)S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&x.toLowerCase().includes(q))).slice(0,6).forEach(u=>{const p=App.byId("products",u.productId)||{};out.push(`<button data-act="unitHist" data-id="${esc(u.id)}"><b>${esc(App.unitCode(u))}</b> <small>${esc(p.name||"")} · ${esc((App.UNIT_ST[u.status]||[u.status])[0])}</small></button>`)});
-  App.searchProducts(q,{limit:8,accept:service?p=>App.servicePart(p,wh):null}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.qtyTotal(p)} шт · ${money(p.price)}</small></button>`));
+  App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.retailQty(p)} шт · ${money(p.price)}</small></button>`));
   S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
   (S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});
   (S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});

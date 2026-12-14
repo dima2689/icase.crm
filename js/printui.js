@@ -5,7 +5,21 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.print="Печать";
 const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"null");localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
 Object.assign(App.ui,{tagSel:null,tagGuide:[],printTab:"tags",tagQ:"",tagTpl:LS("icase_tagtpl")||"dev70",tagQueue:LS("icase_tagq")||[],tagPick:new Set(),tagEdit:null,docFormType:"receipt",docEdit:null,docEditType:null,docPrev:"a4",docPrevBlank:false,docFocusField:null});
-const saveQueue=()=>LS("icase_tagq",App.ui.tagQueue);
+// Keep retail and service label queues apart, even for a shared SKU.
+let queueWh="",receiptWh="";
+const queueKey=()=>queueWh?"icase_service_tags_"+queueWh:"icase_tagq";
+function selectQueue(wh){
+  if(queueWh===wh)return;
+  queueWh=wh;
+  App.ui.tagQueue=LS(queueKey())||[];
+  App.ui.tagQ="";
+}
+App.tagReceiptWarehouse=wh=>{
+  receiptWh=App.isServiceWarehouse(wh)&&App.can("stock")?wh:"";
+  selectQueue(receiptWh);
+};
+ACT.shopLabels=()=>{App.tagReceiptWarehouse("");App.render()};
+const saveQueue=()=>LS(queueKey(),App.ui.tagQueue);
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const canTpl=()=>App.can("price")||App.can("settings");
 
@@ -13,6 +27,8 @@ const TABS=()=>[["tags","Ценники",true],["tagtpl","Шаблоны цен�
 VIEWS.print={
   ownSearch:true,
   render(){
+    if(App.ws==="pos"||!App.can("stock")||!App.isServiceWarehouse(receiptWh))receiptWh="";
+    selectQueue(App.ws==="service"?App.serviceWh()||"":receiptWh);
     if(App.ui.printTab==="receipt")App.ui.printTab="doctpl";
     if(!TABS().some(t=>t[0]===App.ui.printTab))App.ui.printTab="tags";
     const t=App.ui.printTab;
@@ -24,9 +40,10 @@ VIEWS.print={
 ACT.printTab=k=>{App.ui.printTab=k==="receipt"?"doctpl":k;if(App.ui.view!=="print")location.hash="print";else App.render()};
 
 /* ---------- очередь ценников ---------- */
-const printable=p=>p&&(App.ws!=="service"||App.servicePart(p,App.serviceWh()));
+const printCategory=p=>queueWh?App.serviceStock.categoryName(p):App.catName(p);
+const printable=p=>queueWh||App.ws==="service"?App.servicePart(p,queueWh):App.retailProduct(p);
 const queueItems=()=>App.ui.tagQueue.map((q,i)=>({q,i,p:App.byId("products",q.id)})).filter(x=>printable(x.p));
-const qtyHere=p=>{if(App.ws==="service")return App.qtyIn(p,App.serviceWh());const pt=App.point();return pt&&pt.cashWh?App.qtyIn(p,pt.cashWh):App.qtyTotal(p)};
+const qtyHere=p=>{if(queueWh)return App.qtyIn(p,queueWh);const pt=App.point();return pt&&pt.cashWh?App.qtyIn(p,pt.cashWh):App.retailQty(p)};
 App.tagsAdd=ids=>addToQueue(ids);
 /* этикетки после приёмки: устройства — только принятые экземпляры, остальное — по одной */
 App.tagsAddUnits=(ids,units)=>{[...new Set(ids)].forEach(id=>{const p=App.byId("products",id);if(!p)return;const uids=p.trackSerial?units.filter(u=>u.productId===id).map(u=>u.id):null;
@@ -50,6 +67,7 @@ App.tagsForReceipt=(lines,units)=>{
   saveQueue();
 };
 function addToQueue(ids){
+  if(App.ui.view!=="print"&&App.ws!=="service")App.tagReceiptWarehouse("");
   let n=0;ids.forEach(id=>{if(!App.ui.tagQueue.some(q=>q.id===id)){App.ui.tagQueue.push({id,copies:1});n++}});saveQueue();return n;
 }
 ACT.tagPick=id=>{const s=App.ui.tagPick;s.has(id)?s.delete(id):s.add(id);if(App.ui.view==="stock"&&App.syncTagPick)App.syncTagPick();else App.render()};
@@ -64,7 +82,7 @@ ACT.tagOne=id=>{
 ACT.tagAdd=id=>{addToQueue([id]);App.ui.tagQ="";App.render()};
 ACT.tagAddFound=()=>{addToQueue(found().map(p=>p.id));App.ui.tagQ="";App.render()};
 ACT.tagDel=i=>{App.ui.tagQueue.splice(+i,1);saveQueue();App.render()};
-ACT.tagClear=()=>{App.ui.tagQueue=App.ws==="service"?App.ui.tagQueue.filter(q=>!printable(App.byId("products",q.id))):[];saveQueue();App.render()};
+ACT.tagClear=()=>{App.ui.tagQueue=[];saveQueue();App.render()};
 const copyCount=v=>Math.max(0,Math.min(200,Math.floor(num(v))));
 ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>{
   const qty=copyCount(qtyHere(p));q.copies=p.trackSerial&&q.perUnit!==false?Math.min(qty,1):qty;
@@ -104,19 +122,20 @@ ACT.tagPrint=()=>{const list=printList();if(!list.length)return App.toast("Не�
   App.printHtml(App.tagsHtml(list,t))};
 function found(){
   const q=App.ui.tagQ.trim().toLowerCase();if(!q)return [];const w=q.split(/\s+/);
-  return S.products.filter(p=>printable(p)&&!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
+  return S.products.filter(p=>printable(p)&&!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,printCategory(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
 }
 const plural=(n,f=["ценник","ценника","ценников"])=>{const a=n%10,b=n%100;return a===1&&b!==11?f[0]:a>=2&&a<=4&&(b<12||b>14)?f[1]:f[2]};
 function tags(){
   const items=queueItems(),total=printList().reduce((a,x)=>a+num(x.copies),0),res=found();
   return `<div class="pgrid pset">
   <section class="card"><div class="card-h"><h2>Что печатаем</h2>${items.length?`<span class="pill">${items.length} ${plural(items.length,["товар","товара","товаров"])} · ${total} ${plural(total)}</span>`:""}</div>
+    ${queueWh?`<p>${esc(App.whName(queueWh))} ${App.ws!=="service"?'<button class="btn sm" data-act="shopLabels">К ценникам магазина</button>':""}</p>`:""}
     <div class="tsec"><input type="search" id="tagQ" class="wide" placeholder="Название, штрихкод, IMEI" value="${esc(App.ui.tagQ)}" data-filter="tagQ" aria-label="Поиск товара">
-    ${res.length?`<div class="list-mini tgap">${res.slice(0,8).map(p=>`<button data-act="tagAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${esc(App.catName(p))} · остаток ${App.ws==="service"?qtyHere(p):App.qtyTotal(p)}</small></span><b>${money(p.price)}</b></button>`).join("")}</div>
+    ${res.length?`<div class="list-mini tgap">${res.slice(0,8).map(p=>`<button data-act="tagAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${esc(printCategory(p))} · остаток ${queueWh?qtyHere(p):App.retailQty(p)}</small></span><b>${money(p.price)}</b></button>`).join("")}</div>
       ${res.length>1?`<div class="tgap"><button class="btn sm" data-act="tagAddFound">Добавить все найденные (${res.length})</button></div>`:""}`:App.ui.tagQ?'<p class="muted">Ничего не найдено</p>':""}
     <p class="szhint">Можно отметить товары галочками в разделе «Товары» и нажать «Ценники».</p></div>
     ${items.length?`<div class="tsec"><div class="tbl-wrap"><table class="tagtbl"><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Остаток</th><th class="n">Копий</th><th></th></tr></thead><tbody>
-      ${items.map(({q,p,i})=>`<tr><td><b>${esc(p.name)}</b><span class="sub">${esc([p.memory,p.color,p.condition].filter(Boolean).join(" · "))}</span>${p.trackSerial?`<label class="unitmode"><input type="checkbox" data-act="tagUnitMode" data-id="${i}" ${q.perUnit!==false?"checked":""}> ${q.unitIds&&q.unitIds.length?"принятые":"по экземплярам"}: ${unitsForTags(p,q).length} шт.<small>свои IMEI, АКБ и цена</small></label>`:""}</td><td class="n">${money(p.price)}</td><td class="n">${App.ws==="service"?qtyHere(p):qtyHere(p)||App.qtyTotal(p)}</td>
+      ${items.map(({q,p,i})=>`<tr><td><b>${esc(p.name)}</b><span class="sub">${esc([p.memory,p.color,p.condition].filter(Boolean).join(" · "))}</span>${p.trackSerial?`<label class="unitmode"><input type="checkbox" data-act="tagUnitMode" data-id="${i}" ${q.perUnit!==false?"checked":""}> ${q.unitIds&&q.unitIds.length?"принятые":"по экземплярам"}: ${unitsForTags(p,q).length} шт.<small>свои IMEI, АКБ и цена</small></label>`:""}</td><td class="n">${money(p.price)}</td><td class="n">${App.ws==="service"?qtyHere(p):qtyHere(p)||App.retailQty(p)}</td>
         <td class="n"><input type="number" min="0" max="200" value="${num(q.copies)}" data-tagcopy="${i}" aria-label="Копий" style="width:70px"></td><td class="n"><button class="btn sm ghost" data-act="tagDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <div class="chips tgap"><button class="btn sm" data-act="tagByStock">Копий по остатку на точке</button><button class="btn sm" data-act="tagOnes">По одному</button><button class="btn sm danger" data-act="tagClear">Очистить</button></div></div>`

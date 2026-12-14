@@ -8,6 +8,11 @@ do $$ begin
     execute 'create policy repair_photos_read on storage.objects for select to authenticated using (bucket_id = ''repair-photos'' and (select public.is_staff()))';
     execute 'drop policy if exists repair_photos_write on storage.objects';
     execute 'create policy repair_photos_write on storage.objects for insert to authenticated with check (bucket_id = ''repair-photos'' and (select public.has_role(''owner'',''manager'',''seller'',''master'')))';
+    -- Names start with the repair UUID. RLS on repairs also covers signed URL creation.
+    execute 'drop policy if exists repair_point_scope on storage.objects';
+    execute $policy$create policy repair_point_scope on storage.objects as restrictive to authenticated
+      using (bucket_id <> 'repair-photos' or not (select public.has_role('seller','master'))
+        or split_part(name,'/',1) in (select id::text from public.repairs))$policy$;
     execute 'drop policy if exists repair_photos_del on storage.objects';
     execute 'create policy repair_photos_del on storage.objects for delete to authenticated using (bucket_id = ''repair-photos'' and (select public.has_role(''owner'',''manager'')))';
   end if;

@@ -412,7 +412,7 @@ function blockHtml(k,b,p,t,o){
   }else{
     const txt=blockText(k,p,t);if(!txt)empty=true;
     const plain=String(txt).replace(/&[a-z#0-9]+;/gi,"_");
-    if(ONE_LINE.includes(k)&&txt){const len=k==="price"?plain.length+.8:plain.length;fs=Math.max(.8,Math.min(fs,b.h/1.02,iw/(len*(b.b?.63:.56))));lh=1}
+    if(ONE_LINE.includes(k)&&txt){const len=k==="price"?plain.length+.8:plain.length;fs=Math.max(.8,Math.min(fs,b.h/(k==="price"?1.2:1.02),iw/(len*(b.b?.63:.56))));lh=1}
     if(k==="price"&&txt)inner=`${txt}<span style="font-size:.45em;margin-left:.08em">₽</span>`;
     else if(k==="oldprice"&&txt)inner=`<span style="text-decoration:line-through">${txt} ₽</span>`;
     else if(k==="name"&&txt){const n=Math.max(1,Math.floor(b.h/(fs*1.12)));inner=`<div style="display:-webkit-box;-webkit-line-clamp:${n};-webkit-box-orient:vertical;overflow:hidden">${txt}</div>`}
@@ -422,7 +422,7 @@ function blockHtml(k,b,p,t,o){
   const media=["logo","qr","barcode"].includes(k)&&!empty;
   if(!media&&k!=="pills"&&k!=="name")inner=`<div>${inner}</div>`; // текст и «₽» — одна строка, а не два флекс-элемента
   const flex=`display:flex;flex-direction:column;justify-content:${k==="price"||k==="oldprice"||k==="discount"||k==="credit"?"flex-end":b.bg||media?"center":"flex-start"};${media?`align-items:${jc};`:""}`;
-  return `<div data-blk="${k}"${edit&&o.sel===k?' class="sel"':""} style="${box}${flex}${look}font-size:${fs.toFixed(2)}mm;line-height:${lh};text-align:${al};white-space:${ONE_LINE.includes(k)?"nowrap":"normal"};${padX?`padding:0 ${padX.toFixed(2)}mm;`:""}">${inner}${edit&&o.sel===k?'<i class="rh"></i>':""}</div>`;
+  return `<div data-blk="${k}"${edit&&o.sel===k?' class="sel"':""} style="${box}${flex}${look}${k==="price"?"padding-bottom:.11em;":""}font-size:${fs.toFixed(2)}mm;line-height:${lh};text-align:${al};white-space:${ONE_LINE.includes(k)?"nowrap":"normal"};${padX?`padding:0 ${padX.toFixed(2)}mm;`:""}">${inner}${edit&&o.sel===k?'<i class="rh"></i>':""}</div>`;
 }
 /** Один ценник. o.edit — режим редактора: пустые блоки видны как подсказки, у выбранного есть уголок для размера. */
 function tagHtml(p,t0,o){

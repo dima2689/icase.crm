@@ -20,19 +20,23 @@ test("cashier catches up after losing a subscription without hiding another data
     getElementById: id => ({syncWarning:rail.child,rail,banner})[id],
     createElement: tag => tag==="div" ? status : {setAttribute(key,val){this[key]=val;}},
   };
-  const staff = {select() { return this; }, eq() { return this; }, async maybeSingle() { return {data:{role:"seller"}}; }};
+  let assignment={role:"seller"};
+  const staff = {select() { return this; }, eq() { return this; }, async maybeSingle() { return {data:assignment}; }};
+  const identity="a";
   const sb = {
+    auth:{getSession:async()=>({data:{session:{user:{id:identity}}}})},
     from() { return staff; },
     async rpc() { return {data: null}; },
     removeChannel(old) { old.notify("CLOSED"); },
     channel() {
-      const channel = {on() { return this; }, subscribe(fn) { this.notify = fn; return this; }};
+      const channel = {on(_type,_filter,handler) { this.event=handler;return this; }, subscribe(fn) { this.notify = fn; return this; }};
       active = channel;
       return channel;
     },
   };
   const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},toast(text){messages.push(text);},banner(text) { banner.textContent=text; }};
-  const context = {App, document, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
+  let restarted=0,forgotten=0;
+  const context = {App, document,location:{reload(){restarted++;}}, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../js/db.js"),"utf8"),context);
   App.reload=async cols=>{reloads.push(Array.from(cols));return true;};
   await App.enter({id:"a",email:"test@example.invalid"});
@@ -79,4 +83,10 @@ test("cashier catches up after losing a subscription without hiding another data
   previous.notify("TIMED_OUT");
   assert.equal(button,null);
   assert.equal(pending,null);
+  App.posCache={forget:async()=>{forgotten++}};
+  assignment={role:"seller",point_id:"shop-b"};
+  active.event({table:"staff",new:{id:"a"}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(forgotten,1);
+  assert.equal(restarted,1);
 });

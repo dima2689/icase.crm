@@ -108,7 +108,7 @@ ACT.waitSave=(_,btn)=>run(btn,async()=>{
 ACT.waitOpen=id=>{
   const w=S.waitlist.find(x=>x.id===id);if(!w)return;
   const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null,tel=App.phoneKey(c.phone);
-  const inStock=p?App.qtyTotal(p):0;
+  const inStock=p?App.retailQty(p):0;
   const txt=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: поступил товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
   App.openModal(App.head("Ожидание · "+esc(w.request),wPill(w.status))+`<div class="kv">
     <div><span>Клиент</span><b>${w.customerId?`<a href="#" data-act="openClient" data-id="${esc(w.customerId)}">${esc(c.name||"Клиент")}</a>`:esc(c.name||"—")}${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}</b></div>
@@ -271,7 +271,7 @@ function inferSectionKey(t){
 function canVisitView(v){
   if(v==="waitlist")return true;
   if(!App.VIEWS||!App.VIEWS[v])return false;
-  return !App.navAllowed||App.navAllowed(v);
+  return App.workspaceFor?!!App.workspaceFor(v):App.navAllowed(v);
 }
 
 /* Полное описание источника задачи, связанного объекта с живым статусом и точки «проваливания» */
@@ -292,7 +292,7 @@ function taskSourceMeta(t){
   if(rt==="waitlist"){
     const w=t.refId?S.waitlist.find(x=>x.id===t.refId):null;
     const p=w&&w.productId?App.byId("products",w.productId):null;
-    const qty=p?App.qtyTotal(p):0;
+    const qty=p?App.retailQty(p):0;
     const liveInfo=w?[w.request,p?(qty>0?`на складе ${qty} шт.`:"0 шт."):""].filter(Boolean).join(" · "):"";
     return {
       cat:"waitlist",secCol:"orders",section:"waitlist",badge:"Ожидание",cls:"ok",
@@ -823,7 +823,7 @@ ACT.tkColSave=(arg,btn)=>run(btn,async()=>{
 });
 
 /* Мгновенное «проваливание» из задачи сразу в нужный раздел CRM и связанный документ */
-function navigateToCrmSection(secKey,subSetup){
+async function navigateToCrmSection(secKey,subSetup){
   if(!secKey)return false;
   if(secKey==="waitlist"){
     App.closeModal?.();
@@ -832,31 +832,29 @@ function navigateToCrmSection(secKey,subSetup){
     else App.render();
     return true;
   }
-  if(!canVisitView(secKey))return false;
+  const target=App.workspaceFor(secKey);
+  if(!target)return false;
   App.closeModal?.();
   if(subSetup)subSetup();
-  if(App.ui.view!==secKey){
-    location.hash=secKey;
-    App.ui.view=secKey;
-  }
-  App.render();
-  return true;
+  await App.changeWorkspace(target,secKey);
+  return App.ws===target&&App.ui.view===secKey;
 }
 
-ACT.taskGoSection=secKey=>{
-  if(!navigateToCrmSection(secKey))App.toast("Раздел недоступен для вашей роли");
+ACT.taskGoSection=async secKey=>{
+  if(!await navigateToCrmSection(secKey))App.toast("Раздел недоступен для вашей роли");
 };
 
-ACT.taskDrill=id=>{
+ACT.taskDrill=async id=>{
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
   const rt=String(t.refType||"");
   const src=taskSourceMeta(t);
 
   // 1. Переключаем сам фоновый раздел CRM на профильный экран, чтобы пользователь сразу оказался в нужном месте
-  if(rt==="debt")navigateToCrmSection("finance",()=>{App.ui.finTab="debts";});
-  else if(rt==="psn")navigateToCrmSection("finance",()=>{App.ui.finTab="sum";});
-  else if(rt==="po")navigateToCrmSection("suppliers",()=>{App.ui.supTab="po";});
-  else if(src.section)navigateToCrmSection(src.section);
+  const tab=rt==="debt"||rt==="psn"?"finance":rt==="po"?"suppliers":src.section;
+  if(tab&&!await navigateToCrmSection(tab,()=>{
+    if(rt==="debt"||rt==="psn")App.ui.finTab=rt==="debt"?"debts":"sum";
+    if(rt==="po")App.ui.supTab="po";
+  }))return App.toast("Не удалось открыть связанный раздел");
 
   // 2. И сразу открываем конкретный связанный документ / карточку поверх раздела (если привязан)
   const opener={
@@ -878,7 +876,7 @@ ACT.taskDrill=id=>{
     return ACT.dealsList();
   }
   if(!src.section&&t.customerId&&ACT.openClient){
-    navigateToCrmSection("clients");
+    if(!await navigateToCrmSection("clients"))return;
     return ACT.openClient(t.customerId);
   }
 };
@@ -1109,7 +1107,7 @@ function waitView(){
     ${list.length?`<div class="wl-list">${list.map(w=>{
       const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null;
       const tel=App.phoneKey(c.phone);
-      const stockQty=p?App.qtyTotal(p):0;
+      const stockQty=p?App.retailQty(p):0;
       const msg=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: пришёл товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
       return `<article class="wl-card ${w.status==="ready"?"is-ready":""}">
         <div class="wl-body">
@@ -1160,7 +1158,7 @@ function lostView(embedded=false){
   const maxQ=rows.length?Math.max(1,rows[0].q):1;
   const totalQty=S.lostdemand.reduce((a,x)=>a+num(x.qty||1),0);
   const topReason=Object.entries(reasonsAll).sort((a,b)=>b[1]-a[1])[0];
-  const nowInStockCnt=rows.filter(r=>r.productId&&App.qtyTotal(App.byId("products",r.productId))>0).length;
+  const nowInStockCnt=rows.filter(r=>r.productId&&App.retailQty(App.byId("products",r.productId))>0).length;
 
   const headerKpis=embedded?"":`<div class="tiles tk-kpis">
     <div class="tile"><span>Запросов записано</span><b class="num">${S.lostdemand.length}</b><small>обращений без покупки</small></div>
@@ -1183,7 +1181,7 @@ function lostView(embedded=false){
     ${rows.length?`<div class="tbl-wrap"><table><thead><tr><th>Товар / запрос</th><th class="n">Спрос</th><th class="n">Штук</th><th>Причины</th><th class="n">На складе</th><th>Последний раз</th><th class="n">Действие</th></tr></thead><tbody>
     ${rows.map(r=>{
       const p=r.productId?App.byId("products",r.productId):null;
-      const have=p?App.qtyTotal(p):null;
+      const have=p?App.retailQty(p):null;
       const barW=Math.max(12,Math.round((r.q/maxQ)*100));
       return `<tr>
         <td><b>${p?`<a href="#" data-act="openProduct" data-id="${esc(p.id)}">${esc(r.name)}</a>`:esc(r.name)}</b></td>
@@ -1276,7 +1274,7 @@ function dem(){const R=per();const lost=S.lostdemand.filter(l=>inR(l.createdAt,R
   const rows=App.demandRows(90).sort((a,b)=>(b.wait+b.lost)-(a.wait+a.lost));
   return tiles([["Ушли без покупки",lost.reduce((a,l)=>a+l.qty,0),"записей "+lost.length],["Записались в ожидание",wl.length,"купили "+conv+(wl.length?" · "+pct(conv/wl.length):"")],["Ждут сейчас",S.waitlist.filter(w=>w.status==="open").length],["Пришло — позвонить",S.waitlist.filter(w=>w.status==="ready").length]])
     +`<section class="card"><div class="card-h"><h2>Почему не купили</h2></div>${App.anHbars(Object.entries(why).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,v,""]),v=>v+" шт")||'<div class="empty">Нет записей</div>'}</section>`
-    +tbl("Спрос на товары из базы (90 дней)",[["Товар"],["Ждут, шт","n"],["Не купили, шт","n"],["В наличии","n"]],rows.map(x=>[esc(x.p.name),x.wait,x.lost,App.qtyTotal(x.p)]),"Этот спрос добавляется в «Склад → Список к заказу».")
+    +tbl("Спрос на товары из базы (90 дней)",[["Товар"],["Ждут, шт","n"],["Не купили, шт","n"],["В наличии","n"]],rows.map(x=>[esc(x.p.name),x.wait,x.lost,App.retailQty(x.p)]),"Этот спрос добавляется в «Склад → Список к заказу».")
     +lostView(true)}
 
 App.AN_TABS=[["used","Б/у и trade-in",used],["svc","Сервис",svc],["sup","Поставщики",sup],["ads","Реклама",ads],["dem","Спрос",dem]];
@@ -1294,9 +1292,9 @@ App.anTeamExtra=function(f,t,pt){const R=[f,t];const m={};
 
 /* --- «Что заказать»: добавляем лист ожидания и упущенный спрос --- */
 if(ACT.anBuy){const orig=ACT.anBuy;ACT.anBuy=function(){orig.apply(this,arguments);const rows=App.demandRows(30).filter(x=>x.wait||x.lost);if(!rows.length)return;
-  const acts=document.querySelector("#modal .acts");if(!acts)return;acts.insertAdjacentHTML("beforebegin",`<h3 class="sub-h">Спрос клиентов за 30 дней</h3><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Ждут</th><th class="n">Ушли без покупки</th><th class="n">Есть</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.p.name)}</td><td class="n">${x.wait}</td><td class="n">${x.lost}</td><td class="n">${App.qtyTotal(x.p)}</td></tr>`).join("")}</tbody></table></div><p class="muted">При создании заказов поставщикам этот спрос добавляется к количеству.</p>`)}}
+  const acts=document.querySelector("#modal .acts");if(!acts)return;acts.insertAdjacentHTML("beforebegin",`<h3 class="sub-h">Спрос клиентов за 30 дней</h3><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Ждут</th><th class="n">Ушли без покупки</th><th class="n">Есть</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.p.name)}</td><td class="n">${x.wait}</td><td class="n">${x.lost}</td><td class="n">${App.retailQty(x.p)}</td></tr>`).join("")}</tbody></table></div><p class="muted">При создании заказов поставщикам этот спрос добавляется к количеству.</p>`)}}
 if(App.poFromNeeds){const orig=App.poFromNeeds;App.poFromNeeds=function(rows){const by=new Map(rows.map(r=>[r.p.id,r]));
-  App.demandRows(30).forEach(x=>{const extra=Math.max(0,x.wait+Math.ceil(x.lost/2)-App.qtyTotal(x.p));if(!extra)return;const r=by.get(x.p.id);if(r)r.need=Math.max(num(r.need),0)+extra;else by.set(x.p.id,{p:x.p,need:extra})});
+  App.demandRows(30).forEach(x=>{const extra=Math.max(0,x.wait+Math.ceil(x.lost/2)-App.retailQty(x.p));if(!extra)return;const r=by.get(x.p.id);if(r)r.need=Math.max(num(r.need),0)+extra;else by.set(x.p.id,{p:x.p,need:extra})});
   return orig([...by.values()])}}
 
 /* --- точки входа: глобальный поиск по IMEI, карточка экземпляра, клиент, сводка --- */

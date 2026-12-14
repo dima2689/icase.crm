@@ -68,10 +68,10 @@ VIEWS.repairs={
     return `${repKpiHtml(base,u.repFilter)}
       <div class="cfilt rep3"><input id="repQ" type="search" placeholder="№, IMEI, клиент" value="${esc(u.repQ)}" data-filter="repQ" aria-label="Поиск ремонта">
         ${App.me.role==="seller"?"":App.sel("repMaster",[["","Все мастера"],...(App.can("repairWork")?[["__minefree","Мои и без мастера"]]:[]),...masters().map(m=>[m.id,m.fullName])],u.repMaster,'data-filter-sel="repMaster" aria-label="Мастер"')}
-        ${App.ws==="service"?"":`<div class="seg"><button class="${u.repView==="board"?"on":""}" data-act="repView" data-id="board">Доска</button><button class="${u.repView==="list"?"on":""}" data-act="repView" data-id="list">Список</button></div>`}</div>
+      </div>
       <div class="chips rchips">${FILTERS.map(([k,l])=>{const n=base.filter(r=>flt(k,r)).length;if(!n&&u.repFilter!==k&&!["active","all"].includes(k))return "";return `<button class="chip ${u.repFilter===k?"on":""} ${k==="late"&&n?"bad":""}" data-act="repFilter" data-id="${k}">${l} <b class="num">${n}</b></button>`}).join("")}</div>
       ${board?`<div class="rboard">${cols.map(([s,l])=>{const rs=list.filter(r=>r.status===s);return `<div class="rcol ${rs.length?"has-items":"is-empty"}"><div class="rcol-h"><span>${esc(l)}</span><b class="num">${rs.length}</b></div>${rs.map(card).join("")||'<div class="rcol-e">Пусто</div>'}</div>`}).join("")}</div>`
-        :`<div class="rlist">${list.length&&App.ws==="service"?App.repairDeskRows(list):list.map(card).join("")||'<section class="card"><div class="empty">Ремонтов по выбранному фильтру нет. Нажмите «+ Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
+        :`<div class="rlist">${list.length?App.repairDeskRows(list):'<section class="card"><div class="empty">Ремонтов по выбранному фильтру нет. Нажмите «+ Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
   }
 };
 ACT.repFilter=k=>{App.ui.repFilter=k;if(k!=="active")App.ui.repView="list";if(App.ui.view!=="repairs")location.hash="repairs";else App.render()};
@@ -216,7 +216,23 @@ function lineRows(r,open,cost){
   const RQ={ordered:["заказана","warn"],arrived:["пришла","ok"],cancelled:["заказ отменён","mute"]};
   const q=(r.partReqs||[]).filter(x=>x.status!=="arrived"||!(r.parts||[]).some(p=>!p.returned&&p.productId&&p.productId===x.productId)).map(x=>`<div class="rln ${x.status==="cancelled"?"off":""}"><span class="rln-k">под заказ</span><span class="rln-n">${esc(x.name)}${x.qty>1?" × "+x.qty:""}<small>заказана ${App.dt(x.at)}${x.status==="ordered"&&x.receivedQty?` · получено ${x.receivedQty} из ${x.qty}`:""}${x.arrivedAt?" · пришла "+App.dt(x.arrivedAt):""}${x.note?" · "+esc(x.note):""}</small></span><span class="pill ${RQ[x.status][1]}">${RQ[x.status][0]}</span>${x.status==="ordered"&&open?`<span class="rln-a"><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|arrived" title="Пришла">✓</button><button class="btn sm ghost" data-act="rqSet" data-id="${esc(x.id)}|cancelled" title="Отменить заказ">${App.ico("x","sm")}</button></span>`:"<i></i>"}</div>`);
   return [...w,...p,...q].join("")}
+// One edit record per field, scoped to this open order, survives live redraws.
+let repairEdits=new Map();
+function showSaveFailure(field,edit){
+  if(!field || !edit?.error)return;
+  const warning=document.createElement("div");
+  warning.className="hint bad";warning.setAttribute("role","alert");
+  warning.textContent="Изменение не сохранено. "+edit.error+" ";
+  const retry=document.createElement("button");
+  retry.type="button";retry.className="btn sm";retry.textContent="Повторить сохранение";
+  retry.dataset.act="retryRepairField";
+  retry.onmousedown=e=>e.preventDefault();
+  retry._field=field;
+  warning.append(retry);field.after(warning);field._failure=warning;
+  field.setAttribute("aria-invalid","true");
+}
 ACT.openRepair=id=>{
+  repairEdits=new Map();
   App.ui.repPartInSvc=false;
   const draw=()=>{const r=App.byId("repairs",id);if(!r)return App.closeModal();
     const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),open=App.ACTIVE.includes(r.status),paid=App.repairPaid(r),tot=App.repairTotal(r),due=App.repDue(r);
@@ -247,6 +263,7 @@ ACT.openRepair=id=>{
               ${canW?`<div class="fld addrow rep-part-box">
                 <div class="rep-part-top"><label for="rpQ">Списать запчасть · ${esc(App.whName(App.serviceWhOf(r)))}</label>
                   <label class="chk sm"><input type="checkbox" id="rpInSvc" ${App.ui.repPartInSvc?"checked":""}><span>В цене работы (0 ₽ клиенту)</span></label></div>
+                ${App.serviceWhOf(r)&&S.partcats.length?App.serviceStock.filter("rpCategory"):""}
                 <input id="rpQ" ${App.serviceWhOf(r)?"":"disabled"} type="search" placeholder="Запчасть, артикул" autocomplete="off" aria-label="Запчасть со склада"><div id="rpBox" class="pick" hidden></div>
                 ${App.serviceWhOf(r)?"":'<small>Склад сервиса не настроен. Можно оформить заявку по названию.</small>'}</div>`:""}
               <div class="row-f wrap"><button class="btn sm ghost" data-act="rqNew" data-id="${r.id}">+ Заказать запчасть под ремонт</button></div>
@@ -288,6 +305,8 @@ ACT.openRepair=id=>{
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);
+    for(const field of document.querySelectorAll("#modal [data-rsave]"))
+      showSaveFailure(field,repairEdits.get(field.dataset.rsave));
     const svcSel=document.getElementById("rsSvc"),rsName=document.getElementById("rsName"),rsPrice=document.getElementById("rsPrice");
     if(svcSel)svcSel.addEventListener("change",()=>{
       const sv=App.byId("services",svcSel.value);
@@ -297,13 +316,23 @@ ACT.openRepair=id=>{
     [rsName,rsPrice].forEach(inp=>{if(inp)inp.addEventListener("keydown",ev=>{if(ev.key==="Enter"){ev.preventDefault();const b=document.querySelector('#modal [data-act="repSvcAdd"]');if(b)b.click()}})});
     const inSvcChk=document.getElementById("rpInSvc");
     if(inSvcChk)inSvcChk.addEventListener("change",()=>{App.ui.repPartInSvc=inSvcChk.checked});
-    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,wh:()=>App.serviceWhOf(r),inStock:false,showCost:false,onPick:p=>partAdd(r,p)});
+    const category=document.getElementById("rpCategory");
+    if(category)category.onchange=()=>{
+      const input=$("#rpQ");
+      input.focus();
+      if(input.value)input.dispatchEvent(new Event("input"));
+    };
+    if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,filterProduct:p=>App.serviceStock.matches(p,category?.value),wh:()=>App.serviceWhOf(r),inStock:false,showCost:false,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };
   App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
 };
 
 /* поля карточки сохраняются сразу */
+ACT.retryRepairField=(_,btn)=>{
+  const field=btn._field;
+  if(field?.isConnected&&btn.isConnected)field.dispatchEvent(new Event("change",{bubbles:true}));
+};
 document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset)return;
   if(t.id==="reStatus"&&t.dataset.rid){try{await App.api.rpc("repair_update",{p_id:t.dataset.rid,p:{status:t.value,note:"Статус изменён вручную"}});await App.reload(["repairs"]);App.toast("Статус: "+App.RS[t.value].label)}catch(err){App.toast(err.message)}return}
   if(!t.dataset.rsave)return;const btn=document.querySelector('#modal [data-act="repReceipt"]');const id=btn&&btn.dataset.id;if(!id)return;
@@ -314,8 +343,34 @@ document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset)retu
     App.toast(key==="estimate"?"Укажите стоимость до копейки":"Укажите целое число дней от нуля");
     return;
   }
-  try{await App.api.rpc("repair_update",{p_id:id,p:{[key]:key==="estimate"&&!value?"0":value}});
-    if(t.value===value)t.dataset.live="1";await App.reload(["repairs"]);App.toast("Сохранено")}catch(err){App.toast(err.message)}});
+  const edits=repairEdits,edit={value},previous=edits.get(key);
+  edits.set(key,edit);
+  const active=()=>edits===repairEdits&&edits.get(key)===edit&&
+    document.querySelector('#modal [data-act="repReceipt"]')?.dataset.id===id;
+  const currentField=()=>document.querySelector(`#modal [data-rsave="${key}"]`);
+  t._failure?.remove();
+  delete t.dataset.live;
+  t.removeAttribute("aria-invalid");
+  try{
+    // Serialise consecutive updates of a field so an old response cannot overwrite a newer edit.
+    const save=()=>App.api.rpc("repair_update",{p_id:id,p:{[key]:key==="estimate"&&!value?"0":value}});
+    edit.pending=previous?.pending?previous.pending.then(save,save):save();
+    await edit.pending;
+  }catch(err){
+    edit.error=err.message||"Проверьте соединение.";
+    if(active()&&currentField())showSaveFailure(currentField(),edit);
+    else if(edits.get(key)===edit)App.toast("Не удалось сохранить изменение заказа. "+edit.error);
+    return;
+  }
+  if(edits.get(key)!==edit)return;
+  const field=active()&&currentField();
+  edits.delete(key);
+  if(field&&field.value===value)field.dataset.live="1";
+  try{
+    if(await App.reload(["repairs"])!==false)return App.toast("Сохранено");
+  }catch{}
+  App.toast("Изменение сохранено. Обновите данные заказа");
+});
 function histRows(r){
   const pays=S.cashops.filter(o=>o.ref===r.num&&["prepay","repair","refund"].includes(o.type)).map(o=>({at:o.at,t:`${o.amount<0?"Возврат":App.CASHOP[o.type]||"Оплата"}: ${money(Math.abs(o.amount))} · ${App.payLabel(o.method)}`,cls:o.amount<0?"bad":"ok",by:o.by||o.staffId}));
   const hs=(r.history||[]).map(h=>({at:h.at,t:h.note?`${esc(h.note)}`:`Статус: ${esc((App.RS[h.status]||{}).label||h.status)}`,by:h.by,cls:h.note?"":"mute"}));

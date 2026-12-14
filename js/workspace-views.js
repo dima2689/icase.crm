@@ -21,23 +21,19 @@ const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point()
   const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${ready.length&&wait.length>6?'<a class="btn sm ghost" href="#repairs">Все ремонты</a>':""}${pz.length&&wait.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
   return (!App.workflowPilot()&&App.ws!=="crm"&&App.installCard?App.installCard():"")+bar+html}}
 const managementTabs=[["dashboard","","Пульс дня"],["finance","report","P&L"],["analytics","prod","Товары и склад"],["analytics","team","Персонал и клиенты"]];
-const warehouseTabs=[["stock","","Каталог и остатки"],["docs","","Документы"],["suppliers","","Закупки и прайсы"],["print","","Ценники"]];
-for(const [key,tabs] of [["crm",managementTabs],["inventory",warehouseTabs]]){
-  for(const view of new Set(tabs.map(t=>t[0]))){
-    const v=App.VIEWS[view],render=v.render.bind(v);
-    v.render=function(){
-      const body=render();
-      if(!App.workflowPilot()||App.ws!==key)return body;
-      return `<nav class="workflow-actions workflow-segmented" role="tablist" aria-label="Разделы рабочего места">${tabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>{const isActive=view===id&&(!tab||(id==="analytics"?(tab==="team"?(App.ui.anTab==="team"||App.ui.anTab==="cust"):(tab==="prod"?(App.ui.anTab==="prod"||App.ui.anTab==="stock"):(App.ui.anTab!=="team"&&App.ui.anTab!=="cust"))):true));return `<button type="button" role="tab" aria-selected="${isActive?"true":"false"}" aria-current="${isActive?"page":"false"}" class="btn workflow-tab${isActive?"  active is-active":""}" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`;}).join("")}</nav>`+body;
-        };
-  }
+for(const view of new Set(managementTabs.map(t=>t[0]))){
+  const v=App.VIEWS[view],render=v.render.bind(v);
+  v.render=function(){
+    const body=render();
+    if(!App.workflowPilot()||App.ws!=="crm")return body;
+    return `<nav class="workflow-actions workflow-segmented" role="tablist" aria-label="Разделы рабочего места">${managementTabs.filter(([id])=>App.navAllowed(id)).map(([id,tab,title])=>{const isActive=view===id&&(!tab||(id==="analytics"?(tab==="team"?(App.ui.anTab==="team"||App.ui.anTab==="cust"):(tab==="prod"?(App.ui.anTab==="prod"||App.ui.anTab==="stock"):(App.ui.anTab!=="team"&&App.ui.anTab!=="cust"))):true));return `<button type="button" role="tab" aria-selected="${isActive?"true":"false"}" aria-current="${isActive?"page":"false"}" class="btn workflow-tab${isActive?"  active is-active":""}" data-act="workflowTab" data-id="${id}|${tab}">${title}</button>`;}).join("")}</nav>`+body;
+  };
 }
 ACT.workflowTab=value=>{
   const [view,tab]=value.split("|");
   if(!App.navAllowed(view))return;
   if(view==="analytics")App.ui.anTab=tab;
   if(view==="finance")App.ui.finTab=tab;
-  if(view==="print")App.ui.printTab="tags";
   if(App.ui.view===view)App.render();else location.hash=view;
 };
 const rv=App.VIEWS.repairs;

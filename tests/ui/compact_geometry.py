@@ -30,10 +30,16 @@ CHECK = """async ws=>{
     route('dashboard');
     check('.list-mini [data-act=openRepair]');
     route('repairs');
+    check('.rd-tabs button');
+    App.ACT.repView('list');
+    check('.rd-record');
+    App.ACT.repView('board');
     check('.rcard');
     check('.rcard .rc-m');
     route('docs');
-    check('.whsum .fsum');
+    check('.wh-label');
+    check('.wh-tabs button');
+    check('.wh-balance summary');
     route('suppliers');
     App.ACT.supTab('po');
     check('[data-act=poOpen] .cnm b');

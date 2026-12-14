@@ -82,7 +82,7 @@ const EXPORTS={
   customers:["Клиенты",()=>[["Имя","Телефон","Доп. телефон","Email","День рождения","Откуда","Скидка %","Метки","Чёрный список","Заметка","Создан"],
     ...S.customers.filter(c=>!c.mergedInto).map(c=>[c.name,fmtPh(c.phone),fmtPh(c.phone2),c.email,c.birthday,c.source,num(c.discount),(c.tags||[]).join(", "),c.blacklisted?"да":"",c.note,App.dt(c.createdAt)])]],
   sales:["Продажи (построчно)",()=>[["Чек","Дата","Клиент","Телефон","Товар","IMEI","Кол-во","Цена","Скидка строки","Сумма строки",...(App.can("cost")?["Себестоимость"]:[]),"Итог чека","Оплата","Продавец","Статус"],
-    ...App.sortDesc(S.sales).flatMap(s=>{const c=App.cust(s.customerId)||{};return(s.items||[]).map(i=>[s.num,App.dtt(s.createdAt),c.name,fmtPh(c.phone),i.name,i.serial,i.qty,i.price,num(i.disc),i.qty*i.price-num(i.disc),...(App.can("cost")?[num(i.cost)*i.qty]:[]),s.total,App.paysText(s.payments),App.nameOf(s.by),s.status==="returned"?"возврат":s.status==="partial"?"частичный возврат":""])})]],
+    ...App.sortDesc(S.sales).flatMap(s=>{const c=App.cust(s.customerId)||{};return(s.items||[]).map((i,index)=>[s.num,App.dtt(s.createdAt),c.name,fmtPh(c.phone),i.name,i.serial,i.qty,i.price,num(i.disc),(i.qty*App.kopeks(i.price)-App.kopeks(num(i.disc)))/100,...(App.can("cost")?[App.kopeks(num(i.cost))*i.qty/100]:[]),index?"":s.total,index?"":App.paysText(s.payments),App.nameOf(s.by),s.status==="returned"?"возврат":s.status==="partial"?"частичный возврат":""])})]],
   repairs:["Ремонты",()=>[["№","Принят","Клиент","Телефон","Устройство","IMEI","Неисправность","Статус","Мастер","Работы","Запчасти","Итог","Закрыт"],
     ...App.sortDesc(S.repairs).map(r=>{const c=App.cust(r.customerId)||{};return[r.num,App.dtt(r.createdAt),c.name,fmtPh(c.phone),r.device,r.imei,r.problem,(App.RS[r.status]||{}).label,r.master,App.repairWorksSum(r),App.repairPartsSum(r),App.repairTotal(r),App.dtt(r.closedAt)]})]],
   movements:["Движение товара",()=>[["Когда","Товар","Операция","Склад","Кол-во","Основание","Комментарий","Сотрудник"],
@@ -96,7 +96,10 @@ ACT.exportDlg=pre=>{
   <div class="list-mini">${Object.entries(EXPORTS).map(([k,[l]])=>`<button data-act="exportGo" data-id="${k}"><span>${l}<small>${k==="products"?S.products.length:k==="customers"?S.customers.length:k==="sales"?S.sales.length:k==="repairs"?S.repairs.length:k==="movements"?S.movements.length:S.cashops.length} записей</small></span><span class="pill ${pre===k?"dark":""}">Скачать</span></button>`).join("")}</div>
   <div class="acts"><button class="btn" data-act="close">Закрыть</button></div>`);
 };
-ACT.exportGo=async k=>{const [l,fn]=EXPORTS[k];const d=new Date().toISOString().slice(0,10);App.download(`icase-${k}-${d}.csv`,App.toCSV(fn()));await App.api.audit("Экспорт",l,"")};
+ACT.exportGo=async k=>{
+  if(!await App.authorizeExport())return;
+  if(!Object.hasOwn(EXPORTS,k))return App.toast("Выберите раздел для экспорта");
+  const [l,fn]=EXPORTS[k];const d=new Date().toISOString().slice(0,10);App.download(`icase-${k}-${d}.csv`,App.toCSV(fn()));await App.api.audit("Экспорт",l,"")};
 
 /* ======================= ИМПОРТ ======================= */
 const PFIELDS=[["name","Название",["наименование","название","товар","name","title"]],["category","Категория",["группы","группа","категория","category","раздел"]],["brand","Бренд",["бренд","производитель","brand"]],

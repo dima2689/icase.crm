@@ -3,7 +3,61 @@
 (function(){
 const {S,num}=App;
 const cfg=window.ICASE_CONFIG||{};
-const sb=App.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true}});
+// Persist SDK sessions independently from the catalog, PIN and receipt queue.
+function sessionStorageAdapter(){
+  const memory=new Map();
+  let connection;
+  function open(){
+    return connection??=new Promise((resolve,reject)=>{
+      const req=indexedDB.open("icase-session-"+cfg.supabaseUrl,1);
+      req.onupgradeneeded=()=>req.result.createObjectStore("sessions");
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+      req.onblocked=()=>reject(Error("Хранилище входа занято"));
+    }).catch(()=>null);
+  }
+  async function access(key,action,value){
+    const db=await open();
+    if(!db){
+      if(action==="delete")memory.delete(key);
+      if(action==="put")memory.set(key,value);
+      return memory.get(key)??null;
+    }
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction("sessions",action==="get"?"readonly":"readwrite");
+      const store=tx.objectStore("sessions");
+      const req=action==="put"?store.put(value,key):store[action](key);
+      tx.oncomplete=()=>resolve(req.result??null);
+      tx.onabort=()=>reject(tx.error||Error("Не удалось обновить сеанс"));
+    });
+  }
+  const clearOld=key=>{try{localStorage.removeItem(key)}catch{}};
+  return {
+    async getItem(key){
+      const value=await access(key,"get");
+      if(value!==null||!await open())return value;
+      // One-time migration of this SDK's own key, without overwriting a newer session.
+      let old;
+      try{old=localStorage.getItem(key)}catch{return null}
+      if(!old)return null;
+      const db=await open();
+      const migrated=await new Promise((resolve,reject)=>{
+        const tx=db.transaction("sessions","readwrite"),store=tx.objectStore("sessions");
+        const read=store.get(key);
+        read.onsuccess=()=>{if(read.result===undefined)store.put(old,key)};
+        tx.oncomplete=()=>resolve(read.result??old);
+        tx.onabort=()=>reject(tx.error);
+      });
+      clearOld(key);
+      return migrated;
+    },
+    async setItem(key,value){await access(key,"put",value);clearOld(key)},
+    async removeItem(key){clearOld(key);await access(key,"delete")}
+  };
+}
+const sb=App.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey,{
+  auth:{persistSession:true,autoRefreshToken:true,storage:sessionStorageAdapter()}
+});
 
 /* ---------- ошибки ---------- */
 function err(e,ctx){
@@ -97,7 +151,7 @@ const M={
     kit:r.kit||"",trackSerial:!!r.track_serial,attrs:r.attrs||{},catalogId:r.catalog_id||"",model:r.model||"",memory:r.memory||"",color:r.color||"",avitoPrice:r.avito_price==null?"":num(r.avito_price),ownership:r.ownership,onSite:r.on_site,onAvito:r.on_avito,archived:r.is_archived,note:r.description||"",approval:r.approval||"",approvalBy:r.approval_by||"",approvalAt:r.approval_at||"",approvalNote:r.approval_note||"",
     createdAt:r.created_at,stock:{}}),
   sales:r=>({id:r.id,num:r.num,pointId:r.point_id,whId:r.warehouse_id,shiftId:r.shift_id,customerId:r.customer_id,channel:r.channel,subtotal:num(r.subtotal),discount:num(r.discount),
-    tradeIn:r.tradein_device?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
+    tradeIn:r.tradein_device||num(r.tradein_amount)>0?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
     items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
     payments:(r.sale_payments||[]).map(p=>({method:p.method,amount:num(p.amount)}))}),
   returns:r=>({id:r.id,num:r.num,saleId:r.sale_id,customerId:r.customer_id,amount:num(r.amount),method:r.method,reason:r.reason,note:r.note||"",whId:r.warehouse_id,defect:r.is_defect,
@@ -155,6 +209,9 @@ const L={
   settings:async()=>(await all("settings")).map(M.settings),
   points:async()=>(await all("points")).map(M.points),
   warehouses:async()=>(await all("warehouses","*",r=>r.order("sort").order("id"))).map(M.warehouses),
+  partcats:()=>all("service_part_categories","id,name",r=>r.order("id")),
+  partlinks:async()=>(await all("service_part_assignments","product_id,category_id",r=>r.order("product_id")))
+    .map(r=>({id:r.product_id,categoryId:r.category_id})),
   categories:async()=>(await all("categories","*",r=>r.order("id"))).map(M.categories),
   suppliers:async()=>(await all("suppliers")).map(M.suppliers),
   services:async()=>(await all("services")).map(M.services),
@@ -194,8 +251,8 @@ const L={
   log:async()=>(await q(sb.from("audit_log").select("*").order("created_at",{ascending:false}).limit(500),"log")).map(M.log)
 };
 /* таблица базы → разделы, которые нужно перечитать */
-const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categories:["categories"],suppliers:["suppliers"],services:["services"],
-  customers:["customers"],products:["products"],stock:["products"],stock_movements:["movements"],stock_docs:["docs"],stock_doc_lines:["docs"],
+const T={service_part_categories:["partcats"],service_part_assignments:["partlinks"],settings:["settings"],points:["points","partlinks"],warehouses:["warehouses"],categories:["categories"],suppliers:["suppliers"],services:["services"],
+  customers:["customers"],products:["products"],stock:["products","partlinks"],stock_movements:["movements"],stock_docs:["docs"],stock_doc_lines:["docs"],
   sales:["sales"],sale_items:["sales"],sale_payments:["sales"],returns:["returns"],return_items:["returns"],shifts:["shifts"],cash_ops:["cashops"],
   staff:["staff"],staff_requests:["staffreq"],audit_log:["log"],units:["units"],apple_models:["models"],site_orders:["siteorders"],site_inquiries:["siteinquiries"],supplier_prices:["sprices"],
   fin_accounts:["finaccounts"],fin_categories:["fincats"],fin_ops:["finops"],debts:["debts"],fin_plans:["finplans"],
@@ -205,6 +262,7 @@ const T={settings:["settings"],points:["points"],warehouses:["warehouses"],categ
 
 const failedLoads=new Set(),lastGood=new Set();
 const posDeferred=new Set([
+  "partcats","partlinks",
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor","siteinquiries"
 ]);
@@ -229,6 +287,7 @@ let posHistoryLoading=false;
 const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();
 App.posHistoryPending=()=>posHistoryLoading||posSalesHistory.some(col=>!failedLoads.has(col)&&loadedVersions.get(col)!==historyVersions.get(col));
 App.posSalesReady=()=>!App.restoredPos&&!App.posHistoryPending()&&posSalesHistory.every(col=>!failedLoads.has(col));
+App.serviceCategoriesReady=()=>["partcats","partlinks"].every(col=>lastGood.has(col)&&!failedLoads.has(col));
 App.posCatalogueReady=()=>posCatalogue.every(col=>!failedLoads.has(col));
 App.posOperationsReady=()=>App.posStartup!=="core"&&App.posStartup!=="search"&&
   App.posCatalogueReady()&&posTransactionData.every(col=>!failedLoads.has(col));
@@ -324,6 +383,43 @@ function queueReload(cols){cols.forEach(c=>pend.add(c));clearTimeout(pt);pt=setT
 App.refresh = (...tables)=>queueReload(tables.flatMap(t=>T[t]||(L[t]?[t]:[])));
 
 let channel=null;
+async function verifyAssignment(){
+  const user=App.me.id;
+  if(!user||signingOut||recovering||App.restoredPos||!channel||window.navigator?.onLine===false)return;
+  let current;
+  try{
+    const {session}=await q(sb.auth.getSession(),"session");
+    if(session?.user?.id===user){
+      current=await q(sb.from("staff").select("role,point_id,is_active,must_change_password").eq("id",user).maybeSingle(),"staff");
+    }
+  }catch(e){
+    if(!e.denied){App.banner("Не удалось сверить права сотрудника. Проверьте связь.","err");return}
+  }
+  if(signingOut||recovering||user!==App.me.id)return;
+  // A cross-tab event may arrive before the SDK finishes changing its session.
+  if(current&&App.sessionOperator&&App.sessionOperator!==user)return false;
+  if(current&&current.is_active!==false&&!current.must_change_password&&
+    current.role===App.me.role&&current.point_id===App.me.pointId)return true;
+  // Discard the obsolete workspace, never the durable receipt outbox.
+  signingOut=true;
+  App.clearRepairDesk?.();
+  document.querySelector?.(".app")?.setAttribute("hidden","");
+  document.getElementById("modal")?.setAttribute("hidden","");
+  void clearRegister();
+  return false;
+}
+App.authorizeExport=async()=>{
+  if(!App.can("io")){App.toast("Экспорт доступен управляющему и владельцу");return false}
+  if(!await verifyAssignment()||!App.can("io")||App.sessionOperator!==App.me.id){
+    App.toast("Экспорт остановлен. Проверьте доступ и подключение.");
+    return false;
+  }
+  return true;
+};
+window.addEventListener?.("online",verifyAssignment);
+document.addEventListener?.("visibilitychange",()=>{
+  if(document.visibilityState==="visible"&&navigator.onLine!==false)verifyAssignment();
+});
 function subscribe(){
   const previous=channel;
   channel=null;
@@ -348,6 +444,8 @@ function subscribe(){
       if(button.disabled)return;
       button.disabled=true;
       try{
+        await verifyAssignment();
+        if(signingOut)return;
         const ok=await App.reload(Object.keys(L));
         if(warning.contains(button))App.toast(ok?"Данные обновлены вручную":"Не удалось обновить все данные");
       }catch{if(warning.contains(button))App.toast("Не удалось обновить данные")}
@@ -357,6 +455,7 @@ function subscribe(){
   }
   current.on("postgres_changes",{event:"*",schema:"public"},p=>{
     if(channel!==current)return;
+    if(p.table==="staff"&&(p.new?.id===App.me.id||p.old?.id===App.me.id))void verifyAssignment();
     if(p.table==="repair_history")App.repairInbox?.refresh();
     if(p.table==="staff"||p.table==="repairs"&&p.old?.point_id!==p.new?.point_id)App.repairInbox?.recheck();
     const cols=T[p.table];if(cols)queueReload(cols);
@@ -367,6 +466,7 @@ function subscribe(){
       interrupted=true;
     }else if(status==="SUBSCRIBED"&&interrupted){
       interrupted=false;
+      void verifyAssignment();
       App.repairInbox?.recheck();
       warning.textContent="";
       // Realtime resumes with new events. Reread records changed during the gap.
@@ -381,7 +481,9 @@ App.auth = {
   async signUp(email,password,name){const {data,error}=await sb.auth.signUp({email,password,options:{data:{full_name:name}}});if(error)throw new Error(/registered/i.test(error.message)?"Этот email уже зарегистрирован":error.message);return data},
   async signOut(){await App.posCache?.forget();await sb.auth.signOut();location.reload()},
   async reset(email){const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw new Error(/rate limit/i.test(error.message)?"Слишком много писем — подождите несколько минут или попросите владельца прислать ссылку для входа":error.message)},
-  async setPassword(pw){const {error}=await sb.auth.updateUser({password:pw});if(error)throw new Error(/different|same/i.test(error.message)?"Новый пароль должен отличаться от старого":/weak|short|least/i.test(error.message)?"Слишком простой пароль: минимум 8 символов":error.message);try{await sb.rpc("staff_password_changed")}catch(e){}},
+  async setPassword(pw){const {error}=await sb.auth.updateUser({password:pw});if(error)throw new Error(/different|same/i.test(error.message)?"Новый пароль должен отличаться от старого":/weak|short|least/i.test(error.message)?"Слишком простой пароль: минимум 8 символов":error.message);try{await q(sb.rpc("staff_password_changed"),"staff_password_changed")}catch{
+    throw new Error("Пароль изменён. Не удалось подтвердить смену в CRM. Войдите с новым паролем и проверьте доступ.")
+  }},
   async checkPassword(pw){const {error}=await sb.auth.signInWithPassword({email:App.me.email,password:pw});if(error)throw new Error("Текущий пароль неверный")},
   async setEmail(email){const {error}=await sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname});if(error)throw new Error(/registered|exists/i.test(error.message)?"Этот email уже занят":error.message)},
   async signOutAll(){await App.posCache?.forget();await sb.auth.signOut({scope:"global"});location.reload()},
@@ -507,6 +609,10 @@ function observeSession(session){
   if(!session?.user?.id)return;
   App.sessionOperator=session.user.id;
   if(App.me.id!==App.sessionOperator)App.clearRepairDesk?.();
+  if(channel&&App.me.id&&!signingOut&&!recovering){
+    document.body.hidden=App.me.id!==App.sessionOperator;
+    if(document.body.hidden)setTimeout(()=>verifyAssignment(),0);
+  }
   App.registerPin?.checkOperator();
 }
 async function clearRegister(){
@@ -521,6 +627,7 @@ App.start = async function(){
     if(session?.access_token)sb.realtime?.setAuth?.(session.access_token);
     if(ev==="SIGNED_OUT"){App.sessionOperator=null;App.clearRepairDesk?.();void clearRegister();return}
     observeSession(session);
+    if(ev==="TOKEN_REFRESHED")setTimeout(()=>verifyAssignment(),0);
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
   });
   try{
@@ -642,7 +749,7 @@ App.enter = async function(user){
   if(!st||st.is_active===false){
     await App.posCache?.forget();
     const exists=await q(sb.rpc("staff_exists"),"staff_exists");
-    if(!recovering)App.showPending(!exists,st&&st.is_active===false);
+    if(!recovering)App.showPending(!exists,st&&st.is_active===false,user.app_metadata?.icase_owner===true&&!!user.email_confirmed_at);
     return;
   }
   App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";

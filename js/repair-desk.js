@@ -144,11 +144,15 @@ const toolBar=()=>`<div class="rd-toolbar">
   ${button("rdSearch","",ico("rdFind")+" Заказы, клиенты и запчасти <kbd>Ctrl K</kbd>","rd-search")}
   <div class="rd-tabs">${[["home","Главная"],["list","Заказы"],["board","Доска"]].map(([key,label])=>button("repView",key,label,(ui.rdMode||"home")===key?"selected":"")).join("")}</div></div>`;
 view.render=function(){
-  if(!service())return register();
+  if(!service())return "";
   return toolBar()+(!ui.rdMode||ui.rdMode==="home"?home():register());
 };
 const prevFilter=ACT.repFilter,prevView=ACT.repView;
-ACT.repFilter=k=>{if(service())ui.rdMode=k==="active"&&ui.repView==="board"?"board":"list";prevFilter(k)};
+ACT.repFilter=k=>{
+  if(ui.view!=="repairs")ui.repView="list";
+  ui.rdMode=k==="active"&&ui.repView==="board"?"board":"list";
+  prevFilter(k);
+};
 ACT.repView=k=>{
   if(service()){
     if(k==="home"){ui.rdMode=k;App.render();return}
@@ -199,7 +203,7 @@ function lookup(title,rows,search=false,extra="",amounts=null){
         if(App.can("clients"))html+=section("Клиенты",S.customers.filter(c=>!c.mergedInto&&(
           [c.name,c.phone].join(" ").toLowerCase().includes(q)||digits.length>=4&&App.phoneKey(c.phone).includes(App.phoneKey(digits))
         )).slice(0,6).map(c=>action("openClient",c.id,[c.name,App.fmtPhone(c.phone)].filter(Boolean).join(" · "),"file")).join(""));
-        html+=section("Запчасти",App.searchProducts(q,{limit:8,accept:p=>App.servicePart(p,App.serviceWh())}).map(p=>action("rdStock",p.id,p.name+" · "+money(p.price),"rdTools")).join(""));
+        html+=section("Запчасти",App.searchProducts(q,{limit:8,wh:App.serviceWh(),accept:p=>App.servicePart(p,App.serviceWh())}).map(p=>action("rdStock",p.id,p.name+" · "+money(p.price),"rdTools")).join(""));
       }
       const commands=[["newRepair","","Создать заказ","rdPlus"],["repView","home","Главная","file"],["repView","list","Все заказы","file"],
         ["repView","board","Доска заказов","file"],["rdGroup","ready","Готовы к выдаче","clock"],
@@ -229,12 +233,6 @@ function lookup(title,rows,search=false,extra="",amounts=null){
   });
   render();input.focus();
 }
-ACT.rdStock=id=>{
-  const p=App.byId("products",id);
-  const wh=App.serviceWh();
-  if(!App.servicePart(p,wh))return App.toast("Запчасть недоступна");
-  overlay(p.name,`<div class="rd-preview"><p>Цена · ${money(p.price)}</p><p>${esc(App.whName(wh))} · ${App.qtyIn(p,wh)} шт.</p></div>`);
-};
 ACT.rdSearch=()=>lookup("Поиск в ремонте",orders(),true);
 ACT.rdGroup=id=>{
   const amounts=paymentTotals(id),all=orders();

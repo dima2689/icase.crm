@@ -55,7 +55,7 @@ function allLines(){
   }
   for(const r of S.returns){const s=App.byId("sales",r.saleId)||{},f=fac[r.saleId]==null?1:fac[r.saleId],t=new Date(r.createdAt),its=r.items||[];
     // распределяем фактически возвращённую сумму по позициям пропорционально цене
-    const base=its.reduce((a,i)=>a+num(i.qty)*num(i.price)*f,0),k=base>0&&num(r.amount)>0?num(r.amount)/base:1;
+    const base=its.reduce((a,i)=>a+num(i.qty)*num(i.price)*f,0),k=base>0?num(r.amount)/base:0;
     for(const i of its){const p=i.productId?App.byId("products",i.productId):null,c=catOf(p);
       L.push({t,day:dk(t),sale:r.saleId,pid:i.productId||"",name:i.name||"",top:c.top,sub:c.sub,brand:(p&&p.brand)||"—",cond:/б\/у/i.test((p&&p.condition)||"")?"Б/у":p?"Новый":"—",
         kind:i.productId?"goods":"service",qty:-num(i.qty),rev:-num(i.qty)*num(i.price)*f*k,cost:-num(i.qty)*num(i.cost),by:s.by,point:s.pointId,cust:s.customerId||"",channel:s.channel||"store",price:num(i.price),ret:true})}
@@ -298,14 +298,14 @@ document.addEventListener("change",e=>{const t=e.target;if(t.id==="anPlanI"){App
 /* --- товары: спрос, ABC/XYZ, запас, что заказать --- */
 let psCache={k:null,v:null};
 function prodStats(days,pt){
-  const k=[...dataRefs(),S.units,S.warehouses,days,pt||""];if(sameRefs(psCache.k,k))return psCache.v;
+  const k=[...dataRefs(),S.units,S.warehouses,S.points,days,pt||""];if(sameRefs(psCache.k,k))return psCache.v;
   const to=new Date(+d0(Date.now())+DAY),from=new Date(+to-days*DAY);
   const per={},last={};
   for(const l of allLines()){if(!l.pid||(pt&&l.point!==pt))continue;
     if(!l.ret&&(!last[l.pid]||l.t>last[l.pid]))last[l.pid]=l.t;
     if(l.t>=from&&l.t<to)(per[l.pid]||(per[l.pid]=[])).push(l)}
-  const ptWh=pt?App.whs(true).filter(w=>w.pointId===pt).map(w=>w.id):null;
-  const rows=S.products.filter(p=>!p.archived||per[p.id]).map(p=>{
+  const ptWh=pt?App.whs(true).filter(w=>w.pointId===pt&&!App.isServiceWarehouse(w.id)).map(w=>w.id):null;
+  const rows=S.products.filter(p=>App.retailProduct(p)||per[p.id]).map(p=>{
     const L=per[p.id]||[],born=p.createdAt?new Date(p.createdAt):from,start=new Date(Math.max(+from,+born)),eff=Math.max(7,Math.min(days,(to-start)/DAY));
     const qty=L.reduce((a,l)=>a+l.qty,0),rev=L.reduce((a,l)=>a+l.rev,0),cost=L.reduce((a,l)=>a+l.cost,0);
     // тренд: вторая половина «живого» периода против первой
@@ -315,7 +315,7 @@ function prodStats(days,pt){
     const wk=Math.max(1,Math.floor(eff/7)),w=Array(wk).fill(0);L.forEach(l=>{const i=Math.floor((to-l.t)/DAY/7);if(i<wk)w[i]+=l.qty});
     const mean=w.reduce((s,v)=>s+v,0)/wk,sd=Math.sqrt(w.reduce((s,v)=>s+(v-mean)*(v-mean),0)/wk),cv=mean>0?sd/mean:9;
     const rate=Math.max(0,qty)/eff,r2=rate*tf;
-    const stock=ptWh?ptWh.reduce((s,id)=>s+num((p.stock||{})[id]),0):App.qtyTotal(p);
+    const stock=ptWh?ptWh.reduce((s,id)=>s+App.qtyIn(p,id),0):App.retailQty(p);
     const cover=r2>0?Math.max(0,stock)/r2:Infinity,need=r2>0?Math.max(0,Math.ceil(r2*37-Math.max(0,stock))):0;
     const ref=last[p.id]||(p.createdAt?new Date(p.createdAt):null),idle=ref?Math.max(0,Math.round((Date.now()-ref)/DAY)):0;
     return{p,qty,rev,cost,profit:rev-cost,margin:rev>0?(rev-cost)/rev:0,rate,trend:tr,stock,cover,f30:Math.round(r2*30),need,
@@ -353,10 +353,10 @@ function prod(){
     </tbody></table></div></section>
     <p class="muted"><b>ABC</b>: A — товары, которые вместе дают 80% выручки, B — следующие 15%, C — остальные${cost?" (вторая буква — то же по прибыли)":""}. <b>XYZ</b>: X — продаётся ровно каждую неделю, Y — с колебаниями, Z — редко и непредсказуемо. «Хватит на» — сколько дней продержится остаток при текущем спросе с учётом тренда; «Заказать» — чтобы хватило на 30 дней плюс неделя на поставку.</p>`;
 }
-ACT.anExport=()=>{const [f,t]=range(App.ui.anPer),error=App.periodError(f,t);if(error)return App.toast(error);
+ACT.anExport=async()=>{if(!await App.authorizeExport())return;const [f,t]=range(App.ui.anPer),error=App.periodError(f,t);if(error)return App.toast(error);
   const days=Math.max(7,Math.round((t-f)/DAY)),cost=App.can("cost");
   const rows=[["Товар","Категория","Продано, шт","Выручка",...(cost?["Прибыль","Маржа, %"]:[]),"ABC","ABC по прибыли","XYZ","Тренд, %","Остаток","Хватит на, дней","Спрос 30 дней","Заказать","Совет"],
-    ...prodStats(days,App.ui.anPoint).filter(r=>r.qty||r.stock>0).sort((a,b)=>b.rev-a.rev).map(r=>[r.p.name,r.cat.sub,r.qty,Math.round(r.rev),...(cost?[Math.round(r.profit),Math.round(r.margin*100)]:[]),r.abc,r.abcP,r.xyz,Math.round((r.trend-1)*100),r.stock,isFinite(r.cover)?Math.round(r.cover):"",r.f30,r.need,r.tip[1]])];
+    ...prodStats(days,App.ui.anPoint).filter(r=>r.qty||r.stock>0).sort((a,b)=>b.rev-a.rev).map(r=>[r.p.name,r.cat.sub,r.qty,App.kopeks(r.rev)/100,...(cost?[App.kopeks(r.profit)/100,Math.round(r.margin*100)]:[]),r.abc,r.abcP,r.xyz,Math.round((r.trend-1)*100),r.stock,isFinite(r.cover)?Math.round(r.cover):"",r.f30,r.need,r.tip[1]])];
   App.download(`icase-analytics-${new Date().toISOString().slice(0,10)}.csv`,App.toCSV(rows))};
 
 /* --- категории, бренды, состояние, цены --- */
@@ -421,7 +421,7 @@ ACT.anSeg=k=>{const list=segList(k);
   App.openModal(App.head(esc(k)+" · "+list.length)+`<div class="flist">${list.slice(0,300).map(([id,a])=>{const c=App.cust(id)||{};return `<button class="frow" data-act="openClient" data-id="${esc(id)}"><span class="fic">${esc((c.name||"?").slice(0,1))}</span><span class="cnm"><b>${esc(c.name||"Клиент")}</b><small>${esc(fmtPh(c.phone))} · ${a.n} ${plural(a.n,"покупка","покупки","покупок")} · последняя ${App.dt(new Date(a.last).toISOString())}</small></span><span class="csum">${money(a.sum)}</span></button>`}).join("")}</div>
     ${list.length>300?`<p class="muted">Показаны первые 300 из ${list.length} — полный список в файле.</p>`:""}
     <div class="acts"><button class="btn" data-act="anSegCsv" data-id="${esc(k)}">Скачать список с телефонами</button></div>`,{wide:true})};
-ACT.anSegCsv=k=>{const rows=[["Имя","Телефон","Покупок","Сумма","Последняя покупка","Сегмент"],...segList(k).map(([id,a])=>{const c=App.cust(id)||{};return [c.name,fmtPh(c.phone),a.n,Math.round(a.sum),new Date(a.last).toLocaleDateString("ru-RU"),k]})];
+ACT.anSegCsv=async k=>{if(!await App.authorizeExport())return;const rows=[["Имя","Телефон","Покупок","Сумма","Последняя покупка","Сегмент"],...segList(k).map(([id,a])=>{const c=App.cust(id)||{};return [c.name,fmtPh(c.phone),a.n,App.kopeks(a.sum)/100,new Date(a.last).toLocaleDateString("ru-RU"),k]})];
   App.download(`icase-clients-${k}.csv`,App.toCSV(rows));App.api.audit("Экспорт","Клиенты: "+k,rows.length-1+" шт")};
 
 /* --- время --- */
@@ -487,5 +487,5 @@ ACT.anBuy=()=>{const rows=prodStats(90).filter(r=>r.rate>0&&r.cover<14).sort((a,
     <p class="muted">Количество — чтобы хватило на 30 дней плюс неделя на поставку.</p>
     <div class="acts"><button class="btn" data-act="anBuyCsv">Скачать</button>${App.poFromNeeds&&App.can("stock")&&rows.length?'<button class="btn pri" data-act="anBuyPo">Создать заказы поставщикам</button>':""}</div>`,{wide:true})};
 ACT.anBuyPo=(_,btn)=>{btn.disabled=true;App.poFromNeeds(prodStats(90).filter(r=>r.rate>0&&r.cover<14)).catch(e=>{btn.disabled=false;App.toast(e.message)})};
-ACT.anBuyCsv=()=>{const rows=prodStats(90).filter(r=>r.rate>0&&r.cover<14);App.download("icase-zakaz.csv",App.toCSV([["Товар","Артикул","Остаток","Продаётся в неделю","Заказать"],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.need])]))};
+ACT.anBuyCsv=async()=>{if(!await App.authorizeExport())return;const rows=prodStats(90).filter(r=>r.rate>0&&r.cover<14);App.download("icase-zakaz.csv",App.toCSV([["Товар","Артикул","Остаток","Продаётся в неделю","Заказать"],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.need])]))};
 })();

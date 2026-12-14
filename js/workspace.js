@@ -10,7 +10,7 @@ const WS={
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","log","staffreq","docs","evotor","deals","siteorders","bonusops","lostdemand"]},
   pos:{title:"Касса",home:"pos",need:"sale",
     nav:["pos","repairs","preorders","receive","sales","orders","stock","market","pricing","clients","tasks","print"],
-    skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs"]},
+    skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs","partcats","partlinks"]},
   crm:{title:"CRM",home:"dashboard",need:null,nav:null,
     skip:[]}
 };
@@ -69,33 +69,43 @@ App.pickWs=function(preferred,{switching=false}={}){
   return w;
 };
 App.wsSkip=c=>skipped.includes(c);
+// Deep links can open screens outside the startup data set. Once loaded,
+// keep their collections eligible for realtime updates for this session.
+const viewData={
+  receive:["docs","porders","sprices","finaccounts"],
+  repairs:["partcats","partlinks"],
+  stock:["sprices","unitcosts"],
+  pricing:["sprices"],
+  market:["sprices"]
+};
+App.loadViewData=view=>{
+  if(App.restoredPos||!App.navAllowed(view))return;
+  const needs=view==="stock"&&App.ws==="service"?["partcats","partlinks"]:viewData[view]||[];
+  const required=needs.filter(App.wsSkip);
+  if(!required.length)return;
+  skipped=skipped.filter(col=>!required.includes(col));
+  return App.reload(required).catch(e=>console.warn(e));
+};
 App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
-App.wsHas=v=>!App.WS[App.ws]?.nav||App.WS[App.ws].nav.includes(v);
+App.wsHas=(view,w=App.ws)=>!!App.WS[w]&&(!App.WS[w].nav||App.WS[w].nav.includes(view));
+// Repair links always use the service data set, navigation and parts warehouse.
 App.workspaceFor=view=>{
-  const nav=App.NAV.find(n=>n[0]===view);
-  if(!nav||!App.VIEWS[view]||(nav[3]&&!App.can(nav[3])))return null;
-  if(App.wsHas(view))return App.ws;
-  return App.wsList().find(w=>App.WS[w].nav?.includes(view))||null;
+  if(view==="repairs"&&App.wsAllowed("service")&&App.navAllowed(view,"service"))return "service";
+  return App.navAllowed(view)?App.ws:App.wsList().find(w=>App.navAllowed(view,w))||null;
 };
 async function activateWorkspace(w){
   const previous=skipped;
   App.pickWs(w,{switching:true});
-  App.route();
   const cols=previous.filter(c=>!App.wsSkip(c));
-  if(cols.length)try{await App.reload(cols)}catch(e){console.warn(e)}
+  await Promise.all([App.route(),cols.length?App.reload(cols):null]);
 }
-App.changeWorkspace=(w,view)=>{
-  if(!App.wsAllowed(w))return;
-  const target=App.WS[w];
-  if(target.nav && !target.nav.includes(view))return;
-  if(!target.nav && view!==target.home){
-    const item=App.NAV.find(n=>n[0]===view);
-    if(!item||!App.VIEWS[view]||(item[3]&&!App.can(item[3])))return;
-  }
+App.changeWorkspace=(w,view,{replace=false}={})=>{
+  if(!App.wsAllowed(w)||!App.navAllowed(view,w))return;
+  if(view==="repairs")w=App.workspaceFor(view);
   const url=new URL(location.href);
   url.searchParams.set("ws",w);
   url.hash=view;
-  if(url.href!==location.href)history.pushState(null,"",url);
+  if(url.href!==location.href)history[replace?"replaceState":"pushState"](null,"",url);
   return activateWorkspace(w);
 };
 window.addEventListener("popstate",()=>{
@@ -104,6 +114,7 @@ window.addEventListener("popstate",()=>{
   if(w!==App.ws&&App.wsAllowed(w))activateWorkspace(w);
 });
 ACT.wsGo=w=>{
+  if(w==="service")App.ui.rdMode="home";
   if(App.wsAllowed(w))return App.changeWorkspace(w,App.WS[w].home);
 };
 App.wsSwitch=()=>{

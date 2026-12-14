@@ -7,7 +7,7 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.stock="Товары";
 TITLES.pricing="Анализ цен";
 Object.assign(App.ui,{
-  stockQ:"",stockWh:"",docWh:"",whOpenBox:false,docsTab:"docs",
+  stockQ:"",stockWh:"",docWh:"",docsTab:"balance",
   unitQ:"",unitWh:"",unitSt:"in_stock",unitCond:"",
   paQ:"",paCat:"",paFilter:"comparable",paStock:"all",paSort:"diff_desc",paRefreshing:false,
   bulkTab:"price"
@@ -75,29 +75,17 @@ const SF0=()=>({cat:"",view:"products",brands:[],avail:"all",conds:[],mems:[],co
 App.ui.sf=(()=>{try{const o=Object.assign(SF0(),JSON.parse(localStorage.getItem(SF_KEY)||"{}"));o.ub=Object.assign(SF0().ub,o.ub);return o}catch(e){return SF0()}})();
 const sfSave=()=>{try{localStorage.setItem(SF_KEY,JSON.stringify(App.ui.sf))}catch(e){}};
 function lastMove(p){let m="";S.movements.forEach(x=>{if(x.productId===p.id&&x.at>m)m=x.at});return m||p.createdAt}
-App.isDead = p=>App.qtyTotal(p)>0&&App.days(lastMove(p))>App.settings().deadDays;
+App.isDead = p=>App.retailProduct(p)&&App.retailQty(p)>0&&App.days(lastMove(p))>App.settings().deadDays;
 const brandOf=p=>(p.brand||"").trim()||"Без бренда";
 const AVAIL=[["all","Все"],["in","В наличии"],["out","Нет в наличии"],["low","Ниже минимума"],["dead","Залежались"]];
 const SORTS=[["name","По названию"],["new","Сначала новые"],["qty","По остатку"],["price_asc","Цена ↑"],["price_desc","Цена ↓"],["markup","По наценке"]];
 const GROUPS=[["cat","По категориям"],["brand","По брендам"],["model","По моделям"],["none","Без группировки"]];
 
-/* Навигационная полоска между смежными складскими разделами */
-function warehouseSectionBridge(active){
-  const canStock=App.can("stock"),canRcv=App.can("receive"),canCost=App.can("cost"),canMkt=App.can("marketPrices");
-  return `<nav class="wh-nav-strip" aria-label="Разделы склада и цен">
-    <a class="wh-nav-pill ${active==="stock"?"on":""}" href="#stock" ${active==="stock"?'data-act="sfMode" data-id="products"':""}>Каталог товаров <b>${S.products.filter(p=>!p.archived).length}</b></a>
-    ${canStock?`<a class="wh-nav-pill ${active==="docs"?"on":""}" href="#docs">Склад и документы <b>${App.whs().length}</b></a>`:""}
-    ${canRcv?`<a class="wh-nav-pill ${active==="receive"?"on":""}" href="#receive">Приёмка / IMEI</a>`:""}
-    ${canCost?`<a class="wh-nav-pill ${active==="pricing"?"on":""}" href="#pricing">Анализ цен vs iPhoriya</a>`:""}
-    ${canMkt?`<a class="wh-nav-pill ${active==="market"?"on":""}" href="#market">Сборщик конкурентов</a>`:""}
-  </nav>`;
-}
-
 /* базовый список: всё, кроме фасетов (для подсчётов в фильтрах) */
 function stockBase(skip){
   const u=App.ui,f=u.sf,q=u.stockQ.trim().toLowerCase(),words=q?q.split(/\s+/):[];
-  const qty=p=>u.stockWh?App.qtyIn(p,u.stockWh):App.qtyTotal(p);
-  return S.products.filter(p=>(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
+  const qty=p=>App.retailQty(p,u.stockWh);
+  return S.products.filter(p=>App.inRetailCatalog(p,u.stockWh)&&(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
     &&(skip==="cat"||App.inCat(p,f.cat==="__none"?"":f.cat)&&(f.cat!=="__none"||!p.categoryId))
     &&(skip==="brand"||!f.brands.length||f.brands.includes(brandOf(p)))
     &&(skip==="cond"||!f.conds.length||f.conds.includes(p.condition))
@@ -182,7 +170,7 @@ function stockCategoryView(narrow){
   if(!cat&&none)folders.push(["__none","Без категории",none]);
   const count=cat==="__none"?none:cur?cnt.get(cur.id)||0:base.length;
   const action=cur?`<button type="button" class="btn sm" data-act="subCatNew" data-id="${esc(cur.id)}">+ Подкатегория</button>`:cat?"":'<button type="button" class="btn sm" data-act="catForm">+ Категория</button>';
-  return `${warehouseSectionBridge("stock")}<div class="sgrid${narrow?" nar":""}" data-nodirty data-stock-count="${count}">${narrow?"":catTree()}<div class="smain">
+  return `<div class="sgrid${narrow?" nar":""}" data-nodirty data-stock-count="${count}">${narrow?"":catTree()}<div class="smain">
     <div class="stock-modebar">${stockMode("categories")}${narrow?'<button type="button" class="btn sm" data-act="catTreeDlg">Дерево категорий</button>':""}${filterButton()}</div>
     ${stockPath(count)}
     <section class="card stock-folders"><div class="card-h"><h2 id="stockFolderHeading" tabindex="-1">${cat?"Подкатегории":"Категории"}</h2>${ed?action:""}</div>
@@ -209,8 +197,8 @@ function stockQuickChips(narrow){
     ["arch","Архив",Boolean(f.arch)]
   ];
   return `<div class="stock-qchips">
-    ${narrow&&App.whs().length>1?App.sel("stockQuickWhMob",[["","Все склады"],...App.whOpts()],stockWh,'data-stock-quick="wh" aria-label="Склад" class="stock-wh-mob"'):""}
-    ${chips.map(([k,lbl,on])=>`<button type="button" class="chip ${on?"on":""}" data-act="sfQuick" data-id="${k}">${lbl}</button>`).join("")}
+    ${narrow&&App.retailWhs().length>1?App.sel("stockQuickWhMob",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад" class="stock-wh-mob"'):""}
+    ${narrow?App.sel("stockAvailability",AVAIL,f.avail,'data-stock-quick="avail" aria-label="Наличие"'):chips.map(([k,lbl,on])=>`<button type="button" class="chip ${on?"on":""}" data-act="sfQuick" data-id="${k}">${lbl}</button>`).join("")}
     ${hasAny?'<button type="button" class="chip ghost" data-act="sfQuickReset">Сбросить ×</button>':""}
   </div>`;
 }
@@ -236,7 +224,7 @@ function stockToolbar(narrow){
   return `<div class="card stock-tools-card"><div class="stock-tools">
     <div class="stock-tools-top">${search}${stockMode("products")}</div>
     <div class="stock-tools-row">
-      ${App.sel("stockQuickWh",[["","Все склады"],...App.whOpts()],stockWh,'data-stock-quick="wh" aria-label="Склад"')}
+      ${App.sel("stockQuickWh",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад"')}
       ${App.sel("stockQuickGroup",GROUPS,f.group,'data-stock-quick="group" aria-label="Группировка"')}
       ${App.sel("stockQuickSort",SORTS,f.sort,'data-stock-quick="sort" aria-label="Сортировка"')}
       ${filterButton(true)}
@@ -270,13 +258,13 @@ ACT.sfFilters=(_,btn)=>{
   const number=(key,label,value=f[key],max="")=>App.fld("sf_"+key,label,App.inp("sf_"+key,value,"number","",`name="${key}" min="0" ${max}`));
   const check=(key,label,on,value="1")=>`<label class="chk"><input type="checkbox" name="${key}" value="${esc(value)}"${on?" checked":""}> <span>${esc(label)}</span></label>`;
   const choices=filterGroups.map(([key,label,read])=>{
-    const values=[...new Set([...facet(S.products,read).map(([v])=>v).filter(Boolean),...f[key]])];
+    const values=[...new Set([...facet(S.products.filter(App.retailProduct),read).map(([v])=>v).filter(Boolean),...f[key]])];
     return values.length?`<details class="stock-filter-group"${f[key].length?" open":""}><summary>${label}</summary><div class="chips">${values.map(v=>check(key,v,f[key].includes(v),v)).join("")}</div></details>`:"";
   }).join("");
   App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" novalidate>
     <div class="form stock-filter-grid">
       ${select("cat","Категория",[["","Все категории"],["__none","Без категории"],...App.catOpts(false)])}
-      ${select("wh","Склад",[["","Все склады"],...App.whOpts()],stockWh)}
+      ${select("wh","Склад",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh)}
       ${select("avail","Наличие",AVAIL)}${select("track","Учёт",[["","Любой"],["ser","Поштучный (IMEI / S/N)"],["qty","По количеству"]])}
       ${select("chan","Канал продаж",[["","Все каналы"],["site","На сайте"],["avito","На Авито"],["none","Не выставлен"]])}
       ${select("sort","Сортировка",SORTS)}${select("group","Группировка",GROUPS)}
@@ -376,7 +364,7 @@ function rowCostCellHtml(p){
 function stockKpiCards(list,totQty,totPrice,totCost,qtyFn){
   const inStockCnt=list.filter(p=>qtyFn(p)>0).length;
   const lowCnt=list.filter(p=>App.isLow(p)).length;
-  const whLbl=App.ui.stockWh?`Склад: ${App.whName(App.ui.stockWh)}`:"По всем складам";
+  const whLbl=App.ui.stockWh?`Склад: ${App.whName(App.ui.stockWh)}`:"По складам магазина";
   const siteCnt=list.filter(p=>p.onSite).length;
   const serCnt=list.filter(p=>p.trackSerial).length;
   const profit=totCost!==null?totPrice-totCost:0;
@@ -393,7 +381,7 @@ function stockKpiCards(list,totQty,totPrice,totCost,qtyFn){
 function stockProductsBody(mob){
   ensureMarketLoaded(false);
   const u=App.ui,f=u.sf,showCost=App.can("cost"),canQuickEdit=App.can("price")||App.can("stock");
-  const qty=p=>u.stockWh?App.qtyIn(p,u.stockWh):App.qtyTotal(p);
+  const qty=p=>App.retailQty(p,u.stockWh);
   const list=stockBase("");
   const col=App.coll,cmp={
     name:(a,b)=>col(a.name,b.name),
@@ -467,7 +455,9 @@ function stockProductsBody(mob){
 
   const allShownPicked=shown.length>0&&shown.every(p=>App.ui.tagPick.has(p.id));
   const html=`${f.cat?stockPath(list.length):""}
-    ${stockKpiCards(list,totQty,totPrice,showCost?totCost:null,qty)}
+    <details class="stock-summary"><summary class="stock-summary-line"><b>Сводка</b><span>${list.length} поз.</span><span>${totQty} шт.</span></summary>
+      ${stockKpiCards(list,totQty,totPrice,showCost?totCost:null,qty)}
+    </details>
     ${mob
       ?`<section class="card mlist">
           <div class="stock-mob-head">
@@ -557,7 +547,7 @@ function stockUnitsView(mob){
     const p=App.byId("products",x.productId)||{};
     const code=App.unitCode(x)||"—";
     const luhnBad=x.imei&&App.luhn&&!App.luhn(x.imei);
-    const canMove=App.can("stock")&&x.status==="in_stock"&&App.whs().length>1;
+    const canMove=App.can("stock")&&x.status==="in_stock"&&App.retailWhs().length>1;
     const uChips=App.usedChips?App.usedChips(x.attrs,x.batteryHealth):"";
     if(mob)return `<div class="pcard rowlink" data-act="openUnit" data-id="${esc(x.id)}">
       <div class="pci"><b class="mono">${esc(code)}</b> ${luhnBad?'<span class="pill warn">проверьте IMEI</span>':""}
@@ -578,11 +568,11 @@ function stockUnitsView(mob){
     </tr>`;
   }).join("");
 
-  return `${warehouseSectionBridge("stock")}<div class="sgrid stock-products nar" data-nodirty data-stock-count="${list.length}"><div class="smain">
+  return `<div class="sgrid stock-products nar" data-nodirty data-stock-count="${list.length}"><div class="smain">
     <div class="card stock-tools-card"><div class="stock-tools">
       <div class="stock-tools-row" style="justify-content:space-between">
         <input id="unitRegQ" type="search" placeholder="IMEI, S/N, модель" value="${esc(u.unitQ||"")}" aria-label="Поиск по IMEI или серийному номеру" style="flex:1 1 260px">
-        ${App.sel("unitRegWh",[["","Все склады"],...App.whOpts()],whF,'aria-label="Склад экземпляров"')}
+        ${App.sel("unitRegWh",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],whF,'aria-label="Склад экземпляров"')}
         ${App.sel("unitRegCond",[["","Любое состояние"],["new","Только новые"],["used","Б/у и витрина"]],condF,'aria-label="Состояние"')}
         ${App.can("receive")?'<a class="btn pri sm" href="#receive">+ Принять по IMEI</a>':""}
         ${stockMode("units")}
@@ -598,9 +588,7 @@ ACT.unitStTab=st=>{App.ui.unitSt=st;App.render()};
 ACT.unitTransfer=id=>{
   const u=App.byId("units",id);if(!u||u.status!=="in_stock")return;
   const p=App.byId("products",u.productId);if(!p)return;
-  const dst=(App.whs().find(w=>w.id!==u.whId)||{}).id||u.whId;
-  ACT.newDoc("transfer",{productId:p.id,name:p.name,qty:1,cost:num(u.cost||p.cost),newUnits:[],unitIds:[u.id],foundCodes:[]});
-  if(D){D.whFrom=u.whId;D.whTo=dst;docEditor();}
+  ACT.newDoc("transfer",{source:u.whId,productId:p.id,name:p.name,qty:1,cost:num(u.cost||p.cost),newUnits:[],unitIds:[u.id],foundCodes:[]});
 };
 
 /* ======================= МАССОВОЕ РЕДАКТИРОВАНИЕ ТОВАРОВ ======================= */
@@ -1035,7 +1023,7 @@ ACT.quickPrice=(id,btn)=>{
   };
   App.ui._qpUpdate=drawMarketBox;
   App.openModal(App.head("Быстрая правка товара")+`
-    <p style="margin:0 0 8px"><b>${esc(p.name)}</b> <span class="pill mute">остаток ${App.qtyTotal(p)} шт.</span></p>
+    <p style="margin:0 0 8px"><b>${esc(p.name)}</b> <span class="pill mute">остаток ${App.retailQty(p)} шт.</span></p>
     <div id="qpMarketBox"></div>
     <div class="form" style="margin-top:10px">
       ${App.fld("qpPrice","Цена продажи, ₽",App.inp("qpPrice",p.price||0,"number","",canPrice?"":"disabled"))}
@@ -1081,9 +1069,9 @@ ACT.quickPriceSave=async(id,btn)=>{
 
 /* ======================= РАЗДЕЛ «АНАЛИЗ ЦЕН» (ЗАКУПКА vs ПОСТАВЩИКИ vs МЫ vs iPHORIYA) ======================= */
 function buildPriceAnalysisRows(){
-  const prods=S.products.filter(p=>!p.archived);
+  const prods=S.products.filter(App.retailProduct);
   return prods.map(p=>{
-    const qty=App.qtyTotal(p);
+    const qty=App.retailQty(p);
     const cost=num(p.cost);
     const price=num(p.price);
     const supOffers=App.offersFor?App.offersFor(p).filter(o=>num(o.price)>0):[];
@@ -1292,7 +1280,7 @@ function renderPriceAnalysisContent(embeddedInStock){
         </tbody></table></div>`:emptyState}
       </section>`;
 
-  return `${warehouseSectionBridge(embeddedInStock?"stock":"pricing")}
+  return `
     <div class="pa-wrap" data-nodirty data-stock-count="${list.length}">
       ${kpis}
       <div class="card stock-tools-card">
@@ -1398,69 +1386,11 @@ VIEWS.pricing={
   after(){bindPriceAnalysisControls()}
 };
 
-// The service workspace never reuses retail filters, selection, or product detail actions.
-let serviceQuery="",servicePoint="",availableOnly=false,serviceLimit=60;
-function serviceResults(){
-  const wh=App.serviceWh();
-  if(!wh)return "";
-  const accept=p=>App.servicePart(p,wh)&&(!availableOnly||App.qtyIn(p,wh)>0);
-  const rows=serviceQuery.trim()?App.searchProducts(serviceQuery,{wh,accept,limit:serviceLimit+1}):
-    S.products.filter(accept).sort((a,b)=>App.coll(a.name,b.name));
-  if(!rows.length)return `<div class="empty">${serviceQuery.trim()?"Запчасть не найдена. Проверьте название или код.":availableOnly?"Нет запчастей в наличии.":"Пока нет запчастей. Оформите поступление или перемещение на этот склад в CRM."}</div>`;
-  return rows.slice(0,serviceLimit).map(p=>{
-    const qty=App.qtyIn(p,wh);
-    return `<button class="service-part" data-act="rdStock" data-id="${esc(p.id)}">
-      <span><strong>${esc(p.name)}</strong><small>${esc([p.sku,p.barcode].filter(Boolean).join(" · "))}</small></span>
-      <span><b>${money(p.price)}</b><small class="${qty?"":"badc"}">${qty?qty+" шт.":"Нет в наличии"}</small></span>
-    </button>`;
-  }).join("")+(rows.length>serviceLimit?'<button class="btn wide" data-act="serviceMore">Показать ещё</button>':"");
-}
-function serviceStock(){
-  const wh=App.serviceWh();
-  if(wh!==servicePoint){servicePoint=wh;serviceQuery="";availableOnly=false;serviceLimit=60}
-  if(!wh)return '<section class="card empty">Для этой точки не настроен склад сервиса. Обратитесь к управляющему.</section>';
-  const target=App.workflowPilot?.()?"inventory":"crm";
-  const manage=App.can("stock")&&App.wsAllowed(target);
-  return `<section class="card service-stock" data-nodirty>
-    <div class="card-h"><h2>${esc(App.whName(wh))}</h2>
-      ${manage?`<button class="btn sm" data-act="serviceDoc" data-id="transfer">Переместить из магазина</button>
-        <button class="btn sm" data-act="serviceDoc" data-id="back">Вернуть в магазин</button>
-        <button class="btn pri sm" data-act="serviceDoc" data-id="in">Приход запчастей</button>`:""}
-    </div>
-    <div class="service-find">
-      <input type="search" id="serviceStockQ" autocomplete="off" value="${esc(serviceQuery)}" placeholder="Название или код" aria-label="Найти запчасть по названию, артикулу или штрихкоду">
-      <label class="chk"><input type="checkbox" id="serviceOnly" ${availableOnly?"checked":""}> В наличии</label>
-    </div>
-    <div id="serviceRows">${serviceResults()}</div></section>`;
-}
-function bindServiceStock(){
-  const q=$("#serviceStockQ");
-  if(!q)return;
-  const update=()=>{serviceLimit=60;serviceQuery=q.value;availableOnly=$("#serviceOnly").checked;$("#serviceRows").innerHTML=serviceResults()};
-  q.addEventListener("input",update);
-  $("#serviceOnly").addEventListener("change",update);
-  q.addEventListener("keydown",e=>{
-    if(e.key!=="Enter")return;
-    e.preventDefault();
-    const p=App.findByCode(q.value,p=>App.servicePart(p,App.serviceWh()));
-    if(p)ACT.rdStock(p.id);
-  });
-}
-ACT.serviceMore=()=>{serviceLimit+=60;$("#serviceRows").innerHTML=serviceResults()};
-ACT.serviceDoc=async type=>{
-  const wh=App.serviceWh(),cash=App.posWarehouse();
-  if(!wh||!App.can("stock")||!["in","transfer","back"].includes(type))return;
-  if(type!=="in"&&!cash)return App.toast("Склад магазина не настроен");
-  await App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","docs");
-  if(App.ui.view!=="docs"||App.serviceWh()!==wh||App.posWarehouse()!==cash)return;
-  if(type==="back")ACT.newDoc("transfer",{source:wh,destination:cash});
-  else ACT.newDoc(type,{destination:wh});
-};
 VIEWS.stock={
   ownSearch:true,
-  deps:["products","units","categories","warehouses","points","movements","settings","sprices","suppliers"],
+  deps:["products","units","categories","warehouses","points","movements","settings","sprices","suppliers","partcats","partlinks"],
   after(){
-    if(App.ws==="service")return bindServiceStock();
+    if(App.ws==="service")return App.serviceStock.bind();
     const count=$("[data-stock-count]")?.dataset.stockCount;if(count!=null)syncTitleCount(count);
     const uq=$("#unitRegQ");
     if(uq){uq.addEventListener("input",()=>{App.ui.unitQ=uq.value;const pos=uq.selectionStart;App.render();const el=$("#unitRegQ");if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(e){}}});}
@@ -1468,14 +1398,14 @@ VIEWS.stock={
     const uc=$("#unitRegCond");if(uc)uc.addEventListener("change",()=>{App.ui.unitCond=uc.value;App.render()});
     bindPriceAnalysisControls();
   },
-  actions:()=>App.ws==="service"?"":(App.can("stock")?'<a class="btn" href="#docs">Склад и док-ты</a>':"")
+  actions:()=>App.ws==="service"?"":(App.can("stock")?'<a class="btn" href="#docs">Склад</a>':"")
     +(App.can("receive")?'<a class="btn" href="#receive">Приёмка / IMEI</a>':"")
     +(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")
     +`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`
     +(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="products">Экспорт</button><button class="btn" data-act="importDlg">Импорт</button>':"")
     +(App.can("stock")?'<button class="btn pri" data-act="newProduct">+ Товар</button>':""),
   render(){
-    if(App.ws==="service")return serviceStock();
+    if(App.ws==="service")return App.serviceStock.render();
     const u=App.ui,f=u.sf,mob=isNarrow();
     if(f.cat&&f.cat!=="__none"&&!App.cat(f.cat)){f.cat="";sfSave()}
     if(f.view==="categories"){u.stockShown=[];return stockCategoryView(mob)}
@@ -1483,7 +1413,7 @@ VIEWS.stock={
     if(f.view==="pricing"&&App.can("cost"))return renderPriceAnalysisContent(true);
     if(f.view==="pricing")f.view="products";
     const {count,html}=stockProductsBody(mob);
-    return `${warehouseSectionBridge("stock")}<div class="sgrid stock-products${mob?" nar":""}" data-nodirty data-stock-count="${count}">${mob?"":catTree()}<div class="smain">
+    return `<div class="sgrid stock-products${mob?" nar":""}" data-nodirty data-stock-count="${count}">${mob?"":catTree()}<div class="smain">
       ${stockToolbar(mob)}
       <div class="stock-body" id="stockBody">${html}</div>
     </div></div>`;
@@ -1541,8 +1471,8 @@ function stockSummary(count,qty,retail,cost){
   return cost===null?`<div class="stock-summary stock-summary-line">${line}</div>`:`<details id="stockTotals" class="stock-summary"><summary class="stock-summary-line">${line}</summary><div>В закупке <b>${money(cost)}</b></div></details>`;
 }
 function qtyWhBreak(p){
-  if(!p||App.ui.stockWh||App.whs().length<=1)return "";
-  const parts=App.whs().map(w=>[w.name,App.qtyIn(p,w.id)]).filter(([,n])=>n>0);
+  if(!p||App.ui.stockWh||App.retailWhs().length<=1)return "";
+  const parts=App.retailWhs().map(w=>[w.name,App.qtyIn(p,w.id)]).filter(([,n])=>n>0);
   if(!parts.length)return "";
   return `<small class="stock-wh-sub">${parts.map(([nm,n])=>esc(nm)+": "+n).join(" · ")}</small>`;
 }
@@ -1557,20 +1487,29 @@ function qtyCell(q,p){
 }
 
 /* ---------- Содержимое склада (и в карточке, и на странице «Склад») ---------- */
+function warehouseLink(id){
+  if(!App.isServiceWarehouse(id))return `<button type="button" class="btn" data-act="whStock" data-id="${esc(id)}">Товары этого склада</button>`;
+  if(id===App.serviceWh()&&App.wsAllowed("service"))return `<button type="button" class="btn" data-act="whStock" data-id="${esc(id)}">Открыть запчасти</button>`;
+  return App.can("stock")?'<button class="btn" data-act="partCategories">Категории запчастей</button>':"";
+}
 function whBody(id,{noActs=false}={}){
   const w=App.byId("warehouses",id);if(!w)return '<div class="empty">Склад не найден</div>';
-  const cost=App.can("cost"),st=App.can("stock");
-  const ps=S.products.filter(p=>App.qtyIn(p,id)!==0).sort((a,b)=>App.catName(a).localeCompare(App.catName(b))||String(a.name).localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
+  const cost=App.can("cost"),st=App.can("stock")&&w.active!==false;
+  const service=App.isServiceWarehouse(id);
+  const category=service?App.serviceStock.categoryName:App.catName;
+  const ps=S.products.filter(p=>App.qtyIn(p,id)!==0).sort((a,b)=>category(a).localeCompare(category(b))||String(a.name).localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
   const qn=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id)),0);
   const sumC=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.cost),0),sumP=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.price),0);
-  return `<div class="tiles"><div class="tile"><span>Штук на складе</span><b class="num">${qn}</b><small>${ps.length} наименований</small></div>${cost?`<div class="tile"><span>В закупке</span><b class="num">${money(sumC)}</b><small>Себестоимость склада</small></div>`:""}<div class="tile"><span>В рознице</span><b class="num">${money(sumP)}</b><small>${cost?`Маржа: ${money(sumP-sumC)}`:"По ценам продажи"}</small></div></div>
-    ${st&&!noActs?`<div class="row-f wrap whacts"><button class="btn pri sm" data-act="whDoc" data-id="in|${esc(id)}">+ Приход</button><button class="btn sm" data-act="whDoc" data-id="transfer|${esc(id)}">⇄ Переместить</button><button class="btn sm" data-act="whDoc" data-id="writeoff|${esc(id)}">− Списать</button><button class="btn sm" data-act="whDoc" data-id="inventory|${esc(id)}">Инвентаризация</button><button class="btn sm" data-act="printWh" data-id="${esc(id)}">Печать остатков</button><button class="btn sm ghost" data-act="whStock" data-id="${esc(id)}">Открыть в «Товарах» →</button></div>`:""}
+  return `<details class="stock-summary"><summary class="stock-summary-line"><b>Остатки</b>
+      <span>${ps.length} поз.</span><span>${qn} шт.</span></summary>
+      <div>В рознице <b>${money(sumP)}</b>${cost?` · В закупке <b>${money(sumC)}</b> · Маржа <b>${money(sumP-sumC)}</b>`:""}</div></details>
+    ${st&&!noActs?`<div class="row-f wrap whacts"><button class="btn pri sm" data-act="whDoc" data-id="in|${esc(id)}">+ Приход</button><button class="btn sm" data-act="whDoc" data-id="transfer|${esc(id)}">⇄ Переместить</button><button class="btn sm" data-act="whDoc" data-id="writeoff|${esc(id)}">− Списать</button><button class="btn sm" data-act="whDoc" data-id="inventory|${esc(id)}">Инвентаризация</button><button class="btn sm" data-act="printWh" data-id="${esc(id)}">Печать остатков</button></div>`:""}
     <input type="search" class="whQ" placeholder="Товар или IMEI на складе" autocomplete="off" data-nodirty aria-label="Поиск по складу" style="width:100%;margin:12px 0 8px">
     <div class="whlist">${ps.map(p=>{const q=App.qtyIn(p,id),units=p.trackSerial?App.unitsOf(p.id,{wh:id}):[];
-      return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,App.catName(p),...units.map(App.unitCode)].join(" ").toLowerCase())}">
-        <button type="button" class="whr-main" data-act="openProduct" data-id="${esc(p.id)}"><b>${esc(p.name)}${p.trackSerial?` <span class="pill info">${App.codeLbl(p)}</span>`:""}</b><small>${esc(App.catName(p))}${units.length?" · "+units.slice(0,3).map(u=>esc(App.unitCode(u))).join(", ")+(units.length>3?" и ещё "+(units.length-3):""):""}</small></button>
+      return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,category(p),...units.map(App.unitCode)].join(" ").toLowerCase())}">
+        <button type="button" class="whr-main" data-warehouse="${esc(id)}" data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}${p.trackSerial?` <span class="pill info">${App.codeLbl(p)}</span>`:""}</b><small>${esc(category(p))}${units.length?" · "+units.slice(0,3).map(u=>esc(App.unitCode(u))).join(", ")+(units.length>3?" и ещё "+(units.length-3):""):""}</small></button>
         <span class="whr-q ${q<0?"bad":""}"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"}">${q} шт.</span></span><span class="whr-p">${money(p.price)}</span>
-        ${st?`<span class="whr-a"><button class="btn sm ghost" data-act="whDoc" data-id="transfer|${esc(id)}|${esc(p.id)}" title="Переместить на другой склад">${App.ico("swap","sm")}</button><button class="btn sm ghost danger" data-act="whDoc" data-id="writeoff|${esc(id)}|${esc(p.id)}" title="Списать">−</button></span>`:""}</div>`}).join("")||'<div class="empty">На складе пока нет товаров. Добавьте их приходом или перемещением.</div>'}
+        ${st?`<span class="whr-a"><button class="btn sm ghost" data-act="whDoc" data-id="transfer|${esc(id)}|${esc(p.id)}" title="Переместить на другой склад" aria-label="Переместить ${esc(p.name)}">${App.ico("swap","sm")}</button><button class="btn sm ghost danger" data-act="whDoc" data-id="writeoff|${esc(id)}|${esc(p.id)}" title="Списать">−</button></span>`:""}</div>`}).join("")||'<div class="empty">На складе пока нет товаров. Добавьте их приходом или перемещением.</div>'}
       <div class="empty whNone" hidden>Ничего не найдено</div></div>`;
 }
 function whSearchBind(root){root=root||document;root.querySelectorAll(".whQ").forEach(q=>{const box=q.parentElement;
@@ -1586,27 +1525,38 @@ ACT.whOpen=id=>{
   const draw=()=>{
     const w=App.byId("warehouses",id);if(!w)return App.closeModal();
     App.redrawModal(App.head(esc(w.name),`<span class="pill ${w.active===false?"mute":"info"}">${esc(whLabel(w))}</span>${App.can("settings")?`<button class="btn sm" data-act="whForm" data-id="${esc(id)}">Изменить</button>`:""}`)+whBody(id)+`
-      <div class="acts"><button class="btn" data-act="whStock" data-id="${esc(id)}">Открыть в «Товарах»</button><button class="btn" data-act="close">Закрыть</button></div>`);
+      <div class="acts">${warehouseLink(id)}<button class="btn" data-act="close">Закрыть</button></div>`);
     whSearchBind(document.getElementById("modal"));
   };
   App.openModal("",{wide:true,refresh:draw});draw();
 };
-ACT.whDoc=arg=>{let [type,wh,pid]=arg.split("|");if(!App.byId("warehouses",wh))wh=App.cashWh();const p=pid?App.byId("products",pid):null;App.closeModal();
-  ACT.newDoc(type,p?{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]}:null);
-  if(!D)return;
-  if(type==="in"||type==="inventory")D.whTo=wh;
-  else if(type==="transfer"){D.whFrom=wh;const cash=App.cashWh();D.whTo=cash&&cash!==wh?cash:(App.whs().find(x=>x.id!==wh&&!App.isServiceWarehouse(x.id))?.id||"")}
-  else{D.whFrom=wh;D.whTo=wh}
-  docEditor()};
-ACT.whBoxT=()=>{App.ui.whOpenBox=!App.ui.whOpenBox;App.render()};
-ACT.docWhPick=id=>{App.ui.docWh=id;App.ui.whOpenBox=true;App.render()};
-ACT.docsTab=id=>{App.ui.docsTab=id||"docs";App.render()};
-ACT.whStock=id=>{App.closeModal();App.ui.stockWh=id;App.ui.sf.view="products";sfSave();location.hash="stock";App.render()};
+ACT.whDoc=arg=>{
+  const [type,id,pid]=arg.split("|"),p=App.byId("products",pid);
+  if(!App.whs().some(w=>w.id===id)||pid&&!p)return App.toast("Склад или товар недоступен");
+  const input=["in","inventory"].includes(type)?{destination:id}:{source:id};
+  if(p)Object.assign(input,{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]});
+  ACT.newDoc(type,input);
+};
+App.selectWarehouse=(id,tab=App.ui.docsTab)=>{
+  Object.assign(App.ui,{docWh:id,docsTab:tab,docType:"",docQ:"",docStatus:""});
+  if(App.ui.view==="docs")App.render();
+};
+ACT.docsTab=id=>{App.ui.docsTab=id;App.render()};
+ACT.whStock=id=>{
+  App.closeModal();
+  if(App.isServiceWarehouse(id)){
+    if(id===App.serviceWh()&&App.wsAllowed("service"))return App.changeWorkspace("service","stock");
+    return ACT.whOpen(id);
+  }
+  Object.assign(App.ui,{stockWh:id,stockQ:"",stockLimit:0,sf:SF0()});
+  App.ui.sf.view="products";sfSave();
+  if(App.ws==="service")return App.changeWorkspace(App.workflowPilot()?"inventory":"crm","stock");
+  if(App.ui.view==="stock")App.render();else location.hash="stock"};
 ACT.moreStock=()=>{App.ui.stockLimit=(App.ui.stockLimit||300)+300;App.render()};
 
 /* ======================= КАРТОЧКА ТОВАРА + СВЕРКА С iPHORIYA ======================= */
 ACT.newProduct=(_,button)=>productForm(null,button);
-ACT.openProduct=id=>productForm(id);
+ACT.openProduct=(id,btn)=>productForm(id,btn);
 
 /* Розничная плашка конкурента для продавца (без закупочных цен) */
 function renderSellerMarketStrip(p){
@@ -1627,15 +1577,15 @@ function renderSellerMarketStrip(p){
 function productView(p){
   ensureMarketLoaded(false);
   App.ui._pvProdId=p.id;
-  const pt=App.point(),mine=new Set(App.whs().filter(w=>pt&&w.pointId===pt.id).map(w=>w.id));
-  const here=App.whs().filter(w=>mine.has(w.id)).reduce((a,w)=>a+App.qtyIn(p,w.id),0),tot=App.qtyTotal(p);
+  const pt=App.point(),mine=new Set(App.retailWhs().filter(w=>pt&&w.pointId===pt.id).map(w=>w.id));
+  const here=App.retailWhs().filter(w=>mine.has(w.id)).reduce((a,w)=>a+App.qtyIn(p,w.id),0),tot=App.retailQty(p);
   const attrs=[["Модель",p.model],["Память",p.memory],["Цвет",p.color],["Состояние",p.condition],["Бренд",p.brand],...Object.entries(p.attrs||{}),["Гарантия",num(p.warrantyMonths)?p.warrantyMonths+" мес.":""],["Артикул",p.sku],["Штрихкод",p.barcode]].filter(([,v])=>v);
   const units=p.trackSerial?S.units.filter(u=>u.productId===p.id&&u.status==="in_stock"):[];
   App.openModal(App.head(esc(p.name),App.apprPill?App.apprPill(p):"")+`
     <div class="pview">
       <div class="pv-price"><b>${money(p.price)}</b><span class="pill ${here?"ok":"bad"}">${here?"здесь "+here+" шт":"здесь нет"}</span>${tot>here?`<span class="muted">всего ${tot} шт</span>`:""}</div>
       <div id="pvPriceIntel">${renderSellerMarketStrip(p)}</div>
-      <div class="pstock">${App.whs().filter(w=>App.qtyIn(p,w.id)).map(w=>`<span class="chip ${mine.has(w.id)?"on":""}">${esc(w.name)} <b>${App.qtyIn(p,w.id)}</b></span>`).join("")||'<span class="muted">Нет ни на одном складе</span>'}</div>
+      <div class="pstock">${App.retailWhs().filter(w=>App.qtyIn(p,w.id)).map(w=>`<span class="chip ${mine.has(w.id)?"on":""}">${esc(w.name)} <b>${App.qtyIn(p,w.id)}</b></span>`).join("")||'<span class="muted">Нет ни на одном складе</span>'}</div>
       ${attrs.length?`<dl class="rdl">${attrs.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`:""}
       ${units.length?`<h3 class="sub-h">Экземпляры в наличии</h3><div class="list-mini">${units.slice(0,20).map(u=>`<button data-act="openUnit" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc(App.whName(u.whId))}${u.batteryHealth!=null&&u.batteryHealth!==""?" · АКБ "+u.batteryHealth+"%":""}${u.condition?" · "+esc(u.condition):""}</small></span><b class="num">${money(App.unitPrice?App.unitPrice(u,p):p.price)}</b></button>`).join("")}</div>`:""}
       ${p.description?`<p class="muted">${esc(p.description)}</p>`:""}
@@ -1643,7 +1593,7 @@ function productView(p){
     <div class="acts"><button class="btn" data-act="tagOne" data-id="${esc(p.id)}">Ценник</button><button class="btn" data-act="thermalTag" data-id="${esc(p.id)}">Термоэтикетка</button>${App.can("sale")&&here&&p.approval!=="pending_create"?`<button class="btn pri" data-act="pvSell" data-id="${esc(p.id)}">Добавить в чек</button>`:""}</div>`);
 }
 ACT.pvSell=id=>{App.closeModal();location.hash="pos";setTimeout(()=>ACT.posAdd(id),150)};
-ACT.unitAll=()=>{App.ui.unitAll=!App.ui.unitAll;if(App.ui.prodOpen)productForm(App.ui.prodOpen)};
+ACT.unitAll=()=>{App.ui.unitAll=!App.ui.unitAll;if(App.ui.prodOpen)productForm(App.ui.prodOpen,null,App.ui.productWarehouse)};
 
 /* Интерактивный блок сверки цены с закупкой, поставщиком и iPhoriya внутри карточки товара */
 function renderProductPriceIntel(draft,showCost,canPrice){
@@ -1734,10 +1684,11 @@ ACT.pSetCost=val=>{
 };
 ACT.pOpenPricing=()=>{App.closeModal();location.hash="pricing";};
 
-function productForm(id,opener){
+function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
   const p=id?App.byId("products",id):{condition:"Новый",onSite:true,onAvito:false,minQty:0,categoryId:(App.catChildren("")[0]||{}).id||""};
   if(!p)return;
   App.ui.prodOpen=id||"";
+  App.ui.productWarehouse=warehouse;
   const edit=App.can("stock"),price=App.can("price"),cost=App.can("cost");
   if(id&&!edit)return productView(p);
   ensureMarketLoaded(false);
@@ -1745,7 +1696,7 @@ function productForm(id,opener){
   const units=id&&p.trackSerial?App.sortDesc(S.units.filter(u=>u.productId===id&&(App.ui.unitAll||u.status==="in_stock")),"createdAt"):[];
   const attrs=Object.entries(p.attrs||{}).filter(([,v])=>v);
   App.openModal(App.head(id?esc(p.name):"Новый товар",(id&&p.archived?'<span class="pill mute">архив</span>':"")+(id&&App.apprPill?App.apprPill(p):""))+(id&&App.apprPanel?App.apprPanel(p):"")+`
-  ${id?`<div class="pstock"><b>Остаток: ${App.qtyTotal(p)} шт</b>${App.whs().map(w=>{const q=App.qtyIn(p,w.id);return `<button type="button" class="chip ${q?"":"off"}" data-act="whOpen" data-id="${esc(w.id)}" title="Открыть склад">${esc(w.name)} <b>${q}</b></button>`}).join("")}</div>`:""}
+  ${id?`<div class="pstock"><b>Остаток: ${App.retailQty(p)} шт</b>${App.retailWhs().map(w=>{const q=App.qtyIn(p,w.id);return `<button type="button" class="chip ${q?"":"off"}" data-act="whOpen" data-id="${esc(w.id)}" title="Открыть склад">${esc(w.name)} <b>${q}</b></button>`}).join("")}</div>`:""}
   ${id&&p.onSite&&App.can("settings")?`<div class="row-f" style="margin:8px 0 0"><button type="button" class="btn sm" data-act="sitePreview" data-id="${esc(id)}">Как уйдёт на сайт</button></div>`:""}
   ${id&&cost&&App.offersFor?(()=>{const of=App.offersFor(p).filter(o=>o.price>0).slice(0,5);return of.length?`<div class="offers"><span class="muted">Прайсы поставщиков:</span> ${of.map((o,i)=>`<button type="button" class="pill ${i?"":"ok"}" data-act="spOpen" data-id="${o.id}">${esc((App.byId("suppliers",o.supplierId)||{}).name||"")} — ${money(o.price)}</button>`).join(" ")}</div>`:""})():""}
   <div class="form product-fields">
@@ -1767,7 +1718,7 @@ function productForm(id,opener){
     <div class="fld full"><label class="serial-check"><input type="checkbox" id="pTrack" ${edit?"":"disabled"} ${p.trackSerial?"checked":""}><span><strong>Поштучный учёт</strong><small>У каждого устройства свой IMEI или серийный номер</small></span></label></div>
     <div id="pSerialWrap" class="fld full" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
     ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
-    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.whs().map(w=>[w.id,w.name]),App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
+    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.retailWhs().map(w=>[w.id,w.name]),App.ui.view==="stock"&&App.ui.stockWh||App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
     <div class="fld full"><label>Где продаём</label><div class="chips">${App.chk("pSite","Сайт",p.onSite)}${App.chk("pOnAvito","Авито",p.onAvito)}</div></div>
   </div>
   <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно</summary><div class="form">
@@ -1791,7 +1742,7 @@ function productForm(id,opener){
   <div class="acts">
     ${id&&App.prodDelBtn?App.prodDelBtn(p,moves):id&&App.can("del")?`<button class="btn danger" data-act="delProduct" data-id="${esc(id)}">${moves.length?(p.archived?"Вернуть из архива":"В архив"):"Удалить"}</button>`:""}
     ${id?`<button class="btn" data-act="tagOne" data-id="${esc(id)}">Ценник</button><button class="btn" data-act="thermalTag" data-id="${esc(id)}">Термоэтикетка</button>`:""}
-    ${id&&App.can("stock")?`<button class="btn" data-act="quickDoc" data-id="in|${esc(id)}">Приход</button><button class="btn" data-act="quickDoc" data-id="transfer|${esc(id)}">Переместить</button><button class="btn" data-act="quickDoc" data-id="writeoff|${esc(id)}">Списать</button>`:""}
+    ${id&&App.can("stock")?`<button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="in|${esc(id)}">Приход</button><button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="transfer|${esc(id)}">Переместить</button><button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="writeoff|${esc(id)}">Списать</button>`:""}
     ${edit||price?`<button class="btn pri" data-act="saveProduct" data-id="${esc(id||"")}">Сохранить</button>`:""}
   </div>`,{wide:true,opener});
 
@@ -1899,80 +1850,43 @@ TITLES.docs="Склад";
 App.ui.docType="";App.ui.docQ="";App.ui.docStatus="";
 VIEWS.docs={
   ownSearch:true,
-  after(){const sel=document.getElementById("docWh");if(sel)sel.addEventListener("change",()=>{App.ui.docWh=sel.value;App.ui.whOpenBox=true;App.render()});whSearchBind(document.querySelector(".whbox"))},
-  actions:()=>App.can("stock")?Object.entries(App.DOCT).map(([k,d])=>`<button class="btn ${k==="in"?"pri":""}" data-act="whDoc" data-id="${k}|${esc(App.ui.docWh||App.cashWh()||"")}">+ ${d.one}</button>`).join(""):"",
+  after(){
+    $("#docWh")?.addEventListener("change",e=>App.selectWarehouse(e.target.value));
+    whSearchBind($("#view"));
+  },
   render(){
     const u=App.ui,q=u.docQ.toLowerCase(),showCost=App.can("cost");
     const docSort=u.docSortCol||"date",docDir=u.docSortDir||"desc",dirMul=docDir==="asc"?1:-1;
     const docQty=d=>(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
     const docSum=d=>(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
     const thSort=(id,label,cls="")=>`<th${cls?` class="${cls}"`:""}><button type="button" class="th-sort" data-act="docSort" data-id="${id}">${label}${docSort===id?(docDir==="asc"?" ↑":" ↓"):""}</button></th>`;
-    const list=S["docs"].filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
-    const moves=App.sortDesc(S.movements,"at").slice(0,50);
-    const whAll=App.whs(true);if(!App.byId("warehouses",u.docWh))u.docWh=App.cashWh()||(whAll[0]||{}).id||"";
-    const cw=App.byId("warehouses",u.docWh);
-
-    // Сводные KPI по всем активным складам
-    const activeWhs=App.whs(false);
-    const activeProds=S.products.filter(p=>!p.archived);
-    let allQty=0,allRetail=0,allCost=0,inStockSku=0;
-    for(const p of activeProds){
-      const pq=Math.max(0,App.qtyTotal(p));
-      if(pq>0){inStockSku++;allQty+=pq;allRetail+=pq*num(p.price);allCost+=pq*num(p.cost);}
-    }
-    const draftDocsCnt=S.docs.filter(d=>d.status==="draft").length;
-    const globalKpis=`<div class="tiles docs-kpis">
-      <div class="tile"><span>Активных складов</span><b class="num">${activeWhs.length}</b><small>${cw?`Выбран: ${esc(cw.name)}`:"Склад не выбран"}</small></div>
-      <div class="tile"><span>Всего на складах</span><b class="num">${allQty} шт.</b><small>В наличии: ${inStockSku} наименований</small></div>
-      <div class="tile"><span>Остатки в рознице</span><b class="num">${money(allRetail)}</b><small>По всем складам сети</small></div>
-      ${showCost
-        ?`<div class="tile"><span>Остатки в закупке</span><b class="num">${money(allCost)}</b><small>Потенц. маржа: ${money(allRetail-allCost)}</small></div>`
-        :`<div class="tile"><span>Складских документов</span><b class="num">${S.docs.length}</b><small>${draftDocsCnt?`Черновиков: ${draftDocsCnt}`:"Все проведены"}</small></div>`}
-    </div>`;
-
-    const whCards=whAll.length>1?`<div class="whgrid wh-cards-grid">${whAll.map(w=>{
-      const ps=S.products.filter(p=>!p.archived&&App.qtyIn(p,w.id)>0),qn=ps.reduce((a,p)=>a+App.qtyIn(p,w.id),0),sumP=ps.reduce((a,p)=>a+App.qtyIn(p,w.id)*num(p.price),0);
-      const uCnt=S.units.filter(x=>x.status==="in_stock"&&x.whId===w.id).length;
-      return `<button type="button" class="whc ${w.id===u.docWh?"on":""} ${w.active===false?"off":""}" data-act="docWhPick" data-id="${esc(w.id)}">
-        <div class="whc-head"><b>${esc(w.name)}</b><span class="pill ${w.id===u.docWh?"ok":"mute"}">${qn} шт.</span></div>
-        <small>${esc(whLabel(w))}</small>
-        <span class="whc-foot">${ps.length} поз.${uCnt?` · IMEI: ${uCnt}`:""} · <b>${money(sumP)}</b></span></button>`;
-    }).join("")}</div>`:"";
-
-    const whBox=`<section class="card whbox">
-      <div class="whtop">
-        <div class="fld grow"><label for="docWh">Управление складом</label>${App.sel("docWh",whAll.map(w=>[w.id,w.name+(w.pointId?"":" (общий)")+(w.active===false?" — отключён":"")]),u.docWh,'data-nodirty')}</div>
-        ${cw?`<button type="button" class="btn" data-act="whStock" data-id="${esc(cw.id)}">Товары этого склада</button>`:""}
-        ${App.can("receive")?'<a class="btn" href="#receive">Приёмка по IMEI</a>':""}
-        ${App.can("settings")&&cw?`<button class="btn" data-act="whForm" data-id="${esc(cw.id)}">Настроить склад</button>`:""}
-        ${App.can("settings")?'<button class="btn pri" data-act="whForm">+ Новый склад</button>':""}
+    const warehouses=App.whs(true);
+    const cw=App.byId("warehouses",u.docWh)||App.byId("warehouses",App.cashWh())||warehouses[0];
+    u.docWh=cw?.id||"";
+    const wh=esc(u.docWh), active=cw&&cw.active!==false&&App.can("stock");
+    const tab=u.docsTab;
+    const header=`<section class="card whbox" data-nodirty>
+      <div class="wh-select">
+        ${cw?App.sel("docWh",warehouses.map(w=>[w.id,w.name+(w.active===false?" · отключён":"")]),cw.id,'aria-label="Склад"'):"<b>Нет складов</b>"}
+        ${App.can("settings")?' <button class="btn" data-act="whForm">+ Склад</button>':""}
       </div>
-      ${whCards}
-      ${cw?(()=>{const open=Boolean(u.whOpenBox),ps=S.products.filter(p=>App.qtyIn(p,cw.id)>0),qn=ps.reduce((a,p)=>a+App.qtyIn(p,cw.id),0);
-        return `<button type="button" class="fsh whsum" data-act="whBoxT" aria-expanded="${open}">
-          <span class="ft">Остатки склада «${esc(cw.name)}»</span>
-          <span class="fsum">${qn} шт. · ${ps.length} поз. · в рознице ${money(ps.reduce((a,p)=>a+App.qtyIn(p,cw.id)*num(p.price),0))}</span>
-          <span class="car"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate(${open?180:0}deg);transition:transform .15s"><path d="M6 9l6 6 6-6"/></svg></span>
-          <span class="totbtn">${open?"Свернуть список":"Показать товары на складе"}</span>
-        </button>${open?whBody(cw.id,{noActs:false}):""}`})():'<div class="empty">Складов пока нет — создайте первый</div>'}
+      ${cw?`<div class="wh-label"><span>${esc(whLabel(cw))}</span>
+        ${App.can("settings")?`<button class="btn sm ghost" data-act="whForm" data-id="${wh}">Изменить</button>`:""}</div>
+      <div class="wh-buttons">
+        ${active?`<button class="btn pri" data-act="whDoc" data-id="in|${wh}">Приход</button>
+          <button class="btn" data-act="whDoc" data-id="transfer|${wh}">Переместить</button>`:""}
+        <button class="btn" data-act="whMore" data-id="${wh}">Ещё</button>
+      </div>`:""}
     </section>`;
-
-    const tab=u.docsTab==="moves"?"moves":"docs";
-    const sectionTabs=`<div class="docs-tabbar">
-      <div class="seg" role="group" aria-label="Журнал склада">
-        <button type="button" class="${tab==="docs"?"on":""}" data-act="docsTab" data-id="docs">Документы <b>${S.docs.length}</b></button>
-        <button type="button" class="${tab==="moves"?"on":""}" data-act="docsTab" data-id="moves">Движения <b>${S.movements.length}</b></button>
-      </div>
-      <div class="row-f wrap">
-        ${App.can("stock")&&cw?`<button type="button" class="btn sm pri" data-act="whDoc" data-id="in|${esc(cw.id)}">+ Приход</button>
-        <button type="button" class="btn sm" data-act="whDoc" data-id="transfer|${esc(cw.id)}">⇄ Перемещение</button>
-        <button type="button" class="btn sm" data-act="whDoc" data-id="inventory|${esc(cw.id)}">Инвентаризация</button>
-        <button type="button" class="btn sm" data-act="whDoc" data-id="writeoff|${esc(cw.id)}">− Списание</button>`:""}
-        <button type="button" class="btn sm" data-act="printBlankForm" data-id="transfer">Бланк перемещения</button>
-        ${App.can("settings")?`<button type="button" class="btn sm" data-act="openDocTpl" data-id="transfer">Шаблоны накладных</button>`:""}
-      </div>
+    if(!cw)return header;
+    const tabs=`<div class="seg wh-tabs" role="group" aria-label="Склад">
+      ${[["balance","Остатки"],["docs","Документы"],["moves","Движения"]].map(([key,label])=>
+        `<button class="${tab===key?"on":""}" aria-pressed="${tab===key}" data-act="docsTab" data-id="${key}">${label}</button>`).join("")}
     </div>`;
-
+    if(tab==="balance")return header+tabs+`<section class="card wh-balance">${whBody(cw.id,{noActs:true})}</section>`;
+    if(tab==="moves")return header+tabs+warehouseMovements(cw.id);
+    const docs=S.docs.filter(d=>App.docWarehouse(d)===cw.id||d.type==="transfer"&&d.whTo===cw.id);
+    const list=docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
     const docsBlock=`<div class="card stock-tools-card">
       <div class="stock-tools">
         <div class="row-f wrap">
@@ -1981,8 +1895,8 @@ VIEWS.docs={
           ${(u.docType||u.docStatus||u.docQ)?'<button type="button" class="btn sm ghost" data-act="docFilterReset">Сбросить ×</button>':""}
         </div>
         <div class="stock-qchips">
-          <button class="chip ${!u.docType?"on":""}" data-act="docType" data-id="">Все <b>${S.docs.length}</b></button>
-          ${Object.entries(App.DOCT).filter(([k])=>u.docType===k||S.docs.some(x=>x.type===k)).map(([k,d])=>`<button class="chip ${u.docType===k?"on":""}" data-act="docType" data-id="${k}">${d.label} <b>${S.docs.filter(x=>x.type===k).length}</b></button>`).join("")}
+          <button class="chip ${!u.docType?"on":""}" data-act="docType" data-id="">Все <b>${docs.length}</b></button>
+          ${Object.entries(App.DOCT).filter(([k])=>u.docType===k||docs.some(x=>x.type===k)).map(([k,d])=>`<button class="chip ${u.docType===k?"on":""}" data-act="docType" data-id="${k}">${d.label} <b>${docs.filter(x=>x.type===k).length}</b></button>`).join("")}
         </div>
       </div>
     </div>
@@ -1993,12 +1907,28 @@ VIEWS.docs={
         <td class="n num">${(d.lines||[]).length}</td><td class="n num">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${showCost?`<td class="n num">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td><td class="n"><button type="button" class="btn sm ghost" data-act="printStockDoc" data-id="${esc(d.id)}">Печать</button></td></tr>`}).join("")||'<tr><td colspan="9" class="empty">Документов по выбранному фильтру нет. Создайте приход, перемещение или инвентаризацию.</td></tr>'}
     </tbody></table></div></section>`;
 
-    const movesBlock=`<section class="card stock-table-card"><div class="card-h" style="padding:10px 10px 4px"><h2>Последние 50 движений товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Товар</th><th>Операция</th><th>Склад</th><th class="n">Кол-во</th><th>Документ / основание</th><th>Сотрудник</th></tr></thead><tbody>
+    return header+tabs+docsBlock;
+  }
+};
+function warehouseMovements(id){
+  const moves=App.sortDesc(S.movements.filter(m=>m.whId===id),"at").slice(0,50);
+  if(!moves.length)return '<div class="card empty">В последних загруженных операциях нет движений по этому складу</div>';
+  return `<section class="card stock-table-card"><div class="card-h" style="padding:10px 10px 4px"><h2>Недавние движения товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Товар</th><th>Операция</th><th>Склад</th><th class="n">Кол-во</th><th>Документ / основание</th><th>Сотрудник</th></tr></thead><tbody>
       ${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td><b>${esc(m.productName)}</b></td><td>${esc(App.MOVE[m.type]||m.type)}</td><td>${esc(App.whName(m.whId))}</td><td class="n num"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td>${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td><td>${esc(App.nameOf(m.by))}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">Движений пока нет</td></tr>'}
     </tbody></table></div></section>`;
 
-    return `${warehouseSectionBridge("docs")}${globalKpis}${whBox}${sectionTabs}${tab==="moves"?movesBlock:docsBlock}`;
-  }
+}
+ACT.whMore=id=>{
+  const w=App.byId("warehouses",id);if(!w)return;
+  App.openModal(App.head(esc(w.name))+`<div class="wh-more">
+    ${w.active!==false&&App.navAllowed("receive")?`<button class="btn" data-act="whNewItem" data-id="${esc(id)}">${App.isServiceWarehouse(id)?"Новая запчасть":"Новый товар"}</button>`:""}
+    ${w.active!==false&&App.can("stock")?["inventory","writeoff","supret"].map(type=>
+      `<button class="btn" data-act="whDoc" data-id="${type}|${esc(id)}">${App.DOCT[type].one}</button>`).join(""):""}
+    ${warehouseLink(id)}
+    <button class="btn" data-act="printWh" data-id="${esc(id)}">Печать остатков</button>
+    <button class="btn" data-act="printBlankForm" data-id="transfer">Бланк перемещения</button>
+    ${App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="transfer">Шаблоны накладных</button>':""}
+  </div>`);
 };
 const statusDoc=d=>d.status==="posted"?'<span class="pill ok">проведён</span>':d.status==="cancelled"?'<span class="pill bad">отменён</span>':'<span class="pill mute">черновик</span>';
 ACT.docType=k=>{App.ui.docType=k;App.render()};
@@ -2008,20 +1938,37 @@ ACT.docSort=col=>{const cur=App.ui.docSortCol||"date",curDir=App.ui.docSortDir||
 /* ---------- редактор документа ---------- */
 let D=null;
 App.docSet=fn=>{if(D){fn(D);docEditor()}};
+function destinations(source,lines){
+  return App.whs().filter(w=>w.id!==source&&(!App.isServiceWarehouse(w.id)||
+    lines.every(line=>App.eligibleServicePart(App.byId("products",line.productId)))));
+}
 ACT.newDoc=(type,prefill)=>{
-  const destination=prefill?.destination;
   if(!App.can("stock"))return App.toast("Нет права работать со складом");
-  const wh=destination||App.cashWh(),whs=App.whs();
-  if(!wh)return App.toast("Сначала создайте склад в «Настройки → Точки и склады»");
-  D={id:null,type,num:"(новый)",status:"draft",whFrom:type==="transfer"?(destination?(prefill.source||App.posWarehouse()):(whs.find(w=>w.id!==wh&&!App.isServiceWarehouse(w.id))?.id||"")):wh,whTo:wh,
-    supplierId:"",reason:type==="writeoff"?App.WRITEOFF_REASONS[0]:"",note:"",lines:[],catId:""};
-  if(type==="inventory")D.whTo=wh;
-  if(prefill&&prefill.productId)D.lines.push(prefill);
+  const {source,destination,...line}=prefill||{};
+  const whs=App.whs(),fallback=App.cashWh()||App.retailWhs()[0]?.id||whs[0]?.id;
+  if(!whs.length)return App.toast("Сначала создайте склад");
+  const lines=line.productId?[line]:[];
+  const whFrom=["in","inventory"].includes(type)?null:source||(destination?App.posWarehouse():fallback);
+  let whTo=["in","inventory"].includes(type)?destination||fallback:null;
+  if(type==="transfer"){
+    const options=destinations(whFrom,lines);
+    whTo=destination||options.find(w=>w.id===fallback)?.id||options.find(w=>!App.isServiceWarehouse(w.id))?.id||options[0]?.id;
+    if(!options.some(w=>w.id===whTo))return App.toast("Нет подходящего склада назначения. Создайте или включите другой склад");
+  }
+  if([whFrom,whTo].some(id=>id!==null&&!whs.some(w=>w.id===id)))return App.toast("Выберите действующий склад");
+  App.closeModal();
+  D={id:null,type,num:"(новый)",status:"draft",whFrom,whTo,
+    supplierId:"",reason:type==="writeoff"?App.WRITEOFF_REASONS[0]:"",note:"",lines,catId:""};
   docEditor();
 };
-ACT.quickDoc=arg=>{const [type,pid]=arg.split("|"),p=App.byId("products",pid);App.closeModal();
-  ACT.newDoc(type,{productId:pid,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]});
-  if(type!=="in"){const w=App.whs().find(w=>App.qtyIn(p,w.id)>0);if(w){D.whFrom=w.id;D.whTo=type==="transfer"?(App.whs().find(x=>x.id!==w.id)||w).id:w.id}docEditor()}};
+ACT.quickDoc=(arg,btn)=>{
+  const [type,pid]=arg.split("|"),p=App.byId("products",pid);
+  if(!p)return;
+  const selected=btn?.dataset?.warehouse||(App.ui.view==="stock"&&App.ws!=="service"&&App.ui.stockWh);
+  const id=selected||(type==="in"?App.cashWh():App.retailWhs().find(w=>App.qtyIn(p,w.id)>0)?.id);
+  if(!id||type!=="in"&&App.qtyIn(p,id)<=0)return App.toast("Нет остатка на выбранном складе");
+  ACT.whDoc([type,id,pid].join("|"));
+};
 ACT.openDoc=id=>{const d=App.byId("docs",id);if(!d)return;D=App.clean(d);docEditor()};
 function docWh(){return App.docWarehouse(D)}
 function serviceDocument(){
@@ -2034,13 +1981,18 @@ function serviceCandidate(p){
 }
 function docEditor(editedField){
   const T=App.DOCT[D.type],ro=D.status!=="draft",cost=App.can("cost"),inv=D.type==="inventory";
-  const whSel=(id,label,v)=>App.fld(id,label,App.sel(id,App.whOpts(),v,(ro?"disabled ":"")+'data-d="'+(id==="dFrom"?"whFrom":"whTo")+'"'));
+  const whSel=(id,label,v)=>{
+    const list=id==="dTo"&&D.type==="transfer"?destinations(D.whFrom,D.lines):App.whs();
+    const options=list.map(w=>[w.id,w.name+(App.isServiceWarehouse(w.id)&&!/сервис/i.test(w.name)?" · сервис":"")]);
+    if(!list.some(w=>w.id===v))options.unshift([v||"",v?App.whName(v)+" · недоступен":"Выберите склад"]);
+    return App.fld(id,label,App.sel(id,options,v,(ro?"disabled ":"")+'data-d="'+(id==="dFrom"?"whFrom":"whTo")+'"'));
+  };
   let headF="";
   if(D.type==="in")headF=whSel("dTo","На склад",D.whTo)+App.fld("dSup","Поставщик",App.sel("dSup",[["","—"],...S.suppliers.map(s=>[s.id,s.name])],D.supplierId,(ro?"disabled ":"")+'data-d="supplierId"'))+App.fld("dInvNo","Накладная поставщика",App.inp("dInvNo",D.invoice||"","text","№ и дата",(ro?"disabled ":"")+'data-d="invoice"'));
   if(D.type==="transfer")headF=whSel("dFrom","Откуда",D.whFrom)+whSel("dTo","Куда",D.whTo);
   if(D.type==="writeoff")headF=whSel("dFrom","Со склада",D.whFrom)+App.fld("dReason","Причина",App.sel("dReason",App.WRITEOFF_REASONS,D.reason,(ro?"disabled ":"")+'data-d="reason"'));
   if(D.type==="supret")headF=whSel("dFrom","Со склада",D.whFrom)+App.fld("dSup","Поставщик",App.sel("dSup",[["","—"],...S.suppliers.map(s=>[s.id,s.name])],D.supplierId,(ro?"disabled ":"")+'data-d="supplierId"'));
-  if(inv)headF=whSel("dTo","Склад",D.whTo)+App.fld("dCat","Категория (необязательно)",App.sel("dCat",[["","Все товары"],...App.catOpts(false)],D.catId||"",(ro?"disabled ":"")+'data-d="catId"'));
+  if(inv)headF=whSel("dTo","Склад",D.whTo)+App.fld("dCat","Категория (необязательно)",App.sel("dCat",serviceDocument()?App.serviceStock.options():[["","Все товары"],...App.catOpts(false)],D.catId||"",(ro?"disabled ":"")+'data-d="catId"'));
   const wh=docWh();
   let sumQ=0,sumC=0,plusC=0,minusC=0;
   const rows=D.lines.map((l,k)=>{const p=App.byId("products",l.productId);const have=p?App.qtyIn(p,wh):0;
@@ -2069,7 +2021,7 @@ function docEditor(editedField){
     :`<th>Товар</th>${D.type!=="in"?'<th class="n">Есть</th>':""}<th class="n">Кол-во</th>${cost?`<th class="n">${D.type==="in"?"Закупка":"Себест."}</th><th class="n">Сумма</th>`:""}<th></th>`;
   const html=App.head(T.one+" "+esc(D.num),statusDoc(D))+`
     <div class="form">${headF}${App.fld("dNote","Комментарий",App.inp("dNote",D.note||"","text","",(ro?"disabled ":"")+'data-d="note"'),"full")}</div>
-    ${!ro?`<div class="row-f">${inv?`<button class="btn" data-act="invFill">Заполнить по учёту</button><button class="btn" data-act="invZero">Непосчитанные = 0</button>`:""}${D.type==="transfer"&&!serviceDocument()?`<button type="button" class="btn" data-act="trFill">Заполнить остатками склада</button>`:""}<div class="fld grow"><label for="dQ">${inv?"Скан или поиск: +1 к факту":"Добавить товар (кликните для списка, введите название, ШК или IMEI)"}</label><input id="dQ" type="search" autocomplete="off" data-live="1" placeholder="Товар, ШК, IMEI"><div class="pick" id="dPick" hidden></div></div></div>`:""}
+    ${!ro?`<div class="row-f">${inv?`<button class="btn" data-act="invFill">Заполнить по учёту</button><button class="btn" data-act="invZero">Непосчитанные = 0</button>`:""}${D.type==="transfer"&&!serviceDocument()?`<button type="button" class="btn" data-act="trFill">Заполнить остатками склада</button>`:""}<div class="fld grow"><label for="dQ">${inv?"Скан или поиск: +1 к факту":serviceDocument()?"Добавить запчасть по названию или коду":"Добавить товар (кликните для списка, введите название, ШК или IMEI)"}</label><input id="dQ" type="search" autocomplete="off" data-live="1" placeholder="${serviceDocument()?"Запчасть, код":"Товар, ШК, IMEI"}"><div class="pick" id="dPick" hidden></div></div></div>`:""}
     <div class="tbl-wrap"><table class="cart"><thead><tr>${thead}</tr></thead><tbody>${rows.join("")||`<tr><td colspan="6" class="empty">${inv?"Нажмите «Заполнить по учёту» или сканируйте товары":"Добавьте строки"}</td></tr>`}</tbody></table></div>
     <div class="sumlines" id="docTotals">${totals}</div>
     ${D.postedAt?`<p class="muted">Проведён ${App.dtt(D.postedAt)}${D.cancelledAt?" · отменён "+App.dtt(D.cancelledAt):""}</p>`:""}
@@ -2085,7 +2037,20 @@ function docEditor(editedField){
   bindDoc();
 }
 function bindDoc(){
-  document.querySelectorAll("#modal [data-d]").forEach(el=>el.addEventListener("change",()=>{D[el.dataset.d]=el.value;if(["whFrom","whTo","catId"].includes(el.dataset.d)){if(D.type==="inventory"&&D.lines.length&&el.dataset.d!=="catId"){D.lines=[];App.toast("Склад изменён: строки очищены")}docEditor()}}));
+  document.querySelectorAll("#modal [data-d]").forEach(el=>el.addEventListener("change",()=>{
+    const key=el.dataset.d;
+    if(key==="whFrom"&&D.lines.some(l=>l.unitIds?.length)){
+      el.value=D.whFrom;
+      return App.toast("Сначала снимите выбор экземпляров");
+    }
+    D[key]=el.value;
+    if(key==="whFrom"&&D.type==="transfer"&&D.whFrom===D.whTo)D.whTo="";
+    if(key==="whTo"&&D.type==="inventory"){
+      D.catId="";
+      if(D.lines.length){D.lines=[];App.toast("Склад изменён, строки очищены")}
+    }
+    if(["whFrom","whTo","catId"].includes(key))docEditor();
+  }));
   document.querySelectorAll("#modal [data-d]").forEach(el=>{if(el.tagName==="INPUT")el.addEventListener("input",()=>D[el.dataset.d]=el.value)});
   document.querySelectorAll("#modal [data-line]").forEach(el=>{
     const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="counted"&&el.value===""?"":num(el.value)};
@@ -2106,7 +2071,7 @@ function bindDoc(){
   document.querySelectorAll("#modal [data-unf]").forEach(el=>el.addEventListener("change",()=>{const [k,j,f]=el.dataset.unf.split("|");const u=D.lines[+k].newUnits[+j];if(u)u[f]=el.value}));
   document.querySelectorAll("#modal [data-upick]").forEach(el=>el.addEventListener("change",()=>{const [k,id]=el.dataset.upick.split("|");const l=D.lines[+k];
     l.unitIds=el.checked?[...new Set([...(l.unitIds||[]),id])]:(l.unitIds||[]).filter(x=>x!==id);docEditor()}));
-  if(D.status==="draft")App.productPicker("dQ","dPick",{wh:docWh,inStock:false,filterProduct:serviceDocument()?serviceCandidate:null,showCost:App.can("cost"),onPick:(p,u)=>{
+  if(D.status==="draft")App.productPicker("dQ","dPick",{wh:docWh,inStock:false,showInitial:!(serviceDocument()&&D.type==="in"),filterProduct:serviceDocument()?serviceCandidate:D.type==="transfer"?p=>App.qtyIn(p,D.whFrom)>0:null,showCost:App.can("cost"),onPick:(p,u)=>{
     if(p.trackSerial){pickSerial(p,u);return}
     const ex=D.lines.find(l=>l.productId===p.id);
     if(D.type==="inventory"){if(ex)ex.counted=num(ex.counted)+1;else D.lines.push({productId:p.id,name:p.name,expected:App.qtyIn(p,D.whTo),counted:1,cost:num(p.cost)})}
@@ -2195,13 +2160,13 @@ function pickSerial(p,u){
 }
 ACT.invFill=()=>{
   const ex=new Set(D.lines.map(l=>l.productId));
-  S.products.filter(p=>!p.archived&&App.inCat(p,D.catId)&&(App.qtyIn(p,D.whTo)!==0)&&!ex.has(p.id)).sort((a,b)=>String(a.name).localeCompare(b.name))
+  S.products.filter(p=>!p.archived&&(serviceDocument()?serviceCandidate(p)&&App.serviceStock.matches(p,D.catId):App.inCat(p,D.catId))&&(App.qtyIn(p,D.whTo)!==0)&&!ex.has(p.id)).sort((a,b)=>String(a.name).localeCompare(b.name))
     .forEach(p=>D.lines.push({productId:p.id,name:p.name,expected:App.qtyIn(p,D.whTo),counted:"",cost:num(p.cost),foundCodes:[],newUnits:[],unitIds:[]}));
   D.lines.forEach(l=>{const p=App.byId("products",l.productId);if(p)l.expected=p.trackSerial?App.unitsOf(p.id,{wh:D.whTo}).length:App.qtyIn(p,D.whTo)});
   docEditor();
 };
 ACT.invZero=()=>{D.lines.forEach(l=>{const p=App.byId("products",l.productId);if(!(p&&p.trackSerial)&&(l.counted===""||l.counted==null))l.counted=0});docEditor()};
-function docHead(){return{type:D.type,wh_from:D.whFrom||null,wh_to:D.whTo||null,supplier_id:D.supplierId||null,invoice:D.invoice||null,reason:D.reason||null,category_id:D.catId||null,note:D.note||null}}
+function docHead(){return{type:D.type,wh_from:D.whFrom||null,wh_to:D.whTo||null,supplier_id:D.supplierId||null,invoice:D.invoice||null,reason:D.reason||null,category_id:serviceDocument()?null:D.catId||null,note:D.note||null}}
 function docLines(){return D.lines.map(l=>{const p=App.byId("products",l.productId),ser=!!(p&&p.trackSerial);
   const extra={new_units:ser&&D.type==="in"?(l.newUnits||[]).map(cleanUnit):[],unit_ids:ser?(l.unitIds||[]):[],found_codes:ser&&D.type==="inventory"?(l.foundCodes||[]):[]};
   if(D.type==="inventory")return Object.assign({product_id:l.productId,expected:num(l.expected),counted:ser?(l.foundCodes||[]).length:(l.counted===""||l.counted==null?null:num(l.counted)),cost:num(l.cost)},extra);
@@ -2216,11 +2181,13 @@ async function saveStockDoc(post){
 function docCheck(post=false){
   if(!D.lines.length)return "Добавьте хотя бы одну строку";
   if(D.type==="transfer"&&(!D.whFrom||!D.whTo))return "Выберите оба склада";
-  if(serviceDocument()){
+  if(!App.whs().some(w=>w.id===docWh())||D.type==="transfer"&&!App.whs().some(w=>w.id===D.whTo))return "Выберите действующий склад";
+  if(serviceDocument()||D.type==="transfer"){
     for(const line of D.lines){
       const p=App.byId("products",line.productId);
-      if(!App.eligibleServicePart(p))return "Уберите из документа сервиса «"+line.name+"»";
-      if(post&&["transfer","writeoff","supret"].includes(D.type)&&App.qtyIn(p,D.whFrom)<num(line.qty))
+      if(serviceDocument()&&!App.eligibleServicePart(p))return "Уберите из документа сервиса «"+line.name+"»";
+      if(!p)return "Товар недоступен";
+      if(post&&!p.trackSerial&&["transfer","writeoff","supret"].includes(D.type)&&App.qtyIn(p,D.whFrom)<num(line.qty))
         return "Недостаточно «"+p.name+"» на складе «"+App.whName(D.whFrom)+"»";
     }
   }

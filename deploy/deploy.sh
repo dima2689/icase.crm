@@ -43,11 +43,17 @@ OUT="${CRM_DIR}"; mkdir -p "$(dirname "$OUT")"
 STAGE="$OUT.new"; rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -a "$ROOT"/index.html "$ROOT"/styles.css "$ROOT"/sw.js "$ROOT"/manifest*.webmanifest "$STAGE/"
 cp -a "$ROOT"/icons "$ROOT"/js "$STAGE/"
+ALLOW_SIGNUP=false
+EMAIL_RECOVERY=false
+if [ "$(sb_get DISABLE_SIGNUP)" = false ]; then ALLOW_SIGNUP=true; fi
+if [ -n "${SMTP_HOST:-}" ] && [ -n "${SMTP_PASS:-}" ]; then EMAIL_RECOVERY=true; fi
 cat > "$STAGE/js/config.js" <<CFG
 /* Создано при выкладке ($VER). Публичный (anon) ключ: без входа сотрудника данных не даёт. */
 window.ICASE_CONFIG = {
   supabaseUrl: "$API_URL",
   supabaseKey: "$ANON",
+  allowSignup: $ALLOW_SIGNUP,
+  emailRecovery: $EMAIL_RECOVERY,
   version: "$VER"
 };
 CFG

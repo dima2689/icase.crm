@@ -88,7 +88,7 @@ ACT.pzDepQ=v=>{const e=$("#pzDep");if(!e)return;const pr=Math.max(0,num(App.val(
   e.value=next>0?String(next):"0";PZ.deposit=e.value;e.classList.remove("err");e.dispatchEvent(new Event("input",{bubbles:true}))};
 // Save the previous fields before changing the selection, never over the new price.
 function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.products.find(p=>!p.archived&&p.name===name&&p.condition==="Новый"):PZ.mode==="search"?App.byId("products",PZ.productId):null;
-  const stock=ex?(ex.trackSerial?S.units.filter(u=>u.productId===ex.id&&u.status==="in_stock").length:App.qtyTotal(ex)):0;
+  const stock=ex?(ex.trackSerial?S.units.filter(u=>u.productId===ex.id&&u.status==="in_stock").length:App.retailQty(ex)):0;
   if(ex&&!PZ.price&&num(ex.price))PZ.price=String(num(ex.price));
   const chips=(kind,vals,cur)=>vals.map(v=>`<button type="button" class="chip ${cur===v?"on":""}" data-act="pzSet" data-id="${esc(kind+"|"+v)}">${esc(v)}</button>`).join("");
   const html=App.head("Новый предзаказ")+`<div class="form">
@@ -273,7 +273,7 @@ ACT.pzCancelGo=(id,btn)=>run(btn,async()=>{if(!App.confirm2(btn,"Отменит�
 
 /* ---------- устройство пришло на другую точку: переместить к клиенту ---------- */
 function pzAway(o){const un=unitOf(o);if(!un||!o.pointId||o.status!=="arrived")return false;const w=App.byId("warehouses",un.whId);return !w||w.pointId!==o.pointId}
-const pzWhs=o=>S.warehouses.filter(w=>w.pointId===o.pointId&&w.active!==false);
+const pzWhs=o=>App.retailWhs().filter(w=>w.pointId===o.pointId);
 ACT.pzMove=id=>{const o=App.byId("preorders",id),ws=pzWhs(o),pt=App.byId("points",o.pointId)||{};if(!ws.length)return App.toast("У точки «"+(pt.name||"")+"» нет складов");
   const def=(ws.find(w=>w.id===pt.cashWh)||ws[0]).id;
   App.openModal(App.head("Переместить · "+esc(o.num))+`<p>Экземпляр переедет со склада «${esc(App.whName(unitOf(o).whId))}» на склад точки клиента. Бронь сохраняется.</p>

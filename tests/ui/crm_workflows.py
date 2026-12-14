@@ -6,6 +6,8 @@ from cashier_checkout import ORIGIN, ROOT, fixture
 from startup_assets import MOCK_DB
 
 SAMPLE = """
+    service_part_categories:[{id:'display',name:'Дисплеи'}],
+    service_part_assignments:[{product_id:'zero',category_id:'display'}],
     apple_models:[{id:'model',name:'Тест',family:'iPhone',memories:['128'],colors:['Синий']}],
     fin_accounts:[{id:'account',name:'Банк',kind:'bank',is_active:true}],
     suppliers:[{id:'supplier',name:'Тестовый поставщик'}],
@@ -334,6 +336,17 @@ def main():
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
+            assert page.evaluate("App.wsSkip('porders') && App.wsSkip('docs') && !cashierReads.includes('service_part_categories')")
+            page.evaluate("location.hash='receive'")
+            page.wait_for_function("App.ui.view==='receive'")
+            assert page.evaluate("!App.wsSkip('docs') && !App.wsSkip('porders') && !App.wsSkip('sprices')")
+            page.wait_for_function("['purchase_orders','stock_docs','supplier_prices'].every(t=>cashierReads.includes(t))")
+            assert not page.locator('#rcvWh option[value=svc]').count()
+            page.evaluate("App.changeWorkspace('service','stock')")
+            page.wait_for_selector('#serviceCategory option[value=display]',state='attached')
+            assert page.locator('#serviceCategory option[value=display]').count()==1
+            page.close()
             for role in ROLES:
                 page=setup(browser,width,role,errors)
                 workspaces(page,role,width)

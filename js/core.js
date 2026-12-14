@@ -50,7 +50,7 @@ App.DEFAULTS = {shopName:"iCase", city:"", address:"", phone:"", inn:"", deviceW
   siteCmsUrl:"", tagTemplates:[], receive:{markup:0,round:10}};
 
 /* ---------- состояние ---------- */
-App.COLS = ["settings","points","warehouses","categories","suppliers","services","products","customers","sales","returns","docs","movements","shifts","cashops","staff","staffreq","log","repairs","units","models","siteorders","siteinquiries","sprices","finaccounts","fincats","finops","debts","finplans","porders","payrules","unitcosts","waitlist","lostdemand","tasks","bonusops","deals","evotor","preorders","svcprices"];
+App.COLS = ["settings","points","warehouses","categories","suppliers","services","products","customers","sales","returns","docs","movements","shifts","cashops","staff","staffreq","log","repairs","units","models","siteorders","siteinquiries","sprices","finaccounts","fincats","finops","debts","finplans","porders","payrules","unitcosts","waitlist","lostdemand","tasks","bonusops","deals","evotor","preorders","svcprices","partcats","partlinks"];
 const S = App.S = {}; App.COLS.forEach(c=>S[c]=[]);
 App.ui = {view:"dashboard"};
 App.me = {id:null, role:null, pointId:null, name:"", email:""};
@@ -143,9 +143,9 @@ App.whName = id=>{const w=App.byId("warehouses",id);return w?w.name:"—"};
 App.pointName = id=>{const p=App.byId("points",id);return p?p.name:"—"};
 App.posWarehouse = (point=App.point())=>{
   const warehouse=App.byId("warehouses",point?.cashWh);
-  return warehouse&&warehouse.active!==false&&warehouse.pointId===point.id?warehouse.id:null;
+  return point?.active!==false&&warehouse&&warehouse.active!==false&&warehouse.pointId===point.id&&!App.isServiceWarehouse(warehouse.id)?warehouse.id:null;
 };
-App.isServiceWarehouse=id=>!!id&&S.points.some(pt=>pt.serviceWh===id&&pt.cashWh!==id);
+App.isServiceWarehouse=id=>!!id&&S.points.some(pt=>pt.serviceWh===id);
 App.cashWh = ()=>App.posWarehouse()||App.whs().find(w=>w.pointId===App.point()?.id&&!App.isServiceWarehouse(w.id))?.id||
   App.whs().find(w=>!w.pointId&&!App.isServiceWarehouse(w.id))?.id;
 App.serviceWh = (pt=App.point())=>{
@@ -156,12 +156,19 @@ App.serviceWh = (pt=App.point())=>{
 App.serviceWhOf=r=>r?.pointId?App.serviceWh(App.byId("points",r.pointId)||null):null;
 // A posted receipt/transfer creates stock membership. Keep depleted parts available for reorder.
 App.eligibleServicePart=p=>!!(p&&!p.archived&&!p.trackSerial&&!App.isDevice(p));
-App.servicePart=(p,wh)=>!!(wh&&App.eligibleServicePart(p)&&
+App.servicePart=(p,wh)=>!!(wh&&S.points.some(pt=>pt.serviceWh===wh&&App.serviceWh(pt)===wh)&&App.eligibleServicePart(p)&&
   Object.prototype.hasOwnProperty.call(p.stock||{},wh));
-App.retailProduct=p=>{
-  if(!p||p.archived)return false;
+App.retailWhs=()=>App.whs().filter(w=>!App.isServiceWarehouse(w.id));
+App.inRetailCatalog=(p,wh=null)=>{
+  if(!p)return false;
+  if(wh)return !App.isServiceWarehouse(wh)&&Object.prototype.hasOwnProperty.call(p.stock||{},wh);
   const ids=Object.keys(p.stock||{});
   return !ids.length||ids.some(id=>!App.isServiceWarehouse(id));
+};
+App.retailProduct=p=>!!p&&!p.archived&&App.inRetailCatalog(p);
+App.retailQty=(p,wh=null)=>{
+  if(wh)return App.isServiceWarehouse(wh)?0:App.qtyIn(p,wh);
+  return Object.keys(p?.stock||{}).reduce((sum,id)=>App.isServiceWarehouse(id)?sum:sum+App.qtyIn(p,id),0);
 };
 App.cat = id=>App.byId("categories",id);
 /* дерево категорий любой глубины: Apple / Apple Mac / MacBook / MacBook Air */
@@ -179,8 +186,8 @@ App.inCat = (p,catId)=>!catId||(!!p.categoryId&&App.catDesc(catId).has(p.categor
 /* ---------- остатки ---------- */
 App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh])-(App.localPos?.reserved(wh,p.id)||0):0;
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
-App.isLow = p=>!p.archived&&num(p.minQty)>0&&App.qtyTotal(p)<=num(p.minQty);
-App.whereElse = (p,except)=>App.whs().filter(w=>w.id!==except&&!(App.ui.view==="pos"&&App.isServiceWarehouse(w.id))&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
+App.isLow = p=>App.retailProduct(p)&&num(p.minQty)>0&&App.retailQty(p)<=num(p.minQty);
+App.whereElse = (p,except)=>App.retailWhs().filter(w=>w.id!==except&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
 App.unitCodes = pid=>S.units.filter(u=>u.productId===pid&&u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
 App.findUnit = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;return S.units.find(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===c))||null};
 App.findByCode = (code,accept=null)=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;
@@ -189,11 +196,12 @@ App.findByCode = (code,accept=null)=>{const c=String(code||"").trim().toLowerCas
 App.searchProducts = (q,{wh=null,inStock=false,limit=10,accept=null}={})=>{
   const s=String(q||"").trim().toLowerCase();if(!s)return [];
   const words=s.split(/\s+/);
+  const category=App.isServiceWarehouse(wh)&&App.serviceStock?App.serviceStock.categoryName:App.catName;
   /* выше — где слова запроса стоят в начале слов названия: «17 pro max» → сначала iPhone 17 Pro Max, а не стекло Remax */
   const esc=w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   const score=p=>{const n=String(p.name||"").toLowerCase();return words.reduce((a,w)=>a+(new RegExp("(^|[^a-zа-яё0-9])"+esc(w)).test(n)?2:n.includes(w)?1:0),0)};
   return S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||(wh?App.qtyIn(p,wh):App.qtyTotal(p))>0)&&
-    words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,App.catName(p),App.unitCodes?App.unitCodes(p.id):""].join(" ").toLowerCase().includes(w)))
+    words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,category(p),App.unitCodes?App.unitCodes(p.id):""].join(" ").toLowerCase().includes(w)))
     .map((p,i)=>({p,i,s:score(p)})).sort((a,b)=>b.s-a.s||String(a.p.name).length-String(b.p.name).length||a.i-b.i).slice(0,limit).map(x=>x.p);
 };
 
@@ -228,8 +236,8 @@ App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+num(i.cost)*num(i.qty),0);
 App.saleProfit = s=>num(s.total)+num(s.tradeIn&&s.tradeIn.amount)-App.saleCost(s);
 App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).reduce((a,r)=>a+(r.items||[]).filter(i=>i.line===line).reduce((b,i)=>b+num(i.qty),0),0);
 App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.cost)*num(p.qty),0);
-App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.price)*num(p.qty),0);
-App.repairWorksSum = r=>(r.services||[]).reduce((a,s)=>a+num(s.price)*num(s.qty||1),0);
+App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.price)*num(p.qty),0)/100;
+App.repairWorksSum = r=>(r.services||[]).reduce((a,s)=>a+App.kopeks(s.price)*num(s.qty||1),0)/100;
 App.repairTotal = r=>r.status==="done"||r.status==="cancel"?num(r.finalPrice):(App.kopeks(App.repairWorksSum(r))+App.kopeks(App.repairPartsSum(r)))/100||num(r.approvedSum)||num(r.estimate);
 App.repairPaid = r=>S.cashops.filter(o=>o.ref===r.num&&(o.type==="prepay"||o.type==="repair"||o.type==="refund")).reduce((a,o)=>a+App.kopeks(o.amount),0)/100;
 App.isLate = r=>App.ACTIVE.includes(r.status)&&r.status!=="ready"&&r.dueDate&&new Date(r.dueDate)<new Date(new Date().toDateString());
@@ -253,7 +261,7 @@ App.periodStats = function(from,to,pointId){
 };
 
 /* ---------- CSV ---------- */
-App.toCSV = rows=>"﻿"+rows.map(r=>r.map(v=>{const s=String(v==null?"":v);return /[;"\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(";")).join("\r\n");
+App.toCSV = rows=>"﻿"+rows.map(r=>r.map(v=>{let s=String(v==null?"":v);if(typeof v==="string"&&/^[\s\u0000-\u001f]*[=+@-]/u.test(s))s="'"+s;return /[;"\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(";")).join("\r\n");
 App.parseCSV = function(text){
   text=String(text).replace(/^﻿/,"");
   const first=text.split(/\r?\n/)[0]||"";

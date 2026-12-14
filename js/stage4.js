@@ -44,7 +44,7 @@ ACT.dealNew=(arg)=>{const c=typeof arg==="string"&&arg?App.cust(arg):null;DL={ki
       ${App.fld("dlDev","Устройство",App.inp("dlDev","","text","iPhone 13 128 ГБ, синий"),"full")}
       ${App.fld("dlCode","IMEI или серийный номер",App.inp("dlCode",""))}${App.fld("dlCond","Состояние",App.sel("dlCond",App.CONDS.filter(x=>x!=="Новый"),"Б/у хорошее"))}
       ${App.fld("dlBatt","Ёмкость АКБ, %",App.inp("dlBatt","","number","",'min="0" max="100"'))}${App.fld("dlKit","Комплектация",App.inp("dlKit","","text","Коробка, кабель"))}
-      ${App.fld("dlWh","Склад",App.sel("dlWh",App.whOpts(),pt.cashWh||App.cashWh()||""))}</div>
+      ${App.fld("dlWh","Склад",App.sel("dlWh",App.retailWhs().map(w=>[w.id,w.name]),pt.cashWh||App.cashWh()||""))}</div>
     <h3 class="sub-h">Деньги</h3>
     <div class="form">${App.fld("dlAmt",'<span id="dlAmtL">Выкупаем за, ₽</span>',App.inp("dlAmt","","number"))}${App.fld("dlPrice","Цена продажи в магазине, ₽",App.inp("dlPrice","","number"))}
       <div class="fld" id="dlPayW"><label for="dlPay">Как платим</label>${App.sel("dlPay",[["cash","Наличными из кассы"],["transfer","Переводом"]])}</div>
@@ -176,7 +176,6 @@ ACT.bankGo=(_,btn)=>run(btn,async()=>{const acc=App.val("bkAcc"),list=BK2.rows.f
   await App.reload(["finops","debts","finaccounts"]);App.closeModal();App.render();App.toast(`Загружено ${ok}${dup?", уже были: "+dup:""}`)});
 
 /* --- точки входа --- */
-if(App.VIEWS.receive){const a=App.VIEWS.receive.actions;App.VIEWS.receive.actions=()=>`<button class="btn" data-act="dealsList">Выкуп и комиссия</button>`+(App.can("settings")?`<button class="btn" data-act="openDocTpl" data-id="buyout">Шаблоны договоров</button>`:"")+a()}
 if(App.VIEWS.finance){const a=App.VIEWS.finance.actions;App.VIEWS.finance.actions=()=>(App.can("finance")?`<button class="btn" data-act="bankImport">Выписка банка</button>`:"")+a()}
 const ce=App.clientExtra;App.clientExtra=function(id){const ds=App.grpOf(S.deals,"customerId",id),b=App.bonusOn()?App.bonusBal(id):null;
   return (b!=null||S.bonusops.some(o=>o.customerId===id)?`<section><h3 class="sub-h">Бонусы</h3><div class="list-mini"><button data-act="bonusHist" data-id="${esc(id)}"><span>На счёте <b>${App.bonusBal(id)}</b> бонусов<small>история и корректировка</small></span><span class="pill ok">бонусы</span></button></div></section>`:"")

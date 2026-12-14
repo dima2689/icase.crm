@@ -499,6 +499,14 @@ async def check_offline_checkout(browser, origin):
     await page.locator("#payOk").click()
     copy = page.locator("#localReceipt")
     await expect(copy).to_contain_text("Ожидает синхронизации")
+    assert await page.evaluate("""()=>{
+      const point=App.point;
+      try{
+        App.point=()=>({id:'other'});
+        if(!App.localPos.reconciled([]))return false;
+      }finally{App.point=point}
+      return !App.localPos.reconciled([]);
+    }"""), "pending sale must remain only in the original register"
     await expect(copy).to_contain_text("Сдача 100")
     await expect(copy).to_contain_text("Чехол для кассы")
     await page.locator("[data-act=localNext]").click()
@@ -864,7 +872,12 @@ async def check_till(browser, origin):
             await page.locator("#plist [data-act=posAdd]").first.click()
         await navigate_to("repairs")
         await expect(page.locator(".till")).to_have_count(0)
-        await navigate_to("pos")
+        await expect(page.locator(".rd-home")).to_be_visible()
+        if width < 761:
+            await page.locator(nav).click()
+        await expect(page.locator("#navlist a[href='#pos']")).to_have_count(0)
+        await page.locator("#who .wsswitch [data-act=wsGo][data-id=pos]").click()
+        await expect(page.locator(".till")).to_be_visible()
         if width < 961 and await page.locator("#pos-step-cart").is_visible():
             await page.locator("#pos-step-cart").click()
         await expect(page.locator("#posTotal")).to_contain_text("500")

@@ -4,7 +4,9 @@
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.receive="Приёмка";
 
-const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"null");localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
+// The old shared key has no owner. Never silently attach it to the next login.
+const draftKey=()=>App.me.id?["icase_recv_v3",App.me.id,App.me.role,App.me.pointId||"-"].join(":"):null;
+const readDraft=key=>{try{return key&&JSON.parse(localStorage.getItem(key))}catch{return null}};
 
 /* склады для приёмки: продавец — только склады своей точки */
 function rcvWhOpts(){
@@ -18,31 +20,69 @@ function rcvWhOpts(){
 const DEF0=()=>({cond:"Новый",region:"",sim:"",plug:"",act:"",grade:"",batt:"",kit:[]});
 const blank=()=>({wh:"",supplierId:"",invoice:"",invTotal:"",note:"",extra:"",payMode:"debt",pays:[],poId:"",draftId:"",draftNum:"",def:DEF0(),lines:[]});
 
-let R=(()=>{
-  const o=Object.assign(blank(),LS("icase_recv")||{});
+let R=blank(),ownerKey=null;
+function selectOperator(){
+  const key=draftKey();
+  if(key===ownerKey)return;
+  ownerKey=key;
+  last=null;query="";drLoad=0;
+  Object.assign(App.ui,{rcvTab:"work",rcvLineFilter:"all",rcvSupPickOpen:false,rcvDrafts:[],rcvHistoryQ:"",rcvSupQ:"",rcvInvOpen:false});
+  // Only recover a legacy draft when its warehouse proves the current assignment.
+  let draft=readDraft(key);
+  if(key&&!draft){
+    const legacy="icase_recv_v2:"+App.me.id,old=readDraft(legacy);
+    if(old?.wh&&rcvWhOpts().some(([id])=>id===old.wh)){
+      draft=old;
+      try{localStorage.setItem(key,JSON.stringify(old));localStorage.removeItem(legacy)}catch{}
+    }
+  }
+  const o=Object.assign(blank(),draft||{});
   o.def=Object.assign(DEF0(),o.def);
+  if(!Array.isArray(o.lines))o.lines=[];
   if(!Array.isArray(o.pays))o.pays=[];
   if(!["debt","full","split"].includes(o.payMode)){
     o.payMode=o.pays.some(p=>num(p.amt)>0)?"split":"debt";
   }
-  return o;
-})();
+  R=o;
+}
 
 Object.assign(App.ui,{rcvTab:"work",rcvLineFilter:"all",rcvSupPickOpen:false});
 let last=null; // последняя проведённая приёмка
 let marketLoaded=false;
 
-const save=()=>LS("icase_recv",R);
+let saving=false;
+let query="";
+const save=()=>{
+  if(!ownerKey||ownerKey!==draftKey())return;
+  try{localStorage.setItem(ownerKey,JSON.stringify(R))}
+  catch{App.toast("Не удалось сохранить приёмку на устройстве. Сохраните черновик на сервере")}
+};
+const started=()=>!!(R.lines.length||R.draftId||R.poId||R.supplierId||R.invoice||R.invTotal||R.note||R.extra||R.pays.length);
+App.rcvCanReplace=btn=>{
+  selectOperator();
+  return !saving&&(!started()||!!btn&&App.confirm2(btn,"Заменить приёмку?"));
+};
+function busy(value){
+  saving=value;
+  const screen=$(".rcv-page");
+  if(!screen)return;
+  screen.inert=value;
+  screen.setAttribute("aria-busy",String(value));
+  const post=screen.querySelector('[data-act="rcvPost"]');
+  if(post)post.textContent=value?"Сохранение…":"Провести приёмку";
+}
 const P=id=>App.byId("products",id);
 const isSer=l=>{const p=P(l.productId);return !!(p&&p.trackSerial)};
 const lineQty=l=>isSer(l)?(l.units||[]).length:Math.max(0,num(l.qty));
 const codeOf=u=>u.imei||u.serial_no||"";
 const allCodes=()=>R.lines.flatMap(l=>(l.units||[]).map(codeOf)).filter(Boolean);
 
-App.rcvState=()=>R;
+App.rcvState=()=>{selectOperator();return R};
 
 /* заполнить приёмку распознанной фото-накладной или документом */
 App.rcvApplyInvoice=function(o){
+  selectOperator();
+  if(saving)return;
   const base=o.replace?Object.assign(blank(),{wh:R.wh,def:R.def}):R;
   if(o.supplierId)base.supplierId=o.supplierId;
   if(o.invoice)base.invoice=o.invoice;
@@ -72,13 +112,15 @@ App.rcvApplyInvoice=function(o){
   R=base;
   if(R.payMode==="full")syncFullPay();
   App.ui.rcvTab="work";
-  App.ui.rcvLineFilter="all";
+  query="";App.ui.rcvLineFilter="all";
   save();
   if(App.ui.view==="receive")App.render();
 };
 
 /* заполнить приёмку остатком заказа поставщику */
 App.rcvLoad=function(o){
+  selectOperator();
+  if(saving)return;
   R=Object.assign(blank(),{
     wh:o.wh||R.wh,
     supplierId:o.supplierId||"",
@@ -93,14 +135,21 @@ App.rcvLoad=function(o){
     })
   });
   App.ui.rcvTab="work";
-  App.ui.rcvLineFilter="all";
+  query="";App.ui.rcvLineFilter="all";
   save();
   if(App.ui.view==="receive")App.render();
 };
 
-ACT.rcvTab=k=>{App.ui.rcvTab=k||"work";App.render()};
+ACT.rcvReload=()=>App.reload(["products","units","partlinks"]);
+ACT.rcvTab=k=>{App.ui.rcvTab=k||"work";App.render();$("#main").scrollTop=0};
 ACT.rcvLineFilter=k=>{App.ui.rcvLineFilter=k||"all";App.render()};
-ACT.rcvPoOff=()=>{R.poId="";save();App.render()};
+ACT.rcvPoOff=()=>{
+  const po=App.byId("porders",R.poId);
+  if(po&&R.note==="По заказу "+po.num)R.note="";
+  R.poId="";
+  R.lines.forEach(l=>{delete l.poQty});
+  save();App.render();
+};
 
 /* закупка по прайсу выбранного поставщика (прямая привязка ИЛИ умное совпадение модели/памяти из App.offersFor) */
 function supOfferFor(p,supId){
@@ -153,18 +202,14 @@ function autoPrice(l){
 }
 
 /* деньги: товары, доставка (делится пропорционально закупке), розничная оценка и оплата */
-const goodsSum=()=>R.lines.reduce((x,l)=>x+lineQty(l)*num(l.cost),0);
+const goodsSum=()=>R.lines.reduce((x,l)=>x+lineQty(l)*App.kopeks(l.cost),0)/100;
 const extraK=()=>{const g=goodsSum(),e=num(R.extra);return g>0&&e>0?e/g:0};
-const landed=l=>Math.round(num(l.cost)*(1+extraK())*100)/100;
-const grand=()=>R.lines.reduce((x,l)=>x+lineQty(l)*landed(l),0);
-const retailSum=()=>R.lines.reduce((x,l)=>{
-  const p=P(l.productId);if(!p)return x;
-  const basePr=num(l.price)||num(p.price);
-  if(p.trackSerial&&(l.units||[]).length){
-    return x+l.units.reduce((s,u)=>s+(num(u.price)||basePr),0);
-  }
-  return x+lineQty(l)*basePr;
-},0);
+const landed=(l,rate=extraK())=>App.kopeks(num(l.cost)*(1+rate))/100;
+const grand=()=>{
+  const rate=extraK();
+  return R.lines.reduce((x,l)=>x+lineQty(l)*App.kopeks(landed(l,rate)),0)/100;
+};
+const retailSum=()=>R.lines.reduce((x,l)=>x+retailKop(l),0)/100;
 
 function syncFullPay(){
   if(R.payMode!=="full")return;
@@ -177,6 +222,7 @@ const validPayment=p=>App.isAmount(Number(String(p.amt).replace(",",".")));
 const paymentError=()=>{
   if(!canPay()||R.payMode==="debt")return "";
   if(R.payMode==="full")syncFullPay();
+  if(R.payMode==="split"&&(!R.pays.length||R.pays.some(p=>!String(p.amt??"").trim()||!num(p.amt))))return "Укажите сумму каждой оплаты или выберите оплату в долг";
   if(R.pays.some(p=>!validPayment(p)))return "Укажите неотрицательные суммы оплаты до копейки";
   if(R.pays.some(p=>num(p.amt)>0&&!p.acc))return "Выберите счёт оплаты поставщику";
   if(App.kopeks(paidSum())>App.kopeks(grand()))return "Сумма оплаты превышает сумму прихода";
@@ -219,15 +265,19 @@ const scanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const scanButton=(id,label)=>`<button type="button" class="btn scanbtn" data-act="camScan" data-id="${id}" aria-label="${label}" title="${label}">${scanIcon}</button>`;
 
 /* подсчёт ожидающих заказов поставщикам и черновиков */
-const openPOs=()=>(S.porders||[]).filter(o=>["sent","partial"].includes(o.status));
-const cloudDrafts=()=>(App.ui.rcvDrafts||[]).filter(d=>d.id!==R.draftId);
-const historyDocs=()=>(S.docs||[]).filter(d=>d.type==="in"&&d.status==="posted").sort((a,b)=>String(b.postedAt||b.createdAt).localeCompare(a.postedAt||a.createdAt));
+const inScope=wh=>App.ws!=="pos"||!App.isServiceWarehouse(wh);
+const openPOs=()=>(S.porders||[]).filter(o=>inScope(o.whId)&&["sent","partial"].includes(o.status));
+const cloudDrafts=()=>(App.ui.rcvDrafts||[]).filter(d=>inScope(d.whTo)&&d.id!==R.draftId);
+const historyDocs=()=>(S.docs||[]).filter(d=>inScope(d.whTo)&&d.type==="in"&&d.status==="posted").sort((a,b)=>String(b.postedAt||b.createdAt).localeCompare(a.postedAt||a.createdAt));
 
 /* диагностика готовности приёмки */
 function readiness(){
   const issues=[];
   const warns=[];
-  if(!R.wh)issues.push("Не выбран склад приёмки");
+  if(!rcvWhOpts().some(([id])=>id===R.wh))issues.push("Выберите действующий склад");
+  if(R.lines.some(l=>!receiveCandidate(P(l.productId))))issues.push("Проверьте соответствие товаров выбранному складу");
+  if(R.lines.some(l=>!App.isAmount(num(l.cost))||!App.isAmount(num(l.price)))||!App.isAmount(num(R.extra)))issues.push("Проверьте цены и дополнительные расходы до копейки");
+  if(num(R.extra)>0&&goodsSum()===0)issues.push("Для распределения доставки укажите закупочную цену");
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
   if(needSerial.length)issues.push(`Не отсканирован IMEI / S/N у ${needSerial.length} поз.`);
@@ -235,11 +285,15 @@ function readiness(){
   if(badQty.length)issues.push(`Неверное количество у ${badQty.length} поз.`);
   const error=paymentError();if(error)issues.push(error);
   if(App.can("cost")){
+    if(num(R.extra)>0&&goodsSum()>0){
+      const delta=App.kopeks(grand())-App.kopeks(goodsSum())-App.kopeks(R.extra);
+      if(delta)warns.push(`Округление доставки по единицам изменило итог на ${delta>0?"+":"−"}${money(Math.abs(delta)/100)}`);
+    }
     const noCost=R.lines.filter(l=>!(num(l.cost)>0)).length;
     if(noCost)warns.push(`Без цены закупки: ${noCost} поз.`);
     if(R.invTotal!==""&&R.invTotal!=null){
       const d=App.moneyDiff(goodsSum(),R.invTotal);
-      if(d!==0)warns.push(`Расхождение с суммой накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
+      if(d!==0)warns.push(`Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
     }
   }
   const noPrice=R.lines.filter(l=>{const p=P(l.productId);return p&&!p.trackSerial&&!(num(l.price)||num(p.price))}).length;
@@ -247,26 +301,37 @@ function readiness(){
   return {ok:!issues.length,issues,warns};
 }
 
+const blockedDraft=()=>!!(R.lines.length||R.draftId||R.poId)&&!rcvWhOpts().some(([id])=>id===R.wh);
+ACT.rcvResume=()=>App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","receive");
 VIEWS.receive={
   ownSearch:true,
-  actions:()=>`<button class="btn" data-act="rcvScanDoc">Распознать накладную</button><button class="btn" data-act="rcvDevice">+ Устройство Apple</button><button class="btn pri" data-act="rcvNewItem">+ Новый товар</button>`,
+  actions(){selectOperator();return blockedDraft()||serviceReceipt()?"":'<button class="btn" data-act="rcvMore">Операции</button>'},
   render(){
+    selectOperator();
+    if(blockedDraft()){
+      const wh=App.byId("warehouses",R.wh);
+      const resume=App.ws==="pos"&&App.can("stock")&&wh&&wh.active!==false;
+      return `<section class="card"><h2>Черновик приёмки</h2>
+        <p>Склад «${esc(App.whName(R.wh))}» недоступен в этом разделе. Состав и склад черновика сохранены.</p>
+        ${resume?'<button class="btn pri" data-act="rcvResume">Продолжить в CRM</button>':
+        '<button class="btn" data-act="rcvClear">Очистить черновик</button>'}</section>`;
+    }
     if(!R.wh||!App.byId("warehouses",R.wh)||!rcvWhOpts().some(o=>o[0]===R.wh)){
       R.wh=(rcvWhOpts().find(o=>o[0]===App.cashWh())||rcvWhOpts()[0]||[""])[0];
     }
-    R.lines=R.lines.filter(l=>P(l.productId));
+    if(R.lines.some(l=>!P(l.productId)))return `<section class="card">
+      <h2>Часть товаров недоступна</h2><p>Состав приёмки сохранён. Обновите каталог перед продолжением.</p>
+      <button class="btn" data-act="rcvReload">Обновить каталог</button>
+      <button class="btn" data-act="rcvClear">Очистить приёмку</button></section>`;
     if(R.payMode==="full")syncFullPay();
 
     const tab=App.ui.rcvTab||"work";
     const tq=R.lines.reduce((a,l)=>a+lineQty(l),0);
     const waitCnt=openPOs().length+cloudDrafts().length;
-    const histCnt=historyDocs().length;
-
     const topNav=`<div class="rcv-top-shell">
-      <div class="tabs rcv-tabs">
-        <button type="button" class="tab ${tab==="work"?"on":""}" data-act="rcvTab" data-id="work">Текущая приёмка${R.lines.length?` <b class="num">${R.lines.length} поз. · ${tq} шт</b>`:""}${R.draftId?' <span class="pill info">черновик</span>':""}</button>
-        <button type="button" class="tab ${tab==="queue"?"on":""}" data-act="rcvTab" data-id="queue">Ожидают приёмки${waitCnt?` <b class="num">${waitCnt}</b>`:""}</button>
-        <button type="button" class="tab ${tab==="history"?"on":""}" data-act="rcvTab" data-id="history">История приёмок${histCnt?` <b class="num">${Math.min(histCnt,99)}</b>`:""}</button>
+      <div class="seg rcv-tabs" role="group" aria-label="Приёмка">
+        ${[["work","Приёмка"],["queue","Ожидают"],["history","История"]].map(([k,title])=>
+          `<button type="button" class="${tab===k?"on":""}" aria-pressed="${tab===k}" data-act="rcvTab" data-id="${k}">${title}${k==="queue"?` <b id="rcvWaiting">${waitCnt?Math.min(waitCnt,99):""}</b>`:""}</button>`).join("")}
       </div>
       ${last?`<div class="rcv-done-strip">
         <div class="rcv-done-txt"><span class="pill ok">Проведено ✓</span> <b>Приёмка ${esc(last.num)}</b> · ${last.qty} шт на «${esc(App.whName(last.wh))}»${App.can("cost")&&last.total?` · ${money(last.total)}`:""}</div>
@@ -282,11 +347,13 @@ VIEWS.receive={
     return `<div class="rcv-page" data-nodirty>${topNav}${renderWorkTab(tq)}</div>`;
   },
   after(){
+    if(blockedDraft())return;
+    if(saving)busy(true);
     bind();
     loadDrafts();
     if(!marketLoaded&&App.ensureMarketCatalog&&App.can("marketPrices")){
       marketLoaded=true;
-      App.ensureMarketCatalog().then(()=>{if(App.ui.view==="receive"&&R.lines.length)App.render()}).catch(()=>{});
+      App.ensureMarketCatalog().then(()=>{if(App.ui.view==="receive"&&R.lines.length&&!saving&&!$(".rcv-page [data-sure]")&&!$(".rcv-page :focus"))App.render()}).catch(()=>{});
     }
   }
 };
@@ -294,12 +361,12 @@ VIEWS.receive={
 /* ---------- ВКЛАДКА 1: ТЕКУЩАЯ ПРИЁМКА ---------- */
 function renderWorkTab(tq){
   const cost=App.can("cost"),price=App.can("price");
-  const tc=goodsSum(),tot=grand(),ret=retailSum(),margin=ret-tot;
+  const tc=goodsSum(),rate=extraK();
   const po=R.poId?App.byId("porders",R.poId):null;
-  if(R.poId&&!po&&S.porders.length)R.poId="";
+
   const supPricesCnt=R.supplierId?S.sprices.filter(x=>x.supplierId===R.supplierId).length:0;
   const hasExtra=Boolean(App.ui.rcvInvOpen||R.invTotal||R.extra||R.note);
-  const rd=readiness();
+  const part=serviceReceipt();
 
   const flt=App.ui.rcvLineFilter||"all";
   const needImeiCnt=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length).length;
@@ -317,25 +384,17 @@ function renderWorkTab(tq){
 
   return `<div class="recv">
     <div class="rcv-main-col">
-      ${po?`<div class="rcv-po-banner">
+      ${R.poId?`<div class="rcv-po-banner">
         <div>
-          <span class="pill info">По заказу ${esc(po.num)}</span>
+          ${po?`<span class="pill info">По заказу ${esc(po.num)}</span>
           <b>${esc((App.byId("suppliers",po.supplierId)||{}).name||"Поставщик")}</b>
-          <span class="muted num"> · принимаем ${tq}${poExpected?` из ${poExpected}`:""} шт.</span>
+          <span class="muted num"> · принимаем ${tq}${poExpected?` из ${poExpected}`:""} шт.</span>`:"Связанный заказ недоступен"}
         </div>
         <button type="button" class="btn sm ghost" data-act="rcvPoOff">Отвязать заказ</button>
       </div>`:""}
 
-      ${!po&&(openPOs().length||cloudDrafts().length)&&!R.lines.length?`<div class="rcv-queue-hint">
-        <span>Ждут приёмки: ${openPOs().length?`<b>${openPOs().length}</b> ${App.plural(openPOs().length,"заказ","заказа","заказов")} от поставщиков`:""}${openPOs().length&&cloudDrafts().length?" и ":""}${cloudDrafts().length?`<b>${cloudDrafts().length}</b> ${App.plural(cloudDrafts().length,"черновик","черновика","черновиков")}`:""}.</span>
-        <button type="button" class="btn sm" data-act="rcvTab" data-id="queue">Выбрать из списка →</button>
-      </div>`:""}
-
       <section class="card rcv-step-card">
-        <div class="rcv-step-head">
-          <div class="rcv-step-title"><span class="rcv-step-num">1</span><div><h2>Куда и от кого принимаем</h2><small class="muted">Склад зачисления, поставщик, накладная и параметры партии</small></div></div>
-          ${R.draftId?`<span class="pill info">Черновик ${esc(R.draftNum||"")}</span>`:""}
-        </div>
+        ${R.draftId?`<span class="pill info">Черновик ${esc(R.draftNum||"")}</span>`:""}
         <div class="rcv-head-grid">
           ${App.fld("rcvWh","Склад приёмки",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
           <div class="fld">
@@ -344,53 +403,50 @@ function renderWorkTab(tq){
               ${App.sel("rcvSup",[["","Без поставщика"],...S.suppliers.map(s=>[s.id,s.name])],R.supplierId,'data-rh="supplierId"')}
               ${App.can("stock")?'<button type="button" class="btn sm" data-act="rcvSupNew" aria-label="Новый поставщик" title="Добавить поставщика">+</button>':""}
             </div>
-            ${!R.supplierId?'<small class="muted">Для розницы и ввода остатков можно не выбирать поставщика</small>':""}
           </div>
-          ${App.fld("rcvInv","№ накладной / счёта",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
+          ${App.fld("rcvInv","№ накладной",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
         </div>
-
         <div class="rcv-fold-row">
           <details class="rdef rcv-fold" id="receiptDetails" ${hasExtra?"open":""}>
-            <summary>Доставка, сверка суммы и комментарий <span class="muted">${esc([num(R.invTotal)&&"сверка "+money(R.invTotal),num(R.extra)&&"доставка "+money(R.extra),R.note].filter(Boolean).join(" · ")||"необязательно")}</span></summary>
+            <summary>${cost?"Сверка и доставка":"Комментарий"}</summary>
             <div class="form" style="margin-top:10px">
               ${cost?App.fld("rcvInvT","Сумма накладной, ₽",App.inp("rcvInvT",R.invTotal,"number","0",'data-rh="invTotal" min="0"')):""}
               ${cost?App.fld("rcvExtra","Доставка (в закупку), ₽",App.inp("rcvExtra",R.extra,"number","0",'data-rh="extra" min="0"')):""}
               ${App.fld("rcvNote","Комментарий к документу",App.inp("rcvNote",R.note,"text","Примечание",'data-rh="note"'),"full")}
             </div>
           </details>
-          ${defHtml()}
+          ${part?"":defHtml()}
         </div>
         ${!App.can("stock")?'<p class="muted rcv-seller-note">Режим точки: закупочные цены подставятся автоматически и уйдут на проверку управляющему.</p>':""}
       </section>
 
       <section class="card rcv-step-card">
-        <div class="rcv-step-head">
-          <div class="rcv-step-title"><span class="rcv-step-num">2</span><div><h2>Товары и сканирование IMEI / ШК</h2><small class="muted">Сканируйте штрихкод, 15-значный IMEI, код коробки Apple или ищите по названию</small></div></div>
-          <div class="rcv-quick-btns">
-            <button type="button" class="btn sm pri" data-act="rcvScanDoc">Фото / документ</button>
-            <button type="button" class="btn sm" data-act="rcvDevice">+ Apple по каталогу</button>
-            <button type="button" class="btn sm" data-act="rcvNewItem">+ Новый товар</button>
-            <button type="button" class="btn sm" data-act="rcvBulkModal">Вставить списком</button>
-            ${supPricesCnt?`<button type="button" class="btn sm ${App.ui.rcvSupPickOpen?"pri":""}" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
-          </div>
+        <div class="rcv-item-head">
+          <h2>${part?"Запчасти":"Товары"}</h2>
+          ${R.lines.length?`<button class="btn sm ghost rcv-jump" data-act="rcvReview">К итогам ↓</button>`:""}
         </div>
-
         <div class="scanbar rcv-scanbar">
           ${scanButton("rcvQ","Сканировать камерой")}
-          <input id="rcvQ" class="combo-inp" type="search" autocomplete="off" placeholder="Товар, код" aria-label="Сканер или поиск товара">
+          <input id="rcvQ" value="${esc(query)}" class="combo-inp" type="search" autocomplete="off" placeholder="${part?"Запчасть или код":"Товар, код или IMEI"}" aria-label="Сканер или поиск товара">
           <div class="pick" id="rcvPick" hidden></div>
         </div>
-
+        <div class="rcv-quick-btns">
+          <button type="button" class="btn sm" data-act="rcvNewItem">${part?"Новая запчасть":"Новый товар"}</button>
+          <button type="button" class="btn sm" data-act="rcvScanDoc">Накладная</button>
+          <button type="button" class="btn sm" data-act="rcvBulkModal">Список кодов</button>
+          ${!part?'<button type="button" class="btn sm" data-act="rcvDevice">Каталог Apple</button>':""}
+          ${supPricesCnt?`<button type="button" class="btn sm" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
+        </div>
         ${App.ui.rcvSupPickOpen&&R.supplierId?renderSupPriceQuickDrawer():""}
 
-        ${R.lines.length?`<div class="rcv-lines-toolbar">
+        ${R.lines.length>1||flt!=="all"?`<div class="rcv-lines-toolbar">
           <div class="chips">
             <button type="button" class="chip ${flt==="all"?"on":""}" data-act="rcvLineFilter" data-id="all">Все <b class="num">${R.lines.length}</b></button>
             ${needImeiCnt?`<button type="button" class="chip ${flt==="imei"?"on":""}" data-act="rcvLineFilter" data-id="imei">Нужен IMEI <b class="num">${needImeiCnt}</b></button>`:""}
             ${noPriceCnt?`<button type="button" class="chip ${flt==="noprice"?"on":""}" data-act="rcvLineFilter" data-id="noprice">Без цены <b class="num">${noPriceCnt}</b></button>`:""}
             ${preCnt?`<button type="button" class="chip ${flt==="demand"?"on":""}" data-act="rcvLineFilter" data-id="demand">Ждут клиенты <b class="num">${preCnt}</b></button>`:""}
           </div>
-          ${cost&&price?`<div class="rcv-mass-price">
+          ${cost&&price&&!part?`<div class="rcv-mass-price">
             <span class="muted">Цены для всех:</span>
             <button type="button" class="btn sm ghost" data-act="rcvMassPrice" data-id="market">= iPhoriya (где есть)</button>
             <button type="button" class="btn sm ghost" data-act="rcvMassPrice" data-id="15">+15% к закупке</button>
@@ -400,81 +456,53 @@ function renderWorkTab(tq){
         <div class="rlines">
           ${R.lines.length
             ?(indexedLines.length
-              ?indexedLines.map(({l,i})=>lineHtml(l,i,{cost,price})).join("")
+              ?indexedLines.map(({l,i})=>lineHtml(l,i,{cost,price,rate})).join("")
               :`<div class="empty">По выбранному фильтру строк нет. <button type="button" class="btn sm" data-act="rcvLineFilter" data-id="all">Показать все (${R.lines.length})</button></div>`)
-            :renderEmptyIntake(supPricesCnt)}
+            :""}
         </div>
-
-        ${R.lines.length?`<div class="rcv-float-bar">
-          <div class="pos-fc-info"><span>Приёмка: ${R.lines.length} поз. · ${tq} шт.</span><b class="num">${cost?money(tot):tq+" шт."}</b></div>
-          <button type="button" class="btn pri" data-act="rcvPost">Провести</button>
-        </div>`:""}
       </section>
     </div>
 
     <aside class="card rsum rcv-aside">
-      <div class="rcv-aside-head">
-        <span class="rcv-step-num">3</span>
-        <h2>Проверка и проведение</h2>
-      </div>
-
-      <div class="rcv-ready-box ${rd.ok?(rd.warns.length?"warn":"ok"):"wait"}">
-        <b>${rd.ok?(rd.warns.length?"Можно проводить (проверьте цены)":"Готово к проведению ✓"):"Осталось заполнить:"}</b>
-        ${rd.issues.length?`<ul>${rd.issues.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
-        ${rd.warns.length?`<ul class="warns">${rd.warns.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
-      </div>
-
-      <div class="sumlines rcv-sumlines">
-        <span>Позиций / единиц</span><span class="num"><b>${R.lines.length}</b> поз. · <b id="rcvTq">${tq}</b> шт</span>
-        ${cost?`
-          <span>Товары по закупке</span><span class="num" id="rcvTc">${money(tc)}</span>
-          ${num(R.extra)>0?`<span>Доставка и расходы</span><span class="num" id="rcvTe">${money(num(R.extra))}</span>`:`<span hidden id="rcvTe">${money(0)}</span>`}
-          <span class="rcv-sum-tot"><b>Итого приход</b></span><span class="rcv-sum-tot num"><b id="rcvTt">${money(tot)}</b></span>
-          ${ret>0?`<span>В розничных ценах</span><span class="num">${money(ret)}</span>
-          <span>Ожидаемая маржа</span><span class="num ${margin>=0?"okc":"badc"}"><b>${margin>=0?"+":""}${money(margin)}</b></span>`:""}
-        `:""}
-      </div>
-
+      <h2 tabindex="-1" id="rcvReview">Итоги приёмки</h2>
+      <div id="rcvCheck" aria-live="polite">${reviewHtml()}</div>
       ${cost?`<div id="rcvDiff">${diffHtml(tc)}</div>`:""}
       ${cost?payHtml():""}
 
       <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
       <div class="rsum-btns">
         <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
-        <button type="button" class="btn ghost" data-act="rcvClear" ${R.lines.length?"":"disabled"}>Очистить</button>
+        <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
       </div>
       <small class="muted">Список автоматически сохраняется в браузере. «В черновик» — чтобы продолжить приёмку с телефона или другого ПК.</small>
     </aside>
   </div>`;
 }
 
-function renderEmptyIntake(supPricesCnt){
-  return `<div class="rcv-empty-hero">
-    <b>Начните добавлять товары в накладную</b>
-    <p class="muted">Кликните в строку поиска выше, отсканируйте штрихкод или 15-значный IMEI сканером/камерой либо выберите быстрый способ:</p>
-    <div class="rcv-empty-cards">
-      <button type="button" class="rcv-ecard featured" data-act="rcvScanDoc">
-        <b>Распознать фото / накладную</b>
-        <small>Фото, скриншот, PDF, Excel, Word — автоматически заполнит товары, количество, цены и сумму</small>
-      </button>
-      <button type="button" class="rcv-ecard" data-act="rcvDevice">
-        <b>+ Техника Apple</b>
-        <small>iPhone, iPad, Mac, Watch, AirPods — автоопределение модели по IMEI или коду коробки</small>
-      </button>
-      <button type="button" class="rcv-ecard" data-act="rcvNewItem">
-        <b>+ Новый аксессуар / товар</b>
-        <small>Чехлы, стёкла, кабели, зарядки, Dyson, Samsung — с генерацией штрихкода EAN-13</small>
-      </button>
-      <button type="button" class="rcv-ecard" data-act="rcvBulkModal">
-        <b>Вставить список кодов</b>
-        <small>Пакетная загрузка IMEI или штрихкодов из сообщения поставщика / Excel</small>
-      </button>
-      ${supPricesCnt?`<button type="button" class="rcv-ecard" data-act="rcvSupCatalog">
-        <b>Из прайса поставщика</b>
-        <small>Выбрать позиции из загруженного прайса (${supPricesCnt} поз.) с готовой закупкой</small>
-      </button>`:""}
-    </div>
-  </div>`;
+ACT.rcvReview=()=>{const heading=$("#rcvReview");heading?.focus();heading?.scrollIntoView({block:"start"})};
+ACT.rcvMore=()=>{
+  if(saving||serviceReceipt())return;
+  App.openModal(App.head("Операции")+`<div class="form">
+    <button class="btn full" data-act="dealsList">Выкуп и комиссия</button>
+    ${App.can("settings")?'<button class="btn full" data-act="openDocTpl" data-id="buyout">Шаблоны договоров</button>':""}
+  </div>`);
+};
+function reviewHtml(){
+  const rd=readiness(),cost=App.can("cost"),ret=retailSum(),tot=grand(),margin=App.moneyDiff(ret,tot);
+  const qty=R.lines.reduce((n,l)=>n+lineQty(l),0);
+  if(!R.lines.length)return `<p class="muted">Выберите ${serviceReceipt()?"запчасть":"товар"} в поиске или отсканируйте штрихкод.</p>`;
+  return `<div class="rcv-ready-box ${rd.ok?(rd.warns.length?"warn":"ok"):"wait"}">
+    <b>${rd.ok?(rd.warns.length?"Проверьте данные":"Можно проводить"):"Исправьте перед проведением"}</b>
+    ${rd.issues.length?`<ul>${rd.issues.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
+    ${rd.warns.length?`<ul class="warns">${rd.warns.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
+    </div><div class="sumlines rcv-sumlines">
+    <span>Количество</span><span class="num">${R.lines.length} поз. · <b id="rcvTq">${qty}</b> шт.</span>
+    ${cost?`${num(R.extra)>0?`<span>По закупке</span><span class="num" id="rcvTc">${money(goodsSum())}</span>
+    <span>Доставка</span><span class="num" id="rcvTe">${money(num(R.extra))}</span>`:""}
+    <b>Итого</b><b class="num" id="rcvTt">${money(tot)}</b>
+    ${ret>0?`<span>В рознице</span><span class="num" id="rcvRetail">${money(ret)}</span>
+    ${R.lines.every(l=>num(l.cost)>0)?`<span>Маржа</span><b class="num ${margin>=0?"okc":"badc"}" id="rcvMargin">${money(margin)}</b>`:""}`:""}`:""}
+    </div>`;
 }
 
 function renderSupPriceQuickDrawer(){
@@ -552,11 +580,27 @@ function renderQueueTab(){
 }
 
 /* ---------- ВКЛАДКА 3: ИСТОРИЯ ПРИЁМОК ---------- */
+ACT.whNewItem=async id=>{
+  selectOperator();
+  if(!App.navAllowed("receive")||!rcvWhOpts().some(([wh])=>wh===id))return App.toast("Склад недоступен");
+  if(saving)return App.toast("Дождитесь сохранения приёмки");
+  if(started()&&R.wh!==id)return App.toast("Сначала завершите приёмку на складе «"+App.whName(R.wh)+"»");
+  R.wh=id;
+  App.ui.rcvTab="work";
+  App.closeModal();
+  await App.changeWorkspace(App.ws,"receive");
+  if(App.ui.view==="receive"&&R.wh===id&&$("#scrim").hidden)ACT.rcvNewItem();
+};
+ACT.rcvDocuments=()=>{App.selectWarehouse(R.wh,"docs");location.hash="docs"};
 function renderHistoryTab(){
-  const docs=historyDocs().slice(0,50);
+  const query=(App.ui.rcvHistoryQ||"").trim().toLowerCase();
+  const matches=historyDocs().filter(d=>!query||[d.num,d.invoice,App.whName(d.whTo),App.byId("suppliers",d.supplierId)?.name,
+    ...(d.lines||[]).map(l=>l.name||P(l.productId)?.name)].join(" ").toLowerCase().includes(query));
+  const docs=matches.slice(0,App.ui.rcvHistoryLimit||50);
   const cost=App.can("cost");
   return `<section class="card">
-    <div class="card-h"><h2>Последние проведённые приёмки</h2><a class="btn sm" href="#docs">Все складские документы →</a></div>
+    <div class="card-h"><h2>Проведённые приёмки</h2>${R.wh&&App.workspaceFor("docs")?`<button class="btn sm" data-act="rcvDocuments">Документы склада «${esc(App.whName(R.wh))}»</button>`:""}</div>
+    <input type="search" class="rcv-history-search" id="rcvHistoryQ" aria-label="Поиск приёмок" placeholder="Номер, товар, поставщик" value="${esc(App.ui.rcvHistoryQ||"")}" autocomplete="off">
     ${docs.length?`<div class="tbl-wrap"><table>
       <thead><tr><th>Документ</th><th>Дата</th><th>Поставщик / накладная</th><th>Склад</th><th class="n">Позиций / шт</th>${cost?'<th class="n">Сумма прихода</th>':""}<th></th></tr></thead>
       <tbody>${docs.map(d=>{
@@ -577,7 +621,8 @@ function renderHistoryTab(){
           </td>
         </tr>`;
       }).join("")}</tbody>
-    </table></div>`:`<div class="empty">Проведённых приёмок пока нет.</div>`}
+    </table></div>`:`<div class="empty">${query?"Ничего не найдено":"Проведённых приёмок пока нет"}</div>`}
+    ${docs.length<matches.length?`<button type="button" class="btn" data-act="rcvHistoryMore">Показать ещё · ${docs.length} из ${matches.length}</button>`:""}
   </section>`;
 }
 
@@ -585,14 +630,18 @@ ACT.rcvDocTags=id=>{
   const d=App.byId("docs",id);if(!d)return;
   const pids=(d.lines||[]).map(l=>l.productId).filter(Boolean);
   const units=S.units.filter(u=>u.lastRef===d.num||u.originRef===d.num);
+  App.tagReceiptWarehouse(d.whTo);
   if(App.tagsAddUnits)App.tagsAddUnits(pids,units);
   App.ui.printTab="tags";
   location.hash="print";
 };
-ACT.rcvRepeatDoc=id=>{
+ACT.rcvRepeatDoc=(id,btn)=>{
   const d=App.byId("docs",id);if(!d)return;
+  if(!rcvWhOpts().some(([wh])=>wh===d.whTo)||d.lines.some(l=>!P(l.productId)))return App.toast("Проверьте доступность склада и товаров");
+  if(!App.rcvCanReplace(btn))return;
+  query="";App.ui.rcvLineFilter="all";
   R=Object.assign(blank(),{
-    wh:d.whTo||R.wh,
+    wh:d.whTo,
     supplierId:d.supplierId||"",
     lines:(d.lines||[]).filter(l=>P(l.productId)).map(l=>{
       const p=P(l.productId);
@@ -610,8 +659,7 @@ ACT.rcvRepeatDoc=id=>{
 function defHtml(){
   const d=R.def,o=(k,opts,lbl)=>`<label class="mini">${lbl}<select data-rd="${k}"><option value="">—</option>${opts.map(x=>`<option${d[k]===x?" selected":""}>${x}</option>`).join("")}</select></label>`;
   const used=!isNewC(d.cond),open=App.ui.rcvDefOpen===true;
-  const sum=[d.cond,d.region,d.sim,d.plug&&"вилка "+d.plug,used?d.grade&&"грейд "+d.grade:d.act,used&&d.batt?"АКБ "+d.batt+"%":"",used&&d.kit.length?d.kit.join(", "):""].filter(Boolean).join(" · ");
-  return `<details class="rdef rcv-fold" id="rcvDef" ${open?"open":""}><summary>Шаблон для всей партии устройств <span class="muted">${esc(sum)}</span></summary><div class="rdef-b">
+  return `<details class="rdef rcv-fold" id="rcvDef" ${open?"open":""}><summary>Партия устройств</summary><div class="rdef-b">
     <label class="mini">Состояние<select data-rd="cond">${App.CONDS.map(c=>`<option${d.cond===c?" selected":""}>${c}</option>`).join("")}</select></label>
     ${o("region",RG,"Регион")}${o("sim",SIMS,"SIM")}${o("plug",PLUGS,"Вилка (Dyson)")}
     ${used?`${o("grade",GRADES,"Оценка вида")}<label class="mini">АКБ, %<input type="number" min="0" max="100" value="${esc(d.batt||"")}" data-rd="batt" style="width:80px"></label>
@@ -622,7 +670,7 @@ function defHtml(){
 
 function payHtml(){
   if(!App.can("finance"))return "";
-  if(!R.supplierId)return '<p class="muted rcv-pay-hint">Выберите поставщика в шаге 1, чтобы сразу отразить оплату со счёта или записать поставку в долг.</p>';
+  if(!R.supplierId)return "";
   const tot=grand(),pd=paidSum(),left=Math.round((tot-pd)*100)/100;
   const accs=S.finaccounts.filter(a=>a.active);
   const mode=R.payMode||"debt";
@@ -634,7 +682,7 @@ function payHtml(){
       <button type="button" class="${mode==="split"?"on":""}" data-act="rcvPayMode" data-id="split">Частично</button>
     </div>
     ${mode==="debt"?`<div class="rcv-pay-summary">Поставка запишется в долг поставщику на <b class="num" id="rcvDebt">${money(Math.max(0,tot))}</b><span hidden id="rcvPd">${money(0)}</span>. Погасить можно в «Финансы → Долги».</div>`:""}
-    ${mode==="full"?(accs.length?`<div class="fld"><label for="rcvFullAcc">Счёт списания (${money(tot)})</label>
+    ${mode==="full"?(accs.length?`<div class="fld"><label for="rcvFullAcc">Счёт списания (<span id="rcvFullAmount">${money(tot)}</span>)</label>
       <select id="rcvFullAcc" data-rp="0|acc" aria-label="Счёт оплаты">${accs.map(a=>`<option value="${esc(a.id)}"${(R.pays[0]&&R.pays[0].acc)===a.id?" selected":""}>${esc(a.name)}${App.finBalance?" · "+money(App.finBalance(a)):""}</option>`).join("")}</select>
       <span hidden id="rcvPd">${money(pd)}</span><span hidden id="rcvDebt">${money(0)}</span></div>`
       :'<p class="muted">Нет активных счетов — создайте их в «Финансы → Счета и статьи».</p>'):""}
@@ -661,7 +709,16 @@ let drLoad=0;
 function loadDrafts(force){
   if(!force&&Date.now()-drLoad<60e3)return;
   drLoad=Date.now();
-  App.api.rcvDrafts().then(ds=>{App.ui.rcvDrafts=ds;if(App.ui.view==="receive")App.render()}).catch(()=>{});
+  const operator=ownerKey;
+  App.api.rcvDrafts().then(ds=>{
+    if(operator!==draftKey())return;
+    App.ui.rcvDrafts=ds;
+    if(App.ui.view!=="receive")return;
+    if(App.ui.rcvTab==="queue")return App.render();
+    const badge=$("#rcvWaiting");
+    const count=openPOs().length+cloudDrafts().length;
+    if(badge)badge.textContent=count?String(Math.min(count,99)):"";
+  }).catch(()=>{drLoad=0});
 }
 
 function diffHtml(tc){
@@ -674,19 +731,26 @@ function diffHtml(tc){
   if(unscanned>0&&App.moneyDiff(planned,invT)===0){
     return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) ✓ — отсканируйте коды ещё для ${unscanned} устр.</p>`;
   }
-  return `<p class="hint bad">Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))} — проверьте количество и закупку</p>`;
+  return "";
 }
 
-const markup=(c,pr)=>c>0&&pr>0?Math.round((pr-c)/c*100):null;
-
-/* ---------- КАРТОЧКА СТРОКИ ПРИЁМКИ ---------- */
-function lineHtml(l,i,{cost,price}){
+function markupLabel(cost,pr){
+  if(!pr)return '<small class="badc">Цена не задана</small>';
+  if(!App.can("cost")||!cost)return "";
+  const diff=App.moneyDiff(pr,cost);
+  return diff<0?'<small class="badc">ниже закупки!</small>':
+    `<small class="num okc">+${money(diff)} (${Math.round(diff/cost*100)}%)</small>`;
+}
+const retailKop=l=>{
+  const p=P(l.productId),pr=App.kopeks(num(l.price)||num(p?.price));
+  return p?.trackSerial?(l.units||[]).reduce((n,u)=>n+(App.kopeks(u.price)||pr),0):lineQty(l)*pr;
+};
+function lineHtml(l,i,{cost,price,rate}){
   const p=P(l.productId),ser=p.trackSerial,q=lineQty(l);
-  const cVal=num(l.cost),ldVal=landed(l);
-  const pr=num(l.price)||num(p.price),mk=markup(ldVal||cVal,pr);
-  const marginRub=(ldVal||cVal)>0&&pr>0?App.moneyDiff(pr,(ldVal||cVal)):null;
-  const lineCostSum=q*ldVal,lineRetSum=q*pr;
-  const qStock=R.wh?App.qtyIn(p,R.wh):App.qtyTotal(p);
+  const cVal=num(l.cost),ldVal=landed(l,rate);
+  const pr=num(l.price)||num(p.price);
+  const lineCostSum=q*ldVal,lineRetSum=retailKop(l)/100;
+  const qStock=R.wh?App.qtyIn(p,R.wh):App.retailQty(p);
   const dem=demandInfo(p.id);
   const mkt=marketRef(p);
   const bestSup=cost?bestAnySupOffer(p):null;
@@ -694,7 +758,7 @@ function lineHtml(l,i,{cost,price}){
   const isDev=App.isDevice?App.isDevice(p):ser;
   const mkPcts=isDev?[7,12,18]:[50,100,150];
 
-  return `<div class="rline rcv-line ${ser&&!q?"need-scan":""}">
+  return `<div class="rline rcv-line ${ser&&!q?"need-scan":""}" data-rcv-index="${i}">
     <div class="rcv-line-top">
       <div class="rcv-line-title">
         <div class="rcv-line-badges">
@@ -704,7 +768,7 @@ function lineHtml(l,i,{cost,price}){
           ${dem.pre.length?`<span class="pill warn">предзаказ: ${dem.pre.length} шт (в резерв)</span>`:""}
           ${dem.wait.length?`<span class="pill info">лист ожидания: ${dem.wait.length}</span>`:""}
         </div>
-        <span class="sub">${esc([App.catName(p),p.condition,p.barcode?"ШК "+p.barcode:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",`на складе сейчас: ${qStock} шт`].filter(Boolean).join(" · "))}</span>
+        <span class="sub">${esc([receiptCategory(p),p.condition,p.barcode?"ШК "+p.barcode:"",App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",`на складе сейчас: ${qStock} шт`].filter(Boolean).join(" · "))}</span>
       </div>
       <button type="button" class="btn sm ghost danger rremove" data-act="rcvDel" data-id="${i}" aria-label="Убрать товар" title="Убрать из приёмки">${App.ico("x","sm")}</button>
     </div>
@@ -722,16 +786,17 @@ function lineHtml(l,i,{cost,price}){
         <input type="number" min="0" value="${cVal||""}" data-rl="${i}|cost" placeholder="0">
         <small class="rcv-sub-meta">
           ${l.costSrc==="sup"?'<span class="okc">из прайса поставщика</span>':l.costSrc==="any_sup"?'<span class="muted">лучший прайс опта</span>':l.costSrc==="last"?'<span class="muted">прошлая закупка</span>':""}
-          ${extraK()&&cVal?` <span class="muted num" data-ld="${i}">· с доставкой ${money(ldVal)}</span>`:""}
+          <span class="muted num" data-ld="${i}">${rate&&cVal?`С доставкой ${money(ldVal)}`:""}</span>
           ${cheaperSup?` <button type="button" class="rcv-link-chip" data-act="rcvSetCost" data-id="${i}|${num(cheaperSup.price)}" title="Подставить цену из прайса">опт ${esc((App.byId("suppliers",cheaperSup.supplierId)||{}).name||"")}: ${money(cheaperSup.price)}</button>`:""}
         </small>
       </label>`:""}
 
       ${price?`<div class="rcv-econ-cell">
-        <label class="rcv-lbl" for="rl_pr_${i}">Цена продажи, ₽ ${serviceReceipt()?"(общая с магазином) ":""}${num(p.price)?`<small class="muted num">(сейчас ${money(p.price)})</small>`:""}</label>
+        <label class="rcv-lbl" for="rl_pr_${i}">Цена продажи, ₽ ${serviceReceipt()?"(общая с магазином) ":""}</label>
         <input id="rl_pr_${i}" type="number" min="0" value="${num(l.price)||""}" data-rl="${i}|price" placeholder="${num(p.price)||0}">
+        ${num(p.price)?`<small class="muted num">Сейчас ${money(p.price)}</small>`:""}
         <div class="rcv-price-tools">
-          ${cost&&mk!=null?`<small class="num ${mk<0?"badc":"okc"}" data-mk="${i}">${mk<0?"ниже закупки!":`+${money(marginRub)} (${mk}%)`}</small>`:!pr?'<small class="badc" data-mk="'+i+'">цена не задана</small>':`<small class="muted" data-mk="${i}"></small>`}
+          <span data-mk="${i}">${markupLabel(ldVal,pr)}</span>
           <span class="rcv-mk-chips">
             ${cost&&cVal>0?mkPcts.map(pct=>`<button type="button" class="chip" data-act="rcvMarkup" data-id="${i}|${pct}">+${pct}%</button>`).join(""):""}
             ${mkt?`<button type="button" class="chip mkt" data-act="rcvSetPrice" data-id="${i}|${mkt.price}" title="Сравнять с ценой конкурента">${esc(mkt.label)}: ${money(mkt.price)}</button>`:""}
@@ -742,7 +807,7 @@ function lineHtml(l,i,{cost,price}){
       ${cost||price?`<div class="rcv-econ-cell sum num">
         <span class="rcv-lbl">Сумма строки</span>
         ${cost?`<b data-lsum="${i}">${money(lineCostSum)}</b>`:""}
-        ${price&&pr?`<small class="muted" data-lrsum="${i}">розница ${money(lineRetSum)}</small>`:""}
+        ${price?`<small class="muted" data-lrsum="${i}">${lineRetSum?`Розница ${money(lineRetSum)}`:""}</small>`:""}
       </div>`:""}
     </div>
 
@@ -865,10 +930,11 @@ ACT.rcvFromSupOffer=oid=>{
 
 /* ---------- ПАКЕТНАЯ ВСТАВКА СПИСКА КОДОВ / ШК / IMEI ---------- */
 ACT.rcvBulkModal=()=>{
-  App.openModal(App.head("Пакетное добавление по списку кодов")+`
-    <p class="muted">Вставьте список штрихкодов, артикулов или 15-значных IMEI (по одному в строке или через пробел). Известные товары и возвращающиеся IMEI добавятся сразу, а для новых IMEI откроется карточка выбора модели Apple.</p>
-    <div class="fld"><label for="rcvBulkTxt">Список кодов (IMEI / ШК / артикулы)</label>
-      <textarea id="rcvBulkTxt" rows="6" class="mono" placeholder="353912109482716&#10;353912109482724&#10;4607001234567"></textarea></div>
+  const part=serviceReceipt();
+  App.openModal(App.head("Список кодов")+`
+    <p class="muted">Укажите по одному коду в строке или разделите их пробелами.${part?"":" Для новых IMEI откроется выбор модели Apple."}</p>
+    <div class="fld"><label for="rcvBulkTxt">${part?"Штрихкоды или артикулы запчастей":"Штрихкоды, артикулы или IMEI"}</label>
+      <textarea id="rcvBulkTxt" rows="6" class="mono" placeholder="${part?"SP-12&#10;SP-21":"353912109482716&#10;353912109482724"}"></textarea></div>
     <div class="acts">
       <button type="button" class="btn" data-act="close">Отмена</button>
       <button type="button" class="btn pri" data-act="rcvBulkRun">Распознать и добавить</button>
@@ -905,6 +971,7 @@ ACT.rcvBulkRun=()=>{
 
 /* ---------- ДОБАВЛЕНИЕ ПОЗИЦИЙ И ЭКЗЕМПЛЯРОВ ---------- */
 function ensureLine(p){
+  App.ui.rcvLineFilter="all";
   let i=R.lines.findIndex(l=>l.productId===p.id);
   if(i<0){
     const l={productId:p.id,qty:0,cost:"",price:"",units:[]};
@@ -914,11 +981,15 @@ function ensureLine(p){
   return i;
 }
 const serviceReceipt=()=>App.isServiceWarehouse(R.wh);
-const receiveCandidate=p=>!serviceReceipt()||App.eligibleServicePart(p);
-const wrongWarehouse=()=>App.toast("Для устройства или серийного товара выберите склад магазина");
+const receiptCategory=p=>serviceReceipt()?App.serviceStock.categoryName(p):App.catName(p);
+const receiveCandidate=p=>serviceReceipt()?App.eligibleServicePart(p):App.retailProduct(p);
+// Для первой поставки общую карточку можно указать точным кодом или через заказ.
+const searchCandidate=p=>serviceReceipt()?App.servicePart(p,R.wh):App.retailProduct(p);
+const wrongWarehouse=()=>App.toast(serviceReceipt()?"Для устройства или серийного товара выберите склад магазина":"Для запчасти выберите склад сервиса");
 function addProduct(p,{focusScan=true}={}){
   if(!receiveCandidate(p))return wrongWarehouse();
   App.ui.rcvTab="work";
+  query="";App.ui.rcvLineFilter="all";
   const i=ensureLine(p);
   if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;
   save();App.render();
@@ -969,8 +1040,9 @@ function focus(sel){const el=document.querySelector(sel);if(el)el.focus()}
 
 function handleCode(raw){
   const v=String(raw||"").trim();if(!v)return;
+  const matches=App.searchProducts(v,{wh:R.wh,limit:2,accept:searchCandidate});
   const parts=splitCodes(v);
-  if(parts.length>1){
+  if(parts.length>1&&(!matches.length||parts.every(code=>App.findByCode(code,receiveCandidate)))){
     let added=0;
     for(const code of parts){
       const u=App.findUnit(code);
@@ -984,18 +1056,23 @@ function handleCode(raw){
   if(u){const p=P(u.productId);if(p&&addUnit(p,v)){App.render();setTimeout(()=>focus("#rcvQ"),0)}soldAsk();return}
   const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===v.toLowerCase()));
   if(p)return addProduct(p);
+  if(matches.length===1)return addProduct(matches[0]);
+  if(matches.length>1)return "pick";
   const digits=v.replace(/\s/g,"");
+  if(serviceReceipt()&&/^\d{8,14}$/.test(digits))return ACT.rcvNewItem(digits);
   if(/^\d{15}$/.test(digits))return ACT.rcvDevice(digits);
   if(App.isPartNo(digits))return serviceReceipt()?wrongWarehouse():App.rcvDevicePart(digits);
   if(/^\d{8,14}$/.test(digits))return ACT.rcvNewItem(digits);
-  const found=App.searchProducts(v,{limit:2,accept:receiveCandidate});
-  if(found.length===1)return addProduct(found[0]);
   if(/^[A-Z0-9]{8,14}$/i.test(digits)&&/\d/.test(digits)&&/[A-Z]/i.test(digits))return ACT.rcvDevice(digits.toUpperCase());
-  App.toast(found.length?"Найдено несколько товаров — выберите нужный из выпадающего списка":"Не найдено в каталоге — нажмите «+ Новый товар»");
+  return "pick";
 }
 
 /* ---------- ОБРАБОТЧИКИ ВВОДА ---------- */
+ACT.rcvHistoryMore=()=>{App.ui.rcvHistoryLimit=(App.ui.rcvHistoryLimit||50)+50;App.render()};
 function bind(){
+  $("#rcvHistoryQ")?.addEventListener("input",e=>{
+    App.ui.rcvHistoryQ=e.target.value;App.ui.rcvHistoryLimit=50;App.render();
+  });
   const supFilter=$("#rcvSupQ");
   if(supFilter){
     supFilter.addEventListener("input",()=>{
@@ -1007,30 +1084,50 @@ function bind(){
   }
   const q=$("#rcvQ"),box=$("#rcvPick");if(!q||!box)return;
   const showCost=App.can("cost");
+  let active=-1;
   const drawPick=(showInitial=false)=>{
+    active=-1;
     const s=q.value.trim();
     if(!s&&!showInitial){box.hidden=true;return}
     const list=s
-      ?App.searchProducts(s,{limit:12,accept:receiveCandidate})
-      :S.products.filter(p=>!p.archived&&receiveCandidate(p)).sort((a,b)=>(supCost(b)!=null)-(supCost(a)!=null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
+      ?App.searchProducts(s,{wh:R.wh,limit:12,accept:searchCandidate})
+      :S.products.filter(searchCandidate).sort((a,b)=>(supCost(b)!=null)-(supCost(a)!=null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
     box.innerHTML=list.map(p=>{
-      const qHere=R.wh?App.qtyIn(p,R.wh):App.qtyTotal(p);
+      const qHere=R.wh?App.qtyIn(p,R.wh):App.retailQty(p);
       const sc=supCost(p);
       const cVal=showCost&&num(sc||p.lastCost||p.cost)?` · зак. ${money(sc||p.lastCost||p.cost)}${sc?" (прайс)":""}`:"";
       const dem=demandInfo(p.id);
       const demBadge=dem.pre.length?` · предзаказ ${dem.pre.length}`:"";
-      return `<button type="button" data-rpick="${esc(p.id)}"><span>${esc(p.name)}<small> · ${esc(App.catName(p))}${p.trackSerial?" · "+App.codeLbl(p):""} · остаток ${qHere} шт.${cVal}${demBadge}</small></span><b class="num">${money(p.price)}</b></button>`;
+      return `<button type="button" data-rpick="${esc(p.id)}"><span>${esc(p.name)}<small> · ${esc(receiptCategory(p))}${p.trackSerial?" · "+App.codeLbl(p):""} · остаток ${qHere} шт.${cVal}${demBadge}</small></span><b class="num">${money(p.price)}</b></button>`;
     }).join("")
       +(serviceReceipt()?"":`<button type="button" data-rpick="__dev"><span><b>+ Устройство Apple по каталогу / IMEI…</b><small> · выбор модели, памяти и цвета</small></span></button>`)
-      +`<button type="button" data-rpick="__item"><span><b>+ Создать новый товар${s?` «${esc(s)}»`:""}</b><small> · аксессуар, запчасть или другое устройство</small></span></button>`;
+      +`<button type="button" data-rpick="__item"><span><b>+ ${serviceReceipt()?"Новая запчасть":"Создать новый товар"}${s?` «${esc(s)}»`:""}</b><small> · ${serviceReceipt()?"для склада сервиса":"аксессуар или устройство"}</small></span></button>`;
     box.hidden=false;
   };
-  q.addEventListener("input",()=>drawPick(false));
+  if(query)drawPick();
+  q.addEventListener("input",()=>{query=q.value;drawPick(false)});
   q.addEventListener("click",()=>drawPick(!q.value.trim()));
   q.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&!box.hidden){e.preventDefault();box.hidden=true;return}
-    if(e.key==="ArrowDown"&&box.hidden){e.preventDefault();drawPick(true);return}
-    if(e.key==="Enter"){e.preventDefault();const v=q.value;q.value="";box.hidden=true;handleCode(v)}
+    if(e.isComposing)return;
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      e.preventDefault();
+      if(box.hidden)drawPick(true);
+      const items=box.querySelectorAll("[data-rpick]");
+      if(!items.length)return;
+      items[active]?.classList.remove("selected");
+      active=e.key==="ArrowDown"?(active+1)%items.length:active<=0?items.length-1:active-1;
+      items[active].classList.add("selected");
+      items[active].scrollIntoView({block:"nearest"});
+      return;
+    }
+    if(e.key==="Enter"){
+      e.preventDefault();
+      if(!box.hidden&&active>=0)return box.querySelectorAll("[data-rpick]")[active].click();
+      const v=q.value;
+      query=q.value="";box.hidden=true;
+      if(handleCode(v)==="pick"){query=q.value=v;drawPick()}
+    }
   });
   box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},350)});
   box.addEventListener("mousedown",e=>{if(e.target.closest("[data-rpick]"))e.preventDefault()});
@@ -1038,7 +1135,7 @@ function bind(){
     const b=e.target.closest("[data-rpick]");if(!b)return;
     e.preventDefault();
     const id=b.dataset.rpick,s=q.value.trim();
-    q.value="";box.hidden=true;
+    query=q.value="";box.hidden=true;
     if(id==="__dev")return ACT.rcvDevice(/^\d{15}$/.test(s)?s:"");
     if(id==="__item")return ACT.rcvNewItem(/^\d{8,14}$/.test(s)?s:"",/^\d{8,14}$/.test(s)?"":s);
     const p=P(id);if(p)addProduct(p);
@@ -1062,14 +1159,19 @@ function bind(){
     el.addEventListener("keydown",e=>{if(e.key!=="Enter")return;e.preventDefault();addMany(el,el.value)});
     el.addEventListener("paste",e=>{const t=(e.clipboardData||window.clipboardData).getData("text");if(splitCodes(t).length>1){e.preventDefault();addMany(el,t)}});
   });
-  if(!document.activeElement||document.activeElement===document.body)q.focus();
+  if(matchMedia("(pointer:fine)").matches&&document.activeElement===document.body)q.focus({preventScroll:true});
 }
 
-let rT=0;
 document.addEventListener("input",e=>{
   const t=e.target;if(!t||!t.dataset)return;
   if(t.dataset.rh){
+    if(t.dataset.rh==="wh"&&t.value!==R.wh&&(R.poId||R.draftId||R.lines.length&&serviceReceipt()!==App.isServiceWarehouse(t.value))){
+      t.value=R.wh;
+      return App.toast("Сначала завершите текущую приёмку или очистите форму");
+    }
     R[t.dataset.rh]=t.value;
+    const clear=document.querySelector('[data-act="rcvClear"]');if(clear)clear.disabled=!started();
+    if(t.dataset.rh==="wh"){query="";save();App.render();return}
     if(t.dataset.rh==="supplierId"){
       R.lines.forEach(l=>{if(!l.cost||l.costSrc){autoCost(l);autoPrice(l)}});
       if(!R.supplierId){R.pays=[];R.payMode="debt";App.ui.rcvSupPickOpen=false}
@@ -1077,7 +1179,6 @@ document.addEventListener("input",e=>{
     }
     save();
     if(t.dataset.rh==="invTotal"||t.dataset.rh==="extra")totals();
-    if(t.dataset.rh==="extra"){clearTimeout(rT);rT=setTimeout(()=>App.render(),500)}
     return;
   }
   if(t.dataset.rd){const k=t.dataset.rd;R.def[k]=t.value;save();if(k==="cond")App.render();return}
@@ -1099,21 +1200,6 @@ document.addEventListener("input",e=>{
       if(pe&&l.price!==was)pe.value=l.price;
     }
     save();totals();
-    const p=P(l.productId),q=lineQty(l),ld=landed(l),pr=num(l.price)||num(p.price);
-    const lsum=document.querySelector(`[data-lsum="${i}"]`);if(lsum)lsum.textContent=money(q*ld);
-    const lrsum=document.querySelector(`[data-lrsum="${i}"]`);if(lrsum)lrsum.textContent="розница "+money(q*pr);
-    if(f==="cost"||f==="price"){
-      const m=document.querySelector(`[data-mk="${i}"]`),baseC=ld||num(l.cost),mk=markup(baseC,pr);
-      if(m){
-        if(mk!=null){
-          m.textContent=mk<0?"ниже закупки!":`+${money(App.moneyDiff(pr,baseC))} (${mk}%)`;
-          m.className="num "+(mk<0?"badc":"okc");
-        }else{
-          m.textContent=!pr?"цена не задана":"";
-          m.className=!pr?"badc":"muted";
-        }
-      }
-    }
     return;
   }
   if(t.dataset.ru){
@@ -1151,10 +1237,23 @@ ACT.rcvMarkup=arg=>{
 function totals(){
   if(R.payMode==="full")syncFullPay();
   const tc=goodsSum(),tot=grand(),set=(id,v)=>{const e=$("#"+id);if(e)e.textContent=v};
-  set("rcvTq",R.lines.reduce((x,l)=>x+lineQty(l),0));
-  set("rcvTc",money(tc));
-  set("rcvTe",money(num(R.extra)));
-  set("rcvTt",money(tot));
+  const review=$("#rcvCheck");
+  if(review)review.innerHTML=reviewHtml();
+  set("rcvFullAmount",money(tot));
+  const post=document.querySelector('[data-act=rcvPost]');
+  if(post?.dataset.sure){delete post.dataset.sure;post.textContent="Провести приёмку"}
+  const markupRate=extraK();
+  document.querySelectorAll(".rcv-line").forEach(row=>{
+    const l=R.lines[row.dataset.rcvIndex];
+    const ld=landed(l,markupRate),pr=num(l.price)||num(P(l.productId)?.price);
+    const write=(key,v)=>{const e=row.querySelector(`[data-${key}]`);if(e)e.textContent=v};
+    write("lsum",money(lineQty(l)*ld));
+    write("ld",markupRate&&ld?`С доставкой ${money(ld)}`:"");
+    const retail=retailKop(l);
+    write("lrsum",retail?`Розница ${money(retail/100)}`:"");
+    const m=row.querySelector("[data-mk]");
+    if(m)m.innerHTML=markupLabel(ld,pr);
+  });
   const pd=paidSum(),left=Math.round((tot-pd)*100)/100;
   set("rcvPd",money(pd));
   const db=$("#rcvDebt");
@@ -1203,14 +1302,24 @@ ACT.rcvUsed=v=>{
   }});
 };
 ACT.rcvUnitDel=v=>{const [i,j]=v.split("|").map(Number);R.lines[i].units.splice(j,1);save();App.render()};
-ACT.rcvClear=(_,el)=>{
-  if(!App.confirm2(el,"Очистить текущую приёмку? Нажмите ещё раз"))return;
-  R=Object.assign(blank(),{wh:R.wh,supplierId:R.supplierId});
+ACT.rcvClear=()=>{
+  if(saving)return;
+  App.openModal(App.head("Очистить приёмку?")+`<p>Данные этой формы будут удалены с устройства.${R.draftId?" Сохранённый на сервере черновик останется во вкладке «Ожидают».":""}</p>
+    <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button>
+    <button type="button" class="btn danger" data-act="rcvClearConfirm">Очистить</button></div>`);
+};
+ACT.rcvClearConfirm=()=>{
+  if(saving)return;
+  App.closeModal();
+  App.ui.rcvInvOpen=false;App.ui.rcvSupPickOpen=false;
+  query="";App.ui.rcvLineFilter="all";
+  R=Object.assign(blank(),{wh:R.wh});
   save();App.render();
 };
 ACT.rcvTags=()=>{
   if(!last)return;App.closeModal();
   const units=S.units.filter(u=>u.lastRef===last.num&&last.codes.includes(String(App.unitCode(u)).toLowerCase()));
+  App.tagReceiptWarehouse(last.wh);
   if(App.workflowPilot?.()&&last.batch){App.tagsForReceipt(last.batch,units)}
   else App.tagsAddUnits(last.productIds,units);
   App.ui.printTab="tags";location.hash="print";
@@ -1227,8 +1336,9 @@ const clean=u=>{
 };
 
 async function saveDoc(forPost){
-  if(serviceReceipt()&&R.lines.some(l=>!receiveCandidate(P(l.productId))))
-    throw new Error("На склад сервиса можно принять только действующие запчасти без серийного учёта");
+  if(!rcvWhOpts().some(([id])=>id===R.wh))throw new Error("Склад приёмки недоступен");
+  if(R.lines.some(l=>!receiveCandidate(P(l.productId))))
+    throw new Error(serviceReceipt()?"На склад сервиса можно принять только действующие запчасти без серийного учёта":"Проверьте товары и склад приёмки. Запчасти принимают на склад сервиса.");
   const error=paymentError();if(error)throw new Error(error);
   if(R.lines.some(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1)))
     throw new Error("Укажите целое положительное количество");
@@ -1238,10 +1348,11 @@ async function saveDoc(forPost){
     type:"in",wh_to:R.wh,supplier_id:R.supplierId||null,invoice:R.invoice||null,note:R.note||"Приёмка",po_id:R.poId||null,
     extra_cost:App.can("cost")?Math.max(0,num(R.extra)):0,payments:payList()
   };
+  const rate=extraK();
   const lines=R.lines.map(l=>{
     const p=P(l.productId);
     return {
-      product_id:p.id,qty:lineQty(l),cost:forPost?landed(l):num(l.cost),
+      product_id:p.id,qty:lineQty(l),cost:forPost?landed(l,rate):num(l.cost),
       sale_price:l.price!==""&&l.price!=null&&(!serviceReceipt()||num(l.price)!==num(p.price))?num(l.price):null,
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
@@ -1254,19 +1365,21 @@ async function saveDoc(forPost){
 }
 
 ACT.rcvDraft=async(_,btn)=>{
-  if(!R.lines.length)return;
-  if(btn.disabled)return;btn.disabled=true;
+  if(!R.lines.length||saving||btn.disabled||!App.can("receive"))return;
+  busy(true);btn.disabled=true;
   try{
     const d=await saveDoc(false);
     R.draftId=d.id;R.draftNum=d.num;save();loadDrafts(true);
     App.toast("Черновик "+d.num+" сохранён — можно продолжить с любого устройства");
     App.render();
-  }catch(e){App.toast(e.message)}finally{btn.disabled=false}
+  }catch(e){App.toast(e.message)}finally{btn.disabled=false;busy(false)}
 };
 
 ACT.rcvDraftOpen=(id,el)=>{
   const d=(App.ui.rcvDrafts||[]).find(x=>x.id===id);if(!d)return;
-  if(R.lines.length&&R.draftId!==id&&!App.confirm2(el,"Заменить текущую приёмку? Нажмите ещё раз"))return;
+  if(d.lines.some(l=>!P(l.productId)))return App.toast("В черновике есть недоступные товары. Обновите каталог");
+  if(!App.rcvCanReplace(el))return;
+  query="";App.ui.rcvLineFilter="all";
   const pays=(d.payments||[]).map(p=>({acc:p.account_id,amt:String(p.amount)}));
   R=Object.assign(blank(),{
     wh:d.whTo||R.wh,supplierId:d.supplierId,invoice:d.invoice,note:d.note==="Приёмка"?"":d.note,
@@ -1294,31 +1407,14 @@ ACT.rcvDraftDel=async(id,el)=>{
 
 ACT.rcvPost=async(_,btn)=>{
   if(!App.can("receive"))return App.toast("Нет права принимать товар");
-  if(!R.wh)return App.toast("Выберите склад приёмки");
-  if(!R.lines.length)return App.toast("Добавьте товары в приёмку");
-  for(const l of R.lines){
-    const p=P(l.productId);
-    if(p.trackSerial&&!(l.units||[]).length)return App.toast("Отсканируйте "+App.codeName(p)+" для «"+p.name+"»");
-    if(!p.trackSerial&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1))return App.toast("Укажите целое количество для «"+p.name+"»");
+  if(saving||btn.disabled)return;
+  const rd=readiness();
+  if(!rd.ok)return App.toast(rd.issues[0]);
+  if(rd.warns.length&&!App.confirm2(btn,"Провести как есть")){
+    App.toast(rd.warns.join(" · ")+". Нажмите ещё раз для подтверждения");
+    return;
   }
-  const error=paymentError();if(error)return App.toast(error);
-  {
-    const w=[];
-    const noCost=App.can("cost")?R.lines.filter(l=>!(num(l.cost)>0)).length:0;
-    const noPrice=R.lines.filter(l=>!(num(l.price)||num(P(l.productId).price))&&!P(l.productId).trackSerial).length;
-    if(noCost)w.push("без закупки: "+noCost);
-    if(noPrice)w.push("без цены продажи: "+noPrice);
-    if(App.can("cost")&&R.invTotal!==""&&R.invTotal!=null){
-      const d=App.moneyDiff(goodsSum(),R.invTotal);
-      if(d!==0)w.push("расхождение с накладной на "+money(Math.abs(d)));
-    }
-    if(w.length&&!btn.dataset.sure){
-      App.toast("Проверьте: "+w.join(", ")+". Нажмите ещё раз, чтобы провести как есть");
-      App.confirm2(btn,"Провести как есть");
-      return;
-    }
-  }
-  if(btn.disabled)return;btn.disabled=true;btn.textContent="Проводим…";
+  busy(true);btn.disabled=true;
   try{
     const doc=await saveDoc(true);
     const codes=new Set(R.lines.flatMap(l=>(l.units||[]).map(u=>String(codeOf(u)).toLowerCase())));
@@ -1331,12 +1427,18 @@ ACT.rcvPost=async(_,btn)=>{
       serial:R.lines.filter(l=>isSer(l)).reduce((a,l)=>a+lineQty(l),0)
     };
     R=Object.assign(blank(),{wh:R.wh,def:R.def});save();
-    await App.reload(["products","units","docs","porders","preorders","waitlist","repairs","tasks"]);
-    loadDrafts(true);App.render();postDone();
+    query="";App.ui.rcvLineFilter="all";
+    try{
+      last.stale=await App.reload(["products","partlinks","units","docs","porders","preorders","waitlist","repairs","tasks"])===false;
+    }catch{last.stale=true}
+    loadDrafts(true);
+    if(App.ui.view==="receive"){
+      App.render();
+      if($("#scrim").hidden)postDone();
+    }else App.toast("Приёмка "+doc.num+" проведена");
   }catch(e){
-    btn.disabled=false;btn.textContent="Провести приёмку";
     App.toast(e.message||"Ошибка проведения приёмки");
-  }
+  }finally{btn.disabled=false;busy(false)}
 };
 
 /* после проведения: итог и печать этикеток только на принятое */
@@ -1348,8 +1450,10 @@ function postDone(){
     ${cost?`<div class="tile"><span>Сумма прихода</span><b class="num">${money(last.total)}</b><small>с учётом доставки</small></div>`:""}
     ${cost&&last.supplier?`<div class="tile"><span>${debt>0?"В долг поставщику":"Оплачено поставщику"}</span><b class="num ${debt>0?"warnc":"okc"}">${money(debt>0?debt:last.paid)}</b><small>${debt>0&&last.paid?"оплачено "+money(last.paid):debt>0?"Финансы → Долги":"расчёт закрыт"}</small></div>`:""}
   </div>
+  ${last.stale?'<p class="hint warn">Не удалось обновить остатки. Приёмка проведена, повторять её не нужно.</p>':""}
   <p class="muted">${App.workflowPilot?.()?"По одной этикетке на каждую принятую единицу. Для серийных устройств на этикетке печатается IMEI или серийный номер.":"Готовы ценники и этикетки со штрихкодом / IMEI на принятую партию."}</p>
   <div class="acts">
+    ${App.isServiceWarehouse(last.wh)?`<button type="button" class="btn" data-act="whOpen" data-id="${esc(last.wh)}">Запчасти и категории</button>`:""}
     <button type="button" class="btn" data-act="openDoc" data-id="${esc(last.id)}">Открыть документ</button>
     <button type="button" class="btn" data-act="close">Продолжить работу</button>
     <button type="button" class="btn pri" data-act="rcvTags">Печать этикеток</button>
@@ -1381,11 +1485,12 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
   if(!App.can("receive"))return App.toast("Нет права принимать товар");
   if(typeof barcode!=="string")barcode="";
   if(typeof name!=="string")name="";
-  const cats=App.catOpts();
-  if(App.can("settings"))cats.push(["__new","+ Новая категория…"]);
-  App.openModal(App.head("Новый товар в каталог и приёмку")+`<div class="form">
-    ${App.fld("niName","Название товара",App.inp("niName",name,"text","Чехол MagSafe iPhone 16"),"full")}
-    ${App.fld("niCat","Категория",App.sel("niCat",cats,""))}
+  const part=serviceReceipt();
+  const cats=part?[]:App.catOpts();
+  if(!part&&App.can("settings"))cats.push(["__new","+ Новая категория…"]);
+  App.openModal(App.head(part?"Новая запчасть":"Новый товар в каталог и приёмку")+`<div class="form">
+    ${App.fld("niName",part?"Название запчасти":"Название товара",App.inp("niName",name,"text",part?"Дисплей iPhone 16":"Чехол MagSafe iPhone 16"),"full")}
+    ${part?'<p class="muted full">Категорию запчасти можно выбрать после проведения приёмки.</p>':App.fld("niCat","Категория",App.sel("niCat",cats,""))}
     ${App.fld("niBrand","Бренд",App.inp("niBrand","","text","Apple, Baseus…"))}
     ${App.can("settings")?`<div id="niCatNewField" class="full" hidden>${App.fld("niCatNew","Название новой категории",App.inp("niCatNew"))}</div>`:""}
     ${App.fld("niBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("niBar",barcode,"text","Штрихкод")}<button type="button" class="btn sm" data-act="genBarcode" data-id="niBar" title="Сгенерировать внутренний EAN-13">EAN-13</button>${scanButton("niBar","Сканировать штрихкод")}</div>`)}
@@ -1399,9 +1504,10 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
   </div>
   <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="rcvNewItemSave">Создать и добавить</button></div>`,{wide:true});
 
-  $("#niCat").addEventListener("change",e=>{const field=$("#niCatNewField");if(field)field.hidden=e.target.value!=="__new"});
+  $("#niCat")?.addEventListener("change",e=>{const field=$("#niCatNewField");if(field)field.hidden=e.target.value!=="__new"});
   if(App.comboPicker)App.comboPicker("niBrand",()=>[...new Set(["Apple","Samsung","Baseus","Remax","Pitaka","Hoco","Anker","Xiaomi","Dyson",...S.products.map(x=>x.brand).filter(Boolean)])].sort());
   const serCb=$("#niSer"),qtyEl=$("#niQty");
+  if(part)for(const el of [serCb,$("#niSite")]){el.disabled=true;el.closest(".fld").hidden=true}
   if(serCb&&qtyEl)serCb.addEventListener("change",()=>{qtyEl.closest(".fld").hidden=serCb.checked});
   const nc=$("#niCost"),np=$("#niPrice");
   if(nc&&np){
@@ -1418,7 +1524,7 @@ ACT.rcvNewItemSave=async(_,btn)=>{
   if(V("niBar")&&S.products.some(p=>p.barcode===V("niBar")))return App.toast("Такой штрихкод уже используется у другого товара");
   const select=$("#niCat"),categoryName=V("niCatNew");
   const data={
-    name:V("niName"),category_id:select.value||null,brand:V("niBrand")||null,barcode:V("niBar")||null,sku:V("niSku")||null,
+    name:V("niName"),category_id:select?.value||null,brand:V("niBrand")||null,barcode:V("niBar")||null,sku:V("niSku")||null,
     condition:V("niCond"),price:num(V("niPrice")),track_serial:App.checked("niSer"),
     on_site:document.getElementById("niSite")?App.checked("niSite"):!serviceReceipt()
   };
@@ -1465,7 +1571,7 @@ ACT.rcvDevice=(code="")=>{
   if(code)dpIdentify(code);
 };
 
-App.rcvDevicePart=part=>{ACT.rcvDevice("");DP.part=App.normPart(part);drawDP();dpIdentify(DP.part)};
+App.rcvDevicePart=part=>{ACT.rcvDevice("");if(!DP||serviceReceipt())return;DP.part=App.normPart(part);drawDP();dpIdentify(DP.part)};
 
 async function dpIdentify(code){
   const form=DP;

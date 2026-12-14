@@ -119,7 +119,23 @@ def exercise(page, width, role):
     assert calls[0]['name']=='pos_return_once' and calls[0]['args']['p_shift']=='shift'
     assert not page.locator('#modal').is_visible()
     assert 'Возврат оформлен' in page.locator('#toast').inner_text()
-    page.evaluate("writes=[];App.reload=async()=>true;App.openShift().openCash=100;App.ACT.tShift()")
+    page.evaluate("""()=>{
+      Object.assign(App.S.sales[0],{total:800,tradeIn:{device:'Телефон',amount:200}});
+      App.ACT.returnDlg('ret')
+    }""")
+    refund=page.locator('#modal [data-act=returnOk]')
+    if role=='seller':
+        assert not refund.count() and 'управляющ' in page.inner_text('#modal')
+    else:
+        assert refund.is_disabled() and page.input_value('#rAmount')==''
+        page.fill('#rAmount','800')
+        assert refund.is_disabled()
+        page.fill('#rNote','Проверил зачёт')
+        assert refund.is_enabled()
+        page.fill('#rq0','1')
+        assert refund.is_disabled() and page.input_value('#rAmount')==''
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+    page.evaluate("App.closeModal();writes=[];App.reload=async()=>true;App.openShift().openCash=100;App.ACT.tShift()")
     payout=page.locator('[data-act=cashMove][data-id=out]')
     assert payout.is_visible()==(role=='owner')
     if role=='owner':
