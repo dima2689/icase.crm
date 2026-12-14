@@ -2092,7 +2092,22 @@ input[type="checkbox"],input[type="radio"]{
   background-color:#ffffff !important;border-right:1px solid #e2e8f0 !important;color:#0f172a !important;
   gap:6px;padding:14px 12px;
 }
-@media (max-width:760px) and (max-height:480px){
+#syncWarning:empty{display:none}
+#syncWarning{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;
+  padding:4px 5px 4px 9px;border-radius:9px;background:#fff7e3;color:#804600;
+  font-size:12px;line-height:1.35;overflow-wrap:anywhere
+}
+#syncWarning .btn{
+  flex:none;padding:5px 8px;min-height:34px;font-size:12px;scroll-margin-block:14px;
+  color:#164ab8;background:#fff;border-color:#cad6ea;border-radius:8px
+}
+#syncWarning .btn:hover:not(:disabled){background:#eff6ff}
+#syncWarning .btn:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+@media (max-width:760px){
+  #syncWarning .btn{min-height:44px}
+}
+@media (max-height:480px){
   #rail.rail{overflow-y:auto;overscroll-behavior:contain}
   #rail #navlist{flex:none;overflow:visible}
 }
@@ -2594,6 +2609,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     transition:transform .18s cubic-bezier(.22,1,.36,1),background-color .15s ease,box-shadow .18s ease,border-color .15s ease;
   }
   html:not([data-rail="pinned"]) #rail.rail .brand,
+  html:not([data-rail="pinned"]) #rail.rail #syncWarning,
   html:not([data-rail="pinned"]) #rail.rail #who{
     margin-inline:12px;
   }
@@ -4121,8 +4137,6 @@ body.modal-open #toast:has(.rd-alert){display:none}
 @media screen{
   #scrim.short-dialog #modal>.m-h,#scrim.short-dialog #modal>.acts{position:static}
   #scrim.short-dialog #modal{scroll-padding:12px}
-  #banner.sync-warning:not(:empty){display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#774300}
-  #banner.sync-warning .btn{flex:none;min-height:44px;padding-inline:12px}
 }
 @media screen and (max-width:400px){
   #modal .scan-entry:has(#niBar){display:grid;grid-template-columns:1fr 1fr}
