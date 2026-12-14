@@ -18,7 +18,13 @@ CHECK = """label=>{
   const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
   const view=document.querySelector('#view');
   const title=document.querySelector('#main .top h1');
-  if(parseFloat(getComputedStyle(title).fontSize)>(mobile?17:18))report(title,'title size');
+  if(parseFloat(getComputedStyle(title).fontSize)>16)report(title,'title size');
+  const header=title.closest('.top');
+  if(header.scrollWidth>header.clientWidth+2)report(header,'header overflow');
+  for(const el of header.querySelectorAll('#title,.btn,#rdBell,#gsearch')){
+    if(el.offsetWidth && el.scrollWidth>el.clientWidth+2 && !el.matches('input'))
+      report(el,'header content clipped');
+  }
   if(parseFloat(getComputedStyle(view).rowGap)>12)report(view,'section spacing');
   if(view.scrollWidth>view.clientWidth+2)report(view,'width');
   for(const el of document.querySelectorAll('#main .top .btn,#rdBell,#gsearch,#view :is(.tab,.chip,.rd-tabs button,.rd-search,.rd-chip,.form input,.form select,.form textarea)')){
