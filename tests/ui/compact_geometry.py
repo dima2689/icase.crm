@@ -126,13 +126,18 @@ def exercise(page, ws):
           const root=document.documentElement,bell=document.querySelector('#rdBell');
           const badge=bell.querySelector('b'),rail=root.getAttribute('data-rail');
           const old=[bell.hidden,badge.hidden,badge.textContent];
+          const wide=document.createElement('style');
+          wide.textContent='#main>.top *{font-family:Verdana,sans-serif!important}';
+          document.head.append(wide);
           if(innerWidth>760)root.dataset.rail='pinned';
           bell.hidden=badge.hidden=false;
           badge.textContent='99+';
           const icon=bell.querySelector('svg').getBoundingClientRect();
           const valid=icon.right<=badge.getBoundingClientRect().left &&
+            document.querySelector('#main>.top').offsetHeight<=46 &&
             document.querySelector('#title').offsetHeight<=24 &&
             document.querySelector('[data-act=tExpand]').getBoundingClientRect().right<=innerWidth;
+          wide.remove();
           [bell.hidden,badge.hidden,badge.textContent]=old;
           if(rail===null)delete root.dataset.rail;
           else root.dataset.rail=rail;

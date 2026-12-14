@@ -4345,6 +4345,10 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .radd .row-f.addrow{grid-template-columns:minmax(0,1fr) minmax(118px,38%)}
   #modal .radd .addrow .btn{grid-column:1/-1}
 }
+@media screen and (max-width:359px){
+  #main:has(.till)>.top{flex-wrap:wrap}
+  #main:has(.till)>.top #title{flex:1 0 max-content;padding-inline:2px}
+}
 @media screen and (max-width:960px){
   #main>.top>.btn.helpbtn{width:var(--head-control);padding:0;justify-content:center;flex:none}
   #main>.top>.helpbtn span{display:none}
@@ -4354,6 +4358,8 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #main>.top{--head-control:44px;gap:0;margin:0 -4px 5px;padding-bottom:0}
   #main>.top h1{flex:1;padding-inline:4px;white-space:normal}
   #main>.top #top-acts{gap:0}
+  #main>.top #top-acts>[data-act=tMenu]{padding-inline:6px}
+  #main>.top>#rdBell:not([hidden]):has(b:not([hidden])){padding-inline:4px}
   #main:has(>#view:not([data-view=pos])) #top-acts>.btn{flex:1 1 auto}
   /* Прозрачные края сохраняют область касания 44px при видимой высоте 36px. */
   #main>.top>:is(.btn,#rdBell),#main>.top #top-acts>.btn,
