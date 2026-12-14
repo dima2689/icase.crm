@@ -87,14 +87,20 @@ def exercise(p,w):
     p.locator('[data-act=tMode][data-id=all]').click()
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
 
-    p.evaluate("emitSyncStatus('CHANNEL_ERROR')")
-    retry=p.locator('#banner button')
+    before=p.locator('#view').bounding_box()
+    p.evaluate("emitSyncStatus('CHANNEL_ERROR');emitSyncStatus('TIMED_OUT')")
+    assert p.locator('#view').bounding_box()==before
+    assert not p.locator('#banner').inner_text()
+    p.locator('.top .menu-btn').click()
+    retry=p.locator('#rail.open #who + #syncWarning button')
     retry.wait_for()
-    assert p.locator('#banner').bounding_box()['height']<=76
+    assert retry.count()==1
+    assert retry.evaluate("e=>e.parentElement.scrollWidth<=e.parentElement.clientWidth+1")
     retry.click()
-    p.wait_for_function("document.querySelector('#banner button:enabled')!==null")
-    p.evaluate("emitSyncStatus('SUBSCRIBED')")
+    p.wait_for_function("document.querySelector('#syncWarning button:enabled')!==null")
+    p.evaluate("App.banner('Ошибка загрузки','err');emitSyncStatus('SUBSCRIBED')")
     assert retry.count()==0
+    assert p.locator('#banner').inner_text()=='Ошибка загрузки'
 
 
 if __name__=='__main__':

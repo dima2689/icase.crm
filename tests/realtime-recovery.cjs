@@ -6,13 +6,20 @@ const vm = require("node:vm");
 
 test("cashier catches up after losing a subscription without hiding another data error", async () => {
   let active, pending, button;
-  const banner = {
-    textContent: "",
+  const banner = {textContent:"",append(el){this.child=el;}};
+  const status = {
+    setAttribute(key,val){this[key]=val;},
+    get textContent(){ return this.text || ""; },
+    set textContent(value){ this.text=value; button=null; },
     append(el) { button = el; },
     contains(el) { return button === el; },
   };
   const reloads = [], messages = [];
-  const document = {getElementById: () => banner, createElement: () => ({setAttribute(key,val){this[key]=val;}})};
+  const rail = {append(el){this.child=el;}};
+  const document = {
+    getElementById: id => ({syncWarning:rail.child,rail,banner})[id],
+    createElement: tag => tag==="div" ? status : {setAttribute(key,val){this[key]=val;}},
+  };
   const staff = {select() { return this; }, eq() { return this; }, async maybeSingle() { return {data:{role:"seller"}}; }};
   const sb = {
     from() { return staff; },
@@ -24,15 +31,19 @@ test("cashier catches up after losing a subscription without hiding another data
       return channel;
     },
   };
-  const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},toast(text){messages.push(text);},banner(text) { banner.textContent=text; button=null; }};
+  const App = {S:{},me:{},ui:{},can:key=>key==="sale",showApp(){},route(){},toast(text){messages.push(text);},banner(text) { banner.textContent=text; }};
   const context = {App, document, window:{supabase:{createClient:()=>sb}}, setTimeout(fn) { pending=fn; return 1; }, clearTimeout(){ pending=null; }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../js/db.js"),"utf8"),context);
   App.reload=async cols=>{reloads.push(Array.from(cols));return true;};
   await App.enter({id:"a",email:"test@example.invalid"});
+  assert.equal(rail.child,status);
+  assert.equal(status.id,"syncWarning");
   reloads.length=0;
   active.notify("SUBSCRIBED");
   assert.equal(pending,undefined);
   active.notify("TIMED_OUT");
+  assert.equal(banner.textContent,"");
+  assert.equal(status.textContent,"Нет автообновления");
   const original=button;
   active.notify("CHANNEL_ERROR");
   assert.equal(button,original);
@@ -45,18 +56,24 @@ test("cashier catches up after losing a subscription without hiding another data
   assert.match(messages[0],/вручную/);
   active.notify("SUBSCRIBED");
   assert.equal(banner.textContent,"");
+  assert.equal(status.textContent,"");
+  assert.equal(button,null);
   assert.ok(pending);
   pending();pending=null;
   assert.ok(reloads[1].includes("sales") && reloads[1].includes("products"));
   active.notify("SUBSCRIBED");
   assert.equal(pending,null);
 
-  active.notify("CHANNEL_ERROR");
   App.banner("Часть данных не загрузилась.");
+  active.notify("CHANNEL_ERROR");
+  assert.ok(button);
+  assert.equal(banner.textContent,"Часть данных не загрузилась.");
   active.notify("TIMED_OUT");
   active.notify("SUBSCRIBED");
   assert.equal(banner.textContent,"Часть данных не загрузилась.");
   pending();pending=null;
+  active.notify("CLOSED");
+  assert.ok(button);
   const previous=active;
   await App.enter({id:"a",email:"test@example.invalid"});
   previous.notify("TIMED_OUT");

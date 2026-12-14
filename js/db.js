@@ -330,12 +330,17 @@ function subscribe(){
   if(previous)sb.removeChannel(previous);
   const current=channel=sb.channel("icase-all");
   let interrupted=false;
-  const banner=document.getElementById("banner");
-  let refreshButton=null;
+  // Keep status outside the redrawn staff card, including on cached shells.
+  let warning=document.getElementById("syncWarning");
+  if(!warning){
+    warning=document.createElement("div");
+    warning.id="syncWarning";
+    warning.setAttribute("role","status");
+    document.getElementById("rail").append(warning);
+  }
+  warning.textContent="";
   function showSyncWarning(){
-    if(refreshButton&&banner.contains(refreshButton))return;
-    if(banner.textContent.trim())return;
-    App.banner("Нет автообновления","warn sync-warning");
+    warning.textContent="Нет автообновления";
     const button=document.createElement("button");
     button.type="button";button.className="btn sm";button.textContent="Обновить";
     button.setAttribute("aria-label","Обновить данные");
@@ -344,11 +349,11 @@ function subscribe(){
       button.disabled=true;
       try{
         const ok=await App.reload(Object.keys(L));
-        if(banner.contains(button))App.toast(ok?"Данные обновлены вручную":"Не удалось обновить все данные");
-      }catch{if(banner.contains(button))App.toast("Не удалось обновить данные")}
+        if(warning.contains(button))App.toast(ok?"Данные обновлены вручную":"Не удалось обновить все данные");
+      }catch{if(warning.contains(button))App.toast("Не удалось обновить данные")}
       finally{button.disabled=false}
     };
-    banner.append(button);refreshButton=button;
+    warning.append(button);
   }
   current.on("postgres_changes",{event:"*",schema:"public"},p=>{
     if(channel!==current)return;
@@ -358,12 +363,12 @@ function subscribe(){
   }).subscribe(status=>{
     if(channel!==current)return;
     if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){
-      interrupted=true;showSyncWarning();
+      if(!interrupted)showSyncWarning();
+      interrupted=true;
     }else if(status==="SUBSCRIBED"&&interrupted){
       interrupted=false;
       App.repairInbox?.recheck();
-      if(refreshButton&&banner.contains(refreshButton))App.banner("");
-      refreshButton=null;
+      warning.textContent="";
       // Realtime resumes with new events. Reread records changed during the gap.
       queueReload(Object.keys(L));
     }
