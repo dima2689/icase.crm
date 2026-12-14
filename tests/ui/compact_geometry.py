@@ -96,10 +96,53 @@ CHECK = """async ws=>{
 }"""
 
 
+HEADER = """(bar,ws)=>{
+  const mobile=innerWidth<=760, issues=[];
+  const title=bar.querySelector('#title');
+  if(parseFloat(getComputedStyle(title).fontSize)>16)issues.push('title size');
+  if(bar.scrollWidth>bar.clientWidth+1)issues.push('header overflow');
+  if(bar.offsetHeight>(mobile?{pos:46,service:90,crm:134}[ws]:42))issues.push('bar '+bar.offsetHeight);
+  for(const el of bar.querySelectorAll(':scope>.btn,#rdBell,#gsearch,#top-acts>.btn')){
+    if(!el.offsetWidth)continue;
+    if(mobile && el.offsetWidth<44)issues.push('narrow target '+el.dataset.act);
+    const css=getComputedStyle(el);
+    const painted=el.offsetHeight-parseFloat(css.borderTopWidth)-parseFloat(css.borderBottomWidth);
+    if(el.offsetHeight<(mobile?44:32)||painted>(mobile?36:34))
+      issues.push([el.id||el.dataset.act||el.tagName,el.offsetHeight,painted]);
+    if(el.scrollWidth>el.clientWidth+1)issues.push('clipped '+el.textContent);
+  }
+  return issues;
+}"""
+
+
 def exercise(page, ws):
     page.wait_for_selector({'pos':'#posQ','crm':'#view .tile','service':'.rd-home'}[ws])
     viewport=page.viewport_size
     width=viewport['width']
+    header=page.locator('#main>.top').evaluate(HEADER,ws)
+    assert not header,(width,ws,header)
+    if ws=='pos' and width in (320,1024):
+        assert page.evaluate('''()=>{
+          const root=document.documentElement,bell=document.querySelector('#rdBell');
+          const badge=bell.querySelector('b'),rail=root.getAttribute('data-rail');
+          const old=[bell.hidden,badge.hidden,badge.textContent];
+          const wide=document.createElement('style');
+          wide.textContent='#main>.top *{font-family:Verdana,sans-serif!important}';
+          document.head.append(wide);
+          if(innerWidth>760)root.dataset.rail='pinned';
+          bell.hidden=badge.hidden=false;
+          badge.textContent='99+';
+          const icon=bell.querySelector('svg').getBoundingClientRect();
+          const valid=icon.right<=badge.getBoundingClientRect().left &&
+            document.querySelector('#main>.top').offsetHeight<=46 &&
+            document.querySelector('#title').offsetHeight<=24 &&
+            document.querySelector('[data-act=tExpand]').getBoundingClientRect().right<=innerWidth;
+          wide.remove();
+          [bell.hidden,badge.hidden,badge.textContent]=old;
+          if(rail===null)delete root.dataset.rail;
+          else root.dataset.rail=rail;
+          return valid;
+        }'''),(width,'unread mentions')
     assert page.locator('#tabbar,.tabbar').count()==0,(width,ws,'bottom menu')
     if width<=760:
         assert page.locator('#main').evaluate('e=>parseFloat(getComputedStyle(e).paddingBottom)<=16'),(width,ws,'reserved space')
