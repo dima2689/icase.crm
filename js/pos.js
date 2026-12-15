@@ -809,7 +809,7 @@ ACT.posPay=mode=>{
     ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","number","0",tenderAttrs)}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
       ${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div>`:`<p class="muted paydebt-hint">Продать в долг можно, если в чеке указан телефон покупателя.</p>`}</details>
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
-    <div class="acts"><button type="button" class="btn" data-act="close">Назад</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
+    <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
   form.receipt=JSON.stringify(P);
   form.reviewedCustomer=c?.id||null;
