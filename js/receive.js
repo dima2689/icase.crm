@@ -1167,7 +1167,18 @@ function bind(){
     if(e.key==="Enter"){
       e.preventDefault();
       if(!box.hidden&&active>=0)return box.querySelectorAll("[data-rpick]")[active].click();
-      const v=q.value;
+      const v=q.value.trim();
+      
+      // Автодобавление: если введён штрих-код и найден ровно 1 товар — добавить сразу
+      if(v&&/^[0-9]{8,15}$/.test(v)){
+        const exact=S.products.filter(p=>searchCandidate(p)&&(p.barcode===v||p.sku===v));
+        if(exact.length===1){
+          query=q.value="";box.hidden=true;
+          addProduct(exact[0]);
+          return;
+        }
+      }
+      
       query=q.value="";box.hidden=true;
       if(handleCode(v)==="pick"){query=q.value=v;drawPick()}
     }
