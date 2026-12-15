@@ -3739,6 +3739,10 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .app:has(.t-expanded .till) :is(#rail,.menu-btn){display:none!important}
 .app #main.t-expanded:has(.till){padding-bottom:max(12px,env(safe-area-inset-bottom))!important}
 .t-expand svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none}
+/* Leave room for the 236px rail, the two checkout columns and a desktop scrollbar. */
+@media (min-width:961px) and (max-width:1024px){
+  .app #main:has(.till){padding-inline:12px!important}
+}
 .till,.t-dialog,.t-menu{color:var(--ink);font-variant-numeric:tabular-nums}
 .till{display:grid;grid-template-columns:minmax(310px,1.15fr) minmax(350px,1fr);min-height:0;flex:1;gap:12px;font-size:13px}
 .till>section{display:flex;min-height:0;flex-direction:column;min-width:0;overflow:hidden auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 3px rgba(15,23,42,.05)}

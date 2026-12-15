@@ -122,6 +122,9 @@ def repair(p):
 
 def checkout(p):
     width=p.viewport_size['width']
+    if width==962:
+        # Reserve desktop scrollbar space even on systems with overlay scrollbars.
+        p.add_style_tag(content='.app{max-width:calc(100vw - 17px)}')
     if width>760:
         button=p.locator('.top .menu-btn')
         x=button.bounding_box()['x']
@@ -135,8 +138,10 @@ def checkout(p):
         for pinned in (True,False):
             p.click('#railPinBtn')
             assert p.evaluate("document.documentElement.dataset.rail==='pinned'")==pinned
-            assert p.evaluate("""()=>['.till','#main','#pos-panel-catalog','#pos-panel-cart'].every(k=>{
-                const el=document.querySelector(k);return el.scrollWidth<=el.clientWidth+1})""")
+            overflow=p.evaluate("""()=>['.till','#main','#pos-panel-catalog','#pos-panel-cart'].map(k=>{
+                const el=document.querySelector(k);return [k,el.scrollWidth,el.clientWidth]
+            }).filter(([,scroll,client])=>scroll>client+1)""")
+            assert not overflow,(pinned,overflow)
         p.mouse.move(width-20,130)
         p.wait_for_function("document.querySelector('#rail').getBoundingClientRect().right<=13")
     p.locator('#plist .t-product').filter(has_text="Чехол для кассы").first.click()
@@ -175,7 +180,7 @@ def main():
         root=Path(tmp)
         stage(root, "store-100")
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
-        for width in (390,1440,320,761,961,1024):
+        for width in (390,1440,320,761,961,962,1024):
             for test,route in [(client,'pos&openShift#pos'),(finance,'crm#dashboard'),
                                (repair,'service&openShift#repairs'),(checkout,'pos&openShift#pos')]:
                 if width not in (390,1440) and test!=checkout:
