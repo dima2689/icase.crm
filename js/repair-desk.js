@@ -113,7 +113,7 @@ function home(){
   return `<div class="rd-home">
     <div class="rd-hero">
       <section class="rd-card rd-revenue">
-        ${finance?button("rdMask","",ico("eye")+"<span>"+(concealed?"Показать":"Скрыть")+"</span>","rd-eye"):""}
+        ${finance?`<button type="button" data-act="rdMask" class="rd-eye" aria-label="${concealed?"Показать":"Скрыть"} выручку">${ico("eye")}</button>`:""}
         ${groupBtn(finance?"day":"today",`<span>${finance?"Выручка сегодня":"Принято сегодня"} ${arrow}</span><strong>${finance?concealed?"•••• ₽":money(totals.days.at(-1)/100):group("today",rows).length}</strong>`,"rd-number")}
         ${finance?graph(totals.days):graph(Array.from({length:14},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-13);return rows.filter(r=>App.sameDay(r.createdAt,d)).length}),"orders")}
         <div class="rd-short">${shortcuts.map(([a,i,t,id])=>button(a,id||"",ico(i)+"<span>"+t+"</span>")).join("")}</div>
@@ -286,7 +286,7 @@ ACT.rdPreview=id=>{
   const c=App.cust(r.customerId)||{},lines=[...(r.services||[]),...(r.parts||[]).filter(p=>!p.returned)];
   const d=overlay("Заказ "+r.num,`<div class="rd-preview">
     <div class="rd-line">${status(r)}<small>${App.dtt(r.createdAt)}</small>
-      <button type="button" data-rd="full">Открыть заказ ↗</button></div>
+      <button type="button" data-rd="full">Открыть заказ ${App.ico("outbound","sm")}</button></div>
     <div class="rd-pair"><div><small>Клиент</small><b>${esc(c.name||"—")}</b>${c.phone?`<a href="tel:+7${App.phoneKey(c.phone)}">${esc(App.fmtPhone(c.phone)||c.phone)}</a>`:""}</div>
       <div><small>Устройство</small><b>${esc(r.device)}</b>${esc(r.problem)}</div></div>
     <div class="rd-pair"><div><small>Мастер</small>${esc(master(r))}</div><div><small>Срок готовности</small>${r.dueDate?App.dt(r.dueDate):"—"}</div>

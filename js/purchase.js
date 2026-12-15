@@ -26,7 +26,7 @@ function poList(){
   const sumOpen=S.porders.filter(o=>["sent","partial"].includes(o.status)).reduce((a,o)=>a+o.lines.reduce((b,l)=>b+Math.max(0,l.qty-l.received)*l.cost,0),0);
   return `<div class="chips rchips">${[["open","Активные"],["draft","Черновики"],["sent","Отправлены"],["partial","Частично"],["done","Приняты"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.poSt===k?"on":""}" data-act="poSt" data-id="${k}">${l}</button>`).join("")}</div>
     ${sumOpen&&App.can("cost")?`<p class="muted">В пути от поставщиков: товара на ${money(sumOpen)}</p>`:""}
-    <section class="card">${list.length?`<div class="flist">${list.map(o=>`<button class="frow" data-act="poOpen" data-id="${esc(o.id)}"><span class="fic">${o.status==="done"?"✓":"⇣"}</span>
+    <section class="card">${list.length?`<div class="flist">${list.map(o=>`<button class="frow" data-act="poOpen" data-id="${esc(o.id)}"><span class="fic">${App.ico(o.status==="done"?"check":"down","sm")}</span>
       <span class="cnm"><b>${esc(o.num)} · ${esc(supName(o.supplierId))} ${pill(o.status)}${late(o)?' <span class="pill bad">просрочен</span>':""}</b>
       <small>${o.lines.length} поз. · ${o.lines.reduce((a,l)=>a+l.qty,0)} шт${isOpen(o)&&o.status!=="draft"?" · осталось принять "+App.poLeft(o):""} · ${esc(App.whName(o.whId))}${o.expectedDate?" · ждём "+App.dt(o.expectedDate):""}</small></span>
       <span class="csum">${App.can("cost")?money(App.poSum(o)):""}</span></button>`).join("")}</div>`

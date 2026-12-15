@@ -26,8 +26,8 @@ VIEWS.clients={
     ${dup?`<div class="banner info">Похоже на дубликаты: ${App.nw(dup,"группа","группы","групп")} клиентов с одинаковым именем. <button class="btn sm" data-act="showDups">Посмотреть</button></div>`:""}
     <section class="card crow-list">${rows.slice(0,300).map(({c,spent})=>{const ini=String(c.name||"").replace(/\([^)]*\)/g," ").split(/\s+/).map(w=>w.replace(/[^A-Za-zА-Яа-яЁё0-9]/g,"")).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
       return `<button type="button" class="crow" data-act="openClient" data-id="${esc(c.id)}"><span class="cav ${c.blacklisted?"bad":""}">${esc(ini)}</span>
-        <span class="cnm"><b>${esc(c.name)}</b><small>${c.blacklisted?'<span class="pill bad">чёрный список</span> ':""}${esc(c.phone)}</small></span>
-        <span class="csum" title="Сумма покупок">${money(spent)}</span></button>`}).join("")||'<div class="empty">Клиенты не найдены</div>'}
+        <span class="cnm"><b>${esc(c.name)}</b><small class="tech">${c.blacklisted?'<span class="pill bad">чёрный список</span> ':""}${esc(App.fmtPhone(c.phone))}</small></span>
+        <span class="csum" title="Сумма покупок и ремонтов за вычетом возвратов">${money(spent)}${App.bonusOn()?`<small class="pill info">Бонусы · ${App.bonusBal(c.id)}</small>`:""}</span></button>`}).join("")||'<div class="empty">Клиенты не найдены</div>'}
     </section>`;
   }
 };
@@ -67,7 +67,7 @@ ACT.openClient=id=>{
     const {s,r,ret,spent}=stat(c);
     App.redrawModal(App.head(esc(c.name),(c.blacklisted?'<span class="pill bad">Чёрный список</span>':"")+`<button class="btn sm" data-act="editClient" data-id="${esc(id)}">Изменить</button>`)+`
     ${c.blacklisted?`<div class="banner err">${esc(c.blackReason||"Клиент в чёрном списке")}</div>`:""}
-    <div class="tiles"><div class="tile"><span>Телефон</span><b class="mid">${esc(c.phone)}</b>${c.phone2?`<small>${esc(c.phone2)}</small>`:""}</div><div class="tile"><span>Сумма покупок</span><b>${money(spent)}</b><small>средний чек ${money(s.length?s.reduce((a,x)=>a+num(x.total),0)/s.length:0)}</small></div><div class="tile"><span>Покупок</span><b>${s.length}</b><small>возвратов ${ret.length}</small></div><div class="tile"><span>Ремонтов</span><b>${r.length}</b></div></div>
+    <div class="tiles"><div class="tile"><span>Телефон</span><b class="mid tech">${esc(App.fmtPhone(c.phone))}</b>${c.phone2?`<small>${esc(c.phone2)}</small>`:""}</div><div class="tile"><span>Сумма покупок</span><b>${money(spent)}</b><small>средний чек ${money(s.length?s.reduce((a,x)=>a+num(x.total),0)/s.length:0)}</small></div><div class="tile"><span>Покупок</span><b>${s.length}</b><small>возвратов ${ret.length}</small></div><div class="tile"><span>Ремонтов</span><b>${r.length}</b></div></div>
     ${(()=>{const ph=App.phoneKey(c.phone);return `<div class="cl-acts">${ph.length===10?`<a class="btn" href="tel:+7${ph}">Позвонить</a><a class="btn" href="https://wa.me/7${ph}" target="_blank" rel="noopener">WhatsApp</a>`:""}${App.can("repair")?`<button class="btn" data-act="repairFor" data-id="${esc(id)}">Принять в ремонт</button>`:""}${App.can("sale")?`<button class="btn pri" data-act="saleFor" data-id="${esc(id)}">${App.pos.cart.length?"Привязать к текущему чеку":"Продажа этому клиенту"}</button>`:""}</div>`})()}
     <dl class="kv">${[["Скидка",num(c.discount)?num(c.discount)+"%":""],["Заметка",c.note],["Метки",(c.tags||[]).join(", ")],["День рождения",c.birthday?App.dt(c.birthday):""],["Email",c.email],["Откуда",c.source],["Последний визит",App.dt(stat(c).last)],["В базе с",App.dt(c.createdAt)]]
       .filter(([,v])=>v&&v!=="—").map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>

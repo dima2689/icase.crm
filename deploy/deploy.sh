@@ -11,7 +11,9 @@ VER="${ICASE_VERSION:-$(cat "$ROOT/VERSION" 2>/dev/null || date +%Y%m%d%H%M)}"
 if [ $CI_MODE = 0 ]; then
   load_env
   log "версия $VER: бэкап перед выкладкой"
-  "$HERE/backup.sh" --local --tag "pre-$VER"
+  backup_args=(--local --tag "pre-$VER")
+  if [ -e /opt/icase/CURRENT ] || [ -e "$CRM_DIR/index.html" ]; then backup_args+=(--required); fi
+  "$HERE/backup.sh" "${backup_args[@]}"
 fi
 
 log "конфигурация Supabase"

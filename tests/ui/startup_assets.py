@@ -358,6 +358,10 @@ async def check_restart(playwright, origin):
         context, page = await boot(False, crm)
         try:
             await lookup(page, 2)
+            await page.evaluate("""()=>{
+                localStorage.setItem('icase_theme','dark');
+                localStorage.setItem('icase_density','compact');
+            }""")
             await wait_for_copy(page)
         finally:
             await context.close()
@@ -366,6 +370,14 @@ async def check_restart(playwright, origin):
             context, page = await boot(True, url)
             try:
                 await lookup(page, 2)
+                await expect(page.locator('html')).to_have_attribute('data-theme','dark')
+                await expect(page.locator('html')).to_have_attribute('data-density','compact')
+                await page.wait_for_function("document.querySelector('#appFont').sheet!==null")
+                assert await page.evaluate("""async()=>{
+                    const fonts=await Promise.all(['Inter','JetBrains Mono'].map(
+                        name=>document.fonts.load('500 14px "'+name+'"','Товар 123')));
+                    return fonts.every(list=>list.length>=2 && list.every(f=>f.status==='loaded'));
+                }""")
                 assert await page.evaluate("App.restoredPos && !App.can('settings')")
                 await context.set_offline(False)
                 await page.wait_for_function("!App.restoredPos && App.posStartup === null")
@@ -616,7 +628,7 @@ async def check_early_cart(browser, origin, assets):
             font_requested.set()
             await route.fulfill(content_type="text/css", body="")
 
-        await page.route("https://fonts.googleapis.com/**", font)
+        await page.route("**/js/vendor/fonts/type.css*", font)
         try:
             path = "/?seller&holdColumnMap&openShift" if implicit else "/?ws=pos&openShift"
             if pilot:
@@ -1096,12 +1108,12 @@ async def check_browser(origin, assets, directory, server):
         font_requested = asyncio.Event()
 
         async def font(route):
-            if "family=Onest" in route.request.url:
+            if "/js/vendor/fonts/type.css" in route.request.url:
                 font_requested.set()
                 await release_font.wait()
             await route.fulfill(content_type="text/css", body="")
 
-        await page.route("https://fonts.googleapis.com/**", font)
+        await page.route("**/js/vendor/fonts/type.css*", font)
         try:
             await page.goto(origin + "/?ws=pos#pos", wait_until="commit")
             await asyncio.wait_for(font_requested.wait(), timeout=12)

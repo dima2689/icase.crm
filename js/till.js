@@ -65,8 +65,8 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
     const units=service?[]:stockUnits(p,wh);
     const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
-    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available} шт.</span>`;
-    return `<div class="t-item"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
+    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available===0?"0 шт. · Нет на точке":available+" шт."}</span>`;
+    return `<div class="t-item${available===0?" unavailable":""}"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
       <span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button></div>`;
   };
   // Folders and items share one offset, including batches spanning the boundary.

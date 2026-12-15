@@ -41,6 +41,32 @@ def main():
                         advice:{refShop:'iPhoriya',equalPrice:901990,raisePrice:902090,lowerPrice:901890,suggestAction:'equal'}});
                       App.ui.paFilter='all';App.render();
                     }""")
+                    if w>=1024:
+                        p.emulate_media(color_scheme="dark")
+                        p.evaluate("document.documentElement.dataset.rail='pinned'")
+                        p.wait_for_selector('.table-scroll .pa-col-act')
+                        assert p.locator('.table-scroll').evaluate("""async el=>{
+                          await document.fonts.ready;
+                          const visible=()=>{
+                            const box=el.getBoundingClientRect();
+                            const name=el.querySelector('td.pa-col-name').getBoundingClientRect();
+                            const action=el.querySelector('td.pa-col-act');
+                            const r=action.getBoundingClientRect();
+                            return name.left>=box.left-1 && name.right<=r.left+1 && r.right<=box.right+1 &&
+                              action.scrollWidth<=action.clientWidth+1;
+                          };
+                          if(!visible())return false;
+                          // The middle columns must fit too, even with the sidebar pinned at 1024.
+                          if(el.scrollWidth>el.clientWidth+1 || [...el.querySelectorAll("th,td")].some(
+                            cell=>cell.scrollWidth>cell.clientWidth+1))return false;
+                          el.scrollLeft=el.scrollWidth;
+                          await new Promise(requestAnimationFrame);
+                          return visible();
+                        }"""),w
+                        if os.getenv("APPEARANCE_OUTPUT"):
+                            output=Path(os.environ["APPEARANCE_OUTPUT"])
+                            output.mkdir(parents=True,exist_ok=True)
+                            p.screenshot(path=output/f"columns-{w}.png")
                     p.locator('.pa-breakdown summary,.pa-suggestions summary').first.click()
                     assert p.evaluate('saved.length===0')
                     p.locator('[data-act=paQuickSet][data-id="item0|901990"]').first.click()

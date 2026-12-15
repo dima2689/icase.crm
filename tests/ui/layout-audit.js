@@ -31,7 +31,14 @@ for(const e of V){const tn=[...e.childNodes].filter(n=>n.nodeType===3&&n.textCon
   const isBtn=e.matches('button,.btn,.chip,.pill,label,dt,th,.tab,a.btn');
   if([...e.children].some(c=>getComputedStyle(c).display==='block')||e.closest('.csum,.hb-l,.rcard')||e.matches('.sub,small')&&e.parentElement&&getComputedStyle(e).display==='block')continue;if((short||(isBtn&&t.length<=34))&&lines(e)>=2)out.push('wraps '+nm(e))}
 // 5 наложения текста и элементов
-const items=V.filter(e=>{if(e.matches('button,.btn,input:not([type=hidden]),select,textarea,.pill,.chip'))return true;return [...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())}).map(e=>{const rg=document.createRange();rg.selectNodeContents(e);const cs0=getComputedStyle(e);let r=(e.matches('button,.btn,input,select,textarea,.pill,.chip')||cs0.textOverflow==='ellipsis'||cs0.overflow!=='visible')?e.getBoundingClientRect():rg.getBoundingClientRect();return [e,r,pinned(e)]}).filter(x=>x[1].width>0&&x[1].height>0);
+const items=V.filter(e=>{if(e.matches('button,.btn,input:not([type=hidden]),select,textarea,.pill,.chip'))return true;return [...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())}).map(e=>{const rg=document.createRange();rg.selectNodeContents(e);const cs0=getComputedStyle(e);let r=(e.matches('button,.btn,input,select,textarea,.pill,.chip')||cs0.textOverflow==='ellipsis'||cs0.overflow!=='visible')?e.getBoundingClientRect():rg.getBoundingClientRect();// Only the part inside a scrollport is painted next to its siblings.
+  for(let p=e.parentElement;p&&p!==root;p=p.parentElement){
+    if(p.scrollWidth<=p.clientWidth||!['auto','scroll'].includes(getComputedStyle(p).overflowX))continue;
+    const box=p.getBoundingClientRect(),left=Math.max(r.left,box.left+p.clientLeft);
+    const right=Math.min(r.right,box.left+p.clientLeft+p.clientWidth);
+    r={left,right,width:Math.max(0,right-left),top:r.top,bottom:r.bottom,height:r.height};
+  }
+  return [e,r,pinned(e)]}).filter(x=>x[1].width>0&&x[1].height>0);
 items.sort((a,b)=>a[1].top-b[1].top);
 for(let i=0;i<items.length;i++){const [a,ra,pa]=items[i];for(let j=i+1;j<items.length;j++){const [b,rb,pb]=items[j];if(rb.top>=ra.bottom)break;
   if(a.contains(b)||b.contains(a))continue;if(pa!==pb&&(pa||pb))continue;

@@ -26,6 +26,21 @@ App.toast = t=>{
 App.banner = (t,cls)=>{const b=$("#banner");b.textContent=t||"";b.className="banner"+(cls?" "+cls:"")};
 
 /* ---------- навигация ---------- */
+App.appearanceControls=()=>{
+  const pref=window.icaseAppearance;
+  const field=(key,label,values)=>`<label>${label}<select data-pref="${key}">${Object.entries(values).map(([id,name])=>`<option value="${id}"${id===pref[key]?" selected":""}>${name}</option>`).join("")}</select></label>`;
+  return `<section class="card appearance"><h2>Оформление</h2>
+    ${field("theme","Тема",{system:"Системная",light:"Светлая",dark:"Тёмная"})}
+    ${field("density","Плотность",{comfortable:"Обычная",compact:"Компактная"})}
+    <small>Сохраняется автоматически на этом устройстве</small></section>`;
+};
+const groups=[
+  ["Операции",["dashboard","pos","repairs","sales","orders","preorders"]],
+  ["Товар и цены",["stock","market","pricing","receive","docs","suppliers"]],
+  ["Клиенты и работа",["clients","tasks"]],
+  ["Деньги и аналитика",["finance","reports","analytics"]],
+  ["Система",["print","settings","help"]]
+];
 App.NAV = [
   ["dashboard","Сводка",'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',null],
   ["pos","Касса",'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10M12 16v4M7 8h4M7 11h7"/>',"sale"],
@@ -50,16 +65,26 @@ function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
   if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
-  $("#navlist").innerHTML=items.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
+  const links=rows=>rows.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
+  const list=$("#navlist"),top=list.scrollTop;
+  if(App.ws==="crm"){
+    const remaining=new Map(items.map(row=>[row[0],row]));
+    list.innerHTML=groups.map(([name,ids])=>{
+      const rows=ids.map(id=>remaining.get(id)).filter(Boolean);
+      for(const id of ids)remaining.delete(id);
+      return rows.length?`<section class="nav-section"><h2>${name}</h2>${links(rows)}</section>`:"";
+    }).join("")+links([...remaining.values()]);
+  }else list.innerHTML=links(items);
+  list.scrollTop=top;
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const shiftLink=(!App.wsHas||App.wsHas("pos"))?'href="#pos"':'href="?ws=pos#pos" data-act="wsGo" data-id="pos"';
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
-  const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   $("#who").innerHTML=(App.wsSwitch?App.wsSwitch():"")+`<div class="whocard">
     <div class="whotop"><button type="button" class="whobtn" data-act="profile" title="Мой профиль"><span class="ava" aria-hidden="true">${esc(ini)}</span><span class="whonm"><b>${esc(App.me.name)}</b><small>${esc((App.ROLES[App.me.role]||"")!==App.me.name?App.ROLES[App.me.role]||"":"Мой профиль")}</small></span></button>
       <button type="button" class="iconbtn" data-act="logout" title="Выйти" aria-label="Выйти">${ico('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>')}</button></div>
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
-    ${App.can("sale")?`<a class="whorow shift ${sh?"on":""}" ${shiftLink} title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"открыть"}</small></a>`:""}
+    ${App.can("sale")?`<a class="whorow shift ${sh?"on":""}" ${shiftLink} title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"Открыть"}</small></a>`:""}
   </div>`;
   if(App.restoredPos){$("#who").replaceChildren();return}
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
@@ -122,6 +147,33 @@ App.render = function(){
   viewEl.innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
   placeToast();
   if(App.stackTables)App.stackTables(viewEl);
+  App.tabObserver?.disconnect();
+  if(["finance","analytics","settings"].includes(App.ui.view)){
+    const strip=viewEl.querySelector(".tabs");
+    if(strip){
+      const wrap=document.createElement("div");
+      wrap.className="tab-strip";
+      strip.before(wrap);
+      strip.classList.add("tabs-scroll");
+      const arrow=(name,label,direction)=>{
+        const b=document.createElement("button");
+        b.type="button";b.ariaLabel=label;b.innerHTML=App.ico(name,"sm");
+        b.onclick=()=>strip.scrollBy({left:direction*strip.clientWidth*.8,behavior:"smooth"});
+        return b;
+      };
+      wrap.append(arrow("previous","Вкладки влево",-1),strip,arrow("next","Вкладки вправо",1));
+      const update=()=>{
+        wrap.classList.toggle("fits",strip.scrollWidth<=wrap.clientWidth+1);
+        wrap.firstChild.disabled=strip.scrollLeft<1;
+        wrap.lastChild.disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-1;
+      };
+      strip.onscroll=update;
+      App.tabObserver=new ResizeObserver(update);
+      App.tabObserver.observe(wrap);
+      App.tabObserver.observe(strip);
+      update();
+    }
+  }
   if(App.noBreakPhones)App.noBreakPhones(viewEl);
   if(ctreeSc){const nc=$("#view .ctree");if(nc)nc.scrollTop=ctreeSc}
   if(whSc){const nw=$("#view .whlist");if(nw)nw.scrollTop=whSc}
@@ -221,6 +273,10 @@ function watchHeading(modal){
 }
 App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=document.activeElement}={}){
   const m=$("#modal"),scrim=$("#scrim");
+  if(scrim.hidden&&opener?.closest?.("#rail")&&$("#rail").matches(".open,.rail-peek")){
+    App.menuSet(false);
+    opener=$(".top .menu-btn");
+  }
   if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
   m.scrollTop=0;
@@ -255,7 +311,17 @@ App.redrawModal = function(html,after){
 };
 App.head = (t,extra="")=>`<div class="m-h"><h2 id="modalTitle">${t}</h2>${extra}<button class="btn ghost" data-act="close" aria-label="Закрыть">${App.ico("x","sm")}</button></div>`;
 /* линейные иконки: один набор, одна толщина линии; цвет — от текста */
-App.ICO={receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z"/><path d="M9 9h6M9 13h6"/>',
+App.ICO={
+  inbound:'<path d="M18 6 6 18M6 8v10h10"/>',
+  outbound:'<path d="M6 18 18 6M8 6h10v10"/>',
+  undo:'<path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/>',
+  refresh:'<path d="M20 4v6h-6M4 20v-6h6M4 9a8 8 0 0 1 15-2l1 3M20 15a8 8 0 0 1-15 2l-1-3"/>',
+  down:'<path d="M12 3v14m-6-6 6 6 6-6M4 21h16"/>',
+  check:'<path d="m4 12 5 5L20 6"/>',
+  minus:'<path d="M5 12h14"/>',
+  previous:'<path d="m15 6-6 6 6 6"/>',
+  next:'<path d="m9 6 6 6-6 6"/>',
+  receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z"/><path d="M9 9h6M9 13h6"/>',
   bank:'<path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-6 10 6z"/>',
   cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   card:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
@@ -270,7 +336,7 @@ App.ICO={receipt:'<path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.
   swap:'<path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'};
-App.ico=(k,cls="")=>`<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.ICO[k]||""}</svg>`;
+App.ico=(k,cls="")=>`<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.ICO[k]||""}</svg>`;
 App.fld = (id,label,input,cls="")=>`<div class="fld ${cls}"><label for="${id}">${label}</label>${input}</div>`;
 /* выдача наличных из кассы: в ящике должно хватать денег. Возвращает текст ошибки или "" */
 App.drawerShort=(amount,pointId)=>{const sh=App.openShift(pointId);if(!sh)return "Наличные выдаются только при открытой смене";const have=App.shiftTotals(sh).expectedCash;
@@ -326,17 +392,22 @@ App.ACT.railPin = ()=>{
   if(next)document.documentElement.dataset.rail="pinned";
   else delete document.documentElement.dataset.rail;
   try{if(next)localStorage.setItem("icase_rail_pin","1");else localStorage.removeItem("icase_rail_pin")}catch(e){}
-  const r=$("#rail");if(r)r.classList.remove("rail-peek","open");
+  App.menuSet(false);
   if(!next)document.getElementById("railPinBtn")?.blur();
   syncRailPinBtn();
 };
 App.menuSet = on=>{const r=$("#rail");if(!r)return;
   const desk=isDesktopRail();
+  document.querySelector(".top .menu-btn")?.setAttribute("aria-expanded",String(on));
   r.classList.toggle("open",on);
-  if(!on)r.classList.remove("rail-peek");
+  if(!on){
+    r.classList.remove("rail-peek");
+    if(r.contains(document.activeElement)&&(!desk||document.documentElement.dataset.rail!=="pinned"))
+      document.querySelector(".top .menu-btn")?.focus({preventScroll:true});
+  }
   let d=document.getElementById("railDim");
-  if(!d&&!desk){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}
-  if(d)d.classList.toggle("on",!desk&&on);
+  if(!d){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}
+  d.classList.toggle("on",on&&(!desk||document.documentElement.dataset.rail!=="pinned"));
   document.body.classList.toggle("menu-open",!desk&&on);
 };
 App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.contains("open"))};
@@ -361,9 +432,9 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
   const scheduleHide=()=>{clearTimeout(hideT);hideT=setTimeout(()=>{
     const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
     if(!r)return;
-    if(r.matches(":hover")||(mb&&mb.matches(":hover"))||document.activeElement?.id==="pointSel")return;
+    if(r.classList.contains("open")||r.matches(":hover")||(mb&&mb.matches(":hover"))||document.activeElement?.id==="pointSel")return;
     r.classList.remove("rail-peek");
-    if(isDesktopRail())r.classList.remove("open");
+
   },170)};
   document.addEventListener("mousemove",e=>{
     if(!canHoverRail())return;
@@ -663,6 +734,7 @@ App.ACT.profile=()=>{
   App.openModal(App.head("Мой профиль",`<span class="pill info">${esc(App.ROLES[App.me.role]||"")}</span>`)+`
     <div class="form">${App.fld("prName","Имя",App.inp("prName",App.me.name))}${App.fld("prPhone","Телефон",App.inp("prPhone",App.me.phone||"","tel","+7"))}</div>
     <div class="acts"><button class="btn pri" data-act="profSave">Сохранить</button></div>
+    ${App.appearanceControls()}
     ${App.myPayHtml?App.myPayHtml():""}
     <h3 class="sub-h">Пароль</h3>
     <div class="form">${App.fld("prOld","Текущий пароль",App.inp("prOld","","password","",'autocomplete="current-password"'))}${App.fld("prNew","Новый пароль (от 8 символов)",App.inp("prNew","","password","",'autocomplete="new-password"'))}${App.fld("prNew2","Повторите новый",App.inp("prNew2","","password","",'autocomplete="new-password"'))}</div>

@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://cashier.test"
 SCRIPTS = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/serial.js"}
-TYPES = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml",
+TYPES = {".woff2": "font/woff2", ".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+xml",
          ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 INIT = """
@@ -378,12 +378,20 @@ def payment_checkout(page):
     assert items[1]["warranty"] == 12
 
 
-def parked_checkout(page):
+def parked_checkout(page, single_column):
     catalog, cart, pay = (page.locator("#pos-panel-" + key) for key in ("catalog", "cart", "pay"))
+    def show_receipt():
+        if single_column:
+            page.locator("#pos-step-cart").click()
+        else:
+            expect(page.locator("#pos-step-cart")).to_be_hidden()
+            expect(catalog).to_be_visible()
+        expect(cart).to_be_visible()
+
     query=page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
-    page.locator("#pos-step-cart").click()
+    show_receipt()
     pay.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
     page.keyboard.press("F4")
@@ -394,7 +402,7 @@ def parked_checkout(page):
         expect(page.locator("#toast")).to_have_css("pointer-events","none")
     page.locator('[data-act=tMode][data-id=all]').click()
     page.locator("[data-act=posQuickService]").click()
-    page.locator("#pos-step-cart").click()
+    show_receipt()
     expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
     cart.locator("[data-act=tHeld]").click()
     draft=page.locator("[data-act=posAskResume]").first
@@ -441,7 +449,7 @@ def parked_checkout(page):
     # Removed catalogue items are explained persistently, not only in a toast.
     page.keyboard.press("F4")
     page.evaluate("App.S.products.splice(App.S.products.findIndex(x=>x.id==='cover'),1); App.render()")
-    page.locator("#pos-step-cart").click()
+    show_receipt()
     cart.locator("[data-act=tHeld]").click()
     page.locator("[data-act=posAskResume]").first.click()
     expect(cart.get_by_role("status").filter(has_text="Чек восстановлен")).to_contain_text("отсутствующих позиций — 1")
@@ -533,7 +541,7 @@ def capture_reference(browser, directory):
         page.locator("#posQ").fill("123456")
         page.locator("#posQ").press("Enter")
         page.keyboard.press("F4")
-        if width<=960: page.locator("#pos-step-cart").click()
+        if width<768: page.locator("#pos-step-cart").click()
         expect(page.locator("#toast")).to_be_hidden(timeout=5000)
         no_overflow(page)
         page.screenshot(path=str(path/f"cashier-cart-{width}.png"),animations="disabled")
@@ -562,24 +570,33 @@ def main():
                 page.reload()
             if pilot:
                 pilot_mobile(page)
-            elif width <= 960:
+            elif 768 <= width <= 960:
+                # A tall tablet shows both columns unless the rail takes up space.
+                expect(page.locator("#pos-step-cart")).to_be_hidden()
+                desktop(page, width)
+                page.reload()
+                page.evaluate("document.documentElement.dataset.rail='pinned'")
+                mobile(page)
+            elif width < 768:
                 mobile(page)
             else:
                 desktop(page, width)
             assert not errors, errors
             ctx.close()
             print(f"{width}px {'pilot' if pilot else 'checkout'}: OK", flush=True)
-        for width in (360,768):
+        for width,pinned in ((360,False),(768,False),(768,True)):
             ctx=browser.new_context(viewport={"width":width,"height":900},has_touch=width<=760,service_workers="block")
             ctx.route("**/*",fixture)
             page=ctx.new_page()
             errors=[]
             page.on("pageerror",lambda error: errors.append(str(error)))
             page.goto(ORIGIN+"/#pos")
-            parked_checkout(page)
+            if pinned:
+                page.evaluate("document.documentElement.dataset.rail='pinned'")
+            parked_checkout(page, width<768 or pinned)
             assert not errors,errors
             ctx.close()
-            print(f"{width}px held receipts: OK",flush=True)
+            print(f"{width}px held receipts, pinned={pinned}: OK",flush=True)
         for width in (390,1440):
             ctx=browser.new_context(viewport={"width":width,"height":900},service_workers="block")
             ctx.route("**/*",fixture)

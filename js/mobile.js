@@ -168,7 +168,7 @@ App.scan=async(opts={})=>{
     const now=Date.now();if(!manual&&code===session.last&&now-session.lastAt<2500)return;session.last=code;session.lastAt=now;
     if(navigator.vibrate)navigator.vibrate(60);beep();
     const more=opts.onCode?opts.onCode(code):false;
-    const l=box.querySelector(".camlast");l.hidden=false;l.textContent="✓ "+code;
+    const l=box.querySelector(".camlast");l.hidden=false;l.textContent="Считано "+code;
     if(!more&&cam===session)App.scanStop()}
   async function tick(current){
     if(cam!==session||attempt!==current)return;

@@ -59,13 +59,6 @@ App.pickWs=function(preferred,{switching=false}={}){
   window.setWorkspaceIcon?.(remembered||w);
   document.title="iCase · "+title;
   $(".rail .brand span").textContent=title;
-  if(pilot&&!document.querySelector("#workflow-font")){
-    const font=document.createElement("link");
-    font.id="workflow-font";font.rel="stylesheet";
-    font.dataset.href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap";
-    if(w!=="pos"||App.posStartup!=="core")font.href=font.dataset.href;
-    document.head.append(font);
-  }
   return w;
 };
 App.wsSkip=c=>skipped.includes(c);

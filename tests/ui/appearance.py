@@ -1,0 +1,119 @@
+"""Audit the production-style bundle against local, synthetic data only."""
+import csv
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from crm_workflows import ROOT, setup, sync_playwright
+from startup_assets import stage
+
+AUDIT = (ROOT / "tests/ui/layout-audit.js").read_text()
+OUTPUT = Path(os.getenv("APPEARANCE_OUTPUT", "/tmp/icase-appearance"))
+OUTPUT.mkdir(parents=True, exist_ok=True)
+
+
+def preference_check(browser, root, errors):
+    p = setup(browser, 390, "owner", errors, root=root)
+    p.emulate_media(color_scheme="dark")
+    p.wait_for_selector("html[data-theme=dark][data-density=comfortable]",timeout=2000)
+    p.click(".menu-btn")
+    assert p.locator("#rail .nav-section").count()==5
+    p.keyboard.press("Escape")
+    p.wait_for_selector("#railDim",state="hidden")
+    p.click(".menu-btn")
+    p.click("#who [data-act=profile]")
+    assert p.locator("#modal").evaluate("""el=>{
+        const r=el.getBoundingClientRect();
+        return r.height <= innerHeight*.92+1 && Math.abs(innerHeight-r.bottom)<2
+    }""")
+    p.select_option("#modal [data-pref=theme]", "light")
+    p.select_option("#modal [data-pref=density]", "compact")
+    p.reload()
+    p.wait_for_selector("html[data-theme=light][data-density=compact]")
+    p.wait_for_function("window.App?.me?.role")
+    p.evaluate("App.ACT.settingsTab('shop')")
+    p.wait_for_selector("#view [data-pref=theme]")
+    assert p.input_value("#view [data-pref=density]")=="compact"
+    p.select_option("#view [data-pref=theme]", "system")
+    p.wait_for_selector("html[data-theme=dark]")
+    p.emulate_media(color_scheme="light")
+    p.wait_for_selector("html[data-theme=light]")
+    p.locator("#view .tab-strip > button").last.click()
+    p.wait_for_function("document.querySelector('.tabs-scroll').scrollLeft>0")
+    p.evaluate("App.ui.authUsers={}; App.ACT.settingsTab('staff')")
+    assert p.locator(".permissions tbody tr").count()>=10
+    assert p.locator(".permissions thead th").count()==6
+    assert p.locator(".permissions tbody tr").first.locator("td.ok").count()==3
+    p.close()
+
+    p=setup(browser,1024,"owner",errors,root=root)
+    p.click(".menu-btn")
+    p.locator("#railDim").click(position={"x":600,"y":250})
+    p.wait_for_selector("#railDim",state="hidden")
+    p.evaluate("App.changeWorkspace('crm','stock')")
+    p.select_option("#stockAvailability","in")
+    assert p.evaluate("App.ui.sf.avail==='in'")
+    p.click("#stockFilterButton")
+    p.wait_for_selector("#sf_group")
+    p.keyboard.press("Escape")
+    p.click("[data-act=sfQuickReset]")
+    assert p.evaluate("App.ui.sf.avail==='all'")
+    p.close()
+
+
+def audit(browser, root, errors):
+    rows=[]
+    for width in (390,820,1024,1366):
+        p=setup(browser,width,"owner",errors,root=root)
+        if os.getenv("AUDIT_DENSITY")=="compact":
+            p.evaluate("document.documentElement.dataset.density='compact'")
+        for theme in ("light","dark"):
+            p.emulate_media(color_scheme=theme)
+            if not os.getenv("BASELINE"):
+                p.wait_for_selector(f"html[data-theme={theme}]")
+                p.wait_for_function("document.fonts.check('14px Inter','Товар') && [...document.fonts].some(f=>f.family==='Inter'&&f.status==='loaded')")
+            for ws in ("crm","pos","service"):
+                routes=p.evaluate("w=>App.NAV.map(([id])=>id).filter(id=>App.navAllowed(id,w))",ws)
+                for view in routes:
+                    p.evaluate("([w,v])=>App.changeWorkspace(w,v)",[ws,view])
+                    p.wait_for_function("id=>App.ui.view===id && !!document.querySelector('#view')?.innerText.trim()",arg=view)
+                    p.evaluate("async()=>{await document.fonts.ready;await new Promise(requestAnimationFrame)}")
+                    issues=p.evaluate(AUDIT)
+                    if width==390:
+                        issues.extend(p.evaluate("""()=>[...document.querySelectorAll(
+                            '#view button, #view select, #view a.btn, #view input:not([type=checkbox]), #main>.top button'
+                        )].filter(el=>el.offsetWidth && el.offsetHeight && (el.offsetWidth<44 || el.offsetHeight<44))
+                          .map(el=>'small target '+(el.dataset.act || el.id || el.className)+' '+el.offsetWidth+'x'+el.offsetHeight)"""))
+                    if view in ("settings","analytics","finance"):
+                        assert p.locator(".tabs-scroll").first.evaluate(
+                            "el=>getComputedStyle(el).flexWrap==='nowrap' && el.scrollHeight<=el.clientHeight+1")
+                    if view=="pos" and width==820:
+                        assert p.locator("#pos-panel-cart").is_visible()
+                        assert p.locator("#pos-panel-catalog").is_visible()
+                    if view=="pos" and width==390:
+                        assert p.locator("#pos-step-cart").is_visible()
+                    if width in (390,1024,1366) and (ws,view) in [('crm','dashboard'),('crm','pricing'),('crm','settings'),('crm','stock'),('service','repairs'),('pos','pos')]:
+                        p.screenshot(path=OUTPUT/f"{theme}-{width}-{view}.png")
+                    rows.append([width,theme,ws,view," | ".join(issues)])
+        p.close()
+        print(width,len(rows),flush=True)
+    with (OUTPUT/"audit.csv").open("w",encoding="utf-8-sig",newline="") as f:
+        writer=csv.writer(f)
+        writer.writerow(["width","theme","workspace","view","issues"])
+        writer.writerows(rows)
+    failed=[r for r in rows if r[-1]]
+    print("Checked",len(rows),"with findings",len(failed))
+    assert len(rows)==312 and not failed,(len(rows),failed[:3])
+
+
+if __name__=="__main__":
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        root=Path(tmp)
+        stage(root,"appearance")
+        browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN"))
+        errors=[]
+        if not os.getenv("BASELINE"):
+            preference_check(browser, root, errors)
+        if not os.getenv("PREF_ONLY"):
+            audit(browser, root, errors)
+        browser.close()
+        assert not errors,errors

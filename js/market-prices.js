@@ -921,7 +921,7 @@ VIEWS[VIEW]={
           <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
           <div class="market-input-wrap">
             <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
-            <button type="button" id="marketClear" class="market-clear" aria-label="Очистить поиск" ${state.draft.trim()?"":"hidden"}>×</button>
+            <button type="button" id="marketClear" class="market-clear" aria-label="Очистить поиск" ${state.draft.trim()?"":"hidden"}>${App.ico("x","sm")}</button>
           </div>
           <button class="btn pri" type="submit">Найти</button>
         </form>

@@ -18,12 +18,12 @@ const partStock=(p,wh)=>App.servicePart(p,wh)?App.qtyIn(p,wh):0;
 
 /* ---------- чек-лист осмотра ---------- */
 App.CHECK=["Экран","Сенсор","Корпус / рамка","Задняя крышка","Камеры","Face ID / Touch ID","Кнопки","Динамики и микрофон","Зарядка","Wi-Fi / Bluetooth","Связь / SIM","Следы влаги"];
-const CS={"":["—","не проверено",""],ok:["✓","в порядке","ok"],bad:["✕","дефект","bad"],na:["?","не проверить","mute"]};
+const CS={"":[App.ico("minus","sm"),"не проверено",""],ok:[App.ico("check","sm"),"в порядке","ok"],bad:[App.ico("x","sm"),"дефект","bad"],na:["?","не проверить","mute"]};
 const nextS=v=>({"":"ok",ok:"bad",bad:"na",na:""})[v||""];
 App.checkHtml=(pref,state={},ro=false)=>`<div class="chk-grid">${App.CHECK.map(k=>{const v=state[k]||"";return `<button type="button" class="chkst ${CS[v][2]}" ${ro?"disabled":`data-act="chkToggle" data-id="${esc(pref+"|"+k)}"`} title="${esc(k)}: ${CS[v][1]}"><i>${CS[v][0]}</i><span>${esc(k)}</span></button>`}).join("")}</div>`;
 const CK={};
 ACT.chkToggle=v=>{const [p,k]=v.split(/\|(.*)/s);CK[p]=CK[p]||{};if(p==="out"){const o=document.getElementById("issOk");if(o)o.classList.remove("on")}CK[p][k]=nextS(CK[p][k]);const b=document.querySelector(`[data-act="chkToggle"][data-id="${CSS.escape(v)}"]`);
-  if(b){const s=CK[p][k]||"";b.className="chkst "+CS[s][2];b.querySelector("i").textContent=CS[s][0];b.title=k+": "+CS[s][1]}};
+  if(b){const s=CK[p][k]||"";b.className="chkst "+CS[s][2];b.querySelector("i").innerHTML=CS[s][0];b.title=k+": "+CS[s][1]}};
 ACT.chkAll=v=>{const [p,s]=v.split("|");CK[p]={};App.CHECK.forEach(k=>CK[p][k]=s);const box=document.getElementById("chk_"+p);if(box)box.innerHTML=App.checkHtml(p,CK[p]);
   const ok=document.getElementById("issOk");if(ok&&p==="out"&&s==="ok")ok.classList.add("on")};
 const checkSummary=st=>{const e=Object.entries(st||{}),of=v=>e.filter(([,x])=>x===v).map(([k])=>k),bad=of("bad"),na=of("na"),ok=of("ok");
@@ -113,7 +113,7 @@ App.repModelChips=r=>{const m=App.repModel(r);if(!m)return "";const rows=App.mod
   return `<div class="inmodel"><span class="muted">Прайс ${esc(m.name)} — нажмите, чтобы добавить:</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh);
     return `<button type="button" class="chip ${have.has(x.svc.id)?"on":""}" data-act="rxAdd" data-id="${esc(r.id)}|${esc(x.svc.id)}" ${have.has(x.svc.id)?"disabled":""}>${esc(x.svc.name)} · ${money(x.price)}${x.part?` <small class="${st>0?"okc":"badc"}">${st>0?"+ запчасть со склада":"запчасть закажем"}</small>`:""}</button>`}).join("")}</div></div>`};
 App.repIssueCheckInit=r=>{CK.out=Object.assign({},((r.checklist||{}).issue)||{})};
-App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn issok" data-act="chkAll" data-id="out|ok" id="issOk"><i aria-hidden="true">✓</i> Клиент проверил — всё работает</button>
+App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn issok" data-act="chkAll" data-id="out|ok" id="issOk"><i aria-hidden="true">${App.ico("check","sm")}</i> Клиент проверил — всё работает</button>
   <details class="issmore"><summary>Есть замечания — отметить по пунктам</summary><div id="chk_out">${App.checkHtml("out",CK.out||{})}</div></details></div>`;
 App.repIssueCheckSave=async id=>{if(Object.keys(CK.out||{}).length)await App.api.rpc("repair_set",{p_id:id,p:{checklist:{issue:CK.out}}})};
 ACT.rxAdd=(arg,btn)=>run(btn,async()=>{const [id,sid]=arg.split("|"),r=App.byId("repairs",id),m=App.repModel(r),x=App.modelPrice(m.id).find(y=>y.svc.id===sid);if(!x)return;

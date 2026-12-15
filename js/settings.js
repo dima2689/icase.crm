@@ -18,7 +18,7 @@ ACT.settingsTab=k=>{App.ui.setTab=k;if(App.ui.view!=="settings")location.hash="s
 /* ---------- магазин ---------- */
 function shop(){
   const s=App.settings(),ed=App.can("settings");
-  return `<section class="card"><div class="card-h"><h2>Магазин и правила</h2></div><div class="form">
+  return `${App.appearanceControls()}<section class="card"><div class="card-h"><h2>Магазин и правила</h2></div><div class="form">
     ${App.fld("sName","Название",App.inp("sName",s.shopName))}${App.fld("sCity","Город",App.inp("sCity",s.city))}
     ${App.fld("sAddr","Адрес (по умолчанию для чеков)",App.inp("sAddr",s.address))}${App.fld("sPhone","Телефон",App.inp("sPhone",s.phone))}
     ${App.fld("sLegal","Продавец для документов",App.inp("sLegal",s.legalName,"text","ИП Иванов И. И."))}${App.fld("sInn","ИНН",App.inp("sInn",s.inn))}${App.fld("sOgrn","ОГРНИП",App.inp("sOgrn",s.ogrnip))}
@@ -335,11 +335,15 @@ function staff(){
     <span><b>${esc(s.fullName)}</b><small>${esc(s.email||(au[s.id]||{}).email||"")}${s.phone?" · "+esc(s.phone):""}</small></span>
     <span class="row-f"><span class="pill ${s.role==="owner"?"dark":""}">${esc(App.ROLES[s.role])}</span><span class="muted small">${s.pointId?esc(App.pointName(s.pointId)):"все точки"}</span>${stat(s)}<span class="muted small">вход: ${seen(s)}</span></span></button>`).join("")}</div>
   <h3 class="sub-h">Что может каждая роль</h3>
-  <div class="tbl-wrap"><table><tbody>
-    <tr><td><b>Владелец</b></td><td>всё, включая сотрудников, доступы и подключения; один на CRM, права можно передать</td></tr>
-    <tr><td><b>Управляющий</b></td><td>всё на всех точках, кроме сотрудников и ключей подключения</td></tr><tr><td><b>Продавец</b></td><td>касса и смена своей точки, продажи, возвраты, клиенты, заказы с сайта</td></tr>
-    <tr><td><b>Мастер</b></td><td>ремонт на своей точке</td></tr><tr><td><b>Кладовщик</b></td><td>товары, приход, перемещение, списание, инвентаризация, поставщики; видит закупочные цены</td></tr>
-  </tbody></table></div></section>`;
+  <p class="muted">Доступ по роли. Назначить роль можно в карточке сотрудника. Для отдельных операций может потребоваться подтверждение.</p>
+  <div class="tbl-wrap permissions" tabindex="0" role="region" aria-label="Доступ по ролям">
+    <table class="nostack"><thead><tr><th>Действие</th>${Object.values(App.ROLES).map(label=>`<th scope="col">${esc(label)}</th>`).join("")}</tr></thead>
+    <tbody>${Object.entries({sale:"Продажи",ret:"Возвраты",shift:"Смена",repair:"Приём ремонта",repairWork:"Работы по ремонту",receive:"Приёмка",stock:"Склад",price:"Изменение цен",cost:"Закупочные цены",clients:"Клиенты",reports:"Отчёты",finance:"Финансы",allPoints:"Все точки",settings:"Настройки",staff:"Сотрудники"}).map(([action,label])=>
+      `<tr><th scope="row">${label}</th>${Object.keys(App.ROLES).map(role=>App.roleAllows(role,action)
+        ? `<td class="ok" aria-label="Да">${App.ico("check","sm")}</td>`
+        : `<td class="muted" aria-label="Нет">${App.ico("minus","sm")}</td>`).join("")}</tr>`).join("")}
+    </tbody></table>
+  </div></section>`;
 }
 const REDIR=()=>location.origin+location.pathname;
 const genPass=()=>{const a="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";let p="";const r=new Uint32Array(10);crypto.getRandomValues(r);r.forEach(x=>p+=a[x%a.length]);return p.slice(0,4)+"-"+p.slice(4)};

@@ -81,7 +81,7 @@ VIEWS.orders={
       const cnt=k=>base.filter(i=>k==="open"?["new","in_progress"].includes(i.status):k==="all"||i.status===k).length;
       const list=App.sortDesc(base).filter(i=>matchSt(i)&&(!q||[i.num,i.extId,i.name,i.phone,i.email,i.title,i.note,JSON.stringify(i.payload||{})].join(" ").toLowerCase().includes(q)));
       return `${modeTabs}
-      ${st.siteInquiries===false?`<div class="banner info">Приём заявок с сайта выключен. Включить: «Настройки → Сайт».${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Открыть</button>':""}</div>`:""}
+      ${st.siteInquiries===false?`<div class="banner info">Приём заявок с сайта выключен. Включить: «Настройки → Сайт».${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
       <div class="chips">${[["open","В работе"],["converted","Оформленные"],["done","Завершённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.siSt===k?"on":""}" data-act="siSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
       <div class="row-f"><input id="siQ" type="search" placeholder="№ заявки, имя, телефон, устройство, услуга" value="${esc(u.siQ)}" data-filter="siQ" aria-label="Поиск заявки" style="flex:1 1 260px"></div>
       <section class="card crow-list">${list.map(i=>{
@@ -105,7 +105,7 @@ VIEWS.orders={
       &&(!q||[o.num,o.extId,o.name,o.phone,o.email,(o.items||[]).map(i=>i.name).join(" ")].join(" ").toLowerCase().includes(q)));
     const cnt=k=>S.siteorders.filter(o=>k==="open"?["new","confirmed"].includes(o.status):k==="all"||o.status===k).length;
     return `${modeTabs}
-    ${!st.siteOrders?`<div class="banner info">Приём заказов с сайта выключен. Включить: «Настройки → Сайт».${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Открыть</button>':""}</div>`:""}
+    ${!st.siteOrders?`<div class="banner info">Приём заказов с сайта выключен.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
     <div class="chips">${[["open","В работе"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.soSt===k?"on":""}" data-act="soSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
     <div class="row-f"><input id="soQ" type="search" placeholder="Заказ, клиент, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
     <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
@@ -306,12 +306,12 @@ ACT.soPay=id=>{
       <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="sop_${m}">${l}</label><div class="row-f">${App.inp("sop_"+m,m===defM?num(o.total):"","number","0",'min="0"')}<button type="button" class="btn sm" data-act="soPayOne" data-id="${m}">Всё</button></div></div>`).join("")}</div>
     </details>
     ${App.shiftNote()}
-    <div class="total"><span id="soPayLbl">Оплата распределена ✓</span><b id="soPayLeft" class="ok">${money(o.total)}</b></div>
+    <div class="total"><span id="soPayLbl">Оплата распределена</span><b id="soPayLeft" class="ok">${money(o.total)}</b></div>
     <div class="acts"><button class="btn" data-act="openSO" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="soPayOk" data-id="${esc(id)}">Провести продажу</button></div>`);
   const upd=()=>{
     const {valid,rest:left}=App.splitPayment("sop_",o.total),ok=valid&&left===0;
     const lbl=$("#soPayLbl"),val=$("#soPayLeft");
-    if(lbl)lbl.textContent=!valid?"Проверьте суммы до копейки":ok?"Оплата распределена ✓":left<0?"Переплата":"Осталось распределить";
+    if(lbl)lbl.textContent=!valid?"Проверьте суммы до копейки":ok?"Оплата распределена":left<0?"Переплата":"Осталось распределить";
     if(val){val.textContent=!valid?"—":ok?money(o.total):money(Math.abs(left));val.className=ok?"ok":"bad"}
     document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("sop_"+b.dataset.id))>0));
   };

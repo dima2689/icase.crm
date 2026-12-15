@@ -198,7 +198,7 @@ ACT.finOpCancel=(id,btn)=>{if(!App.confirm2(btn,"Точно отменить? Н
 
 /* --- долги --- */
 function debtRow(d){const left=App.debtLeft(d),ov=overdue(d);
-  return `<button class="frow" data-act="debtOpen" data-id="${d.id}"><span class="fic d ${d.direction}">${d.direction==="in"?"↙":"↗"}</span>
+  return `<button class="frow" data-act="debtOpen" data-id="${d.id}"><span class="fic d ${d.direction}">${App.ico(d.direction==="in"?"inbound":"outbound","sm")}</span>
     <span class="cnm"><b>${esc(d.counterparty)}</b><small>${DKIND[d.kind]} · ${esc(d.num)}${d.note?" · "+esc(d.note):""}${d.dueDate?` · <span class="${ov?"badc":""}">${ov?"просрочен с":"до"} ${dshort(d.dueDate)}</span>`:""}${d.status==="closed"?" · погашен":d.status==="cancelled"?" · отменён":""}</small></span>
     <span class="csum num"><span class="${d.status==="open"?(d.direction==="in"?"okc":"badc"):"muted"}">${money(d.status==="open"?left:d.amount)}</span>${d.status==="open"&&left<d.amount?`<small>из ${money(d.amount)}</small>`:""}</span></button>`}
 function debts(){

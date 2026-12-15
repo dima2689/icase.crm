@@ -1266,7 +1266,7 @@ function rowBadgeHtml(r){
   const ex=r.productId?App.byId("products",r.productId):null;
   const catName=(App.byId("categories",r.categoryId)||{}).name||"Без категории";
   return ex
-    ?`<span class="pill ok" title="${esc(ex.name)}">В базе ✓</span>`
+    ?`<span class="pill ok" title="${esc(ex.name)}">В базе</span>`
     :`<span class="pill info">Новый · ${esc(r.brand||catName)}</span>`;
 }
 
@@ -1320,7 +1320,7 @@ function drawModal(){
       <div class="ocr-summary-bar ${cost&&invT>0&&diff!==0?"warn":"ok"}">
         <div>
           <b>Позиций: <span class="num" id="ocrSumCnt">${activeRows.length}</span> · Штук: <span class="num" id="ocrSumQty">${sumQty}</span>${cost?` · Сумма: <span class="num" id="ocrSumRub">${money(sumCost)}</span>`:""}</b>
-          <small id="ocrSumCheck">${cost&&invT>0?(diff===0?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`):`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`}</small>
+          <small id="ocrSumCheck">${cost&&invT>0?(diff===0?`Сходится с итогом документа (${money(invT)})`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`):`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`}</small>
         </div>
         <div class="ocr-top-tools">
           ${STATE.previewUrl?`<button type="button" class="btn sm" data-act="ocrToggleImg">${STATE.showPreview?"Скрыть фото":"Фото оригинала"}</button>`:""}
@@ -1397,7 +1397,7 @@ function refreshReviewTotals(){
   const chk=$("#ocrSumCheck"),bar=$(".ocr-summary-bar");
   if(chk){
     chk.textContent=cost&&invT>0
-      ?(diff===0?`Сходится с итогом документа (${money(invT)}) ✓`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`)
+      ?(diff===0?`Сходится с итогом документа (${money(invT)})`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`)
       :`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`;
   }
   if(bar)bar.className="ocr-summary-bar "+(cost&&invT>0&&diff!==0?"warn":"ok");

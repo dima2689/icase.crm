@@ -334,7 +334,7 @@ VIEWS.receive={
           `<button type="button" class="${tab===k?"on":""}" aria-pressed="${tab===k}" data-act="rcvTab" data-id="${k}">${title}${k==="queue"?` <b id="rcvWaiting">${waitCnt?Math.min(waitCnt,99):""}</b>`:""}</button>`).join("")}
       </div>
       ${last?`<div class="rcv-done-strip">
-        <div class="rcv-done-txt"><span class="pill ok">Проведено ✓</span> <b>Приёмка ${esc(last.num)}</b> · ${last.qty} шт на «${esc(App.whName(last.wh))}»${App.can("cost")&&last.total?` · ${money(last.total)}`:""}</div>
+        <div class="rcv-done-txt"><span class="pill ok">Проведено</span> <b>Приёмка ${esc(last.num)}</b> · ${last.qty} шт на «${esc(App.whName(last.wh))}»${App.can("cost")&&last.total?` · ${money(last.total)}`:""}</div>
         <div class="rcv-done-acts">
           <button type="button" class="btn sm pri" data-act="rcvTags">Печать ценников</button>
           <button type="button" class="btn sm" data-act="openDoc" data-id="${esc(last.id)}">Документ</button>
@@ -521,7 +521,7 @@ function renderSupPriceQuickDrawer(){
         return `<div class="rcv-sup-row">
           <div class="rcv-sup-main">
             <b>${esc(o.name)}</b>
-            <small class="muted">${[o.sku&&"арт. "+o.sku,o.stock,linked?"в каталоге CRM ✓":"новый для каталога"].filter(Boolean).map(esc).join(" · ")}</small>
+            <small class="muted">${[o.sku&&"арт. "+o.sku,o.stock,linked?"в каталоге CRM":"новый для каталога"].filter(Boolean).map(esc).join(" · ")}</small>
           </div>
           <b class="num">${money(o.price)}</b>
           <button type="button" class="btn sm ${linked?"pri":""}" data-act="rcvFromSupOffer" data-id="${esc(o.id)}">${linked?"+ В приёмку":"Создать"}</button>
@@ -725,11 +725,11 @@ function diffHtml(tc){
   if(R.invTotal===""||R.invTotal==null)return "";
   const invT=num(R.invTotal);
   const d=App.moneyDiff(tc,invT);
-  if(d===0)return '<p class="hint ok">Сумма сходится с накладной ✓</p>';
+  if(d===0)return '<p class="hint ok">Сумма сходится с накладной</p>';
   const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*num(l.cost),0);
   const unscanned=R.lines.reduce((x,l)=>x+(isSer(l)?Math.max(0,num(l.invQty||l.poQty)-lineQty(l)):0),0);
   if(unscanned>0&&App.moneyDiff(planned,invT)===0){
-    return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) ✓ — отсканируйте коды ещё для ${unscanned} устр.</p>`;
+    return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) — отсканируйте коды ещё для ${unscanned} устр.</p>`;
   }
   return "";
 }
@@ -846,7 +846,7 @@ function unitHtml(p,l,u,i,j,price){
       <div class="rcv-u-main">
         <span class="rcv-u-idx num">#${j+1}</span>
         <b class="mono num">${esc(codeOf(u))}</b>
-        ${u.imei&&!u.warn?'<span class="pill ok">IMEI ✓</span>':""}
+        ${u.imei&&!u.warn?'<span class="pill ok">IMEI</span>':""}
         ${u.warn?`<span class="pill warn">${esc(u.warn)}</span>`:""}
         <span class="rcv-u-tags">${summaryTags.map(t=>`<span class="rcv-utag">${esc(t)}</span>`).join("")}</span>
       </div>

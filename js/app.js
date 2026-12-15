@@ -7,7 +7,7 @@ const isCart=src=>src.startsWith("js/runtime-cart-");
 const isCheckout=src=>src.startsWith("js/runtime-pos-");
 // Keep optional font files out of the cart and payment downloads.
 function loadFonts(){
-  for(const font of document.querySelectorAll("link:is(#appFont,#workflow-font)[data-href]:not([href])")){
+  for(const font of document.querySelectorAll("link#appFont[data-href]:not([href])")){
     font.href=font.dataset.href;
   }
 }

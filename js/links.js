@@ -459,7 +459,7 @@ function renderTaskCard(t,t0,t1,boardCol=""){
 
   return `<article class="tk-card ${isOpen?"":"is-done"} ${due.late?"is-late":due.bucket==="today"?"is-today":""}" draggable="true" data-tk-id="${esc(t.id)}" data-tk-col="${esc(boardCol||due.bucket)}">
     <div class="tk-left-col">
-      <button type="button" class="tkchk" data-act="taskDone" data-id="${esc(t.id)}" aria-label="${isOpen?"Выполнить задачу":"Вернуть в работу"}">${t.status==="done"?"✓":""}</button>
+      <button type="button" class="tkchk" data-act="taskDone" data-id="${esc(t.id)}" aria-label="${isOpen?"Выполнить задачу":"Вернуть в работу"}">${t.status==="done"?App.ico("check","sm"):""}</button>
       <span class="tk-grip" title="Перетащите карточку в другую колонку" aria-hidden="true">⋮⋮</span>
     </div>
     <div class="tk-main">
@@ -478,7 +478,7 @@ function renderTaskCard(t,t0,t1,boardCol=""){
         ${canDrill?`<button type="button" class="btn sm pri tk-drill-btn" data-act="taskDrill" data-id="${esc(t.id)}" title="Провалиться сразу в раздел и документ">${esc(src.drillLbl)}</button>`:""}
         ${c?`<button type="button" class="chip sm tk-cust-chip" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}</button>`:""}
         ${tel?`<a class="chip sm" href="tel:+7${tel}" title="Позвонить">Звонок</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WA</a>`:""}
-        ${urls.map(u=>`<a class="chip sm" href="${esc(u)}" target="_blank" rel="noopener">Ссылка ↗</a>`).join("")}
+        ${urls.map(u=>`<a class="chip sm" href="${esc(u)}" target="_blank" rel="noopener">Ссылка ${App.ico("outbound","sm")}</a>`).join("")}
         ${quickMove}
         <button type="button" class="chip sm ghost" data-act="taskEdit" data-id="${esc(t.id)}" title="Редактировать задачу">Изменить</button>
       </div>
@@ -617,7 +617,7 @@ function taskView(){
         <button type="button" class="${u.tkMode==="secboard"?"on":""}" data-act="tkMode" data-id="secboard">По разделам</button>
         <button type="button" class="${u.tkMode==="list"?"on":""}" data-act="tkMode" data-id="list">Список</button>
       </div>
-      <button type="button" class="btn sm ghost" data-act="taskSyncAuto" title="Собрать свежие напоминания по ремонтам, складу и долгам">↻ Автозадачи</button>
+      <button type="button" class="btn sm ghost" data-act="taskSyncAuto" title="Собрать свежие напоминания по ремонтам, складу и долгам">${App.ico("refresh","sm")} Автозадачи</button>
       ${hasFilters?`<button type="button" class="btn sm ghost" data-act="tkReset">Сбросить ×</button>`:""}
     </div>
     <div class="chips tk-cat-chips">
@@ -632,7 +632,7 @@ function taskView(){
       ["today","На сегодня",dueToday,"warn",true],
       ["tomorrow","На завтра",dueTomorrow,"info",true],
       ["later","В плане / Без срока",dueLater,"mute",true],
-      ["done","Выполнено ✓",doneAll.slice(0,20),"ok",false]
+      ["done","Выполнено",doneAll.slice(0,20),"ok",false]
     ];
     const shownCols=u.tkBucket==="overdue"?allCols.filter(c=>c[0]==="overdue")
       :u.tkBucket==="today"?allCols.filter(c=>c[0]==="today")
@@ -733,7 +733,7 @@ async function applyTaskColumnMove(taskId,colKey,colKind){
     const nowIso=new Date().toISOString();
     t.status="done";t.doneAt=nowIso;t.doneBy=App.me.id;
     patch={status:"done",done_at:nowIso,done_by:App.me.id};
-    msg="Задача выполнена ✓";
+    msg="Задача выполнена";
   }else{
     const nextDue=colKey==="overdue"?addDaysIso(-1)
       :colKey==="today"?today()
@@ -972,7 +972,7 @@ function openTaskModal(t,pre={}){
     ${isEdit?`<p class="muted" style="margin:8px 0 0">Создана ${App.dtt(t.createdAt)}${t.by?" · "+esc(App.nameOf(t.by)):""}${t.doneAt?" · выполнена "+App.dtt(t.doneAt)+(t.doneBy?" ("+esc(App.nameOf(t.doneBy))+")":""):""}</p>`:""}
     <div class="acts">
       ${isEdit?`<button type="button" class="btn danger ghost" data-act="taskCancel" data-id="${esc(t.id)}">${t.autoKey?"Скрыть":"Удалить"}</button>
-        <button type="button" class="btn" data-act="taskDoneModal" data-id="${esc(t.id)}">${t.status==="open"?"✓ Выполнено":"Вернуть в работу"}</button>
+        <button type="button" class="btn" data-act="taskDoneModal" data-id="${esc(t.id)}">${t.status==="open"?"Выполнено":"Вернуть в работу"}</button>
         <button type="button" class="btn pri" data-act="taskUpdate" data-id="${esc(t.id)}">Сохранить</button>`
       :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать карточку</button>`}
     </div>`);
@@ -1126,7 +1126,7 @@ function waitView(){
         </div>
         <div class="wl-acts">
           ${tel?`<a class="btn sm" href="tel:+7${tel}">Позвонить</a><a class="btn sm" href="https://wa.me/7${tel}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a>`:""}
-          ${["open","ready"].includes(w.status)?`<button type="button" class="btn sm pri" data-act="waitSt" data-id="${esc(w.id)}|done">Купил ✓</button>`:""}
+          ${["open","ready"].includes(w.status)?`<button type="button" class="btn sm pri" data-act="waitSt" data-id="${esc(w.id)}|done">Купил ${App.ico("check","sm")}</button>`:""}
           <button type="button" class="btn sm ghost" data-act="waitOpen" data-id="${esc(w.id)}">Детали</button>
         </div>
       </article>`;

@@ -116,7 +116,7 @@ const CAR='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="c
 function catTreeItems(modal){
   const f=App.ui.sf,{base,cnt,none}=catCounts(),ed=App.can("settings"),edit=ed&&!!App.ui.catEdit,open=App.ui.catOpen,sel=new Set(App.catAnc(f.cat).map(c=>c.id));
   const pick=modal?"sfCatM":"sfCat",q=(App.ui.catQ||"").trim().toLowerCase();
-  const tools=c=>edit?`<span class="ctools"><button type="button" data-act="subCatNew" data-id="${esc(c.id)}" title="Подкатегория внутри «${esc(c.name)}»" aria-label="Добавить подкатегорию в «${esc(c.name)}»">+</button><button type="button" data-act="catForm" data-id="${esc(c.id)}" title="Переименовать, переложить, флажки" aria-label="Изменить «${esc(c.name)}»">✎</button><button type="button" data-act="catMergeDlg" data-id="${esc(c.id)}" title="Объединить с другой категорией" aria-label="Объединить «${esc(c.name)}»">⇄</button></span>`:"";
+  const tools=c=>edit?`<span class="ctools"><button type="button" data-act="subCatNew" data-id="${esc(c.id)}" title="Подкатегория внутри «${esc(c.name)}»" aria-label="Добавить подкатегорию в «${esc(c.name)}»">+</button><button type="button" data-act="catForm" data-id="${esc(c.id)}" title="Переименовать, переложить, флажки" aria-label="Изменить «${esc(c.name)}»">${App.ico("pencil","sm")}</button><button type="button" data-act="catMergeDlg" data-id="${esc(c.id)}" title="Объединить с другой категорией" aria-label="Объединить «${esc(c.name)}»">${App.ico("swap","sm")}</button></span>`:"";
   const row=(c,lvl,n,kidsBtn)=>`<div class="ctn${f.cat===c.id?" on":""}${n?"":" cz"}" style="--l:${lvl}">${kidsBtn}<button type="button" class="ctl" data-act="${pick}" data-id="${esc(c.id)}" title="${esc(c.name)}"${f.cat===c.id?' aria-current="true"':""}>${esc(c.name)}</button><small>${n||""}</small>${tools(c)}</div>`;
   const node=(c,lvl)=>{const n=cnt.get(c.id)||0;if(!n&&!ed&&!sel.has(c.id))return "";
     const kids=App.catChildren(c.id).filter(k=>ed||cnt.get(k.id)),isOpen=open.has(c.id);
@@ -136,7 +136,7 @@ function catTree(modal){
   const gear=`<svg class="ico sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.NAV.find(n=>n[0]==="settings")[2]}</svg>`;
   const head=`<div class="ctree-h">${modal?"":"<b>Категории</b>"}<span class="ctree-actions">${modal&&S.categories.length>1?`<button type="button" class="btn sm ghost" data-act="catAll" data-id="m" title="Раскрыть или свернуть всё">${open.size?"Свернуть":"Раскрыть"}</button>`:""}${ed?`<button type="button" class="btn sm ${edit?"pri":"ghost"}" data-act="catEditToggle" aria-label="${edit?"Готово":"Настроить"}" title="${edit?"Готово":"Настроить категории"}">${edit?"Готово":modal?"Настроить":gear}</button>`:""}</span></div>
     <input type="search" id="catQ${modal?"M":""}" class="catq" placeholder="Поиск" value="${esc(App.ui.catQ||"")}" data-catq="1" aria-label="Найти категорию" autocomplete="off">
-    ${edit?`<div class="cedit-h"><button type="button" class="btn sm" data-act="catForm">+ Категория верхнего уровня</button><small class="muted">+ — подкатегория, ✎ — переименовать или переложить, ⇄ — объединить</small></div>`:""}`;
+    ${edit?`<div class="cedit-h"><button type="button" class="btn sm" data-act="catForm">+ Категория верхнего уровня</button><small class="muted">+ — подкатегория, карандаш — переименовать или переложить, стрелки — объединить</small></div>`:""}`;
   if(modal)return head+`<ul class="ctree-l">${list}</ul>`;
   return `<aside class="card ctree${edit?" editing":""}" aria-label="Категории">${head}<ul class="ctree-l" id="ctreeList">${list}</ul><div id="ctreeManage">${catManage()}</div></aside>`;
 }
@@ -177,7 +177,7 @@ function stockCategoryView(narrow){
     <div class="stock-modebar">${stockMode("categories")}${narrow?'<button type="button" class="btn sm" data-act="catTreeDlg">Дерево категорий</button>':""}${filterButton()}</div>
     ${stockPath(count)}
     <section class="card stock-folders"><div class="card-h"><h2 id="stockFolderHeading" tabindex="-1">${cat?"Подкатегории":"Категории"}</h2>${ed?action:""}</div>
-      ${folders.length?`<div class="stock-folder-grid">${folders.map(([id,name,n])=>`<button type="button" class="stock-folder" data-act="sfCat" data-id="${esc(id)}"><span>${esc(name)}</span><small>${n} поз.</small></button>`).join("")}</div>`:`<p class="muted">${cat?"Подкатегорий нет":"Категорий пока нет"}</p>`}
+      ${folders.length?`<div class="stock-folder-grid">${folders.map(([id,name,n])=>`<button type="button" class="stock-folder" title="${esc(name)}" data-act="sfCat" data-id="${esc(id)}"><span>${esc(name)}</span><small>${n} поз.</small></button>`).join("")}</div>`:`<p class="muted">${cat?"Подкатегорий нет":"Категорий пока нет"}</p>`}
     </section>
     <div class="stock-modebar"><button type="button" class="btn pri" data-act="sfMode" data-id="products">Показать товары${count?` (${count})`:""}</button></div>
     </div></div>`;
@@ -191,30 +191,12 @@ function filterButton(label=false){
 function stockQuickChips(narrow){
   const {sf:f,stockWh}=App.ui;
   const hasAny=!!(f.cat||stockWh||f.avail!=="all"||f.brands.length||f.conds.length||f.mems.length||f.colors.length||f.track||f.chan||f.pmin!==""||f.pmax!==""||f.arch||f.appr||ubOn(f));
-  const chips=[
-    ["all","Все",f.avail==="all"&&!f.track&&!f.chan&&!f.arch],
-    ["in","В наличии",f.avail==="in"],
-    ["low","Мало",f.avail==="low"],
-    ["out","Нет (0)",f.avail==="out"],
-    ["ser","С IMEI / S/N",f.track==="ser"],
-    ["site","На сайте",f.chan==="site"],
-    ["arch","Архив",Boolean(f.arch)]
-  ];
   return `<div class="stock-qchips">
-    ${narrow&&App.retailWhs().length>1?App.sel("stockQuickWhMob",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад" class="stock-wh-mob"'):""}
-    ${narrow?App.sel("stockAvailability",AVAIL,f.avail,'data-stock-quick="avail" aria-label="Наличие"'):chips.map(([k,lbl,on])=>`<button type="button" class="chip ${on?"on":""}" data-act="sfQuick" data-id="${k}">${lbl}</button>`).join("")}
+    ${narrow&&App.retailWhs().length>1?App.sel("stockQuickWhMob",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад" class="stock-wh-mob"'):""}
+    ${App.sel("stockAvailability",AVAIL,f.avail,'data-stock-quick="avail" aria-label="Наличие"')}
     ${hasAny?'<button type="button" class="chip ghost" data-act="sfQuickReset">Сбросить ×</button>':""}
   </div>`;
 }
-ACT.sfQuick=k=>{
-  const f=App.ui.sf;
-  if(k==="all"){f.avail="all";f.track="";f.chan="";f.arch=false;}
-  else if(["in","low","out"].includes(k))f.avail=f.avail===k?"all":k;
-  else if(k==="ser")f.track=f.track==="ser"?"":"ser";
-  else if(k==="site")f.chan=f.chan==="site"?"":"site";
-  else if(k==="arch")f.arch=!f.arch;
-  App.ui.stockLimit=0;sfSave();App.render();
-};
 ACT.sfQuickReset=()=>{
   const keepView=App.ui.sf.view;
   App.ui.sf=Object.assign(SF0(),{view:keepView});
@@ -228,13 +210,12 @@ function stockToolbar(narrow){
   return `<div class="card stock-tools-card"><div class="stock-tools">
     <div class="stock-tools-top">${search}${stockMode("products")}</div>
     <div class="stock-tools-row">
-      ${App.sel("stockQuickWh",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад"')}
-      ${App.sel("stockQuickGroup",GROUPS,f.group,'data-stock-quick="group" aria-label="Группировка"')}
+      ${App.sel("stockQuickWh",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад"')}
+      ${stockQuickChips(false)}
       ${App.sel("stockQuickSort",SORTS,f.sort,'data-stock-quick="sort" aria-label="Сортировка"')}
       ${filterButton(true)}
-      ${(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm ghost" data-act="bulkEditMenuHint" title="Отметьте товары галочками для массового редактирования">✎ Массовая правка${App.ui.tagPick.size?` (${App.ui.tagPick.size})`:""}</button>`:""}
+      ${(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm ghost" data-act="bulkEditMenuHint" title="Отметьте товары галочками для массового редактирования">${App.ico("pencil","sm")} Массовая правка${App.ui.tagPick.size?` (${App.ui.tagPick.size})`:""}</button>`:""}
     </div>
-    ${stockQuickChips(false)}
   </div></div>`;
 }
 ACT.bulkEditMenuHint=(_,btn)=>{
@@ -268,7 +249,7 @@ ACT.sfFilters=(_,btn)=>{
   App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" novalidate>
     <div class="form stock-filter-grid">
       ${select("cat","Категория",[["","Все категории"],["__none","Без категории"],...App.catOpts(false)])}
-      ${select("wh","Склад",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh)}
+      ${select("wh","Склад",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh)}
       ${select("avail","Наличие",AVAIL)}${select("track","Учёт",[["","Любой"],["ser","Поштучный (IMEI / S/N)"],["qty","По количеству"]])}
       ${select("chan","Канал продаж",[["","Все каналы"],["site","На сайте"],["avito","На Авито"],["none","Не выставлен"]])}
       ${select("sort","Сортировка",SORTS)}${select("group","Группировка",GROUPS)}
@@ -323,7 +304,7 @@ function stockPickBarHtml(filteredTotal,pricing=false){
       ${total>n?`<button type="button" class="btn sm ghost" data-act="tagPickFiltered" id="stockPickAllFilteredBtn">Выбрать все в фильтре (${total})</button>`:""}
     </div>
     <div class="row-f wrap stock-pick-acts">
-      ${canEdit?`<button type="button" class="btn sm pri" data-act="bulkEditDlg" id="stockBulkBtn">✎ Массово изменить (${n})</button>`:""}
+      ${canEdit?`<button type="button" class="btn sm pri" data-act="bulkEditDlg" id="stockBulkBtn">${App.ico("pencil","sm")} Массово изменить (${n})</button>`:""}
       ${App.can("price")?`<button type="button" class="btn sm" data-act="bulkEditDlg" data-id="iphoriya">Сравнять с iPhoriya</button>`:""}
       ${canStock?`<button type="button" class="btn sm" data-act="catMoveDlg" id="stockMoveBtn">В категорию</button>`:""}
       <button type="button" class="btn sm" data-act="tagsFromPick">Ценники (${n})</button>
@@ -423,7 +404,7 @@ function stockProductsBody(mob){
           <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",p.memory,p.color,App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="pcr">
-          <div class="stock-price-top"><b>${money(p.price)}</b>${canQuickEdit?`<button type="button" class="btn sm ghost stock-qedit" data-act="quickPrice" data-id="${esc(p.id)}" title="Быстро изменить цену" aria-label="Быстро изменить цену">✎</button>`:""}</div>
+          <div class="stock-price-top"><b>${money(p.price)}</b>${canQuickEdit?`<button type="button" class="btn sm ghost stock-qedit" data-act="quickPrice" data-id="${esc(p.id)}" title="Быстро изменить цену" aria-label="Быстро изменить цену">${App.ico("pencil","sm")}</button>`:""}</div>
           ${qtyCell(q,p)}
           ${showCost&&num(p.cost)>0?`<small>закупка ${money(p.cost)}</small>`:""}
           ${rowPriceSubHtml(p,showCost)}
@@ -446,14 +427,14 @@ function stockProductsBody(mob){
     rows+=`<tr class="rowlink${picked?" is-picked":""}" data-act="openProduct" data-id="${esc(p.id)}">
       <td class="tagsel"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать товар" ${picked?"checked":""}></td>
       <td class="stock-name-cell">
-        <div class="stock-name-top"><b>${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
+        <div class="stock-name-top"><b title="${esc(p.name)}">${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
         ${specMeta?`<span class="sub">${esc(specMeta)}</span>`:""}
       </td>
       <td class="stock-cat-cell"><span class="pill mute" title="${esc(App.catName(p))}">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span></td>
       <td class="n stock-col-qty">${qtyCell(qty(p),p)}</td>
       ${showCost?`<td class="n stock-col-cost">${rowCostCellHtml(p)}</td>`:""}
       <td class="n stock-col-price">
-        <div class="stock-price-top"><b>${money(p.price)}</b>${canQuickEdit?`<button type="button" class="btn sm ghost stock-qedit" data-act="quickPrice" data-id="${esc(p.id)}" title="Быстро изменить цену и витрину" aria-label="Быстро изменить цену">✎</button>`:""}</div>
+        <div class="stock-price-top"><b>${money(p.price)}</b>${canQuickEdit?`<button type="button" class="btn sm ghost stock-qedit" data-act="quickPrice" data-id="${esc(p.id)}" title="Быстро изменить цену и витрину" aria-label="Быстро изменить цену">${App.ico("pencil","sm")}</button>`:""}</div>
         ${rowPriceSubHtml(p,showCost)}
       </td>
     </tr>`;
@@ -468,7 +449,7 @@ function stockProductsBody(mob){
       ?`<section class="card mlist">
           <div class="stock-mob-head">
             <label class="chk"><input type="checkbox" data-act="tagPickAll" ${allShownPicked?"checked":""}> <span>Выбрать все на экране (${shown.length})</span></label>
-            ${App.ui.tagPick.size&&(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm pri" data-act="bulkEditDlg">✎ Изменить (${App.ui.tagPick.size})</button>`:""}
+            ${App.ui.tagPick.size&&(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm pri" data-act="bulkEditDlg">${App.ico("pencil","sm")} Изменить (${App.ui.tagPick.size})</button>`:""}
           </div>
           ${rows||`<div class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки»"}</div>`}
           ${list.length>shown.length?`<div class="acts" style="justify-content:center"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}
@@ -523,7 +504,7 @@ App.syncTagPick=()=>{
     const selectedCount=$("#paSelectedCount");if(selectedCount)selectedCount.textContent=n;
     const cnt=document.getElementById("stockPickCnt");if(cnt)cnt.textContent="Выбрано: "+n;
     const tb=bar.querySelector('[data-act="tagsFromPick"]');if(tb)tb.textContent="Ценники ("+n+")";
-    const bb=document.getElementById("stockBulkBtn");if(bb)bb.textContent="✎ Массово изменить ("+n+")";
+    const bb=document.getElementById("stockBulkBtn");if(bb)bb.innerHTML=App.ico("pencil","sm")+" Массово изменить ("+n+")";
     const ab=document.getElementById("stockPickAllFilteredBtn");if(ab)ab.hidden=!(total>n);
   }
   const mg=document.getElementById("ctreeManage");if(mg)mg.innerHTML=catManage();
@@ -571,7 +552,7 @@ function stockUnitsView(mob){
       <td>${App.unitSt(x)}${x.lastRef?`<span class="sub">${esc(x.lastRef)} · ${App.dt(x.createdAt)}</span>`:""}</td>
       ${showCost?`<td class="n">${money(x.cost)}</td>`:""}
       <td class="n"><b>${money(App.unitPrice(x,p))}</b></td>
-      <td class="n">${canMove?`<button type="button" class="btn sm ghost" data-act="unitTransfer" data-id="${esc(x.id)}" title="Переместить экземпляр на другой склад">⇄ Переместить</button>`:""}</td>
+      <td class="n">${canMove?`<button type="button" class="btn sm ghost" data-act="unitTransfer" data-id="${esc(x.id)}" title="Переместить экземпляр на другой склад">${App.ico("swap","sm")} Переместить</button>`:""}</td>
     </tr>`;
   }).join("");
 
@@ -579,7 +560,7 @@ function stockUnitsView(mob){
     <div class="card stock-tools-card"><div class="stock-tools">
       <div class="stock-tools-row" style="justify-content:space-between">
         <input id="unitRegQ" type="search" placeholder="IMEI, S/N, модель" value="${esc(u.unitQ||"")}" aria-label="Поиск по IMEI или серийному номеру" style="flex:1 1 260px">
-        ${App.sel("unitRegWh",[["","Склады магазина"],...App.retailWhs().map(w=>[w.id,w.name])],whF,'aria-label="Склад экземпляров"')}
+        ${App.sel("unitRegWh",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],whF,'aria-label="Склад экземпляров"')}
         ${App.sel("unitRegCond",[["","Любое состояние"],["new","Только новые"],["used","Б/у и витрина"]],condF,'aria-label="Состояние"')}
         ${App.can("receive")?'<a class="btn pri sm" href="#receive">+ Принять по IMEI</a>':""}
         ${stockMode("units")}
@@ -997,7 +978,7 @@ ACT.bulkArchiveGo=async(_,btn)=>{
   }
 };
 
-/* ---------- Быстрое изменение цены / витрины в 1 клик (✎ в строке) ---------- */
+/* ---------- Быстрое изменение цены / витрины в 1 клик (карандаш в строке) ---------- */
 ACT.quickPrice=(id,btn)=>{
   const p=App.byId("products",id);if(!p)return;
   ensureMarketLoaded(false);
@@ -1220,7 +1201,7 @@ function renderPriceAnalysisContent(embeddedInStock){
         }).join("")||emptyState}
       </section>`
     :`<section class="card stock-table-card">
-        ${shown.length?`<div class="tbl-wrap"><table class="stock-table pa-table nostack"><thead><tr>
+        ${shown.length?`<div class="tbl-wrap table-scroll" tabindex="0" role="region" aria-label="Сравнение цен"><table class="stock-table pa-table nostack"><thead><tr>
           <th class="tagsel"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все строки" ${allPicked?"checked":""}></th>
           <th class="pa-col-name">Товар и остаток</th>
           <th class="n pa-col-cost">Наша закупка</th>
@@ -1490,7 +1471,7 @@ function qtyWhBreak(p){
 function stockRowQuickActs(p,q){
   if(!App.can("stock")||!p)return "";
   const canMove=q>0&&App.whs().length>1;
-  return `<span class="stock-qacts"><button type="button" class="btn sm ghost" data-act="quickDoc" data-id="in|${esc(p.id)}" title="Быстрый приход">+</button>${canMove?`<button type="button" class="btn sm ghost" data-act="quickDoc" data-id="transfer|${esc(p.id)}" title="Переместить между складами">⇄</button>`:""}</span>`;
+  return `<span class="stock-qacts"><button type="button" class="btn sm ghost" data-act="quickDoc" data-id="in|${esc(p.id)}" title="Быстрый приход">+</button>${canMove?`<button type="button" class="btn sm ghost" data-act="quickDoc" data-id="transfer|${esc(p.id)}" title="Переместить между складами">${App.ico("swap","sm")}</button>`:""}</span>`;
 }
 function qtyCell(q,p){
   if(p&&(p.type==="service"||p.kind==="service"||p.isService||App.catAnc(p.categoryId).some(c=>/услуг/i.test(c?.name||""))))return '<span class="pill mute stock-qty">Услуга</span>';
@@ -1514,7 +1495,7 @@ function whBody(id,{noActs=false}={}){
   return `<details class="stock-summary"><summary class="stock-summary-line"><b>Остатки</b>
       <span>${ps.length} поз.</span><span>${qn} шт.</span></summary>
       <div>В рознице <b>${money(sumP)}</b>${cost?` · В закупке <b>${money(sumC)}</b> · Маржа <b>${money(sumP-sumC)}</b>`:""}</div></details>
-    ${st&&!noActs?`<div class="row-f wrap whacts"><button class="btn pri sm" data-act="whDoc" data-id="in|${esc(id)}">+ Приход</button><button class="btn sm" data-act="whDoc" data-id="transfer|${esc(id)}">⇄ Переместить</button><button class="btn sm" data-act="whDoc" data-id="writeoff|${esc(id)}">− Списать</button><button class="btn sm" data-act="whDoc" data-id="inventory|${esc(id)}">Инвентаризация</button><button class="btn sm" data-act="printWh" data-id="${esc(id)}">Печать остатков</button></div>`:""}
+    ${st&&!noActs?`<div class="row-f wrap whacts"><button class="btn pri sm" data-act="whDoc" data-id="in|${esc(id)}">+ Приход</button><button class="btn sm" data-act="whDoc" data-id="transfer|${esc(id)}">${App.ico("swap","sm")} Переместить</button><button class="btn sm" data-act="whDoc" data-id="writeoff|${esc(id)}">− Списать</button><button class="btn sm" data-act="whDoc" data-id="inventory|${esc(id)}">Инвентаризация</button><button class="btn sm" data-act="printWh" data-id="${esc(id)}">Печать остатков</button></div>`:""}
     <input type="search" class="whQ" placeholder="Товар или IMEI на складе" autocomplete="off" data-nodirty aria-label="Поиск по складу" style="width:100%;margin:12px 0 8px">
     <div class="whlist">${ps.map(p=>{const q=App.qtyIn(p,id),units=p.trackSerial?App.unitsOf(p.id,{wh:id}):[];
       return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,category(p),...units.map(App.unitCode)].join(" ").toLowerCase())}">
@@ -1748,7 +1729,7 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     ${units.map(u=>`<tr class="rowlink" data-act="openUnit" data-id="${esc(u.id)}"><td><b>${esc(App.unitCode(u))}</b>${u.imei2?'<span class="sub">IMEI 2 '+esc(u.imei2)+"</span>":""}${u.imei&&u.serialNo?'<span class="sub">SN '+esc(u.serialNo)+"</span>":""}</td><td>${esc(u.condition||"")}<div class="chips usum">${App.usedChips(u.attrs)}</div></td>
       <td class="n">${u.batteryHealth!=null&&u.batteryHealth!==""?u.batteryHealth+"%":"—"}</td><td class="n">${money(App.unitPrice(u,p))}</td>${cost?`<td class="n">${money(u.cost)}</td>`:""}<td>${App.unitSt(u)}</td></tr>`).join("")||`<tr><td colspan="6" class="empty">Нет экземпляров. Оформите приход и отсканируйте IMEI</td></tr>`}
     </tbody></table></div></section>`:""}
-  ${id?`<section><h3 class="sub-h">Движение</h3><div class="tbl-wrap"><table><tbody>${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td>${esc(App.MOVE[m.type]||m.type)}</td><td>${esc(App.whName(m.whId))}</td><td class="n"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td>${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td></tr>`).join("")||'<tr><td class="empty">Движений нет</td></tr>'}</tbody></table></div></section>`:""}
+  ${id?`<section><h3 class="sub-h">Движение</h3><div class="tbl-wrap"><table><tbody>${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td><span class="pill ${m.type==="writeoff"?"bad":String(m.type).startsWith("transfer_")?"info":num(m.qty)>0?"ok":"mute"}">${esc(App.MOVE[m.type]||m.type)}</span></td><td>${esc(App.whName(m.whId))}</td><td class="n"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td class="tech">${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td></tr>`).join("")||'<tr><td class="empty">Движений нет</td></tr>'}</tbody></table></div></section>`:""}
   ${id&&App.prodHist?App.prodHist(p):""}
   <div class="acts">
     ${id&&App.prodDelBtn?App.prodDelBtn(p,moves):id&&App.can("del")?`<button class="btn danger" data-act="delProduct" data-id="${esc(id)}">${moves.length?(p.archived?"Вернуть из архива":"В архив"):"Удалить"}</button>`:""}
@@ -1925,7 +1906,7 @@ function warehouseMovements(id){
   const moves=App.sortDesc(S.movements.filter(m=>m.whId===id),"at").slice(0,50);
   if(!moves.length)return '<div class="card empty">В последних загруженных операциях нет движений по этому складу</div>';
   return `<section class="card stock-table-card"><div class="card-h" style="padding:10px 10px 4px"><h2>Недавние движения товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Товар</th><th>Операция</th><th>Склад</th><th class="n">Кол-во</th><th>Документ / основание</th><th>Сотрудник</th></tr></thead><tbody>
-      ${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td><b>${esc(m.productName)}</b></td><td>${esc(App.MOVE[m.type]||m.type)}</td><td>${esc(App.whName(m.whId))}</td><td class="n num"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td>${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td><td>${esc(App.nameOf(m.by))}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">Движений пока нет</td></tr>'}
+      ${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td><b>${esc(m.productName)}</b></td><td><span class="pill ${m.type==="writeoff"?"bad":String(m.type).startsWith("transfer_")?"info":num(m.qty)>0?"ok":"mute"}">${esc(App.MOVE[m.type]||m.type)}</span></td><td>${esc(App.whName(m.whId))}</td><td class="n num"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td class="tech">${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td><td>${esc(App.nameOf(m.by))}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">Движений пока нет</td></tr>'}
     </tbody></table></div></section>`;
 
 }

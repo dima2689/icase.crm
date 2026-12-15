@@ -236,7 +236,7 @@ ACT.pzSell=id=>{
     const upd=()=>{
       const {valid,got,rest}=App.splitPayment("ps_",left),el=$("#psDue");
       if(el){
-        el.textContent=!valid?"Проверьте суммы до копейки":rest===0?"✓ "+money(left):!got?money(left):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
+        el.textContent=!valid?"Проверьте суммы до копейки":rest===0?"Сумма верна · "+money(left):!got?money(left):rest>0?"не хватает "+money(rest):"внесено больше на "+money(-rest);
         el.className=!valid?"bad":rest===0?"ok":got?"bad":"";
       }
       document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("ps_"+b.dataset.id))>0));
