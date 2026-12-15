@@ -385,9 +385,8 @@ VIEWS.receive={
 /* ---------- ВКЛАДКА 1: ТЕКУЩАЯ ПРИЁМКА ---------- */
 function rcvPhotosHtml(doc){
   const photos=doc?(doc.photos||[]):[];
-  return `<div class="phgrid">${photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото приёмки"></button>`).join("")}${R.draftId
-    ?`<label class="ph add" title="Добавить фото"><input type="file" accept="image/*" capture="environment" multiple data-rcvphup="${esc(R.draftId)}" hidden><span>+ Фото</span></label>`
-    :`<label class="ph add" title="Сначала сохраните черновик"><span class="muted">+ Фото</span></label>`}</div>`;
+  if(!photos.length)return "";
+  return `<div class="phgrid rcv-ph-grid">${photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото приёмки"></button>`).join("")}</div>`;
 }
 function renderWorkTab(tq){
   const cost=App.can("cost"),price=App.can("price");
@@ -499,16 +498,20 @@ function renderWorkTab(tq){
       ${cost?`<div id="rcvDiff">${diffHtml(tc)}</div>`:""}
       ${cost?payHtml():""}
 
+      <div class="rcv-photos-section">
+        <div class="rcv-photos-label-row">
+          <span class="rcv-photos-label">Фото накладной</span>
+          ${R.draftId
+            ?`<label class="btn sm rcv-ph-add-btn" title="Прикрепить фото"><input type="file" accept="image/*" capture="environment" multiple data-rcvphup="${esc(R.draftId)}" hidden>+ Фото</label>`
+            :`<button type="button" class="btn sm" data-act="rcvDraft" title="Сохраните черновик, чтобы прикрепить фото">Сохранить черновик</button>`}
+        </div>
+        ${rcvPhotosHtml(R.draftId?App.byId("docs",R.draftId):null)}
+      </div>
       <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
       <div class="rsum-btns">
         <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
         <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
       </div>
-      <div class="rcv-photos-section">
-        <div class="rcv-photos-label">Фото накладной / товаров</div>
-        ${rcvPhotosHtml(R.draftId?App.byId("docs",R.draftId):null)}
-      </div>
-      <small class="muted">Список автоматически сохраняется в браузере. «В черновик» — чтобы продолжить приёмку с телефона или другого ПК.</small>
     </aside>
   </div>`;
 }
@@ -642,14 +645,14 @@ function renderHistoryTab(){
         const qty=(d.lines||[]).reduce((s,l)=>s+num(l.qty),0);
         const sum=(d.lines||[]).reduce((s,l)=>s+num(l.qty)*num(l.cost),0);
         return `<tr>
-          <td><b>${esc(d.num)}</b><div class="muted"><small>${esc(App.nameOf(d.by))}</small></div></td>
+          <td><b>${esc(d.num)}</b>${d.photos&&d.photos.length?` <button type="button" class="btn xs ghost rcv-ph-hist-btn" data-act="rcvPhDoc" data-id="${esc(d.id)}" title="Фото приёмки">📷 ${d.photos.length}</button>`:""}
+            <div class="muted"><small>${esc(App.nameOf(d.by))}</small></div></td>
           <td class="num">${App.dtt(d.postedAt||d.createdAt)}</td>
           <td><b>${esc(sup)}</b>${d.invoice?`<div class="muted"><small>накл. ${esc(d.invoice)}</small></div>`:""}</td>
           <td>${esc(App.whName(d.whTo))}</td>
           <td class="n num">${(d.lines||[]).length} поз. · <b>${qty}</b> шт</td>
           ${cost?`<td class="n num"><b>${money(sum)}</b></td>`:""}
           <td class="acts">
-            ${d.photos&&d.photos.length?`<button type="button" class="btn sm ghost" data-act="rcvPhDoc" data-id="${esc(d.id)}" title="Фото приёмки">Фото · ${d.photos.length}</button>`:""}
             <button type="button" class="btn sm" data-act="rcvDocTags" data-id="${esc(d.id)}">Ценники</button>
             <button type="button" class="btn sm ghost" data-act="rcvRepeatDoc" data-id="${esc(d.id)}" title="Скопировать товары в новую приёмку">Повторить</button>
             <button type="button" class="btn sm" data-act="openDoc" data-id="${esc(d.id)}">Открыть</button>
