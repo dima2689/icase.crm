@@ -101,6 +101,19 @@ def main():
                 } finally { cache.indexed = saved; }
             }""")
             assert matches == [["", False]] * 3 + [["galaxy a17", True]] * 2 + [["iphone 15 pro", False]], matches
+            advice = page.evaluate("""() => {
+                const cache=App.marketCatalog, saved=cache.indexed, checkedAt=new Date().toISOString();
+                try {
+                    const item={model:"Samsung Galaxy A17",memory:"256GB",offers:[
+                        {shop:"iPhoriya",price:8000,inStock:false,eligible:true,checkedAt},
+                        {shop:"Hi Store",price:9485.25,inStock:true,eligible:true,checkedAt}
+                    ]};
+                    cache.indexed=[{item,...App.extractPriceSpec(item)}];
+                    const m=App.matchMarketForProduct({name:"Samsung Galaxy A17 256GB",price:10490,cost:9485.31});
+                    return [App.priceReference(m)?.shop,m.advice.equalPrice,m.advice.diff,m.advice.belowCostEqual];
+                } finally { cache.indexed=saved; }
+            }""")
+            assert advice == ["Hi Store",9485.25,1004.75,True], advice
             draft = page.locator("#posTotal")
             page.locator('[data-act=tMode][data-id=all]').click()
             quick = page.locator("#plist")

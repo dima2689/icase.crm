@@ -2777,12 +2777,12 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .pa-nav button{color:#4b5c74;border-bottom:3px solid transparent;padding:0 4px}
 .pa-nav button[aria-pressed=true]{color:#164fb7;border-color:var(--pri)}
 .pa-nav button:hover,.pa-info>button:hover,.pa-compare button:hover{color:#103a8c;text-decoration:underline}
-.pa-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,310px) auto;gap:10px;margin-top:12px}
+.pa-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,320px) auto;gap:10px;align-items:center;margin-top:12px}
 #view .pa-controls :is(input,select){min-width:0;width:100%;min-height:44px;color:var(--ink);font-size:15px}
 #view .pa-controls .btn{font-size:14px;min-height:44px;white-space:normal}
 .pa-tools #paFilters{display:contents}
 #paFilters summary .ico{display:none}
-.pa-group{position:relative;display:flex;justify-content:space-between;gap:6px;align-items:center;padding:8px 13px 8px 10px;color:var(--ink);font-size:15px;line-height:1.3;min-height:44px;border:1px solid #bac9de;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+.pa-group{background:var(--surface);position:relative;display:flex;justify-content:space-between;gap:6px;align-items:center;padding:8px 13px 8px 10px;color:var(--ink);font-size:15px;line-height:1.3;min-height:44px;border:1px solid #bac9de;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
 .pa-group:focus-within{outline:2px solid var(--pri);outline-offset:1px}
 #view .pa-group select{position:absolute;inset:0;height:100%;min-width:0;padding-inline:8px 22px;border:0;background:none;opacity:0;cursor:pointer}
 .pa-group::after{content:"";width:7px;height:7px;flex:none;border:solid #405475;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg)}
@@ -2804,6 +2804,24 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .pa-fields label{display:grid;gap:5px;color:#40516a;font-size:14px;min-width:0}
 .pa-info{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;color:#506078;font-size:14px}
 .pa-info span{margin-right:auto}
+.pa-meta{display:block;margin-top:5px;line-height:1.4;color:#536580;overflow-wrap:anywhere}
+.pa-meta strong{font-weight:500;color:#8a4908}
+.pa-table th small,.pa-col-cost .muted{display:block;font-weight:400;color:#536580}
+.pa-table td:first-child{vertical-align:middle}
+.pa-wrap .pa-row-acts small{flex-basis:100%;color:#495c77}
+.pa-wrap .pa-col-act .pa-row-acts{margin-top:6px;align-items:stretch;flex-direction:column}
+.pa-col-cost .pa-sup-btn{color:#174eb8;padding:0}
+.pa-col-cost .pa-sup-btn b{font-weight:500}
+.pa-col-cost .pa-sup-btn small,.pa-col-iph small{color:#536580}
+.pa-col-cost>div,.pa-col-iph small,.pa-col-our small{margin-top:4px}
+.pa-col-our b,.pa-col-iph b{font-size:15px}
+.pa-col-act .pa-diff-row .pill{font-variant-numeric:tabular-nums;line-height:1.5}
+.pa-wrap .pa-col-act>button.btn{padding:0;border:0;box-shadow:none;background:none;color:#174eb8;font-weight:500}
+.pa-table :is(.pa-iph-price,.pa-prod-link,.pa-sup-btn){max-width:100%;overflow-wrap:anywhere}
+.pa-wrap .pa-table .pa-margin{line-height:1.45}
+.pa-wrap .pa-table td{padding-block:12px}
+.pa-wrap .pa-table .pa-col-our{background-color:#f4f8ff}
+.pa-wrap .pa-table .is-picked .pa-col-our{background-color:inherit}
 #paActions{display:contents}
 #paActions summary,.pa-breakdown summary{display:flex;align-items:center;gap:4px;list-style:none;cursor:pointer;padding-right:4px}
 .pa-extras{display:flex;gap:8px;flex-wrap:wrap;flex-basis:100%;border-top:1px solid var(--line);padding-block:12px}
@@ -2814,8 +2832,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .pa-wrap .pa-table td{font-size:14px}
 .pa-wrap .pa-table th{white-space:normal;line-height:1.35}
 .pa-wrap .pa-table .num{white-space:normal}
-.pa-wrap .pa-table .pa-col-act{min-width:190px}
-.pa-wrap .pa-table .pa-col-name{max-width:310px}
 .pa-wrap .pa-sup-btn{max-width:180px;white-space:normal;overflow-wrap:anywhere}
 .pa-wrap .pa-row-acts .btn{font-size:13px;min-height:34px}
 .pa-wrap #stockPickBar{margin:0;padding:0;box-shadow:none;background:#f1f6ff;position:static;border-radius:10px}
@@ -2845,11 +2861,9 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
   .pa-fields{grid-template-columns:minmax(0,1fr)}
 }
 
-.pa-table{table-layout:auto !important;min-width:860px}
+.pa-table{table-layout:fixed!important;width:100%;min-width:0}
 .pa-table th,.pa-table td{vertical-align:middle}
-.pa-col-name{min-width:210px}
 .pa-col-cost,.pa-col-sup,.pa-col-our,.pa-col-iph{white-space:nowrap;font-variant-numeric:tabular-nums}
-.pa-col-act{min-width:250px}
 .pa-prod-link{
   border:0;background:none;padding:0;font:inherit;color:var(--ink);text-align:left;cursor:pointer;
 }
@@ -2876,21 +2890,27 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .pa-mark{align-items:flex-start;padding-top:2px}
 .pa-mcard-title{border:0;background:none;padding:0;cursor:pointer;text-align:left;font:inherit;display:grid;gap:4px;min-height:44px}
 #view .pa-mcard-title b{font-size:16px;line-height:1.35;font-weight:600;color:var(--ink)}
+.pa-mcard-title .pa-meta{margin:0}
 .pa-mcard-title small,.pa-pair{font-size:14px;color:#475972;line-height:1.35}
-.pa-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 2px;overflow-wrap:anywhere}
-.pa-pair>div+div{border-left:1px solid var(--line);padding-left:12px}
+.pa-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 2px;padding:9px 12px;background:#f3f7fd;border-radius:9px;overflow-wrap:anywhere}
+.pa-pair>div+div{border-left:1px solid #cfd9e9;padding-left:10px}
+.pa-pair>div:first-child b{color:#174eb8}
 .pa-pair b{display:block;font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums;margin-top:3px}
 .pa-compare{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 6px;min-height:40px;font-size:14px}
 #view .pa-compare .pill{font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
 .pa-breakdown{border-top:1px solid var(--line);font-size:14px;color:#425573}
 .pa-breakdown summary{min-height:44px;justify-content:space-between}
-.pa-breakdown dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;overflow-wrap:anywhere;margin:0 0 12px}
+.pa-breakdown dl{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px;overflow-wrap:anywhere;margin:0 0 12px}
 .pa-breakdown dd{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums;margin:0}
 .pa-breakdown .pa-row-acts{margin-bottom:14px}
+.pa-breakdown .pa-sup-btn,.pa-breakdown .pa-sup-btn>*{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pa-breakdown .pa-sup-btn{color:#174eb8;padding:0}
 @media(max-width:360px){
   .pa-mcard{padding-inline:10px}
   .pa-check{padding-inline:10px}
   .pa-pair b{font-size:16px}
+  .pa-pair{padding-inline:8px;gap:6px}
+  .pa-pair>div+div{padding-left:6px}
 }
 
 /* Улучшенные карточки складов и переключатель разделов в #docs */
@@ -4719,29 +4739,19 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
 #view .stock-qedit,.chkst i{display:inline-flex;align-items:center;justify-content:center}
 #view .table-scroll{overflow:auto;max-width:100%;isolation:isolate;scrollbar-width:thin}
 #view .table-scroll:focus-visible{outline:2px solid var(--focus)}
-#view .pa-table :is(.pa-col-name,.pa-col-act,.tagsel){position:sticky;background:var(--surface);z-index:2;overflow-wrap:anywhere}
-#view .pa-table .tagsel{left:0;width:44px;min-width:44px;max-width:44px;padding-inline:8px}
-#view .pa-table .pa-col-name{left:44px;width:220px;max-width:245px;white-space:normal}
-#view .pa-table .pa-col-act{right:0;width:205px;max-width:230px;white-space:normal;box-shadow:-6px 0 12px -9px #17255466}
-#view .pa-table thead :is(.pa-col-name,.pa-col-act,.tagsel){z-index:6;background:var(--surface-2)}
-#view .pa-table .pa-col-act button{max-width:100%;white-space:normal}
 #view .table-scroll{container-type:inline-size}
-/* Fit the comparison between the two pinned edges on a small laptop. */
-@container(min-width:700px) and (max-width:1040px){
-  #view .pa-table{table-layout:fixed!important;min-width:0;width:100%}
-  #view .pa-table :is(th,td):not(.tagsel){padding-inline:4px;min-width:0;overflow-wrap:anywhere}
-  #view .pa-table .pa-col-name{width:21%}
-  #view .pa-table .pa-col-cost{width:12%}
-  #view .pa-table .pa-col-sup{width:14%}
-  #view .pa-table .pa-col-our{width:13%}
-  #view .pa-table .pa-col-iph{width:13.5%}
-  #view .pa-table .pa-col-act{width:auto}
-  #view .pa-table :is(.pa-sup-btn,.pill,.pa-prod-link){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#view .pa-table :is(th,td){min-width:0;overflow-wrap:anywhere;white-space:normal}
+#view .pa-table .tagsel{width:44px;min-width:44px;max-width:44px;padding-inline:8px}
+#view .pa-table .pa-col-cost{width:16%}
+#view .pa-table .pa-col-our{width:16%}
+#view .pa-table .pa-col-iph{width:15%}
+#view .pa-table .pa-col-act{width:21%;padding-left:18px}
+#view .pa-table :is(.pa-sup-btn,.pill,.pa-prod-link,.pa-sup-btn>*,.pa-col-act button){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@container(max-width:1040px){
+  #view .pa-table :is(th,td):not(.tagsel){padding-inline:6px}
+  #view .pa-table .pa-col-act{width:23%}
+  #view .pa-table .pa-col-our{width:17%}
   #view .pa-table .pa-sup-btn{padding-inline:0}
-  #view .pa-table .pa-sup-btn>*{max-width:100%}
-}
-@container(max-width:630px){
-  #view .pa-table :is(.pa-col-name,.tagsel){position:static}
 }
 #view .market-offers li>*{min-width:0;overflow-wrap:anywhere}
 #view .market-offer-price{flex-shrink:0}

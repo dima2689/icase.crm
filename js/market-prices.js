@@ -159,6 +159,7 @@ function indexCatalogItems(items){
 }
 
 App.invalidateMarketCatalog=function(){
+  catalogCache.error="";
   catalogCache.loaded=false;
   catalogCache.loading=false;
   catalogCache.promise=null;
@@ -225,18 +226,22 @@ function roundStep(v,step){
   return Math.max(0,Math.round(n/step)*step);
 }
 
+// Display, filters and price actions must agree on the same current offer.
+App.availableMarketOffer=o=>o&&o.inStock&&o.usable!==false&&o.isFresh!==false&&o.eligible!==false&&num(o.price)>0?o:null;
+App.priceReference=m=>App.availableMarketOffer(m?.iphoriya)||App.availableMarketOffer(m?.bestMarket);
 function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
-  const refOffer=(iphoriya&&iphoriya.inStock?iphoriya:null)||bestMarket||iphoriya;
+  const refOffer=App.priceReference({iphoriya,bestMarket});
   if(!refOffer||!(num(refOffer.price)>0))return null;
   const refShop=isIphoriyaShop(refOffer.shop)?"iPhoriya":refOffer.shop;
-  const refPrice=Math.round(num(refOffer.price));
-  const cur=Math.round(num(ourPrice));
-  const floor=Math.round(Math.max(0,num(effCost)));
+  const refPrice=App.kopeks(refOffer.price)/100;
+  const cur=App.kopeks(ourPrice)/100;
+  const floor=Math.max(0,App.kopeks(effCost))/100;
   const step=refPrice>=60000?500:200;
-  const diff=cur>0?cur-refPrice:null;
+  const diff=cur>0?App.moneyDiff(cur,refPrice):null;
   const equalPrice=refPrice;
   let lowerPrice=Math.max(step,refPrice-step);
   if(cur>0&&cur<=refPrice)lowerPrice=Math.max(step,cur-step);
+  lowerPrice=roundStep(lowerPrice,10);
   let raisePrice=refPrice+step;
   if(cur>0&&cur<refPrice-step)raisePrice=refPrice-step;
   else if(cur>0&&cur<refPrice)raisePrice=refPrice;
@@ -271,8 +276,8 @@ function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
     status,
     suggestAction,
     headline,
-    lowerPrice:roundStep(lowerPrice,10),
-    equalPrice:roundStep(equalPrice,10),
+    lowerPrice,
+    equalPrice,
     raisePrice:roundStep(raisePrice,10),
     belowCostEqual:floor>0&&equalPrice<floor,
     belowCostLower:floor>0&&lowerPrice<floor,
@@ -352,7 +357,7 @@ App.matchMarketForProduct=function(prod,opts){
 
   const chosenItem=pool[0].entry.item;
   const variantLabel=[chosenItem.model,chosenItem.memory,chosenItem.variant,chosenItem.color].filter(Boolean).join(" · ");
-  const supBest=App.offersFor?App.offersFor(prod).find(o=>num(o.price)>0):null;
+  const supBest=opts?.supplierOffers?opts.supplierOffers[0]:App.offersFor?.(prod).find(o=>num(o.price)>0);
   const effCost=num(prod.cost)>0?num(prod.cost):(supBest?num(supBest.price):0);
   const advice=buildPriceAdvice(prod.price,effCost,iphoriya,bestMarket);
 
