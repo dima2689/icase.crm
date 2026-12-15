@@ -74,8 +74,10 @@ alter table products add constraint chk_sku_not_empty
   check (sku is null or sku <> '');
 
 -- 4. Блокування stock перед продажем (захист від race condition)
--- Змінюємо create_sale() для додавання select for update
-create or replace function create_sale(
+-- Видаляємо стару версію та створюємо нову з блокуванням
+drop function if exists create_sale(uuid, uuid, jsonb, jsonb, numeric, text, numeric, text, sale_channel);
+
+create function create_sale(
   p_wh uuid, p_customer uuid, p_items jsonb, p_payments jsonb,
   p_total numeric, p_imei text default null, p_repair numeric default 0, 
   p_note text default null, p_channel sale_channel default 'store'
