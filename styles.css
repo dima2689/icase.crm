@@ -4949,99 +4949,29 @@ kbd {
   }
 }
 
-/* === UI Polish v107: доработка по разделам === */
+/* === UI Polish v107: финансовые иконки, ремонты, дерево, аналитика === */
 
-/* --- Фильтр-строки всех списков (клиенты, ремонты, финансы) --- */
-.cfilt { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
-.cfilt input[type=search] { flex:1 1 220px; min-width:0; }
-.cfilt select { flex:0 1 auto; min-width:0; }
-@media (max-width:760px) { .cfilt input[type=search], .cfilt select { flex:1 1 100%; } }
-
-/* --- Финансы: строки счетов и операций --- */
-.flist { display:flex; flex-direction:column; }
-.frow { border-radius:10px; transition:background-color .12s ease; }
-.frow:hover { background-color:#f8fafc; }
-.frow.off { opacity:.6; }
+/* --- Иконки типа счёта/операции в строках финансов (новый класс .fic) --- */
 .frow .fic {
-  display:inline-flex; align-items:center; justify-content:center;
-  width:34px; height:34px; flex:0 0 34px; border-radius:10px;
-  background:#eff6ff; color:#1d4ed8; font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;flex:0 0 34px;border-radius:10px;
+  background:var(--sage-soft);color:var(--ink);font-weight:600;
 }
-.frow .fic.out  { background:#fee2e2; color:#b91c1c; }
+.frow .fic.out      { background:#fee2e2; color:#b91c1c; }
 .frow .fic.transfer { background:#f1f5f9; color:#334155; }
-.frow .fic.drawer { background:#dcfce7; color:#15803d; }
-.frow .fic.bank  { background:#e0e7ff; color:#3730a3; }
-.frow .fic.safe  { background:#fef3c7; color:#92400e; }
-.frow .fic.d.in  { background:#dcfce7; color:#15803d; }
-.frow .fic.d.out { background:#fee2e2; color:#b91c1c; }
-.fgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:12px; align-items:start; }
-@media (max-width:900px) { .fgrid { grid-template-columns:1fr; } }
-.frow-acts { display:flex; align-items:center; gap:8px; }
-.dhead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
+.frow .fic.drawer   { background:#dcfce7; color:#15803d; }
+.frow .fic.bank     { background:#e0e7ff; color:#3730a3; }
+.frow .fic.safe     { background:#fef3c7; color:#92400e; }
+.frow .fic.d.in     { background:#dcfce7; color:#15803d; }
+.frow .fic.d.out    { background:#fee2e2; color:#b91c1c; }
 
-/* --- Кассовые плитки P&L в отчёте финансов --- */
-.pl { display:flex; justify-content:space-between; gap:8px; padding:4px 0; }
-.pl.sub { color:var(--muted); font-size:12.5px; }
-
-/* --- Клиенты: список и аватары --- */
-.crow-list { padding:6px 8px 10px; }
-.crow { border-radius:10px; padding-block:6px; transition:background-color .12s ease; }
-.crow:hover { background-color:#f8fafc; }
-.cav {
-  display:inline-flex; align-items:center; justify-content:center;
-  width:34px; height:34px; flex:0 0 34px; border-radius:999px;
-  background:#eff6ff; color:#1d4ed8; font-weight:600; font-size:12.5px;
-}
-.cav.bad { background:#fee2e2; color:#b91c1c; }
-.crow .csum { justify-items:end; }
-.crow .csum small { margin-top:2px; }
-
-/* --- Ремонты: колонки доски и строки сметы --- */
-.rboard { scrollbar-width:thin; scrollbar-color:#d1d8e3 transparent; }
-.rcol { display:flex; flex-direction:column; gap:8px; min-width:0; }
-.rcol-h {
-  display:flex; align-items:center; justify-content:space-between; gap:6px;
-  padding:6px 8px; border-radius:8px; background:#f1f5f9; border:1px solid #e2e8f0;
-  font-size:12.5px; font-weight:600; color:#334155;
-}
-.rcol-h b { font-variant-numeric:tabular-nums; background:#fff; border-radius:999px; padding:1px 8px; }
-.rcol-e { color:var(--muted); font-size:12.5px; padding:12px 4px; opacity:.8; }
-.rln {
-  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; gap:8px; align-items:center;
-  padding:5px 8px; border-radius:8px; transition:background-color .11s ease;
-}
-.rln:hover { background-color:#f8fafc; }
-.rln.off { opacity:.55; }
-.rln-k {
-  font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;
-  color:#64748b; background:#f1f5f9; border-radius:5px; padding:2px 6px; white-space:nowrap;
-}
-.rln-n { min-width:0; overflow-wrap:anywhere; font-size:13px; }
-.rln-n small { display:block; color:var(--muted); font-size:11.5px; margin-top:1px; }
-.rtot { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:8px 8px 4px; border-top:1px solid var(--line); margin-top:4px; }
-.rprofit { display:flex; justify-content:space-between; gap:8px; padding:2px 8px 6px; color:var(--muted); font-size:12.5px; }
+/* --- Ремонты: hover на строках сметы, чекмарк выполненного шага потока --- */
+.rln:hover { background:var(--sage-soft); }
 .rflow li.done::before { content:"✓ "; color:var(--ok); font-weight:700; }
 
-/* --- Склад: папки категорий, дерево, карточки --- */
-.stock-folder-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr)); gap:8px; }
-.stock-folder {
-  display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left;
-  padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; background:#fff;
-  font:inherit; cursor:pointer; min-width:0;
-  transition:border-color .13s ease, box-shadow .13s ease, transform .13s ease;
-}
-.stock-folder:hover { border-color:#93c5fd; box-shadow:0 3px 10px rgba(15,23,42,.07); transform:translateY(-1px); }
-.stock-folder span { font-weight:600; color:#0f172a; font-size:13px; overflow-wrap:anywhere; }
-.stock-folder small { color:var(--muted); font-size:12px; }
+/* --- Склад: активный узел дерева категорий --- */
 .ctree .ctl { border-radius:8px; }
 .ctree .ctn.on .ctl { background:#eff6ff; color:#1d4ed8; font-weight:600; }
-.stock-pickbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
-.pcard { transition:border-color .13s ease, box-shadow .13s ease; }
-.pcard:hover { border-color:#cbd5e1; box-shadow:0 3px 10px rgba(15,23,42,.06); }
 
-/* --- Заказы/заявки с сайта: строки --- */
-.sorow { border-radius:10px; transition:background-color .12s ease; }
-.sorow:hover { background-color:#f8fafc; }
-
-/* --- Аналитика: заголовки сегментов и бары --- */
+/* --- Аналитика: активный чип периода --- */
 .an-qper .chip.on { background-color:#eff6ff; color:#1d4ed8; border-color:#93c5fd; }
