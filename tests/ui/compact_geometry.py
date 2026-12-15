@@ -79,7 +79,9 @@ CHECK = """async ws=>{
     check('.t-grid .t-name');
     App.ACT.tMode('all');
     check('.t-results .t-product');
-    check('.t-results .t-code');
+    check('.t-results .t-stock');
+    check('.t-results .t-name');
+    check('.t-results .t-product b');
     App.toast('Чек отложен. Его можно вернуть в разделе «Чек»');
     const toast=document.querySelector('#toast').getBoundingClientRect();
     const total=[...document.querySelectorAll('.t-mobile-total,#tPay')].find(visible);
@@ -191,7 +193,10 @@ def exercise(page, ws):
             issues.append('search overflow')
         page.locator('#posQ').fill('')
         page.wait_for_selector('#plist .t-product')
-        page.wait_for_selector('.t-pages')
+        assert not page.locator('.t-pages').count()
+        initial=page.locator('#plist .t-product').count()
+        page.locator('#plist').evaluate('list=>list.scrollTop=list.scrollHeight')
+        page.wait_for_function("n=>document.querySelectorAll('#plist .t-product').length>n",arg=initial)
         if page.viewport_size['width']==390:
             page.set_viewport_size({'width':390,'height':320})
             page.evaluate("App.toast('Товар '+ 'Описание'.repeat(25))")

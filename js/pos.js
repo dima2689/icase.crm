@@ -730,7 +730,15 @@ ACT.posStep=(key,trigger)=>{
   if(trigger)$("#pos-panel-"+key)?.focus({preventScroll:true});
 };
 
-ACT.saleFor=id=>{if(!canOperatePos())return;const c=App.cust(id);ACT.posClear();P.phone=c.phone;P.name=c.name;P.discPct=num(c.discount);location.hash="pos";App.render()};
+ACT.saleFor=id=>{
+  if(!App.can("sale")||!canOperatePos())return;
+  if(inFlightSale||(App.point()&&pendingSale(App.point())))return App.toast("Сначала проверьте последнюю продажу");
+  if(!App.cust(id))return App.toast("Клиент не найден");
+  ACT.posCustPick(id);
+  App.ui.posStep=P.cart.length?"cart":"catalog";
+  App.closeModal();
+  return App.changeWorkspace("pos","pos");
+};
 
 const PAYK=()=>Object.keys(App.PAY).concat($("#pay_debt")?["debt"]:[]);
 const tenderAttrs='min="0" max="9999999999.99"';

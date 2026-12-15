@@ -2,7 +2,7 @@
 import os
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from cashier_checkout import ORIGIN, ROOT, fixture
+from cashier_checkout import ORIGIN, ROOT, serve_fixture
 from startup_assets import MOCK_DB
 
 SAMPLE = """
@@ -23,7 +23,8 @@ SAMPLE = """
 ROLES = ['owner','manager','seller','master','storekeeper']
 
 
-def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard'):
+def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard', *, root=None):
+    root=root or ROOT
     page=browser.new_page(viewport={'width':width,'height':860},has_touch=width<500,
                           is_mobile=width<500,service_workers='block')
     page.set_default_timeout(5000)
@@ -35,10 +36,10 @@ def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard
         if r.request.method!='GET' or url.netloc!=urlsplit(ORIGIN).netloc:
             return r.abort()
         if url.path=='/':
-            return r.fulfill(body=(ROOT/'index.html').read_text(),content_type='text/html; charset=utf-8')
+            return r.fulfill(body=(root/'index.html').read_text(),content_type='text/html; charset=utf-8')
         if url.path=='/js/vendor/supabase.js':
             return r.fulfill(body=mock,content_type='application/javascript')
-        return fixture(r)
+        return serve_fixture(r, root)
     page.route('**/*',route)
     page.goto(ORIGIN+route_path)
     page.wait_for_function('window.App?.posStartup===null && App.me.role')

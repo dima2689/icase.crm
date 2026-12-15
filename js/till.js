@@ -7,22 +7,23 @@ const sum=v=>Number(v).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 const key=name=>"icase_till_"+name+"_"+App.me.id;
 function read(name,fallback){try{return JSON.parse(localStorage.getItem(key(name)))??fallback}catch{return fallback}}
 function write(name,value){try{localStorage.setItem(key(name),JSON.stringify(value))}catch{App.toast("Настройка действует до перезапуска")}}
-let owner,mode,stars,folder="",scroll=0,page=0,context,previous,section="";
-const modes={all:"Список",folders:"Категории",grid:"Плитки",favorites:"Избранное"};
+// A batch must fill complete grid rows at 2, 3 and 4 columns.
+const batchSize=60,spacers=new Map();
+let owner,mode,folder="",scroll=0,visible=batchSize,feed,context,previous,section="";
+const modes={all:"Список",folders:"Категории",grid:"Плитки"};
+function resetFeed(){scroll=0;visible=batchSize;spacers.clear()}
 function initCatalog(){
   if(owner!==App.me.id){
     owner=App.me.id;
-    mode=read("mode",App.posWide()?"all":"grid");
+    mode=read("mode","all");
     if(!Object.hasOwn(modes,mode))mode="all";
-    const savedStars=read("stars",[]);
-    stars=new Set(Array.isArray(savedStars)?savedStars:[]);folder=section="";page=scroll=0;
+    folder=section="";resetFeed();
   }
 }
 const paths={
  expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",shrink:"M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5",back:"M20 12H4m7-7-7 7 7 7",
  grid:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
  folders:"M3 6h6l2 2h10v12H3zM5 3h5l2 2h7",all:"M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11",
- favorites:"M12 2l3.1 6.5 7.1 1-5.1 5 1.2 7L12 18l-6.3 3.5 1.2-7-5.1-5 7.1-1z",
  plus:"M4 12h16M12 4v16",scan:"M3 4v16M7 4v12M10 4v12M15 4v12M17 4v12M21 4v16",
  bag:"M2 9h20l-3 12H5zM6 9l4-6m8 6-4-6M10 13v4m4-4v4",
  trash:"M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7",
@@ -50,33 +51,46 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
         folders.set(full,next);continue;
       }
     }
-    if(mode!=="favorites"||stars.has("p:"+p.id))entries.push([p,false]);
+    entries.push([p,false]);
   }
   if(activeServices.length){
     if((mode==="folders"||mode==="grid")&&!folder)folders.set("Услуги","Услуги");
     else if(!folder||folder==="Услуги")for(const s of activeServices)
-      if(mode!=="favorites"||stars.has("s:"+s.id))entries.push([s,true]);
+      entries.push([s,true]);
   }
   if(mode==="all")entries.sort(([a],[b])=>App.coll(a.name,b.name));
-  const cards=[...folders].map(([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`);
-  const limit=60,count=cards.length+entries.length;
-  page=Math.min(page,Math.max(0,Math.ceil(count/limit)-1));
-  const start=page*limit;
-  const html=cards.slice(start,start+limit).concat(entries.slice(Math.max(0,start-cards.length),Math.max(0,start+limit-cards.length)).map(([p,service])=>{
-    const id=(service?"s:":"p:")+p.id,favorite=stars.has(id);
+  const cards=[...folders],count=cards.length+entries.length;
+  const renderFolder=([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
+  const renderItem=([p,service])=>{
     const units=service?[]:stockUnits(p,wh);
     const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
-    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available} шт.</span>${p.sku&&mode!=="grid"?`<span class="t-code" title="Артикул ${esc(p.sku)}">${esc(p.sku)}</span>`:""}`;
+    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available} шт.</span>`;
     return `<div class="t-item"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
-      ${badge(p.name)}<span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button>
-      ${ib("tStar","favorites",favorite?"Убрать из избранного":"В избранное",id,`aria-pressed="${favorite}"`)}</div>`;
-  }));
+      <span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button></div>`;
+  };
+  // Folders and items share one offset, including batches spanning the boundary.
+  const rows=(start,end)=>cards.slice(start,end).map(renderFolder).join("")+
+    entries.slice(Math.max(0,start-cards.length),Math.max(0,end-cards.length)).map(renderItem).join("");
+  visible=Math.min(count,Math.max(1,Math.ceil(visible/batchSize))*batchSize);
+  for(const start of spacers.keys())if(start+batchSize>=visible)spacers.delete(start);
+  const chunk=start=>{
+    const height=spacers.get(start);
+    return height?`<div class="t-chunk" style="height:${height}px"></div>`:
+      `<div class="t-chunk">${rows(start,start+batchSize)}</div>`;
+  };
+  const chunks=[];
+  for(let start=0;start<visible;start+=batchSize)chunks.push(chunk(start));
+  feed={rows,count,chunk};
   return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>ib("tMode",k,l,k,`aria-pressed="${mode===k}"`)).join("")}
     ${ib("camScan","scan","Сканировать штрихкод","posQ")}${ib("tAdd","plus","Добавить позицию")}</div>
     ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
-    <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${html.join("")||'<p class="t-empty">'+(mode==="favorites"?"Отметьте товары звёздочкой в каталоге":"Здесь пока нет товаров")+'</p>'}</div>
-    ${count>limit?`<div class="t-pages"><button data-act="tPage" data-id="-1" ${!page?"disabled":""}>Назад</button>${page+1} / ${Math.ceil(count/limit)}<button data-act="tPage" data-id="1" ${start+limit>=count?"disabled":""}>Дальше</button></div>`:""}`;
+    <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${chunks.join("")||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
+}
+function quickMethods(c){
+  if(!c.nPos||!c.wh||(!c.sh&&c.st.requireShift)||!App.can("sale"))return "";
+  return `<button type="button" class="t-quick" data-act="tQuick" data-id="exact">Наличные</button>
+    <button type="button" class="t-quick" data-act="tQuick" data-id="noncash">Карта</button>`;
 }
 function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice}){
   const closed=!sh&&st.requireShift,canOpen=!App.restoredPos&&App.can("shift");
@@ -98,8 +112,9 @@ function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice}){
       ${P.tiAmt||P.tiDev?row("tSection","Trade-in · "+sum(P.tiAmt),"trade"):""}
       ${!wh?'<p class="hint bad" role="status">Для точки нужен действующий склад кассы.</p>':""}
       ${closed?`<p class="hint" role="status">${canOpen?"Оплата после открытия смены":"Попросите ответственного открыть смену."}</p>`:""}
+      <div class="t-checkout">${quickMethods({wh,nPos,sh,st})}
       <button class="t-total" id="tPay" data-act="${closed?"tShift":"tPay"}" ${!wh||(closed?!canOpen:!nPos)?"disabled":""}>
-        <span>${closed?(canOpen?"Открыть смену":"Смена закрыта"):"К оплате"}</span><b id="posTotal">${sum(t.total)}</b>${icon("next")}</button>
+        <span>${closed?(canOpen?"Открыть смену":"Смена закрыта"):"К оплате"}</span><b id="posTotal">${sum(t.total)}</b>${icon("next")}</button></div>
     </div></section>`;
 }
 function actions(){
@@ -115,16 +130,15 @@ ACT.tExpand=()=>{
 function render(c){
   initCatalog();
   context=c;
-  const {sh,wh,point,nPos,t,history}=c;
-  if(previous!==point.id){previous=point.id;folder=section="";scroll=page=0}
+  const {wh,point,nPos,t,history}=c;
+  if(previous!==point.id){previous=point.id;folder=section="";resetFeed()}
   const screen=App.ui.posStep==="cart"||App.ui.posStep==="pay"?"cart":"catalog";
   const search=App.posSearchField().replace("Товар / код","Товар, код или IMEI");
   return `<div class="till" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
-      <header class="t-bar"><strong>Каталог</strong>
-        <button data-act="tShift" class="t-state ${sh?"is-open":""}" ${App.restoredPos||!App.can("shift")?"disabled":""}>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</button>
-        <button id="pos-step-cart" class="t-icon" data-act="posStep" data-id="cart" aria-label="Чек">${icon("bag")}${nPos?`<b>${nPos}</b>`:""}</button></header>
-      <button class="t-mobile-total" data-act="posStep" data-id="cart">Чек · ${sum(t.total)}</button>
+      <div class="t-mobile-checkout"><button id="pos-step-cart" class="t-mobile-total" data-act="posStep" data-id="cart">
+        <span>Чек${nPos?` (<b>${nPos}</b>)`:""} · ${sum(t.total)}</span>
+      </button>${quickMethods(c)}</div>
       <div class="pos-search">${search}</div>
       ${!wh?row("posWhDlg","Выбрать склад кассы","",""+(App.can("settings")?"":"disabled")):""}
       ${catalog(c)}
@@ -134,19 +148,54 @@ function render(c){
 }
 function after(){
   const list=$("#plist");if(!list)return;
+  const {rows,count,chunk}=feed;
+  const extend=()=>{
+    if(!list.isConnected||!list.clientHeight||!count)return;
+    scroll=list.scrollTop;
+    const more=visible<count&&list.scrollHeight-scroll<=list.clientHeight*2;
+    // Keep the measured space for distant batches, never detached product data.
+    // Read all bounds before changing the DOM to avoid repeated layout passes.
+    let changed=false;
+    if(visible>batchSize*3||spacers.size){
+      const viewport=list.getBoundingClientRect();
+      const batches=Array.from(list.children,el=>[el,el.getBoundingClientRect()]);
+      batches.forEach(([el,rect],i)=>{
+        const start=i*batchSize;
+        const near=rect.bottom>=viewport.top-viewport.height&&rect.top<=viewport.bottom+viewport.height;
+        if(near&&!el.childElementCount){
+          el.innerHTML=rows(start,start+batchSize);
+          el.style.height="";
+          spacers.delete(start);
+          changed=true;
+        }else if(!near&&el.childElementCount&&!el.contains(document.activeElement)){
+          spacers.set(start,rect.height);
+          el.style.height=rect.height+"px";
+          el.replaceChildren();
+        }
+      });
+    }
+    if(more){
+      list.insertAdjacentHTML("beforeend",chunk(visible));
+      visible=Math.min(count,visible+batchSize);
+    }
+    if(more||changed)requestAnimationFrame(extend);
+  };
   list.scrollTop=scroll;
-  list.onscroll=()=>{if(list.isConnected)scroll=list.scrollTop};
+  list.onscroll=extend;
+  if(visible<count||spacers.size)requestAnimationFrame(extend);
   const lines=$(".till .clist");
   lines.scrollTop=App.ui.tLineScroll||0;
   lines.onscroll=()=>{if(lines.isConnected)App.ui.tLineScroll=lines.scrollTop};
 }
 function reset(){section="";App.ui.tLineScroll=0}
-function refresh(){page=scroll=0;App.render()}
-ACT.tMode=k=>{if(k==="all"||k==="favorites"||k===mode)folder="";mode=k;write("mode",mode);refresh()};
-ACT.tStar=id=>{if(stars.has(id))stars.delete(id);else stars.add(id);write("stars",[...stars]);App.render()};
+function refresh(){resetFeed();App.render()}
+ACT.tMode=k=>{
+  if(!Object.hasOwn(modes,k))return;
+  if(k==="all"||k===mode)folder="";
+  mode=k;write("mode",mode);refresh();
+};
 ACT.tFolder=id=>{folder=id;refresh()};
 ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
-ACT.tPage=dir=>{page=Math.max(0,page+Number(dir));scroll=0;App.render()};
 ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
   if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
 ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};
@@ -248,6 +297,10 @@ ACT.tPay=()=>{
     <div class="t-methods">${[["exact","Без сдачи"],["cash","Другая сумма"],["noncash","Картой"],["sbp","СБП"],["split","Смешанная оплата"]].map(([id,label])=>
       `<button data-act="tTender" data-id="${id}">${label}</button>`).join("")}</div>
     </div>`);
+};
+ACT.tQuick=id=>{
+  if(!context.ready()||!P.cart.length||!["exact","noncash"].includes(id))return;
+  ACT.tTender(id);
 };
 ACT.tTender=id=>{
   App.closeModal();

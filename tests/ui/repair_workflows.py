@@ -476,6 +476,7 @@ def stock_flow(page,width,role):
     assert calls[0]['p_wh']=='svc' and calls[0]['p_price']==500 and 'cost' not in calls[0]
     page.evaluate("finishInstall();App.closeModal()")
     if role in ('owner','manager'):
+        page.locator('#serviceTransfer summary').click()
         page.locator('[data-act=serviceDoc][data-id=transfer]').click()
         page.wait_for_selector('#dTo')
         assert page.locator('#dFrom').input_value()=='wh'
@@ -514,6 +515,7 @@ def stock_flow(page,width,role):
         page.locator('#dQ').fill('Серийный телефон')
         assert 'Серийный телефон' not in page.locator('#dPick').inner_text()
         page.evaluate("App.closeModal();App.changeWorkspace('service','stock')")
+        page.locator('#serviceTransfer summary').click()
         page.locator('[data-act=serviceDoc][data-id=back]').click()
         assert page.locator('#dFrom').input_value()=='svc'
         assert page.locator('#dTo').input_value()=='wh'

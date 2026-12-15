@@ -767,8 +767,8 @@ async def check_till(browser, origin):
         await page.locator("[data-act=tMode][data-id=folders]").click()
         await page.locator("[data-act=tFolder]").filter(has_text="Чехлы").click()
         await page.locator("[data-act=tMode][data-id=grid]").click()
-        await page.locator("[data-act=tStar]").first.click()
-        await page.locator("[data-act=tMode][data-id=favorites]").click()
+        await expect(page.locator("#plist.t-grid [data-act=posAdd]")).to_be_visible()
+        await expect(page.locator("[data-act=tStar],[data-id=favorites]")).to_have_count(0)
         await page.locator("#plist [data-act=posAdd]").click()
         if width < 961:
             await page.locator("#pos-step-cart").click()

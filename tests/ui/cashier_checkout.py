@@ -48,12 +48,16 @@ def fixture_html():
 
 
 def fixture(route):
+    return serve_fixture(route, ROOT)
+
+
+def serve_fixture(route, root):
     url = urlsplit(route.request.url)
     if f"{url.scheme}://{url.netloc}" != ORIGIN:
         return route.abort()
     if url.path == "/":
         return route.fulfill(body=fixture_html(), content_type="text/html; charset=utf-8")
-    path = ROOT / url.path.lstrip("/")
+    path = root / url.path.lstrip("/")
     if path.suffix not in TYPES or not path.is_file():
         return route.fulfill(status=404)
     return route.fulfill(path=path, content_type=TYPES[path.suffix])

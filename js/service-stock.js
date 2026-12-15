@@ -76,7 +76,7 @@ function serviceResults(){
   const accept=p=>visible(p,wh);
   const rows=serviceQuery.trim()?App.searchProducts(serviceQuery,{wh,accept,limit:serviceLimit+1}):
     S.products.filter(accept).sort((a,b)=>App.coll(a.name,b.name));
-  if(!rows.length)return `<div class="empty">${selected?"В этой категории ничего не найдено.":serviceQuery.trim()?"Запчасть не найдена. Проверьте название или код.":availableOnly?"Нет запчастей в наличии.":"Пока нет запчастей. Оформите поступление или перемещение на этот склад в CRM."}</div>`;
+  if(!rows.length)return '<div class="parts-missing"><strong>Запчасти не найдены</strong><span>Измените запрос или сбросьте фильтры.</span></div>';
   return rows.slice(0,serviceLimit).map(p=>{
     const qty=App.qtyIn(p,wh);
     return `<button class="service-part" data-act="rdStock" data-id="${esc(p.id)}">
@@ -91,24 +91,46 @@ function serviceStock(){
   if(!wh)return '<section class="card empty">Для этой точки не настроен склад сервиса. Обратитесь к управляющему.</section>';
   const target=App.workflowPilot?.()?"inventory":"crm";
   const manage=App.can("stock")&&App.wsAllowed(target);
+  const parts=S.products.filter(p=>App.servicePart(p,wh));
+  const empty=!parts.length;
+  if(empty||!options().some(([id])=>id===selected))selected="";
+  if(empty){serviceQuery="";availableOnly=false}
+  const receive='<button type="button" class="btn pri" data-act="serviceDoc" data-id="in">'+(empty?"Принять запчасти":"Принять")+'</button>';
+  const fromShop='<button type="button" class="btn" data-act="serviceDoc" data-id="transfer">Перенести из магазина</button>';
+  const box='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v4"/></svg>';
   return `<section class="card service-stock" data-nodirty>
-    <div class="card-h"><h2>${esc(App.whName(wh))}</h2>
-      ${manage?`<button class="btn pri sm" data-act="serviceDoc" data-id="in">Приход запчастей</button>
-        <button class="btn sm" data-act="serviceDoc" data-id="transfer" aria-label="Переместить из магазина">Из магазина</button>
-        <button class="btn sm" data-act="serviceDoc" data-id="back" aria-label="Вернуть в магазин">В магазин</button>`:""}
+    <div class="parts-heading">
+      <div><span>Склад сервиса</span><h2>${esc(App.whName(wh))}</h2></div>
+      ${manage?'<button class="parts-link" data-act="partCategories">Категории</button>':""}
     </div>
-    <div class="service-find">
+    ${manage&&!empty?`<div class="parts-tools">${receive}
+      <details id="serviceTransfer"><summary class="btn">${App.ico("swap")} Переместить</summary>
+        <div>${fromShop}<button class="btn" data-act="serviceDoc" data-id="back">Вернуть в магазин</button></div>
+      </details></div>`:""}
+    <div class="service-find" ${empty?"hidden":""}>
+      <input type="search" id="serviceStockQ" autocomplete="off" value="${esc(serviceQuery)}" placeholder="Название, артикул или штрихкод" aria-label="Найти запчасть по названию, артикулу или штрихкоду">
       ${filter("serviceCategory",selected)}
-      <input type="search" id="serviceStockQ" autocomplete="off" value="${esc(serviceQuery)}" placeholder="Название или код" aria-label="Найти запчасть по названию, артикулу или штрихкоду">
-      ${manage?'<button class="btn sm" data-act="partCategories">Категории</button>':""}
-      <label class="chk"><input type="checkbox" id="serviceOnly" ${availableOnly?"checked":""}> В наличии</label>
+      <label><input type="checkbox" id="serviceOnly" ${availableOnly?"checked":""}>В наличии</label>
     </div>
-    <div id="serviceRows">${serviceResults()}</div></section>`;
+    ${empty?"":`<div class="parts-result-head"><strong id="partsCount">Запчасти · ${parts.length}</strong>
+      <button type="button" class="parts-link" data-act="serviceReset" ${selected||serviceQuery||availableOnly?"":"hidden"}>Сбросить</button></div>`}
+    <div id="serviceRows">${empty?`<div class="parts-empty">
+      ${box}<h3>На складе пока нет запчастей</h3>
+      <p>${manage?"Оформите поставку или перенесите детали со склада магазина.":"Здесь появятся детали после приёмки. За пополнением обратитесь к управляющему."}</p>
+      ${manage?receive+fromShop:""}</div>`:serviceResults()}</div></section>`;
 }
 function bindServiceStock(){
-  const q=$("#serviceStockQ");
-  if(!q)return;
-  const update=()=>{serviceLimit=60;selected=$("#serviceCategory").value;serviceQuery=q.value;availableOnly=$("#serviceOnly").checked;$("#serviceRows").innerHTML=serviceResults()};
+  const q=$("#serviceStockQ"),reset=$('[data-act="serviceReset"]');
+  if(!q||!reset)return;
+  const update=()=>{
+    serviceLimit=60;selected=$("#serviceCategory").value;serviceQuery=q.value;availableOnly=$("#serviceOnly").checked;
+    reset.hidden=!(selected||serviceQuery||availableOnly);
+    refreshParts();
+  };
+  reset.onclick=()=>{
+    q.value="";$("#serviceCategory").value="";$("#serviceOnly").checked=false;
+    update();q.focus({preventScroll:true});
+  };
   q.addEventListener("input",update);
   $("#serviceCategory").addEventListener("change",update);
   $("#serviceOnly").addEventListener("change",update);
@@ -119,7 +141,13 @@ function bindServiceStock(){
     if(p)ACT.rdStock(p.id);
   });
 }
-ACT.serviceMore=()=>{serviceLimit+=60;$("#serviceRows").innerHTML=serviceResults()};
+function refreshParts(){
+  const root=$("#serviceRows");
+  root.innerHTML=serviceResults();
+  const n=root.querySelectorAll(".service-part").length;
+  $("#partsCount").textContent="Показано · "+n+(root.querySelector('[data-act="serviceMore"]')?"+":"");
+}
+ACT.serviceMore=()=>{serviceLimit+=60;refreshParts()};
 ACT.serviceDoc=async type=>{
   const wh=App.serviceWh(),cash=App.posWarehouse();
   if(!wh||!App.can("stock")||!["in","transfer","back"].includes(type))return;

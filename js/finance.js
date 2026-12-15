@@ -54,19 +54,23 @@ App.finPnl=function(from,to){
 const TABS=[["sum","Сводка"],["ops","Операции"],["debts","Долги"],["plans","Платежи"],["report","Прибыль"],["pay","Зарплата"],["setup","Счета и статьи"]];
 VIEWS.finance={
   ownSearch:true,
-  actions:()=>`<button class="btn" data-act="printView">Печать</button><button class="btn" data-act="finOp" data-id="in">+ Приход</button><button class="btn" data-act="finOp" data-id="out">− Расход</button><button class="btn pri" data-act="finOp" data-id="transfer">Перевод</button>`,
+  actions:()=>!S.finaccounts.length?"":`<button class="btn" data-act="printView">Печать</button><button class="btn" data-act="finOp" data-id="in">+ Приход</button><button class="btn" data-act="finOp" data-id="out">− Расход</button><button class="btn pri" data-act="finOp" data-id="transfer">Перевод</button>`,
   render(){
     if(!S.finaccounts.length)return `<section class="card"><div class="empty"><p>Раздел ещё не настроен.</p><button class="btn pri" data-act="finSetup">Создать счета и статьи</button>
       <p class="muted">Появятся касса для каждой точки, расчётный счёт (сюда идёт безнал с касс), сейф и обычные статьи расходов. Всё можно поменять.</p></div></section>`;
     const t=App.ui.finTab;
+    const missing=S.points.filter(p=>!S.finaccounts.some(a=>a.kind==="drawer"&&a.pointId===p.id));
     return `<div class="tabs">${TABS.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="finTab" data-id="${k}">${l}${k==="debts"&&S.debts.some(overdue)?' <span class="dot bad"></span>':""}${k==="plans"&&duePlans().length?' <span class="dot warn"></span>':""}</button>`).join("")}</div>
+      ${missing.length&&App.can("finance")?`<div class="hint warn">Нет кассовых счетов для точек (${missing.length}). <button type="button" class="btn sm" data-act="finSetup">Добавить недостающие счета и статьи</button></div>`:""}
       <div class="fin" data-nodirty>${({sum,ops,debts,plans,report,setup,pay:()=>App.payrollView?App.payrollView():""})[t]()}</div>`;
-  },
-  after(){if(!S.finaccounts.length||S.points.some(p=>!S.finaccounts.some(a=>a.kind==="drawer"&&a.pointId===p.id)))autoSetup()}
+  }
 };
-let setupTried=false;
-async function autoSetup(){if(setupTried||!App.can("finance"))return;setupTried=true;try{await App.api.rpc("fin_setup",{});await App.reload(["finaccounts","fincats"]);App.render()}catch(e){}}
-ACT.finSetup=(_,btn)=>run(btn,async()=>{await App.api.rpc("fin_setup",{});await App.reload(["finaccounts","fincats"]);App.render()});
+ACT.finSetup=(_,btn)=>run(btn,async()=>{
+  if(!App.can("finance"))return App.toast("Нет права на настройку счетов");
+  await App.api.rpc("fin_setup",{});
+  if(await App.reload(["finaccounts","fincats"])===false)return App.toast("Счета настроены. Не удалось обновить данные, откройте раздел повторно.");
+  App.render();
+});
 ACT.finTab=k=>{App.ui.finTab=k;App.render()};
 const duePlans=(days=7)=>{const lim=ymd(Date.now()+days*864e5);return S.finplans.filter(p=>p.active&&p.nextDate<=lim).sort((a,b)=>a.nextDate.localeCompare(b.nextDate))};
 
@@ -131,7 +135,7 @@ function ops(){
 /* --- форма операции --- */
 ACT.finOp=async(kind,_,pre)=>{
   if(!App.can("finance"))return App.toast("Деньги записывает владелец или управляющий");
-  if(!S.finaccounts.length){setupTried=false;await autoSetup();if(!S.finaccounts.length)return App.toast("Нет счетов: «Финансы → Настройка»")}
+  if(!S.finaccounts.length)return App.toast("Сначала создайте счета и статьи в разделе «Финансы»");
   pre=pre||{};const k=["in","out","transfer"].includes(kind)?kind:"out";
   const list=accs(),pt=App.point(),drawer=list.find(a=>a.kind==="drawer"&&pt&&a.pointId===pt.id)||list.find(a=>a.kind==="drawer");
   const d0=pre.debt,drawerFirst=k==="transfer"||(d0&&d0.direction==="in"&&d0.kind==="customer");

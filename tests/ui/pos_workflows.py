@@ -11,10 +11,10 @@ def exercise(page, width, role):
     page.wait_for_selector('#plist .t-product')
     assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
     product = page.locator('#plist .t-product').first
-    assert product.bounding_box()['height'] <= 56
-    assert product.locator('.t-name').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)<=13')
-    assert product.locator('b').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)<=14')
-    assert page.locator('#plist [data-act=tStar]').first.bounding_box()['height'] >= 44
+    assert 44 <= product.bounding_box()['height'] <= 56
+    assert product.locator('.t-name').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=15')
+    assert product.locator('b').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=15')
+    assert page.locator('.t-filter button').evaluate_all('buttons=>buttons.length===5 && buttons.every(b=>b.offsetHeight>=44)')
     page.locator('[data-act=tMenu]').click()
     page.locator('[data-act=tSync]').click()
     page.wait_for_selector('#modal #syncCache')
@@ -172,10 +172,106 @@ def exercise(page, width, role):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
 
 
+def continuous_catalog(page, width):
+    page.evaluate("""localStorage.setItem("icase_till_mode_"+App.me.id, '"favorites"')""")
+    page.reload()
+    page.wait_for_selector('#plist')
+    assert page.locator('[data-act=tMode][data-id=all][aria-pressed=true]').count()==1
+    page.evaluate("""()=>{
+      const s=App.S;
+      s.products=Array.from({length:139},(_,i)=>({
+        ...s.products[0],id:'item'+i,name:'Кабель '+String(i).padStart(3,'0'),
+        sku:'TESTSKU-'+i,barcode:'B'+i,stock:{wh:3},price:1234
+      }));
+      s.services=[{id:'service',name:'Установка',price:340}];
+      App.render();
+    }""")
+    feed=page.locator('#plist')
+    assert not page.locator('#pos-panel-catalog :is(.t-pages,.t-bar,.t-state,.t-code,[data-act=tStar],[data-id=favorites])').count()
+    assert 'TESTSKU' not in feed.inner_text()
+    assert page.locator('#pos-panel-catalog [data-act=posStep][data-id=cart]').count()==1
+    def load_all(count):
+        start=feed.locator('button').count()
+        assert 0 < start < count
+        assert feed.evaluate('e=>e.scrollTop')==0
+        while start < count:
+            feed.evaluate('e=>e.scrollTop=e.scrollHeight')
+            page.wait_for_function("n=>document.querySelectorAll('#plist button').length>n",arg=start)
+            start=feed.locator('button').count()
+        return feed.locator('button').evaluate_all('items=>items.map(el=>el.dataset.id)')
+    products=['item'+str(i) for i in range(139)]
+    assert load_all(140)==products+['service']
+    item=feed.locator('[data-id=item133]')
+    item.scroll_into_view_if_needed()
+    offset=feed.evaluate('e=>e.scrollTop')
+    item.click()
+    page.wait_for_function("App.pos.cart[0]?.productId==='item133' && document.querySelector('#plist [data-id=item133] small').innerText.includes('2 шт.')")
+    if width<961:
+        page.locator('#pos-step-cart').click()
+        page.locator('#tBack').click()
+    assert abs(feed.evaluate('e=>e.scrollTop')-offset)<2
+    page.locator('#posQ').fill('TESTSKU-137')
+    page.wait_for_selector('#posPick [data-pick=item137]')
+    page.locator('#posQ').fill('')
+    feed.wait_for()
+    assert abs(feed.evaluate('e=>e.scrollTop')-offset)<2
+    for mode in ['folders','grid']:
+        page.locator('[data-act=tMode][data-id='+mode+']').click()
+        if mode=='folders':
+            page.locator('[data-act=tFolder]').filter(has_text='Чехлы').click()
+        assert load_all(139)==products
+    page.locator('[data-act=tMode][data-id=all]').click()
+    assert feed.evaluate("e=>!e.scrollTop && e.querySelectorAll('button').length<140")
+
+    # Walk a full-size local inventory with no network, then back to the start.
+    page.evaluate("""()=>{
+      App.S.products=Array.from({length:1730},(_,i)=>({
+        ...App.S.products[0],id:'deep'+i,name:'Кабель '+String(i).padStart(4,'0')+
+          (i%2?' очень длинное название '.repeat(3):''),barcode:'C'+i
+      }));
+      App.S.services=[];
+      App.ACT.tMode('all');
+    }""")
+    page.context.set_offline(True)
+    visited=page.evaluate("""async ()=>{
+      const seen=new Set();
+      for(let i=0;i<120;i++){
+        // The offline event can replace the view between animation frames.
+        const list=document.querySelector('#plist');
+        const ids=Array.from(list.querySelectorAll('button'),row=>row.dataset.id);
+        if(new Set(ids).size!==ids.length)throw Error('duplicate feed row');
+        for(const id of ids)seen.add(id);
+        if(seen.has('deep1729'))break;
+        list.scrollTop=list.scrollHeight;
+        await new Promise(requestAnimationFrame);
+      }
+      return [...seen]
+    }""")
+    assert visited==['deep'+str(i) for i in range(1730)],(len(visited),visited[-3:])
+    assert feed.locator('button').count()<=240
+    feed.locator('[data-id=deep1729]').click()
+    page.wait_for_function("App.pos.cart.some(i=>i.productId==='deep1729')")
+    page.wait_for_function("document.querySelector('#plist [data-id=deep1729] small')?.innerText.includes('2 шт.')")
+    if width<961:
+        page.locator('#pos-step-cart').click()
+        page.locator('#tBack').click()
+    assert feed.evaluate('e=>e.scrollHeight-e.clientHeight-e.scrollTop<3')
+    feed.evaluate('e=>e.scrollTop=0')
+    feed.locator('[data-id=deep0]').wait_for()
+    assert feed.locator('button').first.get_attribute('data-id')=='deep0'
+    assert feed.locator('button').count()<=240
+    page.context.set_offline(False)
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (390,1440):
+            page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
+            continuous_catalog(page,width)
+            print(width,'continuous catalog OK',flush=True)
+            page.close()
         for width in (390,1440,320,810):
             for role in ('owner','seller'):
                 page=setup(browser,width,role,errors,'/?ws=pos&openShift#pos')

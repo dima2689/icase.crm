@@ -103,8 +103,8 @@ function home(){
   for(const r of rows)counts[r.status]=(counts[r.status]||0)+1;
   const open=group("active",rows).length,totals=metrics(rows),finished=group("completed",rows);
   for(const r of finished)if(r.masterId)staff.set(r.masterId,(staff.get(r.masterId)||0)+1);
-  const shortcuts=[["newRepair","rdPlus","Приём"],...(App.wsAllowed("pos")?[["wsGo","cart","Касса","pos"]]:[]),
-    ...(App.navAllowed("stock")?[["rdGo","rdTools","Запчасти","stock"]]:[]),App.can("reports")&&App.wsAllowed("crm")?["rdReports","file","Отчёты"]:["rdSearch","rdFind","Поиск"]];
+  const shortcuts=[...(App.wsAllowed("pos")?[["wsGo","cart","Касса","pos"]]:[]),
+    ...(App.navAllowed("stock")?[["rdGo","rdTools","Запчасти","stock"]]:[]),...(App.can("reports")&&App.wsAllowed("crm")?[["rdReports","file","Отчёты"]]:[])];
   let offset=0;
   const stops=App.ACTIVE.map(k=>{const start=offset;offset+=(counts[k]||0)*100/(open||1);return colors[k]+" "+start+"% "+offset+"%"}).join(",");
   const groupBtn=(key,label,cls="")=>button("rdGroup",key,label,cls);
@@ -120,17 +120,19 @@ function home(){
       </section>
       ${groupBtn("active",`<span>В работе ${arrow}</span><div class="rd-ring" style="background:conic-gradient(${open?stops:"#e6ecf6"})"><span><b>${open}</b>${App.plural(open,"заказ","заказа","заказов")}</span></div>
         <small><span>Диагностика ${counts.diag||0}</span><span>Ремонт ${counts.work||0}</span></small>`,"rd-card rd-open")}
-      <div class="rd-side">${count("today","Заявки сегодня")}${count("ready","Готовы к выдаче")}</div>
+      <div class="rd-side">${finance?count("today","Заявки сегодня"):count("new","Принятые")}${count("ready","Готовы к выдаче")}</div>
     </div>
     <div class="rd-fast">${[["late","Просрочены"],["parts","Ждут запчасть"],["approve","Согласование"],["stored","Не забирают"]].map(([k,l])=>groupBtn(k,`${l} <b>${group(k,rows).length}</b>`,"rd-chip rd-"+k)).join("")}</div>
     <div class="rd-panels">
-      <section class="rd-card">${title("Заказы по статусам","repView","list","Все заказы")}
-        ${statuses.map(k=>groupBtn(k,`<span>${App.RS[k].label}</span><i><i style="width:${(counts[k]||0)*100/Math.max(1,...Object.values(counts))}%;background:${colors[k]}"></i></i><b>${counts[k]||0}</b>`,"rd-bar")).join("")}
+      <section class="rd-card"><header><h3>Заказы по статусам</h3></header>
+        ${statuses.map(k=>{
+          const line=`<span>${App.RS[k].label}</span><i><i style="width:${(counts[k]||0)*100/Math.max(1,...Object.values(counts))}%;background:${colors[k]}"></i></i><b>${counts[k]||0}</b>`;
+          return ["ready","parts","approve"].includes(k)||(!finance&&k==="new")?`<div class="rd-bar">${line}</div>`:groupBtn(k,line,"rd-bar");
+        }).join("")}
       </section>
-      ${finance?`<section class="rd-card">${title("Финансы","rdGroup","net","За месяц")}
+      ${finance?`<section class="rd-card"><header><h3>Финансы за месяц</h3></header>
         <div class="rd-fin">${[["payments","Приход",totals.received],["refunds","Возвраты",totals.refunded],["net","Итого",totals.received-totals.refunded]].map(([k,l,v])=>groupBtn(k,`<span>${l}</span><b>${concealed?"•••• ₽":money(v/100)}</b>`)).join("")}</div>
         <div class="rd-trend">${graph(totals.days,"monthly")}</div><small>Поступления за вычетом возвратов · 14 дней</small>
-        ${button("rdMask","",ico("eye")+(concealed?" Показать суммы":" Скрыть суммы"),"rd-reveal")}
       </section>`:""}
       <section class="rd-card">${title("Последние заказы","rdGroup","recent","Все")}
         ${rows.slice(0,5).map(r=>row(r)).join("")||'<p class="rd-muted">Пока нет заказов</p>'}

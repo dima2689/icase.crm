@@ -9,7 +9,7 @@ TITLES.pricing="Анализ цен";
 Object.assign(App.ui,{
   stockQ:"",stockWh:"",docWh:"",docsTab:"balance",
   unitQ:"",unitWh:"",unitSt:"in_stock",unitCond:"",
-  paQ:"",paCat:"",paFilter:"comparable",paStock:"all",paSort:"diff_desc",paRefreshing:false,
+  paQ:"",paCat:"",paFilter:"comparable",paStock:"all",paSort:"diff_desc",paLimit:250,paRefreshing:false,
   bulkTab:"price"
 });
 
@@ -154,6 +154,9 @@ function stockMode(view){
     ["units","IMEI"+(uCnt?" · "+uCnt:"")],
   ];
   if(App.can("cost"))modes.push(["pricing","Анализ цен"]);
+  if(view==="pricing")return `<nav class="pa-nav stock-mode" aria-label="Раздел товаров">
+    ${modes.map(([id,label])=>`<button type="button" data-act="sfMode" data-id="${id}" aria-label="${label}" aria-pressed="${id===view}">${id==="units"?"IMEI":id==="pricing"?"Цены":label}</button>`).join("")}
+  </nav>`;
   return `<div class="seg stock-mode" role="group" aria-label="Отображение каталога">${modes.map(([id,label])=>`<button type="button" class="${view===id?"on":""}" data-act="sfMode" data-id="${id}" aria-pressed="${view===id}">${label}</button>`).join("")}</div>`;
 }
 function stockPath(count){
@@ -306,15 +309,16 @@ ACT.sfFilterReset=()=>{
 };
 
 /* ---------- Плавающая панель массовых действий ---------- */
-function stockPickBarHtml(filteredTotal){
+function stockPickBarHtml(filteredTotal,pricing=false){
   const n=App.ui.tagPick.size;
   const canEdit=App.can("stock")||App.can("price");
   const canStock=App.can("stock");
   const total=filteredTotal||(App.ui.stockFilteredIds||[]).length||0;
   const archMode=Boolean(App.ui.sf?.arch);
   return `<div class="stock-pickbar" id="stockPickBar"${n?"":" hidden"}>
+    ${pricing?`<details id="paSelection"><summary>Выбрано · <b id="paSelectedCount">${n}</b> · Действия</summary>`:""}
     <div class="stock-pick-left">
-      <b class="stock-pick-cnt" id="stockPickCnt">Выбрано: ${n}</b>
+      ${pricing?"":`<b class="stock-pick-cnt" id="stockPickCnt">Выбрано: ${n}</b>`}
       ${total>n?`<button type="button" class="btn sm ghost" data-act="tagPickFiltered" id="stockPickAllFilteredBtn">Выбрать все в фильтре (${total})</button>`:""}
     </div>
     <div class="row-f wrap stock-pick-acts">
@@ -325,6 +329,7 @@ function stockPickBarHtml(filteredTotal){
       ${canStock?`<button type="button" class="btn sm ghost ${archMode?"":"danger"}" data-act="bulkArchiveGo">${archMode?"Из архива":"В архив"}</button>`:""}
       <button type="button" class="btn sm ghost" data-act="tagPickClear">Снять выбор</button>
     </div>
+    ${pricing?"</details>":""}
   </div>`;
 }
 ACT.tagPickFiltered=()=>{
@@ -506,7 +511,7 @@ App.syncTagPick=()=>{
   document.querySelectorAll('#view [data-act="tagPick"]').forEach(cb=>{
     const on=s.has(cb.dataset.id);
     cb.checked=on;
-    cb.closest("tr.rowlink,.pcard.rowlink,.pa-mcard")?.classList.toggle("is-picked",on);
+    cb.closest("tr.rowlink,.pa-table tr,.pcard.rowlink,.pa-mcard")?.classList.toggle("is-picked",on);
   });
   const allCb=$('#view [data-act="tagPickAll"]');
   if(allCb)allCb.checked=ids.length>0&&ids.every(i=>s.has(i));
@@ -514,6 +519,7 @@ App.syncTagPick=()=>{
   const bar=document.getElementById("stockPickBar");
   if(bar){
     bar.hidden=!n;
+    const selectedCount=$("#paSelectedCount");if(selectedCount)selectedCount.textContent=n;
     const cnt=document.getElementById("stockPickCnt");if(cnt)cnt.textContent="Выбрано: "+n;
     const tb=bar.querySelector('[data-act="tagsFromPick"]');if(tb)tb.textContent="Ценники ("+n+")";
     const bb=document.getElementById("stockBulkBtn");if(bb)bb.textContent="✎ Массово изменить ("+n+")";
@@ -1098,40 +1104,37 @@ function buildPriceAnalysisRows(){
   });
 }
 
+const higherPrice=r=>r.diffIph!=null&&r.diffIph>500;
+const priceGroups=[
+  ["comparable","Сравнимые",r=>r.hasComparable],
+  ["iphoriya","Есть у iPhoriya",r=>r.iph&&num(r.iph.price)>0],
+  ["higher","Дороже iPhoriya",higherPrice],
+  ["lower","Дешевле iPhoriya",r=>r.diffIph!=null&&r.diffIph<-500],
+  ["supplier","С прайсом поставщика",r=>r.bestSup],
+  ["low_margin","Наценка ниже 5%",r=>r.margin!=null&&(r.margin<0||r.marginPct<5)],
+  ["all","Весь каталог",()=>true]
+];
+function priceResults(){
+  const u=App.ui,words=u.paQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows=buildPriceAnalysisRows().filter(r=>{
+    if(u.paCat&&!App.inCat(r.p,u.paCat))return false;
+    if(u.paStock==="in"&&r.qty<=0||u.paStock==="out"&&r.qty>0)return false;
+    if(!words.length)return true;
+    const hay=[r.p.name,r.p.model,r.p.memory,r.p.color,r.p.sku,r.p.barcode,App.catName(r.p),r.supName].filter(Boolean).join(" ").toLowerCase();
+    return words.every(w=>hay.includes(w));
+  });
+  const groups=priceGroups.map(([id,label,test])=>({id,label,items:rows.filter(test)}));
+  const list=(groups.find(g=>g.id===u.paFilter)||groups[0]).items;
+  return {groups,list,overpriced:list.filter(higherPrice)};
+}
+
 function renderPriceAnalysisContent(embeddedInStock){
   ensureMarketLoaded(false);
   const u=App.ui,mob=isNarrow();
   const canPrice=App.can("price"),canRefresh=App.can("reports");
   const mktCat=App.marketCatalog||{};
-  const allRows=buildPriceAnalysisRows();
-
-  // KPI по всему активному каталогу
-  const withIph=allRows.filter(r=>r.iph&&num(r.iph.price)>0);
-  const withSup=allRows.filter(r=>r.bestSup);
-  const higherIph=withIph.filter(r=>r.diffIph!=null&&r.diffIph>500);
-  const lowerIph=withIph.filter(r=>r.diffIph!=null&&r.diffIph<-500);
-  const lowMargin=allRows.filter(r=>r.hasComparable&&r.margin!=null&&(r.margin<0||(r.marginPct!=null&&r.marginPct<5)));
-
-  // Фильтрация
-  const q=(u.paQ||"").trim().toLowerCase(),words=q?q.split(/\s+/):[];
-  let list=allRows.filter(r=>{
-    if(u.paCat&&!App.inCat(r.p,u.paCat))return false;
-    if(u.paStock==="in"&&r.qty<=0)return false;
-    if(u.paStock==="out"&&r.qty>0)return false;
-    if(u.paFilter==="comparable"&&!r.hasComparable)return false;
-    if(u.paFilter==="iphoriya"&&!(r.iph&&num(r.iph.price)>0))return false;
-    if(u.paFilter==="higher"&&!(r.diffIph!=null&&r.diffIph>500))return false;
-    if(u.paFilter==="lower"&&!(r.diffIph!=null&&r.diffIph<-500))return false;
-    if(u.paFilter==="supplier"&&!r.bestSup)return false;
-    if(u.paFilter==="low_margin"&&!(r.margin!=null&&(r.margin<0||(r.marginPct!=null&&r.marginPct<5))))return false;
-    if(words.length){
-      const hay=[r.p.name,r.p.model,r.p.memory,r.p.color,r.p.sku,r.p.barcode,App.catName(r.p),r.supName].filter(Boolean).join(" ").toLowerCase();
-      if(!words.every(w=>hay.includes(w)))return false;
-    }
-    return true;
-  });
-
-  // Если фильтр "comparable" пуст (например, цены ещё не собраны и прайсов нет), мягко показываем подсказку
+  const {groups,list,overpriced}=priceResults();
+  const group=groups.find(g=>g.id===u.paFilter)||groups[0];
   list.sort((a,b)=>{
     if(u.paSort==="diff_desc")return (b.diffIph??b.diffRef??-1e9)-(a.diffIph??a.diffRef??-1e9)||App.coll(a.p.name,b.p.name);
     if(u.paSort==="diff_asc")return (a.diffIph??a.diffRef??1e9)-(b.diffIph??b.diffRef??1e9)||App.coll(a.p.name,b.p.name);
@@ -1141,45 +1144,33 @@ function renderPriceAnalysisContent(embeddedInStock){
     return App.coll(a.p.name,b.p.name);
   });
 
-  const shown=list.slice(0,250);
+  const shown=list.slice(0,u.paLimit);
   App.ui.stockShown=shown.map(r=>r.p.id);
   App.ui.stockFilteredIds=list.map(r=>r.p.id);
   const allPicked=shown.length>0&&shown.every(r=>App.ui.tagPick.has(r.p.id));
 
-  const filterChips=[
-    ["comparable","Сравнимые",allRows.filter(r=>r.hasComparable).length],
-    ["iphoriya","Есть у iPhoriya",withIph.length],
-    ["higher","Мы дороже iPhoriya",higherIph.length],
-    ["lower","Мы дешевле iPhoriya",lowerIph.length],
-    ["supplier","Есть прайс поставщика",withSup.length],
-    ["low_margin","Низкая маржа / минус",lowMargin.length],
-    ["all","Весь каталог",allRows.length]
-  ];
-
-  const kpis=`<div class="tiles pa-kpis">
-    <div class="tile"><span>Сопоставлено с iPhoriya</span><b class="num">${withIph.length}</b><small>${mktCat.loading?"Загружаем срез конкурентов…":mktCat.sourceAt?`Срез: ${App.dtt(mktCat.sourceAt)}`:"Срез ещё не собран"}</small></div>
-    <div class="tile"><span>Мы дороже iPhoriya</span><b class="num ${higherIph.length?"warn-txt":""}">${higherIph.length} поз.</b><small>${higherIph.length?"Рекомендуется опустить или сравнять":"Завышенных позиций нет"}</small></div>
-    <div class="tile"><span>Мы дешевле iPhoriya</span><b class="num ${lowerIph.length?"ok-txt":""}">${lowerIph.length} поз.</b><small>${lowerIph.length?"Есть запас поднять розницу":"Все цены в рынке"}</small></div>
-    <div class="tile"><span>Прайсы поставщиков</span><b class="num">${withSup.length} поз.</b><small>${lowMargin.length?`Низкая маржа (<5%): ${lowMargin.length} поз.`:"Убыточных позиций нет"}</small></div>
-  </div>`;
+  const filtered=u.paQ.trim()||u.paCat||u.paStock!=="all";
+  const activeFilters=Number(!!u.paCat)+Number(u.paStock!=="all")+Number(u.paSort!=="diff_desc");
+  const status=mktCat.loading||u.paRefreshing?"Загружаем цены…":mktCat.error?"Не удалось обновить цены":
+    mktCat.sourceAt?`Цены на ${App.dtt(mktCat.sourceAt)}${mktCat.failedSources?" · не все источники":""}`:"Нет данных конкурентов";
 
   const renderQuickBtns=r=>{
     if(!canPrice)return "";
     const adv=r.advice;
-    if(!adv)return `<button type="button" class="btn sm ghost" data-act="quickPrice" data-id="${esc(r.p.id)}" title="Изменить цену">✎ Цена</button>`;
-    return `<div class="pa-row-acts">
-      <button type="button" class="btn sm ${adv.suggestAction==="lower"?"pri":""}" data-act="paQuickSet" data-id="${esc(r.p.id)}|${adv.lowerPrice}" title="Опустить до ${money(adv.lowerPrice)}">↓ ${money(adv.lowerPrice)}</button>
-      <button type="button" class="btn sm ${adv.suggestAction==="equal"?"pri":""}" data-act="paQuickSet" data-id="${esc(r.p.id)}|${adv.equalPrice}" title="Сравнять с ${esc(adv.refShop)}: ${money(adv.equalPrice)}">= Сравнять</button>
-      <button type="button" class="btn sm ${adv.suggestAction==="raise"?"pri":""}" data-act="paQuickSet" data-id="${esc(r.p.id)}|${adv.raisePrice}" title="Поднять до ${money(adv.raisePrice)}">↑ ${money(adv.raisePrice)}</button>
-      <button type="button" class="btn sm ghost" data-act="quickPrice" data-id="${esc(r.p.id)}" title="Указать свою цену" aria-label="Указать свою цену">✎</button>
+    if(!adv)return mob?"":`<button type="button" class="btn sm" data-act="quickPrice" data-id="${esc(r.p.id)}">Изменить цену</button>`;
+    const options=`<div class="pa-row-acts">
+      ${[["lower","Снизить",adv.lowerPrice],["equal","Сравнять",adv.equalPrice],["raise","Поднять",adv.raisePrice]].map(([key,label,price])=>
+        `<button type="button" class="btn sm ${adv.suggestAction===key?"pri":""}" data-act="paQuickSet" data-id="${esc(r.p.id)}|${price}" title="${label} · ${esc(adv.refShop)}">${label} · ${money(price)}</button>`).join("")}
+      ${mob?"":`<button type="button" class="btn sm ghost" data-act="quickPrice" data-id="${esc(r.p.id)}">Своя цена</button>`}
     </div>`;
+    return mob?options:`<details class="pa-suggestions"><summary>Изменить цену</summary>${options}</details>`;
   };
 
   const renderDiffBadge=r=>{
     if(r.diffIph!=null){
       if(Math.abs(r.diffIph)<=500)return `<span class="pill ok">В рынке (${r.diffIph===0?"0 ₽":(r.diffIph>0?"+":"")+money(r.diffIph)})</span>`;
-      if(r.diffIph>0)return `<span class="pill warn">Дороже на +${money(r.diffIph)}</span>`;
-      return `<span class="pill info">Дешевле на ${money(r.diffIph)}</span>`;
+      if(r.diffIph>0)return `<span class="pill warn">Дороже на ${money(r.diffIph)}</span>`;
+      return `<span class="pill info">Дешевле на ${money(-r.diffIph)}</span>`;
     }
     if(r.diffRef!=null){
       const sh=r.bestMarket?.shop||"рынка";
@@ -1188,38 +1179,43 @@ function renderPriceAnalysisContent(embeddedInStock){
     return '<span class="muted">нет у конкурентов</span>';
   };
 
-  const emptyState=`<div class="empty pa-empty">
-    <b>${mktCat.loading?"Загружаем цены конкурентов…":!mktCat.sourceAt&&!S.sprices.length?"Цены конкурентов и прайсы поставщиков ещё не загружены":"По выбранному фильтру товаров не найдено"}</b>
-    <p class="muted">${!mktCat.sourceAt?"Нажмите «Обновить цены конкурентов», чтобы собрать свежий прайс iPhoriya и других магазинов, или переключите фильтр на «Весь каталог».":"Попробуйте сбросить поиск или выбрать вкладку «Весь каталог»."}</p>
-    <div class="row-f wrap" style="justify-content:center;margin-top:8px">
-      ${canRefresh&&!mktCat.sourceAt?`<button type="button" class="btn pri" data-act="paRefreshMarket" ${u.paRefreshing?"disabled":""}>${u.paRefreshing?"Собираем цены…":"Обновить цены конкурентов"}</button>`:""}
-      ${u.paFilter!=="all"?'<button type="button" class="btn" data-act="paFilter" data-id="all">Показать весь каталог</button>':""}
-      ${App.can("stock")?'<button type="button" class="btn" data-act="spImport">Загрузить прайс поставщика</button>':""}
-    </div>
+  const emptyState=`<div class="pa-empty" role="status">
+    <b>${mktCat.loading?"Загружаем цены…":filtered?"Ничего не найдено":u.paFilter==="all"?"В каталоге пока нет товаров":"Нет товаров для сравнения"}</b>
+    ${!mktCat.loading&&(filtered||u.paFilter!=="all")?'<button type="button" class="btn" data-act="paReset">Показать весь каталог</button>':""}
   </div>`;
 
   const bodyHtml=mob
-    ?`<section class="card mlist">
-        ${shown.length?`<div class="stock-mob-head"><label class="chk"><input type="checkbox" data-act="tagPickAll" ${allPicked?"checked":""}> <span>Выбрать все (${shown.length})</span></label></div>`:""}
+    ?`<section class="pa-results">
+        ${shown.length?`<label class="pa-check"><input type="checkbox" data-act="tagPickAll" ${allPicked?"checked":""}>Выбрать показанные (${shown.length})</label>`:""}
         ${shown.map(r=>{
-          const picked=App.ui.tagPick.has(r.p.id);
-          return `<div class="pa-mcard${picked?" is-picked":""}">
+          const id=esc(r.p.id),picked=App.ui.tagPick.has(r.p.id);
+          const ref=r.iph||r.bestMarket;
+          return `<article class="pa-mcard${picked?" is-picked":""}">
             <div class="pa-mcard-top">
-              <input type="checkbox" data-act="tagPick" data-id="${esc(r.p.id)}" aria-label="Выбрать товар" ${picked?"checked":""}>
-              <button type="button" class="pa-mcard-title" data-act="openProduct" data-id="${esc(r.p.id)}">
+              <label class="pa-mark"><input type="checkbox" data-act="tagPick" data-id="${id}" aria-label="Выбрать ${esc(r.p.name)}" ${picked?"checked":""}></label>
+              <button type="button" class="pa-mcard-title" data-act="openProduct" data-id="${id}">
                 <b>${esc(r.p.name)}</b>
-                <small>${esc(App.cat(r.p.categoryId)?.name||"Без категории")} · остаток ${r.qty} шт.</small>
+                <small>${esc(App.cat(r.p.categoryId)?.name||"Без категории")} · ${r.qty} шт.${r.mkt&&!r.mkt.exactColor?" · другой цвет":""}</small>
               </button>
-              ${renderDiffBadge(r)}
             </div>
-            <div class="pa-mcard-grid">
-              <div><span>Наша закупка</span><b class="num">${r.cost>0?money(r.cost):"—"}</b></div>
-              <div><span>Поставщик</span><b class="num">${r.bestSup?money(r.bestSup.price):"—"}</b>${r.supName?`<small>${esc(r.supName)}</small>`:""}</div>
-              <div><span>Наша цена</span><b class="num">${money(r.price)}</b>${r.margin!=null?`<small class="${r.margin<0?"bad":"ok"}">маржа ${r.margin>=0?"+":""}${money(r.margin)}</small>`:""}</div>
-              <div><span>iPhoriya</span><b class="num">${r.iph?money(r.iph.price):"—"}</b>${r.bestOther?`<small>мин. ${money(r.bestOther.price)}</small>`:""}</div>
+            <div class="pa-pair">
+              <div>Наша цена<b>${money(r.price)}</b></div>
+              <div>${!r.iph&&ref?esc(ref.shop):"iPhoriya"}<b>${ref?money(ref.price):"—"}</b>${ref&&ref.inStock===false?"Нет в наличии":""}</div>
             </div>
-            ${renderQuickBtns(r)}
-          </div>`;
+            <div class="pa-compare">${renderDiffBadge(r)}
+              ${canPrice?`<button type="button" data-act="quickPrice" data-id="${id}">Изменить цену</button>`:""}
+            </div>
+            <details class="pa-breakdown">
+              <summary>Закупка и маржа${canPrice&&r.advice?" · Варианты цены":""}</summary>
+              <dl>
+                <dt>Закупка</dt><dd>${r.cost>0?money(r.cost):"—"}</dd>
+                <dt>${esc(r.supName||"Поставщик")}</dt><dd>${r.bestSup?`<button data-act="spOpen" data-id="${esc(r.bestSup.id)}">${money(r.bestSup.price)}</button>`:"Нет прайса"}</dd>
+                <dt>Маржа</dt><dd>${r.margin!=null?money(r.margin):"—"}</dd>
+                ${r.bestOther?`<dt>${esc(r.bestOther.shop)}</dt><dd>${money(r.bestOther.price)}</dd>`:""}
+              </dl>
+              ${renderQuickBtns(r)}
+            </details>
+          </article>`;
         }).join("")||emptyState}
       </section>`
     :`<section class="card stock-table-card">
@@ -1282,62 +1278,79 @@ function renderPriceAnalysisContent(embeddedInStock){
 
   return `
     <div class="pa-wrap" data-nodirty data-stock-count="${list.length}">
-      ${kpis}
-      <div class="card stock-tools-card">
-        <div class="stock-tools">
-          <div class="stock-tools-top">
-            <input id="paSearchQ" type="search" placeholder="Модель, память, артикул" value="${esc(u.paQ||"")}" aria-label="Поиск в анализе цен">
-            ${embeddedInStock?stockMode("pricing"):""}
-          </div>
-          <div class="stock-tools-row">
-            ${App.sel("paCatSel",[["","Все категории"],...App.catOpts(false)],u.paCat,'aria-label="Категория"')}
-            ${App.sel("paStockSel",[["all","Любой остаток"],["in","В наличии у нас"],["out","Нет у нас (0 шт.)"]],u.paStock,'aria-label="Наличие у нас"')}
-            ${App.sel("paSortSel",[
-              ["diff_desc","Дороже iPhoriya"],
-              ["diff_asc","Дешевле iPhoriya"],
-              ["margin_asc","Низкая маржа"],
-              ["qty_desc","По остатку ↓"],
-              ["price_desc","По цене ↓"],
-              ["name","По названию"]
-            ],u.paSort,'aria-label="Сортировка анализа цен"')}
-            ${canPrice&&withIph.length?`<button type="button" class="btn sm" data-act="paSelectOverpriced">Выбрать где мы дороже (${higherIph.length})</button>`:""}
-            ${canRefresh?`<button type="button" class="btn sm" data-act="paRefreshMarket" ${u.paRefreshing?"disabled":""}>${u.paRefreshing?"Собираем…":"↻ Обновить iPhoriya"}</button>`:""}
-          </div>
-          <div class="stock-qchips">
-            ${filterChips.map(([k,lbl,n])=>`<button type="button" class="chip ${u.paFilter===k?"on":""}" data-act="paFilter" data-id="${k}">${lbl} <b>${n}</b></button>`).join("")}
-          </div>
+      <section class="pa-controls">
+        ${embeddedInStock?stockMode("pricing"):""}
+        <div class="pa-tools">
+          <input type="search" id="paSearchQ" placeholder="Модель, память или артикул" value="${esc(u.paQ)}" aria-label="Поиск в анализе цен">
+          <label class="pa-group">
+            <span aria-hidden="true">${group.label} · ${list.length}</span>
+            ${App.sel("paGroup",groups.map(g=>[g.id,g.label+" · "+g.items.length]),group.id,'aria-label="Группа сравнения"')}
+          </label>
+          <details id="paFilters">
+            <summary class="btn">Фильтры${activeFilters?" · "+activeFilters:""}</summary>
+            <div class="pa-fields">
+              <label>Категория${App.sel("paCatSel",[["","Все категории"],...App.catOpts(false)],u.paCat)}</label>
+              <label>Остаток${App.sel("paStockSel",[["all","Любой"],["in","В наличии"],["out","Нет в наличии"]],u.paStock)}</label>
+              <label>Сортировка${App.sel("paSortSel",[
+                ["diff_desc","Сначала дороже рынка"],["diff_asc","Сначала дешевле рынка"],
+                ["margin_asc","Сначала низкая маржа"],["qty_desc","По убыванию остатка"],
+                ["price_desc","По убыванию цены"],["name","По названию"]],u.paSort)}</label>
+              ${shown.length||mktCat.loading||(!filtered&&u.paFilter==="all")?'<button type="button" class="btn" data-act="paReset">Сбросить всё</button>':""}
+            </div>
+          </details>
         </div>
-      </div>
+        <div class="pa-info">
+          <span role="status">${esc(status)}</span>
+          ${canRefresh?`<button type="button" data-act="paRefreshMarket" ${u.paRefreshing?"disabled":""}>Обновить</button>`:""}
+          <details id="paActions"><summary>Ещё</summary>
+            <div class="pa-extras">
+              ${canPrice&&overpriced.length?`<button class="btn" data-act="paSelectOverpriced">Выбрать дороже iPhoriya (${overpriced.length})</button>`:""}
+              ${App.can("stock")?'<button class="btn" data-act="spImport">Загрузить прайс поставщика</button>':""}
+              <a class="btn" href="#market">Все конкуренты</a>
+            </div>
+          </details>
+        </div>
+      </section>
+      ${stockPickBarHtml(list.length,true)}
       ${bodyHtml}
-      ${stockPickBarHtml(list.length)}
+      ${shown.length<list.length?`<button class="btn wide" data-act="paMore">Показать ещё · ${shown.length} из ${list.length}</button>`:""}
     </div>`;
 }
 
 function bindPriceAnalysisControls(){
   const pq=$("#paSearchQ");
-  if(pq){
-    pq.addEventListener("input",()=>{
-      App.ui.paQ=pq.value;
-      const pos=pq.selectionStart;
-      App.render();
-      const el=$("#paSearchQ");
-      if(el){el.focus({preventScroll:true});try{el.setSelectionRange(pos,pos)}catch(e){}}
-    });
+  if(!pq)return;
+  const u=App.ui;
+  const apply=()=>{u.paLimit=250;App.render()};
+  pq.addEventListener("input",()=>{
+    u.paQ=pq.value;
+    const pos=pq.selectionStart;
+    apply();
+    const el=$("#paSearchQ");
+    if(el){el.focus({preventScroll:true});try{el.setSelectionRange(pos,pos)}catch(e){}}
+  });
+  for(const [id,key] of [["paCatSel","paCat"],["paStockSel","paStock"],["paSortSel","paSort"],["paGroup","paFilter"]]){
+    const el=$("#"+id);
+    el.addEventListener("change",()=>{u[key]=el.value;apply()});
   }
-  const pc=$("#paCatSel");if(pc)pc.addEventListener("change",()=>{App.ui.paCat=pc.value;App.render()});
-  const ps=$("#paStockSel");if(ps)ps.addEventListener("change",()=>{App.ui.paStock=ps.value;App.render()});
-  const so=$("#paSortSel");if(so)so.addEventListener("change",()=>{App.ui.paSort=so.value;App.render()});
+  $("#paActions").addEventListener("click",e=>{
+    if(e.target.closest(".btn"))$("#paActions").open=false;
+  });
 }
-
-ACT.paFilter=id=>{App.ui.paFilter=id||"comparable";App.render()};
-ACT.paSelectOverpriced=()=>{
-  const rows=buildPriceAnalysisRows().filter(r=>r.diffIph!=null&&r.diffIph>500);
-  if(!rows.length)return App.toast("Нет товаров, где наша цена выше iPhoriya более чем на 500 ₽");
-  App.ui.tagPick.clear();
-  rows.forEach(r=>App.ui.tagPick.add(r.p.id));
-  App.ui.paFilter="higher";
+ACT.paReset=()=>{
+  Object.assign(App.ui,{paQ:"",paCat:"",paStock:"all",paSort:"diff_desc",paFilter:"all",paLimit:250});
+  $("#paFilters").open=false;
   App.render();
-  App.toast(`Выбрано позиций дороже iPhoriya: ${rows.length}`);
+};
+ACT.paMore=()=>{App.ui.paLimit+=250;App.render()};
+ACT.paSelectOverpriced=()=>{
+  if(!App.can("price"))return;
+  const {overpriced}=priceResults();
+  if(!overpriced.length)return App.toast("Нет товаров дороже iPhoriya более чем на 500 ₽");
+  App.ui.tagPick.clear();
+  overpriced.forEach(r=>App.ui.tagPick.add(r.p.id));
+  App.render();
+  App.toast(`Выбрано позиций дороже iPhoriya: ${overpriced.length}`);
 };
 ACT.paQuickSet=async(arg,btn)=>{
   if(!App.can("price")||btn.disabled)return;
@@ -1379,9 +1392,6 @@ ACT.paRefreshMarket=async(_,btn)=>{
 VIEWS.pricing={
   ownSearch:true,
   deps:["products","categories","warehouses","suppliers","sprices"],
-  actions:()=>(App.can("stock")?'<button class="btn" data-act="spImport">Загрузить прайс поставщика</button>':"")
-    +'<a class="btn" href="#market">Все конкуренты</a>'
-    +(App.can("price")?'<button class="btn pri" data-act="bulkEditMenuHint">Массовая переоценка</button>':""),
   render(){return renderPriceAnalysisContent(false)},
   after(){bindPriceAnalysisControls()}
 };
@@ -1398,7 +1408,7 @@ VIEWS.stock={
     const uc=$("#unitRegCond");if(uc)uc.addEventListener("change",()=>{App.ui.unitCond=uc.value;App.render()});
     bindPriceAnalysisControls();
   },
-  actions:()=>App.ws==="service"?"":(App.can("stock")?'<a class="btn" href="#docs">Склад</a>':"")
+  actions:()=>App.ws==="service"||(App.ui.sf.view==="pricing"&&App.can("cost"))?"":(App.can("stock")?'<a class="btn" href="#docs">Склад</a>':"")
     +(App.can("receive")?'<a class="btn" href="#receive">Приёмка / IMEI</a>':"")
     +(App.can("stock")?'<button class="btn" data-act="catalogNew">Из каталога Apple</button>':"")
     +`<button class="btn" data-act="tagsFromPick">${App.ui.tagPick.size?"Ценники ("+App.ui.tagPick.size+")":"Ценники"}</button>`

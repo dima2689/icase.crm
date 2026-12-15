@@ -96,7 +96,7 @@ jobs:
           export CHROMIUM_BIN="$(command -v google-chrome)"
           export PILOT_OUTPUT="$RUNNER_TEMP/pilot"
           export PILOT_PYTHON="$RUNNER_TEMP/cashier-qa/bin/python"
-          for test in receiving warehouse_routes compact_geometry pilot pilot_map pilot_session; do
+          for test in receiving warehouse_routes price_analysis store_workflows compact_geometry pilot pilot_map pilot_session; do
             "$PILOT_PYTHON" "tests/ui/$test.py"
           done
           docker pull postgres:18-alpine

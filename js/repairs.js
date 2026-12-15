@@ -199,10 +199,10 @@ function nextHtml(r){
     case "new":return box(`Устройство принято${r.masterId?", мастер — "+esc(App.nameOf(r.masterId)):", мастер не назначен"}. Следующий шаг — диагностика${canW?"":": её начнёт мастер"}.`,canW?nb(id,"repNext","Начать диагностику","pri"):"");
     case "diag":return box(`Найдите причину, впишите диагноз и добавьте работы и запчасти — сумма для клиента посчитается сама${tot?": сейчас <b>"+money(tot)+"</b>":""}.`,nb(id,"repToApprove","Отправить на согласование","pri")+nb(id,"repAgree","Клиент уже согласен — в работу"));
     case "approve":return box(`Ждём ответ клиента на <b>${money(tot)}</b>.${decLine}`,nb(id,"repAgree","Клиент согласен","pri")+nb(id,"repLink","Отправить ссылку")+nb(id,"repCancel","Клиент отказался","ghost danger"),dec&&dec.decision==="no"?"bad":"");
-    case "work":return box(`Идёт ремонт${r.approvedSum?", согласовано <b>"+money(r.approvedSum)+"</b>":""}.${decLine} Если нужной запчасти нет на складе — закажите её, ремонт подождёт.`,nb(id,"repReady","Ремонт готов","pri")+nb(id,"rqNew","Заказать запчасть"));
+    case "work":return box(`Идёт ремонт${r.approvedSum?", согласовано <b>"+money(r.approvedSum)+"</b>":""}.${decLine} Если нужной запчасти нет на складе — закажите её, ремонт подождёт.`,nb(id,"repReady","Ремонт готов","pri"));
     case "parts":{const w=(r.partReqs||[]).filter(q=>q.status==="ordered").map(q=>esc(q.name)).join(", ");
       return box(`Ждём запчасть${w?": <b>"+w+"</b>":""}. Когда она придёт на склад, ремонт сам вернётся в работу, а мастер получит задачу.`,nb(id,"repResume","Запчасть есть — продолжить","pri"),"warn")}
-    case "ready":return box(`Готов${r.readyAt?" "+App.dtt(r.readyAt):""}.${App.isStored(r)?` · <b class="badc">не забирают ${App.days(r.readyAt)} дн.</b>`:""} ${due?"К оплате <b>"+money(due)+"</b>.":"Оплачено полностью"}`,nb(id,"repIssue","Выдать клиенту","pri")+nb(id,"repMsg","Напомнить клиенту"),"ok");
+    case "ready":return box(`Готов${r.readyAt?" "+App.dtt(r.readyAt):""}.${App.isStored(r)?` · <b class="badc">не забирают ${App.days(r.readyAt)} дн.</b>`:""} ${due?"К оплате <b>"+money(due)+"</b>.":"Оплачено полностью"}`,nb(id,"repIssue","Выдать и рассчитать","pri"),"ok");
     case "done":{const we=App.repWarrantyEnd(r);return box(`Выдан ${App.dtt(r.closedAt)} за <b>${money(r.finalPrice)}</b>.${we?` Гарантия до ${App.dt(we.toISOString())}${inWarranty(r)?"":" — истекла"}.`:""}`,nb(id,"repAct","Акт выдачи")+(inWarranty(r)?nb(id,"repWarranty","Гарантийный ремонт"):""))}
     case "cancel":return box(`Отказ ${App.dtt(r.closedAt)}: ${esc(r.cancelReason||"без причины")}${num(r.diagFee)?" · диагностика "+money(r.diagFee):""}.`,"","bad");
   }return ""}
@@ -274,11 +274,11 @@ ACT.openRepair=id=>{
           <section class="rblk"><h3>Клиент</h3>
             <p><a href="#" data-act="openClient" data-id="${esc(r.customerId)}"><b>${esc(c.name||"—")}</b></a>${c.blacklisted?' <span class="pill bad">чёрный список</span>':""}</p>
             ${c.phone?`<p class="num"><a href="tel:+7${App.phoneKey(c.phone)}">${esc(ph)}</a></p>`:""}
-            <div class="row-f wrap">${nb(r.id,"repMsg","Написать клиенту","sm")}${["new","diag","approve"].includes(r.status)?nb(r.id,"repLink","Ссылка на согласование","sm"):""}</div>
+            <div class="row-f wrap">${nb(r.id,"repMsg","Написать клиенту","sm")}${["new","diag"].includes(r.status)?nb(r.id,"repLink","Ссылка на согласование","sm"):""}</div>
           </section>
           <section class="rblk ${App.ws==="service"?"rd-payment":""}"><h3>Оплата</h3>
             <div class="rpay num"><div><span>Сумма</span><b>${money(tot)}</b></div><div><span>Оплачено</span><b>${money(paid)}</b></div><div><span>${open?"К оплате":"Остаток"}</span><b class="${due>0&&open?"badc":"okc"}">${money(open?due:0)}</b></div></div>
-            ${open?`<div class="row-f wrap" style="margin-top:8px">${nb(r.id,"repPay","Принять предоплату","sm")}${r.status==="ready"?nb(r.id,"repIssue","Выдать и рассчитать","sm pri"):""}</div>`:""}
+            ${open?`<div class="row-f wrap" style="margin-top:8px">${nb(r.id,"repPay","Принять предоплату","sm")}</div>`:""}
           </section>
           <section class="rblk"><h3>Мастер и срок</h3>
             ${canEdit?`<div class="fld"><label for="reMaster">Мастер</label><div class="row-f">${App.sel("reMaster",[["","— не назначен —"],...masters().map(x=>[x.id,x.fullName])],r.masterId||"",'data-rsave="master_id"')}${open&&canW&&r.masterId!==App.me.id?nb(r.id,"repTake","Взять себе","sm"):""}</div></div>
@@ -301,7 +301,7 @@ ACT.openRepair=id=>{
         ${canEdit?`<div class="row-f addrow"><input id="reNote" placeholder="Заметка: позвонили клиенту, согласовал замену…" aria-label="Заметка в историю"><button class="btn sm" data-act="repNote" aria-label="Добавить заметку" data-id="${r.id}">Добавить</button></div>`:""}
         <div class="rhst">${histRows(r)}</div></details>
       <div class="acts racts">
-        ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${nb(r.id,"repAct","Акт работ")}${nb(r.id,"repLabel","Наклейка")}
+        ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${r.status!=="done"?nb(r.id,"repAct","Акт работ"):""}${nb(r.id,"repLabel","Наклейка")}
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);
@@ -457,7 +457,42 @@ ACT.repPayOk=(id,btn)=>run(btn,async()=>{
   if(!App.isAmount(amount)||amount<=0)throw new Error("Укажите сумму до копейки");
   if(App.repairTotal(r)>0&&amount>App.repDue(r))throw new Error("Предоплата превышает остаток по ремонту");
   await App.api.rpc("repair_pay_once",{p_request:$("#rpAmt").dataset.requestId,p_id:id,p_amount:amount,p_method:App.val("rpM")});await App.reload(RL);App.toast("Оплата принята");ACT.openRepair(id)});
-ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App.repairPaid(r),ck=r.checklist||{};
+// An interrupted POST can already have committed. Only read again until the outcome is known.
+const issuing=new Set(),unverified=new Set();
+function checkIssueDialog(id){
+  const order=App.byId("repairs",id);
+  App.toast("Статус выдачи не подтверждён");
+  App.openModal(App.head("Проверка выдачи"+(order?" · "+esc(order.num):""))+`<p role="status">Пока не удалось проверить статус заказа. Не принимайте оплату повторно. Когда связь появится, проверьте выдачу.</p>
+    <div class="acts"><button class="btn pri" data-act="repIssueCheck" data-id="${esc(id)}">Проверить статус</button></div>`);
+}
+async function readIssue(id){
+  const operator=App.me.id;
+  const [order,payment]=await Promise.allSettled([
+    !App.wsSkip?.("repairs")&&App.reload(["repairs"]),
+    App.reload(["cashops"])
+  ]);
+  if(!operator||operator!==App.me.id)return;
+  const fresh=order.status==="fulfilled"&&order.value;
+  const current=fresh&&App.byId("repairs",id);
+  if(!current)return checkIssueDialog(id);
+  unverified.delete(id);
+  // The order and its payments are separate reads. Never replay issue if a secondary read fails.
+  const paidFresh=payment.status==="fulfilled"&&payment.value;
+  App.refresh(...RL.filter(key=>key!=="repairs"&&key!=="cashops"));
+  ACT.openRepair(id);
+  if(current.status==="done"){
+    App.toast(paidFresh===false?"Ремонт выдан. Не удалось обновить список оплат.":"Выдан клиенту");
+    ACT.repAct(id);
+  }else App.toast("Выдача не подтверждена. Проверьте статус заказа и оплату перед повторной выдачей.");
+}
+ACT.repIssueCheck=(id,btn)=>run(btn,()=>readIssue(id));
+ACT.repIssue=id=>{
+  if(issuing.has(id))return App.toast("Проверяем выдачу");
+  if(unverified.has(id))return checkIssueDialog(id);
+  const r=App.byId("repairs",id);
+  if(!r)return App.toast("Заказ не найден");
+  if(r.status==="done")return ACT.repAct(id);
+  const tot=App.repairTotal(r),paid=App.repairPaid(r),ck=r.checklist||{};
   if(needPrice(r))return App.toast("Не указана стоимость — добавьте выполненные работы"),ACT.openRepair(id);
   const rows=[...(r.services||[]).map(s=>[s.name,num(s.price)*num(s.qty||1)]),...(r.parts||[]).filter(p=>!p.returned&&num(p.price)).map(p=>[p.name,num(p.price)*num(p.qty)])];
   const source=r.warrantyOf?"Гарантийный ремонт":num(r.approvedSum)?"Согласованная стоимость":"Предварительная оценка";
@@ -490,15 +525,29 @@ ACT.repIssue=id=>{const r=App.byId("repairs",id),tot=App.repairTotal(r),paid=App
   ACT.riAll=m=>{const due=Math.max(0,App.moneyDiff(App.val("riFinal"),paid));Object.keys(App.PAY).forEach(k=>{document.getElementById("ri_"+k).value=k===m?due:""});upd()};
   upd();
 };
-ACT.repIssueOk=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id),fin=num(App.val("riFinal")),paid=App.repairPaid(r);
+ACT.repIssueOk=(id,btn)=>run(btn,async()=>{
+  if(issuing.has(id))return;
+  if(unverified.has(id))return checkIssueDialog(id);
+  const r=App.byId("repairs",id),fin=num(App.val("riFinal")),paid=App.repairPaid(r);
   const due=App.moneyDiff(fin,paid),split=App.splitPayment("ri_",due);
   if(!App.val("riFinal")||!App.isAmount(fin)||!split.valid)throw new Error("Проверьте суммы до копейки");
   if(due>0&&!split.got)throw new Error("Выберите, как платит клиент: наличные, карта, QR или перевод");
   if(due>=0&&split.rest!==0)throw new Error("Сумма оплаты не сходится с остатком "+money(due));
   if(due<0&&!App.val("riRefund"))throw new Error("Выберите способ возврата переплаты");
   const pays=due<0?[{method:App.val("riRefund"),amount:due}]:split.payments;
-  if(App.repIssueCheckSave)await App.repIssueCheckSave(id);
-  await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});await App.reload(RL);App.toast("Выдан клиенту");ACT.openRepair(id);ACT.repAct(id)});
+  issuing.add(id);
+  try{
+    if(App.repIssueCheckSave)await App.repIssueCheckSave(id);
+    try{
+      await App.api.rpc("repair_issue",{p_id:id,p_final:fin,p_payments:pays});
+    }catch(e){
+      if(e.denied||!(e.transport||/уже закрыт|fetch|network|timeout|gateway|обрыв|нет связи/i.test(e.message)))throw e;
+    }
+    unverified.add(id);
+    await readIssue(id);
+  }finally{issuing.delete(id)}
+});
+
 ACT.repCancel=id=>{const r=App.byId("repairs",id),paid=App.repairPaid(r);
   App.openModal(App.head("Отказ от ремонта · "+esc(r.num))+`<div class="form">
     ${App.fld("rcWhy","Причина",App.inp("rcWhy","","text","Дорого для клиента"),"full")}

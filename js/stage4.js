@@ -176,7 +176,7 @@ ACT.bankGo=(_,btn)=>run(btn,async()=>{const acc=App.val("bkAcc"),list=BK2.rows.f
   await App.reload(["finops","debts","finaccounts"]);App.closeModal();App.render();App.toast(`Загружено ${ok}${dup?", уже были: "+dup:""}`)});
 
 /* --- точки входа --- */
-if(App.VIEWS.finance){const a=App.VIEWS.finance.actions;App.VIEWS.finance.actions=()=>(App.can("finance")?`<button class="btn" data-act="bankImport">Выписка банка</button>`:"")+a()}
+if(App.VIEWS.finance){const a=App.VIEWS.finance.actions;App.VIEWS.finance.actions=()=>(App.can("finance")&&S.finaccounts.some(a=>a.active&&a.kind!=="drawer")?`<button class="btn" data-act="bankImport">Выписка банка</button>`:"")+a()}
 const ce=App.clientExtra;App.clientExtra=function(id){const ds=App.grpOf(S.deals,"customerId",id),b=App.bonusOn()?App.bonusBal(id):null;
   return (b!=null||S.bonusops.some(o=>o.customerId===id)?`<section><h3 class="sub-h">Бонусы</h3><div class="list-mini"><button data-act="bonusHist" data-id="${esc(id)}"><span>На счёте <b>${App.bonusBal(id)}</b> бонусов<small>история и корректировка</small></span><span class="pill ok">бонусы</span></button></div></section>`:"")
     +(ds.length?`<section><h3 class="sub-h">Выкуп и комиссия</h3><div class="list-mini">${ds.map(d=>`<button data-act="dealOpen" data-id="${d.id}"><span>${esc(d.num)} · ${esc(d.device)}<small>${App.dt(d.createdAt)} · ${money(d.amount)}</small></span>${dPill(d)}</button>`).join("")}</div></section>`:"")
