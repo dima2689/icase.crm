@@ -494,7 +494,7 @@ body:has(#scrim:not([hidden])) #navBack{visibility:hidden}
 .wh-balance .whlist{max-height:none;overflow:visible}
 .wh-balance .whlist,.whbox{min-width:0}
 .wh-balance .whr-main b{overflow-wrap:anywhere}
-@media(min-width:961px){
+@media(min-width:600px){
   .whbox{display:grid;grid-template-columns:minmax(300px,520px) 1fr;gap:2px 20px}
   .wh-label{grid-column:1;margin:0}
   .wh-buttons{grid-column:2;grid-row:1;justify-content:flex-end}
@@ -1902,6 +1902,10 @@ body{font-size:14px;font-weight:400}
 /* Цены конкурентов */
 .market-page{width:min(100%,1020px);display:grid;gap:12px}
 .market-search-panel{display:grid;gap:12px}
+.market-search-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.market-search-row .market-search{flex:1 1 260px}
+.market-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap}
+.market-actions .btn{min-height:44px}
 .market-intro{margin:0}
 .market-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .market-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -3354,8 +3358,8 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 .rcv-step-card{display:flex;flex-direction:column;gap:12px;min-width:0}
 
-.rcv-head-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:end}
-@media (max-width:900px){.rcv-head-grid{grid-template-columns:1fr 1fr}.rcv-head-grid>:last-child{grid-column:1/-1}}
+.rcv-head-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end}
+.rcv-head-grid .rcv-sup-fld{grid-column:1/-1}
 @media (max-width:560px){.rcv-head-grid{grid-template-columns:1fr}}
 
 .rcv-fold-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}

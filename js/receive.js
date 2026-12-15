@@ -426,14 +426,14 @@ function renderWorkTab(tq){
         ${R.draftId?`<span class="pill info">Черновик ${esc(R.draftNum||"")}</span>`:""}
         <div class="rcv-head-grid">
           ${App.fld("rcvWh","Склад приёмки",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
-          <div class="fld">
+          ${App.fld("rcvInv","№ накладной",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
+          <div class="fld rcv-sup-fld">
             <label for="rcvSup">Поставщик ${supPricesCnt?`<small class="okc num">· прайс ${supPricesCnt} поз.</small>`:""}</label>
             <div class="row-f nowrap">
               ${App.sel("rcvSup",[["","Без поставщика"],...S.suppliers.map(s=>[s.id,s.name])],R.supplierId,'data-rh="supplierId"')}
               ${App.can("stock")?'<button type="button" class="btn sm" data-act="rcvSupNew" aria-label="Новый поставщик" title="Добавить поставщика">+</button>':""}
             </div>
           </div>
-          ${App.fld("rcvInv","№ накладной",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
         </div>
         <div class="rcv-fold-row">
           <details class="rdef rcv-fold" id="receiptDetails" ${hasExtra?"open":""}>

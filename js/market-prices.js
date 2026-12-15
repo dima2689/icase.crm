@@ -920,23 +920,22 @@ VIEWS[VIEW]={
     return `<section class="market-page" aria-label="Розничные цены конкурентов">
       <div id="marketKpis">${view.kpis}</div>
       <div class="card market-search-panel">
-        <div class="market-top-row">
-          <p class="muted market-intro">${canCost?"Розничные цены конкурентов рядом с оптовыми прайсами ваших поставщиков и себестоимостью CRM — сразу видно закупку и потенциальную маржу.":"Розничные цены на новые смартфоны из публичных каталогов и прайсов. Сравнивай одинаковые модели, память и SIM-версию с ценами iCase."}</p>
-          <div class="row-f wrap">
-            ${hasSuppliersView?`<a class="btn sm" href="#suppliers">Прайсы поставщиков${Array.isArray(S?.sprices)&&S.sprices.length?` (${S.sprices.length})`:""}</a>`:""}
-            ${canAnalyze?'<a class="btn sm" href="#pricing">Анализ наших цен →</a>':""}
-            ${canRefresh?`<button id="marketRefresh" class="btn" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
+        <div class="market-search-row">
+          <form class="market-search" id="marketPriceForm">
+            <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
+            <div class="market-input-wrap">
+              <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
+              <button type="button" id="marketClear" class="market-clear" aria-label="Очистить поиск" ${state.draft.trim()?"":"hidden"}>${App.ico("x","sm")}</button>
+            </div>
+            <button class="btn pri" type="submit">Найти</button>
+          </form>
+          <div class="market-actions">
+            ${hasSuppliersView?`<a class="btn sm" href="#suppliers">Прайсы${Array.isArray(S?.sprices)&&S.sprices.length?` (${S.sprices.length})`:""}</a>`:""}
+            ${canAnalyze?'<a class="btn sm" href="#pricing">Наши цены</a>':""}
+            ${canRefresh?`<button id="marketRefresh" class="btn sm" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем…":"Обновить"}</button>`:""}
           </div>
         </div>
         ${canRefresh?`<p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>`:""}
-        <form class="market-search" id="marketPriceForm">
-          <label class="sr-only" for="marketPriceQuery">Модель, память или версия</label>
-          <div class="market-input-wrap">
-            <input id="marketPriceQuery" type="search" maxlength="100" placeholder="iPhone 17 Pro 256" autocomplete="off" value="${esc(state.draft)}">
-            <button type="button" id="marketClear" class="market-clear" aria-label="Очистить поиск" ${state.draft.trim()?"":"hidden"}>${App.ico("x","sm")}</button>
-          </div>
-          <button class="btn pri" type="submit">Найти</button>
-        </form>
         <div class="market-chips" id="marketChips" role="group" aria-label="Быстрый выбор модели">${renderChips(state.draft)}</div>
         <div id="marketToolbar">${view.toolbar}</div>
         <p class="market-status muted" id="marketPriceStatus" role="status">${esc(view.status)}</p>
