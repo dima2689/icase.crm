@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F5F7FA">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#F4F6FA">
 <link rel="manifest" href="manifest.webmanifest" id="lnkManifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" id="lnkApple">
@@ -12,33 +13,20 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="iCase">
 <script>
-// Resolve appearance before the first stylesheet, including offline and restricted storage.
+// Restore density before first paint. Legacy theme preferences no longer apply.
 (function(){
-  const root=document.documentElement, system=matchMedia("(prefers-color-scheme: dark)");
-  const options={theme:["system","light","dark"],density:["comfortable","compact"]};
-  const state={theme:"system",density:"comfortable"};
-  function apply(){
-    const theme=state.theme==="system"?(system.matches?"dark":"light"):state.theme;
-    root.dataset.theme=theme;
-    root.dataset.density=state.density;
-    document.querySelector('meta[name="theme-color"]').content=theme==="dark"?"#0B1120":"#F4F6FA";
-    document.querySelectorAll("select[data-pref]").forEach(el=>el.value=state[el.dataset.pref]);
-  }
+  const root=document.documentElement;
+  const allowed=["comfortable","compact"];
   try{
-    for(const [key,allowed] of Object.entries(options)){
-      const value=localStorage.getItem("icase_"+key);
-      if(allowed.includes(value))state[key]=value;
-    }
+    const density=localStorage.getItem("icase_density");
+    if(allowed.includes(density))root.dataset.density=density;
   }catch{}
-  apply();
-  system.addEventListener("change",apply);
-  window.icaseAppearance=state;
   document.addEventListener("change",event=>{
-    const el=event.target,key=el.dataset?.pref;
-    if(!el.matches("select[data-pref]")||!options[key]?.includes(el.value))return;
-    state[key]=el.value;
-    apply();
-    try{localStorage.setItem("icase_"+key,el.value)}
+    const el=event.target;
+    if(!el.matches("select[data-pref=density]")||!allowed.includes(el.value))return;
+    root.dataset.density=el.value;
+    document.querySelectorAll("select[data-pref=density]").forEach(other=>other.value=el.value);
+    try{localStorage.setItem("icase_density",el.value)}
     catch{window.App?.toast("Настройка действует до закрытия вкладки")}
   });
 })();
@@ -54,7 +42,7 @@ try{if(localStorage.getItem("icase_rail_pin")==="1")document.documentElement.dat
 <title>iCase CRM</title>
 <meta name="robots" content="noindex, nofollow">
 <link id="appFont" data-href="js/vendor/fonts/type.css?v=103" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="styles.css?v=104">
+<link rel="stylesheet" href="styles.css?v=105">
 </head>
 <body>
 <div id="login" class="login"><div class="login-card"><div class="brand"><img class="logo-svg" src="icons/logo.svg" alt="iCase" width="96" height="19"><span>CRM</span></div><p class="muted">Загрузка…</p></div></div>
@@ -107,7 +95,7 @@ window.addEventListener("error",function(event){
 <script src="js/core.js?v=103"></script>
 <script src="js/brand.js?v=60"></script>
 <script src="js/db.js?v=96"></script>
-<script src="js/ui.js?v=104"></script>
+<script src="js/ui.js?v=105"></script>
 <script src="js/workspace.js?v=103"></script>
 <script src="js/pos-cache.js?v=84"></script>
 <script src="js/app.js?v=103"></script>

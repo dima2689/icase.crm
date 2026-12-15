@@ -14,7 +14,12 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 def preference_check(browser, root, errors):
     p = setup(browser, 390, "owner", errors, root=root)
     p.emulate_media(color_scheme="dark")
-    p.wait_for_selector("html[data-theme=dark][data-density=comfortable]",timeout=2000)
+    p.evaluate("localStorage.setItem('icase_theme','dark')")
+    p.reload()
+    p.wait_for_function("window.App?.me?.role")
+    assert p.locator("html").get_attribute("data-theme")=="light"
+    assert p.locator("html").get_attribute("data-density")=="comfortable"
+    assert p.locator('meta[name=color-scheme]').get_attribute('content')=="only light"
     p.click(".menu-btn")
     assert p.locator("#rail .nav-section").count()==5
     p.keyboard.press("Escape")
@@ -25,16 +30,17 @@ def preference_check(browser, root, errors):
         const r=el.getBoundingClientRect();
         return r.height <= innerHeight*.92+1 && Math.abs(innerHeight-r.bottom)<2
     }""")
-    p.select_option("#modal [data-pref=theme]", "light")
+    assert p.locator("#modal [data-pref=theme]").count()==0
     p.select_option("#modal [data-pref=density]", "compact")
     p.reload()
     p.wait_for_selector("html[data-theme=light][data-density=compact]")
     p.wait_for_function("window.App?.me?.role")
     p.evaluate("App.ACT.settingsTab('shop')")
-    p.wait_for_selector("#view [data-pref=theme]")
+    p.wait_for_selector("#view [data-pref=density]")
+    assert p.locator("#view [data-pref=theme]").count()==0
     assert p.input_value("#view [data-pref=density]")=="compact"
-    p.select_option("#view [data-pref=theme]", "system")
-    p.wait_for_selector("html[data-theme=dark]")
+    p.select_option("#view [data-pref=density]", "comfortable")
+    p.wait_for_selector("html[data-density=comfortable]")
     p.emulate_media(color_scheme="light")
     p.wait_for_selector("html[data-theme=light]")
     p.locator("#view .tab-strip > button").last.click()
@@ -116,7 +122,7 @@ def audit(browser, root, errors):
         for theme in ("light","dark"):
             p.emulate_media(color_scheme=theme)
             if not os.getenv("BASELINE"):
-                p.wait_for_selector(f"html[data-theme={theme}]")
+                p.wait_for_selector("html[data-theme=light]")
                 p.wait_for_function("document.fonts.check('14px Inter','Товар') && [...document.fonts].some(f=>f.family==='Inter'&&f.status==='loaded')")
             for ws in ("crm","pos","service"):
                 routes=p.evaluate("w=>App.NAV.map(([id])=>id).filter(id=>App.navAllowed(id,w))",ws)
@@ -124,6 +130,9 @@ def audit(browser, root, errors):
                     p.evaluate("([w,v])=>App.changeWorkspace(w,v)",[ws,view])
                     p.wait_for_function("id=>App.ui.view===id && !!document.querySelector('#view')?.innerText.trim()",arg=view)
                     p.evaluate("async()=>{await document.fonts.ready;await new Promise(requestAnimationFrame)}")
+                    assert p.evaluate("""()=>document.documentElement.dataset.theme==='light'
+                        && getComputedStyle(document.documentElement).colorScheme.includes('light')
+                        && !document.querySelector('[data-pref=theme]')""")
                     issues=p.evaluate(AUDIT)
                     if width==390:
                         issues.extend(p.evaluate("""()=>[...document.querySelectorAll(
@@ -145,7 +154,7 @@ def audit(browser, root, errors):
         print(width,len(rows),flush=True)
     with (OUTPUT/"audit.csv").open("w",encoding="utf-8-sig",newline="") as f:
         writer=csv.writer(f)
-        writer.writerow(["width","theme","workspace","view","issues"])
+        writer.writerow(["width","system_theme","workspace","view","issues"])
         writer.writerows(rows)
     failed=[r for r in rows if r[-1]]
     print("Checked",len(rows),"with findings",len(failed))

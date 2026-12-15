@@ -27,11 +27,12 @@ App.banner = (t,cls)=>{const b=$("#banner");b.textContent=t||"";b.className="ban
 
 /* ---------- навигация ---------- */
 App.appearanceControls=()=>{
-  const pref=window.icaseAppearance;
-  const field=(key,label,values)=>`<label>${label}<select data-pref="${key}">${Object.entries(values).map(([id,name])=>`<option value="${id}"${id===pref[key]?" selected":""}>${name}</option>`).join("")}</select></label>`;
+  const compact=document.documentElement.dataset.density==="compact";
   return `<section class="card appearance"><h2>Оформление</h2>
-    ${field("theme","Тема",{system:"Системная",light:"Светлая",dark:"Тёмная"})}
-    ${field("density","Плотность",{comfortable:"Обычная",compact:"Компактная"})}
+    <label>Плотность<select data-pref="density">
+      <option value="comfortable">Обычная</option>
+      <option value="compact"${compact?" selected":""}>Компактная</option>
+    </select></label>
     <small>Сохраняется автоматически на этом устройстве</small></section>`;
 };
 const groups=[

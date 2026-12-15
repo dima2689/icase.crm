@@ -21,7 +21,7 @@
   --page-gutter:24px;
   --section-gap:16px;
   --card-padding:16px;
-  color-scheme:light;
+  color-scheme:only light;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -4642,7 +4642,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
 #payLeftL,.pilot-setup code{overflow-wrap:anywhere;min-width:0;white-space:normal}
 /* One palette for the three workspaces. Keep print documents on white paper. */
 :root[data-theme]{
-  color-scheme:light;
+  color-scheme:only light;
   --bg-canvas:#f4f6fa;--bg-surface:#fff;--bg-elevated:#f8fafc;
   --border-default:#e2e8f0;--border-strong:#cbd5e1;--text-primary:#0f172a;--text-secondary:#475569;
   --accent-primary:#2563eb;--brand-navy:#00205c;--accent-soft:#eff6ff;
@@ -4657,23 +4657,13 @@ body.modal-open #toast:has(.rd-alert){display:none}
   --ok:var(--sem-ok);--ok-soft:var(--sem-ok-bg);--warn:var(--sem-warn);--warn-soft:var(--sem-warn-bg);--bad:var(--sem-err);--bad-soft:var(--sem-err-bg);
   --info:var(--pri);--info-soft:var(--pri-soft);--rail-bg:var(--surface);--rail-text:var(--ink);--rail-muted:var(--muted);--rail-hover:var(--surface-2);
 }
-@media screen{
-  :root[data-theme=dark]{
-    color-scheme:dark;
-    --bg-canvas:#0b1120;--bg-surface:#111827;--bg-elevated:#1e293b;
-    --border-default:#263248;--border-strong:#42536c;--text-primary:#f1f5f9;--text-secondary:#a7b6cb;
-    --accent-primary:#3b82f6;--brand-navy:#1e3a8a;--accent-soft:#172e56;
-    --sem-ok:#4ade80;--sem-ok-bg:#052e16;--sem-warn:#fbbf24;--sem-warn-bg:#422006;--sem-err:#f87171;--sem-err-bg:#450a0a;
-    --pri:#93c5fd;--info:#93c5fd;--focus:#60a5fa;
-  }
-}
 body,button,input,select,textarea{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
 .tech,.mono,code,kbd,.tnum,.doc-num,.serial,td.imei,input:is([name=imei],[id*="imei" i],[id*="barcode" i],[id*="sku" i]),a[href^="tel:"]{font-family:var(--font-mono)}
 table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
-.appearance{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:16px}
+.appearance{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px}
 .appearance :is(h2,small){grid-column:1/-1;margin:0}
 .appearance label{display:grid;gap:5px;min-width:0;font-weight:500;color:var(--muted)}
-.appearance select{width:100%;min-width:0}
+.appearance select{width:100%;max-width:360px;min-width:0}
 #rail .nav-section h2{color:var(--muted);font:600 11px/1.4 var(--font-sans);letter-spacing:.06em;text-transform:uppercase;margin:12px 10px 4px}
 #rail .nav-section:first-child h2{margin-top:2px}
 #rail .nav-section{flex:none}
@@ -4787,86 +4777,12 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
   :root[data-density=compact] #view :is(.tiles,.form,.rd-hero,.grid){gap:6px}
   :root[data-density=compact] #view :is(.tile,.tk-card,.rd-card){padding:8px}
   :root[data-density=compact] #view .t-product{padding-block:3px}
-  .appearance{grid-template-columns:1fr;padding:12px}
+  .appearance{padding:12px}
   #view .dash-hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
   #view .dash-hero .tile{padding:12px;overflow-wrap:anywhere}
   #view .dash-hero .tile:only-child{grid-column:1/-1}
 }
 #railDim:not(.on){display:none}
-/* Screen-only overrides for controls that still have fixed legacy colors. */
-@media screen{
-  html[data-theme=dark] :is(body,.app,.main,#main,.view,.login){background-color:var(--bg);color:var(--ink)}
-  html[data-theme=dark] :is(.card,.panel,.tile,.modal,.login-card,.rd-dialog,.rd-option,.rd-row,.rd-record,.rd-register,
-    .whocard,.till>section,.ctree,.tk-card,.tk-col,.crow,.lrow,.rcard,.m-h,.acts,.tbl-wrap,.moreacts>div,
-    .pick,.combo-list,.dropdown,.menu,.popover,.pick-result,.stock-folder,.market-offers li,.pa-item,.t-dialog,.t-menu,
-    .service-item,.t-path,.workflow-drawer,.empty,.pill,.chip,.t-quick){
-    background-color:var(--surface)!important;color:var(--ink);border-color:var(--line)!important
-  }
-  html[data-theme=dark] :is(.btn,.tab,.iconbtn,.chk,.seg button,.rd-tabs button,.tk-col-addbtn,details>summary,.t-filter button,.rd-toolbar button):not(.pri,.primary,.on,.danger,[aria-pressed=true]),
-  html[data-theme=dark] :is(input,textarea,select):not([type=checkbox],[type=radio],[type=color],[type=range]){
-    background-color:var(--surface)!important;color:var(--ink)!important;border-color:var(--line2)!important
-  }
-  html[data-theme=dark] :is(input,textarea)::placeholder{color:var(--muted)!important;opacity:1}
-  html[data-theme=dark] :is(h1,h2,h3,h4,label,.fld label,.tile b,.cnm b,.csum,.t-product b,.t-name,.t-row,.t-bar,
-    .rd-name,.rd-card:not(.rd-revenue) h3,.tk-title-btn,.tk-col-title,.pa-prod-link,.m-h h2,.modal .sub-h,.ctn .ctl,
-    .whonm b,.till .t-results .t-product b){color:var(--ink)!important}
-  html[data-theme=dark] :is(.muted,.sub,.faint,small,.t-empty,.rd-muted,.tile span,.tile small,.rd-card small,.till .t-product small,.cnm small,.field-hint){color:var(--muted)!important}
-  html[data-theme=dark] :is(th,.tabs,.rd-tabs,.seg,.chip:hover,.tab:hover,.t-item:hover,.t-row:hover,
-    .crow:hover,.rd-row:hover,.pill,.tk-col,.till .t-total:disabled,.t-dialog header,.rd-dialog header,.rd-dialog footer,
-    .prevbox,.stock-tools,.stock-mode,.serial-check,.pa-tools,.pa-info,.rd-labels,.rd-ring:before,.moreacts summary){
-    background-color:var(--surface-2)!important;border-color:var(--line)!important;color:var(--ink)
-  }
-  html[data-theme=dark] :is(td,th,.top,.card-h,.t-item,.t-bar,.t-filter,.lrow,.crow,.rd-row,.rd-record,.m-h,.acts,.clist .cline){border-color:var(--line)!important}
-  html[data-theme=dark] :is(.tab.on,.chip.on,.seg button.on,.rd-tabs button.on,.btn.pri,.btn.primary,.stock-mode button.on){
-    background:#2563eb!important;color:#fff!important;border-color:#2563eb!important
-  }
-  html[data-theme=dark] :is(.btn.danger,.danger,.bad,.err,.negative){color:var(--bad)!important}
-  html[data-theme=dark] :is(.ok,.positive){color:var(--ok)!important}
-  html[data-theme=dark] :is(.pill,.banner,.tile,.chip).ok{color:var(--ok)!important;background-color:var(--ok-soft)!important}
-  html[data-theme=dark] :is(.pill,.banner,.tile,.chip).warn{color:var(--warn)!important;background-color:var(--warn-soft)!important}
-  html[data-theme=dark] :is(.pill,.banner,.tile,.chip).info{color:var(--pri)!important;background-color:var(--pri-soft)!important}
-  html[data-theme=dark] :is(.pill,.banner,.tile,.chip):is(.err,.bad){color:var(--bad)!important;background-color:var(--bad-soft)!important}
-  html[data-theme=dark] :is(.btn.danger,.chkst.bad,.tk-col-overdue){background:var(--bad-soft)!important}
-  html[data-theme=dark] :is(.rd-card:not(.rd-revenue),.rd-fast button,.rd-side button,.rd-ring>*,.rd-tabs,.rd-stat,.rd-hero .rd-side button,.rd-home .rd-card a,.rd-bar,.rd-fin button){
-    background-color:var(--surface)!important;color:var(--ink)!important;border-color:var(--line)!important
-  }
-  html[data-theme=dark] .rd-card:not(.rd-revenue) :is(button,span,b){color:var(--ink)}
-  html[data-theme=dark] .rd-revenue :is(span,small,b,h2,button){color:#fff!important}
-  html[data-theme=dark] #view .dash-hero .dash-revenue :is(span,b,small){color:#fff!important}
-  html[data-theme=dark] #view .till .t-results .t-product b{color:var(--ink)}
-  html[data-theme=dark] #view :is(.t-quick,.rd-card header button,.link,.btn.link,.t-row[data-id=trade]){color:var(--pri)!important}
-  html[data-theme=dark] #view .pa-table td:is(.pa-col-name,.pa-col-act,.tagsel){background:var(--surface)!important}
-  html[data-theme=dark] :is(.login-card,.brand) .logo-svg{filter:brightness(0) invert(1)}
-  html[data-theme=dark] #rail .brand .logo-svg{filter:brightness(0) invert(1)!important}
-  html[data-theme=dark] #rail :is(.brand,.wsswitch,.whocard,.whotop,.whobtn,.whorow,.iconbtn,.nav:not(.on),.whorow select){
-    background-color:var(--surface)!important;color:var(--ink)!important;border-color:var(--line)!important
-  }
-  html[data-theme=dark] #rail .nav:not(.on){border-inline-color:transparent!important}
-  html[data-theme=dark] #rail :is(.nav:not(.on) svg,.whorow span,.whonm small,.whorow small,.wsswitch button:not(.on)){color:var(--muted)!important}
-  html[data-theme=dark] #rail #who .whonm b{color:var(--ink)!important}
-  html[data-theme=dark] #rail :is(.nav:not(.on),.whobtn):hover{background-color:var(--surface-2)!important}
-  html[data-theme=dark] #rail #who .whorow.shift.on span{color:var(--ok)!important}
-}
-@media screen{
-  html[data-theme=dark] #rail .brand span{color:var(--muted)!important}
-  html[data-theme=dark] #rail .ava{color:#fff;background:#1d4ed8}
-  html[data-theme=dark] #view :is(.whlist,.pcard,.posquick,.wchip,.t-row,.t-folder,.t-item,.pa-controls,.pa-card,.pa-breakdown,.pa-suggestions,.pa-fields,.market-panel,.market-summary,.market-card,.tag-menu){
-    background-color:var(--surface)!important;border-color:var(--line)!important;color:var(--ink)
-  }
-  html[data-theme=dark] #view :is(.tile.tlink.on,.rd-home .rd-today,.t-row[data-id=trade],.t-filter button[aria-pressed=true],.cav),
-  html[data-theme=dark] #main .stock-title-count{color:var(--pri)!important;background:var(--pri-soft)!important}
-  html[data-theme=dark] #view .rd-home .rd-ready{background:var(--ok-soft)!important}
-  html[data-theme=dark] #view .rd-home .rd-ready :is(b,span){color:var(--ok)!important}
-  html[data-theme=dark] #view .rd-home .rd-today :is(b,span){color:var(--pri)!important}
-  html[data-theme=dark] #view .rd-bar>i{background:var(--line)}
-  html[data-theme=dark] #view :is(.rd-toolbar .rd-tabs .selected,.rd-search.selected){color:white!important;background:#2563eb!important}
-  html[data-theme=dark] #view :is(.chip:not(.on),.tab-strip>button:disabled,.till .t-total:disabled){
-    color:var(--muted)!important;background-color:var(--surface-2)!important;border-color:var(--line)!important
-  }
-  html[data-theme=dark] #view :is(.pa-info button,.pa-prod-link,.pa-sup-btn,.pa-iph-price,.pa-breakdown summary,.pa-suggestions summary){color:var(--pri)!important}
-  html[data-theme=dark] #view .pa-info{background-color:transparent!important}
-  html[data-theme=dark] #view .whlist :is(.whr-main,.whr-p){color:var(--ink)}
-}
 @media(min-width:1024px){
   html[data-rail=pinned] .app:not(:has(.t-expanded)){grid-template-columns:224px minmax(0,1fr)}
 }

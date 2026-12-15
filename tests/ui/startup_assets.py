@@ -370,7 +370,7 @@ async def check_restart(playwright, origin):
             context, page = await boot(True, url)
             try:
                 await lookup(page, 2)
-                await expect(page.locator('html')).to_have_attribute('data-theme','dark')
+                await expect(page.locator('html')).to_have_attribute('data-theme','light')
                 await expect(page.locator('html')).to_have_attribute('data-density','compact')
                 await page.wait_for_function("document.querySelector('#appFont').sheet!==null")
                 assert await page.evaluate("""async()=>{
