@@ -5013,9 +5013,6 @@ kbd {
   .wh-buttons .btn{padding-inline:10px;font-size:13px}
   .wh-buttons .btn.pri{flex:1}
 
-  /* Приёмка: хедер — 2 колонки вместо 1 */
-  .rcv-head-grid{grid-template-columns:1fr 1fr !important}
-  .rcv-head-grid>:last-child{grid-column:1/-1}
   /* Кнопки добавления: 3 в ряд, компактнее */
   .rcv-quick-btns .btn{flex:1 1 30%;padding-inline:8px;font-size:13px}
   /* Шаг-карточка: меньше внутренний отступ */
