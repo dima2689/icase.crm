@@ -101,6 +101,7 @@ PROBE = """async actions=>{
           ctx.font=e.placeholder ? getComputedStyle(e,'::placeholder').font || c.font : c.font;
           const text=e.placeholder||e.selectedOptions?.[0]?.textContent||'';
           const room=e.clientWidth-parseFloat(c.paddingLeft)-parseFloat(c.paddingRight);
+          if(e.matches('select')&&c.backgroundImage!=='none'&&parseFloat(c.paddingRight)<28)report('arrow',key);
           if(ctx.measureText(text).width>room+2)report('hint',key);
         }
         if(e.matches('button,summary')&&mobile&&r.height<43.9)report('tap',key+'('+Math.round(r.height)+')');

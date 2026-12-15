@@ -60,6 +60,53 @@ def preference_check(browser, root, errors):
     p.close()
 
 
+def check_controls(browser, root, errors):
+    findings=[]
+    for width in (320,390,1366):
+        p=setup(browser,width,"owner",errors,root=root)
+        p.evaluate("document.fonts.ready")
+        if width==1366:
+            trigger=p.locator(".menu-btn")
+            trigger.hover()
+            if p.locator("#rail.rail-peek").count():
+                findings.append("menu button covered on hover")
+            else:
+                trigger.click()
+                p.wait_for_selector("#rail.open")
+                p.keyboard.press("Escape")
+                p.wait_for_selector("#railDim",state="hidden")
+            p.mouse.move(500,300)
+        else:
+            p.evaluate("""()=>{
+                App.S.warehouses.push({id:"second",pointId:App.point().id,name:"Второй",active:true});
+                App.changeWorkspace("crm","stock");
+            }""")
+            p.wait_for_selector("#stockQuickWhMob")
+            for value in ("all","low","out","in","dead"):
+                p.select_option("#stockAvailability",value)
+                # The change handler replaces both selects. Measure the current pair
+                # in one frame, without retaining handles to the previous DOM.
+                sizes=p.evaluate("""async value=>{
+                    await document.fonts.ready;
+                    await new Promise(requestAnimationFrame);
+                    const pen=document.createElement('canvas').getContext('2d');
+                    return ["stockQuickWhMob","stockAvailability"].map(key=>{
+                        const e=document.getElementById(key), c=getComputedStyle(e);
+                        if(key==="stockAvailability" && e.value!==value)throw Error("Filter reset");
+                        pen.font=c.fontWeight+" "+c.fontSize+" "+c.fontFamily;
+                        return [key,pen.measureText(e.selectedOptions[0].text).width,
+                                e.clientWidth-parseFloat(c.paddingLeft)-parseFloat(c.paddingRight)];
+                    });
+                }""",value)
+                for key,needed,available in sizes:
+                    if needed>available+1:findings.append((width,key,value,needed,available))
+            p.select_option("#stockQuickWhMob","second")
+            assert p.evaluate("App.ui.stockWh==='second'")
+        p.close()
+    print("Control findings",findings,flush=True)
+    assert not findings,findings
+
+
 def audit(browser, root, errors):
     rows=[]
     for width in (390,820,1024,1366):
@@ -113,6 +160,7 @@ if __name__=="__main__":
         errors=[]
         if not os.getenv("BASELINE"):
             preference_check(browser, root, errors)
+            check_controls(browser, root, errors)
         if not os.getenv("PREF_ONLY"):
             audit(browser, root, errors)
         browser.close()

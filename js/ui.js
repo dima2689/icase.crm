@@ -448,8 +448,8 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
     syncRailPinBtn();
     const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
     if(r){r.addEventListener("mouseenter",showPeek);r.addEventListener("mouseleave",scheduleHide)}
-    // The register reserves space for the rail. Hovering its button must not move the click target.
-    if(mb){mb.addEventListener("mouseenter",()=>{if(!$(".till"))showPeek()});mb.addEventListener("mouseleave",scheduleHide)}
+    // Only the edge opens on hover. Keep the menu button under the pointer until click.
+    if(mb)mb.addEventListener("mouseleave",scheduleHide);
   };
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bindHover,{once:true});
   else bindHover();

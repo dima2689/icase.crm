@@ -492,7 +492,8 @@ th.wh small{display:block;font-weight:500;opacity:.7;font-size:11px}
 @media(max-width:560px){
   .wh-buttons .btn{flex:1;padding-inline:6px}
   #view .wh-tabs button{min-width:0;font-size:13px;padding-inline:3px}
-  .stock-qchips select{flex:1 1 110px;min-width:0;max-width:100%}
+  .stock-qchips select{flex:1 1 178px;min-width:0;max-width:100%}
+  .stock-qchips .stock-wh-mob{flex-basis:150px;max-width:100%}
 }
 /* карточка склада */
 .whacts{margin-top:12px;gap:8px;flex-wrap:wrap}
@@ -2612,7 +2613,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     padding:8px 12px;
   }
   /* Когда курсор не наведён — меню визуально полностью скрыто, у левого края видна лишь тонкая метка */
-  html:not([data-rail="pinned"]) #rail.rail:not(:hover):not(:has(:focus-visible)):not(:has(select:focus)):not(.open):not(.rail-peek)>*{
+  html:not([data-rail="pinned"]) #rail.rail:not(:has(:focus-visible)):not(:has(select:focus)):not(.open):not(.rail-peek)>*{
     opacity:0;
     transition:opacity .12s ease;
   }
@@ -2623,18 +2624,18 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
     transition:opacity .15s ease,background-color .15s ease;
   }
   /* При наведении мыши, фокусе или клике — плавно выезжает поверх страницы */
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek),
-  html:not([data-rail="pinned"])[data-ws] .app #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek){
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek),
+  html:not([data-rail="pinned"])[data-ws] .app #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek){
     transform:translateX(0);
     background-color:var(--surface) !important;
     border-right:1px solid var(--line) !important;
     box-shadow:0 16px 40px rgba(15,23,42,.14),0 4px 12px rgba(15,23,42,.06) !important;
   }
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)>*{
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)>*{
     opacity:1;
     transition:opacity .14s ease;
   }
-  html:not([data-rail="pinned"]) #rail.rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)::after{
+  html:not([data-rail="pinned"]) #rail.rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)::after{
     opacity:0;
   }
   body.modal-open #rail.rail{
@@ -3728,7 +3729,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 @media (min-width:761px){
   html:not([data-rail="pinned"])[data-ws] .app:has(.till) #rail.rail{transition:none}
   /* Keep the checkout beside the transient rail just as when it is pinned. */
-  html:not([data-rail="pinned"]) .app:has(#rail:is(:hover,:has(:focus-visible),:has(select:focus),.open,.rail-peek)) #main:not(.t-expanded):has(.till){
+  html:not([data-rail="pinned"]) .app:has(#rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)) #main:not(.t-expanded):has(.till){
     margin-inline-start:236px;
   }
 }
@@ -4120,7 +4121,8 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #modal .fld{gap:4px;min-width:0}
   #modal .fld>label:not(.chk){font-size:13px;color:#34435a;line-height:1.4;font-weight:500}
   #modal .form{gap:var(--dialog-gap,12px) 12px}
-  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){font-size:16px;min-height:44px;line-height:1.4;padding:8px 10px;color:#132136;border-color:#bcc9d9}
+  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){font-size:16px;min-height:44px;line-height:1.4;padding-block:8px;padding-left:10px;color:#132136;border-color:#bcc9d9}
+  #modal .form :is(input:not([type=checkbox],[type=radio],[type=hidden]),textarea){padding-right:10px}
   #modal .form :is(input,textarea)::placeholder{color:#64748b;opacity:1}
   #modal :is(input:not([type=checkbox],[type=radio]),select,textarea):focus,#posQ:focus{border-color:#245de4!important;outline:none!important;box-shadow:0 0 0 3px #245de422!important}
   #modal .form .combo-inp{padding-right:36px!important}
@@ -4881,10 +4883,10 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
 #view .pa-table td:has(.pa-breakdown[open],.pa-suggestions[open]){z-index:7}
 #view .till{container-type:inline-size}
 @media(min-width:768px) and (max-width:960px) and (min-height:481px){
-  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:hover,:focus-within))) .till{display:grid;grid-template-columns:minmax(0,1fr) 300px}
-  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:hover,:focus-within))) .till :is(#pos-panel-catalog,#pos-panel-cart){display:flex}
-  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:hover,:focus-within))) .till :is(#tBack,.t-mobile-checkout){display:none}
-  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:hover,:focus-within))) .till .t-checkout .t-quick{display:flex}
+  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:focus-within))) .till{display:grid;grid-template-columns:minmax(0,1fr) 300px}
+  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:focus-within))) .till :is(#pos-panel-catalog,#pos-panel-cart){display:flex}
+  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:focus-within))) .till :is(#tBack,.t-mobile-checkout){display:none}
+  html:not([data-rail=pinned]) .app:not(:has(#rail:is(.open,.rail-peek,:focus-within))) .till .t-checkout .t-quick{display:flex}
   #view .till .t-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container(min-width:1160px){

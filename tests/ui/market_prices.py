@@ -89,6 +89,18 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
+            matches = page.evaluate("""() => {
+                const cache = App.marketCatalog, saved = cache.indexed;
+                const item = {model:"Samsung Galaxy A17",memory:"256GB",offers:[]};
+                try {
+                    cache.indexed = [{item, ...App.extractPriceSpec(item)}];
+                    return ["iPad mini (A17 Pro) 256Gb Wi-Fi + Cellular Blue",
+                            "Apple iPad (A16) 256GB", "Айпад A17 256GB",
+                            "Samsung Galaxy A17 256GB", "A17 256GB", "iPhone 15 Pro A17 256GB"]
+                        .map(name => [App.extractPriceSpec(name).modelKey, !!App.matchMarketForProduct({name})]);
+                } finally { cache.indexed = saved; }
+            }""")
+            assert matches == [["", False]] * 3 + [["galaxy a17", True]] * 2 + [["iphone 15 pro", False]], matches
             draft = page.locator("#posTotal")
             page.locator('[data-act=tMode][data-id=all]').click()
             quick = page.locator("#plist")

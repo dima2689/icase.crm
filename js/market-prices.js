@@ -110,6 +110,8 @@ function extractModelKey(blob){
     const suf=ip[2]?ip[2].replace(/\s+/g," "):"";
     return ("iphone "+gen+(suf?" "+suf:"")).trim();
   }
+  // A16/A17 are also Apple chip names, not Galaxy models on an iPad.
+  if(/(?<![a-zа-я0-9])(?:ipad|айп[аэ]д|apple watch|macbook|ipod)(?![a-zа-я])/.test(blob))return "";
   const sg=blob.match(/(?<![a-zа-я0-9])(?:samsung\s+)?(?:galaxy\s+)?(s\d{2}|z\s*fold\s*\d+|z\s*flip\s*\d+|a\d{2})(?:\s*(\+|plus|ultra|fe|edge))?(?![a-zа-я0-9])/);
   if(sg){
     const base=sg[1].replace(/\s+/g," ");
