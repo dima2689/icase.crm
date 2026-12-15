@@ -19,4 +19,3 @@ create policy sdp_del on stock_doc_photos for delete using (
   (select has_role('owner','manager'))
   or (created_by = (select auth.uid()) and created_at > now() - interval '1 day')
 );
-insert into icase_migrations(name) values ('0042_receive_photos');
