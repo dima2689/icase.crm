@@ -143,6 +143,17 @@ def stock_screens(browser,width):
     items.first.wait_for()
     p.wait_for_function("()=>{const el=document.querySelector('.pa-mcard,.pa-table tbody tr');return el?.offsetHeight>0 && el.getBoundingClientRect().top<350}")
     assert items.count()==250
+    if width==320:
+        # Wider fallback fonts must not move the navigation to a second row.
+        style=p.add_style_tag(content="""
+          #view .pa-nav button, #view .pa-tools summary, #view #paGroup,
+          #view .pa-group span { font-family:monospace!important; font-size:16px!important }
+        """)
+        assert p.locator('.pa-nav button').evaluate_all("buttons=>new Set(buttons.map(b=>b.offsetTop)).size===1")
+        assert p.locator('.pa-group span').evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        assert p.locator('#paFilters summary').get_attribute('aria-label')=='Фильтры'
+        assert items.first.bounding_box()['y']<350
+        style.evaluate("el=>el.remove()")
     p.click('[data-act=paMore]')
     assert items.count()==265
     p.fill('#paSearchQ','iPad')

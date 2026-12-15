@@ -182,10 +182,11 @@ function stockCategoryView(narrow){
     <div class="stock-modebar"><button type="button" class="btn pri" data-act="sfMode" data-id="products">Показать товары${count?` (${count})`:""}</button></div>
     </div></div>`;
 }
+const filterIcon=`<svg class="ico sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>`;
 function filterButton(label=false){
   const {sf:f,stockWh}=App.ui;
   const n=[f.cat,stockWh,f.avail!=="all",f.brands.length,f.conds.length,f.mems.length,f.colors.length,f.track,f.chan,f.pmin!==""||f.pmax!=="",f.arch,f.appr,ubOn(f)].filter(Boolean).length;
-  return `<button type="button" class="btn stock-filter-btn" id="stockFilterButton" data-act="sfFilters" aria-label="${n?`Фильтры (${n})`:"Фильтры"}" title="Фильтры" aria-haspopup="dialog">${label?"Фильтры":""}<svg class="ico sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${n?`<span aria-hidden="true">${n}</span>`:""}</button>`;
+  return `<button type="button" class="btn stock-filter-btn" id="stockFilterButton" data-act="sfFilters" aria-label="${n?`Фильтры (${n})`:"Фильтры"}" title="Фильтры" aria-haspopup="dialog">${label?"Фильтры":""}${filterIcon}${n?`<span aria-hidden="true">${n}</span>`:""}</button>`;
 }
 function stockQuickChips(narrow){
   const {sf:f,stockWh}=App.ui;
@@ -1287,7 +1288,7 @@ function renderPriceAnalysisContent(embeddedInStock){
             ${App.sel("paGroup",groups.map(g=>[g.id,g.label+" · "+g.items.length]),group.id,'aria-label="Группа сравнения"')}
           </label>
           <details id="paFilters">
-            <summary class="btn">Фильтры${activeFilters?" · "+activeFilters:""}</summary>
+            <summary class="btn" aria-label="Фильтры${activeFilters?" · "+activeFilters:""}" title="Фильтры">${filterIcon}<span>Фильтры</span>${activeFilters||""}</summary>
             <div class="pa-fields">
               <label>Категория${App.sel("paCatSel",[["","Все категории"],...App.catOpts(false)],u.paCat)}</label>
               <label>Остаток${App.sel("paStockSel",[["all","Любой"],["in","В наличии"],["out","Нет в наличии"]],u.paStock)}</label>
