@@ -79,9 +79,14 @@ def main() -> int:
                 msg = f"{rel}:{idx}: SQL floating-point column on monetary field"
                 (errors if in_scope else legacy_warnings).append(msg)
 
-        if ext == ".sql" and re.search(r"SECURITY\s+DEFINER", text, re.I) and not re.search(r"SET\s+search_path", text, re.I):
-            msg = f"{rel}: PLpgSQL SECURITY DEFINER missing SET search_path"
-            (errors if in_scope else legacy_warnings).append(msg)
+        if ext == ".sql":
+            for m in re.finditer(r"SECURITY\s+DEFINER", text, re.I):
+                fn_starts = [c.start() for c in re.finditer(r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION", text[: m.start()], re.I)]
+                seg = text[(fn_starts[-1] if fn_starts else max(0, m.start() - 2000)) : m.end() + 400]
+                if not re.search(r"SET\s+search_path", seg, re.I):
+                    line = text.count("\n", 0, m.start()) + 1
+                    msg = f"{rel}:{line}: SECURITY DEFINER function missing SET search_path"
+                    (errors if in_scope else legacy_warnings).append(msg)
 
     print(f"Principal Gate scanned {checked} files.")
     for warn in legacy_warnings[:15]:

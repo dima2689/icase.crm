@@ -593,7 +593,7 @@ App.parseInvoiceText=function(text){
       if(it._noDec&&it.cost>=10000&&it.cost%100===0){
         const candSum=calcSum-it.qty*it.cost+it.qty*(it.cost/100);
         if(Math.abs(candSum-invTotal)<Math.abs(calcSum-invTotal)-10){
-          it.cost/=100;it.sum=Math.round(it.qty*it.cost*100)/100;calcSum=Math.round(candSum*100)/100;
+          it.cost=Math.round(it.cost)/100;it.sum=Math.round(it.qty*it.cost*100)/100;calcSum=Math.round(candSum*100)/100;
         }
       }
       if(it._alt>0&&Math.abs(calcSum-invTotal)>=1){
