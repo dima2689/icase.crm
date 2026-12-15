@@ -160,6 +160,7 @@ const M={
     items:(r.return_items||[]).map(i=>({line:i.sale_item_id,qty:i.qty,productId:i.sale_items&&i.sale_items.product_id,name:i.sale_items&&i.sale_items.name,price:num(i.sale_items&&i.sale_items.price),cost:num(i.sale_items&&i.sale_items.cost)}))}),
   docs:r=>({id:r.id,num:r.num,type:r.type,poId:r.po_id||"",status:r.status,whFrom:r.wh_from||"",whTo:r.wh_to||"",supplierId:r.supplier_id||"",invoice:r.invoice||"",reason:r.reason||"",catId:r.category_id||"",note:r.note||"",payments:Array.isArray(r.payments)?r.payments:[],extraCost:num(r.extra_cost),payAccount:r.pay_account||"",
     by:r.created_by,createdAt:r.created_at,postedAt:r.posted_at,cancelledAt:r.cancelled_at,
+    photos:(r.stock_doc_photos||[]).sort((a,b)=>String(a.created_at).localeCompare(b.created_at)).map(p=>({id:p.id,path:p.path,at:p.created_at})),
     lines:(r.stock_doc_lines||[]).sort((a,b)=>a.id-b.id).map(l=>({id:l.id,productId:l.product_id,name:(App.byId("products",l.product_id)||{}).name||"Товар",qty:l.qty,expected:l.expected,counted:l.counted==null?"":l.counted,cost:num(l.cost),salePrice:l.sale_price==null?"":num(l.sale_price),newUnits:l.new_units||[],unitIds:l.unit_ids||[],foundCodes:l.found_codes||[],unitLog:l.unit_log||[]}))}),
   units:r=>({id:r.id,productId:r.product_id,imei:r.imei||"",imei2:r.imei2||"",serialNo:r.serial_no||"",partNo:r.part_no||"",whId:r.warehouse_id||"",status:r.status,condition:r.condition||"",batteryHealth:r.battery_health,
     diagnostics:r.diagnostics||"",kit:r.kit||"",cost:num(r.cost),price:r.price==null?"":num(r.price),note:r.note||"",saleItemId:r.sale_item_id,lastRef:r.last_ref||"",attrs:r.attrs||{},createdAt:r.created_at,updatedAt:r.updated_at,onSite:r.on_site!==false,wooId:r.woo_id||null,originRef:r.origin_ref||""}),
@@ -222,7 +223,7 @@ const L={
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
-  docs:async()=>(await all("stock_docs","*,stock_doc_lines("+sel("stock_doc_lines")+")")).map(M.docs),
+  docs:async()=>(await all("stock_docs","*,stock_doc_lines("+sel("stock_doc_lines")+"),stock_doc_photos(id,path,created_at)")).map(M.docs),
   movements:async()=>(await q(sb.from("stock_movements").select("*").order("created_at",{ascending:false}).limit(1000),"movements")).map(M.movements),
   shifts:async()=>(await all("shifts")).map(M.shifts),
   cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
@@ -823,7 +824,7 @@ App.api = {
   updateSilent:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");return d[0]},
   updateMany:async(table,ids,patch,key="id")=>{if(!ids.length)return[];const d=await q(sb.from(table).update(snake(patch)).in(key,ids).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или записи не найдены");App.refresh(table);return d},
   /* черновики приёмки (видны и там, где раздел «Склад» не загружается) */
-  rcvDrafts:async()=>{const ds=(await q(sb.from("stock_docs").select("*,stock_doc_lines("+sel("stock_doc_lines")+")").eq("type","in").eq("status","draft").order("created_at",{ascending:false}).limit(30),"stock_docs")).map(M.docs);
+  rcvDrafts:async()=>{const ds=(await q(sb.from("stock_docs").select("*,stock_doc_lines("+sel("stock_doc_lines")+"),stock_doc_photos(id,path,created_at)").eq("type","in").eq("status","draft").order("created_at",{ascending:false}).limit(30),"stock_docs")).map(M.docs);
     const ids=ds.flatMap(d=>d.lines.map(l=>l.id));if(secured()&&ids.length&&App.can("cost")){const m=new Map((await q(sb.rpc("costs_doc_lines").in("id",ids),"costs_doc_lines")).map(r=>[r.id,num(r.cost)]));ds.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}
     return ds},
   remove:async(table,id,key="id")=>{await q(sb.from(table).delete().eq(key,id),table);App.refresh(table)},

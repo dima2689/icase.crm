@@ -1,4 +1,4 @@
-/* iCase CRM v3 · Приёмка товара (v58): пошаговое рабочее место, умный сканер, прайсы поставщиков, сравнение с iPhoriya, пакетный ввод IMEI, заказы в пути и история */
+/* iCase CRM v3 · Приёмка товара (v59): пошаговое рабочее место, умный сканер, прайсы поставщиков, сравнение с iPhoriya, пакетный ввод IMEI, заказы в пути и история, фото накладных и товаров */
 "use strict";
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
@@ -52,6 +52,29 @@ let marketLoaded=false;
 
 let saving=false;
 let query="";
+
+/* ---------- ФОТО ПРИЁМКИ ---------- */
+const DOC_PHB="doc-photos";
+const DPHURLS=new Map();
+async function docPhSigned(paths){
+  const need=paths.filter(p=>{const u=DPHURLS.get(p);return !u||u.exp<Date.now()});
+  if(!need.length)return;
+  const {data}=await App.sb.storage.from(DOC_PHB).createSignedUrls(need,3600);
+  (data||[]).forEach(x=>{if(x.signedUrl)DPHURLS.set(x.path,{url:x.signedUrl,exp:Date.now()+3300e3})});
+}
+async function shrinkDocPh(file){
+  if(!/^image\//.test(file.type))throw new Error("Это не фото");
+  const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)});
+  const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement("canvas");
+  c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);
+  return await new Promise(ok=>c.toBlob(ok,"image/jpeg",.82));
+}
+App.fillDocPhotos=async()=>{
+  const imgs=[...document.querySelectorAll("img[data-dph]")];if(!imgs.length)return;
+  try{await docPhSigned([...new Set(imgs.map(i=>i.dataset.dph))])}catch(e){}
+  imgs.forEach(i=>{const u=DPHURLS.get(i.dataset.dph);if(u&&i.getAttribute("src")!==u.url)i.src=u.url});
+};
 const save=()=>{
   if(!ownerKey||ownerKey!==draftKey())return;
   try{localStorage.setItem(ownerKey,JSON.stringify(R))}
@@ -351,6 +374,7 @@ VIEWS.receive={
     if(saving)busy(true);
     bind();
     loadDrafts();
+    if(App.fillDocPhotos)App.fillDocPhotos();
     if(!marketLoaded&&App.ensureMarketCatalog&&App.can("marketPrices")){
       marketLoaded=true;
       App.ensureMarketCatalog().then(()=>{if(App.ui.view==="receive"&&R.lines.length&&!saving&&!$(".rcv-page [data-sure]")&&!$(".rcv-page :focus"))App.render()}).catch(()=>{});
@@ -359,6 +383,12 @@ VIEWS.receive={
 };
 
 /* ---------- ВКЛАДКА 1: ТЕКУЩАЯ ПРИЁМКА ---------- */
+function rcvPhotosHtml(doc){
+  const photos=doc?(doc.photos||[]):[];
+  return `<div class="phgrid">${photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото приёмки"></button>`).join("")}${R.draftId
+    ?`<label class="ph add" title="Добавить фото"><input type="file" accept="image/*" capture="environment" multiple data-rcvphup="${esc(R.draftId)}" hidden><span>+ Фото</span></label>`
+    :`<label class="ph add" title="Сначала сохраните черновик"><span class="muted">+ Фото</span></label>`}</div>`;
+}
 function renderWorkTab(tq){
   const cost=App.can("cost"),price=App.can("price");
   const tc=goodsSum(),rate=extraK();
@@ -473,6 +503,10 @@ function renderWorkTab(tq){
       <div class="rsum-btns">
         <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
         <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
+      </div>
+      <div class="rcv-photos-section">
+        <div class="rcv-photos-label">Фото накладной / товаров</div>
+        ${rcvPhotosHtml(R.draftId?App.byId("docs",R.draftId):null)}
       </div>
       <small class="muted">Список автоматически сохраняется в браузере. «В черновик» — чтобы продолжить приёмку с телефона или другого ПК.</small>
     </aside>
@@ -615,6 +649,7 @@ function renderHistoryTab(){
           <td class="n num">${(d.lines||[]).length} поз. · <b>${qty}</b> шт</td>
           ${cost?`<td class="n num"><b>${money(sum)}</b></td>`:""}
           <td class="acts">
+            ${d.photos&&d.photos.length?`<button type="button" class="btn sm ghost" data-act="rcvPhDoc" data-id="${esc(d.id)}" title="Фото приёмки">Фото · ${d.photos.length}</button>`:""}
             <button type="button" class="btn sm" data-act="rcvDocTags" data-id="${esc(d.id)}">Ценники</button>
             <button type="button" class="btn sm ghost" data-act="rcvRepeatDoc" data-id="${esc(d.id)}" title="Скопировать товары в новую приёмку">Повторить</button>
             <button type="button" class="btn sm" data-act="openDoc" data-id="${esc(d.id)}">Открыть</button>
@@ -626,6 +661,11 @@ function renderHistoryTab(){
   </section>`;
 }
 
+ACT.rcvPhDoc=id=>{
+  const d=App.byId("docs",id);if(!d||!(d.photos||[]).length)return;
+  App.openModal(App.head("Фото приёмки "+esc(d.num))+`<div class="phgrid">${d.photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото приёмки"></button>`).join("")}</div>`);
+  if(App.fillDocPhotos)App.fillDocPhotos();
+};
 ACT.rcvDocTags=id=>{
   const d=App.byId("docs",id);if(!d)return;
   const pids=(d.lines||[]).map(l=>l.productId).filter(Boolean);
@@ -1765,4 +1805,31 @@ ACT.dpAdd=async(_,btn)=>{
 };
 document.addEventListener("dragover",e=>{if(App.ui.view==="receive"&&$("#scrim").hidden&&e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()});
 document.addEventListener("drop",e=>{if(App.ui.view==="receive"&&$("#scrim").hidden&&e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]&&ACT.rcvScanDoc){e.preventDefault();ACT.rcvScanDoc(null,null,e.dataTransfer.files[0])}});
+
+document.addEventListener("change",async e=>{
+  const t=e.target;if(!t.dataset||!t.dataset.rcvphup||!t.files||!t.files.length)return;
+  const docId=t.dataset.rcvphup;
+  t.disabled=true;
+  try{
+    App.toast("Загружаем фото…");
+    let n=0;
+    for(const f of t.files){
+      const blob=await shrinkDocPh(f);
+      const path=`${docId}/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
+      const {error}=await App.sb.storage.from(DOC_PHB).upload(path,blob,{contentType:"image/jpeg",upsert:false});
+      if(error)throw new Error("Фото не загрузилось: "+error.message);
+      await App.api.insert("stock_doc_photos",{doc_id:docId,path,created_by:App.me.id});
+      n++;
+    }
+    await App.reload(["docs"]);
+    App.toast("Фото добавлено: "+n);
+    App.render();
+  }catch(err){App.toast(err.message)}finally{t.disabled=false;t.value=""}
+});
+
+ACT.rcvPhView=path=>{
+  const u=DPHURLS.get(path);if(!u)return;
+  const w=window.open("","_blank");
+  if(w){w.document.write(`<title>Фото приёмки</title><body style="margin:0;background:#111;display:grid;place-items:center;min-height:100vh"><img src="${esc(u.url)}" style="max-width:100%;max-height:100vh">`);w.document.close()}
+};
 })();
