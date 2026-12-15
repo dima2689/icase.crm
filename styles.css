@@ -475,6 +475,7 @@ th.wh small{display:block;font-weight:500;opacity:.7;font-size:11px}
 @media (max-width:1000px){.cfilt{grid-template-columns:1fr 1fr}.cfilt>input{grid-column:1/-1}}
 /* склады на странице «Склад» */
 #navBack[hidden]{display:none!important}
+body:has(#scrim:not([hidden])) #navBack{visibility:hidden}
 #whRemoval:not(:empty){margin:12px 0;padding:12px;line-height:1.5;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:10px}
 #whRemoval p{margin:4px 0}
 #whRemoval .btn{margin-top:6px}

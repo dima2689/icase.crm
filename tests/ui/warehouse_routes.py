@@ -29,7 +29,9 @@ def management(browser,width):
       };
       App.api.rpc=async()=>{throw Error('Со складом связаны документы или товары. Его можно отключить')};
     }""")
+    assert p.is_visible('#navBack')
     p.click('[data-act=whForm][data-id=svc]')
+    assert not p.is_visible('#navBack')
     p.click('[data-act=whDelete]')
     p.click('[data-act=whReplacement]')
     assert p.input_value('#wKind')=='Сервис'
