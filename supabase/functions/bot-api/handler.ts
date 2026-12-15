@@ -89,7 +89,7 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     if (req.method === "POST") {
       const b = await body();
       if (!UUID.test(String(b.id || ""))) return json({ error: "Некорректный товар" }, 400);
-      const f = b.fields || {}, fields: Record<string, string> = {};
+      const f = (b.fields ?? {}) as Record<string, unknown>, fields: Record<string, string> = {};
       for (const k of ["name", "description", "price"]) if (f[k] !== undefined && f[k] !== null) fields[k] = str(f[k], k === "description" ? 4096 : 255);
       return json(await rpc("bot_product_update", { p_id: b.id, p_expect: str(b.expect, 64), p_fields: fields, p_actor: str(b.actor, 100) }));
     }
