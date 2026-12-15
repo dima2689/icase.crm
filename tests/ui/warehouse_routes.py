@@ -12,6 +12,75 @@ def visit(page, width, view):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
 
 
+def management(browser,width):
+    errors=[]
+    p=setup(browser,width,'manager',errors,'/?ws=crm#settings')
+    p.click('[data-act=settingsTab][data-id=points]')
+    p.evaluate("""()=>{
+      App.api.audit=App.reload=async()=>true;
+      window.changes=[];
+      App.api.update=async(table,id,data)=>{
+        changes.push([table,id,data]);
+        if(table==='warehouses')App.byId(table,id).active=data.is_active;
+      };
+      App.api.insert=async(table,data)=>{
+        App.S.warehouses.push({id:data.id,name:data.name,active:data.is_active,pointId:data.point_id});
+        return {id:data.id}
+      };
+      App.api.rpc=async()=>{throw Error('Со складом связаны документы или товары. Его можно отключить')};
+    }""")
+    p.click('[data-act=whForm][data-id=svc]')
+    p.click('[data-act=whDelete]')
+    p.click('[data-act=whReplacement]')
+    assert p.input_value('#wKind')=='Сервис'
+    p.fill('#wName','Резерв сервиса')
+    p.click('[data-act=whSave]')
+    assert p.locator('#ptSrv option:checked').inner_text()=='Резерв сервиса'
+    assert p.input_value('#ptCash')=='wh'
+    assert not p.evaluate('changes.length')
+    p.keyboard.press('Escape')
+    item='#view [data-act=whForm]:has-text("Резерв сервиса")'
+    p.click(item)
+    p.click('[data-act=whDelete]')
+    p.click('[data-act=whConfirmDelete]')
+    assert 'документы' in p.inner_text('#whRemoval')
+    assert not p.evaluate('changes.length')
+    p.click('[data-act=whPrepareArchive]')
+    p.click('[data-act=whSave]')
+    assert not p.locator(item).count()
+    p.click('[data-act=whArchiveToggle]')
+    p.click(item)
+    p.check('#wAct')
+    p.click('[data-act=whSave]')
+    assert p.evaluate('changes.map(c=>c[2].is_active)')==[False,True]
+    p.click(item)
+    p.evaluate("""()=>{
+        App.api.rpc=async()=>{throw Object.assign(Error("Нет связи"),{transport:true})};
+        App.reload=async()=>false
+    }""")
+    p.click('[data-act=whDelete]')
+    p.click('[data-act=whConfirmDelete]')
+    assert 'не подтверждено' in p.inner_text('#whRemoval')
+    p.evaluate("""()=>{
+        App.reload=async()=>{
+            App.S.warehouses=App.S.warehouses.filter(w=>w.name!=='Резерв сервиса');
+            return true
+        };
+    }""")
+    p.click('[data-act=whDelete]')
+    p.click('[data-act=whConfirmDelete]')
+    p.wait_for_selector('#scrim',state='hidden')
+    assert not p.locator(item).count()
+    p.click('#navBack')
+    assert p.evaluate('App.ui.setTab')=='shop'
+    p.click('#navBack')
+    assert p.evaluate('App.ui.view')=='dashboard'
+    assert not p.is_visible('#navBack')
+    assert not errors,errors
+    p.close()
+    print(width,'management OK',flush=True)
+
+
 def check(browser, width):
     errors=[]
     for ws,home in [('crm','dashboard'),('pos','pos')]:
@@ -19,6 +88,13 @@ def check(browser, width):
         visit(p,width,'repairs')
         assert p.locator('.rd-tabs button').all_text_contents()==['Главная','Заказы','Доска'],p.url
         assert p.evaluate("App.ws==='service'")
+        p.locator('.rd-tabs [data-id=list]').click()
+        p.click('#navBack',timeout=2000)
+        p.wait_for_selector('.rd-ring')
+        p.click('#navBack')
+        assert p.evaluate('[App.ws,App.ui.view]')==[ws,home]
+        assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+        visit(p,width,'repairs')
         p.locator('.rd-tabs [data-id=list]').click()
         visit(p,width,'repairs')
         p.wait_for_selector('.rd-ring')
@@ -28,6 +104,10 @@ def check(browser, width):
         p.locator('[data-act=rdGo][data-id=stock]').click()
         p.wait_for_selector('#serviceCategory',state='attached')
         p.wait_for_selector('#serviceRows')
+        p.click('#navBack')
+        p.wait_for_selector('.rd-ring')
+        p.click('#navBack')
+        assert p.evaluate('App.ui.view')=='clients'
         p.close()
     p=setup(browser,width,'owner',errors,'/?ws=inventory&pilot&openShift#docs')
     p.wait_for_selector('#docWh')
@@ -38,6 +118,13 @@ def check(browser, width):
     assert not p.locator('.wh-nav-strip').count()
     visit(p,width,'docs')
     assert not p.locator('.wh-nav-strip').count()
+    p.evaluate("App.S.warehouses.push({id:'old',active:false,name:'Старый'});App.render()")
+    assert not p.locator('#docWh option[value=old]').count()
+    p.click('[data-act=docArchiveToggle]')
+    p.select_option('#docWh','old')
+    assert not p.locator('#view .wh-buttons [data-act=whDoc]').count()
+    p.click('[data-act=docArchiveToggle]')
+    assert p.input_value('#docWh')=='wh'
     p.evaluate("""()=>{
       window.saved=[];window.deleted=[];
       App.api.insert=async(table,data)=>{
@@ -49,7 +136,8 @@ def check(browser, width):
       App.api.rpc=async(fn,args)=>{
         if(fn!=='delete_warehouse')throw Error(fn);
         deleted.push(args.p_id);
-        App.S.warehouses=App.S.warehouses.filter(w=>w.id!==args.p_id)
+        // The write succeeded but the following refresh failed.
+        App.reload=async()=>false;
       };
       App.api.doc=async(head,lines,post)=>{saved.push({head,lines,post});return {id:'doc',num:'QA'}}
     }""")
@@ -91,11 +179,25 @@ def check(browser, width):
     p.select_option('#docWh','extra')
     p.click('#view [data-act=whForm][data-id=extra]')
     p.click('#modal [data-act=whDelete]')
+    assert 'Запасной' in p.inner_text('#whRemoval')
+    p.click('[data-act=whCancelDelete]')
+    assert p.input_value('#wName')=='Запасной'
     assert not p.evaluate('deleted.length')
     p.click('#modal [data-act=whDelete]')
+    if width==320:
+        p.wait_for_timeout(4100)
+    p.click('[data-act=whConfirmDelete]')
     p.wait_for_function("!document.querySelector('#docWh option[value=extra]')")
     assert p.evaluate('deleted')==['extra']
+    p.evaluate('App.reload=async()=>true')
     for warehouse in ['svc','wh']:
+        p.select_option('#docWh',warehouse)
+        p.click('#view [data-act=whForm][data-id='+warehouse+']')
+        p.click('#modal [data-act=whDelete]')
+        assert p.is_visible('#whRemoval [data-act=pointForm]')
+        assert not p.locator('[data-act=whConfirmDelete]').count()
+        assert p.evaluate('deleted')==['extra']
+        p.keyboard.press('Escape')
         p.select_option('#docWh',warehouse)
         p.click('[data-act=whMore]')
         p.click('[data-act=whNewItem]')
@@ -183,6 +285,7 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for width in [390,1440,320]:
+            management(b,width)
             stock_screens(b,width)
             check(b,width)
         b.close()

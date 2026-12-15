@@ -49,7 +49,7 @@ App.pickWs=function(preferred,{switching=false}={}){
   if(!App.wsAllowed(w))w=defaultWs();
   App.ws=w;
   // Keep refreshing collections already visible to this employee until the next sign-in.
-  if(!switching)initialWorkspace=w;
+  if(!switching){initialWorkspace=w;routes.length=0}
   skipped=switching?skipped.filter(c=>App.WS[w].skip.includes(c)):App.WS[w].skip;
   // An explicit CRM link can replace a stale preference, never the offline permissions.
   const remembered=App.restoredPos?(params().get("ws")==="crm"&&location.hash==="#pos"?"crm":null):w;
@@ -106,6 +106,64 @@ window.addEventListener("popstate",()=>{
   const w=params().get("ws")||initialWorkspace;
   if(w!==App.ws&&App.wsAllowed(w))activateWorkspace(w);
 });
+// Internal history never follows an external referrer or keeps form contents.
+const tabFields={
+  settings:"setTab",docs:"docsTab",repairs:"rdMode",finance:"finTab",analytics:"anTab",
+  receive:"rcvTab",tasks:"tkTab",sales:"salesTab",print:"printTab",preorders:"pzTab",orders:"soMode"
+};
+const routes=[];
+let routeOwner;
+function currentRoute(){
+  const {view,sf}=App.ui;
+  const tab=view==="stock"&&App.ws!=="service"?sf?.view:
+    view==="suppliers"?(App.ui.supTab==="po"?"po":App.ui.spTab||"prices"):App.ui[tabFields[view]];
+  return {ws:App.ws,view,tab:tab||(view==="repairs"?"home":"")};
+}
+const same=(a,b)=>a&&a.ws===b.ws&&a.view===b.view&&a.tab===b.tab;
+function previousRoute(){
+  while(routes.length>1){
+    const target=routes.at(-2);
+    if(App.wsAllowed(target.ws)&&App.navAllowed(target.view,target.ws))return target;
+    routes.splice(-2,1);
+  }
+  const view=App.wsHome();
+  if(view!==App.ui.view&&App.navAllowed(view))return {ws:App.ws,view,tab:view==="repairs"?"home":""};
+}
+App.syncBack=()=>{
+  const btn=$("#navBack");
+  if(!btn)return;
+  const owner=App.me.id+"|"+App.me.role;
+  if(owner!==routeOwner||App.restoredPos){routes.length=0;routeOwner=owner}
+  if(App.restoredPos||!App.me.role||!App.navAllowed(App.ui.view)){btn.hidden=true;return}
+  const here=currentRoute();
+  if(!same(routes.at(-1),here)){
+    if(same(routes.at(-2),here))routes.pop();
+    else routes.push(here);
+    if(routes.length>64)routes.shift();
+  }
+  btn.hidden=!previousRoute();
+};
+ACT.navBack=()=>{
+  App.syncBack();
+  if($("#navBack").hidden)return;
+  const to=previousRoute();
+  if(!to)return;
+  routes.pop();
+  if(to.tab){
+    if(to.view==="stock"){
+      if(App.ui.view==="stock"&&App.ws===to.ws)return ACT.sfMode(to.tab);
+      App.ui.sf.view=to.tab;
+    }else if(to.view==="suppliers"){
+      App.ui.supTab=to.tab;
+      if(to.tab!=="po")App.ui.spTab=to.tab;
+    }else if(tabFields[to.view])App.ui[tabFields[to.view]]=to.tab;
+    if(to.view==="repairs"&&to.tab!=="home"){
+      App.ui.repView=to.tab;
+      if(to.tab==="board")App.ui.repFilter="active";
+    }
+  }
+  return App.changeWorkspace(to.ws,to.view,{replace:true});
+};
 ACT.wsGo=w=>{
   if(w==="service")App.ui.rdMode="home";
   if(App.wsAllowed(w))return App.changeWorkspace(w,App.WS[w].home);

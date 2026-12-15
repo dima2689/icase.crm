@@ -200,6 +200,7 @@ App.render = function(){
     }
   }
   if(V&&V.after)V.after();
+  App.syncBack?.();
   if(mainSc!=null&&mainEl)mainEl.scrollTop=mainSc;
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
   if(reopenCustPick){const cp=$("#posCustPick");if(cp&&cp.children.length)cp.hidden=false}

@@ -1533,6 +1533,11 @@ App.selectWarehouse=(id,tab=App.ui.docsTab)=>{
   Object.assign(App.ui,{docWh:id,docsTab:tab,docType:"",docQ:"",docStatus:""});
   if(App.ui.view==="docs")App.render();
 };
+ACT.docArchiveToggle=()=>{
+  App.ui.docArchive=!App.ui.docArchive;
+  if(!App.ui.docArchive&&App.byId("warehouses",App.ui.docWh)?.active===false)return App.selectWarehouse("","balance");
+  App.render();
+};
 ACT.docsTab=id=>{App.ui.docsTab=id;App.render()};
 ACT.whStock=id=>{
   App.closeModal();
@@ -1852,8 +1857,11 @@ VIEWS.docs={
     const docQty=d=>(d.lines||[]).reduce((a,l)=>a+num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
     const docSum=d=>(d.lines||[]).reduce((a,l)=>a+num(l.cost)*num(d.type==="inventory"?(num(l.counted)-num(l.expected)):l.qty),0);
     const thSort=(id,label,cls="")=>`<th${cls?` class="${cls}"`:""}><button type="button" class="th-sort" data-act="docSort" data-id="${id}">${label}${docSort===id?(docDir==="asc"?" ↑":" ↓"):""}</button></th>`;
-    const warehouses=App.whs(true);
-    const cw=App.byId("warehouses",u.docWh)||App.byId("warehouses",App.cashWh())||warehouses[0];
+    const allWarehouses=App.whs(true);
+    const archived=allWarehouses.filter(w=>w.active===false);
+    const warehouses=u.docArchive?allWarehouses:allWarehouses.filter(w=>w.active!==false);
+    const cashId=App.cashWh();
+    const cw=warehouses.find(w=>w.id===u.docWh)||warehouses.find(w=>w.id===cashId)||warehouses[0];
     u.docWh=cw?.id||"";
     const wh=esc(u.docWh), active=cw&&cw.active!==false&&App.can("stock");
     const tab=u.docsTab;
@@ -1862,6 +1870,7 @@ VIEWS.docs={
         ${cw?App.sel("docWh",warehouses.map(w=>[w.id,w.name+(w.active===false?" · отключён":"")]),cw.id,'aria-label="Склад"'):"<b>Нет складов</b>"}
         ${App.can("settings")?' <button class="btn" data-act="whForm">+ Склад</button>':""}
       </div>
+      ${archived.length?`<div class="wh-label"><button type="button" class="btn sm ghost" data-act="docArchiveToggle" aria-pressed="${!!u.docArchive}">${u.docArchive?"Скрыть архив":"Показать архив · "+archived.length}</button></div>`:""}
       ${cw?`<div class="wh-label"><span>${esc(whLabel(cw))}</span>
         ${App.can("settings")?`<button class="btn sm ghost" data-act="whForm" data-id="${wh}">Изменить</button>`:""}</div>
       <div class="wh-buttons">

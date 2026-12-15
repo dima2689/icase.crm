@@ -474,6 +474,15 @@ th.wh small{display:block;font-weight:500;opacity:.7;font-size:11px}
 .csum{font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media (max-width:1000px){.cfilt{grid-template-columns:1fr 1fr}.cfilt>input{grid-column:1/-1}}
 /* склады на странице «Склад» */
+#navBack[hidden]{display:none!important}
+#whRemoval:not(:empty){margin:12px 0;padding:12px;line-height:1.5;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+#whRemoval p{margin:4px 0}
+#whRemoval .btn{margin-top:6px}
+@media screen and (max-width:480px){
+  #whRemoval .btn{width:100%}
+  #modal #whActions:has([data-act=whDelete]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #whActions [data-act=whDelete]:nth-last-child(3){grid-column:1/-1}
+}
 .wh-select,.wh-label,.wh-buttons{display:flex;align-items:center;gap:8px;min-width:0}
 .wh-select select{flex:1;min-width:0}
 .wh-label{justify-content:space-between;color:var(--muted);font-size:13px;margin:4px 0 8px;overflow-wrap:anywhere}
@@ -4255,7 +4264,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #main>.top>:is(.btn,#rdBell),#main>.top #top-acts>.btn,#main>.top .moreacts>summary{
     min-height:var(--head-control);padding:5px 10px;font-size:12px;line-height:1.35;border-radius:8px;overflow-wrap:anywhere
   }
-  #main>.top>:is(.menu-btn,#rdBell),#main>.top #top-acts>.t-expand{
+  #main>.top>:is(.menu-btn,.nav-back,#rdBell),#main>.top #top-acts>.t-expand{
     width:var(--head-control);height:var(--head-control);padding:0;flex:none;justify-content:center
   }
   #main>.top :is(.btn,#rdBell) svg{width:16px;height:16px;flex:none;vertical-align:middle}
