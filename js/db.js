@@ -14,7 +14,7 @@ function sessionStorageAdapter(){
       req.onsuccess=()=>resolve(req.result);
       req.onerror=()=>reject(req.error);
       req.onblocked=()=>reject(Error("Хранилище входа занято"));
-    }).catch(()=>null);
+    }).catch(e=>{console.warn("[db] sessionStorage: IndexedDB недоступен, сессия не переживёт перезагрузку",e);setTimeout(()=>App.toast?.("Хранилище сессии недоступно — войдите снова после перезагрузки"),2000);return null});
   }
   async function access(key,action,value){
     const db=await open();
@@ -86,7 +86,7 @@ async function readCols(){try{const {data,error}=await sb.rpc("api_cols",{p_tabl
 const loadCols=()=>columnsRequest??=readCols();
 const sel=t=>(COLSEL&&COLSEL[t])||"*";
 const secured=()=>!!(COLSEL&&Object.keys(COLSEL).length);
-async function allRpc(fn){const out=[];for(let from=0;from<200000;from+=1000){const {data,error}=await sb.rpc(fn).range(from,from+999);if(error)throw err(error,fn);out.push(...data);if(data.length<1000)break}return out}
+async function allRpc(fn){const out=[];for(let from=0;from<200000;from+=1000){const {data,error}=await sb.rpc(fn).range(from,from+999);if(error)throw err(error,fn);out.push(...data);if(data.length<1000)break}if(out.length>=200000)console.warn("[db] allRpc("+fn+"): достигнут лимит 200 000 строк, данные могут быть неполными");return out}
 const costGroups={
   costs_products:["products"],costs_units:["units"],costs_sale_items:["sales","returns"],
   costs_doc_lines:["docs"],costs_repair_parts:["repairs"]
@@ -130,6 +130,7 @@ async function all(table,select="*",mod){
     if(mod)r=mod(r);
     const rows=await q(r,table);out.push(...rows);if(rows.length<step)break;
   }
+  if(out.length>=50000)console.warn("[db] all("+table+"): достигнут лимит 50 000 строк, данные могут быть неполными");
   return out;
 }
 

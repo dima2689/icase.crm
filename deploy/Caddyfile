@@ -42,6 +42,7 @@
 	@static path /js/* /icons/* /styles.css
 	header @static Cache-Control "public, max-age=3600"
 	@hidden path /.git* /deploy/* /db/* /supabase/* /docs/* /integrations/* /tests/* /*.md
+	# /bot-api/ — ограничить до ~30 req/min на IP если добавить плагин caddy-ratelimit (rate_limit /bot-api/* 30r/m)
 	respond @hidden 404
 	try_files {path} /index.html
 	file_server

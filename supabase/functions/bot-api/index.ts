@@ -2,13 +2,14 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { handle } from "./handler.ts";
 
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const rpc = async (fn: string, args?: Record<string, unknown>) => {
+  const { data, error } = await db.rpc(fn, args || {});
+  if (error) throw new Error(error.message);
+  return data;
+};
+
 Deno.serve(async (req) => {
-  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const rpc = async (fn: string, args?: Record<string, unknown>) => {
-    const { data, error } = await db.rpc(fn, args || {});
-    if (error) throw new Error(error.message);
-    return data;
-  };
   try { return await handle(req, rpc); }
   catch (e) {
     console.error(e);

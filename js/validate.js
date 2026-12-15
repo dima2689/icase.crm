@@ -12,7 +12,7 @@ const num=v=>Number(String(v).replace(",",".").replace(/\s/g,""));
 const T={
   phone:v=>{const d=digits(v);return (d.length===10||(d.length===11&&/^[78]/.test(d)))?"":"Телефон: 10 цифр, например +7 900 123-45-67"},
   email:v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)?"":"Email в виде name@example.ru",
-  imei:v=>{const d=v.replace(/\s/g,"");if(!/^\d{15}$/.test(d))return "IMEI — 15 цифр";return App.luhnOk&&!App.luhnOk(d)?"IMEI с ошибкой: не сходится контрольная цифра":""},
+  imei:v=>{const d=v.replace(/\s/g,"");if(!/^\d{15}$/.test(d))return "IMEI — 15 цифр";if(!App.luhnOk)console.error("App.luhnOk не определён — проверка алгоритма Луна пропущена");else if(!App.luhnOk(d))return "IMEI с ошибкой: не сходится контрольная цифра";return ""},
   imeiSn:v=>{const d=v.replace(/\s/g,"");if(/^\d+$/.test(d))return T.imei(d);return /^[A-Za-z0-9]{8,14}$/.test(d)?"":"Серийный номер: 8–14 латинских букв и цифр"},
   money:v=>{const n=num(v);return !isFinite(n)?"Введите число":n<0?"Не может быть меньше нуля":n>1e8?"Слишком большая сумма":n!==App.kopeks(n)/100?"Укажите сумму до копейки":""},
   pos:v=>{const n=num(v);return !isFinite(n)?"Введите число":n<=0?"Должно быть больше нуля":n>1e8?"Слишком большая сумма":n!==App.kopeks(n)/100?"Укажите сумму до копейки":""},

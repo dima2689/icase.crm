@@ -39,7 +39,10 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
   if (!secret) return json({ error: "Связь с ботом не настроена" }, 503);
   if (!safeEq(req.headers.get("x-bot-key") || "", secret)) return json({ error: "Неверный ключ" }, 401);
   const P = url.searchParams;
-  const body = async () => { try { return await req.json(); } catch { return {}; } };
+  const body = async (): Promise<Record<string, unknown>> => {
+    try { return await req.json() as Record<string, unknown>; }
+    catch { throw new Error("Некорректный JSON в теле запроса"); }
+  };
 
   if (req.method === "GET" && route === "ping") return json({ ok: true });
   if (req.method === "POST" && route === "market-prices") {

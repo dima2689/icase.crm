@@ -45,7 +45,7 @@ if [ -n "$CRM" ]; then
   if [ -n "$d" ]; then left=$(( ($(date -d "$d" +%s) - $(date +%s)) / 86400 )); [ $left -gt 10 ] && ok "сертификат ещё $left дн." || bad "сертификат истекает через $left дн."; else bad "нет TLS-сертификата"; fi; fi
   last=$(ls -t /var/backups/icase/*.gpg 2>/dev/null | head -1)
   if [ -n "$last" ] && [ $(( $(date +%s) - $(stat -c %Y "$last") )) -lt 93600 ]; then ok "свежий бэкап: $(basename "$last")"; else bad "нет бэкапа за последние сутки"; fi
-  u=$(df --output=pcent / | tail -1 | tr -dc 0-9); [ "$u" -lt 85 ] && ok "диск занят на $u%" || bad "диск занят на $u%"
+  u=$(df --output=pcent / | tail -1 | tr -dc 0-9); [ "$u" -lt 75 ] && ok "диск занят на $u%" || { [ "$u" -lt 85 ] && ok "диск занят на $u% (внимание: >75%)" || bad "диск занят на $u%"; }
   m=$(free | awk '/Mem:/{printf "%d", ($2-$7)*100/$2}'); [ "$m" -lt 92 ] && ok "память занята на $m%" || bad "память занята на $m%"
 fi
 
