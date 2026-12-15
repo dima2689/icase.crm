@@ -1,4 +1,4 @@
-import { collectSource, makeRead, poolMap, SOURCES, type Read, type Source } from "./sources.ts";
+import { collectSource, makeRead, poolMap, SOURCES, SOURCE_BUDGET_MS, type Read, type Source } from "./sources.ts";
 import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
@@ -30,7 +30,6 @@ function failedJob(d:Depends){
   d.log?.("market refresh: cannot complete job");
   return json({error:"Не удалось сохранить обновление цен"},500);
 }
-const SOURCE_BUDGET_MS=22_000;
 function withBudget<T>(t:Promise<T>,ms:number):Promise<T>{let id:ReturnType<typeof setTimeout>|undefined;return Promise.race([t,new Promise<never>((_,rej)=>{id=setTimeout(()=>rej(new Error("Истёк лимит времени сбора")),ms);})]).finally(()=>{if(id!==undefined)clearTimeout(id);});}
 async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[]){
     const previous=new Map(seeded.map(s=>[s.id,s]));
@@ -38,7 +37,8 @@ async function collect(d:Depends,run:string,now:()=>number,seeded:SourceState[])
     const outcomes:SourceState[]=await poolMap([...SOURCES],2,async source=>{
       const checkedAt=new Date(now()).toISOString();
       try{
-        const rows=await withBudget(collectSource(source,(d.reader??makeRead)(source),checkedAt),d.budgetMs??SOURCE_BUDGET_MS);
+        const budget=d.budgetMs??SOURCE_BUDGET_MS;
+        const rows=await withBudget(collectSource(source,(d.reader??makeRead)(source),checkedAt,budget),budget);
         return {id:source.id,name:source.name,status:"ok",checkedAt,error:null,rows};
       }catch(error){
         const prev=previous.get(source.id);

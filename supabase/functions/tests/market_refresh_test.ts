@@ -70,12 +70,51 @@ const detail='<div class="product-info"><meta itemprop="name" content="'+title+'
   '<div itemprop="offers"><meta itemprop="price" content="141000"><meta itemprop="priceCurrency" content="RUB">'+
   '<link itemprop="availability" href="https://schema.org/InStock"></div></div>';
 check(hiDetail(detail,stamp,h.url,h.offer).eligible&&hiDetail(detail,stamp,h.url,h.offer).price===141000,"Hi Store: SIM и цена уточняются только для совпавшей карточки");
+const largeDetail='<div class="product-info-headnote__toolbar"></div>'+detail.replace('class="product-info"','class="product-info noffer"')
+  .replace('<div itemprop="offers">','<div>'+'Подробное описание '.repeat(7000)+'</div><div itemprop="offers">');
+check(hiDetail(largeDetail,stamp,h.url,h.offer).eligible&&hiDetail(largeDetail,stamp,"/catalog/iphone/other/",h.offer)===h.offer,
+  "Hi Store: SIM в длинной карточке только по её собственному адресу");
 const hNew=hiPage('<div data-product-id="19"><a class="ui-product-card__title" href="/catalog/iphone/test/">'+title+
   '</a><div class="ui-product-card__old-price">188 099 ₽</div><div class="ui-product-card__current-price">'+
   '<span class="price_value">128 990</span><span class="price_currency">₽</span></div>'+
   '<div class="ui-product-card__availability--in-stock">В наличии</div></div>',stamp,hi).rows[0];
 check(hNew.offer.price===128990&&hNew.offer.eligible,"Hi Store: новая разметка каталога читает текущую цену и наличие");
 
+const card=(id:number,path:string,stock=true,extra="")=>
+  '<article class="ui-product-card" data-product-id="'+id+'">'+extra+
+  '<a class="ui-product-card__title" href="'+path+id+'/">'+(path===hi?title:'Samsung Galaxy A37 8/128GB Black')+'</a>'+
+  '<div class="ui-product-card__old-price">199 000 ₽</div>'+
+  '<div class="ui-product-card__current-price"><span class="price_value">123 990</span><span class="price_currency">₽</span></div>'+
+  (stock?'<div class="ui-product-card__availability--in-stock"><span>В наличии</span></div>':'')+'</article>';
+const promo='<div class="stickers">'+'<span>Подарок</span>'.repeat(1300)+'</div>';
+const extended=hiPage(card(1,hi,true,promo)+'<article data-product-id="2"><a class="ui-product-card__title" href="'+hi+
+  '2/">'+title+'</a></article>'+card(3,hi,false),stamp,hi);
+check(extended.rows.length===2&&extended.rows[0].url===hi+"1/"&&extended.rows[0].offer.eligible&&
+  extended.rows[0].offer.price===123990&&!extended.rows[1].offer.inStock,"Hi Store: длинная карточка, нет переноса цены между товарами");
+const pagedHi=await collectSource(SOURCES[2],path=>{
+  const page=Number(path.split("=")[1]||1);
+  if(!path.startsWith(hi))return reply(card(9,"/catalog/samsung/smartfoni/"));
+  return reply(card(page,hi,page!==2)+'<a href="?PAGEN_1=8">8</a>');
+},stamp);
+check(pagedHi.length===9&&pagedHi.filter(o=>o.inStock).length===8,"Hi Store: все 8 страниц и Samsung даже после страницы без остатков");
+let repeated=false;
+try{await collectSource(SOURCES[2],()=>reply(card(1,hi)+'<a href="?PAGEN_1=2">2</a>'),stamp);}catch{repeated=true;}
+check(repeated,"Hi Store: повтор каталога не заменяет успешный срез");
+
+let requests=0;
+const shortBudget=await collectSource(SOURCES[2],path=>{
+  requests++;
+  return reply(path===hi?hiSample:card(4,"/catalog/samsung/smartfoni/"));
+},stamp,100);
+check(requests===2&&shortBudget.length===2&&!shortBudget[0].eligible,"Hi Store: уточнение SIM пропускается при исчерпании времени");
+let noPrices=false;
+try{await collectSource(SOURCES[2],path=>reply(path===hi?card(1,hi):
+  card(4,"/catalog/samsung/smartfoni/").replace("price_value","unknown")),stamp);}catch{noPrices=true;}
+check(noPrices,"Hi Store: пропавшие цены целой линейки не считаются успешным сбором");
+
+const tri=product("Samsung Galaxy Z TriFold 16/1Tb Crafted Black",220000,true,stamp);
+check(tri?.model==="Samsung Galaxy Z TriFold"&&tri.memory==="1TB"&&tri.variant==="16 ГБ ОЗУ","Samsung Galaxy Z TriFold с раздельной памятью");
+check(product("Samsung Galaxy A37 8/128Gb Black",35000,true,stamp)?.variant==="8 ГБ ОЗУ","ОЗУ не теряется при суффиксе Gb");
 const tg=telegram(9,"В наличии<br>"+title+" — 123 000 ₽")+telegram(8,"Б/у<br>"+title+" — 78 000 ₽");
 check(telegramPage(tg).get(9)?.[0].eligible===true&&telegramPage(tg).get(8)?.length===0,"GStore52: подтверждённый новый товар, без б/у");
 const tgMulti=telegram(15,

@@ -59,7 +59,7 @@ const fresh=(stamp,now)=>{
   const age=now-Date.parse(stamp);
   return age>=0&&age<=DAY;
 };
-const usable=(o,now)=>Boolean(o&&o.inStock&&o.eligible&&fresh(o.checkedAt,now));
+const usable=(o,now)=>Boolean(o&&!o.sourceError&&o.inStock&&o.eligible&&fresh(o.checkedAt,now));
 const stamp=t=>t?App.dtt(t):"не указано";
 const normText=s=>String(s||"").toLowerCase().replace(/ё/g,"е")
   .replace(/(\d)\s*(gb|гб)(?![a-zа-я0-9])/gi,"$1gb")
@@ -112,7 +112,7 @@ function extractModelKey(blob){
   }
   // A16/A17 are also Apple chip names, not Galaxy models on an iPad.
   if(/(?<![a-zа-я0-9])(?:ipad|айп[аэ]д|apple watch|macbook|ipod)(?![a-zа-я])/.test(blob))return "";
-  const sg=blob.match(/(?<![a-zа-я0-9])(?:samsung\s+)?(?:galaxy\s+)?(s\d{2}|z\s*fold\s*\d+|z\s*flip\s*\d+|a\d{2})(?:\s*(\+|plus|ultra|fe|edge))?(?![a-zа-я0-9])/);
+  const sg=blob.match(/(?<![a-zа-я0-9])(?:samsung\s+)?(?:galaxy\s+)?(s\d{2}|z\s*trifold|z\s*fold\s*\d+|z\s*flip\s*\d+|a\d{2})(?:\s*(\+|plus|ultra|fe|edge))?(?![a-zа-я0-9])/);
   if(sg){
     const base=sg[1].replace(/\s+/g," ");
     let suf=sg[2]||"";
@@ -137,8 +137,9 @@ App.extractPriceSpec=function(input){
   const modelKey=isAccessory?"":extractModelKey(blob);
   const memory=extractMemory(normalizeDeviceWords(isObj&&input.memory?input.memory+" "+raw:raw));
   const sim=extractSim(blob);
+  const ram=modelKey.startsWith("galaxy ")?(blob.match(/\b(\d{1,2})\s*(?:gb\s*(?:озу|ram)|\/\s*(?:64|128|256|512|1024|2048|[12]tb))/)?.[1]||""):"";
   const color=extractColor(normalizeDeviceWords(isObj&&input.color?input.color+" "+raw:raw));
-  return {isAccessory,modelKey,memory,sim,color,blob};
+  return {isAccessory,modelKey,memory,sim,ram,color,blob};
 };
 
 const catalogCache={user:null,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""};
@@ -154,7 +155,7 @@ function indexCatalogItems(items){
     });
     const varLow=String(item.variant||"").toLowerCase();
     const sim=varLow==="sim+esim"?"sim+esim":varLow==="esim"?"esim":varLow==="2 sim"?"2 sim":spec.sim;
-    return {item,idx,modelKey:spec.modelKey,memory:spec.memory,sim,color:spec.color};
+    return {item,idx,modelKey:spec.modelKey,memory:spec.memory,sim,ram:spec.ram,color:spec.color};
   });
 }
 
@@ -227,7 +228,7 @@ function roundStep(v,step){
 }
 
 // Display, filters and price actions must agree on the same current offer.
-App.availableMarketOffer=o=>o&&o.inStock&&o.usable!==false&&o.isFresh!==false&&o.eligible!==false&&num(o.price)>0?o:null;
+App.availableMarketOffer=o=>o&&!o.sourceError&&o.inStock&&o.usable!==false&&o.isFresh!==false&&o.eligible!==false&&num(o.price)>0?o:null;
 App.priceReference=m=>App.availableMarketOffer(m?.iphoriya)||App.availableMarketOffer(m?.bestMarket);
 function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
   const refOffer=App.priceReference({iphoriya,bestMarket});
@@ -300,6 +301,7 @@ App.matchMarketForProduct=function(prod,opts){
     if(entry.modelKey!==spec.modelKey)continue;
     if(spec.memory&&entry.memory&&entry.memory!==spec.memory)continue;
     if(spec.memory&&!entry.memory)continue;
+    if(spec.ram&&entry.ram&&spec.ram!==entry.ram)continue;
     if(spec.sim&&entry.sim&&spec.sim!==entry.sim)continue;
     const exactSim=!spec.sim||!entry.sim||spec.sim===entry.sim;
     const exactColor=!spec.color||!entry.color||spec.color===entry.color;
@@ -319,6 +321,8 @@ App.matchMarketForProduct=function(prod,opts){
   }
   if(!candidates.length)return null;
   candidates.sort((a,b)=>b.score-a.score||a.entry.idx-b.entry.idx);
+  // A lower price from a different RAM configuration is not a comparable offer.
+  if(!spec.ram&&new Set(candidates.map(c=>c.entry.ram).filter(Boolean)).size>1)return null;
   const top=candidates[0];
   const pool=spec.color&&candidates.some(c=>c.exactColor&&c.entry.color===spec.color)
     ?candidates.filter(c=>c.exactColor&&c.entry.color===spec.color)
@@ -674,7 +678,7 @@ function cards(enrichedList,now,snapshotFresh){
   return enrichedList.map(entry=>{
     const {item,offers,best,our,sup,spread,spreadPct}=entry;
     const specs=[item.memory,item.variant,item.color].filter(Boolean).join(" · ");
-    const inStockCount=offers.filter(o=>o.inStock).length;
+    const inStockCount=offers.filter(o=>usable(o,now)).length;
     const diff=our&&best?our.price-best.price:null;
     const diffPill=our&&best&&snapshotFresh
       ?(diff===0?'<span class="pill ok">В рынке</span>':diff<0?'<span class="pill ok">Мы дешевле</span>':'<span class="pill warn">Мы дороже</span>')
@@ -704,7 +708,7 @@ function cards(enrichedList,now,snapshotFresh){
       <ul class="market-offers" aria-label="Предложения магазинов">${offers.map(o=>{
         const [label,style]=offerState(o,now);
         const vsSup=(canCost&&sup&&sup.effCost>0&&o.price>0)?(o.price-sup.effCost):null;
-        return `<li><div><strong>${esc(o.shop)}</strong><small>Проверено ${esc(stamp(o.checkedAt))}${vsSup!=null?` · к закупке ${vsSup>=0?"+"+esc(rub.format(vsSup)):esc(fmtSignedRub(vsSup))}`:""}</small></div>
+        return `<li><div><strong>${esc(o.shop)}</strong><small>${o.shop==="GStore52"?"Опубликовано":"Проверено"} ${esc(stamp(o.checkedAt))}${vsSup!=null?` · к закупке ${vsSup>=0?"+"+esc(rub.format(vsSup)):esc(fmtSignedRub(vsSup))}`:""}</small></div>
           <div class="market-offer-price"><strong>${esc(rub.format(o.price))}</strong><span class="pill ${style}">${label}</span></div></li>`;
       }).join("")}</ul>
     </details>`;
@@ -817,8 +821,9 @@ function results(state,now){
 function sourceList(sources){
   if(!sources?.length)return `<ul class="market-sources">${["iPhoriya","Апгрейд Дзержинск","Hi Store (Самара)","GStore52"].map(n=>`<li><strong>${esc(n)}</strong><span class="pill">Ожидает первого сбора</span><small>Источник подключён</small></li>`).join("")}</ul>`;
   return `<ul class="market-sources">${sources.map(s=>`<li><strong>${esc(s.name)}</strong>
-    <span class="pill ${s.status==="ok"?"ok":"warn"}">${s.status==="ok"?"Обновлён":"Ошибка источника"}</span>
+    <span class="pill ${s.status==="ok"?"ok":"warn"}">${s.status==="ok"?"Сбор выполнен":"Ошибка источника"}</span>
     <small>${s.checkedAt?`Последний успешный сбор ${esc(stamp(s.checkedAt))} · предложений ${Number(s.count)||0}`:"Успешного сбора ещё не было"}${s.error?` · ${esc(s.error)}`:""}</small>
+    ${s.id==="gstore52"?"<small>Для сравнения важна дата публикации прайса. Она указана у цены.</small>":""}
   </li>`).join("")}</ul>`;
 }
 

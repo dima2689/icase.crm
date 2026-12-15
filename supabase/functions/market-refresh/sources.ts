@@ -9,7 +9,7 @@ export const SOURCES = [
 ] as const;
 export type Source = typeof SOURCES[number];
 type Reply = { text:string; headers:Headers };
-export type Read = (path:string)=>Promise<Reply>;
+export type Read = (path:string,deadline?:number)=>Promise<Reply>;
 const MAX_BYTES=3*1024*1024,MAX_PAGES=30,MAX_ROWS=2_500;
 const BROWSER_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const WOO_FIELDS="&_fields=id,name,type,parent,variation,prices,attributes,variations,is_in_stock,is_on_backorder";
@@ -22,10 +22,10 @@ function validSourceUrl(raw:string|URL,origin:string,base:string|URL=origin):URL
 
 export function makeRead(source:Source,fetcher:typeof fetch=fetch):Read{
   const until=Date.now()+25_000;
-  return async path=>{
+  return async (path,deadline=until)=>{
     let url=validSourceUrl(path,source.origin);
     for(let hop=0;hop<=3;hop++){
-      const remain=until-Date.now();
+      const remain=Math.min(until,deadline)-Date.now();
       if(remain<1)throw Error("Истёк лимит времени сбора");
       const ctl=new AbortController();
       const timer=setTimeout(()=>ctl.abort(),Math.min(remain,8_000));
@@ -206,25 +206,23 @@ export function miniPage(html:string,at:string){
 async function paged<T>(
   read:Read,path:string,query:string,
   parser:(s:string)=>{rows:T[];ids:Set<string>;pages:number},
-  hasStock?:(row:T)=>boolean,
-  maxPages=MAX_PAGES,
 ){
   const seen=new Set<string>(),rows:T[]=[];
   const consume=(next:{rows:T[];ids:Set<string>;pages:number})=>{
-    if(!next.ids.size||![...next.ids].some(id=>!seen.has(id)))throw Error("Каталог пуст, изменился или повторяет страницу");
+    if(!next.ids.size)throw Error("Не найдены карточки товаров: "+path);
+    if(!next.rows.length)throw Error("Не найдены цены товаров: "+path);
+    if(![...next.ids].some(id=>!seen.has(id)))throw Error("Каталог повторяет страницу: "+path);
     for(const id of next.ids)seen.add(id);
     rows.push(...next.rows);
     if(rows.length>MAX_ROWS)throw Error("Слишком большой каталог");
   };
   const firstPage=parser((await read(path)).text);
   consume(firstPage);
-  if(hasStock&&!firstPage.rows.some(hasStock))return rows;
-  let last=Math.min(firstPage.pages,maxPages);
+  let last=firstPage.pages;
   for(let page=2;page<=last;page++){
     const next=parser((await read(path+"?"+query+"="+page)).text);
     consume(next);
-    last=Math.min(Math.max(last,next.pages),maxPages);
-    if(hasStock&&!next.rows.some(hasStock))break;
+    last=Math.max(last,next.pages);
   }
   return rows;
 }
@@ -232,13 +230,17 @@ async function paged<T>(
 const readClass=(el:Element,cls:string)=>first(el,x=>has(x,cls));
 export function hiPage(html:string,at:string,path:string){
   const ids=new Set<string>(),rows:{offer:Offer;url:string}[]=[];
+  html=stripNonContent(html);
   const starts:number[]=[];
   for(const m of html.matchAll(/<[a-z][\w:-]*\b[^>]*?\bdata-product-id\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>"']+)/gi)){
     starts.push(m.index!);
   }
   for(let i=0;i<starts.length;i++){
-    const from=starts[i],to=Math.min(starts[i+1]??html.length,from+16_000);
-    const doc=parse(html.slice(from,to));
+    // Promotional blocks can precede the title by tens of kilobytes.
+    // The response is byte-limited. Never join a title to the next card or footer.
+    const block=html.slice(starts[i],starts[i+1]??html.length);
+    const end=block.search(/<\/article\s*>/i);
+    const doc=parse(end===-1?block:block.slice(0,end));
     const el=first(doc,x=>!!x.attrs["data-product-id"]);
     if(!el)continue;
     const id=el.attrs["data-product-id"];
@@ -270,23 +272,28 @@ const prop=(n:Element,key:string)=>{
 export function hiDetail(html:string,at:string,url:string,initial:Offer):Offer{
   const m=/<[a-z][\w:-]*\b[^>]*?\bclass\s*=\s*(?:"[^"]*\bproduct-info\b[^"]*"|'[^']*\bproduct-info\b[^']*')/i.exec(html);
   if(!m)return initial;
-  const doc=parse(html.slice(m.index,m.index+80_000)), item=readClass(doc,"product-info");
+  const fragment=html.slice(m.index);
+  const start=fragment.search(/\bitemprop\s*=\s*["']offers["']/i);
+  if(start<0)return initial;
+  const end=fragment.indexOf("</div>",start);
+  const doc=parse(fragment.slice(0,end<0?undefined:end)), item=readClass(doc,"product-info");
   if(!item||local(prop(item,"url"),SOURCES[2].origin)?.pathname!==url)return initial;
   const simGroup=readClass(item,"typesim"), offers=first(item,x=>x.attrs.itemprop==="offers");
+  if(offers&&prop(offers,"url")&&local(prop(offers,"url"),SOURCES[2].origin)?.pathname!==url)return initial;
   const sim=simGroup?[...walk(simGroup)].filter(x=>has(x,"product-offer-options__card")&&has(x,"active")):[];
   if(sim.length!==1||!sim[0].attrs.title||!offers||prop(offers,"priceCurrency")!=="RUB")return initial;
   const o=product(prop(item,"name"),prop(offers,"price"),/^https?:\/\/schema\.org\/InStock\/?$/.test(prop(offers,"availability")),at,sim[0].attrs.title);
   return o&&o.model===initial.model&&o.memory===initial.memory&&o.color===initial.color?o:initial;
 }
-async function hi(read:Read,at:string){
-  const rows:{offer:Offer;url:string}[]=[];
-  for(const path of ["/catalog/iphone/","/catalog/samsung/smartfoni/"]){
-    const part=await paged(read,path,"PAGEN_1",html=>hiPage(html,at,path),r=>r.offer.inStock,5);
-    rows.push(...part);
-  }
+async function hi(read:Read,at:string,deadline:number){
+  const paths=["/catalog/iphone/","/catalog/samsung/smartfoni/"];
+  const rows=(await poolMap(paths,2,path=>paged(read,path,"PAGEN_1",html=>hiPage(html,at,path)))).flat();
+  // Optional SIM details must not consume the time needed to return a full catalogue.
+  const detailDeadline=deadline-1500;
   const unknown=rows.filter(x=>x.offer.variant==="SIM не указана"&&x.offer.inStock&&x.offer.color!=="Цвет не указан").slice(0,8);
-  await poolMap(unknown,1,async x=>{
-    try{x.offer=hiDetail((await read(x.url)).text,at,x.url,x.offer);}catch{/* сохраняем как неподтверждённое */}
+  await poolMap(unknown,2,async x=>{
+    if(Date.now()>=detailDeadline)return;
+    try{x.offer=hiDetail((await read(x.url,detailDeadline)).text,at,x.url,x.offer);}catch{/* сохраняем как неподтверждённое */}
   });
   return rows.map(x=>x.offer);
 }
@@ -360,9 +367,10 @@ async function telegram(read:Read){
   }
   return rows;
 }
-export async function collectSource(source:Source,read:Read,checkedAt:string):Promise<Offer[]>{
+export const SOURCE_BUDGET_MS=22_000;
+export async function collectSource(source:Source,read:Read,checkedAt:string,budgetMs=SOURCE_BUDGET_MS):Promise<Offer[]>{
   const rows=await (source.id==="iphoriya"?woo(read,checkedAt):source.id==="upgrade"?
-    paged(read,miniPath,"page",html=>miniPage(html,checkedAt)):source.id==="histore"?hi(read,checkedAt):telegram(read));
+    paged(read,miniPath,"page",html=>miniPage(html,checkedAt)):source.id==="histore"?hi(read,checkedAt,Date.now()+budgetMs):telegram(read));
   if(!rows.length)throw Error("Не найден читаемый прайс на новые смартфоны");
   if(rows.length>MAX_ROWS)throw Error("Слишком большой каталог");
   return rows;

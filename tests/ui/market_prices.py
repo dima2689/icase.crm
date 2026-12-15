@@ -114,6 +114,20 @@ def main():
                 } finally { cache.indexed=saved; }
             }""")
             assert advice == ["Hi Store",9485.25,1004.75,True], advice
+            ram = page.evaluate("""() => {
+                const cache=App.marketCatalog, saved=cache.indexed, checkedAt=new Date().toISOString();
+                try {
+                    cache.indexed=[8,12].map((ram,idx)=>{
+                        const item={model:"Samsung Galaxy A57",memory:"256GB",variant:ram+" ГБ ОЗУ",color:"Black",
+                          offers:[{shop:"Hi Store",price:ram===8?35000:39000,inStock:true,eligible:true,checkedAt}]};
+                        return {item,idx,...App.extractPriceSpec({...item,name:item.variant})};
+                    });
+                    const m=App.matchMarketForProduct({name:"Samsung Galaxy A57 12/256Gb Black"});
+                    const ambiguous=App.matchMarketForProduct({name:"Samsung Galaxy A57 256Gb Black"});
+                    return [m.item.variant,m.advice.refPrice,App.extractPriceSpec("Samsung Galaxy Z TriFold 16/1Tb").modelKey,ambiguous];
+                } finally { cache.indexed=saved; }
+            }""")
+            assert ram == ["12 ГБ ОЗУ",39000,"galaxy z trifold",None], ram
             draft = page.locator("#posTotal")
             page.locator('[data-act=tMode][data-id=all]').click()
             quick = page.locator("#plist")
@@ -177,6 +191,7 @@ def main():
             expect(summary).to_contain_text(re.compile(r"130\s000"))
             expect(summary).not_to_contain_text(re.compile(r"50\s000"))
             expect(summary).to_contain_text("<Магазин>")
+            expect(summary).to_contain_text("в наличии у 1 маг.")
             summary.click()
             expect(page.locator(".market-offers .pill.warn").first).to_be_visible()
             expect(page.locator(".market-ours")).to_contain_text(re.compile(r"10\s000.*дороже"))

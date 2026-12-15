@@ -7,7 +7,7 @@ export type Variant = {model:string; memory:string; variant:string; color:string
 export type SourceState = {id:string; name:string; status:"ok"|"error"; checkedAt:string|null; error:string|null; rows:Offer[]};
 
 const TITLE_IPHONE=/\biphone\s*(?:(\d{1,2})(e)?(?:\s+(pro\s*max|pro|plus|mini|air))?|(air|duo|se))\b/i;
-const TITLE_SAMSUNG=/\b(?:samsung\s+)?galaxy\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)|\bsamsung\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(flip|fold)\s*(\d{1,2}))(?!\w)/i;
+const TITLE_SAMSUNG=/\b(?:samsung\s+)?galaxy\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(?:(flip|fold)\s*(\d{1,2})|trifold))(?!\w)|\bsamsung\s+(?:([sam]\d{1,2})(?:\s*(ultra|plus|fe|edge|\+))?|z\s*(?:(flip|fold)\s*(\d{1,2})|trifold))(?!\w)/i;
 const EXCLUDED=/\b(?:refurb(?:ished)?|resale|used|activated|pre[\s-]*order)\b|б\s*\/\s*у|уцен|витрин|восстанов|активирован|trade[\s-]*in|трейд[\s-]*ин|пред[\s-]*заказ|под\s+заказ|оптов[а-яё]*/i;
 const CONDITIONS=/в\s+месяц|\/\s*мес|кредит|рассроч|предоплат|цена\s+от|только\s+за\s+налич|за\s+наличный\s+расч[её]т|старая\s+цена/i;
 const PACK=/при\s+(?:покупке|заказе|оформлении)\s+(?:(?:дополнительно|фирменного|защитного|обязательного)\s+)*(?:комплект[а-яё]*|комбо[\s‑–-]*(?:набор[а-яё]*)?|набор[а-яё]*|аксессуар[а-яё]*|чехла|стекла)|только\s+(?:в\s+комплекте|с\s+(?:комплектом|набором|аксессуарами))|обязательн[а-яё]*\s+(?:комплект[а-яё]*|набор[а-яё]*|покупк[а-яё]*\s+аксессуар[а-яё]*)|(?:при|with)\s+(?:an?\s+)?(?:accessor(?:y|ies)\s+bundle|bundle\s+purchase)/i;
@@ -85,7 +85,7 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   if(/чехол|стекло|защитн|плёнка|пленка|корпус|аккумулятор|запчаст|case for|защита экрана/i.test(name))return null;
   const tail=name.slice((i?.index??s?.index??0)+(i?.[0].length??s?.[0].length??0));
   const spec=tail.match(/(?:^|[^\d])(\d{1,4})\s*(tb|тб|gb|гб)(?![a-zа-я])/i);
-  const slash=s?tail.match(/\b(\d{1,2})\s*\/\s*(64|128|256|512|1024)\b/):null;
+  const slash=s?tail.match(/\b(\d{1,2})\s*\/\s*(64|128|256|512|1024|2048|[12](?=\s*(?:tb|тб)))(?=\s*(?:gb|гб|tb|тб)|\b)/i):null;
   const bare=tail.match(/^\s*(64|128|256|512|1024)\b/);
   const size=Number(spec?.[1]??slash?.[2]??bare?.[1]);
   if(![1,2,4,8,64,128,256,512,1024,2048].includes(size))return null;
@@ -94,7 +94,7 @@ export function product(title:string, amount:unknown, stock:boolean, checkedAt:s
   const memory=tb?size+"TB":size>=1024?size/1024+"TB":size+"GB";
   const sSeries=s?.[1]??s?.[5], sSuffix=s?.[2]??s?.[6], sFold=s?.[3]??s?.[7], sNum=s?.[4]??s?.[8];
   const model=i?"iPhone "+(i[1]?i[1]+(i[2]?"e":"")+(i[3]?" "+i[3].split(/\s+/).map(cap).join(" "):""):/^se$/i.test(i[4])?"SE":cap(i[4]))
-    :"Samsung Galaxy "+(sFold?"Z "+cap(sFold)+sNum:sSeries!.toUpperCase()+(sSuffix?" "+(sSuffix==="+"?"Plus":/^fe$/i.test(sSuffix)?"FE":cap(sSuffix)):""));
+    :"Samsung Galaxy "+(sFold?"Z "+cap(sFold)+sNum:!sSeries?"Z TriFold":sSeries.toUpperCase()+(sSuffix?" "+(sSuffix==="+"?"Plus":/^fe$/i.test(sSuffix)?"FE":cap(sSuffix)):""));
   const meta=splitGluedSim(tail+" "+terms);
   const color=PALETTE.find(([r])=>r.test(meta))?.[1]??"Цвет не указан";
   const sim=simSpec(meta);
