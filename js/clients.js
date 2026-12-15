@@ -40,6 +40,7 @@ function clientForm(id){
   const c=id?App.cust(id):{source:"Магазин",discount:0,tags:[]};
   App.openModal(App.head(id?"Изменить клиента":"Новый клиент")+`<div class="form">
     ${App.fld("cName","Имя",App.inp("cName",c.name))}${App.fld("cPhone","Телефон",App.inp("cPhone",c.phone,"tel","+7"))}
+    <div id="cPhoneWarn" class="banner warn" hidden></div>
     ${App.fld("cPhone2","Доп. телефон",App.inp("cPhone2",c.phone2,"tel"))}${App.fld("cEmail","Email",App.inp("cEmail",c.email,"email"))}
     ${App.fld("cBirth","День рождения",App.inp("cBirth",c.birthday,"date"))}${App.fld("cSource","Откуда",App.sel("cSource",App.SOURCES,c.source))}
     ${App.fld("cDisc","Персональная скидка, %",App.inp("cDisc",c.discount||"","number","0",App.can("price")?"":"disabled"))}${App.fld("cTags","Метки через запятую",App.inp("cTags",(c.tags||[]).join(", "),"text","VIP, оптовик"))}
@@ -47,6 +48,16 @@ function clientForm(id){
     <div class="fld full">${App.chk("cBlack","Чёрный список (предупреждать на кассе и при приёме)",c.blacklisted)}</div>
     ${App.fld("cBlackR","Причина",App.inp("cBlackR",c.blackReason),"full")}
   </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveClient" data-id="${esc(id||"")}">Сохранить</button></div>`);
+  const inp=$("#cPhone"),warn=$("#cPhoneWarn");
+  if(inp&&warn){
+    inp.addEventListener("input",()=>{
+      const k=App.phoneKey(inp.value);
+      if(k.length!==10){warn.hidden=true;return}
+      const dup=S.customers.find(x=>!x.mergedInto&&App.phoneKey(x.phone)===k&&x.id!==id);
+      if(dup){warn.hidden=false;warn.innerHTML=`Телефон уже у клиента <button class="btn sm" data-act="openClient" data-id="${esc(dup.id)}">${esc(dup.name)}</button>`}
+      else warn.hidden=true;
+    });
+  }
 }
 ACT.saveClient=async(id,btn)=>{
   const V=App.val,k=App.phoneKey(V("cPhone"));
