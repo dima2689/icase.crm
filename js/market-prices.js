@@ -932,7 +932,7 @@ VIEWS[VIEW]={
           <div class="market-actions">
             ${hasSuppliersView?`<a class="btn sm" href="#suppliers">Прайсы${Array.isArray(S?.sprices)&&S.sprices.length?` (${S.sprices.length})`:""}</a>`:""}
             ${canAnalyze?'<a class="btn sm" href="#pricing">Наши цены</a>':""}
-            ${canRefresh?`<button id="marketRefresh" class="btn sm" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем…":"Обновить"}</button>`:""}
+            ${canRefresh?`<button id="marketRefresh" class="btn sm" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
           </div>
         </div>
         ${canRefresh?`<p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>`:""}
