@@ -4827,3 +4827,117 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
     #view .stock-tools-top{grid-template-columns:minmax(0,1fr) auto}
   }
 }
+
+/* === UI Polish v106: анимации входа, иконка поиска, hover-детали, kbd, drag handle === */
+
+/* 1. Плавный вход тоста снизу */
+@keyframes ui-toast-in {
+  from { opacity:0; translate:0 6px }
+  to   { opacity:1; translate:0 0  }
+}
+#toast:not([hidden]) {
+  animation: ui-toast-in .18s ease both;
+}
+
+/* 2. Плавный вход модального окна */
+@keyframes ui-modal-in {
+  from { opacity:0; scale:.97 }
+  to   { opacity:1; scale:1   }
+}
+#scrim:not([hidden]) .modal {
+  animation: ui-modal-in .2s cubic-bezier(.22,1,.36,1) both;
+}
+
+/* 3. Ручка drag-to-dismiss в нижних шторках на мобильных */
+@media (max-width:767px) {
+  #scrim:not([hidden]) #modal::before {
+    content:"";display:block;width:36px;height:4px;border-radius:2px;
+    background:#d1d8e3;margin:0 auto 10px;flex-shrink:0;
+  }
+}
+
+/* 4. Иконка лупы внутри поля глобального поиска */
+#main:has(>#view:not([data-view=pos])) #gsearch {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:left 10px center;
+  background-size:15px 15px;
+  padding-left:33px !important;
+}
+
+/* 5. Акцентная полоска по левому краю активной строки таблицы */
+tr.rowlink { transition:background-color .12s ease; }
+tr.rowlink:hover td:first-child { box-shadow:inset 3px 0 0 #2563eb; }
+
+/* 6. Hover-лифт карточек в колонках доски ремонтов */
+.rcol>.rcard {
+  transition:box-shadow .15s ease, transform .15s ease;
+}
+.rcol>.rcard:hover {
+  box-shadow:0 4px 14px rgba(15,23,42,.09);
+  transform:translateY(-2px);
+}
+/* Лифт групп с цитатой (rwrap) */
+.rwrap.hasq {
+  transition:box-shadow .15s ease, transform .15s ease;
+}
+.rwrap.hasq:hover {
+  box-shadow:0 4px 14px rgba(15,23,42,.09) !important;
+  transform:translateY(-2px);
+}
+
+/* 7. Плавный переход вкладок */
+.tab {
+  transition:color .14s ease, border-color .14s ease, background-color .14s ease;
+}
+
+/* 8. Клавишные подсказки — рельефный вид */
+kbd {
+  display:inline-block;
+  font-family:var(--f-mono,ui-monospace,Menlo,Consolas,monospace);
+  font-size:.76em;
+  font-weight:500;
+  line-height:1.4;
+  color:#334155;
+  background:#f1f5f9;
+  border:1px solid #c8d4e3;
+  border-bottom-width:2px;
+  border-radius:5px;
+  padding:1px 5px;
+  vertical-align:baseline;
+  white-space:nowrap;
+}
+/* Не перекрывать специфику кассы и диалогов */
+.pos-payment-buttons kbd,
+.t-dialog kbd {
+  font-family:inherit;
+  font-size:inherit;
+  background:inherit;
+  border:inherit;
+  border-radius:inherit;
+  padding:inherit;
+}
+
+/* 9. Тонкие полосы прокрутки в ключевых контейнерах */
+.tbl-wrap, .pick, .combo-list, #modal, .clist, #navlist, .rboard {
+  scrollbar-width:thin;
+  scrollbar-color:#d1d8e3 transparent;
+}
+
+/* 10. Пустые состояния — по центру с вертикальным стеком */
+.empty.big, .clist>.empty {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+}
+
+/* 11. Плавный переход тайлов (не перекрывает существующий) */
+.tiles .tile {
+  transition:border-color .14s ease, box-shadow .14s ease, transform .14s ease;
+}
+
+/* 12. Плавный переход строк CRM-листа и клиентских строк */
+.crow, .cline, .lrow {
+  transition:background-color .11s ease;
+}
