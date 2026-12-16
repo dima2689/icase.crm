@@ -721,7 +721,7 @@ ACT.posQuickService=id=>{
   if(!svc||num(svc.price)<=0)return;
   const ex=P.cart.find(i=>!i.productId&&i.kind==="service"&&i.name===svc.name&&num(i.price)===num(svc.price)&&!num(i.disc));
   if(ex)ex.qty=num(ex.qty)+1;
-  else P.cart.push({line:App.uid("ln"),productId:null,kind:"service",name:svc.name,qty:1,price:num(svc.price),cost:0,disc:0,warranty:0});
+  else P.cart.push({line:App.uid("ln"),productId:null,kind:"service",name:svc.name,qty:1,price:App.kopeks(svc.price)/100,cost:0,disc:0,warranty:0});
   App.schedule();
 };
 ACT.posStep=(key,trigger)=>{

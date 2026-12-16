@@ -397,7 +397,7 @@ ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.b
   if(!name)throw new Error("Выберите работу из прайса или впишите свою");
   if(!App.isAmount(price)||$("#rsPrice").validity.badInput)throw new Error("Проверьте стоимость работы до копейки");
   const fields=["rsSvc","rsName","rsPrice"].map(k=>document.getElementById(k)),values=fields.map(e=>e.value);
-  await App.api.insert("repair_services",{repair_id:id,service_id:s?s.id:null,name,price,qty:1});
+  await App.api.insert("repair_services",{repair_id:id,service_id:s?s.id:null,name,price:App.kopeks(price)/100,qty:1});
   if(fields.every((e,i)=>e.value===values[i]))fields.forEach(e=>e.value="");
   await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
 ACT.repSvcDel=(arg,btn)=>run(btn,async()=>{const [id,sid]=ref(arg);await App.api.remove("repair_services",sid);await App.reload(["repairs"])});

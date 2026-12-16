@@ -239,7 +239,7 @@ pre.receipt{background:#fff;border:1px dashed var(--line);border-radius:10px;pad
   .modal{border-radius:0;min-height:100%;padding:16px}
   .hb{grid-template-columns:1fr 1fr auto}
 }
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition-duration:0.01ms!important;animation-duration:0.01ms!important}}
 
 /* вход */
 .login{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:var(--bg)}

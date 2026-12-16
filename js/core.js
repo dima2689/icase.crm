@@ -235,8 +235,8 @@ App.shiftTotals = function(sh){
 };
 
 /* ---------- деньги ---------- */
-App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+num(i.cost)*num(i.qty),0);
-App.saleProfit = s=>num(s.total)+num(s.tradeIn&&s.tradeIn.amount)-App.saleCost(s);
+App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0)/100;
+App.saleProfit = s=>(App.kopeks(s.total)+App.kopeks(s.tradeIn&&s.tradeIn.amount)-(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0))/100;
 App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).reduce((a,r)=>a+(r.items||[]).filter(i=>i.line===line).reduce((b,i)=>b+num(i.qty),0),0);
 App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.cost)*num(p.qty),0);
 App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.price)*num(p.qty),0)/100;

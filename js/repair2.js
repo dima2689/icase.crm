@@ -46,7 +46,7 @@ App.patSvg=s=>{const m=String(s||"").match(/Ключ:\s*([1-9](?:-[1-9])+)/);if(
 /* ---------- фото ---------- */
 const BUCKET="repair-photos";
 async function shrink(file){if(!/^image\//.test(file.type))throw new Error("Это не фото");
-  const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)});
+  const img=await new Promise((ok,no)=>{const i=new Image();const url=URL.createObjectURL(file);i.onload=()=>ok(i);i.onerror=()=>{URL.revokeObjectURL(url);no(new Error("Не удалось прочитать фото"))};i.src=url});
   const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
   c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);return await new Promise(ok=>c.toBlob(ok,"image/jpeg",.82))}
 App.repUploadPhotos=async(r,files,kind="intake")=>{let n=0;for(const f of files){const blob=await shrink(f),path=`${r.id}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;

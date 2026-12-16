@@ -1313,7 +1313,7 @@ function totals(){
     const m=row.querySelector("[data-mk]");
     if(m)m.innerHTML=markupLabel(ld,pr);
   });
-  const pd=paidSum(),left=Math.round((tot-pd)*100)/100;
+  const pd=paidSum(),left=(App.kopeks(tot)-App.kopeks(pd))/100;
   set("rcvPd",money(pd));
   const db=$("#rcvDebt");
   if(db){
@@ -1339,17 +1339,17 @@ ACT.rcvDefApply=()=>{
 };
 ACT.rcvPayAdd=()=>{
   R.payMode="split";
-  const used=new Set(R.pays.map(p=>p.acc)),a=S.finaccounts.find(x=>x.active&&!used.has(x.id)),left=Math.round((grand()-paidSum())*100)/100;
+  const used=new Set(R.pays.map(p=>p.acc)),a=S.finaccounts.find(x=>x.active&&!used.has(x.id)),left=(App.kopeks(grand())-App.kopeks(paidSum()))/100;
   R.pays.push({acc:a?a.id:"",amt:left>0?String(left):""});
   save();App.render();
 };
 ACT.rcvPayDel=k=>{R.pays.splice(+k,1);if(!R.pays.length)R.payMode="debt";save();App.render()};
 ACT.rcvPayRest=()=>{
   R.payMode="split";
-  const left=Math.round((grand()-paidSum())*100)/100;if(left<=0)return;
+  const left=(App.kopeks(grand())-App.kopeks(paidSum()))/100;if(left<=0)return;
   if(!R.pays.length)return ACT.rcvPayAdd();
   const p=R.pays[R.pays.length-1];
-  p.amt=String(Math.round((num(p.amt)+left)*100)/100);
+  p.amt=String((App.kopeks(p.amt)+Math.round(left*100))/100);
   save();App.render();
 };
 ACT.rcvQty=v=>{const [i,d]=v.split("|").map(Number),l=R.lines[i];if(!l)return;l.qty=Math.max(1,num(l.qty)+d);save();App.render()};
@@ -1411,8 +1411,8 @@ async function saveDoc(forPost){
   const lines=R.lines.map(l=>{
     const p=P(l.productId);
     return {
-      product_id:p.id,qty:lineQty(l),cost:forPost?landed(l,rate):num(l.cost),
-      sale_price:l.price!==""&&l.price!=null&&(!serviceReceipt()||num(l.price)!==num(p.price))?num(l.price):null,
+      product_id:p.id,qty:lineQty(l),cost:forPost?landed(l,rate):App.kopeks(l.cost)/100,
+      sale_price:l.price!==""&&l.price!=null&&(!serviceReceipt()||num(l.price)!==num(p.price))?App.kopeks(l.price)/100:null,
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
   });

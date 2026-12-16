@@ -1067,10 +1067,10 @@ ACT.quickPriceSave=async(id,btn)=>{
   const p=App.byId("products",id);if(!p||btn.disabled)return;
   const patch={};
   if(App.can("price")&&document.getElementById("qpPrice")){
-    patch.price=num(App.val("qpPrice"));
+    patch.price=App.kopeks(App.val("qpPrice"))/100;
     if(num(p.oldPrice)>0&&num(p.oldPrice)<=patch.price)patch.old_price=null;
   }
-  if(App.can("cost")&&App.can("price")&&document.getElementById("qpCost"))patch.cost=num(App.val("qpCost"));
+  if(App.can("cost")&&App.can("price")&&document.getElementById("qpCost"))patch.cost=App.kopeks(App.val("qpCost"))/100;
   if(App.can("stock")&&document.getElementById("qpSite")){
     patch.on_site=App.checked("qpSite");
     patch.on_avito=App.checked("qpAvito");
