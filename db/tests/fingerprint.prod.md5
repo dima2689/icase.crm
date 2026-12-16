@@ -14,6 +14,8 @@
 # 0034_service_stock_lifecycle
 # 0035_service_part_categories
 # 0036_warehouse_lifecycle
+# 0050_restore_repair_issue: проверки расчёта и запчастей при выдаче.
+# 0051_restore_stock_posting: проверка строк, приёмка продавцом и себестоимость сервиса.
 # отпечаток рабочей базы (prod, 2026-11-12, с правами доступа): left(md5(строка),10) для строк db/tests/fingerprint.sql
 004c4a5bbb
 017b2f2ed0
@@ -531,7 +533,6 @@
 618c38038a
 61f642afe3
 620fcb7164
-6217c6a116
 6226053f07
 624bc973d5
 62c2cd0a4c
@@ -583,6 +584,7 @@
 6ac7774468
 6affbedb79
 6b0d8485d4
+6b0ed42fd7
 6b502b6393
 6b54f2f6fc
 6b56af35c2
@@ -968,7 +970,6 @@ b7f65c5642
 b8b39781c4
 b8cac0e109
 b943e55aaf
-b9675a84db
 b9c4cc7aca
 b9d21ff553
 bb3df18423
@@ -1161,6 +1162,7 @@ dd3d2fc266
 ddd0a3b364
 de2eb313c1
 de6e1267cc
+de75e8ed0b
 de89b1e423
 def67e6c3e
 df1d1ad2be
