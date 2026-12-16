@@ -1597,6 +1597,10 @@ begin
     select * into c from categories where id = p.category_id;
     select * into pc from categories where id = c.parent_id;
     cat := array_remove(array[pc.name, c.name], null);
+    -- если категории нет — добавляем "Без категории" чтобы сайт всегда получал непустой массив
+    if array_length(cat, 1) is null then
+      cat := array['Без категории'];
+    end if;
     w := case when coalesce(c.is_device,false) or coalesce(pc.is_device,false) then coalesce(nullif(p.warranty_months,0), st.device_warranty_months) else p.warranty_months end;
     if p.track_serial and site_is_used(p) then
       -- б/у: каждый экземпляр отдельной карточкой
