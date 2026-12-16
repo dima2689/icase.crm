@@ -2,6 +2,28 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def register_menu(page, width, height):
+    page.set_viewport_size({'width':width,'height':height})
+    page.click('.menu-btn')
+    page.click('#who [data-act=wsGo][data-id=pos]')
+    page.wait_for_selector('.till')
+    page.click('.menu-btn')
+    page.click('#navlist a[href="#receive"]')
+    page.wait_for_selector('.rcv-page')
+    page.click('.menu-btn')
+    page.click('#pos-rail-actions [data-act=tSync]')
+    page.wait_for_selector('#modal #syncCache')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#railDim',state='hidden')
+    page.click('.menu-btn')
+    page.click('#navlist a[href="#pos"]')
+    page.wait_for_selector('.till')
+    page.click('.menu-btn')
+    page.click('#who [data-act=wsGo][data-id=crm]')
+    page.wait_for_function("App.ws==='crm' && App.ui.view==='dashboard'")
+    assert not page.locator('#pos-rail-actions').count()
+
+
 def exercise(page, width, role):
     if width==810:
         page.set_viewport_size({'width':810,'height':390})
@@ -16,7 +38,7 @@ def exercise(page, width, role):
     assert product.locator('b').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=15')
     assert page.locator('.t-filter button').evaluate_all('buttons=>buttons.length===5 && buttons.every(b=>b.offsetHeight>=44)')
     page.locator('[data-act=tMenu]').click()
-    page.locator('[data-act=tSync]').click()
+    page.locator('.t-menu [data-act=tSync]').click()
     page.wait_for_selector('#modal #syncCache')
     if page.evaluate('!!crypto.subtle'):
         page.wait_for_selector('#modal [data-act=pinSetup]')
@@ -136,7 +158,7 @@ def exercise(page, width, role):
         assert refund.is_disabled() and page.input_value('#rAmount')==''
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
     page.evaluate("App.closeModal();writes=[];App.reload=async()=>true;App.openShift().openCash=100;App.ACT.tShift()")
-    payout=page.locator('[data-act=cashMove][data-id=out]')
+    payout=page.locator('#modal [data-act=cashMove][data-id=out]')
     assert payout.is_visible()==(role=='owner')
     if role=='owner':
         payout.click()
@@ -267,6 +289,11 @@ def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width,height in ((375,667),(1280,600)):
+            page=setup(browser,width,'owner',errors)
+            register_menu(page,width,height)
+            print(width,height,'register menu OK',flush=True)
+            page.close()
         for width in (390,1440):
             page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
             continuous_catalog(page,width)

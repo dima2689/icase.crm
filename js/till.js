@@ -308,7 +308,7 @@ ACT.tTender=id=>{
   if(id==="exact"&&$("#payGot"))ACT.payGotQ($("#pay_cash").value);
 };
 ACT.tShift=()=>{
-  if(App.restoredPos||!App.can("shift")||!context||!context.ready())return;
+  if(App.restoredPos||!App.can("shift")||!App.canOperatePos())return;
   const sh=App.openShift();
   if(!sh)return ACT.openShiftDlg();
   const t=App.shiftTotals(sh),ops=t.ops;

@@ -91,6 +91,7 @@ function canOperatePos(){
   App.toast("Данные кассы ещё не готовы. Дождитесь загрузки или повторите запрос.");
   return false;
 }
+App.canOperatePos=canOperatePos;
 /* выручка точки за сегодня: продажи минус возвраты, по способам оплаты */
 App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=posCents(p.amount);else if(p.method==="debt")r.debt+=posCents(p.amount);else r.non+=posCents(p.amount)})});

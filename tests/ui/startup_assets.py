@@ -207,7 +207,7 @@ async def check_pin(playwright, origin):
             async def open_sync():
                 await expect(page.locator("#pos-panel-catalog [data-act=pinSetup]")).to_have_count(0)
                 await page.locator("[data-act=tMenu]").click()
-                await page.locator("[data-act=tSync]").click()
+                await page.locator(".t-menu [data-act=tSync]").click()
                 await expect(page.locator("#syncCache")).to_contain_text("Доступна без сети")
             await open_sync()
             await expect(page.locator("[data-act=pinSetup]")).to_be_visible()

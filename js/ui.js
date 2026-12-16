@@ -62,12 +62,31 @@ App.NAV = [
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
 App.navAllowed = (v,ws=App.ws)=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
+function posRailActions(){
+  if(App.ws!=="pos"||!App.can("sale"))return "";
+  const sh=App.openShift(),parked=App.posParkedCount?.()||0;
+  const online=!App.restoredPos,ready=online&&App.posOperationsReady?.()!==false;
+  const btn=(act,icon,label,{badge,id}={})=>
+    `<button type="button" class="pos-rail-btn nav" data-act="${act}"${id?` data-id="${id}"`:""}>`+
+    App.ico(icon)+`<span>${esc(label)}</span>${badge?`<span class="cnt">${badge}</span>`:""}</button>`;
+  return `<section id="pos-rail-actions" class="pos-rail-actions" aria-label="Операции кассы">
+    <h2 class="pos-rail-section">Касса</h2>
+    ${ready&&App.can("shift")?btn("tShift","clock",sh?"Смена "+sh.num:"Открыть смену"):""}
+    ${online?btn("posSalesDlg","receipt","История и возвраты"):""}
+    ${btn("tHeld","cart","Отложенные чеки",{badge:parked})}
+    ${ready&&sh&&App.can("shift")?btn("cashMove","inbound","Внести деньги",{id:"in"}):""}
+    ${ready&&sh&&App.can("cashout")?btn("cashMove","outbound","Выплатить деньги",{id:"out"}):""}
+    ${online&&App.can("settings")?btn("posWhDlg","bank","Склад кассы"):""}
+    ${btn("tSync","refresh","Синхронизация")}
+  </section>`;
+}
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
   if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   const links=rows=>rows.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
-  const list=$("#navlist"),top=list.scrollTop;
+  const list=$("#navlist"),top=list.dataset.ws===App.ws?list.scrollTop:0;
+  list.dataset.ws=App.ws;
   if(App.ws==="crm"){
     const remaining=new Map(items.map(row=>[row[0],row]));
     list.innerHTML=groups.map(([name,ids])=>{
@@ -75,38 +94,8 @@ function drawNav(){
       for(const id of ids)remaining.delete(id);
       return rows.length?`<section class="nav-section"><h2>${name}</h2>${links(rows)}</section>`:"";
     }).join("")+links([...remaining.values()]);
-  }else list.innerHTML=links(items);
+  }else list.innerHTML=links(items)+posRailActions();
   list.scrollTop=top;
-  // Быстрые действия кассы в сайдбаре (только рабочее место «Касса» и пользователи с правом продажи)
-  const posRail=$("#pos-rail-actions");
-  if(posRail){
-    const inPos=App.ws==="pos"&&App.can("sale");
-    posRail.hidden=!inPos;
-    if(inPos){
-      const sh=App.openShift();
-      const parked=App.posParkedCount?App.posParkedCount():0;
-      const online=!App.restoredPos;
-      const svgI=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-      const btn=(act,icon,label,{badge="",id="",disabled=false}={})=>
-        `<button type="button" class="pos-rail-btn nav${disabled?" disabled":""}" data-act="${act}"${id?` data-id="${id}"`:""}${disabled?' aria-disabled="true" tabindex="-1"':''}>`+
-        svgI(icon)+`<span>${label}</span>${badge?`<span class="cnt">${badge}</span>`:""}</button>`;
-      const shiftIco='<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="9"/>';
-      const receiptIco='<path d="M4 4h16v16l-3-2-3 2-2-2-2 2-3-2-3 2z"/><path d="M8 9h8M8 13h5"/>';
-      const holdIco='<path d="M8 6v12m8-12v12M3 3h18v18H3z"/>';
-      const cashInIco='<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19M16 15h2"/><path d="M12 13v-3m0 0-1.5 1.5M12 10l1.5 1.5"/>';
-      const cashOutIco='<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19M16 15h2"/><path d="M12 10v3m0 0-1.5-1.5M12 13l1.5-1.5"/>';
-      const syncIco='<path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M21 4v4h-4M3 20v-4h4"/>';
-      posRail.innerHTML=
-        `<div class="pos-rail-section"><span>Касса</span></div>`+
-        btn(sh?"tShift":"openShiftDlg",shiftIco,sh?"Смена "+esc(sh.num):"Открыть смену")+
-        (online?btn("posSalesDlg",receiptIco,"История и возвраты"):"")+ 
-        btn("tHeld",holdIco,"Отложенные чеки",{badge:parked?String(parked):""})+
-        (online&&sh&&App.can("shift")?btn("cashMove",cashInIco,"Внести деньги",{id:"in"}):"")+ 
-        (online&&sh&&App.can("cashout")?btn("cashMove",cashOutIco,"Выплатить деньги",{id:"out"}):"")+ 
-        (online&&App.can("settings")?btn("posWhDlg",'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',"Склад кассы"):"")+ 
-        btn("tSync",syncIco,"Синхронизация");
-    }
-  }
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const shiftLink=(!App.wsHas||App.wsHas("pos"))?'href="#pos"':'href="?ws=pos#pos" data-act="wsGo" data-id="pos"';
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
@@ -451,7 +440,7 @@ document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
     $("#main").scrollTop=0;
     return;
   }
-  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href]"))App.menuSet(false);
+  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#pos-rail-actions button"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
 });
 document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&r&&(r.classList.contains("open")||r.classList.contains("rail-peek")))App.menuSet(false)});
