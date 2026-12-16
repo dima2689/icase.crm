@@ -222,8 +222,8 @@ function decimal(value){
   return Number(a)*100+Number(b.padEnd(2,"0"));
 }
 function edit(k){
-  const item=k===null?null:P.cart[k];
-  if(k!==null&&!item)return;
+  const item=k==null?null:P.cart[k];
+  if(k!=null&&!item)return;
   const totals=context.totals(),cart=P.cart.slice(),before=JSON.stringify(P);
   const product=item?.productId?App.byId("products",item.productId):null;
   const lineDiscounts=P.cart.reduce((a,b)=>a+cents(b.disc),0);
