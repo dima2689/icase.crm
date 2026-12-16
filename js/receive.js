@@ -328,7 +328,7 @@ const blockedDraft=()=>!!(R.lines.length||R.draftId||R.poId)&&!rcvWhOpts().some(
 ACT.rcvResume=()=>App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","receive");
 VIEWS.receive={
   ownSearch:true,
-  actions(){selectOperator();return blockedDraft()||serviceReceipt()?"":'<button class="btn" data-act="rcvMore">Операции</button>'},
+  actions(){selectOperator();return blockedDraft()||serviceReceipt()?"":''},
   render(){
     selectOperator();
     if(blockedDraft()){
@@ -460,11 +460,16 @@ function renderWorkTab(tq){
           <div class="pick" id="rcvPick" hidden></div>
         </div>
         <div class="rcv-quick-btns">
-          <button type="button" class="btn sm" data-act="rcvNewItem">${part?"Новая запчасть":"Новый товар"}</button>
-          <button type="button" class="btn sm" data-act="rcvScanDoc">Накладная</button>
-          <button type="button" class="btn sm" data-act="rcvBulkModal">Список кодов</button>
-          ${!part?'<button type="button" class="btn sm" data-act="rcvDevice">Каталог Apple</button>':""}
-          ${supPricesCnt?`<button type="button" class="btn sm" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
+          <details class="rcv-add-menu">
+            <summary class="btn sm">${part?"Добавить":"Добавить товар"} ▾</summary>
+            <div class="rcv-add-dropdown">
+              <button type="button" data-act="rcvNewItem">${part?"Новая запчасть":"Новый товар"}</button>
+              <button type="button" data-act="rcvScanDoc">Из накладной</button>
+              <button type="button" data-act="rcvBulkModal">Список кодов</button>
+              ${!part?'<button type="button" data-act="rcvDevice">Каталог Apple</button>':""}
+              ${supPricesCnt?`<button type="button" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
+            </div>
+          </details>
         </div>
         ${App.ui.rcvSupPickOpen&&R.supplierId?renderSupPriceQuickDrawer():""}
 
