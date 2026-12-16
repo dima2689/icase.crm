@@ -56,7 +56,7 @@ VIEWS.orders={
     const paidOpen=ordOpenList.filter(o=>o.paid).length;
     const tiList=inqs.filter(i=>i.kind==="trade_in"&&["new","in_progress"].includes(i.status));
     const tiOpen=tiList.length;
-    const tiSum=tiList.reduce((a,i)=>a+num(i.finalEstimate!==null?i.finalEstimate:i.estimate),0);
+    const tiSum=tiList.reduce((a,i)=>a+num(i.finalEstimate!=null?i.finalEstimate:i.estimate),0);
     const reqOpen=inqs.filter(i=>i.kind!=="trade_in"&&["new","in_progress"].includes(i.status)).length;
     const mode=u.soMode||"orders";
 
@@ -86,8 +86,8 @@ VIEWS.orders={
       <div class="row-f"><input id="siQ" type="search" placeholder="№ заявки, имя, телефон, устройство, услуга" value="${esc(u.siQ)}" data-filter="siQ" aria-label="Поиск заявки" style="flex:1 1 260px"></div>
       <section class="card crow-list">${list.map(i=>{
         const p=i.payload||{};
-        const sub=[p.memory,p.color,p.battery!==null?"АКБ "+p.battery+"%":"",p.condition||p.body_cond,p.problem||p.service_name].filter(Boolean).join(" · ");
-        const priceVal=i.finalEstimate!==null?i.finalEstimate:i.estimate;
+        const sub=[p.memory,p.color,p.battery!=null?"АКБ "+p.battery+"%":"",p.condition||p.body_cond,p.problem||p.service_name].filter(Boolean).join(" · ");
+        const priceVal=i.finalEstimate!=null?i.finalEstimate:i.estimate;
         return `<button type="button" class="crow sorow" data-act="openSI" data-id="${esc(i.id)}">
           <span class="cav ${i.status==="new"?"":"mute"}">${App.ico(i.kind==="trade_in"?"swap":i.kind==="service"?"pencil":"clock")}</span>
           <span class="cnm"><b>${esc(i.num)} · ${esc(i.title||"Заявка")}</b>
@@ -95,7 +95,7 @@ VIEWS.orders={
             <small>${App.dtt(i.createdAt)} · ${esc(i.name||"Без имени")}${i.phone?" · "+esc(fmtPh(i.phone)):""}${sub?" · "+esc(sub):""}</small>
             ${i.managerNote?`<small class="muted">Ответ: ${esc(i.managerNote)}</small>`:""}
           </span>
-          <span class="csum">${priceVal!==null?money(priceVal):"—"}${i.finalEstimate!==null&&i.estimate!==null&&i.finalEstimate!==i.estimate?`<br><small class="muted">сайт: ${money(i.estimate)}</small>`:""}</span>
+          <span class="csum">${priceVal!=null?money(priceVal):"—"}${i.finalEstimate!=null&&i.estimate!=null&&i.finalEstimate!==i.estimate?`<br><small class="muted">сайт: ${money(i.estimate)}</small>`:""}</span>
         </button>`;
       }).join("")||`<div class="empty">${mode==="trade_in"?"Заявок на оценку Trade-In пока нет. Когда клиент рассчитает устройство на сайте и оставит заявку, она сразу появится здесь.":"Заявок на сервис, предзаказ и обратный звонок пока нет."}</div>`}</section>`;
     }
@@ -133,7 +133,7 @@ ACT.openSO=id=>{
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}${o.promoCode?" · промокод "+esc(o.promoCode):""}${o.bonusUsed?" · бонусы "+money(o.bonusUsed):""}</small></div>
         <div class="tile"><span>Получение</span><b class="mid">${esc(o.delivery||"—")}</b><small>${esc(o.address||"")}</small></div></div>
       ${o.note?`<p class="muted">Комментарий покупателя: ${esc(o.note)}</p>`:""}
-      ${ti?`<div class="fbox" style="margin-top:10px"><b>Trade-In к заказу:</b> ${esc([ti.brand,ti.model||ti.device,ti.memory,ti.color,ti.battery!==null?"АКБ "+ti.battery+"%":""].filter(Boolean).join(" · ")||"Устройство клиента")}${ti.estimate!==null?" · предварительная оценка "+money(ti.estimate):""}${linkedInq?` <button class="btn sm" data-act="openSI" data-id="${esc(linkedInq.id)}">Открыть заявку ${esc(linkedInq.num)}</button>`:""}</div>`:""}
+      ${ti?`<div class="fbox" style="margin-top:10px"><b>Trade-In к заказу:</b> ${esc([ti.brand,ti.model||ti.device,ti.memory,ti.color,ti.battery!=null?"АКБ "+ti.battery+"%":""].filter(Boolean).join(" · ")||"Устройство клиента")}${ti.estimate!=null?" · предварительная оценка "+money(ti.estimate):""}${linkedInq?` <button class="btn sm" data-act="openSI" data-id="${esc(linkedInq.id)}">Открыть заявку ${esc(linkedInq.num)}</button>`:""}</div>`:""}
       <div class="whlist" style="margin-top:12px">${(o.items||[]).map(i=>{const p=i.productId?App.byId("products",i.productId):null;const reserved=(i.from||[]).reduce((a,f)=>a+num(f.qty),0);
         return `<div class="whr"><span class="whr-main" style="cursor:default"><b>${esc(i.name)}</b><small>${p?esc(App.catName(p)):"нет в CRM"}${i.sku?" · "+esc(i.sku):""}${(i.from||[]).length?" · резерв: "+(i.from||[]).map(f=>esc(App.whName(f.wh))+(f.qty>1?" ×"+f.qty:"")).join(", "):""}</small>${i.problem?`<small class="bad">${esc(i.problem)}</small>`:""}</span>
           <span class="whr-q ${reserved<i.qty&&open?"bad":""}">${i.qty} шт</span><span class="whr-p">${money(i.price*i.qty)}</span></div>`}).join("")}</div>
@@ -342,13 +342,13 @@ ACT.openSI=id=>{
     const pz=q.preorderId?App.byId("preorders",q.preorderId):null;
     const deal=q.dealId?App.byId("deals",q.dealId):null;
     const active=["new","in_progress"].includes(q.status);
-    const details=PAYLOAD_LABELS.filter(([k])=>p[k]!==undefined&&p[k]!==null&&String(p[k]).trim()!=="");
+    const details=PAYLOAD_LABELS.filter(([k])=>p[k]!==undefined&&p[k]!=null&&String(p[k]).trim()!=="");
 
     App.redrawModal(App.head(esc(q.num)+" · "+esc(q.title||"Заявка"),siKind(q)+" "+siSt(q)+srcPill(q.source))+`
       <div class="tiles">
         <div class="tile"><span>Клиент</span><b class="mid">${esc(q.name||"—")}</b><small>${q.phone?`<a class="num" href="tel:+7${App.phoneKey(q.phone)}">${esc(fmtPh(q.phone))}</a>`:""}${q.email?" · "+esc(q.email):""}</small></div>
-        <div class="tile"><span>Предварительно на сайте</span><b>${q.estimate!==null?money(q.estimate):"—"}</b><small>${App.dtt(q.createdAt)}</small></div>
-        <div class="tile"><span>Оценка / итог CRM</span><b>${q.finalEstimate!==null?money(q.finalEstimate):"—"}</b><small>${esc(q.extId?"ID: "+q.extId:"")}</small></div>
+        <div class="tile"><span>Предварительно на сайте</span><b>${q.estimate!=null?money(q.estimate):"—"}</b><small>${App.dtt(q.createdAt)}</small></div>
+        <div class="tile"><span>Оценка / итог CRM</span><b>${q.finalEstimate!=null?money(q.finalEstimate):"—"}</b><small>${esc(q.extId?"ID: "+q.extId:"")}</small></div>
       </div>
       ${q.note?`<p class="muted" style="margin-top:8px">Комментарий клиента: ${esc(q.note)}</p>`:""}
       ${details.length?`<dl class="kv" style="margin-top:10px">${details.map(([k,lbl])=>`<dt>${esc(lbl)}</dt><dd>${esc(Array.isArray(p[k])?p[k].join(", "):String(p[k]))}</dd>`).join("")}</dl>`:""}
@@ -361,7 +361,7 @@ ACT.openSI=id=>{
         ${deal?`<span class="pill ok">Договор выкупа ${esc(deal.num)}</span>`:""}
       </div>
       <div class="form" style="margin-top:12px">
-        ${App.fld("siEst",q.kind==="trade_in"?"Подтверждённая оценка Trade-In, ₽":"Согласованная сумма, ₽",App.inp("siEst",q.finalEstimate!==null?q.finalEstimate:(q.estimate!==null?q.estimate:""),"number","0"))}
+        ${App.fld("siEst",q.kind==="trade_in"?"Подтверждённая оценка Trade-In, ₽":"Согласованная сумма, ₽",App.inp("siEst",q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:""),"number","0"))}
         ${App.fld("siNote","Ответ / комментарий клиенту (отправится на сайт)",App.inp("siNote",q.managerNote||"","text","Ответ клиенту")) }
       </div>
       <div class="acts" style="flex-wrap:wrap">
@@ -427,7 +427,7 @@ ACT.siBuyout=id=>{
   const p=q.payload||{};
   const whs=App.retailWhs().filter(w=>w.kind!=="Резерв"&&w.id!==App.settings().siteReserveWh);
   const defWh=App.cashWh()||(whs[0]&&whs[0].id)||"";
-  const amt=q.finalEstimate!==null?q.finalEstimate:(q.estimate||0);
+  const amt=q.finalEstimate!=null?q.finalEstimate:(q.estimate||0);
   const retail=amt>0?Math.ceil(amt*1.18/100)*100:0;
   const dev=[p.brand,p.model||p.device||q.title,p.memory,p.color].filter(Boolean).join(" ").trim()||q.title;
   App.openModal(App.head("Оформить выкуп Trade-In · "+esc(q.num))+`
@@ -437,7 +437,7 @@ ACT.siBuyout=id=>{
       ${App.fld("sibImei","IMEI или серийный номер",App.inp("sibImei",p.imei||"","text","15 цифр IMEI или S/N"))}
       ${App.fld("sibWh","Склад приёмки",App.sel("sibWh",whs.map(w=>[w.id,w.name]),defWh))}
       ${App.fld("sibCond","Состояние",App.inp("sibCond",p.condition||p.body_cond||"Б/у отличное"))}
-      ${App.fld("sibBat","Ёмкость АКБ, %",App.inp("sibBat",p.battery!==null?p.battery:"","number","0–100"))}
+      ${App.fld("sibBat","Ёмкость АКБ, %",App.inp("sibBat",p.battery!=null?p.battery:"","number","0–100"))}
       ${App.fld("sibKit","Комплект",App.inp("sibKit",Array.isArray(p.kit)?p.kit.join(", "):(p.kit||"")),"full")}
       ${App.fld("sibAmt","Выплата клиенту, ₽",App.inp("sibAmt",amt||"","number"))}
       ${App.fld("sibPrice","Цена продажи в магазине, ₽",App.inp("sibPrice",retail||"","number"))}
@@ -482,7 +482,7 @@ ACT.siPreorder=id=>{
   SIPZ={inqId:id,productId:q.productId||""};
   const drawPz=()=>{
     const prod=SIPZ.productId?App.byId("products",SIPZ.productId):null;
-    const price=q.finalEstimate!==null?q.finalEstimate:(q.estimate!==null?q.estimate:(prod?prod.price:0));
+    const price=q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:(prod?prod.price:0));
     App.openModal(App.head("Оформить предзаказ · "+esc(q.num))+`
       <div class="form">
         <div class="fld full"><label${prod?"":' for="siPzQ"'}>Товар каталога</label>
@@ -512,8 +512,8 @@ ACT.soMsg=id=>{
 ACT.soMsgCopy=()=>ACT.copyTxt(App.val("somT"));
 ACT.siMsg=id=>{
   const q=App.byId("siteinquiries",id);if(!q)return;
-  const st=App.settings(),tel=App.phoneKey(q.phone),est=q.finalEstimate!==null?q.finalEstimate:q.estimate;
-  const txt=`Здравствуйте${q.name?", "+q.name:""}! ${st.shopName||"iCase"}: по вашей заявке ${q.num} (${q.title||"обращение"})${est!==null?" предварительная оценка "+money(est):""}.${q.managerNote?" "+q.managerNote:""} Ждём вас в магазине!`;
+  const st=App.settings(),tel=App.phoneKey(q.phone),est=q.finalEstimate!=null?q.finalEstimate:q.estimate;
+  const txt=`Здравствуйте${q.name?", "+q.name:""}! ${st.shopName||"iCase"}: по вашей заявке ${q.num} (${q.title||"обращение"})${est!=null?" предварительная оценка "+money(est):""}.${q.managerNote?" "+q.managerNote:""} Ждём вас в магазине!`;
   App.openModal(App.head("Сообщение клиенту · "+esc(q.num))+`${App.fld("simT","Текст сообщения",`<textarea id="simT" rows="4">${esc(txt)}</textarea>`,"full")}
     <div class="acts"><button class="btn" data-act="openSI" data-id="${esc(id)}">Назад</button><button class="btn" data-act="siMsgCopy">Скопировать</button>
       ${tel?`<a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a><a class="btn pri" href="sms:+7${tel}?body=${encodeURIComponent(txt)}">SMS</a>`:""}</div>`);
