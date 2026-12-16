@@ -100,7 +100,7 @@ function drawNav(){
         `<div class="pos-rail-section"><span>Касса</span></div>`+
         btn(sh?"tShift":"openShiftDlg",shiftIco,sh?"Смена "+esc(sh.num):"Открыть смену")+
         (online?btn("posSalesDlg",receiptIco,"История и возвраты"):"")+ 
-        btn("tHeld",holdIco,"Отложенные чеки",parked?String(parked):"",false)+
+        btn("tHeld",holdIco,"Отложенные чеки",{badge:parked?String(parked):""})+
         (online&&sh&&App.can("shift")?btn("cashMove",cashInIco,"Внести деньги",{id:"in"}):"")+ 
         (online&&sh&&App.can("cashout")?btn("cashMove",cashOutIco,"Выплатить деньги",{id:"out"}):"")+ 
         (online&&App.can("settings")?btn("posWhDlg",'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',"Склад кассы"):"")+ 
