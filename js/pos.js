@@ -334,10 +334,10 @@ ACT.posCheckSale=async(_,btn)=>{
   try{
     const sale=await App.api.rpc("pos_register_result",{p_request:id});
     if(point.id!==App.point()?.id||key!==pendingKey(point)||pendingSale(point)!==id)return;
-    if(sale!=null&&typeof sale!=="string")throw Error();
+    if(sale!=null&&typeof sale!=="string")throw new Error("Unexpected pos_register_result type");
     if(sale&&unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
     if(sale)forgetRequest(key,id);
-    else if(!markRetry(key,id))throw Error();
+    else if(!markRetry(key,id))throw new Error("Too many retries — check sale manually");
     App.render();
     if(!sale)return App.toast("Продажа на сервере не найдена. Сверьте историю и оплату перед повтором");
     App.toast("Продажа подтверждена");
@@ -1265,11 +1265,11 @@ ACT.returnDlg=id=>{
       button.disabled=true;
       try{
         const result=await App.api.rpc("pos_register_result",{p_request:pending});
-        if(result!=null&&typeof result!=="string")throw Error();
+        if(result!=null&&typeof result!=="string")throw new Error("Unexpected pos_register_result type");
         if(localStorage.getItem(key)!==pending)return App.closeModal();
-        if(!await App.reload(["returns","sales","products","cashops","units"],{render:false}))throw Error();
+        if(!await App.reload(["returns","sales","products","cashops","units"],{render:false}))throw new Error("Reload failed after refund check");
         if(result)forgetRequest(key,pending);
-        else if(!markRetry(key,pending))throw Error();
+        else if(!markRetry(key,pending))throw new Error("Too many retries — check return manually");
         App.closeModal();
         App.render();
         App.toast(result?"Возврат уже проведён":"Возврат не найден. Сверьте историю перед повтором");

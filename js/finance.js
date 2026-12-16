@@ -275,7 +275,7 @@ function planRow(p){const due=p.nextDate<=today();
     <span class="frow-acts"><span class="csum num">${money(p.amount)}</span><button class="btn sm ${due?"pri":""}" data-act="planPay" data-id="${p.id}">${p.kind==="in"?"Получено":"Оплатить"}</button><button class="btn sm ghost" data-act="finPlan" data-id="${p.id}" aria-label="Изменить">${App.ico("pencil","sm")}</button></span></div>`}
 function plans(){
   const act=S.finplans.filter(p=>p.active).sort((a,b)=>a.nextDate.localeCompare(b.nextDate)),off=S.finplans.filter(p=>!p.active);
-  const month=act.filter(p=>p.kind==="out").reduce((s,p)=>s+num(p.amount)*({week:4.33,month:1,quarter:1/3,year:1/12,once:0})[p.period],0);
+  const month=act.filter(p=>p.kind==="out").reduce((s,p)=>{const c=App.kopeks(p.amount);return s+({week:Math.round(c*433/100),month:c,quarter:Math.round(c/3),year:Math.round(c/12),once:0})[p.period]??0},0)/100;
   return `<div class="dhead"><div class="muted">Аренда, зарплата, связь и другие повторяющиеся платежи. Нажмите «Оплатить» — расход запишется, а дата сдвинется на следующий раз.</div><button class="btn pri" data-act="finPlan">+ Платёж</button></div>
     <div class="tiles"><div class="tile"><span>Обязательные расходы в месяц</span><b class="num">${money(month)}</b></div><div class="tile"><span>Пора платить</span><b class="num ${duePlans(0).length?"badc":""}">${duePlans(0).length}</b></div></div>
     <section class="card">${act.length?`<div class="flist">${act.map(planRow).join("")}</div>`:`<div class="empty">Регулярных платежей нет</div>`}</section>

@@ -33,7 +33,7 @@ function selectOperator(){
     const legacy="icase_recv_v2:"+App.me.id,old=readDraft(legacy);
     if(old?.wh&&rcvWhOpts().some(([id])=>id===old.wh)){
       draft=old;
-      try{localStorage.setItem(key,JSON.stringify(old));localStorage.removeItem(legacy)}catch{}
+      try{if(!localStorage.getItem(key)){localStorage.setItem(key,JSON.stringify(old));localStorage.removeItem(legacy)}}catch{}
     }
   }
   const o=Object.assign(blank(),draft||{});

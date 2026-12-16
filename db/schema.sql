@@ -209,7 +209,7 @@ begin
       insert into stock_movements(product_id,warehouse_id,type,qty,ref) values (l.product_id,d.wh_to,'in',l.qty,d.num);
       if l.cost > 0 then                               -- средняя закупочная цена
         update products set last_cost = l.cost,
-          cost = case when before_qty > 0 then round((before_qty*cost + l.qty*l.cost)/(before_qty+l.qty)) else l.cost end
+          cost = case when before_qty > 0 then round((before_qty*cost + l.qty*l.cost)/(before_qty+l.qty), 2) else l.cost end
         where id = l.product_id;
       end if;
     elsif d.type = 'transfer' then
@@ -334,7 +334,7 @@ begin
   end loop;
   v_total := greatest(0, v_sub - p_discount - p_tradein_amount);
   select coalesce(sum((x->>'amount')::numeric),0) into v_paid from jsonb_array_elements(p_payments) x;
-  if abs(v_paid - v_total) >= 0.5 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
+  if abs(v_paid - v_total) >= 0.01 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
   insert into sales(point_id,warehouse_id,shift_id,customer_id,channel,subtotal,discount,tradein_device,tradein_imei,tradein_amount,total)
     values (v_point,p_wh,v_shift,p_customer,p_channel,v_sub,p_discount,p_tradein_device,p_tradein_imei,p_tradein_amount,v_total) returning id,num into v_sale,v_num;
   for it in select * from jsonb_array_elements(p_items) loop
@@ -788,7 +788,7 @@ begin
         end loop;
         insert into stock_movements(product_id,warehouse_id,type,qty,ref) values (p.id,d.wh_to,'in',n,d.num);
         if l.cost > 0 then
-          update products set last_cost = l.cost, cost = case when before_qty > 0 then round((before_qty*cost + n*l.cost)/(before_qty+n)) else l.cost end where id = p.id;
+          update products set last_cost = l.cost, cost = case when before_qty > 0 then round((before_qty*cost + n*l.cost)/(before_qty+n), 2) else l.cost end where id = p.id;
         end if;
         update stock_doc_lines set qty = n, unit_log = lg where id = l.id;
       elsif d.type in ('transfer','writeoff','supret') then
@@ -842,7 +842,7 @@ begin
         insert into stock_movements(product_id,warehouse_id,type,qty,ref) values (l.product_id,d.wh_to,'in',l.qty,d.num);
         if l.cost > 0 then
           update products set last_cost = l.cost,
-            cost = case when before_qty > 0 then round((before_qty*cost + l.qty*l.cost)/(before_qty+l.qty)) else l.cost end
+            cost = case when before_qty > 0 then round((before_qty*cost + l.qty*l.cost)/(before_qty+l.qty), 2) else l.cost end
           where id = l.product_id;
         end if;
       elsif d.type = 'transfer' then
@@ -946,7 +946,7 @@ begin
   end loop;
   v_total := greatest(0, v_sub - p_discount - p_tradein_amount);
   select coalesce(sum((x->>'amount')::numeric),0) into v_paid from jsonb_array_elements(p_payments) x;
-  if abs(v_paid - v_total) >= 0.5 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
+  if abs(v_paid - v_total) >= 0.01 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
   insert into sales(point_id,warehouse_id,shift_id,customer_id,channel,subtotal,discount,tradein_device,tradein_imei,tradein_amount,total)
     values (v_point,p_wh,v_shift,p_customer,p_channel,v_sub,p_discount,p_tradein_device,p_tradein_imei,p_tradein_amount,v_total) returning id,num into v_sale,v_num;
   for it in select * from jsonb_array_elements(p_items) loop
@@ -1491,7 +1491,7 @@ begin
   end loop;
   v_total := greatest(0, v_sub - p_discount - p_tradein_amount);
   select coalesce(sum((x->>'amount')::numeric),0) into v_paid from jsonb_array_elements(p_payments) x;
-  if abs(v_paid - v_total) >= 0.5 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
+  if abs(v_paid - v_total) >= 0.01 then raise exception 'Оплата % не равна сумме чека %', v_paid, v_total; end if;
   insert into sales(point_id,warehouse_id,shift_id,customer_id,channel,subtotal,discount,tradein_device,tradein_imei,tradein_amount,total)
     values (v_point,p_wh,v_shift,p_customer,p_channel,v_sub,p_discount,p_tradein_device,p_tradein_imei,p_tradein_amount,v_total) returning id,num into v_sale,v_num;
   for it in select * from jsonb_array_elements(p_items) loop
@@ -2225,7 +2225,7 @@ begin
   if coalesce(p_final,0) < 0 then raise exception 'Неверная сумма'; end if;
   paid := repair_paid(p_id); due := round(p_final - paid, 2);
   select coalesce(sum((e->>'amount')::numeric),0) into got from jsonb_array_elements(coalesce(p_payments,'[]')) e;
-  if abs(got - due) >= 0.5 then raise exception 'К оплате %, а внесено %', greatest(due,0), got; end if;
+  if abs(got - due) >= 0.01 then raise exception 'К оплате %, а внесено %', greatest(due,0), got; end if;
   for x in select * from jsonb_array_elements(coalesce(p_payments,'[]')) loop
     perform repair_cash(r, case when (x->>'amount')::numeric < 0 then 'refund' else 'repair' end::cashop_type, (x->>'method')::pay_method, (x->>'amount')::numeric,
       case when (x->>'amount')::numeric < 0 then 'Возврат переплаты' else 'Оплата при выдаче' end);
