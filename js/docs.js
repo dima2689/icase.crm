@@ -583,7 +583,7 @@ function renderStructuredDoc(spec,cfg){
       return hd+`<div class="chk-grid">${sec.checklist.map(([lbl,stTxt,cls])=>`<div class="chk-item"><span>${esc(lbl)}</span><b class="${cls||""}">${esc(stTxt)}</b></div>`).join("")}</div>`;
     }
     if(sec.cols){
-      const cell=v=>v&&typeof v==="object"&&"html" in v?v.html:esc(v===null?"":v);
+      const cell=v=>v&&typeof v==="object"&&"html" in v?v.html:esc(v==null?"":v);
       const tHtml=`<table class="dtbl"><thead><tr>${sec.cols.map(([h,c])=>`<th class="${c||""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>
         ${(sec.rows||[]).map(r=>`<tr>${r.map((v,i)=>`<td class="${(sec.cols[i]||[])[1]||""}">${cell(v)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="${sec.cols.length}">—</td></tr>`}
         ${sec.foot?`<tr class="f">${sec.foot.map((v,i)=>`<td class="${(sec.cols[i]||[])[1]||""}">${cell(v)}</td>`).join("")}</tr>`:""}
@@ -599,9 +599,9 @@ function renderStructuredDoc(spec,cfg){
     totHtml=`<div class="b-totbox">
       ${(totals.lines||[]).map(([k,v])=>`<div class="b-tl"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}
       <div class="b-tbig"><span>${esc(totals.bigLabel||"Итого")}</span><b>${esc(totals.bigValue)}</b></div>
-      ${wordsSum!==null&&App.rubWords?`<div class="b-words">${esc(App.rubWords(Math.abs(num(wordsSum))))}</div>`:""}
+      ${wordsSum!=null&&App.rubWords?`<div class="b-words">${esc(App.rubWords(Math.abs(num(wordsSum))))}</div>`:""}
     </div>`;
-  }else if(wordsSum!==null&&App.rubWords){
+  }else if(wordsSum!=null&&App.rubWords){
     totHtml=`<div class="b-words">Сумма прописью: ${esc(App.rubWords(Math.abs(num(wordsSum))))}</div>`;
   }
 
@@ -938,7 +938,7 @@ function renderBuyoutDoc(deal,cfg){
     amount:amtStr
   };
   const devCond=(u&&u.condition)||d.condition||"Б/у";
-  const devBatt=(u&&u.batteryHealth)!==null&&u.batteryHealth!==""?u.batteryHealth+"%":(d.batteryHealth?d.batteryHealth+"%":"—");
+  const devBatt=(u&&u.batteryHealth)!=null&&u.batteryHealth!==""?u.batteryHealth+"%":(d.batteryHealth?d.batteryHealth+"%":"—");
   const devKit=(u&&u.kit)||d.kit||"Только устройство";
   const sections=[{
     heading:"1. Предмет договора (приобретаемое устройство)",
@@ -1005,7 +1005,7 @@ function renderCommissionDoc(deal,cfg){
     amount:amtStr,term_days:termDays,payout_days:payoutDays
   };
   const devCond=(u&&u.condition)||d.condition||"Б/у";
-  const devBatt=(u&&u.batteryHealth)!==null&&u.batteryHealth!==""?u.batteryHealth+"%":(d.batteryHealth?d.batteryHealth+"%":"—");
+  const devBatt=(u&&u.batteryHealth)!=null&&u.batteryHealth!==""?u.batteryHealth+"%":(d.batteryHealth?d.batteryHealth+"%":"—");
   const devKit=(u&&u.kit)||d.kit||"Только устройство";
   const sections=[{
     heading:"1. Товар, передаваемый на комиссионную реализацию",
@@ -1090,11 +1090,11 @@ function renderStockDocForm(docObj,cfg){
   if(d.type==="inventory"){
     let sp=0,sm=0;
     const rows=(d.lines||[]).map((l,k)=>{
-      const f=l.counted===""||l.counted===null?null:num(l.counted);
-      const df=f===null?0:f-num(l.expected);
+      const f=l.counted===""||l.counted==null?null:num(l.counted);
+      const df=f==null?0:f-num(l.expected);
       const s=df*num(l.cost);
       if(s>0)sp+=s;else sm+=s;
-      return [k+1,nameCell(l),qn(l.expected),f===null?"—":qn(f),df?(df>0?"+":"")+df:"0",...(canCost?[rub2(s)]:[])];
+      return [k+1,nameCell(l),qn(l.expected),f==null?"—":qn(f),df?(df>0?"+":"")+df:"0",...(canCost?[rub2(s)]:[])];
     });
     section={
       cols:[["№","c"],["Наименование товара"],["По учёту","n"],["Факт","n"],["Разница","n"],...(canCost?[["Сумма","n"]]:[])],
@@ -1431,8 +1431,8 @@ h3{font-size:10.5pt;margin:12px 0 4px}.note{font-size:8.8pt;margin:6px 0;color:#
 function head(title,numTxt,date,pointId){const st=App.settings(),pt=pointId?App.byId("points",pointId):null;
   const rq=[st.legalName,st.inn?"ИНН "+st.inn:"",st.ogrnip?"ОГРНИП "+st.ogrnip:"",[st.city,pt&&pt.address||st.address].filter(Boolean).join(", "),pt&&pt.phone||st.phone].filter(Boolean).join(" · ");
   return `<div class="hd"><div><div class="sh">${App.logo("",esc(st.shopName||"iCase"))}</div><div class="rq">${esc(rq)}</div></div><div class="r"><b>${esc(title)}</b><span>${numTxt?"№ "+esc(numTxt)+" ":""}${date?"от "+esc(date):""}</span></div></div>`}
-const meta=rows=>`<div class="meta">${rows.filter(r=>r&&r[1]!==""&&r[1]!==null).map(([k,v])=>`<div><span>${esc(k)}:</span><b>${esc(v)}</b></div>`).join("")}</div>`;
-const cell=v=>v&&typeof v==="object"&&"html" in v?v.html:esc(v===null?"":v);
+const meta=rows=>`<div class="meta">${rows.filter(r=>r&&r[1]!==""&&r[1]!=null).map(([k,v])=>`<div><span>${esc(k)}:</span><b>${esc(v)}</b></div>`).join("")}</div>`;
+const cell=v=>v&&typeof v==="object"&&"html" in v?v.html:esc(v==null?"":v);
 function table(cols,rows,foot){return `<table class="t"><thead><tr>${cols.map(([h,c])=>`<th class="${c||""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>
   ${rows.map(r=>`<tr>${r.map((v,i)=>`<td class="${(cols[i]||[])[1]||""}">${cell(v)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="${cols.length}" class="muted">Нет строк</td></tr>`}
   ${foot?`<tr class="f">${foot.map((v,i)=>`<td class="${(cols[i]||[])[1]||""}">${cell(v)}</td>`).join("")}</tr>`:""}</tbody></table>`}
@@ -1557,7 +1557,7 @@ ACT.printWh=id=>{const w=App.byId("warehouses",id);if(!w)return;const cost=App.c
 
 /* ---------- таблица отчёта / экрана ---------- */
 App.printTable=function(title,tableEl,extra){if(!tableEl)return App.toast("Нет таблицы для печати");
-  const t=tableEl.cloneNode(true);t.className="t";t.querySelectorAll("button,input,select").forEach(e=>{const s=document.createElement("span");s.textContent=e.value!==null&&e.tagName!=="BUTTON"?e.value:e.textContent;e.replaceWith(s)});
+  const t=tableEl.cloneNode(true);t.className="t";t.querySelectorAll("button,input,select").forEach(e=>{const s=document.createElement("span");s.textContent=e.value!=null&&e.tagName!=="BUTTON"?e.value:e.textContent;e.replaceWith(s)});
   print(title,head(title,"",App.dtt(new Date().toISOString()))+(extra||"")+t.outerHTML)};
 function svgInline(sv){const c=sv.cloneNode(true),src=[sv,...sv.querySelectorAll("*")],dst=[c,...c.querySelectorAll("*")];
   src.forEach((e,i)=>{const cs=getComputedStyle(e),d=dst[i];["fill","stroke","stroke-width","opacity","font-size","font-weight","stroke-dasharray"].forEach(k=>{const v=cs.getPropertyValue(k);if(v)d.style.setProperty(k,v)})});
