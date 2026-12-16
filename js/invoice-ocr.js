@@ -307,7 +307,7 @@ function collapseSpacedNumbers(rawLine){
 }
 
 function parseNumObj(tok){
-  if(tok===null||tok==="")return null;
+  if(tok==null||tok==="")return null;
   if(typeof tok==="number"&&isFinite(tok))return {val:tok,hasDec:!Number.isInteger(tok)};
   let s=String(tok).trim()
     .replace(/[\u00A0\u202F\u2007\u2009]/g," ")
@@ -627,7 +627,7 @@ function sanitizeCode(val){
 }
 
 App.parseInvoiceRows=function(rows){
-  rows=(rows||[]).map(r=>(r||[]).map(c=>String(c===null?"":c).replace(/[\u00A0\u202F]/g," ").replace(/\s+/g," ").trim())).filter(r=>r.some(Boolean));
+  rows=(rows||[]).map(r=>(r||[]).map(c=>String(c==null?"":c).replace(/[\u00A0\u202F]/g," ").replace(/\s+/g," ").trim())).filter(r=>r.some(Boolean));
   if(!rows.length)return App.parseInvoiceText("");
 
   let invoiceNo="",supplierHint="",hasExplicitSup=false,invTotal=0;
