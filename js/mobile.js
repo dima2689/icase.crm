@@ -13,19 +13,26 @@ App.registerWorker=()=>{
   if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
     navigator.serviceWorker.register("sw.js").then(reg=>{
       document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reg.update().catch(()=>{})});
-      const notifyUpdate=()=>{
-        App.banner("Вышло обновление приложения — ","");
-        const b=document.getElementById("banner");
-        if(b&&!b.querySelector("[data-sw-reload]")){
-          const btn=document.createElement("button");
-          btn.type="button";btn.className="btn sm pri";btn.dataset.swReload="1";btn.style.marginLeft="8px";
-          btn.textContent="Обновить сейчас";btn.onclick=()=>location.reload();
-          b.append(btn);
-        }
+      const autoReload=worker=>{
+        worker.postMessage("SKIP_WAITING");
+        navigator.serviceWorker.addEventListener("controllerchange",()=>{
+          if(App.ui?.view==="pos"&&App.cart?.items?.length){
+            App.banner("Обновление установлено. Перезагрузите страницу после завершения продажи.","");
+            const b=document.getElementById("banner");
+            if(b&&!b.querySelector("[data-sw-reload]")){
+              const btn=document.createElement("button");
+              btn.type="button";btn.className="btn sm pri";btn.dataset.swReload="1";btn.style.marginLeft="8px";
+              btn.textContent="Обновить";btn.onclick=()=>location.reload();
+              b.append(btn);
+            }
+          }else{
+            location.reload();
+          }
+        });
       };
-      if(reg.waiting&&navigator.serviceWorker.controller)notifyUpdate();
+      if(reg.waiting&&navigator.serviceWorker.controller)autoReload(reg.waiting);
       reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
-        if(w.state==="installed"&&navigator.serviceWorker.controller)notifyUpdate()})});
+        if(w.state==="installed"&&navigator.serviceWorker.controller)autoReload(w)})});
     }).catch(()=>{});
   }
 };
