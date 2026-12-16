@@ -37,6 +37,13 @@ def preference_check(browser, root, errors):
     p.wait_for_function("window.App?.me?.role")
     p.evaluate("App.ACT.settingsTab('shop')")
     p.wait_for_selector("#view [data-pref=density]")
+    # The audit must still catch an actual collision inside a floating field.
+    field = p.locator('#sLegal')
+    field.fill('ИП Иванов И. И.')
+    assert not any('overlap' in issue and '#sLegal ' in issue for issue in p.evaluate(AUDIT))
+    field.evaluate("el=>el.labels[0].style.transform='translateY(15px)'")
+    assert any('overlap' in issue and '#sLegal ' in issue for issue in p.evaluate(AUDIT))
+    field.evaluate("el=>el.labels[0].style.removeProperty('transform')")
     assert p.locator("#view [data-pref=theme]").count()==0
     assert p.input_value("#view [data-pref=density]")=="compact"
     p.select_option("#view [data-pref=density]", "comfortable")

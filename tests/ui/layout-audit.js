@@ -40,8 +40,21 @@ const items=V.filter(e=>{if(e.matches('button,.btn,input:not([type=hidden]),sele
   }
   return [e,r,pinned(e)]}).filter(x=>x[1].width>0&&x[1].height>0);
 items.sort((a,b)=>a[1].top-b[1].top);
+// A floating label shares its own control's border box, but never its value area.
+// Keep the full border box for collisions with all other elements.
+function fitsEntry(part,control){
+  const label=part.closest('.field-entry > label');
+  if(!label||label.control!==control||
+     label.parentElement!==control.parentElement||getComputedStyle(label.parentElement).display!=='grid')return false;
+  const l=part.getBoundingClientRect(),r=control.getBoundingClientRect();
+  if(l.left<r.left-1||l.right>r.right+1||l.top<label.parentElement.getBoundingClientRect().top-1)return false;
+  if(control.matches('input:placeholder-shown:not(:focus)')&&getComputedStyle(control,'::placeholder').opacity==='0')
+    return l.bottom<=r.bottom+1;
+  const top=r.top+control.clientTop+Number(getComputedStyle(control).paddingTop.replace('px',''));
+  return l.bottom<=top+0.5;
+}
 for(let i=0;i<items.length;i++){const [a,ra,pa]=items[i];for(let j=i+1;j<items.length;j++){const [b,rb,pb]=items[j];if(rb.top>=ra.bottom)break;
   if(a.contains(b)||b.contains(a))continue;if(pa!==pb&&(pa||pb))continue;
   const ox=Math.min(ra.right,rb.right)-Math.max(ra.left,rb.left),oy=Math.min(ra.bottom,rb.bottom)-Math.max(ra.top,rb.top);
-  if(ox>3&&oy>3)out.push('overlap '+nm(a)+' × '+nm(b))}}
+  if(ox>3&&oy>3&&!fitsEntry(a,b)&&!fitsEntry(b,a))out.push('overlap '+nm(a)+' × '+nm(b))}}
 return [...new Set(out)].slice(0,40)})()
