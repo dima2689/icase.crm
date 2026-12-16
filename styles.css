@@ -3381,7 +3381,7 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rcv-fold-row details[open],.rcv-fold-row details:only-child{grid-column:1/-1}
 .rcv-fold-row summary{cursor:pointer;overflow-wrap:anywhere;padding:8px 10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:13px;font-weight:500;transition:all .15s}
 .rcv-fold-row summary:hover{background:#F1F5F9;border-color:#CBD5E1}
-@media(max-width:600px){.rcv-fold-row:has(details[open]){grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.rcv-fold-row{grid-template-columns:1fr!important;flex-direction:column!important}}
 .rcv-seller-note{margin:0;font-size:12.5px;padding:8px 10px;background:#FEF5E7;border:1px solid #FBBF24;border-radius:8px;color:#92400E}
 
 .rcv-quick-btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
