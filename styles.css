@@ -5399,3 +5399,47 @@ kbd {
 }
 
 .t-filter button{min-height:44px}
+
+/* Однострочные поля. Подпись и значение занимают одну ячейку, ошибки идут ниже. */
+@supports selector(:has(> input:placeholder-shown)) and selector(&){
+  :is(#modal,#view) .field-entry:not(.stock-filter-form *,[hidden]):has(>label + :is(
+    input[placeholder]:is([type=text],[type=tel],[type=email],[type=url],[type=number],:not([type])),
+    input[type=date],select:not([multiple],[size])
+  )){
+    display:grid;grid-template-columns:minmax(0,1fr);align-content:start;
+    --entry-height:50px;--entry-type:15px;--entry-inset:11px;
+    /* Рамка растёт вместе с подписью, ввод всегда под последней строкой. */
+    &::before,&>label,&>:is(input,select){grid-area:1/1}
+    &::before{
+      content:"";pointer-events:none;border:1px solid var(--border-strong);border-radius:12px;
+      background:var(--bg-elevated);
+    }
+    &>label:not(.chk){
+      align-self:start;overflow-wrap:anywhere;cursor:text;z-index:1;
+      margin:6px var(--entry-inset) calc(var(--entry-height) - 21px);
+      color:var(--muted);font:500 12px/15px var(--font-sans);
+    }
+    &:has(>select,>.combo-inp,>input[type=date])>label:not(.chk){margin-right:36px;pointer-events:none}
+    &>:is(input,select){
+      align-self:end;min-width:0;width:100%;height:var(--entry-height);min-height:var(--entry-height);
+      padding-block:20px 4px;padding-left:calc(var(--entry-inset) - 1px);
+      font-size:var(--entry-type);line-height:1.35;border-radius:12px;
+      background-color:transparent;color:var(--ink);border-color:transparent!important;
+      box-shadow:none!important;outline:none!important;
+    }
+    &>input::placeholder{color:var(--muted)}
+    &:has(>:disabled)::before{background:var(--inset)}
+    &>:disabled{color:var(--muted);cursor:not-allowed}
+    &:hover:has(>:enabled:not(:focus,.inv,.err,[aria-invalid=true]))::before{border-color:var(--faint)}
+    &:has(>:focus)::before{background:var(--surface);border-color:var(--focus);box-shadow:0 0 0 3px #245de422}
+    &:has(>:focus)>label:not(.chk){color:var(--pri-hover)}
+    &:has(>input:placeholder-shown:not(:focus,.inv,.err,:disabled,[readonly]))>label:not(.chk){
+      align-self:center;margin-block:6px;font-size:var(--entry-type);line-height:1.25;font-weight:400;pointer-events:none;
+    }
+    &>input:placeholder-shown:not(:focus,.inv,.err,:disabled,[readonly])::placeholder{opacity:0}
+    &:has(>:is(.inv,.err,[aria-invalid=true]))>label:not(.chk){color:var(--bad)}
+    &:has(>:is(.inv,.err,[aria-invalid=true]))::before{border-color:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
+    @media(forced-colors:active){&:has(>:focus)::before{outline:2px solid Highlight}}
+    @media(max-width:820px),(pointer:coarse){--entry-height:54px;--entry-type:16px}
+  }
+}

@@ -52,7 +52,7 @@ const R=App.FORM_RULES={
   supSave:{uName:"req",uInn:"inn",uPhone:"phone"},
   rcvSupSave:{nsName:"req",nsPhone:"phone"},
   rcvNewItemSave:{niName:"req",niCost:"money",niPrice:"money",niQty:"posint"},
-  saveClient:{cName:"req",cPhone:"phone",cPhone2:"phone",cEmail:"email",cBirth:"past",cDisc:"pct"},
+  saveClient:{cName:"req",cPhone:"req phone",cPhone2:"phone",cEmail:"email",cBirth:"past",cDisc:"pct"},
   waitSave:{wPhone:"req phone",wReq:"req",wQty:"posint",wMax:"money"},
   cashMoveOk:{cmSum:"req pos",cmNote:"req"},
   openShiftOk:{shCash:"req money"},
@@ -88,8 +88,18 @@ const R=App.FORM_RULES={
 function holder(el){return el.closest(".fld")||el.parentElement}
 function setErr(el,msg){const h=holder(el);let m=h.querySelector(":scope > .ferr");
   el.classList.toggle("inv",!!msg);el.setAttribute("aria-invalid",msg?"true":"false");
-  if(!msg){if(m)m.remove();return}
-  if(!m){m=document.createElement("small");m.className="ferr";m.id=(el.id||"f")+"_err";h.appendChild(m);el.setAttribute("aria-describedby",m.id)}
+  if(!msg){
+    if(m){
+      const keep=(el.getAttribute("aria-describedby")||"").split(/\s+/).filter(id=>id&&id!==m.id);
+      if(keep.length)el.setAttribute("aria-describedby",keep.join(" "));else el.removeAttribute("aria-describedby");
+      m.remove();
+    }
+    return;
+  }
+  if(!m){
+    m=document.createElement("small");m.className="ferr";m.id=(el.id||"f")+"_err";h.appendChild(m);
+    el.setAttribute("aria-describedby",[el.getAttribute("aria-describedby"),m.id].filter(Boolean).join(" "));
+  }
   m.textContent=msg}
 function visible(el){return !!(el&&el.offsetParent)&&!el.disabled}
 function check(el,spec){
@@ -123,6 +133,9 @@ function decorate(root){
       if(ps.includes("pct")||ps.includes("batt"))el.setAttribute("max","100");
       if(ps.some(p=>["int","posint","batt","nonzero"].includes(p))){el.setAttribute("step","1");el.setAttribute("inputmode","numeric")}
     }}
+  root.querySelectorAll('input[type="number"]:not([inputmode])').forEach(el=>{
+    el.inputMode=el.step==="1"&&el.min!==""&&Number(el.min)>=0?"numeric":"decimal";
+  });
   root.querySelectorAll("input,textarea").forEach(el=>{if(el.hasAttribute("maxlength"))return;const m=LEN[el.tagName==="TEXTAREA"?"textarea":el.type];if(m)el.setAttribute("maxlength",m)});
 }
 let rq=0;const mo=new MutationObserver(()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;const m=document.getElementById("modal"),v=document.getElementById("view");if(m)decorate(m);if(v)decorate(v)})});

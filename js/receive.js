@@ -1701,7 +1701,7 @@ function drawDP(){
       ${App.can("cost")?`<div class="fld"><label for="dpCost">Закупка, ₽ ${supOff?`<button type="button" class="rcv-link-chip" data-act="dpFillCost" data-id="${num(supOff.price)}">прайс: ${money(supOff.price)}</button>`:""}</label>${App.inp("dpCost",DP.cost,"number","","min=\"0\"")}</div>`:""}
       ${App.can("price")||(!ex&&App.can("receive"))?`<div class="fld"><label for="dpPrice">${DP.cond==="Новый"?"Цена продажи, ₽":"Цена экземпляра, ₽"} ${mkt?`<button type="button" class="rcv-link-chip" data-act="dpFillPrice" data-id="${mkt.price}">${esc(mkt.label)}: ${money(mkt.price)}</button>`:""}</label>${App.inp("dpPrice",DP.price,"number",ex?String(num(ex.price)):"")}</div>`:""}
       ${DP.cond!=="Новый"?`<div class="fld full">${App.usedForm("dpu_",DP.ua||{})}</div>`:""}
-      ${App.fld("dpCode",DP.family==="iPhone"?"IMEI (можно вставить список)":"Серийный номер",`<div class="row-f nowrap scan-entry">${App.inp("dpCode",DP.code,"text","IMEI или список",'autocomplete="off" class="mono"')}${scanButton("dpCode","Сканировать IMEI или серийный номер")}</div>`)}
+      ${App.fld("dpCode",DP.family==="iPhone"?"IMEI (можно вставить список)":"Серийный номер",`<div class="row-f nowrap scan-entry">${App.inp("dpCode",DP.code,"text",DP.family==="iPhone"?"IMEI или список":"Серийный номер",'autocomplete="off" class="mono"'+(DP.family==="iPhone"?' inputmode="numeric"':''))}${scanButton("dpCode","Сканировать IMEI или серийный номер")}</div>`)}
       ${App.fld("dpPart","Артикул с коробки",`<div class="row-f nowrap scan-entry">${App.inp("dpPart",DP.part,"text","MTUV3ZD/A",'autocomplete="off" class="mono"')}${scanButton("dpPart","Сканировать артикул с коробки")}</div>`)}
       <div class="full" id="dpInfo">${dpInfoHtml()}</div>
     </div>

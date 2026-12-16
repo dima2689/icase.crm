@@ -382,7 +382,7 @@ App.ICO={
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'};
 App.ico=(k,cls="")=>`<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${App.ICO[k]||""}</svg>`;
-App.fld = (id,label,input,cls="")=>`<div class="fld ${cls}"><label for="${id}">${label}</label>${input}</div>`;
+App.fld = (id,label,input,cls="")=>`<div class="fld field-entry ${cls}"><label for="${id}">${label}</label>${input}</div>`;
 /* выдача наличных из кассы: в ящике должно хватать денег. Возвращает текст ошибки или "" */
 App.drawerShort=(amount,pointId)=>{const sh=App.openShift(pointId);if(!sh)return "Наличные выдаются только при открытой смене";const have=App.shiftTotals(sh).expectedCash;
   return num(amount)>have+0.004?"В кассе только "+App.money(have)+" наличными — выберите другой способ или сделайте внесение":""};
