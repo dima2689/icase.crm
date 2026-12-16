@@ -3498,6 +3498,68 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rsum .payrow input{flex:1 1 120px !important}
 #receiptDetails .form{grid-template-columns:1fr}
 
+/* === Приёмка: редизайн на токенах дизайн-системы === */
+.rcv-page{gap:14px}
+.rcv-main-col{gap:14px}
+.rcv-top-shell{padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 2px rgba(15,23,42,.03);gap:12px}
+#view .rcv-tabs{max-width:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:4px}
+#view .rcv-tabs button{border:1px solid transparent;background:transparent;border-radius:99px;padding:6px 12px;font-weight:600;color:var(--muted);box-shadow:none}
+#view .rcv-tabs button:hover{color:var(--ink)}
+#view .rcv-tabs button.on{background:var(--surface);border-color:var(--line2);color:var(--olive-d);box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.rcv-tabs b{background:var(--sage-soft);color:var(--olive-d);margin-left:4px}
+.rcv-done-strip{background:var(--ok-soft);border-color:#A7F3D0;color:var(--ok)}
+.rcv-done-strip b{color:var(--ok)}
+.rcv-step-card{border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 2px rgba(15,23,42,.03);padding:14px;gap:12px}
+.rcv-po-banner{background:var(--sage-soft);border-color:var(--line2);color:var(--ink)}
+.rcv-po-banner .pill.info{background:var(--surface);color:var(--olive-d)}
+.rcv-scanbar{border:1.5px solid var(--line2);border-radius:10px;transition:border-color .15s,box-shadow .15s}
+.rcv-scanbar:focus-within{border-color:var(--olive);box-shadow:0 0 0 3px var(--sage-soft)}
+.rcv-fold-row summary{background:var(--bg);border:1px solid var(--line);color:var(--ink)}
+.rcv-fold-row summary:hover{background:var(--sage-soft);border-color:var(--line2)}
+.rcv-seller-note{background:var(--warn-soft);border-color:#FDE68A;color:var(--warn)}
+.rcv-sup-drawer{background:var(--sage-soft);border:1px solid var(--line2)}
+.rcv-sup-drawer-h b{color:var(--olive-d)}
+.rcv-sup-row{background:var(--surface);border:1px solid var(--line)}
+.rcv-sup-row:hover{border-color:var(--line2)}
+.rcv-line{border:1.5px solid var(--line);border-radius:var(--r);background:var(--surface);box-shadow:none}
+.rcv-line:hover{border-color:var(--line2);box-shadow:0 2px 6px rgba(15,23,42,.05)}
+.rcv-line.need-scan{border-color:var(--warn);background:var(--warn-soft);box-shadow:0 2px 6px rgba(180,83,9,.12)}
+.rcv-idx{background:var(--sage-soft);color:var(--olive-d)}
+.rcv-line-title .sub{color:var(--muted)}
+.rcv-econ-grid{border-top:1px solid var(--line)}
+.rcv-lbl{color:var(--muted)}
+.rcv-link-chip{border-color:var(--line2);background:var(--sage-soft);color:var(--olive-d)}
+.rcv-link-chip:hover{background:#DBEAFE;border-color:var(--olive)}
+.rcv-serial-box{border-top:1px dashed var(--line2)}
+.rcv-serial-empty{background:var(--warn-soft);color:var(--warn)}
+.runit.compact{background:var(--bg)}
+.runit.open{background:var(--sage-soft);border-color:var(--line2)}
+.rcv-utag{background:var(--bg);color:var(--muted)}
+.rcv-u-idx{color:var(--muted)}
+.rcv-aside{position:sticky;top:12px;display:flex;flex-direction:column;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 2px 8px rgba(15,23,42,.05)}
+.rcv-aside .sumlines,.rcv-sumlines{font-variant-numeric:tabular-nums}
+.rcv-ready-box{background:var(--bg);border-color:var(--line);color:var(--ink)}
+.rcv-ready-box.ok{background:var(--ok-soft);border-color:#A7F3D0;color:var(--ok)}
+.rcv-ready-box.warn{background:var(--warn-soft);border-color:#FDE68A;color:var(--warn)}
+.rcv-ready-box.wait{background:var(--bad-soft);border-color:#FECACA;color:var(--bad)}
+.rcv-sumlines{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.rcv-pay-summary{background:var(--bg);border:1px solid var(--line)}
+.rcv-aside .rsum-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rcv-qrow{background:var(--bg);border:1px solid var(--line);border-radius:var(--r)}
+.rcv-qrow:hover{border-color:var(--line2)}
+.rcv-mobile-bar{display:none}
+@media (max-width:1140px){
+  .recv{grid-template-columns:minmax(0,1fr)}
+  .rcv-aside{position:static}
+  .rcv-mobile-bar{display:flex;gap:8px;position:sticky;bottom:8px;z-index:6;padding:8px;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.14)}
+  .rcv-mobile-bar .btn.pri{flex:1 1 auto}
+}
+@media (max-width:560px){
+  .rcv-top-shell{padding:8px}
+  #view .rcv-tabs button{padding:6px 8px;font-size:12px}
+  .rcv-mobile-bar{padding:6px}
+}
+
 /* === v59 Invoice Photo & Document Recognition Studio === */
 .ocr-dropzone{border:2px dashed #94A3B8;border-radius:16px;padding:24px 16px;background:#F8FAFC;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;transition:border-color .15s,background .15s}
 .ocr-dropzone.drag{border-color:#2563EB;background:#EFF6FF}

@@ -354,7 +354,7 @@ VIEWS.receive={
     const topNav=`<div class="rcv-top-shell">
       <div class="seg rcv-tabs" role="group" aria-label="Приёмка">
         ${[["work","Приёмка"],["queue","Ожидают"],["history","История"]].map(([k,title])=>
-          `<button type="button" class="${tab===k?"on":""}" aria-pressed="${tab===k}" data-act="rcvTab" data-id="${k}">${title}${k==="queue"?` <b id="rcvWaiting">${waitCnt?Math.min(waitCnt,99):""}</b>`:""}</button>`).join("")}
+          `<button type="button" class="${tab===k?"on":""}" aria-pressed="${tab===k}" data-act="rcvTab" data-id="${k}">${title}${k==="work"?` <b class="num">${tq?Math.min(tq,99):""}</b>`:k==="queue"?` <b id="rcvWaiting">${waitCnt?Math.min(waitCnt,99):""}</b>`:""}</button>`).join("")}
       </div>
       ${last?`<div class="rcv-done-strip">
         <div class="rcv-done-txt"><span class="pill ok">Проведено</span> <b>Приёмка ${esc(last.num)}</b> · ${last.qty} шт на «${esc(App.whName(last.wh))}»${App.can("cost")&&last.total?` · ${money(last.total)}`:""}</div>
@@ -518,6 +518,10 @@ function renderWorkTab(tq){
         <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
       </div>
     </aside>
+    <div class="rcv-mobile-bar">
+      <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
+      <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
+    </div>
   </div>`;
 }
 
