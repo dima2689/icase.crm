@@ -45,7 +45,7 @@ ACT.evTest=(_,btn)=>run(btn,async()=>{const r=await App.api.invoke("evotor",{act
   setTimeout(()=>document.querySelectorAll("[data-evstore]").forEach(el=>el.addEventListener("change",()=>evLink(el.dataset.evstore,el.value))),0);App.toast("Подключение работает: магазинов "+STORES.length)});
 async function evLink(storeId,pointId){try{for(const p of S.points.filter(x=>x.evotorStoreId===storeId&&x.id!==pointId))await App.api.update("points",p.id,{evotor_store_id:null});
   if(pointId)await App.api.update("points",pointId,{evotor_store_id:storeId});await App.reload(["points"]);App.render();App.toast("Связано")}catch(e){App.toast(e.message)}}
-const resText=r=>(r.result||[]).map(x=>x.error?`${x.point}: ошибка — ${x.error}`:`${x.point}: ${x.sent!==null?"товаров "+x.sent:"чеков "+x.got+", новых "+x.new+", сверено "+x.matched}`).join("\n");
+const resText=r=>(r.result||[]).map(x=>x.error?`${x.point}: ошибка — ${x.error}`:`${x.point}: ${x.sent!=null?"товаров "+x.sent:"чеков "+x.got+", новых "+x.new+", сверено "+x.matched}`).join("\n");
 ACT.evPush=(_,btn)=>run(btn,async()=>{const r=await App.api.invoke("evotor",{action:"push_products"});App.textModal("Выгрузка на кассы",resText(r))});
 ACT.evPull=(_,btn)=>run(btn,async()=>{const r=await App.api.invoke("evotor",{action:"pull",days:7});await App.reload(["evotor"]);ST=null;App.textModal("Загрузка чеков",resText(r));App.render()});
 
