@@ -27,15 +27,15 @@ CREATE INDEX IF NOT EXISTS idx_stock_docs_created ON stock_docs(created_at DESC)
 CREATE INDEX IF NOT EXISTS idx_units_product_status ON units(product_id, status);
 
 -- Рухи товарів по складу (аналітика)
-CREATE INDEX IF NOT EXISTS idx_movements_wh_date ON stock_movements(wh_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_movements_wh_date ON stock_movements(warehouse_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);
 
 -- Фінансові операції по рахунку та даті (звіти)
-CREATE INDEX IF NOT EXISTS idx_fin_ops_account_date ON fin_ops(account_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_fin_ops_account_date ON fin_ops(account_id, op_date DESC);
 
 -- Задачі по виконавцю та статусу (канбан)
 CREATE INDEX IF NOT EXISTS idx_tasks_assignee_status ON tasks(assignee, status) WHERE status != 'done';
 
 -- Часткові індекси для активних записів
-CREATE INDEX IF NOT EXISTS idx_products_active ON products(id) WHERE archived = false;
+CREATE INDEX IF NOT EXISTS idx_products_active ON products(id) WHERE is_archived = false;
 CREATE INDEX IF NOT EXISTS idx_customers_active ON customers(id) WHERE merged_into IS NULL;
