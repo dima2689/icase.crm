@@ -13,7 +13,8 @@ lines=[l.rstrip('\n') for l in open(sys.argv[2]) if l.strip()]
 h={hashlib.md5(l.encode()).hexdigest()[:10]:l for l in lines}
 extra=[h[k] for k in sorted(h) if k not in prod]; missing=sorted(prod-set(h))
 print(f"строк здесь: {len(lines)}, в рабочей: {len(prod)}")
-for l in extra: print("  + "+l[:220])
+for k in sorted(h):
+    if k not in prod: print("  + "+k+" "+h[k][:220])
 if missing: print("  не хватает (хэши строк рабочей базы): "+" ".join(missing))
 sys.exit(1 if extra or missing else 0)
 PY
