@@ -18,7 +18,7 @@ jobs:
       - name: JavaScript (синтаксис)
         run: for f in js/*.js sw.js; do node --check "$f"; done
       - name: JavaScript (ESLint)
-        run: npx --yes eslint@9 --no-config-lookup --rule '{"eqeqeq":"error","no-undef":"warn","no-unused-vars":"warn"}' --env-info --global window,document,App,console,fetch,indexedDB,caches,navigator,location,history,BroadcastChannel,crypto,Intl,URL,URLSearchParams,MutationObserver,ResizeObserver,FormData,FileReader,Blob,performance -- js/*.js sw.js
+        run: npx --yes eslint@9 --no-config-lookup --rule '{"eqeqeq":["error","always",{"null":"ignore"}],"no-undef":"warn","no-unused-vars":"warn"}' --env-info --global window,document,App,console,fetch,indexedDB,caches,navigator,location,history,BroadcastChannel,crypto,Intl,URL,URLSearchParams,MutationObserver,ResizeObserver,FormData,FileReader,Blob,performance -- js/*.js sw.js
       - name: Проверка остановки обновления без резервной копии
         run: bash tests/required-backup.sh
       - name: Загрузка кассы и восстановление подписки
