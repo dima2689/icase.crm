@@ -53,7 +53,7 @@ function allLines(){
       L.push({t,day:dk(t),sale:s.id,pid:i.productId||"",name:i.name,top:c.top,sub:c.sub,brand:(p&&p.brand)||"—",cond:/б\/у/i.test((p&&p.condition)||i.condition||"")?"Б/у":p?"Новый":"—",
         kind:i.productId?"goods":(i.kind||"service"),qty:num(i.qty),rev,cost:num(i.cost)*num(i.qty),by:s.by,point:s.pointId,cust:s.customerId||"",channel:s.channel||"store",price:num(i.price),ret:false})}
   }
-  for(const r of S.returns){const s=App.byId("sales",r.saleId)||{},f=fac[r.saleId]==null?1:fac[r.saleId],t=new Date(r.createdAt),its=r.items||[];
+  for(const r of S.returns){const s=App.byId("sales",r.saleId)||{},f=fac[r.saleId]===null?1:fac[r.saleId],t=new Date(r.createdAt),its=r.items||[];
     // распределяем фактически возвращённую сумму по позициям пропорционально цене
     const base=its.reduce((a,i)=>a+num(i.qty)*num(i.price)*f,0),k=base>0?num(r.amount)/base:0;
     for(const i of its){const p=i.productId?App.byId("products",i.productId):null,c=catOf(p);
@@ -65,7 +65,7 @@ function allLines(){
 }
 const linesIn=(from,to,pt)=>{const f=+from,t=+to;return allLines().filter(l=>l.tm>=f&&l.tm<t&&(!pt||l.point===pt))};
 function agg(lines,keyFn){const m=new Map();
-  for(const l of lines){const k=keyFn(l);if(k==null)continue;let a=m.get(k);if(!a){a={key:k,qty:0,rev:0,cost:0,ret:0,retRev:0,sales:new Set()};m.set(k,a)}
+  for(const l of lines){const k=keyFn(l);if(k===null)continue;let a=m.get(k);if(!a){a={key:k,qty:0,rev:0,cost:0,ret:0,retRev:0,sales:new Set()};m.set(k,a)}
     a.qty+=l.qty;a.rev+=l.rev;a.cost+=l.cost;if(l.ret){a.ret+=-l.qty;a.retRev+=-l.rev}else a.sales.add(l.sale)}
   return [...m.values()].map(a=>Object.assign(a,{profit:a.rev-a.cost,margin:a.rev>0?(a.rev-a.cost)/a.rev:0,checks:a.sales.size}))}
 function kpi(from,to,pt){
@@ -87,7 +87,7 @@ function firstBuy(){const k=S.sales;if(fbCache.k===k)return fbCache.v;const f={}
 function chart(o){
   // o: {labels:[], series:[{name, values:[], kind:"line"|"bar"|"dash"|"ghost"}], h, fmt, band:[[lo,hi]...]}
   const nar=window.innerWidth<700,W=nar?380:(o.w||760),H=nar?Math.round((o.h||220)*.85):(o.h||220),pl=54,pr=12,pt=14,pb=28,n=o.labels.length;if(!n)return '<div class="empty">Нет данных</div>';
-  const vals=o.series.flatMap(s=>s.values.filter(v=>v!=null)).concat((o.band||[]).flat().filter(v=>v!=null));
+  const vals=o.series.flatMap(s=>s.values.filter(v=>v!==null)).concat((o.band||[]).flat().filter(v=>v!==null));
   let max=Math.max(1,...vals),min=Math.min(0,...vals),step=niceStep((max-min)/4);if(o.intY)step=Math.max(1,Math.ceil(step));max=Math.ceil(max/step)*step;min=Math.floor(min/step)*step;
   const iw=W-pl-pr,ih=H-pt-pb,bw=iw/n,x=i=>pl+bw*i+bw/2,y=v=>pt+ih-(v-min)/(max-min)*ih;
   let g="";for(let v=min;v<=max+1e-9;v+=step)g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" class="cg"/><text x="${pl-6}" y="${y(v)+4}" class="ca" text-anchor="end">${short(v)}</text>`;
@@ -97,12 +97,12 @@ function chart(o){
   const xw=i=>x(i)-bwid*bars.length/2+bwid*(bars.length-1)+bwid/2; // усы — по центру последнего столбика (прогноза)
   let band="";if(o.band&&o.whisk){band=o.band.map((b,i)=>b?`<line x1="${xw(i)}" x2="${xw(i)}" y1="${y(b[0])}" y2="${y(b[1])}" class="cwh"/><line x1="${xw(i)-5}" x2="${xw(i)+5}" y1="${y(b[0])}" y2="${y(b[0])}" class="cwh"/><line x1="${xw(i)-5}" x2="${xw(i)+5}" y1="${y(b[1])}" y2="${y(b[1])}" class="cwh"/>`:"").join("")}else if(o.band){const pts=o.band.map((b,i)=>b?[x(i),y(b[0]),y(b[1])]:null).filter(Boolean);if(pts.length>1)band=`<path class="cband" d="M${pts.map(p=>p[0]+","+p[2]).join("L")}L${pts.slice().reverse().map(p=>p[0]+","+p[1]).join("L")}Z"/>`}
   let marks="";
-  bars.forEach((s,k)=>s.values.forEach((v,i)=>{if(v==null)return;const x0=x(i)-bwid*bars.length/2+bwid*k+1,y0=y(Math.max(v,0)),hh=Math.abs(y(v)-y(0));
+  bars.forEach((s,k)=>s.values.forEach((v,i)=>{if(v===null)return;const x0=x(i)-bwid*bars.length/2+bwid*k+1,y0=y(Math.max(v,0)),hh=Math.abs(y(v)-y(0));
     marks+=`<rect x="${x0}" y="${y0}" width="${Math.max(1,bwid-2)}" height="${Math.max(0,hh)}" rx="${Math.min(4,bwid/3)}" class="${s.kind==="ghost"?"cbar ghost":"cbar"}"/>`}));
-  o.series.filter(s=>s.kind==="line"||s.kind==="dash"||s.kind==="thin").forEach(s=>{let d="",pen=false;s.values.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?"L":"M")+x(i)+","+y(v);pen=true});
-    marks+=`<path d="${d}" class="cl ${s.kind}"/>`;if(s.kind==="line"&&n<=40)s.values.forEach((v,i)=>{if(v!=null)marks+=`<circle cx="${x(i)}" cy="${y(v)}" r="2.5" class="cdot"/>`})});
+  o.series.filter(s=>s.kind==="line"||s.kind==="dash"||s.kind==="thin").forEach(s=>{let d="",pen=false;s.values.forEach((v,i)=>{if(v===null){pen=false;return}d+=(pen?"L":"M")+x(i)+","+y(v);pen=true});
+    marks+=`<path d="${d}" class="cl ${s.kind}"/>`;if(s.kind==="line"&&n<=40)s.values.forEach((v,i)=>{if(v!==null)marks+=`<circle cx="${x(i)}" cy="${y(v)}" r="2.5" class="cdot"/>`})});
   const fmt=o.fmt||money;
-  const hits=o.labels.map((l,i)=>`<rect x="${pl+bw*i}" y="${pt}" width="${bw}" height="${ih}" class="chit"><title>${esc(o.tips?o.tips[i]:l)}\n${o.series.map(s=>s.values[i]==null?"":s.name+": "+fmt(s.values[i])).filter(Boolean).join("\n")}</title></rect>`).join("");
+  const hits=o.labels.map((l,i)=>`<rect x="${pl+bw*i}" y="${pt}" width="${bw}" height="${ih}" class="chit"><title>${esc(o.tips?o.tips[i]:l)}\n${o.series.map(s=>s.values[i]===null?"":s.name+": "+fmt(s.values[i])).filter(Boolean).join("\n")}</title></rect>`).join("");
   const leg=o.series.length>1?`<div class="cleg">${o.series.map(s=>`<span><i class="lk ${s.kind}"></i>${esc(s.name)}</span>`).join("")}${o.band?`<span><i class="lk ${o.whisk?"whisk":"band"}"></i>вероятный диапазон</span>`:""}</div>`:"";
   return `<div class="chart">${leg}<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(o.title||"График")}">${g}${band}${marks}${xl}<line x1="${pl}" x2="${W-pr}" y1="${y(0)}" y2="${y(0)}" class="cz"/>${hits}</svg></div>`;
 }

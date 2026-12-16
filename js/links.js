@@ -1188,7 +1188,7 @@ function lostView(embedded=false){
         <td class="n num"><div class="lost-bar-cell"><span>${r.n} раз</span><i class="lost-bar"><b style="width:${barW}%"></b></i></div></td>
         <td class="n num"><b>${r.q}</b></td>
         <td>${Object.entries(r.why).map(([k,v])=>`<span class="pill mute sm">${esc(k)}${v>1?" ×"+v:""}</span>`).join(" ")}</td>
-        <td class="n num">${have==null?'<span class="muted">—</span>':have>0?`<span class="pill ok sm">${have} шт.</span>`:'<span class="pill warn sm">0 шт.</span>'}</td>
+        <td class="n num">${have===null?'<span class="muted">—</span>':have>0?`<span class="pill ok sm">${have} шт.</span>`:'<span class="pill warn sm">0 шт.</span>'}</td>
         <td class="num">${App.dt(r.last)}</td>
         <td class="n"><button type="button" class="btn sm ghost" data-act="waitFromLost" data-id="${esc(r.key)}">+ Ожидание</button></td>
       </tr>`;

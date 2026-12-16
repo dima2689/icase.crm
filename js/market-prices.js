@@ -399,8 +399,8 @@ function getIndexedSupplierPrices(){
 }
 
 function resolveOur(item){
-  const rpcPrice=(item.ourPrice!=null&&Number.isFinite(Number(item.ourPrice))&&Number(item.ourPrice)>0)?Number(item.ourPrice):0;
-  const rpcStock=item.ourStock!=null?Number(item.ourStock):null;
+  const rpcPrice=(item.ourPrice!==null&&Number.isFinite(Number(item.ourPrice))&&Number(item.ourPrice)>0)?Number(item.ourPrice):0;
+  const rpcStock=item.ourStock!==null?Number(item.ourStock):null;
   const prods=(S&&Array.isArray(S.products))?S.products:[];
   const mLow=normText(item.model),mShort=mLow.replace(/^samsung\s+/,"");
   let minPrice=Infinity,minCost=Infinity,totalStock=0,foundPrice=false,foundAny=false,primaryId="";
@@ -447,7 +447,7 @@ function resolveOur(item){
   }
 
   const finalPrice=rpcPrice||(foundPrice?minPrice:0);
-  const finalStock=rpcStock!=null?rpcStock:(foundAny?totalStock:null);
+  const finalStock=rpcStock!==null?rpcStock:(foundAny?totalStock:null);
   const finalCost=minCost<Infinity?Math.round(minCost):0;
   if(!(finalPrice>0)&&!foundAny)return null;
   return {
@@ -554,7 +554,7 @@ function enrichItems(rawItems,now){
     const our=(ourFull&&ourFull.hasPrice)?ourFull:null;
     const sup=resolveSuppliers(item,ourFull);
     const spread=(best&&sup&&sup.effCost>0)?(best.price-sup.effCost):null;
-    const spreadPct=(spread!=null&&sup.effCost>0)?Math.round((spread/sup.effCost)*100):null;
+    const spreadPct=(spread!==null&&sup.effCost>0)?Math.round((spread/sup.effCost)*100):null;
     return {item,idx,offers,best,iphoriya,our,ourFull,sup,spread,spreadPct};
   });
 }
@@ -564,8 +564,8 @@ function filterAndSort(enriched,state){
   if(state.filter==="confirmed")list=list.filter(x=>Boolean(x.best));
   else if(state.filter==="ours")list=list.filter(x=>Boolean(x.our));
   else if(state.filter==="has_sup")list=list.filter(x=>Boolean(x.sup&&x.sup.bestSup));
-  else if(state.filter==="profitable")list=list.filter(x=>x.spread!=null&&x.spread>=3000);
-  else if(state.filter==="dumping")list=list.filter(x=>x.spread!=null&&x.spread<0);
+  else if(state.filter==="profitable")list=list.filter(x=>x.spread!==null&&x.spread>=3000);
+  else if(state.filter==="dumping")list=list.filter(x=>x.spread!==null&&x.spread<0);
 
   if(state.sort==="price_asc"){
     list=[...list].sort((a,b)=>(a.best?a.best.price:Infinity)-(b.best?b.best.price:Infinity)||a.idx-b.idx);
@@ -580,7 +580,7 @@ function filterAndSort(enriched,state){
   }else if(state.sort==="sup_asc"){
     list=[...list].sort((a,b)=>((a.sup&&a.sup.effCost)||Infinity)-((b.sup&&b.sup.effCost)||Infinity)||a.idx-b.idx);
   }else if(state.sort==="spread_desc"){
-    list=[...list].sort((a,b)=>(b.spread!=null?b.spread:-1e9)-(a.spread!=null?a.spread:-1e9)||a.idx-b.idx);
+    list=[...list].sort((a,b)=>(b.spread!==null?b.spread:-1e9)-(a.spread!==null?a.spread:-1e9)||a.idx-b.idx);
   }
   return list;
 }
@@ -609,7 +609,7 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
   }
 
   const ourMargin=(our&&effCost>0)?(our.price-effCost):null;
-  const ourMarginPct=(ourMargin!=null&&effCost>0)?Math.round((ourMargin/effCost)*100):null;
+  const ourMarginPct=(ourMargin!==null&&effCost>0)?Math.round((ourMargin/effCost)*100):null;
   const iphSpread=(iphoriya&&effCost>0)?(iphoriya.price-effCost):null;
 
   const summaryGrid=`<div class="market-intel-grid" aria-label="Сверка закупки, нашей цены и рынка">
@@ -621,19 +621,19 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
     <div class="market-intel-box">
       <span>Себестоимость в CRM</span>
       <strong>${crmCost>0?esc(rub.format(crmCost)):"—"}</strong>
-      <small>${ourFull&&ourFull.stock!=null?`Остаток у нас: ${ourFull.stock} шт.`:"Нет на складе"}</small>
+      <small>${ourFull&&ourFull.stock!==null?`Остаток у нас: ${ourFull.stock} шт.`:"Нет на складе"}</small>
     </div>
     <div class="market-intel-box">
       <span>Наша розница iCase</span>
       <strong>${our?esc(rub.format(our.price)):"Не задана"}</strong>
-      <small class="${ourMargin!=null?(ourMargin<0?"badc":"okc"):""}">${
-        ourMargin!=null?`Маржа ${esc(fmtSignedRub(ourMargin))} (${ourMarginPct}%)`:(ourFull&&ourFull.primaryId?"Откройте товар для цены":"Товар не заведён")
+      <small class="${ourMargin!==null?(ourMargin<0?"badc":"okc"):""}">${
+        ourMargin!==null?`Маржа ${esc(fmtSignedRub(ourMargin))} (${ourMarginPct}%)`:(ourFull&&ourFull.primaryId?"Откройте товар для цены":"Товар не заведён")
       }</small>
     </div>
     <div class="market-intel-box">
       <span>${iphoriya?"Запас к iPhoriya":"Запас к минимуму рынка"}</span>
-      <strong class="${(iphSpread??spread)!=null?((iphSpread??spread)<0?"badc":"okc"):""}">${
-        iphSpread!=null?esc(fmtSignedRub(iphSpread)):spread!=null?esc(fmtSignedRub(spread)):"—"
+      <strong class="${(iphSpread??spread)!==null?((iphSpread??spread)<0?"badc":"okc"):""}">${
+        iphSpread!==null?esc(fmtSignedRub(iphSpread)):spread!==null?esc(fmtSignedRub(spread)):"—"
       }</strong>
       <small>${
         iphoriya?`iPhoriya: ${esc(rub.format(iphoriya.price))}`:(best&&snapshotFresh?`Мин. рынка: ${esc(rub.format(best.price))}`:"Нет свежей цены рынка")
@@ -658,7 +658,7 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
               </div>
               <div class="market-sup-right">
                 <strong>${esc(rub.format(s.price))}</strong>
-                ${vsMkt!=null?`<small class="${vsMkt<0?"badc":"okc"}">${vsMkt>=0?`запас до рынка +${esc(rub.format(vsMkt))}`:`дороже рынка на ${esc(rub.format(Math.abs(vsMkt)))}`}</small>`:""}
+                ${vsMkt!==null?`<small class="${vsMkt<0?"badc":"okc"}">${vsMkt>=0?`запас до рынка +${esc(rub.format(vsMkt))}`:`дороже рынка на ${esc(rub.format(Math.abs(vsMkt)))}`}</small>`:""}
                 <button type="button" class="btn sm ghost" data-act="spOpen" data-id="${esc(s.id)}">Прайс</button>
               </div>
             </li>`;
@@ -688,8 +688,8 @@ function cards(enrichedList,now,snapshotFresh){
       ?`<span class="market-buy-summary">
           <span class="market-buy-line">Закупка <strong>${esc(rub.format(sup.effCost))}</strong></span>
           <small>${esc(sup.sourceLabel)}${sup.supOffers.length>1?` +${sup.supOffers.length-1}`:""}${
-            spread!=null&&snapshotFresh
-              ?` · <b class="${spread<0?"badc":"okc"}">${spread>=0?"маржа +"+esc(rub.format(spread)):"ниже зак. "+esc(fmtSignedRub(spread))}${spreadPct!=null?` (${spreadPct}%)`:""}</b>`
+            spread!==null&&snapshotFresh
+              ?` · <b class="${spread<0?"badc":"okc"}">${spread>=0?"маржа +"+esc(rub.format(spread)):"ниже зак. "+esc(fmtSignedRub(spread))}${spreadPct!==null?` (${spreadPct}%)`:""}</b>`
               :""
           }</small>
         </span>`
@@ -700,7 +700,7 @@ function cards(enrichedList,now,snapshotFresh){
         ${summarySupBadge}
         <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>рынок от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
       </summary>
-      ${our?`<p class="market-ours"><span>Цена iCase в срезе <strong>${esc(rub.format(our.price))}</strong>${our.stock!=null&&our.stock>0?` <span class="pill ok">у нас ${our.stock} шт.</span>`:""} ${diffPill}</span>${
+      ${our?`<p class="market-ours"><span>Цена iCase в срезе <strong>${esc(rub.format(our.price))}</strong>${our.stock!==null&&our.stock>0?` <span class="pill ok">у нас ${our.stock} шт.</span>`:""} ${diffPill}</span>${
         best&&snapshotFresh?`<small>${diff===0?"Совпадает с ценой конкурента":`На ${esc(rub.format(Math.abs(diff)))} ${diff>0?"дороже":"дешевле"} минимума`}</small>`:""
       }</p>`:""}
       ${renderExpandedCostIntel(entry,now,snapshotFresh)}
@@ -708,7 +708,7 @@ function cards(enrichedList,now,snapshotFresh){
       <ul class="market-offers" aria-label="Предложения магазинов">${offers.map(o=>{
         const [label,style]=offerState(o,now);
         const vsSup=(canCost&&sup&&sup.effCost>0&&o.price>0)?(o.price-sup.effCost):null;
-        return `<li><div><strong>${esc(o.shop)}</strong><small>${o.shop==="GStore52"?"Опубликовано":"Проверено"} ${esc(stamp(o.checkedAt))}${vsSup!=null?` · к закупке ${vsSup>=0?"+"+esc(rub.format(vsSup)):esc(fmtSignedRub(vsSup))}`:""}</small></div>
+        return `<li><div><strong>${esc(o.shop)}</strong><small>${o.shop==="GStore52"?"Опубликовано":"Проверено"} ${esc(stamp(o.checkedAt))}${vsSup!==null?` · к закупке ${vsSup>=0?"+"+esc(rub.format(vsSup)):esc(fmtSignedRub(vsSup))}`:""}</small></div>
           <div class="market-offer-price"><strong>${esc(rub.format(o.price))}</strong><span class="pill ${style}">${label}</span></div></li>`;
       }).join("")}</ul>
     </details>`;
@@ -763,7 +763,7 @@ function renderToolbar(state,enriched){
   const confirmedCnt=enriched.filter(x=>Boolean(x.best)).length;
   const ourCnt=enriched.filter(x=>Boolean(x.our)).length;
   const supCnt=canCost?enriched.filter(x=>Boolean(x.sup&&x.sup.bestSup)).length:0;
-  const dumpCnt=canCost?enriched.filter(x=>x.spread!=null&&x.spread<0).length:0;
+  const dumpCnt=canCost?enriched.filter(x=>x.spread!==null&&x.spread<0).length:0;
 
   return `<div class="market-toolbar">
     <div class="market-filter-pills" role="group" aria-label="Фильтр предложений">

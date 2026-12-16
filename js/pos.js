@@ -334,7 +334,7 @@ ACT.posCheckSale=async(_,btn)=>{
   try{
     const sale=await App.api.rpc("pos_register_result",{p_request:id});
     if(point.id!==App.point()?.id||key!==pendingKey(point)||pendingSale(point)!==id)return;
-    if(sale!=null&&typeof sale!=="string")throw Error();
+    if(sale!==null&&typeof sale!=="string")throw Error();
     if(sale&&unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
     if(sale)forgetRequest(key,id);
     else if(!markRetry(key,id))throw Error();
@@ -666,7 +666,7 @@ ACT.posCustom=()=>{
     <p class="muted" style="margin:10px 0 0">Позиция попадёт в чек и выручку, но не спишется со склада${PC.kind==="goods"?". Если товар будет продаваться регулярно — заведите его в каталоге":""}.</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pcAdd">Добавить в чек</button></div>`);
   const nm=document.getElementById("pcName");
-  if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(App.retailProduct).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!=null)pr.value=num(it.price)||""}});
+  if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(App.retailProduct).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!==null)pr.value=num(it.price)||""}});
   nm.addEventListener("input",()=>{const x=svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
   setTimeout(()=>nm.focus(),0);
 };
@@ -896,14 +896,14 @@ async function reconcile(btn){
     return true;
   }finally{btn.disabled=false;modal.inert=false;modal.removeAttribute("aria-busy")}
   if(pending.key){
-    if(result!=null)forgetRequest(pending.key,pending.id);
+    if(result!==null)forgetRequest(pending.key,pending.id);
     else if(!markRetry(pending.key,pending.id)){
       App.toast("Обновите кассу и проверьте операцию");
       return true;
     }
   }
   delete btn.pendingRequest;
-  if(result==null)return false;
+  if(result===null)return false;
   await pending.done(result);
   return true;
 }
@@ -1265,7 +1265,7 @@ ACT.returnDlg=id=>{
       button.disabled=true;
       try{
         const result=await App.api.rpc("pos_register_result",{p_request:pending});
-        if(result!=null&&typeof result!=="string")throw Error();
+        if(result!==null&&typeof result!=="string")throw Error();
         if(localStorage.getItem(key)!==pending)return App.closeModal();
         if(!await App.reload(["returns","sales","products","cashops","units"],{render:false}))throw Error();
         if(result)forgetRequest(key,pending);

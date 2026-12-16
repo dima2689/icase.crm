@@ -196,12 +196,12 @@ App.render = function(){
     if(n){
       if(rawVal===null){}else if(n.type==="number"&&rawVal===""&&!n.dataset.cart)n.value="";
       n.focus({preventScroll:true});
-      try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}
+      try{if(pos0!==null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}
     }
   }
   if(V&&V.after)V.after();
   App.syncBack?.();
-  if(mainSc!=null&&mainEl)mainEl.scrollTop=mainSc;
+  if(mainSc!==null&&mainEl)mainEl.scrollTop=mainSc;
   if(reopenPosPick)$("#posQ")?.dispatchEvent(new Event("input"));
   if(reopenCustPick){const cp=$("#posCustPick");if(cp&&cp.children.length)cp.hidden=false}
 };
@@ -428,7 +428,7 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
 (()=>{
   let x0=null,hideT=0;
   document.addEventListener("touchstart",e=>{const r=$("#rail");x0=r&&r.classList.contains("open")?e.touches[0].clientX:null},{passive:true});
-  document.addEventListener("touchend",e=>{if(x0!=null&&e.changedTouches[0].clientX-x0<-60)App.menuSet(false);x0=null},{passive:true});
+  document.addEventListener("touchend",e=>{if(x0!==null&&e.changedTouches[0].clientX-x0<-60)App.menuSet(false);x0=null},{passive:true});
   const canHoverRail=()=>isDesktopRail()&&document.documentElement.dataset.rail!=="pinned"&&!document.body.classList.contains("modal-open");
   const showPeek=()=>{const r=$("#rail");if(!r||!canHoverRail())return;clearTimeout(hideT);r.classList.add("rail-peek")};
   const scheduleHide=()=>{clearTimeout(hideT);hideT=setTimeout(()=>{

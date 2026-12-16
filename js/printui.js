@@ -89,7 +89,7 @@ ACT.tagByStock=()=>{queueItems().forEach(({q,p})=>{
 });saveQueue();App.render()};
 ACT.tagOnes=()=>{queueItems().forEach(({q})=>q.copies=1);saveQueue();App.render()};
 const unitsForTags=(p,q)=>{if(q&&q.unitIds&&q.unitIds.length)return q.unitIds.map(id=>App.byId("units",id)).filter(Boolean);const pt=App.point(),here=pt&&pt.cashWh?App.unitsOf(p.id,{wh:pt.cashWh}):[];return here.length?here:App.unitsOf(p.id)};
-const asUnit=(p,u)=>Object.assign({},p,{uattrs:u.attrs||{},serial:App.unitCode(u),unitBarcode:App.unitCode(u),batteryHealth:u.batteryHealth!=null&&u.batteryHealth!==""?u.batteryHealth:p.batteryHealth,condition:u.condition||p.condition,kit:u.kit||p.kit,price:App.unitPrice(u,p)});
+const asUnit=(p,u)=>Object.assign({},p,{uattrs:u.attrs||{},serial:App.unitCode(u),unitBarcode:App.unitCode(u),batteryHealth:u.batteryHealth!==null&&u.batteryHealth!==""?u.batteryHealth:p.batteryHealth,condition:u.condition||p.condition,kit:u.kit||p.kit,price:App.unitPrice(u,p)});
 const thermalTemplates=()=>App.tagTemplates().filter(t=>t.media==="label");
 ACT.thermalTag=id=>{
   const p=App.byId("products",id);if(!p)return;
@@ -176,11 +176,11 @@ function sizeError(t){const w=num(t.w),h=num(t.h);
 }
 function sizeWarn(t){const error=sizeError(t);if(error)return esc(error);const w=num(t.w),h=num(t.h);
   if(t.media==="sheet"){
-    const g=t.gap==null?1:num(t.gap),n=Math.max(1,Math.floor((SHEET.w+g)/(w+g)))*Math.max(1,Math.floor((SHEET.h+g)/(h+g)));return `<span class="ok">На листе A4: ${n} шт.</span>`}
+    const g=t.gap===null?1:num(t.gap),n=Math.max(1,Math.floor((SHEET.w+g)/(w+g)))*Math.max(1,Math.floor((SHEET.h+g)/(h+g)));return `<span class="ok">На листе A4: ${n} шт.</span>`}
   return `<span class="ok">В настройках термопринтера задайте этикетку ${sizeTxt(w)}×${sizeTxt(h)} мм</span>`}
 function tagtpl(){
   const t=tagDraft(),f=t.fields||{},st=App.settings();
-  const inp=(k,lab,type="text",extra="",cls="")=>App.fld("tc_"+k,lab,`<input id="tc_${k}" type="${type}" value="${esc(t[k]==null?"":t[k])}" data-tcfg="${k}" ${extra}>`,cls);
+  const inp=(k,lab,type="text",extra="",cls="")=>App.fld("tc_"+k,lab,`<input id="tc_${k}" type="${type}" value="${esc(t[k]===null?"":t[k])}" data-tcfg="${k}" ${extra}>`,cls);
   const opt=(k,lab,list,cls="")=>App.fld("tc_"+k,lab,`<select id="tc_${k}" data-tcfg="${k}">${list.map(([v,l])=>`<option value="${v}"${String(t[k])===String(v)?" selected":""}>${l}</option>`).join("")}</select>`,cls);
   const ck=(k,lab,on,attr)=>`<label class="chk"><input type="checkbox" ${attr} ${on?"checked":""}> ${lab}</label>`;
   const site=String(st.siteUrl||"").replace(/\/+$/,"");
@@ -196,7 +196,7 @@ function tagtpl(){
         <button class="btn sm ghost szswap" data-act="tagSwap" title="Повернуть: поменять ширину и высоту" aria-label="Поменять ширину и высоту">${App.ico("swap","sm")}</button>
         <label class="szf"><span>Высота</span><input id="tc_h" type="number" step="0.5" min="${LIM.min}" max="${LIM.max}" value="${num(t.h)}" data-tcfg="h"></label>
         <span class="szmm">мм</span>
-        ${t.media==="sheet"?`<label class="szf szgap"><span>Промежуток</span><input id="tc_gap" type="number" min="0" max="10" step="0.5" value="${t.gap==null?1:num(t.gap)}" data-tcfg="gap"></label><span class="szmm">мм</span>`:""}</div>
+        ${t.media==="sheet"?`<label class="szf szgap"><span>Промежуток</span><input id="tc_gap" type="number" min="0" max="10" step="0.5" value="${t.gap===null?1:num(t.gap)}" data-tcfg="gap"></label><span class="szmm">мм</span>`:""}</div>
       <p class="szhint">От ${LIM.min} до ${LIM.max} мм, можно с половиной миллиметра.</p>
       <p class="sizewarn" id="tcSizeWarn">${sizeWarn(t)}</p>
       <div class="szgroups">
@@ -376,7 +376,7 @@ function doctpl(){
   }).join("");
 
   const renderField=([k,label,kind,ph])=>{
-    const val=d[k]==null?"":d[k];
+    const val=d[k]===null?"":d[k];
     if(kind==="area"){
       return App.fld("dc_"+k,label,`<textarea id="dc_${k}" rows="3" data-dcfg="${esc(k)}" placeholder="${esc(ph||"")}" ${canSave?"":"readonly"}>${esc(val)}</textarea>`,"full");
     }
@@ -497,8 +497,8 @@ ACT.docMacro=macro=>{
   if(!key)return;
   const el=document.getElementById("dc_"+key);
   if(el&&!el.readOnly){
-    const s=el.selectionStart!=null?el.selectionStart:el.value.length;
-    const e=el.selectionEnd!=null?el.selectionEnd:el.value.length;
+    const s=el.selectionStart!==null?el.selectionStart:el.value.length;
+    const e=el.selectionEnd!==null?el.selectionEnd:el.value.length;
     el.value=el.value.slice(0,s)+macro+el.value.slice(e);
     d[key]=el.value;
     el.focus();
@@ -531,7 +531,7 @@ document.addEventListener("focusin",e=>{
 
 /* ---------- живые изменения без перерисовки ---------- */
 document.addEventListener("input",e=>{const t=e.target;
-  if(t.dataset.tagcopy!=null){const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=copyCount(t.value);saveQueue();
+  if(t.dataset.tagcopy!==null){const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=copyCount(t.value);saveQueue();
     const total=printList().reduce((a,x)=>a+num(x.copies),0);document.querySelectorAll('[data-act="tagPrint"]').forEach(b=>{b.textContent="Печать"+(total?" · "+total+" шт.":"");b.disabled=!total})}return}
   if(t.dataset.tcfg){const d=tagDraft(),k=t.dataset.tcfg,v=t.type==="checkbox"?t.checked:(t.type==="number"?num(t.value):t.value);
     const okSize=x=>num(x)>=LIM.min&&num(x)<=LIM.max;
@@ -549,7 +549,7 @@ document.addEventListener("input",e=>{const t=e.target;
   if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"||t.type==="number"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
-  if(t.dataset&&t.dataset.tagcopy!=null){t.value=copyCount(t.value);return}
+  if(t.dataset&&t.dataset.tagcopy!==null){t.value=copyCount(t.value);return}
   if(t.dataset&&t.dataset.tbn){const b=selB();if(b)t.value=b[t.dataset.tbn];drawCanvas();return}
   if(t.type==="checkbox"&&(t.dataset.tcfg||t.dataset.tfield||t.dataset.dcfg))t.dispatchEvent(new Event("input",{bubbles:true}));
   if(t.tagName==="SELECT"&&t.dataset.tcfg){t.dispatchEvent(new Event("input",{bubbles:true}));if(t.dataset.tcfg==="media")App.render()}});
