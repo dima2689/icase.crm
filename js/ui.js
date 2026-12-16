@@ -128,7 +128,19 @@ App.schedule = cols=>{
     if(!full&&V?.deps&&!V.deps.some(d=>changed.has(d))){
       if(App.me?.role)drawNav();
     }else{
+      // Обновление данных не должно закрывать меню в момент выбора команды.
+      const active=rowMenu&&$("#view").contains(rowMenu.trigger)?rowMenu:null;
+      const focused=active?.pop.contains(document.activeElement)?document.activeElement.dataset.act:null;
       App.render();
+      if(active&&focused){
+        const key=active.trigger.dataset.id;
+        const trigger=[...$("#view").querySelectorAll('[data-act="rowMore"]')].find(b=>b.dataset.id===key);
+        const rect=trigger?.getBoundingClientRect();
+        if(rect?.width&&rect.bottom>0&&rect.top<innerHeight){
+          App.ACT.rowMore(key,trigger);
+          [...trigger.nextElementSibling.children].find(b=>b.dataset.act===focused)?.focus({preventScroll:true});
+        }
+      }
     }
     if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh();
   });
@@ -164,6 +176,8 @@ App.render = function(){
   const dirty={};if(sameView)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
   const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
+  if(rowMenu&&viewEl.contains(rowMenu.trigger))closeRowMenu();
+  hideHint();
   viewEl.innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
   placeToast();
   if(App.stackTables)App.stackTables(viewEl);
@@ -294,6 +308,8 @@ function watchHeading(modal){
 }
 App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=document.activeElement}={}){
   const m=$("#modal"),scrim=$("#scrim");
+  if(rowMenu?.pop.contains(opener))opener=rowMenu.trigger;
+  closeRowMenu();hideHint();
   if(scrim.hidden&&opener?.closest?.("#rail")&&$("#rail").matches(".open,.rail-peek")){
     App.menuSet(false);
     opener=$(".top .menu-btn");
@@ -314,6 +330,8 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
 App.closeModal = ()=>{
   if($("#modal").hasAttribute("aria-busy"))return;
   const scrim=$("#scrim"),wasOpen=!scrim.hidden;
+  if(rowMenu&&scrim.contains(rowMenu.trigger))closeRowMenu();
+  hideHint();
   headingObserver?.disconnect();
   scrim.hidden=true;$("#modal").innerHTML="";App.modalRefresh=null;
   $(".app").inert=false;document.body.classList.remove("modal-open");
@@ -354,6 +372,12 @@ App.ICO={
   eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   x:'<path d="M18 6 6 18M6 6l12 12"/>',
   pencil:'<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>',
+  tag:'<path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.3"/>',
+  photo:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/>',
+  trash:'<path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/>',
+  link:'<path d="m10 14 4-4M7 12l-2 2a4 4 0 0 0 6 6l3-3m3-5 2-2a4 4 0 0 0-6-6l-3 3"/>',
   swap:'<path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'};
@@ -373,7 +397,23 @@ App.catOpts = (withEmpty=true,skip)=>{const out=withEmpty?[["","Без кате�
 App.statusPill = s=>{const x=App.RS[s]||{label:s,cls:"mute"};return `<span class="pill ${x.cls}">${esc(x.label)}</span>`};
 App.payLabel = m=>App.PAYALL[m]||m||"—";
 App.paysText = pays=>(pays||[]).filter(p=>num(p.amount)).map(p=>App.payLabel(p.method)+" "+money(p.amount)).join(" + ");
-App.confirm2 = function(el,text){if(el.dataset.sure)return true;el.dataset.sure="1";const o=el.textContent;el.textContent=text||"Нажмите ещё раз для подтверждения";setTimeout(()=>{if(document.body.contains(el)){delete el.dataset.sure;el.textContent=o}},4000);return false};
+App.confirm2 = function(el,text){
+  if(el.dataset.sure){el.resetConfirmation?.();return true}
+  el.dataset.sure="1";
+  const label=el.querySelector?.(".row-caption")||el,original=label.textContent;
+  label.textContent=text||"Нажмите ещё раз для подтверждения";
+  if(label!==el){
+    el.removeAttribute("aria-label");
+    el.resetConfirmation=()=>{
+      clearTimeout(timer);delete el.dataset.sure;delete el.resetConfirmation;
+      label.textContent=original;el.setAttribute("aria-label",el.dataset.hint);
+    };
+    const timer=setTimeout(el.resetConfirmation,4000);
+    return false;
+  }
+  setTimeout(()=>{if(document.body.contains(el)){delete el.dataset.sure;el.textContent=original}},4000);
+  return false;
+};
 
 App.textModal = function(title,text,hint,pr){
   App.openModal(App.head(esc(title))+(hint?`<p class="muted">${esc(hint)}</p>`:"")+`<pre class="receipt" id="copytext">${esc(text)}</pre><div class="acts">${pr?`<button class="btn" data-act="${esc(pr[0])}" data-id="${esc(pr[1])}">Печать A4</button>`:""}<button class="btn pri" data-act="copy">Скопировать</button></div>`);
@@ -468,7 +508,8 @@ document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&
   const bindHover=()=>{
     syncRailPinBtn();
     const r=$("#rail"),mb=document.querySelector(".top .menu-btn");
-    if(r){r.addEventListener("mouseenter",showPeek);r.addEventListener("mouseleave",scheduleHide)}
+    // При закрытии анимация может снова вызвать mouseenter под неподвижной мышью.
+    if(r){r.addEventListener("mouseenter",e=>{if(e.clientX<=10)showPeek();else clearTimeout(hideT)});r.addEventListener("mouseleave",scheduleHide)}
     // Only the edge opens on hover. Keep the menu button under the pointer until click.
     if(mb)mb.addEventListener("mouseleave",scheduleHide);
   };
@@ -793,8 +834,86 @@ function gsearch(){
   box.innerHTML=out.slice(0,14).join("")||'<div class="empty">Ничего не найдено</div>';box.hidden=false;
 }
 
+/* Действия строки: команды передаются уже с учётом прав и состояния записи. */
+App.rowActions=(name,primary,extra=[])=>{
+  const main=primary.filter(Boolean),more=[...main.splice(3),...extra.filter(Boolean)];
+  if(!main.length&&!more.length)return "";
+  const button=([act,id,icon,label,short],inline)=>
+    `<button type="button" class="row-command" data-act="${esc(act)}" data-id="${esc(id)}" data-hint="${esc(label)}" aria-label="${esc(label)}"${act==="rowMore"?' aria-expanded="false"':""}>${App.ico(icon)}<span class="row-caption">${esc(inline&&short||label)}</span></button>`;
+  return `<span class="row-tools" role="group" aria-label="Действия: ${esc(name)}">${main.map(a=>button(a,true)).join("")}${more.length?
+    button(["rowMore",more[0][0]+":"+more[0][1],"more","Ещё действия","Ещё"],true)+
+    `<span class="row-pop" popover="manual" hidden>${more.map(a=>button(a,false)).join("")}</span>`:""}</span>`;
+};
+let rowMenu=null,hint=null;
+function positionRowLayer(layer,anchor,center=false){
+  const r=anchor.getBoundingClientRect(),w=layer.offsetWidth,h=layer.offsetHeight;
+  const left=center?(r.left+r.right-w)/2:r.right-w;
+  const above=center?r.top>=h+6:r.bottom+h+6>innerHeight&&r.top>innerHeight-r.bottom;
+  layer.style.left=Math.max(6,Math.min(innerWidth-w-6,left))+"px";
+  layer.style.top=Math.max(6,Math.min(innerHeight-h-6,above?r.top-h-6:r.bottom+6))+"px";
+}
+function hideHint(){hint?.remove();hint=null}
+function showHint(e){
+  const btn=e.target.closest?.(".row-tools > .row-command");
+  if(!btn||btn.dataset.sure||btn.getAttribute("aria-expanded")==="true"||btn.contains(e.relatedTarget)||
+     (e.type==="focusin"?!btn.matches(":focus-visible"):e.pointerType!=="mouse"))return;
+  hideHint();hint=document.createElement("span");hint.className="row-hint";
+  hint.textContent=btn.dataset.hint;hint.setAttribute("aria-hidden","true");
+  document.body.append(hint);positionRowLayer(hint,btn,true);
+}
+function closeRowMenu(restore=false){
+  if(!rowMenu)return;
+  const {trigger,pop}=rowMenu;rowMenu=null;
+  pop.querySelector("[data-sure]")?.resetConfirmation?.();
+  if(pop.isConnected)pop.hidePopover?.();
+  pop.hidden=true;trigger.setAttribute("aria-expanded","false");
+  if(restore)trigger.focus({preventScroll:true});
+  hideHint();
+}
+App.ACT.rowMore=(_,trigger)=>{
+  if(rowMenu?.trigger===trigger)return closeRowMenu(true);
+  closeRowMenu();hideHint();
+  if(!trigger.isConnected)return;
+  const pop=trigger.nextElementSibling,{top,left}=trigger.getBoundingClientRect();
+  rowMenu={trigger,pop,top,left};
+  trigger.setAttribute("aria-expanded","true");
+  pop.hidden=false;pop.showPopover?.();positionRowLayer(pop,trigger);
+  pop.querySelector("button:enabled")?.focus({preventScroll:true});
+};
+document.addEventListener("pointerover",showHint);
+document.addEventListener("pointerout",e=>{if(hint&&!e.target.closest?.(".row-command")?.contains(e.relatedTarget))hideHint()});
+document.addEventListener("focusout",hideHint);
+document.addEventListener("focusin",e=>{
+  if(rowMenu&&!rowMenu.pop.contains(e.target)&&!rowMenu.trigger.contains(e.target))closeRowMenu();
+  showHint(e);
+});
+document.addEventListener("click",e=>{
+  hideHint();
+  if(rowMenu&&!rowMenu.pop.contains(e.target)&&!rowMenu.trigger.contains(e.target))closeRowMenu();
+},true);
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")hideHint();
+  if(!rowMenu)return;
+  if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closeRowMenu(true);return}
+  const {pop}=rowMenu;
+  if(!pop.contains(e.target)||!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
+  e.preventDefault();e.stopPropagation();
+  const items=[...pop.querySelectorAll("button:enabled")],i=items.indexOf(e.target);
+  items[e.key==="Home"?0:e.key==="End"?items.length-1:(i+(e.key==="ArrowDown"?1:-1)+items.length)%items.length]?.focus();
+},true);
+function dismissRowLayers(e){
+  hideHint();
+  if(!rowMenu||rowMenu.pop.contains(e.target))return;
+  // Событие прокрутки к кнопке может прийти уже после открытия меню.
+  const {top,left}=rowMenu.trigger.getBoundingClientRect();
+  if(top!==rowMenu.top||left!==rowMenu.left)closeRowMenu();
+}
+document.addEventListener("scroll",dismissRowLayers,true);
+window.addEventListener("resize",()=>{hideHint();closeRowMenu()});
+
 /* ---------- обработчики ---------- */
 document.addEventListener("click",e=>{
+  if(e.target.closest(".row-tools,td.row-ops")&&!e.target.closest(".row-command"))return;
   const el=e.target.closest("[data-act]");
   if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
   const fn=App.ACT[el.dataset.act];
@@ -806,7 +925,14 @@ document.addEventListener("click",e=>{
   if(App.validateFor&&!App.validateFor(el.dataset.act))return;
   const opener=["openRepair","openClient","openProduct","openSale","openDoc","openShift"].includes(el.dataset.act);
   if(opener&&el.closest("#modal"))App.closeModal();
-  Promise.resolve().then(()=>fn(el.dataset.id,el,e)).catch(err=>{console.error(err);App.toast(err&&err.message?err.message:"Ошибка")});
+  Promise.resolve().then(()=>{
+    const menu=rowMenu?.pop.contains(el)?rowMenu:null;
+    try{return fn(el.dataset.id,el,e)}finally{
+      // Первый клик по удалению оставляет в меню запрос подтверждения.
+      if(menu&&rowMenu===menu&&!el.dataset.sure)closeRowMenu(menu.pop.contains(document.activeElement));
+      else if(menu&&rowMenu===menu)positionRowLayer(menu.pop,menu.trigger);
+    }
+  }).catch(err=>{console.error(err);App.toast(err&&err.message?err.message:"Ошибка")});
 });
 document.addEventListener("input",e=>{
   const t=e.target;

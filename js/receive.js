@@ -609,7 +609,7 @@ function renderQueueTab(){
           <div class="rcv-qacts">
             ${cost&&sum?`<b class="num rcv-qsum">${money(sum)}</b>`:""}
             <button type="button" class="btn sm pri" data-act="rcvDraftOpen" data-id="${esc(d.id)}">Продолжить</button>
-            <button type="button" class="btn sm ghost danger" data-act="rcvDraftDel" data-id="${esc(d.id)}" aria-label="Удалить черновик">${App.ico("x","sm")}</button>
+            ${App.rowActions(d.num,[],[["rcvDraftDel",d.id,"trash","Удалить черновик"]])}
           </div>
         </div>`;
       }).join("")}</div>`:`<div class="empty">Сохранённых черновиков нет. Нажмите «В черновик» в текущей приёмке, чтобы сохранить её в облаке и продолжить позже или с другого устройства.</div>`}
@@ -640,24 +640,27 @@ function renderHistoryTab(){
     <div class="card-h"><h2>Проведённые приёмки</h2>${R.wh&&App.workspaceFor("docs")?`<button class="btn sm" data-act="rcvDocuments">Документы склада «${esc(App.whName(R.wh))}»</button>`:""}</div>
     <input type="search" class="rcv-history-search" id="rcvHistoryQ" aria-label="Поиск приёмок" placeholder="Номер, товар, поставщик" value="${esc(App.ui.rcvHistoryQ||"")}" autocomplete="off">
     ${docs.length?`<div class="tbl-wrap"><table>
-      <thead><tr><th>Документ</th><th>Дата</th><th>Поставщик / накладная</th><th>Склад</th><th class="n">Позиций / шт</th>${cost?'<th class="n">Сумма прихода</th>':""}<th></th></tr></thead>
+      <thead><tr><th>Документ</th><th>Дата</th><th>Поставщик / накладная</th><th>Склад</th><th class="n">Позиций / шт</th>${cost?'<th class="n">Сумма прихода</th>':""}<th class="n row-ops">Действия</th></tr></thead>
       <tbody>${docs.map(d=>{
         const sup=d.supplierId?(App.byId("suppliers",d.supplierId)||{}).name||"—":"—";
         const qty=(d.lines||[]).reduce((s,l)=>s+num(l.qty),0);
         const sum=(d.lines||[]).reduce((s,l)=>s+num(l.qty)*num(l.cost),0);
         return `<tr>
-          <td><b>${esc(d.num)}</b>${d.photos&&d.photos.length?` <button type="button" class="btn xs ghost rcv-ph-hist-btn" data-act="rcvPhDoc" data-id="${esc(d.id)}" title="Фото приёмки">📷 ${d.photos.length}</button>`:""}
+          <td><b>${esc(d.num)}</b>${d.photos?.length?` <small class="muted">Фото: ${d.photos.length}</small>`:""}
             <div class="muted"><small>${esc(App.nameOf(d.by))}</small></div></td>
           <td class="num">${App.dtt(d.postedAt||d.createdAt)}</td>
           <td><b>${esc(sup)}</b>${d.invoice?`<div class="muted"><small>накл. ${esc(d.invoice)}</small></div>`:""}</td>
           <td>${esc(App.whName(d.whTo))}</td>
           <td class="n num">${(d.lines||[]).length} поз. · <b>${qty}</b> шт</td>
           ${cost?`<td class="n num"><b>${money(sum)}</b></td>`:""}
-          <td class="acts">
-            <button type="button" class="btn sm" data-act="rcvDocTags" data-id="${esc(d.id)}">Ценники</button>
-            <button type="button" class="btn sm ghost" data-act="rcvRepeatDoc" data-id="${esc(d.id)}" title="Скопировать товары в новую приёмку">Повторить</button>
-            <button type="button" class="btn sm" data-act="openDoc" data-id="${esc(d.id)}">Открыть</button>
-          </td>
+          <td class="n row-ops">${App.rowActions(d.num,[
+            ["openDoc",d.id,"eye","Открыть приёмку","Открыть"],
+            ["rcvDocTags",d.id,"tag","Подготовить ценники","Ценники"],
+            ["rcvRepeatDoc",d.id,"copy","Повторить приёмку","Повторить"]
+          ],[
+            d.photos?.length&&["rcvPhDoc",d.id,"photo",`Фото приёмки (${d.photos.length})`],
+            ["printStockDoc",d.id,"printer","Печать документа"]
+          ])}</td>
         </tr>`;
       }).join("")}</tbody>
     </table></div>`:`<div class="empty">${query?"Ничего не найдено":"Проведённых приёмок пока нет"}</div>`}
@@ -667,7 +670,7 @@ function renderHistoryTab(){
 
 ACT.rcvPhDoc=id=>{
   const d=App.byId("docs",id);if(!d||!(d.photos||[]).length)return;
-  App.openModal(App.head("Фото приёмки "+esc(d.num))+`<div class="phgrid">${d.photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото приёмки"></button>`).join("")}</div>`);
+  App.openModal(App.head((d.type==="in"?"Фото приёмки ":"Фото документа ")+esc(d.num))+`<div class="phgrid">${d.photos.map(p=>`<button type="button" class="ph" data-act="rcvPhView" data-id="${esc(p.path)}" title="${esc(App.dtt(p.at))}"><img data-dph="${esc(p.path)}" alt="Фото документа"></button>`).join("")}</div>`);
   if(App.fillDocPhotos)App.fillDocPhotos();
 };
 ACT.rcvDocTags=id=>{
@@ -1453,12 +1456,14 @@ ACT.rcvDraftOpen=(id,el)=>{
 };
 
 ACT.rcvDraftDel=async(id,el)=>{
+  if(el.disabled)return;
   if(!App.confirm2(el,"Удалить черновик? Нажмите ещё раз"))return;
+  el.disabled=true;
   try{
     await App.api.remove("stock_docs",id);
     if(R.draftId===id){R.draftId="";R.draftNum="";delete R.requestId}
     save();loadDrafts(true);App.toast("Черновик удалён");
-  }catch(e){App.toast(e.message)}
+  }catch(e){el.disabled=false;App.toast(e.message)}
 };
 
 ACT.rcvPost=async(_,btn)=>{

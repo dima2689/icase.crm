@@ -62,10 +62,15 @@ App.evoView=function(from,to,myPt){const st=since(),inP=t=>{const d=new Date(t);
       <div class="tile ${lost.length?"alert":""}"><span>Чеки без продажи в CRM</span><b>${lost.length}</b><small>${money(lost.reduce((a,r)=>a+(r.type==="PAYBACK"?-1:1)*num(r.total),0))} · товар не списан</small></div>
       <div class="tile ${noFisc.length?"alert":""}"><span>Продажи CRM без чека</span><b>${noFisc.length}</b><small>${money(noFisc.reduce((a,s)=>a+num(s.total),0))} · проверьте 54-ФЗ</small></div></div>
     ${!st?`<section class="card"><div class="empty">Чеков с Эвотора ещё не было. Подключение — «Настройки → Эвотор».</div></section>`:""}
-    ${lost.length?`<section class="card"><div class="card-h"><h2>Чеки, которых нет в CRM</h2></div><div class="tbl-wrap"><table><thead><tr><th>Чек</th><th>Когда</th><th>Точка</th><th>Позиции</th><th>Оплата</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
+    ${lost.length?`<section class="card"><div class="card-h"><h2>Чеки, которых нет в CRM</h2></div><div class="tbl-wrap"><table><thead><tr><th>Чек</th><th>Когда</th><th>Точка</th><th>Позиции</th><th>Оплата</th><th class="n">Сумма</th><th class="n row-ops">Действия</th></tr></thead><tbody>
       ${lost.map(r=>`<tr><td>${r.type==="PAYBACK"?'<span class="pill warn">возврат</span> ':""}№ ${esc(r.number)}</td><td>${App.dtt(r.at)}</td><td>${esc(ptN(r.pointId))}</td><td>${esc(r.items.map(i=>i.name+(num(i.qty)!==1?" ×"+num(i.qty):"")).join(", ").slice(0,160))}</td>
         <td>${num(r.payments.cash)?"нал "+money(r.payments.cash)+" ":""}${num(r.payments.card)?"безнал "+money(r.payments.card):""}</td><td class="n">${money(r.total)}</td>
-        <td><div class="row-f nowrap">${r.type==="SELL"&&App.can("sale")?`<button class="btn sm pri" data-act="evCreate" data-id="${esc(r.id)}">Создать продажу</button>`:""}${App.can("del")?`<button class="btn sm" data-act="evLinkDlg" data-id="${esc(r.id)}">Связать</button><button class="btn sm ghost" data-act="evIgnore" data-id="${esc(r.id)}" title="Не учитывать">${App.ico("x","sm")}</button>`:""}</div></td></tr>`).join("")}</tbody></table></div>
+        <td class="n row-ops">${App.rowActions(r.number,[
+          App.can("del")&&["evLinkDlg",r.id,"link","Связать с продажей","Связать"]
+        ],[
+          r.type==="SELL"&&App.can("sale")&&["evCreate",r.id,"cart","Создать продажу"],
+          App.can("del")&&["evIgnore",r.id,"x","Не учитывать чек"]
+        ])}</td></tr>`).join("")}</tbody></table></div>
       <p class="muted">«Создать продажу» спишет товар со склада точки и проведёт деньги в её смену. Товары с IMEI так не продать — оформите продажу в кассе CRM и выберите экземпляр, чек свяжется сам.</p></section>`:""}
     ${noFisc.length?`<section class="card"><div class="card-h"><h2>Продажи CRM без фискального чека</h2></div><div class="tbl-wrap"><table><thead><tr><th>Продажа</th><th>Когда</th><th>Точка</th><th>Оплата</th><th class="n">Сумма</th></tr></thead><tbody>
       ${noFisc.map(s=>`<tr class="rowlink" data-act="openSale" data-id="${esc(s.id)}"><td><b>${esc(s.num)}</b></td><td>${App.dtt(s.createdAt)}</td><td>${esc(ptN(s.pointId))}</td><td>${esc(App.paysText(s.payments))}</td><td class="n">${money(s.total)}</td></tr>`).join("")}</tbody></table></div>

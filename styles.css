@@ -2416,7 +2416,37 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rcv-photos-label{font-size:12px;color:var(--muted);font-weight:500}
 .rcv-ph-add-btn{cursor:pointer}
 .rcv-ph-grid{margin:0}
-.rcv-ph-hist-btn{padding:1px 5px !important;font-size:11px;vertical-align:middle;margin-left:4px}
+/* Компактная колонка действий. Всплывающий список остаётся в DOM своей строки. */
+.row-ops{width:1%;white-space:nowrap}
+.row-tools{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;vertical-align:middle}
+.row-command{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:34px;min-height:34px;padding:4px;border:0;border-radius:7px;cursor:pointer;background:transparent;color:var(--muted);font:inherit;line-height:1.25;text-align:center}
+.row-command .ico{width:18px;height:18px;flex-shrink:0;pointer-events:none}
+.row-tools>.row-command:not([data-sure]) .row-caption{display:none}
+.row-command:is(:hover,:focus-visible,:active,[aria-expanded=true]){background:var(--sage-soft);color:var(--olive)}
+.row-command:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.row-command:disabled{opacity:.55;cursor:wait}
+.row-hint,.row-pop{position:fixed;inset:auto;z-index:1100;margin:0;font:500 13px/1.35 var(--font-sans);white-space:normal;max-width:calc(100vw - 12px);text-align:left}
+.row-hint{background:var(--ink);color:var(--surface);padding:5px 9px;border-radius:6px;pointer-events:none}
+.row-pop{width:224px;max-height:calc(100dvh - 12px);overflow:auto;overscroll-behavior:contain;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:5px;box-shadow:0 6px 24px #0f172a24}
+.row-pop[hidden]{display:none}
+.row-pop .row-command{width:100%;justify-content:flex-start;gap:10px;padding:9px 10px;text-align:left;color:inherit;white-space:normal}
+.row-pop :is([data-act=rcvDraftDel],[data-act=evIgnore],[data-id^="writeoff|"]){color:var(--bad)}
+.row-pop :is([data-act=rcvDraftDel],[data-act=evIgnore],[data-id^="writeoff|"]):hover{background:var(--bad-soft)}
+.row-command[data-sure]{background:var(--warn-soft);color:var(--warn);white-space:normal}
+.row-tools>.row-command[data-sure]{max-width:140px}
+@media(max-width:820px),(pointer:coarse){
+  .row-tools .row-command{min-height:44px;min-width:44px}
+}
+@media(max-width:820px){
+  table.rtbl td.row-ops::before{content:none}
+  table.rtbl tr:has(.row-tools):hover td:first-child{box-shadow:none}
+  td.row-ops .row-tools{width:100%;justify-content:space-evenly;flex-wrap:wrap}
+  .row-tools>.row-command{flex-direction:column;font-size:12px;font-weight:500;gap:3px}
+  .row-tools>.row-command:not([data-sure]) .row-caption{display:inline}
+  .row-tools>.row-command[data-sure]{max-width:88px}
+  .row-pop{font-size:14px}
+}
+@media print{.row-ops,.row-tools,.row-hint{display:none!important}}
 .rsum .payrow{display:flex !important;align-items:center;gap:6px;width:100%}
 .rsum .payrow select{flex:1 1 120px;min-width:0}
 .rsum .payrow input{flex:0 1 105px;min-width:72px}

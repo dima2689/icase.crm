@@ -1565,7 +1565,9 @@ function svgInline(sv){const c=sv.cloneNode(true),src=[sv,...sv.querySelectorAll
 ACT.printView=()=>{const v=document.getElementById("view");if(!v)return;const title=App.TITLES[App.ui.view]||"Отчёт";
   const tiles=[...v.querySelectorAll(".tile")].slice(0,12).map(t=>{const a=t.querySelector("span"),b=t.querySelector("b");return a&&b?[a.textContent.trim(),b.textContent.trim()]:null}).filter(Boolean);
   const tabs=[...v.querySelectorAll(".tab.on,.chip.on,.seg .on")].map(e=>e.textContent.trim()).filter(Boolean).join(" · ");
-  const tbls=[...v.querySelectorAll("table")].map(t=>{const c=t.cloneNode(true);c.className="t";c.querySelectorAll("button,input,select").forEach(e=>{const s=document.createElement("span");s.textContent=e.tagName==="BUTTON"?e.textContent:e.value;e.replaceWith(s)});
+  const tbls=[...v.querySelectorAll("table")].map(t=>{const c=t.cloneNode(true);c.className="t";
+    c.querySelectorAll(".row-ops,.row-tools").forEach(e=>e.remove());
+    c.querySelectorAll("button,input,select").forEach(e=>{const s=document.createElement("span");s.textContent=e.tagName==="BUTTON"?e.textContent:e.value;e.replaceWith(s)});
     const h=t.closest("section")&&t.closest("section").querySelector("h2");return (h?`<h3>${esc(h.textContent.trim())}</h3>`:"")+c.outerHTML}).join("");
   const svgs=tbls?"":[...v.querySelectorAll("section.card")].slice(0,8).map(s=>{const h=s.querySelector("h2");const sv=s.querySelector("svg");return (h?`<h3>${esc(h.textContent.trim())}</h3>`:"")+(sv?svgInline(sv):`<div class="note" style="white-space:pre-line">${esc((h?s.innerText.replace(h.innerText,""):s.innerText).replace(/\n{2,}/g,"\n").trim().slice(0,1500))}</div>`)}).join("");
   print(title,head(title,"",App.dtt(new Date().toISOString()))+(tabs?meta([["Раздел",tabs]]):"")+(tiles.length?meta(tiles):"")+(tbls||svgs||'<p class="muted">Нет данных для печати</p>'))};

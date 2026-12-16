@@ -1500,7 +1500,9 @@ function whBody(id,{noActs=false}={}){
       return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,category(p),...units.map(App.unitCode)].join(" ").toLowerCase())}">
         <button type="button" class="whr-main" data-warehouse="${esc(id)}" data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}${p.trackSerial?` <span class="pill info">${App.codeLbl(p)}</span>`:""}</b><small>${esc(category(p))}${units.length?" · "+units.slice(0,3).map(u=>esc(App.unitCode(u))).join(", ")+(units.length>3?" и ещё "+(units.length-3):""):""}</small></button>
         <span class="whr-q ${q<0?"bad":""}"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"}">${q} шт.</span></span><span class="whr-p">${money(p.price)}</span>
-        ${st?`<span class="whr-a"><button class="btn sm ghost" data-act="whDoc" data-id="transfer|${esc(id)}|${esc(p.id)}" title="Переместить на другой склад" aria-label="Переместить ${esc(p.name)}">${App.ico("swap","sm")}</button><button class="btn sm ghost danger" data-act="whDoc" data-id="writeoff|${esc(id)}|${esc(p.id)}" title="Списать">−</button></span>`:""}</div>`}).join("")||'<div class="empty">На складе пока нет товаров. Добавьте их приходом или перемещением.</div>'}
+        ${st?`<span class="whr-a">${App.rowActions(p.name,[
+          ["whDoc",`transfer|${id}|${p.id}`,"swap","Переместить на другой склад","Перенос"]
+        ],[["whDoc",`writeoff|${id}|${p.id}`,"minus","Списать товар"]])}</span>`:""}</div>`}).join("")||'<div class="empty">На складе пока нет товаров. Добавьте их приходом или перемещением.</div>'}
       <div class="empty whNone" hidden>Ничего не найдено</div></div>`;
 }
 function whSearchBind(root){root=root||document;root.querySelectorAll(".whQ").forEach(q=>{const box=q.parentElement;
@@ -1909,11 +1911,16 @@ VIEWS.docs={
         </div>
       </div>
     </div>
-    <section class="card stock-table-card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Поставщик / основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${showCost?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}<th class="n">Печать</th></tr></thead><tbody>
+    <section class="card stock-table-card"><div class="tbl-wrap"><table><thead><tr>${thSort("num","Документ")}${thSort("date","Дата")}<th>Склад</th><th>Поставщик / основание</th><th class="n">Строк</th>${thSort("qty","Кол-во","n")}${showCost?thSort("sum","Сумма","n"):""}${thSort("status","Статус")}<th class="n row-ops">Действия</th></tr></thead><tbody>
       ${list.map(d=>{const DT=App.DOCT[d.type];const qty=docQty(d),sum=docSum(d);
         return `<tr class="rowlink" data-act="openDoc" data-id="${esc(d.id)}"><td><span class="pill ${DT.cls}">${DT.one}</span> <b>${esc(d.num)}</b></td><td>${App.dtt(d.createdAt)}<span class="sub">${esc(App.nameOf(d.by))}</span></td>
         <td>${d.type==="transfer"?esc(App.whName(d.whFrom))+" → "+esc(App.whName(d.whTo)):esc(App.whName(App.docWarehouse(d)))}</td><td>${esc((App.byId("suppliers",d.supplierId)||{}).name||d.reason||d.note||"—")}</td>
-        <td class="n num">${(d.lines||[]).length}</td><td class="n num">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${showCost?`<td class="n num">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td><td class="n"><button type="button" class="btn sm ghost" data-act="printStockDoc" data-id="${esc(d.id)}">Печать</button></td></tr>`}).join("")||'<tr><td colspan="9" class="empty">Документов по выбранному фильтру нет. Создайте приход, перемещение или инвентаризацию.</td></tr>'}
+        <td class="n num">${(d.lines||[]).length}</td><td class="n num">${d.type==="inventory"?(qty>0?"+":"")+qty:qty}</td>${showCost?`<td class="n num">${money(sum)}</td>`:""}<td>${statusDoc(d)}</td>
+        <td class="n row-ops">${App.rowActions(d.num,[
+          ["openDoc",d.id,"eye","Открыть документ","Открыть"],
+          ["printStockDoc",d.id,"printer","Печать документа","Печать"],
+          d.photos?.length&&["rcvPhDoc",d.id,"photo",`Фото документа (${d.photos.length})`,"Фото"]
+        ])}</td></tr>`}).join("")||'<tr><td colspan="9" class="empty">Документов по выбранному фильтру нет. Создайте приход, перемещение или инвентаризацию.</td></tr>'}
     </tbody></table></div></section>`;
 
     return header+tabs+docsBlock;
