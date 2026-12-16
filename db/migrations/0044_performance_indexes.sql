@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS idx_sales_point_date ON sales(point_id, created_at DE
 CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
 
 -- Ремонти по точці та статусу (дошка ремонтів)
-CREATE INDEX IF NOT EXISTS idx_repairs_point_status ON repairs(point_id, status) WHERE status != 'completed';
+CREATE INDEX IF NOT EXISTS idx_repairs_point_status ON repairs(point_id, status) WHERE status NOT IN ('done','cancel');
 CREATE INDEX IF NOT EXISTS idx_repairs_customer ON repairs(customer_id);
 
 -- Документи по складу та статусу (приймання, переміщення)
