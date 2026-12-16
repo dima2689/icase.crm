@@ -1091,6 +1091,22 @@ alter table units add column if not exists on_site boolean not null default true
 insert into warehouses(name, kind, sort) values ('Резерв · сайт', 'Резерв', 99) on conflict (name) do nothing;
 update settings set site_reserve_wh = (select id from warehouses where name = 'Резерв · сайт') where id = 1 and site_reserve_wh is null;
 
+-- Очистка тестовых складов и точек (только безопасное удаление без остатков)
+do $$
+declare test_wh uuid; test_point uuid;
+begin
+  for test_wh in select id from warehouses where name ~* '(qa-|test|тестов|другая точка|service qa)' and id not in (select unnest(site_warehouses) from settings where id = 1) and id != (select site_reserve_wh from settings where id = 1) loop
+    if exists(select 1 from stock where warehouse_id = test_wh and qty != 0) then continue; end if;
+    if exists(select 1 from points where cash_wh = test_wh or service_wh = test_wh) then continue; end if;
+    delete from warehouses where id = test_wh;
+  end loop;
+  for test_point in select id from points where name ~* '(qa-|test|тестов|другая точка|service qa)' loop
+    if exists(select 1 from warehouses where point_id = test_point) then continue; end if;
+    if exists(select 1 from staff where point_id = test_point) then continue; end if;
+    delete from points where id = test_point;
+  end loop;
+end $$;
+
 -- ---------- заказы с сайта ----------
 do $$ begin create type site_order_status as enum ('new','confirmed','done','cancelled'); exception when duplicate_object then null; end $$;
 create table if not exists site_orders (
