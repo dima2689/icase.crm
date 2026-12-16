@@ -134,7 +134,7 @@ App.schedule = cols=>{
       App.render();
       if(active&&focused){
         const key=active.trigger.dataset.id;
-        const trigger=[...$("#view").querySelectorAll('[data-act="rowMore"]')].find(b=>b.dataset.id===key);
+        const trigger=[...$("#view").querySelectorAll('[data-act="rowMore"]')].find(b=>b.dataset.id===key&&b.getClientRects().length);
         const rect=trigger?.getBoundingClientRect();
         if(rect?.width&&rect.bottom>0&&rect.top<innerHeight){
           App.ACT.rowMore(key,trigger);
@@ -370,6 +370,7 @@ App.ICO={
   cart:'<circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 8H6"/>',
   printer:'<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/>',
   eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  message:'<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   x:'<path d="M18 6 6 18M6 6l12 12"/>',
   pencil:'<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
@@ -834,6 +835,23 @@ function gsearch(){
   box.innerHTML=out.slice(0,14).join("")||'<div class="empty">Ничего не найдено</div>';box.hidden=false;
 }
 
+// indeterminate is a DOM property, so restore it after both filtering and redraws.
+App.syncRowSelection=(root,allAct,itemAct,selected)=>{
+  if(!root)return;
+  const boxes=root.querySelectorAll(`input[data-act="${itemAct}"]`);
+  let count=0;
+  for(const box of boxes){
+    box.checked=selected.has(box.dataset.id);
+    if(box.checked)count++;
+    box.closest("tr,.pcard,.pa-mcard,.pz-mcard")?.classList.toggle("is-picked",box.checked);
+  }
+  for(const all of root.querySelectorAll(`input[data-act="${allAct}"]`)){
+    all.disabled=!boxes.length;
+    all.checked=count>0&&count===boxes.length;
+    all.indeterminate=count>0&&count<boxes.length;
+  }
+};
+
 /* Действия строки: команды передаются уже с учётом прав и состояния записи. */
 App.rowActions=(name,primary,extra=[])=>{
   const main=primary.filter(Boolean),more=[...main.splice(3),...extra.filter(Boolean)];
@@ -914,6 +932,7 @@ window.addEventListener("resize",()=>{hideHint();closeRowMenu()});
 /* ---------- обработчики ---------- */
 document.addEventListener("click",e=>{
   if(e.target.closest(".row-tools,td.row-ops")&&!e.target.closest(".row-command"))return;
+  if(e.target.closest(".row-pick,td.tagsel")&&!e.target.closest("input"))return;
   const el=e.target.closest("[data-act]");
   if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
   const fn=App.ACT[el.dataset.act];

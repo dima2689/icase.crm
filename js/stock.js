@@ -215,7 +215,7 @@ function stockToolbar(narrow){
       ${stockQuickChips(false)}
       ${App.sel("stockQuickSort",SORTS,f.sort,'data-stock-quick="sort" aria-label="Сортировка"')}
       ${filterButton(true)}
-      ${(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm ghost" data-act="bulkEditMenuHint" title="Отметьте товары галочками для массового редактирования">${App.ico("pencil","sm")} Массовая правка${App.ui.tagPick.size?` (${App.ui.tagPick.size})`:""}</button>`:""}
+      ${(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm ghost" data-act="bulkEditMenuHint" title="Отметьте товары галочками для массового редактирования">${App.ico("pencil","sm")} <span id="stockBulkLabel">Массовая правка</span></button>`:""}
     </div>
   </div></div>`;
 }
@@ -296,13 +296,13 @@ function stockPickBarHtml(filteredTotal,pricing=false){
   const n=App.ui.tagPick.size;
   const canEdit=App.can("stock")||App.can("price");
   const canStock=App.can("stock");
-  const total=filteredTotal||(App.ui.stockFilteredIds||[]).length||0;
+  const total=filteredTotal,compact=pricing||isNarrow();
   const archMode=!pricing&&Boolean(App.ui.sf?.arch);
   return `<div class="stock-pickbar" id="stockPickBar"${n?"":" hidden"}>
-    ${pricing?`<details id="paSelection"><summary>Выбрано · <b id="paSelectedCount">${n}</b> · Действия</summary>`:""}
+    ${compact?`<details id="paSelection"><summary>Выбрано: <b id="paSelectedCount">${n}</b> · Действия</summary>`:""}
     <div class="stock-pick-left">
-      ${pricing?"":`<b class="stock-pick-cnt" id="stockPickCnt">Выбрано: ${n}</b>`}
-      ${total>n?`<button type="button" class="btn sm ghost" data-act="tagPickFiltered" id="stockPickAllFilteredBtn">Выбрать все в фильтре (${total})</button>`:""}
+      ${compact?"":`<b class="stock-pick-cnt" id="stockPickCnt">Выбрано: ${n}</b>`}
+      <button type="button" class="btn sm ghost" data-act="tagPickFiltered" id="stockPickAllFilteredBtn" ${total>n?"":"hidden"}>Выбрать все в фильтре (${total})</button>
     </div>
     <div class="row-f wrap stock-pick-acts">
       ${canEdit?`<button type="button" class="btn sm pri" data-act="bulkEditDlg" id="stockBulkBtn">${App.ico("pencil","sm")} Массово изменить (${n})</button>`:""}
@@ -312,7 +312,7 @@ function stockPickBarHtml(filteredTotal,pricing=false){
       ${canStock?`<button type="button" class="btn sm ghost ${archMode?"":"danger"}" data-act="bulkArchiveGo">${archMode?"Из архива":"В архив"}</button>`:""}
       <button type="button" class="btn sm ghost" data-act="tagPickClear">Снять выбор</button>
     </div>
-    ${pricing?"</details>":""}
+    ${compact?"</details>":""}
   </div>`;
 }
 ACT.tagPickFiltered=()=>{
@@ -385,8 +385,7 @@ function stockProductsBody(mob){
   list.sort((a,b)=>col(gk.get(a),gk.get(b))||cmp(a,b)||col(a.name,b.name)||String(a.id).localeCompare(String(b.id)));
   const totCost=list.reduce((a,p)=>a+num(p.cost)*Math.max(0,qty(p)),0),totPrice=list.reduce((a,p)=>a+num(p.price)*Math.max(0,qty(p)),0),totQty=list.reduce((a,p)=>a+Math.max(0,qty(p)),0);
   const shown=list.slice(0,u.stockLimit||300);
-  App.ui.stockShown=shown.map(p=>p.id);
-  App.ui.stockFilteredIds=list.map(p=>p.id);
+  setStockSelection(shown.map(p=>p.id),list.map(p=>p.id));
   const cols=4+(showCost?2:1);
   let rows="",g=null;
   shown.forEach(p=>{
@@ -398,7 +397,7 @@ function stockProductsBody(mob){
     if(mob){
       const q=qty(p);
       rows+=`<div class="pcard rowlink${picked?" is-picked":""}" data-act="openProduct" data-id="${esc(p.id)}">
-        <input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать товар" ${picked?"checked":""}>
+        <label class="row-pick"><input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать ${esc(p.name)}" ${picked?"checked":""}></label>
         <div class="pci">
           <b>${esc(p.name)}</b>
           <div class="chips">${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
@@ -426,7 +425,7 @@ function stockProductsBody(mob){
       usedRange(p)
     ].filter(Boolean).join(" · ");
     rows+=`<tr class="rowlink${picked?" is-picked":""}" data-act="openProduct" data-id="${esc(p.id)}">
-      <td class="tagsel"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать товар" ${picked?"checked":""}></td>
+      <td class="tagsel"><label class="row-pick"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать ${esc(p.name)}" ${picked?"checked":""}></label></td>
       <td class="stock-name-cell">
         <div class="stock-name-top"><b title="${esc(p.name)}">${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
         ${specMeta?`<span class="sub">${esc(specMeta)}</span>`:""}
@@ -449,15 +448,15 @@ function stockProductsBody(mob){
     ${mob
       ?`<section class="card mlist">
           <div class="stock-mob-head">
-            <label class="chk"><input type="checkbox" data-act="tagPickAll" ${allShownPicked?"checked":""}> <span>Выбрать все на экране (${shown.length})</span></label>
-            ${App.ui.tagPick.size&&(App.can("stock")||App.can("price"))?`<button type="button" class="btn sm pri" data-act="bulkEditDlg">${App.ico("pencil","sm")} Изменить (${App.ui.tagPick.size})</button>`:""}
+            <label class="chk"><input type="checkbox" data-act="tagPickAll" ${allShownPicked?"checked":""}> <span>Выбрать показанные (${shown.length})</span></label>
+            ${stockPickBarHtml(list.length)}
           </div>
           ${rows||`<div class="empty">${S.products.length?"Ничего не найдено — измените фильтры":"Товаров пока нет. Начните с «Приёмки»"}</div>`}
           ${list.length>shown.length?`<div class="acts" style="justify-content:center"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}
         </section>`
       :`<section class="card stock-table-card">
           <div class="tbl-wrap"><table class="stock-table"><thead><tr>
-            <th class="tagsel"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все товары на экране" ${allShownPicked?"checked":""}></th>
+            <th class="tagsel"><label class="row-pick"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все товары на экране" ${allShownPicked?"checked":""}></label></th>
             <th class="stock-name-col">Товар и параметры</th>
             <th class="stock-cat-col">Категория</th>
             <th class="n stock-col-qty">Остаток</th>
@@ -468,7 +467,7 @@ function stockProductsBody(mob){
           </tbody></table></div>
           ${list.length>shown.length?`<div class="acts" style="justify-content:center;margin-top:10px"><button class="btn" data-act="moreStock">Показать ещё (${list.length-shown.length})</button></div>`:""}
         </section>`}
-    ${stockPickBarHtml(list.length)}`;
+    ${mob?"":stockPickBarHtml(list.length)}`;
   return {count:list.length,html};
 }
 
@@ -484,31 +483,35 @@ App.stockFilterInput=()=>{
   if(App.ui.view!=="stock"||App.ui.sf.view!=="products"||!body)return App.render();
   const {count,html}=stockProductsBody(isNarrow());
   body.innerHTML=html;
+  App.syncTagPick();
   if(App.noBreakPhones)App.noBreakPhones(body);
   refreshCatTree();
   syncTitleCount(count);
 };
+function setStockSelection(shown,filtered){
+  const u=App.ui;
+  u.stockShown=shown;u.stockFilteredIds=filtered;
+  // A bulk change must never include products outside the current filter.
+  if(!u.tagPick.size)return;
+  const matching=new Set(filtered);
+  for(const id of u.tagPick)if(!matching.has(id))u.tagPick.delete(id);
+}
 App.syncTagPick=()=>{
-  const s=App.ui.tagPick,ids=App.ui.stockShown||[],n=s.size;
-  const total=(App.ui.stockFilteredIds||ids).length;
-  document.querySelectorAll('#view [data-act="tagPick"]').forEach(cb=>{
-    const on=s.has(cb.dataset.id);
-    cb.checked=on;
-    cb.closest("tr.rowlink,.pa-table tr,.pcard.rowlink,.pa-mcard")?.classList.toggle("is-picked",on);
-  });
-  const allCb=$('#view [data-act="tagPickAll"]');
-  if(allCb)allCb.checked=ids.length>0&&ids.every(i=>s.has(i));
+  const s=App.ui.tagPick,n=s.size,total=(App.ui.stockFilteredIds||[]).length;
+  App.syncRowSelection($("#view"),"tagPickAll","tagPick",s);
+  const label=$("#stockBulkLabel");
+  if(label)label.textContent=n?`Массовая правка (${n})`:"Массовая правка";
   document.querySelectorAll('#top-acts [data-act="tagsFromPick"]').forEach(b=>{b.textContent=n?"Ценники ("+n+")":"Ценники"});
   const bar=document.getElementById("stockPickBar");
   if(bar){
     bar.hidden=!n;
+    if(!n&&$("#paSelection"))$("#paSelection").open=false;
     const selectedCount=$("#paSelectedCount");if(selectedCount)selectedCount.textContent=n;
     const cnt=document.getElementById("stockPickCnt");if(cnt)cnt.textContent="Выбрано: "+n;
     const tb=bar.querySelector('[data-act="tagsFromPick"]');if(tb)tb.textContent="Ценники ("+n+")";
     const bb=document.getElementById("stockBulkBtn");if(bb)bb.innerHTML=App.ico("pencil","sm")+" Массово изменить ("+n+")";
     const ab=document.getElementById("stockPickAllFilteredBtn");if(ab)ab.hidden=!(total>n);
   }
-  const mg=document.getElementById("ctreeManage");if(mg)mg.innerHTML=catManage();
 };
 ACT.tagPickClear=()=>{App.ui.tagPick.clear();if((App.ui.view==="stock"||App.ui.view==="pricing")&&App.syncTagPick)App.syncTagPick();else App.render()};
 
@@ -1141,11 +1144,7 @@ function renderPriceAnalysisContent(embeddedInStock){
   });
 
   const shown=list.slice(0,u.paLimit);
-  App.ui.stockShown=shown.map(r=>r.p.id);
-  App.ui.stockFilteredIds=list.map(r=>r.p.id);
-  // Never pass hidden rows from a previous filter to bulk pricing.
-  const matching=new Set(App.ui.stockFilteredIds);
-  for(const id of u.tagPick)if(!matching.has(id))u.tagPick.delete(id);
+  setStockSelection(shown.map(r=>r.p.id),list.map(r=>r.p.id));
   const allPicked=shown.length>0&&shown.every(r=>App.ui.tagPick.has(r.p.id));
 
   const filtered=u.paQ.trim()||u.paCat||u.paStock!=="all";
@@ -1374,7 +1373,7 @@ VIEWS.pricing={
   ownSearch:true,
   deps:["products","categories","warehouses","suppliers","sprices"],
   render(){return renderPriceAnalysisContent(false)},
-  after(){bindPriceAnalysisControls()}
+  after(){bindPriceAnalysisControls();App.syncTagPick()}
 };
 
 VIEWS.stock={
@@ -1382,6 +1381,7 @@ VIEWS.stock={
   deps:["products","units","categories","warehouses","points","movements","settings","sprices","suppliers","partcats","partlinks"],
   after(){
     if(App.ws==="service")return App.serviceStock.bind();
+    if($("#stockPickBar"))App.syncTagPick();
     const count=$("[data-stock-count]")?.dataset.stockCount;if(count!=null)syncTitleCount(count);
     const uq=$("#unitRegQ");
     if(uq){uq.addEventListener("input",()=>{App.ui.unitQ=uq.value;const pos=uq.selectionStart;App.render();const el=$("#unitRegQ");if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(e){}}});}

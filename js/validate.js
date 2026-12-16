@@ -65,6 +65,7 @@ const R=App.FORM_RULES={
   rqSave:{rqQty:"req posint"},
   repPayOk:{rpAmt:"req pos"},
   pzPayGo:{ppAmt:"req pos"},
+  pzEditGo:{peP:"req pos",peD:"date"},
   repCancelOk:{rcWhy:"req",rcFee:"money"},
   repIssueOk:{riFinal:"req money"},
   returnOk:{rAmount:"money"},

@@ -5,17 +5,52 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.preorders="Предзаказы";
 App.NAV.splice(App.NAV.findIndex(n=>n[0]==="orders")+1,0,["preorders","Предзаказы",'<path d="M7 3h10v18l-5-3-5 3z"/><path d="M10 8h4M10 12h4"/>',"sale"]);
 Object.assign(App.ui,{pzTab:"open",pzQ:"",pzPt:""});
-const ST={waiting:["Ждём поставку","warn"],arrived:["Пришёл — в резерве","ok"],done:["Выдан","mute"],cancelled:["Отменён","mute"]};
+const ST={waiting:["Ждём поставку","warn"],arrived:["В резерве","ok"],done:["Выдан","info"],cancelled:["Отменён","mute"]};
 const run=(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;return Promise.resolve().then(fn).catch(e=>App.toast(e.message||String(e))).finally(()=>{if(btn&&document.body.contains(btn))btn.disabled=false})};
 const RL=["preorders","cashops","units","products","tasks","log","customers"];
 App.pzPaid=o=>S.cashops.filter(c=>c.ref===o.num&&(c.type==="prepay"||c.type==="refund")).reduce((a,c)=>a+App.kopeks(c.amount),0)/100;
 App.pzArrived=pt=>S.preorders.filter(o=>o.status==="arrived"&&(!pt||!o.pointId||o.pointId===pt));
-const pill=o=>`<span class="pill ${(ST[o.status]||ST.waiting)[1]}">${(ST[o.status]||ST.waiting)[0]}</span>`;
+const status=o=>isLate(o)?["Просрочен","bad"]:ST[o.status]||[o.status,"mute"];
+const pill=o=>{const [label,cls]=status(o);return `<span class="pill ${cls}">${esc(label)}</span>`};
 const unitOf=o=>o.unitId?App.byId("units",o.unitId):null;
 const payOpts=()=>Object.entries(App.PAY);
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 const dayIso=n=>{const d=new Date(Date.now()+n*864e5);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const isLate=o=>o.status==="waiting"&&!!o.dueDate&&o.dueDate<dayIso(0);
+
+const picked=new Set();
+let shown=[];
+const pick=o=>`<label class="row-pick"><input type="checkbox" data-act="pzPick" data-id="${esc(o.id)}" aria-label="Выбрать ${esc(o.num)}"></label>`;
+const pickAll='<input type="checkbox" data-act="pzPickAll" aria-label="Выбрать все показанные предзаказы">';
+function syncPicked(){
+  App.syncRowSelection($("#view"),"pzPickAll","pzPick",picked);
+  $("#pzSelection").hidden=!picked.size;
+  $("#pzCount").textContent="Выбрано: "+picked.size;
+}
+ACT.pzPick=id=>{picked.has(id)?picked.delete(id):picked.add(id);syncPicked()};
+ACT.pzPickAll=()=>{if(picked.size===shown.length)picked.clear();else shown.forEach(o=>picked.add(o.id));syncPicked()};
+ACT.pzClear=()=>{picked.clear();syncPicked()};
+ACT.pzListPrint=()=>{
+  const list=shown.filter(o=>picked.has(o.id));
+  if(!list.length)return;
+  const rows=list.map(o=>[o.num,App.cust(o.customerId)?.name||"",App.byId("products",o.productId)?.name||"",
+    status(o)[0],o.dueDate?App.dt(o.dueDate):"",money(o.price),money(App.pzPaid(o))]);
+  const title="Предзаказы: "+list.length;
+  App.printHtml(App.docPage(title,App.docHead(title,"",App.dt(new Date().toISOString()))+
+    App.docTable([["№"],["Клиент"],["Устройство"],["Статус"],["Срок"],["Цена","n"],["Внесено","n"]],rows)));
+};
+function actions(o,paid){
+  const open=["waiting","arrived"].includes(o.status),edit=open&&App.can("sale");
+  return App.rowActions(o.num,[
+    ["pzOpen",o.id,"eye","Открыть предзаказ","Открыть"],
+    edit&&["pzEdit",o.id,"pencil","Изменить предзаказ","Изменить"],
+    ["pzPrint",o.id,"printer","Печать квитанции","Печать"]
+  ],[
+    open&&["pzMsg",o.id,"message","Сообщение клиенту"],
+    edit&&paid<o.price&&["pzPay",o.id,"wallet","Принять доплату"],
+    edit&&["pzCancel",o.id,"x","Отменить предзаказ"]
+  ]);
+}
 
 /* ---------- раздел и KPI ---------- */
 function pzKpiHtml(base,curTab){
@@ -23,11 +58,11 @@ function pzKpiHtml(base,curTab){
   const arrived=open.filter(o=>o.status==="arrived");
   const waiting=open.filter(o=>o.status==="waiting");
   const late=waiting.filter(isLate).length;
-  const openSum=open.reduce((a,o)=>a+num(o.price),0);
-  const paidOpen=open.reduce((a,o)=>a+App.pzPaid(o),0);
-  const leftOpen=open.reduce((a,o)=>a+Math.max(0,App.moneyDiff(o.price,App.pzPaid(o))),0);
+  const openSum=open.reduce((a,o)=>a+App.kopeks(o.price),0)/100;
+  const paidOpen=open.reduce((a,o)=>a+App.kopeks(App.pzPaid(o)),0)/100;
+  const leftOpen=open.reduce((a,o)=>a+Math.max(0,App.kopeks(o.price)-App.kopeks(App.pzPaid(o))),0)/100;
   return `<div class="tiles pz-kpi">
-    <button type="button" class="tile tlink ${curTab==="open"?"on":""}" data-act="pzTab" data-id="open"><span>Открытые</span><b class="num">${open.length}</b><small class="num">${openSum?"на "+money(openSum):"нет активных"}</small></button>
+    <button type="button" class="tile tlink ${curTab==="open"?"on":""}" data-act="pzTab" data-id="open"><span>Открытые</span><b class="num">${open.length}</b><small class="num">${open.length?"на "+money(openSum):"нет активных"}</small></button>
     <button type="button" class="tile tlink ${curTab==="arrived"?"on":""}" data-act="pzTab" data-id="arrived"><span>Пришли — к выдаче</span><b class="num ${arrived.length?"okc":""}">${arrived.length}</b><small>${arrived.length?"в резерве по IMEI":"ожидают поставки"}</small></button>
     <button type="button" class="tile tlink ${curTab==="waiting"?"on":""}" data-act="pzTab" data-id="waiting"><span>Ждём поставку</span><b class="num ${late?"badc":""}">${waiting.length}</b><small>${late?"просрочено: "+late:"контроль сроков"}</small></button>
     <div class="tile"><span>Внесено предоплат</span><b class="num">${money(paidOpen)}</b><small class="num">к доплате ${money(leftOpen)}</small></div>
@@ -35,6 +70,7 @@ function pzKpiHtml(base,curTab){
 }
 VIEWS.preorders={
   ownSearch:true,
+  after:syncPicked,
   actions:()=>App.can("sale")?'<button class="btn pri" data-act="pzNew">+ Предзаказ</button>':"",
   render(){
     const u=App.ui,q=u.pzQ.trim().toLowerCase(),qk=App.phoneKey(u.pzQ);
@@ -48,29 +84,41 @@ VIEWS.preorders={
         return [o.num,c.name,c.phone,fmtPh(c.phone),p.name,p.sku,un?App.unitCode(un):"",o.note].join(" ").toLowerCase().includes(q)||(qk.length>=4&&App.phoneKey(c.phone).includes(qk))})
       .sort((a,b)=>(a.status==="arrived"?0:1)-(b.status==="arrived"?0:1)||(isLate(b)?1:0)-(isLate(a)?1:0)||String(a.createdAt).localeCompare(String(b.createdAt)));
     const showPts=App.can("allPoints")&&S.points.filter(p=>p.active!==false).length>1;
+    shown=list;
+    const visible=new Set(list.map(o=>o.id));
+    for(const id of picked)if(!visible.has(id))picked.delete(id);
     return `${pzKpiHtml(base,u.pzTab)}
-    <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${u.pzTab===k?"on":""}" data-act="pzTab" data-id="${k}">${l}${cnt(k)?` <b class="num">${cnt(k)}</b>`:""}</button>`).join("")}</div>
+    <div class="tabs pz-tabs">${tabs.map(([k,l])=>`<button class="tab ${u.pzTab===k?"on":""}" aria-pressed="${u.pzTab===k}" data-act="pzTab" data-id="${k}">${l} <b class="num">${cnt(k)}</b></button>`).join("")}</div>
     <section class="card"><div class="card-h pzh">
       <input type="search" id="pzQ" placeholder="№, IMEI, клиент" value="${esc(u.pzQ)}" data-filter="pzQ" aria-label="Поиск предзаказов">
       ${showPts?App.sel("pzPt",[["","Все точки"],...S.points.filter(p=>p.active!==false).map(p=>[p.id,p.name])],u.pzPt,'data-filter-sel="pzPt" aria-label="Точка"'):""}
     </div>
-    <div class="tbl-wrap pz-desk-wrap"><table class="pztbl"><thead><tr><th>№</th><th>Клиент</th><th>Устройство и резерв</th><th class="n">Цена</th><th class="n">Внесено</th><th class="n">К доплате</th><th>Статус</th><th>Срок</th></tr></thead><tbody>
+    <div class="pz-selection" id="pzSelection" hidden><b id="pzCount" role="status"></b>
+      <button type="button" class="btn sm" data-act="pzListPrint">${App.ico("printer","sm")} Печать списка</button>
+      <button type="button" class="btn sm ghost" data-act="pzClear" aria-label="Снять выбор" title="Снять выбор">${App.ico("x")}<span>Снять выбор</span></button>
+    </div>
+    <div class="tbl-wrap pz-desk-wrap"><table class="pztbl nostack"><thead><tr><th class="tagsel"><label class="row-pick">${pickAll}</label></th><th>№</th><th>Клиент</th><th>Устройство и резерв</th><th class="n">Цена</th><th class="n">Внесено</th><th class="n">К доплате</th><th>Статус и срок</th><th class="n row-ops">Действия</th></tr></thead><tbody>
     ${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),late=isLate(o);
-      return `<tr class="rowlink" data-act="pzOpen" data-id="${esc(o.id)}"><td><b>${esc(o.num)}</b><span class="sub num">${App.dt(o.createdAt)}</span></td><td>${esc(c.name||"—")}<span class="sub num">${esc(fmtPh(c.phone))}</span></td>
+      return `<tr class="rowlink" data-act="pzOpen" data-id="${esc(o.id)}"><td class="tagsel">${pick(o)}</td><td><b>${esc(o.num)}</b><span class="sub num">${App.dt(o.createdAt)}</span></td><td>${esc(c.name||"—")}<span class="sub num">${esc(fmtPh(c.phone))}</span></td>
         <td><b>${esc(p.name||"—")}</b>${un?`<span class="sub"><span class="mono num">${esc(App.unitCode(un))}</span> · ${esc(App.whName(un.whId))}${pzAway(o)?' · <b class="warnc">другая точка</b>':""}</span>`:o.note?`<span class="sub">${esc(o.note)}</span>`:""}</td>
-        <td class="n num">${money(o.price)}</td><td class="n num">${money(paid)}</td><td class="n num">${left?`<b>${money(left)}</b>`:'<span class="okc">оплачен</span>'}</td><td>${pill(o)}</td>
-        <td class="num">${o.dueDate?`<span class="${late?"badc":""}">${App.dt(o.dueDate)}${late?" · просрочен":""}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="8" class="empty">Предзаказов по выбранному фильтру нет</td></tr>'}
+        <td class="n num">${money(o.price)}</td><td class="n num">${money(paid)}</td><td class="n num">${balance(o,left)}</td>
+        <td>${pill(o)}${o.dueDate?`<span class="sub num ${late?"badc":""}">${App.dt(o.dueDate)}</span>`:""}</td>
+        <td class="n row-ops">${actions(o,paid)}</td></tr>`}).join("")||'<tr><td colspan="9" class="empty">Предзаказов по выбранному фильтру нет</td></tr>'}
     </tbody></table></div>
-    <div class="pz-mob-list">${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),late=isLate(o);
-      return `<button type="button" class="pz-mcard ${o.status==="arrived"?"ready":late?"late":""}" data-act="pzOpen" data-id="${esc(o.id)}">
-        <div class="pz-mc-top"><b>${esc(o.num)}</b><span class="muted num">${App.dt(o.createdAt)}</span>${pill(o)}</div>
+    <div class="pz-mob-list">${list.length?`<label class="chk">${pickAll} Выбрать все (${list.length})</label>`:""}${list.map(o=>{const c=App.cust(o.customerId)||{},p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o),late=isLate(o);
+      return `<article class="pz-mcard" data-act="pzOpen" data-id="${esc(o.id)}">
+        <div class="pz-mc-top">${pick(o)}<b>${esc(o.num)}</b><span class="muted num">${App.dt(o.createdAt)}</span>${pill(o)}</div>
         <div class="pz-mc-dev">${esc(p.name||"—")}</div>
         ${un?`<div class="pz-mc-sub"><span class="mono num">${esc(App.unitCode(un))}</span> · ${esc(App.whName(un.whId))}</div>`:""}
         <div class="pz-mc-sub">${esc(c.name||"—")}${c.phone?` · <span class="num">${esc(fmtPh(c.phone))}</span>`:""}</div>
-        <div class="pz-mc-pay num"><span>Цена <b>${money(o.price)}</b></span><span>Внесено <b>${money(paid)}</b></span><span>${left?`К доплате <b class="okc">${money(left)}</b>`:'<b class="okc">Оплачен</b>'}</span></div>
+        <div class="pz-mc-pay num"><span>Цена <b>${money(o.price)}</b></span><span>Внесено <b>${money(paid)}</b></span>${["waiting","arrived"].includes(o.status)?`<span>${left?"К доплате ":""}${balance(o,left)}</span>`:""}</div>
         ${o.dueDate||o.note?`<div class="pz-mc-foot">${o.dueDate?`<span class="num ${late?"badc":"muted"}">Срок: ${App.dt(o.dueDate)}${late?" (просрочен)":""}</span>`:""}${o.note?`<span class="muted">${esc(o.note)}</span>`:""}</div>`:""}
-      </button>`}).join("")||'<div class="empty">Предзаказов нет</div>'}</div></section>`}
+        ${actions(o,paid)}</article>`}).join("")||'<div class="empty">Предзаказов нет</div>'}</div></section>`}
 };
+function balance(o,left){
+  if(!["waiting","arrived"].includes(o.status))return "–";
+  return left?`<b>${money(left)}</b>`:'<span class="okc">Оплачен</span>';
+}
 ACT.pzTab=k=>{App.ui.pzTab=k;App.render()};
 ACT.pzGoReceive=()=>{App.closeModal();location.hash="receive"};
 
@@ -176,8 +224,8 @@ ACT.pzOpen=id=>{const o=App.byId("preorders",id);if(!o)return;
     </dl>
     ${ops.length?`<h3 class="sub-h">История оплат</h3><div class="tbl-wrap"><table><tbody>${ops.map(x=>`<tr><td class="num">${App.dtt(x.at)}</td><td>${esc(opLabel(x))}</td><td>${esc(App.PAYALL[x.method]||x.method)}</td><td class="n num ${num(x.amount)<0?"badc":"okc"}">${money(x.amount)}</td></tr>`).join("")}</tbody></table></div>`:""}
     <div class="acts">
-      ${open?`<button class="btn ghost danger" data-act="pzCancel" data-id="${esc(o.id)}">Отменить</button><button class="btn" data-act="pzEdit" data-id="${esc(o.id)}">Изменить</button>${paid<o.price?`<button class="btn" data-act="pzPay" data-id="${esc(o.id)}">+ Доплата</button>`:""}`:""}
-      <button class="btn" data-act="pzMsg" data-id="${esc(o.id)}">Сообщение</button>
+      ${open&&App.can("sale")?`<button class="btn ghost danger" data-act="pzCancel" data-id="${esc(o.id)}">Отменить</button><button class="btn" data-act="pzEdit" data-id="${esc(o.id)}">Изменить</button>${paid<o.price?`<button class="btn" data-act="pzPay" data-id="${esc(o.id)}">+ Доплата</button>`:""}`:""}
+      ${open?`<button class="btn" data-act="pzMsg" data-id="${esc(o.id)}">Сообщение</button>`:""}
       <button class="btn" data-act="pzPrint" data-id="${esc(o.id)}">Квитанция</button>
       ${o.status==="arrived"&&App.can("sale")?`<button class="btn pri" data-act="pzSell" data-id="${esc(o.id)}">Выдать клиенту</button>`:""}
     </div>`,{wide:true})};
@@ -305,8 +353,9 @@ ACT.pzPrint=id=>{const o=App.byId("preorders",id),c=App.cust(o.customerId)||{},p
   if(un)meta.push(["Забронирован IMEI / S/N",App.unitCode(un)]);
   const body=App.docHead("Предзаказ",o.num,App.dt(o.createdAt),o.pointId)
     +App.docMeta(meta)
-    +App.docTable([["Устройство"],["Цена","n"],["Внесено","n"],["К доплате","n"]],[[p.name||"",money(o.price),money(paid),money(Math.max(0,App.moneyDiff(o.price,paid)))]])
-    +`<p class="note">Цена устройства зафиксирована на дату предзаказа. Когда устройство поступит, мы забронируем его за вами и сообщим по телефону ${esc(fmtPh(c.phone))}. Предоплата возвращается при отмене предзаказа.</p>`
+    +App.docTable([["Устройство"],["Цена","n"],["Внесено","n"],["К доплате","n"]],[[p.name||"",money(o.price),money(paid),money(["waiting","arrived"].includes(o.status)?Math.max(0,App.moneyDiff(o.price,paid)):0)]])
+    +`<p class="note">Статус: ${esc(status(o)[0])}.</p>`
+    +(o.status==="waiting"?`<p class="note">Цена устройства зафиксирована на дату предзаказа. Когда устройство поступит, мы забронируем его за вами и сообщим по телефону ${esc(fmtPh(c.phone))}. Предоплата возвращается при отмене предзаказа.</p>`:"")
     +(o.note?`<p class="note">Комментарий: ${esc(o.note)}</p>`:"")+`<div class="sg"><div>Продавец</div><div>Клиент</div></div>`;
   App.printHtml(App.docPage("Предзаказ "+o.num,body))};
 
