@@ -60,8 +60,8 @@ App.me = {id:null, role:null, pointId:null, name:"", email:""};
 
 /* ---------- утилиты ---------- */
 const $ = App.$ = s=>document.querySelector(s);
-const esc = App.esc = v=>String(v===null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=Number(String(v===null?"":v).replace(/\s/g,"").replace(",","."));return isFinite(n)?n:0};
+const esc = App.esc = v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=Number(String(v==null?"":v).replace(/\s/g,"").replace(",","."));return isFinite(n)?n:0};
 App.kopeks = value=>Math.round(num(value)*100);
 App.moneyDiff = (a,b)=>(App.kopeks(a)-App.kopeks(b))/100;
 App.isAmount = value=>Number.isFinite(value)&&value>=0&&value===App.kopeks(value)/100;
@@ -87,7 +87,7 @@ App.nowISO = ()=>new Date().toISOString();
 /* даты: форматтеры создаются один раз, разбор ISO-строк кэшируется */
 const _df=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",month:"2-digit",year:"2-digit"}),_dtf=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 const _tsC=new Map();
-App.ts = v=>{if(v===null||v==="")return NaN;if(typeof v==="number")return v;if(v instanceof Date)return +v;let t=_tsC.get(v);if(t===undefined){t=Date.parse(v);if(_tsC.size>200000)_tsC.clear();_tsC.set(v,t)}return t};
+App.ts = v=>{if(v==null||v==="")return NaN;if(typeof v==="number")return v;if(v instanceof Date)return +v;let t=_tsC.get(v);if(t===undefined){t=Date.parse(v);if(_tsC.size>200000)_tsC.clear();_tsC.set(v,t)}return t};
 const _fmt=(f,iso)=>{if(!iso)return "—";const t=App.ts(iso);return isNaN(t)?"—":f.format(t)};
 App.dt = iso=>_fmt(_df,iso);
 App.dtt = iso=>_fmt(_dtf,iso).replace(", ",",\u00a0");
@@ -108,15 +108,15 @@ App.fmtPhone = p=>{const k=App.phoneKey(p);return k.length===10?"+7 ("+k.slice(0
 /* индексы по id: строятся лениво и сбрасываются, когда коллекция заменена или изменилась её длина */
 const _ix=new WeakMap();
 App.idx = (arr,key="id")=>{let e=_ix.get(arr);if(!e)_ix.set(arr,e={});let m=e[key];
-  if(!m||m.n!==arr.length){m=e[key]={n:arr.length,map:new Map()};const f=typeof key==="function"?key:x=>x[key];for(const x of arr){const k=f(x);if(k!==null&&k!==""&&!m.map.has(k))m.map.set(k,x)}}return m.map};
+  if(!m||m.n!==arr.length){m=e[key]={n:arr.length,map:new Map()};const f=typeof key==="function"?key:x=>x[key];for(const x of arr){const k=f(x);if(k!=null&&k!==""&&!m.map.has(k))m.map.set(k,x)}}return m.map};
 /* группировка по ключу: живёт в пределах одной синхронной задачи (отрисовки, обработчика), потом сбрасывается */
 let _gen=0,_genQ=false;const _gx=new WeakMap();
 App.grp = (arr,key)=>{if(!_genQ){_genQ=true;queueMicrotask(()=>{_gen++;_genQ=false})}
   let e=_gx.get(arr);if(!e||e.g!==_gen||e.n!==arr.length)_gx.set(arr,e={g:_gen,n:arr.length,m:{}});let m=e.m[key];
-  if(!m){m=e.m[key]=new Map();for(const x of arr){const k=x[key];if(k===null||k==="")continue;let l=m.get(k);if(!l)m.set(k,l=[]);l.push(x)}}return m};
+  if(!m){m=e.m[key]=new Map();for(const x of arr){const k=x[key];if(k==null||k==="")continue;let l=m.get(k);if(!l)m.set(k,l=[]);l.push(x)}}return m};
 App.grpOf = (arr,key,val)=>App.grp(arr,key).get(val)||[];
 App.byId = (col,id)=>{if(!id)return undefined;const a=S[col];if(!a)return undefined;const x=App.idx(a).get(id);return x&&x.id===id?x:a.find(y=>y.id===id)};
-const _coll=new Intl.Collator("ru",{numeric:true});App.coll=(a,b)=>_coll.compare(String(a===null?"":a),String(b===null?"":b));
+const _coll=new Intl.Collator("ru",{numeric:true});App.coll=(a,b)=>_coll.compare(String(a==null?"":a),String(b==null?"":b));
 App.sortDesc = (arr,f="createdAt")=>arr.slice().sort((a,b)=>String(b[f]||"").localeCompare(String(a[f]||"")));
 App.val = id=>{const el=document.getElementById(id);return el?String(el.value).trim():""};
 App.checked = id=>{const el=document.getElementById(id);return !!(el&&el.checked)};
@@ -264,7 +264,7 @@ App.periodStats = function(from,to,pointId){
 };
 
 /* ---------- CSV ---------- */
-App.toCSV = rows=>"﻿"+rows.map(r=>r.map(v=>{let s=String(v===null?"":v);if(typeof v==="string"&&/^[\s\u0000-\u001f]*[=+@-]/u.test(s))s="'"+s;return /[;"\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(";")).join("\r\n");
+App.toCSV = rows=>"﻿"+rows.map(r=>r.map(v=>{let s=String(v==null?"":v);if(typeof v==="string"&&/^[\s\u0000-\u001f]*[=+@-]/u.test(s))s="'"+s;return /[;"\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(";")).join("\r\n");
 App.parseCSV = function(text){
   text=String(text).replace(/^﻿/,"");
   const first=text.split(/\r?\n/)[0]||"";
