@@ -17,16 +17,16 @@ App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return fal
 App.codeLbl=p=>App.isPhone(p)?"IMEI":"S/N";
 App.codeName=p=>App.isPhone(p)?"IMEI":"серийный номер";
 App.unitsOf=(pid,{wh="",status="in_stock"}={})=>S.units.filter(u=>u.productId===pid&&(status!=="in_stock"||!App.localPos?.held(u.id))&&(!status||u.status===status)&&(!wh||u.whId===wh));
-App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!==null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
+App.unitPrice=(u,p)=>u&&u.price!==""&&u.price!=null?num(u.price):num((p||App.byId("products",u.productId)||{}).price);
 App.luhn=s=>{if(!/^\d{15}$/.test(s))return false;let sum=0;for(let i=0;i<15;i++){let d=+s[14-i];if(i%2){d*=2;if(d>9)d-=9}sum+=d}return sum%10===0};
 App.luhnOk=v=>App.luhn(String(v||""));
 /* ёмкость АКБ: пусто или целое 0–100 */
-App.battOk=v=>{const s=String(v===null?"":v).trim();return !s||(/^\d{1,3}$/.test(s)&&+s<=100)};
+App.battOk=v=>{const s=String(v==null?"":v).trim();return !s||(/^\d{1,3}$/.test(s)&&+s<=100)};
 /* код со сканера → поле: 15 цифр — IMEI, иначе серийный номер */
 App.parseCode=(raw,phone=true)=>{const s=String(raw||"").trim().replace(/\s+/g,"");if(!s)return null;
   if(!phone)return {serial_no:s.toUpperCase(),warn:""};
   return /^\d{15}$/.test(s)?{imei:s,warn:App.luhn(s)?"":"IMEI не проходит проверку контрольной цифры — проверьте"}:{serial_no:s.toUpperCase(),warn:/^\d{14,16}$/.test(s)?"Похоже на IMEI, но не 15 цифр":""}};
-App.unitLabel=u=>{const p=App.byId("products",u.productId);return [App.unitCode(u),u.condition&&p&&u.condition!==p.condition?u.condition:"",u.batteryHealth!==null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":""].filter(Boolean).join(" · ")};
+App.unitLabel=u=>{const p=App.byId("products",u.productId);return [App.unitCode(u),u.condition&&p&&u.condition!==p.condition?u.condition:"",u.batteryHealth!=null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":""].filter(Boolean).join(" · ")};
 App.unitSt=u=>{const s=App.UNIT_ST[u.status]||[u.status,""];return `<span class="pill ${s[1]}">${s[0]}${u.status==="in_stock"&&u.whId?" · "+esc(App.whName(u.whId)):""}</span>`};
 
 /* карточка экземпляра */
@@ -40,7 +40,7 @@ ACT.openUnit=id=>{
       ${App.isPhone(p)||u.imei?App.fld("uImei","IMEI",App.inp("uImei",u.imei,"text","15 цифр",ed?"":"disabled"))+App.fld("uImei2","IMEI 2",App.inp("uImei2",u.imei2,"text","",ed?"":"disabled")):""}
       ${App.fld("uSn","Серийный номер",App.inp("uSn",u.serialNo,"text","",ed?"":"disabled"))}
       ${App.fld("uCond","Состояние",App.sel("uCond",App.CONDS,u.condition||p.condition,ed?"":"disabled"))}
-      ${App.fld("uBatt","Ёмкость АКБ, %",App.inp("uBatt",u.batteryHealth===null?"":u.batteryHealth,"number","",ed?"":"disabled"))}
+      ${App.fld("uBatt","Ёмкость АКБ, %",App.inp("uBatt",u.batteryHealth==null?"":u.batteryHealth,"number","",ed?"":"disabled"))}
       ${App.fld("uPrice","Цена этого экземпляра, ₽",App.inp("uPrice",u.price,"number","как у товара: "+num(p.price),pr?"":"disabled"))}
       ${cost?App.fld("uCost","Закупка",`<input id="uCost" value="${money(u.cost)}" disabled>`):""}
       ${App.fld("uKit","Комплектация",App.inp("uKit",u.kit,"text","",ed?"":"disabled"),"full")}
@@ -74,7 +74,7 @@ App.chooseUnit=function({productId,wh,exclude=[],title="Выберите экз�
   App.chooseUnit.cb=onPick;
   App.openModal(App.head(esc(title))+`<p class="muted" style="margin-top:-4px">${esc(p.name)} · ${list.length} шт. на складе «${esc(App.whName(wh))}»</p>
     ${list.length>2?`<div class="unitq">${App.inp("unitQ","","search","Последние цифры IMEI / S/N",'inputmode="numeric" autocomplete="off" aria-label="Поиск экземпляра"')}${App.scan?'<button type="button" class="btn" data-act="unitScan">Скан</button>':""}</div>`:""}
-    <div class="list-mini" id="unitList">${list.map(u=>`<button data-act="unitChosen" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc([u.condition,u.batteryHealth!==null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":"",(u.attrs||{}).repair==="Был"?"был ремонт":(u.attrs||{}).repair==="Не было"?"без ремонта":"",u.kit].filter(Boolean).join(" · "))}</small></span><b>${money(App.unitPrice(u,p))}</b></button>`).join("")}</div>`);
+    <div class="list-mini" id="unitList">${list.map(u=>`<button data-act="unitChosen" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc([u.condition,u.batteryHealth!=null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":"",(u.attrs||{}).repair==="Был"?"был ремонт":(u.attrs||{}).repair==="Не было"?"без ремонта":"",u.kit].filter(Boolean).join(" · "))}</small></span><b>${money(App.unitPrice(u,p))}</b></button>`).join("")}</div>`);
 };
 App.unitFilter=()=>{const q=(App.val("unitQ")||"").replace(/\s/g,"").toLowerCase();const rows=[...document.querySelectorAll("#unitList [data-act=unitChosen]")];
   rows.forEach(b=>{b.hidden=!!q&&!b.textContent.replace(/\s/g,"").toLowerCase().includes(q)});
@@ -258,7 +258,7 @@ App.readUsed=function(p){
 App.usedWarn=a=>a&&a.icloud==="Привязан"?"Устройство привязано к iCloud — продавать нельзя, пока владелец не отвяжет":"";
 /* короткая сводка плашками */
 App.usedChips=(a,batt)=>{a=a||{};const out=[];
-  if(batt!==null&&batt!=="")out.push(["АКБ "+batt+"%",num(batt)>=85?"ok":num(batt)>=80?"":"warn"]);
+  if(batt!=null&&batt!=="")out.push(["АКБ "+batt+"%",num(batt)>=85?"ok":num(batt)>=80?"":"warn"]);
   if(a.repair)out.push([a.repair==="Был"?"Ремонт: "+((a.repairParts||[]).join(", ")||"был"):"Без ремонта",a.repair==="Был"?"warn":"ok"]);
   if(a.parts==="Неоригинальные")out.push(["Неориг. детали","warn"]);
   if((a.kitList||[]).length)out.push([(a.kitList.includes("Коробка")?"С коробкой":"Без коробки")+(a.kitList.length>1?" +"+(a.kitList.length-(a.kitList.includes("Коробка")?1:0)):""),""]);
