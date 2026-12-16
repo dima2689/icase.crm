@@ -292,6 +292,7 @@ create table sales (
   channel sale_channel not null default 'store',
   subtotal numeric(12,2) not null, discount numeric(12,2) not null default 0,
   tradein_device text, tradein_imei text, tradein_amount numeric(12,2) not null default 0,
+  imei text,  -- legacy alias for trade-in IMEI; prefer tradein_imei
   total numeric(12,2) not null,
   status text not null default 'done' check (status in ('done','partial','returned')),
   fiscal_receipt_id text, woo_order_id bigint unique,
