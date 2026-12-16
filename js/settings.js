@@ -104,6 +104,7 @@ function points(){
   <div class="tbl-wrap"><table><thead><tr><th>Склад</th><th>Точка</th><th>Тип</th></tr></thead><tbody>
   ${archived.map(w=>`<tr class="rowlink" data-act="whForm" data-id="${esc(w.id)}"><td><b>${esc(w.name)}</b></td><td>${w.pointId?esc(App.pointName(w.pointId)):'<span class="muted">общий</span>'}</td><td>${esc(w.kind)}</td></tr>`).join("")}
   </tbody></table></div></section>`:""}`;
+}
 ACT.companySave=(_,btn)=>run(btn,async()=>{
   const company=App.val("ptCompany").trim(),point=App.val("ptName").trim(),error=$("#setupError");
   if(!company||!point){
