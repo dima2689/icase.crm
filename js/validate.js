@@ -71,6 +71,7 @@ const R=App.FORM_RULES={
   returnOk:{rAmount:"money"},
   saveProduct:{pName:"req",pSerial:"imeiSn",pCost:"money",pPrice:"money",pQty:"int",pWarr:"int",pMin:"int",pBatt:"batt"},
   quickPriceSave:{qpPrice:"req money",qpCost:"money"},
+  bulkEditApply:{bkPriceVal:"req signed",bkCostVal:"req money",bkMinVal:"req int",bkWarrVal:"req int"},
   saveUnit:{uImei:"imei",uImei2:"imei",uSn:"imeiSn",uBatt:"batt",uPrice:"money"},
   poSave:{poSup:"req",poDate:"date"},
   bonusAdj:{baAmt:"req nonzero",baNote:"req"},
@@ -104,6 +105,7 @@ function setErr(el,msg){const h=holder(el);let m=h.querySelector(":scope > .ferr
   m.textContent=msg}
 function visible(el){return !!(el&&el.offsetParent)&&!el.disabled}
 function check(el,spec){
+  if(el.validity?.badInput)return el.type==="date"?"Проверьте дату":"Введите число";
   const v=el.type==="checkbox"?(el.checked?"1":""):String(el.value||"").trim();
   const parts=spec.split(/\s+/),req=parts.includes("req");
   if(!v)return req?(el.tagName==="SELECT"?"Выберите значение":"Заполните поле"):"";

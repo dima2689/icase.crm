@@ -594,11 +594,11 @@ function roundRetailPrice(val,mode){
   return mode==="1"?Math.round(n):App.kopeks(n)/100;
 }
 
-function calcBulkRowPrice(p,cfg){
+function calcBulkRowPrice(p,cfg,cost=num(p.cost)){
   const mode=cfg.priceMode||"keep";
   if(mode==="keep")return {changed:false,price:num(p.price),note:""};
   const v=num(cfg.priceVal);
-  const cur=num(p.price),cost=num(p.cost);
+  const cur=num(p.price);
   const sup=App.offersFor?App.offersFor(p).find(o=>num(o.price)>0):null;
   const mkt=App.matchMarketForProduct?App.matchMarketForProduct(p,{newOnly:false}):null;
   const iph=App.availableMarketOffer(mkt?.iphoriya),bestMkt=App.availableMarketOffer(mkt?.bestMarket);
@@ -678,14 +678,6 @@ function buildBulkPlan(products,cfg){
   for(const p of products){
     const patch={};
     let nextPrice=num(p.price),priceInfo={changed:false,price:nextPrice,note:""};
-    if(canPrice&&cfg.priceMode!=="keep"){
-      priceInfo=calcBulkRowPrice(p,cfg);
-      if(priceInfo.changed){
-        patch.price=priceInfo.price;
-        nextPrice=priceInfo.price;
-        if(num(p.oldPrice)>0&&num(p.oldPrice)<=nextPrice)patch.old_price=null;
-      }
-    }
     let nextCost=num(p.cost);
     if(canCost&&cfg.costMode!=="keep"){
       if(cfg.costMode==="set"&&cfg.costVal!==""&&num(cfg.costVal)>=0){
@@ -696,6 +688,14 @@ function buildBulkPlan(products,cfg){
         if(sup&&App.kopeks(sup.price)/100!==App.kopeks(nextCost)/100){
           patch.cost=App.kopeks(sup.price)/100;nextCost=patch.cost;
         }
+      }
+    }
+    if(canPrice&&cfg.priceMode!=="keep"){
+      priceInfo=calcBulkRowPrice(p,cfg,nextCost);
+      if(priceInfo.changed){
+        patch.price=priceInfo.price;
+        nextPrice=priceInfo.price;
+        if(num(p.oldPrice)>0&&num(p.oldPrice)<=nextPrice)patch.old_price=null;
       }
     }
     if(canStock){
@@ -776,7 +776,7 @@ ACT.bulkEditDlg=(preset,btn)=>{
             ],"keep"))}
             <div class="fld" id="bkCostValWrap" hidden>
               <label for="bkCostVal">Новая закупка, ₽</label>
-              <input id="bkCostVal" type="number" min="0" step="1" placeholder="0">
+              <input id="bkCostVal" type="number" min="0" step="0.01" placeholder="0">
             </div>
           `:""}
         </div>
@@ -820,6 +820,7 @@ ACT.bulkEditDlg=(preset,btn)=>{
 
   const syncVisibilityAndPreview=()=>{
     const root=document.getElementById("bulkEditRoot");if(!root)return;
+    if($("#bulkApplyBtn").disabled)return;
     const cfg=readBulkConfig();
     const pvWrap=document.getElementById("bkPriceValWrap"),pvLbl=document.getElementById("bkPriceValLbl");
     if(pvWrap){
@@ -852,7 +853,8 @@ ACT.bulkEditDlg=(preset,btn)=>{
     const clamped=plan.filter(r=>r.priceInfo?.clamped);
     const box=document.getElementById("bulkPreviewBox");
     const applyBtn=document.getElementById("bulkApplyBtn");
-    if(applyBtn)applyBtn.textContent=changed.length?`Применить к ${changed.length} тов.`:"Применить изменения";
+    applyBtn.previewRows=changed.map(({p,patch})=>({id:p.id,before_price:p.price,before_old:p.oldPrice??null,before_cost:p.cost,patch}));
+    applyBtn.textContent=changed.length?`Применить к ${changed.length} тов.`:"Применить изменения";
     if(!box)return;
     const mktLoading=App.marketCatalog?.loading&&(cfg.priceMode.startsWith("iphoriya")||cfg.priceMode==="market_delta");
     const sample=plan.slice(0,12);
@@ -914,39 +916,23 @@ ACT.bulkEditApply=async(_,btn)=>{
     document.getElementById("bkPriceVal")?.focus();
     return;
   }
-  const products=ids.map(id=>App.byId("products",id)).filter(Boolean);
-  const plan=buildBulkPlan(products,cfg).filter(r=>r.changed);
+  const plan=btn.previewRows||[];
+  if(plan.some(row=>!App.ui.tagPick.has(row.id)||!App.byId("products",row.id))){
+    errEl.textContent="Выбор изменился. Откройте массовое редактирование заново";errEl.hidden=false;return;
+  }
   if(!plan.length){
     if(errEl){errEl.textContent="Нет изменений для применения — выберите параметры или проверьте условия";errEl.hidden=false;}
     return;
   }
-  btn.disabled=true;
-  const origText=btn.textContent;
-  btn.textContent="Сохраняем…";
   try{
-    // Проверяем, одинаковый ли patch у всех строк (тогда обновляем одним запросом updateMany)
-    const firstJson=JSON.stringify(plan[0].patch);
-    const samePatch=plan.length>1&&plan.every(r=>JSON.stringify(r.patch)===firstJson);
-    if(samePatch&&App.api.updateMany){
-      await App.api.updateMany("products",plan.map(r=>r.p.id),plan[0].patch);
-    }else{
-      const updFn=App.api.updateSilent||App.api.update;
-      for(let i=0;i<plan.length;i+=8){
-        const chunk=plan.slice(i,i+8);
-        await Promise.all(chunk.map(r=>updFn("products",r.p.id,r.patch)));
-      }
-    }
-    await App.api.audit("Массовое изменение товаров",`Обновлено: ${plan.length} шт.`,cfg.priceMode!=="keep"?`Режим цены: ${cfg.priceMode}`:"Обновление параметров");
-    await App.reload(["products"]);
-    App.ui.tagPick.clear();
-    App.ui._bulkPreviewUpdate=null;
-    App.closeModal();
-    App.render();
-    App.toast(`Обновлено товаров: ${plan.length}`);
+    await App.saveModal(btn,async()=>{
+      const saved=await App.api.rpc("edit_products_batch",{p_rows:plan},["products","audit_log"]);
+      if(saved!==plan.length)throw new Error("Проверьте результат изменения товаров на складе");
+    },["products"],`Обновлено товаров: ${plan.length}`,()=>{
+      App.ui.tagPick.clear();App.ui._bulkPreviewUpdate=null;
+    });
   }catch(e){
-    btn.disabled=false;
-    btn.textContent=origText;
-    App.toast(e.message);
+    errEl.textContent=e.message;errEl.hidden=false;btn.focus();
   }
 };
 
@@ -1836,7 +1822,7 @@ ACT.delProduct=async(id,el)=>{
   const p=App.byId("products",id),hasMoves=S.movements.some(m=>m.productId===id)||App.qtyTotal(p)>0;
   try{
     if(!hasMoves){if(!App.confirm2(el,"Удалить навсегда? Нажмите ещё раз"))return;
-      try{await App.api.remove("products",id)}catch(e){if(/подтвержден/i.test(e.message||""))throw e;await App.api.update("products",id,{is_archived:true});App.closeModal();return App.toast("У товара есть история, он отправлен в архив")}
+      try{await App.api.remove("products",id)}catch(e){if(e.code!=="23503")throw e;await App.api.update("products",id,{is_archived:true});App.closeModal();return App.toast("У товара есть история, он отправлен в архив")}
       App.closeModal();return App.toast("Товар удалён")}
     if(!p.archived&&App.qtyTotal(p)>0)return App.toast("В архив можно отправить только товар с нулевым остатком. Сначала спишите или переместите");
     await App.api.update("products",id,{is_archived:!p.archived});App.closeModal();App.toast(p.archived?"Товар возвращён":"Товар в архиве");

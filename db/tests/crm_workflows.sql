@@ -9,7 +9,7 @@ declare
   pt uuid; wh uuid; sw uuid; other_sw uuid; cid uuid; prod uuid; sup uuid; acct uuid; doc uuid;
   rp uuid; po uuid; web uuid; op uuid; dbt uuid; pz uuid; tid uuid; alt uuid;
   pay_request uuid:=gen_random_uuid(); model uuid; svc uuid; req uuid;
-  serial_id uuid; item jsonb; base jsonb; payload jsonb; bad numeric; sale uuid;
+  serial_id uuid; item jsonb; base jsonb; payload jsonb; bad numeric; sale uuid; batch_prod uuid; plan uuid;
 begin
   insert into points(name) values ('CRM QA') returning id into pt;
   insert into warehouses(name,point_id) values ('CRM QA',pt) returning id into wh;
@@ -37,6 +37,24 @@ begin
   update tasks set status='done' where id=tid;
   insert into suppliers(name) values ('CRM QA') returning id into sup;
   insert into products(name,price,cost) values ('Кабель',100.25,40.25) returning id into prod;
+  insert into products(name,price,cost) values ('Тест наценки',200,80) returning id into batch_prod;
+  payload:=jsonb_build_array(
+    jsonb_build_object('id',prod,'before_price',100.25,'before_cost',40.25,'patch','{"price":110.28}'::jsonb),
+    jsonb_build_object('id',batch_prod,'before_price',200,'before_cost',80,'patch','{"cost":-1}'::jsonb));
+  begin
+    perform edit_products_batch(payload);
+    raise exception 'Invalid batch accepted';
+  exception when check_violation then null; end;
+  assert (select price=100.25 from products where id=prod), 'Partial price changes';
+  payload:=jsonb_set(payload,'{1,patch}','{"price":220,"cost":90.35,"warranty_months":12}'::jsonb);
+  assert edit_products_batch(payload)=2;
+  assert (select price=220 and warranty_months=12 from products where id=batch_prod);
+  assert (select cost=90.35 from costs_products() where id=batch_prod);
+  begin
+    perform edit_products_batch(payload);
+    raise exception 'Stale price preview accepted';
+  exception when check_violation then null; end;
+  update products set price=100.25 where id=prod;
   insert into stock_docs(num,type,wh_to) values('QA-72','in',wh) returning id into doc;
   insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,10,40.25);
   perform post_doc(doc);
@@ -45,6 +63,27 @@ begin
   assert coalesce((select qty from stock where product_id=prod and warehouse_id=wh),0)=0;
   insert into stock_docs(num,type,wh_to) values('QA-73','in',wh) returning id into doc;  insert into stock_doc_lines(doc_id,product_id,qty,cost) values(doc,prod,10,40.25);  perform post_doc(doc);
   insert into fin_accounts(name,kind) values('QA','bank') returning id into acct;
+  insert into fin_plans(name,amount,next_date) values('Аренда',100.25,'2026-01-31') returning id into plan;
+  payload:=jsonb_build_object('plan_id',plan,'plan_date','2026-01-31','kind','out','account_id',acct,'amount',100.25);
+  payload:=payload||jsonb_build_object('request_id',gen_random_uuid());
+  op:=fin_op_create_payee(payload);
+  assert fin_op_create_payee(payload)=op, 'Retry after lost response failed';
+  begin
+    perform fin_op_create_payee(payload||'{"amount":120}'::jsonb);
+    raise exception 'Reused payment request with different payload';
+  exception when check_violation then null; end;
+  payload:=payload-'request_id';
+  assert (select next_date='2026-02-28' from fin_plans where id=plan);
+  begin
+    perform fin_op_create_payee(payload);
+    raise exception 'Duplicate plan payment';
+  exception when check_violation then null; end;
+  update fin_plans set is_active=false where id=plan;
+  begin
+    perform fin_op_create_payee(payload-'plan_date');
+    raise exception 'Inactive plan charged';
+  exception when check_violation then null; end;
+  assert (select count(*)=1 from fin_ops where plan_id=plan);
   dbt:=debt_create(jsonb_build_object('customer_id',cid,'direction','in','amount',100.25,'counterparty','Клиент'));
   op:=fin_op_create(jsonb_build_object('account_id',acct,'amount',100.25,'kind','in','debt_id',dbt));
   assert (select status='closed' from debts where id=dbt);

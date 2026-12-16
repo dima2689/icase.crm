@@ -68,6 +68,7 @@ function err(e,ctx){
   if(/duplicate key.*customers_phone/i.test(m))return new Error("Клиент с таким телефоном уже есть");
   if(/duplicate key.*(sku|barcode|serial)/i.test(m))return new Error("Товар с таким артикулом, штрихкодом или IMEI уже есть");
   if(/duplicate key.*one_open_shift/i.test(m))return new Error("На этой точке уже открыта смена");
+  if(e?.code==="23503")return Object.assign(new Error("Проверьте связанные записи: операция нарушает связь между документами"),{code:e.code});
   if(/Failed to fetch|NetworkError|network|load failed|timed? ?out/i.test(m))return Object.assign(new Error("Нет связи с базой. Проверьте интернет"),{transport:true});
   if(/numeric field overflow|out of range/i.test(m))return new Error("Слишком большое число");
   if(/battery_health_check/i.test(m))return new Error("Ёмкость АКБ — число от 0 до 100 %");
@@ -822,12 +823,24 @@ App.api = {
   insertMany:async(table,rows)=>{if(!rows.length)return[];const d=await q(sb.from(table).insert(rows.map(snake)).select(sel(table)),table);App.refresh(table);return d},
   update:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");App.refresh(table);return d[0]},
   updateSilent:async(table,id,patch,key="id")=>{const d=await q(sb.from(table).update(snake(patch)).eq(key,id).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или запись не найдена");return d[0]},
-  updateMany:async(table,ids,patch,key="id")=>{if(!ids.length)return[];const d=await q(sb.from(table).update(snake(patch)).in(key,ids).select(SECURED.includes(table)?"id":"*"),table);if(!d.length)throw new Error("Нет прав на изменение или записи не найдены");App.refresh(table);return d},
+  updateMany:async(table,ids,patch,key="id")=>{
+    if(!ids.length)return[];
+    const {data,error,count}=await sb.from(table).update(snake(patch),{count:"exact"}).in(key,ids).select(SECURED.includes(table)?"id":"*");
+    if(error)throw err(error,table);
+    App.refresh(table);
+    const expected=new Set(ids).size,changed=count??data.length;
+    if(changed!==expected)throw new Error(`Изменено ${changed} из ${expected}. Проверьте права и список товаров`);
+    return data;
+  },
   /* черновики приёмки (видны и там, где раздел «Склад» не загружается) */
   rcvDrafts:async()=>{const ds=(await q(sb.from("stock_docs").select("*,stock_doc_lines("+sel("stock_doc_lines")+"),stock_doc_photos(id,path,created_at)").eq("type","in").eq("status","draft").order("created_at",{ascending:false}).limit(30),"stock_docs")).map(M.docs);
     const ids=ds.flatMap(d=>d.lines.map(l=>l.id));if(secured()&&ids.length&&App.can("cost")){const m=new Map((await q(sb.rpc("costs_doc_lines").in("id",ids),"costs_doc_lines")).map(r=>[r.id,num(r.cost)]));ds.forEach(d=>d.lines.forEach(l=>{if(m.has(l.id))l.cost=m.get(l.id)}))}
     return ds},
-  remove:async(table,id,key="id")=>{await q(sb.from(table).delete().eq(key,id),table);App.refresh(table)},
+  remove:async(table,id,key="id")=>{
+    const rows=await q(sb.from(table).delete().eq(key,id).select(key),table);
+    App.refresh(table);
+    if(!rows.length)throw new Error("Запись уже удалена или нет права на удаление");
+  },
   invoke:async(fn,body)=>{const {data,error}=await sb.functions.invoke(fn,{body:body||{}});if(error){let m=error.message;const st=error.context&&error.context.status;try{const t=await error.context.text();if(t){try{const j=JSON.parse(t);m=j.error||j.message||j.msg||(j.code?j.code+": "+m:m)}catch(e){m=t.slice(0,160)}}}catch(e){}if(st&&!String(m).includes(String(st)))m+=` (HTTP ${st})`;throw new Error(m)}return data},
   rpc:async(fn,args,refresh=[])=>{const d=await q(sb.rpc(fn,args),fn);App.refresh(...refresh);return d},
   audit:async(action,ref,details)=>{try{await sb.from("audit_log").insert({staff_id:App.me.id,action,ref:ref||"",details:details||""});App.refresh("audit_log")}catch(e){}},

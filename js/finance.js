@@ -24,21 +24,21 @@ App.finBalance=a=>{
   if(a.kind==="drawer"){
     const sh=S.shifts.filter(s=>s.pointId===a.pointId).sort((x,y)=>String(y.openedAt).localeCompare(x.openedAt));
     const open=sh.find(s=>s.status==="open");
-    if(open)return num(open.openCash)+S.cashops.filter(c=>c.shiftId===open.id&&c.method==="cash").reduce((s,c)=>s+num(c.amount),0);
+    if(open)return S.cashops.filter(c=>c.shiftId===open.id&&c.method==="cash").reduce((s,c)=>s+App.kopeks(c.amount),App.kopeks(open.openCash))/100;
     const last=sh.find(s=>s.status==="closed");return last?num(last.countedCash):0;
   }
-  let b=num(a.opening);
+  let b=App.kopeks(a.opening);
   for(const o of S.finops){if(!live(o))continue;
-    if(o.accountId===a.id)b+=o.kind==="in"?num(o.amount):-num(o.amount);
-    if(o.kind==="transfer"&&o.toAccountId===a.id)b+=num(o.amount)}
-  if(a.noncash){const t0=a.createdAt||"";b+=S.cashops.filter(c=>NONCASH.includes(c.method)&&String(c.at)>=t0).reduce((s,c)=>s+num(c.amount),0)}
-  return b;
+    if(o.accountId===a.id)b+=o.kind==="in"?App.kopeks(o.amount):-App.kopeks(o.amount);
+    if(o.kind==="transfer"&&o.toAccountId===a.id)b+=App.kopeks(o.amount)}
+  if(a.noncash){const t0=a.createdAt||"";b+=S.cashops.filter(c=>NONCASH.includes(c.method)&&String(c.at)>=t0).reduce((s,c)=>s+App.kopeks(c.amount),0)}
+  return b/100;
 };
 App.debtPaid=d=>S.finops.filter(o=>live(o)&&o.debtId===d.id).reduce((s,o)=>s+App.kopeks(o.amount),0)/100;
 App.debtLeft=d=>Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
 const overdue=d=>d.status==="open"&&d.dueDate&&d.dueDate<today();
 const openDebts=dir=>S.debts.filter(d=>d.direction===dir&&d.status==="open");
-const sumLeft=list=>list.reduce((s,d)=>s+App.debtLeft(d),0);
+const sumLeft=list=>list.reduce((s,d)=>s+App.kopeks(App.debtLeft(d)),0)/100;
 /* прибыль за период: продажи и ремонт из учёта + расходы по статьям */
 App.finPnl=function(from,to){
   const st=App.periodStats(from,to,null);
@@ -135,10 +135,11 @@ function ops(){
 /* --- форма операции --- */
 ACT.finOp=async(kind,_,pre)=>{
   if(!App.can("finance"))return App.toast("Деньги записывает владелец или управляющий");
-  if(!S.finaccounts.length)return App.toast("Сначала создайте счета и статьи в разделе «Финансы»");
+  if(!accs().length)return App.toast("Сначала создайте или включите счёт в разделе «Финансы»");
   pre=pre||{};const k=["in","out","transfer"].includes(kind)?kind:"out";
   const list=accs(),pt=App.point(),drawer=list.find(a=>a.kind==="drawer"&&pt&&a.pointId===pt.id)||list.find(a=>a.kind==="drawer");
   const d0=pre.debt,drawerFirst=k==="transfer"||(d0&&d0.direction==="in"&&d0.kind==="customer");
+  if(pre.account&&!list.some(a=>a.id===pre.account.id))return App.toast("Счёт отключён. Выберите действующий счёт в настройках платежа");
   const def=pre.account||(drawerFirst?drawer:list.find(a=>a.kind!=="drawer"))||list[0]||{};
   const toDef=pre.to||(list.find(a=>a.id!==def.id&&a.kind!=="drawer")||list.find(a=>a.id!==def.id)||{});
   const cats=S.fincats.filter(c=>c.active&&c.kind===(k==="in"?"in":"out")).sort((a,b)=>a.sort-b.sort);
@@ -159,21 +160,21 @@ ACT.finOp=async(kind,_,pre)=>{
     </div>
     <p class="muted" id="foHint">${hintFor(def,k)}</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="finOpSave">${k==="in"?"Записать приход":k==="out"?"Записать расход":"Перевести"}</button></div>`);
-  App.ui.finOpCtx={kind:k,debtId:d?d.id:null,planId:pre.plan?pre.plan.id:null,payee:pre.payee||null};
+  App.ui.finOpCtx={requestId:App.uuid(),kind:k,debtId:d?d.id:null,planId:pre.plan?pre.plan.id:null,planDate:pre.plan?.nextDate,payee:pre.payee||null};
   const a=$("#foAcc");if(a)a.addEventListener("change",()=>{$("#foHint").textContent=hintFor(acc(a.value),k);const x=acc(a.value),fp=$("#foPoint");if(fp&&x.kind==="drawer")fp.value=x.pointId});
   const fc=$("#foCat"),chw=$("#foChW"),tg=()=>{if(chw)chw.hidden=!(fc&&/реклам/i.test((cat(fc.value)||{}).name||""))};if(fc)fc.addEventListener("change",tg);tg();
 };
 const hintFor=(a,k)=>a&&a.kind==="drawer"?(S.shifts.some(s=>s.pointId===a.pointId&&s.status==="open")?(k==="in"?"Наличные попадут в кассу точки — будут видны в X-отчёте смены.":"Наличные будут изъяты из кассы точки — будут видны в X-отчёте смены."):"Смена на этой точке закрыта: чтобы двигать наличные в кассе, откройте смену."):"";
-ACT.finOpSave=(_,btn)=>run(btn,async()=>{
+ACT.finOpSave=(_,btn)=>App.saveModal(btn,async()=>{
   const c=App.ui.finOpCtx||{},V=App.val;const amt=num(V("foAmt"));if(!(amt>0))throw new Error("Укажите сумму");
   if(!V("foAcc"))throw new Error("Выберите счёт");
   if(c.kind==="transfer"){if(!V("foTo"))throw new Error("Выберите, куда перевести");if(V("foAcc")===V("foTo"))throw new Error("Выберите разные счета для перевода")}
-  const p={kind:c.kind,account_id:V("foAcc"),amount:amt,op_date:V("foDate")||today(),note:V("foNote")||null,debt_id:c.debtId,plan_id:c.planId};
-  if(c.kind==="transfer")p.to_account_id=V("foTo");else{p.category_id=V("foCat")||null;p.counterparty=V("foCp")||null;p.point_id=V("foPoint")||null;p.channel=V("foCh")||null}
+  const p={request_id:c.requestId,kind:c.kind,account_id:V("foAcc"),amount:amt,op_date:V("foDate")||today(),note:V("foNote")||null,debt_id:c.debtId,plan_id:c.planId};
+  if(c.planId)p.plan_date=c.planDate;
+  if(c.kind==="transfer")p.to_account_id=V("foTo");else{p.category_id=V("foCat")||null;p.counterparty=V("foCp")||null;p.point_id=V("foPoint")||null;p.channel=$("#foChW")?.hidden?null:V("foCh")||null}
   if(c.payee&&c.kind==="out")p.payee_staff=c.payee;
   await App.api.rpc("fin_op_create_payee",{p},["fin_ops","debts","fin_plans","cash_ops"]);
-  await App.reload(RELOAD);App.closeModal();App.render();App.toast(c.kind==="in"?"Приход записан":c.kind==="out"?"Расход записан":"Перевод выполнен");
-});
+},RELOAD,({in:"Приход записан",out:"Расход записан",transfer:"Перевод выполнен"})[App.ui.finOpCtx.kind]).catch(e=>App.toast(e.message));
 ACT.finOpOpen=id=>{
   const o=S.finops.find(x=>x.id===id);if(!o)return;const c=cat(o.catId),d=o.debtId?S.debts.find(x=>x.id===o.debtId):null,pl=o.planId?S.finplans.find(x=>x.id===o.planId):null;
   App.openModal(App.head(`${{in:"Приход",out:"Расход",transfer:"Перевод"}[o.kind]} ${esc(o.num)}`,live(o)?"":'<span class="pill bad">отменена</span>')+`
@@ -269,19 +270,19 @@ ACT.debtCreate=(dir,btn)=>run(btn,async()=>{const V=App.val,cp=V("dnCp").trim(),
   await App.reload(["debts"]);App.closeModal();App.ui.finTab="debts";App.ui.debtDir=dir;App.ui.debtSt="open";App.render();App.toast("Долг записан")});
 
 /* --- регулярные платежи --- */
-function planRow(p){const due=p.nextDate<=today();
+function planRow(p){const due=p.active&&p.nextDate<=today();
   return `<div class="frow static"><span class="fic op ${p.kind}">${p.kind==="in"?"+":"−"}</span>
     <span class="cnm"><b>${esc(p.name)}</b><small><span class="${due?"badc":""}">${due?"пора платить · ":""}${dshort(p.nextDate)}</span> · ${PERIOD[p.period]}${p.accountId?" · "+esc(acc(p.accountId).name):""}</small></span>
-    <span class="frow-acts"><span class="csum num">${money(p.amount)}</span><button class="btn sm ${due?"pri":""}" data-act="planPay" data-id="${p.id}">${p.kind==="in"?"Получено":"Оплатить"}</button><button class="btn sm ghost" data-act="finPlan" data-id="${p.id}" aria-label="Изменить">${App.ico("pencil","sm")}</button></span></div>`}
+    <span class="frow-acts"><span class="csum num">${money(p.amount)}</span>${p.active?`<button class="btn sm ${due?"pri":""}" data-act="planPay" data-id="${p.id}">${p.kind==="in"?"Получено":"Оплатить"}</button>`:""}<button class="btn sm ghost" data-act="finPlan" data-id="${p.id}" aria-label="Изменить: ${esc(p.name)}">${App.ico("pencil","sm")}</button></span></div>`}
 function plans(){
   const act=S.finplans.filter(p=>p.active).sort((a,b)=>a.nextDate.localeCompare(b.nextDate)),off=S.finplans.filter(p=>!p.active);
-  const month=act.filter(p=>p.kind==="out").reduce((s,p)=>{const c=App.kopeks(p.amount);return s+({week:Math.round(c*433/100),month:c,quarter:Math.round(c/3),year:Math.round(c/12),once:0})[p.period]??0},0)/100;
+  const month=act.filter(p=>p.kind==="out").reduce((s,p)=>{const c=App.kopeks(p.amount);return s+(({week:Math.round(c*433/100),month:c,quarter:Math.round(c/3),year:Math.round(c/12),once:0})[p.period]??0)},0)/100;
   return `<div class="dhead"><div class="muted">Аренда, зарплата, связь и другие повторяющиеся платежи. Нажмите «Оплатить» — расход запишется, а дата сдвинется на следующий раз.</div><button class="btn pri" data-act="finPlan">+ Платёж</button></div>
     <div class="tiles"><div class="tile"><span>Обязательные расходы в месяц</span><b class="num">${money(month)}</b></div><div class="tile"><span>Пора платить</span><b class="num ${duePlans(0).length?"badc":""}">${duePlans(0).length}</b></div></div>
     <section class="card">${act.length?`<div class="flist">${act.map(planRow).join("")}</div>`:`<div class="empty">Регулярных платежей нет</div>`}</section>
     ${off.length?`<section class="card"><div class="card-h"><h2>Выключенные</h2></div><div class="flist">${off.map(planRow).join("")}</div></section>`:""}`;
 }
-ACT.planPay=id=>{const p=S.finplans.find(x=>x.id===id);if(!p)return;ACT.finOp(p.kind,null,{plan:p,account:p.accountId?acc(p.accountId):null,cat:p.catId})};
+ACT.planPay=id=>{const p=S.finplans.find(x=>x.id===id);if(!p?.active)return App.toast("Платёж отключён или удалён");return ACT.finOp(p.kind,null,{plan:p,account:p.accountId?acc(p.accountId):null,cat:p.catId})};
 ACT.finPlan=id=>{
   const p=S.finplans.find(x=>x.id===id)||{kind:"out",period:"month",nextDate:today(),active:true,amount:""};
   App.openModal(App.head(p.id?"Регулярный платёж":"Новый регулярный платёж")+`<div class="form">

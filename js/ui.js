@@ -327,6 +327,26 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
   const inView=firstField&&firstField.getBoundingClientRect().bottom<=Math.min(visibleEnd,m.getBoundingClientRect().bottom);
   (inView?firstField:stops[0]||m).focus({preventScroll:true});
 };
+// Once a write succeeds, a failed refresh must not invite a second submission.
+App.saveModal=async(btn,write,cols,message,onSaved)=>{
+  const modal=$("#modal");
+  if(!modal.contains(btn)||btn.disabled||modal.hasAttribute("aria-busy"))return;
+  const text=btn.textContent;
+  btn.disabled=true;btn.textContent="Сохраняем…";
+  modal.inert=true;modal.setAttribute("aria-busy","true");
+  let refreshed=false;
+  try{
+    await write();
+    try{refreshed=await App.reload(cols,{render:false})!==false}
+    catch(e){console.warn("Не удалось обновить данные после записи",e)}
+  }finally{
+    modal.inert=false;modal.removeAttribute("aria-busy");
+    btn.disabled=false;btn.textContent=text;
+  }
+  onSaved?.();
+  if(modal.contains(btn))App.closeModal();
+  App.render();App.toast(message+(refreshed?"":". Данные не обновились. Обновите страницу"));
+};
 App.closeModal = ()=>{
   if($("#modal").hasAttribute("aria-busy"))return;
   const scrim=$("#scrim"),wasOpen=!scrim.hidden;
