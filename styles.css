@@ -128,7 +128,7 @@ input:disabled,select:disabled,textarea:disabled{background:#F1F5F9;color:var(--
 .tbl-wrap{overflow-x:auto;max-width:100%;min-width:0}
 table{width:100%;border-collapse:collapse}
 th{font-size:12px;color:var(--muted);font-weight:500;text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 td.n,th.n{text-align:right}
 tr.rowlink{cursor:pointer}
 tr.rowlink:hover td{background:#F5F7FA}
@@ -200,7 +200,7 @@ details.more .form{margin-top:10px}
 .modal.wide{max-width:1000px}
 .m-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .m-h h2{margin-right:auto}
-.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .form .full{grid-column:1/-1}
 .fld{display:flex;flex-direction:column;gap:4px;min-width:0;position:relative}
 .fld label{font-size:12px;font-weight:500;color:var(--muted)}
@@ -1977,7 +1977,7 @@ tr.diffrow td{background-color:#f1f5f9 !important}
 .tiles .tile{padding:14px 16px;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
 .tiles .tile:hover{border-color:#cbd5e1;box-shadow:0 4px 12px rgba(15,23,42,.06);transform:translateY(-1px)}
 .tiles .tile b{font-size:24px;font-weight:700;color:#0f172a;line-height:1.2}
-.kpi-grid,.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:stretch}
+.kpi-grid,.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:stretch}
 .grid,.fin-grid,.kpi-grid,.two,.kpis{align-items:stretch !important}
 :is(.grid,.fin-grid,.kpi-grid,.two,.kpis)>.card{margin-bottom:0 !important;height:100% !important;display:flex;flex-direction:column}
 .rboard{display:grid;grid-template-columns:repeat(6,minmax(220px,1fr));gap:12px;overflow-x:auto;align-items:start;padding-bottom:6px}
@@ -5118,3 +5118,22 @@ kbd {
   cursor:pointer;
 }
 .rcv-add-dropdown button:hover{background:var(--sage-soft)}
+
+/* Компактный мобильный layout */
+@media (max-width: 768px) {
+  :root {
+    --page-gutter: 12px;
+    --section-gap: 8px;
+    --card-padding: 10px;
+  }
+  .btn { padding: 5px 10px; font-size: 13px; }
+  .btn.lg { padding: 8px 14px; font-size: 14px; }
+  input, select, textarea { padding: 5px 8px; font-size: 13px; }
+  .card { padding: 10px; }
+  .tile { padding: 8px 10px; gap: 2px; }
+  .chip { padding: 2px 8px; font-size: 12px; }
+  h2 { font-size: 15px; }
+  td { padding: 5px 6px; }
+  .kpi-grid, .kpis { gap: 6px; }
+  .seg button { padding: 2px 8px; font-size: 12px; }
+}
