@@ -279,7 +279,8 @@ ACT.whConfirmDelete=(id,btn)=>run(btn,async()=>{
       if(!btn.isConnected)return;
       ACT.whCancelDelete();
       const archive=/можно отключить/i.test(e.message)&&App.byId("warehouses",id)?.active!==false;
-      return whNotice(esc(e.message)+(archive?' <button class="btn sm" data-act="whPrepareArchive">В архив</button>':e.transport?' Удаление не подтверждено. Обновите список.':''));
+      const forceOpt=App.me.role==="owner"&&!archive?` <button class="btn sm danger ghost" data-act="whForceDelete" data-id="${esc(id)}">Принудительно удалить</button>`:"";
+      return whNotice(esc(e.message)+(archive?' <button class="btn sm" data-act="whPrepareArchive">В архив</button>':e.transport?' Удаление не подтверждено. Обновите список.':'')+forceOpt);
     }
   }
   if(!fresh)fresh=await refreshWarehouses();
@@ -290,6 +291,18 @@ ACT.whConfirmDelete=(id,btn)=>run(btn,async()=>{
   if(selected&&App.ui.view==="docs")App.selectWarehouse("","balance");
   else App.render();
   App.toast(fresh?"Склад удалён":"Склад удалён. Не удалось обновить остальные склады");
+});
+ACT.whForceDelete=(id,btn)=>run(btn,async()=>{
+  if(App.me.role!=="owner"||!App.can("settings"))return;
+  if(!App.confirm2(btn,"Удалить БЕЗВОЗВРАТНО вместе с историей движений? Нажмите ещё раз"))return;
+  await App.api.rpc("delete_warehouse_force",{p_id:id},["warehouses","movements"]);
+  S.warehouses=S.warehouses.filter(w=>w.id!==id);
+  const selected=App.ui.docWh===id;
+  clearWhSelection(id);
+  if(btn.isConnected)App.closeModal();
+  if(selected&&App.ui.view==="docs")App.selectWarehouse("","balance");
+  else App.render();
+  App.toast("Склад принудительно удалён");
 });
 
 /* ---------- шаблоны документов (реестр всех 8 форм в 3 вариантах) ---------- */

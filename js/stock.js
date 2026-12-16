@@ -1840,6 +1840,14 @@ ACT.delProduct=async(id,el)=>{
     await App.api.update("products",id,{is_archived:!p.archived});App.closeModal();App.toast(p.archived?"Товар возвращён":"Товар в архиве");
   }catch(e){App.toast(e.message)}
 };
+ACT.delProductForce=async(id,el)=>{
+  if(App.me.role!=="owner")return;
+  if(!App.confirm2(el,"Удалить БЕЗВОЗВРАТНО вместе с историей? Нажмите ещё раз"))return;
+  try{
+    await App.api.rpc("delete_product_force",{p_id:id},["products","movements"]);
+    App.closeModal();App.toast("Товар принудительно удалён");
+  }catch(e){App.toast(e.message)}
+};
 
 /* ======================= СКЛАД И СКЛАДСКИЕ ДОКУМЕНТЫ (#docs) ======================= */
 TITLES.docs="Склад";

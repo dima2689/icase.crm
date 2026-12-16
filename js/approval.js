@@ -22,7 +22,8 @@ App.apprPanel=p=>{if(!p.approval)return "";const by=esc(App.nameOf(p.approvalBy)
 App.prodDelBtn=(p,moves)=>{if(p.approval==="pending_delete")return "";
   const lbl=(moves&&moves.length)||App.qtyTotal(p)>0?(p.archived?"Вернуть из архива":"В архив"):"Удалить";
   const merge=App.isApprover()&&!p.approval?`<button class="btn" data-act="prodMergeDlg" data-id="${esc(p.id)}">Объединить…</button>`:"";
-  if(App.isApprover()||(App.can("stock")&&(p.archived||!App.apprOn("productDelete"))))return merge+`<button class="btn danger" data-act="delProduct" data-id="${esc(p.id)}">${lbl}</button>`;
+  const forceBtn=App.me.role==="owner"&&(moves&&moves.length>0)&&!App.qtyTotal(p)?`<button class="btn danger ghost" data-act="delProductForce" data-id="${esc(p.id)}" title="Удалить безвозвратно вместе с историей движений">Принудительно удалить</button>`:"";
+  if(App.isApprover()||(App.can("stock")&&(p.archived||!App.apprOn("productDelete"))))return merge+`<button class="btn danger" data-act="delProduct" data-id="${esc(p.id)}">${lbl}</button>`+forceBtn;
   if(App.can("stock"))return `<button class="btn danger" data-act="prodReqDel" data-id="${esc(p.id)}">Запросить удаление</button>`;
   return ""};
 
