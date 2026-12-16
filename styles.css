@@ -5182,3 +5182,84 @@ kbd {
 }
 .wh-delete-warning strong{display:block;margin-bottom:6px;color:#ea580c}
 .wh-delete-warning p{margin:0;font-size:13px;color:#9a3412}
+
+/* Новий інтерфейс точок та складів */
+.point-block{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+  padding:12px;
+  margin-bottom:12px;
+}
+.point-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:12px;
+  gap:12px;
+}
+.point-title{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.point-title h3{
+  margin:0;
+  font-size:16px;
+  font-weight:600;
+}
+.point-address{
+  font-size:13px;
+  color:var(--muted);
+  margin-bottom:12px;
+}
+.whs-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(280px,1fr));
+  gap:10px;
+}
+.wh-card{
+  background:#f8fafc;
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:10px;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.wh-card-primary{
+  background:#eff6ff;
+  border-color:#bfdbfe;
+}
+.wh-card-empty{
+  background:#fef2f2;
+  border-color:#fecaca;
+  opacity:0.7;
+}
+.wh-card-badge{
+  font-size:11px;
+  font-weight:600;
+  text-transform:uppercase;
+  letter-spacing:0.03em;
+  color:var(--muted);
+}
+.wh-card-primary .wh-card-badge{
+  color:#1d4ed8;
+}
+.wh-card-name{
+  font-weight:600;
+  font-size:14px;
+}
+.wh-card-stats{
+  font-size:13px;
+  color:var(--muted);
+  margin-bottom:4px;
+}
+.wh-card .btn{
+  align-self:start;
+}
+@media (max-width: 768px) {
+  .whs-grid{grid-template-columns:1fr}
+  .point-header{flex-direction:column;align-items:stretch}
+}

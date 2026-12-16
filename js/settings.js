@@ -49,20 +49,61 @@ function points(){
   const ed=App.can("settings");
   const pts=App.points(true);
   const archived=App.whs(true).filter(w=>w.active===false);
+  const testWhs=App.whs().filter(w=>w.name.match(/qa-|test|тестов/i));
+  const testWarning=testWhs.length?`<div class="banner warn"><strong>Тестовые склады</strong><p>Найдено ${testWhs.length} тестовых складов (${testWhs.map(w=>w.name).join(", ")}). ${ed?'Удалите их или переименуйте.':''}</p></div>`:"";
+  
   return `<section class="card"><div class="card-h"><h2>Торговые точки</h2>${ed?'<button class="btn pri sm" data-act="pointForm">+ Точка</button>':""}</div>
-  <div class="tbl-wrap"><table><thead><tr><th>Точка</th><th>Адрес</th><th>Склад точки</th><th>Смена</th><th>Сотрудников</th></tr></thead><tbody>
+  ${testWarning}
   ${pts.map(p=>{
     const sh=App.openShift(p.id);
-    const warehouses=
-      `Касса: ${esc(App.whName(p.cashWh))}<span class="sub">Сервис: ${esc(App.whName(p.serviceWh))}</span>`;
-    return `<tr class="rowlink" data-act="pointForm" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.active===false?' <span class="pill mute">закрыта</span>':""}${p.patentNo?`<span class="sub">патент ${esc(p.patentNo)}</span>`:""}</td><td>${esc(p.address)}</td><td>${warehouses}</td><td>${sh?'<span class="pill ok">'+esc(sh.num)+'</span>':'<span class="pill mute">закрыта</span>'}</td><td class="n">${S.staff.filter(s=>s.pointId===p.id).length}</td></tr>`;
-  }).join("")||'<tr><td colspan="5" class="empty">Точек нет. Добавьте первую</td></tr>'}
-  </tbody></table></div></section>
-  <section class="card"><div class="card-h"><h2>Склады</h2>${archived.length?`<button class="btn sm" data-act="whArchiveToggle" aria-pressed="${!!App.ui.whArchive}">${App.ui.whArchive?"Скрыть архив":"Архив · "+archived.length}</button>`:""}${ed?'<button class="btn pri sm" data-act="whForm">+ Склад</button>':""}</div>
-  <div class="tbl-wrap"><table><thead><tr><th>Склад</th><th>Точка</th><th>Тип</th><th class="n">Позиций</th><th class="n">Штук</th><th>Статус</th></tr></thead><tbody>
-  ${App.whs(!!App.ui.whArchive).map(w=>{const ps=S.products.filter(p=>App.qtyIn(p,w.id)>0);return `<tr class="rowlink" data-act="whForm" data-id="${esc(w.id)}"><td><b>${esc(w.name)}</b></td><td>${w.pointId?esc(App.pointName(w.pointId)):'<span class="muted">общий</span>'}</td><td>${esc(w.kind)}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a,p)=>a+App.qtyIn(p,w.id),0)}</td><td>${w.active===false?'<span class="pill mute">в архиве</span>':'<span class="pill ok">работает</span>'}</td></tr>`}).join("")||'<tr><td colspan="6" class="empty">Складов нет</td></tr>'}
-  </tbody></table></div></section>`;
-}
+    const whsOfPoint=App.whs().filter(w=>w.pointId===p.id);
+    const cashWh=whsOfPoint.find(w=>w.id===p.cashWh);
+    const serviceWh=whsOfPoint.find(w=>w.id===p.serviceWh);
+    const otherWhs=whsOfPoint.filter(w=>w.id!==p.cashWh&&w.id!==p.serviceWh);
+    
+    return `<div class="point-block">
+      <div class="point-header">
+        <div class="point-title">
+          <h3>${esc(p.name)}</h3>
+          ${p.active===false?'<span class="pill mute">закрыта</span>':""}
+          ${sh?'<span class="pill ok">смена '+esc(sh.num)+'</span>':'<span class="pill mute">смена закрыта</span>'}
+          <span class="pill">${S.staff.filter(s=>s.pointId===p.id).length} сотр.</span>
+        </div>
+        ${ed?`<button class="btn sm" data-act="pointForm" data-id="${esc(p.id)}">Настроить</button>`:""}
+      </div>
+      ${p.address?`<div class="point-address">${esc(p.address)}</div>`:""}
+      <div class="whs-grid">
+        ${cashWh?`<div class="wh-card wh-primary">
+          <div class="wh-card-badge">Склад кассы</div>
+          <div class="wh-card-name">${esc(cashWh.name)}</div>
+          <div class="wh-card-stats">${S.products.filter(pr=>App.qtyIn(pr,cashWh.id)>0).length} поз. · ${S.products.reduce((a,pr)=>a+App.qtyIn(pr,cashWh.id),0)} шт.</div>
+          ${ed?`<button class="btn sm" data-act="whForm" data-id="${esc(cashWh.id)}">Настроить</button>`:""}
+        </div>`:'<div class="wh-card wh-empty"><div class="wh-card-name">Склад кассы не назначен</div></div>'}
+        ${serviceWh?`<div class="wh-card wh-primary">
+          <div class="wh-card-badge">Склад сервиса</div>
+          <div class="wh-card-name">${esc(serviceWh.name)}</div>
+          <div class="wh-card-stats">${S.products.filter(pr=>App.qtyIn(pr,serviceWh.id)>0).length} поз. · ${S.products.reduce((a,pr)=>a+App.qtyIn(pr,serviceWh.id),0)} шт.</div>
+          ${ed?`<button class="btn sm" data-act="whForm" data-id="${esc(serviceWh.id)}">Настроить</button>`:""}
+        </div>`:'<div class="wh-card wh-empty"><div class="wh-card-name">Склад сервиса не назначен</div></div>'}
+        ${otherWhs.map(w=>{
+          const ps=S.products.filter(pr=>App.qtyIn(pr,w.id)>0);
+          const isEmpty=ps.length===0;
+          return `<div class="wh-card ${isEmpty?'wh-empty':''}">
+            <div class="wh-card-badge">${esc(w.kind||"Склад")}</div>
+            <div class="wh-card-name">${esc(w.name)}</div>
+            <div class="wh-card-stats">${isEmpty?'<span class="muted">пустой</span>':`${ps.length} поз. · ${ps.reduce((a,pr)=>a+App.qtyIn(pr,w.id),0)} шт.`}</div>
+            ${ed?`<button class="btn sm" data-act="whForm" data-id="${esc(w.id)}">Настроить</button>`:""}
+            ${ed&&isEmpty?`<button class="btn sm danger" data-act="whQuickDelete" data-id="${esc(w.id)}">Удалить</button>`:""}
+          </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+  }).join("")||'<div class="empty-state">Точек нет. Добавьте первую</div>'}
+  </section>
+  ${archived.length?`<section class="card"><div class="card-h"><h2>Архив складов</h2><span class="pill mute">${archived.length}</span></div>
+  <div class="tbl-wrap"><table><thead><tr><th>Склад</th><th>Точка</th><th>Тип</th></tr></thead><tbody>
+  ${archived.map(w=>`<tr class="rowlink" data-act="whForm" data-id="${esc(w.id)}"><td><b>${esc(w.name)}</b></td><td>${w.pointId?esc(App.pointName(w.pointId)):'<span class="muted">общий</span>'}</td><td>${esc(w.kind)}</td></tr>`).join("")}
+  </tbody></table></div></section>`:""}`;
 ACT.companySave=(_,btn)=>run(btn,async()=>{
   const company=App.val("ptCompany").trim(),point=App.val("ptName").trim(),error=$("#setupError");
   if(!company||!point){
@@ -137,6 +178,21 @@ ACT.pointSave=(id,btn)=>run(btn,async()=>{
   App.toast("Сохранено");
 });
 ACT.whArchiveToggle=()=>{App.ui.whArchive=!App.ui.whArchive;App.render()};
+ACT.whQuickDelete=(id,btn)=>{
+  const w=App.byId("warehouses",id);
+  if(!w||!App.can("settings"))return;
+  const blocker=whBlocker(id);
+  if(!blocker.includes("wh-check-ok"))return App.toast("Склад нельзя удалить — проверьте условия");
+  if(!confirm(`Удалить пустой склад «${w.name}»?`))return;
+  run(btn,async()=>{
+    await App.api.rpc("delete_warehouse",{p_id:id},["audit_log"]);
+    await refreshWarehouses();
+    S.warehouses=S.warehouses.filter(wh=>wh.id!==id);
+    clearWhSelection(id);
+    App.render();
+    App.toast("Склад удалён");
+  });
+};
 function whBlocker(id){
   const point=S.points.find(p=>p.cashWh===id||p.serviceWh===id);
   const site=App.settings();
