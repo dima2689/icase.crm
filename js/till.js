@@ -9,7 +9,7 @@ function read(name,fallback){try{return JSON.parse(localStorage.getItem(key(name
 function write(name,value){try{localStorage.setItem(key(name),JSON.stringify(value))}catch{App.toast("Настройка действует до перезапуска")}}
 // A batch must fill complete grid rows at 2, 3 and 4 columns.
 const batchSize=60,spacers=new Map();
-let owner,mode,folder="",scroll=0,visible=batchSize,feed,context,previous,section="",hideUnavail=false;
+let owner,mode,folder="",scroll=0,visible=batchSize,feed,context,previous,section="";
 const modes={all:"Список",folders:"Категории",grid:"Плитки"};
 function resetFeed(){scroll=0;visible=batchSize;spacers.clear()}
 function initCatalog(){
@@ -18,7 +18,6 @@ function initCatalog(){
     mode=read("mode","all");
     if(!Object.hasOwn(modes,mode))mode="all";
     folder=section="";resetFeed();
-    hideUnavail=read("hideUnavail",false);
   }
 }
 const paths={
@@ -60,12 +59,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
       entries.push([s,true]);
   }
   if(mode==="all")entries.sort(([a],[b])=>App.coll(a.name,b.name));
-  const shownEntries=hideUnavail?entries.filter(([p,service])=>{
-    if(service)return true;
-    const units=stockUnits(p,wh);
-    return Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0))>0;
-  }):entries;
-  const cards=[...folders],count=cards.length+shownEntries.length;
+  const cards=[...folders],count=cards.length+entries.length;
   const renderFolder=([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
   const renderItem=([p,service])=>{
     const units=service?[]:stockUnits(p,wh);
@@ -77,7 +71,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
   };
   // Folders and items share one offset, including batches spanning the boundary.
   const rows=(start,end)=>cards.slice(start,end).map(renderFolder).join("")+
-    shownEntries.slice(Math.max(0,start-cards.length),Math.max(0,end-cards.length)).map(renderItem).join("");
+    entries.slice(Math.max(0,start-cards.length),Math.max(0,end-cards.length)).map(renderItem).join("");
   visible=Math.min(count,Math.max(1,Math.ceil(visible/batchSize))*batchSize);
   for(const start of spacers.keys())if(start+batchSize>=visible)spacers.delete(start);
   const chunk=start=>{
@@ -89,7 +83,6 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
   for(let start=0;start<visible;start+=batchSize)chunks.push(chunk(start));
   feed={rows,count,chunk};
   return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>ib("tMode",k,l,k,`aria-pressed="${mode===k}"`)).join("")}
-    ${ib("tHideUnavail","box","Только в наличии","",`aria-pressed="${hideUnavail}" title="${hideUnavail?"Показать все":"Только в наличии"}"`)}
     ${ib("camScan","scan","Сканировать штрихкод","posQ")}${ib("tAdd","plus","Добавить позицию")}</div>
     ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
     <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${chunks.join("")||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
@@ -201,7 +194,6 @@ ACT.tMode=k=>{
   if(k==="all"||k===mode)folder="";
   mode=k;write("mode",mode);refresh();
 };
-ACT.tHideUnavail=()=>{hideUnavail=!hideUnavail;write("hideUnavail",hideUnavail);refresh()};
 ACT.tFolder=id=>{folder=id;refresh()};
 ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
 ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
