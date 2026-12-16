@@ -29,8 +29,8 @@ App.finBalance=a=>{
   }
   let b=num(a.opening);
   for(const o of S.finops){if(!live(o))continue;
-    if(o.accountId===a.id)b+=o.kind==="in"?o.amount:-o.amount;
-    if(o.kind==="transfer"&&o.toAccountId===a.id)b+=o.amount}
+    if(o.accountId===a.id)b+=o.kind==="in"?num(o.amount):-num(o.amount);
+    if(o.kind==="transfer"&&o.toAccountId===a.id)b+=num(o.amount)}
   if(a.noncash){const t0=a.createdAt||"";b+=S.cashops.filter(c=>NONCASH.includes(c.method)&&String(c.at)>=t0).reduce((s,c)=>s+num(c.amount),0)}
   return b;
 };

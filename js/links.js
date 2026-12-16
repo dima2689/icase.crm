@@ -1291,11 +1291,11 @@ App.anTeamExtra=function(f,t,pt){const R=[f,t];const m={};
     "«С аксессуаром/услугой» — доля чеков с телефоном, где продали ещё стекло, чехол или услугу. Продажи ниже закупки может провести только управляющий — здесь видно, кто и сколько раз.")};
 
 /* --- «Что заказать»: добавляем лист ожидания и упущенный спрос --- */
-if(ACT.anBuy){const orig=ACT.anBuy;ACT.anBuy=function(){orig.apply(this,arguments);const rows=App.demandRows(30).filter(x=>x.wait||x.lost);if(!rows.length)return;
-  const acts=document.querySelector("#modal .acts");if(!acts)return;acts.insertAdjacentHTML("beforebegin",`<h3 class="sub-h">Спрос клиентов за 30 дней</h3><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Ждут</th><th class="n">Ушли без покупки</th><th class="n">Есть</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.p.name)}</td><td class="n">${x.wait}</td><td class="n">${x.lost}</td><td class="n">${App.retailQty(x.p)}</td></tr>`).join("")}</tbody></table></div><p class="muted">При создании заказов поставщикам этот спрос добавляется к количеству.</p>`)}}
-if(App.poFromNeeds){const orig=App.poFromNeeds;App.poFromNeeds=function(rows){const by=new Map(rows.map(r=>[r.p.id,r]));
+if(ACT.anBuy&&!ACT.anBuy.__demandPatched){const orig=ACT.anBuy;ACT.anBuy=function(){orig.apply(this,arguments);const rows=App.demandRows(30).filter(x=>x.wait||x.lost);if(!rows.length)return;
+  const acts=document.querySelector("#modal .acts");if(!acts)return;acts.insertAdjacentHTML("beforebegin",`<h3 class="sub-h">Спрос клиентов за 30 дней</h3><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Ждут</th><th class="n">Ушли без покупки</th><th class="n">Есть</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.p.name)}</td><td class="n">${x.wait}</td><td class="n">${x.lost}</td><td class="n">${App.retailQty(x.p)}</td></tr>`).join("")}</tbody></table></div><p class="muted">При создании заказов поставщикам этот спрос добавляется к количеству.</p>`)};ACT.anBuy.__demandPatched=true}
+if(App.poFromNeeds&&!App.poFromNeeds.__demandPatched){const orig=App.poFromNeeds;App.poFromNeeds=function(rows){const by=new Map(rows.map(r=>[r.p.id,r]));
   App.demandRows(30).forEach(x=>{const extra=Math.max(0,x.wait+Math.ceil(x.lost/2)-App.retailQty(x.p));if(!extra)return;const r=by.get(x.p.id);if(r)r.need=Math.max(num(r.need),0)+extra;else by.set(x.p.id,{p:x.p,need:extra})});
-  return orig([...by.values()])}}
+  return orig([...by.values()])};App.poFromNeeds.__demandPatched=true}
 
 /* --- точки входа: глобальный поиск по IMEI, карточка экземпляра, клиент, сводка --- */
 const baseUnit=ACT.openUnit;ACT.openUnit=function(id){baseUnit(id);const a=document.querySelector("#modal .acts");if(a)a.insertAdjacentHTML("afterbegin",`<button class="btn" data-act="unitHist" data-id="${esc(id)}">История и себестоимость</button>`)};
@@ -1305,5 +1305,5 @@ App.clientExtra=function(id){
   return w.length||t.length?`<section><h3 class="sub-h">Ждёт и напоминания</h3><div class="list-mini">${w.map(x=>`<button data-act="waitOpen" data-id="${x.id}"><span>${esc(x.request)}<small>с ${App.dt(x.createdAt)}</small></span>${wPill(x.status)}</button>`).join("")}${t.map(x=>`<button data-act="taskOpen" data-id="${x.id}"><span>${esc(x.title)}<small>${x.dueDate?App.dt(x.dueDate):""}</small></span><span class="pill">задача</span></button>`).join("")}</div></section>`:""};
 ACT.taskNewFor=id=>{const c=App.cust(id)||{};ACT.taskNew({phone:c.phone,title:"Позвонить "+(c.name||"клиенту")})};
 /* автонапоминания: через 5 секунд после входа и потом раз в 10 минут */
-setTimeout(autoWhenLoaded,1200);setInterval(autoWhenLoaded,60e3);
+setTimeout(autoWhenLoaded,1200);if(!window.__autoTasksTimer){window.__autoTasksTimer=setInterval(autoWhenLoaded,600e3)}
 })();

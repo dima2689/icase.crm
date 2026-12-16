@@ -93,8 +93,10 @@ App.lookupCode=code=>{const c=String(code||"").trim();if(!c)return false;const l
   const g=$("#gsearch");if(g){g.value=c;g.dispatchEvent(new Event("input",{bubbles:true}));g.focus()}
   App.toast("Код «"+c+"» в базе не найден");return false};
 
-let cam=null;
-function beep(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;const a=cam&&cam.audio||(cam&&(cam.audio=new A()));if(!a)return;
+let cam=null;let beepCtx=null;
+function beep(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;
+  if(!beepCtx||beepCtx.state==="closed")beepCtx=new A();
+  const a=beepCtx;if(a.state==="suspended"&&a.resume)a.resume();
   const o=a.createOscillator(),g=a.createGain();o.frequency.value=1400;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.08)}catch(e){}}
 /* opts: {onCode(code)→true чтобы продолжать, title} */
 App.scan=async(opts={})=>{
