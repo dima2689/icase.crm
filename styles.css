@@ -4726,6 +4726,15 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
 #rail .nav-section{flex:none}
 #rail .nav svg{width:18px;height:18px;flex:none}
 #rail #navlist{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+/* pos-rail-actions: быстрые кнопки кассы в сайдбаре */
+.pos-rail-actions{display:flex;flex-direction:column;gap:2px;padding-top:4px;border-top:1px solid var(--line2);margin-top:4px;flex-shrink:0}
+.pos-rail-section{padding:6px 10px 2px;color:var(--muted);font:600 11px/1.4 var(--font-sans);letter-spacing:.06em;text-transform:uppercase}
+.pos-rail-btn{display:flex;align-items:center;gap:10px;width:100%;padding:7px 9px;border-radius:var(--r-control);background:transparent;border:0;cursor:pointer;font:500 13px/1.4 inherit;color:var(--rail-text);text-align:left;min-height:34px}
+.pos-rail-btn svg{width:18px;height:18px;flex:none;color:var(--rail-muted)}
+.pos-rail-btn .cnt{margin-left:auto;font-size:12px;background:var(--rail-hover);color:var(--rail-text);border-radius:99px;padding:1px 8px}
+.pos-rail-btn:hover{background:var(--rail-hover)}
+.pos-rail-btn:focus-visible{outline:2px solid #b6efdb;outline-offset:1px}
+.pos-rail-btn.disabled{opacity:.4;pointer-events:none}
 #rail .brand .logo-svg{filter:none}
 #rail #who .whorow.shift{flex-wrap:nowrap;gap:5px;white-space:nowrap;padding-inline:6px!important;margin-top:3px}
 #rail #who .shift small{flex:none;font-weight:600;line-height:1.5}

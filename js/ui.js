@@ -77,6 +77,36 @@ function drawNav(){
     }).join("")+links([...remaining.values()]);
   }else list.innerHTML=links(items);
   list.scrollTop=top;
+  // Быстрые действия кассы в сайдбаре (только рабочее место «Касса» и пользователи с правом продажи)
+  const posRail=$("#pos-rail-actions");
+  if(posRail){
+    const inPos=App.ws==="pos"&&App.can("sale");
+    posRail.hidden=!inPos;
+    if(inPos){
+      const sh=App.openShift();
+      const parked=App.posParkedCount?App.posParkedCount():0;
+      const online=!App.restoredPos;
+      const svgI=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+      const btn=(act,icon,label,{badge="",id="",disabled=false}={})=>
+        `<button type="button" class="pos-rail-btn nav${disabled?" disabled":""}" data-act="${act}"${id?` data-id="${id}"`:""}${disabled?' aria-disabled="true" tabindex="-1"':''}>`+
+        svgI(icon)+`<span>${label}</span>${badge?`<span class="cnt">${badge}</span>`:""}</button>`;
+      const shiftIco='<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="9"/>';
+      const receiptIco='<path d="M4 4h16v16l-3-2-3 2-2-2-2 2-3-2-3 2z"/><path d="M8 9h8M8 13h5"/>';
+      const holdIco='<path d="M8 6v12m8-12v12M3 3h18v18H3z"/>';
+      const cashInIco='<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19M16 15h2"/><path d="M12 13v-3m0 0-1.5 1.5M12 10l1.5 1.5"/>';
+      const cashOutIco='<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19M16 15h2"/><path d="M12 10v3m0 0-1.5-1.5M12 13l1.5-1.5"/>';
+      const syncIco='<path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M21 4v4h-4M3 20v-4h4"/>';
+      posRail.innerHTML=
+        `<div class="pos-rail-section"><span>Касса</span></div>`+
+        btn(sh?"tShift":"openShiftDlg",shiftIco,sh?"Смена "+esc(sh.num):"Открыть смену")+
+        (online?btn("posSalesDlg",receiptIco,"История и возвраты"):"")+ 
+        btn("tHeld",holdIco,"Отложенные чеки",parked?String(parked):"",false)+
+        (online&&sh&&App.can("shift")?btn("cashMove",cashInIco,"Внести деньги",{id:"in"}):"")+ 
+        (online&&sh&&App.can("cashout")?btn("cashMove",cashOutIco,"Выплатить деньги",{id:"out"}):"")+ 
+        (online&&App.can("settings")?btn("posWhDlg",'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',"Склад кассы"):"")+ 
+        btn("tSync",syncIco,"Синхронизация");
+    }
+  }
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const shiftLink=(!App.wsHas||App.wsHas("pos"))?'href="#pos"':'href="?ws=pos#pos" data-act="wsGo" data-id="pos"';
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";

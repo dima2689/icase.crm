@@ -158,6 +158,8 @@ function parkedHtml(){
     </li>`).join("")}</ul>`:""}
   </div>`;
 }
+App.posParkedCount=()=>parked().length;
+App.posDraftsHtml=parkedHtml;
 ACT.posPark=()=>{
   if(!P.cart.length)return;
   if(inFlightSale||(App.point()&&pendingSale(App.point()))){

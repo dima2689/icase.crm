@@ -199,7 +199,7 @@ ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
 ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
   if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
 ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};
-ACT.tHeld=()=>App.openModal(App.head("Отложенные чеки")+(context.drafts()||"<p>Нет отложенных чеков</p>"));
+ACT.tHeld=()=>App.openModal(App.head("Отложенные чеки")+((context&&context.drafts?context.drafts():App.posDraftsHtml?App.posDraftsHtml():"")||"<p>Нет отложенных чеков</p>"));
 ACT.tAdd=()=>App.openModal(App.head("Добавить позицию")+`<div class="t-dialog">
   ${row("posCustom","Разовая позиция или услуга")}
   ${App.can("stock")&&!App.localPos?.offline()?row("newProduct","Новый товар на складе"):""}
@@ -308,7 +308,7 @@ ACT.tTender=id=>{
   if(id==="exact"&&$("#payGot"))ACT.payGotQ($("#pay_cash").value);
 };
 ACT.tShift=()=>{
-  if(App.restoredPos||!App.can("shift")||!context.ready())return;
+  if(App.restoredPos||!App.can("shift")||!context||!context.ready())return;
   const sh=App.openShift();
   if(!sh)return ACT.openShiftDlg();
   const t=App.shiftTotals(sh),ops=t.ops;
@@ -345,7 +345,7 @@ ACT.tMenu=()=>{
     <h3>Смена и чеки</h3>
     ${online&&App.can("shift")?option("tShift","Смена","clock"):""}
     ${online?option("posSalesDlg","История и возвраты","receipt"):""}
-    ${option("tHeld","Отложенные чеки · "+context.parkedCount,"cart")}
+    ${option("tHeld","Отложенные чеки · "+((context&&context.parkedCount)??(App.posParkedCount?App.posParkedCount():0)),"cart")}
     ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}
     ${online&&App.can("repair")&&ACT.newRepair?option("newRepair","Принять ремонт","pencil"):""}
     ${online&&App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
