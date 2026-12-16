@@ -2,6 +2,47 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def check_invoice(browser):
+    errors=[]
+    p=setup(browser,320,'owner',errors,'/?ws=crm&openShift#receive')
+    p.wait_for_selector('#rcvQ')
+    # OCR split the page into columns. Only the first line survived in plain text.
+    p.evaluate('''()=>{
+      const table=[['1','Чехол','2','шт','350,00','700,00'],
+                   ['2','Кабель','З','шт','200,00','600,00'],
+                   ['3','Чехол','1','шт','320,50','320,50'],
+                   ['Всего','наименований','3'],['Итого','1620,50']];
+      const words=table.flatMap((row,y)=>row.map((text,x)=>({text,bbox:{
+        x0:x*200,x1:x*200+120,y0:y*50+x,y1:y*50+x+25
+      }}))).sort((a,b)=>a.bbox.x0-b.bbox.x0);
+      window.Tesseract={createWorker:async()=>({setParameters(){},recognize:async()=>({data:{
+        text:'1 Чехол 2 шт 350,00 700,00',words
+      }})})};
+      for(const name of ['Чехол','Кабель'])App.S.products.push({...App.byId('products','product'),name,id:name});
+      App.api.doc=async(head,lines)=>{window.saved=lines;return {id:'draft',num:'D'}};
+    }''')
+    p.click('#view [data-act=rcvScanDoc]')
+    with p.expect_file_chooser() as fc:
+        p.click('[data-act=ocrCamera]')
+    fc.value.set_files({'name':'invoice.png','mimeType':'image/png','buffer':p.screenshot()})
+    p.wait_for_selector('#ocrApplyBtn')
+    assert p.inner_text('#ocrSumCnt')=='3' and p.inner_text('#ocrSumQty')=='6'
+    assert p.locator('.ocr-summary-bar.ok').count()==1
+    assert p.locator('#modal').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    p.click('[data-ocr="1|on"]')
+    assert 'выбрано 2' in p.inner_text('#ocrSumCheck') and 'Расхождение' in p.inner_text('#ocrSumCheck')
+    p.click('[data-ocr="1|on"]')
+    p.click('#ocrApplyBtn')
+    p.wait_for_selector('[data-rcv-index="2"]')
+    p.click('[data-act=rcvDraft]')
+    p.wait_for_function('window.saved?.length===3')
+    assert p.evaluate('saved.map(r=>[r.product_id,r.qty,r.cost])')==[
+        ['Чехол',2,350],['Кабель',3,200],['Чехол',1,320.50]]
+    assert not errors,errors
+    p.close()
+    print('photo to draft OK',flush=True)
+
+
 def check(browser, width):
     errors=[]
     p=setup(browser,width,'owner',errors,'/?ws=crm&openShift#receive')
@@ -147,6 +188,7 @@ def check(browser, width):
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        check_invoice(b)
         for w in [390,1366,320]:
             check(b,w)
         b.close()

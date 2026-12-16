@@ -97,6 +97,7 @@ function busy(value){
 const P=id=>App.byId("products",id);
 const isSer=l=>{const p=P(l.productId);return !!(p&&p.trackSerial)};
 const lineQty=l=>isSer(l)?(l.units||[]).length:Math.max(0,num(l.qty));
+const needsScan=l=>isSer(l)&&lineQty(l)<Math.max(1,num(l.invQty));
 const codeOf=u=>u.imei||u.serial_no||"";
 const allCodes=()=>R.lines.flatMap(l=>(l.units||[]).map(codeOf)).filter(Boolean);
 
@@ -105,32 +106,23 @@ App.rcvState=()=>{selectOperator();return R};
 /* заполнить приёмку распознанной фото-накладной или документом */
 App.rcvApplyInvoice=function(o){
   selectOperator();
-  if(saving)return;
-  const base=o.replace?Object.assign(blank(),{wh:R.wh,def:R.def}):R;
+  if(saving)throw new Error("Дождитесь сохранения приёмки");
+  if(!o.lines?.length||o.lines.some(l=>!P(l.productId)))throw new Error("Не все товары доступны. Обновите каталог и повторите загрузку");
+  const base={...R,lines:o.replace?[]:R.lines.slice()};
   if(o.supplierId)base.supplierId=o.supplierId;
   if(o.invoice)base.invoice=o.invoice;
   if(o.invTotal!==undefined&&o.invTotal!=="")base.invTotal=String(o.invTotal);
-  for(const inc of (o.lines||[])){
-    const p=P(inc.productId);if(!p)continue;
-    const ex=base.lines.find(x=>x.productId===p.id);
-    if(ex){
-      if(!p.trackSerial)ex.qty=num(ex.qty)+num(inc.qty||1);
-      else ex.invQty=num(ex.invQty)+num(inc.invQty||inc.qty||1);
-      if(num(inc.cost)>0){ex.cost=String(inc.cost);ex.costSrc=""}
-      if(inc.price){ex.price=String(inc.price);ex.priceSrc=""}
-    }else{
-      const row={
-        productId:p.id,
-        qty:p.trackSerial?0:Math.max(1,num(inc.qty)||1),
-        cost:num(inc.cost)>0?String(inc.cost):"",
-        price:inc.price?String(inc.price):"",
-        units:[],
-        invQty:p.trackSerial?Math.max(1,num(inc.invQty||inc.qty)||1):0
-      };
-      if(!row.cost)autoCost(row);
-      if(!row.price)autoPrice(row);
-      base.lines.push(row);
-    }
+  // Одна строка накладной = одна строка приёмки, даже при разных ценах одного товара.
+  for(const inc of o.lines){
+    const p=P(inc.productId);
+    const row={
+      productId:p.id,qty:p.trackSerial?0:inc.qty,
+      cost:num(inc.cost)>0?String(inc.cost):"",price:inc.price?String(inc.price):"",
+      units:[],invQty:p.trackSerial?inc.qty:0
+    };
+    if(!row.cost)autoCost(row,base.supplierId);
+    if(!row.price)autoPrice(row);
+    base.lines.push(row);
   }
   R=base;
   if(R.payMode==="full")syncFullPay();
@@ -185,12 +177,12 @@ function supOfferFor(p,supId){
   if(supId)return all.find(x=>x.supplierId===supId)||null;
   return all[0]||null;
 }
-const supCost=p=>{const o=R.supplierId?supOfferFor(p,R.supplierId):null;return o?num(o.price):null};
+const supCost=(p,supplierId=R.supplierId)=>{const o=supplierId?supOfferFor(p,supplierId):null;return o?num(o.price):null};
 const bestAnySupOffer=p=>supOfferFor(p,"");
 
-function autoCost(l){
+function autoCost(l,supplierId=R.supplierId){
   const p=P(l.productId);if(!p)return;
-  const sc=supCost(p);
+  const sc=supCost(p,supplierId);
   if(sc!=null){l.cost=String(sc);l.costSrc="sup";return}
   if(num(p.lastCost||p.cost)){l.cost=String(num(p.lastCost||p.cost));l.costSrc="last";return}
   const best=bestAnySupOffer(p);
@@ -304,6 +296,8 @@ function readiness(){
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
   if(needSerial.length)issues.push(`Не отсканирован IMEI / S/N у ${needSerial.length} поз.`);
+  const mismatch=R.lines.filter(l=>isSer(l)&&l.invQty&&lineQty(l)&&lineQty(l)!==l.invQty);
+  if(mismatch.length)warns.push(`Количество устройств отличается от накладной: ${mismatch.length} поз.`);
   const badQty=R.lines.filter(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1));
   if(badQty.length)issues.push(`Неверное количество у ${badQty.length} поз.`);
   const error=paymentError();if(error)issues.push(error);
@@ -398,12 +392,12 @@ function renderWorkTab(tq){
   const part=serviceReceipt();
 
   const flt=App.ui.rcvLineFilter||"all";
-  const needImeiCnt=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length).length;
+  const needImeiCnt=R.lines.filter(needsScan).length;
   const noPriceCnt=R.lines.filter(l=>{const p=P(l.productId);return p&&(!(num(l.price)||num(p.price))||(cost&&!(num(l.cost)>0)))}).length;
   const preCnt=R.lines.filter(l=>{const d=demandInfo(l.productId);return d.pre.length||d.wait.length}).length;
 
   const indexedLines=R.lines.map((l,i)=>({l,i})).filter(({l})=>{
-    if(flt==="imei")return isSer(l)&&!(l.units||[]).length;
+    if(flt==="imei")return needsScan(l);
     if(flt==="noprice"){const p=P(l.productId);return p&&(!(num(l.price)||num(p.price))||(cost&&!(num(l.cost)>0)))}
     if(flt==="demand"){const d=demandInfo(l.productId);return d.pre.length>0||d.wait.length>0}
     return true;
@@ -423,7 +417,10 @@ function renderWorkTab(tq){
       </div>`:""}
 
       <section class="card rcv-step-card">
-        ${R.draftId?`<span class="pill info">Черновик ${esc(R.draftNum||"")}</span>`:""}
+        <div class="rcv-item-head rcv-doc-head">
+          <h2>${R.draftId?`Черновик ${esc(R.draftNum||"")}`:"Накладная"}</h2>
+          <button type="button" class="btn rcv-read-doc" data-act="rcvScanDoc">${App.ico("file")}Распознать по фото</button>
+        </div>
         <div class="rcv-head-grid">
           ${App.fld("rcvWh","Склад приёмки",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
           ${App.fld("rcvInv","№ накладной",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
@@ -464,7 +461,6 @@ function renderWorkTab(tq){
             <summary class="btn sm">${part?"Добавить":"Добавить товар"} ▾</summary>
             <div class="rcv-add-dropdown">
               <button type="button" data-act="rcvNewItem">${part?"Новая запчасть":"Новый товар"}</button>
-              <button type="button" data-act="rcvScanDoc">Из накладной</button>
               <button type="button" data-act="rcvBulkModal">Список кодов</button>
               ${!part?'<button type="button" data-act="rcvDevice">Каталог Apple</button>':""}
               ${supPricesCnt?`<button type="button" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
@@ -497,30 +493,26 @@ function renderWorkTab(tq){
       </section>
     </div>
 
+    <div class="rcv-summary">
     <aside class="card rsum rcv-aside">
       <h2 tabindex="-1" id="rcvReview">Итоги приёмки</h2>
       <div id="rcvCheck" aria-live="polite">${reviewHtml()}</div>
       ${cost?`<div id="rcvDiff">${diffHtml(tc)}</div>`:""}
       ${cost?payHtml():""}
 
-      <div class="rcv-photos-section">
+      ${R.draftId?`<div class="rcv-photos-section">
         <div class="rcv-photos-label-row">
-          <span class="rcv-photos-label">Фото накладной</span>
-          ${R.draftId
-            ?`<label class="btn sm rcv-ph-add-btn" title="Прикрепить фото"><input type="file" accept="image/*" capture="environment" multiple data-rcvphup="${esc(R.draftId)}" hidden>+ Фото</label>`
-            :`<button type="button" class="btn sm" data-act="rcvDraft" title="Сохраните черновик, чтобы прикрепить фото">Сохранить черновик</button>`}
+          <span class="rcv-photos-label">Вложения черновика</span>
+          <label class="btn sm rcv-ph-add-btn"><input type="file" accept="image/*" capture="environment" multiple data-rcvphup="${esc(R.draftId)}" hidden>Прикрепить фото</label>
         </div>
-        ${rcvPhotosHtml(R.draftId?App.byId("docs",R.draftId):null)}
-      </div>
-      <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
-      <div class="rsum-btns">
-        <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
-        <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
-      </div>
+        ${rcvPhotosHtml(App.byId("docs",R.draftId))}
+      </div>`:""}
+      <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
     </aside>
-    <div class="rcv-mobile-bar">
+    <div class="rcv-actions">
       <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
       <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
+    </div>
     </div>
   </div>`;
 }
@@ -778,7 +770,7 @@ function diffHtml(tc){
   const invT=num(R.invTotal);
   const d=App.moneyDiff(tc,invT);
   if(d===0)return '<p class="hint ok">Сумма сходится с накладной</p>';
-  const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*num(l.cost),0);
+  const planned=R.lines.reduce((x,l)=>x+Math.max(lineQty(l),isSer(l)?num(l.invQty||l.poQty):0)*App.kopeks(l.cost),0)/100;
   const unscanned=R.lines.reduce((x,l)=>x+(isSer(l)?Math.max(0,num(l.invQty||l.poQty)-lineQty(l)):0),0);
   if(unscanned>0&&App.moneyDiff(planned,invT)===0){
     return `<p class="hint ok">Позиции сходятся с накладной (${money(invT)}) — отсканируйте коды ещё для ${unscanned} устр.</p>`;
@@ -810,7 +802,7 @@ function lineHtml(l,i,{cost,price,rate}){
   const isDev=App.isDevice?App.isDevice(p):ser;
   const mkPcts=isDev?[7,12,18]:[50,100,150];
 
-  return `<div class="rline rcv-line ${ser&&!q?"need-scan":""}" data-rcv-index="${i}">
+  return `<div class="rline rcv-line ${needsScan(l)?"need-scan":""}" data-rcv-index="${i}">
     <div class="rcv-line-top">
       <div class="rcv-line-title">
         <div class="rcv-line-badges">
@@ -1024,7 +1016,8 @@ ACT.rcvBulkRun=()=>{
 /* ---------- ДОБАВЛЕНИЕ ПОЗИЦИЙ И ЭКЗЕМПЛЯРОВ ---------- */
 function ensureLine(p){
   App.ui.rcvLineFilter="all";
-  let i=R.lines.findIndex(l=>l.productId===p.id);
+  let i=R.lines.findIndex(l=>l.productId===p.id&&needsScan(l));
+  if(i<0)i=R.lines.findIndex(l=>l.productId===p.id);
   if(i<0){
     const l={productId:p.id,qty:0,cost:"",price:"",units:[]};
     autoCost(l);autoPrice(l);
@@ -1047,7 +1040,7 @@ function addProduct(p,{focusScan=true}={}){
   save();App.render();
   setTimeout(()=>focus(p.trackSerial&&focusScan?`[data-rscan="${i}"]`:"#rcvQ"),0);
 }
-function addUnit(p,code,extra={}){
+function addUnit(p,code,extra={},target=null){
   if(serviceReceipt()){wrongWarehouse();return false}
   const pc=App.parseCode(code,App.isPhone(p));if(!pc)return false;
   const c=pc.imei||pc.serial_no;
@@ -1062,8 +1055,8 @@ function addUnit(p,code,extra={}){
   const unit=Object.assign({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:cond,battery_health:isNewC(cond)?"":(R.def.batt||""),price:"",warn:pc.warn||""},x);
   unit.attrs=Object.assign(defAttrs(p,cond),extra.attrs||{});
   if(!Object.keys(unit.attrs).length)delete unit.attrs;
-  const i=ensureLine(p);
-  R.lines[i].units.push(unit);
+  const line=target||R.lines[ensureLine(p)];
+  line.units.push(unit);
   save();
   return true;
 }
@@ -1213,7 +1206,7 @@ function bind(){
     const i=+el.dataset.rscan,line=R.lines[i];if(!line)return;
     const p=P(line.productId),codes=splitCodes(v);
     el.value="";if(!codes.length)return;
-    let ok=0;codes.forEach(c=>{if(addUnit(p,c))ok++});
+    let ok=0;codes.forEach(c=>{if(addUnit(p,c,{},line))ok++});
     if(codes.length>1)App.toast("Добавлено "+ok+" из "+codes.length+(ok<codes.length?" — остальные уже в приёмке или на складе":""));
     if(ok){App.render();setTimeout(()=>focus(`[data-rscan="${ensureLine(p)}"]`),0)}
     soldAsk();

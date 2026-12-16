@@ -264,10 +264,11 @@ function cleanProdName(s){
     .replace(/[‘’]/g,"")
     .replace(/\s+/g," ")
     .trim();
-  s=s.replace(/^\d{1,3}\s*[|¦.)\-]?\s+(?=[A-Za-zА-Яа-яЁё$])/,"");
+  s=s.replace(/^\d{1,3}\s*[|¦.)—–\-]?\s+(?=[A-Za-zА-Яа-яЁё$])/,"");
   // Удаление прилипшего справа кода номенклатуры 1С (например «... Black | 00-00014521»)
   s=s.replace(/\s+[|¦]\s*(?:00-\d{4,}|УТ-\d{4,}|\d{6,11})$/i,"");
   s=s.replace(/^(?:Р55|PSS|РSS)(?=\s)/i,"PS5")
+     .replace(/(^|\s)[АA](?:ir|іг|г)[РP][оo][дd][s$](?=\s|$)/gi,"$1AirPods")
      .replace(/\$2([0-9])\b/g,"S2$1")
      .replace(/(\d+)\s*С[Ььb](?=\s|\)|,|$)/g,"$1Gb")
      .replace(/(^|\s)А(\d{2})(?=\s|$)/g,"$1A$2")
@@ -332,6 +333,7 @@ function parseQtyTok(tok){
   // На размытом фото единица перед «шт» иногда читается как «l» или «I»
   const clean=String(tok||"").replace(/[|¦.,]/g,"").trim();
   if(/^[lIіІ]$/.test(clean))return {val:1,hasDec:false,fuzzyOne:true};
+  if(/^[Зз]$/.test(clean))return {val:3,hasDec:false};
   return null;
 }
 
@@ -399,8 +401,40 @@ function pickPriceAndFinalSum(qtyVal,numsAfter){
   return {oPrice,oSum:last};
 }
 
+const invoiceSum=rows=>rows.reduce((s,r)=>s+Math.round(num(r.qty)*App.kopeks(r.cost)),0)/100;
+
+// Не склеивать количество с трёхзначной ценой (2 350,00 700,00).
+// Сначала проверяем числовые колонки, пока исходные пробелы ещё сохранены.
+function numericTail(line,qtyFirst){
+  const tokens=line.replace(/\s*(?:₽|руб\.?)$/i,"").split(/\s+/);
+  let unit=-1;
+  for(let k=tokens.length-1;k>=1;k--)if(UNIT_RE.test(tokens[k])){unit=k;break}
+  // Цена и сумма могут содержать пробелы тысяч. Подтверждаем разбиение до копейки.
+  const start=unit>=0?unit+1:Math.max(2,tokens.length-6);
+  for(let i=start;i<tokens.length-1;i++){
+    const a=unit>=0?parseQtyTok(tokens[unit-1]):parseNumObj(tokens[i-1]);
+    if(!a)continue;
+    const desc=tokens.slice(0,(unit>=0?unit:i)-1).join(" ");
+    if(!/[a-zа-яё]{2,}/i.test(desc))continue;
+    for(let j=i+1;j<tokens.length&&j<=i+3;j++){
+      const b=parseNumObj(tokens.slice(i,j).join(" ")),sum=parseNumObj(tokens.slice(j).join(" "));
+      if(!b||!sum)continue;
+      const first=unit>=0||(qtyFirst??(b.hasDec&&!a.hasDec||!a.hasDec&&a.val<b.val));
+      const qty=first?a:b,price=first?b:a;
+      if(Number.isInteger(qty.val)&&qty.val>=1&&qty.val<=10000&&qty.val*App.kopeks(price.val)===App.kopeks(sum.val))
+        return {desc,o1:price,o2:qty,oSum:sum};
+    }
+    if(unit>=0)break;
+  }
+  return null;
+}
+
 App.parseInvoiceText=function(text){
-  const rawLines=String(text||"").split(/\r?\n/).map(l=>collapseSpacedNumbers(l).trim()).filter(Boolean);
+  const rawLines=String(text||"").replace(/\r\n?/g,"\n")
+    .replace(/(\d[.,]\d{2})[ \t]+(?=\d{1,3}[.)]?[ \t]+([A-Za-zА-Яа-яЁё]{2,})[^\n]*\d[.,]\d{2})/g,
+      (match,amount,next)=>UNIT_RE.test(next)?match:amount+"\n")
+    .split("\n").map(l=>l.replace(/[|¦]+/g," ").trim().replace(/(\d)(шт\.?)(?=\s|$)/gi,"$1 $2")).filter(Boolean);
+  let qtyFirst,expectedRows=0;
   let invoiceNo="",supplierHint="",counterpartyHint="",invTotal=0,totalQty=0,pendingDesc="";
   let numberedRowsCount=0,lastEmittedCanExtend=false;
   const items=[];
@@ -408,7 +442,17 @@ App.parseInvoiceText=function(text){
   const footerStopRe=/^(?:итого\s+к\s+оплате|всего\s+к\s+оплате|всего\s+наименований|в\s+том\s+числе\s+ндс|сумма\s+ндс|без\s+налога\s*\(ндс\)|руководитель|генеральный\s+директор|индивидуальный\s+предприниматель|главный\s+бухгалтер|бухгалтер|отпустил|получил|подпись|м\.п\.|оплатить\s+не\s+позднее|внимание!?\s+оплата)/i;
   const bankHeaderRe=/(?:^|\s)(?:бик\s*\d{9}|к\/с\s*\d{10,}|р\/с\s*\d{10,}|сч\.\s*№\s*\d{15,}|инн\s*\d{10,12}\s*кпп|банк\s+получателя|получатель\s*:)/i;
 
-  for(const line of rawLines){
+  for(const raw of rawLines){
+    const line=collapseSpacedNumbers(raw);
+    const declared=line.match(/^всего\s+(?:наименований|позиций|строк)\s*:?\s*(\d+)/i);
+    if(declared){
+      expectedRows=Number(declared[1]);
+      const amount=line.match(/на\s+сумму\s+([\d., ]+)/i);
+      if(amount)invTotal=parseNumObj(amount[1])?.val||invTotal;
+      pendingDesc="";lastEmittedCanExtend=false;continue;
+    }
+    const qtyCol=line.search(/кол(?:-?во|ичество)/i),priceCol=line.search(/цена/i);
+    if(qtyCol>=0&&priceCol>=0){qtyFirst=qtyCol<priceCol;pendingDesc="";lastEmittedCanExtend=false;continue}
     const mDoc=line.match(/(?:товарная\s+накладная|накладная|invoice|сч[её]т(?:-фактура|\s+на\s+оплату|\s+оферта)?|универсальный\s+передаточный\s+документ|упд|товарный\s+чек|заказ(?:\s+покупателя)?)\s*(?:№|no\.?|n|#)\s*([A-Za-zА-Яа-яЁё0-9\/_-]{1,36})(?:\s+от\s+([0-9]{1,2}[.\/][0-9]{1,2}[.\/][0-9]{2,4}|\d{1,2}\s+[А-Яа-яЁё]+\s+\d{4}(?:\s*г\.?)?))?/i);
     if(mDoc&&!invoiceNo)invoiceNo=(mDoc[1]+(mDoc[2]?" от "+mDoc[2].replace(/\s*г\.?$/i,""):"")).trim();
 
@@ -432,18 +476,19 @@ App.parseInvoiceText=function(text){
         if(firstSmall)totalQty=firstSmall.val;
         invTotal=maxVal;
       }else if(nums.length===1){
-        if(nums[0].val>500)invTotal=nums[0].val;else totalQty=nums[0].val;
+        if(/шт/i.test(line))totalQty=nums[0].val;else invTotal=nums[0].val;
       }
       pendingDesc="";lastEmittedCanExtend=false;continue;
     }
     if(footerStopRe.test(line)){pendingDesc="";lastEmittedCanExtend=false;continue}
-    if(headerSkipRe.test(line)||bankHeaderRe.test(line)){pendingDesc="";lastEmittedCanExtend=false;continue}
+    if(mDoc||headerSkipRe.test(line)||bankHeaderRe.test(line)){pendingDesc="";lastEmittedCanExtend=false;continue}
     if(/^(?:заказчик|поставщик|продавец|покупатель|грузоотправитель|грузополучатель|основание)(?=[\s:(]|$)/i.test(line)){lastEmittedCanExtend=false;continue}
     // Строка нумерации колонок ТОРГ-12 / УПД («1 2 3 4 5 6 7 8 9»)
     if(/^(?:1[\s|¦]+2[\s|¦]+3[\s|¦]+4[\s|¦]+5\b)/.test(line)){pendingDesc="";lastEmittedCanExtend=false;continue}
 
     // 1. Разбор табличных строк с табуляцией или «;» (цифровой PDF, буфер обмена из Excel/1С)
-    if(line.includes("\t")||line.split(";").length>=4){
+    const tailMatch=numericTail(raw,qtyFirst);
+    if(!tailMatch&&(line.includes("\t")||line.split(";").length>=4)){
       const rawCells=(line.includes("\t")?line.split("\t"):line.split(";")).map(c=>c.replace(/^[|¦\s]+|[|¦\s]+$/g,"")).filter(Boolean);
       const uCellIdx=rawCells.findIndex(c=>UNIT_RE.test(c.replace(/[.,]/g,"")));
       const textCells=rawCells.filter(c=>/[A-Za-zА-Яа-яЁё]{2,}/.test(c)&&!UNIT_RE.test(c.replace(/[.,]/g,""))&&!VAT_SKIP_RE.test(c));
@@ -496,8 +541,8 @@ App.parseInvoiceText=function(text){
 
     // 2. Разбор строк OCR и пробельных таблиц (убираем одиночные символы вертикальных границ «|», «¦»)
     const tokens=line.split(/\s+/).map(t=>t.replace(/^[|¦]+|[|¦]+$/g,"")).filter(Boolean);
-    let matched=null;
-    if(tokens.length>=3){
+    let matched=tailMatch;
+    if(!matched&&tokens.length>=3){
       // Ищем единицу измерения с конца строки («шт», «ед», «уп», «pcs»)
       let uIdx=-1;
       for(let k=tokens.length-2;k>=1;k--){
@@ -535,7 +580,7 @@ App.parseInvoiceText=function(text){
       }
 
       // Фолбэк: строка без единицы измерения (... <Цена> <Кол-во> <Сумма> или ... <Кол-во> <Цена> <Сумма>)
-      if(!matched&&tokens.length>=4){
+      if(!matched&&uIdx<0&&tokens.length>=4){
         let endIdx=tokens.length;
         while(endIdx>3&&VAT_SKIP_RE.test(tokens[endIdx-1]))endIdx--;
         const o3=parseNumObj(tokens[endIdx-1]);
@@ -547,7 +592,7 @@ App.parseInvoiceText=function(text){
         }
       }
       // Фолбэк: прайс-формат (... <Цена> <Кол-во>)
-      if(!matched&&tokens.length>=3&&!pendingDesc){
+      if(!matched&&uIdx<0&&tokens.length>=3&&!pendingDesc){
         const o2=parseNumObj(tokens[tokens.length-1]);
         const o1=parseNumObj(tokens[tokens.length-2]);
         const desc=tokens.slice(0,tokens.length-2).join(" ");
@@ -562,6 +607,7 @@ App.parseInvoiceText=function(text){
     }
 
     if(matched){
+      if(/^\d{1,3}[.)]?\s+[—–-]?\s*[a-zа-яё]/i.test(matched.desc))pendingDesc="";
       const combinedRaw=((pendingDesc?pendingDesc+" ":"")+matched.desc).trim();
       const hasLeadNum=/^\d{1,3}\s*[|¦.)\-]?\s+[A-Za-zА-Яа-яЁё$]/.test(combinedRaw);
       const full=cleanProdName(combinedRaw);
@@ -575,7 +621,7 @@ App.parseInvoiceText=function(text){
     }else{
       const startsWithRowNum=/^\d{1,3}\s*[|¦.)\-]?\s+[A-Za-zА-Яа-яЁё$]/.test(line);
       if(startsWithRowNum||(pendingDesc&&/[A-Za-zА-Яа-яЁё]/.test(line))){
-        pendingDesc=(pendingDesc?pendingDesc+" ":"")+line;
+        pendingDesc=(pendingDesc&&!startsWithRowNum?pendingDesc+" ":"")+line;
         lastEmittedCanExtend=false;
       }else if(lastEmittedCanExtend&&numberedRowsCount>=1&&items.length&&/[A-Za-zА-Яа-яЁё0-9]{2,}/.test(line)&&!/^\d+$/.test(line)){
         // В счетах 1С числа часто выровнены по ВЕРХНЕЙ строке ячейки, а хвост длинного названия переносится на следующую строку без №
@@ -585,14 +631,14 @@ App.parseInvoiceText=function(text){
     }
   }
 
-  let calcSum=Math.round(items.reduce((s,x)=>s+x.qty*x.cost,0)*100)/100;
+  let calcSum=invoiceSum(items);
   if(invTotal>=100000&&!String(invTotal).includes(".")&&invTotal%100===0&&Math.abs(invTotal/100-calcSum)<2)invTotal/=100;
   // Глобальная математическая сверка строк с итогом документа (исправляет пропущенную запятую «,00» или спорную цифру Цена/Сумма)
   if(invTotal>0&&Math.abs(calcSum-invTotal)>=1){
     for(const it of items){
       if(it._noDec&&it.cost>=10000&&it.cost%100===0){
         const candSum=calcSum-it.qty*it.cost+it.qty*(it.cost/100);
-        if(Math.abs(candSum-invTotal)<Math.abs(calcSum-invTotal)-10){
+        if(App.moneyDiff(candSum,invTotal)===0){
           it.cost=Math.round(it.cost)/100;it.sum=Math.round(it.qty*it.cost*100)/100;calcSum=Math.round(candSum*100)/100;
         }
       }
@@ -608,6 +654,7 @@ App.parseInvoiceText=function(text){
   const calcQty=items.reduce((s,x)=>s+x.qty,0);
   return {
     invoiceNo,
+    expectedRows,
     supplierHint:supplierHint||counterpartyHint||"",
     hasExplicitSupplier:!!supplierHint,
     invTotal:invTotal||calcSum,
@@ -877,6 +924,51 @@ function parseXmlOrHtml(text){
   return App.parseInvoiceText(doc.body?doc.body.innerText||doc.body.textContent:text);
 }
 
+// Tesseract может вернуть текст по колонкам или слить всю таблицу в абзац.
+// Строим строки по координатам слов, независимо от порядка блоков OCR.
+function textByRows(words){
+  const rows=[];
+  const parts=words.filter(w=>w.bbox&&w.text.trim()).map(({text,bbox:b})=>({
+    text:text.trim(),left:b.x0,right:b.x1,y:(b.y0+b.y1)/2,h:b.y1-b.y0
+  })).sort((a,b)=>a.y-b.y);
+  for(const part of parts){
+    let row=rows[rows.length-1];
+    if(!row||part.y-row.y>Math.max(row.h,part.h)*0.55){
+      row={y:part.y,h:part.h,words:[]};rows.push(row);
+    }
+    row.words.push(part);
+    row.y+=(part.y-row.y)/row.words.length;
+    row.h+=(part.h-row.h)/row.words.length;
+  }
+  return rows.map(row=>row.words.sort((a,b)=>a.left-b.left).map((w,i,arr)=>{
+    const gap=i?w.left-arr[i-1].right:0;
+    return (i?(gap>row.h?"  ":" "):"")+w.text;
+  }).join("")).join("\n");
+}
+
+async function readInvoicePage(worker,canvas,isCancelled){
+  let best=null;
+  // Выбираем один вариант страницы целиком, чтобы повторный проход не удваивал товары.
+  for(const mode of ["6","11"]){
+    if(isCancelled?.())throw new Error("__cancelled");
+    const {data}=await worker.recognize(canvas,{tessedit_pageseg_mode:mode,rotateAuto:true},{text:true,blocks:true});
+    if(isCancelled?.())throw new Error("__cancelled");
+    for(const text of [textByRows(data.words||[]),data.text||""]){
+      const parsed=App.parseInvoiceText(text);
+      const count=parsed.items.length;
+      const balanced=parsed.docTotalFound&&App.moneyDiff(parsed.calcSum,parsed.invTotal)===0;
+      const complete=parsed.expectedRows>0&&count===parsed.expectedRows;
+      const rank=Number(balanced)+Number(complete);
+      if(!best||rank>best.rank||rank===best.rank&&count>best.count){
+        best={text,rank,count,parsed};
+      }
+    }
+    if(best.count>1&&(!best.parsed.expectedRows||best.count===best.parsed.expectedRows)&&
+       (!best.parsed.docTotalFound||App.moneyDiff(best.parsed.calcSum,best.parsed.invTotal)===0))break;
+  }
+  return best;
+}
+
 async function recognizePdfFile(file,onProgress,isCancelled){
   onProgress("Открываем PDF-документ…",10);
   const pdfjs=await loadPDF();
@@ -933,8 +1025,8 @@ async function recognizePdfFile(file,onProgress,isCancelled){
       if(pNo===1)try{previewUrl=cv.toDataURL("image/jpeg",0.82)}catch(e){}
       const prep=preprocessSourceToCanvas(cv);
       const worker=await getOcrWorker((st,pct)=>onProgress(`${st} (стр. ${pNo})`,pct));
-      const {data}=await worker.recognize(prep);
-      allLines.push(data.text||"");
+      const result=await readInvoicePage(worker,prep,isCancelled);
+      allLines.push(result.text);
     }
   }
   return {parsed:App.parseInvoiceText(allLines.join("\n")),previewUrl};
@@ -954,9 +1046,9 @@ async function recognizeImageFile(file,onProgress,isCancelled){
   onProgress("Запуск оптического распознавания…",22);
   const worker=await getOcrWorker(onProgress);
   if(isCancelled&&isCancelled())throw new Error("__cancelled");
-  const {data}=await worker.recognize(prepCanvas);
+  const {parsed}=await readInvoicePage(worker,prepCanvas,isCancelled);
   onProgress("Сверка позиций и сумм…",96);
-  return {parsed:App.parseInvoiceText(data.text||""),previewUrl};
+  return {parsed,previewUrl};
 }
 
 async function recognizeAnyFile(file,onProgress,isCancelled){
@@ -1217,8 +1309,8 @@ function hydrateParsedState(parsed,previewUrl,fileName){
     newSupplierName:newSupName,
     createSupplier:Boolean(!matchedSupId&&newSupName&&parsed.hasExplicitSupplier),
     invoiceNo:parsed.invoiceNo||"",
-    invTotal:App.can("cost")&&parsed.invTotal?String(parsed.invTotal):"",
-    docTotalFound:parsed.docTotalFound,
+    invTotal:App.can("cost")&&parsed.docTotalFound&&parsed.invTotal?String(parsed.invTotal):"",
+    expectedRows:parsed.expectedRows||0,
     mode:(App.rcvState&&App.rcvState().lines.length)?"append":"replace",
     rows
   };
@@ -1236,7 +1328,7 @@ ACT.rcvScanDoc=(_,__,initFile)=>{
 async function processSelectedFile(file){
   if(!file)return;
   const runId=++activeRunId;
-  const isCancelled=()=>runId!==activeRunId||$("#scrim").hidden||!STATE;
+  const isCancelled=()=>runId!==activeRunId||$("#scrim").hidden||!STATE||!$("#ocrProgFill");
   STATE={step:"loading",fileName:file.name||"фото накладной",statusText:"Чтение файла…",pct:8};
   drawModal();
   try{
@@ -1274,19 +1366,20 @@ function drawModal(){
   if(!STATE)return;
   let html="";
   if(STATE.step==="upload"){
-    html=App.head("Распознать накладную (фото или документ)")+`
+    html=App.head("Распознать накладную")+`
       ${STATE.errorMsg?`<div class="banner err">${esc(STATE.errorMsg)}</div>`:""}
       <div class="ocr-dropzone" id="ocrDropZone">
         <div class="ocr-drop-ico">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="36" height="36" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M20 7V5a1 1 0 0 0-1-1h-2M4 17v2a1 1 0 0 0 1 1h2M20 17v2a1 1 0 0 1-1 1h-2"/><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 11h5M9.5 13.5h3"/></svg>
         </div>
-        <b>Перетащите фото накладной или документ сюда</b>
-        <span class="muted">Поддерживаются фото и скриншоты (JPG, PNG, WebP, Ctrl+V), PDF-счета и УПД, таблицы Excel (.xlsx, .xls, .csv), Word (.docx) и XML 1С</span>
+        <b>Снимите таблицу целиком</b>
+        <span class="muted">В кадре должны быть видны названия, количество, цены и итог. Перед переносом можно исправить любую строку.</span>
         <div class="ocr-upload-btns">
-          <label class="btn pri" for="ocrFileInput">Выбрать фото / файл</label>
-          <label class="btn" for="ocrCamInput">Камера</label>
+          <button type="button" class="btn pri" data-act="ocrCamera">Сделать фото</button>
+          <button type="button" class="btn" data-act="ocrChoose">Выбрать фото или файл</button>
           <button type="button" class="btn ghost" data-act="ocrTogglePaste">Вставить текст</button>
         </div>
+        <span class="muted">Можно перетащить фото, PDF, Excel, CSV, Word (.docx), XML 1С или вставить скриншот через Ctrl+V.</span>
         <input type="file" id="ocrFileInput" accept="image/*,.pdf,.xlsx,.xls,.csv,.tsv,.docx,.xml,.html,.htm,.txt" hidden>
         <input type="file" id="ocrCamInput" accept="image/*" capture="environment" hidden>
       </div>
@@ -1308,19 +1401,15 @@ function drawModal(){
   }else if(STATE.step==="review"){
     const cost=App.can("cost"),price=App.can("price")||App.can("receive");
     const activeRows=STATE.rows.filter(r=>r.on);
-    const sumQty=activeRows.reduce((s,r)=>s+num(r.qty),0);
-    const sumCost=Math.round(activeRows.reduce((s,r)=>s+num(r.qty)*num(r.cost),0)*100)/100;
-    const invT=cost?num(STATE.invTotal):0;
-    const diff=invT>0?App.moneyDiff(sumCost,invT):0;
     const matchedCnt=activeRows.filter(r=>r.productId).length;
     const newCnt=activeRows.length-matchedCnt;
     const anyNewSerial=STATE.rows.some(r=>!r.productId&&r.trackSerial);
 
-    html=App.head("Проверка распознанной накладной",`<span class="pill info">${esc(STATE.fileName)}</span>`)+`
-      <div class="ocr-summary-bar ${cost&&invT>0&&diff!==0?"warn":"ok"}">
-        <div>
-          <b>Позиций: <span class="num" id="ocrSumCnt">${activeRows.length}</span> · Штук: <span class="num" id="ocrSumQty">${sumQty}</span>${cost?` · Сумма: <span class="num" id="ocrSumRub">${money(sumCost)}</span>`:""}</b>
-          <small id="ocrSumCheck">${cost&&invT>0?(diff===0?`Сходится с итогом документа (${money(invT)})`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`):`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`}</small>
+    html=App.head("Проверка накладной")+`
+      <div class="ocr-summary-bar">
+        <div aria-live="polite">
+          <b>Позиций: <span class="num" id="ocrSumCnt"></span> · Штук: <span class="num" id="ocrSumQty"></span>${cost?` · Сумма: <span class="num" id="ocrSumRub"></span>`:""}</b>
+          <small id="ocrSumCheck"></small>
         </div>
         <div class="ocr-top-tools">
           ${STATE.previewUrl?`<button type="button" class="btn sm" data-act="ocrToggleImg">${STATE.showPreview?"Скрыть фото":"Фото оригинала"}</button>`:""}
@@ -1359,7 +1448,7 @@ function drawModal(){
               <label class="mini">Кол-во, шт<input type="number" min="1" value="${r.qty}" data-ocr="${i}|qty"></label>
               ${cost?`<label class="mini">Закупка, ₽<input type="number" min="0" step="0.01" value="${r.cost}" data-ocr="${i}|cost"></label>`:""}
               ${price?`<label class="mini">Розница, ₽<input type="number" min="0" step="0.01" value="${esc(r.salePrice)}" placeholder="${ex&&num(ex.price)?num(ex.price):"авто"}" data-ocr="${i}|salePrice"></label>`:""}
-              ${cost?`<div class="mini ocr-r-sum"><span>Сумма</span><b class="num" data-ocr-sum="${i}">${money(num(r.qty)*num(r.cost))}</b></div>`:""}
+              ${cost?`<div class="mini ocr-r-sum"><span>Сумма</span><b class="num" data-ocr-sum="${i}">${money(invoiceSum([r]))}</b></div>`:""}
               <span data-ocr-ser="${i}">${!ex
                 ?`<label class="ocr-ser-chk" title="Требовать сканирование IMEI / серийного номера при приёмке"><input type="checkbox" data-ocr="${i}|trackSerial" ${r.trackSerial?"checked":""}><span>По IMEI/SN</span></label>`
                 :`<span class="ocr-ser-static muted">${ex.trackSerial?"По IMEI/SN":"По кол-ву"}</span>`}</span>
@@ -1377,6 +1466,7 @@ function drawModal(){
   if($("#scrim").hidden)App.openModal(html,{wide:true});
   else{$("#modal").className="modal wide";$("#modal").innerHTML=html}
   bindModalEvents();
+  refreshReviewTotals();
 }
 
 function refreshReviewTotals(){
@@ -1384,7 +1474,7 @@ function refreshReviewTotals(){
   const cost=App.can("cost");
   const active=STATE.rows.filter(r=>r.on&&String(r.name||"").trim());
   const sumQty=active.reduce((s,r)=>s+num(r.qty),0);
-  const sumCost=Math.round(active.reduce((s,r)=>s+num(r.qty)*num(r.cost),0)*100)/100;
+  const sumCost=invoiceSum(active);
   const invT=cost?num(STATE.invTotal):0;
   const diff=invT>0?App.moneyDiff(sumCost,invT):0;
   const matchedCnt=active.filter(r=>r.productId).length;
@@ -1395,12 +1485,13 @@ function refreshReviewTotals(){
   set("ocrNewCnt",newCnt);
   if(cost)set("ocrSumRub",money(sumCost));
   const chk=$("#ocrSumCheck"),bar=$(".ocr-summary-bar");
-  if(chk){
-    chk.textContent=cost&&invT>0
-      ?(diff===0?`Сходится с итогом документа (${money(invT)})`:`Расхождение с итогом документа (${money(invT)}): ${diff>0?"+":"−"}${money(Math.abs(diff))}`)
-      :`В каталоге найдено: ${matchedCnt}, новых карточек создастся: ${newCnt}`;
-  }
-  if(bar)bar.className="ocr-summary-bar "+(cost&&invT>0&&diff!==0?"warn":"ok");
+  const checks=[];
+  if(STATE.expectedRows&&STATE.expectedRows!==active.length)checks.push(`В накладной ${STATE.expectedRows} поз., выбрано ${active.length}.`);
+  if(diff!==0)checks.push(`Расхождение с итогом документа: ${diff>0?"+":"−"}${money(Math.abs(diff))}.`);
+  if(!STATE.expectedRows&&STATE.previewUrl&&active.length===1)checks.push("Найдена одна позиция.");
+  if(chk)chk.textContent=checks.length?checks.join(" ")+" Сверьте строки с оригиналом.":
+    invT>0?`Сумма совпадает с накладной (${money(invT)})`:"Сверьте количество и цены с оригиналом.";
+  if(bar)bar.className="ocr-summary-bar "+(checks.length?"warn":invT>0?"ok":"");
   const btn=$("#ocrApplyBtn");
   if(btn){btn.disabled=!active.length;btn.textContent=`Заполнить приёмку (${active.length} поз.)`}
 }
@@ -1467,7 +1558,7 @@ function bindModalEvents(){
         row.name=el.value;
       }
       const sumEl=document.querySelector(`[data-ocr-sum="${idxStr}"]`);
-      if(sumEl)sumEl.textContent=money(num(row.qty)*num(row.cost));
+      if(sumEl)sumEl.textContent=money(invoiceSum([row]));
       refreshReviewTotals();
     };
     el.addEventListener(el.type==="checkbox"?"change":"input",handler);
@@ -1484,7 +1575,7 @@ function bindModalEvents(){
 
 /* Глобальная поддержка Ctrl+V скриншота, когда открыто окно распознавания */
 document.addEventListener("paste",e=>{
-  if($("#scrim").hidden||!STATE||STATE.step!=="upload")return;
+  if($("#scrim").hidden||!$("#ocrDropZone")||!STATE||STATE.step!=="upload")return;
   if(e.target&&e.target.id==="ocrPasteArea")return;
   const items=(e.clipboardData||window.clipboardData||{}).items||[];
   for(const it of items){
@@ -1498,6 +1589,8 @@ document.addEventListener("paste",e=>{
 });
 
 ACT.ocrCancel=()=>{activeRunId++;STATE=null;App.closeModal()};
+ACT.ocrCamera=()=>$("#ocrCamInput")?.click();
+ACT.ocrChoose=()=>$("#ocrFileInput")?.click();
 ACT.ocrTogglePaste=()=>{if(!STATE)return;STATE.pasteOpen=!STATE.pasteOpen;drawModal();setTimeout(()=>{const a=$("#ocrPasteArea");if(a)a.focus()},0)};
 ACT.ocrToggleImg=()=>{if(!STATE)return;STATE.showPreview=!STATE.showPreview;drawModal()};
 ACT.ocrAddRow=()=>{
