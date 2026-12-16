@@ -5137,3 +5137,48 @@ kbd {
   .kpi-grid, .kpis { gap: 6px; }
   .seg button { padding: 2px 8px; font-size: 12px; }
 }
+
+/* Визуальный checklist удаления склада */
+.wh-checks-title{font-weight:600;margin:0 0 12px;color:var(--ink)}
+.wh-check{
+  display:grid;
+  grid-template-columns:32px 1fr auto;
+  gap:12px;
+  align-items:start;
+  padding:12px;
+  border-radius:8px;
+  margin-bottom:8px;
+  border:1px solid var(--line);
+}
+.wh-check-ok{background:#f0fdf4;border-color:#86efac}
+.wh-check-bad{background:#fef2f2;border-color:#fca5a5}
+.wh-check-icon{
+  width:24px;
+  height:24px;
+  border-radius:50%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-weight:700;
+  font-size:16px;
+  flex-shrink:0;
+}
+.wh-check-ok .wh-check-icon{background:#22c55e;color:#fff}
+.wh-check-bad .wh-check-icon{background:#ef4444;color:#fff}
+.wh-check-text{min-width:0}
+.wh-check-text strong{display:block;margin-bottom:4px;font-size:14px}
+.wh-check-text p{margin:0;font-size:13px;color:var(--muted)}
+.wh-check .btn{align-self:start;white-space:nowrap}
+@media (max-width: 600px) {
+  .wh-check{grid-template-columns:28px 1fr;gap:8px}
+  .wh-check .btn{grid-column:2;justify-self:start;margin-top:8px}
+}
+.wh-delete-warning{
+  background:#fff7ed;
+  border:1px solid #fed7aa;
+  border-radius:8px;
+  padding:12px;
+  margin-top:12px;
+}
+.wh-delete-warning strong{display:block;margin-bottom:6px;color:#ea580c}
+.wh-delete-warning p{margin:0;font-size:13px;color:#9a3412}

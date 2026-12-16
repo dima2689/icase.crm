@@ -139,22 +139,64 @@ ACT.pointSave=(id,btn)=>run(btn,async()=>{
 ACT.whArchiveToggle=()=>{App.ui.whArchive=!App.ui.whArchive;App.render()};
 function whBlocker(id){
   const point=S.points.find(p=>p.cashWh===id||p.serviceWh===id);
-  const site=App.settings(), links=[], reasons=[];
-  const link=(action,label,key="")=>links.push(`<button type="button" class="btn sm" data-act="${action}" data-id="${esc(key)}">${label}</button>`);
-  if(S.products.some(p=>App.qtyIn(p,id)!==0)){
-    reasons.push("Перенесите остатки документом перемещения.");
-    if(App.can("stock")&&App.whs().some(w=>w.id===id))link("whDoc","Переместить товары","transfer|"+id);
+  const site=App.settings();
+  const checks=[];
+  
+  const hasStock=S.products.some(p=>App.qtyIn(p,id)!==0);
+  const usedInPoint=Boolean(point);
+  const usedInSite=site.siteReserveWh===id||site.siteWarehouses?.includes(id);
+  
+  if(hasStock){
+    checks.push(`
+      <div class="wh-check wh-check-bad">
+        <div class="wh-check-icon">✗</div>
+        <div class="wh-check-text">
+          <strong>На складе есть остатки</strong>
+          <p>Переместите все товары на другой склад</p>
+        </div>
+        ${App.can("stock")&&App.whs().some(w=>w.id===id)?`<button type="button" class="btn sm" data-act="whDoc" data-id="${esc("transfer|"+id)}">Переместить</button>`:""}
+      </div>
+    `);
   }
-  if(point){
-    reasons.push(`Для ${point.serviceWh===id?"сервиса":"кассы"} точки «${esc(point.name)}» выберите другой склад этой точки.`);
-    link("pointForm","Сменить склад точки",point.id);
-    link("whReplacement","Создать замену",id);
+  
+  if(usedInPoint){
+    checks.push(`
+      <div class="wh-check wh-check-bad">
+        <div class="wh-check-icon">✗</div>
+        <div class="wh-check-text">
+          <strong>Склад привязан к точке «${esc(point.name)}»</strong>
+          <p>Используется для ${point.serviceWh===id?"сервиса":"кассы"} — выберите другой склад</p>
+        </div>
+        <button type="button" class="btn sm" data-act="pointForm" data-id="${esc(point.id)}">Настройки точки</button>
+        <button type="button" class="btn sm ghost" data-act="whReplacement" data-id="${esc(id)}">Создать замену</button>
+      </div>
+    `);
   }
-  if(site.siteReserveWh===id||site.siteWarehouses?.includes(id)){
-    reasons.push("Исключите склад из настроек сайта.");
-    link("whSite","Настройки сайта");
+  
+  if(usedInSite){
+    checks.push(`
+      <div class="wh-check wh-check-bad">
+        <div class="wh-check-icon">✗</div>
+        <div class="wh-check-text">
+          <strong>Используется на сайте</strong>
+          <p>Исключите склад из настроек сайта</p>
+        </div>
+        <button type="button" class="btn sm" data-act="whSite">Настройки сайта</button>
+      </div>
+    `);
   }
-  return reasons.length?`<strong>Склад используется</strong><p>${reasons.join(" ")}</p>${links.join(" ")}`:"";
+  
+  if(!checks.length){
+    return `<div class="wh-check wh-check-ok">
+      <div class="wh-check-icon">✓</div>
+      <div class="wh-check-text">
+        <strong>Склад можно удалить</strong>
+        <p>Все условия для удаления выполнены</p>
+      </div>
+    </div>`;
+  }
+  
+  return `<div class="wh-checks-title">Перед удалением нужно:</div>${checks.join("")}`;
 }
 ACT.whSite=()=>{if(App.can("settings")){App.closeModal();ACT.settingsTab("site")}};
 ACT.whReplacement=id=>{
@@ -242,24 +284,28 @@ ACT.whSave=(id,btn)=>run(btn,async()=>{
   else App.render();
   App.toast(!data.is_active?"Склад в архиве":id?"Сохранено":"Склад создан");
 });
-ACT.whCancelDelete=()=>{
-  const actions=$("#whActions");
-  $("#modal .form").inert=false;
-  actions.innerHTML=actions.dataset.original;
-  whNotice("");
-  actions.querySelector("[data-act=whDelete]").focus();
-};
 ACT.whDelete=(id,btn)=>{
   const w=App.byId("warehouses",id);
-  if(!w||!App.can("settings")||!btn.isConnected||$("#whActions [data-act=whSave]")?.disabled)return;
-  const reason=whBlocker(id);
-  if(reason)return whNotice(reason);
-  const actions=$("#whActions");
-  $("#modal .form").inert=true;
-  actions.dataset.original=actions.innerHTML;
-  actions.innerHTML=`<button class="btn" data-act="whCancelDelete">Отмена</button><button class="btn danger" data-act="whConfirmDelete" data-id="${esc(id)}">Подтвердить удаление</button>`;
-  whNotice(`Удалить склад «${esc(w.name)}»? Удаление нельзя отменить. Если остались документы, склад можно отправить в архив.`);
-  actions.firstElementChild.focus({preventScroll:true});
+  if(!w||!App.can("settings")||!btn.isConnected)return;
+  
+  const blocker=whBlocker(id);
+  const canDelete=blocker.includes("wh-check-ok");
+  
+  App.openModal(App.head(`Удалить склад «${esc(w.name)}»?`)+`
+    <div style="margin-bottom:16px">
+      ${blocker}
+    </div>
+    ${canDelete?`
+      <div class="wh-delete-warning">
+        <strong>⚠️ Удаление нельзя отменить</strong>
+        <p>Склад будет удалён навсегда. Если нужно временно отключить, снимите галочку «Работает» в настройках.</p>
+      </div>
+    `:""}
+    <div class="acts">
+      <button class="btn" data-act="close">Отмена</button>
+      ${canDelete?`<button class="btn danger" data-act="whConfirmDelete" data-id="${esc(id)}">Удалить навсегда</button>`:`<button class="btn" data-act="whForm" data-id="${esc(id)}">Открыть настройки</button>`}
+    </div>
+  `);
 };
 ACT.whPrepareArchive=()=>{
   $("#wAct").checked=false;
@@ -267,8 +313,11 @@ ACT.whPrepareArchive=()=>{
 };
 ACT.whConfirmDelete=(id,btn)=>run(btn,async()=>{
   if(!btn.isConnected||!App.can("settings"))return;
-  const reason=whBlocker(id);
-  if(reason){ACT.whCancelDelete();return whNotice(reason)}
+  const blocker=whBlocker(id);
+  if(!blocker.includes("wh-check-ok")){
+    App.closeModal();
+    return App.toast("Сначала выполните все условия для удаления");
+  }
   btn.previousElementSibling.disabled=true;
   let fresh;
   try{
@@ -277,9 +326,9 @@ ACT.whConfirmDelete=(id,btn)=>run(btn,async()=>{
     if(e.transport||e.message.includes("уже удалён"))fresh=await refreshWarehouses();
     if(!fresh||App.byId("warehouses",id)){
       if(!btn.isConnected)return;
-      ACT.whCancelDelete();
+      App.closeModal();
       const archive=/можно отключить/i.test(e.message)&&App.byId("warehouses",id)?.active!==false;
-      return whNotice(esc(e.message)+(archive?' <button class="btn sm" data-act="whPrepareArchive">В архив</button>':e.transport?' Удаление не подтверждено. Обновите список.':''));
+      return App.toast(e.message+(archive?" Склад можно отключить в настройках.":""));
     }
   }
   if(!fresh)fresh=await refreshWarehouses();
