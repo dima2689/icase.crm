@@ -13,26 +13,19 @@ App.registerWorker=()=>{
   if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
     navigator.serviceWorker.register("sw.js").then(reg=>{
       document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reg.update().catch(()=>{})});
-      const autoReload=worker=>{
-        worker.postMessage("SKIP_WAITING");
-        navigator.serviceWorker.addEventListener("controllerchange",()=>{
-          if(App.ui?.view==="pos"&&App.cart?.items?.length){
-            App.banner("Обновление установлено. Перезагрузите страницу после завершения продажи.","");
-            const b=document.getElementById("banner");
-            if(b&&!b.querySelector("[data-sw-reload]")){
-              const btn=document.createElement("button");
-              btn.type="button";btn.className="btn sm pri";btn.dataset.swReload="1";btn.style.marginLeft="8px";
-              btn.textContent="Обновить";btn.onclick=()=>location.reload();
-              b.append(btn);
-            }
-          }else{
-            location.reload();
-          }
-        });
+      const notifyUpdate=()=>{
+        App.banner("Вышло обновление приложения — ","");
+        const b=document.getElementById("banner");
+        if(b&&!b.querySelector("[data-sw-reload]")){
+          const btn=document.createElement("button");
+          btn.type="button";btn.className="btn sm pri";btn.dataset.swReload="1";btn.style.marginLeft="8px";
+          btn.textContent="Обновить сейчас";btn.onclick=()=>location.reload();
+          b.append(btn);
+        }
       };
-      if(reg.waiting&&navigator.serviceWorker.controller)autoReload(reg.waiting);
+      if(reg.waiting&&navigator.serviceWorker.controller)notifyUpdate();
       reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{
-        if(w.state==="installed"&&navigator.serviceWorker.controller)autoReload(w)})});
+        if(w.state==="installed"&&navigator.serviceWorker.controller)notifyUpdate()})});
     }).catch(()=>{});
   }
 };
@@ -78,7 +71,7 @@ App.makeDecoder=async()=>{
 const SCAN_SEL=".uscan,[data-rscan],[data-uscan],#dpCode,#dpPart,#rImei,#dlCode,#posTiI,#uImei,#posQ,#rcvQ,#dQ,#niBar,#poQ,#ppQ,#rpQ,#rqQ,#serviceStockQ,#wQ,#lQ,#repQ,#mQ";
 let lastFocus=null;
 document.addEventListener("focusin",e=>{const t=e.target;if(t.matches&&t.matches("input")&&t.matches(SCAN_SEL))lastFocus=desc(t)});
-function desc(el){return el.id?"#"+el.id:el.dataset.rscan!==null?`[data-rscan="${el.dataset.rscan}"]`:el.dataset.uscan!==null?`[data-uscan="${el.dataset.uscan}"]`:null}
+function desc(el){return el.id?"#"+el.id:el.dataset.rscan!=null?`[data-rscan="${el.dataset.rscan}"]`:el.dataset.uscan!=null?`[data-uscan="${el.dataset.uscan}"]`:null}
 const vis=el=>el&&el.offsetParent!==null&&!el.disabled&&!el.readOnly;
 function target(){
   const modalOpen=!$("#scrim").hidden,root=modalOpen?$("#modal"):$("#view");
