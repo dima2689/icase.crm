@@ -58,7 +58,7 @@ function step2(){
 const log=t=>{const el=$("#msLog");if(el){el.insertAdjacentHTML("beforeend",`<div>${esc(t)}</div>`);el.scrollTop=el.scrollHeight}};
 const chunks=(a,n)=>{const o=[];for(let i=0;i<a.length;i+=n)o.push(a.slice(i,i+n));return o};
 async function all(kind,label){const out=[];let off=0;
-  while(off!==null){const r=await call({action:"page",kind,offset:off});out.push(...r.rows);off=r.next;if(label)log(`${label}: ${out.length} из ${r.size}`)}
+  while(off!=null){const r=await call({action:"page",kind,offset:off});out.push(...r.rows);off=r.next;if(label)log(`${label}: ${out.length} из ${r.size}`)}
   return out}
 
 ACT.msRun=async(_,btn)=>{
@@ -124,7 +124,7 @@ ACT.msRun=async(_,btn)=>{
           sku:it.sku||null,barcode:it.barcode||null,description:it.descr||null};
         if(App.can("cost"))data.cost=it.cost;
         if(!opt.goods){if(ex)prodByMs[it.ms]=ex.id;continue}
-        if(ex){Object.keys(data).forEach(k=>{if(data[k]===null||data[k]==="")delete data[k]});
+        if(ex){Object.keys(data).forEach(k=>{if(data[k]==null||data[k]==="")delete data[k]});
           await App.api.update("products",ex.id,data);prodByMs[it.ms]=ex.id;R.updated++}
         else{data.track_serial=it.serial&&!opt.serialQty;fresh.push({it,data})}
       }
