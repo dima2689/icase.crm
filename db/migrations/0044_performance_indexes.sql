@@ -25,7 +25,6 @@ CREATE INDEX IF NOT EXISTS idx_stock_docs_created ON stock_docs(created_at DESC)
 
 -- Юніти (IMEI/SN) по статусу та товару (резервування)
 CREATE INDEX IF NOT EXISTS idx_units_product_status ON units(product_id, status);
-CREATE INDEX IF NOT EXISTS idx_units_code ON units(code) WHERE code IS NOT NULL;
 
 -- Рухи товарів по складу (аналітика)
 CREATE INDEX IF NOT EXISTS idx_movements_wh_date ON stock_movements(wh_id, at DESC);
