@@ -74,6 +74,7 @@ h3{font-size:15px;font-weight:500}
 #banner{margin-bottom:12px}
 
 input,select,textarea{background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:0;max-width:100%;font-size:14px}
+select{padding-right:32px}
 input[type=checkbox]{width:16px;height:16px;accent-color:var(--olive);padding:0}
 input[type=file]{padding:10px;width:100%}
 textarea{resize:vertical;min-height:60px}
@@ -5149,7 +5150,8 @@ kbd {
   }
   .btn { padding: 5px 10px; font-size: 13px; }
   .btn.lg { padding: 8px 14px; font-size: 14px; }
-  input, select, textarea { padding: 5px 8px; font-size: 13px; }
+  input, textarea { padding: 5px 8px; font-size: 13px; }
+  select { padding: 5px 32px 5px 8px; font-size: 13px; }
   .card { padding: 10px; }
   .tile { padding: 8px 10px; gap: 2px; }
   .chip { padding: 2px 8px; font-size: 12px; }
