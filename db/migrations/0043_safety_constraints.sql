@@ -73,65 +73,7 @@ alter table products drop constraint if exists chk_sku_not_empty;
 alter table products add constraint chk_sku_not_empty 
   check (sku is null or sku <> '');
 
--- 4. Блокування stock перед продажем (захист від race condition)
--- Видаляємо стару версію та створюємо нову з блокуванням
-drop function if exists create_sale(uuid, uuid, jsonb, jsonb, numeric, text, numeric, text, sale_channel);
 
-create function create_sale(
-  p_wh uuid, p_customer uuid, p_items jsonb, p_payments jsonb,
-  p_total numeric, p_imei text default null, p_repair numeric default 0, 
-  p_note text default null, p_channel sale_channel default 'store'
-) returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_sale uuid; v_shift uuid; v_num text; v_point uuid; it record; pm record;
-  v_stock_qty int;
-begin
-  if not has_role('seller','manager','owner') then 
-    raise exception 'Немає права створювати продажі'; 
-  end if;
-  
-  select point_id into v_point from warehouses where id = p_wh;
-  if p_channel = 'store' then 
-    v_shift := current_shift(v_point); 
-  end if;
-  
-  v_num := 'ПР-' || nextval('sale_num_seq');
-  v_sale := gen_random_uuid();
-  
-  insert into sales(id, num, point_id, warehouse_id, customer_id, total, imei, repair_charge, note, shift_id, channel, status)
-    values (v_sale, v_num, v_point, p_wh, p_customer, p_total, p_imei, p_repair, p_note, v_shift, p_channel, 'completed');
-  
-  -- Перевіряємо та блокуємо залишки перед вставкою
-  for it in select * from jsonb_to_recordset(p_items) as x(product_id uuid, qty int, price numeric, cost numeric) loop
-    -- Блокуємо рядок stock щоб уникнути race condition
-    select coalesce(qty, 0) into v_stock_qty from stock 
-      where product_id = it.product_id and warehouse_id = p_wh
-      for update;
-    
-    if v_stock_qty < it.qty then
-      raise exception 'Недостатньо товару "%". На складі: %, потрібно: %', 
-        (select name from products where id = it.product_id), v_stock_qty, it.qty;
-    end if;
-    
-    insert into sale_items(sale_id, product_id, qty, price, cost)
-      values (v_sale, it.product_id, it.qty, it.price, coalesce(it.cost, 0));
-    
-    insert into stock_movements(product_id, warehouse_id, type, qty, ref, sale_id)
-      values (it.product_id, p_wh, 'sale', -it.qty, v_num, v_sale);
-  end loop;
-  
-  for pm in select * from jsonb_to_recordset(p_payments) as x(method pay_method, amount numeric) loop
-    if p_channel = 'store' and v_shift is not null then
-      insert into cash_ops(shift_id, type, method, amount, ref)
-        values (v_shift, 'sale', pm.method, pm.amount, v_num);
-    end if;
-  end loop;
-  
-  insert into audit_log(action, ref, details) 
-    values ('Продаж', v_num, p_total::text);
-  
-  return v_sale;
-end $$;
 
 -- 5. Додаємо функцію для масового видалення чорнових документів
 create or replace function delete_draft_docs(p_doc_ids uuid[])
