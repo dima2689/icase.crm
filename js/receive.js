@@ -151,7 +151,7 @@ App.rcvLoad=function(o){
     note:o.note||"",
     poId:o.poId||"",
     lines:(o.lines||[]).map(l=>{
-      const row={productId:l.productId,qty:num(l.qty)||1,cost:l.cost!==null?String(l.cost):"",price:"",units:[],poQty:num(l.qty)||0};
+      const row={productId:l.productId,qty:num(l.qty)||1,cost:l.cost!=null?String(l.cost):"",price:"",units:[],poQty:num(l.qty)||0};
       if(!row.cost)autoCost(row);
       autoPrice(row);
       return row;
@@ -191,7 +191,7 @@ const bestAnySupOffer=p=>supOfferFor(p,"");
 function autoCost(l){
   const p=P(l.productId);if(!p)return;
   const sc=supCost(p);
-  if(sc!==null){l.cost=String(sc);l.costSrc="sup";return}
+  if(sc!=null){l.cost=String(sc);l.costSrc="sup";return}
   if(num(p.lastCost||p.cost)){l.cost=String(num(p.lastCost||p.cost));l.costSrc="last";return}
   const best=bestAnySupOffer(p);
   if(best){l.cost=String(num(best.price));l.costSrc="any_sup"}
@@ -217,7 +217,7 @@ const sugg=c=>{const {m}=rset();return m>0&&c>0?roundPrice(c*(1+m/100)):0};
 
 function autoPrice(l){
   const p=P(l.productId);if(!p||!App.can("price"))return;
-  if(l.priceSrc!=="mk"&&(l.price!==""&&l.price!==null))return;
+  if(l.priceSrc!=="mk"&&(l.price!==""&&l.price!=null))return;
   if(num(p.price)&&l.priceSrc!=="mk")return;
   const s=sugg(num(l.cost));
   if(s){l.price=String(s);l.priceSrc="mk"}
@@ -314,7 +314,7 @@ function readiness(){
     }
     const noCost=R.lines.filter(l=>!(num(l.cost)>0)).length;
     if(noCost)warns.push(`Без цены закупки: ${noCost} поз.`);
-    if(R.invTotal!==""&&R.invTotal!==null){
+    if(R.invTotal!==""&&R.invTotal!=null){
       const d=App.moneyDiff(goodsSum(),R.invTotal);
       if(d!==0)warns.push(`Расхождение с накладной: ${d>0?"+":"−"}${money(Math.abs(d))}`);
     }
@@ -770,7 +770,7 @@ function loadDrafts(force){
 }
 
 function diffHtml(tc){
-  if(R.invTotal===""||R.invTotal===null)return "";
+  if(R.invTotal===""||R.invTotal==null)return "";
   const invT=num(R.invTotal);
   const d=App.moneyDiff(tc,invT);
   if(d===0)return '<p class="hint ok">Сумма сходится с накладной</p>';
@@ -1139,7 +1139,7 @@ function bind(){
     if(!s&&!showInitial){box.hidden=true;return}
     const list=s
       ?App.searchProducts(s,{wh:R.wh,limit:12,accept:searchCandidate})
-      :S.products.filter(searchCandidate).sort((a,b)=>(supCost(b)!==null)-(supCost(a)!==null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
+      :S.products.filter(searchCandidate).sort((a,b)=>(supCost(b)!=null)-(supCost(a)!=null)||(App.qtyIn(b,R.wh)>0)-(App.qtyIn(a,R.wh)>0)||App.coll(a.name,b.name)).slice(0,12);
     box.innerHTML=list.map(p=>{
       const qHere=R.wh?App.qtyIn(p,R.wh):App.retailQty(p);
       const sc=supCost(p);
@@ -1357,7 +1357,7 @@ ACT.rcvDel=i=>{R.lines.splice(+i,1);save();App.render()};
 ACT.rcvUsed=v=>{
   const [i,j]=v.split("|").map(Number),u=R.lines[i]&&R.lines[i].units[j];if(!u)return;
   App.usedModal({title:"Параметры б/у · "+codeOf(u),attrs:u.attrs||{},battery:u.battery_health,onSave:r=>{
-    u.attrs=r.attrs;if(r.kit)u.kit=r.kit;if(r.battery!==null)u.battery_health=r.battery;save();App.render();
+    u.attrs=r.attrs;if(r.kit)u.kit=r.kit;if(r.battery!=null)u.battery_health=r.battery;save();App.render();
   }});
 };
 ACT.rcvUnitDel=v=>{const [i,j]=v.split("|").map(Number);R.lines[i].units.splice(j,1);save();App.render()};
@@ -1388,7 +1388,7 @@ ACT.rcvTags=()=>{
 const clean=u=>{
   const o={};
   ["imei","serial_no","condition","battery_health","price","kit","part_no"].forEach(k=>{
-    if(u[k]!==""&&u[k]!==null)o[k]=String(u[k]).trim();
+    if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim();
   });
   if(u.attrs&&Object.keys(u.attrs).length)o.attrs=u.attrs;
   return o;
@@ -1412,7 +1412,7 @@ async function saveDoc(forPost){
     const p=P(l.productId);
     return {
       product_id:p.id,qty:lineQty(l),cost:forPost?landed(l,rate):num(l.cost),
-      sale_price:l.price!==""&&l.price!==null&&(!serviceReceipt()||num(l.price)!==num(p.price))?num(l.price):null,
+      sale_price:l.price!==""&&l.price!=null&&(!serviceReceipt()||num(l.price)!==num(p.price))?num(l.price):null,
       new_units:p.trackSerial?(l.units||[]).map(clean):[]
     };
   });
@@ -1447,7 +1447,7 @@ ACT.rcvDraftOpen=(id,el)=>{
     pays,
     lines:d.lines.filter(l=>P(l.productId)).map(l=>({
       productId:l.productId,qty:l.qty||0,cost:l.cost?String(l.cost):"",
-      price:l.salePrice!==""&&l.salePrice!==null?String(l.salePrice):"",
+      price:l.salePrice!==""&&l.salePrice!=null?String(l.salePrice):"",
       units:(l.newUnits||[]).map(u=>Object.assign({},u))
     }))
   });
@@ -1777,7 +1777,7 @@ ACT.dpAdd=async(_,btn)=>{
   const code=String(DP.code||"").trim();if(!code)return App.toast("Отсканируйте IMEI или серийный номер");
   if(!App.battOk(DP.battery))return App.toast("Ёмкость АКБ — число от 0 до 100 %");
   const dc=$("#dpCost");if(dc){dc.removeAttribute("aria-invalid");dc.classList.remove("inv")}
-  if(DP.cost!==""&&DP.cost!==null&&Number(DP.cost)<0){
+  if(DP.cost!==""&&DP.cost!=null&&Number(DP.cost)<0){
     if(dc){dc.setAttribute("aria-invalid","true");dc.classList.add("inv");dc.focus()}
     return App.toast("Закупка не может быть меньше нуля");
   }
