@@ -598,6 +598,9 @@ function rcvPhotosHtml(doc){
 }
 function renderWorkTab(tq){
   const cost=App.can("cost"),price=App.can("price");
+  // Обновление каталога может произойти между стрелкой и Enter.
+  const picker=document.activeElement?.id==="rcvQ"&&document.activeElement.value===query&&$("#rcvPick:not([hidden])");
+  const selected=picker&&(picker.querySelector(".selected[data-rpick]")?.dataset.rpick||picker.dataset.missing);
   const tc=goodsSum(),rate=extraK(),validCosts=receiptCostsValid();
   const po=R.poId?App.byId("porders",R.poId):null;
 
@@ -668,7 +671,7 @@ function renderWorkTab(tq){
         <div class="scanbar rcv-scanbar">
           ${scanButton("rcvQ","Сканировать камерой")}
           <input id="rcvQ" value="${esc(query)}" class="combo-inp" type="search" autocomplete="off" placeholder="${part?"Деталь или код":"Товар или код"}" aria-label="Поиск по названию, коду или IMEI">
-          <div class="pick" id="rcvPick" hidden></div>
+          <div class="pick" id="rcvPick" data-selected="${esc(selected||"")}" hidden></div>
         </div>
         <div class="rcv-quick-btns">
           <details class="rcv-add-menu">
@@ -1367,14 +1370,25 @@ function bind(){
       +`<button type="button" data-rpick="__item"><span><b>+ ${serviceReceipt()?"Новая запчасть":"Создать новый товар"}${s?` «${esc(s)}»`:""}</b><small> · ${serviceReceipt()?"для склада сервиса":"аксессуар или устройство"}</small></span></button>`;
     box.hidden=false;
   };
-  if(query)drawPick();
-  q.addEventListener("input",()=>{query=q.value;drawPick(false)});
+  const selected=box.dataset.selected;
+  if(query||selected)drawPick(!!selected);
+  if(selected){
+    const items=[...box.querySelectorAll("[data-rpick]")];
+    active=items.findIndex(el=>el.dataset.rpick===selected);
+    if(active<0)box.dataset.missing=selected;
+    else{
+      items[active].classList.add("selected");
+      box.scrollTop=Math.max(0,items[active].offsetTop+items[active].offsetHeight-box.clientHeight);
+    }
+  }
+  q.addEventListener("input",()=>{delete box.dataset.missing;query=q.value;drawPick(false)});
   q.addEventListener("click",()=>drawPick(!q.value.trim()));
   q.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&!box.hidden){e.preventDefault();box.hidden=true;return}
     if(e.isComposing)return;
     if(e.key==="ArrowDown"||e.key==="ArrowUp"){
       e.preventDefault();
+      delete box.dataset.missing;
       if(box.hidden)drawPick(true);
       const items=box.querySelectorAll("[data-rpick]");
       if(!items.length)return;
@@ -1386,6 +1400,7 @@ function bind(){
     }
     if(e.key==="Enter"){
       e.preventDefault();
+      if(box.dataset.missing)return App.toast("Список изменился. Выберите товар ещё раз");
       if(!box.hidden&&active>=0)return box.querySelectorAll("[data-rpick]")[active].click();
       const v=q.value.trim();
       

@@ -82,8 +82,11 @@ def check(browser, width):
     p.press('#rcvQ','Enter')
     assert p.input_value('#rcvQ')=='Чехол' and p.locator('[data-rpick=second]').is_visible()
     p.press('#rcvQ','ArrowDown')
+    selected=p.locator('#rcvPick .selected').get_attribute('data-rpick')
+    p.evaluate('App.render()')
+    assert p.locator('#rcvPick .selected').get_attribute('data-rpick')==selected
     p.press('#rcvQ','Enter')
-    assert p.evaluate('App.rcvState().lines.length===1')
+    assert p.evaluate('App.rcvState().lines.map(l=>l.productId)')==[selected]
     action('rcvDel').click()
     p.select_option('#rcvWh','svc')
     assert not action('rcvDevice').count()
