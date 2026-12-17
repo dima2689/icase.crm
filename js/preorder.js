@@ -155,9 +155,9 @@ function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
     :`<div class="fld full"><label for="pzQ2">Товар каталога</label><input id="pzQ2" type="search" autocomplete="off" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
     <div class="full dpname">${name?`<b>${esc(name)}</b> ${ex?(stock?`<span class="pill ok">в наличии ${stock} — сразу забронируем</span>`:'<span class="pill warn">нет в наличии — ждём поставку</span>'):'<span class="pill info">карточка будет создана</span>'}`:'<span class="muted">Выберите устройство</span>'}</div>
-    ${App.fld("pzPrice","Цена для клиента, ₽",App.inp("pzPrice",PZ.price,"number","0"))}
+    ${App.fld("pzPrice","Цена для клиента, ₽",App.inp("pzPrice",PZ.price,"money","0"))}
     <div class="fld"><label for="pzDue">Ожидаемая дата поставки</label>${App.inp("pzDue",PZ.due,"date")}<div class="qk"><button type="button" class="chip" data-act="pzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="pzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="pzDueQ" data-id="14">2 недели</button><button type="button" class="chip" data-act="pzDueQ" data-id="30">Месяц</button></div></div>
-    <div class="fld"><label for="pzDep">Предоплата, ₽</label>${App.inp("pzDep",PZ.deposit,"number","0")}<div class="qk"><button type="button" class="chip" data-act="pzDepQ" data-id="0">0 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="5000">5 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="10000">10 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="20%">20%</button><button type="button" class="chip" data-act="pzDepQ" data-id="100%">100%</button></div>${App.shiftNote()}</div>
+    <div class="fld"><label for="pzDep">Предоплата, ₽</label>${App.inp("pzDep",PZ.deposit,"money","0")}<div class="qk"><button type="button" class="chip" data-act="pzDepQ" data-id="0">0 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="5000">5 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="10000">10 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="20%">20%</button><button type="button" class="chip" data-act="pzDepQ" data-id="100%">100%</button></div>${App.shiftNote()}</div>
     ${App.fld("pzMethod","Способ предоплаты",App.sel("pzMethod",payOpts(),PZ.method))}
     ${App.fld("pzNote","Комментарий",App.inp("pzNote",PZ.note,"text","Пожелания клиента"),"full")}
   </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pzSave">Принять предзаказ</button></div>`;
@@ -256,12 +256,12 @@ ACT.pzMsg=id=>{
 ACT.pzMsgCopy=()=>ACT.copyTxt?ACT.copyTxt(App.val("pzmT")):navigator.clipboard.writeText(App.val("pzmT"));
 
 ACT.pzPay=id=>{const o=App.byId("preorders",id),left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
-  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"number","",`max="${left}"`))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
+  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"money","",`max="${left}"`))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzPayGo" data-id="${esc(id)}">Принять доплату</button></div>`)};
 ACT.pzPayGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("preorder_pay",{p_id:id,p_amount:num(App.val("ppAmt")),p_method:App.val("ppM")});await App.reload(RL);App.toast("Доплата принята");ACT.pzOpen(id)});
 
 ACT.pzEdit=id=>{const o=App.byId("preorders",id),mgr=App.isApprover&&App.isApprover();
-  App.openModal(App.head("Изменить · "+esc(o.num))+`<div class="form">${App.fld("peP","Цена, ₽",App.inp("peP",String(num(o.price)),"number","",mgr?`min="${App.pzPaid(o)}"`:"disabled"))}${App.fld("peD","Ожидаемая дата",App.inp("peD",o.dueDate||"","date"))}
+  App.openModal(App.head("Изменить · "+esc(o.num))+`<div class="form">${App.fld("peP","Цена, ₽",App.inp("peP",String(num(o.price)),"money","",mgr?`min="${App.pzPaid(o)}"`:"disabled"))}${App.fld("peD","Ожидаемая дата",App.inp("peD",o.dueDate||"","date"))}
     ${App.fld("peN","Комментарий",App.inp("peN",o.note||""),"full")}</div>${mgr?"":'<p class="muted">Цену меняет управляющий или владелец.</p>'}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzEditGo" data-id="${esc(id)}">Сохранить</button></div>`)};
 ACT.pzEditGo=(id,btn)=>run(btn,async()=>{const o=App.byId("preorders",id),p={due_date:App.val("peD")||null,note:App.val("peN")};const np=num(App.val("peP"));if(np!==num(o.price))p.price=np;
@@ -280,7 +280,7 @@ ACT.pzSell=id=>{
       <div class="total num" style="margin-top:10px"><span>К оплате при выдаче</span><b id="psDue">${money(left)}</b></div>
       ${left>0?`
         <div class="paym" style="margin-top:10px">${payOpts().map(([m,l])=>`<button type="button" class="paybtn" data-act="psAll" data-id="${m}">${l}</button>`).join("")}</div>
-        <details class="paysplit"><summary>Разделить оплату (наличные + карта / QR)</summary><div class="paygrid">${payOpts().map(([m,l])=>`<div class="fld"><label for="ps_${m}">${l}</label><div class="row-f">${App.inp("ps_"+m,"","number","0")}<button type="button" class="btn sm" data-act="psAll" data-id="${m}">Всё</button></div></div>`).join("")}</div></details>
+        <details class="paysplit"><summary>Разделить оплату (наличные + карта / QR)</summary><div class="paygrid">${payOpts().map(([m,l])=>`<div class="fld"><label for="ps_${m}">${l}</label><div class="row-f">${App.inp("ps_"+m,"","money","0")}<button type="button" class="btn sm" data-act="psAll" data-id="${m}">Всё</button></div></div>`).join("")}</div></details>
         ${App.shiftNote()}
       `:'<p class="muted" style="margin-top:8px">Предзаказ оплачен полностью — при выдаче пробьётся чек с зачётом предоплаты.</p>'}
     </section>
@@ -313,13 +313,13 @@ ACT.pzSellGo=(id,btn)=>run(btn,async()=>{
   await App.reload(RL.concat(["sales","stock","movements","bonusops"]));App.closeModal();App.toast("Предзаказ выдан, чек оформлен");if(sid&&ACT.openSale)ACT.openSale(sid)});
 
 ACT.pzCancel=id=>{const o=App.byId("preorders",id),paid=App.pzPaid(o),mgr=App.isApprover&&App.isApprover();
-  App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(paid),"number","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
+  App.openModal(App.head("Отмена · "+esc(o.num))+`<div class="form">${paid>0?App.fld("pcR","Вернуть клиенту, ₽",App.inp("pcR",String(paid),"money","",mgr?"":"disabled"))+App.fld("pcM","Способ возврата",App.sel("pcM",payOpts(),(S.cashops.find(x=>x.ref===o.num&&x.type==="prepay")||{}).method||"cash")):""}
     ${App.fld("pcW","Причина",App.inp("pcW","","text","Причина отмены"),"full")}</div>
     ${paid>0&&!mgr?'<p class="muted">Удержать часть предоплаты может только управляющий.</p>':""}${o.unitId?'<p class="muted">Бронь снимется — экземпляр перейдёт следующему в очереди или вернётся в свободную продажу.</p>':""}
     ${paid>0?App.shiftNote():""}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn danger" data-act="pzCancelGo" data-id="${esc(id)}">Отменить предзаказ</button></div>`)};
 ACT.pzCancelGo=(id,btn)=>run(btn,async()=>{if(!App.confirm2(btn,"Отменить? Нажмите ещё раз"))return;const o=App.byId("preorders",id),paid=App.pzPaid(o);
-  if(paid>0&&(!App.isAmount($("#pcR").valueAsNumber)||num(App.val("pcR"))>paid))throw new Error("Проверьте сумму возврата");
+  if(paid>0&&!(App.amountCents(App.val("pcR"))<=App.kopeks(paid)))throw new Error("Проверьте сумму возврата");
   if(paid>0&&App.val("pcM")==="cash"){const m=App.drawerShort(num(App.val("pcR")),o.pointId);if(m)throw new Error(m)}
   await App.api.rpc("preorder_cancel",{p_id:id,p_refund:paid>0?num(App.val("pcR")):0,p_method:paid>0?App.val("pcM"):"cash",p_reason:App.val("pcW")});
   await App.reload(RL);App.toast("Предзаказ отменён");ACT.pzOpen(id)});

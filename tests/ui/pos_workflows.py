@@ -86,7 +86,11 @@ def exercise(page, width, role):
     submit.click()
     assert not page.evaluate('writes') and not submit.is_visible()
     page.evaluate("App.ACT.posPay('cash')")
-    page.locator('#payGot').fill('500')
+    for wrong in ['500,009','1 2 3 4','5e2','500,','текст']:
+        page.fill('#payGot',wrong)
+        assert submit.is_disabled() and page.inner_text('#payChange')=='—',wrong
+    page.fill('#payGot','1 000,01')
+    assert '500,01' in page.inner_text('#payChange') and submit.is_enabled()
     page.evaluate("App.S.customers[0].id='reassigned'")
     submit.click()
     assert not page.evaluate('writes') and not submit.is_visible(), 'Customer changed under payment dialog'

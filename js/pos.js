@@ -34,10 +34,10 @@ VIEWS.dashboard={
     const showProfit=App.can("cost");
     return `
     ${reqs.length?`<div class="banner info">Новые сотрудники ждут назначения роли: ${reqs.length}. <a href="#settings" data-act="settingsTab" data-id="staff">Назначить</a></div>`:""}
-    ${sh&&!App.sameDay(sh.openedAt,now)?`<div class="banner warn">Смена ${esc(sh.num)} открыта ${App.dtt(sh.openedAt)} и не закрыта. <a href="#pos">Закрыть в кассе</a></div>`:""}
+    ${sh&&!App.sameDay(sh.openedAt,now)?`<div class="banner warn">Смена ${esc(sh.num)} открыта ${App.dtt(sh.openedAt)} и не закрыта. ${App.can("shift")?'<button type="button" class="btn sm" data-act="closeShift">Закрыть смену</button>':""}</div>`:""}
     <div class="tiles dash dash-hero">
       <div class="tile dash-revenue"><span>Выручка сегодня</span><b>${money(t.rev)}</b><small>${ptF?esc(App.pointName(ptF)):"Все точки"} · ${App.nw(t.count,"чек","чека","чеков")}${t.reps.length?" · "+App.nw(t.reps.length,"ремонт","ремонта","ремонтов"):""}</small></div>
-      ${App.can("sale")?`<a class="tile click" href="#pos"><span>Касса</span><b>${sh?money(App.shiftTotals(sh).expectedCash):"закрыта"}</b><small>${sh?"наличных в смене "+esc(sh.num):"откройте смену"}</small></a>`:""}
+      ${!sh&&App.can("shift")?'<button type="button" class="tile click" data-act="tShift" aria-haspopup="dialog"><span>Касса</span><b>Закрыта</b><small>Открыть смену</small></button>':App.can("sale")?`<a class="tile click" href="#pos"><span>Касса</span><b>${sh?money(App.shiftTotals(sh).expectedCash):"Закрыта"}</b><small>${sh?"наличных в смене "+esc(sh.num):"Перейти к кассе"}</small></a>`:""}
     </div>
     <div class="tiles dash dash-stats">
       <div class="tile"><span>Выручка за месяц</span><b>${money(m.rev)}</b><small>${showProfit?"прибыль "+money(m.profit):"средний чек "+money(m.avg)}</small></div>
@@ -572,7 +572,7 @@ App.openPosStockHelper=(p,wh)=>{
     <div class="form" style="margin-top:10px">
       ${canMove&&otherWhs.length?App.fld("psfFrom","Переместить со склада",App.sel("psfFrom",otherWhs.map(w=>[w.id,`${w.name} (в наличии: ${App.qtyIn(p,w.id)} шт.)`]),otherWhs[0].id),"full"):""}
       ${App.fld("psfQty","Количество для кассы, шт.",App.inp("psfQty","1","number","1",'min="1"'))}
-      ${App.fld("psfPrice","Цена продажи, ₽",App.inp("psfPrice",num(p.price)||"","number","0",App.can("price")?"":"disabled"))}
+      ${App.fld("psfPrice","Цена продажи, ₽",App.inp("psfPrice",num(p.price)||"","money","0",App.can("price")?"":"disabled"))}
     </div>
     <p class="muted" style="margin:8px 0 0">${mode==="transfer"?"Создастся и проведётся документ перемещения на склад кассы, после чего товар сразу добавится в чек.":"Создастся и проведётся быстрый приход на склад кассы, после чего товар сразу добавится в чек."}</p>
     <div class="acts">
@@ -587,7 +587,8 @@ ACT.posStockFixOk=async(arg,btn)=>{
   const p=App.byId("products",pid),wh=posWh();
   if(!p||!wh)return App.toast(POS_WAREHOUSE_ERROR);
   if(p.trackSerial||!(mode==="transfer"?App.can("stock"):mode==="in"&&App.can("receive")))return App.toast("Операция недоступна");
-  const qty=$("#psfQty").valueAsNumber,price=App.can("price")?$("#psfPrice").valueAsNumber:num(p.price);
+  const qty=$("#psfQty").valueAsNumber,price=App.can("price")?num(App.val("psfPrice")):num(p.price);
+  if(App.can("price")&&!validTender($("#psfPrice")))return App.toast("Проверьте цену продажи");
   if(!Number.isSafeInteger(qty)||qty<1)return App.toast("Укажите целое количество от 1");
   if(!App.isAmount(price)||price<=0)return App.toast("Укажите цену продажи до копейки");
   btn.disabled=true;
@@ -675,8 +676,8 @@ ACT.posCustom=()=>{
     <div class="chips pc-kind">${[["goods","Товар"],["service","Услуга"]].map(([id,label])=>`<button class="chip ${PC.kind===id?"on":""}" data-act="pcKind" data-id="${id}" aria-pressed="${PC.kind===id}">${label}</button>`).join("")}</div>
     <div class="form pc-fields">
       ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Наклейка плёнки":"Чехол без штрихкода",'autocomplete="off"'),"full")}
-      ${App.fld("pcPrice","Цена за ед., ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
-      ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
+      ${App.fld("pcPrice","Цена за ед., ₽",App.inp("pcPrice","","money","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
+      ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","money","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
       ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
     </div>
     <p class="muted pc-note">Позиция попадёт в чек и выручку без списания со склада.</p>
@@ -686,7 +687,7 @@ ACT.posCustom=()=>{
   nm.addEventListener("input",()=>{const x=PC.kind==="service"&&svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
   $(".pc-fields").addEventListener("input",()=>{
     const q=num(App.val("pcQty")),price=num(App.val("pcPrice"));
-    $("#pcSum").textContent=Number.isInteger(q)&&q>0&&App.isAmount(price)&&price>0?posMoney(posCents(price)*q/100):"";
+    $("#pcSum").textContent=Number.isInteger(q)&&q>0&&validTender($("#pcPrice"))&&price>0?posMoney(posCents(price)*q/100):"";
   });
 };
 ACT.pcKind=k=>{
@@ -700,7 +701,7 @@ ACT.pcAdd=()=>{
   if(!canOperatePos())return;
   const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=num(App.val("pcQty"));
   if(!Number.isInteger(qty)||qty<1)return App.toast("Укажите целое количество больше нуля");
-  if(!App.isAmount(price)||!App.isAmount(num(App.val("pcCost"))))return App.toast("Проверьте цену и себестоимость");
+  if(!validTender($("#pcPrice"))||$("#pcCost")&&!validTender($("#pcCost")))return App.toast("Проверьте цену и себестоимость");
   if(!name)return App.toast("Укажите название");
   if(price<=0)return App.toast("Укажите цену больше нуля");
   const warranty=num(App.val("pcWar"));
@@ -768,14 +769,17 @@ ACT.saleFor=id=>{
 };
 
 const PAYK=()=>Object.keys(App.PAY).concat($("#pay_debt")?["debt"]:[]);
-const tenderAttrs='min="0" max="9999999999.99"';
-const validTender=el=>el.validity.valid&&num(el.value)===posCents(el.value)/100;
+function validTender(el){
+  const raw=el.value.trim();
+  if(!el.validity.valid||!raw)return el.validity.valid;
+  return App.amountCents(raw)<=1e10;
+}
 function posPayment(totalCents){
   const methods=PAYK(),amount=m=>posCents(App.val("pay_"+m));
   const payments=methods.map(method=>({method,amount:amount(method)/100})).filter(p=>p.amount);
   const bonus=num(App.val("pay_bonus")),paid=methods.reduce((a,m)=>a+amount(m),0);
   const left=totalCents-posCents(bonus)-paid,cash=amount("cash"),got=posCents(App.val("payGot"));
-  const received=App.val("payGot")!=="";
+  const received=App.val("payGot")!==""&&validTender($("#payGot"));
   let error="";
   if([...methods.map(m=>$("#pay_"+m)),$("#pay_bonus")].some(el=>el&&!validTender(el))||!Number.isInteger(bonus))error="Проверьте суммы оплаты и бонусов";
   else if(left!==0)error=paid||bonus?(left>0?"Осталось распределить":"Распределено лишнее"):"Выберите способ оплаты";
@@ -826,14 +830,14 @@ ACT.posPay=mode=>{
     <div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${l}</button>`).join("")}</div>
     <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
-      <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","number","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000,tenderAttrs)}
+      <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","money","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000)}
         <div class="qk" id="payNotes"></div>
       </div>
       <div class="fld"><label>Сдача клиенту</label><b id="payChange" class="big-n num">—</b></div>
     </div>
     <details class="paysplit" id="paySplit" ${mode==="split"?"open":""}><summary>Разделить оплату по способам${App.phoneKey(P.phone).length===10?" или продать в долг":""}</summary>
-    <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","number","0",tenderAttrs)}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
-    ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","number","0",tenderAttrs)}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
+    <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
+    ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
       ${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div>`:`<p class="muted paydebt-hint">Продать в долг можно, если в чеке указан телефон покупателя.</p>`}</details>
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
@@ -1053,13 +1057,16 @@ App.saleText=function(s){
 
 /* ---------- смены ---------- */
 function bindShiftForm(button,kind,sh,expected=null){
-  $(button).operation={p_request:App.uuid(),p_point:App.point().id,p_shift:sh?.id||null,p_kind:kind,p_expected:expected};
+  const btn=$(button);
+  btn.operator=App.me.id;
+  btn.operation={p_request:App.uuid(),p_point:App.point().id,p_shift:sh?.id||null,p_kind:kind,p_expected:expected};
 }
 async function submitShift(btn,field,note){
   if(btn.disabled||!canOperatePos())return;
-  if(btn.pendingRequest&&await reconcile(btn))return;
   const op=btn.operation,sh=App.openShift();
+  if(btn.operator!==App.me.id||!App.can("shift")||op?.p_kind==="out"&&!App.can("cashout"))return App.toast("Проверьте права на операцию со сменой");
   if(App.restoredPos||App.localPos?.offline())return App.toast("Для операций со сменой нужна связь");
+  if(btn.pendingRequest&&await reconcile(btn))return;
   if(!op||op.p_point!==App.point()?.id||op.p_shift!==(sh?.id||null)){
     App.closeModal();return App.toast("Смена изменилась. Откройте операцию заново");
   }
@@ -1102,9 +1109,9 @@ ACT.openShiftDlg=()=>{
   if(!App.can("shift"))return App.toast("Нет права открывать смену");
   if(App.openShift())return App.toast("Смена уже открыта");
   const last=App.sortDesc(S.shifts.filter(s=>s.pointId===App.point().id),"closedAt").find(s=>s.status==="closed");
-  App.openModal(App.head("Открыть смену")+`<div class="form">${App.fld("shCash","Наличные в кассе на начало, ₽",App.inp("shCash",last?num(last.countedCash):0,"number"))}${App.fld("shNote","Комментарий",App.inp("shNote"))}</div>
+  App.openModal(App.head("Открыть смену")+`<p class="shift-point">${esc(App.point().name)}</p><div class="form shift-fields">${App.fld("shCash","Наличные на начало, ₽",App.inp("shCash",last?num(last.countedCash):0,"money"))}${App.fld("shNote","Комментарий",App.inp("shNote"))}</div>
   ${last?`<p class="muted">При закрытии прошлой смены ${esc(last.num)} было ${money(last.countedCash)}.</p>`:""}
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk">Открыть</button></div>`);
+  <div class="acts shift-acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="openShiftOk">Открыть смену</button></div>`);
   bindShiftForm("[data-act=openShiftOk]","open",null);
 };
 ACT.openShiftOk=(_,btn)=>submitShift(btn,"shCash","shNote");
@@ -1113,9 +1120,9 @@ ACT.cashMove=dir=>{
   if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return App.toast("Смена закрыта");
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
-  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","number"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, курьер"))}</div>
+  App.openModal(App.head(dir==="in"?"Внесение наличных":"Изъятие наличных")+`<div class="form shift-fields">${App.fld("cmSum","Сумма, ₽",App.inp("cmSum","","money"))}${App.fld("cmNote","Основание",App.inp("cmNote","","text",dir==="in"?"Размен":"Инкассация, курьер"))}</div>
   <div class="qk">${(dir==="in"?["Размен","Возврат из инкассации","Внёс владелец"]:["Инкассация","Оплата курьеру","Хозяйственные расходы"]).map(x=>`<button type="button" class="chip" data-act="cmNoteQ" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
+  <div class="acts shift-acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="cashMoveOk" data-id="${dir}">Провести</button></div>`);
   bindShiftForm("[data-act=cashMoveOk]",dir,sh);
 };
 ACT.cashMoveOk=(_,btn)=>submitShift(btn,"cmSum","cmNote");
@@ -1145,13 +1152,13 @@ ACT.closeShift=()=>{
   const sh=App.openShift();if(!sh)return;
   const t=App.shiftTotals(sh);
   App.openModal(App.head("Закрыть смену "+esc(sh.num))+`${shiftHtml(sh)}
-  <div class="form">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","number",String(t.expectedCash)))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n">—</b></div>
+  <div class="form shift-fields">${App.fld("csCash","Пересчитанные наличные, ₽",App.inp("csCash","","money",String(t.expectedCash)))}<div class="fld"><label>Расхождение</label><b id="csDiff" class="big-n" role="status">—</b></div>
   ${App.fld("csNote","Комментарий (обязателен при расхождении от 1 ₽)",App.inp("csNote"),"full")}</div>
-  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk">Закрыть смену</button></div>`);
+  <div class="acts shift-acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="closeShiftOk">Закрыть смену</button></div>`);
   bindShiftForm("[data-act=closeShiftOk]","close",sh,t.expectedCash);
   $("#csCash").addEventListener("input",()=>{
     const field=$("#csCash"),out=$("#csDiff");
-    if(!field.value||field.valueAsNumber<0||!validTender(field)){
+    if(!field.value.trim()||!validTender(field)){
       out.textContent="—";out.className="big-n";return;
     }
     const d=posCents(field.value)-posCents(t.expectedCash);
@@ -1348,7 +1355,7 @@ ACT.returnDlg=id=>{
       ${App.fld("rReason","Причина",App.sel("rReason",App.RETURN_REASONS))}
       ${App.fld("rWh","Куда вернуть товар",App.sel("rWh",[...App.whs().filter(w=>!App.isServiceWarehouse(w.id)).map(w=>[w.id,w.name]),["__defect","Не на склад: списать как брак"]],s.whId))}
       ${App.fld("rMethod","Как вернуть деньги",App.sel("rMethod",Object.entries(App.PAY),firstPay))}
-      ${App.fld("rAmount","Сумма возврата, ₽",App.inp("rAmount","","number","",App.can("price")?"":"disabled"))}
+      ${App.fld("rAmount","Сумма возврата, ₽",App.inp("rAmount","","money","",App.can("price")?"":"disabled"))}
       ${App.fld("rNote",s.tradeIn?"Решение по зачёту":"Комментарий",App.inp("rNote","","text",s.tradeIn?"Как учтён зачёт при возврате":"Необязательно"),"full")}
     </div>
 
@@ -1371,7 +1378,7 @@ ACT.returnDlg=id=>{
     });
     const limit=Math.min(total,remaining);
     if(resetAmount)field.value=error||s.tradeIn?"":String(limit/100);
-    const value=field.valueAsNumber;
+    const value=field.value.trim()?num(field.value):NaN;
     if(!error&&!items.length)error="Укажите количество к возврату";
     if(!error&&(!Number.isFinite(value)||value<0||!validTender(field)||posCents(value)>limit||
        (field.disabled&&posCents(value)!==limit)))error="Проверьте сумму возврата. Максимум "+money(limit/100);

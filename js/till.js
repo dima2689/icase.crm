@@ -84,7 +84,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
     const units=service?[]:stockUnits(p,wh);
     const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
-    const meta=service?"Услуга":`<span class="t-stock">${available===0?"0 шт. · Нет на точке":available+" шт."}</span>`;
+    const meta=service?"Услуга":`<span class="t-stock"${available===0?' title="Нет на точке"':""}>${available} шт.</span>`;
     const added=!service&&cartByPid[p.id];
     return `<div class="t-item${available===0?" unavailable":""}"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
       <span class="t-thumb">${icon(productIcon(p.name,service))}</span>
@@ -107,7 +107,8 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
   feed={rows,count,chunk};
   return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>`<button type="button" class="t-icon" data-act="tMode" data-id="${k}" aria-label="${l}" title="${l}" aria-pressed="${mode===k}">${icon(k)}<span>${l}</span></button>`).join("")}
     ${ib("camScan","scan","Сканировать штрихкод","posQ")}${ib("tAdd","plus","Добавить позицию")}</div>
-    <div class="t-context"><div>${esc(point.name)}${sh?'<span class="t-open">Смена открыта</span>':st.requireShift?'<span>Смена закрыта</span>':''}</div>${customButton()}</div>
+    <div class="t-context">${App.can("shift")&&!App.restoredPos?`<button type="button" class="t-shift" data-act="tShift" aria-haspopup="dialog" title="${esc(point.name)}"><b>${esc(point.name)}</b><span class="${sh?"t-open":""}">${sh?"Смена открыта":"Открыть смену"}</span></button>`:`<div>${esc(point.name)}${sh?'<span class="t-open">Смена открыта</span>':st.requireShift?'<span>Смена закрыта</span>':''}</div>`}
+      ${wh&&App.can("receive")&&ACT.quickReceive&&App.valueError&&App.scan?`<button type="button" class="t-custom t-receive" data-act="quickReceive">${App.ico("inbound")}Приёмка</button>`:""}${customButton()}</div>
     ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
     <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${chunks.join("")||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
 }
@@ -139,7 +140,7 @@ function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice}){
       ${!wh?'<p class="hint bad" role="status">Для точки нужен действующий склад кассы.</p>':""}
       ${closed?`<p class="hint" role="status">${canOpen?"Оплата после открытия смены":"Попросите ответственного открыть смену."}</p>`:""}
       <div class="t-checkout">${quickMethods({wh,nPos,sh,st})}
-      <button class="t-total" id="tPay" data-act="${closed?"tShift":"tPay"}" ${!wh||(closed?!canOpen:!nPos)?"disabled":""}>
+      <button class="t-total" id="tPay" data-act="${closed?"tShift":"tPay"}" ${(closed?!canOpen:!wh||!nPos)?"disabled":""}>
         <span>${closed?(canOpen?"Открыть смену":"Смена закрыта"):"К оплате"}</span><b id="posTotal">${sum(t.total)}</b>${icon("next")}</button></div>
     </div></section>`;
 }
@@ -234,12 +235,7 @@ ACT.tAdd=()=>App.openModal(App.head("Добавить позицию")+`<div cla
 
 
 // Work in kopecks. Only mutate the receipt on explicit save.
-function decimal(value){
-  const s=String(value).trim().replace(/\s/g,"").replace(",",".");
-  if(!/^\d{1,10}(?:\.\d{0,2})?$/.test(s))return NaN;
-  const [a,b=""]=s.split(".");
-  return Number(a)*100+Number(b.padEnd(2,"0"));
-}
+const decimal=App.amountCents;
 function edit(k){
   const item=k==null?null:P.cart[k];
   if(k!=null&&!item)return;
@@ -249,7 +245,7 @@ function edit(k){
   let percent=item?!item.disc:!P.discSum;
   const discount=item?num(item.disc):P.discSum?totals.disc:num(P.discPct);
   const priceEditable=App.can("price");
-  const number=(id,v,attrs="")=>`<input type="text" inputmode="decimal" autocomplete="off" id="${id}" value="${esc(String(v).replace(".",","))}" ${attrs}>`;
+  const number=(id,v,attrs="")=>`<input type="text" ${id==="tQty"||id==="tWarranty"?'inputmode="numeric"':'inputmode="decimal" data-money'} autocomplete="off" id="${id}" value="${esc(String(v).replace(".",","))}" ${attrs}>`;
   App.openModal(App.head(item?"Позиция":"Скидка на чек")+`<form id="tEdit" class="t-dialog">
     ${item?`<div class="t-summary">${badge(item.name)}<strong>${esc(item.name)}</strong>
       ${item.serial?`<small>${esc(item.serial)}</small>`:""}<span id="tBalance"></span></div>
@@ -336,7 +332,9 @@ ACT.tTender=id=>{
   if(id==="exact"&&$("#payGot"))ACT.payGotQ($("#pay_cash").value);
 };
 ACT.tShift=()=>{
-  if(App.restoredPos||!App.can("shift")||!App.canOperatePos())return;
+  if(App.restoredPos)return App.toast("Для операций со сменой нужна связь");
+  if(!App.can("shift"))return App.toast("Нет права управлять сменой");
+  if(!App.canOperatePos())return;
   const sh=App.openShift();
   if(!sh)return ACT.openShiftDlg();
   const t=App.shiftTotals(sh),ops=t.ops;
@@ -349,7 +347,7 @@ ACT.tShift=()=>{
       <span>Наличными<small>${sum(Math.abs(cash)/100)}</small></span>
       <span>Безналичными<small>${sum(Math.abs(total-cash)/100)}</small></span>`;
   }
-  App.openModal(App.head("Смена "+esc(sh.num))+`<div class="t-dialog">
+  App.openModal(App.head("Смена "+esc(sh.num))+`<div class="t-dialog shift-summary">
     <small>Открыта ${esc(App.dtt(sh.openedAt))} · ${esc(App.point()?.name)}</small>
     ${App.localPos?.forShift(sh)?"<p>В итогах учтены только отправленные чеки.</p>":""}
     <div class="t-sums">${details("sale","Продажи")}${details("refund","Возвраты")}
@@ -371,7 +369,7 @@ ACT.tMenu=()=>{
       <span>Склад</span><strong>${esc(App.whName(App.posWarehouse())||"Не выбран")}</strong>
       ${today?`<span>Выручка сегодня</span><b>${sum(today.total)}</b>`:""}</div>
     <h3>Смена и чеки</h3>
-    ${online&&App.can("shift")?option("tShift","Смена","clock"):""}
+    ${online&&App.can("shift")?option("tShift",App.openShift()?"Смена":"Открыть смену","clock"):""}
     ${online?option("posSalesDlg","История и возвраты","receipt"):""}
     ${option("tHeld","Отложенные чеки · "+((context&&context.parkedCount)??(App.posParkedCount?App.posParkedCount():0)),"cart")}
     ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}

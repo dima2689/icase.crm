@@ -104,7 +104,7 @@ def check(browser, width):
     check_layout()
     assert action('rcvPost').count()==1
     p.fill('[data-rl="0|qty"]','3')
-    p.fill('[data-rl="0|cost"]','100.25')
+    p.fill('[data-rl="0|cost"]','100,25')
     p.fill('[data-rl="0|price"]','150.50')
     assert float(amount('#rcvTt'))==300.75 and float(amount('#rcvRetail'))==451.50
     assert float(amount('#rcvMargin'))==150.75
@@ -185,9 +185,159 @@ def check(browser, width):
     print(width,'receipt OK',flush=True)
 
 
+def quick_receipt(browser):
+    errors=[]
+    p=setup(browser,390,'seller',errors,'/?ws=pos&openShift#pos')
+    p.click('.t-product[data-id=product]')
+    p.wait_for_function('App.pos.cart.length===1')
+    p.evaluate('''()=>{
+      const s=App.S;
+      s.products[0].lastCost=123.45;
+      s.products.push({id:'phone',name:'iPhone 16',memory:'128 ГБ',trackSerial:true,barcode:'100102'},
+        {id:'buds',name:'AirPods',trackSerial:true,sku:'AP2'},
+        {id:'blocked',name:'Архив',archived:true},{id:'part',name:'Запчасть',stock:{svc:3}},
+        {id:'service',name:'Услуга',isService:true});
+      App.rcvState().lines=[{productId:'product',qty:7}];
+      // The reconnect fetch must see the same products as the initial scan.
+      const from=App.sb.from,devices=s.products.slice(1,3).map(p=>({...p,track_serial:true}));
+      App.sb.from=name=>{
+        const query=from(name);
+        if(name==='products'){
+          const read=query.then.bind(query);
+          query.then=resolve=>read(result=>resolve({...result,data:[...result.data,...devices]}));
+        }
+        return query;
+      };
+      window.calls=[];
+      App.api.doc=async(head,lines,post)=>{
+        calls.push({head,lines,post});
+        if(calls.length===1)throw Object.assign(Error('Сеть'),{transport:true});
+        await new Promise(r=>window.finish=r);
+        changeStock(4);return {id:head.request_id,num:'QA-2'};
+      };
+      App.scan=({onCode})=>onCode(window.nextCode);
+    }''')
+    p.click('.t-receive')
+    assert p.locator('#fiHits button').count()==3
+    p.evaluate("window.nextCode='100101'")
+    p.click('.fi-search .scanbtn')
+    assert p.input_value('.fi-qty')=='1'
+    assert not p.locator('.fi-cost,#fiWh').count() and '123' not in p.inner_text('#modal')
+    p.fill('.fi-qty','1,5')
+    p.click('#fiPost')
+    assert 'Целое' in p.inner_text('#fiError')
+    p.fill('.fi-qty','1')
+    for code in ['100101','AP2']:
+        p.fill('#fiQ',code)
+        p.press('#fiQ','Enter')
+    assert p.input_value('.fi-qty')=='2'
+    p.fill('.fi-serial textarea','abcd ABCD')
+    p.click('#fiPost')
+    assert 'Повторяется' in p.inner_text('#fiError')
+    p.fill('.fi-serial textarea','abcd')
+    p.fill('#fiQ','100102')
+    p.press('#fiQ','Enter')
+    for code,issue in [('', 'Укажите IMEI'),('490154203237519','контрольная'),('123456789012347','уже есть')]:
+        p.locator('.fi-serial textarea').first.fill(code)
+        p.click('#fiPost')
+        assert issue in p.inner_text('#fiError'),p.inner_text('#modal')
+    p.locator('.fi-serial textarea').first.fill('')
+    p.evaluate("window.nextCode='490154203237518'")
+    p.locator('.fi-serial .scanbtn').first.click()
+    assert 'Принять 4 шт.' in p.inner_text('#fiPost')
+    p.evaluate('App.S.settings[0].approvals={sellerReceive:false}')
+    p.click('#fiPost')
+    assert 'права' in p.inner_text('#fiError') and not p.evaluate('calls.length')
+    p.evaluate('App.S.settings[0].approvals.sellerReceive=true')
+    p.click('#fiPost')
+    p.wait_for_selector('#fiError')
+    assert 'Нет ответа' in p.inner_text('#fiError') and p.is_disabled('.fi-qty')
+    p.click('#modal [data-act=close]')
+    p.click('.t-receive')
+    assert 'Проверить и повторить' in p.inner_text('#fiPost') and '2 шт.' in p.inner_text('#fiRows')
+    assert not p.is_visible('.fi-search')
+    p.context.set_offline(True)
+    p.click('#fiPost')
+    assert 'подключение' in p.inner_text('#fiError') and p.evaluate('calls.length===1')
+    p.context.set_offline(False)
+    p.wait_for_function('navigator.onLine')
+    p.click('#fiPost')
+    p.wait_for_function('!!window.finish')
+    p.evaluate('App.render(); App.closeModal(); document.querySelector("#fiPost").click()')
+    assert p.is_disabled('#fiPost')
+    a,b=p.evaluate('calls')
+    assert a==b and a['post'] and a['head']['wh_to']=='wh' and a['head']['type']=='in'
+    case,buds,phone=a['lines']
+    assert case['qty']==2 and all(x['cost']==0 and x['sale_price'] is None for x in a['lines'])
+    assert buds['new_units'][0]['serial_no']=='ABCD' and phone['new_units'][0]['imei']=='490154203237518'
+    p.evaluate('finish()')
+    p.wait_for_selector('#fastIn',state='detached')
+    assert 'QA-2' in p.inner_text('#toast') and '3 шт.' in p.inner_text('.t-product[data-id=product]')
+    assert p.evaluate('App.rcvState().lines[0].qty===7 && App.pos.cart[0].qty===1')
+    p.click('.t-receive')
+    assert p.is_enabled('#fiQ') and p.is_disabled('#fiPost')
+    p.click('#modal [data-act=close]')
+    p.evaluate('App.S.settings[0].approvals={sellerReceive:false}; App.render(); App.ACT.quickReceive()')
+    assert not p.locator('.t-receive,#fastIn').count()
+    p.close()
+
+    for width in [320,1366]:
+        p=setup(browser,width,'owner',errors,'/?ws=crm&openShift#stock')
+        p.evaluate('''()=>{
+          App.S.products[0].lastCost=105.25;
+          window.calls=[];
+          App.api.doc=async(head,lines)=>{
+            calls.push({head,lines});
+            if(innerWidth>500)return {num:'QA-3'};
+            App.sb.from=()=>({select(){return this},eq(){return this},maybeSingle:async()=>({
+              data:{id:head.request_id,num:'QA-3',status:'posted'}})});
+            throw Object.assign(Error('Потеря ответа'),{transport:true});
+          };
+          App.reload=async()=>false;
+        }''')
+        p.click('.stock-receive[data-id=product]')
+        assert p.input_value('.fi-cost')=='105.25'
+        p.fill('.fi-cost','1 05,25')
+        p.click('#fiPost')
+        assert p.inner_text('#fiError') and not p.evaluate('calls.length')
+        p.fill('.fi-cost','105,25')
+        p.evaluate('App.S.warehouses[0].active=false')
+        p.click('#fiPost')
+        assert 'склад' in p.inner_text('#fiError') and not p.evaluate('calls.length')
+        p.evaluate('App.S.warehouses[0].active=true')
+        assert p.evaluate('''()=>[...document.querySelectorAll('#modal,.stock-col-qty,#fastIn')]
+            .every(el=>el.scrollWidth<=el.clientWidth+1)''')
+        p.click('#fiPost')
+        p.wait_for_selector('#fastIn',state='detached')
+        assert 'QA-3' in p.inner_text('#toast') and 'не обновились' in p.inner_text('#toast')
+        assert p.evaluate('calls.length===1 && calls[0].lines[0].cost===105.25 && calls[0].lines[0].qty===1')
+        p.close()
+    p=setup(browser,390,'owner',errors,'/?ws=crm#stock')
+    p.click('.stock-receive[data-id=product]')
+    p.fill('.fi-cost','2 000,01')
+    p.evaluate('''()=>{App.api.doc=async()=>{throw Object.assign(Error('Сеть'),{transport:true})}}''')
+    p.click('#fiPost')
+    p.wait_for_selector('#fiError')
+    p.reload()
+    p.click('.stock-receive[data-id=product]')
+    assert 'Проверить и повторить' in p.inner_text('#fiPost')
+    p.evaluate('''()=>{App.api.doc=async(head,lines)=>{window.retry=lines;throw Error('Товар снят с продажи')}}''')
+    p.click('#fiPost')
+    p.wait_for_function('window.retry?.length===1')
+    assert p.evaluate('retry[0].cost===2000.01') and p.is_disabled('#fiPost')
+    assert 'снят с продажи' in p.inner_text('#fiError')
+    p.click('#modal [data-act=close]')
+    p.click('.stock-receive[data-id=product]')
+    assert p.is_enabled('#fiQ')
+    p.close()
+    assert not errors,errors
+    print('Quick receipt OK',flush=True)
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        quick_receipt(b)
         check_invoice(b)
         for w in [390,1366,320]:
             check(b,w)

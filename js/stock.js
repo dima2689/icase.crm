@@ -413,6 +413,7 @@ function stockProductsBody(mob){
           ${qtyCell(q,p,false)}
           ${showCost&&num(p.cost)>0?`<small>закупка ${money(p.cost)}</small>`:""}
           ${rowPriceSubHtml(p,showCost)}
+          ${quickReceiveButton(p)}
         </div>
         ${commands}
       </div>`;
@@ -1011,8 +1012,8 @@ ACT.quickPrice=(id,btn)=>{
     <p style="margin:0 0 8px"><b>${esc(p.name)}</b> <span class="pill mute">остаток ${App.retailQty(p)} шт.</span></p>
     <div id="qpMarketBox"></div>
     <div class="form" style="margin-top:10px">
-      ${App.fld("qpPrice","Цена продажи, ₽",App.inp("qpPrice",p.price||0,"number","",canPrice?"":"disabled"))}
-      ${canCost?App.fld("qpCost","Закупка, ₽",App.inp("qpCost",p.cost||0,"number","")):""}
+      ${App.fld("qpPrice","Цена продажи, ₽",App.inp("qpPrice",p.price||0,"money","",canPrice?"":"disabled"))}
+      ${canCost?App.fld("qpCost","Закупка, ₽",App.inp("qpCost",p.cost||0,"money","")):""}
       ${canStock?`<div class="fld full"><label>Витрины</label><div class="chips">${App.chk("qpSite","Выставлен на сайте",p.onSite)}${App.chk("qpAvito","Выставлен на Авито",p.onAvito)}</div></div>`:""}
     </div>
     <div class="acts">
@@ -1460,10 +1461,14 @@ function qtyWhBreak(p){
   return `<small class="stock-wh-sub">${parts.map(([nm,n])=>esc(nm)+": "+n).join(" · ")}</small>`;
 }
 function stockRowQuickActs(p,q){
-  if(!App.can("stock")||!p)return "";
-  const canMove=q>0&&App.whs().length>1;
-  return `<span class="stock-qacts"><button type="button" class="btn sm ghost" data-act="quickDoc" data-id="in|${esc(p.id)}" title="Быстрый приход">+</button>${canMove?`<button type="button" class="btn sm ghost" data-act="quickDoc" data-id="transfer|${esc(p.id)}" title="Переместить между складами">${App.ico("swap","sm")}</button>`:""}</span>`;
+  if(!App.can("receive")||!p)return "";
+  const canMove=App.can("stock")&&q>0&&App.whs().length>1;
+  return `<span class="stock-qacts">${quickReceiveButton(p)}${canMove?`<button type="button" class="btn sm ghost" data-act="quickDoc" data-id="transfer|${esc(p.id)}" title="Переместить между складами">${App.ico("swap","sm")}</button>`:""}</span>`;
 }
+function quickReceiveButton(p){
+  return App.ws!=="service"&&App.can("receive")&&App.quickReceiveItem?.(p)?`<button type="button" class="btn sm ghost stock-receive" data-act="quickReceive" data-id="${esc(p.id)}" title="Быстрая приёмка" aria-label="Принять: ${esc(p.name)}">${App.ico("inbound","sm")}Принять</button>`:"";
+}
+App.isServiceItem=isServiceItem;
 function isServiceItem(p){
   return p&&(p.type==="service"||p.kind==="service"||p.isService||App.catAnc(p.categoryId).some(c=>/услуг/i.test(c?.name||"")));
 }
@@ -1702,8 +1707,8 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     ${App.fld("pMem","Память",App.inp("pMem",p.memory,"text","256 ГБ",edit?"":"disabled"))}
     ${App.fld("pColor","Цвет",App.inp("pColor",p.color,"text","натуральный титан",edit?"":"disabled"))}
     <h3 class="full product-section">Цены</h3>
-    ${cost?App.fld("pCost","Закупка, ₽",App.inp("pCost",p.cost||"","number","",price?"":"disabled")):""}
-    ${App.fld("pPrice","Цена продажи, ₽",App.inp("pPrice",p.price||"","number","",price?"":"disabled"))}
+    ${cost?App.fld("pCost","Закупка, ₽",App.inp("pCost",p.cost||"","money","",price?"":"disabled")):""}
+    ${App.fld("pPrice","Цена продажи, ₽",App.inp("pPrice",p.price||"","money","",price?"":"disabled"))}
     <span class="hint" id="pMk" hidden></span>
     <details class="more full price-reference"><summary>Маржа и сравнение цен</summary><div id="pPriceIntel"></div></details>
     <h3 class="full product-section">Склад и учёт</h3>
@@ -1716,11 +1721,11 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
   </div>
   <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно</summary><div class="form">
     ${App.fld("pSku","Артикул",App.inp("pSku",p.sku,"text","",edit?"":"disabled"))}
-    ${App.fld("pOld","Старая цена, ₽ (для ценника со скидкой)",App.inp("pOld",p.oldPrice||"","number","пусто — без скидки",price?"":"disabled"))}
+    ${App.fld("pOld","Старая цена, ₽ (для ценника со скидкой)",App.inp("pOld",p.oldPrice||"","money","пусто — без скидки",price?"":"disabled"))}
     ${App.fld("pMin","Минимальный остаток (всего)",App.inp("pMin",p.minQty||0,"number","",edit?"":"disabled"))}
     ${App.fld("pWarr","Гарантия, мес. (0 = по умолчанию)",App.inp("pWarr",p.warrantyMonths||"","number","",edit?"":"disabled"))}
     ${App.fld("pBatt","Ёмкость АКБ, %",App.inp("pBatt",p.batteryHealth==null?"":p.batteryHealth,"number","для б/у устройств",edit?"":"disabled"))}
-    ${App.fld("pAvito","Цена на Авито, ₽",App.inp("pAvito",p.avitoPrice,"number","как розничная",price?"":"disabled"))}
+    ${App.fld("pAvito","Цена на Авито, ₽",App.inp("pAvito",p.avitoPrice,"money","как розничная",price?"":"disabled"))}
     ${App.fld("pDiag","Результат диагностики",App.inp("pDiag",p.diagnostics,"text","Всё исправно, замен не было",edit?"":"disabled"),"full")}
     ${App.fld("pKit","Комплектация",App.inp("pKit",p.kit,"text","Коробка, кабель",edit?"":"disabled"),"full")}
     ${App.fld("pNote","Описание / заметка",App.area("pNote",p.note||""),"full")}

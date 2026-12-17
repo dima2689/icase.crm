@@ -148,7 +148,7 @@ ACT.finOp=async(kind,_,pre)=>{
     ${pre.payee?`<div class="fbox"><b>${esc(pre.cp)}</b> · зарплата за ${esc(pre.payrollMonth.split("-").reverse().join("."))}</div>`:d||pre.plan?"":`<div class="seg wide3">${[["in","+ Приход"],["out","− Расход"],["transfer","Перевод"]].map(([v,l])=>`<button class="${v===k?"on":""}" data-act="finOp" data-id="${v}">${l}</button>`).join("")}</div>`}
     ${d?`<div class="fbox"><b>${esc(d.counterparty)}</b> · ${esc(d.num)}<br><small>Остаток долга ${money(App.debtLeft(d))} из ${money(d.amount)}${d.note?" · "+esc(d.note):""}</small></div>`:""}
     <div class="form">
-      ${App.fld("foAmt","Сумма, ₽",App.inp("foAmt",d?App.debtLeft(d):pre.plan?pre.plan.amount:pre.amount||"","number","0",'min="0" autofocus'+(d?` max="${App.debtLeft(d)}"`:"")))}
+      ${App.fld("foAmt","Сумма, ₽",App.inp("foAmt",d?App.debtLeft(d):pre.plan?pre.plan.amount:pre.amount||"","money","0",'min="0" autofocus'+(d?` max="${App.debtLeft(d)}"`:"")))}
       ${App.fld("foDate","Дата",App.inp("foDate",today(),"date"))}
       ${App.fld("foAcc",k==="in"?"Куда пришли деньги":k==="out"?"Откуда платим":"Откуда",App.sel("foAcc",list.map(a=>[a.id,a.name+" · "+money(App.finBalance(a))]),def.id),k==="transfer"?"":"full")}
       ${k==="transfer"?App.fld("foTo","Куда",App.sel("foTo",list.map(a=>[a.id,a.name+" · "+money(App.finBalance(a))]),toDef.id)):""}
@@ -234,7 +234,7 @@ ACT.debtOpen=id=>{
         ${doc?`<div><span>Приёмка</span><b>${esc(doc.num)}${doc.invoice?" · накладная "+esc(doc.invoice):""}</b></div>`:""}
         ${d.customerId?`<div><span>Клиент</span><b class="num"><a href="#" data-act="openClient" data-id="${d.customerId}">${esc(fmtPh(cust&&cust.phone)||cust?.name||"карточка")}</a></b></div>`:""}
       </div>
-      ${d.status!=="cancelled"?`<div class="form">${App.fld("dDue","Вернуть до",App.inp("dDue",d.dueDate||"","date"))}${App.fld("dAmt","Сумма долга, ₽",App.inp("dAmt",d.amount,"number","",`min="${App.debtPaid(d)}"`))}${App.fld("dNote","Комментарий",App.inp("dNote",d.note||""),"full")}</div>`:""}
+      ${d.status!=="cancelled"?`<div class="form">${App.fld("dDue","Вернуть до",App.inp("dDue",d.dueDate||"","date"))}${App.fld("dAmt","Сумма долга, ₽",App.inp("dAmt",d.amount,"money","",`min="${App.debtPaid(d)}"`))}${App.fld("dNote","Комментарий",App.inp("dNote",d.note||""),"full")}</div>`:""}
       <h3 class="sub-h">Оплаты</h3>
       ${pays.length?opsList(pays):`<div class="empty">Оплат ещё не было</div>`}
       <div class="acts"><button class="btn" data-act="printDebt" data-id="${d.id}">Акт сверки</button>${d.status!=="cancelled"&&d.amount-left===0?`<button class="btn danger" data-act="debtCancel" data-id="${d.id}">Отменить долг</button>`:""}
@@ -252,7 +252,7 @@ ACT.debtNew=dir=>{
     <div class="form">
       ${App.fld("dnKind","Кто",App.sel("dnKind",(dir==="in"?[["customer","Клиент"],["staff","Сотрудник"],["loan","Займ (мы дали)"],["other","Другое"]]:[["supplier","Поставщик"],["loan","Займ (нам дали)"],["staff","Сотрудник"],["other","Другое"]]),dir==="in"?"customer":"supplier"))}
       ${App.fld("dnCp","Имя / название",App.inp("dnCp","","text","Иван или ООО «Опт»"),"")}
-      ${App.fld("dnAmt","Сумма, ₽",App.inp("dnAmt","","number","0"))}
+      ${App.fld("dnAmt","Сумма, ₽",App.inp("dnAmt","","money","0"))}
       ${App.fld("dnDue","Вернуть до",App.inp("dnDue","","date"))}
       ${App.fld("dnNote","За что",App.inp("dnNote","","text","Аванс, заём на закупку"),"full")}
     </div>
@@ -289,7 +289,7 @@ ACT.finPlan=id=>{
   App.openModal(App.head(p.id?"Регулярный платёж":"Новый регулярный платёж")+`<div class="form">
     ${App.fld("plName","Название",App.inp("plName",p.name||"","text","Аренда в ТЦ"),"full")}
     ${App.fld("plKind","Тип",App.sel("plKind",[["out","Расход"],["in","Приход"]],p.kind))}
-    ${App.fld("plAmt","Сумма, ₽",App.inp("plAmt",p.amount,"number","0"))}
+    ${App.fld("plAmt","Сумма, ₽",App.inp("plAmt",p.amount,"money","0"))}
     ${App.fld("plPer","Как часто",App.sel("plPer",Object.entries(PERIOD),p.period))}
     ${App.fld("plDate","Следующий раз",App.inp("plDate",p.nextDate,"date"))}
     ${App.fld("plAcc","Откуда платим",App.sel("plAcc",[["","— выбрать при оплате —"],...accs().map(a=>[a.id,a.name])],p.accountId||""))}

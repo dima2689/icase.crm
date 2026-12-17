@@ -233,7 +233,7 @@ function syncFullPay(){
   const g=Math.round(grand()*100)/100;
   R.pays=curAcc||g>0?[{acc:curAcc,amt:g>0?String(g):""}]:[];
 }
-const validPayment=p=>App.isAmount(Number(String(p.amt).replace(",",".")));
+const validPayment=p=>Number.isSafeInteger(App.amountCents(p.amt));
 const paymentError=()=>{
   if(!canPay()||R.payMode==="debt")return "";
   if(R.payMode==="full")syncFullPay();
@@ -278,6 +278,215 @@ function marketRef(p){
 const splitCodes=v=>String(v||"").split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
 const scanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>';
 const scanButton=(id,label)=>`<button type="button" class="btn scanbtn" data-act="camScan" data-id="${id}" aria-label="${label}" title="${label}">${scanIcon}</button>`;
+
+/* Отдельный приход без поставщика. Не меняем черновик накладной и чек кассы. */
+App.quickReceiveItem=p=>App.retailProduct(p)&&!App.isServiceItem(p)&&p.approval!=="pending_create";
+const quickWarehouses=()=>rcvWhOpts().filter(([id])=>!App.isServiceWarehouse(id));
+// Отдельно от обычного черновика. Сохраняем исходный запрос до подтверждения сервера.
+const quickInFlight=new Map();
+function quickPending(key){
+  if(quickInFlight.has(key))return quickInFlight.get(key);
+  let raw;
+  try{raw=sessionStorage.getItem(key)}catch{return null}
+  if(!raw)return null;
+  try{
+    const {head,lines,operator}=JSON.parse(raw);
+    if(operator&&head?.type==="in"&&head.wh_to&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(head.request_id)&&
+      Array.isArray(head.payments)&&!head.payments.length&&Array.isArray(lines)&&lines.length&&
+      lines.every(l=>l.product_id&&Number.isSafeInteger(l.qty)&&l.qty>0&&App.isAmount(l.cost)&&l.sale_price===null&&
+        Array.isArray(l.new_units)&&(!l.new_units.length||l.new_units.length===l.qty)))return {head,lines,operator};
+  }catch{/* Не отправлять повреждённый документ. */}
+  return {invalid:true};
+}
+function rememberQuick(key,value){
+  if(value)quickInFlight.set(key,value);else quickInFlight.delete(key);
+  try{
+    if(value)sessionStorage.setItem(key,JSON.stringify(value));else sessionStorage.removeItem(key);
+  }catch{/* при запрете хранилища остаётся копия в памяти вкладки */}
+}
+const quickDetails=p=>[p.memory,p.color,p.condition,p.sku&&"Арт. "+p.sku].filter(Boolean).join(" · ");
+// После обрыва связи проверяем именно этот документ, включая случай, когда остатки уже обновились.
+async function quickPosted(request){
+  const {data,error}=await App.sb.from("stock_docs").select("id,num,status").eq("id",request).eq("type","in").maybeSingle();
+  if(error)throw error;
+  return data?.id===request&&data.status==="posted"?data:null;
+}
+function quickUnits(p,raw,seen){
+  const codes=splitCodes(raw);
+  if(!codes.length)throw Error("Укажите "+App.codeName(p));
+  return codes.map(code=>{
+    const error=App.valueError(code,App.isPhone(p)?"imei":"serial");
+    if(error)throw Error(error);
+    const unit=App.parseCode(code,App.isPhone(p)),key=code.toLowerCase();
+    if(seen.has(key))throw Error("Повторяется код "+code);
+    if(App.findUnit(code))throw Error("Код "+code+" уже есть в базе. Проверьте устройство в полной приёмке.");
+    seen.add(key);
+    return clean({...unit,condition:p.condition||"Новый"});
+  });
+}
+ACT.quickReceive=id=>{
+  if(!App.can("receive")||App.ws==="service")return App.toast("Нет права принимать товар");
+  const pos=App.ui.view==="pos",cost=App.can("cost"),operator=draftKey(),options=quickWarehouses();
+  const wh=pos?App.posWarehouse():App.ui.stockWh||App.cashWh();
+  if(!options.length||pos&&!options.some(([k])=>k===wh))return App.toast("Проверьте склад точки");
+  const offline=()=>navigator.onLine===false||App.restoredPos||App.localPos?.offline()||pos&&App.posOperationsReady?.()===false;
+  if(offline())return App.toast("Для приёмки подключитесь к сети и обновите каталог");
+  if(id&&!App.quickReceiveItem(P(id)))return App.toast("Товар недоступен для быстрой приёмки");
+  const key="icase_quick_in:"+App.me.id;
+  let pending=quickPending(key);
+  if(pending?.invalid)return App.toast("Не удалось восстановить приёмку. Сверьте приходы на складе перед новой приёмкой в другой вкладке");
+  if(pending&&pending.operator!==operator)return App.toast("Изменились точка или права. Сверьте неподтверждённую приёмку на исходной точке");
+  if(pending&&(!options.some(([k])=>k===pending.head.wh_to)||pos&&wh!==pending.head.wh_to))return App.toast("Есть неподтверждённая приёмка. Проверьте её на исходном складе");
+  const selected=pending?.head.wh_to||(options.some(([k])=>k===wh)?wh:"");
+  const fixed=pos||options.length===1;
+  const target=pos?wh:options[0][0];
+  App.openModal(App.head("Быстрая приёмка")+`<section id="fastIn">
+    <div class="fi-warehouse">${fixed?`${App.ico("inbound")}<b>${esc(App.whName(target))}</b>`:App.fld("fiWh","Склад",App.sel("fiWh",[["","Выберите склад"],...options],selected))}</div>
+    <div class="fi-search"><input id="fiQ" type="search" placeholder="Товар, артикул или штрихкод" aria-label="Добавить товар" autocomplete="off">${scanButton("fiQ","Сканировать товар")}</div>
+    <div id="fiHits"></div><div id="fiRows"></div>
+    <p class="muted fi-note">Без поставщика и оплаты. Для накладной или заказа используйте полную приёмку.</p>
+    <div id="fiError" role="alert"></div></section>
+    <div class="acts"><button type="button" class="btn pri" id="fiPost" disabled>Принять товар</button></div>`,{refresh:()=>{}});
+  const root=$("#fastIn"),search=$("#fiQ"),hits=$("#fiHits"),rows=$("#fiRows"),post=$("#fiPost"),error=$("#fiError");
+  const warehouse=()=>fixed?target:root.querySelector("#fiWh").value;
+  const entries=new Map(),request=pending?.head.request_id||App.uuid();
+  function lockPending(){
+    root.querySelectorAll("input,button,textarea,select").forEach(el=>el.disabled=true);
+    post.disabled=false;post.textContent="Проверить и повторить";
+    error.textContent="Нет ответа. Сначала проверим предыдущий приход. Если его нет, повторим тот же документ.";
+  }
+  function summary(){
+    let qty=0,total=0;
+    const wh=warehouse();
+    for(const {p,row} of entries.values()){
+      const n=p.trackSerial?splitCodes(row.querySelector("textarea").value).length:num(row.querySelector(".fi-qty").value);
+      qty+=n;
+      if(cost)total+=n*App.kopeks(row.querySelector(".fi-cost").value);
+      const available=wh?(p.trackSerial?App.unitsOf(p.id,{wh}).length:App.qtyIn(P(p.id),wh)):null;
+      row.querySelector("small").textContent=(wh?`В наличии: ${available} шт. · `:"")+`Приход: ${n} шт.`;
+    }
+    post.disabled=!entries.size;
+    post.textContent=Number.isSafeInteger(qty)&&qty>0?`Принять ${qty} шт.`+(cost&&Number.isSafeInteger(total)&&total>0?" · "+money(total/100):""):"Принять товар";
+  }
+  function add(p){
+    if(!App.quickReceiveItem(p))return;
+    search.value=hits.textContent=error.textContent="";
+    const old=entries.get(p.id),row=old?.row||document.createElement("div");
+    if(!old){
+      const title=esc(p.name),details=quickDetails(p),value=num(p.lastCost)||num(p.cost)||"";
+      row.className="fi-line";
+      row.innerHTML=`<div class="fi-title"><div><b>${title}</b>${details?`<span>${esc(details)}</span>`:""}<small></small></div>
+        <button type="button" class="btn ghost fi-remove" aria-label="Убрать ${title}">×</button></div>
+        <div class="fi-controls">${p.trackSerial?`<div class="fi-serial"><label>${App.codeLbl(p)}<textarea rows="1" placeholder="Один или несколько кодов" spellcheck="false"></textarea></label><button type="button" class="btn scanbtn" aria-label="Сканировать ${App.codeLbl(p)}">${scanIcon}</button></div>`:
+        `<div><label for="fiQty-${esc(p.id)}">Количество</label><div class="fi-step"><button class="btn" type="button" aria-label="Уменьшить">−</button><input id="fiQty-${esc(p.id)}" class="fi-qty" value="1" inputmode="numeric"><button class="btn" type="button" aria-label="Увеличить">+</button></div></div>`}
+        ${cost?`<label>Закупка за шт., ₽<input class="fi-cost" value="${esc(value)}" inputmode="decimal" data-money autocomplete="off" placeholder="Укажите цену"></label>`:""}</div>`;
+      entries.set(p.id,{p,row});
+      row.querySelector(".fi-remove").onclick=()=>{entries.delete(p.id);row.remove();error.textContent="";summary();if(!entries.size)lookup()};
+      row.querySelectorAll(".fi-step button").forEach((btn,i)=>btn.onclick=()=>{
+        const q=row.querySelector(".fi-qty");q.value=Math.max(1,num(q.value)+(i?1:-1));q.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      if(p.trackSerial)row.querySelector(".scanbtn").onclick=()=>App.scan({title:"Сканируйте "+App.codeName(p),onCode:code=>{
+        if(!row.isConnected)return false;
+        const area=row.querySelector("textarea");area.value=[area.value,code].filter(Boolean).join("\n");area.dispatchEvent(new Event("input",{bubbles:true}));return false;
+      }});
+    }else if(!p.trackSerial){const q=row.querySelector(".fi-qty");q.value=num(q.value)+1}
+    rows.prepend(row);summary();
+    if(p.trackSerial)row.querySelector("textarea").focus();
+  }
+  function lookup(enter=false){
+    const q=search.value.trim().toLowerCase();
+    hits.textContent="";
+    if(!q&&entries.size)return;
+    const matches=[],exact=[];
+    const words=q.split(/\s+/);
+    for(const p of S.products){
+      const code=q&&[p.sku,p.barcode].some(v=>v&&String(v).toLowerCase()===q);
+      if(!code){
+        if(matches.length>=12){if(!q)break;continue}
+        const text=[p.name,p.barcode,p.sku,p.memory,p.color,p.brand].join(" ").toLowerCase();
+        if(!words.every(w=>text.includes(w)))continue;
+      }
+      if(App.quickReceiveItem(p))(code?exact:matches).push(p);
+    }
+    const list=exact.length?exact:matches;
+    if(enter&&q&&list.length===1&&(exact.length||!/^\d+$/.test(q)))return add(list[0]);
+    if(!list.length)hits.textContent="Товар не найден. Проверьте код или создайте карточку в полной приёмке.";
+    for(const p of list){
+      const b=document.createElement("button");b.type="button";
+      b.innerHTML=`<span><b>${esc(p.name)}</b><small>${esc(quickDetails(p))}</small></span><span aria-hidden="true">+</span>`;
+      b.onclick=()=>add(p);hits.append(b);
+    }
+  }
+  search.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();lookup(true)}};
+  root.oninput=e=>{error.textContent="";if(e.target===search)lookup();summary()};
+  if(pending){
+    root.querySelector('.fi-search').hidden=true;
+    rows.innerHTML=pending.lines.map(l=>`<div class="fi-line"><b>${esc(P(l.product_id)?.name||"Товар")}</b> · ${esc(l.qty)} шт.${cost?" · "+money(l.cost)+" за шт.":""}</div>`).join("");
+    lockPending();
+  }else if(id)add(P(id));else{
+    search.value=pos?$("#posQ")?.value||"":"";
+    lookup(!!search.value);
+    if(!entries.size&&matchMedia("(pointer:fine)").matches)search.focus();
+  }
+  async function write(head,lines){
+    if(pending){
+      const found=await quickPosted(request);
+      if(found)return found;
+      if(operator!==draftKey()||!App.can("receive")||App.can("cost")!==cost||!quickWarehouses().some(([k])=>k===head.wh_to)||pos&&head.wh_to!==App.posWarehouse())throw Error("Проверьте права и склад приёмки");
+      if(lines.some(l=>!App.quickReceiveItem(P(l.product_id))||!!P(l.product_id).trackSerial!==!!l.new_units.length))throw Error("Карточка изменилась. Проверьте товар на складе");
+    }
+    rememberQuick(key,{head,lines,operator});
+    try{
+      const doc=await App.api.doc(head,lines,true);
+      if(!doc?.num)throw Object.assign(Error("Нет номера документа"),{transport:true});
+      return doc;
+    }
+    catch(e){
+      if(!e.transport&&!/Документ уже сохранён|gateway|502|503|504|fetch|network|timeout|aborted/i.test(e.message)){
+        rememberQuick(key,null);
+        if(pending){pending=null;throw Object.assign(e,{retryRejected:true})}
+        throw e;
+      }
+      pending={head,lines,operator};
+      const found=await quickPosted(request).catch(()=>null);
+      if(found)return found;
+      throw e;
+    }
+  }
+  function submit({head,lines}){
+    return App.saveModal(post,()=>write(head,lines),["products","units","docs","preorders","waitlist","tasks"],
+      doc=>`Приход ${doc.num} · ${lines.reduce((s,l)=>s+l.qty,0)} шт. · ${App.whName(head.wh_to)}`,()=>rememberQuick(key,null));
+  }
+  post.onclick=async()=>{
+    if(post.disabled||!root.isConnected)return;
+    error.textContent="";
+    const dest=pending?.head.wh_to||warehouse(),seen=new Set(),lines=[];
+    try{
+      if(operator!==draftKey()||!App.can("receive")||App.can("cost")!==cost||App.ws==="service")throw Error("Проверьте права и откройте приёмку заново");
+      if(!quickWarehouses().some(([k])=>k===dest)||pos&&dest!==App.posWarehouse())throw Error("Проверьте склад приёмки");
+      if(offline())throw Error("Для приёмки нужно подключение к сети");
+      if(pending)return await submit(pending);
+      if(search.value.trim())throw Error("Выберите найденный товар или очистите поиск");
+      for(const {p,row} of entries.values()){
+        const current=P(p.id);
+        if(!App.quickReceiveItem(current)||current.trackSerial!==p.trackSerial||current.name!==p.name||quickDetails(current)!==quickDetails(p))throw Error("Карточка изменилась. Откройте приёмку заново");
+        const units=p.trackSerial?quickUnits(p,row.querySelector("textarea").value,seen):[];
+        const qty=p.trackSerial?units.length:row.querySelector(".fi-qty").value;
+        const price=cost?row.querySelector(".fi-cost").value:0;
+        const issue=App.valueError(qty,"req posint")||(cost&&App.valueError(price,"req pos"));
+        if(issue)throw Error(p.name+": "+issue);
+        lines.push({product_id:p.id,qty:num(qty),cost:App.kopeks(price)/100,sale_price:null,new_units:units});
+      }
+      const head={type:"in",wh_to:dest,note:"Быстрая приёмка",request_id:request,payments:[]};
+      await submit({head,lines});
+    }catch(e){
+      if(pending)lockPending();
+      if(e.retryRejected){post.disabled=true;post.textContent="Приход не проведён"}
+      if(!pending||!e.transport)error.textContent=e.message||"Не удалось проверить приход. Проверьте подключение";
+      error.scrollIntoView({block:"center"});
+    }
+  };
+};
 
 /* подсчёт ожидающих заказов поставщикам и черновиков */
 const inScope=wh=>App.ws!=="pos"||!App.isServiceWarehouse(wh);
@@ -436,8 +645,8 @@ function renderWorkTab(tq){
           <details class="rdef rcv-fold" id="receiptDetails" ${hasExtra?"open":""}>
             <summary>${cost?"Сверка и доставка":"Комментарий"}</summary>
             <div class="form" style="margin-top:10px">
-              ${cost?App.fld("rcvInvT","Сумма накладной, ₽",App.inp("rcvInvT",R.invTotal,"number","0",'data-rh="invTotal" min="0"')):""}
-              ${cost?App.fld("rcvExtra","Доставка (в закупку), ₽",App.inp("rcvExtra",R.extra,"number","0",'data-rh="extra" min="0"')):""}
+              ${cost?App.fld("rcvInvT","Сумма накладной, ₽",App.inp("rcvInvT",R.invTotal,"money","0",'data-rh="invTotal" min="0"')):""}
+              ${cost?App.fld("rcvExtra","Доставка (в закупку), ₽",App.inp("rcvExtra",R.extra,"money","0",'data-rh="extra" min="0"')):""}
               ${App.fld("rcvNote","Комментарий к документу",App.inp("rcvNote",R.note,"text","Примечание",'data-rh="note"'),"full")}
             </div>
           </details>
@@ -734,7 +943,7 @@ function payHtml(){
       <span hidden id="rcvPd">${money(pd)}</span><span hidden id="rcvDebt">${money(0)}</span></div>`
       :'<p class="muted">Нет активных счетов — создайте их в «Финансы → Счета и статьи».</p>'):""}
     ${mode==="split"?`
-      ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="number" min="0" step="0.01" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
+      ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
       <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
       <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<0?"badc":""}">${left<0?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
     `:""}
@@ -830,7 +1039,7 @@ function lineHtml(l,i,{cost,price,rate}){
 
       ${cost?`<label class="rcv-econ-cell">
         <span class="rcv-lbl">Закупка за шт., ₽</span>
-        <input type="number" min="0" value="${cVal||""}" data-rl="${i}|cost" placeholder="0">
+        <input type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(l.cost??"")}" data-rl="${i}|cost" placeholder="0">
         <small class="rcv-sub-meta">
           ${l.costSrc==="sup"?'<span class="okc">из прайса поставщика</span>':l.costSrc==="any_sup"?'<span class="muted">лучший прайс опта</span>':l.costSrc==="last"?'<span class="muted">прошлая закупка</span>':""}
           <span class="muted num" data-ld="${i}">${rate&&cVal?`С доставкой ${money(ldVal)}`:""}</span>
@@ -840,7 +1049,7 @@ function lineHtml(l,i,{cost,price,rate}){
 
       ${price?`<div class="rcv-econ-cell">
         <label class="rcv-lbl" for="rl_pr_${i}">Цена продажи, ₽ ${serviceReceipt()?"(общая с магазином) ":""}</label>
-        <input id="rl_pr_${i}" type="number" min="0" value="${num(l.price)||""}" data-rl="${i}|price" placeholder="${num(p.price)||0}">
+        <input id="rl_pr_${i}" type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(l.price??"")}" data-rl="${i}|price" placeholder="${num(p.price)||0}">
         ${num(p.price)?`<small class="muted num">Сейчас ${money(p.price)}</small>`:""}
         <div class="rcv-price-tools">
           <span data-mk="${i}">${markupLabel(ldVal,pr)}</span>
@@ -906,7 +1115,7 @@ function unitHtml(p,l,u,i,j,price){
       <label class="mini">Состояние<select data-ru="${i}|${j}|condition">${App.CONDS.map(c=>`<option${cond===c?" selected":""}>${c}</option>`).join("")}</select></label>
       <label class="mini">АКБ, %<input type="number" min="0" max="100" value="${esc(u.battery_health??"")}" data-ru="${i}|${j}|battery_health" placeholder="100"></label>
       ${attrSel(p,u,i,j)}
-      ${price?`<label class="mini">Цена экз., ₽<input type="number" min="0" value="${esc(u.price??"")}" data-ru="${i}|${j}|price" placeholder="${num(l.price)||num(p.price)||""}"></label>`:""}
+      ${price?`<label class="mini">Цена экз., ₽<input type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(u.price??"")}" data-ru="${i}|${j}|price" placeholder="${num(l.price)||num(p.price)||""}"></label>`:""}
     </div>
     ${isUsed||u.attrs?`<div class="chips usum">${App.usedChips(u.attrs)}<button type="button" class="btn sm" data-act="rcvUsed" data-id="${i}|${j}">Чек-лист б/у</button></div>`:""}`:""}
   </div>`;
@@ -1388,7 +1597,7 @@ ACT.rcvTags=()=>{
 const clean=u=>{
   const o={};
   ["imei","serial_no","condition","battery_health","price","kit","part_no"].forEach(k=>{
-    if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim();
+    if(u[k]!==""&&u[k]!=null)o[k]=k==="price"?String(num(u[k])):String(u[k]).trim();
   });
   if(u.attrs&&Object.keys(u.attrs).length)o.attrs=u.attrs;
   return o;
@@ -1560,8 +1769,8 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
     ${App.can("settings")?`<div id="niCatNewField" class="full" hidden>${App.fld("niCatNew","Название новой категории",App.inp("niCatNew"))}</div>`:""}
     ${App.fld("niBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("niBar",barcode,"text","Штрихкод")}<button type="button" class="btn sm" data-act="genBarcode" data-id="niBar" title="Сгенерировать внутренний EAN-13">EAN-13</button>${scanButton("niBar","Сканировать штрихкод")}</div>`)}
     ${App.fld("niSku","Артикул (SKU)",App.inp("niSku",initSku||""))}
-    ${App.can("cost")?App.fld("niCost","Закупка за шт., ₽",App.inp("niCost",initCost||"","number","0",'min="0"')):""}
-    ${App.can("price")||App.can("receive")?App.fld("niPrice","Цена продажи, ₽",App.inp("niPrice","","number","0",'min="0"')):""}
+    ${App.can("cost")?App.fld("niCost","Закупка за шт., ₽",App.inp("niCost",initCost||"","money","0",'min="0"')):""}
+    ${App.can("price")||App.can("receive")?App.fld("niPrice","Цена продажи, ₽",App.inp("niPrice","","money","0",'min="0"')):""}
     ${App.fld("niQty","Количество в приёмку, шт.",App.inp("niQty","1","number","1",'min="1"'))}
     ${App.fld("niCond","Состояние",App.sel("niCond",App.CONDS,"Новый"))}
     <div class="fld full">${App.chk("niSer","Поштучный учёт по IMEI / серийному номеру",false)}</div>
@@ -1702,8 +1911,8 @@ function drawDP(){
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,DP.opts[k]||"")}</div></div>`).join(""):""}
       ${App.fld("dpCond","Состояние",App.sel("dpCond",App.CONDS,DP.cond))}
       ${App.fld("dpBatt","Ёмкость АКБ, %",App.inp("dpBatt",DP.battery,"number","для б/у",'min="0" max="100"'))}
-      ${App.can("cost")?`<div class="fld"><label for="dpCost">Закупка, ₽ ${supOff?`<button type="button" class="rcv-link-chip" data-act="dpFillCost" data-id="${num(supOff.price)}">прайс: ${money(supOff.price)}</button>`:""}</label>${App.inp("dpCost",DP.cost,"number","","min=\"0\"")}</div>`:""}
-      ${App.can("price")||(!ex&&App.can("receive"))?`<div class="fld"><label for="dpPrice">${DP.cond==="Новый"?"Цена продажи, ₽":"Цена экземпляра, ₽"} ${mkt?`<button type="button" class="rcv-link-chip" data-act="dpFillPrice" data-id="${mkt.price}">${esc(mkt.label)}: ${money(mkt.price)}</button>`:""}</label>${App.inp("dpPrice",DP.price,"number",ex?String(num(ex.price)):"")}</div>`:""}
+      ${App.can("cost")?`<div class="fld"><label for="dpCost">Закупка, ₽ ${supOff?`<button type="button" class="rcv-link-chip" data-act="dpFillCost" data-id="${num(supOff.price)}">прайс: ${money(supOff.price)}</button>`:""}</label>${App.inp("dpCost",DP.cost,"money","","min=\"0\"")}</div>`:""}
+      ${App.can("price")||(!ex&&App.can("receive"))?`<div class="fld"><label for="dpPrice">${DP.cond==="Новый"?"Цена продажи, ₽":"Цена экземпляра, ₽"} ${mkt?`<button type="button" class="rcv-link-chip" data-act="dpFillPrice" data-id="${mkt.price}">${esc(mkt.label)}: ${money(mkt.price)}</button>`:""}</label>${App.inp("dpPrice",DP.price,"money",ex?String(num(ex.price)):"")}</div>`:""}
       ${DP.cond!=="Новый"?`<div class="fld full">${App.usedForm("dpu_",DP.ua||{})}</div>`:""}
       ${App.fld("dpCode",DP.family==="iPhone"?"IMEI (можно вставить список)":"Серийный номер",`<div class="row-f nowrap scan-entry">${App.inp("dpCode",DP.code,"text",DP.family==="iPhone"?"IMEI или список":"Серийный номер",'autocomplete="off" class="mono"'+(DP.family==="iPhone"?' inputmode="numeric"':''))}${scanButton("dpCode","Сканировать IMEI или серийный номер")}</div>`)}
       ${App.fld("dpPart","Артикул с коробки",`<div class="row-f nowrap scan-entry">${App.inp("dpPart",DP.part,"text","MTUV3ZD/A",'autocomplete="off" class="mono"')}${scanButton("dpPart","Сканировать артикул с коробки")}</div>`)}

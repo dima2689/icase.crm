@@ -48,7 +48,7 @@ def verify(p):
     p.fill('#dAmt','10.001')
     p.evaluate('submit("debtSave")')
     assert p.is_visible('#dAmt_err') and not p.evaluate('writes.length')
-    p.fill('#dAmt','10.01')
+    p.fill('#dAmt','10,01')
     p.evaluate('submit("debtSave")')
     assert p.evaluate('writes[0][1].p.amount===10.01')
     p.evaluate('writes.length=0;App.closeModal();App.ACT.pzPay("pre")')

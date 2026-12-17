@@ -750,7 +750,7 @@ function renderKpis(state,now,enriched,filtered){
     <div class="tile"><span>Площадки конкурентов</span><b class="num">${srcs.length?`${okSrc} из ${totalSrc}`:`0 из ${totalSrc}`}</b><small>${
       res?.failedSources?`С ошибками: ${res.failedSources}`:srcs.length?"Все площадки отвечают":"Ожидают опроса"
     }</small></div>
-    <div class="tile"><span>Моделей на экране</span><b class="num">${filtered.length}${totalVars&&totalVars!==filtered.length?` / ${totalVars}`:""}</b><small>Подтверждён минимум: ${confirmedCnt}</small></div>
+    <div class="tile"><span>Моделей</span><b class="num">${filtered.length}${totalVars&&totalVars!==filtered.length?` / ${totalVars}`:""}</b><small>Подтверждён минимум: ${confirmedCnt}</small></div>
     ${canCost
       ?`<div class="tile"><span>Закупка поставщиков</span><b class="num ${supMatchedCnt?"okc":""}">${supMatchedCnt} совп.</b><small>${totalSprices?`В прайсах: ${totalSprices} поз. · у нас: ${ourCnt}`:"Загрузите прайсы в «Поставщики»"}</small></div>`
       :`<div class="tile"><span>Подтверждён минимум</span><b class="num">${confirmedCnt}</b><small>${ourCnt?`Сопоставлено с iCase: ${ourCnt}`:"Свежие цены в наличии"}</small></div>`}

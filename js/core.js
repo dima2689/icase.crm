@@ -65,6 +65,14 @@ const num = App.num = v=>{if(typeof v==="number")return isFinite(v)?v:0;const n=
 App.kopeks = value=>Math.round(num(value)*100);
 App.moneyDiff = (a,b)=>(App.kopeks(a)-App.kopeks(b))/100;
 App.isAmount = value=>Number.isFinite(value)&&value>=0&&value===App.kopeks(value)/100;
+// Общий разбор до загрузки validate.js: неверная строка не должна стать нулём.
+App.amountCents = value=>{
+  const raw=String(value??"").trim();
+  if(!/^(?:(?:\d+|\d{1,3}(?:\s\d{3})+)(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(raw))return NaN;
+  const [whole,part=""]=raw.replace(/\s/g,"").split(/[.,]/);
+  const cents=Number(whole)*100+Number(part.padEnd(2,"0"));
+  return cents<=999999999999?cents:NaN;
+};
 // Both the preview and submission must validate every tender before summing.
 App.splitPayment = (prefix,due)=>{
   const payments=[];
@@ -72,10 +80,10 @@ App.splitPayment = (prefix,due)=>{
   for(const method of Object.keys(App.PAY)){
     const input=document.getElementById(prefix+method);
     if(!input)continue;
-    const amount=input.value===""?0:input.valueAsNumber;
-    if(!input.validity.valid||!App.isAmount(amount)){valid=false;continue}
-    if(amount>0)payments.push({method,amount});
-    cents+=App.kopeks(amount);
+    const paid=input.value.trim()===""?0:App.amountCents(input.value);
+    if(!input.validity.valid||!Number.isSafeInteger(paid)){valid=false;continue}
+    if(paid>0)payments.push({method,amount:paid/100});
+    cents+=paid;
   }
   return {payments,valid,got:cents/100,rest:(App.kopeks(due)-cents)/100};
 };

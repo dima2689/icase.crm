@@ -190,6 +190,7 @@ App.valueError=(value,spec)=>{
     if(!Object.hasOwn(T,p))throw new Error("Неизвестное правило поля: "+p);
     if(["int","posint","nonzero","money","pos","signed","year"].includes(p)&&!/^[-+]?(?:(?:\d+|\d{1,3}(?:\s\d{3})+)(?:[.,]\d+)?|[.,]\d+)$/.test(v))return "Введите число";
     const error=T[p](v);if(error)return error;
+    if((p==="money"||p==="pos")&&!Number.isSafeInteger(App.amountCents(v)))return "Введите сумму до копейки, например 1 000,50";
   }
   return "";
 };
@@ -200,6 +201,10 @@ function check(el,spec){
   if(!v||error)return error&&el.tagName==="SELECT"?"Выберите значение":error;
   if(el.validity?.rangeOverflow)return "Не больше "+el.max;
   if(el.validity?.rangeUnderflow)return "Не меньше "+el.min;
+  if(el.hasAttribute("data-money")){
+    if(el.max!==""&&num(v)>num(el.max))return "Не больше "+el.max;
+    if(el.min!==""&&num(v)<num(el.min))return "Не меньше "+el.min;
+  }
   if(el.validity?.patternMismatch)return "Проверьте формат";
   if(el.id==="prNew2"&&App.val("prNew")!==v)return "Пароли не совпадают";
   if(el.id==="foTo"&&App.val("foAcc")===v)return "Выберите другой счёт";

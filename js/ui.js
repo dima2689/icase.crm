@@ -97,14 +97,13 @@ function drawNav(){
   }else list.innerHTML=links(items)+posRailActions();
   list.scrollTop=top;
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
-  const shiftLink=(!App.wsHas||App.wsHas("pos"))?'href="#pos"':'href="?ws=pos#pos" data-act="wsGo" data-id="pos"';
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
   const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   $("#who").innerHTML=(App.wsSwitch?App.wsSwitch():"")+`<div class="whocard">
     <div class="whotop"><button type="button" class="whobtn" data-act="profile" title="Мой профиль"><span class="ava" aria-hidden="true">${esc(ini)}</span><span class="whonm"><b>${esc(App.me.name)}</b><small>${esc((App.ROLES[App.me.role]||"")!==App.me.name?App.ROLES[App.me.role]||"":"Мой профиль")}</small></span></button>
       <button type="button" class="iconbtn" data-act="logout" title="Выйти" aria-label="Выйти">${ico('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>')}</button></div>
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
-    ${App.can("sale")?`<a class="whorow shift ${sh?"on":""}" ${shiftLink} title="${sh?"Смена открыта "+esc(App.dtt(sh.openedAt)):"Открыть смену на кассе"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"Открыть"}</small></a>`:""}
+    ${App.can("shift")&&App.ACT.tShift?`<button type="button" class="whorow shift ${sh?"on":""}" data-act="tShift" aria-haspopup="dialog" aria-label="${sh?"Смена "+esc(sh.num)+", отчёт и операции":"Открыть смену"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"Открыть"}</small></button>`:""}
   </div>`;
   if(App.restoredPos){$("#who").replaceChildren();return}
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
@@ -325,7 +324,12 @@ App.openModal = function(html,{wide=false,refresh=null,drawer=false,opener=docum
     App.menuSet(false);
     opener=$(".top .menu-btn");
   }
-  if(scrim.hidden)modalOpener={el:opener,view:App.ui.view};
+  if(scrim.hidden){
+    modalOpener={el:opener,view:App.ui.view};
+    // Уведомление о предыдущей операции не должно перекрывать кнопки нового окна.
+    const toast=$("#toast");
+    if(toast&&!toast.hidden){clearTimeout(App.toast.t);toast.hidden=true;document.body.append(toast)}
+  }
   m.className="modal"+(wide?" wide":"")+(drawer&&App.workflowPilot?.()?" workflow-drawer":"");m.innerHTML=html;if(App.stackTables)App.stackTables(m);if(App.noBreakPhones)App.noBreakPhones(m);scrim.hidden=false;App.modalRefresh=refresh;
   m.scrollTop=0;
   $(".app").inert=true;document.body.classList.add("modal-open");
@@ -345,9 +349,9 @@ App.saveModal=async(btn,write,cols,message,onSaved)=>{
   const text=btn.textContent;
   btn.disabled=true;btn.textContent="Сохраняем…";
   modal.inert=true;modal.setAttribute("aria-busy","true");
-  let refreshed=false;
+  let refreshed=false,result;
   try{
-    await write();
+    result=await write();
     try{refreshed=await App.reload(cols,{render:false})!==false}
     catch(e){console.warn("Не удалось обновить данные после записи",e)}
   }finally{
@@ -356,7 +360,7 @@ App.saveModal=async(btn,write,cols,message,onSaved)=>{
   }
   onSaved?.();
   if(modal.contains(btn))App.closeModal();
-  App.render();App.toast(message+(refreshed?"":". Данные не обновились. Обновите страницу"));
+  App.render();App.toast((typeof message==="function"?message(result):message)+(refreshed?"":". Данные не обновились. Обновите страницу"));
 };
 App.closeModal = ()=>{
   if($("#modal").hasAttribute("aria-busy"))return;
@@ -420,7 +424,12 @@ App.drawerShort=(amount,pointId)=>{const sh=App.openShift(pointId);if(!sh)return
   return num(amount)>have+0.004?"В кассе только "+App.money(have)+" наличными — выберите другой способ или сделайте внесение":""};
 /* подсказка у полей предоплаты: деньги принимаются только при открытой смене */
 App.shiftNote = ()=>App.point()&&!App.openShift()?`<small class="muted">Смена закрыта: без предоплаты сохранится, с предоплатой — после открытия смены</small>`:"";
-App.inp = (id,v="",type="text",ph="",attrs="")=>`<input id="${id}" type="${type}" value="${esc(v)}" placeholder="${esc(ph)}"${type==="number"?' inputmode="decimal" step="any"':""} ${attrs}>`;
+App.inp = (id,v="",type="text",ph="",attrs="")=>`<input id="${id}" type="${type==="money"?"text":type}" value="${esc(v)}" placeholder="${esc(ph)}"${type==="number"?' inputmode="decimal" step="any"':type==="money"?' inputmode="decimal" autocomplete="off" data-money':""} ${attrs}>`;
+// Не дописывать цифры к подставленному остатку при первом вводе.
+document.addEventListener("focusin",e=>{
+  const el=e.target;
+  if(el.matches?.('input[data-money]')&&el.value&&!el.readOnly)el.select();
+});
 App.sel = (id,opts,v="",attrs="")=>`<select id="${id}" ${attrs}>${opts.map(o=>{const [val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${esc(val)}"${String(val)===String(v)?" selected":""}>${esc(lab)}</option>`}).join("")}</select>`;
 
 // Одна панель на раздел. На телефоне сворачиваются только поля после кнопки.
@@ -522,7 +531,7 @@ document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
     $("#main").scrollTop=0;
     return;
   }
-  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#pos-rail-actions button"))App.menuSet(false);
+  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#pos-rail-actions button,#who .shift"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
 });
 document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&r&&(r.classList.contains("open")||r.classList.contains("rail-peek")))App.menuSet(false)});
