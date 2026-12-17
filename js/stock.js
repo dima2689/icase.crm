@@ -435,6 +435,7 @@ function stockProductsBody(mob){
       <td class="tagsel"><label class="row-pick"><input type="checkbox" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать ${esc(p.name)}" ${picked?"checked":""}></label></td>
       <td class="stock-name-cell">
         <div class="stock-name-top"><b title="${esc(p.name)}">${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
+        <span class="stock-inline-cat muted">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span>
         ${specMeta?`<span class="sub">${esc(specMeta)}</span>`:""}
       </td>
       <td class="stock-cat-cell"><span class="pill mute" title="${esc(App.catName(p))}">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span></td>
@@ -2021,7 +2022,7 @@ function docEditor(editedField){
     const short=!ro&&D.type!=="in"&&num(l.qty)>have;
     return `<tr><td data-doc-calc>${esc(l.name)}${short?`<span class="sub bad">на складе только ${have}</span>`:""}</td>${D.type!=="in"?`<td class="n">${have}</td>`:""}
       <td class="n">${ro?num(l.qty):`<div class="cl-q" style="justify-content:flex-end"><button type="button" class="btn sm" data-act="docLineStep" data-id="${k}|-1" aria-label="Меньше">−</button><input type="number" min="1" id="lq${k}" data-line="${k}" data-lf="qty" value="${num(l.qty)}" aria-label="Количество" style="width:58px;text-align:center"><button type="button" class="btn sm" data-act="docLineStep" data-id="${k}|1" aria-label="Больше">+</button></div>`}</td>
-      ${cost?`<td class="n">${D.type==="in"?`<input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} aria-label="Закупка">`:money(l.cost)}</td><td class="n" data-doc-calc>${money(num(l.qty)*num(l.cost))}</td>`:""}
+      ${cost?`<td class="n">${D.type==="in"?docCostField(l,k,ro):money(l.cost)}</td><td class="n" data-doc-calc>${money(num(l.qty)*num(l.cost))}</td>`:""}
       <td class="n">${ro?"":`<button class="btn sm ghost danger" data-act="docDelLine" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button>`}</td></tr>`});
   const totals=inv?`<span>Строк</span><span>${D.lines.length}</span><span>Излишки</span><span>${cost?money(plusC):""}</span><span>Недостача</span><span>${cost?money(minusC):""}</span><span>Итог в шт.</span><span>${sumQ>0?"+":""}${sumQ}</span>`:`<span>Всего, шт.</span><span>${sumQ}</span>${cost?`<span>Сумма</span><span>${money(sumC)}</span>`:""}`;
   if(editedField){
@@ -2069,7 +2070,7 @@ function bindDoc(){
   }));
   document.querySelectorAll("#modal [data-d]").forEach(el=>{if(el.tagName==="INPUT")el.addEventListener("input",()=>D[el.dataset.d]=el.value)});
   document.querySelectorAll("#modal [data-line]").forEach(el=>{
-    const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="counted"&&el.value===""?"":num(el.value)};
+    const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="cost"||(k==="counted"&&el.value==="")?el.value:num(el.value)};
     el.addEventListener("input",()=>{setValue();docEditor(el)});
     el.addEventListener("change",()=>{setValue();docEditor(el)});
   });
@@ -2111,6 +2112,9 @@ ACT.trFill=()=>{
   if(!added)return App.toast("На складе отправления нет других товаров с остатком");
   docEditor();App.toast("Добавлено позиций со склада: "+added);
 };
+function docCostField(l,k,ro){
+  return `<input type="text" data-money inputmode="decimal" autocomplete="off" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${esc(l.cost??0)}" ${ro?"disabled":""} aria-label="Закупка">`;
+}
 ACT.docUnitDel=v=>{const [k,j]=v.split("|").map(Number),l=D.lines[k];if(!l)return;if(D.type==="in")l.newUnits.splice(j,1);else if(D.type==="inventory")l.foundCodes.splice(j,1);docEditor()};
 
 function serialRow(l,k,p,{ro,cost,inv}){
@@ -2128,14 +2132,14 @@ function serialRow(l,k,p,{ro,cost,inv}){
   if(D.type==="in"){
     const n=l.newUnits.length,c=n*num(l.cost);
     return {q:n,c,html:`<tr><td>${tag}${esc(l.name)}</td><td class="n"><b>${n}</b></td>
-      ${cost?`<td class="n"><input type="number" min="0" id="lk${k}" data-line="${k}" data-lf="cost" value="${num(l.cost)}" ${ro?"disabled":""} aria-label="Закупка"></td><td class="n" data-doc-calc>${money(c)}</td>`:""}
+      ${cost?`<td class="n">${docCostField(l,k,ro)}</td><td class="n" data-doc-calc>${money(c)}</td>`:""}
       <td class="n">${ro?"":`<button class="btn sm ghost danger" data-act="docDelLine" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button>`}</td></tr>
       <tr class="subrow"><td colspan="${cost?5:3}">${scan}
       ${n?`<table class="units"><thead><tr><th>${App.codeLbl(p)}</th><th>Состояние</th><th>АКБ, %</th>${App.can("price")?"<th>Цена экз., ₽</th>":""}<th></th></tr></thead><tbody>
       ${l.newUnits.map((u,j)=>`<tr><td><b>${esc(u.imei||u.serial_no)}</b>${u.warn?`<span class="sub warn">${esc(u.warn)}</span>`:""}</td>
         <td>${ro?esc(u.condition||""):`<select data-unf="${k}|${j}|condition" aria-label="Состояние">${App.CONDS.map(x=>`<option${(u.condition||p.condition)===x?" selected":""}>${x}</option>`).join("")}</select>`}</td>
         <td><input type="number" min="0" max="100" value="${esc(u.battery_health||"")}" data-unf="${k}|${j}|battery_health" ${ro?"disabled":""} aria-label="АКБ" style="width:70px"></td>
-        ${App.can("price")?`<td><input type="number" min="0" value="${esc(u.price||"")}" data-unf="${k}|${j}|price" ${ro?"disabled":""} placeholder="${num(p.price)}" aria-label="Цена экземпляра" style="width:100px"></td>`:""}
+        ${App.can("price")?`<td><input type="text" data-money inputmode="decimal" autocomplete="off" min="0" value="${esc(u.price??"")}" data-unf="${k}|${j}|price" ${ro?"disabled":""} placeholder="${num(p.price)}" aria-label="Цена экземпляра" style="width:100px"></td>`:""}
         <td class="n">${ro?"":`<button class="btn sm ghost" data-act="docUnitDel" data-id="${k}|${j}" aria-label="Убрать">${App.ico("x","sm")}</button>`}</td></tr>`).join("")}</tbody></table>`:'<div class="muted">Отсканируйте каждый экземпляр — количество посчитается само</div>'}</td></tr>`};
   }
   const avail=ro?[]:App.unitsOf(p.id,{wh:D.whFrom}),sel=l.unitIds,n=sel.length,c=n*num(l.cost);
@@ -2187,7 +2191,7 @@ function docLines(){return D.lines.map(l=>{const p=App.byId("products",l.product
   const extra={new_units:ser&&D.type==="in"?(l.newUnits||[]).map(cleanUnit):[],unit_ids:ser?(l.unitIds||[]):[],found_codes:ser&&D.type==="inventory"?(l.foundCodes||[]):[]};
   if(D.type==="inventory")return Object.assign({product_id:l.productId,expected:num(l.expected),counted:ser?(l.foundCodes||[]).length:(l.counted===""||l.counted==null?null:num(l.counted)),cost:num(l.cost)},extra);
   return Object.assign({product_id:l.productId,qty:ser?(D.type==="in"?(l.newUnits||[]).length:(l.unitIds||[]).length):num(l.qty),cost:num(l.cost)},extra)})}
-const cleanUnit=u=>{const o={};["imei","imei2","serial_no","condition","battery_health","price","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});return o};
+const cleanUnit=u=>{const o={};["imei","imei2","serial_no","condition","battery_health","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});if(String(u.price??"").trim())o.price=App.amountCents(u.price)/100;return o};
 async function saveStockDoc(post){
   const current=D,head=docHead();
   if(!D.id)head.request_id=D.requestId||(D.requestId=App.uuid());
@@ -2208,7 +2212,7 @@ function docCheck(post=false){
     }
   }
   if(D.type==="transfer"&&D.whFrom===D.whTo)return "Склады отправления и назначения совпадают";
-  if(D.type==="in"&&D.lines.some(l=>!App.isAmount(Number(l.cost??0))))return "Проверьте закупочную цену до копейки";
+  if(D.type==="in"&&D.lines.some(l=>App.valueError(l.cost??0,"req money")||(l.newUnits||[]).some(u=>App.valueError(u.price,"money"))))return "Проверьте закупку и цену экземпляра до копейки";
   for(let i=0;i<D.lines.length;i++){const l=D.lines[i],p=App.byId("products",l.productId),ser=p&&p.trackSerial;if(ser){
     if(D.type==="in"&&!(l.newUnits||[]).length)return "Отсканируйте "+App.codeName(p)+" для «"+p.name+"»";
     if(["transfer","writeoff","supret"].includes(D.type)&&!(l.unitIds||[]).length)return "Отметьте экземпляры ("+App.codeLbl(p)+") для «"+p.name+"»"}

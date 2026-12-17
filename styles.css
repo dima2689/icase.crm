@@ -5908,8 +5908,13 @@ kbd {
 #view .pcard .stock-receive,#view .stock-qacts .stock-receive{min-height:44px;gap:5px;font-size:13px;color:#164da8}
 #view .pcard .stock-receive{justify-self:end;background:#edf4ff;padding:0 9px;grid-column:2}
 #view .stock-table .stock-col-qty{width:180px}
+.stock-inline-cat{display:none}
+@media (min-width:961px) and (max-width:1119px){
+  #view .stock-table :is(.stock-cat-col,.stock-cat-cell){display:none}
+  #view .stock-name-cell .stock-inline-cat{display:block;font-size:12px;margin-top:3px}
+}
 #view .stock-table .stock-qty-wrap{flex-wrap:wrap;max-width:100%}
-#view .stock-qacts .stock-receive{font-size:0;gap:0;min-width:44px}
+#view .stock-qacts .btn.sm.stock-receive{font-size:13px;min-height:var(--action-target);gap:4px;color:var(--brand)}
 #view .stock-receive svg{width:18px;height:18px}
 #modal:has(#fastIn){font-variant-numeric:tabular-nums;max-width:520px}
 #modal:has(#fastIn) h2{font-size:18px}

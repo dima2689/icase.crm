@@ -281,7 +281,7 @@ def quick_receipt(browser):
     assert not p.locator('.t-receive,#fastIn').count()
     p.close()
 
-    for width in [320,1366]:
+    for width in [320,961,1024,1366]:
         p=setup(browser,width,'owner',errors,'/?ws=crm&openShift#stock')
         p.evaluate('''()=>{
           App.S.products[0].lastCost=105.25;
@@ -319,9 +319,28 @@ def quick_receipt(browser):
     p.click('#fiPost')
     p.wait_for_selector('#fiError')
     p.reload()
+    p.wait_for_selector('.stock-receive[data-id=product]')
+    p.evaluate('''()=>{
+      window.key='icase_quick_in:'+App.me.id;
+      window.saved=sessionStorage.getItem(key);
+      sessionStorage.setItem(key,'{');
+    }''')
+    p.click('.stock-receive[data-id=product]')
+    assert 'восстановить' in p.inner_text('#toast') and not p.locator('#fastIn').count()
+    p.evaluate('sessionStorage.setItem(key,saved);window.pt=App.me.pointId;App.me.pointId="other"')
+    p.click('.stock-receive[data-id=product]')
+    assert 'точка или права' in p.inner_text('#toast') and not p.locator('#fastIn').count()
+    p.evaluate('App.me.pointId=pt')
     p.click('.stock-receive[data-id=product]')
     assert 'Проверить и повторить' in p.inner_text('#fiPost')
-    p.evaluate('''()=>{App.api.doc=async(head,lines)=>{window.retry=lines;throw Error('Товар снят с продажи')}}''')
+    p.evaluate('''()=>{
+      App.api.doc=async(head,lines)=>{window.retry=lines;throw Error('Товар снят с продажи')};
+      window.from=App.sb.from;
+      App.sb.from=name=>name==='stock_docs'?{select(){return this},eq(){return this},maybeSingle:async()=>({error:Error('Нет доступа к документам')})}:from(name);
+    }''')
+    p.click('#fiPost')
+    assert 'Нет доступа' in p.inner_text('#fiError') and p.evaluate('!window.retry && sessionStorage.getItem(key)===saved')
+    p.evaluate('App.sb.from=from')
     p.click('#fiPost')
     p.wait_for_function('window.retry?.length===1')
     assert p.evaluate('retry[0].cost===2000.01') and p.is_disabled('#fiPost')

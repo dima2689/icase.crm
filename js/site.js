@@ -211,7 +211,7 @@ function drawSOForm(){
     </div>
     ${SOF.customOpen?`<div class="row-f addrow fbox" style="margin-bottom:10px;align-items:flex-end">
       <div class="fld" style="flex:2 1 180px"><label for="soCName">Название позиции / доставки</label>${App.inp("soCName","","text","Доставка курьером / аксессуар")}</div>
-      <div class="fld" style="flex:1 1 110px"><label for="soCPrice">Цена, ₽</label>${App.inp("soCPrice","","number","0",'min="0"')}</div>
+      <div class="fld" style="flex:1 1 110px"><label for="soCPrice">Цена, ₽</label>${App.inp("soCPrice","","money","0",'min="0"')}</div>
       <button type="button" class="btn pri" data-act="soCustomAdd">Добавить</button>
     </div>`:""}
     <div class="tbl-wrap"><table><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
@@ -223,7 +223,7 @@ function drawSOForm(){
           <td><b>${esc(l.name||(p&&p.name)||"—")}</b>${l.unitId?`<span class="sub">Экземпляр выбран</span>`:p?`<span class="sub">${esc(App.catName(p))}</span>`:'<span class="sub">вне каталога</span>'}</td>
           <td class="n">${have===null?"—":`${have} шт`}</td>
           <td class="n">${ser?`<span>1</span>`:`<input type="number" min="1" value="${num(l.qty)||1}" data-so-i="${i}" data-so-k="qty" data-live="1" style="width:68px;text-align:right" aria-label="Количество">`}</td>
-          <td class="n"><input type="number" min="0" value="${num(l.price)}" data-so-i="${i}" data-so-k="price" data-live="1" style="width:104px;text-align:right" aria-label="Цена"></td>
+          <td class="n"><input type="text" data-money inputmode="decimal" autocomplete="off" min="0" value="${esc(l.price??"")}" data-so-i="${i}" data-so-k="price" data-live="1" style="width:104px;text-align:right" aria-label="Цена"></td>
           <td class="n"><b data-so-line="${i}">${money(num(l.qty)*num(l.price))}</b></td>
           <td><button type="button" class="btn sm ghost danger" data-act="soLineDel" data-id="${i}" aria-label="Удалить позицию">${App.ico("x","sm")}</button></td>
         </tr>`;
@@ -263,8 +263,8 @@ function drawSOForm(){
   }});
   document.querySelectorAll("#modal [data-so-i]").forEach(inp=>inp.addEventListener("input",()=>{
     const it=SOF.items[+inp.dataset.soI];if(!it)return;
-    const k=inp.dataset.soK,v=num(inp.value);
-    it[k]=inp.value===""?null:v;
+    const k=inp.dataset.soK;
+    it[k]=k==="price"?inp.value:inp.value===""?null:num(inp.value);
     const cell=document.querySelector(`#modal [data-so-line="${inp.dataset.soI}"]`);
     if(cell)cell.textContent=money(num(it.qty)*num(it.price));
     const totEl=$("#soFormTot");
@@ -274,8 +274,8 @@ function drawSOForm(){
 ACT.soCustomToggle=()=>{if(!SOF)return;soKeep();SOF.customOpen=!SOF.customOpen;drawSOForm();setTimeout(()=>$("#soCName")?.focus(),0)};
 ACT.soCustomAdd=()=>{
   if(!SOF)return;soKeep();
-  const nm=App.val("soCName"),pr=Number(App.val("soCPrice"));
-  if(!App.isAmount(pr)||$("#soCPrice").validity.badInput)return App.toast("Укажите цену до копейки");
+  const nm=App.val("soCName"),pr=App.amountCents(App.val("soCPrice"))/100;
+  if(!App.isAmount(pr))return App.toast("Укажите цену до копейки");
   if(!nm)return App.toast("Укажите название позиции");
   SOF.items.push({productId:"",unitId:"",name:nm,sku:"",qty:1,price:pr});
   SOF.customOpen=false;drawSOForm();
@@ -284,7 +284,7 @@ ACT.soLineDel=idx=>{if(!SOF)return;soKeep();SOF.items.splice(+idx,1);drawSOForm(
 ACT.soSave=(_,btn)=>run(btn,async()=>{
   if(!SOF)return;soKeep();
   if(!SOF.items.length)throw new Error("Добавьте хотя бы один товар в заказ");
-  if(SOF.items.some(i=>!Number.isSafeInteger(i.qty)||i.qty<1||!App.isAmount(i.price)))
+  if(SOF.items.some(i=>!Number.isSafeInteger(i.qty)||i.qty<1||App.valueError(i.price,"req money")))
     throw new Error("Проверьте целое количество и цену каждой позиции");
   const pt=App.point();
   const savedId=await App.api.rpc("crm_order_save",{p:{
@@ -299,7 +299,7 @@ ACT.soSave=(_,btn)=>run(btn,async()=>{
     payment:SOF.payment,
     paid:!!SOF.paid,
     note:SOF.note||null,
-    items:SOF.items.map(i=>({product_id:i.productId||null,unit_id:i.unitId||null,name:i.name,sku:i.sku||null,qty:i.qty,price:i.price}))
+    items:SOF.items.map(i=>({product_id:i.productId||null,unit_id:i.unitId||null,name:i.name,sku:i.sku||null,qty:i.qty,price:App.amountCents(i.price)/100}))
   }},["site_orders","products","units","stock","stock_movements","tasks","customers"]);
   await App.reload(["siteorders","products","units","movements","tasks","customers"]);
   App.closeModal();
@@ -317,7 +317,7 @@ ACT.soPay=id=>{
     <p class="muted">Товар спишется из резерва, продажа попадёт в выручку и кассовую смену точки, статус заказа станет «Проведён».</p>
     <div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn ${m===defM?"on":""}" data-act="soPayOne" data-id="${m}">${l}</button>`).join("")}</div>
     <details class="paysplit"><summary>Разделить оплату по способам</summary>
-      <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="sop_${m}">${l}</label><div class="row-f">${App.inp("sop_"+m,m===defM?num(o.total):"","number","0",'min="0"')}<button type="button" class="btn sm" data-act="soPayOne" data-id="${m}">Всё</button></div></div>`).join("")}</div>
+      <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="sop_${m}">${l}</label><div class="row-f">${App.inp("sop_"+m,m===defM?num(o.total):"","money","0",'min="0"')}<button type="button" class="btn sm" data-act="soPayOne" data-id="${m}">Всё</button></div></div>`).join("")}</div>
     </details>
     ${App.shiftNote()}
     <div class="total"><span id="soPayLbl">Оплата распределена</span><b id="soPayLeft" class="ok">${money(o.total)}</b></div>
@@ -375,7 +375,7 @@ ACT.openSI=id=>{
         ${deal?`<span class="pill ok">Договор выкупа ${esc(deal.num)}</span>`:""}
       </div>
       <div class="form" style="margin-top:12px">
-        ${App.fld("siEst",q.kind==="trade_in"?"Подтверждённая оценка Trade-In, ₽":"Согласованная сумма, ₽",App.inp("siEst",q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:""),"number","0"))}
+        ${App.fld("siEst",q.kind==="trade_in"?"Подтверждённая оценка Trade-In, ₽":"Согласованная сумма, ₽",App.inp("siEst",q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:""),"money","0"))}
         ${App.fld("siNote","Ответ / комментарий клиенту (отправится на сайт)",App.inp("siNote",q.managerNote||"","text","Ответ клиенту")) }
       </div>
       <div class="acts" style="flex-wrap:wrap">
@@ -453,8 +453,8 @@ ACT.siBuyout=id=>{
       ${App.fld("sibCond","Состояние",App.inp("sibCond",p.condition||p.body_cond||"Б/у отличное"))}
       ${App.fld("sibBat","Ёмкость АКБ, %",App.inp("sibBat",p.battery!=null?p.battery:"","number","0–100"))}
       ${App.fld("sibKit","Комплект",App.inp("sibKit",Array.isArray(p.kit)?p.kit.join(", "):(p.kit||"")),"full")}
-      ${App.fld("sibAmt","Выплата клиенту, ₽",App.inp("sibAmt",amt||"","number"))}
-      ${App.fld("sibPrice","Цена продажи в магазине, ₽",App.inp("sibPrice",retail||"","number"))}
+      ${App.fld("sibAmt","Выплата клиенту, ₽",App.inp("sibAmt",amt||"","money"))}
+      ${App.fld("sibPrice","Цена продажи в магазине, ₽",App.inp("sibPrice",retail||"","money"))}
       ${App.fld("sibPay","Способ выплаты",App.sel("sibPay",Object.entries(App.PAY),"transfer"))}
       ${App.fld("sibDoc","Паспорт продавца (серия, номер, кем выдан — для договора)",App.inp("sibDoc","","text","Серия и номер паспорта"),"full")}
     </div>
@@ -503,8 +503,8 @@ ACT.siPreorder=id=>{
           ${prod?`<div class="fbox" style="display:flex;justify-content:space-between;align-items:center"><b>${esc(prod.name)}</b><button class="btn sm" data-act="siPzClear">Сменить</button></div>`
             :`<input id="siPzQ" type="search" autocomplete="off" placeholder="Товар или артикул"><div id="siPzBox" class="pick" hidden></div>`}
         </div>
-        ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","number"))}
-        ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","number"))}
+        ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","money"))}
+        ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","money"))}
         ${App.fld("siPzM","Способ предоплаты",App.sel("siPzM",Object.entries(App.PAY),"card"))}
         <div class="fld"><label for="siPzDue">Ожидаемая дата</label>${App.inp("siPzDue",dayIso(7),"date")}<div class="qk"><button type="button" class="chip" data-act="siPzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="siPzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="siPzDueQ" data-id="14">2 недели</button></div></div>
         <div class="fld full">${App.shiftNote()}</div>
