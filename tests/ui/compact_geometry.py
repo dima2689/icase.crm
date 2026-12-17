@@ -6,6 +6,13 @@ from dialog_audit import PREP
 CHECK = """async ws=>{
   const failures=[];
   const visible=e=>e.offsetWidth>0 && e.offsetHeight>0;
+  const targets=selector=>{
+    const minimum=innerWidth<=760||matchMedia('(pointer:coarse)').matches?44:32;
+    for(const e of document.querySelectorAll(selector)){
+      if(visible(e)&&Math.min(e.offsetWidth,e.offsetHeight)<minimum)
+        failures.push(['small target',e.dataset.act||e.className,e.offsetWidth,e.offsetHeight]);
+    }
+  };
   const check=(selector,required=true)=>{
     const nodes=[...document.querySelectorAll(selector)].filter(visible);
     if(required&&!nodes.length)failures.push('missing '+selector);
@@ -26,6 +33,7 @@ CHECK = """async ws=>{
     const a=e.getBoundingClientRect(),b=p.getBoundingClientRect();
     if(a.left<b.left-1||a.right>b.right+1)failures.push('outside '+selector);
   };
+  targets('#rail .wsswitch button,#rail .whotop button,#rail .rail-pin');
   if(ws==='crm'){
     route('dashboard');
     check('.list-mini [data-act=openRepair]');
@@ -57,6 +65,9 @@ CHECK = """async ws=>{
       if(key==='pricing')check('.pa-mcard-title',innerWidth<=390);
     }
     route('print');
+    App.ACT.printTab('doctpl');
+    check('[data-act=docPrev]');
+    targets('[data-act=docPrev]');
     App.ACT.printTab('tagtpl');
     check('.tcard>p.muted');
     route('preorders');
@@ -82,6 +93,15 @@ CHECK = """async ws=>{
     check('.t-results .t-stock');
     check('.t-results .t-name');
     check('.t-results .t-product b');
+    targets('.t-filter button,.t-mobile-checkout button');
+    const checkout=document.querySelector('.t-mobile-checkout');
+    if(visible(checkout)){
+      check('.t-mobile-checkout button');
+      const buttons=[...checkout.querySelectorAll('button')].filter(visible);
+      if(buttons.length!==3||buttons.some((e,i)=>i&&(e.offsetTop!==buttons[0].offsetTop||
+          e.getBoundingClientRect().left-buttons[i-1].getBoundingClientRect().right<6)))
+        failures.push('crowded checkout');
+    }
     App.toast('Чек отложен. Его можно вернуть в разделе «Чек»');
     const toast=document.querySelector('#toast').getBoundingClientRect();
     const total=[...document.querySelectorAll('.t-mobile-total,#tPay')].find(visible);
@@ -97,6 +117,8 @@ CHECK = """async ws=>{
     App.closeModal();
     if(!document.querySelector('#main>#toast:not([hidden])'))failures.push('toast after close');
     App.ACT.posStep('cart');
+    check('.t-bar');
+    targets('.t-bar button');
     check('.clist .cline');
     check('#tPay');
   }

@@ -137,7 +137,7 @@ function render(c){
   return `<div class="till" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
       <div class="t-mobile-checkout"><button id="pos-step-cart" class="t-mobile-total" data-act="posStep" data-id="cart">
-        <span>Чек${nPos?` (<b>${nPos}</b>)`:""} · ${sum(t.total)}</span>
+        <span>Чек${nPos?` (${nPos})`:""}</span> <span>${sum(t.total).replace(" ₽","&nbsp;₽")}</span>
       </button>${quickMethods(c)}</div>
       <div class="pos-search">${search}</div>
       ${!wh?row("posWhDlg","Выбрать склад кассы","",""+(App.can("settings")?"":"disabled")):""}

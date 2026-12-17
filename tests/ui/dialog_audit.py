@@ -86,11 +86,15 @@ PROBE = """async actions=>{
       if(header&&header.offsetHeight>160&&getComputedStyle(header).position==='sticky')report('tall',header.offsetHeight);
       if(d.querySelectorAll('input[id],select[id],textarea[id]').length!==new Set([...d.querySelectorAll('input[id],select[id],textarea[id]')].map(e=>e.id)).size)report('duplicate');
       for(const label of d.querySelectorAll('label[for]'))if(visible(label)&&!label.control)report('broken',label.htmlFor);
-      for(const e of d.querySelectorAll('button,textarea,select,input:not([type=hidden]),summary')){
+      for(const e of d.querySelectorAll('button,a.btn,textarea,select,input:not([type=hidden]),summary')){
         if(!visible(e)||e.disabled)continue;
         const key=e.id||e.dataset.act||e.textContent.trim().slice(0,13)||e.tagName;
         const r=e.getBoundingClientRect(), c=getComputedStyle(e);
-        if(e.matches('button,summary')&&e.scrollWidth>e.clientWidth+3)report('clip',key);
+        if(e.matches('button,a.btn,summary')){
+          const target=mobile||matchMedia('(pointer:coarse)').matches?44:32;
+          if(e.scrollWidth>e.clientWidth+3||e.scrollHeight>e.clientHeight+3)report('clip',key);
+          if(Math.min(r.width,r.height)<target-.1)report('tap',key+'('+Math.round(r.width)+'x'+Math.round(r.height)+')');
+        }
         if(e.matches('textarea,select,input:not([type=radio],[type=checkbox],[type=file])')){
           if(mobile&&parseFloat(c.fontSize)<16)report('font',key);
           if(mobile&&r.height<43.9)report('height',key);
@@ -104,7 +108,6 @@ PROBE = """async actions=>{
           if(e.matches('select')&&c.backgroundImage!=='none'&&parseFloat(c.paddingRight)<28)report('arrow',key);
           if(ctx.measureText(text).width>room+2)report('hint',key);
         }
-        if(e.matches('button,summary')&&mobile&&r.height<43.9)report('tap',key+'('+Math.round(r.height)+')');
         e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
         const b=e.getBoundingClientRect();
         if(!e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))report('covered',key);
