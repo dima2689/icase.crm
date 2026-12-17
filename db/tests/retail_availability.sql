@@ -1,8 +1,9 @@
 begin;
-insert into auth.users(id) values ('bad55000-0000-4000-8000-000000000001'),('bad55000-0000-4000-8000-000000000002');
+insert into auth.users(id) values ('bad55000-0000-4000-8000-000000000001'),('bad55000-0000-4000-8000-000000000002'),('bad55000-0000-4000-8000-000000000003');
 insert into points(id,name) values ('bad55000-0000-4000-8000-000000000010','QA retail'),('bad55000-0000-4000-8000-000000000011','QA other');
 insert into staff(id,full_name,role,point_id) values
   ('bad55000-0000-4000-8000-000000000001','QA admin','owner',null),
+  ('bad55000-0000-4000-8000-000000000003','QA colleague','seller','bad55000-0000-4000-8000-000000000010'),
   ('bad55000-0000-4000-8000-000000000002','QA seller','seller','bad55000-0000-4000-8000-000000000010');
 insert into warehouses(id,name,point_id) values
   ('bad55000-0000-4000-8000-000000000020','QA cash','bad55000-0000-4000-8000-000000000010'),
@@ -36,6 +37,10 @@ begin
   end;
   assert (select qty=1 from stock where product_id=pid and warehouse_id=wh);
   insert into audit_log(staff_id,action,ref,details) values(auth.uid(),'Касса: очищен неоплаченный чек','QA cash','100 ₽');
+end $$;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000003';
+do $$begin
+  assert not exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash');
 end $$;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
 do $$
@@ -145,5 +150,39 @@ begin
   end;
   assert (select qty=1 from stock where product_id=pid and warehouse_id=spare);
   assert (select qty=3 from stock where product_id=pid and warehouse_id=web);
+end $$;
+-- Reopening the importer, changing the destination or retrying after a lost
+-- reply must not add the same opening balance again. Normal receipts still work.
+do $$
+declare
+  wh uuid:='bad55000-0000-4000-8000-000000000020'; other_wh uuid;
+  pid uuid; label text:='Перенос из МойСклад'; h jsonb; lines jsonb; first_doc uuid;
+begin
+  insert into products(name,price) values ('QA opening balance',100) returning id into pid;
+  insert into warehouses(name) values ('QA import') returning id into other_wh;
+  lines:=jsonb_build_array(jsonb_build_object('product_id',pid,'qty',3,'cost',12.55));
+  h:=jsonb_build_object('type','in','wh_to',wh,'note',label||' · '||gen_random_uuid());
+  first_doc:=(save_stock_document(null,h,lines,true)->>'id')::uuid;
+  begin
+    perform save_stock_document(null,h||jsonb_build_object('wh_to',other_wh),lines,true);
+    raise exception 'Moved opening balance duplicated';
+  exception when unique_violation then
+    if sqlerrm not like 'Остатки уже перенесены%' then raise; end if;
+  end;
+  assert (select sum(qty)=3 from stock where product_id=pid);
+  perform save_stock_document(null,h||jsonb_build_object('note',label||' · '||gen_random_uuid()),lines,true);
+  perform save_stock_document(null,h||jsonb_build_object('note','Обычная приёмка'),lines,true);
+  assert (select sum(qty)=9 from stock where product_id=pid);
+  perform cancel_doc(first_doc);
+  perform save_stock_document(null,h,lines,true);
+  assert (select sum(qty)=9 from stock where product_id=pid);
+  perform save_stock_document(null,jsonb_build_object('type','in','wh_to',other_wh,'note',label),lines,true);
+  begin
+    perform save_stock_document(null,jsonb_build_object('type','in','wh_to',other_wh,'note',label||' · '||gen_random_uuid()),lines,true);
+    raise exception 'Legacy opening balance duplicated';
+  exception when unique_violation then
+    if sqlerrm not like 'Остатки уже перенесены%' then raise; end if;
+  end;
+  assert (select qty=3 from stock where product_id=pid and warehouse_id=other_wh);
 end $$;
 rollback;

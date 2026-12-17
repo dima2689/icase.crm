@@ -1302,7 +1302,11 @@ details.moreacts[open]>.ma-pop{display:flex}
 .rep3>.seg{width:auto;justify-self:end}
 @media (max-width:1000px){.rep3:not(:has(select))>input{grid-column:auto}}
 /* перенос из МоегоСклада */
-#msStep .form .chk{border-radius:10px;align-items:flex-start;line-height:1.35}
+#msStep .form .chk{border-radius:10px;align-items:center;line-height:1.35;min-height:44px;white-space:normal}
+#msStep .ms-history{padding:8px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#msStep .ms-history summary{line-height:24px;padding:10px 0;cursor:pointer;color:var(--ink);font-weight:600}
+#msStep .ms-history div{padding:8px 0;border-top:1px solid var(--line)}
+#msStep .mslog{overflow-wrap:anywhere}
 .mslog{max-height:240px;overflow:auto;font-size:13px;color:var(--muted);margin-top:12px;display:grid;gap:2px}
 .mslog:empty{display:none}
 .mslog .ok,.mslog .warn{color:var(--ink);padding:8px 10px;border-radius:8px;margin-top:6px}

@@ -277,7 +277,8 @@ const posDeferred=new Set([
   "docs","staffreq","log","sprices","finaccounts","fincats","finops","finplans",
   "porders","payrules","unitcosts","waitlist","lostdemand","tasks","evotor","siteinquiries"
 ]);
-const posCatalogue=["products","units","warehouses","categories"];
+const inventory=['products','units','preorders'];
+const posCatalogue=[...inventory,"warehouses","categories"];
 // Поля M.products и M.units, доступные через API. Себестоимость приходит отдельно через costs_*.
 const posCatalogueFields=new Map([
   ["products",[
@@ -292,7 +293,7 @@ const posCatalogueFields=new Map([
     "created_at","updated_at","on_site","woo_id","origin_ref"
   ].join(",")]
 ]);
-const posTransactionData=["settings","shifts","cashops","customers","bonusops","preorders"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
 App.dataReady=key=>lastGood.has(key)&&!failedLoads.has(key)&&!App.wsSkip?.(key);
 const posSalesHistory=["sales","returns"];
 let posHistoryLoading=false;
@@ -323,7 +324,9 @@ function reportLoadFailures(){
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,applied,authorizedCosts=false}={}){
   cols=[...new Set(cols.flatMap(c=>L[c]?[c]:(T[c]||[])))].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
-  if(!startupCatalogue&&cols.includes('products')&&!cols.includes('preorders')&&['seller','master'].includes(App.me.role))cols.push('preorders');
+  // A receipt, a serial reservation and a network hold can affect the same
+  // item. Never combine successful inventory reads with stale failed ones.
+  if(inventory.some(key=>cols.includes(key)))for(const key of inventory)if(!cols.includes(key))cols.push(key);
   const version=++reloadVersion;
   const fields=loadCols();
   const useCatalogueFields=startupCatalogue||App.posStartup==="search";
@@ -349,10 +352,13 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,a
     }
     return false;
   }
+  const inventoryError=res.find((r,i)=>r.status==='rejected'&&inventory.includes(cols[i])&&!r.reason?.transport)||
+    res.find((r,i)=>r.status==='rejected'&&inventory.includes(cols[i]));
   res.forEach((r,i)=>{
     const key=cols[i];
     if(loadedVersions.get(key)>version)return;
     loadedVersions.set(key,version);
+    if(inventoryError&&inventory.includes(key))r=inventoryError;
     if(r.status==="fulfilled"){S[key]=r.value;lastGood.add(key);failedLoads.delete(key)}
     else if(App.localPos?.available()&&lastGood.has(key)&&!failedLoads.has(key)&&
         (posCatalogue.includes(key)||posTransactionData.includes(key))&&
@@ -368,6 +374,7 @@ App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,a
   for(const [group,byId] of costs){
     if(!byId.size)continue;
     for(const col of group){
+      if(inventoryError&&inventory.includes(col))continue;
       const rows=loadedRows[col];
       if(!rows||S[col]!==rows||loadedVersions.get(col)>version||costVersions.get(col)>version)continue;
       applyCosts(col,rows,byId);
@@ -592,7 +599,7 @@ async function readStartupData(subscribeOnce,startupPoints){
   posHistoryLoading=history.length>0;
   const operator=App.me.id;
   const checkout=App.loadCheckout?.()??App.loadApplication?.();
-  const early=["settings","shifts","preorders"];
+  const early=["settings","shifts"];
   const rest=operations.filter(col=>!early.includes(col));
   let remaining;
   const catalogue=readPosCatalogue(()=>{

@@ -271,7 +271,7 @@ ACT.posQuote=()=>{
     const found=unit?(App.retailProduct(product)?[product]:[]):codes.length?codes.slice(0,9):App.searchProducts(query,{limit:9,accept:App.retailProduct});
     if(!found.length)return message("Не найдено. Уточните модель, память, цвет или тип SIM. Цену под заказ не обещайте.");
     const rows=found.slice(0,8).map(p=>{
-      const qty=App.freeQty(p,wh);
+      const balance=App.stockBalance(p,wh),qty=balance.free;
       const serialized=Boolean(unit||p.trackSerial);
       const localUnits=serialized?App.grpOf(S.units,'productId',p.id).filter(u=>u.whId===wh&&u.status==='in_stock'&&!App.localPos?.held(u.id)):[];
       const eligibleUnit=!unit||localUnits.includes(unit);
@@ -279,6 +279,7 @@ ACT.posQuote=()=>{
       let note="",price=null;
       if(p.approval==="pending_create")note="Позиция ещё не подтверждена";
       else if(!eligibleUnit)note=unit.whId!==wh?"Экземпляр не на складе этой точки":"Экземпляр недоступен к продаже";
+      else if(serialized&&balance.unmatched)note="Остаток по экземплярам требует сверки";
       else if(qty<=0)note=localUnits.length?"Складской остаток требует сверки":"Нет в наличии в этой точке";
       else if(serialized&&localUnits.length!==qty)note="Остаток по экземплярам требует сверки";
       else if(!prices.length||prices.some(x=>!Number.isFinite(x)||x<=0))note="Цена продажи не задана";

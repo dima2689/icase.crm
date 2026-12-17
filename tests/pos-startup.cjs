@@ -138,17 +138,22 @@ test("ошибка чтения одной группы цен не отменя
 });
 
 test("медленный ответ по ценам не перезаписывает более свежие остатки", async () => {
-  const f = fixture("owner", ["costs_units"]);
+  const f = fixture("owner");
+  const releaseOlder=f.hold('costs_units');
   const older = f.App.reload(["products","units"]);
   try {
     await tick();
     assert.ok(f.called("costs_units"));
     f.data.stock=[{product_id:"product",warehouse_id:"wh",qty:9}];
     f.data.costs_products=[{id:"product",cost:70}];
+    // The new inventory read includes units too. Give that request its own
+    // response while the previous unit-price request is still in flight.
+    f.hold('costs_units')();
     await f.App.reload(["products"]);
     assert.equal(f.App.S.products[0].stock.wh,9);
     assert.equal(f.App.S.products[0].cost,70);
   } finally {
+    releaseOlder();
     f.releaseAll();
     await older;
   }

@@ -125,10 +125,59 @@ def check(browser, width, role):
     print(width,role,'OK')
 
 
+def opening_stock(browser,width):
+    errors=[]
+    page=setup(browser,width,'owner',errors)
+    page.evaluate('''()=>{
+      window.docs=[];window.calls=[];window.connectionLost=true;
+      App.reload=async()=>{App.S.docs=docs.slice();return !window.incomplete};
+      App.api.invoke=async(_,args)=>{
+        if(args.action==='check')return {counts:{store:2,product:1,variant:0,folder:0,counterparty:0},
+          stores:[{id:'a',name:'Точка 1'},{id:'b',name:'Точка 2'}],priceTypes:[]};
+        const rows={product:[{id:'cover',name:'Чехол',barcodes:['100101'],prices:{},variants:0,buy:25.55}],
+          stock:[{id:'cover',by:{a:2,b:5}}]}[args.kind]||[];
+        return {rows,size:rows.length,next:null};
+      };
+      App.api.doc=async(head,lines)=>{
+        calls.push([head,lines]);const doc={type:'in',num:'П-'+calls.length,whTo:head.wh_to,status:'posted',note:head.note};
+        docs.push(doc);if(connectionLost){window.connectionLost=false;throw Error('Связь прервана')}return doc;
+      };
+    }''')
+    hit=page.tap if width<500 else page.click
+    def open_form():
+        page.evaluate('App.ACT.msDlg()')
+        page.fill('#msTok','fixture')
+        hit('[data-act=msCheck]')
+        page.uncheck('#msGoods')
+        page.check('#msStock')
+        for store in ('a','b'):
+            page.select_option('#msWh_'+store,'wh')
+    open_form()
+    hit('[data-act=msRun]')
+    page.wait_for_selector('#msLog :text("Связь прервана")')
+    hit('[data-act=msRun]')
+    page.wait_for_selector('#msLog .ok')
+    assert page.evaluate('calls.map(([,lines])=>lines[0].qty)')==[2,5]
+    page.evaluate('App.closeModal()')
+    open_form()
+    hit('.ms-history summary')
+    assert 'П-2' in page.inner_text('.ms-history')
+    assert page.evaluate("document.querySelector('#modal').scrollWidth<=document.querySelector('#modal').clientWidth+1")
+    page.select_option('#msWh_a','new')
+    hit('[data-act=msRun]')
+    page.wait_for_selector('#msLog .ok')
+    assert page.inner_text('#msLog').count('уже перенесено')==2
+    assert page.evaluate('calls.length')==2
+    assert not errors,errors
+    page.close()
+    print(width,'opening stock retry OK')
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in [390,320,810,1024,1440]:
+            opening_stock(browser,width)
             for role in ('owner','seller'):
                 check(browser,width,role)
         browser.close()

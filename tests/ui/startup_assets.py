@@ -51,6 +51,7 @@ window.supabase={createClient(){
   }
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
+  window.changeHolds=qty=>{data.retail_holds=qty?[{product_id:'product',qty}]:[]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
     insert(row){if(name!=='audit_log')throw Error(name);(window.audit??=[]).push(row);return Promise.resolve({data:null,error:null})},
@@ -68,6 +69,8 @@ window.supabase={createClient(){
     },
     then(resolve){
       window.cashierReads.push(name);
+      if(name==='retail_holds'&&window.holdsError)
+        return Promise.resolve({error:{message:window.holdsError}}).then(resolve);
       if(params.has("restart")&&!navigator.onLine)
         return Promise.resolve({error:{message:"Failed to fetch"},status:0}).then(resolve);
       if(name==="sync_pos_sale"){
@@ -122,7 +125,7 @@ window.supabase={createClient(){
       return {data:{session}};
     },onAuthStateChange(fn){authListener=fn;window.emitOperator=id=>fn("SIGNED_IN",{user:{id}});window.emitLogout=()=>fn("SIGNED_OUT",null)},
       signInWithPassword:async()=>{session=active;return {error:null}}},
-    from:query,rpc:query,channel:()=>({on(){return this},subscribe(fn){window.emitSyncStatus=fn}})
+    from:query,rpc:query,channel:()=>({on(event,filter,fn){if(event==='postgres_changes')window.emitChange=fn;return this},subscribe(fn){window.emitSyncStatus=fn}})
   };
 }};
 """
@@ -359,6 +362,42 @@ async def check_restart(playwright, origin):
             assert await page.evaluate('''App.restoredPos && !App.S.preorders.length &&
                 App.freeQty(App.byId('products','phone'),'wh')===1 && !App.byId('units','taken') &&
                 !!App.byId('units','free') && !JSON.stringify(App.S).includes('private-customer')''')
+            await page.locator('#posPick [data-pick]').first.click()
+            await page.locator('.t-mobile-total').click()
+            await page.locator('#tPay').click()
+            await page.locator('[data-act=tTender][data-id=exact]').click()
+            await page.locator('#payOk').click()
+            await expect(page.locator('#localReceipt')).to_contain_text('Ожидает синхронизации')
+        finally:
+            await context.close()
+
+        context, page = await boot(True,direct.replace('#pos','&reservedStock#pos'))
+        try:
+            await expect(page.locator('[data-act=localQueue]')).to_contain_text('1')
+            assert await page.evaluate('''App.byId('products','product').stock.wh===1 &&
+                App.freeQty(App.byId('products','product'),'wh')===0 && App.localPos.reserved('wh','product')===1''')
+            await context.set_offline(False)
+            await page.wait_for_function('window.syncCalls?.length===1 && !App.restoredPos && App.posStartup===null')
+            await expect(page.locator('[data-act=localQueue]')).to_have_count(0)
+            assert await page.evaluate("App.freeQty(App.byId('products','product'),'wh')===0")
+            await wait_for_copy(page)
+            await page.evaluate('''async()=>{
+              const name='icase-inventory-'+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
+              await new Promise((resolve,reject)=>{
+                const open=indexedDB.open(name);open.onerror=reject;
+                open.onsuccess=()=>{
+                  const tx=open.result.transaction('register','readwrite'),store=tx.objectStore('register');
+                  tx.oncomplete=()=>{open.result.close();resolve()};tx.onabort=reject;
+                  const req=store.get('active');req.onsuccess=()=>store.put({...req.result,version:1},'active');
+                };
+              });
+            }''')
+        finally:
+            await context.close()
+        context, page = await boot(True)
+        try:
+            await expect(page.locator('#login')).to_contain_text('Нет сохранённой открытой смены')
+            await expect(page.locator('#posQ')).to_have_count(0)
         finally:
             await context.close()
 
@@ -1107,6 +1146,21 @@ async def check_browser(origin, assets, directory, server):
         await stock_error.evaluate("window.releaseSales()")
         await expect(stock_error.get_by_text("Загружаем историю продаж…")).to_have_count(0)
         await stock_error.close()
+
+        holds = await browser.new_page(service_workers='block', viewport={'width':390,'height':850})
+        await holds.goto(origin+'/?ws=pos&seller&openShift#pos', wait_until='commit')
+        await holds.wait_for_function("window.App?.posStartup===null && typeof window.emitChange==='function'")
+        await holds.evaluate("changeHolds(1);emitChange({table:'products',new:{id:'product'}})")
+        await holds.wait_for_function("App.freeQty(App.S.products[0],'wh')===1")
+        assert await holds.evaluate('App.S.preorders.length===0')
+        await holds.evaluate("changeStock(9);window.holdsError='Недоступны резервы';App.reload(['products'])")
+        await expect(holds.get_by_text('Не удалось загрузить каталог кассы.')).to_be_visible()
+        assert await holds.evaluate("App.S.products[0].stock.wh===2 && !App.posOperationsReady()")
+        await holds.evaluate('window.holdsError=null')
+        await holds.get_by_role('button',name='Повторить запрос').click()
+        await holds.locator('#posQ').fill('100101')
+        await expect(holds.locator('#posPick')).to_contain_text('в наличии: 8 шт')
+        await holds.close()
 
         shift_error = await browser.new_page(service_workers="block")
         await shift_error.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(content_type="text/css", body=""))

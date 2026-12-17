@@ -27,7 +27,7 @@ App.S.points.push({id:"test", name:"Тест", cashWh:"wh"});
 App.S.warehouses.push({id:"wh", name:"Склад", pointId:"test"});
 App.S.warehouses.push({id:"away", name:"Другой склад", pointId:"other"});
 App.S.products.push(
-  {id:"glacier",name:"iPhone 18 Pro 256 ГБ Glacier · Dual eSIM",sku:"GLACIER-E",price:119990,trackSerial:true,stock:{wh:2}},
+  {id:"glacier",name:"iPhone 18 Pro 256 ГБ Glacier · Dual eSIM",sku:"GLACIER-E",price:119990,trackSerial:true,stock:{wh:3,away:1}},
   {id:"glacier-sim",name:"iPhone 18 Pro 256 ГБ Glacier · SIM + eSIM",sku:"GLACIER-S",price:129990,trackSerial:true,stock:{wh:1}},
   {id:"mismatch",name:"iPhone 18 Pro 256 ГБ Black · Dual eSIM",sku:"BLACK-E",price:111990,trackSerial:true,stock:{wh:2}}
 );
@@ -154,6 +154,11 @@ def main():
             expect(result).not_to_contain_text(re.compile(r"100\s000"))
             quote.fill("423456789012345")
             expect(result).to_contain_text("Экземпляр недоступен к продаже")
+            page.evaluate("App.byId('products','glacier').stock.wh=2")
+            quote.fill("123456789012345")
+            expect(result).to_contain_text("Остаток по экземплярам требует сверки")
+            expect(result).not_to_contain_text(re.compile(r"124\s990"))
+            page.evaluate("App.byId('products','glacier').stock.wh=3")
             quote.fill("BLACK-E")
             expect(result).to_contain_text("Остаток по экземплярам требует сверки")
             expect(result).not_to_contain_text(re.compile(r"11[12]\s990"))
