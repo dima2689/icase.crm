@@ -38,7 +38,7 @@ function shop(){
 ACT.saveSettings=(_,btn)=>run(btn,async()=>{
   const V=App.val;
   await App.api.update("settings",1,{shop_name:V("sName")||"iCase",city:V("sCity"),address:V("sAddr")||null,phone:V("sPhone")||null,inn:V("sInn")||null,legal_name:V("sLegal")||null,ogrnip:V("sOgrn")||null,site_url:V("sSite")||null,review_url:V("sRev")||null,receipt_ack:V("sAck")||App.DEFAULTS.receiptAck,
-    device_warranty_months:num(V("sWarr")),repair_warranty_days:num(V("sRw")),storage_days:num(V("sStore"))||30,dead_days:num(V("sDead"))||60,receive:{markup:Math.max(0,num(V("sRcvM"))),round:num(V("sRcvR"))||10},receipt_footer:V("sFoot")||null,require_shift:App.checked("sShift"),approvals:{productCreate:App.checked("sApC"),productDelete:App.checked("sApD"),sellerReceive:App.checked("sApR")}});
+    device_warranty_months:num(V("sWarr")),repair_warranty_days:num(V("sRw")),storage_days:num(V("sStore")||30),dead_days:num(V("sDead"))||60,receive:{markup:num(V("sRcvM")),round:num(V("sRcvR"))||10},receipt_footer:V("sFoot")||null,require_shift:App.checked("sShift"),approvals:{productCreate:App.checked("sApC"),productDelete:App.checked("sApD"),sellerReceive:App.checked("sApR")}});
   await App.api.audit("Настройки изменены","","");App.toast("Настройки сохранены");
 });
 

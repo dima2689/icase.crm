@@ -57,6 +57,13 @@ ACT.saveUnit=async(id,btn)=>{
   if(!App.battOk(V("uBatt")))return App.toast("Ёмкость АКБ — число от 0 до 100 %");
   const data={imei:V("uImei")||null,imei2:V("uImei2")||null,serial_no:V("uSn")?V("uSn").toUpperCase():null,condition:V("uCond")||null,battery_health:n(V("uBatt")),kit:V("uKit")||null,diagnostics:V("uDiag")||null,note:V("uNote")||null};
   if(document.getElementById("uSite"))data.on_site=App.checked("uSite");
+  if(data.imei)data.imei=data.imei.replace(/\s/g,"");
+  if(data.imei2)data.imei2=data.imei2.replace(/\s/g,"");
+  for(const code of [data.imei,data.imei2,data.serial_no]){
+    if(!code)continue;
+    const other=App.findUnit(code);
+    if(other&&other.id!==id)return App.toast("Код уже указан у другого экземпляра");
+  }
   if(!data.imei&&!data.serial_no)return App.toast(document.getElementById("uImei")?"Нужен IMEI или серийный номер":"Нужен серийный номер");
   if(data.imei&&!/^\d{15}$/.test(data.imei))return App.toast("IMEI — это 15 цифр");
   if(App.can("price"))data.price=n(V("uPrice"));

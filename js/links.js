@@ -99,7 +99,7 @@ ACT.waitFromLost=key=>{
 };
 ACT.waitSave=(_,btn)=>run(btn,async()=>{
   const V=App.val;
-  if(App.phoneKey(V("wPhone")).length!==10)throw new Error("Укажите телефон клиента");
+  if(!App.validPhone(V("wPhone")))throw new Error("Укажите телефон клиента");
   if(!V("wReq").trim())throw new Error("Опишите, что ждёт клиент");
   const cid=await App.api.customer(V("wPhone"),V("wName"),"Магазин");
   await App.api.insert("waitlist",{customer_id:cid,product_id:WP.productId||null,request:V("wReq").trim(),qty:Math.max(1,num(V("wQty"))),max_price:V("wMax")?num(V("wMax")):null,point_id:(App.point()||{}).id||null,note:V("wNote")||null});

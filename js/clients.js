@@ -61,7 +61,7 @@ function clientForm(id){
 }
 ACT.saveClient=async(id,btn)=>{
   const V=App.val,k=App.phoneKey(V("cPhone"));
-  if(k.length!==10)return App.toast("Нужен телефон: 10 цифр после +7");
+  if(!App.validPhone(V("cPhone")))return App.toast("Нужен телефон: 10 цифр после +7");
   const dup=S.customers.find(x=>!x.mergedInto&&App.phoneKey(x.phone)===k&&x.id!==id);if(dup)return App.toast("Этот телефон уже у клиента «"+dup.name+"»");
   const p2=App.phoneKey(V("cPhone2"));
   const data={name:V("cName")||"Без имени",phone:k,phone2:p2.length===10?p2:null,email:V("cEmail")||null,birthday:V("cBirth")||null,source:V("cSource"),

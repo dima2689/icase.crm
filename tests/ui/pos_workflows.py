@@ -46,6 +46,11 @@ def exercise(page, width, role):
     page.locator('#posQ').fill('100101')
     page.locator('#posPick [data-pick]').first.click()
     page.wait_for_function('App.pos.cart.length===1')
+    page.evaluate("App.pos.phone='abc9001112233'")
+    for key in ('F8','F9'):
+        page.keyboard.press(key)
+        assert not page.is_visible('#posPayment'), 'Invalid phone accepted by '+key
+    page.evaluate("App.pos.phone=''")
     page.evaluate("""() => {
         window.writes=[];
         App.localPos.available=()=>false;

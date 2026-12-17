@@ -531,7 +531,7 @@ document.addEventListener("focusin",e=>{
 
 /* ---------- живые изменения без перерисовки ---------- */
 document.addEventListener("input",e=>{const t=e.target;
-  if(t.dataset.tagcopy!=null){const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=copyCount(t.value);saveQueue();
+  if(t.dataset.tagcopy!=null){if(!t.validity.valid||!Number.isInteger(t.valueAsNumber))return;const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=t.valueAsNumber;saveQueue();
     const total=printList().reduce((a,x)=>a+num(x.copies),0);document.querySelectorAll('[data-act="tagPrint"]').forEach(b=>{b.textContent="Печать"+(total?" · "+total+" шт.":"");b.disabled=!total})}return}
   if(t.dataset.tcfg){const d=tagDraft(),k=t.dataset.tcfg,v=t.type==="checkbox"?t.checked:(t.type==="number"?num(t.value):t.value);
     const okSize=x=>num(x)>=LIM.min&&num(x)<=LIM.max;
@@ -549,7 +549,7 @@ document.addEventListener("input",e=>{const t=e.target;
   if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"||t.type==="number"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
 });
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
-  if(t.dataset&&t.dataset.tagcopy!=null){t.value=copyCount(t.value);return}
+  if(t.dataset&&t.dataset.tagcopy!=null){App.validateField(t,"req int");return}
   if(t.dataset&&t.dataset.tbn){const b=selB();if(b)t.value=b[t.dataset.tbn];drawCanvas();return}
   if(t.type==="checkbox"&&(t.dataset.tcfg||t.dataset.tfield||t.dataset.dcfg))t.dispatchEvent(new Event("input",{bubbles:true}));
   if(t.tagName==="SELECT"&&t.dataset.tcfg){t.dispatchEvent(new Event("input",{bubbles:true}));if(t.dataset.tcfg==="media")App.render()}});

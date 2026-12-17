@@ -961,7 +961,7 @@ document.addEventListener("click",e=>{
     return;
   }
   if(el.type!=="checkbox"&&el.type!=="radio")e.preventDefault();$("#gresults").hidden=true;
-  if(App.validateFor&&!App.validateFor(el.dataset.act))return;
+  if(App.validateFor&&!App.guardedForm?.(fn)&&!App.validateFor(el.dataset.act,el))return;
   const opener=["openRepair","openClient","openProduct","openSale","openDoc","openShift"].includes(el.dataset.act);
   if(opener&&el.closest("#modal"))App.closeModal();
   Promise.resolve().then(()=>{

@@ -1394,6 +1394,11 @@ const clean=u=>{
   return o;
 };
 
+const validAmount=v=>!App.valueError(v,"money");
+function receiptAmountsValid(){
+  return validAmount(R.extra)&&validAmount(R.invTotal)&&R.lines.every(l=>validAmount(l.cost)&&validAmount(l.price)&&
+    (l.units||[]).every(u=>validAmount(u.price)&&App.battOk(u.battery_health)));
+}
 async function saveDoc(forPost){
   if(!rcvWhOpts().some(([id])=>id===R.wh))throw new Error("Склад приёмки недоступен");
   if(R.lines.some(l=>!receiveCandidate(P(l.productId))))
@@ -1401,8 +1406,7 @@ async function saveDoc(forPost){
   const error=paymentError();if(error)throw new Error(error);
   if(R.lines.some(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1)))
     throw new Error("Укажите целое положительное количество");
-  if(R.lines.some(l=>!App.isAmount(num(l.cost))||!App.isAmount(num(l.price)))||!App.isAmount(num(R.extra)))
-    throw new Error("Проверьте цены и дополнительные расходы до копейки");
+  if(!receiptAmountsValid())throw new Error("Проверьте суммы до копейки и ёмкость АКБ от 0 до 100 %");
   const head={
     type:"in",wh_to:R.wh,supplier_id:R.supplierId||null,invoice:R.invoice||null,note:R.note||"Приёмка",po_id:R.poId||null,
     extra_cost:App.can("cost")?Math.max(0,num(R.extra)):0,payments:payList()
@@ -1637,7 +1641,7 @@ App.rcvDevicePart=part=>{ACT.rcvDevice("");if(!DP||serviceReceipt())return;DP.pa
 async function dpIdentify(code){
   const form=DP;
   const info=await App.deviceLookup(code);
-  if(DP!==form||$("#scrim").hidden||!$("#dpCode"))return;
+  if(DP!==form||$("#scrim").hidden||!$("#dpCode")||$("#modal .inv"))return;
   if(!info)return;
   const isPart=info.kind==="part",cur=isPart?DP.part:DP.code;
   if(App.normPart(cur)!==App.normPart(info.code)&&String(cur).trim().toUpperCase()!==info.code)return;
@@ -1726,7 +1730,6 @@ function drawDP(){
       }
     };
     dc.onkeydown=e=>{
-      if(e.key==="-"){e.preventDefault();return}
       if(e.key!=="Enter")return;
       e.preventDefault();
       if(String(DP.code||"").trim())ACT.dpAdd(null,$("[data-act=dpAdd]"));
@@ -1755,12 +1758,17 @@ function drawDP(){
       const t=(e.clipboardData||window.clipboardData).getData("text"),codes=splitCodes(t);
       if(codes.length<2)return;
       e.preventDefault();
+      if(!App.validateFor("dpAdd"))return;
       const m=dpModel();if(!m)return App.toast("Выберите модель");
       if(m.memories.length&&!DP.mem)return App.toast("Выберите память");
       if(!DP.color&&m.colors.length)return App.toast("Выберите цвет");
+      const rule=DP.family==="iPhone"?"imeiSn":"serial";
+      const invalid=codes.find(code=>App.valueError(code,rule));
+      if(invalid){c.value=DP.code=invalid;App.validateField(c,rule);c.focus();return}
       const before=DP.count;
-      for(const code of codes){DP.code=code;await ACT.dpAdd(null,null)}
-      App.toast("Добавлено "+(DP.count-before)+" из "+codes.length+(DP.count-before<codes.length?" — остальные уже в приёмке или на складе":""));
+      DP.code=c.value=codes[0];DP.pendingCodes=codes.slice(1);
+      await ACT.dpAdd(null,$("[data-act=dpAdd]"));
+      if(DP.count>before)App.toast("Добавлено "+(DP.count-before)+" из "+codes.length);
     });
     setTimeout(()=>{const need=m&&((m.memories.length&&!DP.mem)||(m.colors.length&&!DP.color));if(!need)c.focus()},0);
   }
@@ -1778,11 +1786,14 @@ ACT.dpAdd=async(_,btn)=>{
   if(!DP.color&&m.colors.length)return App.toast("Выберите цвет");
   const code=String(DP.code||"").trim();if(!code)return App.toast("Отсканируйте IMEI или серийный номер");
   if(!App.battOk(DP.battery))return App.toast("Ёмкость АКБ — число от 0 до 100 %");
-  const dc=$("#dpCost");if(dc){dc.removeAttribute("aria-invalid");dc.classList.remove("inv")}
-  if(DP.cost!==""&&DP.cost!=null&&Number(DP.cost)<0){
-    if(dc){dc.setAttribute("aria-invalid","true");dc.classList.add("inv");dc.focus()}
-    return App.toast("Закупка не может быть меньше нуля");
-  }
+  if(!validAmount(DP.cost)||!validAmount(DP.price))return App.toast("Проверьте закупку и цену до копейки");
+  const rule=DP.family==="iPhone"?"imeiSn":"serial";
+  if(!App.validateField($("#dpCode"),"req "+rule))return $("#dpCode").focus();
+  const queue=[code,...(DP.pendingCodes||[])];
+  const bad=queue.find(v=>App.valueError(v,rule));
+  if(bad)return App.toast("Проверьте список устройств: "+App.valueError(bad,rule));
+  const used=new Set(allCodes().map(s=>s.toUpperCase()));
+  if(queue.every(v=>used.has(v.toUpperCase())||["in_stock","reserved","in_repair"].includes(App.findUnit(v)?.status)))return App.toast("Устройство уже на складе или в приёмке");
   if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
   try{
     const name=dpName();
@@ -1799,7 +1810,6 @@ ACT.dpAdd=async(_,btn)=>{
       if(btn)btn.disabled=false;
       return App.toast("Товар «"+name+"» ведётся без IMEI — включите учёт по IMEI в карточке");
     }
-    const queue=[code,...(DP.pendingCodes||[])];
     DP.pendingCodes=[];
     let addedHere=0;
     for(const oneCode of queue){

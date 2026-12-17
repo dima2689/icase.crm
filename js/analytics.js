@@ -293,7 +293,7 @@ document.addEventListener("input",e=>{const t=e.target;
     const F=App.anForecast(App.ui.anPoint);if(!F)return;const k=k90(App.ui.anPoint,F);
     const r=F.months[0].v*(1+sc.chk/100)*(1+sc.avg/100);const a=$("#scRev");if(a)a.textContent=money(r);const b=$("#scPr");if(b)b.textContent=money(r*Math.max(0,k.margin+sc.mar/100))}
 });
-document.addEventListener("change",e=>{const t=e.target;if(t.id==="anPlanI"){App.ui.anPlan=Math.max(0,num(t.value));LS("icase_plan",App.ui.anPlan);App.render()}});
+document.addEventListener("change",e=>{const t=e.target;if(t.id==="anPlanI"&&App.validateField(t,"money")){App.ui.anPlan=num(t.value);LS("icase_plan",App.ui.anPlan);App.render()}});
 
 /* --- товары: спрос, ABC/XYZ, запас, что заказать --- */
 let psCache={k:null,v:null};

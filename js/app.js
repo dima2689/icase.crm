@@ -72,9 +72,10 @@ async function loadRemaining(){
 }
 App.loadApplication=()=>{
   if(!checkout)loadFonts();
-  return application??=checkout
+  return application??=(checkout
     ?checkout.then(loadRemaining)
-    :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src)));
+    :Promise.all(scripts().map(src=>isCart(src)?App.loadCart():load(src))))
+    .then(()=>App.guardForms?.());
 };
 document.addEventListener("DOMContentLoaded",()=>{
   App.start().catch(e=>{console.error(e);App.showLogin("",{error:e.message||String(e)})}).finally(loadFonts);

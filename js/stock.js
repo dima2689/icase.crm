@@ -1794,7 +1794,7 @@ ACT.saveProduct=async(id,btn)=>{
   if(App.can("cost")&&document.getElementById("pCost"))data.cost=num(V("pCost"));
   if(old&&old.trackSerial&&!data.track_serial&&S.units.some(u=>u.productId===id))return App.toast("У товара есть экземпляры с IMEI — учёт по серийным номерам отключить нельзя");
   if(old&&!old.trackSerial&&data.track_serial&&App.qtyTotal(old)>0)return App.toast("Сначала спишите или продайте остаток без IMEI, потом включите учёт по серийным номерам");
-  if(!document.getElementById("pSerial"))delete data.serial;
+  if(!document.getElementById("pSerial")||data.track_serial)delete data.serial;
   if(!App.can("price")){delete data.price;delete data.avito_price;delete data.old_price}
   if(data.old_price!=null&&data.old_price<=num(data.price))data.old_price=null;
   if(btn.disabled)return;btn.disabled=true;
@@ -2056,7 +2056,7 @@ function bindDoc(){
   document.querySelectorAll("#modal [data-d]").forEach(el=>{if(el.tagName==="INPUT")el.addEventListener("input",()=>D[el.dataset.d]=el.value)});
   document.querySelectorAll("#modal [data-line]").forEach(el=>{
     const setValue=()=>{const l=D.lines[+el.dataset.line],k=el.dataset.lf;l[k]=k==="counted"&&el.value===""?"":num(el.value)};
-    if(el.type==="number"){el.addEventListener("keydown",e=>{if(e.key==="-"||e.key==="e"||e.key==="E")e.preventDefault()});el.addEventListener("paste",e=>{const t=(e.clipboardData||window.clipboardData).getData("text");if(t.trimStart().startsWith("-")){e.preventDefault();el.value=t.replace(/^\s*-+/,"");setValue();docEditor(el)}})}el.addEventListener("input",()=>{setValue();docEditor(el)});
+    el.addEventListener("input",()=>{setValue();docEditor(el)});
     el.addEventListener("change",()=>{setValue();docEditor(el)});
   });
   const scanManyDoc=(el,raw)=>{
@@ -2194,6 +2194,7 @@ function docCheck(post=false){
     }
   }
   if(D.type==="transfer"&&D.whFrom===D.whTo)return "Склады отправления и назначения совпадают";
+  if(D.type==="in"&&D.lines.some(l=>!App.isAmount(Number(l.cost??0))))return "Проверьте закупочную цену до копейки";
   for(let i=0;i<D.lines.length;i++){const l=D.lines[i],p=App.byId("products",l.productId),ser=p&&p.trackSerial;if(ser){
     if(D.type==="in"&&!(l.newUnits||[]).length)return "Отсканируйте "+App.codeName(p)+" для «"+p.name+"»";
     if(["transfer","writeoff","supret"].includes(D.type)&&!(l.unitIds||[]).length)return "Отметьте экземпляры ("+App.codeLbl(p)+") для «"+p.name+"»"}

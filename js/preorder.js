@@ -171,7 +171,7 @@ ACT.pzSet=v=>{keep();const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){c
   [...document.querySelectorAll('#modal [data-act=pzSet]')].find(b=>b.dataset.id===v)?.focus();
 };
 ACT.pzSave=(_,btn)=>run(btn,async()=>{keep();
-  if(App.phoneKey(PZ.phone).length!==10)throw new Error("Укажите телефон клиента — по нему сообщим о поступлении");
+  if(!App.validPhone(PZ.phone))throw new Error("Укажите телефон клиента — по нему сообщим о поступлении");
   const bad=(id,msg)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err")}throw new Error(msg)};
   const price=num(PZ.price),deposit=num(PZ.deposit);
   if(!(price>0))bad("pzPrice","Укажите цену больше нуля");
@@ -251,12 +251,12 @@ ACT.pzMsg=id=>{
 ACT.pzMsgCopy=()=>ACT.copyTxt?ACT.copyTxt(App.val("pzmT")):navigator.clipboard.writeText(App.val("pzmT"));
 
 ACT.pzPay=id=>{const o=App.byId("preorders",id),left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
-  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"number"))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
+  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"number","",`max="${left}"`))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzPayGo" data-id="${esc(id)}">Принять доплату</button></div>`)};
 ACT.pzPayGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("preorder_pay",{p_id:id,p_amount:num(App.val("ppAmt")),p_method:App.val("ppM")});await App.reload(RL);App.toast("Доплата принята");ACT.pzOpen(id)});
 
 ACT.pzEdit=id=>{const o=App.byId("preorders",id),mgr=App.isApprover&&App.isApprover();
-  App.openModal(App.head("Изменить · "+esc(o.num))+`<div class="form">${App.fld("peP","Цена, ₽",App.inp("peP",String(num(o.price)),"number","",mgr?"":"disabled"))}${App.fld("peD","Ожидаемая дата",App.inp("peD",o.dueDate||"","date"))}
+  App.openModal(App.head("Изменить · "+esc(o.num))+`<div class="form">${App.fld("peP","Цена, ₽",App.inp("peP",String(num(o.price)),"number","",mgr?`min="${App.pzPaid(o)}"`:"disabled"))}${App.fld("peD","Ожидаемая дата",App.inp("peD",o.dueDate||"","date"))}
     ${App.fld("peN","Комментарий",App.inp("peN",o.note||""),"full")}</div>${mgr?"":'<p class="muted">Цену меняет управляющий или владелец.</p>'}
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzEditGo" data-id="${esc(id)}">Сохранить</button></div>`)};
 ACT.pzEditGo=(id,btn)=>run(btn,async()=>{const o=App.byId("preorders",id),p={due_date:App.val("peD")||null,note:App.val("peN")};const np=num(App.val("peP"));if(np!==num(o.price))p.price=np;

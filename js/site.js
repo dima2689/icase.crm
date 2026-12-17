@@ -201,7 +201,7 @@ function drawSOForm(){
       <div class="fld" style="flex:1 1 110px"><label for="soCPrice">Цена, ₽</label>${App.inp("soCPrice","","number","0",'min="0"')}</div>
       <button type="button" class="btn pri" data-act="soCustomAdd">Добавить</button>
     </div>`:""}
-    <div class="tbl-wrap"><table class="sitbl"><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
+    <div class="tbl-wrap"><table><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
       ${SOF.items.map((l,i)=>{
         const p=l.productId?App.byId("products",l.productId):null;
         const have=p?(SOF.whId?App.qtyIn(p,SOF.whId):App.retailQty(p)):null;
@@ -261,7 +261,8 @@ function drawSOForm(){
 ACT.soCustomToggle=()=>{if(!SOF)return;soKeep();SOF.customOpen=!SOF.customOpen;drawSOForm();setTimeout(()=>$("#soCName")?.focus(),0)};
 ACT.soCustomAdd=()=>{
   if(!SOF)return;soKeep();
-  const nm=App.val("soCName"),pr=Math.max(0,num(App.val("soCPrice")));
+  const nm=App.val("soCName"),pr=Number(App.val("soCPrice"));
+  if(!App.isAmount(pr)||$("#soCPrice").validity.badInput)return App.toast("Укажите цену до копейки");
   if(!nm)return App.toast("Укажите название позиции");
   SOF.items.push({productId:"",unitId:"",name:nm,sku:"",qty:1,price:pr});
   SOF.customOpen=false;drawSOForm();

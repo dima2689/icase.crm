@@ -729,7 +729,7 @@ function renderRepairOrderDoc(rep,cfg){
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(r.createdAt)||"__.__.20__",client:c.name||"__________________",
     device:r.device||"__________________",imei:r.imei||"—",
-    storage_days:num(ctx.st.storageDays)||30,warranty_days:num(r.warrantyDays??ctx.st.repairWarrantyDays??90)
+    storage_days:num(ctx.st.storageDays??30),warranty_days:num(r.warrantyDays??ctx.st.repairWarrantyDays??90)
   };
   const kv=[
     ["Устройство",r.device||"____________________________"],
@@ -791,7 +791,7 @@ function renderRepairIntakeDoc(rep,cfg){
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(r.createdAt)||"__.__.20__",client:c.name||"__________________",
     device:r.device||"__________________",imei:r.imei||"—",
-    storage_days:num(ctx.st.storageDays)||30
+    storage_days:num(ctx.st.storageDays??30)
   };
   const kv=[
     ["Оборудование (модель)",r.device||"____________________________"],

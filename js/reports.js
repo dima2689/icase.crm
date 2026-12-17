@@ -152,7 +152,7 @@ ACT.importDlg=kind=>{
   <input type="file" id="impFile" accept=".csv,.txt,text/csv" aria-label="Файл CSV для импорта">
   <div id="impMap"></div>`,{wide:true});
   $("#impFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
-    let text=await f.text();if(text.includes("")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}
+    let text=await f.text();if(text.includes("\uFFFD")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}
     const rows=App.parseCSV(text);if(rows.length<2)return App.toast("В файле нет данных");
     mapStep(kind,rows)});
 };
@@ -178,10 +178,12 @@ ACT.importGo=async(kind,btn)=>{
   if(kind==="customers"){
     if(col.phone<0){btn.disabled=false;return App.toast("Укажите колонку с телефоном")}
     const seen=new Set(S.customers.map(c=>App.phoneKey(c.phone))),batch=[];
-    for(const r of rows){const k=App.phoneKey(g(r,"phone"));if(k.length!==10){errors++;continue}
-      if(seen.has(k)){skipped++;continue}seen.add(k);
+    for(const r of rows){const k=App.phoneKey(g(r,"phone"));
       const bd=g(r,"birthday"),iso=/^\d{4}-\d\d-\d\d$/.test(bd)?bd:(/^(\d\d)\.(\d\d)\.(\d{4})$/.test(bd)?bd.replace(/^(\d\d)\.(\d\d)\.(\d{4})$/,"$3-$2-$1"):null);
-      batch.push({name:g(r,"name")||"Без имени",phone:k,email:g(r,"email")||null,birthday:iso,note:g(r,"note")||null,discount:Math.min(100,num(g(r,"discount"))),source:"Импорт"})}
+      if(!App.validPhone(g(r,"phone"))||App.valueError(g(r,"email"),"email")||App.valueError(g(r,"discount"),"pct money")||
+        (bd&&App.valueError(iso,"req past"))){errors++;continue}
+      if(seen.has(k)){skipped++;continue}seen.add(k);
+      batch.push({name:g(r,"name")||"Без имени",phone:k,email:g(r,"email")||null,birthday:iso,note:g(r,"note")||null,discount:num(g(r,"discount")),source:"Импорт"})}
     for(const c of chunks(batch,500)){await App.api.insertMany("customers",c);created+=c.length;btn.textContent="Загружено "+created+"…"}
   }else{
     if(col.name<0){btn.disabled=false;return App.toast("Укажите колонку с названием")}
@@ -191,6 +193,8 @@ ACT.importGo=async(kind,btn)=>{
       if(!cats.has(k)){const c=await App.api.insert("categories",{name:n});cats.set(k,c.id)}return cats.get(k)};
     const usedKeys=new Set();
     for(const r of rows){const name=g(r,"name");if(!name){errors++;continue}
+      if(App.valueError(g(r,"price"),"money")||(App.can("cost")&&App.valueError(g(r,"cost"),"money"))||
+        App.valueError(g(r,"qty"),"int")||App.valueError(g(r,"minQty"),"int")){errors++;continue}
       const keys={sku:g(r,"sku"),barcode:g(r,"barcode"),serial:g(r,"serial")};
       const dupKey=Object.values(keys).find(v=>v&&usedKeys.has(v.toLowerCase()));if(dupKey){skipped++;continue}
       Object.values(keys).forEach(v=>v&&usedKeys.add(v.toLowerCase()));
@@ -198,7 +202,7 @@ ACT.importGo=async(kind,btn)=>{
       const cond=App.CONDS.find(c=>c.toLowerCase()===g(r,"condition").toLowerCase());
       const data={name,category_id:await catId(g(r,"category")),brand:g(r,"brand")||null,model:g(r,"model")||null,memory:g(r,"memory")||null,color:g(r,"color")||null,sku:keys.sku||null,barcode:keys.barcode||null,serial:keys.serial||null};
       if(cond)data.condition=cond;
-      if(col.price>=0)data.price=num(g(r,"price"));if(col.cost>=0&&App.can("cost"))data.cost=num(g(r,"cost"));if(col.minQty>=0)data.min_qty=num(g(r,"minQty"));
+      if(g(r,"price"))data.price=num(g(r,"price"));if(g(r,"cost")&&App.can("cost"))data.cost=num(g(r,"cost"));if(g(r,"minQty"))data.min_qty=num(g(r,"minQty"));
       const q=num(g(r,"qty"));
       if(ex){Object.keys(data).forEach(k=>{if(data[k]==null&&k!=="category_id")delete data[k]});if(!data.category_id)delete data.category_id;
         await App.api.update("products",ex.id,data);updated++;if(q>0)lines.push({product_id:ex.id,qty:q,cost:num(data.cost)})}

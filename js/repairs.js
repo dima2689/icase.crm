@@ -158,7 +158,7 @@ function prevHtml(imei,cust,dev){
 ACT.inWarranty=id=>{const p=App.val("rProblem");ACT.repWarranty(id);const e=$("#rProblem");if(e&&p)e.value+=p};
 ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   const V=App.val,bad=(id,m)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err");setTimeout(()=>e.classList.remove("err"),2500)}throw new Error(m)};
-  if(App.phoneKey(V("rPhone")).length!==10)bad("rPhone","Укажите телефон клиента — по нему он узнает статус и получит уведомление");
+  if(!App.validPhone(V("rPhone")))bad("rPhone","Укажите телефон клиента — по нему он узнает статус и получит уведомление");
   if(!V("rDevice").trim())bad("rDevice","Укажите устройство");
   if(!V("rProblem").trim())bad("rProblem","Опишите неисправность");
   const est=num(V("rEst")),pre=num(V("rPre"));
@@ -337,12 +337,8 @@ document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset)retu
   if(t.id==="reStatus"&&t.dataset.rid){try{await App.api.rpc("repair_update",{p_id:t.dataset.rid,p:{status:t.value,note:"Статус изменён вручную"}});await App.reload(["repairs"]);App.toast("Статус: "+App.RS[t.value].label)}catch(err){App.toast(err.message)}return}
   if(!t.dataset.rsave)return;const btn=document.querySelector('#modal [data-act="repReceipt"]');const id=btn&&btn.dataset.id;if(!id)return;
   const key=t.dataset.rsave,value=t.value;
-  if((key==="warranty_days"&&(!value||!Number.isInteger(Number(value))||Number(value)<0||Number(value)>100000))
-    ||(key==="estimate"&&(!App.isAmount(Number(value))||t.validity.badInput))){
-    t.value=t.defaultValue;
-    App.toast(key==="estimate"?"Укажите стоимость до копейки":"Укажите целое число дней от нуля");
-    return;
-  }
+  const rule={warranty_days:"req int",estimate:"money",due_date:"date"}[key];
+  if(rule&&!App.validateField(t,rule))return;
   const edits=repairEdits,edit={value},previous=edits.get(key);
   edits.set(key,edit);
   const active=()=>edits===repairEdits&&edits.get(key)===edit&&
@@ -596,7 +592,7 @@ function doc(r,kind){
     ${kind==="act"&&rows.length?`<table class="it"><tr><th>Работа / запчасть</th><th>Кол-во</th><th>Цена</th><th>Сумма</th></tr>${rows.map(([n,q,p])=>`<tr><td>${esc(n)}</td><td>${q}</td><td>${money(p)}</td><td>${money(q*p)}</td></tr>`).join("")}<tr class="t"><td colspan="3">Итого</td><td>${money(r.finalPrice)}</td></tr></table>`:""}
     ${kind==="act"?`<p>Гарантия на выполненные работы — ${num(r.warrantyDays)} дн.${we?", до "+App.dt(we.toISOString()):""}. Гарантия не распространяется на повреждения после выдачи (удары, влага, вскрытие третьими лицами).</p>
       <p>Устройство получил, работоспособность проверена, претензий к внешнему виду, комплектации и качеству ремонта не имею.</p>`
-      :`<p>Клиент согласен: стоимость окончательно определяется после диагностики и согласовывается по телефону. Устройство, не востребованное более ${num(st.storageDays)||30} дней после уведомления о готовности, может быть передано на платное хранение. Данные на устройстве сохраняются по возможности — сервис не несёт ответственности за утрату информации. Устройство выдаётся по квитанции или по документу, удостоверяющему личность.</p>
+      :`<p>Клиент согласен: стоимость окончательно определяется после диагностики и согласовывается по телефону. Устройство, не востребованное более ${num(st.storageDays??30)} дней после уведомления о готовности, может быть передано на платное хранение. Данные на устройстве сохраняются по возможности — сервис не несёт ответственности за утрату информации. Устройство выдаётся по квитанции или по документу, удостоверяющему личность.</p>
       ${st.siteUrl?`<p>Статус ремонта: ${esc(String(st.siteUrl).replace(/\/+$/,""))}/repair — номер квитанции и последние 4 цифры телефона.</p>`:""}`}
     <div class="sg"><div>Клиент ____________ / ${esc(c.name||"")}</div><div>${kind==="act"?"Выдал":"Принял"} ____________ / ${esc(App.nameOf(App.me.id))}</div></div>`;
   const css=`@page{size:A4;margin:12mm}body{font:11pt/1.4 Arial,sans-serif;color:#111}.h{display:flex;justify-content:space-between;gap:20px;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px}.logo{font-size:20pt}.logo-svg{display:block;height:.9em;width:auto}.s{font-size:8.5pt;color:#555}.r{text-align:right}

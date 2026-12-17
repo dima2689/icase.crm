@@ -120,7 +120,7 @@ function posCheck(){
     }
   }
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
-  if(P.phone&&!/^[78]?\d{10}$/.test(String(P.phone).replace(/\D/g,"")))return "Укажите телефон покупателя из 10 цифр";
+  if(P.phone&&!App.validPhone(P.phone))return "Укажите телефон покупателя из 10 цифр";
   const invalid=P.cart.find(i=>!Number.isInteger(i.qty)||i.qty<1||!App.isAmount(num(i.price))||!App.isAmount(num(i.disc))||posCents(i.disc)>posCents(i.price)*i.qty);
   if(invalid)return "Проверьте количество и скидку «"+invalid.name+"»";
   const ti=num(P.tiAmt),dev=String(P.tiDev||"").trim(),code=String(P.tiImei||"").trim();
@@ -560,7 +560,7 @@ ACT.posWhSet=async(whId,btn)=>{
 /* Быстрое перемещение с другого склада или оприходование товара прямо в чек */
 App.openPosStockHelper=(p,wh)=>{
   const canMove=App.can("stock");
-  const canRcv=canMove||(App.settings().approvals?.sellerReceive!==false);
+  const canRcv=App.can("receive");
   const otherWhs=App.whs().filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==wh&&App.qtyIn(p,w.id)>0);
   if((!canMove&&!canRcv)||p.trackSerial){
     const o=App.whereElse(p,wh);
@@ -586,17 +586,18 @@ ACT.posStockFixOk=async(arg,btn)=>{
   const [pid,mode]=String(arg).split("|");
   const p=App.byId("products",pid),wh=posWh();
   if(!p||!wh)return App.toast(POS_WAREHOUSE_ERROR);
-  const qty=Math.max(1,Math.round(num(App.val("psfQty"))||1));
-  const price=num(App.val("psfPrice"))||num(p.price);
-  if(price<=0)return App.toast("Укажите цену продажи");
+  if(p.trackSerial||!(mode==="transfer"?App.can("stock"):mode==="in"&&App.can("receive")))return App.toast("Операция недоступна");
+  const qty=$("#psfQty").valueAsNumber,price=App.can("price")?$("#psfPrice").valueAsNumber:num(p.price);
+  if(!Number.isSafeInteger(qty)||qty<1)return App.toast("Укажите целое количество от 1");
+  if(!App.isAmount(price)||price<=0)return App.toast("Укажите цену продажи до копейки");
   btn.disabled=true;
   try{
-    if(App.can("price")&&price!==num(p.price))await App.api.update("products",p.id,{price});
     const fromWh=mode==="transfer"?App.val("psfFrom"):null;
     if(mode==="transfer"){
-      if(!fromWh)throw new Error("Выберите склад-источник");
+      if(fromWh===wh||!App.whs().some(w=>w.id===fromWh&&!App.isServiceWarehouse(w.id)))throw new Error("Выберите склад-источник");
       if(qty>App.qtyIn(p,fromWh))throw new Error("На выбранном складе только "+App.qtyIn(p,fromWh)+" шт.");
     }
+    if(App.can("price")&&price!==num(p.price))await App.api.update("products",p.id,{price});
     await App.api.doc(
       {type:mode,wh_from:fromWh,wh_to:wh,reason:mode==="transfer"?"Быстрое перемещение на кассу":"Быстрый приход с кассы",note:"Из экрана кассы"},
       [{product_id:p.id,qty,cost:num(p.cost),new_units:[],unit_ids:[],found_codes:[]}],
@@ -802,7 +803,9 @@ ACT.posPay=mode=>{
   const t=posTotals();
   for(const i of P.cart){const p=App.byId("products",i.productId);if(p&&num(i.price)-num(i.disc)/Math.max(1,num(i.qty))<num(i.unitId?i.cost:p.cost)&&!App.can("belowCost"))return App.toast("«"+i.name+"» дешевле закупки: продать так может только управляющий")}
   const c=App.findCustomerByPhone(P.phone);
-  const bal=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0,bmax=bal?Math.min(bal,Math.floor(t.total*num((App.settings().loyalty||{}).max_pay_pct||100)/100)):0;
+  const bal=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0;
+  const limit=App.kopeks(App.settings().loyalty?.max_pay_pct??100);
+  const bmax=bal?Math.min(bal,Math.floor(App.kopeks(t.total)*limit/1000000)):0;
   App.openModal(App.head("Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
     <div id="posPayment">
     <div id="localPayment" class="fbox" hidden><span id="localMode">Без сети · чек останется на устройстве до отправки.</span>
@@ -1389,5 +1392,6 @@ ACT.returnDlg=id=>{
       if(App.ui.view==="pos"&&$("#scrim").hidden&&App.byId("sales",s.id))ACT.openSale(s.id);
     }
   };
+  App.guardForms?.();
 };
 })();

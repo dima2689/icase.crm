@@ -241,10 +241,11 @@ function edit(k){
   const form=$("#tEdit"),field=$("#tDiscount");
   const valid=()=>cart.length===P.cart.length&&cart.every((line,i)=>line===P.cart[i])&&before===JSON.stringify(P);
   const preview=()=>{
-    const price=item?decimal($("#tPrice").value):0,qty=item?Number($("#tQty").value):1;
+    const whole=el=>/^\d+$/.test(el.value.trim())?Number(el.value):NaN;
+    const price=item?decimal($("#tPrice").value):0,qty=item?whole($("#tQty")):1;
     const value=decimal(field.value||"0"),gross=item?qty*price:cents(totals.sub);
     const disc=percent?context.pct(gross,value/100):value;
-    const warranty=$("#tWarranty")?Number($("#tWarranty").value):null;
+    const warranty=$("#tWarranty")?whole($("#tWarranty")):null;
     let error="";
     if(item){
       const available=item.unitId?1:product?App.qtyIn(product,App.posWarehouse()):Infinity;
