@@ -543,15 +543,79 @@ ACT.staffReject=(id,el)=>run(null,async()=>{if(!App.confirm2(el,"Отклони�
 /* ---------- журнал ---------- */
 App.ui.logQ="";
 function log(){
+  if(!App.can('log'))return '';
   const q=App.ui.logQ.toLowerCase();
-  const list=App.sortDesc(S.log,"at").filter(l=>(!App.ui.logCashier||l.action?.startsWith('Касса: '))&&(!q||[l.action,l.ref,l.details,App.nameOf(l.by)].join(" ").toLowerCase().includes(q))).slice(0,300);
+  const list=App.sortDesc(S.log,"at").filter(l=>!q||[l.action,l.ref,l.details,App.nameOf(l.by)].join(" ").toLowerCase().includes(q)).slice(0,300);
   return `<section class="card"><div class="card-h"><h2>Журнал действий</h2><input id="logQ" type="search" placeholder="Поиск" value="${esc(App.ui.logQ)}" data-filter="logQ" aria-label="Поиск в журнале"></div>
-  <div class="chips"><button type="button" class="chip ${!App.ui.logCashier?'on':''}" data-act="logScope" data-id="any">Все действия</button><button type="button" class="chip ${App.ui.logCashier?'on':''}" data-act="logScope" data-id="cashier">Действия кассира</button></div>
+  <div class="chips"><button type="button" class="btn" data-act="cashierHistory">Действия кассира</button></div>
   <div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Кто</th><th>Действие</th><th>Объект</th><th>Подробности</th></tr></thead><tbody>
   ${list.map(l=>`<tr><td>${App.dtt(l.at)}</td><td>${esc(App.nameOf(l.by))}</td><td>${esc(l.action)}</td><td>${l.entity==="product"&&App.byId("products",l.entityId)?`<button class="linkbtn" data-act="openProduct" data-id="${esc(l.entityId)}">${esc(l.ref)}</button>`:esc(l.ref)}</td><td>${esc(l.details)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Записей нет</td></tr>'}
-  </tbody></table></div><p class="muted">До 300 совпадений среди последних 500 событий.${App.ui.logCashier?' Изменения неоплаченных чеков при работе онлайн.':''}</p></section>`;
+  </tbody></table></div><p class="muted">До 300 совпадений среди последних 500 событий.</p></section>`;
 }
-ACT.logScope=id=>{App.ui.logCashier=id==='cashier';App.render()};
+const cashierActions=['изменена цена','скидка на позицию','скидка на чек','удалена позиция','очищен неоплаченный чек'];
+function historyRow(row){
+  const action=row.event_name.replace(/^Касса: /,'');
+  return `<li><div><b>${esc(action.charAt(0).toUpperCase()+action.slice(1))}</b><time>${App.dtt(row.at_time)}</time></div>
+    <div class="muted">${esc([row.employee||'Сотрудник',row.location_ref].filter(Boolean).join(' · '))}</div>
+    <div>${esc(row.description||'')}</div></li>`;
+}
+ACT.cashierHistory=id=>{
+  if(!App.can('log'))return;
+  const sh=id&&App.byId('shifts',id),user=App.me.id;
+  if(id&&!sh)return App.toast('Смена не найдена');
+  const day=d=>new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10),today=new Date();
+  const staff=S.staff.map(s=>[s.id,s.fullName]).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+  App.openModal(App.head('Действия кассира')+`
+    <div class="cash-history">
+      ${sh?`<b>Смена ${esc(sh.num)} · ${esc(App.pointName(sh.pointId))}</b>`:''}
+      <p class="muted">Изменения неоплаченных чеков, записанные онлайн.</p>
+      <form id="cashFilters">
+        ${sh?'':App.fld('chFrom','С',App.inp('chFrom',day(App.shiftCalendarDays(today,-6)),'date','','required'))+
+          App.fld('chTo','По',App.inp('chTo',day(today),'date','','required'))}
+        ${App.fld('chStaff','Сотрудник',App.sel('chStaff',[['','Все сотрудники'],...staff]))}
+        ${App.fld('chAction','Действие',App.sel('chAction',[['','Все действия'],...cashierActions.map(a=>['Касса: '+a,a.charAt(0).toUpperCase()+a.slice(1)])]))}
+        <div class="ch-search">${App.inp('chQuery',sh?'':App.ui.logQ,'search','Товар, сумма или точка','aria-label="Поиск по действиям"')}<button class="btn pri" type="submit">Найти</button></div>
+      </form>
+      <ul id="chList"></ul><div id="chStatus" role="status" class="muted"></div>
+      <button class="btn" id="chMore" type="button" hidden>Показать ещё</button>
+    </div>${sh?`<div class="acts"><button class="btn" data-act="openShift" data-id="${esc(id)}">К отчёту смены</button></div>`:''}`,
+    {refresh:()=>{if(App.me.id!==user||!App.can('log'))App.closeModal()}});
+  const form=$('#cashFilters'),list=$('#chList'),status=$('#chStatus'),more=$('#chMore');
+  let revision=0,cursor=null;
+  function reset(){
+    revision++;cursor=null;more.hidden=true;list.replaceChildren();
+    status.textContent='Нажмите «Найти», чтобы применить фильтры.';
+  }
+  async function load(){
+    if(!form.isConnected||user!==App.me.id||!App.can('log'))return;
+    const seq=++revision;
+    const [from,until]=sh?[null,null]:App.customPeriod(App.val('chFrom'),App.val('chTo'));
+    if(!sh&&!(from<until)){status.textContent='Проверьте даты: начало периода должно быть не позже окончания.';return}
+    more.hidden=true;status.textContent='Загружаем действия…';
+    const current=()=>seq===revision&&form.isConnected&&user===App.me.id&&App.can('log');
+    try{
+      const rows=await App.api.rpc('cashier_history',{
+        p_shift:id||null,p_from:from?.toISOString()||null,p_until:until?.toISOString()||null,
+        p_staff:App.val('chStaff')||null,p_action:App.val('chAction')||null,p_query:App.val('chQuery').trim(),
+        p_before_at:cursor?.at_time||null,p_before_id:cursor?.event_id||null
+      });
+      if(!current())return;
+      const page=rows.slice(0,50);
+      list.insertAdjacentHTML('beforeend',page.map(historyRow).join(''));
+      cursor=page[page.length-1];
+      status.textContent=list.children.length?`Показано: ${list.children.length}`:'Действий не найдено. Попробуйте изменить фильтры.';
+      more.hidden=rows.length<=50;more.textContent='Показать ещё';
+    }catch(e){
+      if(!current())return;
+      status.textContent='Не удалось загрузить действия. Проверьте соединение.';
+      more.textContent='Повторить';more.hidden=false;
+    }
+  }
+  form.oninput=reset;
+  form.onsubmit=e=>{e.preventDefault();reset();load()};
+  more.onclick=()=>load();
+  load();
+};
 
 /* ---------- данные ---------- */
 function data(){

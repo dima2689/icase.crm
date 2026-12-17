@@ -36,17 +36,32 @@ begin
     if sqlerrm not like '%в резерве по предзаказу%' then raise; end if;
   end;
   assert (select qty=1 from stock where product_id=pid and warehouse_id=wh);
-  insert into audit_log(staff_id,action,ref,details) values(auth.uid(),'Касса: очищен неоплаченный чек','QA cash','100 ₽');
+  insert into audit_log(staff_id,action,ref,details) values(auth.uid(),'Касса: очищен неоплаченный чек','QA cash · QA reserve','1'||chr(160)||'100,35 ₽');
+  begin
+    perform cashier_history(null,now()-interval '1 day',now()+interval '1 day',null,null,null,null,null);
+    raise exception 'seller opened management history';
+  exception when insufficient_privilege then null; end;
 end $$;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000003';
 do $$begin
-  assert not exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash');
+  assert not exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash · QA reserve');
 end $$;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
 do $$
 declare o preorders; sale uuid;
 begin
-  assert exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash');
+  assert exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash · QA reserve');
+  declare sh uuid:=(select id from shifts where num='QA reserve'); cursor_id bigint;
+  begin
+    insert into audit_log(staff_id,action,ref,details,entity,entity_id)
+      select auth.uid(),'Касса: изменена цена','QA renamed','Кабель '||n,'shift',sh from generate_series(1,52) n;
+    insert into audit_log(staff_id,action,ref) select auth.uid(),'QA noise','QA cash' from generate_series(1,501);
+    assert (select count(*)=1 from cashier_history(sh,null,null,'bad55000-0000-4000-8000-000000000002',null,'1100.35',null,null));
+    assert (select count(*)=51 from cashier_history(sh,null,null,null,null,null,null,null));
+    select event_id::bigint into strict cursor_id from cashier_history(sh,null,null,null,null,null,null,null) offset 49 limit 1;
+    assert (select count(*)=2 from cashier_history(sh,null,null,null,'Касса: изменена цена','кабель',now(),cursor_id));
+    assert not exists(select from cashier_history(null,now()-interval '1 day',now(),null,null,'Кабель',null,null));
+  end;
   select * into strict o from preorders where product_id='bad55000-0000-4000-8000-000000000030';
   assert o.status='arrived';
   sale:=preorder_sell(o.id,'[{"method":"cash","amount":100}]');

@@ -85,6 +85,47 @@ def check(browser, width, height, role, ws, route, errors):
     rail()
     click('#modal [data-act=xReport]')
     p.wait_for_selector('#modal .srep')
+    assert p.is_visible('#modal [data-act=cashierHistory]')==(role=='owner')
+    if role=='owner' and ws=='crm':
+        p.evaluate('''()=>{
+          const rpc=App.api.rpc;
+          window.historyReads=[];
+          App.S.staff.push({id:'anna',fullName:'Анна Лебедева'});
+          App.api.rpc=async(name,args)=>{
+            if(name!=='cashier_history')return rpc(name,args);
+            historyReads.push(args);
+            const event={at_time:'2026-12-17T12:41:00.123456Z',employee:'Анна Лебедева',
+              event_name:'Касса: изменена цена',location_ref:'Дзержинск · 42',description:'Кабель USB-C · 1 490 ₽ → 1 250 ₽'};
+            if(args.p_query==='позже')return new Promise(r=>window.finishRead=()=>r([event]));
+            if(args.p_query)return [];
+            if(args.p_before_id){
+              if(historyReads.length===2)throw Error('offline');
+              return [{...event,description:'<img id=unsafe> '+ 'X'.repeat(120)}];
+            }
+            return Array.from({length:51},(_,i)=>({...event,event_id:String(9007199254741092n-BigInt(i))}));
+          };
+        }''')
+        click('#modal [data-act=cashierHistory]')
+        p.wait_for_selector('#chList li')
+        assert p.evaluate("historyReads[0].p_shift==='new' && !historyReads[0].p_from")
+        assert p.locator('#chList li').count()==50
+        click('#chMore')
+        assert 'Повторить' in p.inner_text('#chMore')
+        click('#chMore')
+        assert p.locator('#chList li').count()==51 and not p.locator('#unsafe').count()
+        assert p.evaluate("historyReads.slice(1).every(r=>r.p_before_id==='9007199254741043' && r.p_before_at.endsWith('.123456Z'))")
+        assert p.evaluate("[...document.querySelectorAll('#modal,.cash-history,#chList')].every(e=>e.scrollWidth<=e.clientWidth+1)")
+        p.select_option('#chStaff','anna')
+        p.select_option('#chAction','Касса: изменена цена')
+        p.fill('#chQuery','позже')
+        click('#cashFilters button')
+        p.fill('#chQuery','нет')
+        click('#cashFilters button')
+        p.evaluate('finishRead()')
+        assert 'не найдено' in p.inner_text('#chStatus') and not p.locator('#chList li').count()
+        assert p.evaluate("historyReads.at(-1).p_staff==='anna' && !historyReads.at(-1).p_before_id && historyReads.at(-1).p_action==='Касса: изменена цена'")
+        click('#modal [data-act=openShift]')
+        p.wait_for_selector('#modal .srep')
     click('#modal .acts [data-act=close]')
     rail()
     click('#modal [data-act=closeShift]')
@@ -96,6 +137,18 @@ def check(browser, width, height, role, ws, route, errors):
     p.wait_for_selector('#scrim',state='hidden')
     assert p.evaluate('writes.map(x=>[x.p_kind,x.p_amount])')==[['open',12345.67],['in',4.33],['close',12350]]
     assert p.evaluate('!App.openShift()')
+    if role=='owner' and ws=='crm':
+        p.evaluate("location.hash='settings'")
+        click('[data-act=settingsTab][data-id=log]')
+        click('#view [data-act=cashierHistory]')
+        p.fill('#chFrom','2026-12-18')
+        p.fill('#chTo','2026-12-17')
+        click('#cashFilters button')
+        assert 'Проверьте даты' in p.inner_text('#chStatus')
+        p.fill('#chFrom','2026-12-17')
+        click('#cashFilters button')
+        assert p.evaluate('''()=>{const r=historyReads.at(-1);return !r.p_shift &&
+          r.p_from===new Date(2026,11,17).toISOString()&&r.p_until===new Date(2026,11,18).toISOString()}''')
     if ws=='pos':assert p.evaluate('App.pos.cart.length===1')
     p.close()
     print(width,height,role,ws,'shift actions OK',flush=True)

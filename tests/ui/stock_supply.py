@@ -70,7 +70,7 @@ def check(browser, width, role):
             p.stock.wh=2;App.posCart.posAdd(p.id);App.ACT.posClear();
             App.posCart.posAdd(p.id);App.ACT.posClearConfirmed();
             App.posCart.posAdd(p.id);App.ACT.posDel(0);}''')
-        assert page.evaluate("audit.length===2&&audit[0].action.includes('очищен')&&audit[1].action.includes('удалена')&&audit.every(a=>a.staff_id===App.me.id)")
+        assert page.evaluate("audit.length===2&&audit[0].action.includes('очищен')&&audit[1].action.includes('удалена')&&audit.every(a=>a.staff_id===App.me.id&&a.entity==='shift'&&a.entity_id===App.openShift().id)")
     else:
         hit('.stock-detail [data-act=poOpen][data-id=po0]')
         page.wait_for_selector('[data-act=poReceive]')

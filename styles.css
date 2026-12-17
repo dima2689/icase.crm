@@ -5997,3 +5997,21 @@ input[data-money]{font-variant-numeric:tabular-nums}
 }
 @media(min-width:380px){.stock-detail dl{grid-template-columns:repeat(4,minmax(0,1fr))}.stock-detail dl:has(>div:last-child:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:379px){.stock-detail dl{grid-template-columns:1fr 1fr}}
+.cash-history{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;line-height:1.45}
+.cash-history p{margin:0 0 14px;font-size:14px}
+#cashFilters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+#cashFilters .ch-search{grid-column:1/-1;display:flex;gap:8px}
+#cashFilters .ch-search button{flex:none;white-space:nowrap;min-width:78px}
+#cashFilters :is(input,select){min-width:0;width:100%;text-overflow:ellipsis}
+#chList{list-style:none;margin:0;padding:0}
+#chList li{border-top:1px solid var(--line);padding:12px 0;display:grid;gap:3px;grid-template-columns:minmax(0,1fr)}
+#chList li>div:first-child{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+#chList time{white-space:nowrap;color:var(--muted);font-size:13px}
+#chList .muted,#chStatus{font-size:14px}
+#chMore{margin-top:10px;width:100%}
+@media(max-width:600px){
+  #cashFilters :is(input,select,button),#chMore{min-height:44px}
+  #cashFilters :is(input,select){font-size:16px;padding-inline:8px}
+  #chList li{font-size:15px}
+}
+@media(max-width:379px){#cashFilters>.fld{grid-column:1/-1}}

@@ -861,9 +861,11 @@ App.api = {
   },
   invoke:async(fn,body)=>{const {data,error}=await sb.functions.invoke(fn,{body:body||{}});if(error){let m=error.message;const st=error.context&&error.context.status;try{const t=await error.context.text();if(t){try{const j=JSON.parse(t);m=j.error||j.message||j.msg||(j.code?j.code+": "+m:m)}catch(e){m=t.slice(0,160)}}}catch(e){}if(st&&!String(m).includes(String(st)))m+=` (HTTP ${st})`;throw new Error(m)}return data},
   rpc:async(fn,args,refresh=[])=>{const d=await q(sb.rpc(fn,args),fn);App.refresh(...refresh);return d},
-  audit:async(action,ref,details)=>{
+  audit:async(action,ref,details,shiftId)=>{
     try{
-      await q(sb.from('audit_log').insert({staff_id:App.me.id,action,ref:ref||'',details:details||''}),'audit_log');
+      const row={staff_id:App.me.id,action,ref:ref||'',details:details||''};
+      if(shiftId)Object.assign(row,{entity:'shift',entity_id:shiftId});
+      await q(sb.from('audit_log').insert(row),'audit_log');
       App.refresh('audit_log');return true;
     }catch(e){console.warn('Не удалось записать событие журнала',e.code||e.name);return false}
   },

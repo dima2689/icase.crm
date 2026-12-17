@@ -714,7 +714,7 @@ App.cashierEvent=(action,details)=>{
   const point=App.point(),shift=App.openShift();
   const ref=[point?.name,shift?.num].filter(Boolean).join(' · ');
   if(App.me.id&&App.can('sale')&&navigator.onLine!==false&&!App.restoredPos)
-    App.api?.audit?.('Касса: '+action,ref,details);
+    App.api?.audit?.('Касса: '+action,ref,details,shift?.id);
 };
 const lineInfo=i=>`${i.name} × ${i.qty} (${posMoney((posCents(i.price)*i.qty-posCents(i.disc))/100)})`;
 ACT.posDel=k=>{const i=P.cart[+k];if(!i)return;
@@ -1155,7 +1155,7 @@ function shiftHtml(sh){const t=App.shiftTotals(sh),R=(l,v,cls="")=>`<div class="
       ${sh.status==="closed"?R("Пересчитали",money(sh.countedCash))+R("Расхождение",(sh.diff>0?"+":"")+money(sh.diff),posCents(sh.diff)===0?"okc":"badc"):""}</section>
     ${sh.closeNote?`<p class="muted">Комментарий: ${esc(sh.closeNote)}</p>`:""}</div>`}
 App.shiftModal=(sh,title)=>App.openModal(App.head(esc(title))+shiftHtml(sh)+`<pre id="copytext" hidden>${esc(shiftReport(sh,title)+(sh.closeNote?"\nКомментарий: "+sh.closeNote:""))}</pre>
-  <div class="acts"><button class="btn" data-act="printShift" data-id="${esc(sh.id)}">Печать A4</button><button class="btn" data-act="copy">Скопировать текстом</button><button class="btn pri" data-act="close">Готово</button></div>`);
+  <div class="acts">${App.can('log')?`<button class="btn" data-act="cashierHistory" data-id="${esc(sh.id)}">Действия кассира</button>`:''}<button class="btn" data-act="printShift" data-id="${esc(sh.id)}">Печать A4</button><button class="btn" data-act="copy">Скопировать текстом</button><button class="btn pri" data-act="close">Готово</button></div>`);
 ACT.xReport=()=>{const sh=App.openShift();if(sh)App.shiftModal(sh,"X-отчёт · смена "+sh.num)};
 ACT.closeShift=()=>{
   if(App.localPos?.forShift(App.openShift()))return App.toast("Сначала отправьте чеки с этого устройства");
