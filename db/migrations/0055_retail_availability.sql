@@ -137,14 +137,32 @@ create constraint trigger check_retail_holds after insert on public.stock_moveme
   deferrable initially deferred for each row when (new.qty<0 and new.type in ('sale','transfer_out'))
   execute function public.guard_retail_holds();
 
--- Only site_order_complete may consume stock already moved to the site reserve.
--- Passing channel=site to the public sale RPC alone is not sufficient.
+-- Enforce at the sale row, independent of the installed create_sale body.
+-- Keep the register's original point, shift, price and payment checks intact.
+create or replace function public.guard_sale_warehouse() returns trigger
+language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+  if retail_warehouse(new.warehouse_id) then return new; end if;
+  if new.channel='site' and current_setting('icase.site_checkout',true)='1'
+     and new.warehouse_id=(select site_reserve_wh from settings where id=1) then
+    return new;
+  end if;
+  raise exception 'Выберите действующий склад магазина' using errcode='23514';
+end $$;
+revoke all on function public.guard_sale_warehouse() from public,anon,authenticated,service_role;
+drop trigger if exists guard_sale_warehouse on public.sales;
+create trigger guard_sale_warehouse before insert on public.sales
+  for each row execute function public.guard_sale_warehouse();
+
+-- Passing channel=site alone is not enough to consume a site reservation.
 do $$
 declare src text; anchor text:='if p_channel = ''store'' and not can_work_at(v_point)';
 begin
+  -- Existing installations may have a locally maintained create_sale body.
+  -- The row trigger above is the invariant; patch the standard body only when
+  -- its known insertion point is present, rather than aborting the migration.
   select pg_get_functiondef('public.create_sale(uuid,uuid,jsonb,jsonb,numeric,text,numeric,text,sale_channel)'::regprocedure) into src;
-  if position('icase.site_checkout' in src)=0 then
-    if position(anchor in src)=0 then raise exception 'Unexpected sale definition'; end if;
+  if position('icase.site_checkout' in src)=0 and position(anchor in src)>0 then
     execute replace(src,anchor,$guard$if not retail_warehouse(p_wh) and not coalesce(
     p_channel='site' and current_setting('icase.site_checkout',true)='1'
       and p_wh=(select site_reserve_wh from settings where id=1),false) then

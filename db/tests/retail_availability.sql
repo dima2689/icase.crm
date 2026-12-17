@@ -73,6 +73,14 @@ begin
     if sqlerrm not like '%склад магазина%' then raise; end if;
   end;
   perform site_order_complete('bad55000-0000-4000-8000-000000000060','[{"method":"card","amount":100}]');
+  -- A second call in the very same transaction must no longer be trusted.
+  begin
+    perform create_sale(web,null,jsonb_build_array(jsonb_build_object('product_id',pid,'price',100,'qty',1)),
+      '[{"method":"card","amount":100}]',0,null,0,null,'site');
+    raise exception 'Site checkout leaked into next sale';
+  exception when check_violation then
+    if sqlerrm not like '%склад магазина%' then raise; end if;
+  end;
   assert (select qty=3 from stock where product_id=pid and warehouse_id=web);
   args:=jsonb_build_object('point_id','bad55000-0000-4000-8000-000000000010','customer_id','bad55000-0000-4000-8000-000000000040','product_id',sn,'price',100);
   a:=preorder_create(args);
