@@ -211,7 +211,7 @@ function autoPrice(l){
   const p=P(l.productId);if(!p||!App.can("price"))return;
   if(l.priceSrc!=="mk"&&(l.price!==""&&l.price!=null))return;
   if(num(p.price)&&l.priceSrc!=="mk")return;
-  const s=sugg(num(l.cost));
+  const s=validAmount(l.cost)?sugg(num(l.cost)):0;
   if(s){l.price=String(s);l.priceSrc="mk"}
   else if(l.priceSrc==="mk"){l.price="";l.priceSrc=""}
 }
@@ -359,11 +359,15 @@ ACT.quickReceive=id=>{
     let qty=0,total=0;
     const wh=warehouse();
     for(const {p,row} of entries.values()){
-      const n=p.trackSerial?splitCodes(row.querySelector("textarea").value).length:num(row.querySelector(".fi-qty").value);
-      qty+=n;
-      if(cost)total+=n*App.kopeks(row.querySelector(".fi-cost").value);
+      const raw=p.trackSerial?splitCodes(row.querySelector("textarea").value).length:row.querySelector(".fi-qty").value;
+      const n=App.valueError(raw,"req posint")?null:num(raw);
+      qty+=(n??NaN);
+      if(cost){
+        const price=row.querySelector(".fi-cost").value;
+        total+=n===null||App.valueError(price,"req pos")?NaN:n*App.amountCents(price);
+      }
       const available=wh?(p.trackSerial?App.unitsOf(p.id,{wh}).length:App.qtyIn(P(p.id),wh)):null;
-      row.querySelector("small").textContent=(wh?`В наличии: ${available} шт. · `:"")+`Приход: ${n} шт.`;
+      row.querySelector("small").textContent=(wh?`В наличии: ${available} шт. · `:"")+`Приход: ${n??"—"} шт.`;
     }
     post.disabled=!entries.size;
     post.textContent=Number.isSafeInteger(qty)&&qty>0?`Принять ${qty} шт.`+(cost&&Number.isSafeInteger(total)&&total>0?" · "+money(total/100):""):"Принять товар";
@@ -475,7 +479,7 @@ ACT.quickReceive=id=>{
         const price=cost?row.querySelector(".fi-cost").value:0;
         const issue=App.valueError(qty,"req posint")||(cost&&App.valueError(price,"req pos"));
         if(issue)throw Error(p.name+": "+issue);
-        lines.push({product_id:p.id,qty:num(qty),cost:App.kopeks(price)/100,sale_price:null,new_units:units});
+        lines.push({product_id:p.id,qty:num(qty),cost:App.amountCents(price)/100,sale_price:null,new_units:units});
       }
       const head={type:"in",wh_to:dest,note:"Быстрая приёмка",request_id:request,payments:[]};
       await submit({head,lines});
@@ -500,7 +504,8 @@ function readiness(){
   const warns=[];
   if(!rcvWhOpts().some(([id])=>id===R.wh))issues.push("Выберите действующий склад");
   if(R.lines.some(l=>!receiveCandidate(P(l.productId))))issues.push("Проверьте соответствие товаров выбранному складу");
-  if(R.lines.some(l=>!App.isAmount(num(l.cost))||!App.isAmount(num(l.price)))||!App.isAmount(num(R.extra)))issues.push("Проверьте цены и дополнительные расходы до копейки");
+  const amountError=receiptAmountError(),amountsValid=!amountError;
+  if(amountError)issues.push(amountError);
   if(num(R.extra)>0&&goodsSum()===0)issues.push("Для распределения доставки укажите закупочную цену");
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
@@ -510,7 +515,7 @@ function readiness(){
   const badQty=R.lines.filter(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1));
   if(badQty.length)issues.push(`Неверное количество у ${badQty.length} поз.`);
   const error=paymentError();if(error)issues.push(error);
-  if(App.can("cost")){
+  if(amountsValid&&App.can("cost")){
     if(num(R.extra)>0&&goodsSum()>0){
       const delta=App.kopeks(grand())-App.kopeks(goodsSum())-App.kopeks(R.extra);
       if(delta)warns.push(`Округление доставки по единицам изменило итог на ${delta>0?"+":"−"}${money(Math.abs(delta)/100)}`);
@@ -524,7 +529,7 @@ function readiness(){
   }
   const noPrice=R.lines.filter(l=>{const p=P(l.productId);return p&&!p.trackSerial&&!(num(l.price)||num(p.price))}).length;
   if(noPrice)warns.push(`Без розничной цены: ${noPrice} поз.`);
-  return {ok:!issues.length,issues,warns};
+  return {ok:!issues.length,issues,warns,amountsValid};
 }
 
 const blockedDraft=()=>!!(R.lines.length||R.draftId||R.poId)&&!rcvWhOpts().some(([id])=>id===R.wh);
@@ -593,7 +598,7 @@ function rcvPhotosHtml(doc){
 }
 function renderWorkTab(tq){
   const cost=App.can("cost"),price=App.can("price");
-  const tc=goodsSum(),rate=extraK();
+  const tc=goodsSum(),rate=extraK(),validCosts=receiptCostsValid();
   const po=R.poId?App.byId("porders",R.poId):null;
 
   const supPricesCnt=R.supplierId?S.sprices.filter(x=>x.supplierId===R.supplierId).length:0;
@@ -695,7 +700,7 @@ function renderWorkTab(tq){
         <div class="rlines">
           ${R.lines.length
             ?(indexedLines.length
-              ?indexedLines.map(({l,i})=>lineHtml(l,i,{cost,price,rate})).join("")
+              ?indexedLines.map(({l,i})=>lineHtml(l,i,{cost,price,rate,validCosts})).join("")
               :`<div class="empty">По выбранному фильтру строк нет. <button type="button" class="btn sm" data-act="rcvLineFilter" data-id="all">Показать все (${R.lines.length})</button></div>`)
             :""}
         </div>
@@ -744,7 +749,7 @@ function reviewHtml(){
     ${rd.warns.length?`<ul class="warns">${rd.warns.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     </div><div class="sumlines rcv-sumlines">
     <span>Количество</span><span class="num">${R.lines.length} поз. · <b id="rcvTq">${qty}</b> шт.</span>
-    ${cost?`${num(R.extra)>0?`<span>По закупке</span><span class="num" id="rcvTc">${money(goodsSum())}</span>
+    ${cost&&!rd.amountsValid?'<b>Итого</b><b class="num" id="rcvTt">—</b>':cost?`${num(R.extra)>0?`<span>По закупке</span><span class="num" id="rcvTc">${money(goodsSum())}</span>
     <span>Доставка</span><span class="num" id="rcvTe">${money(num(R.extra))}</span>`:""}
     <b>Итого</b><b class="num" id="rcvTt">${money(tot)}</b>
     ${ret>0?`<span>В рознице</span><span class="num" id="rcvRetail">${money(ret)}</span>
@@ -927,7 +932,7 @@ function defHtml(){
 function payHtml(){
   if(!App.can("finance"))return "";
   if(!R.supplierId)return "";
-  const tot=grand(),pd=paidSum(),left=Math.round((tot-pd)*100)/100;
+  const tot=grand(),pd=paidSum(),left=App.moneyDiff(tot,pd),valid=paymentPreviewValid();
   const accs=S.finaccounts.filter(a=>a.active);
   const mode=R.payMode||"debt";
   return `<div class="rpays rcv-pay-box">
@@ -937,15 +942,15 @@ function payHtml(){
       <button type="button" class="${mode==="full"?"on":""}" data-act="rcvPayMode" data-id="full">Оплачено</button>
       <button type="button" class="${mode==="split"?"on":""}" data-act="rcvPayMode" data-id="split">Частично</button>
     </div>
-    ${mode==="debt"?`<div class="rcv-pay-summary">Поставка запишется в долг поставщику на <b class="num" id="rcvDebt">${money(Math.max(0,tot))}</b><span hidden id="rcvPd">${money(0)}</span>. Погасить можно в «Финансы → Долги».</div>`:""}
-    ${mode==="full"?(accs.length?`<div class="fld"><label for="rcvFullAcc">Счёт списания (<span id="rcvFullAmount">${money(tot)}</span>)</label>
+    ${mode==="debt"?`<div class="rcv-pay-summary">Поставка запишется в долг поставщику на <b class="num" id="rcvDebt">${valid?money(Math.max(0,tot)):"—"}</b><span hidden id="rcvPd">${money(0)}</span>. Погасить можно в «Финансы → Долги».</div>`:""}
+    ${mode==="full"?(accs.length?`<div class="fld"><label for="rcvFullAcc">Счёт списания (<span id="rcvFullAmount">${valid?money(tot):"—"}</span>)</label>
       <select id="rcvFullAcc" data-rp="0|acc" aria-label="Счёт оплаты">${accs.map(a=>`<option value="${esc(a.id)}"${(R.pays[0]&&R.pays[0].acc)===a.id?" selected":""}>${esc(a.name)}${App.finBalance?" · "+money(App.finBalance(a)):""}</option>`).join("")}</select>
       <span hidden id="rcvPd">${money(pd)}</span><span hidden id="rcvDebt">${money(0)}</span></div>`
       :'<p class="muted">Нет активных счетов — создайте их в «Финансы → Счета и статьи».</p>'):""}
     ${mode==="split"?`
       ${R.pays.map((p,k)=>`<div class="row-f nowrap payrow"><select data-rp="${k}|acc" aria-label="Счёт"><option value="">Счёт…</option>${accs.map(a=>`<option value="${esc(a.id)}"${p.acc===a.id?" selected":""}>${esc(a.name)}</option>`).join("")}</select><input type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(p.amt)}" data-rp="${k}|amt" placeholder="0" aria-label="Сумма"><button type="button" class="btn sm ghost" data-act="rcvPayDel" data-id="${k}" aria-label="Убрать">${App.ico("x","sm")}</button></div>`).join("")}
       <div class="row-f"><button type="button" class="btn sm" data-act="rcvPayAdd">+ Счёт</button>${left>0?`<button type="button" class="btn sm" data-act="rcvPayRest">Остаток</button>`:""}</div>
-      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${money(pd)}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<0?"badc":""}">${left<0?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
+      <div class="sumlines"><span>Оплачено сейчас</span><span class="num" id="rcvPd">${valid?money(pd):"—"}</span><span>Останется в долг</span><b id="rcvDebt" class="num ${left<0?"badc":""}">${!valid?"—":left<0?"переплата "+money(-left):money(Math.max(0,left))}</b></div>
     `:""}
   </div>`;
 }
@@ -978,7 +983,7 @@ function loadDrafts(force){
 }
 
 function diffHtml(tc){
-  if(R.invTotal===""||R.invTotal==null)return "";
+  if(R.invTotal===""||R.invTotal==null||!validAmount(R.invTotal)||!receiptCostsValid())return "";
   const invT=num(R.invTotal);
   const d=App.moneyDiff(tc,invT);
   if(d===0)return '<p class="hint ok">Сумма сходится с накладной</p>';
@@ -1001,11 +1006,11 @@ const retailKop=l=>{
   const p=P(l.productId),pr=App.kopeks(num(l.price)||num(p?.price));
   return p?.trackSerial?(l.units||[]).reduce((n,u)=>n+(App.kopeks(u.price)||pr),0):lineQty(l)*pr;
 };
-function lineHtml(l,i,{cost,price,rate}){
+function lineHtml(l,i,{cost,price,rate,validCosts}){
   const p=P(l.productId),ser=p.trackSerial,q=lineQty(l);
-  const cVal=num(l.cost),ldVal=landed(l,rate);
+  const cVal=validAmount(l.cost)?num(l.cost):0,ldVal=validCosts?landed(l,rate):0;
   const pr=num(l.price)||num(p.price);
-  const lineCostSum=q*ldVal,lineRetSum=retailKop(l)/100;
+  const lineCostSum=q*ldVal,lineRetSum=validRetail(l)?retailKop(l)/100:0;
   const qStock=R.wh?App.qtyIn(p,R.wh):App.retailQty(p);
   const dem=demandInfo(p.id);
   const mkt=marketRef(p);
@@ -1042,7 +1047,7 @@ function lineHtml(l,i,{cost,price,rate}){
         <input type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(l.cost??"")}" data-rl="${i}|cost" placeholder="0">
         <small class="rcv-sub-meta">
           ${l.costSrc==="sup"?'<span class="okc">из прайса поставщика</span>':l.costSrc==="any_sup"?'<span class="muted">лучший прайс опта</span>':l.costSrc==="last"?'<span class="muted">прошлая закупка</span>':""}
-          <span class="muted num" data-ld="${i}">${rate&&cVal?`С доставкой ${money(ldVal)}`:""}</span>
+          <span class="muted num" data-ld="${i}">${validCosts&&rate&&cVal?`С доставкой ${money(ldVal)}`:""}</span>
           ${cheaperSup?` <button type="button" class="rcv-link-chip" data-act="rcvSetCost" data-id="${i}|${num(cheaperSup.price)}" title="Подставить цену из прайса">опт ${esc((App.byId("suppliers",cheaperSup.supplierId)||{}).name||"")}: ${money(cheaperSup.price)}</button>`:""}
         </small>
       </label>`:""}
@@ -1052,7 +1057,7 @@ function lineHtml(l,i,{cost,price,rate}){
         <input id="rl_pr_${i}" type="text" data-money inputmode="decimal" autocomplete="off" value="${esc(l.price??"")}" data-rl="${i}|price" placeholder="${num(p.price)||0}">
         ${num(p.price)?`<small class="muted num">Сейчас ${money(p.price)}</small>`:""}
         <div class="rcv-price-tools">
-          <span data-mk="${i}">${markupLabel(ldVal,pr)}</span>
+          <span data-mk="${i}">${validCosts&&validAmount(l.price)?markupLabel(ldVal,pr):""}</span>
           <span class="rcv-mk-chips">
             ${cost&&cVal>0?mkPcts.map(pct=>`<button type="button" class="chip" data-act="rcvMarkup" data-id="${i}|${pct}">+${pct}%</button>`).join(""):""}
             ${mkt?`<button type="button" class="chip mkt" data-act="rcvSetPrice" data-id="${i}|${mkt.price}" title="Сравнять с ценой конкурента">${esc(mkt.label)}: ${money(mkt.price)}</button>`:""}
@@ -1062,7 +1067,7 @@ function lineHtml(l,i,{cost,price,rate}){
 
       ${cost||price?`<div class="rcv-econ-cell sum num">
         <span class="rcv-lbl">Сумма строки</span>
-        ${cost?`<b data-lsum="${i}">${money(lineCostSum)}</b>`:""}
+        ${cost?`<b data-lsum="${i}">${validCosts?money(lineCostSum):"—"}</b>`:""}
         ${price?`<small class="muted" data-lrsum="${i}">${lineRetSum?`Розница ${money(lineRetSum)}`:""}</small>`:""}
       </div>`:""}
     </div>
@@ -1152,6 +1157,7 @@ ACT.rcvSetCost=arg=>{
   autoPrice(l);save();App.render();
 };
 ACT.rcvMassPrice=mode=>{
+  if(mode!=="market"&&!receiptCostsValid())return App.toast("Проверьте закупочные цены и доставку");
   let n=0;
   R.lines.forEach(l=>{
     const p=P(l.productId);if(!p)return;
@@ -1496,7 +1502,7 @@ document.addEventListener("toggle",e=>{
 
 ACT.rcvMarkup=arg=>{
   const [i,pct]=String(arg).split("|").map(Number),l=R.lines[i];
-  if(!l||!(num(l.cost)>0))return;
+  if(!l||!validAmount(l.cost)||!(num(l.cost)>0))return;
   l.price=String(roundPrice(num(l.cost)*(1+pct/100)));
   l.priceSrc="mk";
   save();App.render();
@@ -1507,7 +1513,8 @@ function totals(){
   const tc=goodsSum(),tot=grand(),set=(id,v)=>{const e=$("#"+id);if(e)e.textContent=v};
   const review=$("#rcvCheck");
   if(review)review.innerHTML=reviewHtml();
-  set("rcvFullAmount",money(tot));
+  const validCosts=receiptCostsValid(),valid=paymentPreviewValid();
+  set("rcvFullAmount",valid?money(tot):"—");
   const post=document.querySelector('[data-act=rcvPost]');
   if(post?.dataset.sure){delete post.dataset.sure;post.textContent="Провести приёмку"}
   const markupRate=extraK();
@@ -1515,18 +1522,18 @@ function totals(){
     const l=R.lines[row.dataset.rcvIndex];
     const ld=landed(l,markupRate),pr=num(l.price)||num(P(l.productId)?.price);
     const write=(key,v)=>{const e=row.querySelector(`[data-${key}]`);if(e)e.textContent=v};
-    write("lsum",money(lineQty(l)*ld));
-    write("ld",markupRate&&ld?`С доставкой ${money(ld)}`:"");
-    const retail=retailKop(l);
+    write("lsum",validCosts?money(lineQty(l)*ld):"—");
+    write("ld",validCosts&&markupRate&&ld?`С доставкой ${money(ld)}`:"");
+    const retail=validRetail(l)?retailKop(l):0;
     write("lrsum",retail?`Розница ${money(retail/100)}`:"");
     const m=row.querySelector("[data-mk]");
-    if(m)m.innerHTML=markupLabel(ld,pr);
+    if(m)m.innerHTML=validCosts&&validAmount(l.price)?markupLabel(ld,pr):"";
   });
   const pd=paidSum(),left=(App.kopeks(tot)-App.kopeks(pd))/100;
-  set("rcvPd",money(pd));
+  set("rcvPd",valid?money(pd):"—");
   const db=$("#rcvDebt");
   if(db){
-    db.textContent=R.payMode==="debt"?money(Math.max(0,tot)):left<0?"переплата "+money(-left):money(Math.max(0,left));
+    db.textContent=!valid?"—":R.payMode==="debt"?money(Math.max(0,tot)):left<0?"переплата "+money(-left):money(Math.max(0,left));
     db.className="num "+(left<0&&R.payMode!=="debt"?"badc":"");
   }
   const d=$("#rcvDiff");if(d)d.innerHTML=diffHtml(tc);
@@ -1547,6 +1554,7 @@ ACT.rcvDefApply=()=>{
   save();App.render();App.toast("Шаблон партии применён к "+n+" шт.");
 };
 ACT.rcvPayAdd=()=>{
+  if(!paymentPreviewValid())return App.toast("Проверьте суммы закупки и оплаты");
   R.payMode="split";
   const used=new Set(R.pays.map(p=>p.acc)),a=S.finaccounts.find(x=>x.active&&!used.has(x.id)),left=(App.kopeks(grand())-App.kopeks(paidSum()))/100;
   R.pays.push({acc:a?a.id:"",amt:left>0?String(left):""});
@@ -1554,6 +1562,7 @@ ACT.rcvPayAdd=()=>{
 };
 ACT.rcvPayDel=k=>{R.pays.splice(+k,1);if(!R.pays.length)R.payMode="debt";save();App.render()};
 ACT.rcvPayRest=()=>{
+  if(!paymentPreviewValid())return App.toast("Проверьте суммы закупки и оплаты");
   R.payMode="split";
   const left=(App.kopeks(grand())-App.kopeks(paidSum()))/100;if(left<=0)return;
   if(!R.pays.length)return ACT.rcvPayAdd();
@@ -1604,10 +1613,20 @@ const clean=u=>{
 };
 
 const validAmount=v=>!App.valueError(v,"money");
-function receiptAmountsValid(){
-  return validAmount(R.extra)&&validAmount(R.invTotal)&&R.lines.every(l=>validAmount(l.cost)&&validAmount(l.price)&&
-    (l.units||[]).every(u=>validAmount(u.price)&&App.battOk(u.battery_health)));
-}
+const receiptAmountError=()=>{
+  if(!validAmount(R.extra))return "Проверьте стоимость доставки до копейки";
+  if(!validAmount(R.invTotal))return "Проверьте сумму накладной до копейки";
+  for(const [i,l] of R.lines.entries()){
+    const pos=`Строка ${i+1}: `;
+    if(!validAmount(l.cost))return pos+"проверьте закупочную цену до копейки";
+    if(!validRetail(l))return pos+"проверьте цену продажи до копейки";
+    if((l.units||[]).some(u=>!App.battOk(u.battery_health)))return pos+"проверьте ёмкость АКБ от 0 до 100 %";
+  }
+  return "";
+};
+const receiptCostsValid=()=>validAmount(R.extra)&&R.lines.every(l=>validAmount(l.cost));
+const paymentPreviewValid=()=>receiptCostsValid()&&(R.payMode!=="split"||R.pays.every(p=>validAmount(p.amt)));
+const validRetail=l=>validAmount(l.price)&&(l.units||[]).every(u=>validAmount(u.price));
 async function saveDoc(forPost){
   if(!rcvWhOpts().some(([id])=>id===R.wh))throw new Error("Склад приёмки недоступен");
   if(R.lines.some(l=>!receiveCandidate(P(l.productId))))
@@ -1615,7 +1634,7 @@ async function saveDoc(forPost){
   const error=paymentError();if(error)throw new Error(error);
   if(R.lines.some(l=>!isSer(l)&&(!Number.isSafeInteger(num(l.qty))||num(l.qty)<1)))
     throw new Error("Укажите целое положительное количество");
-  if(!receiptAmountsValid())throw new Error("Проверьте суммы до копейки и ёмкость АКБ от 0 до 100 %");
+  const amountError=receiptAmountError();if(amountError)throw new Error(amountError);
   const head={
     type:"in",wh_to:R.wh,supplier_id:R.supplierId||null,invoice:R.invoice||null,note:R.note||"Приёмка",po_id:R.poId||null,
     extra_cost:App.can("cost")?Math.max(0,num(R.extra)):0,payments:payList()

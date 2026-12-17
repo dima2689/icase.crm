@@ -186,11 +186,13 @@ ACT.soEdit=id=>{
     items:(o.items||[]).map(i=>({productId:i.productId||"",unitId:i.unitId||(((i.from||[])[0]||{}).unit||""),name:i.name||"",sku:i.sku||"",qty:Math.max(1,num(i.qty)||1),price:Math.max(0,num(i.price))}))};
   drawSOForm();
 };
+const soLineCents=l=>App.valueError(l.qty,"req posint")||App.valueError(l.price,"req money")?NaN:l.qty*App.amountCents(l.price);
+const soAmount=cents=>Number.isSafeInteger(cents)?money(cents/100):"—";
+const soTotal=()=>soAmount(SOF.items.reduce((a,l)=>a+soLineCents(l),0));
 function drawSOForm(){
   soKeep();
   const whs=soWhList(),delivOpts=[...new Set([...SO_DELIV,...(SOF.delivery?[SOF.delivery]:[])])];
   const payOpts=[...new Set([...SO_PAY_LBL,...(SOF.payment?[SOF.payment]:[])])];
-  const tot=SOF.items.reduce((a,l)=>a+Math.max(1,num(l.qty))*Math.max(0,num(l.price)),0);
   const html=App.head(SOF.id?"Изменить заказ "+esc(SOF.num):"Новый заказ")+`
     <div class="form">
       ${App.fld("soPhone","Телефон покупателя",App.inp("soPhone",SOF.phone,"tel","+7 900 000-00-00",'autocomplete="off"'))}
@@ -222,14 +224,14 @@ function drawSOForm(){
         return `<tr>
           <td><b>${esc(l.name||(p&&p.name)||"—")}</b>${l.unitId?`<span class="sub">Экземпляр выбран</span>`:p?`<span class="sub">${esc(App.catName(p))}</span>`:'<span class="sub">вне каталога</span>'}</td>
           <td class="n">${have===null?"—":`${have} шт`}</td>
-          <td class="n">${ser?`<span>1</span>`:`<input type="number" min="1" value="${num(l.qty)||1}" data-so-i="${i}" data-so-k="qty" data-live="1" style="width:68px;text-align:right" aria-label="Количество">`}</td>
+          <td class="n">${ser?`<span>1</span>`:`<input type="number" min="1" value="${esc(l.qty??"")}" data-so-i="${i}" data-so-k="qty" data-live="1" style="width:68px;text-align:right" aria-label="Количество">`}</td>
           <td class="n"><input type="text" data-money inputmode="decimal" autocomplete="off" min="0" value="${esc(l.price??"")}" data-so-i="${i}" data-so-k="price" data-live="1" style="width:104px;text-align:right" aria-label="Цена"></td>
-          <td class="n"><b data-so-line="${i}">${money(num(l.qty)*num(l.price))}</b></td>
+          <td class="n"><b data-so-line="${i}">${soAmount(soLineCents(l))}</b></td>
           <td><button type="button" class="btn sm ghost danger" data-act="soLineDel" data-id="${i}" aria-label="Удалить позицию">${App.ico("x","sm")}</button></td>
         </tr>`;
       }).join("")||'<tr><td colspan="6" class="empty">Выберите товар из выпадающего списка выше или добавьте свою позицию</td></tr>'}
     </tbody></table></div>
-    <div class="total" style="margin-top:10px"><span>Итого по заказу</span><b id="soFormTot">${money(tot)}</b></div>
+    <div class="total" style="margin-top:10px"><span>Итого по заказу</span><b id="soFormTot">${soTotal()}</b></div>
     <div class="acts">
       ${SOF.id?`<button type="button" class="btn" data-act="openSO" data-id="${esc(SOF.id)}">Назад</button>`:`<button type="button" class="btn" data-act="close">Отмена</button>`}
       <button type="button" class="btn pri" data-act="soSave">${SOF.id?"Сохранить изменения":"Оформить заказ и зарезервировать"}</button>
@@ -266,9 +268,9 @@ function drawSOForm(){
     const k=inp.dataset.soK;
     it[k]=k==="price"?inp.value:inp.value===""?null:num(inp.value);
     const cell=document.querySelector(`#modal [data-so-line="${inp.dataset.soI}"]`);
-    if(cell)cell.textContent=money(num(it.qty)*num(it.price));
+    if(cell)cell.textContent=soAmount(soLineCents(it));
     const totEl=$("#soFormTot");
-    if(totEl)totEl.textContent=money(SOF.items.reduce((a,l)=>a+num(l.qty)*num(l.price),0));
+    if(totEl)totEl.textContent=soTotal();
   }));
 }
 ACT.soCustomToggle=()=>{if(!SOF)return;soKeep();SOF.customOpen=!SOF.customOpen;drawSOForm();setTimeout(()=>$("#soCName")?.focus(),0)};
@@ -284,7 +286,7 @@ ACT.soLineDel=idx=>{if(!SOF)return;soKeep();SOF.items.splice(+idx,1);drawSOForm(
 ACT.soSave=(_,btn)=>run(btn,async()=>{
   if(!SOF)return;soKeep();
   if(!SOF.items.length)throw new Error("Добавьте хотя бы один товар в заказ");
-  if(SOF.items.some(i=>!Number.isSafeInteger(i.qty)||i.qty<1||App.valueError(i.price,"req money")))
+  if(SOF.items.some(i=>!Number.isSafeInteger(soLineCents(i))))
     throw new Error("Проверьте целое количество и цену каждой позиции");
   const pt=App.point();
   const savedId=await App.api.rpc("crm_order_save",{p:{

@@ -104,12 +104,19 @@ def check(browser, width):
     check_layout()
     assert action('rcvPost').count()==1
     p.fill('[data-rl="0|qty"]','3')
+    p.fill('[data-rl="0|cost"]','1 00,25')
+    assert 'Строка 1' in p.inner_text('.rcv-ready-box') and p.inner_text('#rcvTt')=='—'
+    assert p.inner_text('[data-lsum="0"]')=='—' and p.inner_text('#rcvDebt')=='—'
     p.fill('[data-rl="0|cost"]','100,25')
     p.fill('[data-rl="0|price"]','150.50')
     assert float(amount('#rcvTt'))==300.75 and float(amount('#rcvRetail'))==451.50
     assert float(amount('#rcvMargin'))==150.75
     assert 'Без цены закупки' not in p.inner_text('.rcv-ready-box')
     p.locator('[data-act=rcvPayMode][data-id=split]').click()
+    p.fill('[data-rp="0|amt"]','1 00')
+    assert p.inner_text('#rcvDebt')=='—' and p.inner_text('#rcvPd')=='—'
+    p.click('[data-act=rcvPayRest]')
+    assert p.input_value('[data-rp="0|amt"]')=='1 00'
     p.fill('[data-rp="0|amt"]','301')
     assert 'превышает' in p.inner_text('.rcv-ready-box')
     p.fill('[data-rp="0|amt"]','100')
@@ -118,6 +125,8 @@ def check(browser, width):
     p.fill('[data-rl="0|qty"]','2')
     assert float(amount('#rcvFullAmount'))==200.5
     p.locator('#receiptDetails summary').click()
+    p.fill('#rcvExtra','1.005')
+    assert 'доставки' in p.inner_text('#rcvCheck') and p.inner_text('#rcvFullAmount')=='—'
     p.fill('#rcvExtra','120')
     assert 'ниже закупки' in p.inner_text('[data-mk="0"]')
     assert '160,25' in p.inner_text('[data-ld="0"]')
@@ -298,9 +307,11 @@ def quick_receipt(browser):
         p.click('.stock-receive[data-id=product]')
         assert p.input_value('.fi-cost')=='105.25'
         p.fill('.fi-cost','1 05,25')
+        assert '₽' not in p.inner_text('#fiPost')
         p.click('#fiPost')
         assert p.inner_text('#fiError') and not p.evaluate('calls.length')
         p.fill('.fi-cost','105,25')
+        assert '105,25' in p.inner_text('#fiPost')
         p.evaluate('App.S.warehouses[0].active=false')
         p.click('#fiPost')
         assert 'склад' in p.inner_text('#fiError') and not p.evaluate('calls.length')
