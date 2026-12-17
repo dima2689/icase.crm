@@ -65,7 +65,7 @@ function reserve(row){
       if(!i.product_id)continue;
       const product=App.byId("products",i.product_id),unit=App.byId("units",i.unit_id);
       const count=(used.get(i.product_id)||0)+i.qty;
-      if(!product||product.archived||(!product.trackSerial&&count>App.num(product.stock?.[wh])))
+      if(!product||product.archived||count>App.stockBalance(product,wh,true).free)
         throw new Error("Недостаточно товара с учётом неотправленных чеков");
       if(product.trackSerial||i.unit_id){
         if(!unit||unit.productId!==i.product_id||unit.whId!==wh||unit.status!=="in_stock"||serials.has(unit.id)||i.qty!==1)
@@ -112,7 +112,7 @@ function acknowledge(row){
 async function refreshStock(){
   const ids=[...stale.keys()];
   if(disconnected()||App.restoredPos||!ids.length)return;
-  const ok=await App.reload(["products","units","cashops","shifts"],{render:false,applied:ids});
+  const ok=await App.reload(["products","units","cashops","shifts","preorders"],{render:false,applied:ids});
   if(!ok)return;
   // Only drop a confirmed reservation after the new device snapshot is durable.
   // A restart in between replays the same idempotent request.
@@ -255,5 +255,5 @@ async function checkout(args,point,shift,total,change,cart){
 }
 App.localPos={start,interrupted,checkout,showCopy,notice,forShift,offline,resume:()=>{unreachable=false;if(pending().length||stale.size)return sync()},
   reconciled:ids=>pending().every(row=>row.error||ids.includes(row.id)),
-  available:()=>ready,reserved:(wh,id)=>quantities.get(sku(wh,id))||0,held:id=>units.has(id)};
+  revision:()=>quantities,available:()=>ready,reserved:(wh,id)=>quantities.get(sku(wh,id))||0,held:id=>units.has(id)};
 })();

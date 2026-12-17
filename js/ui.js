@@ -658,14 +658,16 @@ App.comboPicker = function(inputId,getItems,{onPick,limit=25}={}){
 };
 
 /* ---------- выбор товара (поиск + сканер + начальный список) ---------- */
-App.pickerMatches=(text,wh,inStock=false,accept=null)=>{
-  const qty=p=>wh?App.qtyIn(p,wh):App.retailQty(p);
-  return App.searchProducts(text,{wh,inStock,limit:12,accept}).map((p,i)=>[p,i])
+App.pickerMatches=(text,wh,inStock=false,accept=null,free=false)=>{
+  const qty=p=>free?App.freeQty(p,wh):wh?App.qtyIn(p,wh):App.retailQty(p);
+  return App.searchProducts(text,{wh,inStock,limit:12,accept,free}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
 App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
+  const free=inputId==='posQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
+  const quantity=(p,id)=>free?App.freeQty(p,id):id?App.qtyIn(p,id):App.retailQty(p);
   const accept=partsOnly?p=>App.servicePart(p,warehouseId())&&(!filterProduct||filterProduct(p)):filterProduct||App.retailProduct;
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
@@ -686,7 +688,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
     if(!s){
       if(allowEmpty&&showInitial&&!lookup){
         const whv=typeof wh==="function"?wh():wh;
-        const hereOf=p=>whv?App.qtyIn(p,whv):App.retailQty(p);
+        const hereOf=p=>quantity(p,whv);
         const init=S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||hereOf(p)>0))
           .sort((a,b)=>(hereOf(b)>0)-(hereOf(a)>0)||App.coll(a.name,b.name)).slice(0,12);
         if(init.length){paint(init,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);return}
@@ -716,8 +718,8 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
       return;
     }
     const whv=typeof wh==="function"?wh():wh;
-    const hereOf=p=>whv?App.qtyIn(p,whv):App.retailQty(p);
-    const list=App.pickerMatches(s,whv,inStock,accept);
+    const hereOf=p=>quantity(p,whv);
+    const list=App.pickerMatches(s,whv,inStock,accept,free);
     paint(list,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
   };
   q.addEventListener("input",()=>draw(false));
@@ -876,7 +878,7 @@ function gsearch(){
   S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
   const service=App.ws==="service",wh=App.serviceWh();
   if(!service&&q.length>=4)S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&x.toLowerCase().includes(q))).slice(0,6).forEach(u=>{const p=App.byId("products",u.productId)||{};out.push(`<button data-act="unitHist" data-id="${esc(u.id)}"><b>${esc(App.unitCode(u))}</b> <small>${esc(p.name||"")} · ${esc((App.UNIT_ST[u.status]||[u.status])[0])}</small></button>`)});
-  App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.retailQty(p)} шт · ${money(p.price)}</small></button>`));
+  App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.freeQty(p)} шт · ${money(p.price)}</small></button>`));
   S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
   (S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});
   (S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});

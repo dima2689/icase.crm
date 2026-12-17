@@ -141,7 +141,7 @@ ACT.pzDepQ=v=>{const e=$("#pzDep");if(!e)return;const pr=Math.max(0,num(App.val(
   e.value=next>0?String(next):"0";PZ.deposit=e.value;e.classList.remove("err");e.dispatchEvent(new Event("input",{bubbles:true}))};
 // Save the previous fields before changing the selection, never over the new price.
 function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.products.find(p=>!p.archived&&p.name===name&&p.condition==="Новый"):PZ.mode==="search"?App.byId("products",PZ.productId):null;
-  const stock=ex?(ex.trackSerial?S.units.filter(u=>u.productId===ex.id&&u.status==="in_stock").length:App.retailQty(ex)):0;
+  const stock=App.freeQty(ex);
   if(ex&&!PZ.price&&num(ex.price))PZ.price=String(num(ex.price));
   const chips=(kind,vals,cur)=>vals.map(v=>`<button type="button" class="chip ${cur===v?"on":""}" data-act="pzSet" data-id="${esc(kind+"|"+v)}">${esc(v)}</button>`).join("");
   const html=App.head("Новый предзаказ")+`<div class="form">
@@ -333,11 +333,6 @@ ACT.pzMove=id=>{const o=App.byId("preorders",id),ws=pzWhs(o),pt=App.byId("points
     <div class="form">${App.fld("pmW","На склад",App.sel("pmW",ws.map(w=>[w.id,w.name]),def),"full")}</div>
     <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzMoveGo" data-id="${esc(id)}">Переместить</button></div>`)};
 ACT.pzMoveGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("preorder_move",{p_id:id,p_wh:App.val("pmW")});await App.reload(RL.concat(["stock","movements"]));App.toast("Перемещено");ACT.pzOpen(id)});
-
-/* ---------- закупка: ждущие предзаказы — первоочередной спрос ---------- */
-const dr=App.demandRows;if(dr)App.demandRows=function(){const rows=dr.apply(this,arguments),by=new Map(rows.map(x=>[x.p.id,x]));
-  S.preorders.filter(o=>o.status==="waiting").forEach(o=>{let x=by.get(o.productId);if(!x){const p=App.byId("products",o.productId);if(!p)return;x={p,wait:0,lost:0};by.set(p.id,x);rows.push(x)}x.wait+=1;x.pre=(x.pre||0)+1});
-  return rows};
 
 /* ---------- задачи: просроченные предзаказы; переход из задачи в предзаказ ---------- */
 let pzTaskAt=0;

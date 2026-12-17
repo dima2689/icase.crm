@@ -1,0 +1,149 @@
+begin;
+insert into auth.users(id) values ('bad55000-0000-4000-8000-000000000001'),('bad55000-0000-4000-8000-000000000002');
+insert into points(id,name) values ('bad55000-0000-4000-8000-000000000010','QA retail'),('bad55000-0000-4000-8000-000000000011','QA other');
+insert into staff(id,full_name,role,point_id) values
+  ('bad55000-0000-4000-8000-000000000001','QA admin','owner',null),
+  ('bad55000-0000-4000-8000-000000000002','QA seller','seller','bad55000-0000-4000-8000-000000000010');
+insert into warehouses(id,name,point_id) values
+  ('bad55000-0000-4000-8000-000000000020','QA cash','bad55000-0000-4000-8000-000000000010'),
+  ('bad55000-0000-4000-8000-000000000021','QA web',null);
+update points set cash_wh='bad55000-0000-4000-8000-000000000020' where id='bad55000-0000-4000-8000-000000000010';
+update settings set site_reserve_wh='bad55000-0000-4000-8000-000000000021' where id=1;
+insert into shifts(point_id,num,open_cash) values ('bad55000-0000-4000-8000-000000000010','QA reserve',0);
+insert into products(id,name,price) values ('bad55000-0000-4000-8000-000000000030','QAhold',100);
+insert into customers(id,name) values ('bad55000-0000-4000-8000-000000000040','QA hold');
+insert into stock_movements(product_id,warehouse_id,type,qty,ref) values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000021','in',4,'QA web');
+set local role authenticated;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
+select preorder_create('{"product_id":"bad55000-0000-4000-8000-000000000030","point_id":"bad55000-0000-4000-8000-000000000011","customer_id":"bad55000-0000-4000-8000-000000000040","price":100}');
+do $$begin assert (select status='waiting' from preorders where product_id='bad55000-0000-4000-8000-000000000030'); end$$;
+reset role;
+insert into stock_movements(product_id,warehouse_id,type,qty,ref) values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000020','in',1,'QA incoming');
+set local role authenticated;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000002';
+do $$
+declare pid uuid:='bad55000-0000-4000-8000-000000000030'; wh uuid:='bad55000-0000-4000-8000-000000000020';
+begin
+  assert not exists(select from preorders where product_id=pid);
+  assert (select qty=1 from retail_holds() where product_id=pid);
+  assert (pos_opening_search('QAhold','bad55000-0000-4000-8000-000000000010')->0->>'qty')='0';
+  begin
+    perform create_sale(wh,null,jsonb_build_array(jsonb_build_object('product_id',pid,'price',100,'qty',1)),'[{"method":"cash","amount":100}]');
+    set constraints check_retail_holds immediate;
+    raise exception 'sold reserved stock';
+  exception when check_violation then
+    if sqlerrm not like '%в резерве по предзаказу%' then raise; end if;
+  end;
+  assert (select qty=1 from stock where product_id=pid and warehouse_id=wh);
+  insert into audit_log(staff_id,action,ref,details) values(auth.uid(),'Касса: очищен неоплаченный чек','QA cash','100 ₽');
+end $$;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
+do $$
+declare o preorders; sale uuid;
+begin
+  assert exists(select from audit_log where action='Касса: очищен неоплаченный чек' and ref='QA cash');
+  select * into strict o from preorders where product_id='bad55000-0000-4000-8000-000000000030';
+  assert o.status='arrived';
+  sale:=preorder_sell(o.id,'[{"method":"cash","amount":100}]');
+  set constraints check_retail_holds immediate;
+  assert (select status='done' and sale_id=sale from preorders where id=o.id);
+  assert (select qty=4 from stock where product_id=o.product_id and warehouse_id='bad55000-0000-4000-8000-000000000021');
+end $$;
+reset role;
+insert into products(id,name,price,track_serial) values ('bad55000-0000-4000-8000-000000000031','QAserial',100,true);
+insert into suppliers(id,name) values ('bad55000-0000-4000-8000-000000000050','QA supplier');
+insert into site_orders(id,num,status,items) values ('bad55000-0000-4000-8000-000000000060','QA web','confirmed',
+  '[{"product_id":"bad55000-0000-4000-8000-000000000030","qty":1,"price":100,"from":[{"wh":"bad55000-0000-4000-8000-000000000020","qty":1}]}]');
+set local role authenticated;
+do $$
+declare wh uuid:='bad55000-0000-4000-8000-000000000020'; web uuid:='bad55000-0000-4000-8000-000000000021';
+  pid uuid:='bad55000-0000-4000-8000-000000000030'; sn uuid:='bad55000-0000-4000-8000-000000000031';
+  args jsonb; a uuid; b uuid; first_order jsonb; second_order jsonb;
+begin
+  begin
+    perform create_sale(web,null,jsonb_build_array(jsonb_build_object('product_id',pid,'price',100,'qty',1)),
+      '[{"method":"card","amount":100}]',0,null,0,null,'site');
+    raise exception 'Direct sale from web reserve';
+  exception when check_violation then
+    if sqlerrm not like '%склад магазина%' then raise; end if;
+  end;
+  perform site_order_complete('bad55000-0000-4000-8000-000000000060','[{"method":"card","amount":100}]');
+  assert (select qty=3 from stock where product_id=pid and warehouse_id=web);
+  args:=jsonb_build_object('point_id','bad55000-0000-4000-8000-000000000010','customer_id','bad55000-0000-4000-8000-000000000040','product_id',sn,'price',100);
+  a:=preorder_create(args);
+  perform save_stock_document(null,jsonb_build_object('type','in','wh_to',wh,'request_id',gen_random_uuid()),
+    jsonb_build_array(jsonb_build_object('product_id',sn,'qty',1,'cost',50,'new_units',jsonb_build_array(jsonb_build_object('serial_no','QAHOLD1234')))),true);
+  b:=preorder_create(args);
+  assert (select status='arrived' from preorders where id=a);
+  assert (select status='waiting' from preorders where id=b);
+  perform preorder_cancel(a,0,'cash','QA');
+  assert (select status='arrived' from preorders where id=b);
+  perform preorder_sell(b,'[{"method":"cash","amount":100}]');
+  assert (select status='sold' from units where serial_no='QAHOLD1234');
+  first_order:=jsonb_build_object('p_head',jsonb_build_object('request_id',a,'supplier_id','bad55000-0000-4000-8000-000000000050','wh_id',wh,'status','draft'),
+    'p_lines',jsonb_build_array(jsonb_build_object('product_id',pid,'qty',2,'cost',12.55)));
+  second_order:=jsonb_set(first_order,'{p_head,request_id}',to_jsonb(b));
+  begin
+    perform save_purchase_drafts(jsonb_build_array(first_order,jsonb_set(second_order,'{p_lines,0,qty}','0')));
+    raise exception 'Invalid draft accepted';
+  exception when check_violation then null; end;
+  assert not exists(select from purchase_orders where id in (a,b));
+  assert save_purchase_drafts(jsonb_build_array(first_order,second_order))=array[a,b];
+  begin
+    perform save_purchase_drafts(jsonb_build_array(first_order,second_order));
+    raise exception 'Duplicate drafts accepted';
+  exception when unique_violation then null; end;
+  assert (select count(*)=2 and sum(qty*cost)=50.20 from purchase_order_lines where po_id in (a,b));
+end $$;
+-- A cashier receiving a SKU wanted by both points must not read or write
+-- another point's order. The receipt should satisfy the local queue.
+reset role;
+insert into customers(id,name,point_id) values ('bad55000-0000-4000-8000-000000000041','QA local','bad55000-0000-4000-8000-000000000010');
+set local role authenticated;
+select preorder_create('{"product_id":"bad55000-0000-4000-8000-000000000030","point_id":"bad55000-0000-4000-8000-000000000011","customer_id":"bad55000-0000-4000-8000-000000000040","price":100}');
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000002';
+do $$
+declare pid uuid:='bad55000-0000-4000-8000-000000000030'; wh uuid:='bad55000-0000-4000-8000-000000000020'; local_id uuid;
+begin
+  local_id:=preorder_create(jsonb_build_object('product_id',pid,'point_id',my_point(),'customer_id','bad55000-0000-4000-8000-000000000041','price',100));
+  perform save_stock_document(null,jsonb_build_object('type','in','wh_to',wh,'request_id',gen_random_uuid(),'note','Быстрая приёмка'),
+    jsonb_build_array(jsonb_build_object('product_id',pid,'qty',1,'new_units','[]'::jsonb)),true);
+  assert (select status='arrived' from preorders where id=local_id);
+  assert not exists(select from preorders where point_id<>my_point());
+  assert (select qty=1 from retail_holds() where product_id=pid);
+  declare next_id uuid;
+  begin
+    next_id:=preorder_create(jsonb_build_object('product_id',pid,'point_id',my_point(),'customer_id','bad55000-0000-4000-8000-000000000041','price',100));
+    assert (select status='waiting' from preorders where id=next_id);
+    perform preorder_cancel(local_id,0,'cash','QA');
+    assert (select status='arrived' from preorders where id=next_id);
+    local_id:=next_id;
+  end;
+  perform preorder_cancel(local_id,0,'cash','QA');
+  assert not exists(select from retail_holds() where product_id=pid);
+end $$;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
+do $$begin assert exists(select from preorders where status='waiting' and point_id='bad55000-0000-4000-8000-000000000011'); end$$;
+set constraints check_retail_holds deferred;
+do $$
+declare pid uuid:='bad55000-0000-4000-8000-000000000030'; wh uuid:='bad55000-0000-4000-8000-000000000020';
+  web uuid:='bad55000-0000-4000-8000-000000000021'; spare uuid;
+  lines jsonb:=jsonb_build_array(jsonb_build_object('product_id',pid,'qty',1));
+begin
+  insert into warehouses(name,kind) values ('QA retail spare','Склад') returning id into spare;
+  perform save_stock_document(null,jsonb_build_object('type','transfer','wh_from',wh,'wh_to',spare),lines,true);
+  set constraints check_retail_holds immediate;
+  assert (select qty=1 from stock where product_id=pid and warehouse_id=spare);
+  assert (select qty=1 from retail_holds() where product_id=pid);
+  set constraints check_retail_holds deferred;
+  begin
+    perform save_stock_document(null,jsonb_build_object('type','transfer','wh_from',spare,'wh_to',web),lines,true);
+    set constraints check_retail_holds immediate;
+    raise exception 'Moved a preorder to site stock';
+  exception when check_violation then
+    if sqlerrm not like '%в резерве по предзаказу%' then raise; end if;
+  end;
+  assert (select qty=1 from stock where product_id=pid and warehouse_id=spare);
+  assert (select qty=3 from stock where product_id=pid and warehouse_id=web);
+end $$;
+rollback;

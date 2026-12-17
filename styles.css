@@ -5950,3 +5950,46 @@ input[data-money]{font-variant-numeric:tabular-nums}
 #fiError{color:#ac2525}
 #modal:has(#fastIn)>.acts{display:flex;margin-top:10px}
 #modal #fiPost{flex:1;font-size:15px;overflow-wrap:anywhere}
+
+/* Availability and replenishment */
+#view .stock-balance-btn{background:none;border:0;padding:0;min-width:44px;min-height:32px;cursor:pointer;border-radius:8px}
+.stock-detail,.buy-list,.potbl{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stock-detail dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:12px 8px;background:var(--surface-2);border-radius:10px;padding:12px;margin:12px 0}
+.stock-detail dt,.balance-line small,.buy-list small,.buy-list p{display:block;color:var(--muted);font-size:13px;line-height:1.5}
+.stock-detail dd{margin:4px 0 0;font-size:21px;font-weight:650}
+.stock-detail>p{font-size:13px;line-height:1.45;margin:8px 0;color:var(--muted)}
+.stock-detail .acts{margin-top:12px}
+.buy-list .buy-method summary{margin-top:8px;color:var(--pri);border:0;font-size:14px}
+.buy-list>strong{display:block;margin:4px 0 8px}
+.stock-detail dl div:nth-child(3),.buy-list summary b{color:var(--pri)}
+.stock-detail h3{margin:18px 0 6px;font-size:15px}
+.stock-detail .balance-line,.buy-list summary{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:10px 0;background:none;color:inherit;text-align:left;border:0;border-bottom:1px solid var(--line);font:inherit}
+.balance-line b,.buy-list summary b{flex:none;white-space:nowrap}
+.stock-detail button.balance-line,.buy-list summary{cursor:pointer}
+.stock-detail button.balance-line b{color:var(--pri)}
+.buy-list summary::-webkit-details-marker{display:none}
+.buy-list summary b::after{content:' ▾'}
+.buy-list details[open] summary b::after{content:' ▴'}
+.buy-list details[open] summary{border:0}
+.buy-list details p{margin:0 0 10px;padding:10px 12px;background:var(--surface-2);border-radius:8px}
+.buy-list .buy-budget{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:14px;font-size:16px}
+@media(hover:hover){.stock-detail button.balance-line:hover,.buy-list summary:hover,#view .stock-balance-btn:hover{background:var(--pri-soft)}}
+:is(.stock-balance-btn,.stock-detail button,.buy-list summary):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#modal .potbl .poq{width:100%;min-width:76px;text-align:right;font-variant-numeric:tabular-nums}
+#modal .potbl [data-k=cost]{min-width:130px}
+@media(max-width:960px),(pointer:coarse){#view .stock-balance-btn{min-height:44px}}
+@media(max-width:760px){
+  #modal .potbl,#modal .potbl tbody{display:block;min-width:0;width:100%}
+  #modal .potbl thead{display:none}
+  #modal .potbl .po-item{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px 12px;position:relative;padding:12px 0;border-bottom:1px solid var(--line)}
+  #modal .potbl .po-item td{padding:0;min-width:0;white-space:normal;border:0;text-align:left}
+  #modal .potbl .po-item td:first-child{grid-column:1/-1;font-weight:600;padding-right:48px}
+  #modal .potbl .po-item td:last-child{position:absolute;right:0;top:4px}
+  #modal .potbl .po-item td:last-child button{min-width:44px;min-height:44px}
+  #modal .potbl td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
+  #modal .potbl .po-item td:nth-child(2),#modal .potbl .po-item td[data-po-line]{grid-column:1/-1;display:flex;gap:6px;justify-content:space-between}
+  #modal .potbl .po-item td:nth-child(2){padding-right:48px}
+  #modal .potbl .po-item .poq{min-width:0;font-size:16px;min-height:44px}
+}
+@media(min-width:380px){.stock-detail dl{grid-template-columns:repeat(4,minmax(0,1fr))}.stock-detail dl:has(>div:last-child:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:379px){.stock-detail dl{grid-template-columns:1fr 1fr}}

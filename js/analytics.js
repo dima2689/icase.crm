@@ -168,13 +168,13 @@ VIEWS.analytics={
     const bounds=range(u.anPer),error=hasPeriod(t)?App.periodError(...bounds):"";
     const invalid=error?' aria-invalid="true" aria-describedby="anPeriodError"':"";
     const per=hasPeriod(t)?App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"'):"";
-    const pt=pts.length>1&&t!=="stock"?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
+    const pt=pts.length>1?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
     const TB=[...TABS,...(App.AN_TABS||[]).map(x=>[x[0],x[1]])];
     const qPers=[["7","7 дн."],["30","30 дн."],["month","Этот месяц"],["prev","Прошлый месяц"],["90","90 дн."]];
     const controls=`<div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
       ${per||pt?`<div class="anbar">${per}${per?`<div class="chips an-qper">${qPers.map(([k,l])=>`<button type="button" class="chip ${u.anPer===k?"on":""}" data-act="anPerSet" data-id="${k}">${l}</button>`).join("")}</div>`:""}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
     if(error)return controls;
-    return controls+`<div class="an" data-nodirty>${S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
+    return controls+`<div class="an" data-nodirty>${t==='stock'||S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
   }
 };
 ACT.anTab=k=>{App.ui.anTab=k;App.render()};
@@ -226,7 +226,7 @@ function insights(c,p,f,t){
   const w=Array(7).fill(0),wc=Array(7).fill(0);for(let d=new Date(f);d<t;d=new Date(+d+DAY))wc[wd(d)]++;c.L.forEach(l=>w[wd(l.t)]+=l.rev);
   const avgW=w.map((v,i)=>wc[i]?v/wc[i]:0),best=avgW.indexOf(Math.max(...avgW)),worst=avgW.indexOf(Math.min(...avgW.map((v,i)=>wc[i]?v:Infinity)));
   if(c.checks>=10&&avgW[worst]>0)out.push(["info",`Лучший день — <b>${WD[best].toLowerCase()}</b> (в среднем ${money(avgW[best])}), слабее всего — ${WD[worst].toLowerCase()} (${money(avgW[worst])}).`]);
-  const pr=prodStats(90,App.ui.anPoint);const soon=pr.filter(r=>r.rate>0&&r.cover<10&&r.stock>=0&&!r.p.archived).length,ddays=num(App.settings().deadDays||60),dead=pr.filter(r=>r.stock>0&&r.idle>=ddays);
+  const pr=prodStats(90,App.ui.anPoint);const soon=pr.filter(r=>r.need>0&&r.cover<10).length,ddays=num(App.settings().deadDays||60),dead=pr.filter(r=>r.stock>0&&r.idle>=ddays);
   if(soon)out.push(["warn",`<b>${soon}</b> ${plural(soon,"товар закончится","товара закончатся","товаров закончатся")} в ближайшие 10 дней при текущих продажах — см. «Товары», колонка «Хватит на».`]);
   if(dead.length&&cost)out.push(["warn",`В товарах без продаж ${App.settings().deadDays||60}+ дней заморожено <b>${money(dead.reduce((a,r)=>a+r.stock*r.costU,0))}</b> (${dead.length} поз.).`]);
   const fb=firstBuy(),rep=c.sales.filter(s=>s.customerId&&fb[s.customerId]<f),repRev=rep.reduce((a,s)=>a+saleVal(s),0),tot=c.sales.reduce((a,s)=>a+saleVal(s),0);
@@ -296,15 +296,20 @@ document.addEventListener("input",e=>{const t=e.target;
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="anPlanI"&&App.validateField(t,"money")){App.ui.anPlan=num(t.value);LS("icase_plan",App.ui.anPlan);App.render()}});
 
 /* --- товары: спрос, ABC/XYZ, запас, что заказать --- */
+const supplyReady=()=>App.incomingReady()&&['products','units','warehouses','points','sales','returns','settings','preorders','waitlist','lostdemand','sprices','suppliers'].every(key=>App.dataReady?.(key)!==false);
 let psCache={k:null,v:null};
 function prodStats(days,pt){
-  const k=[...dataRefs(),S.units,S.warehouses,S.points,days,pt||""];if(sameRefs(psCache.k,k))return psCache.v;
+  const ready=supplyReady();
+  const k=[...dataRefs(),S.units,S.warehouses,S.points,S.settings,S.preorders,S.porders,S.waitlist,S.lostdemand,App.localPos?.revision?.(),ready,days,pt||'',dk(Date.now())];
+  if(sameRefs(psCache.k,k))return psCache.v;
+  const inbound=App.incomingStock(pt),drafts=App.incomingStock(pt,true);
+  const demand=new Map((App.demandRows?.(30,pt)||[]).map(x=>[x.p.id,x]));
   const to=new Date(+d0(Date.now())+DAY),from=new Date(+to-days*DAY);
   const per={},last={};
   for(const l of allLines()){if(!l.pid||(pt&&l.point!==pt))continue;
     if(!l.ret&&(!last[l.pid]||l.t>last[l.pid]))last[l.pid]=l.t;
     if(l.t>=from&&l.t<to)(per[l.pid]||(per[l.pid]=[])).push(l)}
-  const ptWh=pt?App.whs(true).filter(w=>w.pointId===pt&&!App.isServiceWarehouse(w.id)).map(w=>w.id):null;
+  const ptWh=pt?App.retailWhs().filter(w=>w.pointId===pt).map(w=>w.id):null;
   const rows=S.products.filter(p=>App.retailProduct(p)||per[p.id]).map(p=>{
     const L=per[p.id]||[],born=p.createdAt?new Date(p.createdAt):from,start=new Date(Math.max(+from,+born)),eff=Math.max(7,Math.min(days,(to-start)/DAY));
     const qty=L.reduce((a,l)=>a+l.qty,0),rev=L.reduce((a,l)=>a+l.rev,0),cost=L.reduce((a,l)=>a+l.cost,0);
@@ -315,15 +320,25 @@ function prodStats(days,pt){
     const wk=Math.max(1,Math.floor(eff/7)),w=Array(wk).fill(0);L.forEach(l=>{const i=Math.floor((to-l.t)/DAY/7);if(i<wk)w[i]+=l.qty});
     const mean=w.reduce((s,v)=>s+v,0)/wk,sd=Math.sqrt(w.reduce((s,v)=>s+(v-mean)*(v-mean),0)/wk),cv=mean>0?sd/mean:9;
     const rate=Math.max(0,qty)/eff,r2=rate*tf;
-    const stock=ptWh?ptWh.reduce((s,id)=>s+App.qtyIn(p,id),0):App.retailQty(p);
-    const cover=r2>0?Math.max(0,stock)/r2:Infinity,need=r2>0?Math.max(0,Math.ceil(r2*37-Math.max(0,stock))):0;
-    const ref=last[p.id]||(p.createdAt?new Date(p.createdAt):null),idle=ref?Math.max(0,Math.round((Date.now()-ref)/DAY)):0;
-    return{p,qty,rev,cost,profit:rev-cost,margin:rev>0?(rev-cost)/rev:0,rate,trend:tr,stock,cover,f30:Math.round(r2*30),need,
+    const balance=App.stockBalance(p),local=ptWh?.map(id=>App.stockBalance(p,id));
+    const physical=local?local.reduce((s,b)=>s+b.total,0):balance.total;
+    const stock=local?Math.min(balance.free,local.reduce((s,b)=>s+b.free,0)):balance.free;
+    const cover=r2>0?stock/r2:Infinity,incoming=inbound.get(p.id)?.qty||0,draft=drafts.get(p.id)?.qty||0;
+    const {wait=0,lost=0,pre=0}=demand.get(p.id)||{};
+    const minimum=Math.max(0,Math.ceil(num(p.minQty))),forecast=cover<14?Math.ceil(r2*37):0;
+    // Use the strongest signal, not the sum of overlapping forecasts. Deduct supply once.
+    const target=Math.max(minimum,forecast,pre+wait+Math.ceil(lost/2));
+    const shortage=ready&&App.retailProduct(p)&&!App.isServiceItem?.(p)?Math.max(0,target-stock-incoming):0;
+    const need=Math.max(0,shortage-draft);
+    const ref=last[p.id]||(p.createdAt?new Date(p.createdAt):null),idle=ref?Math.max(0,App.days(ref)):0;
+    return{p,qty,rev,cost,profit:rev-cost,margin:rev>0?(rev-cost)/rev:0,rate,trend:tr,stock,physical,cover,f30:Math.round(r2*30),need,shortage,target,forecast,minimum,wait,lost,pre,incoming,draft,
       xyz:qty<=0?"—":wk<4?"—":cv<.5?"X":cv<1?"Y":"Z",idle,last:last[p.id]||null,costU:num(p.cost),cat:catOf(p)}});
   const abc=(key,field)=>{const s=rows.filter(r=>r[field]>0).sort((a,b)=>b[field]-a[field]),tot=s.reduce((a,r)=>a+r[field],0);let c=0;s.forEach(r=>{c+=r[field];r[key]=c/tot<=.8||c===r[field]?"A":c/tot<=.95?"B":"C"});rows.forEach(r=>{if(!r[key])r[key]="—"})};
   abc("abc","rev");abc("abcP","profit");
   const dd=num(App.settings().deadDays||60);rows.forEach(r=>{
-    r.tip=r.rate>0&&r.cover<14?["bad",r.stock<=0?"Нет в наличии — заказать "+r.need+" шт":`Закончится через ${Math.max(0,Math.round(r.cover))} дн. — заказать ${r.need} шт`]
+    r.tip=r.need>0?['bad',`Заказать ${r.need} шт. · свободно ${r.stock} · в пути ${r.incoming}`]
+      :r.shortage?['warn','Уже в черновиках: '+r.draft+' шт.']
+      :r.incoming&&r.cover<14?['info','В пути: '+r.incoming+' шт.']
       :r.stock>0&&r.idle>=dd?["warn",`Не продаётся ${r.idle} дн. — снизить цену или распродать`]
       :r.rate>0&&r.cover>120?["warn","Запас больше чем на 4 месяца — не заказывать"]
       :r.abc==="A"&&r.margin>.3?["good","Лидер с хорошей маржой — держать в наличии"]
@@ -461,11 +476,11 @@ function team(){
 
 /* --- склад --- */
 function stock(){
-  const rows=prodStats(90),cost=App.can("cost"),dd=num(App.settings().deadDays||60);
-  const inSt=rows.filter(r=>r.stock>0),val=inSt.reduce((a,r)=>a+r.stock*r.costU,0),retail=inSt.reduce((a,r)=>a+r.stock*num(r.p.price),0);
+  const pt=App.ui.anPoint,rows=prodStats(90,pt),cost=App.can("cost"),dd=num(App.settings().deadDays||60);
+  const inSt=rows.filter(r=>r.stock>0),val=rows.reduce((a,r)=>a+r.physical*App.kopeks(r.costU),0)/100,retail=rows.reduce((a,r)=>a+r.physical*App.kopeks(r.p.price),0)/100;
   const cogsDay=rows.reduce((a,r)=>a+r.cost,0)/90,turn=cogsDay>0?val/cogsDay:Infinity;
-  const dead=inSt.filter(r=>r.idle>=dd).sort((a,b)=>b.stock*b.costU-a.stock*a.costU),soon=rows.filter(r=>r.rate>0&&r.cover<14).sort((a,b)=>a.cover-b.cover),over=inSt.filter(r=>r.rate>0&&r.cover>120);
-  const units=S.units.filter(u=>u.status==="in_stock"),age=u=>Math.round((Date.now()-new Date(u.createdAt||Date.now()))/DAY);
+  const dead=inSt.filter(r=>r.idle>=dd).sort((a,b)=>b.stock*b.costU-a.stock*a.costU),soon=buyRows(),over=inSt.filter(r=>r.rate>0&&r.cover>120);
+  const units=S.units.filter(u=>u.status==='in_stock'&&App.saleWh(u.whId)&&!App.localPos?.held(u.id)&&(!pt||App.byId('warehouses',u.whId)?.pointId===pt)),age=u=>Math.round((Date.now()-new Date(u.createdAt||Date.now()))/DAY);
   const ub=[["до 15 дней",0,15],["15–30 дней",15,30],["30–60 дней",30,60],["60–90 дней",60,90],["больше 90 дней",90,1e9]].map(([l,a,b])=>{const us=units.filter(u=>age(u)>=a&&age(u)<b);return [l,us.reduce((s,u)=>s+num(u.cost),0),us.length+" шт"]});
   const list=(arr,fn)=>arr.length?`<div class="flist">${arr.slice(0,12).map(r=>`<button class="frow nofic" data-act="openProduct" data-id="${esc(r.p.id)}"><span class="cnm"><b>${esc(r.p.name)}</b><small>${fn(r)}</small></span><span class="csum">${r.stock} шт</span></button>`).join("")}</div>`:'<div class="empty sm">Нет</div>';
   return `<div class="tiles t4">
@@ -473,7 +488,7 @@ function stock(){
       <div class="tile"><span>Оборачиваемость</span><b>${isFinite(turn)?Math.round(turn)+" дн.":"—"}</b><small>за сколько дней продаётся весь склад</small></div>
       <div class="tile"><span>Не продаётся ${dd}+ дней</span><b class="${dead.length?"badc":""}">${dead.length} поз.</b><small>${cost?"заморожено "+money(dead.reduce((a,r)=>a+r.stock*r.costU,0)):""}</small></div></div>
     <div class="fgrid">
-      <section class="card"><div class="card-h"><h2>Скоро закончатся</h2><button class="btn sm" data-act="anBuy">Список к заказу</button></div>${list(soon,r=>`${r.stock<=0?"нет в наличии":"хватит на "+Math.round(r.cover)+" дн."} · продаётся ${(r.rate*7).toFixed(1).replace(".",",")} в неделю · заказать ${r.need} шт`)}</section>
+      <section class="card"><div class="card-h"><h2>К закупке</h2>${supplyReady()?'<button class="btn sm" data-act="anBuy">Список к заказу</button>':''}</div>${supplyReady()?list(soon,r=>`Свободно ${r.stock} · в пути ${r.incoming} · заказать ${r.need} шт.`):'<p class="muted">Для расчёта нужны данные продаж, резервов и поставок.</p>'}</section>
       <section class="card"><div class="card-h"><h2>Залежались</h2></div>${list(dead,r=>`без продаж ${r.idle} дн.${cost?" · заморожено "+money(r.stock*r.costU):""}`)}</section>
     </div>
     <div class="fgrid">
@@ -481,11 +496,43 @@ function stock(){
       <section class="card"><div class="card-h"><h2>Возраст устройств на складе</h2><span class="muted">по IMEI / S/N</span></div>${hbars(ub,cost?money:v=>"")}</section>
     </div>`;
 }
-ACT.anBuy=()=>{const rows=prodStats(90).filter(r=>r.rate>0&&r.cover<14).sort((a,b)=>a.cover-b.cover);
-  App.openModal(App.head("Что заказать")+`<div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Остаток</th><th class="n">В неделю</th><th class="n">Заказать</th><th>Лучшая цена поставщика</th></tr></thead><tbody>
-    ${rows.map(r=>{const o=(App.offersFor?App.offersFor(r.p):[]).filter(x=>x.price>0)[0];return `<tr><td>${esc(r.p.name)}</td><td class="n">${r.stock}</td><td class="n">${(r.rate*7).toFixed(1).replace(".",",")}</td><td class="n"><b>${r.need}</b></td><td>${o?money(o.price)+" · "+esc((App.byId("suppliers",o.supplierId)||{}).name||""):"—"}</td></tr>`}).join("")}</tbody></table></div>
-    <p class="muted">Количество — чтобы хватило на 30 дней плюс неделя на поставку.</p>
-    <div class="acts"><button class="btn" data-act="anBuyCsv">Скачать</button>${App.poFromNeeds&&App.can("stock")&&rows.length?'<button class="btn pri" data-act="anBuyPo">Создать заказы поставщикам</button>':""}</div>`,{wide:true})};
-ACT.anBuyPo=(_,btn)=>{btn.disabled=true;App.poFromNeeds(prodStats(90).filter(r=>r.rate>0&&r.cover<14)).catch(e=>{btn.disabled=false;App.toast(e.message)})};
-ACT.anBuyCsv=async()=>{if(!await App.authorizeExport())return;const rows=prodStats(90).filter(r=>r.rate>0&&r.cover<14);App.download("icase-zakaz.csv",App.toCSV([["Товар","Артикул","Остаток","Продаётся в неделю","Заказать"],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.need])]))};
+function buyRows(){return prodStats(90,App.ui.anPoint).filter(r=>r.need>0).sort((a,b)=>a.cover-b.cover||b.need-a.need)}
+let plan,buying=false;
+function orderPlan(){
+  const rows=buyRows().map(r=>{
+    const offer=App.can('cost')?App.offersFor?.(r.p).find(x=>x.price>0):null;
+    return {...r,offer,cents:App.can('cost')?App.kopeks(offer?.price??r.p.cost):0};
+  });
+  return {point:App.ui.anPoint,rows,key:JSON.stringify(rows.map(r=>[r.p.id,r.need,r.stock,r.target,r.draft,r.incoming,r.offer?.supplierId,r.cents]))};
+}
+ACT.anBuy=()=>{
+  if(!supplyReady())return App.toast('Нет данных для расчёта закупок');
+  plan=orderPlan();const {point,rows}=plan,cost=App.can('cost');
+  const sum=rows.reduce((a,r)=>a+r.need*r.cents,0),missing=rows.filter(r=>!r.cents).length;
+  const planned=prodStats(90,point).filter(r=>r.shortage&&!r.need).length;
+  App.openModal(App.head('Что заказать')+`<section class="buy-list">
+    <strong>${point?esc(App.pointName(point)):'Все точки'} · ${rows.length} поз.</strong>
+    ${rows.map(r=>`<details><summary><span>${esc(r.p.name)}<small>Свободно ${r.stock} · в пути ${r.incoming}${r.draft?' · в черновиках '+r.draft:''}</small>
+      ${cost?`<small>${r.offer?esc(App.byId('suppliers',r.offer.supplierId)?.name||'Прайс'):'Без поставщика'} · ${r.cents?money(r.cents/100)+' за шт.':'цена неизвестна'}</small>`:''}</span><b>${r.need} шт.</b></summary>
+      <p>Минимум ${r.minimum} · прогноз ${r.forecast} · заявки ${r.pre+r.wait+Math.ceil(r.lost/2)}<br>
+      Предзаказы ${r.pre}, лист ожидания ${r.wait}, не купили ${r.lost}.<br>
+      Цель ${r.target} − свободно ${r.stock} − в пути ${r.incoming} − в черновиках ${r.draft} = <b>${r.need} шт.</b></p></details>`).join('')||'<p>Новые заказы не нужны.</p>'}
+    ${planned?`<p>Уже запланировано в черновиках: ${planned} поз.</p>`:''}
+    ${cost&&rows.length?`<div class="buy-budget"><span>По известным ценам</span><b>${money(sum/100)}</b></div>${missing?`<small>Без цены: ${missing} поз.</small>`:''}`:''}
+    ${rows.length?'<details class="buy-method"><summary>Как рассчитана закупка?<b aria-hidden="true"></b></summary><p>Цель равна наибольшему из трёх значений: минимум, прогноз или заявки. Если запаса меньше чем на 14 дней, прогнозируем на 37 дней по продажам за 90 дней. В заявки включаем половину упущенного спроса за 30 дней с округлением вверх.</p></details>':''}
+    </section><div class="acts">${rows.length?'<button class="btn" data-act="anBuyCsv">Скачать CSV</button>':''}${cost&&rows.length?'<button class="btn pri" data-act="anBuyPo">Создать черновики</button>':'<button class="btn" data-act="close">Закрыть</button>'}</div>`,{wide:true});
+};
+ACT.anBuyPo=async(_,btn)=>{
+  if(buying||!plan||!supplyReady()||!App.can('cost'))return;
+  const shown=plan;buying=true;btn.disabled=true;
+  try{
+    if(!await App.reload(['points','warehouses','settings','porders','products','units','preorders','waitlist','lostdemand','sprices','suppliers','sales','returns'],{render:false})||!supplyReady())throw new Error('Не удалось обновить данные закупок');
+    if(!btn.isConnected||shown!==plan)return;
+    const fresh=orderPlan();
+    if(fresh.point!==shown.point||fresh.key!==shown.key){ACT.anBuy();return App.toast('Данные изменились. Проверьте обновлённый расчёт')}
+    await App.poFromNeeds(fresh.rows,fresh.point);
+  }catch(e){App.toast(e.message)}finally{buying=false;btn.disabled=false}
+};
+ACT.anBuyCsv=async()=>{if(!supplyReady()||!await App.authorizeExport())return;
+  const rows=plan?.rows||buyRows();App.download('icase-zakaz.csv',App.toCSV([['Товар','Артикул','Свободно','Продаётся в неделю','Цель','В пути','В черновиках','Заказать'],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.target,r.incoming,r.draft,r.need])]))};
 })();

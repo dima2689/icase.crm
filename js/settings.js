@@ -97,7 +97,7 @@ ACT.pointForm=(id,btn)=>{
   let warehouseFields='<p class="muted full">Для точки будут созданы два склада. Магазин и сервис ведут остатки отдельно.</p>';
   if(id){
     const options=(current,other)=>{
-      const list=App.whs().filter(w=>w.pointId===id&&w.id!==other&&
+      const list=App.whs().filter(w=>w.pointId===id&&w.id!==other&&!App.reserveWh(w.id)&&
         (current!==p.serviceWh||w.id===current||!S.products.some(item=>Object.hasOwn(item.stock||{},w.id)))).map(w=>[w.id,w.name]);
       if(current&&current!==other&&!list.some(([key])=>key===current))list.push([current,"Текущий склад (данные не загружены)"]);
       return [["","Выберите склад"],...list];
@@ -544,12 +544,14 @@ ACT.staffReject=(id,el)=>run(null,async()=>{if(!App.confirm2(el,"Отклони�
 App.ui.logQ="";
 function log(){
   const q=App.ui.logQ.toLowerCase();
-  const list=App.sortDesc(S.log,"at").filter(l=>!q||[l.action,l.ref,l.details,App.nameOf(l.by)].join(" ").toLowerCase().includes(q)).slice(0,300);
+  const list=App.sortDesc(S.log,"at").filter(l=>(!App.ui.logCashier||l.action?.startsWith('Касса: '))&&(!q||[l.action,l.ref,l.details,App.nameOf(l.by)].join(" ").toLowerCase().includes(q))).slice(0,300);
   return `<section class="card"><div class="card-h"><h2>Журнал действий</h2><input id="logQ" type="search" placeholder="Поиск" value="${esc(App.ui.logQ)}" data-filter="logQ" aria-label="Поиск в журнале"></div>
+  <div class="chips"><button type="button" class="chip ${!App.ui.logCashier?'on':''}" data-act="logScope" data-id="any">Все действия</button><button type="button" class="chip ${App.ui.logCashier?'on':''}" data-act="logScope" data-id="cashier">Действия кассира</button></div>
   <div class="tbl-wrap"><table><thead><tr><th>Когда</th><th>Кто</th><th>Действие</th><th>Объект</th><th>Подробности</th></tr></thead><tbody>
   ${list.map(l=>`<tr><td>${App.dtt(l.at)}</td><td>${esc(App.nameOf(l.by))}</td><td>${esc(l.action)}</td><td>${l.entity==="product"&&App.byId("products",l.entityId)?`<button class="linkbtn" data-act="openProduct" data-id="${esc(l.entityId)}">${esc(l.ref)}</button>`:esc(l.ref)}</td><td>${esc(l.details)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Записей нет</td></tr>'}
-  </tbody></table></div><p class="muted">Показаны последние 300 записей.</p></section>`;
+  </tbody></table></div><p class="muted">До 300 совпадений среди последних 500 событий.${App.ui.logCashier?' Изменения неоплаченных чеков при работе онлайн.':''}</p></section>`;
 }
+ACT.logScope=id=>{App.ui.logCashier=id==='cashier';App.render()};
 
 /* ---------- данные ---------- */
 function data(){

@@ -75,7 +75,7 @@ ACT.saveUnit=async(id,btn)=>{
 /* выбор экземпляра (касса, документы) */
 App.chooseUnit=function({productId,wh,exclude=[],title="Выберите экземпляр",onPick}){
   const p=App.byId("products",productId),list=App.unitsOf(productId,{wh}).filter(u=>!exclude.includes(u.id));
-  if(!list.length){const other=App.unitsOf(productId).filter(u=>!exclude.includes(u.id));
+  if(!list.length){const other=App.unitsOf(productId).filter(u=>App.saleWh(u.whId)&&!exclude.includes(u.id));
     return App.toast("Нет экземпляров на складе «"+App.whName(wh)+"»"+(other.length?". Есть: "+[...new Set(other.map(u=>App.whName(u.whId)))].join(", "):""))}
   if(list.length===1)return onPick(list[0]);
   App.chooseUnit.cb=onPick;

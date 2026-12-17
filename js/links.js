@@ -108,7 +108,7 @@ ACT.waitSave=(_,btn)=>run(btn,async()=>{
 ACT.waitOpen=id=>{
   const w=S.waitlist.find(x=>x.id===id);if(!w)return;
   const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null,tel=App.phoneKey(c.phone);
-  const inStock=p?App.retailQty(p):0;
+  const inStock=App.freeQty(p);
   const txt=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: поступил товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
   App.openModal(App.head("Ожидание · "+esc(w.request),wPill(w.status))+`<div class="kv">
     <div><span>Клиент</span><b>${w.customerId?`<a href="#" data-act="openClient" data-id="${esc(w.customerId)}">${esc(c.name||"Клиент")}</a>`:esc(c.name||"—")}${c.phone?" · "+esc(App.fmtPhone?App.fmtPhone(c.phone):c.phone):""}</b></div>
@@ -292,7 +292,7 @@ function taskSourceMeta(t){
   if(rt==="waitlist"){
     const w=t.refId?S.waitlist.find(x=>x.id===t.refId):null;
     const p=w&&w.productId?App.byId("products",w.productId):null;
-    const qty=p?App.retailQty(p):0;
+    const qty=App.freeQty(p);
     const liveInfo=w?[w.request,p?(qty>0?`на складе ${qty} шт.`:"0 шт."):""].filter(Boolean).join(" · "):"";
     return {
       cat:"waitlist",secCol:"orders",section:"waitlist",badge:"Ожидание",cls:"ok",
@@ -1111,7 +1111,7 @@ function waitView(){
     ${list.length?`<div class="wl-list">${list.map(w=>{
       const c=App.cust(w.customerId)||{},p=w.productId?App.byId("products",w.productId):null;
       const tel=App.phoneKey(c.phone);
-      const stockQty=p?App.retailQty(p):0;
+      const stockQty=App.freeQty(p);
       const msg=`Здравствуйте${c.name?", "+c.name:""}! ${App.settings().shopName||"iCase"}: пришёл товар, который вы ждали — ${w.request}${p&&num(p.price)?" · "+money(p.price):""}. Отложим для вас?`;
       return `<article class="wl-card ${w.status==="ready"?"is-ready":""}">
         <div class="wl-body">
@@ -1162,7 +1162,7 @@ function lostView(embedded=false){
   const maxQ=rows.length?Math.max(1,rows[0].q):1;
   const totalQty=S.lostdemand.reduce((a,x)=>a+num(x.qty||1),0);
   const topReason=Object.entries(reasonsAll).sort((a,b)=>b[1]-a[1])[0];
-  const nowInStockCnt=rows.filter(r=>r.productId&&App.retailQty(App.byId("products",r.productId))>0).length;
+  const nowInStockCnt=rows.filter(r=>r.productId&&App.freeQty(App.byId("products",r.productId))>0).length;
 
   const headerKpis=embedded?"":`<div class="tiles tk-kpis">
     <div class="tile"><span>Запросов записано</span><b class="num">${S.lostdemand.length}</b><small>обращений без покупки</small></div>
@@ -1185,7 +1185,7 @@ function lostView(embedded=false){
     ${rows.length?`<div class="tbl-wrap"><table><thead><tr><th>Товар / запрос</th><th class="n">Спрос</th><th class="n">Штук</th><th>Причины</th><th class="n">На складе</th><th>Последний раз</th><th class="n">Действие</th></tr></thead><tbody>
     ${rows.map(r=>{
       const p=r.productId?App.byId("products",r.productId):null;
-      const have=p?App.retailQty(p):null;
+      const have=p?App.freeQty(p):null;
       const barW=Math.max(12,Math.round((r.q/maxQ)*100));
       return `<tr>
         <td><b>${p?`<a href="#" data-act="openProduct" data-id="${esc(p.id)}">${esc(r.name)}</a>`:esc(r.name)}</b></td>
@@ -1269,16 +1269,20 @@ function svc(){const R=per(),cost=App.can("cost");const done=S.repairs.filter(r=
       need.slice(0,30).map(x=>[esc(x.p.name),x.q,x.m.toFixed(1).replace(".",","),x.have,x.need?`<b>${x.need}</b>`:"—"]),"Расход за 3 месяца по ремонтам и подготовке б/у; держим запас на месяц с небольшим (×1,25). Кнопка «Создать заказы» — в «Склад → Список к заказу».")}
 
 /* --- спрос: лист ожидания + «спрашивали, не было» --- */
-App.demandRows=function(days=30){const R=[new Date(Date.now()-days*DAY),new Date(Date.now()+DAY)],m={};
-  S.waitlist.filter(w=>w.status==="open"&&w.productId).forEach(w=>{const x=m[w.productId]=m[w.productId]||{wait:0,lost:0};x.wait+=w.qty});
-  S.lostdemand.filter(l=>l.productId&&inR(l.createdAt,R)).forEach(l=>{const x=m[l.productId]=m[l.productId]||{wait:0,lost:0};x.lost+=l.qty});
+App.demandRows=function(days=30,point=''){const R=[new Date(Date.now()-days*DAY),new Date(Date.now()+1)],m={};
+  S.waitlist.filter(w=>w.status==="open"&&w.productId&&(!point||w.pointId===point)).forEach(w=>{const x=m[w.productId]=m[w.productId]||{wait:0,lost:0};x.wait+=num(w.qty)});
+  S.lostdemand.filter(l=>l.productId&&(!point||l.pointId===point)&&inR(l.createdAt,R)).forEach(l=>{const x=m[l.productId]=m[l.productId]||{wait:0,lost:0};x.lost+=num(l.qty)});
+  for(const o of S.preorders)if(o.status==='waiting'&&o.productId&&(!point||o.pointId===point)){
+    const x=m[o.productId]??={wait:0,lost:0};x.pre=(x.pre||0)+1;
+  }
   return Object.entries(m).map(([id,x])=>({p:App.byId("products",id),...x})).filter(x=>x.p)};
 function dem(){const R=per();const lost=S.lostdemand.filter(l=>inR(l.createdAt,R)&&ptOk(l)),wl=S.waitlist.filter(w=>inR(w.createdAt,R)&&ptOk(w));
   const conv=wl.filter(w=>w.status==="done").length;const why={};lost.forEach(l=>why[l.reason]=(why[l.reason]||0)+l.qty);
-  const rows=App.demandRows(90).sort((a,b)=>(b.wait+b.lost)-(a.wait+a.lost));
+  const volume=x=>x.wait+(x.pre||0)+x.lost;
+  const rows=App.demandRows(90,App.ui.anPoint).sort((a,b)=>volume(b)-volume(a));
   return tiles([["Ушли без покупки",lost.reduce((a,l)=>a+l.qty,0),"записей "+lost.length],["Записались в ожидание",wl.length,"купили "+conv+(wl.length?" · "+pct(conv/wl.length):"")],["Ждут сейчас",S.waitlist.filter(w=>w.status==="open").length],["Пришло — позвонить",S.waitlist.filter(w=>w.status==="ready").length]])
     +`<section class="card"><div class="card-h"><h2>Почему не купили</h2></div>${App.anHbars(Object.entries(why).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,v,""]),v=>v+" шт")||'<div class="empty">Нет записей</div>'}</section>`
-    +tbl("Спрос на товары из базы (90 дней)",[["Товар"],["Ждут, шт","n"],["Не купили, шт","n"],["В наличии","n"]],rows.map(x=>[esc(x.p.name),x.wait,x.lost,App.retailQty(x.p)]),"Этот спрос добавляется в «Склад → Список к заказу».")
+    +tbl("Спрос на товары из базы (90 дней)",[["Товар"],["Лист ожидания","n"],["Предзаказы","n"],["Не купили, шт","n"],["Свободно в сети","n"]],rows.map(x=>[esc(x.p.name),x.wait,x.pre||0,x.lost,App.freeQty(x.p)]),"Для закупки учитываем открытые заявки и упущенный спрос за 30 дней.")
     +lostView(true)}
 
 App.AN_TABS=[["used","Б/у и trade-in",used],["svc","Сервис",svc],["sup","Поставщики",sup],["ads","Реклама",ads],["dem","Спрос",dem]];
@@ -1293,13 +1297,6 @@ App.anTeamExtra=function(f,t,pt){const R=[f,t];const m={};
   return tbl("Допродажи и касса",[["Сотрудник"],["Продал устройств","n"],["С аксессуаром/услугой","n"],["Продажи ниже закупки","n"],["Закрыл смен","n"],["Расхождения в кассе","n"]],
     rows.map(([k,x])=>[esc(App.nameOf(k)||"—"),x.dev,x.dev?pct(x.att/x.dev):"—",x.below?`<span class="badc">${x.below}</span>`:"0",x.shifts,x.diff?`<span class="${Math.abs(x.diff)>=100?"badc":""}">${money(x.diff)}</span>`:"0 ₽"]),
     "«С аксессуаром/услугой» — доля чеков с телефоном, где продали ещё стекло, чехол или услугу. Продажи ниже закупки может провести только управляющий — здесь видно, кто и сколько раз.")};
-
-/* --- «Что заказать»: добавляем лист ожидания и упущенный спрос --- */
-if(ACT.anBuy&&!ACT.anBuy.__demandPatched){const orig=ACT.anBuy;ACT.anBuy=function(){orig.apply(this,arguments);const rows=App.demandRows(30).filter(x=>x.wait||x.lost);if(!rows.length)return;
-  const acts=document.querySelector("#modal .acts");if(!acts)return;acts.insertAdjacentHTML("beforebegin",`<h3 class="sub-h">Спрос клиентов за 30 дней</h3><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Ждут</th><th class="n">Ушли без покупки</th><th class="n">Есть</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.p.name)}</td><td class="n">${x.wait}</td><td class="n">${x.lost}</td><td class="n">${App.retailQty(x.p)}</td></tr>`).join("")}</tbody></table></div><p class="muted">При создании заказов поставщикам этот спрос добавляется к количеству.</p>`)};ACT.anBuy.__demandPatched=true}
-if(App.poFromNeeds&&!App.poFromNeeds.__demandPatched){const orig=App.poFromNeeds;App.poFromNeeds=function(rows){const by=new Map(rows.map(r=>[r.p.id,r]));
-  App.demandRows(30).forEach(x=>{const extra=Math.max(0,x.wait+Math.ceil(x.lost/2)-App.retailQty(x.p));if(!extra)return;const r=by.get(x.p.id);if(r)r.need=Math.max(num(r.need),0)+extra;else by.set(x.p.id,{p:x.p,need:extra})});
-  return orig([...by.values()])};App.poFromNeeds.__demandPatched=true}
 
 /* --- точки входа: глобальный поиск по IMEI, карточка экземпляра, клиент, сводка --- */
 const baseUnit=ACT.openUnit;ACT.openUnit=function(id){baseUnit(id);const a=document.querySelector("#modal .acts");if(a)a.insertAdjacentHTML("afterbegin",`<button class="btn" data-act="unitHist" data-id="${esc(id)}">История и себестоимость</button>`)};

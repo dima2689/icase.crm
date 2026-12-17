@@ -113,11 +113,10 @@ function posCheck(){
     if(i.unitId||p.trackSerial){
       if(!i.unitId||i.qty!==1||units.has(i.unitId)||!usableUnit(i,wh))return "Выберите доступный экземпляр: "+i.name;
       units.add(i.unitId);
-    }else{
-      const qty=(required.get(p.id)||0)+i.qty;
-      if(qty>App.qtyIn(p,wh))return "Недостаточно товара на складе: "+i.name;
-      required.set(p.id,qty);
     }
+    const qty=(required.get(p.id)||0)+i.qty;
+    if(qty>App.freeQty(p,wh))return "Недостаточно товара на складе: "+i.name;
+    required.set(p.id,qty);
   }
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
   if(P.phone&&!App.validPhone(P.phone))return "Укажите телефон покупателя из 10 цифр";
@@ -272,10 +271,10 @@ ACT.posQuote=()=>{
     const found=unit?(App.retailProduct(product)?[product]:[]):codes.length?codes.slice(0,9):App.searchProducts(query,{limit:9,accept:App.retailProduct});
     if(!found.length)return message("Не найдено. Уточните модель, память, цвет или тип SIM. Цену под заказ не обещайте.");
     const rows=found.slice(0,8).map(p=>{
-      const qty=App.qtyIn(p,wh);
+      const qty=App.freeQty(p,wh);
       const serialized=Boolean(unit||p.trackSerial);
-      const localUnits=serialized?S.units.filter(u=>u.productId===p.id&&u.whId===wh&&u.status==="in_stock"):[];
-      const eligibleUnit=!unit||(unit.whId===wh&&unit.status==="in_stock");
+      const localUnits=serialized?App.grpOf(S.units,'productId',p.id).filter(u=>u.whId===wh&&u.status==='in_stock'&&!App.localPos?.held(u.id)):[];
+      const eligibleUnit=!unit||localUnits.includes(unit);
       const prices=serialized?(unit?[unit]:localUnits).map(u=>App.unitPrice?.(u,p)):[num(p.price)];
       let note="",price=null;
       if(p.approval==="pending_create")note="Позиция ещё не подтверждена";
@@ -531,12 +530,12 @@ ACT.posCustClear=()=>{
 ACT.posWhDlg=()=>{
   if(!App.can("settings"))return;
   const pt=App.point();if(!pt)return;
-  const whs=App.whs().filter(w=>w.pointId===pt.id&&!App.isServiceWarehouse(w.id));
+  const whs=App.whs().filter(w=>w.pointId===pt.id&&App.saleWh(w.id));
   App.openModal(App.head("Склад кассы · "+esc(pt.name))+`
     <p class="muted">Выберите склад, с которого касса показывает наличие и списывает продажи этой точки.</p>
     <div class="whlist">${whs.map(w=>{
-      const cnt=S.products.filter(p=>!p.archived&&App.qtyIn(p,w.id)>0).length;
-      const pcs=S.products.filter(p=>!p.archived).reduce((s,p)=>s+Math.max(0,App.qtyIn(p,w.id)),0);
+      const available=S.products.filter(p=>!p.archived).map(p=>App.freeQty(p,w.id)).filter(Boolean);
+      const cnt=available.length,pcs=available.reduce((s,n)=>s+n,0);
       const cur=pt.cashWh===w.id&&w.pointId===pt.id;
       return `<div class="whr"><div class="whr-main" style="cursor:default"><b>${esc(w.name)} ${cur?'<span class="pill ok">текущий</span>':""}</b><small>${w.pointId?`Точка: ${esc(App.pointName(w.pointId))}`:"Общий склад"} · ${cnt} поз. (${pcs} шт.)</small></div>
         <button type="button" class="btn sm ${cur?"":"pri"}" data-act="posWhSet" data-id="${esc(w.id)}" ${cur?"disabled":""}>${cur?"Выбран":"Выбрать"}</button></div>`;
@@ -548,7 +547,7 @@ ACT.posWhSet=async(whId,btn)=>{
   const pt=App.point(),w=App.byId("warehouses",whId);if(!pt||!w)return;
   btn.disabled=true;
   try{
-    if(w.active===false||w.pointId!==pt.id||App.isServiceWarehouse(w.id))return App.toast("Выберите склад магазина этой точки");
+    if(w.pointId!==pt.id||!App.saleWh(w.id))return App.toast("Выберите склад магазина этой точки");
     await App.api.update("points",pt.id,{cash_wh:w.id});
     await App.reload(["points","warehouses","products"]);
     App.ui.posScope="here";
@@ -561,7 +560,7 @@ ACT.posWhSet=async(whId,btn)=>{
 App.openPosStockHelper=(p,wh)=>{
   const canMove=App.can("stock");
   const canRcv=App.can("receive");
-  const otherWhs=App.whs().filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==wh&&App.qtyIn(p,w.id)>0);
+  const otherWhs=App.whs().filter(w=>App.saleWh(w.id)&&w.id!==wh&&App.freeQty(p,w.id)>0);
   if((!canMove&&!canRcv)||p.trackSerial){
     const o=App.whereElse(p,wh);
     return App.toast("Нет на складе «"+App.whName(wh)+"»"+(o?". Есть: "+o+" — сделайте перемещение":""));
@@ -570,7 +569,7 @@ App.openPosStockHelper=(p,wh)=>{
   App.openModal(App.head("Нет на складе кассы")+`
     <p style="margin:0"><b>${esc(p.name)}</b> отсутствует на складе «${esc(App.whName(wh))}».</p>
     <div class="form" style="margin-top:10px">
-      ${canMove&&otherWhs.length?App.fld("psfFrom","Переместить со склада",App.sel("psfFrom",otherWhs.map(w=>[w.id,`${w.name} (в наличии: ${App.qtyIn(p,w.id)} шт.)`]),otherWhs[0].id),"full"):""}
+      ${canMove&&otherWhs.length?App.fld("psfFrom","Переместить со склада",App.sel("psfFrom",otherWhs.map(w=>[w.id,`${w.name} (свободно: ${App.freeQty(p,w.id)} шт.)`]),otherWhs[0].id),"full"):""}
       ${App.fld("psfQty","Количество для кассы, шт.",App.inp("psfQty","1","number","1",'min="1"'))}
       ${App.fld("psfPrice","Цена продажи, ₽",App.inp("psfPrice",num(p.price)||"","money","0",App.can("price")?"":"disabled"))}
     </div>
@@ -595,8 +594,8 @@ ACT.posStockFixOk=async(arg,btn)=>{
   try{
     const fromWh=mode==="transfer"?App.val("psfFrom"):null;
     if(mode==="transfer"){
-      if(fromWh===wh||!App.whs().some(w=>w.id===fromWh&&!App.isServiceWarehouse(w.id)))throw new Error("Выберите склад-источник");
-      if(qty>App.qtyIn(p,fromWh))throw new Error("На выбранном складе только "+App.qtyIn(p,fromWh)+" шт.");
+      if(fromWh===wh||!App.whs().some(w=>w.id===fromWh&&App.saleWh(w.id)))throw new Error("Выберите склад-источник");
+      if(qty>App.freeQty(p,fromWh))throw new Error("На выбранном складе свободно только "+App.freeQty(p,fromWh)+" шт.");
     }
     if(App.can("price")&&price!==num(p.price))await App.api.update("products",p.id,{price});
     await App.api.doc(
@@ -709,7 +708,17 @@ ACT.pcAdd=()=>{
   P.cart.push({line:App.uid("ln"),productId:null,kind:PC.kind,name,qty,price:posCents(price)/100,cost:App.can("cost")?posCents(App.val("pcCost"))/100:0,disc:0,serial:App.val("pcSn").toUpperCase(),warranty});
   App.closeModal();App.schedule();
 };
-ACT.posDel=k=>{P.cart.splice(+k,1);App.schedule()};
+// Only explicit edits, never the reset after checkout or parking. No customer data.
+App.cashierEvent=(action,details)=>{
+  const point=App.point(),shift=App.openShift();
+  const ref=[point?.name,shift?.num].filter(Boolean).join(' · ');
+  if(App.me.id&&App.can('sale')&&navigator.onLine!==false&&!App.restoredPos)
+    App.api?.audit?.('Касса: '+action,ref,details);
+};
+const lineInfo=i=>`${i.name} × ${i.qty} (${posMoney((posCents(i.price)*i.qty-posCents(i.disc))/100)})`;
+ACT.posDel=k=>{const i=P.cart[+k];if(!i)return;
+  App.cashierEvent('удалена позиция',lineInfo(i)+' · чек до удаления '+posMoney(posTotals().total));
+  P.cart.splice(+k,1);App.schedule()};
 ACT.posQty=v=>{
   if(!canOperatePos())return;
   const [k,d]=v.split("|"),i=P.cart[+k];if(!i)return;
@@ -717,7 +726,7 @@ ACT.posQty=v=>{
   if(i.productId&&!wh)return App.toast(POS_WAREHOUSE_ERROR);
   let q=num(i.qty)+ +d;if(q<1)return ACT.posDel(k);
   if(i.productId){
-    const max=App.qtyIn(App.byId("products",i.productId),wh);
+    const max=App.freeQty(App.byId("products",i.productId),wh);
     if(q>max){App.toast("На складе только "+max);if(max<1)return;q=max}
   }
   if(i.unitId&&q!==1)return App.toast("Добавьте другой экземпляр");
@@ -733,6 +742,7 @@ ACT.posAskClear=()=>{
   $("#posKeepDraft")?.focus();
 };
 ACT.posClearConfirmed=()=>{
+  if(P.cart.length)App.cashierEvent('очищен неоплаченный чек',posMoney(posTotals().total)+' · '+P.cart.map(lineInfo).join('; '));
   App.closeModal();
   ACT.posClear();
   requestAnimationFrame(()=>{

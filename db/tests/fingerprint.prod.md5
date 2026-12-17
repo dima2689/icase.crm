@@ -17,6 +17,7 @@
 # 0050_restore_repair_issue: проверки расчёта и запчастей при выдаче.
 # 0051_restore_stock_posting: проверка строк, приёмка продавцом и себестоимость сервиса.
 # 0054_payroll_period: месяц начисления и проверка суммы предыдущих выплат.
+# 0055_retail_availability: доступность и защита сетевого резерва.
 # отпечаток рабочей базы (prod, 2026-11-12, с правами доступа): left(md5(строка),10) для строк db/tests/fingerprint.sql
 004c4a5bbb
 017b2f2ed0
@@ -35,7 +36,6 @@
 03108902f4
 03526378f5
 03a36e47a1
-03c2cdb2fe
 03ffcc10bf
 0406760b8b
 0424394356
@@ -59,6 +59,7 @@
 0784842428
 07d8ad2acf
 07eec8a11f
+0802fea898
 081f1a5c8a
 082d55f40d
 08a8e4a4d3
@@ -68,6 +69,7 @@
 098061fe5d
 09b9d0192e
 09dc117c13
+09f47e4197
 09f78b3dbb
 0a16ea05c5
 0a1b7d4827
@@ -138,11 +140,11 @@
 166a7885a6
 16850ab3db
 16b81ae009
-16f6075155
 17064d62d4
 172958217e
 173b15e08f
 1775b949aa
+177e481536
 17d1cbfe96
 17e8203f06
 17f9dfaa6f
@@ -164,14 +166,15 @@
 1a79f665f5
 1a7c915ad8
 1ab0a036de
-1b0e4968e9
 1b1785a5a5
 1b39b3be54
 1b5f0e67fb
 1b7e77fdc9
+1ba8d1d23d
 1baed6e671
 1bed94f49a
 1c019d7cd4
+1c6efa8949
 1c92783f7a
 1d6e294911
 1d6f035d29
@@ -211,6 +214,7 @@
 2328b6b7ea
 234ca893ce
 2393fbacb1
+23b918bd97
 2447411e3d
 24f0b27797
 24f22761ec
@@ -299,7 +303,6 @@
 3369504893
 3390d2ceaa
 33ce2a0ff7
-34090eae6f
 3413832934
 349b7b2010
 34d550b8c0
@@ -308,10 +311,10 @@
 3636bcac40
 365503fa3c
 36658754fa
-366ae4bcf1
 369bd2d053
 36b879ed61
 371fa2a40e
+379b9b766b
 37d8c7429b
 38243a1429
 3868887297
@@ -350,6 +353,7 @@
 3d790f4acd
 3ecc8d5f16
 3ee4816dd7
+3efef6ebb4
 3efc7e048d
 3efd3fbf15
 3f0fbb3cb8
@@ -405,10 +409,12 @@
 492ef1eefe
 49796d41f3
 4982615e20
+49f52c0aa0
 4a00b01116
 4a35d086d5
 4a4763216c
 4a7020cf31
+4a7eaca06e
 4a83ffa48e
 4a8b90b7b3
 4ad194c5ed
@@ -615,7 +621,6 @@
 6f66ed1867
 6f77814c17
 6f7e4946a7
-6f94bd74c3
 6fb4b023a1
 6fb8f21c79
 6ff7e97a9a
@@ -710,7 +715,6 @@
 808d52b3ea
 80abb513cc
 80b029810c
-812be3d652
 8145aa9731
 815e0af212
 81b6bad6e3
@@ -747,6 +751,7 @@
 87d6e950c9
 87fe883ac1
 880ba2ae17
+8841339c97
 888c4afff6
 888f56010c
 88aa6d4cfa
@@ -756,6 +761,7 @@
 88d325d3eb
 88dbd253f0
 8904966886
+893656cf4d
 898930c657
 89a7679473
 8a5d9468df
@@ -771,6 +777,7 @@
 8cd6f14d33
 8ced5d7603
 8cfa4dd120
+8d34ea9db6
 8d684f7f0b
 8e4f14fcc8
 8eccdea024
@@ -795,6 +802,7 @@
 92471ef17f
 9249f77f05
 926369246b
+928aa5349b
 92b1bcde10
 92b7442b26
 9300e31bbc
@@ -853,6 +861,7 @@
 9ecaca00e5
 9f4322cad5
 9fa082eb4b
+a045079222
 a0516419a7
 a06bf5db4c
 a0a165437e
@@ -995,6 +1004,7 @@ bd5c31f9bc
 bd7d561c56
 bd8f4e689e
 bdbd95dc5c
+bdc95fc52e
 bdd2c142e2
 be6f6fcd72
 bea133699d
@@ -1047,7 +1057,6 @@ c7b1baa11c
 c7b3f5578c
 c7b8736fdd
 c7c8528a09
-c82e4a77ed
 c84bd55766
 c88f10a0e6
 c8a9d5a7c5
@@ -1070,6 +1079,7 @@ cb7ba19acf
 cb88b05135
 cbd3ba0529
 cbec659717
+cc12c22e7d
 cc55b10650
 cc73e7fc7d
 ccfaccd5c0
@@ -1140,6 +1150,7 @@ d8b4f81bb4
 d8cbd9683c
 d8d5cdf740
 d8daf2f06d
+d8fe4f56ba
 d910094c37
 d932fac346
 d93c9bb158
@@ -1177,6 +1188,7 @@ df63aaa17a
 df863f4db6
 df91494886
 df9fac0ca8
+dfa065e5d9
 dfab816f97
 dfaf3f8ad3
 dfd8ea179c
@@ -1239,6 +1251,7 @@ eb554966a6
 eb981bd8f8
 eba8ece29a
 ebd20acaf6
+ebd649531e
 ebf8ea2f76
 ec0e5a9e98
 ec82cf4445
@@ -1323,6 +1336,7 @@ fada0903c1
 faf21e72ed
 fb4f7f564b
 fb7baf98b6
+fc09858055
 fc2e0581fe
 fc3f5317ba
 fc8b446788
@@ -1337,7 +1351,6 @@ fdccb71cba
 fdf161f4f1
 fdfd9696f4
 fe53e334a9
-fe53f4554e
 fe6b02bcd5
 fe8d337a8b
 fe90c17053

@@ -82,7 +82,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
   const renderFolder=([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
   const renderItem=([p,service])=>{
     const units=service?[]:stockUnits(p,wh);
-    const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
+    const available=service?null:Math.max(0,(wh?App.freeQty(p,wh):0)-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
     const meta=service?"Услуга":`<span class="t-stock"${available===0?' title="Нет на точке"':""}>${available} шт.</span>`;
     const added=!service&&cartByPid[p.id];
@@ -271,7 +271,7 @@ function edit(k){
     const warranty=$("#tWarranty")?whole($("#tWarranty")):null;
     let error="";
     if(item){
-      const available=item.unitId?1:product?App.qtyIn(product,App.posWarehouse()):Infinity;
+      const available=item.unitId?1:product?App.freeQty(product,App.posWarehouse()):Infinity;
       $("#tBalance").textContent=product?"Остаток после продажи · "+Math.max(0,available-(qty||0))+" шт.":"";
       $("#tMinus").disabled=item.unitId||qty<=1;
       $("#tPlus").disabled=item.unitId||qty>=available||!!product&&!App.posWarehouse();
@@ -299,10 +299,15 @@ function edit(k){
     if(!valid()){App.closeModal();return App.toast("Чек изменился. Проверьте позиции")}
     const next=preview();if(!next)return;
     if(item){
-      if(priceEditable&&App.can("price"))item.price=next.price/100;
+      if(priceEditable&&App.can("price")){
+        if(cents(item.price)!==next.price)App.cashierEvent('изменена цена',`${item.name} · ${sum(item.price)} → ${sum(next.price/100)}`);
+        item.price=next.price/100;
+      }
+      if(cents(item.disc)!==next.disc)App.cashierEvent('скидка на позицию',`${item.name} · ${sum(item.disc||0)} → ${sum(next.disc/100)}`);
       item.qty=next.qty;item.disc=next.disc/100;
       if(!item.productId)item.warranty=next.warranty;
     }else{
+      if(cents(totals.disc)!==next.disc)App.cashierEvent('скидка на чек',`${sum(totals.disc)} → ${sum(next.disc/100)}`);
       P.manualPct=true;P.discPct=percent?next.value/100:0;P.discSum=percent?0:next.value/100;
     }
     App.closeModal();App.schedule();

@@ -52,7 +52,7 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
-for suite in point_with_warehouse pos_warehouse crm_workflows market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
@@ -78,6 +78,57 @@ wait "$pid"
 grep -q 'Владелец уже назначен' "$scratch/race"
 test "$(sql raceqa -c "select count(*) from staff where role='owner'")" = 1
 echo "PASS competing first logins, one owner"
+
+# Two concurrent orders for the only retail item. Both orders must survive,
+# but one must wait. A concurrent cash sale cannot consume the reservation.
+sql raceqa -c "insert into points(id,name) values ('bad55000-0000-4000-8000-000000000010','Race');
+  insert into warehouses(id,name,point_id) values ('bad55000-0000-4000-8000-000000000020','Race','bad55000-0000-4000-8000-000000000010');
+  insert into products(id,name,price) values ('bad55000-0000-4000-8000-000000000030','Race item',100);
+  insert into customers(id,name) values ('bad55000-0000-4000-8000-000000000040','Race');
+  insert into shifts(point_id,num,open_cash) values ('bad55000-0000-4000-8000-000000000010','Race',0);
+  insert into stock_movements(product_id,warehouse_id,type,qty,ref) values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000020','in',1,'Race')"
+operator="$claim'bad50000-0000-4000-8000-000000000001';"
+reserve="select preorder_create(jsonb_build_object('point_id','bad55000-0000-4000-8000-000000000010','product_id','bad55000-0000-4000-8000-000000000030','customer_id','bad55000-0000-4000-8000-000000000040','price',100))"
+sql raceqa -c "$operator $reserve; select pg_sleep(3);commit" < /dev/null &
+pid=$!
+for _ in {1..30}; do
+  waiting=$(sql raceqa -c "select count(*) from pg_stat_activity where datname='raceqa' and wait_event='PgSleep'")
+  if [[ "$waiting" = 1 ]]; then break; fi
+  sleep 0.1
+done
+test "$waiting" = 1
+sql raceqa -c "$operator $reserve; commit" < /dev/null &
+other=$!
+if sql raceqa -c "$operator select create_sale('bad55000-0000-4000-8000-000000000020',null,
+  jsonb_build_array(jsonb_build_object('product_id','bad55000-0000-4000-8000-000000000030','price',100,'qty',1)),
+  jsonb_build_array(jsonb_build_object('method','cash','amount',100)));commit" 2>"$scratch/reserve"; then exit 1; fi
+wait "$pid"
+wait "$other"
+grep -q 'в резерве по предзаказу' "$scratch/reserve"
+test "$(sql raceqa -c "select string_agg(status,',' order by status) from preorders")" = arrived,waiting
+test "$(sql raceqa -c 'select count(*) from sales')" = 0
+echo "PASS competing retail holds and sale, one reservation"
+
+# One free unit across two warehouses. Both registers see their own stock,
+# but the second sale must observe the first commit and leave one unit held.
+sql raceqa -c "$operator select preorder_cancel(id,0,'cash','QA') from preorders where status='waiting';commit"
+sql raceqa -c "insert into warehouses(id,name,point_id) values ('bad55000-0000-4000-8000-000000000021','Race 2','bad55000-0000-4000-8000-000000000010');
+  insert into stock_movements(product_id,warehouse_id,type,qty,ref) values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000021','in',1,'Race 2')"
+sale_args="null,jsonb_build_array(jsonb_build_object('product_id','bad55000-0000-4000-8000-000000000030','price',100,'qty',1)),jsonb_build_array(jsonb_build_object('method','cash','amount',100))"
+sql raceqa -c "$operator select create_sale('bad55000-0000-4000-8000-000000000020',$sale_args);select pg_sleep(3);commit" < /dev/null &
+pid=$!
+for _ in {1..30}; do
+  waiting=$(sql raceqa -c "select count(*) from pg_stat_activity where datname='raceqa' and wait_event='PgSleep'")
+  if [[ "$waiting" = 1 ]]; then break; fi
+  sleep 0.1
+done
+test "$waiting" = 1
+if sql raceqa -c "$operator select create_sale('bad55000-0000-4000-8000-000000000021',$sale_args);commit" 2>"$scratch/two_sales"; then exit 1; fi
+wait "$pid"
+grep -q 'в резерве по предзаказу' "$scratch/two_sales"
+test "$(sql raceqa -c 'select count(*) from sales')" = 1
+test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 1
+echo "PASS concurrent sales at different warehouses respect the pooled hold"
 
 # Each test company has its own DB. No production URL, billing or external provider.
 for db in tenant_a tenant_b; do

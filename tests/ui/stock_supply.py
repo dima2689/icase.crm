@@ -1,0 +1,134 @@
+"""Exercise retail availability, purchase planning and draft writes against local fixtures."""
+from crm_workflows import os, setup, sync_playwright
+
+SEED = '''()=>{
+  const {S}=App,pt=App.point().id,p=S.products[0];
+  S.points.push({id:'second',name:'Центр',cashWh:'other'});
+  S.warehouses.push({id:'reserve',name:'Заказы сайта',pointId:pt},{id:'other',name:'Центр',pointId:'second'},
+    {id:'held',kind:'Резерв',name:'Резерв магазина',pointId:pt});
+  S.settings[0].siteReserveWh='reserve';
+  Object.assign(p,{stock:{wh:4,reserve:2,held:1,svc:40,other:0},minQty:8,name:'Чехол MagSafe для iPhone 16 Pro'});
+  S.products=[p,{...p,id:'phone',name:'iPhone 16 Pro 256 ГБ',minQty:0,trackSerial:true,stock:{wh:3,reserve:1}}];
+  S.units=['in_stock','in_stock','reserved','reserved'].map((status,i)=>({id:'sn'+i,productId:'phone',
+    status,whId:i===3?'reserve':'wh',serialNo:'TEST-'+i}));
+  S.preorders=[{productId:p.id,status:'arrived',pointId:pt},{productId:'phone',unitId:'sn2',status:'arrived',pointId:pt}];
+  S.preorders.push({productId:p.id,status:'waiting',pointId:pt},{productId:p.id,status:'waiting',pointId:'second'});
+  S.waitlist=[{productId:p.id,status:'open',qty:7,pointId:pt},{productId:p.id,status:'open',qty:4,pointId:'second'}];
+  S.lostdemand=[{productId:p.id,qty:3,pointId:pt,createdAt:new Date().toISOString()}];
+  S.porders=['partial','draft','cancelled','done','sent','sent'].map((status,i)=>({id:'po'+i,num:'З-'+(100+i),
+    whId:i===4?'other':i===5?'svc':'wh',status,supplierId:'supplier',lines:[{productId:p.id,qty:i===1?1:5,received:i?0:3,cost:1250.55}]}));
+  App.offersFor=()=>[{supplierId:'supplier',price:1250.55}];
+  App.ui.anPoint=pt;App.render();
+}'''
+
+
+def check(browser, width, role):
+    errors=[]
+    page=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
+    page.wait_for_selector('.stock-balance-btn')
+    page.evaluate(SEED)
+    page.evaluate('''async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}''')
+    hit=page.tap if width<500 else page.click
+    def fit():
+        assert page.evaluate('''()=>[document.documentElement,...document.querySelectorAll('#modal, #modal .tbl-wrap')]
+          .every(el=>el.scrollWidth<=el.clientWidth+1)'''),(width,page.locator('#modal').inner_text())
+    def capture(name):
+        if role=='owner' and os.getenv('STOCK_OUTPUT'):
+            page.evaluate('document.activeElement.blur()')
+            page.evaluate('''async()=>{await document.fonts.ready;await Promise.all(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished.catch(()=>{})))}''')
+            page.wait_for_selector('#toast',state='hidden')
+            page.screenshot(path=os.path.join(os.environ['STOCK_OUTPUT'],name+('' if width==390 else str(width))+'.png'))
+    assert page.evaluate('''()=>{
+      const [p,phone]=App.S.products,b=App.stockBalance(p),s=App.stockBalance(phone);
+      const old=App.localPos;
+      App.localPos={held:id=>id==='sn0',reserved:wh=>wh==='wh'?1:0};
+      const free=[App.freeQty(p),App.freeQty(phone)];App.localPos=old;
+      return b.free===3&&b.total===7&&b.reserved===4&&s.total===4&&s.free===2&&s.reserved===2&&
+        free.join()==='2,1'&&!App.whereElse(p,'wh')&&App.qtyIn(p,'wh')===4;
+    }''')
+    hit('.stock-balance-btn[data-id=product]')
+    page.wait_for_selector('.stock-detail')
+    fit(); capture('balance')
+    assert page.locator('.stock-detail dd').all_text_contents()==(['7','4','3','7'] if role=='owner' else ['7','4','3'])
+    hit('.stock-detail [data-act=quickReceive]')
+    page.wait_for_selector('#fastIn .fi-line')
+    page.evaluate("App.closeModal()")
+    hit('.stock-balance-btn[data-id=phone]')
+    hit('.stock-detail [data-act=unitHist][data-id=sn2]')
+    page.wait_for_function("document.querySelector('#modal').innerText.includes('История TEST-2')")
+    page.evaluate("App.closeModal()")
+    hit('.stock-balance-btn[data-id=product]')
+    hit('.stock-detail [data-act=openProduct]')
+    page.wait_for_selector('#modal .pstock')
+    page.evaluate("App.closeModal()")
+    hit('.stock-balance-btn[data-id=product]')
+    if role=='seller':
+        assert not page.locator('[data-act=poOpen]').count()
+        page.evaluate('''()=>{App.closeModal();window.audit=[];
+            const p=App.S.products[0];p.stock.wh=1;App.posCart.posAdd(p.id);
+            if(App.pos.cart.length)throw Error('sold pooled reserve');
+            p.stock.wh=2;App.posCart.posAdd(p.id);App.ACT.posClear();
+            App.posCart.posAdd(p.id);App.ACT.posClearConfirmed();
+            App.posCart.posAdd(p.id);App.ACT.posDel(0);}''')
+        assert page.evaluate("audit.length===2&&audit[0].action.includes('очищен')&&audit[1].action.includes('удалена')&&audit.every(a=>a.staff_id===App.me.id)")
+    else:
+        hit('.stock-detail [data-act=poOpen][data-id=po0]')
+        page.wait_for_selector('[data-act=poReceive]')
+        page.evaluate("App.closeModal();location.hash='analytics'")
+        hit('[data-act=anTab][data-id=stock]')
+        hit('[data-act=anBuy]')
+        hit('.buy-list details:first-of-type summary')
+        fit(); capture('plan')
+        assert 'Цель 10 − свободно 3 − в пути 2 − в черновиках 1 = 4 шт.' in page.locator('.buy-list').inner_text()
+        assert 'Предзаказы 1, лист ожидания 7' in page.locator('.buy-list').inner_text()
+        page.evaluate('''()=>{window.calls=[];App.reload=async()=>true;
+          App.api.rpc=async(name,a)=>{calls.push([name,a]);return 'saved'};
+          App.authorizeExport=async()=>true;App.download=(_,text)=>window.csv=text}''')
+        hit('[data-act=anBuyCsv]')
+        assert page.evaluate("csv.includes('10;2;1;4')"),page.evaluate('csv')
+        hit('[data-act=anBuyPo]')
+        page.wait_for_function('calls.length===1')
+        assert page.evaluate("calls[0][1].p_head.wh_id==='wh'&&calls[0][1].p_lines[0].qty===4")
+        page.wait_for_selector('[data-act=poNew]')
+        page.evaluate('''()=>{App.S.porders=[...App.S.porders,{...App.S.porders[1],id:'new',lines:[{productId:'product',qty:4}]}];
+          if(App.anProdStats(90,App.ui.anPoint)[0].need)throw Error('duplicate purchase');
+          App.ACT.poNew(null,null,{supplierId:'supplier',whId:'wh',lines:[{productId:'product',qty:2,cost:111}]})}''')
+        for value in ('1 25,00','1.255','bad',''):
+            page.fill('#poCost0',value)
+            assert page.inner_text('#poTotal')=='—'
+            hit('[data-act=poSave][data-id=draft]')
+            assert page.evaluate('calls.length')==1
+        page.fill('#poCost0','1 250,55')
+        page.select_option('#poWh','other')
+        assert page.input_value('#poCost0')=='1 250,55'
+        assert page.evaluate("App.$('#poTotal').textContent===App.money(2501.1)")
+        assert '501,10' in page.inner_text('#poTotal')
+        fit();capture('order')
+        hit('[data-act=poSave][data-id=draft]')
+        page.wait_for_function('calls.length===2')
+        assert page.evaluate("calls[1][1].p_lines[0].cost===1250.55&&calls[1][1].p_head.wh_id==='other'")
+        assert page.evaluate('''async()=>{
+          const items=App.S.products.map((p,i)=>({p,need:2,offer:{supplierId:'s'+i,price:25}}));
+          const attempts=[];App.api.rpc=async(name,args)=>{if(name!=='save_purchase_drafts')throw Error(name);
+            attempts.push(args.p_orders.map(o=>o.p_head.request_id));throw Error('connection lost')};
+          for(const rows of [items,items.slice().reverse()])try{await App.poFromNeeds(rows)}catch(e){if(e.message!=='connection lost')throw e}
+          App.api.rpc=async(_,args)=>{
+            App.S.porders=args.p_orders.map(o=>({id:o.p_head.request_id,lines:[],status:'draft'}));
+            throw Object.assign(Error('lost response'),{transport:true});
+          };
+          await App.poFromNeeds(items);
+          return new Set(attempts[0]).size===2&&attempts[0].join()===attempts[1].join()&&
+            App.S.porders.map(o=>o.id).join()===attempts[0].join();
+        }''')
+    assert not errors,errors
+    page.close()
+    print(width,role,'OK')
+
+
+if __name__=='__main__':
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in [390,320,810,1024,1440]:
+            for role in ('owner','seller'):
+                check(browser,width,role)
+        browser.close()

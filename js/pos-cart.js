@@ -36,13 +36,15 @@ function posAdd(pid,unit){
       if(P.cart.some(i=>i.unitId===u.id))return App.toast("Этот экземпляр уже в чеке");
       if(u.status!=="in_stock")return App.toast(App.codeLbl(u.productId)+" "+App.unitCode(u)+": "+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase());
       if(u.whId!==wh)return App.toast("Этот экземпляр на складе «"+App.whName(u.whId)+"» — сделайте перемещение");
+      if(P.cart.filter(i=>i.productId===pid).length>=App.freeQty(App.byId('products',pid),wh))return App.toast('Сверьте остаток с серийными номерами');
       P.cart.push({line:App.uid("ln"),productId:pid,unitId:u.id,name:p.name,qty:1,price:App.unitPrice(u,p),cost:num(u.cost),disc:0,serial:App.unitCode(u),
         battery:u.batteryHealth,warranty:posCatalogWarranty(p)});App.schedule()};
     if(unit&&typeof unit==="object"&&unit.id)return add(unit);
     return App.chooseUnit({productId:pid,wh,exclude:P.cart.map(i=>i.unitId).filter(Boolean),title:"Какой экземпляр продаём?",onPick:add});
   }
-  const have=App.qtyIn(p,wh);
+  const have=App.freeQty(p,wh);
   if(have<=0){
+    if(App.qtyIn(p,wh)>0)return App.toast('Товар в резерве. Свободных единиц нет');
     if(App.posOperationsReady?.()!==false&&App.openPosStockHelper)return App.openPosStockHelper(p,wh);
     return App.toast("Нет на складе кассы");
   }

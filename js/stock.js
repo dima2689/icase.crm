@@ -75,8 +75,16 @@ const isNarrow=()=>window.matchMedia&&matchMedia("(max-width:960px)").matches;
 const SF0=()=>({cat:"",view:"products",brands:[],avail:"all",conds:[],mems:[],colors:[],track:"",chan:"",pmin:"",pmax:"",arch:false,sort:"name",group:"none",open:{},ub:{batt:"",repair:"",box:false,never:false,icloud:false}});
 App.ui.sf=(()=>{try{const o=Object.assign(SF0(),JSON.parse(localStorage.getItem(SF_KEY)||"{}"));o.ub=Object.assign(SF0().ub,o.ub);return o}catch(e){return SF0()}})();
 const sfSave=()=>{try{localStorage.setItem(SF_KEY,JSON.stringify(App.ui.sf))}catch(e){}};
-function lastMove(p){let m="";S.movements.forEach(x=>{if(x.productId===p.id&&x.at>m)m=x.at});return m||p.createdAt}
-App.isDead = p=>App.retailProduct(p)&&App.retailQty(p)>0&&App.days(lastMove(p))>App.settings().deadDays;
+let salesRef,lastSales;
+function lastSale(p){
+  if(salesRef!==S.sales){
+    salesRef=S.sales;lastSales=new Map();
+    for(const sale of salesRef)for(const i of sale.items||[])
+      if(i.productId&&sale.createdAt>(lastSales.get(i.productId)||''))lastSales.set(i.productId,sale.createdAt);
+  }
+  return lastSales.get(p.id)||p.createdAt;
+}
+App.isDead = p=>App.retailProduct(p)&&App.retailQty(p)>0&&App.days(lastSale(p))>=num(App.settings().deadDays||60);
 const brandOf=p=>(p.brand||"").trim()||"Без бренда";
 const AVAIL=[["all","Все"],["in","В наличии"],["out","Нет в наличии"],["low","Ниже минимума"],["dead","Залежались"]];
 const SORTS=[["name","По названию"],["new","Сначала новые"],["qty","По остатку"],["price_asc","Цена ↑"],["price_desc","Цена ↓"],["markup","По наценке"]];
@@ -85,7 +93,7 @@ const GROUPS=[["cat","По категориям"],["brand","По брендам"
 /* базовый список: всё, кроме фасетов (для подсчётов в фильтрах) */
 function stockBase(skip){
   const u=App.ui,f=u.sf,q=u.stockQ.trim().toLowerCase(),words=q?q.split(/\s+/):[];
-  const qty=p=>App.retailQty(p,u.stockWh);
+  const qty=p=>App.freeQty(p,u.stockWh);
   return S.products.filter(p=>App.inRetailCatalog(p,u.stockWh)&&(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
     &&(skip==="cat"||App.inCat(p,f.cat==="__none"?"":f.cat)&&(f.cat!=="__none"||!p.categoryId))
     &&(skip==="brand"||!f.brands.length||f.brands.includes(brandOf(p)))
@@ -367,9 +375,13 @@ function stockKpiCards(list,totQty,totPrice,totCost,qtyFn){
 }
 
 function stockProductsBody(mob){
+  if(['products','units','points','warehouses','settings','preorders'].some(key=>App.dataReady?.(key)===false))
+    return {count:0,html:'<div class="empty">Не удалось загрузить остатки и резервы. Повторите запрос.</div>'};
   ensureMarketLoaded(false);
   const u=App.ui,f=u.sf,showCost=App.can("cost"),canQuickEdit=App.can("price")||App.can("stock");
-  const qty=p=>App.retailQty(p,u.stockWh);
+  const balances=new Map();
+  const balance=p=>{if(!balances.has(p))balances.set(p,App.stockBalance(p,u.stockWh));return balances.get(p)};
+  const qty=p=>balance(p).free;
   const list=stockBase("");
   const col=App.coll,cmp={
     name:(a,b)=>col(a.name,b.name),
@@ -383,7 +395,8 @@ function stockProductsBody(mob){
   const gkey={cat:p=>{const n=App.catName(p);return pre&&n.startsWith(pre+" / ")?n.slice(pre.length+3):n},brand:brandOf,model:p=>p.model||"Без модели",none:()=>""}[f.group]||(()=>"");
   const gk=new Map(list.map(p=>[p,String(gkey(p))]));
   list.sort((a,b)=>col(gk.get(a),gk.get(b))||cmp(a,b)||col(a.name,b.name)||String(a.id).localeCompare(String(b.id)));
-  const totCost=list.reduce((a,p)=>a+num(p.cost)*Math.max(0,qty(p)),0),totPrice=list.reduce((a,p)=>a+num(p.price)*Math.max(0,qty(p)),0),totQty=list.reduce((a,p)=>a+Math.max(0,qty(p)),0);
+  const physical=p=>Math.max(0,balance(p).total);
+  const totCost=list.reduce((a,p)=>a+App.kopeks(p.cost)*physical(p),0)/100,totPrice=list.reduce((a,p)=>a+App.kopeks(p.price)*physical(p),0)/100,totQty=list.reduce((a,p)=>a+physical(p),0);
   const shown=list.slice(0,u.stockLimit||300);
   setStockSelection(shown.map(p=>p.id),list.map(p=>p.id));
   const cols=4+(showCost?2:1);
@@ -467,7 +480,7 @@ function stockProductsBody(mob){
             <th class="tagsel"><label class="row-pick"><input type="checkbox" data-act="tagPickAll" aria-label="Выбрать все товары на экране" ${allShownPicked?"checked":""}></label></th>
             <th class="stock-name-col">Товар и параметры</th>
             <th class="stock-cat-col">Категория</th>
-            <th class="n stock-col-qty">Остаток</th>
+            <th class="n stock-col-qty">Свободно</th>
             ${showCost?'<th class="n stock-col-cost">Закупка / прайс</th>':""}
             <th class="n stock-col-price">Наша цена</th>
           </tr></thead><tbody>
@@ -1372,7 +1385,7 @@ VIEWS.pricing={
 
 VIEWS.stock={
   ownSearch:true,
-  deps:["products","units","categories","warehouses","points","movements","settings","sprices","suppliers","partcats","partlinks"],
+  deps:["products","units","categories","warehouses","points","movements","sales","preorders","settings","sprices","suppliers","partcats","partlinks"],
   after(){
     if(App.ws==="service")return App.serviceStock.bind();
     if($("#stockPickBar"))App.syncTagPick();
@@ -1457,7 +1470,7 @@ function stockSummary(count,qty,retail,cost){
 }
 function qtyWhBreak(p){
   if(!p||App.ui.stockWh||App.retailWhs().length<=1)return "";
-  const parts=App.retailWhs().map(w=>[w.name,App.qtyIn(p,w.id)]).filter(([,n])=>n>0);
+  const parts=App.retailWhs().map(w=>[w.name,App.freeQty(p,w.id)]).filter(([,n])=>n>0);
   if(!parts.length)return "";
   return `<small class="stock-wh-sub">${parts.map(([nm,n])=>esc(nm)+": "+n).join(" · ")}</small>`;
 }
@@ -1475,8 +1488,28 @@ function isServiceItem(p){
 }
 function qtyCell(q,p,inlineActions=true){
   if(isServiceItem(p))return '<span class="pill mute stock-qty">Услуга</span>';
-  return `<div class="stock-qty-wrap"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт.</span>${inlineActions?stockRowQuickActs(p,q):""}</div>${qtyWhBreak(p)}`;
+  return `<div class="stock-qty-wrap"><button type="button" class="stock-balance-btn" data-act="stockBalance" data-id="${esc(p.id)}" aria-label="Свободно ${q} шт. Остатки: ${esc(p.name)}" title="Остатки и резервы"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт. ›</span></button>${inlineActions?stockRowQuickActs(p,q):""}</div>${qtyWhBreak(p)}`;
 }
+ACT.stockBalance=id=>{
+  const p=App.byId('products',id);if(!p||!App.inRetailCatalog(p))return App.toast('Товар недоступен');
+  if(['products','units','points','warehouses','settings','preorders'].some(key=>App.dataReady?.(key)===false))return App.toast('Остатки и резервы не загружены');
+  const b=App.stockBalance(p),incoming=App.incomingStock().get(id),canOrder=App.incomingReady();
+  const stats=[['Всего',b.total],['Резерв',b.reserved],['Свободно',b.free]];
+  if(canOrder)stats.push(['В пути',incoming?.qty||0]);
+  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>['in_stock','reserved'].includes(u.status)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
+  const whs=App.retailWhs().filter(w=>!App.reserveWh(w.id)||num(p.stock?.[w.id]));
+  App.openModal(App.head('Остатки и резервы')+`<section class="stock-detail">
+    <strong>${esc(p.name)}</strong>
+    <dl>${stats.map(([label,n])=>`<div><dt>${label}</dt><dd>${n}</dd></div>`).join('')}</dl>
+    ${!canOrder&&App.can('stock')?'<p class="muted">Данные о поставках недоступны.</p>':''}
+    ${b.offline?`<p>В чеках без синхронизации: ${b.offline} шт.</p>`:''}
+    ${b.unmatched||b.free+b.reserved+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
+    ${b.pooled?`<p>Предзаказы без привязки к складу: ${b.pooled} шт. Учтены один раз по всем точкам.</p>`:''}
+    <h3>По складам</h3>${whs.map(w=>{const row=App.stockBalance(p,w.id);return `<div class="balance-line"><span>${esc(w.name)}<small>Всего ${row.total}${row.reserved?' · резерв '+row.reserved:''}</small></span><b>${row.free} своб.</b></div>`}).join('')}
+    ${incoming?`<h3>Ожидаем поставки</h3>${incoming.orders.map(({order:o,qty})=>`<button type="button" class="balance-line" data-act="poOpen" data-id="${esc(o.id)}"><span>${esc(o.num)} · ${esc(App.whName(o.whId))}<small>${o.expectedDate?App.dt(o.expectedDate):'Срок не указан'}</small></span><b>${qty} шт. ›</b></button>`).join('')}`:''}
+    ${units.length?`<h3>IMEI и серийные номера</h3>${units.map(u=>`<button type="button" class="balance-line" data-act="unitHist" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc(App.whName(u.whId))}</small></span><b>${u.status==='reserved'||App.reserveWh(u.whId)?'Резерв':'На складе'} ›</b></button>`).join('')}`:''}
+    <div class="acts"><button type="button" class="btn" data-act="openProduct" data-id="${esc(id)}">Карточка товара</button>${quickReceiveButton(p)}</div></section>`);
+};
 
 /* ---------- Содержимое склада (и в карточке, и на странице «Склад») ---------- */
 function warehouseLink(id){
@@ -1577,14 +1610,14 @@ function productView(p){
   ensureMarketLoaded(false);
   App.ui._pvProdId=p.id;
   const pt=App.point(),mine=new Set(App.retailWhs().filter(w=>pt&&w.pointId===pt.id).map(w=>w.id));
-  const here=App.retailWhs().filter(w=>mine.has(w.id)).reduce((a,w)=>a+App.qtyIn(p,w.id),0),tot=App.retailQty(p);
+  const tot=App.freeQty(p),here=Math.min(tot,App.retailWhs().filter(w=>mine.has(w.id)).reduce((a,w)=>a+App.freeQty(p,w.id),0));
   const attrs=[["Модель",p.model],["Память",p.memory],["Цвет",p.color],["Состояние",p.condition],["Бренд",p.brand],...Object.entries(p.attrs||{}),["Гарантия",num(p.warrantyMonths)?p.warrantyMonths+" мес.":""],["Артикул",p.sku],["Штрихкод",p.barcode]].filter(([,v])=>v);
   const units=p.trackSerial?S.units.filter(u=>u.productId===p.id&&u.status==="in_stock"):[];
   App.openModal(App.head(esc(p.name),App.apprPill?App.apprPill(p):"")+`
     <div class="pview">
       <div class="pv-price"><b>${money(p.price)}</b><span class="pill ${here?"ok":"bad"}">${here?"здесь "+here+" шт":"здесь нет"}</span>${tot>here?`<span class="muted">всего ${tot} шт</span>`:""}</div>
       <div id="pvPriceIntel">${renderSellerMarketStrip(p)}</div>
-      <div class="pstock">${App.retailWhs().filter(w=>App.qtyIn(p,w.id)).map(w=>`<span class="chip ${mine.has(w.id)?"on":""}">${esc(w.name)} <b>${App.qtyIn(p,w.id)}</b></span>`).join("")||'<span class="muted">Нет ни на одном складе</span>'}</div>
+      <div class="pstock"><button class="btn" data-act="stockBalance" data-id="${esc(p.id)}">Остатки и резервы</button>${App.retailWhs().filter(w=>App.freeQty(p,w.id)).map(w=>`<span class="chip ${mine.has(w.id)?"on":""}">${esc(w.name)} <b>${App.freeQty(p,w.id)}</b></span>`).join('')}</div>
       ${attrs.length?`<dl class="rdl">${attrs.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`:""}
       ${units.length?`<h3 class="sub-h">Экземпляры в наличии</h3><div class="list-mini">${units.slice(0,20).map(u=>`<button data-act="openUnit" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc(App.whName(u.whId))}${u.batteryHealth!=null&&u.batteryHealth!==""?" · АКБ "+u.batteryHealth+"%":""}${u.condition?" · "+esc(u.condition):""}</small></span><b class="num">${money(App.unitPrice?App.unitPrice(u,p):p.price)}</b></button>`).join("")}</div>`:""}
       ${p.description?`<p class="muted">${esc(p.description)}</p>`:""}
@@ -1982,8 +2015,8 @@ ACT.quickDoc=(arg,btn)=>{
   const [type,pid]=arg.split("|"),p=App.byId("products",pid);
   if(!p)return;
   const selected=btn?.dataset?.warehouse||(App.ui.view==="stock"&&App.ws!=="service"&&App.ui.stockWh);
-  const id=selected||(type==="in"?App.cashWh():App.retailWhs().find(w=>App.qtyIn(p,w.id)>0)?.id);
-  if(!id||type!=="in"&&App.qtyIn(p,id)<=0)return App.toast("Нет остатка на выбранном складе");
+  const id=selected||(type==="in"?App.cashWh():App.retailWhs().find(w=>App.freeQty(p,w.id)>0)?.id);
+  if(!id||type!=="in"&&App.freeQty(p,id)<=0)return App.toast("Нет свободного остатка на выбранном складе");
   ACT.whDoc([type,id,pid].join("|"));
 };
 ACT.openDoc=id=>{const d=App.byId("docs",id);if(!d)return;D=App.clean(d);docEditor()};

@@ -88,7 +88,8 @@ App.splitPayment = (prefix,due)=>{
   return {payments,valid,got:cents/100,rest:(App.kopeks(due)-cents)/100};
 };
 const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:2});
-const money = App.money = n=>_nf.format(num(n)||0)+" ₽";
+const _currency=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money = App.money = n=>{const cents=App.kopeks(n)||0;return (cents%100?_currency:_nf).format(cents/100)+" ₽"};
 App.uid = p=>p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 App.uuid = ()=>typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(+c^(typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(1))[0]:Math.random()*256)&15>>(+c/4)).toString(16));
 App.nowISO = ()=>new Date().toISOString();
@@ -170,13 +171,15 @@ App.point = ()=>{
 App.whs = (all=false)=>S.warehouses.filter(w=>all||w.active!==false).sort((a,b)=>num(a.order)-num(b.order)||String(a.name).localeCompare(b.name));
 App.whName = id=>{const w=App.byId("warehouses",id);return w?w.name:"—"};
 App.pointName = id=>{const p=App.byId("points",id);return p?p.name:"—"};
+App.reserveWh=id=>!!id&&(id===S.settings[0]?.siteReserveWh||App.byId('warehouses',id)?.kind==='Резерв');
+App.saleWh=id=>{const w=App.byId('warehouses',id);return !!w&&w.active!==false&&!App.isServiceWarehouse(id)&&!App.reserveWh(id)};
 App.posWarehouse = (point=App.point())=>{
   const warehouse=App.byId("warehouses",point?.cashWh);
-  return point?.active!==false&&warehouse&&warehouse.active!==false&&warehouse.pointId===point.id&&!App.isServiceWarehouse(warehouse.id)?warehouse.id:null;
+  return point?.active!==false&&warehouse&&warehouse.pointId===point.id&&App.saleWh(warehouse.id)?warehouse.id:null;
 };
 App.isServiceWarehouse=id=>!!id&&S.points.some(pt=>pt.serviceWh===id);
-App.cashWh = ()=>App.posWarehouse()||App.whs().find(w=>w.pointId===App.point()?.id&&!App.isServiceWarehouse(w.id))?.id||
-  App.whs().find(w=>!w.pointId&&!App.isServiceWarehouse(w.id))?.id;
+App.cashWh = ()=>App.posWarehouse()||App.whs().find(w=>w.pointId===App.point()?.id&&App.saleWh(w.id))?.id||
+  App.whs().find(w=>!w.pointId&&App.saleWh(w.id))?.id;
 App.serviceWh = (pt=App.point())=>{
   if(!pt||pt.active===false||!pt.serviceWh||pt.serviceWh===pt.cashWh)return null;
   const w=App.byId("warehouses",pt.serviceWh);
@@ -215,21 +218,72 @@ App.inCat = (p,catId)=>!catId||(!!p.categoryId&&App.catDesc(catId).has(p.categor
 /* ---------- остатки ---------- */
 App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh])-(App.localPos?.reserved(wh,p.id)||0):0;
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
-App.isLow = p=>App.retailProduct(p)&&num(p.minQty)>0&&App.retailQty(p)<=num(p.minQty);
-App.whereElse = (p,except)=>App.retailWhs().filter(w=>w.id!==except&&App.qtyIn(p,w.id)>0).map(w=>w.name+": "+App.qtyIn(p,w.id)).join(", ");
-App.unitCodes = pid=>S.units.filter(u=>u.productId===pid&&u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
+// Physical ledger quantities remain distinct from promises to customers. A site
+// reserve is already a transfer; a serial preorder only changes the unit status.
+App.stockBalance=(p,wh='',beforeLocal=false)=>{
+  let total=0,reserved=0,offline=0,free=0,unmatched=0;
+  const units=p?.trackSerial?App.grpOf(S.units,'productId',p.id):[];
+  const byWh=new Map();
+  for(const u of units){
+    if(wh&&wh!==u.whId)continue;
+    if(!byWh.has(u.whId))byWh.set(u.whId,{held:0,ready:0});
+    const row=byWh.get(u.whId);
+    if(u.status==='reserved')row.held++;
+    if(u.status==='in_stock'&&(beforeLocal||!App.localPos?.held(u.id)))row.ready++;
+  }
+  for(const id of wh?[wh]:Object.keys(p?.stock||{})){
+    const whRow=App.byId('warehouses',id);
+    if(!whRow||App.isServiceWarehouse(id)||whRow.active===false)continue;
+    const q=num(p?.stock?.[id]);total+=q;
+    if(App.reserveWh(id)){reserved+=q;continue}
+    const pending=beforeLocal?0:App.localPos?.reserved(id,p.id)||0,serial=byWh.get(id);
+    offline+=pending;
+    const held=serial?.held||0;reserved+=held;
+    const left=Math.max(0,q-pending-held);
+    const ready=p.trackSerial?Math.min(left,serial?.ready||0):left;
+    free+=ready;unmatched+=left-ready;
+  }
+  // Non-serial preorders are reserved across the network, with no source
+  // warehouse. Never deduct the same promise separately at every store.
+  const pooled=!p||p.trackSerial?0:S.preorders.retailHolds?S.preorders.retailHolds.get(p.id)||0:
+    App.grpOf(S.preorders,'productId',p.id).filter(o=>o.status==='arrived').length;
+  if(!wh){reserved+=pooled;free=Math.max(0,free-pooled)}
+  else if(pooled&&free)free=Math.min(free,App.stockBalance(p,'',beforeLocal).free);
+  return {total,reserved,offline,free,unmatched,pooled};
+};
+App.freeQty=(p,wh)=>p?App.stockBalance(p,wh).free:0;
+App.isLow = p=>App.retailProduct(p)&&num(p.minQty)>0&&App.freeQty(p)<=num(p.minQty);
+App.whereElse = (p,except)=>App.retailWhs().filter(w=>w.id!==except&&App.freeQty(p,w.id)>0).map(w=>w.name+": "+App.freeQty(p,w.id)).join(", ");
+// Group once per report, not once per product. Drafts are not shipments.
+App.incomingReady=()=>App.can('stock')&&!App.wsSkip?.('porders')&&App.dataReady?.('porders')!==false;
+App.incomingStock=(point='',drafts=false)=>{
+  const result=new Map();
+  if(!App.incomingReady())return result;
+  for(const o of S.porders){
+    if(drafts?o.status!=='draft':!['sent','partial'].includes(o.status))continue;
+    const w=App.byId('warehouses',o.whId);
+    if(o.whId&&(!w||!App.saleWh(o.whId))||point&&w?.pointId!==point)continue;
+    for(const l of o.lines||[]){
+      const qty=Math.max(0,num(l.qty)-num(l.received));if(!qty)continue;
+      if(!result.has(l.productId))result.set(l.productId,{qty:0,orders:[]});
+      const entry=result.get(l.productId);entry.qty+=qty;entry.orders.push({order:o,qty});
+    }
+  }
+  return result;
+};
+App.unitCodes = pid=>App.grpOf(S.units,'productId',pid).filter(u=>u.status==="in_stock").map(u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).join(" ")).join(" ");
 App.findUnit = code=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;return S.units.find(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&String(x).toLowerCase()===c))||null};
 App.findByCode = (code,accept=null)=>{const c=String(code||"").trim().toLowerCase();if(!c)return null;
   const u=App.findUnit?App.findUnit(c):null;if(u){const p=App.byId("products",u.productId);if(p&&(!accept||accept(p)))return p}
   return S.products.find(p=>!p.archived&&(!accept||accept(p))&&[p.barcode,p.sku,p.serial].some(x=>x&&String(x).toLowerCase()===c))||null};
-App.searchProducts = (q,{wh=null,inStock=false,limit=10,accept=null}={})=>{
+App.searchProducts = (q,{wh=null,inStock=false,limit=10,accept=null,free=false}={})=>{
   const s=String(q||"").trim().toLowerCase();if(!s)return [];
   const words=s.split(/\s+/);
   const category=App.isServiceWarehouse(wh)&&App.serviceStock?App.serviceStock.categoryName:App.catName;
   /* выше — где слова запроса стоят в начале слов названия: «17 pro max» → сначала iPhone 17 Pro Max, а не стекло Remax */
   const esc=w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   const score=p=>{const n=String(p.name||"").toLowerCase();return words.reduce((a,w)=>a+(new RegExp("(^|[^a-zа-яё0-9])"+esc(w)).test(n)?2:n.includes(w)?1:0),0)};
-  return S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||(wh?App.qtyIn(p,wh):App.qtyTotal(p))>0)&&
+  return S.products.filter(p=>!p.archived&&(!accept||accept(p))&&(!inStock||(free?App.freeQty(p,wh):wh?App.qtyIn(p,wh):App.qtyTotal(p))>0)&&
     words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,category(p),App.unitCodes?App.unitCodes(p.id):""].join(" ").toLowerCase().includes(w)))
     .map((p,i)=>({p,i,s:score(p)})).sort((a,b)=>b.s-a.s||String(a.p.name).length-String(b.p.name).length||a.i-b.i).slice(0,limit).map(x=>x.p);
 };

@@ -30,16 +30,17 @@ function capture(applied){
   const point=App.point(),wh=App.posWarehouse(point),shift=App.openShift();
   if(!point||!wh||!shift||!App.can("sale"))return null;
   const warehouse=App.byId("warehouses",wh);
-  return {version:1,operator:App.me.id,verifiedAt,at:stockReadAt,applied,data:{
+  return {version:2,operator:App.me.id,verifiedAt,at:stockReadAt,applied,data:{
     points:[pick(point,"id name active cashWh")],
     warehouses:[pick(warehouse,"id name active pointId")],
     shifts:[pick(shift,"id num pointId status openedAt")],
     settings:[{deviceWarrantyMonths:App.settings().deviceWarrantyMonths,requireShift:true}],
     categories:S.categories.map(c=>pick(c,"id name parentId isDevice isUsed")),
     services:S.services.map(s=>pick(s,"id name group price")),
+    // Keep only the local ceiling before device holds. No preorder/customer data on disk.
     products:S.products.filter(App.retailProduct).map(p=>({
       ...pick(p,"id name categoryId brand condition sku barcode serial price oldPrice warrantyMonths trackSerial catalogId model memory color approval"),
-      stock:{[wh]:App.num(p.stock?.[wh])}
+      stock:{[wh]:App.stockBalance(p,wh,true).free}
     })),
     units:S.units.filter(u=>u.whId===wh&&u.status==="in_stock").map(u=>
       pick(u,"id productId imei imei2 serialNo partNo whId status condition batteryHealth price"))
@@ -95,13 +96,13 @@ function start(){
   save();
 }
 function changed(keys,applied){
-  if(!active||App.restoredPos||!keys.some(key=>columns.includes(key)))return;
+  if(!active||App.restoredPos||!keys.some(key=>columns.includes(key)||key==='preorders'))return;
   if(!App.openShift()||!App.posWarehouse())return store(null);
   if(keys.includes("products"))stockReadAt=Date.now();
   return save(applied);
 }
 function usable(snapshot){
-  if(!snapshot||snapshot.version!==1||!snapshot.operator)return false;
+  if(!snapshot||snapshot.version!==2||!snapshot.operator)return false;
   const d=snapshot.data,pt=d?.points?.[0],sh=d?.shifts?.[0],wh=d?.warehouses?.[0];
   if(!columns.every(key=>Array.isArray(d?.[key]))||!pt?.active||!wh?.active||
     wh.pointId!==pt.id||pt.cashWh!==wh.id||sh?.status!=="open"||sh.pointId!==pt.id)return false;
@@ -130,7 +131,7 @@ async function activate(snapshot){
   since=snapshot.at;
   App.restoredPos=true;
   App.posStartup="core";
-  Object.assign(S,d);
+  Object.assign(S,d,{preorders:[]});
   Object.assign(App.me,{id:snapshot.operator,pointId:pt.id,role:"seller",name:"Кассир"});
   App.ui.pointId=pt.id;
   App.pickWs("pos");

@@ -7,7 +7,10 @@ const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;t
 const POST={draft:["Черновик","mute"],sent:["Отправлен","info"],partial:["Частично принят","warn"],done:["Принят","ok"],cancelled:["Отменён","mute"]};
 const pill=s=>`<span class="pill ${(POST[s]||[])[1]||""}">${esc((POST[s]||[s])[0])}</span>`;
 const supName=id=>(App.byId("suppliers",id)||{}).name||"Без поставщика";
-App.poSum=o=>o.lines.reduce((a,l)=>a+num(l.qty)*num(l.cost),0);
+const lineCents=l=>Number.isSafeInteger(l.qty)&&l.qty>0&&l.qty<=2147483647?l.qty*App.amountCents(l.cost):NaN;
+const orderCents=o=>o.lines.reduce((a,l)=>a+lineCents(l),0);
+const display=c=>Number.isSafeInteger(c)?money(c/100):'—';
+App.poSum=o=>orderCents(o)/100;
 App.poLeft=o=>o.lines.reduce((a,l)=>a+Math.max(0,num(l.qty)-num(l.received)),0);
 const isOpen=o=>["draft","sent","partial"].includes(o.status);
 const late=o=>o.expectedDate&&["sent","partial"].includes(o.status)&&new Date(o.expectedDate)<new Date(new Date().toDateString());
@@ -23,7 +26,7 @@ VIEWS.suppliers.render=function(){
 ACT.supTab=k=>{App.ui.supTab=k;if(k==="prices"||k==="suppliers")App.ui.spTab=k;if(App.ui.view!=="suppliers"){if(location.hash==="#suppliers")App.route();else location.hash="suppliers"}else App.render()};
 function poList(){
   const u=App.ui,list=App.sortDesc(S.porders.filter(o=>u.poSt==="all"||(u.poSt==="open"?isOpen(o):o.status===u.poSt)));
-  const sumOpen=S.porders.filter(o=>["sent","partial"].includes(o.status)).reduce((a,o)=>a+o.lines.reduce((b,l)=>b+Math.max(0,l.qty-l.received)*l.cost,0),0);
+  const sumOpen=S.porders.filter(o=>["sent","partial"].includes(o.status)).reduce((a,o)=>a+o.lines.reduce((b,l)=>b+Math.max(0,l.qty-l.received)*App.kopeks(l.cost),0),0)/100;
   return `<div class="chips rchips">${[["open","Активные"],["draft","Черновики"],["sent","Отправлены"],["partial","Частично"],["done","Приняты"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.poSt===k?"on":""}" data-act="poSt" data-id="${k}">${l}</button>`).join("")}</div>
     ${sumOpen&&App.can("cost")?`<p class="muted">В пути от поставщиков: товара на ${money(sumOpen)}</p>`:""}
     <section class="card">${list.length?`<div class="flist">${list.map(o=>`<button class="frow" data-act="poOpen" data-id="${esc(o.id)}"><span class="fic">${App.ico(o.status==="done"?"check":"down","sm")}</span>
@@ -40,30 +43,30 @@ ACT.poNew=(_,__,pre)=>{F=Object.assign({id:null,supplierId:"",whId:App.cashWh()|
 ACT.poOpen=id=>{const o=App.byId("porders",id);if(!o)return;if(o.status==="draft"&&App.can("stock")){F={id:o.id,num:o.num,supplierId:o.supplierId,whId:o.whId,expectedDate:o.expectedDate,note:o.note,lines:o.lines.map(l=>({productId:l.productId,qty:l.qty,cost:l.cost}))};return draw()}
   view(o)};
 function draw(){
-  const cost=App.can("cost"),tot=F.lines.reduce((a,l)=>a+num(l.qty)*num(l.cost),0);
+  const cost=App.can("cost"),tot=orderCents(F);
   const html=App.head(F.id?"Заказ "+esc(F.num):"Новый заказ поставщику")+`<div class="form">
       ${App.fld("poSup","Поставщик",App.sel("poSup",[["","— выберите —"],...S.suppliers.map(s=>[s.id,s.name])],F.supplierId))}
-      ${App.fld("poWh","Склад приёмки",App.sel("poWh",App.whOpts(),F.whId))}
+      ${App.fld("poWh","Склад приёмки",App.sel("poWh",[["","Без привязки"],...App.whOpts()],F.whId))}
       ${App.fld("poDate","Ожидаем поставку",App.inp("poDate",F.expectedDate||"","date"))}
       ${App.fld("poNote","Комментарий",App.inp("poNote",F.note||"","text","Условия, оплата, контакт"))}</div>
     <div class="fld addrow"><input id="poQ" type="search" placeholder="Товар, артикул, ШК" autocomplete="off" aria-label="Товар"><div id="poBox" class="pick" hidden></div></div>
-    <div class="tbl-wrap"><table class="potbl"><thead><tr><th>Товар</th><th class="n">У нас</th><th class="n">Кол-во</th>${cost?'<th class="n">Цена закупки</th><th class="n">Сумма</th>':""}<th></th></tr></thead><tbody>
+    <div class="tbl-wrap"><table class="potbl nostack"><thead><tr><th>Товар</th><th class="n">Свободно</th><th class="n">Кол-во</th>${cost?'<th class="n">Цена закупки</th><th class="n">Сумма</th>':""}<th></th></tr></thead><tbody>
       ${F.lines.map((l,i)=>{const p=App.byId("products",l.productId)||{};const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];
-        return `<tr><td>${esc(p.name||"—")}${o&&cost&&App.moneyDiff(o.price,l.cost)!==0?`<small class="muted"> · в прайсе ${money(o.price)}</small>`:""}</td><td class="n">${F.whId?App.qtyIn(p,F.whId):App.retailQty(p)}</td>
-        <td class="n"><input class="poq" data-i="${i}" data-k="qty" type="number" inputmode="numeric" min="1" value="${l.qty}" aria-label="Количество"></td>
-        ${cost?`<td class="n"><input class="poq" data-i="${i}" data-k="cost" type="number" inputmode="decimal" value="${l.cost}" aria-label="Цена"></td><td class="n" data-po-line="${i}">${money(num(l.qty)*num(l.cost))}</td>`:""}
+        return `<tr class="po-item"><td>${esc(p.name||"—")}${o&&cost&&App.moneyDiff(o.price,l.cost)!==0?`<small class="muted"> · в прайсе ${money(o.price)}</small>`:""}</td><td class="n" data-label="Свободно">${App.isServiceWarehouse(F.whId)?App.qtyIn(p,F.whId):App.freeQty(p,F.whId)}</td>
+        <td class="n" data-label="Количество"><input class="poq" data-i="${i}" data-k="qty" type="number" inputmode="numeric" min="1" value="${esc(l.qty??'')}" aria-label="Количество"></td>
+        ${cost?`<td class="n" data-label="Цена закупки, ₽">${App.inp('poCost'+i,l.cost??'','money','0,00',`class="poq" data-i="${i}" data-k="cost" aria-label="Цена закупки, ₽"`)}</td><td class="n" data-label="Сумма" data-po-line="${i}">${display(lineCents(l))}</td>`:""}
         <td><button class="btn sm ghost" data-act="poDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`}).join("")||`<tr><td colspan="6" class="muted">Добавьте товары поиском выше</td></tr>`}
     </tbody></table></div>
-    ${cost&&F.lines.length?`<div class="total"><span>Итого</span><b id="poTotal">${money(tot)}</b></div>`:""}
+    ${cost&&F.lines.length?`<div class="total"><span>Итого</span><b id="poTotal" aria-live="polite">${display(tot)}</b></div>`:""}
     <div class="acts">${F.id?`<button class="btn danger" data-act="poDelete">Удалить</button>`:""}<button class="btn" data-act="poSave" data-id="draft">Сохранить черновик</button><button class="btn pri" data-act="poSave" data-id="sent">Отправлен поставщику</button></div>`;
   if($("#modal").innerHTML&&$("#poQ"))App.redrawModal(html);else App.openModal(html,{wide:true});
   $("#poWh").onchange=()=>{keep();draw()};
   App.productPicker("poQ","poBox",{wh:()=>F.whId,filterProduct:App.isServiceWarehouse(F.whId)?App.eligibleServicePart:App.retailProduct,showCost:cost,onPick:p=>{const ex=F.lines.find(l=>l.productId===p.id);if(ex)ex.qty=num(ex.qty)+1;else{const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];F.lines.push({productId:p.id,qty:1,cost:o?o.price:num(p.cost)})}keep();draw();setTimeout(()=>{const q=$("#poQ");if(q)q.focus()},0)}});
   document.querySelectorAll(".poq").forEach(el=>el.addEventListener("input",()=>{
-    F.lines[+el.dataset.i][el.dataset.k]=el.value===""?null:el.valueAsNumber;
+    F.lines[+el.dataset.i][el.dataset.k]=el.dataset.k==='cost'?el.value:el.value===""?null:el.valueAsNumber;
     const row=F.lines[+el.dataset.i],sum=$('[data-po-line="'+el.dataset.i+'"]');
-    if(sum)sum.textContent=money(num(row.qty)*num(row.cost));
-    if($("#poTotal"))$("#poTotal").textContent=money(App.poSum(F));
+    if(sum)sum.textContent=display(lineCents(row));
+    if($("#poTotal"))$("#poTotal").textContent=display(orderCents(F));
   }));
   const sp=$("#poSup");if(sp)sp.addEventListener("change",()=>{keep();draw()});
 }
@@ -73,10 +76,11 @@ ACT.poSave=(st,btn)=>run(btn,async()=>{keep();
   if(!F.supplierId)throw new Error("Выберите поставщика");if(!F.lines.length)throw new Error("Добавьте товары");
   if(App.isServiceWarehouse(F.whId)&&F.lines.some(l=>!App.eligibleServicePart(App.byId("products",l.productId))))
     throw new Error("Выберите склад магазина для устройств и серийных товаров");
-  if(F.lines.some(l=>!Number.isSafeInteger(l.qty)||l.qty<1||!App.isAmount(l.cost)))
+  if(!App.can('stock'))throw new Error('Нет права сохранять заказ');
+  if(!Number.isSafeInteger(orderCents(F)))
     throw new Error("Проверьте целое количество и цену каждой позиции");
   const row={supplier_id:F.supplierId,wh_id:F.whId||null,expected_date:F.expectedDate||null,note:F.note||null,status:st};
-  const lines=F.lines.map(l=>({product_id:l.productId,qty:l.qty,cost:l.cost}));
+  const lines=F.lines.map(l=>({product_id:l.productId,qty:l.qty,cost:App.amountCents(l.cost)/100}));
   if(!F.id)row.request_id=F.requestId||(F.requestId=App.uuid());
   const id=await App.api.rpc("save_purchase_order",{p_id:F.id,p_head:row,p_lines:lines});
   await App.reload(["porders"]);App.toast(st==="sent"?"Заказ отправлен — распечатайте или скопируйте его для поставщика":"Черновик сохранён");
@@ -119,20 +123,54 @@ ACT.poReceive=(id,btn)=>{const o=App.byId("porders",id);
   App.rcvLoad({wh:o.whId,supplierId:o.supplierId,poId:o.id,invoice:"",note:"По заказу "+o.num,lines});App.closeModal();location.hash="receive";App.toast("Остаток заказа в приёмке — проверьте количество и проведите")};
 
 /* ---------- заказ из аналитики ---------- */
-App.poFromNeeds=async function(rows){ // rows: [{p, need}]
-  const by={};rows.filter(r=>r.need>0).forEach(r=>{const o=(App.offersFor?App.offersFor(r.p):[]).filter(x=>x.price>0)[0];const sid=o?o.supplierId:"";(by[sid]=by[sid]||[]).push({productId:r.p.id,qty:Math.ceil(r.need),cost:o?o.price:num(r.p.cost)})});
-  const groups=Object.entries(by);if(!groups.length)throw new Error("Заказывать нечего");
-  if(groups.length===1&&!groups[0][0]){App.closeModal();ACT.poNew(null,null,{lines:groups[0][1]});return}
-  let n=0;
-  for(const [sid,lines] of groups){
-    if(!sid)continue;
-    await App.api.rpc("save_purchase_order",{
-      p_id:null,p_head:{supplier_id:sid,wh_id:App.cashWh()||null,status:"draft"},
-      p_lines:lines.map(l=>({product_id:l.productId,qty:l.qty,cost:l.cost}))
-    });
-    n++;
+// Persist only a digest and request IDs. An interrupted tab can retry after
+// reload without storing supplier prices or a copy of the catalogue.
+const volatileRequests=new Map();
+async function planRequest(orders,point){
+  const content=JSON.stringify([App.me.id,point,orders]);
+  if(!globalThis.crypto?.subtle){
+    if(!volatileRequests.has(content))volatileRequests.set(content,orders.map(()=>App.uuid()));
+    return {ids:volatileRequests.get(content),clear:()=>volatileRequests.delete(content)};
   }
-  await App.reload(["porders"]);App.closeModal();App.ui.supTab="po";App.ui.poSt="draft";location.hash="suppliers";if(App.ui.view==="suppliers")App.render();
-  const rest=by[""];App.toast(`Создано черновиков: ${n}`+(rest?` · ${rest.length} поз. без поставщика — добавьте вручную`:""));
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content));
+  const key='icase_po_batch:'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+  try{
+    const ids=JSON.parse(sessionStorage.getItem(key))||orders.map(()=>App.uuid());
+    if(!Array.isArray(ids)||ids.length!==orders.length||new Set(ids).size!==orders.length)throw Error();
+    sessionStorage.setItem(key,JSON.stringify(ids));
+    return {ids,clear:()=>sessionStorage.removeItem(key)};
+  }catch{throw new Error('Не удалось сохранить номер запроса. Проверьте доступ к памяти браузера')}
+}
+App.poFromNeeds=async function(rows,point=''){
+  if(!App.can('stock')||!App.can('cost'))throw new Error('Нет доступа к закупкам');
+  const whId=point?App.posWarehouse(App.byId('points',point)||null)||App.whs().find(w=>w.pointId===point&&App.saleWh(w.id))?.id:App.cashWh();
+  if(point&&!whId)throw new Error('У выбранной точки нет действующего склада магазина');
+  const by={};rows.filter(r=>r.need>0).forEach(r=>{
+    const o='offer' in r?r.offer:App.offersFor?.(r.p).find(x=>x.price>0);
+    const sid=o?.supplierId||'';
+    (by[sid]??=[]).push({productId:r.p.id,qty:Math.ceil(r.need),cost:r.cents!=null?r.cents/100:o?.price??num(r.p.cost)});
+  });
+  const groups=Object.entries(by);if(!groups.length)throw new Error("Заказывать нечего");
+  if(groups.length===1&&!groups[0][0]){App.closeModal();ACT.poNew(null,null,{whId,lines:groups[0][1]});return}
+  const orders=groups.filter(([sid])=>sid).map(([sid,lines])=>({
+    p_id:null,p_head:{supplier_id:sid,wh_id:whId||null,status:'draft'},
+    p_lines:lines.map(l=>({product_id:l.productId,qty:l.qty,cost:l.cost})).sort((a,b)=>a.product_id.localeCompare(b.product_id))
+  })).sort((a,b)=>a.p_head.supplier_id.localeCompare(b.p_head.supplier_id));
+  const {clear,ids}=await planRequest(orders,point),n=orders.length;
+  orders.forEach((o,i)=>o.p_head.request_id=ids[i]);
+  let error;
+  try{
+    if(n===1)await App.api.rpc('save_purchase_order',orders[0]);
+    else await App.api.rpc('save_purchase_drafts',{p_orders:orders});
+  }catch(e){
+    if(!e.transport&&!/уже сохранён|gateway|502|503|504|timeout|aborted/i.test(e.message))throw e;
+    error=e;
+  }
+  if(!await App.reload(['porders']))throw error||new Error('Черновики сохранены. Обновите список заказов');
+  if(error&&!ids.every(id=>App.byId('porders',id)))throw error;
+  clear();
+  App.closeModal();App.ui.supTab="po";App.ui.poSt="draft";location.hash="suppliers";if(App.ui.view==="suppliers")App.render();
+  const rest=by[""];App.toast(`Создано черновиков: ${n}`+(rest?` · Выберите поставщика для остальных позиций`:""));
+  if(rest)ACT.poNew(null,null,{whId,lines:rest});
 };
 })();

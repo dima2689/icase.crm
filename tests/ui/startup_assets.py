@@ -42,10 +42,18 @@ window.supabase={createClient(){
   };
   if(params.has("disabledStaff"))data.staff.is_active=false;
   if(params.has("serialized"))data.products[0].track_serial=true;
+  if(params.has('reservedStock')){
+    data.preorders=[{id:'private-order',product_id:'product',status:'arrived',customer_id:'private-customer'}];
+    data.products.push({id:'phone',name:'Телефон',price:500,track_serial:true});
+    data.stock.push({product_id:'phone',warehouse_id:'wh',qty:2});
+    data.units.push({id:'taken',product_id:'phone',warehouse_id:'wh',status:'reserved',serial_no:'TEST-TAKEN'},
+      {id:'free',product_id:'phone',warehouse_id:'wh',status:'in_stock',serial_no:'TEST-FREE'});
+  }
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
   window.changeImei=imei=>{data.units=[{...data.units[0],imei}]};
   const query=(name,args)=>({
+    insert(row){if(name!=='audit_log')throw Error(name);(window.audit??=[]).push(row);return Promise.resolve({data:null,error:null})},
     select(){return this},eq(){return this},range(){return this},order(){return this},limit(){return this},
     abortSignal(signal){this.signal=signal;return this},
     maybeSingle(){
@@ -338,6 +346,21 @@ async def check_restart(playwright, origin):
             await expect(page.locator("#pos-panel-cart")).to_have_count(1, timeout=10000)
             await page.locator("#posQ").fill("100101")
             await expect(page.locator("#posPick")).to_contain_text(f"в наличии: {qty} шт")
+
+        context, page = await boot(False,direct.replace('#pos','&reservedStock#pos'))
+        try:
+            await lookup(page,1)
+            await wait_for_copy(page, timeout=20000)
+        finally:
+            await context.close()
+        context, page = await boot(True)
+        try:
+            await lookup(page,1)
+            assert await page.evaluate('''App.restoredPos && !App.S.preorders.length &&
+                App.freeQty(App.byId('products','phone'),'wh')===1 && !App.byId('units','taken') &&
+                !!App.byId('units','free') && !JSON.stringify(App.S).includes('private-customer')''')
+        finally:
+            await context.close()
 
         context, page = await boot(False)
         try:

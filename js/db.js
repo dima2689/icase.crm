@@ -245,10 +245,18 @@ const L={
   payrules:async()=>(await all("pay_rules")).map(M.payrules),
   unitcosts:async()=>App.can("cost")||App.me.role==="master"?(await all("unit_costs")).map(M.unitcosts):[],
   waitlist:async()=>(await all("waitlist","*",r=>r.order("created_at",{ascending:false}))).map(M.waitlist),
-  lostdemand:async()=>(await q(sb.from("lost_demand").select("*").order("created_at",{ascending:false}).limit(3000),"lost_demand")).map(M.lostdemand),
+  lostdemand:async()=>(await all('lost_demand','*',r=>r.order('created_at',{ascending:false}).order('id'))).map(M.lostdemand),
   tasks:async()=>(await all("tasks","*",r=>r.order("created_at",{ascending:false}))).map(M.tasks),
   bonusops:async()=>(await all("bonus_ops")).map(M.bonusops),
-  preorders:async()=>(await all("preorders","*",r=>r.order("created_at",{ascending:false}))).map(M.preorders),
+  preorders:async()=>{
+    // Point-scoped employees cannot read other customers' orders. Only fetch
+    // the effective reduction for the stock visible to them, in the same reload.
+    const scoped=['seller','master'].includes(App.me.role);
+    const [orders,holds]=await Promise.all([all('preorders','*',r=>r.order('created_at',{ascending:false})),scoped?allRpc('retail_holds'):null]);
+    const rows=orders.map(M.preorders);
+    if(holds)Object.defineProperty(rows,'retailHolds',{value:new Map(holds.map(h=>[h.product_id,num(h.qty)]))});
+    return rows;
+  },
   deals:async()=>(await all("buy_deals","*",r=>r.order("created_at",{ascending:false}))).map(M.deals),
   evotor:async()=>App.can("sale")||App.can("reports")?(await q(sb.from("evotor_receipts").select("id,store_id,point_id,device_id,doc_type,number,closed_at,total,payments,items,sale_id,return_id,status,note").order("closed_at",{ascending:false}).limit(5000),"evotor")).map(M.evotor):[],
   log:async()=>(await q(sb.from("audit_log").select("*").order("created_at",{ascending:false}).limit(500),"log")).map(M.log)
@@ -284,7 +292,8 @@ const posCatalogueFields=new Map([
     "created_at","updated_at","on_site","woo_id","origin_ref"
   ].join(",")]
 ]);
-const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
+const posTransactionData=["settings","shifts","cashops","customers","bonusops","preorders"];
+App.dataReady=key=>lastGood.has(key)&&!failedLoads.has(key)&&!App.wsSkip?.(key);
 const posSalesHistory=["sales","returns"];
 let posHistoryLoading=false;
 const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();
@@ -314,6 +323,7 @@ function reportLoadFailures(){
 let reloadVersion=0;
 App.reload = async function(cols,{render=true,afterRows,startupCatalogue=false,applied,authorizedCosts=false}={}){
   cols=[...new Set(cols.flatMap(c=>L[c]?[c]:(T[c]||[])))].filter(c=>L[c]&&!(App.wsSkip&&App.wsSkip(c)));
+  if(!startupCatalogue&&cols.includes('products')&&!cols.includes('preorders')&&['seller','master'].includes(App.me.role))cols.push('preorders');
   const version=++reloadVersion;
   const fields=loadCols();
   const useCatalogueFields=startupCatalogue||App.posStartup==="search";
@@ -543,9 +553,9 @@ async function readPosCatalogue(afterRows){
       if(App.posOpeningLookup&&App.posCatalogueReady()&&lookup!==lastOpeningLookup&&lastOpeningLookup){
         const wh=App.posWarehouse();
         const {text,rows}=lastOpeningLookup;
-        const local=new Map(App.pickerMatches(text,wh,false,App.retailProduct).map(p=>[p.id,p]));
+        const local=new Map(App.pickerMatches(text,wh,false,App.retailProduct,true).map(p=>[p.id,p]));
         refresh=rows.length!==local.size||rows.some(row=>{
-          const p=local.get(row.id),qty=App.qtyIn(p,wh);
+          const p=local.get(row.id),qty=App.freeQty(p,wh);
           return !p||p.name!==row.name||p.price!==num(row.price)||qty!==num(row.qty)||
             p.serial!==(row.serial||"")||App.catName(p)!==row.category||
             (qty<=0&&App.whereElse(p,wh)!==(row.other||""));
@@ -562,7 +572,7 @@ async function readStartupData(subscribeOnce,startupPoints){
     loadCols();
     const points=startupPoints?startupPoints.map(M.points):await L.points();
     if(recovering)return [];
-    S.points=points;
+    S.points=points;lastGood.add('points');failedLoads.delete('points');
     App.pickWs();
   }
   const cols=Object.keys(L).filter(k=>k!=="points");
@@ -582,7 +592,8 @@ async function readStartupData(subscribeOnce,startupPoints){
   posHistoryLoading=history.length>0;
   const operator=App.me.id;
   const checkout=App.loadCheckout?.()??App.loadApplication?.();
-  const rest=operations.filter(col=>col!=="settings"&&col!=="shifts");
+  const early=["settings","shifts","preorders"];
+  const rest=operations.filter(col=>!early.includes(col));
   let remaining;
   const catalogue=readPosCatalogue(()=>{
     if(recovering)return;
@@ -597,7 +608,7 @@ async function readStartupData(subscribeOnce,startupPoints){
   });
   // Read the shift and settings with the catalog. The draft needs local holds
   // and catalog costs, but must not wait for the payment UI or unrelated views.
-  const setup=App.reload(["settings","shifts"],{render:false});
+  const setup=App.reload(early,{render:false});
   const reservations=App.loadCart?.().then(()=>App.localPos.start());
   const draft=Promise.all([catalogue,setup,reservations]).then(()=>{
     draftOperator=operator;
@@ -720,7 +731,7 @@ async function resumeRegister(){
   const authorizedCosts=st.role==="manager"||st.role==="owner";
   if(!await App.reload(cols,{render:false,authorizedCosts}))return;
   if(recovering||!App.restoredPos)return;
-  S.points=context.points.map(M.points);
+  S.points=context.points.map(M.points);lastGood.add('points');failedLoads.delete('points');
   Object.assign(App.me,{role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
   App.restoredPos=false;
   // Restore the URL or the employee's saved workspace only after rechecking access.
@@ -843,7 +854,12 @@ App.api = {
   },
   invoke:async(fn,body)=>{const {data,error}=await sb.functions.invoke(fn,{body:body||{}});if(error){let m=error.message;const st=error.context&&error.context.status;try{const t=await error.context.text();if(t){try{const j=JSON.parse(t);m=j.error||j.message||j.msg||(j.code?j.code+": "+m:m)}catch(e){m=t.slice(0,160)}}}catch(e){}if(st&&!String(m).includes(String(st)))m+=` (HTTP ${st})`;throw new Error(m)}return data},
   rpc:async(fn,args,refresh=[])=>{const d=await q(sb.rpc(fn,args),fn);App.refresh(...refresh);return d},
-  audit:async(action,ref,details)=>{try{await sb.from("audit_log").insert({staff_id:App.me.id,action,ref:ref||"",details:details||""});App.refresh("audit_log")}catch(e){}},
+  audit:async(action,ref,details)=>{
+    try{
+      await q(sb.from('audit_log').insert({staff_id:App.me.id,action,ref:ref||'',details:details||''}),'audit_log');
+      App.refresh('audit_log');return true;
+    }catch(e){console.warn('Не удалось записать событие журнала',e.code||e.name);return false}
+  },
   /* найти или создать клиента по телефону */
   customer:async(phone,name,source)=>{
     const k=App.phoneKey(phone);if(!k&&!name)return null;
@@ -854,7 +870,7 @@ App.api = {
   },
   /* складской документ: создать (черновик) с позициями и при необходимости провести */
   doc:async(head,lines,post,id=null)=>{
-    const refresh=["stock_docs","stock","stock_movements","products","audit_log","units","fin_ops","debts","fin_accounts","purchase_orders","repairs","tasks"];
+    const refresh=["stock_docs","stock","stock_movements","products","audit_log","units","preorders","fin_ops","debts","fin_accounts","purchase_orders","repairs","tasks"];
     return App.api.rpc("save_stock_document",{p_id:id,p_head:head,p_lines:lines,p_post:post},refresh);
   }
 };

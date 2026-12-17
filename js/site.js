@@ -219,7 +219,7 @@ function drawSOForm(){
     <div class="tbl-wrap"><table><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
       ${SOF.items.map((l,i)=>{
         const p=l.productId?App.byId("products",l.productId):null;
-        const have=p?(SOF.whId?App.qtyIn(p,SOF.whId):App.retailQty(p)):null;
+        const have=p?App.freeQty(p,SOF.whId):null;
         const ser=!!(p&&p.trackSerial);
         return `<tr>
           <td><b>${esc(l.name||(p&&p.name)||"—")}</b>${l.unitId?`<span class="sub">Экземпляр выбран</span>`:p?`<span class="sub">${esc(App.catName(p))}</span>`:'<span class="sub">вне каталога</span>'}</td>
