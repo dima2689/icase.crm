@@ -130,15 +130,24 @@ App.schedule = cols=>{
     }else{
       // Обновление данных не должно закрывать меню в момент выбора команды.
       const active=rowMenu&&$("#view").contains(rowMenu.trigger)?rowMenu:null;
-      const focused=active?.pop.contains(document.activeElement)?document.activeElement.dataset.act:null;
+      const focused=active?.pop.contains(document.activeElement)?document.activeElement:null;
+      const pending=focused?.confirmation;
+      const view=lastView;
       App.render();
-      if(active&&focused){
+      if(active&&focused&&view===lastView){
         const key=active.trigger.dataset.id;
         const trigger=[...$("#view").querySelectorAll('[data-act="rowMore"]')].find(b=>b.dataset.id===key&&b.getClientRects().length);
         const rect=trigger?.getBoundingClientRect();
         if(rect?.width&&rect.bottom>0&&rect.top<innerHeight){
           App.ACT.rowMore(key,trigger);
-          [...trigger.nextElementSibling.children].find(b=>b.dataset.act===focused)?.focus({preventScroll:true});
+          const pop=trigger.nextElementSibling;
+          const command=[...pop.children].find(b=>b.dataset.act===focused.dataset.act&&b.dataset.id===focused.dataset.id);
+          // Обновление не продлевает срок подтверждения и не переносит его на другую запись.
+          if(command&&pending&&pending.until>performance.now()){
+            App.confirm2(command,pending.text,pending.until);
+            positionRowLayer(pop,trigger);
+          }
+          command?.focus({preventScroll:true});
         }
       }
     }
@@ -429,18 +438,19 @@ App.catOpts = (withEmpty=true,skip)=>{const out=withEmpty?[["","Без кате�
 App.statusPill = s=>{const x=App.RS[s]||{label:s,cls:"mute"};return `<span class="pill ${x.cls}">${esc(x.label)}</span>`};
 App.payLabel = m=>App.PAYALL[m]||m||"—";
 App.paysText = pays=>(pays||[]).filter(p=>num(p.amount)).map(p=>App.payLabel(p.method)+" "+money(p.amount)).join(" + ");
-App.confirm2 = function(el,text){
+App.confirm2 = function(el,text,until=performance.now()+4000){
   if(el.dataset.sure){el.resetConfirmation?.();return true}
   el.dataset.sure="1";
   const label=el.querySelector?.(".row-caption")||el,original=label.textContent;
   label.textContent=text||"Нажмите ещё раз для подтверждения";
   if(label!==el){
+    el.confirmation={text,until};
     el.removeAttribute("aria-label");
     el.resetConfirmation=()=>{
-      clearTimeout(timer);delete el.dataset.sure;delete el.resetConfirmation;
+      clearTimeout(timer);delete el.dataset.sure;delete el.resetConfirmation;delete el.confirmation;
       label.textContent=original;el.setAttribute("aria-label",el.dataset.hint);
     };
-    const timer=setTimeout(el.resetConfirmation,4000);
+    const timer=setTimeout(el.resetConfirmation,Math.max(0,until-performance.now()));
     return false;
   }
   setTimeout(()=>{if(document.body.contains(el)){delete el.dataset.sure;el.textContent=original}},4000);

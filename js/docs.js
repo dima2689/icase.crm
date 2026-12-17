@@ -1562,7 +1562,12 @@ App.printTable=function(title,tableEl,extra){if(!tableEl)return App.toast("Не�
 function svgInline(sv){const c=sv.cloneNode(true),src=[sv,...sv.querySelectorAll("*")],dst=[c,...c.querySelectorAll("*")];
   src.forEach((e,i)=>{const cs=getComputedStyle(e),d=dst[i];["fill","stroke","stroke-width","opacity","font-size","font-weight","stroke-dasharray"].forEach(k=>{const v=cs.getPropertyValue(k);if(v)d.style.setProperty(k,v)})});
   c.setAttribute("width","100%");c.style.maxHeight="90mm";return c.outerHTML}
-ACT.printView=()=>{const v=document.getElementById("view");if(!v)return;const title=App.TITLES[App.ui.view]||"Отчёт";
+ACT.printView=()=>{let v=document.getElementById("view");if(!v)return;const title=App.TITLES[App.ui.view]||"Отчёт";
+  // На телефоне вместо полных строк чеков показаны краткие карточки.
+  if(App.ui.view==="sales"&&v.querySelector("#saleTotals")){
+    v=document.createElement("div");
+    v.innerHTML=App.VIEWS.sales.render({forPrint:true});
+  }
   const tiles=[...v.querySelectorAll(".tile")].slice(0,12).map(t=>{const a=t.querySelector("span"),b=t.querySelector("b");return a&&b?[a.textContent.trim(),b.textContent.trim()]:null}).filter(Boolean);
   const tabs=[...v.querySelectorAll(".tab.on,.chip.on,.seg .on")].map(e=>e.textContent.trim()).filter(Boolean).join(" · ");
   const tbls=[...v.querySelectorAll("table")].map(t=>{const c=t.cloneNode(true);c.className="t";

@@ -7,6 +7,7 @@ def labelled(page, selector, empty=False):
       const label=e.labels[0],r=e.getBoundingClientRect(),l=label.getBoundingClientRect();
       const style=getComputedStyle(e),hint=getComputedStyle(e,'::placeholder');
       if(!label.innerText.trim()||!l.height||l.left<r.left||l.right>r.right||r.height<44)return false;
+      if(innerWidth<=760)return l.bottom<=r.top && (!e.placeholder||hint.opacity!=='0');
       if(empty)return Math.abs(l.top+l.height/2-r.top-r.height/2)<1 && hint.opacity==='0';
       return l.bottom<=r.top+Number(style.paddingTop.replace('px',''))+e.clientTop+0.5 &&
         (e.value||!e.placeholder||hint.opacity!=='0');

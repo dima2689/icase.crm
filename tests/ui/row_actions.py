@@ -42,6 +42,22 @@ def check(browser, width):
     else:
         assert trigger.inner_text() == 'Ещё'
         assert trigger.bounding_box()['height'] >= 44
+        activate(row.locator('[data-act=openSale]'), width)
+        assert 'QA-2' in p.inner_text('#modalTitle')
+        p.keyboard.press('Escape')
+        p.click('#saleTotals summary')
+        assert p.is_visible('#saleTotals .paysum')
+        assert p.evaluate('''()=>{
+          const original=App.printHtml;
+          try{
+            let output='';App.printHtml=html=>{output=html};App.ACT.printView();
+            const report=new DOMParser().parseFromString(output,'text/html');
+            const rows=[...report.querySelectorAll('tr')].filter(r=>r.textContent.includes('QA-'));
+            return rows.length===2 && rows.every(r=>r.cells.length===7 && r.cells[4].textContent.includes('500'));
+          }finally{App.printHtml=original}
+        }''')
+        p.click('#saleTotals summary')
+        assert row.locator('[data-act=returnDlg]').count()==1
     pop = menu(p, trigger, width)
     assert p.is_hidden('#scrim')
     p.keyboard.press('ArrowDown')
@@ -78,7 +94,9 @@ def check(browser, width):
     for attempt in range(2):
         pop = menu(p, trigger, width)
         delete = pop.locator('[data-act=rcvDraftDel]')
+        assert 'Нажмите ещё раз' not in delete.inner_text()
         activate(delete, width)
+        p.evaluate('()=>new Promise(done=>{App.schedule();requestAnimationFrame(()=>done(true))})')
         assert 'Нажмите ещё раз' in delete.inner_text() and not p.evaluate('removed')
         if not attempt:
             p.click('.rcv-qinfo')

@@ -395,20 +395,26 @@ function stockProductsBody(mob){
       rows+=`<div class="mgrow"><b>${esc(k)}</b><span>${inG.length} поз. · ${inG.reduce((a,x)=>a+Math.max(0,qty(x)),0)} шт</span></div>`;
     }
     if(mob){
-      const q=qty(p);
+      const q=qty(p),service=isServiceItem(p);
+      const commands=App.rowActions(p.name,[],[
+        canQuickEdit&&["quickPrice",p.id,"pencil","Изменить цену"],
+        !service&&App.can("stock")&&["quickDoc",`in|${p.id}`,"inbound","Оформить приход"],
+        !service&&App.can("stock")&&q>0&&App.whs().length>1&&["quickDoc",`transfer|${p.id}`,"swap","Переместить товар"]
+      ]);
       rows+=`<div class="pcard rowlink${picked?" is-picked":""}" data-act="openProduct" data-id="${esc(p.id)}">
         <label class="row-pick"><input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать ${esc(p.name)}" ${picked?"checked":""}></label>
         <div class="pci">
-          <b>${esc(p.name)}</b>
+          <button type="button" class="product-name" data-act="openProduct" data-id="${esc(p.id)}">${esc(p.name)}</button>
           <div class="chips">${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
           <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",p.memory,p.color,App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="pcr">
-          <div class="stock-price-top"><b>${money(p.price)}</b>${canQuickEdit?`<button type="button" class="btn sm ghost stock-qedit" data-act="quickPrice" data-id="${esc(p.id)}" title="Быстро изменить цену" aria-label="Быстро изменить цену">${App.ico("pencil","sm")}</button>`:""}</div>
-          ${qtyCell(q,p)}
+          <div class="stock-price-top"><b>${money(p.price)}</b></div>
+          ${qtyCell(q,p,false)}
           ${showCost&&num(p.cost)>0?`<small>закупка ${money(p.cost)}</small>`:""}
           ${rowPriceSubHtml(p,showCost)}
         </div>
+        ${commands}
       </div>`;
       return;
     }
@@ -1458,9 +1464,12 @@ function stockRowQuickActs(p,q){
   const canMove=q>0&&App.whs().length>1;
   return `<span class="stock-qacts"><button type="button" class="btn sm ghost" data-act="quickDoc" data-id="in|${esc(p.id)}" title="Быстрый приход">+</button>${canMove?`<button type="button" class="btn sm ghost" data-act="quickDoc" data-id="transfer|${esc(p.id)}" title="Переместить между складами">${App.ico("swap","sm")}</button>`:""}</span>`;
 }
-function qtyCell(q,p){
-  if(p&&(p.type==="service"||p.kind==="service"||p.isService||App.catAnc(p.categoryId).some(c=>/услуг/i.test(c?.name||""))))return '<span class="pill mute stock-qty">Услуга</span>';
-  return `<div class="stock-qty-wrap"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт.</span>${stockRowQuickActs(p,q)}</div>${qtyWhBreak(p)}`;
+function isServiceItem(p){
+  return p&&(p.type==="service"||p.kind==="service"||p.isService||App.catAnc(p.categoryId).some(c=>/услуг/i.test(c?.name||"")));
+}
+function qtyCell(q,p,inlineActions=true){
+  if(isServiceItem(p))return '<span class="pill mute stock-qty">Услуга</span>';
+  return `<div class="stock-qty-wrap"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"} stock-qty">${q} шт.</span>${inlineActions?stockRowQuickActs(p,q):""}</div>${qtyWhBreak(p)}`;
 }
 
 /* ---------- Содержимое склада (и в карточке, и на странице «Склад») ---------- */
