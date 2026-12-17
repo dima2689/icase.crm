@@ -34,8 +34,11 @@ def exercise(page, width, role):
     assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
     product = page.locator('#plist .t-product').first
     assert 44 <= product.bounding_box()['height'] <= 56
-    assert product.locator('.t-name').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=15')
-    assert product.locator('b').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=15')
+    name_size,price_size=product.evaluate('''e=>['.t-name','b'].map(s=>Number(getComputedStyle(e.querySelector(s)).fontSize.replace('px','')))''')
+    if width<=960:
+        assert 13<=name_size<=14 and 14<=price_size<=15
+    else:
+        assert min(name_size,price_size)>=15
     assert page.locator('.t-filter button').evaluate_all('buttons=>buttons.length===5 && buttons.every(b=>b.offsetHeight>=44)')
     page.locator('[data-act=tMenu]').click()
     page.locator('.t-menu [data-act=tSync]').click()
@@ -109,9 +112,15 @@ def exercise(page, width, role):
     page.evaluate("window.committed='sale';App.S.products[0].stock.wh=0")
     submit.click()
     assert page.evaluate('writes.length===1 && !App.pos.cart.length')
-    page.evaluate("writes=[];window.committed=null;App.ACT.posCustom()")
+    page.evaluate("writes=[];window.committed=null;App.ACT.posStep('catalog')")
+    page.locator('#pos-panel-catalog [data-act=tCustom]').click()
+    page.locator('[data-act=pcKind][data-id=goods]').click()
     page.locator('#pcName').fill('Работа')
     page.locator('#pcPrice').fill('0.30')
+    page.locator('#pcQty').fill('2')
+    page.locator('[data-act=pcKind][data-id=service]').click()
+    assert page.input_value('#pcName')=='Работа' and page.input_value('#pcQty')=='2'
+    assert '0,6' in page.inner_text('#pcSum')
     page.locator('#pcQty').fill('')
     page.locator('[data-act=pcAdd]').click()
     assert page.evaluate('App.pos.cart.length===0')

@@ -30,6 +30,11 @@ const paths={
  hold:"M8 6v12m8-12v12M3 3h18v18H3z",next:"M9 5l7 7-7 7",
  person:"M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21v-2a8 6 0 0 1 16 0v2",
  discount:"M5 19 19 5M4 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M14 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+ phone:"M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm4 17h2",
+ cover:"M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM8 5h4v4H8zM9 14a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+ audio:"M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v7H5a2 2 0 0 1-2-2zM21 13h-4v7h2a2 2 0 0 0 2-2z",
+ cable:"M4 2v4m4-4v4M3 6h6v3a3 3 0 0 1-6 0zM6 12v3a6 6 0 0 0 12 0v-3m-2-6h4v6h-4z",
+ service:"M21 7a6 6 0 0 1-8 6L6 20a2 2 0 0 1-3-3l7-7a6 6 0 0 1 7-8l-4 4 4 4 4-4z",
  box:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 5l9 5"
 };
 const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
@@ -38,7 +43,21 @@ const row=(act,label,id="",attrs="")=>`<button type="button" class="t-row" data-
 function badge(name){
   return `<span class="t-badge" aria-hidden="true">${esc(name.slice(0,2))}</span>`;
 }
-function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
+function productIcon(name,service){
+  if(service)return "service";
+  if(/чехол|кейс|бампер/i.test(name))return "cover";
+  if(/кабель|заряд|адаптер/i.test(name))return "cable";
+  if(/наушник|airpods/i.test(name))return "audio";
+  return /iphone|телефон|смартфон|айфон|galaxy/i.test(name)?"phone":"box";
+}
+function productDetails(p,name){
+  if(!p)return "";
+  const title=String(name||"").toLowerCase();
+  const details=[p.memory,p.color].filter(v=>v&&!title.includes(String(v).toLowerCase())).join(" · ");
+  return details?`<span class="t-detail">${esc(details)}</span>`:"";
+}
+const customButton=()=>`<button type="button" class="t-custom" data-act="tCustom">${icon("plus")}Вне каталога</button>`;
+function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}){
   const folders=new Map(),entries=[];
   for(const p of allCatalog){
     const path=App.catName(p);
@@ -65,9 +84,13 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
     const units=service?[]:stockUnits(p,wh);
     const available=service?null:Math.max(0,(p.trackSerial?units.length:App.qtyIn(p,wh))-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
-    const meta=service?"Услуга":`<span class="t-stock">${icon("box")} ${available===0?"0 шт. · Нет на точке":available+" шт."}</span>`;
+    const meta=service?"Услуга":`<span class="t-stock">${available===0?"0 шт. · Нет на точке":available+" шт."}</span>`;
+    const added=!service&&cartByPid[p.id];
     return `<div class="t-item${available===0?" unavailable":""}"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
-      <span class="t-name">${esc(p.name)}</span><small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b></button></div>`;
+      <span class="t-thumb">${icon(productIcon(p.name,service))}</span>
+      <span class="t-name">${esc(p.name)}${service?"":productDetails(p,p.name)}</span>
+      <small>${meta}</small><b>${units.length>1?"от ":""}${sum(price)}</b>
+      <span class="t-add-mark" aria-hidden="true">${added||icon(available===0?"next":"plus")}</span></button></div>`;
   };
   // Folders and items share one offset, including batches spanning the boundary.
   const rows=(start,end)=>cards.slice(start,end).map(renderFolder).join("")+
@@ -82,8 +105,9 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits}){
   const chunks=[];
   for(let start=0;start<visible;start+=batchSize)chunks.push(chunk(start));
   feed={rows,count,chunk};
-  return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>ib("tMode",k,l,k,`aria-pressed="${mode===k}"`)).join("")}
+  return `<div class="t-filter">${Object.entries(modes).map(([k,l])=>`<button type="button" class="t-icon" data-act="tMode" data-id="${k}" aria-label="${l}" title="${l}" aria-pressed="${mode===k}">${icon(k)}<span>${l}</span></button>`).join("")}
     ${ib("camScan","scan","Сканировать штрихкод","posQ")}${ib("tAdd","plus","Добавить позицию")}</div>
+    <div class="t-context"><div>${esc(point.name)}${sh?'<span class="t-open">Смена открыта</span>':st.requireShift?'<span>Смена закрыта</span>':''}</div>${customButton()}</div>
     ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
     <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${chunks.join("")||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
 }
@@ -101,11 +125,13 @@ function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice}){
       ${ib("posAskClear","trash","Очистить чек","",nPos?"":"disabled")}</header>
     ${parkNotice?`<p class="hint warn" role="status">${esc(parkNotice)}</p>`:""}
     <div class="clist">${P.cart.map((i,k)=>`<button class="cline" data-act="tEdit" data-id="${k}">
-      <span class="t-index">${k+1}.</span>${badge(i.name)}<span class="t-caption"><b>${esc(i.name)}</b>
+      <span class="t-index">${k+1}.</span><span class="t-badge">${icon(productIcon(i.name,i.kind==="service"))}</span><span class="t-caption"><b>${esc(i.name)}</b>
+      ${i.productId?productDetails(App.byId("products",i.productId),i.name):`<span class="t-detail">${i.kind==="service"?"Услуга":"Товар вне каталога"}</span>`}
       <small>${i.serial?esc(i.serial)+" · ":""}${i.qty} × ${sum(i.price)}${i.disc?" − "+sum(i.disc):""}</small></span>
       <strong>${sum((cents(i.price)*i.qty-cents(i.disc))/100)}</strong>${icon("next")}</button>`).join("")||
       '<div class="t-blank">'+icon("bag")+'<b>Чек пока пуст</b><span>Выберите товар в каталоге или отсканируйте штрихкод</span></div>'}</div>
     <div id="pos-panel-pay" tabindex="-1">
+      <div class="t-add-line"><button type="button" data-act="posStep" data-id="catalog">${icon("plus")}Из каталога</button>${customButton()}</div>
       ${section?`<div class="t-options"><button class="btn" data-act="tSection">Готово</button>${section==="customer"?clientPanel:trade}</div>`:""}
       ${row("tDiscount",icon("discount")+"Скидка на чек <b>"+(t.disc?sum(t.disc):"")+"</b>","",""+(nPos?"":"disabled"))}
       ${row("tSection",icon("person")+esc(P.name||P.phone||"Покупатель"),"customer")}
@@ -136,8 +162,8 @@ function render(c){
   const search=App.posSearchField().replace("Товар / код","Товар, код или IMEI");
   return `<div class="till" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
-      <div class="t-mobile-checkout"><button id="pos-step-cart" class="t-mobile-total" data-act="posStep" data-id="cart">
-        <span>Чек${nPos?` (<b>${nPos}</b>)`:""}</span> <span>${sum(t.total).replace(" ₽","&nbsp;₽")}</span>
+      <div class="t-mobile-checkout"><button id="pos-step-cart" class="t-mobile-total${nPos?"":" t-zero"}" data-act="posStep" data-id="cart">
+        <span>Чек · <b>${nPos}</b></span> <span>${sum(t.total).replace(" ₽","&nbsp;₽")}</span>${icon("next")}
       </button>${quickMethods(c)}</div>
       <div class="pos-search">${search}</div>
       ${!wh?row("posWhDlg","Выбрать склад кассы","",""+(App.can("settings")?"":"disabled")):""}
@@ -199,6 +225,7 @@ ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
 ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
   if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
 ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};
+ACT.tCustom=()=>ACT.posCustom();
 ACT.tHeld=()=>App.openModal(App.head("Отложенные чеки")+((context&&context.drafts?context.drafts():App.posDraftsHtml?App.posDraftsHtml():"")||"<p>Нет отложенных чеков</p>"));
 ACT.tAdd=()=>App.openModal(App.head("Добавить позицию")+`<div class="t-dialog">
   ${row("posCustom","Разовая позиция или услуга")}

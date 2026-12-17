@@ -671,22 +671,31 @@ const PC={kind:"service"},PC_FALLBACK_SVC=[{name:"Наклейка защитн�
 ACT.posCustom=()=>{
   const cost=App.can("cost"),svcList=()=>(S.services&&S.services.length?S.services.filter(s=>s.active!==false):PC_FALLBACK_SVC);
   if((!S.services||!S.services.length)&&App.reload)App.reload(["services"]).then(()=>{const el=document.getElementById("pcName");if(el&&document.activeElement===el)el.dispatchEvent(new Event("focus"))}).catch(()=>{});
-  App.openModal(App.head("Позиция вне каталога")+`
-    <div class="chips" style="margin-bottom:12px"><button class="chip ${PC.kind==="service"?"on":""}" data-act="pcKind" data-id="service">Услуга</button><button class="chip ${PC.kind==="goods"?"on":""}" data-act="pcKind" data-id="goods">Товар</button></div>
-    <div class="form">
+  App.openModal(App.head("Вне каталога")+`
+    <div class="chips pc-kind">${[["goods","Товар"],["service","Услуга"]].map(([id,label])=>`<button class="chip ${PC.kind===id?"on":""}" data-act="pcKind" data-id="${id}" aria-pressed="${PC.kind===id}">${label}</button>`).join("")}</div>
+    <div class="form pc-fields">
       ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Наклейка плёнки":"Чехол без штрихкода",'autocomplete="off"'),"full")}
-      ${App.fld("pcPrice","Цена, ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
+      ${App.fld("pcPrice","Цена за ед., ₽",App.inp("pcPrice","","number","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
       ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","number","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
       ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
     </div>
-    <p class="muted" style="margin:10px 0 0">Позиция попадёт в чек и выручку, но не спишется со склада${PC.kind==="goods"?". Если товар будет продаваться регулярно — заведите его в каталоге":""}.</p>
-    <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="pcAdd">Добавить в чек</button></div>`);
+    <p class="muted pc-note">Позиция попадёт в чек и выручку без списания со склада.</p>
+    <div class="acts"><button class="btn pri" data-act="pcAdd">Добавить в чек <span id="pcSum" aria-live="polite"></span></button></div>`);
   const nm=document.getElementById("pcName");
   if(App.comboPicker)App.comboPicker("pcName",()=>(PC.kind==="service"?svcList():S.products.filter(App.retailProduct).slice(0,60)).map(x=>({value:x.name,label:x.name,sub:money(x.price),price:x.price})),{onPick:it=>{const pr=document.getElementById("pcPrice");if(pr&&it&&it.price!=null)pr.value=num(it.price)||""}});
-  nm.addEventListener("input",()=>{const x=svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
-  setTimeout(()=>nm.focus(),0);
+  nm.addEventListener("input",()=>{const x=PC.kind==="service"&&svcList().find(x=>x.name===nm.value);const pr=document.getElementById("pcPrice");if(x&&pr&&!pr.value)pr.value=x.price});
+  $(".pc-fields").addEventListener("input",()=>{
+    const q=num(App.val("pcQty")),price=num(App.val("pcPrice"));
+    $("#pcSum").textContent=Number.isInteger(q)&&q>0&&App.isAmount(price)&&price>0?posMoney(posCents(price)*q/100):"";
+  });
 };
-ACT.pcKind=k=>{PC.kind=k;ACT.posCustom()};
+ACT.pcKind=k=>{
+  if(k===PC.kind)return;
+  const fields=["pcName","pcPrice","pcQty","pcCost","pcWar"].map(id=>[id,App.val(id)]);
+  PC.kind=k;ACT.posCustom();
+  for(const [id,value] of fields){const el=document.getElementById(id);if(el)el.value=value}
+  $("#pcPrice").dispatchEvent(new Event("input",{bubbles:true}));
+};
 ACT.pcAdd=()=>{
   if(!canOperatePos())return;
   const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=num(App.val("pcQty"));
