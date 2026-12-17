@@ -155,7 +155,7 @@ Object.assign(App.ui,{
   tkWho:"all",
   tkBucket:"open",
   tkCat:"all",
-  tkMode:"board",      // "board" (по срокам) | "secboard" (по разделам CRM) | "list" (список)
+  tkMode:matchMedia("(max-width:760px)").matches?"list":"board",
   tkColAdd:"",         // ключ колонки, где открыто быстрое создание карточки
   tkQ:"",
   wlSt:"active",
@@ -475,9 +475,9 @@ function renderTaskCard(t,t0,t1,boardCol=""){
       ${src.liveInfo?`<div class="tk-live-ctx">${esc(src.liveInfo)}</div>`:""}
       ${t.note?`<div class="tk-note">${esc(cleanText(t.note))}</div>`:""}
       <div class="tk-foot">
-        ${canDrill?`<button type="button" class="btn sm pri tk-drill-btn" data-act="taskDrill" data-id="${esc(t.id)}" title="Провалиться сразу в раздел и документ">${esc(src.drillLbl)}</button>`:""}
+        ${canDrill?`<button type="button" class="btn sm tk-drill-btn${c&&src.section==="clients"&&!src.hasRef?" tk-client-list":""}" data-act="taskDrill" data-id="${esc(t.id)}" title="Открыть связанный раздел или документ">${esc(src.drillLbl)}</button>`:""}
         ${c?`<button type="button" class="chip sm tk-cust-chip" data-act="openClient" data-id="${esc(c.id)}">${esc(c.name||"Клиент")}</button>`:""}
-        ${tel?`<a class="chip sm" href="tel:+7${tel}" title="Позвонить">Звонок</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WA</a>`:""}
+        ${tel?`<a class="chip sm" href="tel:+7${tel}">Позвонить</a><a class="chip sm" href="https://wa.me/7${tel}" target="_blank" rel="noopener">WhatsApp</a>`:""}
         ${urls.map(u=>`<a class="chip sm" href="${esc(u)}" target="_blank" rel="noopener">Ссылка ${App.ico("outbound","sm")}</a>`).join("")}
         ${quickMove}
         <button type="button" class="chip sm ghost" data-act="taskEdit" data-id="${esc(t.id)}" title="Редактировать задачу">Изменить</button>
@@ -488,7 +488,11 @@ function renderTaskCard(t,t0,t1,boardCol=""){
 
 VIEWS.tasks={
   ownSearch:true,
-  actions:()=>'<button type="button" class="btn" data-act="lostNew">Спрашивали</button><button type="button" class="btn" data-act="waitNew">+ Ожидание</button><button type="button" class="btn pri" data-act="taskNew">+ Задача</button>',
+  actions(){
+    const tab=App.ui.tkTab;
+    return [["lost","lostNew","Записать запрос"],["wait","waitNew","В лист ожидания"],["tasks","taskNew","Задача"]]
+      .map(([key,act,label])=>`<button type="button" class="btn${key===tab?" pri":""}" data-act="${act}">+ ${label}</button>`).join("");
+  },
   render(){
     const u=App.ui,t=u.tkTab;
     const dueCnt=App.tasksDue();
@@ -496,7 +500,7 @@ VIEWS.tasks={
     const wlActive=S.waitlist.filter(w=>["open","ready"].includes(w.status)).length;
     const lostCnt=S.lostdemand.length;
     return `<div class="tabs tk-main-tabs">
-      <button type="button" class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Доска задач${dueCnt?` <b class="num">${dueCnt}</b>`:""}</button>
+      <button type="button" class="tab ${t==="tasks"?"on":""}" data-act="tkTab" data-id="tasks">Задачи${dueCnt?` <b class="num">${dueCnt}</b>`:""}</button>
       <button type="button" class="tab ${t==="wait"?"on":""}" data-act="tkTab" data-id="wait">Лист ожидания${wlReady?` <span class="pill ok sm num">${wlReady} пришло</span>`:wlActive?` <b class="num">${wlActive}</b>`:""}</button>
       <button type="button" class="tab ${t==="lost"?"on":""}" data-act="tkTab" data-id="lost">Спрашивали${lostCnt?` <b class="num">${lostCnt}</b>`:""}</button>
     </div>`+(t==="wait"?waitView():t==="lost"?lostView(false):taskView());
@@ -563,9 +567,9 @@ function taskView(){
   const catCounts={all:catScoped.length};
   catScoped.forEach(t=>{const k=taskSourceMeta(t).cat;catCounts[k]=(catCounts[k]||0)+1});
 
-  const kpis=`<div class="tiles tk-kpis">
+  const kpis=`<div class="tiles tk-kpis tk-buckets">
     <button type="button" class="tile tlink ${u.tkBucket==="open"?"on":""}" data-act="tkBucket" data-id="open">
-      <span>В работе на доске</span>
+      <span>В работе</span>
       <b class="num">${openAll.length}</b>
       <small>${overdue.length+dueToday.length?`горит и сегодня: ${overdue.length+dueToday.length}`:"открытые задачи"}</small>
     </button>
@@ -609,8 +613,9 @@ function taskView(){
 
   const hasFilters=u.tkQ||u.tkCat!=="all"||u.tkWho!=="all"||u.tkBucket!=="open";
   const toolsBar=`<div class="card tk-tools-card">
-    <div class="tk-tools-top">
+    <div class="tk-tools-top quick-filters">
       <input id="tkQ" type="search" placeholder="Задача, клиент, телефон" value="${esc(u.tkQ)}" data-filter="tkQ" aria-label="Поиск по задачам">
+      ${App.filterToggle("taskFilters",[u.tkCat!=="all",u.tkWho!=="all"],"Фильтры и вид задач")}
       ${App.sel("tkWhoSel",staffOpts,u.tkWho,'data-filter-sel="tkWho" aria-label="Сотрудник"')}
       <div class="seg" role="group" aria-label="Режим отображения доски">
         <button type="button" class="${u.tkMode==="board"?"on":""}" data-act="tkMode" data-id="board">По срокам</button>
@@ -701,7 +706,7 @@ function taskView(){
     const nonEmpty=groups.filter(g=>g[2].length);
     sectionsHtml=nonEmpty.length
       ?nonEmpty.map(([title,cls,items])=>`<section class="card tk-sec"><div class="card-h"><h2>${esc(title)}</h2><span class="pill ${cls} num">${items.length}</span></div><div class="tk-list">${items.map(t=>renderTaskCard(t,t0,t1)).join("")}</div></section>`).join("")
-      :`<section class="card"><div class="empty">Открытых задач нет — добавьте карточку выше.</div></section>`;
+      :`<section class="card"><div class="empty">${hasFilters?"Нет задач по выбранным условиям.":"Открытых задач нет. Нажмите «+ Задача», чтобы добавить первую."}</div></section>`;
     if(u.tkBucket==="open"&&doneAll.length){
       sectionsHtml+=`<details class="card tk-done-fold"><summary><span>Недавно выполненные</span><span class="pill mute num">${Math.min(doneAll.length,20)}</span></summary><div class="tk-list">${doneAll.slice(0,20).map(t=>renderTaskCard(t,t0,t1)).join("")}</div></details>`;
     }
@@ -942,7 +947,7 @@ function openTaskModal(t,pre={}){
   const canDrill=Boolean(isEdit&&(src.hasRef||(src.section&&canVisitView(src.section))));
   const secSelectOpts=CRM_SECTIONS.filter(x=>!x[0]||canVisitView(x[0])).map(([k,full])=>[k,full]);
 
-  App.openModal(App.head(isEdit?"Карточка задачи":"Новая задача на доску",isEdit&&src?`<span class="pill ${src.cls}">${esc(src.badge)}</span>`:"")+`
+  App.openModal(App.head(isEdit?"Карточка задачи":"Новая задача",isEdit&&src?`<span class="pill ${src.cls}">${esc(src.badge)}</span>`:"")+`
     ${isEdit&&(canDrill||c)?`<div class="tk-modal-links">
       ${canDrill?`<button type="button" class="btn sm pri" data-act="taskDrill" data-id="${esc(t.id)}">${esc(src.drillLbl)}</button>`:""}
       ${src.section&&src.hasRef&&canVisitView(src.section)?`<button type="button" class="btn sm" data-act="taskGoSection" data-id="${esc(src.section)}">${esc(src.secOnlyLbl||"В раздел")} →</button>`:""}
@@ -952,7 +957,7 @@ function openTaskModal(t,pre={}){
     <div class="form">
       ${App.fld("tkT","Что нужно сделать",`<textarea id="tkT" rows="2" class="ta-compact" placeholder="Перезвонить клиенту">${esc(isEdit?t.title:(pre.title||""))}</textarea>`,"full")}
       <div class="fld">
-        <label for="tkD">Колонка / Срок выполнения</label>
+        <label for="tkD">Срок выполнения</label>
         ${App.inp("tkD",dueVal,"date")}
         <div class="qk">
           <button type="button" class="chip sm" data-act="taskDatePreset" data-id="0">Сегодня</button>
@@ -965,7 +970,7 @@ function openTaskModal(t,pre={}){
       ${App.fld("tkW","Ответственный",App.sel("tkW",[["","Любому сотруднику"],...S.staff.filter(s=>s.active!==false).map(s=>[s.id,s.fullName])],whoVal))}
       ${hasLockedRecord
         ?`<div class="fld full"><label>Связанный раздел и объект</label><div class="tk-locked-ref"><span>${esc(src.secOnlyLbl||src.badge)}${src.liveInfo?" · "+esc(src.liveInfo):""}</span></div></div>`
-        :App.fld("tkSec","Раздел CRM (для быстрого перехода из карточки)",App.sel("tkSec",secSelectOpts,curSec),"full")}
+        :App.fld("tkSec","Связанный раздел CRM",App.sel("tkSec",secSelectOpts,curSec),"full")}
       ${App.fld("tkPh","Телефон клиента (необязательно)",App.inp("tkPh",c?c.phone:(pre.phone||""),"tel","+7 900 000-00-00"),"full")}
       ${App.fld("tkN","Комментарий и детали",`<textarea id="tkN" rows="3" placeholder="Договорённости, сумма, детали">${esc(isEdit?(t.note||""):(pre.note||""))}</textarea>`,"full")}
     </div>
@@ -974,7 +979,7 @@ function openTaskModal(t,pre={}){
       ${isEdit?`<button type="button" class="btn danger ghost" data-act="taskCancel" data-id="${esc(t.id)}">${t.autoKey?"Скрыть":"Удалить"}</button>
         <button type="button" class="btn" data-act="taskDoneModal" data-id="${esc(t.id)}">${t.status==="open"?"Выполнено":"Вернуть в работу"}</button>
         <button type="button" class="btn pri" data-act="taskUpdate" data-id="${esc(t.id)}">Сохранить</button>`
-      :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать карточку</button>`}
+      :`<button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="taskSave">Создать задачу</button>`}
     </div>`);
 }
 
@@ -1077,7 +1082,7 @@ function waitView(){
     return [w.request,w.note,c.name,c.phone,p?.name].join(" ").toLowerCase().includes(q)||(qk.length>=4&&c.phone&&App.phoneKey(c.phone).includes(qk));
   }));
 
-  return `<div class="tiles tk-kpis">
+  return `<div class="tiles tk-kpis wl-summary">
     <button type="button" class="tile tlink ${u.wlSt==="ready"?"on":""}" data-act="wlSt" data-id="ready">
       <span>Пришло — позвонить</span>
       <b class="num ${readyCnt?"okc":""}">${readyCnt}</b>
@@ -1097,7 +1102,6 @@ function waitView(){
   <div class="card tk-tools-card">
     <div class="tk-tools-top">
       <input id="wlQ" type="search" placeholder="Клиент, телефон, товар" value="${esc(u.wlQ)}" data-filter="wlQ" aria-label="Поиск в листе ожидания">
-      <button type="button" class="btn pri" data-act="waitNew">+ Записать клиента</button>
     </div>
     <div class="chips tk-cat-chips">
       ${[["active","Активные"],["ready","Пришло"],["open","Ждут"],["done","Выполнены"],["all","Все"]].map(([k,l])=>`<button type="button" class="chip ${u.wlSt===k?"on":""}" data-act="wlSt" data-id="${k}">${l} <b class="num">${S.waitlist.filter(w=>k==="active"?["open","ready"].includes(w.status):k==="all"||w.status===k).length}</b></button>`).join("")}
@@ -1169,7 +1173,7 @@ function lostView(embedded=false){
   <div class="card tk-tools-card">
     <div class="tk-tools-top">
       <input id="lostQ" type="search" placeholder="Товар или запрос" value="${esc(u.lostQ)}" data-filter="lostQ" aria-label="Поиск упущенного спроса">
-      <button type="button" class="btn pri" data-act="lostNew">+ Записать запрос</button>
+      ${embedded?'<button type="button" class="btn pri" data-act="lostNew">+ Записать запрос</button>':""}
     </div>
     ${Object.keys(reasonsAll).length?`<div class="chips tk-cat-chips">
       <button type="button" class="chip ${!u.lostWhy?"on":""}" data-act="lostWhy" data-id="">Все причины <b class="num">${S.lostdemand.length}</b></button>

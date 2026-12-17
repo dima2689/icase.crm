@@ -20,7 +20,8 @@ VIEWS.clients={
       .map(c=>Object.assign({c},stat(c)));
     rows.sort((a,b)=>u.clientSort==="spent"?b.spent-a.spent:u.clientSort==="name"?String(a.c.name).localeCompare(b.c.name):String(b.last).localeCompare(String(a.last)));
     const dup=["owner","manager"].includes(App.me.role)?dupGroups().length:0;
-    return `<div class="cfilt"><input id="clientQ" type="search" placeholder="Имя, телефон, email" value="${esc(u.clientQ)}" data-filter="clientQ" aria-label="Поиск клиента">
+    return `<div class="cfilt quick-filters"><input id="clientQ" type="search" placeholder="Имя, телефон, email" value="${esc(u.clientQ)}" data-filter="clientQ" aria-label="Поиск клиента">
+      ${App.filterToggle("clientFilters",[u.clientTag,u.clientSort!=="last"],"Фильтры и сортировка")}
       ${App.sel("clientTag",[["","Все клиенты"],["__black","Чёрный список"],...tags.map(t=>[t,"Метка: "+t])],u.clientTag,'data-filter-sel="clientTag" aria-label="Фильтр"')}
       ${App.sel("clientSort",[["last","Недавние"],["spent","По сумме"],["name","По имени"]],u.clientSort,'data-filter-sel="clientSort" aria-label="Сортировка"')}</div>
     ${dup?`<div class="banner info">Похоже на дубликаты: ${App.nw(dup,"группа","группы","групп")} клиентов с одинаковым именем. <button class="btn sm" data-act="showDups">Посмотреть</button></div>`:""}

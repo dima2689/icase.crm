@@ -48,6 +48,32 @@ CHECK = """async ws=>{
     check('.wh-label');
     check('.wh-tabs button');
     check('.wh-balance summary');
+    if(innerWidth<=760){
+      for(const [view,field] of [['clients','clientSort'],['sales','salesPay'],['suppliers','spSort'],['tasks','tkWhoSel']]){
+        route(view);
+        const search=document.querySelector('.quick-filters input[type=search]');
+        const toggle=()=>document.querySelector('.filter-toggle');
+        const select=()=>document.getElementById(field);
+        if(visible(select())||Math.abs(search.getBoundingClientRect().top-toggle().getBoundingClientRect().top)>2)failures.push('search row '+view);
+        targets('.filter-toggle');
+        await toggle().click();
+        const original=select().value;
+        select().selectedIndex=1;
+        select().dispatchEvent(new Event('change',{bubbles:true}));
+        if(!visible(select())||select().value===original)failures.push('lost filter '+view);
+        await toggle().click();
+        if(visible(select())||!toggle().ariaLabel.includes('1'))failures.push('hidden filter count '+view);
+        await toggle().click();
+        select().value=original;
+        select().dispatchEvent(new Event('change',{bubbles:true}));
+        await toggle().click();
+      }
+      check('.tk-list .tk-title-btn');
+      route('orders');
+      check('#soStSelect');
+      route('help');
+      check('#helpTopic');
+    }
     route('suppliers');
     App.ACT.supTab('po');
     check('[data-act=poOpen] .cnm b');

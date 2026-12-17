@@ -43,6 +43,15 @@ function inquiriesOfMode(mode){
   return all;
 }
 
+function statusFilter(key,options,count){
+  const current=App.ui[key];
+  const rows=options.map(([k,label])=>[k,label,count(k)]);
+  return `<div class="site-status">
+    ${App.sel(key+"Select",rows.map(([k,label,n])=>[k,`${label} (${n})`]),current,`data-filter-sel="${key}" aria-label="Статус"`)}
+    <div class="chips">${rows.map(([k,label,n])=>`<button class="chip ${current===k?"on":""}" data-act="${key}" data-id="${k}">${label}<b>${n}</b></button>`).join("")}</div>
+  </div>`;
+}
+
 VIEWS.orders={
   ownSearch:true,
   actions:()=>App.can("sale")?'<button class="btn" data-act="pzNew">+ Предзаказ</button><button class="btn pri" data-act="soNew">+ Оформить заказ</button>':"",
@@ -72,7 +81,11 @@ VIEWS.orders={
       <button type="button" class="tab ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in">Трейд-ин${tiOpen?` <b class="num">${tiOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests">Сервис и предзаказы${reqOpen?` <b class="num">${reqOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="all_inquiries"?"on":""}" data-act="soMode" data-id="all_inquiries">Все заявки${inqs.length?` (${inqs.length})`:""}</button>
-    </div>`;
+    </div>${mode==="orders"&&ordOpen?`<div class="mobile-totals">
+      ${ordProbs?`<strong class="badc">Требуют внимания: ${ordProbs}</strong>`:""}
+      <span>В работе на <b class="num">${money(ordOpenSum)}</b></span>
+      <span>Оплачено: <b class="num">${paidOpen}</b></span>
+    </div>`:mode==="trade_in"&&tiSum?`<div class="mobile-totals"><span>Оценки на <b class="num">${money(tiSum)}</b></span></div>`:""}`;
 
     if(mode!=="orders"){
       const base=inquiriesOfMode(mode);
@@ -81,9 +94,9 @@ VIEWS.orders={
       const cnt=k=>base.filter(i=>k==="open"?["new","in_progress"].includes(i.status):k==="all"||i.status===k).length;
       const list=App.sortDesc(base).filter(i=>matchSt(i)&&(!q||[i.num,i.extId,i.name,i.phone,i.email,i.title,i.note,JSON.stringify(i.payload||{})].join(" ").toLowerCase().includes(q)));
       return `${modeTabs}
-      ${st.siteInquiries===false?`<div class="banner info">Приём заявок с сайта выключен. Включить: «Настройки → Сайт».${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
-      <div class="chips">${[["open","В работе"],["converted","Оформленные"],["done","Завершённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.siSt===k?"on":""}" data-act="siSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
-      <div class="row-f"><input id="siQ" type="search" placeholder="№ заявки, имя, телефон, устройство, услуга" value="${esc(u.siQ)}" data-filter="siQ" aria-label="Поиск заявки" style="flex:1 1 260px"></div>
+      ${st.siteInquiries===false?`<div class="banner info site-disabled">Приём заявок выключен.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
+      ${statusFilter("siSt",[["open","В работе"],["converted","Оформленные"],["done","Завершённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
+      <div class="row-f"><input id="siQ" type="search" placeholder="№ заявки, клиент, устройство" value="${esc(u.siQ)}" data-filter="siQ" aria-label="Поиск заявки" style="flex:1 1 260px"></div>
       <section class="card crow-list">${list.map(i=>{
         const p=i.payload||{};
         const sub=[p.memory,p.color,p.battery!=null?"АКБ "+p.battery+"%":"",p.condition||p.body_cond,p.problem||p.service_name].filter(Boolean).join(" · ");
@@ -97,7 +110,7 @@ VIEWS.orders={
           </span>
           <span class="csum">${priceVal!=null?money(priceVal):"—"}${i.finalEstimate!=null&&i.estimate!=null&&i.finalEstimate!==i.estimate?`<br><small class="muted">сайт: ${money(i.estimate)}</small>`:""}</span>
         </button>`;
-      }).join("")||`<div class="empty">${mode==="trade_in"?"Заявок на оценку Trade-In пока нет. Когда клиент рассчитает устройство на сайте и оставит заявку, она сразу появится здесь.":"Заявок на сервис, предзаказ и обратный звонок пока нет."}</div>`}</section>`;
+      }).join("")||`<div class="empty">${base.length||q?"Нет заявок по выбранным условиям.":mode==="trade_in"?"Заявок на оценку Trade-In пока нет.":"Заявок пока нет."}</div>`}</section>`;
     }
 
     const q=u.soQ.toLowerCase();
@@ -105,13 +118,13 @@ VIEWS.orders={
       &&(!q||[o.num,o.extId,o.name,o.phone,o.email,(o.items||[]).map(i=>i.name).join(" ")].join(" ").toLowerCase().includes(q)));
     const cnt=k=>S.siteorders.filter(o=>k==="open"?["new","confirmed"].includes(o.status):k==="all"||o.status===k).length;
     return `${modeTabs}
-    ${!st.siteOrders?`<div class="banner info">Приём заказов с сайта выключен.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
-    <div class="chips">${[["open","В работе"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]].map(([k,l])=>`<button class="chip ${u.soSt===k?"on":""}" data-act="soSt" data-id="${k}">${l}<b>${cnt(k)}</b></button>`).join("")}</div>
+    ${!st.siteOrders?`<div class="banner info site-disabled">Заказы с сайта отключены.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
+    ${statusFilter("soSt",[["open","В работе"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
     <div class="row-f"><input id="soQ" type="search" placeholder="Заказ, клиент, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
     <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
         <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
         <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">оплачен</span>':""}${o.tradeIn?' <span class="pill info">Trade-In</span>':""}${srcPill(o.source)}</span><small>${App.dtt(o.createdAt)}${o.phone?" · "+esc(fmtPh(o.phone)):""}${o.delivery?" · "+esc(o.delivery):""}</small><small>${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
-        <span class="csum">${money(o.total)}</span></button>`).join("")||'<div class="empty">Заказов пока нет. Нажмите «+ Оформить заказ» сверху или дождитесь заказа с сайта.</div>'}</section>`;
+        <span class="csum">${money(o.total)}</span></button>`).join("")||`<div class="empty">${S.siteorders.length||q?"Нет заказов по выбранным условиям.":"Заказов пока нет. Нажмите «+ Оформить заказ» или дождитесь заказа с сайта."}</div>`}</section>`;
   }
 };
 

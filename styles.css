@@ -4744,7 +4744,7 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #view .cfilt.fin4>input{grid-column:1/-1}
 }
 @media screen and (max-width:370px){
-  #view .cfilt:has(#clientTag),#view .rep3:has(#repMaster){grid-template-columns:minmax(0,1fr)}
+  #view .rep3:has(#repMaster){grid-template-columns:minmax(0,1fr)}
   #view .rep3>.seg{width:100%}
   #view .rep3>.seg button{flex:1}
 }
@@ -5533,4 +5533,54 @@ kbd {
   #modal .rin-acts .btn.pri{min-height:44px}
   #modal .cl-acts{margin-block:0}
   #modal .cl-acts .btn.pri{margin:0}
+}
+
+/* На телефоне сначала поиск и записи. Дополнительные условия открываются рядом с поиском. */
+#view .quick-filters>.filter-toggle,#view .mobile-totals,#view #helpTopic,#view .site-status>select{display:none}
+@media screen and (max-width:760px){
+  #view .quick-filters:has(.filter-toggle){
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--action-gap)
+  }
+  #view .quick-filters>input[type=search]{grid-column:1;width:100%;min-width:0}
+  #view .quick-filters>.filter-toggle{display:inline-flex;width:44px;min-height:44px;padding:0;position:relative}
+  #view .filter-toggle:is([aria-expanded=true],:has(b)){
+    background:#eff6ff;border-color:#93c5fd;color:#1d4ed8
+  }
+  #view .filter-toggle>b{
+    position:absolute;top:2px;right:2px;min-width:16px;line-height:16px;border-radius:8px;
+    background:#1d4ed8;color:white;font-size:11px
+  }
+  #view .quick-filters>.filter-toggle~*,#view .salesf>#salesPeriod{grid-column:1/-1;width:100%;min-width:0}
+  #view .quick-filters>.filter-toggle[aria-expanded=false]~*,
+  #view .tk-tools-top:has(.filter-toggle[aria-expanded=false])+.tk-cat-chips{display:none}
+  #view .salesf:not(:has(.filter-toggle))>#salesPeriod{flex-basis:100%}
+  #view .anbar{margin-block:0}
+  #view .anbar>select{flex:1 1 138px;min-width:0}
+  #view .anbar>.muted{flex-basis:100%}
+  #view .anbar>.an-qper,#view .market-actions>a[href="#pricing"],
+  #view[data-view=finance] .card-h>[data-act=finOp][data-id=transfer],
+  #view .hnav nav,#view .tiles:is(.so-kpi,.pz-kpi){display:none}
+  #view #helpTopic,#view .site-status>select{display:block;width:100%;min-width:0}
+  #view .site-status>.chips{display:none}
+  #view .site-disabled{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;font-size:13px}
+  #view .site-disabled>.btn{margin:0;white-space:normal}
+  #view .market-search-panel{order:-1;gap:8px}
+  #view .market-search-panel :is(#marketToolbar,.market-status):empty{display:none}
+  #view .mobile-totals{
+    display:flex;flex-wrap:wrap;gap:4px 14px;padding:2px 4px;color:var(--muted);font-size:13px;line-height:1.5
+  }
+  #view .mobile-totals b{color:var(--ink);font-weight:600;white-space:nowrap}
+  #view .rd-fast>.rd-chip.is-empty,#view .rd-fast:not(:has(.rd-chip:not(.is-empty))){display:none}
+  #view .rd-panels>.rd-card:has([data-act=rdGroup][data-id=recent]){order:-1}
+  #view .tk-quick-card,#view .tk-buckets small,#view .wl-summary,#view .tk-foot>:is([data-act=taskEdit],.tk-client-list){display:none}
+  #view .tk-buckets{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--option-gap)}
+  #view .tk-buckets .tile{display:flex;flex-direction:row;align-items:center;justify-content:space-between;min-height:44px}
+  #view .tk-sec{margin:0;padding:0;border:0;background:transparent;box-shadow:none}
+  #view .tk-sec>.card-h{padding:4px;margin:0 0 4px}
+  #view .tk-foot a.chip{display:inline-flex;justify-content:center;align-items:center;text-decoration:none}
+  #view .tk-foot>.btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  #view .tk-tools-card{padding:0;border:none;background:transparent;box-shadow:none}
+  #view .tk-tools-card:has([aria-expanded=true]){padding:10px;background:var(--surface);border:1px solid var(--line)}
+  #view .tk-tools-top .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #view .tk-tools-top .seg button{white-space:normal;min-width:0;padding-inline:4px}
 }

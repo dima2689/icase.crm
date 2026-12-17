@@ -175,6 +175,7 @@ App.render = function(){
   const reopenCustPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posCustQ"&&$("#posCustPick")?.hidden===false;
   const dirty={};if(sameView)$("#view").querySelectorAll("[data-dirty]").forEach(el=>{dirty[el.id]=el.type==="checkbox"?el.checked:el.value});
   const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
+  const expanded=sameView?$("#view .filter-toggle[aria-expanded=true]")?.id:null;
   lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
   if(rowMenu&&viewEl.contains(rowMenu.trigger))closeRowMenu();
   hideHint();
@@ -223,6 +224,7 @@ App.render = function(){
     }
   }
   opened.forEach(([id,o])=>{const d=document.getElementById(id);if(d)d.open=o});
+  if(expanded)document.getElementById(expanded)?.setAttribute("aria-expanded","true");
   Object.keys(dirty).forEach(k=>{const el=document.getElementById(k);if(el){if(el.type==="checkbox")el.checked=dirty[k];else el.value=dirty[k];el.dataset.dirty="1"}});
   if(fid){
     const n=document.getElementById(fid);
@@ -411,6 +413,15 @@ App.drawerShort=(amount,pointId)=>{const sh=App.openShift(pointId);if(!sh)return
 App.shiftNote = ()=>App.point()&&!App.openShift()?`<small class="muted">Смена закрыта: без предоплаты сохранится, с предоплатой — после открытия смены</small>`:"";
 App.inp = (id,v="",type="text",ph="",attrs="")=>`<input id="${id}" type="${type}" value="${esc(v)}" placeholder="${esc(ph)}"${type==="number"?' inputmode="decimal" step="any"':""} ${attrs}>`;
 App.sel = (id,opts,v="",attrs="")=>`<select id="${id}" ${attrs}>${opts.map(o=>{const [val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${esc(val)}"${String(val)===String(v)?" selected":""}>${esc(lab)}</option>`}).join("")}</select>`;
+
+// Одна панель на раздел. На телефоне сворачиваются только поля после кнопки.
+App.filterToggle=(id,conditions,label="Фильтры")=>{
+  const count=conditions.filter(Boolean).length;
+  return `<button type="button" class="btn filter-toggle" id="${id}" data-act="toggleFilters" aria-expanded="false" aria-label="${esc(label)}${count?`: ${count}`:""}">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+    ${count?`<b class="num">${count}</b>`:""}</button>`;
+};
+App.ACT.toggleFilters=(_,btn)=>btn.setAttribute("aria-expanded",String(btn.getAttribute("aria-expanded")!=="true"));
 App.area = (id,v="",ph="")=>`<textarea id="${id}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
 App.chk = (id,label,on)=>`<label class="chk"><input type="checkbox" id="${id}" ${on?"checked":""}> ${label}</label>`;
 App.whOpts = (all=false)=>App.whs().map(w=>[w.id,w.name]).concat(all?[]:[]);
@@ -1034,7 +1045,7 @@ function fitActMenu(d){
   pop.style.setProperty("--ma-shift",`${shift}px`);
 }
 App.tidyActs=box=>{if(!box)return;const all=[...box.children].filter(e=>e.matches(".btn,a.btn"));
-  const keep=matchMedia("(max-width:700px)").matches?1:3;if(all.length<=keep+1)return;
+  const keep=matchMedia("(max-width:760px)").matches?1:3;if(all.length<=keep+1)return;
   const pri=all.filter(b=>b.classList.contains("pri"));
   const util=b=>/Печать|Экспорт|Импорт|Выписк|Скачать|Ценники|каталог|Загрузить/i.test(b.textContent);
   const rest=all.filter(b=>!b.classList.contains("pri")).sort((a,b)=>util(a)-util(b));

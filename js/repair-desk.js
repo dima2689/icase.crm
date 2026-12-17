@@ -122,7 +122,10 @@ function home(){
         <small><span>Диагностика ${counts.diag||0}</span><span>Ремонт ${counts.work||0}</span></small>`,"rd-card rd-open")}
       <div class="rd-side">${finance?count("today","Заявки сегодня"):count("new","Принятые")}${count("ready","Готовы к выдаче")}</div>
     </div>
-    <div class="rd-fast">${[["late","Просрочены"],["parts","Ждут запчасть"],["approve","Согласование"],["stored","Не забирают"]].map(([k,l])=>groupBtn(k,`${l} <b>${group(k,rows).length}</b>`,"rd-chip rd-"+k)).join("")}</div>
+    <div class="rd-fast">${[["late","Просрочены"],["parts","Ждут запчасть"],["approve","Согласование"],["stored","Не забирают"]].map(([k,l])=>{
+      const n=group(k,rows).length;
+      return groupBtn(k,`${l} <b>${n}</b>`,`rd-chip rd-${k}${n?"":" is-empty"}`);
+    }).join("")}</div>
     <div class="rd-panels">
       <section class="rd-card"><header><h3>Заказы по статусам</h3></header>
         ${statuses.map(k=>{

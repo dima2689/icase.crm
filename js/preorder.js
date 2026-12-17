@@ -61,7 +61,12 @@ function pzKpiHtml(base,curTab){
   const openSum=open.reduce((a,o)=>a+App.kopeks(o.price),0)/100;
   const paidOpen=open.reduce((a,o)=>a+App.kopeks(App.pzPaid(o)),0)/100;
   const leftOpen=open.reduce((a,o)=>a+Math.max(0,App.kopeks(o.price)-App.kopeks(App.pzPaid(o))),0)/100;
-  return `<div class="tiles pz-kpi">
+  return `<div class="mobile-totals">
+    ${late?`<strong class="badc">Просрочено: ${late}</strong>`:""}
+    <span>Открытые на <b class="num">${money(openSum)}</b></span>
+    <span>Внесено <b class="num">${money(paidOpen)}</b></span>
+    <span>К доплате <b class="num">${money(leftOpen)}</b></span>
+  </div><div class="tiles pz-kpi">
     <button type="button" class="tile tlink ${curTab==="open"?"on":""}" data-act="pzTab" data-id="open"><span>Открытые</span><b class="num">${open.length}</b><small class="num">${open.length?"на "+money(openSum):"нет активных"}</small></button>
     <button type="button" class="tile tlink ${curTab==="arrived"?"on":""}" data-act="pzTab" data-id="arrived"><span>Пришли — к выдаче</span><b class="num ${arrived.length?"okc":""}">${arrived.length}</b><small>${arrived.length?"в резерве по IMEI":"ожидают поставки"}</small></button>
     <button type="button" class="tile tlink ${curTab==="waiting"?"on":""}" data-act="pzTab" data-id="waiting"><span>Ждём поставку</span><b class="num ${late?"badc":""}">${waiting.length}</b><small>${late?"просрочено: "+late:"контроль сроков"}</small></button>
