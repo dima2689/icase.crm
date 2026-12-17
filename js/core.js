@@ -92,6 +92,20 @@ const _fmt=(f,iso)=>{if(!iso)return "—";const t=App.ts(iso);return isNaN(t)?"�
 App.dt = iso=>_fmt(_df,iso);
 App.dtt = iso=>_fmt(_dtf,iso).replace(", ",",\u00a0");
 App.shiftCalendarDays = (date,days)=>{const d=new Date(date);d.setDate(d.getDate()+days);return d};
+// Calendar ordinals, independent of UTC offset and 23/25-hour local days.
+App.dayIndex = value=>{
+  const d=new Date(typeof value==="string"&&value.length===10?value+"T00:00":value);
+  return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5;
+};
+// Round the absolute amount, including exact half-kopeck refunds.
+App.scaledCents = (cents,n,d)=>Math.sign(cents)*Number((BigInt(Math.abs(cents))*BigInt(n)+BigInt(Math.floor(d/2)))/BigInt(d));
+// Round cumulative amounts so adjacent periods add up to the full cost.
+App.prorateCents = (cents,start,end,from,to)=>{
+  const a=Math.max(start,from),b=Math.min(end,to);
+  if(!(b>a))return 0;
+  const accrued=day=>App.scaledCents(cents,day-start,end-start);
+  return accrued(b)-accrued(a);
+};
 /* Даты из фильтра — местные календарные дни. Верхняя граница выборки исключается. */
 App.customPeriod = (from,to,defaultFrom,defaultTo)=>[
   from?new Date(from+"T00:00:00"):defaultFrom,
@@ -236,9 +250,10 @@ App.shiftTotals = function(sh){
 
 /* ---------- деньги ---------- */
 App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0)/100;
-App.saleProfit = s=>(App.kopeks(s.total)+App.kopeks(s.tradeIn&&s.tradeIn.amount)-(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0))/100;
+App.saleRevenue = s=>(App.kopeks(s.total)+App.kopeks(s.tradeIn?.amount))/100;
+App.saleProfit = s=>App.moneyDiff(App.saleRevenue(s),App.saleCost(s));
 App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).reduce((a,r)=>a+(r.items||[]).filter(i=>i.line===line).reduce((b,i)=>b+num(i.qty),0),0);
-App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+num(p.cost)*num(p.qty),0);
+App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.cost)*num(p.qty),0)/100;
 App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.price)*num(p.qty),0)/100;
 App.repairWorksSum = r=>(r.services||[]).reduce((a,s)=>a+App.kopeks(s.price)*num(s.qty||1),0)/100;
 App.repairTotal = r=>r.status==="done"||r.status==="cancel"?num(r.finalPrice):(App.kopeks(App.repairWorksSum(r))+App.kopeks(App.repairPartsSum(r)))/100||num(r.approvedSum)||num(r.estimate);
@@ -253,14 +268,14 @@ App.periodStats = function(from,to,pointId){
   const sales=S.sales.filter(s=>inP(s.createdAt)&&inPt(s));
   const rets=S.returns.filter(r=>inP(r.createdAt)&&inPt(App.byId("sales",r.saleId)||{}));
   const reps=S.repairs.filter(r=>(r.status==="done"||r.status==="cancel")&&r.closedAt&&inP(r.closedAt)&&inPt(r));
-  const saleRev=sales.reduce((a,s)=>a+num(s.total),0);
-  const saleProfit=sales.reduce((a,s)=>a+App.saleProfit(s),0);
-  const retSum=rets.reduce((a,r)=>a+num(r.amount),0);
-  const retProfit=rets.reduce((a,r)=>a+num(r.amount)-(r.items||[]).reduce((b,i)=>b+num(i.cost)*num(i.qty),0),0);
-  const repRev=reps.reduce((a,r)=>a+num(r.finalPrice),0);
-  const repProfit=reps.reduce((a,r)=>a+num(r.finalPrice)-App.repairPartsCost(r),0);
-  return{sales,rets,reps,saleRev,retSum,repRev,rev:saleRev-retSum+repRev,profit:saleProfit-retProfit+repProfit,
-    avg:sales.length?saleRev/sales.length:0,count:sales.length};
+  const saleRev=sales.reduce((a,s)=>a+App.kopeks(App.saleRevenue(s)),0);
+  const retSum=rets.reduce((a,r)=>a+App.kopeks(r.amount),0);
+  const repRev=reps.reduce((a,r)=>a+App.kopeks(r.finalPrice),0);
+  const rev=saleRev-retSum+repRev;
+  const cogs=sales.reduce((a,s)=>a+App.kopeks(App.saleCost(s)),0)-rets.reduce((a,r)=>a+App.kopeks(App.saleCost(r)),0)
+    +reps.reduce((a,r)=>a+App.kopeks(App.repairPartsCost(r)),0);
+  return{sales,rets,reps,saleRev:saleRev/100,retSum:retSum/100,repRev:repRev/100,rev:rev/100,profit:(rev-cogs)/100,
+    avg:sales.length?Math.round(saleRev/sales.length)/100:0,count:sales.length};
 };
 
 /* ---------- CSV ---------- */

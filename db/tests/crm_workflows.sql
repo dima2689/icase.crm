@@ -84,6 +84,23 @@ begin
     raise exception 'Inactive plan charged';
   exception when check_violation then null; end;
   assert (select count(*)=1 from fin_ops where plan_id=plan);
+  payload:=jsonb_build_object('kind','out','account_id',acct,'payee_staff',auth.uid(),'amount',0.10,'op_date','2026-01-31');
+  perform fin_op_create_payee(payload);
+  payload:=payload||jsonb_build_object('request_id',gen_random_uuid(),'amount',100.15,'op_date','2026-02-05',
+    'payroll_month','2026-01','expected_paid',0.10);
+  op:=fin_op_create_payee(payload);
+  assert fin_op_create_payee(payload)=op, 'Payroll retry failed';
+  assert (select payroll_month='2026-01-01' and op_date='2026-02-05' from fin_ops where id=op);
+  begin
+    perform fin_op_create_payee(payload||jsonb_build_object('request_id',gen_random_uuid()));
+    raise exception 'Stale payroll balance accepted';
+  exception when check_violation then null; end;
+  begin
+    perform fin_op_create_payee((payload-'request_id')||'{"payroll_month":"2026-13"}'::jsonb);
+    raise exception 'Invalid payroll month accepted';
+  exception when check_violation then null; end;
+  perform fin_op_cancel(op);
+  assert fin_op_create_payee(payload-'request_id')<>op, 'Cancelled payment still counted';
   dbt:=debt_create(jsonb_build_object('customer_id',cid,'direction','in','amount',100.25,'counterparty','Клиент'));
   op:=fin_op_create(jsonb_build_object('account_id',acct,'amount',100.25,'kind','in','debt_id',dbt));
   assert (select status='closed' from debts where id=dbt);

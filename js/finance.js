@@ -145,7 +145,7 @@ ACT.finOp=async(kind,_,pre)=>{
   const cats=S.fincats.filter(c=>c.active&&c.kind===(k==="in"?"in":"out")).sort((a,b)=>a.sort-b.sort);
   const d=pre.debt;
   App.openModal(App.head(d?(d.direction==="in"?"Получить оплату долга":"Оплатить долг"):pre.plan?"Оплатить: "+esc(pre.plan.name):{in:"Приход денег",out:"Расход денег",transfer:"Перевод между счетами"}[k])+`
-    ${d||pre.plan?"":`<div class="seg wide3">${[["in","+ Приход"],["out","− Расход"],["transfer","Перевод"]].map(([v,l])=>`<button class="${v===k?"on":""}" data-act="finOp" data-id="${v}">${l}</button>`).join("")}</div>`}
+    ${pre.payee?`<div class="fbox"><b>${esc(pre.cp)}</b> · зарплата за ${esc(pre.payrollMonth.split("-").reverse().join("."))}</div>`:d||pre.plan?"":`<div class="seg wide3">${[["in","+ Приход"],["out","− Расход"],["transfer","Перевод"]].map(([v,l])=>`<button class="${v===k?"on":""}" data-act="finOp" data-id="${v}">${l}</button>`).join("")}</div>`}
     ${d?`<div class="fbox"><b>${esc(d.counterparty)}</b> · ${esc(d.num)}<br><small>Остаток долга ${money(App.debtLeft(d))} из ${money(d.amount)}${d.note?" · "+esc(d.note):""}</small></div>`:""}
     <div class="form">
       ${App.fld("foAmt","Сумма, ₽",App.inp("foAmt",d?App.debtLeft(d):pre.plan?pre.plan.amount:pre.amount||"","number","0",'min="0" autofocus'))}
@@ -160,7 +160,7 @@ ACT.finOp=async(kind,_,pre)=>{
     </div>
     <p class="muted" id="foHint">${hintFor(def,k)}</p>
     <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="finOpSave">${k==="in"?"Записать приход":k==="out"?"Записать расход":"Перевести"}</button></div>`);
-  App.ui.finOpCtx={requestId:App.uuid(),kind:k,debtId:d?d.id:null,planId:pre.plan?pre.plan.id:null,planDate:pre.plan?.nextDate,payee:pre.payee||null};
+  App.ui.finOpCtx={requestId:App.uuid(),kind:k,debtId:d?d.id:null,planId:pre.plan?pre.plan.id:null,planDate:pre.plan?.nextDate,payee:pre.payee||null,payrollMonth:pre.payrollMonth,expectedPaid:pre.expectedPaid};
   const a=$("#foAcc");if(a)a.addEventListener("change",()=>{$("#foHint").textContent=hintFor(acc(a.value),k);const x=acc(a.value),fp=$("#foPoint");if(fp&&x.kind==="drawer")fp.value=x.pointId});
   const fc=$("#foCat"),chw=$("#foChW"),tg=()=>{if(chw)chw.hidden=!(fc&&/реклам/i.test((cat(fc.value)||{}).name||""))};if(fc)fc.addEventListener("change",tg);tg();
 };
@@ -172,7 +172,7 @@ ACT.finOpSave=(_,btn)=>App.saveModal(btn,async()=>{
   const p={request_id:c.requestId,kind:c.kind,account_id:V("foAcc"),amount:amt,op_date:V("foDate")||today(),note:V("foNote")||null,debt_id:c.debtId,plan_id:c.planId};
   if(c.planId)p.plan_date=c.planDate;
   if(c.kind==="transfer")p.to_account_id=V("foTo");else{p.category_id=V("foCat")||null;p.counterparty=V("foCp")||null;p.point_id=V("foPoint")||null;p.channel=$("#foChW")?.hidden?null:V("foCh")||null}
-  if(c.payee&&c.kind==="out")p.payee_staff=c.payee;
+  if(c.payee&&c.kind==="out"){p.payee_staff=c.payee;p.payroll_month=c.payrollMonth;p.expected_paid=c.expectedPaid}
   await App.api.rpc("fin_op_create_payee",{p},["fin_ops","debts","fin_plans","cash_ops"]);
 },RELOAD,({in:"Приход записан",out:"Расход записан",transfer:"Перевод выполнен"})[App.ui.finOpCtx.kind]).catch(e=>App.toast(e.message));
 ACT.finOpOpen=id=>{
@@ -188,6 +188,7 @@ ACT.finOpOpen=id=>{
       ${o.note?`<div><span>Комментарий</span><b>${esc(o.note)}</b></div>`:""}
       ${o.kind!=="transfer"?`<div><span>Точка</span><b>${o.pointId?esc((App.byId("points",o.pointId)||{}).name||"—"):"общий расход"}</b></div>`:""}
       ${o.channel?`<div><span>Рекламный канал</span><b>${esc(o.channel)}</b></div>`:""}${o.payee?`<div><span>Сотрудник</span><b>${esc(App.nameOf(o.payee))}</b></div>`:""}
+      ${o.payrollMonth?`<div><span>Месяц зарплаты</span><b>${esc(o.payrollMonth.split("-").reverse().join("."))}</b></div>`:""}
       <div><span>Кто записал</span><b>${esc(App.nameOf(o.by))} · ${App.dtt(o.createdAt)}</b></div>
       ${o.cashOpIds.length?`<div><span>Касса точки</span><b>движение наличных в смене</b></div>`:""}
     </div>
@@ -307,12 +308,12 @@ ACT.planDel=(id,btn)=>{if(!App.confirm2(btn,"Удалить платёж? Ещё
 function report(){
   const u=App.ui,[from,to]=App.periodRange(u.repFinPeriod),pt=u.repFinPoint||"",p=App.finPnl(from,to,pt||null),cost=App.can("cost");
   const inP=o=>{const t=new Date(o.date+"T12:00");return t>=from&&t<to},inPa=x=>{const t=new Date(x.at);return t>=from&&t<to};
-  const cash=S.cashops.filter(c=>inPa(c)&&(!pt||c.pointId===pt)),sumM=(f)=>cash.filter(f).reduce((s,c)=>s+num(c.amount),0);
+  const cash=S.cashops.filter(c=>inPa(c)&&(!pt||c.pointId===pt)),sumM=(f)=>cash.filter(f).reduce((s,c)=>s+App.kopeks(c.amount),0);
   const salesCash=sumM(c=>["sale","refund","repair","prepay"].includes(c.type)&&c.method==="cash"),salesNon=sumM(c=>["sale","refund","repair","prepay"].includes(c.type)&&NONCASH.includes(c.method));
-  const ops=S.finops.filter(o=>live(o)&&o.kind!=="transfer"&&inP(o)&&(!pt||o.pointId===pt||acc(o.accountId).pointId===pt));
-  const grp=k=>{const m={};ops.filter(o=>o.kind===k).forEach(o=>{const n=(cat(o.catId)||{}).name||"Без статьи";m[n]=(m[n]||0)+o.amount});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
+  const ops=S.finops.filter(o=>live(o)&&o.kind!=="transfer"&&inP(o)&&(!pt||(o.pointId||acc(o.accountId).pointId)===pt));
+  const grp=k=>{const m=Object.create(null);ops.filter(o=>o.kind===k).forEach(o=>{const n=(cat(o.catId)||{}).name||"Без статьи";m[n]=(m[n]||0)+App.kopeks(o.amount)});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
   const fin=grp("in"),fout=grp("out"),finS=fin.reduce((s,x)=>s+x[1],0),foutS=fout.reduce((s,x)=>s+x[1],0);
-  const line=(l,v,cls="")=>`<div class="pl num ${cls}"><span>${l}</span><b>${money(v)}</b></div>`;
+  const line=(l,v,cls="")=>`<div class="pl num ${cls}"><span>${esc(l)}</span><b>${money(v)}</b></div>`;
   return `<div class="cfilt fin2">${App.sel("repFinPeriod",App.PERIODS,u.repFinPeriod,'data-filter-sel="repFinPeriod" aria-label="Период"')}${S.points.length>1?App.sel("repFinPoint",[["","Вся сеть"],...S.points.filter(x=>x.active!==false).map(x=>[x.id,x.name])],pt,'data-filter-sel="repFinPoint" aria-label="Точка"'):"<span></span>"}</div>
     ${pt?`<p class="muted">Точка: продажи, ремонт и кассовые движения этой точки, её прямые расходы, зарплата её сотрудников и ${Math.round((p.share||0)*100)}% общих расходов сети.</p>`:""}
     <div class="fgrid">
@@ -326,13 +327,13 @@ function report(){
         <p class="muted">Закупка товара, вложения и выплаты владельцу, займы и оплата долгов не уменьшают прибыль — товар попадает в расход через себестоимость при продаже. Какие статьи считать в прибыли, настраивается во вкладке «Счета и статьи».</p></section>
       <section class="card"><div class="card-h"><h2>Движение денег${pt?" (по точке)":""}</h2></div>
         <h3 class="sub-h">Поступило</h3>
-        ${line("Касса: наличные (продажи, ремонт, минус возвраты)",salesCash,"sub")}${line("Касса: безнал",salesNon,"sub")}
-        ${fin.map(([n,v])=>line(n,v,"sub")).join("")}
-        ${line("Всего поступило",salesCash+salesNon+finS,"tot")}
+        ${line("Касса: наличные (продажи, ремонт, минус возвраты)",salesCash/100,"sub")}${line("Касса: безнал",salesNon/100,"sub")}
+        ${fin.map(([n,v])=>line(n,v/100,"sub")).join("")}
+        ${line("Всего поступило",(salesCash+salesNon+finS)/100,"tot")}
         <h3 class="sub-h">Выплачено</h3>
-        ${fout.map(([n,v])=>line(n,-v,"sub")).join("")||`<div class="pl sub num"><span>Выплат не было</span><b>0 ₽</b></div>`}
-        ${line("Всего выплачено",-foutS,"tot")}
-        ${line("Итого за период",salesCash+salesNon+finS-foutS,"tot big "+(salesCash+salesNon+finS-foutS<0?"neg":""))}</section>
+        ${fout.map(([n,v])=>line(n,-v/100,"sub")).join("")||`<div class="pl sub num"><span>Выплат не было</span><b>0 ₽</b></div>`}
+        ${line("Всего выплачено",-foutS/100,"tot")}
+        ${line("Итого за период",(salesCash+salesNon+finS-foutS)/100,"tot big "+(salesCash+salesNon+finS-foutS<0?"neg":""))}</section>
     </div>${pt?"":App.finPointsTable?App.finPointsTable(from,to):""}`;
 }
 

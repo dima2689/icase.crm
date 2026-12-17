@@ -1531,7 +1531,7 @@ ACT.printClient=id=>{const c=App.cust(id);if(!c)return;const sales=App.sortDesc(
 
 /* ---------- расчётный лист ---------- */
 ACT.printPayslip=id=>{const s=App.byId("staff",id);if(!s||!App.payCalc)return;const m=App.ui.payM,c=App.payCalc(s,m),r=c.r;
-  const pays=S.finops.filter(o=>!o.cancelledAt&&o.kind==="out"&&o.payee===id&&String(o.date).slice(0,7)===m);
+  const pays=c.pays;
   print("Расчётный лист "+s.fullName,head("Расчётный лист","",m.split("-").reverse().join("."))
     +meta([["Сотрудник",s.fullName],["Месяц",m.split("-").reverse().join(".")],["Смен",c.shifts],["Продаж",c.nSales+" на "+rub2(c.rev)],["Выданных ремонтов",c.nRep+(c.nRep?", работы "+rub2(c.works):"")]])
     +table([["Начисление"],["Расчёт"],["Сумма","n"]],[["Оклад","за месяц",rub2(c.parts.base)],["За смены",c.shifts+" × "+rub2(r.perShift),rub2(c.parts.shifts)],["% от продаж",num(r.pctSales)+"% от "+rub2(c.rev),rub2(c.parts.sales)],

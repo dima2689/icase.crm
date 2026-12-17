@@ -17,7 +17,7 @@ const sgn=v=>v>0?"+":v<0?"−":"";
 const delta=(c,p)=>p?(c-p)/Math.abs(p):c?1:0;
 const dTag=(c,p,inv)=>{if(!p)return "";const d=delta(c,p),good=inv?d<0:d>0;return `<span class="dlt ${Math.abs(d)<0.005?"":good?"up":"down"}">${sgn(d)}${pct(Math.abs(d))}</span>`};
 const short=v=>{const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(1).replace(".",",")+" млн":a>=1e4?Math.round(v/1e3)+" тыс":Math.round(v).toLocaleString("ru-RU")};
-const saleVal=s=>num(s.total)+num(s.tradeIn&&s.tradeIn.amount);
+const saleVal=App.saleRevenue;
 const plural=(n,a,b,c)=>{const x=n%10,y=n%100;return x===1&&y!==11?a:x>=2&&x<=4&&(y<12||y>14)?b:c};
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 

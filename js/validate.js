@@ -43,6 +43,7 @@ const R=App.FORM_RULES={
   dealSave:{dlPhone:"req phone",dlName:"req name2",dlDoc:"req passport",dlIssD:"past",dlBirth:"past",dlDev:"req",dlCode:"req imeiSn",dlBatt:"batt",dlAmt:"req pos",dlPrice:"money",dlTerm:"posint"},
   debtCreate:{dnCp:"req",dnAmt:"req pos",dnDue:"date"},
   finOpSave:{foAmt:"req pos",foDate:"req date",foAcc:"req",foTo:"req"},
+  payRuleSave:{prBase:"money",prShift:"money",prSales:"pct money",prProfit:"pct money",prWorks:"pct money"},
   accSave:{acName:"req",acOpen:"signed"},
   fcatSave:{ctName:"req"},
   catSave:{kName:"req"},
