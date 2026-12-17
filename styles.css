@@ -5788,10 +5788,10 @@ kbd {
 }
 @media screen and (max-width:960px){
   .t-context{order:3;padding-inline:10px}
-  .till .pos-search{order:1;margin:8px 10px 1px}
-  .till #posQ{font-size:16px;height:40px;padding-left:34px;background:#f2f5fa;border-color:#d7e1ee;border-radius:9px}
+  .till .pos-search{order:1;margin:4px 10px 1px}
+  .till #posQ{font-size:16px;padding-left:34px;background:#f2f5fa;border-color:#d7e1ee;border-radius:9px}
   .till #posQ::placeholder{font-size:13px;color:#52627a}
-  .till .pos-search-field>svg{top:20px;width:16px;height:16px}
+  .till .pos-search-field>svg{width:16px;height:16px}
   .till .t-filter{padding-block:0}
   .till .t-results{padding-inline:10px}
   .till .t-results:not(.t-grid) .t-product{
