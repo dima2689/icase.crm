@@ -5807,6 +5807,8 @@ kbd {
   .till .t-add-mark svg{width:16px;height:16px}
   .unavailable .t-add-mark{background:var(--surface-2);color:var(--muted)}
   .till .t-mobile-checkout,.till .t-checkout{padding:7px 10px;gap:6px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--surface);z-index:1}
+  /* В коротком окне выдача поиска и чек прокручиваются вместе, без перекрытия. */
+  #pos-panel-catalog:has(#posPick:not([hidden])) .t-mobile-checkout{position:static}
   .till .t-mobile-checkout button,#view .till .t-total{min-height:44px;border-radius:10px;font-size:14px}
   #view .till .t-mobile-checkout .t-quick{font-size:12px;background:var(--surface-2);padding-inline:6px}
   #view .till .t-mobile-total.t-zero{background:#dce8fb;color:#30568f}
