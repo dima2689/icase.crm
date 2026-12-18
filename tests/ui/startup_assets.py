@@ -971,6 +971,9 @@ async def check_till(browser, origin):
         if width < 961:
             for landscape in [(640,360),(810,390)]:
                 await page.set_viewport_size({"width":landscape[0],"height":landscape[1]})
+                # The media-query change event replaces the previous catalog on rotation.
+                catalog = '.till.mp' if landscape[0] <= 760 else '.till:not(.mp)'
+                await expect(page.locator(catalog+' #plist')).to_be_visible()
                 assert await page.locator("#plist").evaluate("el => el.clientHeight >= 100")
                 total = page.locator('#pos-panel-catalog :is(.mp-total,.t-mobile-total)')
                 await total.scroll_into_view_if_needed()

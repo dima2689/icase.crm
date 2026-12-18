@@ -133,6 +133,7 @@ def audit(browser, root, errors):
                 p.wait_for_function("document.fonts.check('14px Inter','Товар') && [...document.fonts].some(f=>f.family==='Inter'&&f.status==='loaded')")
             for ws in ("crm","pos","service"):
                 routes=p.evaluate("w=>App.NAV.map(([id])=>id).filter(id=>App.navAllowed(id,w))",ws)
+                assert len(routes)=={'crm':18,'pos':5,'service':6}[ws],(ws,routes)
                 for view in routes:
                     p.evaluate("([w,v])=>App.changeWorkspace(w,v)",[ws,view])
                     p.wait_for_function("id=>App.ui.view===id && !!document.querySelector('#view')?.innerText.trim()",arg=view)
@@ -165,7 +166,7 @@ def audit(browser, root, errors):
         writer.writerows(rows)
     failed=[r for r in rows if r[-1]]
     print("Checked",len(rows),"with findings",len(failed))
-    assert len(rows)==312 and not failed,(len(rows),failed[:3])
+    assert len(rows)==4*2*(18+5+6) and not failed,(len(rows),failed[:3])
 
 
 if __name__=="__main__":

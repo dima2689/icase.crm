@@ -63,7 +63,7 @@ const oldActions=view.actions;
 view.actions=()=>service()&&ui.rdMode==='list'?`<div class="od-actions">${button('rdSearch','',ico('rdFind')+'<span>Поиск по базе</span>')}${App.can('reports')?button('odExport','',ico('odExport')+' Экспорт'):''}</div>`:oldActions();
 const stage={new:'Новый',diag:'Диагностика',approve:'Согласование',work:'На ремонте',parts:'Ждёт запчасть',ready:'Готов',done:'Выдан',cancel:'Отказ'};
 App.orderStage=k=>`<span class="od-stage od-${esc(k)}">${esc(stage[k]||k)}</span>`;
-const columns={num:['Заказ',74],mark:['Метки',34],status:['Статус',104],due:['Крайний срок',94],by:['Менеджер',124],type:['Тип заказа',86],kind:['Тип устройства',102],device:['Устройство',116],problem:['Неисправность',132],client:['Контрагент',147],total:['Сумма',86],master:['Мастер',124],source:['Источник рекламы',122],point:['Локация',115]};
+const columns={num:['Заказ',74],mark:['Метки',44],status:['Статус',104],due:['Крайний срок',94],by:['Менеджер',124],type:['Тип заказа',86],kind:['Тип устройства',102],device:['Устройство',116],problem:['Неисправность',132],client:['Контрагент',147],total:['Сумма',86],master:['Мастер',124],source:['Источник рекламы',122],point:['Локация',115]};
 const defaults=Object.keys(columns).slice(0,11);
 const prefs=()=>`icase_order_columns:${App.me.id}`;
 function visibleCols(){
