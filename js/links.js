@@ -10,7 +10,7 @@ const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4)
 const ymd=d=>{const x=new Date(d);return new Date(x-x.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const pct=v=>(Math.round(v*1000)/10).toString().replace(".",",")+"%";
 const inR=(t,[a,b])=>{if(!t)return false;const d=new Date(t);return d>=a&&d<b};
-const docByNum=n=>S.docs.find(d=>d.num===n);
+const docByNum=n=>App.idx(S.docs,'num').get(n);
 const saleByNum=n=>App.idx(S.sales,"num").get(n);
 
 /* =================== ЭКЗЕМПЛЯР: ПОЛНАЯ ИСТОРИЯ ПО IMEI =================== */
@@ -1354,21 +1354,71 @@ const tiles=list=>`<div class="tiles">${list.map(([l,v,s])=>`<div class="tile"><
 const ptOk=(x,k="pointId")=>!App.ui.anPoint||x[k]===App.ui.anPoint;
 
 /* --- б/у и trade-in --- */
-function used(){const R=per(),cost=App.can("cost");
-  const sold=[];S.sales.filter(s=>inR(s.createdAt,R)&&ptOk(s)).forEach(s=>(s.items||[]).forEach(i=>{if(!i.unitId)return;const u=App.byId("units",i.unitId);if(!u)return;const p=App.byId("products",u.productId);
-    const o=App.unitOrigin(u);if(!(App.isUsedUnit(u,p)||o.kind==="tradein"))return;const prep=App.unitPrepSum(u.id),sale=num(i.price)-num(i.disc),cst=num(i.cost);
-    sold.push({s,i,u,o,prep,sale,cst,profit:sale-cst,days:Math.max(0,Math.round((new Date(s.createdAt)-new Date(o.at||u.createdAt))/DAY))})}));
-  const ti=S.sales.filter(s=>s.tradeIn&&inR(s.createdAt,R)&&ptOk(s)).map(s=>{const u=S.units.find(x=>x.originRef===s.num||(s.tradeIn.imei&&App.unitCode(x)===s.tradeIn.imei));const si=u?App.unitSaleItem(u):null;
-    return {s,u,si,given:num(s.tradeIn.amount),prep:u?App.unitPrepSum(u.id):0,sale:si?num(si.i.price)-num(si.i.disc):0}});
-  const sum=(a,k)=>a.reduce((x,y)=>x+y[k],0);
-  const inStock=S.units.filter(u=>u.status==="in_stock"&&App.isUsedUnit(u,App.byId("products",u.productId)));
-  return tiles([["Продано б/у",sold.length,money(sum(sold,"sale"))],...(cost?[["Прибыль с б/у",money(sum(sold,"profit")),sold.length?"в среднем "+money(sum(sold,"profit")/sold.length):""],["Потрачено на подготовку",money(sum(sold,"prep"))]]:[]),["Средний срок продажи",sold.length?Math.round(sum(sold,"days")/sold.length)+" дн.":"—"],["Б/у на складе",inStock.length,cost?money(inStock.reduce((a,u)=>a+num(u.cost),0))+" в закупке":""]])
-    +tbl("Проданные б/у экземпляры",[["Экземпляр"],["Откуда"],...(cost?[["Закупка","n"],["Подготовка","n"]]:[]),["Продан за","n"],...(cost?[["Прибыль","n"]]:[]),["Дней","n"]],
-      sold.sort((a,b)=>b.profit-a.profit).map(x=>[`<a href="#" data-act="unitHist" data-id="${x.u.id}">${esc((App.byId("products",x.u.productId)||{}).name||"")} · ${esc(App.unitCode(x.u))}</a>`,x.o.kind==="tradein"?"trade-in":x.o.kind==="supplier"?esc((App.byId("suppliers",x.o.supplierId)||{}).name||"поставщик"):"—",...(cost?[money(x.cst-x.prep),money(x.prep)]:[]),money(x.sale),...(cost?[`<span class="${x.profit<0?"badc":""}">${money(x.profit)}</span>`]:[]),x.days]),
-      "Себестоимость б/у = закупка или выкуп + запчасти и работа на подготовку (кнопка «Подготовка к продаже» в истории экземпляра).")
-    +tbl("Сделки trade-in",[["Продажа"],["Принято устройство"],["Зачтено клиенту","n"],["Подготовка","n"],["Перепродано за","n"],["Итог по устройству","n"]],
-      ti.map(x=>[`<a href="#" data-act="openSale" data-id="${x.s.id}">${esc(x.s.num)}</a> · ${App.dt(x.s.createdAt)}`,x.u?`<a href="#" data-act="unitHist" data-id="${x.u.id}">${esc(x.s.tradeIn.device)}</a>`:esc(x.s.tradeIn.device),money(x.given),money(x.prep),x.si?money(x.sale):'<span class="muted">ещё на складе</span>',x.si?`<span class="${x.sale-x.given-x.prep<0?"badc":"okc"}">${money(x.sale-x.given-x.prep)}</span>`:"—"]),
-      "Итог показывает, сколько заработали на перепродаже сданного устройства. Вместе с прибылью основной продажи — полная выгода сделки.")}
+function used(){
+  const R=per(),cost=App.can('cost'),point=App.ui.anPoint;
+  if(!['sales','returns','units','products'].every(ready))return '<section class="card">Не все данные загружены. Обновите продажи, возвраты и остатки.</section>';
+  const sold=[],stock=[],byOrigin=new Map(),byCode=new Map(),byIntakeCode=new Map(),receipts=new Map();
+  const index=(map,key,value)=>{if(key&&map.get(key)!==value)map.set(key,map.has(key)?null:value)};
+  // A legacy code must identify one intake across all periods and points.
+  for(const s of S.sales)if(s.tradeIn)index(byIntakeCode,normalizedCode(s.tradeIn.imei),s);
+  const prepReady=cost&&ready('unitcosts')&&S.unitcosts.length<50000;
+  function preparation(u,s){
+    if(!u||!prepReady)return null;
+    const entries=App.grpOf(S.unitcosts,'unitId',u.id);
+    if(s&&!entries.every(c=>App.ts(c.at)<=App.ts(s.createdAt)))return null;
+    return entries.reduce((n,c)=>n+App.kopeks(c.amount),0);
+  }
+  // One allocation per receipt, including resale outside the intake period.
+  function result({s,i}){
+    if(!receipts.has(s))receipts.set(s,new Map(App.receiptLines(s).map(x=>[x.item.line,x.cents])));
+    const sale=receipts.get(s).get(i.line),basis=cost&&i.costKnown===true?App.kopeks(i.cost):null;
+    return {sale,basis,profit:basis==null?null:sale-basis};
+  }
+  for(const u of S.units){
+    index(byOrigin,u.originRef,u);
+    for(const c of [u.imei,u.imei2,u.serialNo]){
+      const key=normalizedCode(c);if(byIntakeCode.has(key))index(byCode,key,u);
+    }
+    if(u.status!=='sold'&&u.status!=='in_stock')continue;
+    const p=App.byId('products',u.productId),o=App.unitOrigin(u);
+    if(!App.isUsedUnit(u,p)&&o.kind!=='tradein')continue;
+    if(u.status==='in_stock'){
+      if(!point||App.byId('warehouses',u.whId)?.pointId===point)stock.push(u);
+      continue;
+    }
+    const si=App.unitSaleItem(u);
+    if(!si||!inR(si.s.createdAt,R)||!ptOk(si.s))continue;
+    const days=Math.round((new Date(si.s.createdAt)-new Date(o.at||u.createdAt))/DAY);
+    sold.push({u,p,o,...result(si),prep:preparation(u,si.s),days:Number.isFinite(days)&&days>=0?days:null});
+  }
+  const amount=c=>c==null?'Нет данных':money(c/100);
+  const profit=c=>c==null?'Нет данных':`<span class="${c<0?'badc':'okc'}">${amount(c)}</span>`;
+  const ti=S.sales.filter(s=>s.tradeIn&&inR(s.createdAt,R)&&ptOk(s)).map(s=>{
+    const code=normalizedCode(s.tradeIn.imei),candidate=byCode.get(code);
+    const u=byOrigin.has(s.num)?byOrigin.get(s.num):byIntakeCode.get(code)===s&&!candidate?.originRef?candidate:null;
+    const si=u&&App.unitSaleItem(u),resale=si&&App.ts(si.s.createdAt)>App.ts(s.createdAt)?result(si):null;
+    const label=esc(s.tradeIn.device||'Устройство');
+    return [`<a href="#" data-act="openSale" data-id="${s.id}">${esc(s.num)}</a> · ${App.dt(s.createdAt)}`,
+      u?`<a href="#" data-act="unitHist" data-id="${u.id}">${label}</a>`:label,money(s.tradeIn.amount),
+      ...(cost?[amount(preparation(u,si?.s))]:[]),resale?amount(resale.sale):u?.status==='in_stock'?'На складе':'Нет данных',
+      ...(cost?[resale?profit(resale.profit):'—']:[])];
+  });
+  const sum=k=>sold.some(x=>x[k]==null)?null:sold.reduce((n,x)=>n+x[k],0);
+  const total=sum('profit'),days=sum('days');
+  const valuation=stock.some(u=>!u.costKnown)?null:stock.reduce((n,u)=>n+App.kopeks(u.cost),0);
+  return tiles([['Продано б/у',sold.length,amount(sum('sale'))],
+    ...(cost?[['Прибыль с б/у',amount(total),sold.length&&total!=null?'в среднем '+amount(App.scaledCents(total,1,sold.length)):''],['Подготовка проданных устройств',amount(sum('prep'))]]:[]),
+    ['Средний срок продажи',sold.length&&days!=null?Math.round(days/sold.length)+' дн.':'—'],
+    ['Б/у на складе',stock.length,cost?'Себестоимость: '+amount(valuation):'']])
+    +tbl('Проданные б/у экземпляры',[['Экземпляр'],['Откуда'],...(cost?[['Себестоимость','n'],['Из неё подготовка','n']]:[]),['Продан за','n'],...(cost?[['Прибыль','n']]:[]),['Дней','n']],
+      sold.sort((a,b)=>(b.profit??-Infinity)-(a.profit??-Infinity)).map(x=>[
+        `<a href="#" data-act="unitHist" data-id="${x.u.id}">${esc(x.p?.name||'')} · ${esc(App.unitCode(x.u))}</a>`,
+        x.o.kind==='tradein'?'trade-in':x.o.kind==='supplier'?esc(App.byId('suppliers',x.o.supplierId)?.name||'поставщик'):'—',
+        ...(cost?[amount(x.basis),amount(x.basis!=null&&x.prep<=x.basis?x.prep:null)]:[]),amount(x.sale),...(cost?[profit(x.profit)]:[]),x.days??'—']),
+      'Учтены действующие продажи за период за вычетом скидок. Подготовка уже входит в себестоимость на дату продажи.')
+    +tbl('Сделки trade-in',[['Продажа'],['Принято устройство'],['Зачтено клиенту','n'],...(cost?[['Подготовка','n']]:[]),['Перепродано за','n'],...(cost?[['Итог по устройству','n']]:[])],ti,
+      'Период и точка относятся к приёму устройства. Итог показывает валовую прибыль по действующей перепродаже.');
+}
 
 /* --- поставщики: качество --- */
 function sup(){const R=per(),cost=App.can("cost");const m={};const g=id=>m[id]=m[id]||{rec:0,recSum:0,sold:0,defRet:0,warr:0,retSum:0};

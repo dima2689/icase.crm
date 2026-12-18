@@ -30,6 +30,50 @@ SEED = '''()=>{
 }'''
 
 
+def used_report(browser,width):
+    errors=[]
+    page=setup(browser,width,'owner',errors,'/?ws=crm#analytics')
+    page.evaluate(SEED)
+    page.evaluate('''()=>{
+      const {S}=App;
+      Object.assign(App.ui,{anPer:'custom',anFrom:'2026-10-01',anTo:'2026-12-31'});
+      S.units[0].originRef='Ч-100';
+      S.sales=[...S.sales,{id:'intake',num:'Ч-100',pointId:App.me.pointId,createdAt:'2026-11-01',
+        total:20000,items:[],payments:[],tradeIn:{device:'iPhone',amount:79000,imei:S.units[0].imei2}}];
+    }''')
+    page.click('[data-act=anTab][data-id=used]')
+    tiles=page.locator('.an .tile')
+    def text(el):return el.inner_text().replace('\xa0',' ')
+    assert text(tiles.nth(0))=='Продано б/у\n1\n90 000 ₽',text(tiles.nth(0))
+    assert '7 000 ₽' in text(tiles.nth(1)) and '3 000 ₽' in text(tiles.nth(2))
+    intake=page.locator('.an tr').filter(has_text='Ч-100')
+    assert '90 000 ₽' in text(intake) and '7 000 ₽' in text(intake),text(intake)
+    intake.locator('[data-act=unitHist]').click()
+    assert '7 000 ₽' in text(page.locator('.device-facts'))
+    page.click('#modal [data-act=close]')
+    page.evaluate("App.ui.anTo='2026-11-30';App.render()")
+    assert text(tiles.nth(0)).startswith('Продано б/у\n0\n') and '7 000 ₽' in text(intake)
+    page.evaluate('''()=>{const {S}=App;S.units[0].originRef='';App.render()}''')
+    assert '7 000 ₽' in text(intake)
+    page.evaluate('''()=>{const {S}=App;
+      S.sales=[...S.sales,{...S.sales[2],id:'old',num:'Ч-80',createdAt:'2026-05-01'}];App.render()}''')
+    assert not intake.locator('[data-act=unitHist]').count() and '7 000 ₽' not in text(intake)
+    page.evaluate('''()=>{const {S}=App;App.ui.anTo='2026-12-31';S.sales=S.sales.slice(0,3);
+      S.units[0].originRef='Ч-100';S.sales[1].total=89900.01;App.render()}''')
+    assert '7 000,01 ₽' in text(tiles.nth(1)) and '7 000,01 ₽' in text(intake)
+    page.evaluate('App.S.sales[1].items[0].costKnown=false;App.render()')
+    assert 'Нет данных' in text(tiles.nth(1)) and 'Нет данных' in text(intake)
+    page.evaluate('''()=>{const {S}=App;S.sales[1].items[0].costKnown=true;
+      S.returns=[...S.returns,{saleId:'last',items:[{line:3,qty:1}]}];App.render()}''')
+    assert text(tiles.nth(0)).startswith('Продано б/у\n0\n') and '90 000' not in text(intake)
+    page.evaluate('''()=>{const {S}=App;S.units[0].originRef='';
+      S.units=[...S.units,{...S.units[0],id:'ambiguous',saleItemId:null}];App.render()}''')
+    assert not intake.locator('[data-act=unitHist]').count()
+    assert not errors,errors
+    page.close()
+    print('PASS used and trade-in',width)
+
+
 def service(browser):
     errors=[]
     page=setup(browser,390,'master',errors,'/?ws=service#repairs')
@@ -109,6 +153,8 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         service(browser)
+        for width in [390,1366]:
+            used_report(browser,width)
         for width,role in [(320,'owner'),(390,'seller'),(1440,'owner'),(1280,'seller')]:
             check(browser,width,role)
             print('PASS device passport',width,role)
