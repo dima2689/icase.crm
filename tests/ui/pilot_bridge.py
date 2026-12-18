@@ -115,7 +115,7 @@ def exercise(context,host,width):
       }
     }""")
     p.click('#tPay')
-    p.click('[data-act=tTender][data-id=cash]')
+    p.click('[data-act=payOne][data-id=cash]')
     p.fill('#payGot','150')
     p.click('#payOk')
     p.wait_for_function("window.saved && !document.querySelector('#payOk').disabled")

@@ -129,7 +129,7 @@ def main():
             }""")
             assert ram == ["12 ГБ ОЗУ",39000,"galaxy z trifold",None], ram
             draft = page.locator("#posTotal")
-            page.locator('[data-act=tMode][data-id=all]').click()
+            page.select_option('#tMode','all')
             quick = page.locator("#plist")
             expect(quick.get_by_role("button", name=re.compile("Перенос данных"))).to_have_count(1)
             expect(quick.locator('[data-id="blank-quick"]')).to_have_count(0)

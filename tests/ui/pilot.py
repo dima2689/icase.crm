@@ -235,7 +235,7 @@ def sale(p):
       }
     }""")
     p.click('#tPay')
-    p.click('[data-act=tTender][data-id=cash]')
+    p.click('[data-act=payOne][data-id=cash]')
     p.fill('#payGot','150')
     p.click('#payOk')
     p.wait_for_function('journal.length===1')
@@ -277,7 +277,7 @@ def sale(p):
     if p.locator('#pos-step-cart').is_visible():
         p.click('#pos-step-cart')
     p.click('#tPay')
-    p.click('[data-act=tTender][data-id=cash]')
+    p.click('[data-act=payOne][data-id=cash]')
     p.fill('#payGot','500')
     p.click('#payOk')
     p.wait_for_function('replayed.length===1')

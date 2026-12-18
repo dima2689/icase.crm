@@ -165,7 +165,7 @@ def checkout(p):
     p.click('#view [data-act=tEdit]')
     price=p.locator('#tPrice')
     if p.evaluate("App.me.role==='seller'"):
-        assert price.evaluate("el=>el.readOnly")
+        assert not price.count() and 'Цена:' in p.inner_text('#tEdit')
     else:
         price.fill('1 250,50')
         p.click('#tApply')

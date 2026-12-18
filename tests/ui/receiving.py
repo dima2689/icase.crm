@@ -454,7 +454,8 @@ def quick_receipt(browser):
       };
       App.scan=({onCode})=>onCode(window.nextCode);
     }''')
-    p.click('.t-receive')
+    p.click('[data-act=tMenu]')
+    p.click('.t-menu [data-act=quickReceive]')
     assert p.locator('#fiHits button').count()==3
     p.evaluate("window.nextCode='100101'")
     p.click('.fi-search .scanbtn')
@@ -499,7 +500,8 @@ def quick_receipt(browser):
     p.wait_for_selector('#fiError')
     assert 'Нет ответа' in p.inner_text('#fiError') and p.is_disabled('.fi-qty')
     p.click('#modal [data-act=close]')
-    p.click('.t-receive')
+    p.click('[data-act=tMenu]')
+    p.click('.t-menu [data-act=quickReceive]')
     assert 'Проверить и повторить' in p.inner_text('#fiPost') and '2 шт.' in p.inner_text('#fiRows')
     assert not p.is_visible('.fi-search')
     p.context.set_offline(True)
@@ -521,11 +523,14 @@ def quick_receipt(browser):
     p.wait_for_selector('#fastIn',state='detached')
     assert 'QA-2' in p.inner_text('#toast') and '3 шт.' in p.inner_text('.t-product[data-id=product]')
     assert p.evaluate('App.rcvState().lines[0].qty===7 && App.pos.cart[0].qty===1')
-    p.click('.t-receive')
+    p.click('[data-act=tMenu]')
+    p.click('.t-menu [data-act=quickReceive]')
     assert p.is_enabled('#fiQ') and p.is_disabled('#fiPost')
     p.click('#modal [data-act=close]')
     p.evaluate('App.S.settings[0].approvals={sellerReceive:false}; App.render(); App.ACT.quickReceive()')
-    assert not p.locator('.t-receive,#fastIn').count()
+    assert not p.locator('#fastIn').count()
+    p.click('[data-act=tMenu]')
+    assert not p.locator('.t-menu [data-act=quickReceive]').count()
     p.close()
 
     for width in [320,961,1024,1366]:

@@ -29,7 +29,7 @@ def exercise(page, width, role):
         page.set_viewport_size({'width':810,'height':390})
     if width==320:
         page.set_viewport_size({'width':320,'height':568})
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     page.wait_for_selector('#plist .t-product')
     assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
     product = page.locator('#plist .t-product').first
@@ -39,7 +39,7 @@ def exercise(page, width, role):
         assert 13<=name_size<=14 and 14<=price_size<=15
     else:
         assert min(name_size,price_size)>=15
-    assert page.locator('.t-filter button').evaluate_all('buttons=>buttons.length===5 && buttons.every(b=>b.offsetHeight>=44)')
+    assert page.locator('.t-tools button,.t-context button,#tMode').evaluate_all('controls=>controls.length>=4 && controls.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44)')
     page.locator('[data-act=tMenu]').click()
     page.locator('.t-menu [data-act=tSync]').click()
     page.wait_for_selector('#modal #syncCache')
@@ -72,7 +72,7 @@ def exercise(page, width, role):
     if page.locator('#pos-step-cart').is_visible():
         page.locator('#pos-step-cart').click()
     page.locator('#tPay').click()
-    page.locator('[data-act=tTender][data-id=noncash]').click()
+    page.locator('[data-act=payOne][data-id=card]').click()
     submit=page.locator('#payOk')
     assert not page.locator('#payCash').is_visible()
     assert page.locator('#modal').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
@@ -216,7 +216,7 @@ def continuous_catalog(page, width):
     page.evaluate("""localStorage.setItem("icase_till_mode_"+App.me.id, '"favorites"')""")
     page.reload()
     page.wait_for_selector('#plist')
-    assert page.locator('[data-act=tMode][data-id=all][aria-pressed=true]').count()==1
+    assert page.input_value('#tMode')=='all'
     page.evaluate("""()=>{
       const s=App.S;
       s.products=Array.from({length:139},(_,i)=>({
@@ -256,11 +256,11 @@ def continuous_catalog(page, width):
     feed.wait_for()
     assert abs(feed.evaluate('e=>e.scrollTop')-offset)<2
     for mode in ['folders','grid']:
-        page.locator('[data-act=tMode][data-id='+mode+']').click()
+        page.select_option('#tMode',mode)
         if mode=='folders':
             page.locator('[data-act=tFolder]').filter(has_text='Чехлы').click()
         assert load_all(139)==products
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     assert feed.evaluate("e=>!e.scrollTop && e.querySelectorAll('button').length<140")
 
     # Walk a full-size local inventory with no network, then back to the start.

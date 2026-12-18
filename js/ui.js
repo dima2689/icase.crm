@@ -663,7 +663,7 @@ App.pickerMatches=(text,wh,inStock=false,accept=null,free=false)=>{
   return App.searchProducts(text,{wh,inStock,limit:12,accept,free}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
+App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,services,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
   const free=inputId==='posQ'||inputId==='shQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
@@ -677,10 +677,10 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
   const ambiguous='Код совпадает у нескольких устройств. Уточните IMEI или серийный номер.';
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
-  const paint=(list,details,warehouse)=>{
+  const paint=(list,details,warehouse,extras=[])=>{
     const wasHidden=box.hidden;
     lastList=list;
-    box.innerHTML=list.length?list.map(p=>{const {here,other,category,unit}=details(p);
+    const products=list.map(p=>{const {here,other,category,unit}=details(p);
       const cart=pos?(App.pos?.cart||[]).filter(i=>i.productId===p.id):[];
       const added=cart.reduce((a,i)=>a+num(i.qty),0),left=Math.max(0,here-added);
       const reason=unit?(cart.some(i=>i.unitId===unit.id)?'Уже в чеке':App.posCart?.unitIssue({productId:p.id,unitId:unit.id},warehouse)):'';
@@ -688,7 +688,10 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
       const price=unit&&App.unitPrice?App.unitPrice(unit,p):showCost?p.cost:p.price;
       const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${availability}</small></span><b>${money(price)}</b>`;
       const cls=(reason||left<=0)&&!p.serviceKind?"zero":"";
-      return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
+      return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join("");
+    const jobs=extras.map(s=>`<button type="button" data-pick-service="${esc(s.id)}"><span>${esc(s.name)}<small> · Услуга</small></span><b>${money(s.price)}</b></button>`).join("");
+    box.innerHTML=products+jobs||'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
+    if(pos)box.scrollTop=0;
     box.hidden=false;
     if(wasHidden)openedAt=Date.now()};
   let timer,request=0,pending;
@@ -739,7 +742,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
     }
     const hereOf=p=>quantity(p,whv);
     const list=App.pickerMatches(s,whv,inStock,accept,free);
-    paint(list,p=>({here:hereOf(p),other:inputId!=='shQ'&&!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
+    paint(list,p=>({here:hereOf(p),other:inputId!=='shQ'&&!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv,services?.matches(s));
   };
   q.addEventListener("input",()=>draw(false));
   if(showInitial&&!lookup){
@@ -755,35 +758,50 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
   box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
   box.addEventListener("mousedown",e=>{if(e.target.closest("[data-pick],button"))e.preventDefault()});
   if(!onPick)return;
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();
+  const finish=(clicked=false)=>{
+    q.value="";box.hidden=true;
+    if(!pos)return;
+    if(clicked&&matchMedia("(pointer:coarse)").matches)q.blur();
+    else q.focus({preventScroll:true});
+  };
+  q.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();
     if(pos){
       const units=posUnits(q.value);
       if(units.length>1)return App.toast(ambiguous);
       if(units.length){
         const u=units[0],p=App.byId('products',u.productId);
         if(!p||!accept(p))return App.toast('Экземпляр недоступен');
-        q.value='';box.hidden=true;return onPick(p,u);
+        finish();return onPick(p,u);
       }
     }
     const u=App.findUnit?App.findUnit(q.value):null;const exact=App.findByCode(q.value,accept);
     const matches=exact?[exact]:App.searchProducts(q.value,{wh:warehouseId(),inStock,limit:2,accept});
+    const jobs=!exact&&services?services.matches(q.value):[];
+    if(jobs.length){
+      if(matches.length||jobs.length>1)return App.toast("Выберите позицию из списка");
+      finish();return services.pick(jobs[0].id);
+    }
     const p=matches.length===1?matches[0]:null;
-    if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
+    if(p){finish();onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
+  if(services)box.addEventListener("click",e=>{
+    const b=e.target.closest("[data-pick-service]");if(!b)return;
+    e.preventDefault();e.stopPropagation();finish(true);services.pick(b.dataset.pickService);
+  });
   box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
     const raw=q.value.trim();
     if(pos&&posUnits(raw).length>1)return App.toast(ambiguous);
     const u=raw&&App.findUnit?App.findUnit(raw):null;
     const p=App.byId("products",b.dataset.pick)||lastList.find(x=>String(x.id)===b.dataset.pick);
-    q.value="";box.hidden=true;if(p&&(!accept||accept(p)))onPick(p,u&&u.productId===p.id?u:null);q.focus()});
+    finish(true);if(p&&(!accept||accept(p)))onPick(p,u&&u.productId===p.id?u:null);if(!pos)q.focus()});
 };
 
 App.posSearchIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
-App.posSearchField=(extra=false)=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${extra?"Товар, IMEI, заказ":"Товар / код"}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск товара по названию, штрихкоду или IMEI" title="F2 — поиск товара"><div class="pick" id="posPick" hidden></div></div>`;
-App.bindPosSearch=onPick=>{
+App.posSearchField=(extra=false,hint="")=>`<div class="pos-search-field">${App.posSearchIcon}<input id="posQ" type="search" autocomplete="off" placeholder="${esc(hint||(extra?"Товар, IMEI, заказ":"Товар / код"))}" value="${esc(App.ui.posSearch||"")}" aria-label="Поиск по названию товара или услуги, штрихкоду или IMEI" title="F2: поиск"><div class="pick" id="posPick" hidden></div></div>`;
+App.bindPosSearch=(onPick,services)=>{
   const query=$("#posQ");
   if(!query)return;
   const lookup=App.posOpeningLookup?App.lookupPosProducts:null;
-  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,showInitial:false,onPick:onPick&&((product,unit)=>{
+  App.productPicker("posQ","posPick",{wh:App.posWarehouse,lookup,services:lookup?null:services,showInitial:false,onPick:onPick&&((product,unit)=>{
     App.ui.posSearch="";
     query.dispatchEvent(new Event("input"));
     onPick(product,unit);

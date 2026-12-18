@@ -84,7 +84,7 @@ def exercise(p,w):
         visible_field(p,'#tApply')
         assert p.locator('#modal').evaluate('el=>el.getBoundingClientRect().bottom<=320.5')
         p.evaluate("App.closeModal();document.querySelector('#scrim').style.removeProperty('--dialog-height')")
-    p.locator('[data-act=tMode][data-id=all]').click()
+    p.select_option('#tMode','all')
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
 
     before=p.locator('#view').bounding_box()

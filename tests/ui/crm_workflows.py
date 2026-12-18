@@ -92,7 +92,8 @@ def workspaces(page, role, width):
         page.locator('#pos-step-cart').click()
     assert '500' in page.locator('#posTotal').text_content()
     page.locator('#tPay').click()
-    page.locator('[data-act=tTender][data-id=exact]').click()
+    page.locator('[data-act=payOne][data-id=cash]').click()
+    page.locator('#payNotes button').first.click()
     assert page.locator('#payGot').input_value()=='500'
     page.keyboard.press('Escape')
     switch('crm','dashboard','CRM')

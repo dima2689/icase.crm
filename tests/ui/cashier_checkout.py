@@ -73,7 +73,7 @@ def mobile(page):
     expect(catalog).to_be_visible()
     expect(cart).to_be_hidden()
     expect(pay).to_be_hidden()
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     cover = page.locator('.t-product[data-id=cover]')
     cover.click()
     expect(cover).to_be_visible()
@@ -104,7 +104,8 @@ def mobile(page):
     page.evaluate("App.S.settings[0].requireShift = false; App.render()")
     expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
     pay.locator("#tPay").click()
-    page.locator('[data-act=tTender][data-id=split]').click()
+    expect(page.locator('#payOk')).to_be_disabled()
+    page.locator('#paySplit summary').click()
     expect(page.get_by_role("dialog").locator("#paySplit")).to_have_attribute("open", "")
     page.get_by_role("dialog").get_by_role("button", name="Отмена", exact=True).click()
     pay.locator("[data-act=tSection][data-id=customer]").click()
@@ -151,18 +152,61 @@ def desktop(page, width):
     }""")
     expect(pay.get_by_text("Оплата после открытия смены")).to_have_count(0)
     expect(pay.locator("#tPay")).to_be_enabled()
-    page.locator('[data-act=tMode][data-id=folders]').click()
+    page.select_option('#tMode','folders')
     page.locator('[data-act=tFolder][data-id=Чехлы]').click()
     page.evaluate("App.S.products.find(p=>p.id==='cover').stock.wh=0; App.render()")
     expect(page.locator(".t-product[data-id=cover] small")).to_contain_text("0 шт.")
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     expect(page.locator(".t-product[data-id=cable]")).to_be_visible()
     no_overflow(page)
 
 
+def service_search(page):
+    page.evaluate('''()=>{
+      App.S.shifts.push({id:'shift',pointId:'point',status:'open',openedAt:new Date().toISOString()});
+      App.S.services.push({id:'setup',name:'Настройка кабеля',price:300},
+        {id:'retired',name:'Наклейка плёнки',price:100,active:false},
+        {id:'zero',name:'Наклейка',price:0},
+        {id:'code',name:'123456',price:999});
+      App.render();
+    }''')
+    query=page.locator('#posQ')
+    query.fill('кабел')
+    expect(page.locator('#posPick [data-pick]')).to_have_count(1)
+    expect(page.locator('#posPick [data-pick-service]')).to_have_count(1)
+    query.press('Enter')
+    assert not page.evaluate('App.pos.cart.length')
+    query.fill('наклей')
+    hit=page.locator('#posPick [data-pick-service]')
+    expect(hit).to_have_count(1)
+    if page.viewport_size['width']<500:
+        page.evaluate('document.documentElement.style.setProperty("--dialog-height","330px")')
+        assert hit.bounding_box()['y']+hit.bounding_box()['height']<=330
+        assert page.locator('#pos-step-cart').bounding_box()['y']+44<=330
+        hit.tap()
+        expect(query).not_to_be_focused()
+        page.evaluate('document.documentElement.style.removeProperty("--dialog-height")')
+    else:
+        hit.click()
+    expect(query).to_have_value('')
+    query.fill('СТЕК нак')
+    query.press('Enter')
+    query.fill('123456')
+    query.press('Enter')
+    assert page.evaluate('App.pos.cart.map(i=>[i.name,i.qty,i.price])')==[
+        ['Наклейка стекла',2,400],['Тестовый противоударный чехол с длинным названием',1,990]]
+    page.locator('[data-act=tQuick][data-id=exact]:visible').click()
+    expect(page.locator('#payGot')).to_have_value('1790')
+    expect(page.locator('#payGot')).not_to_be_focused()
+    expect(page.locator('#payOk')).to_be_enabled()
+    page.click('[data-act=payOne][data-id=cash]')
+    expect(page.locator('#payGot')).to_be_focused()
+    expect(page.locator('#payOk')).to_be_disabled()
+
+
 def pilot_mobile(page):
     expect(page.locator(".till")).to_be_visible()
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     page.locator("[data-act=posQuickService]").click()
     page.locator("#pos-step-cart").click()
     expect(page.locator("[data-act=posAskClear]")).to_be_enabled()
@@ -214,7 +258,6 @@ def warehouse_checkout(page):
     assert page.evaluate("App.pos.cart[0].qty") == 1
     page.evaluate('App.S.warehouses[0].active = true; App.S.points[0].cashWh = "wh"; App.render()')
     card.click()
-    page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     page.evaluate('App.S.points[0].cashWh = "second"; App.render()')
@@ -227,7 +270,6 @@ def warehouse_checkout(page):
     page.evaluate('App.S.points[0].cashWh = "wh"; App.render()')
     page.evaluate('App.testStaleSale = true')
     card.click()
-    page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
@@ -237,7 +279,6 @@ def warehouse_checkout(page):
 
     page.evaluate('App.testStaleSale = false')
     card.click()
-    page.locator("[data-id=noncash][data-act=tTender]").click()
     dialog.get_by_role("button", name="Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
@@ -294,8 +335,8 @@ def stock_conflict(page):
     expect(page.locator('#posTotal')).to_have_text(re.compile(r'990,25\s*₽'))
     expect(page.locator('.t-issue')).to_have_count(0)
     page.click('#tPay')
-    expect(page.locator('.t-payment')).to_be_visible()
-    page.click('[data-act=tTender][data-id=noncash]')
+    expect(page.locator('#posPayment')).to_be_visible()
+    page.click('[data-act=payOne][data-id=card]')
     page.check('#externalPaid')
     page.evaluate('App.S.products=[]')
     page.click('#payOk')
@@ -396,7 +437,8 @@ def debt_checkout(page):
     page.locator("[data-act=tSection][data-id=customer]").click()
     page.locator("#posPhone").fill("89123456789")
     page.locator("#tPay").click()
-    page.locator("[data-id=split][data-act=tTender]").click()
+    page.locator('#paySplit summary').click()
+    expect(page.locator('#payDue')).to_be_hidden()
     dialog = page.get_by_role("dialog")
     dialog.locator("#pay_debt").fill("990")
     dialog.locator("#payDue").fill("2027-01-01")
@@ -431,10 +473,11 @@ def payment_checkout(page):
     expect(page.locator("#tEdit")).to_contain_text("Гарантия · 6 мес.")
     expect(page.locator("#tWarranty")).to_have_count(0)
     page.keyboard.press("Escape")
-    page.locator("[data-act=tAdd]").click()
-    page.locator('[data-act="posCustom"]').first.click()
+    page.locator('[data-act=tCustom]:visible').click()
     page.locator("#pcName").fill("Услуга вручную")
     page.locator("#pcPrice").fill("100")
+    expect(page.locator('#pcWar')).to_be_hidden()
+    page.locator('#pcExtra summary').click()
     page.locator("#pcWar").fill("3")
     page.get_by_role("button", name="Добавить в чек").click()
     page.locator(".cline").nth(1).click()
@@ -442,7 +485,7 @@ def payment_checkout(page):
     page.locator("#tApply").click()
     assert page.evaluate("App.pos.cart[1].warranty") == 12
     page.locator("#tPay").click()
-    page.locator("[data-act=tTender][data-id=sbp]").click()
+    page.locator("[data-act=payOne][data-id=sbp]").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.locator("#paySbpHint")).to_be_visible()
     expect(dialog.locator("#pay_sbp")).to_have_value("1090.25")
@@ -454,7 +497,7 @@ def payment_checkout(page):
     dialog.get_by_role("button", name="Отмена", exact=True).click()
 
     page.locator("#tPay").click()
-    page.locator("[data-id=split][data-act=tTender]").click()
+    page.locator('#paySplit summary').click()
     dialog = page.get_by_role("dialog")
     confirm = dialog.locator("#payOk")
     cash = dialog.locator("#pay_cash")
@@ -512,7 +555,7 @@ def parked_checkout(page, single_column):
     if page.viewport_size["width"] <= 700:
         expect(page.locator("#toast")).to_have_css("top","auto")
         expect(page.locator("#toast")).to_have_css("pointer-events","none")
-    page.locator('[data-act=tMode][data-id=all]').click()
+    page.select_option('#tMode','all')
     page.locator("[data-act=posQuickService]").click()
     show_receipt()
     expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
@@ -686,6 +729,9 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + ("/?pilot#pos" if pilot else "/#pos"))
+            if width in (390,1440):
+                service_search(page)
+                page.reload()
             if width in (390,1440) and not pilot:
                 refund_checkout(page)
                 page.reload()

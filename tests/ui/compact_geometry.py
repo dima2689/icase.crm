@@ -119,7 +119,7 @@ CHECK = """async ws=>{
     check('.t-results .t-stock');
     check('.t-results .t-name');
     check('.t-results .t-product b');
-    targets('.t-filter button,.t-mobile-checkout button');
+    targets('.t-context button,#tMode,.t-tools button,.t-mobile-checkout button');
     const checkout=document.querySelector('.t-mobile-checkout');
     if(visible(checkout)){
       check('.t-mobile-checkout button');

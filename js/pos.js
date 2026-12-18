@@ -387,7 +387,7 @@ VIEWS.pos={
     }
     const stockUnits=(p,w)=>p.trackSerial?(unitsByProduct.get(p.id)?.get(w)||[]):[];
     const allCatalog=activeProds.slice().sort(sortProd);
-    const activeServices=(S.services||[]).filter(x=>x.active!==false&&num(x.price)>0&&(x.name||"").trim());
+    const activeServices=(S.services||[]).filter(saleService);
 
     const nPos=P.cart.reduce((a,i)=>a+num(i.qty),0);
     const parkedCount=parked().length;
@@ -448,8 +448,8 @@ VIEWS.pos={
               </div>`;
     return (App.localPos?.notice()||"")+App.till.render({
       point,sh,st,wh,nPos,t,clientPanel,trade,parkedCount,cartByPid,allCatalog,activeServices,stockUnits,
-      ready:canOperatePos,totals:posTotals,pct:percentDiscount,warranty:posCatalogWarranty,drafts:parkedHtml,
-      checkStock,issues:wh?App.posCart.cartStock(wh).issues:new Map(),
+      totals:posTotals,pct:percentDiscount,warranty:posCatalogWarranty,drafts:parkedHtml,
+      issues:wh?App.posCart.cartStock(wh).issues:new Map(),
       history:posHistoryReady(),notice:posHistoryNotice(),
       parkNotice:App.ui.posParkNotice?.scope===parkKey()?App.ui.posParkNotice.text:""
     });
@@ -458,7 +458,21 @@ VIEWS.pos={
     if(!$("#posQ"))return;
     if($(".till"))App.till.after();
     const mainSearch=$("#posQ");
-    App.bindPosSearch((product,unit)=>posAdd(product.id,unit));
+    App.bindPosSearch((product,unit)=>posAdd(product.id,unit),{
+      matches(raw){
+        const text=raw.trim().toLowerCase();
+        if(!text||/^\d+$/.test(text))return [];
+        const words=text.split(/\s+/),hits=[];
+        for(const s of S.services||[]){
+          if(!saleService(s))continue;
+          const name=s.name.toLowerCase();
+          if(words.every(w=>name.includes(w)))hits.push(s);
+          if(hits.length===12)break;
+        }
+        return hits;
+      },
+      pick(id){App.ui.posSearch="";ACT.posQuickService(id)}
+    });
     if(App.workflowPilot?.()&&mainSearch){
       const lookup=raw=>{
         const code=raw.trim().toUpperCase();
@@ -472,8 +486,7 @@ VIEWS.pos={
         const digits=code.replace(/[^0-9]/g,"");
         const customer=/^[+0-9() -]+$/.test(code)&&/^(?:[78]\d{10}|\d{10})$/.test(digits)&&App.findCustomerByPhone(code);
         if(customer)return {action:"posCustPick",id:customer.id,label:customer.name+" · "+App.fmtPhone(customer.phone)};
-        const svc=S.services.find(x=>num(x.price)>0&&x.name.toUpperCase()===code);
-        return svc?{action:"posQuickService",id:svc.id,label:svc.name+" · "+money(svc.price)}:null;
+        return null;
       };
       const box=$("#posPick");
       mainSearch.addEventListener("input",()=>{
@@ -695,8 +708,11 @@ ACT.posCustom=()=>{
     <div class="form pc-fields">
       ${App.fld("pcName","Название",App.inp("pcName","","text",PC.kind==="service"?"Наклейка плёнки":"Чехол без штрихкода",'autocomplete="off"'),"full")}
       ${App.fld("pcPrice","Цена за ед., ₽",App.inp("pcPrice","","money","0"))}${App.fld("pcQty","Количество",App.inp("pcQty","1","number","1",'min="1"'))}
-      ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","money","0")):""}${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
-      ${PC.kind==="goods"?App.fld("pcSn","Серийный номер (если есть)",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
+      <details id="pcExtra"><summary>Гарантия${PC.kind==="goods"?", серийный номер":""}${cost?", себестоимость":""}</summary>
+        ${App.fld("pcWar","Гарантия, мес.",App.inp("pcWar","","number","0",'min="0" max="60"'))}
+        ${PC.kind==="goods"?App.fld("pcSn","Серийный номер",App.inp("pcSn","","text","",'autocomplete="off"'),"full"):""}
+        ${cost?App.fld("pcCost","Себестоимость, ₽",App.inp("pcCost","","money","0")):""}
+      </details>
     </div>
     <p class="muted pc-note">Позиция попадёт в чек и выручку без списания со склада.</p>
     <div class="acts"><button class="btn pri" data-act="pcAdd">Добавить в чек <span id="pcSum" aria-live="polite"></span></button></div>`);
@@ -710,20 +726,22 @@ ACT.posCustom=()=>{
 };
 ACT.pcKind=k=>{
   if(k===PC.kind)return;
-  const fields=["pcName","pcPrice","pcQty","pcCost","pcWar"].map(id=>[id,App.val(id)]);
+  const expanded=$("#pcExtra").open,fields=["pcName","pcPrice","pcQty","pcCost","pcWar"].map(id=>[id,App.val(id)]);
   PC.kind=k;ACT.posCustom();
   for(const [id,value] of fields){const el=document.getElementById(id);if(el)el.value=value}
+  $("#pcExtra").open=expanded;
   $("#pcPrice").dispatchEvent(new Event("input",{bubbles:true}));
 };
 ACT.pcAdd=()=>{
   if(!canOperatePos())return;
   const name=App.val("pcName"),price=num(App.val("pcPrice")),qty=num(App.val("pcQty"));
   if(!Number.isInteger(qty)||qty<1)return App.toast("Укажите целое количество больше нуля");
-  if(!validTender($("#pcPrice"))||$("#pcCost")&&!validTender($("#pcCost")))return App.toast("Проверьте цену и себестоимость");
+  if(!validTender($("#pcPrice")))return App.toast("Проверьте цену");
+  if($("#pcCost")&&!validTender($("#pcCost"))){$("#pcExtra").open=true;return App.toast("Проверьте себестоимость")}
   if(!name)return App.toast("Укажите название");
   if(price<=0)return App.toast("Укажите цену больше нуля");
   const warranty=num(App.val("pcWar"));
-  if(!$("#pcWar").validity.valid||!Number.isInteger(warranty))return App.toast("Укажите гарантию от 0 до 60 месяцев");
+  if(!$("#pcWar").validity.valid||!Number.isInteger(warranty)){$("#pcExtra").open=true;return App.toast("Укажите гарантию от 0 до 60 месяцев")}
   P.cart.push({line:App.uid("ln"),productId:null,kind:PC.kind,name,qty,price:posCents(price)/100,cost:App.can("cost")?posCents(App.val("pcCost"))/100:0,disc:0,serial:App.val("pcSn").toUpperCase(),warranty});
   App.closeModal();App.schedule();
 };
@@ -770,10 +788,11 @@ ACT.posClearConfirmed=()=>{
     $("#posQ")?.focus();
   });
 };
+function saleService(s){return s&&s.active!==false&&num(s.price)>0&&String(s.name||"").trim()}
 ACT.posQuickService=id=>{
   if(!canOperatePos())return;
   const svc=App.byId("services",id);
-  if(!svc||num(svc.price)<=0)return;
+  if(!saleService(svc))return App.toast("Услуга недоступна");
   const ex=P.cart.find(i=>!i.productId&&i.kind==="service"&&i.name===svc.name&&num(i.price)===num(svc.price)&&!num(i.disc));
   if(ex)ex.qty=num(ex.qty)+1;
   else P.cart.push({line:App.uid("ln"),productId:null,kind:"service",name:svc.name,qty:1,price:App.kopeks(svc.price)/100,cost:0,disc:0,warranty:0});
@@ -865,10 +884,10 @@ ACT.posPay=mode=>{
       </div>
       <div class="fld"><label>Сдача клиенту</label><b id="payChange" class="big-n num">—</b></div>
     </div>
-    <details class="paysplit" id="paySplit" ${mode==="split"?"open":""}><summary>Разделить оплату по способам${App.phoneKey(P.phone).length===10?" или продать в долг":""}</summary>
+    <details class="paysplit" id="paySplit" ${mode==="split"?"open":""}><summary>Смешанная оплата${App.phoneKey(P.phone).length===10?" или в долг":""}</summary>
     <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
     ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
-      ${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div>`:`<p class="muted paydebt-hint">Продать в долг можно, если в чеке указан телефон покупателя.</p>`}</details>
+      <div id="payDueField" hidden>${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div></div>`:`<p class="muted paydebt-hint">Для продажи в долг укажите телефон покупателя в чеке.</p>`}</details>
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
@@ -880,7 +899,8 @@ ACT.posPay=mode=>{
   const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
   const upd=()=>{
     const payment=posPayment(t.totalCents),{cash,got}=payment;
-    $("#payLeft").textContent=payment.left?posMoney(Math.abs(payment.left)/100):"";
+    if($("#payDueField"))$("#payDueField").hidden=!payment.payments.some(p=>p.method==="debt");
+    $("#payLeft").textContent=payment.left&&(payment.payments.length||payment.bonus)?posMoney(Math.abs(payment.left)/100):"";
     $("#payLeft").className="num "+(payment.error?"bad":"ok");
     $("#payLeftL").textContent=payment.error||"Оплата распределена";
     form.querySelectorAll(".paybtn").forEach(b=>{
@@ -933,7 +953,8 @@ ACT.posPay=mode=>{
   ACT.payOne=m=>{ACT.payAll(m);if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}};
   ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
-  if(mode==="cash"&&t.total>0)ACT.payOne("cash");
+  if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);$("#modal .paybtn[data-id=cash]")?.focus()}
+  else if(mode==="cash"&&t.total>0)ACT.payOne("cash");
   else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus()}
   else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus()}
   else if(mode==="split")$("#paySplit summary")?.focus();
@@ -1388,7 +1409,7 @@ ACT.returnDlg=id=>{
       ${App.fld("rWh","Куда вернуть товар",App.sel("rWh",[...App.whs().filter(w=>!App.isServiceWarehouse(w.id)).map(w=>[w.id,w.name]),["__defect","Не на склад: списать как брак"]],s.whId))}
       ${App.fld("rMethod","Как вернуть деньги",App.sel("rMethod",Object.entries(App.PAY),firstPay))}
       ${App.fld("rAmount","Сумма возврата, ₽",App.inp("rAmount","","money","",App.can("price")?"":"disabled"))}
-      ${App.fld("rNote",s.tradeIn?"Решение по зачёту":"Комментарий",App.inp("rNote","","text",s.tradeIn?"Как учтён зачёт при возврате":"Необязательно"),"full")}
+      ${s.tradeIn?App.fld("rNote","Решение по зачёту",App.inp("rNote","","text","Как учтён зачёт при возврате"),"full"):`<details class="full"><summary>Добавить комментарий</summary>${App.fld("rNote","Комментарий",App.inp("rNote","","text"))}</details>`}
     </div>
 
     <div id="returnProblem" role="alert" class="badc"></div>
