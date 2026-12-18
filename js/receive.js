@@ -279,6 +279,50 @@ function marketRef(p){
 
 /* разделить вставленный список кодов: строки, пробелы, запятые */
 const splitCodes=v=>String(v||"").split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
+// Preserve empty cells and original line numbers. Excel uses tabs, CSV uses
+// semicolons or commas. Never infer a second phone from an adjacent cell.
+const phoneColumns=['imei','imei2','serial_no'];
+const columnName={imei:'IMEI',imei2:'IMEI 2',serial_no:'S/N'};
+const columnKey=value=>({IMEI:'imei',IMEI1:'imei',IMEI2:'imei2',SN:'serial_no',SERIAL:'serial_no',SERIALNO:'serial_no',SERIALNUMBER:'serial_no',СЕРИЙНЫЙНОМЕР:'serial_no'})[codeKey(value).replace(/[\s_./-]/g,'')];
+const looksTabular=raw=>/[\t;,]/.test(raw)&&(/\d{15}|\bIMEI[12]?\b/i.test(raw)||raw.includes('\t'));
+const phoneTable=raw=>looksTabular(raw)&&/\d{15}|\bIMEI[12]?\b/i.test(raw);
+function phoneSheet(raw,seen,stock,layout=''){
+  const errors=[],rows=[],used=new Map();
+  const lines=raw.split(/\r\n?|\n/).map((text,i)=>({text,n:i+1})).filter(r=>r.text.trim());
+  if(!lines.length)return {rows,errors};
+  const sep=raw.includes('\t')?'\t':raw.includes(';')?';':',';
+  const cells=s=>s.split(sep).map(v=>codeKey(v).replace(/^"([^"]*)"$/,'$1').trim());
+  const first=cells(lines[0].text).map(columnKey),header=first.includes('imei');
+  const fields=header?first:layout==='sn'?['imei','serial_no']:phoneColumns;
+  if(header){
+    if(fields.includes(undefined)||new Set(fields).size!==fields.length){
+      return {rows,errors:[`Строка ${lines[0].n}: оставьте один столбец IMEI и при необходимости IMEI 2 и S/N.`],header};
+    }
+    lines.shift();
+  }else if(!layout&&lines.some(({text})=>cells(text).slice(1).some(Boolean))){
+    return {rows,errors:['Выберите, какие номера стоят в соседних столбцах.']};
+  }
+  if(!lines.length)errors.push('Вставьте строки с номерами под заголовками');
+  const records=!header&&layout==='list'?lines.flatMap(({text,n})=>cells(text).filter(Boolean).map(code=>({text:code,n}))):lines;
+  for(const {text,n} of records){
+    const values=cells(text),unit={};
+    const issue=msg=>errors.push(`Строка ${n}: ${msg}`);
+    if(values.length>fields.length){issue('Лишние столбцы. Вставьте только номера устройств');continue}
+    for(const [i,field] of fields.entries()){
+      const code=values[i]||'',name=columnName[field];
+      if(!code&&field!=='imei')continue;
+      const error=/^\d+([.,]\d+)?E[+-]\d+$/i.test(code)?'в Excel выберите текстовый формат и проверьте номер':App.valueError(code,field==='serial_no'?'req serial':'req imei');
+      if(error||/\s/.test(code)){issue(`${name}: ${error||'уберите пробелы внутри номера'}`);continue}
+      if(used.has(code))issue(`${name} ${code} повторяет ${used.get(code)}`);
+      else if(seen.has(code))issue(`${name} ${code} уже есть в приёмке`);
+      else if(stock.has(code))issue(`${name} ${code} уже есть в базе. Проверьте устройство отдельно`);
+      if(!used.has(code))used.set(code,`${name} в строке ${n}`);
+      unit[field]=code;
+    }
+    rows.push({n,unit});
+  }
+  return {rows,errors,header};
+}
 const scanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>';
 const scanButton=(id,label)=>`<button type="button" class="btn scanbtn" data-act="camScan" data-id="${id}" aria-label="${label}" title="${label}">${scanIcon}</button>`;
 
@@ -315,12 +359,21 @@ async function quickPosted(request){
   return data?.id===request&&data.status==="posted"?data:null;
 }
 function quickUnits(p,raw,seen,stock){
+  if(App.isPhone(p)&&looksTabular(raw)){
+    const sheet=phoneSheet(raw,seen,stock);
+    if(!sheet.header)throw Error('Для таблицы укажите заголовки IMEI, IMEI 2, S/N. Для списка вставьте один IMEI в строке.');
+    if(sheet.errors.length)throw Error(sheet.errors[0]);
+    return sheet.rows.map(({unit})=>{
+      for(const c of unitCodes(unit))seen.add(c);
+      return clean({...unit,...expectation(null),condition:p.condition||'Новый'});
+    });
+  }
   const codes=splitCodes(raw);
   if(!codes.length)throw Error("Укажите "+App.codeName(p));
   return codes.map(code=>{
     const error=App.valueError(code,App.isPhone(p)?"imei":"serial");
     if(error)throw Error(error);
-    const unit=App.parseCode(code,App.isPhone(p)),key=code.toLowerCase();
+    const unit=App.parseCode(code,App.isPhone(p)),key=codeKey(code);
     if(seen.has(key))throw Error("Повторяется код "+code);
     if(stock.has(codeKey(code)))throw Error("Код "+code+" уже есть в базе. Проверьте устройство в полной приёмке.");
     seen.add(key);
@@ -362,7 +415,14 @@ ACT.quickReceive=id=>{
     let qty=0,total=0;
     const wh=warehouse();
     for(const {p,row} of entries.values()){
-      const raw=p.trackSerial?splitCodes(row.querySelector("textarea").value).length:row.querySelector(".fi-qty").value;
+      const text=p.trackSerial?row.querySelector('textarea').value:'';
+      let raw=p.trackSerial?splitCodes(text).length:row.querySelector('.fi-qty').value;
+      const table=p.trackSerial&&App.isPhone(p)&&looksTabular(text);
+      if(table){
+        const sheet=phoneSheet(text,new Set(),new Map());
+        raw=sheet.header&&!sheet.errors.length?sheet.rows.length:0;
+        if(!raw)error.textContent=sheet.header?sheet.errors[0]:'Добавьте заголовки IMEI, IMEI 2, S/N или вставьте по одному IMEI в строке';
+      }
       const n=App.valueError(raw,"req posint")?null:num(raw);
       qty+=(n??NaN);
       if(cost){
@@ -370,7 +430,7 @@ ACT.quickReceive=id=>{
         total+=n===null||App.valueError(price,"req pos")?NaN:n*App.amountCents(price);
       }
       const available=wh?(p.trackSerial?App.unitsOf(p.id,{wh}).length:App.qtyIn(P(p.id),wh)):null;
-      row.querySelector("small").textContent=(wh?`В наличии: ${available} шт. · `:"")+`Приход: ${n??"—"} шт.`;
+      row.querySelector("small").textContent=(wh?`В наличии: ${available} шт. · `:"")+(n===null?'Укажите количество или коды':`Приход: ${n} шт.`+(table?' · по строкам таблицы':''));
     }
     post.disabled=!entries.size;
     post.textContent=Number.isSafeInteger(qty)&&qty>0?`Принять ${qty} шт.`+(cost&&Number.isSafeInteger(total)&&total>0?" · "+money(total/100):""):"Принять товар";
@@ -384,7 +444,7 @@ ACT.quickReceive=id=>{
       row.className="fi-line";
       row.innerHTML=`<div class="fi-title"><div><b>${title}</b>${details?`<span>${esc(details)}</span>`:""}<small></small></div>
         <button type="button" class="btn ghost fi-remove" aria-label="Убрать ${title}">×</button></div>
-        <div class="fi-controls">${p.trackSerial?`<div class="fi-serial"><label>${App.codeLbl(p)}<textarea rows="1" placeholder="Один или несколько кодов" spellcheck="false"></textarea></label><button type="button" class="btn scanbtn" aria-label="Сканировать ${App.codeLbl(p)}">${scanIcon}</button></div>`:
+        <div class="fi-controls">${p.trackSerial?`<div class="fi-serial"><label>${App.codeLbl(p)}<textarea rows="1" placeholder="${App.isPhone(p)?'IMEI или таблица с заголовками':'Один или несколько кодов'}" spellcheck="false"></textarea></label><button type="button" class="btn scanbtn" aria-label="Сканировать ${App.codeLbl(p)}">${scanIcon}</button></div>`:
         `<div><label for="fiQty-${esc(p.id)}">Количество</label><div class="fi-step"><button class="btn" type="button" aria-label="Уменьшить">−</button><input id="fiQty-${esc(p.id)}" class="fi-qty" value="1" inputmode="numeric"><button class="btn" type="button" aria-label="Увеличить">+</button></div></div>`}
         ${cost?`<label>Закупка за шт., ₽<input class="fi-cost" value="${esc(value)}" inputmode="decimal" data-money autocomplete="off" placeholder="Укажите цену"></label>`:""}</div>`;
       entries.set(p.id,{p,row});
@@ -1179,6 +1239,7 @@ function renderSerialBlock(p,l,i,price){
       ${scanButton(scanId,"Сканировать "+App.codeName(p))}
       <input id="${scanId}" class="uscan" data-rscan="${i}" placeholder="${App.codeLbl(p)} или список" autocomplete="off" aria-label="${App.codeName(p)}" aria-describedby="${scanId}_error">
       <button type="button" class="btn sm" data-act="rcvScanAdd" data-id="${i}">+ Добавить</button>
+      ${App.isPhone(p)?`<button type="button" class="btn sm" data-act="rcvSheet" data-id="${i}">Из Excel</button>`:''}
     </div>
     <div class="badc rcv-scan-error" role="alert" id="${scanId}_error"></div>
     ${units.length?`<div class="runit-list">${units.map((u,j)=>unitHtml(p,l,u,i,j,price)).join("")}</div>`
@@ -1295,6 +1356,57 @@ ACT.rcvFromSupOffer=oid=>{
 };
 
 /* ---------- ПАКЕТНАЯ ВСТАВКА СПИСКА КОДОВ / ШК / IMEI ---------- */
+ACT.rcvSheet=i=>openPhoneSheet(+i);
+function openPhoneSheet(i,raw=''){
+  const line=R.lines[i],p=line&&P(line.productId),receipt=R,wh=R.wh;
+  const valid=()=>!saving&&App.ui.view==='receive'&&App.can('receive')&&ownerKey===draftKey()&&R===receipt&&R.wh===wh&&
+    R.lines[i]===line&&isSer(line)&&line.productId===p.id&&P(p.id)?.name===p.name&&App.isPhone(P(p.id))&&receiveCandidate(P(p.id))&&!serviceReceipt();
+  if(!p||!valid())return App.toast('Проверьте товар и склад приёмки');
+  App.openModal(App.head('Телефоны из Excel')+`
+    <section class="rcv-sheet">
+      <b>${esc(p.name)}</b>
+      <label for="sheetText">Вставьте номера из таблицы, по одному телефону в строке</label>
+      <textarea id="sheetText" class="mono" rows="4" spellcheck="false" autocomplete="off" aria-describedby="sheetStatus sheetErrors" placeholder="IMEI&#9;IMEI 2&#9;S/N"></textarea>
+      <div id="sheetFormat"><label for="sheetLayout">Столбцы без заголовков</label>
+        <select id="sheetLayout"><option value="">Выберите формат</option><option value="auto">IMEI · IMEI 2 · S/N</option><option value="sn">IMEI · S/N</option><option value="list">Каждая ячейка: отдельный телефон</option></select></div>
+      <b id="sheetStatus" role="status"></b>
+      <div id="sheetErrors" class="badc" role="alert"></div>
+      <div id="sheetPreview"></div>
+    </section>
+    <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button>
+      <button type="button" class="btn pri" id="sheetAdd" disabled>Добавить в приёмку</button></div>`,{wide:true});
+  const input=$('#sheetText'),layout=$('#sheetLayout'),add=$('#sheetAdd');
+  const initial=receiptBatch();
+  function review({seen,stock}){
+    const {rows,errors,header}=phoneSheet(input.value,seen,stock,layout.value);
+    const count=rows.length;
+    if(!valid())errors.unshift('Приёмка изменилась. Откройте таблицу заново');
+    $('#sheetFormat').hidden=!!header;
+    input.setAttribute('aria-invalid',String(!!errors.length));
+    $('#sheetErrors').textContent=errors.join('\n');
+    $('#sheetStatus').textContent=errors.length?`Ошибок: ${errors.length}. Исправьте таблицу`:count?`К добавлению: ${count} шт.`:'';
+    $('#sheetPreview').innerHTML=errors.length?'':rows.slice(0,10).map(({n,unit})=>`<div class="sheet-row"><span class="muted">№ ${n}</span>${phoneColumns.map(k=>`<div><small>${columnName[k]}</small><span class="mono">${esc(unit[k]||'нет')}</span></div>`).join('')}</div>`).join('')+(count>10?'<small>Показаны первые 10 строк</small>':'');
+    add.disabled=!count||!!errors.length;
+    add.textContent=add.disabled?'Добавить в приёмку':`Добавить ${count} шт.`;
+    return rows;
+  }
+  input.value=raw;
+  input.oninput=layout.onchange=()=>review(initial);
+  add.onclick=()=>{
+    const rows=review(receiptBatch());if(add.disabled)return;
+    const units=rows.map(({unit})=>newReceiptUnit(p,unit));
+    line.units=(line.units||[]).concat(units);
+    App.ui.rcvLineFilter='all';save();App.closeModal();App.render();
+    focus(`#rscan_${i}`);App.toast(`Добавлено в приёмку: ${units.length} шт.`);
+  };
+  review(initial);
+}
+function routeSheet(raw,target){
+  const phones=R.lines.map((l,i)=>({l,i})).filter(({l})=>isSer(l)&&App.isPhone(P(l.productId))&&(!R.poId||needsScan(l)));
+  if(target&&phones.some(x=>x.i===+target))return openPhoneSheet(+target,raw);
+  if(!target&&phones.length===1)return openPhoneSheet(phones[0].i,raw);
+  App.toast('Выберите строку телефона и нажмите «Из Excel» рядом с полем IMEI');
+}
 function scanTargets(phoneOnly=false){
   return R.lines.map((l,i)=>({l,i,p:P(l.productId)})).filter(({l,p})=>needsScan(l)&&(!phoneOnly||App.isPhone(p)));
 }
@@ -1314,9 +1426,10 @@ ACT.rcvBulkModal=(raw='')=>{
   setTimeout(()=>focus(raw&&targets.length?'#rcvTarget':'#rcvBulkTxt'),0);
 };
 ACT.rcvBulkRun=()=>{
-  const codes=splitCodes(App.val("rcvBulkTxt"));
+  const text=$('#rcvBulkTxt').value,codes=splitCodes(text);
   if(!codes.length)return App.toast("Вставьте хотя бы один код");
   const target=$('#rcvTarget')?.value;
+  if(!serviceReceipt()&&phoneTable(text))return routeSheet(text,target);
   if(target)return scanOrderLine(+target,codes);
   if(R.poId&&codes.some(c=>/^\d{15}$/.test(c))){
     const phones=scanTargets(true);
@@ -1450,15 +1563,20 @@ function addUnit(p,code,extra={},target=null,batch=null){
   }
   if(u&&!extra.force)App.toast("Устройство ранее было в базе — вернётся на склад");
   else if(pc.warn)App.toast(pc.warn);
-  const cond=extra.condition||(p.condition&&p.condition!=="Новый"?p.condition:R.def.cond||"Новый");
-  const x=Object.assign({},extra);delete x.force;
-  const unit=Object.assign({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:cond,battery_health:isNewC(cond)?"":(R.def.batt||""),price:"",warn:pc.warn||""},x,expectation(u));
-  unit.attrs=Object.assign(defAttrs(p,cond),extra.attrs||{});
-  if(!Object.keys(unit.attrs).length)delete unit.attrs;
+  const unit=newReceiptUnit(p,pc,extra,u);
   const line=target||R.lines[ensureLine(p)];
   line.units.push(unit);
   if(batch)batch.seen.add(codeKey(codeOf(unit)));else save();
   return true;
+}
+function newReceiptUnit(p,pc,extra={},u=null){
+  const cond=extra.condition||(p.condition&&p.condition!=="Новый"?p.condition:R.def.cond||"Новый");
+  const x=Object.assign({},extra);delete x.force;
+  const unit=Object.assign({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:cond,battery_health:isNewC(cond)?"":(R.def.batt||""),price:"",warn:pc.warn||""},x,expectation(u));
+  if(pc.imei2)unit.imei2=pc.imei2;
+  unit.attrs=Object.assign(defAttrs(p,cond),extra.attrs||{});
+  if(!Object.keys(unit.attrs).length)delete unit.attrs;
+  return unit;
 }
 
 /* устройство мы уже продавали: возврат по чеку, выкуп или всё равно приход */
@@ -1576,6 +1694,12 @@ function bind(){
     }
   }
   q.addEventListener("input",()=>{delete box.dataset.missing;query=q.value;drawPick(false)});
+  q.addEventListener('paste',e=>{
+    const raw=e.clipboardData?.getData('text')||'';
+    if(!serviceReceipt()&&phoneTable(raw)){
+      e.preventDefault();ACT.rcvBulkModal(raw);
+    }
+  });
   q.addEventListener("click",()=>drawPick(!q.value.trim()));
   q.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&!box.hidden){e.preventDefault();box.hidden=true;return}
@@ -1649,8 +1773,13 @@ function bind(){
   });
   document.querySelectorAll("[data-rscan]").forEach(el=>{
     const scan=codes=>{el.value='';addMany(+el.dataset.rscan,codes)};
-    el.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();scan(splitCodes(el.value))});
-    el.addEventListener('paste',e=>{const codes=splitCodes((e.clipboardData||window.clipboardData).getData('text'));if(codes.length>1){e.preventDefault();scan(codes)}});
+    const enter=raw=>{
+      const i=+el.dataset.rscan;
+      if(looksTabular(raw)&&App.isPhone(P(R.lines[i].productId)))return openPhoneSheet(i,raw);
+      scan(splitCodes(raw));
+    };
+    el.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();enter(el.value)});
+    el.addEventListener('paste',e=>{const raw=e.clipboardData?.getData('text')||'';if(splitCodes(raw).length>1||looksTabular(raw)){e.preventDefault();enter(raw)}});
   });
   if(matchMedia("(pointer:fine)").matches&&document.activeElement===document.body)q.focus({preventScroll:true});
 }
@@ -2236,6 +2365,7 @@ function drawDP(){
     c.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();clearTimeout(tm);dpIdentify(c.value.trim())}};
     c.addEventListener("paste",async e=>{
       const t=(e.clipboardData||window.clipboardData).getData("text"),codes=splitCodes(t);
+      if(DP.family==='iPhone'&&looksTabular(t)){e.preventDefault();return App.toast('Для таблицы выберите товар в приёмке и нажмите «Из Excel»')}
       if(codes.length<2)return;
       e.preventDefault();
       if(!App.validateFor("dpAdd"))return;

@@ -273,6 +273,68 @@ def serial_receipt(browser,width,role):
     print(width,role,'serial receipt OK',flush=True)
 
 
+def sheet_receipt(browser,width,role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm#receive')
+    p.wait_for_selector('#rcvQ')
+    p.evaluate('''()=>{
+      App.S.products.push({...App.S.products[0],id:'phone',name:'iPhone 16',trackSerial:true,categoryId:''});
+      App.S.units=[{id:'known',productId:'phone',status:'sold',imei2:'356938035643809',serialNo:'OLD'}];
+      App.rcvLoad({wh:'wh',lines:[{productId:'phone',qty:2,cost:90000}]});
+      window.calls=[];App.api.doc=async(head,lines)=>{calls.push(lines);return {id:'posted',num:'ПР-180'}};
+      App.reload=async()=>true;App.render();
+    }''')
+    text='S/N\tIMEI 1\tIMEI 2\nqa-a\t490154203237518\t359999999999998\n\nqa-b\t123456789012347\t'
+    p.locator('#rscan_0').evaluate('''(el,text)=>{
+      const data=new DataTransfer();data.setData('text/plain',text);
+      el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+    }''',text)
+    assert p.is_enabled('#sheetAdd') and p.locator('.sheet-row').count()==2
+    assert 'QA-B' in p.inner_text('#sheetPreview') and not p.is_visible('#sheetLayout')
+    assert p.locator('#modal').evaluate('m=>m.scrollWidth<=m.clientWidth+1')
+    assert not p.locator('.runit').count()
+    for bad,issue in [('359999999999998','повторяет'),('QA-A','повторяет'),('356938035643809','уже есть в базе')]:
+        p.fill('#sheetText',text.replace('qa-b',bad))
+        assert p.is_disabled('#sheetAdd') and issue in p.inner_text('#sheetErrors') and 'Строка 4' in p.inner_text('#sheetErrors')
+    p.fill('#sheetText','490154203237518,123456789012347')
+    assert p.is_disabled('#sheetAdd')
+    p.select_option('#sheetLayout','list')
+    assert p.locator('.sheet-row').count()==2 and p.is_enabled('#sheetAdd')
+    p.select_option('#sheetLayout','auto')
+    assert p.locator('.sheet-row').count()==1 and p.is_enabled('#sheetAdd')
+    for bad in ['IMEI;IMEI\n490154203237518;123456789012347','IMEI,S/N\n,missing','490154203237518;490154203237519','490154203237518;;;extra']:
+        p.fill('#sheetText',bad)
+        assert p.is_disabled('#sheetAdd') and p.inner_text('#sheetErrors')
+    p.fill('#sheetText','"490154203237518";qa-a')
+    p.select_option('#sheetLayout','sn')
+    assert p.is_enabled('#sheetAdd') and 'QA-A' in p.inner_text('#sheetPreview')
+    p.keyboard.press('Escape')
+    assert not p.locator('.runit').count()
+    p.click('[data-act=rcvSheet]')
+    p.fill('#sheetText',text)
+    p.evaluate("App.S.units[0].serialNo='QA-B'")
+    p.click('#sheetAdd')
+    assert p.is_disabled('#sheetAdd') and not p.locator('.runit').count()
+    p.evaluate("App.S.units[0].serialNo='OLD'")
+    p.fill('#sheetText',text+'\n')
+    p.click('#sheetAdd')
+    assert p.locator('.runit').count()==2 and not p.evaluate('calls.length')
+    p.click('[data-act=rcvSheet]')
+    p.fill('#sheetText','354999999999993,,qa-b')
+    p.select_option('#sheetLayout','auto')
+    assert p.is_disabled('#sheetAdd') and 'уже есть в приёмке' in p.inner_text('#sheetErrors')
+    p.click('#modal .acts [data-act=close]')
+    p.click('[data-act=rcvPost]')
+    p.wait_for_selector('#modal .tiles')
+    line=p.evaluate('calls[0][0]')
+    a,b=line['new_units']
+    assert line['qty']==2 and a['imei']=='490154203237518' and a['imei2']=='359999999999998' and a['serial_no']=='QA-A'
+    assert 'imei2' not in b and b['serial_no']=='QA-B' and a['expected_unit'] is None and b['expected_unit'] is None
+    assert not errors,errors
+    p.close()
+    print(width,role,'Excel receipt OK',flush=True)
+
+
 def order_receipt(browser,width,role):
     errors=[]
     p=setup(browser,width,role,errors,'/?ws=crm#receive')
@@ -420,6 +482,15 @@ def quick_receipt(browser):
     p.evaluate("window.nextCode='490154203237518'")
     p.locator('.fi-serial .scanbtn').first.click()
     assert 'Принять 4 шт.' in p.inner_text('#fiPost')
+    area=p.locator('.fi-serial textarea').first
+    area.fill('490154203237518\t359999999999998')
+    p.click('#fiPost')
+    assert 'заголовки' in p.inner_text('#fiError') and not p.evaluate('calls.length')
+    area.fill('IMEI;IMEI 2;S/N\n490154203237518;359999999999998;abcd')
+    p.click('#fiPost')
+    assert 'уже есть' in p.inner_text('#fiError') and not p.evaluate('calls.length')
+    area.fill('IMEI;IMEI 2;S/N\n490154203237518;359999999999998;qa-c')
+    assert 'Принять 4 шт.' in p.inner_text('#fiPost')
     p.evaluate('App.S.settings[0].approvals={sellerReceive:false}')
     p.click('#fiPost')
     assert 'права' in p.inner_text('#fiError') and not p.evaluate('calls.length')
@@ -445,6 +516,7 @@ def quick_receipt(browser):
     case,buds,phone=a['lines']
     assert case['qty']==2 and all(x['cost']==0 and x['sale_price'] is None for x in a['lines'])
     assert buds['new_units'][0]['serial_no']=='ABCD' and phone['new_units'][0]['imei']=='490154203237518'
+    assert phone['qty']==1 and phone['new_units'][0]['serial_no']=='QA-C' and phone['new_units'][0]['imei2']=='359999999999998'
     p.evaluate('finish()')
     p.wait_for_selector('#fastIn',state='detached')
     assert 'QA-2' in p.inner_text('#toast') and '3 шт.' in p.inner_text('.t-product[data-id=product]')
@@ -533,6 +605,8 @@ def quick_receipt(browser):
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        sheet_receipt(b,320,'owner')
+        sheet_receipt(b,1366,'storekeeper')
         serial_receipt(b,320,'owner')
         serial_receipt(b,1366,'storekeeper')
         order_receipt(b,320,'owner')
