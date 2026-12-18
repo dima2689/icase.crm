@@ -6135,3 +6135,49 @@ input[data-money]{font-variant-numeric:tabular-nums}
   .device-events strong{max-width:42%;font-size:14px}
   .device-events li>:is(button,div){gap:6px;font-size:15px}
 }
+
+/* Inventory: count at a location; compare once across the warehouse. */
+#invCount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#invCount :is(input,select,.fld){min-width:0}
+.iv-tools,.iv-scan,#ivSummary,.iv-row{display:grid;align-items:center;gap:10px}
+.iv-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 190px;margin-bottom:8px}
+.iv-tools:has(#ivZone[hidden]){grid-template-columns:minmax(0,1fr) auto}
+#ivZone[hidden]{display:none}
+.iv-scan{grid-template-columns:minmax(0,1fr) auto;margin-top:14px}
+.iv-scan :is(.btn,input){min-height:42px}
+#ivFeedback,#invCount small{display:block;color:var(--muted);font-size:13px}
+#ivFeedback{margin:4px 0 10px;min-height:19px}
+#ivSummary{grid-template-columns:repeat(3,minmax(0,1fr));padding:12px;background:var(--bg);border-radius:var(--r-control);margin:10px 0}
+#ivSummary b{display:block;font-size:17px}
+#ivSummary progress{width:90%;display:block;height:7px;accent-color:var(--olive)}
+.iv-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.iv-row{grid-template-columns:minmax(0,1fr) 90px 90px 156px 38px;min-height:66px;border-top:1px solid var(--line);padding:8px;line-height:1.35}
+.iv-row:has([data-total]){grid-template-columns:minmax(0,1fr) 84px 84px 66px 150px 38px}
+.iv-row:not(:has([data-inv=remove])){grid-template-columns:minmax(0,1fr) 90px 90px 156px}
+.iv-row.iv-recent{background:var(--sage-soft)}
+.iv-row input{max-width:80px;padding:5px 8px}
+.iv-details{grid-column:1/-1;font-size:14px}
+.iv-details .btn{font-variant-numeric:tabular-nums}
+.iv-error,#ivFeedback.iv-error{color:var(--bad)}
+.iv-good{color:var(--ok)}
+#ivReview:not(:empty){margin-top:12px;background:var(--warn-soft);padding:12px;border-radius:var(--r-control)}
+#ivReview .chk{white-space:normal;align-items:flex-start;margin-top:8px}
+#invCount #dNote{margin-top:12px}
+#ivActs [hidden]{display:none}
+@media(max-width:760px){
+  .iv-tools{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .iv-tools .btn{grid-column:1/-1}
+  .iv-tools:has(#ivZone[hidden]) .btn{grid-column:auto}
+  .iv-scan{gap:6px;margin-top:8px}
+  #ivSummary{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:8px}
+  #ivSummary>div:first-child{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;align-items:center}
+  #ivSummary progress{width:100%;grid-column:1/-1}
+  #ivSummary b{font-size:15px}
+  #ivRows .iv-row{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.5fr);gap:6px;padding:10px 4px;position:relative}
+  #ivRows .iv-row:has([data-total]):has([data-inv=remove]){grid-template-columns:1fr 1fr .8fr 1.35fr}
+  .iv-title{grid-column:1/-1;padding-right:38px}
+  .iv-row [data-inv=remove]{position:absolute;right:0;top:5px}
+  .iv-row input{width:100%}
+  #ivActs{display:flex;flex-wrap:wrap;gap:6px}
+  #ivActs .btn{flex:1 1 auto;width:auto;min-width:0;white-space:normal}
+}

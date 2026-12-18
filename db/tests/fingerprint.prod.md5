@@ -23,6 +23,7 @@
 # 0058_cashier_history: поиск действий кассира по смене или периоду.
 # 0059_local_sold_devices: серийные номера действующих продаж своей точки.
 # 0060_purchase_receipt_check: сверка приёмки с остатком заказа поставщику.
+# 0061_inventory_counts: сверка склада, экземпляров и подтверждение расхождений.
 # отпечаток рабочей базы (prod, 2026-11-12, с правами доступа): left(md5(строка),10) для строк db/tests/fingerprint.sql
 004c4a5bbb
 014456e917
@@ -214,13 +215,13 @@
 226a19c2fe
 2286d4db00
 229e85feea
-82fa91cb4a
 22d701ba58
 230171c22f
 230b103032
 2328b6b7ea
 234ca893ce
 2393fbacb1
+23a1689fef
 23b918bd97
 2447411e3d
 24f0b27797
@@ -360,9 +361,9 @@
 3e0a0d6e9e
 3ecc8d5f16
 3ee4816dd7
-3efef6ebb4
 3efc7e048d
 3efd3fbf15
+3efef6ebb4
 3f0fbb3cb8
 3f37e5ac23
 3f42bf0503
@@ -435,6 +436,7 @@
 4c6a74c7cc
 4c6d20b001
 4cacc71b31
+4cdac9e4f1
 4d5c3be027
 4e0f851f16
 4e17c68567
@@ -455,7 +457,6 @@
 50237603f8
 5033e0756c
 506fa1e2bb
-507b217dd0
 5099710506
 50baa11aaf
 50d6e1e1eb
@@ -601,7 +602,6 @@
 6ac7774468
 6affbedb79
 6b0d8485d4
-6b0ed42fd7
 6b502b6393
 6b54f2f6fc
 6b56af35c2
@@ -649,7 +649,6 @@
 723250a5ff
 7236720b6a
 723c61f6d6
-23a1689fef
 72e62f3246
 738a0e8ebd
 744151af72
@@ -730,6 +729,7 @@
 81b6bad6e3
 81c78d0f54
 82e525eb9c
+82fa91cb4a
 830b9b3864
 8340cdf34d
 8383d311a6
@@ -816,6 +816,7 @@
 928aa5349b
 92b1bcde10
 92b7442b26
+92e636418a
 9300e31bbc
 93299a9ea9
 934a7c9ae2
@@ -857,6 +858,7 @@
 9b6b4a9594
 9bec6fcc85
 9c1cd19d5a
+9c1e068796
 9c349950fd
 9c36123436
 9c62ed4306
@@ -940,6 +942,7 @@ ab24d96817
 ab34cfb198
 ab7b283436
 acbecf3e3b
+ace07bc519
 ace32879ae
 ad48233ecf
 ad60b1f167
@@ -1034,13 +1037,13 @@ c0201ae9b2
 c027a3ede4
 c0491057e9
 c074823373
-c083d4a7c9
 c0c673cb3b
 c0eda3e927
 c1005e03d2
 c110e498b9
 c16b6e989a
 c1b0bca24d
+c1db9e1eba
 c21418ac3f
 c21aa41e52
 c225ab9452
@@ -1224,6 +1227,7 @@ e21b528bde
 e2874dfb1e
 e2d28322c1
 e2d5b764d2
+e30f2b66ac
 e37349b468
 e4000c9ab1
 e44ad8131b
@@ -1282,13 +1286,13 @@ ede8f444d6
 edf59a875a
 ee0e4ffeb9
 ee0edbd0c4
-ee5e218950
 ef85bf8705
 efa6814e74
 efa7a5a857
 f03f4313a7
 f041fb3bf8
 f0700271be
+f075146822
 f091bf25b6
 f09a046ef4
 f0b5a9599b

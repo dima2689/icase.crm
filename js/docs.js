@@ -1086,7 +1086,7 @@ function renderStockDocForm(docObj,cfg){
   const status=d.status==="posted"?"Проведён "+D(d.postedAt):d.status==="cancelled"?"Отменён":"Черновик";
   const serOf=l=>cfg.showSerials===false?[]:[
     ...(l.newUnits||[]).map(u=>u.imei||u.serial_no),
-    ...(l.unitIds||[]).map(x=>{const u=App.byId("units",x);return u?App.unitCode(u):""}),
+    ...(d.type==="inventory"?[]:l.unitIds||[]).map(x=>{const u=App.byId("units",x);return u?App.unitCode(u):""}),
     ...(l.foundCodes||[]),
     ...(l._demoSerials||[])
   ].filter(Boolean);
@@ -1097,19 +1097,23 @@ function renderStockDocForm(docObj,cfg){
 
   let section,totals=null,wordsVal=null;
   if(d.type==="inventory"){
-    let sp=0,sm=0;
+    let sp=0,sm=0,known=true;
     const rows=(d.lines||[]).map((l,k)=>{
       const f=l.counted===""||l.counted==null?null:num(l.counted);
       const df=f==null?0:f-num(l.expected);
-      const s=df*num(l.cost);
+      const s=df*App.kopeks(l.cost);
+      if(f==null||l.costKnown===false)known=false;
       if(s>0)sp+=s;else sm+=s;
-      return [k+1,nameCell(l),qn(l.expected),f==null?"—":qn(f),df?(df>0?"+":"")+df:"0",...(canCost?[rub2(s)]:[])];
+      const name=nameCell(l),missing=(l.unitLog||[]).map(x=>x.code).filter(Boolean);
+      if(missing.length&&cfg.showSerials!==false)name.html+=`<small>Недостача: ${esc(missing.join(", "))}</small>`;
+      if(d.zones?.length&&l.parts?.length)name.html+=`<small>${d.zones.map((z,i)=>esc(z)+": "+esc(Array.isArray(l.parts[i])?l.parts[i].length:l.parts[i]??"—")).join(" · ")}</small>`;
+      return [k+1,name,qn(l.expected),f==null?"—":qn(f),f==null?"—":df?(df>0?"+":"")+df:"0",...(canCost?[f==null||l.costKnown===false?"—":rub2(s/100)]:[])];
     });
     section={
       cols:[["№","c"],["Наименование товара"],["По учёту","n"],["Факт","n"],["Разница","n"],...(canCost?[["Сумма","n"]]:[])],
       rows
     };
-    if(canCost)totals={lines:[["Излишки",rub2(sp)],["Недостача",rub2(sm)]],bigLabel:"Сальдо инвентаризации",bigValue:rub2(sp+sm)};
+    if(canCost&&known)totals={lines:[["Излишки",rub2(sp/100)],["Недостача",rub2(sm/100)]],bigLabel:"Сальдо инвентаризации",bigValue:rub2((sp+sm)/100)};
   }else{
     const lines=d.lines||[];
     const sq=lines.reduce((a,l)=>a+num(l.qty),0);

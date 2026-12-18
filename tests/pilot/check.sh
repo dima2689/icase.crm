@@ -52,7 +52,7 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
-for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
@@ -123,8 +123,15 @@ for _ in {1..30}; do
   sleep 0.1
 done
 test "$waiting" = 1
+sql raceqa -c "$operator select save_stock_document(null,jsonb_build_object('type','inventory','wh_to','bad55000-0000-4000-8000-000000000020'),
+  jsonb_build_array(jsonb_build_object('product_id','bad55000-0000-4000-8000-000000000030','expected',1,'counted',1)),true);commit" < /dev/null 2>"$scratch/stale" &
+count_pid=$!
 if sql raceqa -c "$operator select create_sale('bad55000-0000-4000-8000-000000000021',$sale_args);commit" 2>"$scratch/two_sales"; then exit 1; fi
 wait "$pid"
+if wait "$count_pid"; then exit 1; fi
+grep -q 'изменился' "$scratch/stale"
+test "$(sql raceqa -c "select count(*) from stock_docs where type='inventory'")" = 0
+echo "PASS concurrent count cannot restore a sold item"
 grep -q 'в резерве по предзаказу' "$scratch/two_sales"
 test "$(sql raceqa -c 'select count(*) from sales')" = 1
 test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 1

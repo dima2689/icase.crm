@@ -119,7 +119,7 @@ function applyCosts(col,rows,prices){
   const key=lines==="items"?"line":"id";
   for(const row of rows){
     for(const line of row[lines]||[]){
-      const price=prices.get(line[key]);if(price){line.cost=num(price.cost);if(col!=='docs')line.costKnown=price.cost!=null}
+      const price=prices.get(line[key]);if(price){line.cost=num(price.cost);line.costKnown=price.cost!=null}
     }
   }
 }
@@ -162,9 +162,9 @@ const M={
     shiftId:r.shift_id,by:r.staff_id,createdAt:r.created_at,
     items:(r.return_items||[]).map(i=>({line:i.sale_item_id,qty:i.qty,productId:i.sale_items&&i.sale_items.product_id,name:i.sale_items&&i.sale_items.name,price:num(i.sale_items&&i.sale_items.price),cost:num(i.sale_items&&i.sale_items.cost),costKnown:i.sale_items?.cost!=null}))}),
   docs:r=>({id:r.id,num:r.num,type:r.type,poId:r.po_id||"",status:r.status,whFrom:r.wh_from||"",whTo:r.wh_to||"",supplierId:r.supplier_id||"",invoice:r.invoice||"",reason:r.reason||"",catId:r.category_id||"",note:r.note||"",payments:Array.isArray(r.payments)?r.payments:[],extraCost:num(r.extra_cost),payAccount:r.pay_account||"",
-    by:r.created_by,createdAt:r.created_at,postedAt:r.posted_at,cancelledAt:r.cancelled_at,
+    by:r.created_by,createdAt:r.created_at,postedAt:r.posted_at,cancelledAt:r.cancelled_at,postedBy:r.posted_by,cancelledBy:r.cancelled_by,countRevision:r.count_revision||0,zones:r.count_zones,countSize:r.count_size,
     photos:(r.stock_doc_photos||[]).sort((a,b)=>String(a.created_at).localeCompare(b.created_at)).map(p=>({id:p.id,path:p.path,at:p.created_at})),
-    lines:(r.stock_doc_lines||[]).sort((a,b)=>a.id-b.id).map(l=>({id:l.id,productId:l.product_id,name:(App.byId("products",l.product_id)||{}).name||"Товар",qty:l.qty,expected:l.expected,counted:l.counted==null?"":l.counted,cost:num(l.cost),salePrice:l.sale_price==null?"":num(l.sale_price),newUnits:l.new_units||[],unitIds:l.unit_ids||[],foundCodes:l.found_codes||[],unitLog:l.unit_log||[]}))}),
+    lines:(r.stock_doc_lines||[]).sort((a,b)=>a.id-b.id).map(l=>({id:l.id,productId:l.product_id,name:(App.byId("products",l.product_id)||{}).name||"Товар",qty:l.qty,expected:l.expected,parts:l.count_parts,costKnown:l.cost!=null,counted:l.counted==null?"":l.counted,cost:num(l.cost),salePrice:l.sale_price==null?"":num(l.sale_price),newUnits:l.new_units||[],unitIds:l.unit_ids||[],foundCodes:l.found_codes||[],unitLog:l.unit_log||[]}))}),
   units:r=>({id:r.id,productId:r.product_id,imei:r.imei||"",imei2:r.imei2||"",serialNo:r.serial_no||"",partNo:r.part_no||"",whId:r.warehouse_id||"",status:r.status,condition:r.condition||"",batteryHealth:r.battery_health,costKnown:r.cost!=null,
     diagnostics:r.diagnostics||"",kit:r.kit||"",cost:num(r.cost),price:r.price==null?"":num(r.price),note:r.note||"",saleItemId:r.sale_item_id,lastRef:r.last_ref||"",attrs:r.attrs||{},createdAt:r.created_at,updatedAt:r.updated_at,onSite:r.on_site!==false,wooId:r.woo_id||null,originRef:r.origin_ref||""}),
   models:r=>({id:r.id,family:r.family,name:r.name,year:r.year,memories:r.memories||[],colors:r.colors||[],options:r.options||{},order:r.sort,active:r.is_active}),
