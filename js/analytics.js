@@ -18,6 +18,11 @@ const delta=(c,p)=>p?(c-p)/Math.abs(p):c?1:0;
 const dTag=(c,p,inv)=>{if(!p)return "";const d=delta(c,p),good=inv?d<0:d>0;return `<span class="dlt ${Math.abs(d)<0.005?"":good?"up":"down"}">${sgn(d)}${pct(Math.abs(d))}</span>`};
 const short=v=>{const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(1).replace(".",",")+" млн":a>=1e4?Math.round(v/1e3)+" тыс":Math.round(v).toLocaleString("ru-RU")};
 const saleVal=App.saleRevenue;
+const {kopeks,dayIndex,shiftCalendarDays:shift}=App;
+const span=(f,t)=>dayIndex(t)-dayIndex(f);
+const canAnalyze=()=>App.can('reports')&&App.can('cost')&&App.can('allPoints');
+const inventoryReady=()=>!S.products.stockIncomplete&&App.reportReady(['sales','returns','products','units','warehouses','points','settings','preorders']);
+const incomplete='Данные загружены не полностью. Обновите раздел для расчёта.';
 const plural=(n,a,b,c)=>{const x=n%10,y=n%100;return x===1&&y!==11?a:x>=2&&x<=4&&(y<12||y>14)?b:c};
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 
@@ -39,45 +44,44 @@ function range(p){
 /* ---------- факты: строки продаж и возвратов ---------- */
 let cache={key:null,lines:null};
 const sameRefs=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>x===b[i]);
-const dataRefs=()=>[S.sales,S.returns,S.products,S.categories];
+const dataRefs=()=>[S.sales,S.returns,S.products,S.categories,App.me.id,App.me.role,
+  App.costRevision('sales'),App.costRevision('returns'),App.costRevision('products')];
 function catOf(p){if(!p)return{top:"Услуги и прочее",sub:"Услуги и прочее"};const c=App.byId("categories",p.categoryId);if(!c)return{top:"Без категории",sub:"Без категории"};
   const a=App.catAnc(c.id);return{top:a[0].name,sub:a.length>1?a.slice(1).map(x=>x.name).join(" / "):c.name}}
 function allLines(){
   const key=dataRefs();
   if(sameRefs(cache.key,key))return cache.lines;
-  const L=[];const fac={};
-  for(const s of S.sales){
-    const its=s.items||[],net=its.reduce((a,i)=>a+num(i.qty)*num(i.price)-num(i.disc),0),f=net>0?Math.max(0,(net-num(s.discount))/net):0;fac[s.id]=f;
-    const t=new Date(s.createdAt);
-    for(const i of its){const p=i.productId?App.byId("products",i.productId):null,c=catOf(p),rev=(num(i.qty)*num(i.price)-num(i.disc))*f;
-      L.push({t,day:dk(t),sale:s.id,pid:i.productId||"",name:i.name,top:c.top,sub:c.sub,brand:(p&&p.brand)||"—",cond:/б\/у/i.test((p&&p.condition)||i.condition||"")?"Б/у":p?"Новый":"—",
-        kind:i.productId?"goods":(i.kind||"service"),qty:num(i.qty),rev,cost:num(i.cost)*num(i.qty),by:s.by,point:s.pointId,cust:s.customerId||"",channel:s.channel||"store",price:num(i.price),ret:false})}
+  const L=[];
+  function append(s,r=null){
+    const t=new Date((r||s).createdAt),day=dk(t),ret=!!r,lines=App.receiptLines(s,r);
+    if(!lines.length)lines.push({item:{name:ret?'Возврат':'Продажа',costKnown:false},cents:ret?-kopeks(r.amount):kopeks(saleVal(s))});
+    for(const {item:i,cents} of lines){
+      const p=i.productId?App.byId('products',i.productId):null,c=catOf(p),qty=(ret?-1:1)*num(i.qty);
+      L.push({t,tm:+t,day,sale:r?r.saleId:s.id,pid:i.productId||'',name:i.name||'',top:c.top,sub:c.sub,brand:p?.brand||'—',
+        cond:/б\/у/i.test(p?.condition||i.condition||'')?'Б/у':p?'Новый':'—',kind:i.productId?'goods':i.kind||'service',
+        qty,rev:cents/100,cost:kopeks(i.cost)*qty/100,known:i.costKnown!==false&&i.cost!=null,
+        by:s.by,point:s.pointId,cust:s.customerId||'',channel:s.channel||'store',price:num(i.price),ret});
+    }
   }
-  for(const r of S.returns){const s=App.byId("sales",r.saleId)||{},f=fac[r.saleId]==null?1:fac[r.saleId],t=new Date(r.createdAt),its=r.items||[];
-    // распределяем фактически возвращённую сумму по позициям пропорционально цене
-    const base=its.reduce((a,i)=>a+num(i.qty)*num(i.price)*f,0),k=base>0?num(r.amount)/base:0;
-    for(const i of its){const p=i.productId?App.byId("products",i.productId):null,c=catOf(p);
-      L.push({t,day:dk(t),sale:r.saleId,pid:i.productId||"",name:i.name||"",top:c.top,sub:c.sub,brand:(p&&p.brand)||"—",cond:/б\/у/i.test((p&&p.condition)||"")?"Б/у":p?"Новый":"—",
-        kind:i.productId?"goods":"service",qty:-num(i.qty),rev:-num(i.qty)*num(i.price)*f*k,cost:-num(i.qty)*num(i.cost),by:s.by,point:s.pointId,cust:s.customerId||"",channel:s.channel||"store",price:num(i.price),ret:true})}
-    if(!its.length&&num(r.amount)>0)L.push({t,day:dk(t),sale:r.saleId,pid:"",name:"Возврат",top:"Услуги и прочее",sub:"Услуги и прочее",brand:"—",cond:"—",kind:"service",qty:0,rev:-num(r.amount),cost:0,by:s.by,point:s.pointId,cust:s.customerId||"",channel:s.channel||"store",price:0,ret:true})}
-  for(const l of L)l.tm=+l.t;
+  for(const s of S.sales)append(s);
+  for(const r of S.returns)append(App.byId('sales',r.saleId)||{},r);
   cache={key,lines:L};return L;
 }
 const linesIn=(from,to,pt)=>{const f=+from,t=+to;return allLines().filter(l=>l.tm>=f&&l.tm<t&&(!pt||l.point===pt))};
 function agg(lines,keyFn){const m=new Map();
   for(const l of lines){const k=keyFn(l);if(k==null)continue;let a=m.get(k);if(!a){a={key:k,qty:0,rev:0,cost:0,ret:0,retRev:0,sales:new Set()};m.set(k,a)}
-    a.qty+=l.qty;a.rev+=l.rev;a.cost+=l.cost;if(l.ret){a.ret+=-l.qty;a.retRev+=-l.rev}else a.sales.add(l.sale)}
-  return [...m.values()].map(a=>Object.assign(a,{profit:a.rev-a.cost,margin:a.rev>0?(a.rev-a.cost)/a.rev:0,checks:a.sales.size}))}
+    a.qty+=l.qty;a.rev+=kopeks(l.rev);a.cost+=kopeks(l.cost);if(l.ret){a.ret+=-l.qty;a.retRev-=kopeks(l.rev)}else a.sales.add(l.sale)}
+  return [...m.values()].map(a=>({...a,rev:a.rev/100,cost:a.cost/100,retRev:a.retRev/100,profit:(a.rev-a.cost)/100,margin:a.rev>0?(a.rev-a.cost)/a.rev:0,checks:a.sales.size}))}
 function kpi(from,to,pt){
   const L=linesIn(from,to,pt),f0=+from,t0=+to,sales=S.sales.filter(s=>{if(pt&&s.pointId!==pt)return false;const t=App.ts(s.createdAt);return t>=f0&&t<t0});
-  const rev=L.reduce((a,l)=>a+l.rev,0),cost=L.reduce((a,l)=>a+l.cost,0),gross=L.filter(l=>!l.ret).reduce((a,l)=>a+l.rev,0),retRev=-L.filter(l=>l.ret).reduce((a,l)=>a+l.rev,0);
+  const rev=L.reduce((a,l)=>a+kopeks(l.rev),0)/100,cost=L.reduce((a,l)=>a+kopeks(l.cost),0)/100,gross=sales.reduce((a,s)=>a+kopeks(saleVal(s)),0)/100,retRev=App.moneyDiff(gross,rev);
   const items=L.filter(l=>!l.ret).reduce((a,l)=>a+l.qty,0),custs=new Set(sales.map(s=>s.customerId).filter(Boolean));
   const first=firstBuy();let newC=0;custs.forEach(c=>{const f=first[c];if(f&&f>=from&&f<to)newC++});
   const reps=S.repairs.filter(r=>r.status==="done"&&r.closedAt&&App.ts(r.closedAt)>=from&&App.ts(r.closedAt)<to&&(!pt||r.pointId===pt));
   const repRev=reps.reduce((a,r)=>a+num(r.finalPrice),0),repProfit=reps.reduce((a,r)=>a+num(r.finalPrice)-App.repairPartsCost(r),0);
   const n=sales.length;
-  return{rev,cost,profit:rev-cost,margin:rev>0?(rev-cost)/rev:0,checks:n,avg:n?gross/n:0,ipc:n?items/n:0,custs:custs.size,newC,retC:custs.size-newC,
-    anon:n?sales.filter(s=>!s.customerId).length/n:0,retRate:gross?retRev/gross:0,retRev,repRev,repProfit,days:Math.max(1,Math.round((to-from)/DAY)),L,sales};
+  return{rev,cost,known:L.every(l=>l.known),profit:App.moneyDiff(rev,cost),margin:rev>0?(rev-cost)/rev:0,checks:n,avg:n?Math.round(kopeks(gross)/n)/100:0,ipc:n?items/n:0,custs:custs.size,newC,retC:custs.size-newC,
+    anon:n?sales.filter(s=>!s.customerId).length/n:0,retRate:gross?retRev/gross:0,retRev,repRev,repProfit,days:Math.max(1,span(from,to)),L,sales};
 }
 let fbCache={k:null,v:null};
 function firstBuy(){const k=S.sales;if(fbCache.k===k)return fbCache.v;const f={};
@@ -121,20 +125,20 @@ let fcCache={k:null,v:null};
 App.anForecast=function(pt){const ck=[...dataRefs(),S.repairs,pt||"",dk(Date.now())];if(sameRefs(fcCache.k,ck))return fcCache.v;const v=forecast(pt);fcCache={k:ck,v};return v};
 function forecast(pt){
   const m=daily(pt),keys=Object.keys(m).sort();if(!keys.length)return null;
-  const today=d0(Date.now()),start=d0(keys[0]+"T12:00"),hist=Math.round((today-start)/DAY);
+  const today=d0(Date.now()),start=d0(keys[0]+"T12:00"),hist=span(start,today);
   const val=d=>m[dk(d)]||0;
   // профиль дней недели за последние 8 недель (нужно хотя бы 3 недели истории)
-  const wdF=[1,1,1,1,1,1,1];if(hist>=21){const s=[0,0,0,0,0,0,0],c=[0,0,0,0,0,0,0];for(let i=1;i<=Math.min(56,hist);i++){const d=new Date(+today-i*DAY);s[wd(d)]+=val(d);c[wd(d)]++}
+  const wdF=[1,1,1,1,1,1,1];if(hist>=21){const s=[0,0,0,0,0,0,0],c=[0,0,0,0,0,0,0];for(let i=1;i<=Math.min(56,hist);i++){const d=shift(today,-i);s[wd(d)]+=val(d);c[wd(d)]++}
     const av=s.reduce((a,v)=>a+v,0)/Math.max(1,c.reduce((a,v)=>a+v,0));if(av>0)for(let k=0;k<7;k++)wdF[k]=c[k]?Math.max(.2,(s[k]/c[k])/av):1}
   // недельные суммы (последние до 26 полных недель) → тренд
-  const weeks=[];for(let w=Math.min(26,Math.floor(hist/7));w>=1;w--){let s=0;for(let i=0;i<7;i++)s+=val(new Date(+today-(w*7-i)*DAY));weeks.push(s)}
+  const weeks=[];for(let w=Math.min(26,Math.floor(hist/7));w>=1;w--){let s=0;for(let i=0;i<7;i++)s+=val(shift(today,i-w*7));weeks.push(s)}
   // тренд: регрессия по логарифму недельной выручки (рост в процентах, а не в рублях)
   const meanW=weeks.length?weeks.reduce((a,v)=>a+v,0)/weeks.length:0,floorW=Math.max(1,meanW*.05);
   const lw=weeks.map(v=>Math.log(Math.max(v,floorW))),rg=regress(lw);
   let gMonth=weeks.length>=4&&meanW>0?Math.exp(rg.b*4.345)-1:0;gMonth=Math.max(-.3,Math.min(.5,gMonth));
   const resid=lw.map((v,i)=>v-(rg.a+rg.b*i)),rel=weeks.length>2?Math.min(.6,Math.sqrt(resid.reduce((a,v)=>a+v*v,0)/(weeks.length-2))):.3;
   // текущий уровень: средний день за 28 дней без учёта дня недели
-  const L=Math.min(28,Math.max(1,hist));let lv=0;for(let i=1;i<=L;i++){const d=new Date(+today-i*DAY);lv+=val(d)/wdF[wd(d)]}lv/=L;
+  const L=Math.min(28,Math.max(1,hist));let lv=0;for(let i=1;i<=L;i++){const d=shift(today,-i);lv+=val(d)/wdF[wd(d)]}lv/=L;
   lv*=Math.pow(1+gMonth,(L/2)/30.4); // среднее за 4 недели отстаёт от «сегодня» на половину окна
   // сезонность по месяцам — только когда есть больше года истории
   const byM={};keys.forEach(k=>{const x=k.slice(0,7);byM[x]=(byM[x]||0)+m[k]});
@@ -142,13 +146,13 @@ function forecast(pt){
   if(hist>=395){const idx={},full=[];for(let k=1;k<=12;k++){const d=new Date(today.getFullYear(),today.getMonth()-k,1);full.push([d.getMonth(),(byM[mk(d)]||0)/new Date(d.getFullYear(),d.getMonth()+1,0).getDate()])}
     const avg=full.reduce((a,x)=>a+x[1],0)/12;if(avg>0){full.forEach(([mo,v])=>idx[mo]=Math.max(.4,Math.min(2.5,v/avg)));const cur=idx[today.getMonth()]||1;
       sea=d=>1+((idx[d.getMonth()]||1)/cur-1)*.6;seasonal=true}}
-  const fc=d=>{const k=(d-today)/DAY;return Math.max(0,lv*Math.pow(1+gMonth,k/30.4)*wdF[wd(d)]*sea(d))};
+  const fc=d=>{const k=span(today,d);return Math.max(0,lv*Math.pow(1+gMonth,k/30.4)*wdF[wd(d)]*sea(d))};
   const monthStart=new Date(today.getFullYear(),today.getMonth(),1),monthEnd=new Date(today.getFullYear(),today.getMonth()+1,1);
-  let mtd=0;for(let d=new Date(monthStart);d<=today;d=new Date(+d+DAY))mtd+=val(d);
+  let mtd=0;for(let d=monthStart;d<=today;d=shift(d,1))mtd+=kopeks(val(d));mtd/=100;
   // остаток сегодняшнего дня + следующие дни месяца
-  let rest=Math.max(0,fc(today)-val(today));for(let d=new Date(+today+DAY);d<monthEnd;d=new Date(+d+DAY))rest+=fc(d);
+  let rest=Math.max(0,fc(today)-val(today));for(let d=shift(today,1);d<monthEnd;d=shift(d,1))rest+=fc(d);
   const relM=rel/Math.sqrt(4.35),z=1.28;
-  const months=[];for(let k=1;k<=3;k++){const a=new Date(today.getFullYear(),today.getMonth()+k,1),b=new Date(today.getFullYear(),today.getMonth()+k+1,1);let s=0;for(let d=a;d<b;d=new Date(+d+DAY))s+=fc(d);
+  const months=[];for(let k=1;k<=3;k++){const a=new Date(today.getFullYear(),today.getMonth()+k,1),b=new Date(today.getFullYear(),today.getMonth()+k+1,1);let s=0;for(let d=a;d<b;d=shift(d,1))s+=fc(d);
     const e=z*relM*Math.sqrt(k)+Math.abs(gMonth)*.5*(k-1)/3;months.push({key:mk(a),label:MON[a.getMonth()]+" "+a.getFullYear(),v:s,lo:Math.max(0,s*(1-e)),hi:s*(1+e)})}
   const curLo=mtd+Math.max(0,rest*(1-z*relM)),curHi=mtd+rest*(1+z*relM);
   return{hist,start,wdF,gMonth,lv,mtd,rest,monthEnd:mtd+rest,curLo,curHi,seasonal,months,byM,weeks,rel,fc,val,today,quality:hist>=90?"хорошая":hist>=28?"средняя":"низкая"};
@@ -160,10 +164,12 @@ const hasPeriod=tab=>!["fc","stock","ext_noper"].includes(tab);
 VIEWS.analytics={
   ownSearch:true,
   actions(){
+    if(!canAnalyze())return '';
     const error=App.periodError(...range(App.ui.anPer));
     return `<button class="btn" data-act="printView"${error&&hasPeriod(App.ui.anTab)?" disabled":""}>Печать</button><button class="btn" data-act="anExport"${error?" disabled":""}>Скачать таблицу товаров</button>`;
   },
   render(){
+    if(!canAnalyze())return '';
     const u=App.ui,t=u.anTab,pts=App.points(true);
     const bounds=range(u.anPer),error=hasPeriod(t)?App.periodError(...bounds):"";
     const invalid=error?' aria-invalid="true" aria-describedby="anPeriodError"':"";
@@ -174,13 +180,15 @@ VIEWS.analytics={
     const controls=`<div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
       ${per||pt?`<div class="anbar">${per}${per?`<div class="chips an-qper">${qPers.map(([k,l])=>`<button type="button" class="chip ${u.anPer===k?"on":""}" data-act="anPerSet" data-id="${k}">${l}</button>`).join("")}</div>`:""}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
     if(error)return controls;
-    return controls+`<div class="an" data-nodirty>${t==='stock'||S.sales.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
+    if(!App.reportReady(['sales','returns'])||(['prod','stock'].includes(t)&&!inventoryReady())||
+      (t==='team'&&!App.reportReady(['points','staff'])))return controls+`<p class="hint bad" role="alert">${incomplete}</p>`;
+    return controls+`<div class="an" data-nodirty>${['prod','stock'].includes(t)||S.sales.length||S.returns.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
   }
 };
 ACT.anTab=k=>{App.ui.anTab=k;App.render()};
 ACT.anPerSet=k=>{App.ui.anPer=k;App.render()};
 function perText([f,t]){return `${f.toLocaleDateString("ru-RU")} — ${new Date(+t-1).toLocaleDateString("ru-RU")}, сравнение с таким же периодом до него`}
-const prevRange=(f,t)=>[new Date(+f-(t-f)),f];
+const prevRange=(f,t)=>[shift(f,-span(f,t)),f];
 
 /* --- обзор --- */
 function over(){
@@ -190,8 +198,8 @@ function over(){
   const days=c.days,byDay=days<=92;
   const lab=[],vals=[],ma=[];
   const prevV=[];
-  if(byDay){const m={},pm={};c.L.forEach(l=>m[l.day]=(m[l.day]||0)+l.rev);p.L.forEach(l=>pm[l.day]=(pm[l.day]||0)+l.rev);const sh=t-f;
-    for(let d=new Date(f);d<t;d=new Date(+d+DAY)){lab.push(d.getDate()+" "+MON[d.getMonth()]);vals.push(m[dk(d)]||0);prevV.push(pm[dk(new Date(+d-sh))]||0)}
+  if(byDay){const m={},pm={};c.L.forEach(l=>m[l.day]=(m[l.day]||0)+l.rev);p.L.forEach(l=>pm[l.day]=(pm[l.day]||0)+l.rev);
+    for(let d=new Date(f);d<t;d=shift(d,1)){lab.push(d.getDate()+" "+MON[d.getMonth()]);vals.push(m[dk(d)]||0);prevV.push(pm[dk(shift(d,-days))]||0)}
     vals.forEach((v,i)=>{const a=vals.slice(Math.max(0,i-6),i+1);ma.push(i>=6?a.reduce((x,y)=>x+y,0)/a.length:null)})}
   else{const m={};c.L.forEach(l=>{const k=mk(l.t);m[k]=(m[k]||0)+l.rev});for(let d=new Date(f.getFullYear(),f.getMonth(),1);d<t;d=new Date(d.getFullYear(),d.getMonth()+1,1)){lab.push(MON[d.getMonth()]+" "+String(d.getFullYear()).slice(2));vals.push(m[mk(d)]||0)}}
   const topP=agg(c.L,l=>l.pid||"svc:"+l.name).sort((a,b)=>b.rev-a.rev).slice(0,7);
@@ -199,12 +207,12 @@ function over(){
   const pays={};c.sales.forEach(s=>(s.payments||[]).forEach(x=>pays[x.method]=(pays[x.method]||0)+num(x.amount)));
   return `<div class="tiles t4">
       ${tile("Выручка",money(c.rev),dTag(c.rev,p.rev),c.repRev?`· ремонт ${money(c.repRev)}`:"")}
-      ${App.can("cost")?tile("Валовая прибыль",money(c.profit),dTag(c.profit,p.profit),"· маржа "+pct(c.margin)):""}
+      ${c.known?tile("Валовая прибыль",money(c.profit),p.known?dTag(c.profit,p.profit):'',c.rev>0?"· маржа "+pct(c.margin):''):tile('Валовая прибыль','—','','Нет себестоимости')}
       ${tile("Чеков",c.checks.toLocaleString("ru-RU"),dTag(c.checks,p.checks),"· "+(c.checks/days).toFixed(1).replace(".",",")+" в день")}
       ${tile("Средний чек",money(c.avg),dTag(c.avg,p.avg),"· "+c.ipc.toFixed(1).replace(".",",")+" товара в чеке")}
       ${tile("Покупатели",c.custs,dTag(c.custs,p.custs),"· новых "+c.newC+" · повторных "+c.retC)}
       ${tile("Без контакта",pct(c.anon),"","чеков без телефона")}
-      ${tile("Возвраты",c.retRate>0&&c.retRate<.001?"<0,1%":pct(c.retRate,1),c.retRev>0.5?dTag(c.retRate,p.retRate,true):"",c.retRev>0.5?"· "+money(c.retRev):"возвратов не было")}
+      ${tile("Возвраты",!c.checks?'—':c.retRate>0&&c.retRate<.001?"<0,1%":pct(c.retRate,1),c.retRev&&c.checks?dTag(c.retRate,p.retRate,true):"",c.retRev?"· "+money(c.retRev):"возвратов не было")}
       ${tile("Выручка в день",money(c.rev/days),dTag(c.rev/days,p.rev/p.days))}
     </div>
     <section class="card"><div class="card-h"><h2>Выручка ${byDay?"по дням":"по месяцам"}</h2></div>
@@ -212,23 +220,23 @@ function over(){
       ${byDay&&p.rev?`<label class="chk sm"><input type="checkbox" data-filter-sel="anCmp" ${u.anCmp?"checked":""}> Показать прошлый период пунктиром</label>`:""}</section>
     <section class="card"><div class="card-h"><h2>Что важно</h2></div><ul class="insights">${insights(c,p,f,t).map(x=>`<li class="${x[0]}">${x[1]}</li>`).join("")}</ul></section>
     <div class="fgrid">
-      <section class="card"><div class="card-h"><h2>Лучшие товары</h2><button class="btn sm" data-act="anTab" data-id="prod">Все</button></div>${hbars(topP.map(a=>[a.key.startsWith("svc:")?a.key.slice(4):(App.byId("products",a.key)||{}).name||"Товар",a.rev,`${a.key.startsWith("svc:")?"услуга":esc(catOf(App.byId("products",a.key)).sub)} · ${a.qty} шт${App.can("cost")?" · маржа "+pct(a.margin):""}`,a.key.startsWith("svc:")||!App.byId("products",a.key)?null:["openProduct",a.key]]))}</section>
+      <section class="card"><div class="card-h"><h2>Лучшие товары</h2><button class="btn sm" data-act="anTab" data-id="prod">Все</button></div>${hbars(topP.map(a=>[a.key.startsWith("svc:")?a.key.slice(4):(App.byId("products",a.key)||{}).name||"Товар",a.rev,`${a.key.startsWith("svc:")?"услуга":esc(catOf(App.byId("products",a.key)).sub)} · ${a.qty} шт${c.known&&a.rev>0?" · маржа "+pct(a.margin):""}`,a.key.startsWith("svc:")||!App.byId("products",a.key)?null:["openProduct",a.key]]))}</section>
       <section class="card"><div class="card-h"><h2>Категории</h2><button class="btn sm" data-act="anTab" data-id="cat">Подробно</button></div>${hbars(topC.map(a=>[a.key,a.rev,pct(c.rev?a.rev/c.rev:0)+" выручки"]))}
         <h3 class="sub-h">Способы оплаты</h3>${hbars(Object.entries(pays).sort((a,b)=>b[1]-a[1]).map(([m,v])=>[App.payLabel(m),v]))}</section>
     </div>`;
 }
 function insights(c,p,f,t){
-  const out=[],cost=App.can("cost");
+  const out=[],cost=App.can("cost")&&c.known&&p.known;
   if(p.rev){const d=delta(c.rev,p.rev);out.push([d>=0?"good":"bad",`Выручка ${d>=0?"выросла":"снизилась"} на <b>${pct(Math.abs(d))}</b> к предыдущему периоду (${money(p.rev)} → ${money(c.rev)}).`]);
     const da=delta(c.avg,p.avg),dc=delta(c.checks,p.checks);
     if(Math.abs(da)>.05||Math.abs(dc)>.05)out.push(["info",`Главная причина — ${Math.abs(dc)>=Math.abs(da)?`число чеков (${sgn(dc)}${pct(Math.abs(dc))})`:`средний чек (${sgn(da)}${pct(Math.abs(da))})`}.`])}
   const fc=App.anForecast(App.ui.anPoint);if(fc)out.push(["info",`Прогноз на этот месяц: <b>${money(fc.monthEnd)}</b>, уже есть ${money(fc.mtd)}. Тренд: ${sgn(fc.gMonth)}${pct(Math.abs(fc.gMonth))} в месяц.`]);
-  const w=Array(7).fill(0),wc=Array(7).fill(0);for(let d=new Date(f);d<t;d=new Date(+d+DAY))wc[wd(d)]++;c.L.forEach(l=>w[wd(l.t)]+=l.rev);
+  const w=Array(7).fill(0),wc=Array(7).fill(0);for(let d=new Date(f);d<t;d=shift(d,1))wc[wd(d)]++;c.L.forEach(l=>w[wd(l.t)]+=l.rev);
   const avgW=w.map((v,i)=>wc[i]?v/wc[i]:0),best=avgW.indexOf(Math.max(...avgW)),worst=avgW.indexOf(Math.min(...avgW.map((v,i)=>wc[i]?v:Infinity)));
   if(c.checks>=10&&avgW[worst]>0)out.push(["info",`Лучший день — <b>${WD[best].toLowerCase()}</b> (в среднем ${money(avgW[best])}), слабее всего — ${WD[worst].toLowerCase()} (${money(avgW[worst])}).`]);
-  const pr=prodStats(90,App.ui.anPoint);const soon=pr.filter(r=>r.need>0&&r.cover<10).length,ddays=num(App.settings().deadDays||60),dead=pr.filter(r=>r.stock>0&&r.idle>=ddays);
+  const pr=inventoryReady()?prodStats(90,App.ui.anPoint):[];const soon=pr.filter(r=>r.need>0&&r.cover<10).length,ddays=num(App.settings().deadDays||60),dead=pr.filter(r=>r.stock>0&&r.idle>=ddays);
   if(soon)out.push(["warn",`<b>${soon}</b> ${plural(soon,"товар закончится","товара закончатся","товаров закончатся")} в ближайшие 10 дней при текущих продажах — см. «Товары», колонка «Хватит на».`]);
-  if(dead.length&&cost)out.push(["warn",`В товарах без продаж ${App.settings().deadDays||60}+ дней заморожено <b>${money(dead.reduce((a,r)=>a+r.stock*r.costU,0))}</b> (${dead.length} поз.).`]);
+  if(dead.length&&dead.every(r=>r.valued))out.push(["warn",`В свободном остатке без продаж ${ddays}+ дней заморожено <b>${money(dead.reduce((a,r)=>a+r.stock*kopeks(r.costU),0)/100)}</b> (${dead.length} поз.).`]);
   const fb=firstBuy(),rep=c.sales.filter(s=>s.customerId&&fb[s.customerId]<f),repRev=rep.reduce((a,s)=>a+saleVal(s),0),tot=c.sales.reduce((a,s)=>a+saleVal(s),0);
   if(tot)out.push(["info",`Повторные покупатели дают <b>${pct(repRev/tot)}</b> выручки. ${c.anon>.4?`У ${pct(c.anon)} чеков нет телефона покупателя — их невозможно вернуть рассылкой.`:""}`]);
   if(cost&&c.margin&&p.margin&&Math.abs(c.margin-p.margin)>.02)out.push([c.margin>p.margin?"good":"bad",`Маржа ${c.margin>p.margin?"выросла":"упала"}: ${pct(p.margin)} → ${pct(c.margin)}.`]);
@@ -241,7 +249,7 @@ const emptyPer=()=>`<section class="card"><div class="empty">За выбранн
 function fc(){
   const u=App.ui,F=App.anForecast(u.anPoint);
   if(!F||F.hist<7)return `<section class="card"><div class="empty">Для прогноза нужна история продаж хотя бы за неделю${u.anPoint?" на этой точке":""}.${F?` Сейчас — ${F.hist+1} ${plural(F.hist+1,"день","дня","дней")}, выручка за месяц ${money(F.mtd)}.`:""}<br>Чем длиннее история, тем точнее прогноз: с 3 месяцев учитывается тренд, с года — сезонность.</div></section>`;
-  const k90v=k90(u.anPoint,F),cost=App.can("cost");
+  const k90v=k90(u.anPoint,F),cost=App.can("cost")&&k90v.known&&k90v.rev>0;
   // месяцы: 12 назад + 3 вперёд
   const lab=[],act=[],fut=[],band=[];const now=F.today;
   for(let k=-11;k<=3;k++){const d=new Date(now.getFullYear(),now.getMonth()+k,1),key=mk(d);lab.push(MON[d.getMonth()]+" "+String(d.getFullYear()).slice(2));
@@ -249,11 +257,11 @@ function fc(){
     else{const m=F.months[k-1];act.push(null);fut.push(m.v);band.push([m.lo,m.hi])}}
   const fl=lab.findIndex((_,i)=>act[i]>0);const sl=Math.max(0,Math.min(fl<0?11:fl,11));
   // дни: 30 назад + 30 вперёд
-  const dl=[],da=[],df=[];for(let i=-29;i<=30;i++){const d=new Date(+now+i*DAY);dl.push(d.getDate()+" "+MON[d.getMonth()]);da.push(i<=0?F.val(d):null);df.push(i>=0?F.fc(d):null)}
+  const dl=[],da=[],df=[];for(let i=-29;i<=30;i++){const d=shift(now,i);dl.push(d.getDate()+" "+MON[d.getMonth()]);da.push(i<=0?F.val(d):null);df.push(i>=0?F.fc(d):null)}
   const sc=u.anSc,base=F.months[0].v,scRev=base*(1+sc.chk/100)*(1+sc.avg/100),mar=Math.max(0,k90v.margin+sc.mar/100);
   const lm=new Date(now.getFullYear(),now.getMonth()-1,1),pm=new Date(now.getFullYear(),now.getMonth()-2,1),lmv=F.byM[mk(lm)]||0,pmv=F.byM[mk(pm)]||0;
   const ly=F.byM[mk(new Date(now.getFullYear()-1,now.getMonth(),1))];
-  const plan=num(u.anPlan),daysLeft=Math.round((new Date(now.getFullYear(),now.getMonth()+1,1)-now)/DAY)-1;
+  const plan=num(u.anPlan),daysLeft=span(now,new Date(now.getFullYear(),now.getMonth()+1,1))-1;
   return `<div class="tiles t4">
       <div class="tile"><span>Прогноз на ${MON[now.getMonth()]}</span><b>${money(F.monthEnd)}</b><small>уже ${money(F.mtd)} · ещё ≈ ${money(F.rest)}</small></div>
       ${F.months.map(m=>`<div class="tile"><span>${m.label}</span><b>${money(m.v)}</b><small>от ${short(m.lo)} до ${short(m.hi)} ₽</small></div>`).join("")}
@@ -286,7 +294,7 @@ function fc(){
     </div>`;
 }
 let k90c={k:null,v:null};
-function k90(pt,F){const key=[...dataRefs(),pt||""];if(sameRefs(k90c.k,key))return k90c.v;const v=kpi(new Date(+F.today-89*DAY),new Date(+F.today+DAY),pt);k90c={k:key,v};return v}
+function k90(pt,F){const key=[...dataRefs(),pt||"",+F.today];if(sameRefs(k90c.k,key))return k90c.v;const v=kpi(shift(F.today,-89),shift(F.today,1),pt);k90c={k:key,v};return v}
 const slider=(k,l,v,min,max,u="%")=>`<div class="sld"><label for="sc_${k}">${l}: <b id="scv_${k}">${v>0?"+":""}${v} ${u}</b></label><input id="sc_${k}" type="range" min="${min}" max="${max}" step="1" value="${v}" data-sc="${k}"></div>`;
 document.addEventListener("input",e=>{const t=e.target;
   if(t.dataset&&t.dataset.sc){const sc=App.ui.anSc;sc[t.dataset.sc]=num(t.value);const l=$("#scv_"+t.dataset.sc);if(l)l.textContent=(sc[t.dataset.sc]>0?"+":"")+sc[t.dataset.sc]+" "+(t.dataset.sc==="mar"?"п.п.":"%");
@@ -296,87 +304,135 @@ document.addEventListener("input",e=>{const t=e.target;
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="anPlanI"&&App.validateField(t,"money")){App.ui.anPlan=num(t.value);LS("icase_plan",App.ui.anPlan);App.render()}});
 
 /* --- товары: спрос, ABC/XYZ, запас, что заказать --- */
-const supplyReady=()=>App.incomingReady()&&['products','units','warehouses','points','sales','returns','settings','preorders','waitlist','lostdemand','sprices','suppliers'].every(key=>App.dataReady?.(key)!==false);
-let psCache={k:null,v:null};
-function prodStats(days,pt){
+const supplyReady=()=>canAnalyze()&&inventoryReady()&&App.incomingReady()&&App.reportReady(['porders','waitlist','lostdemand','sprices','suppliers']);
+const psCache={},periodCache={};
+function prodStats(days,pt,bounds){
+  const [from,to]=bounds||range(String(days)),end=dayIndex(to),today=dayIndex(Date.now());
+  const memo=bounds?periodCache:psCache;
   const ready=supplyReady();
-  const k=[...dataRefs(),S.units,S.warehouses,S.points,S.settings,S.preorders,S.porders,S.waitlist,S.lostdemand,App.localPos?.revision?.(),ready,days,pt||'',dk(Date.now())];
-  if(sameRefs(psCache.k,k))return psCache.v;
-  const inbound=App.incomingStock(pt),drafts=App.incomingStock(pt,true);
-  const demand=new Map((App.demandRows?.(30,pt)||[]).map(x=>[x.p.id,x]));
-  const to=new Date(+d0(Date.now())+DAY),from=new Date(+to-days*DAY);
+  const k=[...dataRefs(),S.units,S.warehouses,S.points,S.settings,S.preorders,S.porders,S.waitlist,S.lostdemand,App.localPos?.revision?.(),ready,+from,+to,pt||'',today];
+  if(sameRefs(memo.k,k))return memo.v;
+  // Заказ всегда по текущим 90 дням, даже когда изучают прошлый месяц.
+  if(bounds&&days===90&&end===today+1)return prodStats(90,pt);
+  const plan=bounds?new Map(prodStats(90,pt).map(r=>[r.p.id,r])):null;
+  const inbound=!plan&&App.incomingStock(pt),drafts=!plan&&App.incomingStock(pt,true);
+  const demand=!plan&&new Map((App.demandRows?.(30,pt)||[]).map(x=>[x.p.id,x]));
   const per={},last={};
   for(const l of allLines()){if(!l.pid||(pt&&l.point!==pt))continue;
     if(!l.ret&&(!last[l.pid]||l.t>last[l.pid]))last[l.pid]=l.t;
     if(l.t>=from&&l.t<to)(per[l.pid]||(per[l.pid]=[])).push(l)}
   const ptWh=pt?App.retailWhs().filter(w=>w.pointId===pt).map(w=>w.id):null;
   const rows=S.products.filter(p=>App.retailProduct(p)||per[p.id]).map(p=>{
-    const L=per[p.id]||[],born=p.createdAt?new Date(p.createdAt):from,start=new Date(Math.max(+from,+born)),eff=Math.max(7,Math.min(days,(to-start)/DAY));
-    const qty=L.reduce((a,l)=>a+l.qty,0),rev=L.reduce((a,l)=>a+l.rev,0),cost=L.reduce((a,l)=>a+l.cost,0);
+    const L=per[p.id]||[],born=p.createdAt?dayIndex(p.createdAt):dayIndex(from),live=Math.max(0,Math.min(days,end-born)),eff=Math.max(7,live);
+    const qty=L.reduce((a,l)=>a+l.qty,0),rev=L.reduce((a,l)=>a+kopeks(l.rev),0)/100,cost=L.reduce((a,l)=>a+kopeks(l.cost),0)/100;
+    const known=L.every(l=>l.known),profit=known?App.moneyDiff(rev,cost):null;
     // тренд: вторая половина «живого» периода против первой
-    const mid=new Date(+to-eff/2*DAY);let q1=0,q2=0;L.forEach(l=>{if(l.t<mid)q1+=l.qty;else q2+=l.qty});
+    const mid=shift(to,-Math.ceil(live/2));let q1=0,q2=0;L.forEach(l=>{if(l.t<mid)q1+=l.qty;else q2+=l.qty});
     const tr=q1>0?q2/q1:q2>0?2:1,tf=qty>=5?Math.sqrt(Math.max(.5,Math.min(2,tr))):1;
     // стабильность: недельные продажи только за время, пока товар есть в базе
-    const wk=Math.max(1,Math.floor(eff/7)),w=Array(wk).fill(0);L.forEach(l=>{const i=Math.floor((to-l.t)/DAY/7);if(i<wk)w[i]+=l.qty});
-    const mean=w.reduce((s,v)=>s+v,0)/wk,sd=Math.sqrt(w.reduce((s,v)=>s+(v-mean)*(v-mean),0)/wk),cv=mean>0?sd/mean:9;
+    const wk=Math.floor(live/7),w=new Map();
+    for(const l of L){const i=Math.floor((end-1-dayIndex(l.t))/7);if(i<wk)w.set(i,(w.get(i)||0)+l.qty)}
+    let sum=0,squares=0;for(const q of w.values()){sum+=q;squares+=q*q}
+    const cv=sum>0?Math.sqrt(Math.max(0,wk*squares/(sum*sum)-1)):null;
     const rate=Math.max(0,qty)/eff,r2=rate*tf;
+    const current=plan?.get(p.id);
+    const stats={p,activity:L.length,qty,rev,cost,known,profit,margin:known&&rev>0?profit/rev:null,rate,trend:tr,f30:Math.round(r2*30),
+      xyz:cv==null||wk<4?'—':cv<.5?'X':cv<1?'Y':'Z'};
+    if(current)return {...current,...stats,cover:r2>0?current.stock/r2:Infinity};
     const balance=App.stockBalance(p),local=ptWh?.map(id=>App.stockBalance(p,id));
     const physical=local?local.reduce((s,b)=>s+b.total,0):balance.total;
     const stock=local?Math.min(balance.free,local.reduce((s,b)=>s+b.free,0)):balance.free;
-    const cover=r2>0?stock/r2:Infinity,incoming=inbound.get(p.id)?.qty||0,draft=drafts.get(p.id)?.qty||0;
-    const {wait=0,lost=0,pre=0}=demand.get(p.id)||{};
+    const cover=r2>0?stock/r2:Infinity,incoming=plan?0:inbound.get(p.id)?.qty||0,draft=plan?0:drafts.get(p.id)?.qty||0;
+    const {wait=0,lost=0,pre=0}=plan?{}:demand.get(p.id)||{};
     const minimum=Math.max(0,Math.ceil(num(p.minQty))),forecast=cover<14?Math.ceil(r2*37):0;
     // Use the strongest signal, not the sum of overlapping forecasts. Deduct supply once.
     const target=Math.max(minimum,forecast,pre+wait+Math.ceil(lost/2));
     const shortage=ready&&App.retailProduct(p)&&!App.isServiceItem?.(p)?Math.max(0,target-stock-incoming):0;
     const need=Math.max(0,shortage-draft);
-    const ref=last[p.id]||(p.createdAt?new Date(p.createdAt):null),idle=ref?Math.max(0,App.days(ref)):0;
-    return{p,qty,rev,cost,profit:rev-cost,margin:rev>0?(rev-cost)/rev:0,rate,trend:tr,stock,physical,cover,f30:Math.round(r2*30),need,shortage,target,forecast,minimum,wait,lost,pre,incoming,draft,
-      xyz:qty<=0?"—":wk<4?"—":cv<.5?"X":cv<1?"Y":"Z",idle,last:last[p.id]||null,costU:num(p.cost),cat:catOf(p)}});
-  const abc=(key,field)=>{const s=rows.filter(r=>r[field]>0).sort((a,b)=>b[field]-a[field]),tot=s.reduce((a,r)=>a+r[field],0);let c=0;s.forEach(r=>{c+=r[field];r[key]=c/tot<=.8||c===r[field]?"A":c/tot<=.95?"B":"C"});rows.forEach(r=>{if(!r[key])r[key]="—"})};
+    const ref=last[p.id]||p.createdAt,idle=ref?Math.max(0,today-dayIndex(ref)):null;
+    return{...stats,stock,physical,cover,need,shortage,target,forecast,minimum,wait,lost,pre,incoming,draft,
+      idle,last:last[p.id]||null,costU:num(p.cost),valued:p.costKnown!==false&&p.cost!=null,cat:catOf(p)}});
+  function abc(key,field){
+    for(const r of rows)r[key]='—';
+    if(field==='profit'&&rows.some(r=>!r.known))return;
+    const sorted=rows.filter(r=>r[field]>0).sort((a,b)=>b[field]-a[field]||App.coll(a.p.id,b.p.id));
+    const total=sorted.reduce((a,r)=>a+kopeks(r[field]),0);let prior=0;
+    for(const r of sorted){r[key]=prior*100<total*80?'A':prior*100<total*95?'B':'C';prior+=kopeks(r[field])}
+  }
   abc("abc","rev");abc("abcP","profit");
   const dd=num(App.settings().deadDays||60);rows.forEach(r=>{
+    if(plan){r.tip??=['',''];return}
     r.tip=r.need>0?['bad',`Заказать ${r.need} шт. · свободно ${r.stock} · в пути ${r.incoming}`]
       :r.shortage?['warn','Уже в черновиках: '+r.draft+' шт.']
       :r.incoming&&r.cover<14?['info','В пути: '+r.incoming+' шт.']
       :r.stock>0&&r.idle>=dd?["warn",`Не продаётся ${r.idle} дн. — снизить цену или распродать`]
       :r.rate>0&&r.cover>120?["warn","Запас больше чем на 4 месяца — не заказывать"]
       :r.abc==="A"&&r.margin>.3?["good","Лидер с хорошей маржой — держать в наличии"]
-      :r.rev>0&&r.margin<.1&&App.can("cost")?["warn","Низкая маржа — проверить цену"]
+      :r.margin!=null&&r.margin<.1&&App.can("cost")?["warn","Низкая маржа — проверить цену"]
       :r.trend>=1.5&&r.qty>=3?["good","Спрос растёт"]:r.trend<=.5&&r.qty>=3?["warn","Спрос падает"]:["",""]});
-  psCache={k,v:rows};return rows;
+  memo.k=k;memo.v=rows;return rows;
 }
-function prod(){
-  const u=App.ui,[f,t]=range(u.anPer),days=Math.max(7,Math.round((t-f)/DAY)),cost=App.can("cost");
-  let rows=prodStats(days,u.anPoint);const q=u.anQ.trim().toLowerCase();
-  rows=rows.filter(r=>(r.qty||r.stock>0)&&(!u.anCat||r.cat.top===u.anCat||r.cat.sub===u.anCat)&&(!u.anAbc||(u.anAbc==="buy"?r.tip[0]==="bad":u.anAbc==="dead"?r.tip[1].startsWith("Не продаётся"):r.abc===u.anAbc))&&(!q||r.p.name.toLowerCase().includes(q)));
+Object.assign(App.ui,{anBasis:'abc',anXyz:'',anRank:'profit'});
+function productReport([f,t]){
+  const u=App.ui.anTab==='prod'?App.ui:{anPoint:App.ui.anPoint,anQ:'',anSort:'rev'};
+  const all=prodStats(span(f,t),u.anPoint,[f,t]),q=u.anQ.trim().toLowerCase(),dd=num(App.settings().deadDays||60);
+  const rows=all.filter(r=>(r.activity||r.physical||r.need)&&(!u.anCat||r.cat.top===u.anCat||r.cat.sub===u.anCat)&&
+    (!u.anAbc||(u.anAbc==='buy'?r.need>0:u.anAbc==='dead'?r.stock>0&&r.idle>=dd:r[u.anBasis]===u.anAbc))&&
+    (!u.anXyz||r.xyz===u.anXyz)&&(!q||[r.p.name,r.p.sku,r.p.barcode].some(s=>s?.toLowerCase().includes(q))));
   const sorts={rev:(a,b)=>b.rev-a.rev,profit:(a,b)=>b.profit-a.profit,qty:(a,b)=>b.qty-a.qty,margin:(a,b)=>b.margin-a.margin,cover:(a,b)=>a.cover-b.cover,trend:(a,b)=>b.trend-a.trend,idle:(a,b)=>b.idle-a.idle};
-  rows.sort(sorts[u.anSort]||sorts.rev);
-  const cats=[...new Set(S.products.map(p=>catOf(p).top))].sort();
-  const cnt=k=>prodStats(days,u.anPoint).filter(r=>r.abc===k).length;
-  return `<div class="cfilt an4"><input id="anQ" type="search" placeholder="Найти товар" value="${esc(u.anQ)}" data-filter="anQ" aria-label="Поиск">
+  rows.sort((a,b)=>Number(a[u.anSort]==null)-Number(b[u.anSort]==null)||(sorts[u.anSort]||sorts.rev)(a,b));
+  return {all,rows};
+}
+let pageKey='',limit=40;
+ACT.anMore=()=>{limit+=40;App.render()};
+// Поиск меняет только таблицу: не пересчитываем остатки для бокового меню.
+document.addEventListener('input',e=>{
+  if(e.target.id!=='anQ'||App.ui.view!=='analytics'||App.ui.anTab!=='prod')return;
+  const result=$('#anResults');
+  if(!result||!canAnalyze()||!inventoryReady())return App.render();
+  App.ui.anQ=e.target.value;
+  result.innerHTML=prod(true);App.stackTables(result);
+});
+function prod(resultsOnly=false){
+  const u=App.ui,bounds=range(u.anPer),{rows,all}=productReport(bounds),cost=App.can('cost');
+  const key=JSON.stringify([...bounds,u.anPoint,u.anQ,u.anCat,u.anBasis,u.anAbc,u.anXyz,u.anSort]);
+  if(pageKey!==key){pageKey=key;limit=40}
+  const missing=all.some(r=>!r.known);
+  function filters(){
+  const cats=[...new Set(all.map(r=>r.cat.top))].sort();
+  const cnt=k=>all.filter(r=>r[u.anBasis]===k).length;
+  return `<div class="cfilt an-products"><input id="anQ" type="search" placeholder="Товар, артикул, штрихкод" value="${esc(u.anQ)}" aria-label="Поиск">
       ${App.sel("anCat",[["","Все категории"],...cats.map(c=>[c,c])],u.anCat,'data-filter-sel="anCat" aria-label="Категория"')}
-      ${App.sel("anAbc",[["","Все товары"],["A","Группа A — дают 80% выручки ("+cnt("A")+")"],["B","Группа B ("+cnt("B")+")"],["C","Группа C ("+cnt("C")+")"],["buy","Пора заказать"],["dead","Не продаются"]],u.anAbc,'data-filter-sel="anAbc" aria-label="Группа"')}
-      ${App.sel("anSort",[["rev","По выручке"],...(cost?[["profit","По прибыли"],["margin","По марже"]]:[]),["qty","По количеству"],["cover","Скоро закончатся"],["trend","Растущий спрос"],["idle","Дольше без продаж"]],u.anSort,'data-filter-sel="anSort" aria-label="Сортировка"')}</div>
-    <section class="card"><div class="tbl-wrap"><table class="antbl"><thead><tr><th>Товар</th><th class="n">Продано</th><th class="n">Выручка</th>${cost?'<th class="n">Прибыль</th><th class="n">Маржа</th>':""}<th title="ABC по выручке / по прибыли · XYZ — стабильность спроса">ABC·XYZ</th><th class="n">Тренд</th><th class="n">Остаток</th><th class="n">Хватит на</th><th class="n">Спрос 30 дн.</th><th>Совет</th></tr></thead><tbody>
-      ${rows.slice(0,400).map(r=>`<tr class="rowlink" data-act="openProduct" data-id="${esc(r.p.id)}"><td><b>${esc(r.p.name)}</b><span class="sub">${esc(r.cat.sub)}${r.last?" · последняя продажа "+App.dt(r.last):" · продаж не было"}</span></td>
-        <td class="n">${r.qty}</td><td class="n">${money(r.rev)}</td>${cost?`<td class="n">${money(r.profit)}</td><td class="n">${r.rev?pct(r.margin):"—"}</td>`:""}
+      ${App.sel('anBasis',[['abc','ABC по выручке'],['abcP','ABC по прибыли']],u.anBasis,'data-filter-sel="anBasis" aria-label="Основа ABC"')}
+      ${App.sel('anAbc',[['','Все товары'],...['A','B','C'].map(k=>[k,`Группа ${k} (${cnt(k)})`]),['buy','Пора заказать'],['dead','Без продаж']],u.anAbc,'data-filter-sel="anAbc" aria-label="Группа"')}
+      ${App.sel('anXyz',[['','Весь спрос'],['X','X · стабильный'],['Y','Y · переменный'],['Z','Z · нерегулярный'],['—','Без оценки']],u.anXyz,'data-filter-sel="anXyz" aria-label="Спрос XYZ"')}
+      ${App.sel("anSort",[["rev","По выручке"],...(cost?[["profit","По прибыли"],["margin","По марже"]]:[]),["qty","По количеству"],["cover","Скоро закончатся"],["trend","Растущий спрос"],["idle","Дольше без продаж"]],u.anSort,'data-filter-sel="anSort" aria-label="Сортировка"')}</div>`;
+  }
+  const result=`
+    ${missing?'<p class="hint bad">Не для всех позиций известна себестоимость. ABC по прибыли не рассчитан.</p>':''}
+    <section class="card"><div class="card-h"><h2>Товары · ${rows.length}</h2><span class="muted">Остатки на сегодня · закупка по последним 90 дням</span></div>
+    <div class="tbl-wrap"><table class="antbl"><thead><tr><th>Товар</th><th class="n">Продано</th><th class="n">Выручка</th>${cost?'<th class="n">Прибыль</th><th class="n">Маржа</th>':""}<th title="ABC по выручке / по прибыли · XYZ — стабильность спроса">ABC·XYZ</th><th class="n">Тренд</th><th class="n">Свободно</th><th class="n">Хватит на</th><th class="n">Спрос 30 дн.</th><th>Совет</th></tr></thead><tbody>
+      ${rows.slice(0,limit).map(r=>`<tr class="rowlink" data-act="openProduct" data-id="${esc(r.p.id)}"><td><b>${esc(r.p.name)}</b><span class="sub">${esc(r.cat.sub)}${r.last?" · последняя продажа "+App.dt(r.last):" · продаж не было"}</span></td>
+         <td class="n">${r.qty}</td><td class="n">${money(r.rev)}</td>${cost?`<td class="n">${r.known?money(r.profit):'—'}</td><td class="n">${r.margin!=null?pct(r.margin):"—"}</td>`:""}
         <td><span class="abc ${r.abc}">${r.abc}</span>${cost?`<span class="abc s ${r.abcP}">${r.abcP}</span>`:""}<span class="xyz">${r.xyz}</span></td>
         <td class="n">${r.qty>=5?`<span class="dlt ${r.trend>1.1?"up":r.trend<.9?"down":""}">${r.trend>1.05?"↑":r.trend<.95?"↓":"→"} ${pct(Math.abs(r.trend-1))}</span>`:"—"}</td>
         <td class="n">${r.stock}</td><td class="n ${r.cover<14?"badc":""}">${r.stock<=0&&r.rate>0?"нет":isFinite(r.cover)?Math.round(r.cover)+" дн.":"—"}</td><td class="n">${r.f30||"—"}</td>
         <td><span class="tip ${r.tip[0]}">${esc(r.tip[1])}</span></td></tr>`).join("")||`<tr><td colspan="11" class="empty">Нет товаров</td></tr>`}
-    </tbody></table></div></section>
-    <p class="muted"><b>ABC</b>: A — товары, которые вместе дают 80% выручки, B — следующие 15%, C — остальные${cost?" (вторая буква — то же по прибыли)":""}. <b>XYZ</b>: X — продаётся ровно каждую неделю, Y — с колебаниями, Z — редко и непредсказуемо. «Хватит на» — сколько дней продержится остаток при текущем спросе с учётом тренда; «Заказать» — чтобы хватило на 30 дней плюс неделя на поставку.</p>`;
+    </tbody></table></div>${rows.length>limit?`<button class="btn" data-act="anMore">Ещё ${Math.min(rows.length-limit,40)} из ${rows.length-limit}</button>`:''}</section>`;
+  if(resultsOnly)return result;
+  return `${filters()}<div id="anResults">${result}</div>
+    <p class="muted">Первая буква: ABC по выручке, вторая по валовой прибыли. Суммируем положительные значения по убыванию: A до достижения 80%, B до 95%, далее C. XYZ показывает разброс недельных продаж за вычетом возвратов: X менее 50%, Y до 100%, Z от 100%. Для оценки нужно четыре полных недели и положительный спрос.</p>`;
 }
-ACT.anExport=async()=>{if(!await App.authorizeExport())return;const [f,t]=range(App.ui.anPer),error=App.periodError(f,t);if(error)return App.toast(error);
-  const days=Math.max(7,Math.round((t-f)/DAY)),cost=App.can("cost");
-  const rows=[["Товар","Категория","Продано, шт","Выручка",...(cost?["Прибыль","Маржа, %"]:[]),"ABC","ABC по прибыли","XYZ","Тренд, %","Остаток","Хватит на, дней","Спрос 30 дней","Заказать","Совет"],
-    ...prodStats(days,App.ui.anPoint).filter(r=>r.qty||r.stock>0).sort((a,b)=>b.rev-a.rev).map(r=>[r.p.name,r.cat.sub,r.qty,App.kopeks(r.rev)/100,...(cost?[App.kopeks(r.profit)/100,Math.round(r.margin*100)]:[]),r.abc,r.abcP,r.xyz,Math.round((r.trend-1)*100),r.stock,isFinite(r.cover)?Math.round(r.cover):"",r.f30,r.need,r.tip[1]])];
+ACT.anExport=async()=>{if(!await App.authorizeExport()||!canAnalyze())return;const [f,t]=range(App.ui.anPer),error=App.periodError(f,t);if(error)return App.toast(error);
+  if(!inventoryReady())return App.toast(incomplete);
+  const ready=supplyReady();
+  const rows=[["Товар","Категория","Продано, шт","Выручка","Прибыль","Маржа, %","ABC","ABC по прибыли","XYZ","Тренд, %","Свободно","Хватит на, дней","Спрос 30 дней","Заказать","Совет","Физический остаток","Дней без продаж"],
+    ...productReport([f,t]).rows.map(r=>[r.p.name,r.cat.sub,r.qty,r.rev,r.profit,r.margin==null?'':Math.round(r.margin*100),r.abc,r.abcP,r.xyz,r.qty>=5?Math.round((r.trend-1)*100):'',r.stock,isFinite(r.cover)?Math.round(r.cover):"",r.f30,ready?r.need:'',r.tip[1],r.physical,r.idle])];
   App.download(`icase-analytics-${new Date().toISOString().slice(0,10)}.csv`,App.toCSV(rows))};
 
 /* --- категории, бренды, состояние, цены --- */
 function cat(){
-  const u=App.ui,[f,t]=range(u.anPer),[pf,ptt]=prevRange(f,t),L=linesIn(f,t,u.anPoint),P=linesIn(pf,ptt,u.anPoint),cost=App.can("cost");
+  const u=App.ui,[f,t]=range(u.anPer),[pf,ptt]=prevRange(f,t),L=linesIn(f,t,u.anPoint),P=linesIn(pf,ptt,u.anPoint),cost=App.can("cost")&&L.every(l=>l.known);
   const tot=L.reduce((a,l)=>a+l.rev,0);if(!L.length)return emptyPer();
   const ti=S.sales.filter(s=>s.tradeIn&&App.ts(s.createdAt)>=f&&App.ts(s.createdAt)<t&&(!u.anPoint||s.pointId===u.anPoint)).reduce((a,s)=>({n:a.n+1,sum:a.sum+num(s.tradeIn.amount)}),{n:0,sum:0});
   const table=(title,fn)=>{const cur=agg(L,fn).sort((a,b)=>b.rev-a.rev),pm=Object.fromEntries(agg(P,fn).map(a=>[a.key,a.rev]));
@@ -443,7 +499,7 @@ ACT.anSegCsv=async k=>{if(!await App.authorizeExport())return;const rows=[["Им
 function time(){
   const u=App.ui,[f,t]=range(u.anPer),c=kpi(f,t,u.anPoint);if(!c.sales.length)return emptyPer();
   const sH=c.sales.map(s=>new Date(s.createdAt).getHours()),hMin=sH.length?Math.min(8,...sH):8,hMax=sH.length?Math.max(21,...sH):21,hLen=hMax-hMin+1;const m=Array.from({length:7},()=>Array(hLen).fill(0)),hr=Array(24).fill(0),wv=Array(7).fill(0),wc=Array(7).fill(0);
-  for(let d=new Date(f);d<t;d=new Date(+d+DAY))wc[wd(d)]++;
+  for(let d=new Date(f);d<t;d=shift(d,1))wc[wd(d)]++;
   c.sales.forEach(s=>{const d=new Date(s.createdAt),h=d.getHours();hr[h]++;if(h>=hMin&&h<=hMax)m[wd(d)][h-hMin]++});
   c.L.forEach(l=>wv[wd(l.t)]+=l.rev);
   const hrs=hr.map((v,i)=>[i,v]).filter(([i])=>i>=hMin&&i<=hMax);
@@ -458,42 +514,146 @@ function time(){
 
 /* --- сотрудники и точки --- */
 function team(){
-  const u=App.ui,[f,t]=range(u.anPer),c=kpi(f,t,u.anPoint),cost=App.can("cost");
-  const row=(lines,sales)=>{const rev=lines.reduce((a,l)=>a+l.rev,0),cst=lines.reduce((a,l)=>a+l.cost,0),items=lines.filter(l=>!l.ret).reduce((a,l)=>a+l.qty,0),ret=-lines.filter(l=>l.ret).reduce((a,l)=>a+l.rev,0);
-    const svc=lines.filter(l=>l.kind==="service"&&!l.ret).reduce((a,l)=>a+l.rev,0);
-    const disc=sales.reduce((a,s)=>a+num(s.discount)+(s.items||[]).reduce((b,i)=>b+num(i.disc),0),0),list=sales.reduce((a,s)=>a+(s.items||[]).reduce((b,i)=>b+num(i.qty)*num(i.price),0),0);
-    return{disc,discP:list?disc/list:0,rev,profit:rev-cst,margin:rev?(rev-cst)/rev:0,n:sales.length,avg:sales.length?sales.reduce((a,s)=>a+saleVal(s),0)/sales.length:0,ipc:sales.length?items/sales.length:0,ret,svc,cust:sales.length?sales.filter(s=>s.customerId).length/sales.length:0}};
-  const tbl=(title,groups,label)=>`<section class="card"><div class="card-h"><h2>${title}</h2></div><div class="tbl-wrap"><table><thead><tr><th></th><th class="n">Выручка</th><th class="n">Чеков</th><th class="n">Средний чек</th><th class="n">Товаров в чеке</th>${cost?'<th class="n">Маржа</th>':""}<th class="n">Услуги</th><th class="n">Скидки</th><th class="n">С телефоном</th><th class="n">Возвраты</th></tr></thead><tbody>
-    ${groups.map(([k,r])=>`<tr><td><b>${esc(label(k))}</b></td><td class="n">${money(r.rev)}</td><td class="n">${r.n}</td><td class="n">${money(r.avg)}</td><td class="n">${r.ipc.toFixed(1).replace(".",",")}</td>${cost?`<td class="n">${pct(r.margin)}</td>`:""}<td class="n">${money(r.svc)}</td><td class="n">${r.disc>0.5?money(r.disc)+`<span class="sub">${pct(r.discP,1)}</span>`:"—"}</td><td class="n">${pct(r.cust)}</td><td class="n">${r.ret>0.5?money(r.ret):"—"}</td></tr>`).join("")||'<tr><td colspan="10" class="empty">Нет данных</td></tr>'}</tbody></table></div></section>`;
-  if(!c.sales.length)return emptyPer();
-  const keys=(fn)=>[...new Set(c.sales.map(fn))];
-  const staff=keys(s=>s.by||"").map(k=>[k,row(c.L.filter(l=>(l.by||"")===k),c.sales.filter(s=>(s.by||"")===k))]).sort((a,b)=>b[1].rev-a[1].rev);
-  const pts=keys(s=>s.pointId||"").map(k=>[k,row(c.L.filter(l=>(l.point||"")===k),c.sales.filter(s=>(s.pointId||"")===k))]).sort((a,b)=>b[1].rev-a[1].rev);
-  const ch=keys(s=>s.channel||"store").map(k=>[k,row(c.L.filter(l=>l.channel===k),c.sales.filter(s=>(s.channel||"store")===k))]);
-  return tbl("Сотрудники",staff,k=>App.nameOf(k)||"—")+tbl("Точки",pts,k=>(App.byId("points",k)||{}).name||"Без точки")+tbl("Каналы продаж",ch,k=>({store:"Магазин",site:"Сайт",avito:"Авито"})[k]||k)+
-    `<p class="muted">«Товаров в чеке» и «Услуги» показывают, кто лучше допродаёт. «Скидки» — сколько скидок дал сотрудник и какую долю от цен по прайсу. «С телефоном» — доля чеков, где продавец записал телефон покупателя.</p>`+(App.anTeamExtra?App.anTeamExtra(f,t,u.anPoint):"");
+  const u=App.ui,[f,t]=range(u.anPer),[pf]=prevRange(f,t),current=kpi(f,t,u.anPoint),prior=kpi(pf,f,u.anPoint);
+  if(!current.L.length&&!prior.L.length)return emptyPer();
+  const metrics=[['profit','По прибыли'],['rev','По выручке'],['avg','По среднему чеку'],['n','По числу чеков'],['disc','По скидкам'],['ret','По возвратам']];
+  function group(period,key){
+    const m=new Map();
+    function get(x){
+      const id=key(x)||'';
+      if(!m.has(id))m.set(id,{n:0,items:0,rev:0,profit:0,gross:0,avg:null,ret:0,disc:0,list:0,svc:0,cust:0});
+      return m.get(id);
+    }
+    for(const l of period.L){
+      const a=get(l),cents=kopeks(l.rev);a.rev+=cents;
+      a.profit=l.known&&a.profit!=null?a.profit+cents-kopeks(l.cost):null;
+      if(l.ret)a.ret-=cents;else a.items+=l.qty;
+      if(l.kind==='service')a.svc+=cents;
+    }
+    for(const s of period.sales){
+      const a=get(s);a.n++;a.gross+=kopeks(saleVal(s));a.cust+=s.customerId?1:0;
+      a.disc+=kopeks(s.discount);
+      for(const i of s.items||[]){a.disc+=kopeks(i.disc);a.list+=kopeks(i.price)*num(i.qty)}
+      a.avg=Math.round(a.gross/a.n);
+    }
+    return m;
+  }
+  function table(title,field,key,label){
+    const now=group(current,key),before=group(prior,key),ids=[...new Set([...now.keys(),...before.keys()])];
+    const score=id=>now.get(id)?.[u.anRank]??-Infinity;
+    ids.sort((a,b)=>score(b)-score(a)||App.coll(label(a),label(b)));
+    return `<section class="card"><div class="card-h"><h2>${title}</h2></div><div class="tbl-wrap"><table class="antbl an-team"><thead><tr><th>${field}</th><th class="n">Выручка</th><th class="n">Валовая прибыль</th><th class="n">Маржа</th><th class="n">Чеков</th><th class="n">Средний чек</th><th class="n">Скидки</th><th class="n">Возвраты</th><th class="n">Услуги</th><th class="n">Шт. в чеке</th><th class="n">С клиентом</th></tr></thead><tbody>
+      ${ids.map(id=>{
+        const r=now.get(id)||{n:0,rev:0,profit:0,ret:0,disc:0,svc:0},prev=before.get(id);
+        const cell=k=>r[k]==null?'—':`${money(r[k]/100)}${prev?.[k]!=null?`<span class="sub">${dTag(r[k],prev[k])||'было '+money(prev[k]/100)}</span>`:''}`;
+        return `<tr><td><b>${esc(label(id))}</b></td><td class="n">${cell('rev')}</td><td class="n">${cell('profit')}</td>
+          <td class="n">${r.rev>0&&r.profit!=null?pct(r.profit/r.rev,1):'—'}</td><td class="n">${r.n}</td><td class="n">${cell('avg')}</td>
+          <td class="n">${r.disc?money(r.disc/100)+(r.list?`<span class="sub">${pct(r.disc/r.list,1)}</span>`:''):'—'}</td>
+          <td class="n">${r.ret?money(r.ret/100):'—'}</td><td class="n">${money(r.svc/100)}</td><td class="n">${r.n?(r.items/r.n).toFixed(1).replace('.',','):'—'}</td><td class="n">${r.n?pct(r.cust/r.n):'—'}</td></tr>`;
+      }).join('')}</tbody></table></div></section>`;
+  }
+  return `<div class="anbar">${App.sel('anRank',metrics,u.anRank,'data-filter-sel="anRank" aria-label="Рейтинг"')}<span class="muted">Сравнение: ${App.dt(pf)} – ${App.dt(shift(f,-1))}</span></div>
+    ${!current.known||!prior.known?'<p class="hint bad">Нет части себестоимости. Прибыль и динамика показаны только при полных данных.</p>':''}`+
+    table('Магазины','Точка',x=>x.pointId||x.point,k=>App.pointName(k))+
+    table('Рейтинг продавцов','Сотрудник',x=>x.by,k=>App.nameOf(k))+
+    table('Каналы продаж','Канал',x=>x.channel||'store',k=>({store:'Магазин',site:'Сайт',avito:'Авито'})[k]||k)+
+    `<p class="muted">Возвраты уменьшают выручку и прибыль в день возврата у продавца и точки исходного чека. Средний чек включает trade-in и скидки, без возвратов. Ремонты считаются отдельно.</p>`+
+    (App.reportReady(['shifts'])&&current.known?App.anTeamExtra?.(f,t,u.anPoint)||'':'');
 }
 
 /* --- склад --- */
+let movesCache;
+const movesKey=()=>[...dataRefs(),S.movements,S.warehouses,dayIndex(Date.now())];
+ACT.anTurnover=async(_,btn)=>{
+  if(!canAnalyze()||!inventoryReady()||btn.disabled)return;
+  const key=movesKey();btn.disabled=true;btn.textContent='Загружаем движения…';
+  try{
+    const moves=await App.turnoverMoves(range('90')[0]);
+    if(!canAnalyze()||!sameRefs(key,movesKey()))return App.toast('Данные изменились. Повторите расчёт');
+    movesCache={key,moves};App.render();
+  }catch(e){App.toast(e.message)}
+  finally{btn.disabled=false;btn.textContent='Загрузить движения'}
+};
+function turnover(rows,pt){
+  const [from,to]=range('90'),end=dayIndex(to);
+  const moves=sameRefs(movesCache?.key,movesKey())?movesCache.moves:S.movements;
+  if(moves===S.movements&&(!App.dataReady('movements')||moves.length>=1000&&App.ts(moves.at(-1).at)>=from))return null;
+  // Каждое движение меняет остаток на конец дня с даты операции.
+  // От сегодняшнего остатка отнимаем его вклад за предшествующие дни.
+  const days=new Map();
+  for(const m of moves){
+    const w=App.byId('warehouses',m.whId),n=end-dayIndex(m.at);
+    if(!w||w.active===false||App.isServiceWarehouse(w.id)||pt&&w.pointId!==pt||n<1||n>90)continue;
+    days.set(m.productId,(days.get(m.productId)||0)+num(m.qty)*(90-n));
+  }
+  let valueDays=0,cogs=0;
+  for(const r of rows){
+    const unitDays=r.physical*90-(days.get(r.p.id)||0);
+    if(unitDays<0||!r.known||unitDays&&!r.valued)return '—';
+    valueDays+=unitDays*kopeks(r.costU);cogs+=kopeks(r.cost);
+  }
+  return cogs>0?Math.round(valueDays/cogs)+' дн.':'—';
+}
+// Перемещение вместо покупки: источник без продаж за 90 дней и без заявок.
+function transfers(pt,needs){
+  if(!pt||!supplyReady()||!needs.length)return [];
+  const target=App.byId('points',pt),dest=App.byId('warehouses',target?.cashWh);
+  if(!target||target.active===false||dest?.pointId!==pt||!App.saleWh(dest.id))return [];
+  const active=new Set(App.points().map(p=>p.id));
+  const sources=App.retailWhs().filter(w=>active.has(w.pointId)&&w.pointId!==pt&&App.saleWh(w.id));
+  const busy=new Set(),[from,to]=range('90');
+  for(const l of linesIn(from,to,''))if(!l.ret)busy.add(l.point+':'+l.pid);
+  for(const o of [...S.preorders.filter(o=>o.status==='waiting'),...S.waitlist.filter(w=>['open','ready'].includes(w.status)),...S.lostdemand.filter(d=>App.ts(d.createdAt)>=from)])busy.add((o.pointId||'')+':'+o.productId);
+  const result=[];
+  for(const r of needs){
+    const p=r.p,b=App.stockBalance(p);
+    if(p.trackSerial||b.pooled||b.offline||!r.valued||busy.has(':'+p.id))continue;
+    let best;
+    for(const w of sources){
+      if(busy.has(w.pointId+':'+p.id)||!p.stock[w.id])continue;
+      const qty=Math.min(r.need,App.freeQty(p,w.id)-r.minimum);
+      if(qty>(best?.qty||0))best={p,qty,source:w.id,destination:dest.id};
+    }
+    if(best)result.push(best);
+  }
+  return result;
+}
+ACT.anMove=(id,btn)=>{
+  if(!canAnalyze()||!App.can('stock')||!supplyReady())return App.toast(incomplete);
+  psCache.k=null;
+  const row=transfers(App.ui.anPoint,buyRows()).find(x=>x.p.id===id);
+  if(!row||row.source!==btn.dataset.from||row.destination!==btn.dataset.to||row.qty!==Number(btn.dataset.qty)){
+    App.render();return App.toast('Остатки изменились. Проверьте рекомендации');
+  }
+  const {p,qty,source,destination}=row;
+  ACT.newDoc('transfer',{source,destination,productId:p.id,name:p.name,qty,cost:p.cost,newUnits:[],unitIds:[],foundCodes:[]});
+};
 function stock(){
-  const pt=App.ui.anPoint,rows=prodStats(90,pt),cost=App.can("cost"),dd=num(App.settings().deadDays||60);
+  const pt=App.ui.anPoint,rows=prodStats(90,pt),dd=num(App.settings().deadDays||60);
   const inSt=rows.filter(r=>r.stock>0),val=rows.reduce((a,r)=>a+r.physical*App.kopeks(r.costU),0)/100,retail=rows.reduce((a,r)=>a+r.physical*App.kopeks(r.p.price),0)/100;
-  const cogsDay=rows.reduce((a,r)=>a+r.cost,0)/90,turn=cogsDay>0?val/cogsDay:Infinity;
+  const turn=turnover(rows,pt),valued=rows.every(r=>!r.physical||r.valued);
   const dead=inSt.filter(r=>r.idle>=dd).sort((a,b)=>b.stock*b.costU-a.stock*a.costU),soon=buyRows(),over=inSt.filter(r=>r.rate>0&&r.cover>120);
-  const units=S.units.filter(u=>u.status==='in_stock'&&App.saleWh(u.whId)&&!App.localPos?.held(u.id)&&(!pt||App.byId('warehouses',u.whId)?.pointId===pt)),age=u=>Math.round((Date.now()-new Date(u.createdAt||Date.now()))/DAY);
-  const ub=[["до 15 дней",0,15],["15–30 дней",15,30],["30–60 дней",30,60],["60–90 дней",60,90],["больше 90 дней",90,1e9]].map(([l,a,b])=>{const us=units.filter(u=>age(u)>=a&&age(u)<b);return [l,us.reduce((s,u)=>s+num(u.cost),0),us.length+" шт"]});
+  const moves=transfers(pt,soon),frozen=dead.every(r=>r.valued)?money(dead.reduce((a,r)=>a+r.stock*kopeks(r.costU),0)/100):'—';
+  const units=S.units.filter(u=>u.status==='in_stock'&&App.saleWh(u.whId)&&!App.localPos?.held(u.id)&&(!pt||App.byId('warehouses',u.whId)?.pointId===pt)),age=u=>dayIndex(Date.now())-dayIndex(u.createdAt||Date.now());
+  const unitCosts=units.every(u=>u.costKnown!==false&&u.cost!=null);
+  const ub=[["до 15 дней",0,15],["15–29 дней",15,30],["30–59 дней",30,60],["60–89 дней",60,90],["90 дней и больше",90,Infinity]].map(([l,a,b])=>{
+    const us=units.filter(u=>age(u)>=a&&age(u)<b);
+    return unitCosts?[l,us.reduce((s,u)=>s+kopeks(u.cost),0)/100,us.length+' шт.']:[l,us.length];
+  });
   const list=(arr,fn)=>arr.length?`<div class="flist">${arr.slice(0,12).map(r=>`<button class="frow nofic" data-act="openProduct" data-id="${esc(r.p.id)}"><span class="cnm"><b>${esc(r.p.name)}</b><small>${fn(r)}</small></span><span class="csum">${r.stock} шт</span></button>`).join("")}</div>`:'<div class="empty sm">Нет</div>';
   return `<div class="tiles t4">
-      ${cost?`<div class="tile"><span>Товар на складе по закупке</span><b>${money(val)}</b><small>в рознице ${money(retail)}</small></div><div class="tile"><span>Заложенная наценка</span><b>${money(retail-val)}</b><small>если продать всё по текущим ценам</small></div>`:""}
-      <div class="tile"><span>Оборачиваемость</span><b>${isFinite(turn)?Math.round(turn)+" дн.":"—"}</b><small>за сколько дней продаётся весь склад</small></div>
-      <div class="tile"><span>Не продаётся ${dd}+ дней</span><b class="${dead.length?"badc":""}">${dead.length} поз.</b><small>${cost?"заморожено "+money(dead.reduce((a,r)=>a+r.stock*r.costU,0)):""}</small></div></div>
+      <div class="tile"><span>По закупке</span><b>${valued?money(val):'—'}</b><small>в рознице ${money(retail)}</small></div><div class="tile"><span>Заложенная наценка</span><b>${valued?money(App.moneyDiff(retail,val)):'—'}</b><small>${valued?'по текущим ценам':'нет части себестоимости'}</small></div>
+      <div class="tile"><span>Оборачиваемость</span>${turn==null?'<button class="btn sm" data-act="anTurnover">Загрузить движения</button>':`<b id="anTurn">${turn}</b>`}<small>по среднему остатку за 90 дней</small></div>
+      <div class="tile"><span>Заморожено</span><b id="anFrozen">${frozen}</b><small>${dead.length} поз. без продаж ${dd}+ дней</small></div></div>
+    <details class="muted"><summary>Как рассчитаны показатели</summary>Для оборачиваемости суммируем физические остатки на конец каждого дня в текущих закупочных ценах и делим на себестоимость продаж за вычетом возвратов. Сегодня берём текущий остаток. Заморожено: стоимость свободных товаров без продаж с последней продажи или создания карточки. Это оценка по товару, а не возраст конкретной партии.</details>
+    ${moves.length?`<section class="card"><div class="card-h"><h2>Переместить вместо закупки</h2></div><div class="flist">${moves.slice(0,12).map(m=>`<button class="frow nofic" data-act="anMove" data-id="${esc(m.p.id)}" data-from="${esc(m.source)}" data-to="${esc(m.destination)}" data-qty="${m.qty}"><span class="cnm"><b>${esc(m.p.name)}</b><small>${esc(App.byId('warehouses',m.source).name)} → ${esc(App.byId('warehouses',m.destination).name)}</small></span><span class="csum">${m.qty} шт.</span></button>`).join('')}</div><p class="muted">В точке отправления не было продаж за 90 дней. Нажмите на товар, чтобы проверить документ перед отправкой.</p></section>`:!pt&&App.points().length>1?'<p class="muted">Выберите точку, чтобы проверить, что можно переместить из других магазинов.</p>':''}
     <div class="fgrid">
       <section class="card"><div class="card-h"><h2>К закупке</h2>${supplyReady()?'<button class="btn sm" data-act="anBuy">Список к заказу</button>':''}</div>${supplyReady()?list(soon,r=>`Свободно ${r.stock} · в пути ${r.incoming} · заказать ${r.need} шт.`):'<p class="muted">Для расчёта нужны данные продаж, резервов и поставок.</p>'}</section>
-      <section class="card"><div class="card-h"><h2>Залежались</h2></div>${list(dead,r=>`без продаж ${r.idle} дн.${cost?" · заморожено "+money(r.stock*r.costU):""}`)}</section>
+      <section class="card"><div class="card-h"><h2>Проверить для уценки</h2></div>${list(dead,r=>`без продаж ${r.idle} дн.${r.valued?" · заморожено "+money(r.stock*kopeks(r.costU)/100):" · нет себестоимости"}`)}</section>
     </div>
     <div class="fgrid">
       <section class="card"><div class="card-h"><h2>Слишком большой запас</h2></div>${list(over,r=>`хватит на ${Math.round(r.cover)} дн. при спросе ${(r.rate*30).toFixed(1).replace(".",",")} в месяц`)}</section>
-      <section class="card"><div class="card-h"><h2>Возраст устройств на складе</h2><span class="muted">по IMEI / S/N</span></div>${hbars(ub,cost?money:v=>"")}</section>
+      <section class="card"><div class="card-h"><h2>Устройства в наличии</h2><span class="muted">с даты регистрации IMEI / S/N</span></div>${hbars(ub,unitCosts?money:v=>v+' шт.')}</section>
     </div>`;
 }
 function buyRows(){return prodStats(90,App.ui.anPoint).filter(r=>r.need>0).sort((a,b)=>a.cover-b.cover||b.need-a.need)}

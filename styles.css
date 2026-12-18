@@ -735,6 +735,17 @@ label.chip{cursor:pointer}
 .cfilt.an4{grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr))}
 @media (max-width:900px){.cfilt.an4{grid-template-columns:1fr 1fr}.cfilt.an4>input{grid-column:1/-1}}
 .antbl td{vertical-align:middle}.antbl .sub{display:block;font-size:12px;color:var(--muted)}
+.an .antbl{font-variant-numeric:tabular-nums}
+.an .cfilt.an-products{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,158px),1fr));gap:8px}
+.an .an-products>*{min-width:0;width:100%}
+.an-team .sub{margin-top:3px}
+.an .anbar{margin:0}
+.an details>summary{cursor:pointer;padding-block:8px}
+@media(max-width:600px){
+  .an .cfilt.an-products{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .an .an-products :is(input,#anCat){grid-column:1/-1}
+  .an .an-products select{min-height:44px}
+}
 .abc{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:6px;font-size:11px;font-weight:500;margin-right:4px;background:#EEF2F7;color:var(--muted)}
 .abc.A{background:var(--olive);color:#fff}.abc.B{background:var(--sage);color:#fff}.abc.C{background:#EEF2F7;color:var(--ink)}.abc.s{opacity:.75}
 .xyz{font-size:11px;font-weight:500;color:var(--muted);margin-left:2px}

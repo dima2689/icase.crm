@@ -2,6 +2,76 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def analytics(page):
+    page.wait_for_selector('[data-act=anTab]')
+    page.evaluate('''()=>{
+      const S=App.S;
+      S.staff=[{id:'a',fullName:'Алла'},{id:'b',fullName:'Борис'}];
+      S.points=[{id:'east',name:'Восток',cashWh:'wh'},{id:'west',name:'Запад',cashWh:'other'}];
+      S.warehouses=[{id:'wh',pointId:'east',name:'Первый'},{id:'other',pointId:'west',name:'Второй'}];
+      const p={...S.products[0],name:'Кабель',createdAt:'2025-01-01',cost:1,costKnown:true,stock:{wh:2,other:6},minQty:4};
+      S.products=[p,{...p,id:'case',name:'Чехол',cost:2,stock:{wh:1},minQty:0}];
+      S.preorders=[];S.waitlist=[];S.lostdemand=[];S.porders=[];S.repairs=[];
+      const cable={line:1,productId:p.id,qty:1,price:10,cost:1},cover={line:2,productId:'case',qty:1,price:10,cost:2,disc:5};
+      S.sales=[{id:'old',pointId:'west',by:'b',createdAt:'2026-02-08T00:15',total:10,items:[{...cable,line:3}]},
+        {id:'sale',pointId:'east',by:'a',createdAt:'2026-03-08T00:00',total:10.99,tradeIn:{amount:4},discount:.01,items:[cable,cover]},
+        ...[15,22,29].map(d=>({id:'s'+d,pointId:'east',by:'a',createdAt:'2026-03-'+d+'T00:00',total:10,items:[cable]})),
+        {id:'outside',pointId:'east',by:'a',createdAt:'2026-04-05T00:00',total:1000,items:[cable]}];
+      S.returns=[{id:'ret',saleId:'old',by:'a',createdAt:'2026-03-10T12:00',amount:9.99,items:[{...cable,line:3}]}];
+      Object.assign(App.ui,{anPer:'custom',anFrom:'2026-03-08',anTo:'2026-04-04',anPoint:'east',anTab:'prod'});
+      App.authorizeExport=async()=>true;App.download=(_,text)=>window.csv=text;
+      App.render();
+    }''')
+    assert '39,99' in page.inner_text('.antbl') and '35,99' in page.inner_text('.antbl')
+    page.fill('#anQ','чех')
+    assert 'Кабель' not in page.inner_text('.antbl') and 'Чехол' in page.inner_text('.antbl')
+    page.fill('#anQ','')
+    page.select_option('#anBasis','abcP')
+    page.select_option('#anAbc','A')
+    page.select_option('#anXyz','X')
+    assert page.locator('.antbl tbody tr').count()==1 and 'Кабель' in page.inner_text('.antbl')
+    page.evaluate('App.ACT.anExport()')
+    assert page.evaluate("csv.includes('4;39.99;35.99;90;A;A;X')&&!csv.includes('Чехол')"),page.evaluate('csv')
+    page.click('[data-act=anTab][data-id=team]')
+    page.select_option('#anPoint','')
+    page.select_option('#anRank','ret')
+    assert 'Борис' in page.locator('.an-team').nth(1).locator('tbody tr').first.inner_text()
+    assert page.evaluate('''()=>{
+      const [a,b]=document.querySelectorAll('.an-team')[0].tBodies[0].rows;
+      const st=App.periodStats(...App.anRange('custom'));
+      return a.cells[1].innerText.includes(App.money(-9.99))&&a.cells[2].innerText.includes(App.money(-8.99))&&
+        a.cells[4].innerText==='0'&&a.cells[5].innerText==='—'&&a.querySelector('.dlt')&&
+        b.cells[1].innerText.includes(App.money(44.99))&&b.cells[6].innerText.includes(App.money(5.01))&&st.rev===35&&st.profit===30;
+    }'''),page.locator('.an-team').first.inner_text()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    page.evaluate('''()=>{App.S.sales=App.S.sales.map(s=>s.id==='sale'?{...s,items:[{...s.items[0],costKnown:false}]}:s);App.render()}''')
+    assert 'себестоимости' in page.inner_text('.an')
+    page.evaluate('''()=>{
+      const S=App.S,at=n=>App.shiftCalendarDays(new Date(),-n).toISOString();
+      S.sales=[{id:'recent',pointId:'east',by:'a',createdAt:at(0),total:10,items:[{productId:'product',qty:1,price:10,cost:1}]}];
+      S.returns=[];S.products=S.products.map(p=>({...p,createdAt:at(120)}));
+      S.movements=[{productId:'product',whId:'wh',qty:2,at:at(9)},{productId:'case',whId:'wh',qty:1,at:at(89)}];
+      App.ui.anPoint='east';App.render();
+    }''')
+    page.click('[data-act=anTab][data-id=stock]')
+    assert page.inner_text('#anTurn')=='200 дн.' and page.inner_text('#anFrozen').startswith('2')
+    page.evaluate('''()=>{
+      const S=App.S,moves=S.movements;S.movements=Array(1000).fill(moves[0]);App.render();
+      App.turnoverMoves=async()=>moves;
+    }''')
+    page.click('[data-act=anTurnover]')
+    assert page.inner_text('#anTurn')=='200 дн.'
+    page.evaluate("App.S.preorders=[{productId:'product',status:'arrived'}]")
+    page.click('[data-act=anMove]')
+    assert not page.locator('#dFrom,[data-act=anMove]').count()
+    page.evaluate('App.S.preorders=[];App.render()')
+    page.click('[data-act=anMove]')
+    assert page.input_value('#dFrom')=='other' and page.input_value('#dTo')=='wh'
+    page.evaluate('''()=>{App.closeModal();App.S.products.stockIncomplete=true;App.render()}''')
+    assert page.is_visible('#view [role=alert]') and not page.locator('[data-act=anMove]').count()
+    assert page.evaluate("()=>{App.me.role='seller';return !App.VIEWS.analytics.render()}")
+
+
 def control(page):
     page.evaluate('''()=>{
       const S=App.S,at=h=>new Date(Date.now()-h*36e5).toISOString(),day=n=>App.shiftCalendarDays(new Date(),n).toLocaleDateString('sv');
@@ -208,6 +278,11 @@ if __name__=='__main__':
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for width,role,zone in [(320,'owner','Europe/Moscow'),(1440,'manager','America/New_York')]:
             errors=[]
+            page=setup(browser,width,role,errors,'/?ws=crm#analytics')
+            page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride',{'timezoneId':zone})
+            analytics(page)
+            assert not errors,errors
+            page.close()
             page=setup(browser,width,role,errors)
             page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride',{'timezoneId':zone})
             control(page)

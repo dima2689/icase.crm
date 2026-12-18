@@ -110,7 +110,7 @@ function applyCosts(col,rows,prices){
     for(const row of rows){
       const price=prices.get(row.id);if(!price)continue;
       row.cost=num(price.cost);
-      if(col==='units')row.costKnown=price.cost!=null;
+      row.costKnown=price.cost!=null;
       if(col==="products")row.lastCost=num(price.last_cost);
     }
     return;
@@ -151,7 +151,7 @@ const M={
   customers:r=>({id:r.id,name:r.name,phone:App.fmtPhone(r.phone),phone2:r.phone2?App.fmtPhone(r.phone2):"",email:r.email||"",birthday:r.birthday||"",source:r.source||"",
     discount:num(r.discount),tags:r.tags||[],blacklisted:r.blacklisted,blackReason:r.black_reason||"",note:r.note||"",mergedInto:r.merged_into,createdAt:r.created_at}),
   products:r=>({id:r.id,name:r.name,categoryId:r.category_id||"",brand:r.brand||"",condition:r.condition,sku:r.sku||"",barcode:r.barcode||"",serial:r.serial||"",
-    cost:num(r.cost),lastCost:num(r.last_cost),price:num(r.price),oldPrice:r.old_price==null?null:num(r.old_price),minQty:r.min_qty,warrantyMonths:r.warranty_months,batteryHealth:r.battery_health,diagnostics:r.diagnostics||"",
+    cost:num(r.cost),costKnown:r.cost!=null,lastCost:num(r.last_cost),price:num(r.price),oldPrice:r.old_price==null?null:num(r.old_price),minQty:r.min_qty,warrantyMonths:r.warranty_months,batteryHealth:r.battery_health,diagnostics:r.diagnostics||"",
     kit:r.kit||"",trackSerial:!!r.track_serial,attrs:r.attrs||{},catalogId:r.catalog_id||"",model:r.model||"",memory:r.memory||"",color:r.color||"",avitoPrice:r.avito_price==null?"":num(r.avito_price),ownership:r.ownership,onSite:r.on_site,onAvito:r.on_avito,archived:r.is_archived,note:r.description||"",approval:r.approval||"",approvalBy:r.approval_by||"",approvalAt:r.approval_at||"",approvalNote:r.approval_note||"",
     createdAt:r.created_at,stock:{}}),
   sales:r=>({id:r.id,num:r.num,pointId:r.point_id,whId:r.warehouse_id,shiftId:r.shift_id,customerId:r.customer_id,channel:r.channel,subtotal:num(r.subtotal),discount:num(r.discount),
@@ -331,9 +331,18 @@ const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
 App.dataReady=key=>lastGood.has(key)&&!failedLoads.has(key)&&!App.wsSkip?.(key);
 // Только для полных выборок через all(): на границе лимита полнота не гарантирована.
 App.reportReady=keys=>keys.every(key=>App.dataReady(key)&&S[key].length<readLimit);
+// Для оборачиваемости нужна вся история периода, а не последние 1000 движений.
+App.turnoverMoves=async from=>{
+  if(!App.can('reports')||!App.can('cost')||!App.can('allPoints'))throw Error('Нет доступа к аналитике');
+  const rows=await all('stock_movements','product_id,warehouse_id,qty,created_at',r=>
+    r.gte('created_at',from.toISOString()).order('created_at').order('id'));
+  if(rows.length>=readLimit)throw Error('За период слишком много движений для точного расчёта');
+  return rows.map(m=>({productId:m.product_id,whId:m.warehouse_id,qty:m.qty,at:m.created_at}));
+};
 const posSalesHistory=["sales","returns"];
 let posHistoryLoading=false;
 const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();
+App.costRevision=col=>costVersions.get(col);
 App.posHistoryPending=()=>posHistoryLoading||posSalesHistory.some(col=>!failedLoads.has(col)&&loadedVersions.get(col)!==historyVersions.get(col));
 App.posSalesReady=()=>!App.restoredPos&&!App.posHistoryPending()&&posSalesHistory.every(col=>!failedLoads.has(col));
 App.serviceCategoriesReady=()=>["partcats","partlinks"].every(col=>lastGood.has(col)&&!failedLoads.has(col));
