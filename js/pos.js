@@ -101,24 +101,28 @@ App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
 const posHistoryReady=()=>App.posSalesReady?.()!==false;
 const posHistoryNotice=()=>App.restoredPos?"История доступна после подключения":App.posHistoryPending?.()?"Загружаем историю продаж…":"История продаж недоступна. Повторите запрос.";
 /* проверки чека перед оплатой: цена, trade-in */
-function usableUnit(i,wh){
-  const u=App.byId("units",i.unitId);
-  return u&&u.productId===i.productId&&u.whId===wh&&u.status==="in_stock"&&!App.localPos?.held(u.id);
+function checkStock(){
+  const {issues}=App.posCart.cartStock();
+  if(!issues.size)return true;
+  const [k,message]=issues.entries().next().value;
+  const paid=$('#externalPaid')?.checked?posPayment(posTotals().totalCents).payments
+    .filter(p=>needsConfirmation([p])).reduce((a,p)=>a+posCents(p.amount),0):0;
+  if(!$("#scrim").hidden)App.closeModal();
+  ACT.posStep('cart');
+  const line=$(`.clist [data-act=tEdit][data-id="${k}"]`);
+  line?.focus({preventScroll:true});line?.scrollIntoView({block:'nearest'});
+  if(paid){
+    App.openModal(App.head('Сверьте безналичную оплату')+`<section id="posPaidConflict" role="alert">
+      <p>${esc(P.cart[k].name)}: ${esc(message)}</p>
+      <p>В кассе отмечена оплата <strong class="num">${posMoney(paid/100)}</strong>. Продажа не проведена.</p>
+      <p>Не принимайте деньги повторно. Проверьте операцию на терминале или в банке и согласуйте разницу с управляющим.</p>
+      <div class="acts"><button class="btn pri" data-act="close">Вернуться к чеку</button></div></section>`);
+    return false;
+  }
+  App.toast(P.cart[k].name+': '+message);
+  return false;
 }
 function posCheck(){
-  const wh=posWh(),required=new Map(),units=new Set();
-  for(const i of P.cart){
-    if(!i.productId)continue;
-    const p=App.byId("products",i.productId);
-    if(!p||p.archived||p.approval==="pending_create")return "Товар недоступен: "+i.name;
-    if(i.unitId||p.trackSerial){
-      if(!i.unitId||i.qty!==1||units.has(i.unitId)||!usableUnit(i,wh))return "Выберите доступный экземпляр: "+i.name;
-      units.add(i.unitId);
-    }
-    const qty=(required.get(p.id)||0)+i.qty;
-    if(qty>App.freeQty(p,wh))return "Недостаточно товара на складе: "+i.name;
-    required.set(p.id,qty);
-  }
   const z=P.cart.find(i=>!(num(i.price)>0));if(z)return App.can("price")?"Укажите цену «"+z.name+"» в чеке":"У «"+z.name+"» не указана цена — попросите управляющего поставить цену";
   if(P.phone&&!App.validPhone(P.phone))return "Укажите телефон покупателя из 10 цифр";
   const invalid=P.cart.find(i=>!Number.isInteger(i.qty)||i.qty<1||!App.isAmount(num(i.price))||!App.isAmount(num(i.disc))||posCents(i.disc)>posCents(i.price)*i.qty);
@@ -199,7 +203,7 @@ ACT.posResume=id=>{
   const st={...x.state};let lost=0;
   st.cart=st.cart.filter(i=>{
     const p=i.productId&&App.byId("products",i.productId);
-    if((i.unitId&&!usableUnit(i,posWh()))||(i.productId&&(!p||p.archived))){lost++;return false}
+    if((i.unitId&&App.posCart.unitIssue(i,posWh()))||(i.productId&&(!p||p.archived))){lost++;return false}
     return true;
   });
   if(!parkSave(rest))return false;
@@ -445,6 +449,7 @@ VIEWS.pos={
     return (App.localPos?.notice()||"")+App.till.render({
       point,sh,st,wh,nPos,t,clientPanel,trade,parkedCount,cartByPid,allCatalog,activeServices,stockUnits,
       ready:canOperatePos,totals:posTotals,pct:percentDiscount,warranty:posCatalogWarranty,drafts:parkedHtml,
+      checkStock,issues:wh?App.posCart.cartStock(wh).issues:new Map(),
       history:posHistoryReady(),notice:posHistoryNotice(),
       parkNotice:App.ui.posParkNotice?.scope===parkKey()?App.ui.posParkNotice.text:""
     });
@@ -740,7 +745,7 @@ ACT.posQty=v=>{
   if(i.productId&&!wh)return App.toast(POS_WAREHOUSE_ERROR);
   let q=num(i.qty)+ +d;if(q<1)return ACT.posDel(k);
   if(i.productId){
-    const max=App.freeQty(App.byId("products",i.productId),wh);
+    const max=App.posCart.cartStock(wh).limits.get(+k)||0;
     if(q>max){App.toast("На складе только "+max);if(max<1)return;q=max}
   }
   if(i.unitId&&q!==1)return App.toast("Добавьте другой экземпляр");
@@ -836,6 +841,7 @@ ACT.posPay=mode=>{
   if(!P.cart.length)return;
   const point=App.point(),wh=posWh(point);
   if(!wh)return App.toast(POS_WAREHOUSE_ERROR);
+  if(!checkStock())return;
   {const bad=posCheck();if(bad)return App.toast(bad)}
   const sh=App.openShift();if(!sh&&App.settings().requireShift)return App.toast("Сначала откройте смену");
   const t=posTotals();
@@ -983,6 +989,7 @@ ACT.posConfirm=async(_,btn)=>{
   if(form.receipt!==JSON.stringify(P)||customer!==(form.customerId&&App.phoneKey(P.phone).length===10?form.customerId:form.reviewedCustomer)){
     App.closeModal();return App.toast("Чек изменился. Проверьте позиции и покупателя");
   }
+  if(!checkStock())return;
   const t=posTotals(),bad=posCheck();
   if(bad){App.closeModal();return App.toast(bad)}
   if(t.totalCents!==Number(btn.dataset.total)){App.closeModal();return App.toast("Сумма чека изменилась. Откройте оплату заново")}

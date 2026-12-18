@@ -1517,19 +1517,23 @@ function qtyCell(q,p,inlineActions=true){
 ACT.stockBalance=id=>{
   const p=App.byId('products',id);if(!p||!App.inRetailCatalog(p))return App.toast('Товар недоступен');
   if(['products','units','points','warehouses','settings','preorders'].some(key=>App.dataReady?.(key)===false))return App.toast('Остатки и резервы не загружены');
-  const b=App.stockBalance(p),incoming=App.incomingStock().get(id),canOrder=App.incomingReady();
-  const stats=[['Всего',b.total],['Резерв',b.reserved],['Свободно',b.free]];
+  const wh=App.ui.view==='stock'?App.ui.stockWh||'':'';
+  if(wh&&!App.retailWhs().some(w=>w.id===wh))return App.toast('Выберите действующий склад');
+  if(S.products.stockIncomplete||App.reportReady?.(['products','units','preorders'])===false)return App.toast('Остатки загружены не полностью. Обновите данные');
+  const b=App.stockBalance(p,wh),incoming=App.incomingStock('',false,wh).get(id),canOrder=App.incomingReady();
+  const stats=[['Всего',b.total],['Резерв',b.reserved+b.poolLimit],['Свободно',b.free]];
   if(canOrder)stats.push(['В пути',incoming?.qty||0]);
-  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>['in_stock','reserved'].includes(u.status)&&App.canViewUnit?.(u)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
-  const whs=App.retailWhs().filter(w=>!App.reserveWh(w.id)||num(p.stock?.[w.id]));
+  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>(!wh||u.whId===wh)&&['in_stock','reserved'].includes(u.status)&&App.canViewUnit?.(u)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
+  const whs=App.retailWhs().filter(w=>w.id!==wh&&(!App.reserveWh(w.id)||num(p.stock?.[w.id])));
   App.openModal(App.head('Остатки и резервы')+`<section class="stock-detail">
     <strong>${esc(p.name)}</strong>
+    <small class="stock-scope">${wh?esc(App.whName(wh)):'Все склады'}</small>
     <dl>${stats.map(([label,n])=>`<div><dt>${label}</dt><dd>${n}</dd></div>`).join('')}</dl>
     ${!canOrder&&App.can('stock')?'<p class="muted">Данные о поставках недоступны.</p>':''}
     ${b.offline?`<p>В чеках без синхронизации: ${b.offline} шт.</p>`:''}
-    ${b.unmatched||b.free+b.reserved+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
-    ${b.pooled?`<p>Предзаказы без привязки к складу: ${b.pooled} шт. Учтены один раз по всем точкам.</p>`:''}
-    <h3>По складам</h3>${whs.map(w=>{const row=App.stockBalance(p,w.id);return `<div class="balance-line"><span>${esc(w.name)}<small>Всего ${row.total}${row.reserved?' · резерв '+row.reserved:''}</small></span><b>${row.free} своб.</b></div>`}).join('')}
+    ${b.unmatched||b.free+b.reserved+b.poolLimit+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
+    ${b.pooled?`<p>Предзаказы без привязки к складу: ${b.pooled} шт. ${wh?'Ограничивают продажу здесь на '+b.poolLimit+' шт.':'Учтены один раз по всей сети. Свободные остатки точек не суммируются.'}</p>`:''}
+    ${whs.length?`<h3>${wh?'Другие склады':'По складам'}</h3>`:''}${whs.map(w=>{const row=App.stockBalance(p,w.id);return `<div class="balance-line"><span>${esc(w.name)}<small>Всего ${row.total}${row.reserved?' · резерв '+row.reserved:''}${row.poolLimit?' · предзаказы сети '+row.poolLimit:''}${row.offline?' · без синхронизации '+row.offline:''}${row.unmatched?' · без номера '+row.unmatched:''}</small></span><b>${row.free} своб.</b></div>`}).join('')}
     ${incoming?.transfers.length?`<h3>Между магазинами</h3>${incoming.transfers.map(({src,dst,qty})=>`<div class="balance-line"><span>${esc(App.whName(src))} → ${esc(App.whName(dst))}</span><b>${qty} шт.</b></div>`).join('')}
       <button type="button" class="btn sm" data-act="stockShipments" data-id="${esc(id)}">Найти перемещения по товару</button>`:''}
     ${incoming?.orders.length?`<h3>От поставщиков</h3>${incoming.orders.map(({order:o,qty})=>`<button type="button" class="balance-line" data-act="poOpen" data-id="${esc(o.id)}"><span>${esc(o.num)} · ${esc(App.whName(o.whId))}<small>${o.expectedDate?App.dt(o.expectedDate):'Срок не указан'}</small></span><b>${qty} шт. ›</b></button>`).join('')}`:''}

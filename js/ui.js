@@ -669,14 +669,25 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
   const free=inputId==='posQ'||inputId==='shQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
   const quantity=(p,id)=>free?App.freeQty(p,id):id?App.qtyIn(p,id):App.retailQty(p);
   const accept=partsOnly?p=>App.servicePart(p,warehouseId())&&(!filterProduct||filterProduct(p)):filterProduct||App.retailProduct;
+  const pos=inputId==='posQ'&&!lookup;
+  const posUnits=raw=>{
+    const code=raw.trim().toLowerCase();
+    return code?S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(v=>v&&String(v).toLowerCase()===code)):[];
+  };
+  const ambiguous='Код совпадает у нескольких устройств. Уточните IMEI или серийный номер.';
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
   let lastList=[],openedAt=0;
   const paint=(list,details,warehouse)=>{
     const wasHidden=box.hidden;
     lastList=list;
-    box.innerHTML=list.length?list.map(p=>{const {here,other,category}=details(p);
-      const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${warehouse?"в наличии: ":"всего: "}${here} шт${other?" · есть: "+esc(other):""}</small></span><b>${money(showCost?p.cost:p.price)}</b>`;
-      const cls=here<=0&&!p.serviceKind?"zero":"";
+    box.innerHTML=list.length?list.map(p=>{const {here,other,category,unit}=details(p);
+      const cart=pos?(App.pos?.cart||[]).filter(i=>i.productId===p.id):[];
+      const added=cart.reduce((a,i)=>a+num(i.qty),0),left=Math.max(0,here-added);
+      const reason=unit?(cart.some(i=>i.unitId===unit.id)?'Уже в чеке':App.posCart?.unitIssue({productId:p.id,unitId:unit.id},warehouse)):'';
+      const availability=reason|| (added?`в чеке: ${added} шт. · можно добавить: ${left} шт`:(warehouse?'в наличии: ':'всего: ')+here+' шт'+(other?' · есть: '+esc(other):''));
+      const price=unit&&App.unitPrice?App.unitPrice(unit,p):showCost?p.cost:p.price;
+      const result=`<span>${esc(p.name)}<small> · ${esc(category)}${p.serial?" · "+esc(p.serial):""} · ${availability}</small></span><b>${money(price)}</b>`;
+      const cls=(reason||left<=0)&&!p.serviceKind?"zero":"";
       return onPick?`<button type="button" data-pick="${esc(p.id)}" class="${cls}">${result}</button>`:`<div class="pick-result ${cls}">${result}</div>`}).join(""):'<div class="empty">Не найдено'+(inStock?" в наличии":"")+'</div>';
     box.hidden=false;
     if(wasHidden)openedAt=Date.now()};
@@ -718,6 +729,14 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
       return;
     }
     const whv=typeof wh==="function"?wh():wh;
+    if(pos){
+      const units=posUnits(s);
+      if(units.length>1){box.innerHTML=`<div class="empty" role="status">${ambiguous}</div>`;box.hidden=false;return}
+      if(units.length){
+        const unit=units[0],p=App.byId('products',unit.productId);
+        return paint(p&&accept(p)?[p]:[],x=>({here:quantity(x,whv),category:App.catName(x),unit:p.trackSerial?unit:null}),whv);
+      }
+    }
     const hereOf=p=>quantity(p,whv);
     const list=App.pickerMatches(s,whv,inStock,accept,free);
     paint(list,p=>({here:hereOf(p),other:inputId!=='shQ'&&!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
@@ -736,12 +755,23 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
   box.addEventListener("pointerdown",()=>{box._picking=true;setTimeout(()=>{box._picking=false},400)});
   box.addEventListener("mousedown",e=>{if(e.target.closest("[data-pick],button"))e.preventDefault()});
   if(!onPick)return;
-  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const u=App.findUnit?App.findUnit(q.value):null;const exact=App.findByCode(q.value,accept);
+  q.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();
+    if(pos){
+      const units=posUnits(q.value);
+      if(units.length>1)return App.toast(ambiguous);
+      if(units.length){
+        const u=units[0],p=App.byId('products',u.productId);
+        if(!p||!accept(p))return App.toast('Экземпляр недоступен');
+        q.value='';box.hidden=true;return onPick(p,u);
+      }
+    }
+    const u=App.findUnit?App.findUnit(q.value):null;const exact=App.findByCode(q.value,accept);
     const matches=exact?[exact]:App.searchProducts(q.value,{wh:warehouseId(),inStock,limit:2,accept});
     const p=matches.length===1?matches[0]:null;
     if(p){q.value="";box.hidden=true;onPick(p,u||null)}else App.toast("Код не найден: уточните поиск")}});
   box.addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(!b)return;e.preventDefault();e.stopPropagation();
     const raw=q.value.trim();
+    if(pos&&posUnits(raw).length>1)return App.toast(ambiguous);
     const u=raw&&App.findUnit?App.findUnit(raw):null;
     const p=App.byId("products",b.dataset.pick)||lastList.find(x=>String(x.id)===b.dataset.pick);
     q.value="";box.hidden=true;if(p&&(!accept||accept(p)))onPick(p,u&&u.productId===p.id?u:null);q.focus()});

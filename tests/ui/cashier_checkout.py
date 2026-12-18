@@ -251,6 +251,64 @@ def warehouse_checkout(page):
     assert call["args"]["p"]["p_payments"] == [{"method": "card", "amount": 990}]
 
 
+def stock_conflict(page):
+    page.evaluate('''()=>{
+      App.S.shifts.push({id:'shift',pointId:'point',status:'open'});
+      App.S.products[0].price=990.25;
+      App.testSales=[];App.api={rpc:async name=>App.testSales.push(name)};
+      App.render();
+    }''')
+    query=page.locator('#posQ')
+    for n in (1,2,3):
+        query.fill('123456')
+        query.press('Enter')
+        expect(page.locator('.cline small').first).to_contain_text(f'{n} ×')
+    query.fill('123456')
+    expect(page.locator('#posPick')).to_contain_text('в чеке: 3 шт. · можно добавить: 3 шт')
+    query.fill('')
+    page.keyboard.press('F8')
+    page.fill('#payGot','3000')
+    # Replacement of the entire products array, not just a property mutation.
+    page.evaluate('''()=>{App.S.products=App.S.products.map(p=>p.id==='cover'?{...p,stock:{wh:3}}:p);
+      App.S.preorders=[{productId:'cover',status:'arrived'}]}''')
+    page.click('#payOk')
+    expect(page.locator('#posPayment')).to_have_count(0)
+    expect(page.locator('.cline .t-issue')).to_contain_text('В чеке 3 шт., свободно 2 шт. В резерве: 1 шт.')
+    expect(page.locator('#tPay')).to_contain_text('Проверить чек')
+    expect(page.locator('[data-act=tQuick]')).to_have_count(0)
+    for key in ('F8','F9'):
+        page.keyboard.press(key)
+        expect(page.get_by_role('dialog')).to_be_hidden()
+    page.click('#tPay')
+    expect(page.locator('.cline')).to_be_focused()
+    page.click('.cline')
+    expect(page.locator('#tApply')).to_be_disabled()
+    page.click('#tFitQty')
+    expect(page.locator('#tQty')).to_have_value('2')
+    assert page.evaluate('App.pos.cart[0].qty')==3
+    page.evaluate('App.S.products=App.S.products.map(p=>({...p,stock:{wh:2}}))')
+    page.click('#tApply')
+    expect(page.locator('#tFitQty')).to_have_text('Оставить 1 шт.')
+    page.click('#tFitQty')
+    page.click('#tApply')
+    expect(page.locator('#posTotal')).to_have_text(re.compile(r'990,25\s*₽'))
+    expect(page.locator('.t-issue')).to_have_count(0)
+    page.click('#tPay')
+    expect(page.locator('.t-payment')).to_be_visible()
+    page.click('[data-act=tTender][data-id=noncash]')
+    page.check('#externalPaid')
+    page.evaluate('App.S.products=[]')
+    page.click('#payOk')
+    expect(page.locator('#posPaidConflict')).to_contain_text('Не принимайте деньги повторно')
+    expect(page.locator('#posPaidConflict .num')).to_have_text(re.compile(r'990,25\s*₽'))
+    page.click('#posPaidConflict button')
+    page.click('.cline')
+    expect(page.locator('#tApply')).to_be_disabled()
+    page.click('#tRemove')
+    expect(page.locator('.cline')).to_have_count(0)
+    assert page.evaluate('App.testSales')==[]
+
+
 def serial_price_checkout(page):
     page.evaluate("""() => {
         App.S.products.push({id:"device", categoryId:"cables", name:"Тестовый смартфон",
@@ -263,9 +321,26 @@ def serial_price_checkout(page):
     expect(row.locator("b")).to_have_text(re.compile(r"2\s500\s*₽"))
     query = page.locator("#posQ")
     query.fill("123456789012347")
+    expect(page.locator('#posPick b')).to_have_text(re.compile(r'2\s500\s*₽'))
     query.press("Enter")
     expect(page.locator("#posTotal")).to_have_text(re.compile(r"2\s500\s*₽"))
     assert page.evaluate("App.pos.cart[0].unitId") == "device-unit"
+    page.evaluate('''()=>{const u=App.S.units[0];u.imei2='222222222222222';u.serialNo='TESTSN';
+      App.S.units.push({...u,id:'second',imei:'111111111111111',imei2:null});App.S.products.at(-1).stock.wh=2}''')
+    query.fill('222222222222222')
+    expect(page.locator('#posPick')).to_contain_text('Уже в чеке')
+    query.press('Enter')
+    query.fill('testsn')
+    expect(page.locator('#posPick')).to_contain_text('нескольких устройств')
+    query.press('Enter')
+    assert page.evaluate('App.pos.cart.length')==1
+    for status,label in [('reserved','В резерве'),('sold','Продан'),('in_transit','В пути')]:
+        page.evaluate('s=>{App.S.units[0].status=s;App.render()}',status)
+        expect(page.locator('.t-issue')).to_have_text(label)
+        page.click('.cline')
+        expect(page.locator('#tProblem')).to_contain_text(label)
+        expect(page.locator('#tApply')).to_be_disabled()
+        page.keyboard.press('Escape')
 
 
 def debt_checkout(page):
@@ -612,6 +687,12 @@ def main():
             ctx.route("**/*",fixture)
             page=ctx.new_page()
             page.goto(ORIGIN+"/#pos")
+            page.set_default_timeout(5000)
+            conflicts=[]
+            page.on('pageerror',lambda error: conflicts.append(str(error)))
+            stock_conflict(page)
+            assert not conflicts,conflicts
+            page.reload()
             warehouse_checkout(page)
             ctx.close()
             print(f"{width}px warehouse guard: OK",flush=True)

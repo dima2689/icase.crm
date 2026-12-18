@@ -248,15 +248,16 @@ App.stockBalance=(p,wh='',beforeLocal=false)=>{
   const pooled=!p||p.trackSerial?0:S.preorders.retailHolds?S.preorders.retailHolds.get(p.id)||0:
     App.grpOf(S.preorders,'productId',p.id).filter(o=>o.status==='arrived').length;
   if(!wh){reserved+=pooled;free=Math.max(0,free-pooled)}
-  else if(pooled&&free)free=Math.min(free,App.stockBalance(p,'',beforeLocal).free);
-  return {total,reserved,offline,free,unmatched,pooled};
+  const beforePool=free;
+  if(wh&&pooled&&free)free=Math.min(free,App.stockBalance(p,'',beforeLocal).free);
+  return {total,reserved,offline,free,unmatched,pooled,poolLimit:beforePool-free};
 };
 App.freeQty=(p,wh)=>p?App.stockBalance(p,wh).free:0;
 App.isLow = p=>App.retailProduct(p)&&num(p.minQty)>0&&App.freeQty(p)<=num(p.minQty);
 App.whereElse = (p,except)=>App.retailWhs().filter(w=>w.id!==except&&App.freeQty(p,w.id)>0).map(w=>w.name+": "+App.freeQty(p,w.id)).join(", ");
 // Group once per report, not once per product. Drafts are not shipments.
 App.incomingReady=()=>App.can('stock')&&!App.wsSkip?.('porders')&&App.reportReady(['porders']);
-App.incomingStock=(point='',drafts=false)=>{
+App.incomingStock=(point='',drafts=false,wh='')=>{
   const result=new Map();
   if(!App.incomingReady())return result;
   function add(id,qty,source,line){
@@ -266,6 +267,7 @@ App.incomingStock=(point='',drafts=false)=>{
   }
   for(const o of S.porders){
     if(drafts?o.status!=='draft':!['sent','partial'].includes(o.status))continue;
+    if(wh&&o.whId!==wh)continue;
     const w=App.byId('warehouses',o.whId);
     if(o.whId&&(!w||!App.saleWh(o.whId))||point&&w?.pointId!==point)continue;
     for(const l of o.lines||[]){
@@ -274,7 +276,7 @@ App.incomingStock=(point='',drafts=false)=>{
   }
   // shipment_supply already subtracts received quantities, grouped by route.
   if(!drafts)for(const s of S.porders.shipments||[]){
-    if(!s.dispatched||point&&App.byId('warehouses',s.dst)?.pointId!==point)continue;
+    if(!s.dispatched||wh&&s.dst!==wh||point&&App.byId('warehouses',s.dst)?.pointId!==point)continue;
     add(s.product_id,num(s.qty),'transfers',{src:s.src,dst:s.dst});
   }
   return result;

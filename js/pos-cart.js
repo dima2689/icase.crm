@@ -21,6 +21,45 @@ function canAdd(){
   App.toast("Данные кассы ещё не готовы. Дождитесь загрузки или повторите запрос.");
   return false;
 }
+function unitIssue(i,wh){
+  const u=App.byId('units',i.unitId);
+  if(!u||u.productId!==i.productId)return 'Экземпляр недоступен';
+  if(App.localPos?.held(u.id))return 'Уже выдан по чеку без синхронизации';
+  if(u.status!=='in_stock')return App.UNIT_ST?.[u.status]?.[0]||'Экземпляр недоступен';
+  return u.whId===wh?'':'На другом складе';
+}
+// Re-read current objects on every check, including a save from an open editor.
+function cartStock(wh=posWh()){
+  const issues=new Map(),groups=new Map(),units=new Set(),limits=new Map();
+  P.cart.forEach((i,k)=>{
+    if(!i.productId)return;
+    const p=App.byId('products',i.productId);
+    let reason='';
+    if(!wh)reason=POS_WAREHOUSE_ERROR;
+    else if(!App.retailProduct(p)||p.approval==='pending_create')reason='Товар недоступен';
+    else if(i.unitId||p.trackSerial){
+      if(!p.trackSerial||!i.unitId||i.qty!==1)reason='Выберите экземпляр заново';
+      else if(units.has(i.unitId))reason='Экземпляр повторяется в чеке';
+      else reason=unitIssue(i,wh);
+      if(!reason)units.add(i.unitId);
+    }
+    if(reason){issues.set(k,reason);return}
+    if(!groups.has(p))groups.set(p,{qty:0,lines:[]});
+    const g=groups.get(p);g.qty+=num(i.qty);g.lines.push(k);
+  });
+  for(const [p,g] of groups){
+    const b=App.stockBalance(p,wh);
+    for(const k of g.lines){
+      const available=Math.max(0,b.free-g.qty+num(P.cart[k].qty));
+      limits.set(k,available);
+      if(g.qty>b.free){
+        const reason=b.unmatched?'Сверьте серийные номера':b.offline?'Есть чеки без синхронизации':b.reserved+b.poolLimit?`В резерве: ${b.reserved+b.poolLimit} шт.`:'';
+        issues.set(k,`В чеке ${g.qty} шт., свободно ${b.free} шт.`+(reason?' '+reason:''));
+      }
+    }
+  }
+  return {issues,limits};
+}
 function posAdd(pid,unit){
   if(!canAdd())return;
   const p=App.byId("products",pid),wh=posWh();if(!p||p.archived)return;
@@ -48,11 +87,11 @@ function posAdd(pid,unit){
     if(App.posOperationsReady?.()!==false&&App.openPosStockHelper)return App.openPosStockHelper(p,wh);
     return App.toast("Нет на складе кассы");
   }
-  const ex=P.cart.find(i=>i.productId===pid);
-  if(ex){if(ex.qty>=have){App.toast("На складе только "+have);return}ex.qty++}
+  const same=P.cart.filter(i=>i.productId===pid),ex=same[0];
+  if(ex){if(same.reduce((a,i)=>a+num(i.qty),0)>=have){App.toast("Уже в чеке всё свободное количество: "+have+" шт.");return}ex.qty++}
   else P.cart.push({line:App.uid("ln"),productId:pid,name:p.name,qty:1,price:num(p.price),cost:num(p.cost),disc:0,serial:p.serial||"",warranty:posCatalogWarranty(p)});
   App.schedule();
 }
 
-App.posCart={posAdd,posCatalogWarranty,posCents,posMoney,percentDiscount,posTotals,POS_WAREHOUSE_ERROR};
+App.posCart={posAdd,posCatalogWarranty,posCents,posMoney,percentDiscount,posTotals,POS_WAREHOUSE_ERROR,cartStock,unitIssue};
 })();
