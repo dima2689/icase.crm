@@ -156,6 +156,57 @@ def check(browser, width, role):
     print(width,role,'OK')
 
 
+def idle_stock(browser,width,role):
+    errors=[]
+    page=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
+    page.wait_for_selector('.stock-balance-btn')
+    page.evaluate(SEED)
+    page.evaluate('''()=>{
+      const {S}=App,[p,phone]=S.products;
+      const ago=n=>{const d=App.shiftCalendarDays(new Date(),-n);d.setHours(23,59,59);return d.toISOString()};
+      S.settings[0].deadDays=45;
+      Object.assign(p,{cost:1250.55,costKnown:true,createdAt:ago(45)});
+      phone.createdAt=ago(90);S.units=S.units.map(u=>({...u,status:'reserved'}));
+      S.products=[p,phone,{...p,id:'recent',createdAt:ago(44)},
+        {...p,id:'heldOnly',stock:{wh:1}},{...p,id:'undated',createdAt:null}];
+      S.preorders=[...S.preorders,{productId:'heldOnly',status:'arrived',pointId:App.point().id}];
+      S.sales=[];App.render();
+    }''')
+    page.select_option('#stockAvailability','dead')
+    ids=lambda:page.locator('.stock-balance-btn').evaluate_all('els=>els.map(el=>el.dataset.id)')
+    assert ids()==['product'],page.inner_text('#stockBody')
+    summary=page.inner_text('.stock-summary-line').replace('\xa0',' ')
+    assert '45+' in summary and 'Свободно: 3 шт.' in summary,summary
+    if role=='owner':
+        assert '3751,65' in summary.replace(' ',''),summary
+    else:
+        assert 'Заморожено' not in summary
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    page.evaluate('''()=>{
+      App.S.sales=[{id:'s',createdAt:new Date().toISOString(),pointId:'second',whId:'other',items:[{productId:'product',qty:1}]}];App.render();
+    }''')
+    assert not ids()
+    wh='[data-stock-quick=wh]'
+    page.select_option(wh,'wh')
+    assert ids()==['product']
+    page.select_option(wh,'other')
+    assert not ids()
+    page.select_option(wh,'wh')
+    page.evaluate('App.S.products[0].costKnown=false;App.render()')
+    if role=='owner':assert 'Заморожено: —' in page.inner_text('.stock-summary-line')
+    page.evaluate('''()=>{
+      App.ui.tagPick.add('product');const ready=App.dataReady;
+      App.dataReady=k=>k!=='sales'&&ready(k);App.render();
+    }''')
+    assert 'нужны полные данные' in page.inner_text('#stockBody') and not ids()
+    assert page.evaluate('!App.ui.tagPick.size && !App.ui.stockFilteredIds.length')
+    page.select_option('#stockAvailability','all')
+    assert 'product' in ids()
+    assert not errors,errors
+    page.close()
+    print(width,role,'idle stock OK')
+
+
 def opening_stock(browser,width):
     errors=[]
     page=setup(browser,width,'owner',errors)
@@ -211,4 +262,5 @@ if __name__=='__main__':
             opening_stock(browser,width)
             for role in ('owner','seller'):
                 check(browser,width,role)
+                if width in (320,1440):idle_stock(browser,width,role)
         browser.close()

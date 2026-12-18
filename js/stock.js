@@ -75,25 +75,35 @@ const isNarrow=()=>window.matchMedia&&matchMedia("(max-width:960px)").matches;
 const SF0=()=>({cat:"",view:"products",brands:[],avail:"all",conds:[],mems:[],colors:[],track:"",chan:"",pmin:"",pmax:"",arch:false,sort:"name",group:"none",open:{},ub:{batt:"",repair:"",box:false,never:false,icloud:false}});
 App.ui.sf=(()=>{try{const o=Object.assign(SF0(),JSON.parse(localStorage.getItem(SF_KEY)||"{}"));o.ub=Object.assign(SF0().ub,o.ub);return o}catch(e){return SF0()}})();
 const sfSave=()=>{try{localStorage.setItem(SF_KEY,JSON.stringify(App.ui.sf))}catch(e){}};
-let salesRef,lastSales;
-function lastSale(p){
-  if(salesRef!==S.sales){
-    salesRef=S.sales;lastSales=new Map();
-    for(const sale of salesRef)for(const i of sale.items||[])
-      if(i.productId&&sale.createdAt>(lastSales.get(i.productId)||''))lastSales.set(i.productId,sale.createdAt);
+const idleReady=()=>!S.products.stockIncomplete&&App.reportReady(['sales','products','units','preorders','points','warehouses','settings']);
+let salesRef,salesPoint,lastSales;
+// Спрос считаем по точке продажи, свободный остаток — по выбранному складу.
+function idleFilter(wh,qty){
+  const point=App.byId('warehouses',wh)?.pointId||'',today=App.dayIndex(Date.now());
+  const limit=num(App.settings().deadDays||60);
+  if(salesRef!==S.sales||salesPoint!==point){
+    salesRef=S.sales;salesPoint=point;lastSales=new Map();
+    for(const sale of salesRef){
+      if(point&&sale.pointId!==point)continue;
+      const day=App.dayIndex(sale.createdAt);
+      for(const i of sale.items||[])
+        if(i.productId&&day>(lastSales.get(i.productId)??-Infinity))lastSales.set(i.productId,day);
+    }
   }
-  return lastSales.get(p.id)||p.createdAt;
+  const days=lastSales,cutoff=today-limit;
+  return p=>(days.get(p.id)??(p.createdAt?App.dayIndex(p.createdAt):NaN))<=cutoff&&App.retailProduct(p)&&qty(p)>0;
 }
-App.isDead = p=>App.retailProduct(p)&&App.retailQty(p)>0&&App.days(lastSale(p))>=num(App.settings().deadDays||60);
+App.isDead=(p,wh='')=>idleReady()&&idleFilter(wh,x=>App.freeQty(x,wh))(p);
 const brandOf=p=>(p.brand||"").trim()||"Без бренда";
 const AVAIL=[["all","Все"],["in","В наличии"],["out","Нет в наличии"],["low","Ниже минимума"],["dead","Залежались"]];
 const SORTS=[["name","По названию"],["new","Сначала новые"],["qty","По остатку"],["price_asc","Цена ↑"],["price_desc","Цена ↓"],["markup","По наценке"]];
 const GROUPS=[["cat","По категориям"],["brand","По брендам"],["model","По моделям"],["none","Без группировки"]];
 
 /* базовый список: всё, кроме фасетов (для подсчётов в фильтрах) */
-function stockBase(skip){
+function stockBase(skip,qty=p=>App.freeQty(p,App.ui.stockWh)){
   const u=App.ui,f=u.sf,q=u.stockQ.trim().toLowerCase(),words=q?q.split(/\s+/):[];
-  const qty=p=>App.freeQty(p,u.stockWh);
+  if(f.avail==='dead'&&!idleReady())return [];
+  const idle=f.avail==='dead'&&idleFilter(u.stockWh,qty);
   return S.products.filter(p=>App.inRetailCatalog(p,u.stockWh)&&(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
     &&(skip==="cat"||App.inCat(p,f.cat==="__none"?"":f.cat)&&(f.cat!=="__none"||!p.categoryId))
     &&(skip==="brand"||!f.brands.length||f.brands.includes(brandOf(p)))
@@ -104,7 +114,7 @@ function stockBase(skip){
     &&(!f.track||(f.track==="ser")===!!p.trackSerial)
     &&(!f.chan||(f.chan==="site"?p.onSite:f.chan==="avito"?p.onAvito:!p.onSite&&!p.onAvito))
     &&(f.pmin===""||num(p.price)>=num(f.pmin))&&(f.pmax===""||num(p.price)<=num(f.pmax))
-    &&(f.avail==="all"||f.avail==="in"&&qty(p)>0||f.avail==="out"&&qty(p)<=0||f.avail==="low"&&App.isLow(p)||f.avail==="dead"&&App.isDead(p))
+    &&(f.avail==="all"||f.avail==="in"&&qty(p)>0||f.avail==="out"&&qty(p)<=0||f.avail==="low"&&App.isLow(p)||idle&&idle(p))
     &&words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,p.model,p.memory,p.color,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(w)));
 }
 const ubOn=f=>{const b=f.ub||{};return !!(b.batt!==""&&b.batt!=null||b.repair||b.box||b.never||b.icloud)};
@@ -375,6 +385,10 @@ function stockKpiCards(list,totQty,totPrice,totCost,qtyFn){
 }
 
 function stockProductsBody(mob){
+  if(App.ui.sf.avail==='dead'&&!idleReady()){
+    setStockSelection([],[]);
+    return {count:0,html:'<div class="empty">Для фильтра «Залежались» нужны полные данные о продажах, остатках и резервах. Обновите данные.</div>'};
+  }
   if(['products','units','points','warehouses','settings','preorders'].some(key=>App.dataReady?.(key)===false))
     return {count:0,html:'<div class="empty">Не удалось загрузить остатки и резервы. Повторите запрос.</div>'};
   ensureMarketLoaded(false);
@@ -382,7 +396,7 @@ function stockProductsBody(mob){
   const balances=new Map();
   const balance=p=>{if(!balances.has(p))balances.set(p,App.stockBalance(p,u.stockWh));return balances.get(p)};
   const qty=p=>balance(p).free;
-  const list=stockBase("");
+  const list=stockBase("",qty);
   const col=App.coll,cmp={
     name:(a,b)=>col(a.name,b.name),
     new:(a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")),
@@ -462,8 +476,17 @@ function stockProductsBody(mob){
   });
 
   const allShownPicked=shown.length>0&&shown.every(p=>App.ui.tagPick.has(p.id));
+  let summary=`<span>${totQty} шт.</span>`;
+  if(f.avail==='dead'){
+    summary=`<span>Без продаж ${num(App.settings().deadDays||60)}+ дн.</span><span>Свободно: ${list.reduce((n,p)=>n+qty(p),0)} шт.</span>`;
+    if(showCost&&list.length){
+      const frozen=list.every(p=>p.costKnown!==false&&p.cost!=null)?money(list.reduce((n,p)=>n+App.kopeks(p.cost)*qty(p),0)/100):'—';
+      summary+=`<span>Заморожено: ${frozen}</span>`;
+    }
+  }
   const html=`${f.cat?stockPath(list.length):""}
-    <details class="stock-summary"><summary class="stock-summary-line"><b>Сводка</b><span>${list.length} поз.</span><span>${totQty} шт.</span></summary>
+    <details class="stock-summary"><summary class="stock-summary-line"><b>Сводка</b><span>${list.length} поз.</span>${summary}</summary>
+      ${f.avail==='dead'?'<div class="hint">Ниже — весь остаток этих товаров, включая резерв.</div>':''}
       ${stockKpiCards(list,totQty,totPrice,showCost?totCost:null,qty)}
     </details>
     ${mob
