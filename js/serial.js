@@ -6,6 +6,7 @@ const {S,$,esc,num,money,ACT}=App;
 /* ---------- экземпляры ---------- */
 App.UNIT_ST={in_stock:["В наличии","ok"],in_transit:["В пути","warn"],reserved:["В резерве","info"],in_repair:["В ремонте","warn"],sold:["Продан","mute"],written_off:["Списан","bad"],returned_supplier:["Возвращён поставщику","mute"]};
 App.unitCode=u=>u?(u.imei||u.serialNo||""):"";
+App.receiptExpectation=u=>u?{expected_unit:u.id,expected_status:u.status,expected_sale:u.saleItemId==null?null:String(u.saleItemId)}:{expected_unit:null};
 /* IMEI — только у телефонов; у остальной техники серийный номер */
 App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return false;
   const m=p.catalogId&&App.byId("models",p.catalogId);if(m)return m.family==="iPhone";
@@ -62,10 +63,10 @@ ACT.saveUnit=async(id,btn)=>{
   if(document.getElementById("uSite"))data.on_site=App.checked("uSite");
   if(data.imei)data.imei=data.imei.replace(/\s/g,"");
   if(data.imei2)data.imei2=data.imei2.replace(/\s/g,"");
-  for(const code of [data.imei,data.imei2,data.serial_no]){
-    if(!code)continue;
-    const other=App.findUnit(code);
-    if(other&&other.id!==id)return App.toast("Код уже указан у другого экземпляра");
+  const labels=[data.imei,data.imei2,data.serial_no].filter(Boolean).map(key);
+  if(new Set(labels).size!==labels.length)return App.toast('IMEI, IMEI 2 и серийный номер должны различаться');
+  for(const other of App.passportUnits()){
+    if(other.id!==id&&identifiers(other).some(c=>labels.includes(c)))return App.toast("Код уже указан у другого экземпляра");
   }
   if(!data.imei&&!data.serial_no)return App.toast(document.getElementById("uImei")?"Нужен IMEI или серийный номер":"Нужен серийный номер");
   if(data.imei&&!/^\d{15}$/.test(data.imei))return App.toast("IMEI — это 15 цифр");

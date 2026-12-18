@@ -3593,7 +3593,13 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 .rcv-utag{white-space:nowrap}
 .runit .runit-head{display:flex !important;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.rcv-u-main b.mono{white-space:nowrap}
+.rcv-u-main b.mono,.rcv-utag{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.rcv-u-main,.rcv-u-tags{max-width:100%}
+.runit-labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:8px;margin:8px 0}
+.runit-labels .mini{min-width:0;gap:4px;font-size:12px}
+.runit-labels input{width:100%;min-width:0;font-variant-numeric:tabular-nums}
+.runit-labels [role=alert]{grid-column:1/-1}
+.runit-labels [role=alert]:empty{display:none}
 @media (max-width:480px){
   .rsum .payrow{flex-wrap:wrap !important}
   .rsum .payrow select{flex:1 1 100% !important;width:100% !important}

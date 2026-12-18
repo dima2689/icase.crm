@@ -2276,12 +2276,14 @@ function lineScan(k,raw){
   const pc=App.parseCode(raw,App.isPhone(p));if(!pc)return false;const code=pc.imei||pc.serial_no;
   const u=App.findUnit(code);
   if(D.type==="in"){
-    if(D.lines.some(x=>(x.newUnits||[]).some(n=>(n.imei||n.serial_no)===code))){App.toast("Этот код уже есть в документе");return false}
+    if(D.lines.some(x=>(x.newUnits||[]).some(n=>[n.imei,n.imei2,n.serial_no].some(c=>c&&c.toUpperCase()===code)||u&&n.expected_unit===u.id))){App.toast("Этот экземпляр уже есть в документе");return false}
+    if(u?.status==='sold'){App.toast('Устройство продано. Подтвердите повторное поступление в разделе «Приёмка»');return false}
     if(u?.status==='in_transit'){App.toast('Устройство в пути. Примите его через «Между магазинами»');return false}
     if(u&&["in_stock","reserved","in_repair"].includes(u.status)){App.toast(App.codeLbl(p)+" "+code+" уже числится на складе: «"+(App.byId("products",u.productId)||{}).name+"»");return false}
     if(u)App.toast("Этот экземпляр уже был в базе ("+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase()+") — вернётся на склад");
     else if(pc.warn)App.toast(pc.warn);
-    l.newUnits.push({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:p.condition,battery_health:"",price:"",warn:pc.warn||""});return true;
+    const sn=u?.serialNo?.toUpperCase()===code;
+    l.newUnits.push({imei:sn?"":u?.imei||pc.imei||"",serial_no:sn?u.serialNo:pc.serial_no||"",condition:p.condition,battery_health:"",price:"",warn:pc.warn||"",...App.receiptExpectation(u)});return true;
   }
   if(!u){App.toast(App.codeLbl(p)+" "+code+" не найден");return false}
   if(u.productId!==p.id){App.toast("Это «"+(App.byId("products",u.productId)||{}).name+"»");return false}
@@ -2298,7 +2300,13 @@ function docHead(){return{type:D.type,wh_from:D.whFrom||null,wh_to:D.whTo||null,
 function docLines(){return D.lines.map(l=>{const p=App.byId("products",l.productId),ser=!!(p&&p.trackSerial);
   const extra={new_units:ser&&D.type==="in"?(l.newUnits||[]).map(cleanUnit):[],unit_ids:ser?(l.unitIds||[]):[],found_codes:[]};
   return Object.assign({product_id:l.productId,qty:ser?(D.type==="in"?(l.newUnits||[]).length:(l.unitIds||[]).length):num(l.qty),cost:num(l.cost)},extra)})}
-const cleanUnit=u=>{const o={};["imei","imei2","serial_no","condition","battery_health","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});if(String(u.price??"").trim())o.price=App.amountCents(u.price)/100;return o};
+const cleanUnit=u=>{
+  const o={};
+  for(const k of ['expected_unit','expected_status','expected_sale'])if(Object.hasOwn(u,k))o[k]=u[k];
+  ["imei","imei2","serial_no","condition","battery_health","kit","diagnostics"].forEach(k=>{if(u[k]!==""&&u[k]!=null)o[k]=String(u[k]).trim()});
+  if(String(u.price??"").trim())o.price=App.amountCents(u.price)/100;
+  return o;
+};
 async function saveStockDoc(post){
   const current=D,head=docHead();
   if(!D.id)head.request_id=D.requestId||(D.requestId=App.uuid());

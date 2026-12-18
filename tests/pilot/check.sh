@@ -52,7 +52,7 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
-for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory shipments market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory shipments unit_identity market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
@@ -191,6 +191,29 @@ grep -q 'Перемещение изменилось' "$scratch/receive"
 test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 3
 test "$(sql raceqa -c "select count(*) from stock_movements where ref like 'МП-%'")" = 2
 echo "PASS competing sale, shipment and duplicate receipt"
+
+# Different product and warehouse locks cannot prevent this cross-field race.
+sql raceqa -c "insert into products(id,name,track_serial) values
+  ('bad65000-0000-4000-8000-000000000031','Race phone',true),('bad65000-0000-4000-8000-000000000032','Race other',true)"
+incoming="select save_stock_document(null,jsonb_build_object('type','in','wh_to',"
+sql raceqa -c "$operator $incoming 'bad55000-0000-4000-8000-000000000020'),
+  '[{\"product_id\":\"bad65000-0000-4000-8000-000000000031\",\"qty\":1,\"new_units\":[{\"imei\":\"490154203237518\",\"imei2\":\"356938035643809\"}]}]',true);select pg_sleep(3);commit" < /dev/null &
+pid=$!
+for _ in {1..30}; do
+  waiting=$(sql raceqa -c "select count(*) from pg_stat_activity where datname='raceqa' and wait_event='PgSleep'")
+  if [[ "$waiting" = 1 ]]; then break; fi
+  sleep 0.1
+done
+test "$waiting" = 1
+if sql raceqa -c "$operator $incoming 'bad55000-0000-4000-8000-000000000021'),
+  '[{\"product_id\":\"bad65000-0000-4000-8000-000000000032\",\"qty\":2,\"new_units\":[{\"serial_no\":\"QA-ROLLBACK\"},{\"serial_no\":\"356938035643809\"}]}]',true);commit" 2>"$scratch/labels"; then exit 1; fi
+wait "$pid"
+grep -q 'Повтор IMEI / S/N' "$scratch/labels"
+test "$(sql raceqa -c "select count(*) from units where product_id::text like 'bad65000-%'")" = 1
+test "$(sql raceqa -c "select count(*) from stock_doc_lines where product_id::text like 'bad65000-%'")" = 1
+test "$(sql raceqa -c "select count(*) from stock_movements where product_id::text like 'bad65000-%'")" = 1
+test "$(sql raceqa -c "select sum(qty) from stock where product_id::text like 'bad65000-%'")" = 1
+echo 'PASS concurrent IMEI 2 and S/N receipts, entire conflicting receipt rolled back'
 
 # Each test company has its own DB. No production URL, billing or external provider.
 for db in tenant_a tenant_b; do

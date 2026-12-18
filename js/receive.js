@@ -102,6 +102,7 @@ const badQuantity=l=>!isSer(l)&&!!App.valueError(l.qty,R.poId?'req int':'req pos
 const codeOf=u=>u.imei||u.serial_no||"";
 const unitCodes=u=>[u.imei,u.imei2,u.serial_no].filter(Boolean);
 const allCodes=()=>R.lines.flatMap(l=>(l.units||[]).flatMap(unitCodes));
+const expectation=App.receiptExpectation;
 
 App.rcvState=()=>{selectOperator();return R};
 
@@ -323,7 +324,7 @@ function quickUnits(p,raw,seen,stock){
     if(seen.has(key))throw Error("Повторяется код "+code);
     if(stock.has(codeKey(code)))throw Error("Код "+code+" уже есть в базе. Проверьте устройство в полной приёмке.");
     seen.add(key);
-    return clean({...unit,condition:p.condition||"Новый"});
+    return clean({...unit,...expectation(null),condition:p.condition||"Новый"});
   });
 }
 ACT.quickReceive=id=>{
@@ -1188,10 +1189,13 @@ function renderSerialBlock(p,l,i,price){
 function unitHtml(p,l,u,i,j,price){
   const cond=u.condition||p.condition||"Новый";
   const isUsed=!isNewC(cond);
-  const expanded=Boolean(u._open||isUsed||u.warn);
+  const expanded=u._open??Boolean(isUsed||u.warn);
+  const linkCodes=u.imei&&u.expected_unit===null;
   const a=u.attrs||{};
   const summaryTags=[
     cond,
+    (!expanded||!linkCodes)&&u.imei2?'IMEI 2: '+u.imei2:'',
+    (!expanded||!linkCodes)&&u.imei&&u.serial_no?'S/N: '+u.serial_no:'',
     u.battery_health?`АКБ ${u.battery_health}%`:"",
     a.region,a.sim,a.plug&&`вилка ${a.plug}`,a.act,a.grade&&`грейд ${a.grade}`,
     u.price?money(u.price):""
@@ -1207,10 +1211,15 @@ function unitHtml(p,l,u,i,j,price){
         <span class="rcv-u-tags">${summaryTags.map(t=>`<span class="rcv-utag">${esc(t)}</span>`).join("")}</span>
       </div>
       <div class="rcv-u-acts">
-        <button type="button" class="btn sm ghost" data-act="rcvUnitToggle" data-id="${i}|${j}">${expanded?"Свернуть":"Параметры"}</button>
+        <button type="button" class="btn sm ghost" data-act="rcvUnitToggle" aria-expanded="${expanded}" data-id="${i}|${j}">${expanded?"Свернуть":"Параметры"}</button>
         <button type="button" class="btn sm ghost danger rremove" data-act="rcvUnitDel" data-id="${i}|${j}" aria-label="Убрать экземпляр">${App.ico("x","sm")}</button>
       </div>
     </div>
+    ${expanded&&linkCodes?`<div class="runit-labels">
+      <label class="mini">IMEI 2<input type="text" inputmode="numeric" autocomplete="off" value="${esc(u.imei2||'')}" data-ru="${i}|${j}|imei2" data-alias="imei2" aria-describedby="alias_${i}_${j}" placeholder="Необязательно"></label>
+      <label class="mini">Серийный номер<input type="text" autocomplete="off" spellcheck="false" value="${esc(u.serial_no||'')}" data-ru="${i}|${j}|serial_no" data-alias="serial_no" aria-describedby="alias_${i}_${j}" placeholder="Необязательно"></label>
+      <div class="badc" role="alert" id="alias_${i}_${j}"></div>
+    </div>`:''}
     ${expanded?`<div class="runit-fields">
       <label class="mini">Состояние<select data-ru="${i}|${j}|condition">${App.CONDS.map(c=>`<option${cond===c?" selected":""}>${c}</option>`).join("")}</select></label>
       <label class="mini">АКБ, %<input type="number" min="0" max="100" value="${esc(u.battery_health??"")}" data-ru="${i}|${j}|battery_health" placeholder="100"></label>
@@ -1227,11 +1236,11 @@ function attrSel(p,u,i,j){
   return isDyson(p)?s("plug",PLUGS,"Вилка"):(s("region",RG,"Регион")+(App.isPhone(p)?s("sim",SIMS,"SIM"):"")+(isNewC(cond)?(App.isPhone(p)?s("act",ACTS,"Активация"):""):s("grade",GRADES,"Оценка")));
 }
 
-ACT.rcvUnitToggle=arg=>{
+ACT.rcvUnitToggle=(arg,btn)=>{
   const [i,j]=String(arg).split("|").map(Number);
   const u=R.lines[i]&&R.lines[i].units&&R.lines[i].units[j];
   if(!u)return;
-  u._open=!u._open;
+  u._open=btn.getAttribute('aria-expanded')!=='true';
   save();App.render();
 };
 ACT.rcvScanAdd=i=>{
@@ -1367,12 +1376,6 @@ function addProduct(p,{focusScan=true}={}){
   save();App.render();
   setTimeout(()=>focus(p.trackSerial&&focusScan?`[data-rscan="${i}"]`:"#rcvQ"),0);
 }
-function knownUnit(code){
-  const found=App.findUnit(code);
-  if(found||!S.sales.soldDevices)return found;
-  const key=code.toUpperCase();
-  for(const u of S.sales.soldDevices.values())if([u.imei,u.imei2,u.serialNo].some(c=>c?.toUpperCase()===key))return u;
-}
 const codeKey=c=>String(c||'').trim().toUpperCase();
 const ambiguousCode=c=>c+' совпадает у нескольких устройств. Сверьте другой номер';
 const receiptBatch=()=>({seen:new Set(allCodes().map(codeKey)),errors:[],stock:receiptIndex()});
@@ -1390,7 +1393,7 @@ function receiptSerialError(stock){
   const seen=new Set(),devices=new Map();
   for(const [i,l] of R.lines.entries())for(const u of l.units||[]){
     if(!codeOf(u))return 'Укажите IMEI или серийный номер';
-    let device;
+    let device,passport;
     for(const [code,field,rule] of [[u.imei,'imei','imei'],[u.imei2,'imei2','imei'],[u.serial_no,'serialNo','serial']]){
       if(!code)continue;
       const key=codeKey(code);
@@ -1401,12 +1404,16 @@ function receiptSerialError(stock){
       const found=stock?.get(key);
       if(found===null)return `Строка ${i+1}: код ${code} совпадает у нескольких устройств`;
       if(!found)continue;
+      if(found.status==='in_transit')return `Строка ${i+1}: ${code} в пути. Откройте «Между магазинами»`;
+      if(['in_stock','reserved','in_repair'].includes(found.status))return `Строка ${i+1}: ${code} уже на складе, в резерве или в ремонте`;
       if(codeKey(found[field])!==key)return `Строка ${i+1}: код ${code} записан в другом поле паспорта. Удалите экземпляр и отсканируйте его заново`;
       if(device&&device!==found.id)return `Строка ${i+1}: коды принадлежат разным устройствам`;
       if(devices.has(found.id))return `Строка ${i+1}: устройство уже добавлено в строку ${devices.get(found.id)}`;
-      device=found.id;
+      device=found.id;passport=found;
     }
     if(device&&!stock.get(codeKey(u.imei))&&!stock.get(codeKey(u.serial_no)))return `Строка ${i+1}: IMEI 2 уже есть в базе. Сверьте основной IMEI`;
+    if(stock&&Object.hasOwn(u,'expected_unit')&&Object.entries(expectation(passport)).some(([k,v])=>u[k]!==v))return `Строка ${i+1}: данные устройства изменились. Удалите экземпляр и отсканируйте заново`;
+    if(passport?.status==='sold'&&!u.expected_unit)return `Строка ${i+1}: устройство продано. Удалите экземпляр и отсканируйте заново для подтверждения`;
     if(device)devices.set(device,i+1);
   }
   return '';
@@ -1414,24 +1421,28 @@ function receiptSerialError(stock){
 function addUnit(p,code,extra={},target=null,batch=null){
   if(serviceReceipt()){wrongWarehouse();return false}
   const reject=message=>{if(batch)batch.errors.push(message);else App.toast(message);return false};
-  const error=App.valueError(code,App.isPhone(p)?'req imeiSn':'req serial');
+  const stock=batch?.stock||receiptIndex(),known=stock.get(codeKey(code));
+  if(known===null)return reject(ambiguousCode(code));
+  const isSerial=known&&codeKey(known.serialNo)===codeKey(code);
+  const error=App.valueError(code,App.isPhone(p)&&!isSerial?'req imeiSn':'req serial');
   if(error)return reject(`${code}: ${error}`);
   const pc=App.parseCode(code,App.isPhone(p));if(!pc)return false;
   const c=pc.imei||pc.serial_no,key=c.toUpperCase();
   const added=batch?.seen||new Set(allCodes().map(codeKey));
   if(added.has(key))return reject(c+' уже есть в текущей приёмке');
-  const stock=batch?.stock||receiptIndex(),u=stock.get(key);
+  const u=stock.get(key);
   if(u===null)return reject(ambiguousCode(c));
+  if(extra.force&&Object.entries(expectation(u)).some(([k,v])=>extra.force[k]!==v))return reject('Данные устройства изменились. Отсканируйте заново');
   if(u&&[u.imei,u.imei2,u.serialNo].some(v=>v&&added.has(codeKey(v))))return reject(c+' уже есть в текущей приёмке под другим кодом');
   if(u?.status==='in_transit')return reject(c+' в пути. Примите устройство через «Между магазинами»');
   if(u&&['in_stock','reserved','in_repair'].includes(u.status))return reject(c+' уже числится на складе'+(App.canViewUnit(u)&&u.whId?' «'+App.whName(u.whId)+'»':''));
   if(u&&u.status==="sold"&&!extra.force){
     if(SOLD.some(s=>s.uid===u.id))return reject(c+' уже ожидает проверки');
-    SOLD.push({pid:p.id,code:c,extra,uid:u.id,target,receipt:R});return false;
+    SOLD.push({pid:p.id,code:c,extra,uid:u.id,expected:expectation(u),target,receipt:R});return false;
   }
   // Match unit_receive by a known primary key, even for a numeric S/N or an IMEI 2 scan.
   if(u){
-    if(codeKey(u.serialNo)===key){pc.serial_no=u.serialNo;delete pc.imei}
+    if(codeKey(u.serialNo)===key){pc.serial_no=u.serialNo;pc.warn='';delete pc.imei}
     else{
       if(!u.imei||stock.get(codeKey(u.imei))!==u)return reject('Проверьте основной IMEI устройства');
       pc.imei=u.imei;delete pc.serial_no;
@@ -1441,7 +1452,7 @@ function addUnit(p,code,extra={},target=null,batch=null){
   else if(pc.warn)App.toast(pc.warn);
   const cond=extra.condition||(p.condition&&p.condition!=="Новый"?p.condition:R.def.cond||"Новый");
   const x=Object.assign({},extra);delete x.force;
-  const unit=Object.assign({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:cond,battery_health:isNewC(cond)?"":(R.def.batt||""),price:"",warn:pc.warn||""},x);
+  const unit=Object.assign({imei:pc.imei||"",serial_no:pc.serial_no||"",condition:cond,battery_health:isNewC(cond)?"":(R.def.batt||""),price:"",warn:pc.warn||""},x,expectation(u));
   unit.attrs=Object.assign(defAttrs(p,cond),extra.attrs||{});
   if(!Object.keys(unit.attrs).length)delete unit.attrs;
   const line=target||R.lines[ensureLine(p)];
@@ -1465,7 +1476,7 @@ function soldAsk(){
     </div>${SOLD.length>1?`<p class="muted">Ещё таких устройств в очереди: ${SOLD.length-1}</p>`:""}
     <div class="acts"><button type="button" class="btn" data-act="rcvSoldSkip">Пропустить</button></div>`);
 }
-ACT.rcvSoldGo=()=>{const s=SOLD.shift();const p=s&&P(s.pid);if(p&&s.receipt===R&&(!s.target||R.lines.includes(s.target)))addUnit(p,s.code,{...s.extra,force:true},s.target);App.closeModal();App.render();if(SOLD.length)setTimeout(soldAsk,0)};
+ACT.rcvSoldGo=()=>{const s=SOLD.shift();const p=s&&P(s.pid);if(p&&s.receipt===R&&(!s.target||R.lines.includes(s.target)))addUnit(p,s.code,{...s.extra,force:s.expected},s.target);App.closeModal();App.render();if(SOLD.length)setTimeout(soldAsk,0)};
 ACT.rcvSoldSkip=()=>{SOLD.shift();App.closeModal();if(SOLD.length)setTimeout(soldAsk,0)};
 ACT.rcvSoldRet=id=>{SOLD=[];App.closeModal();location.hash="sales";setTimeout(()=>ACT.returnDlg(id),300)};
 ACT.rcvSoldDeal=()=>{const s=SOLD.shift();SOLD=[];App.closeModal();if(!ACT.dealNew)return;ACT.dealNew();setTimeout(()=>{const e=document.getElementById("dlCode");if(e&&s){e.value=s.code;e.dispatchEvent(new Event("input",{bubbles:true}))}},50)};
@@ -1500,7 +1511,8 @@ function handleCode(raw){
     }
     if(added||SOLD.length||batch.errors.length){save();App.render();soldAsk();App.toast(`Добавлено кодов: ${added} из ${parts.length}`+(batch.errors.length?' · '+batch.errors[0]:''));return}
   }
-  const u=knownUnit(v);
+  const u=receiptIndex().get(codeKey(v));
+  if(u===null)return App.toast(ambiguousCode(v));
   if(u){const p=P(u.productId);if(p&&addUnit(p,v)){App.render();setTimeout(()=>focus("#rcvQ"),0)}soldAsk();return}
   const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===v.toLowerCase()));
   if(p)return addProduct(p);
@@ -1617,6 +1629,24 @@ function bind(){
     if(!e.relatedTarget||!host.contains(e.relatedTarget))setTimeout(()=>{if(!box._picking)box.hidden=true},120);
   });
 
+  document.querySelectorAll('.runit-labels').forEach(box=>{
+    const fields=[...box.querySelectorAll('[data-alias]')],msg=box.querySelector('[role=alert]');
+    const validate=el=>{
+      const code=el.dataset.alias==='imei2'?el.value.replace(/\s/g,''):codeKey(el.value),error=App.valueError(code,el.dataset.alias==='imei2'?'imei':'serial')||
+        (code&&allCodes().filter(c=>codeKey(c)===code).length>1?'Код повторяется в приёмке':'')||
+        (code&&receiptIndex().has(code)?'Код уже есть в паспорте устройства':'');
+      el.setAttribute('aria-invalid',String(!!error));msg.textContent=error;
+      return !error;
+    };
+    fields.forEach((el,n)=>{
+      el.onblur=()=>validate(el);
+      el.onkeydown=e=>{
+        if(e.key!=='Enter')return;
+        e.preventDefault();e.stopPropagation();
+        if(validate(el))(fields[n+1]||el.closest('.runits').querySelector('[data-rscan]')).focus();
+      };
+    });
+  });
   document.querySelectorAll("[data-rscan]").forEach(el=>{
     const scan=codes=>{el.value='';addMany(+el.dataset.rscan,codes)};
     el.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();scan(splitCodes(el.value))});
@@ -1686,6 +1716,10 @@ document.addEventListener("input",e=>{
   if(t.dataset.ru){
     const [i,j,f]=t.dataset.ru.split("|");
     const u=(R.lines[+i]||{}).units&&R.lines[+i].units[+j];if(!u)return;
+    if(t.dataset.alias){
+      t.removeAttribute('aria-invalid');t.closest('.runit-labels').querySelector('[role=alert]').textContent='';
+      u[f]=f==='imei2'?t.value.replace(/\s/g,''):codeKey(t.value);save();totals();return;
+    }
     if(f.startsWith("attr:")){
       const k=f.slice(5);u.attrs=Object.assign({},u.attrs);
       if(t.value)u.attrs[k]=t.value;else delete u.attrs[k];
@@ -1818,6 +1852,7 @@ ACT.rcvTags=()=>{
 /* ---------- ДОКУМЕНТ: ЧЕРНОВИК И ПРОВЕДЕНИЕ ---------- */
 const clean=u=>{
   const o={};
+  for(const k of ['expected_unit','expected_status','expected_sale'])if(Object.hasOwn(u,k))o[k]=u[k];
   ["imei","imei2","serial_no","condition","battery_health","price","kit","part_no"].forEach(k=>{
     if(u[k]!==""&&u[k]!=null)o[k]=k==="price"?String(num(u[k])):String(u[k]).trim();
   });

@@ -42,6 +42,8 @@ begin
   set local role authenticated;
   begin perform shipment_action(doc,1,'pack',jsonb_set(pack,'{lines,0,codes,1}','"QA-62-A"'));raise exception 'alias counted twice';exception when check_violation then null;end;
   perform shipment_action(doc,1,'pack',pack);
+  q:=save_stock_document(null,jsonb_build_object('type','in','wh_to',request->'src'),
+    '[{"product_id":"bad62300-0000-4000-8000-000000000001","qty":1,"new_units":[{"serial_no":"490154203237518"}]}]',false)->>'id';
   reset role;
   update units set status='reserved' where serial_no='QA-62-B';
   set local role authenticated;
@@ -56,6 +58,9 @@ begin
   update units set serial_no='QA-62-B' where serial_no='QA-62-C';
   set local role authenticated;
   perform shipment_action(doc,2,'send','{}');
+  begin perform post_doc(q::uuid);raise exception 'stale receipt of shipped device';
+  exception when check_violation then assert sqlerrm like '%в пути%';end;
+  assert (select status='draft' from stock_docs where id=q::uuid);
   assert shipment_board(0,false,'aged',n)->'docs'='[]'::jsonb;
   assert (select sum(qty)=4 from shipment_supply() where dispatched and dst=(request->>'dst')::uuid);
   assert (select sum(qty)=0 from stock where product_id::text like 'bad62300-%');

@@ -226,9 +226,48 @@ def serial_receipt(browser,width,role):
     p.click('[data-act=rcvPost]')
     assert not p.evaluate('calls.length') and 'уже добавлено' in p.inner_text('#toast')
     p.click('[data-act=rcvUnitDel][data-id="0|1"]')
+    p.evaluate("App.S.units[0].status='in_transit'")
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length') and 'в пути' in p.inner_text('#toast')
+    p.evaluate("App.S.units[0].status='sold'")
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length') and 'изменились' in p.inner_text('#toast')
+    p.click('[data-act=rcvUnitDel][data-id="0|0"]')
+    p.evaluate("App.S.units[0].saleItemId=17")
+    scan('356938035643809')
+    p.wait_for_selector('[data-act=rcvSoldGo]')
+    p.evaluate("App.S.units[0].saleItemId=18")
+    p.click('[data-act=rcvSoldGo]')
+    assert not p.locator('.runit').count() and 'изменились' in p.inner_text('#toast')
+    scan('356938035643809')
+    p.click('[data-act=rcvSoldGo]')
+    assert p.locator('.runit').count()==1
+    scan('123456789012347')
+    toggle='[data-act=rcvUnitToggle][data-id="0|1"]'
+    p.click(toggle)
+    second='[data-alias=imei2]'
+    serial='[data-alias=serial_no]'
+    p.fill(second,'123456789012347');p.press(second,'Enter')
+    assert 'повторяется' in p.inner_text('.runit-labels [role=alert]')
+    p.fill(second,'356938035643809');p.press(second,'Enter')
+    assert 'паспорте' in p.inner_text('.runit-labels [role=alert]')
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length')
+    p.fill(second,'359999999999998');p.press(second,'Enter')
+    assert p.evaluate('document.activeElement.dataset.alias')=='serial_no'
+    p.fill(serial,'qa-phone179');p.press(serial,'Enter')
+    assert p.evaluate('document.activeElement.id')=='rscan_0'
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    p.click(toggle)
+    assert 'QA-PHONE179' in p.inner_text('.runit-list')
+    scan('359999999999998')
+    assert p.locator('.runit').count()==2 and 'уже есть' in p.inner_text('#rscan_0_error')
     p.click('[data-act=rcvPost]')
     p.wait_for_selector('#modal .tiles')
-    assert p.evaluate('calls[0][0].new_units.map(u=>u.imei)')==['490154203237518']
+    old,new=p.evaluate('calls[0][0].new_units')
+    assert old['imei']=='490154203237518' and old['expected_unit']=='old'
+    assert old['expected_sale']=='18' and old['expected_status']=='sold'
+    assert new['imei']=='123456789012347' and new['imei2']=='359999999999998' and new['serial_no']=='QA-PHONE179' and new['expected_unit'] is None
     assert not errors,errors
     p.close()
     print(width,role,'serial receipt OK',flush=True)
