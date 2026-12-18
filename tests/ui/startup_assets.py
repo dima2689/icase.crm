@@ -475,7 +475,8 @@ async def check_restart(playwright, origin):
             assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='pos'")
             # Offline startup must not overwrite the last online choice.
             await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
-            await page.goto(crm,wait_until="commit")
+            await page.goto(crm,wait_until="domcontentloaded")
+            await page.wait_for_function('App.restoredPos && App.posStartup === null')
             await lookup(page, 2)
             await expect(page.locator(".till")).to_be_visible()
             await expect(page.locator("#navlist a:not([href='#pos'])")).to_have_count(0)
@@ -983,6 +984,7 @@ async def check_till(browser, origin):
             await page.locator("#tPay").scroll_into_view_if_needed()
             await expect(page.locator("#tPay")).to_be_in_viewport(ratio=0.95)
             await page.set_viewport_size({"width":width,"height":850})
+            await expect(page.locator('.till.mp #pos-panel-cart')).to_be_visible()
         else:
             await page.locator("#plist [data-act=posAdd]").first.click()
         await navigate_to("repairs")
