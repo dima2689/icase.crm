@@ -145,6 +145,18 @@ def check(browser, width, role):
         hit('#modal [data-act=unitHist]')
         page.evaluate('''()=>{const ready=App.dataReady;App.dataReady=k=>k!=='docs'&&ready(k);App.modalRefresh()}''')
         assert 'не загружена' in page.inner_text('.device-passport') and 'ПМ-7' not in page.inner_text('.device-events')
+        page.evaluate('''()=>{
+          const u=App.S.units[0];App.byId('products',u.productId).onSite=true;
+          window.unitWrites=0;App.api.update=async()=>window.unitWrites++;
+          App.ACT.openUnit(u.id);
+        }''')
+        assert page.is_enabled('#uPrice') and page.is_enabled('#uSite')
+        page.evaluate("Object.assign(App.S.units[0],{status:'in_transit',whId:''})")
+        hit('#modal [data-act=saveUnit]')
+        assert page.evaluate('window.unitWrites')==0
+        page.evaluate('App.ACT.openUnit(App.S.units[0].id)')
+        assert page.is_disabled('#uPrice') and page.is_disabled('#uSite')
+        assert not page.locator('#modal :is(input,textarea,select):enabled, #modal [data-act=saveUnit]').count()
     assert not errors,errors
     page.close()
 

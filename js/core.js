@@ -255,19 +255,27 @@ App.freeQty=(p,wh)=>p?App.stockBalance(p,wh).free:0;
 App.isLow = p=>App.retailProduct(p)&&num(p.minQty)>0&&App.freeQty(p)<=num(p.minQty);
 App.whereElse = (p,except)=>App.retailWhs().filter(w=>w.id!==except&&App.freeQty(p,w.id)>0).map(w=>w.name+": "+App.freeQty(p,w.id)).join(", ");
 // Group once per report, not once per product. Drafts are not shipments.
-App.incomingReady=()=>App.can('stock')&&!App.wsSkip?.('porders')&&App.dataReady?.('porders')!==false;
+App.incomingReady=()=>App.can('stock')&&!App.wsSkip?.('porders')&&App.reportReady(['porders']);
 App.incomingStock=(point='',drafts=false)=>{
   const result=new Map();
   if(!App.incomingReady())return result;
+  function add(id,qty,source,line){
+    if(!(qty>0))return;
+    if(!result.has(id))result.set(id,{qty:0,orders:[],transfers:[]});
+    const entry=result.get(id);entry.qty+=qty;entry[source].push({...line,qty});
+  }
   for(const o of S.porders){
     if(drafts?o.status!=='draft':!['sent','partial'].includes(o.status))continue;
     const w=App.byId('warehouses',o.whId);
     if(o.whId&&(!w||!App.saleWh(o.whId))||point&&w?.pointId!==point)continue;
     for(const l of o.lines||[]){
-      const qty=Math.max(0,num(l.qty)-num(l.received));if(!qty)continue;
-      if(!result.has(l.productId))result.set(l.productId,{qty:0,orders:[]});
-      const entry=result.get(l.productId);entry.qty+=qty;entry.orders.push({order:o,qty});
+      add(l.productId,num(l.qty)-num(l.received),'orders',{order:o});
     }
+  }
+  // shipment_supply already subtracts received quantities, grouped by route.
+  if(!drafts)for(const s of S.porders.shipments||[]){
+    if(!s.dispatched||point&&App.byId('warehouses',s.dst)?.pointId!==point)continue;
+    add(s.product_id,num(s.qty),'transfers',{src:s.src,dst:s.dst});
   }
   return result;
 };

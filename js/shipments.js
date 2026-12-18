@@ -65,10 +65,14 @@ function printShipment(d,act){
 }
 
 ACT.shipments=(id)=>App.shipments({dst:id||App.posWarehouse()});
+ACT.stockShipments=id=>{
+  const p=App.byId('products',id);
+  if(p&&App.can('stock'))return App.shipments({inbound:p.name.slice(0,200)});
+};
 App.shipments=async(seed={})=>{
   if(!permitted())return App.toast('Перемещения доступны после входа в сеть');
   const staff=App.can('stock'),user=App.me.id;
-  let stores=[],docs=[],archive=false,filter='',query='',offset=0,busy=false,root;
+  let stores=[],docs=[],archive=false,filter=seed.inbound?'road':'',query=seed.inbound||'',offset=0,busy=false,root;
   function open(title,html,handle,extra=''){
     App.openModal(App.head(title,extra)+`<div class="shipment">${html}</div>`,{wide:true});
     root=$('#modal .shipment');

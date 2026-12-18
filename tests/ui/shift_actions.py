@@ -124,6 +124,10 @@ def check(browser, width, height, role, ws, route, errors):
         p.evaluate('finishRead()')
         assert 'не найдено' in p.inner_text('#chStatus') and not p.locator('#chList li').count()
         assert p.evaluate("historyReads.at(-1).p_staff==='anna' && !historyReads.at(-1).p_before_id && historyReads.at(-1).p_action==='Касса: изменена цена'")
+        for action in ['чек отложен','возвращён в кассу отложенный чек','удалён отложенный чек']:
+            p.select_option('#chAction','Касса: '+action)
+            click('#cashFilters button')
+            assert p.evaluate('historyReads.at(-1).p_action')=='Касса: '+action
         click('#modal [data-act=openShift]')
         p.wait_for_selector('#modal .srep')
     click('#modal .acts [data-act=close]')

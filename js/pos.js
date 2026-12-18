@@ -146,6 +146,11 @@ function parkSnapshot(){
   const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct}));
   return {id:App.uid("park"),at,by:App.me.id,name:P.name,phone:P.phone,total:posTotals().total,state};
 }
+// A local draft may contain customer data. Only log the receipt reference and totals.
+function draftEvent(action,draft,lost=0){
+  const lines=draft.state?.cart?.length||0;
+  App.cashierEvent(action,`${lost?'До восстановления: ':''}${money(draft.total)} · строк: ${lines}${lost?' · пропущено: '+lost:''} · ${draft.id}`);
+}
 function parkedHtml(){
   const l=parked(),notice=App.ui.posParkNotice;
   if(!l.length&&notice?.scope!==parkKey())return "";
@@ -166,7 +171,9 @@ ACT.posPark=()=>{
   if(inFlightSale||(App.point()&&pendingSale(App.point()))){
     App.toast("Сначала проверьте последнюю продажу");return false;
   }
-  if(!parkSave([parkSnapshot(),...parked()]))return false;
+  const draft=parkSnapshot();
+  if(!parkSave([draft,...parked()]))return false;
+  draftEvent('чек отложен',draft);
   ACT.posClear();App.toast("Чек отложен. Его можно вернуть в разделе «Чек»");
   requestAnimationFrame(()=>{if(App.ui.view==="pos")$("#posQ")?.focus({preventScroll:true})});
   return true;
@@ -187,9 +194,9 @@ ACT.posConfirmResume=(id,button)=>{
 ACT.posResume=id=>{
   const l=parked(),x=l.find(y=>y.id===id);
   if(!x||!Array.isArray(x.state?.cart))return false;
-  const rest=l.filter(y=>y.id!==id);
-  if(P.cart.length)rest.unshift(parkSnapshot());
-  const st=x.state;let lost=0;
+  const rest=l.filter(y=>y.id!==id),current=P.cart.length?parkSnapshot():null;
+  if(current)rest.unshift(current);
+  const st={...x.state};let lost=0;
   st.cart=st.cart.filter(i=>{
     const p=i.productId&&App.byId("products",i.productId);
     if((i.unitId&&!usableUnit(i,posWh()))||(i.productId&&(!p||p.archived))){lost++;return false}
@@ -197,6 +204,8 @@ ACT.posResume=id=>{
   });
   if(!parkSave(rest))return false;
   Object.assign(P,st);App.ui.posCustQ="";
+  if(current)draftEvent('чек отложен',current);
+  draftEvent('возвращён в кассу отложенный чек',x,lost);
   const message=lost?"Чек восстановлен частично: отсутствующих позиций — "+lost+". Проверьте сумму.":"";
   App.ui.posParkNotice=message?{scope:parkKey(),text:message}:null;
   App.ui.posStep="cart";
@@ -214,7 +223,10 @@ ACT.posAskParkDel=id=>{
 };
 ACT.posConfirmParkDel=(id,button)=>{
   if(button?.dataset.scope!==parkKey()){App.closeModal();return App.toast("Точка изменилась. Выберите чек заново")}
-  if(!parkSave(parked().filter(y=>y.id!==id)))return;
+  const list=parked(),draft=list.find(y=>y.id===id);
+  if(!draft){App.closeModal();return App.toast('Чек уже не в списке отложенных')}
+  if(!parkSave(list.filter(y=>y.id!==id)))return;
+  draftEvent('удалён отложенный чек',draft);
   App.closeModal();App.schedule();
   requestAnimationFrame(()=>{if(App.ui.view==="pos")($("#pos-panel-cart [data-act=posAskResume]")||$("#pos-panel-cart"))?.focus({preventScroll:true})});
 };

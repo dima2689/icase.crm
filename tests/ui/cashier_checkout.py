@@ -379,6 +379,7 @@ def payment_checkout(page):
 
 
 def parked_checkout(page, single_column):
+    page.evaluate('''()=>{window.events=[];App.api={audit:(action,ref,details)=>events.push({action,ref,details})}}''')
     catalog, cart, pay = (page.locator("#pos-panel-" + key) for key in ("catalog", "cart", "pay"))
     def show_receipt():
         if single_column:
@@ -454,6 +455,15 @@ def parked_checkout(page, single_column):
     page.locator("[data-act=posAskResume]").first.click()
     expect(cart.get_by_role("status").filter(has_text="Чек восстановлен")).to_contain_text("отсутствующих позиций — 1")
     expect(cart.locator(".clist")).not_to_contain_text("противоударный чехол")
+    assert page.evaluate('events.map(e=>e.action)') == ['Касса: '+action for action in [
+        'чек отложен','чек отложен','возвращён в кассу отложенный чек','удалён отложенный чек',
+        'чек отложен','возвращён в кассу отложенный чек']]
+    assert page.evaluate('''()=>{
+      const ids=events.map(e=>e.details.split(' · ').at(-1));
+      return new Set(ids).size===3 && ids[0]===ids[2] && ids[1]===ids[3] && ids[4]===ids[5] &&
+        !JSON.stringify(events).includes('89123456789') && events[3].details.includes('400') &&
+        events[5].details.includes('пропущено: 1');
+    }'''),page.evaluate('events')
     no_overflow(page)
 
 

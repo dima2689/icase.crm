@@ -1507,7 +1507,9 @@ ACT.stockBalance=id=>{
     ${b.unmatched||b.free+b.reserved+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
     ${b.pooled?`<p>Предзаказы без привязки к складу: ${b.pooled} шт. Учтены один раз по всем точкам.</p>`:''}
     <h3>По складам</h3>${whs.map(w=>{const row=App.stockBalance(p,w.id);return `<div class="balance-line"><span>${esc(w.name)}<small>Всего ${row.total}${row.reserved?' · резерв '+row.reserved:''}</small></span><b>${row.free} своб.</b></div>`}).join('')}
-    ${incoming?`<h3>Ожидаем поставки</h3>${incoming.orders.map(({order:o,qty})=>`<button type="button" class="balance-line" data-act="poOpen" data-id="${esc(o.id)}"><span>${esc(o.num)} · ${esc(App.whName(o.whId))}<small>${o.expectedDate?App.dt(o.expectedDate):'Срок не указан'}</small></span><b>${qty} шт. ›</b></button>`).join('')}`:''}
+    ${incoming?.transfers.length?`<h3>Между магазинами</h3>${incoming.transfers.map(({src,dst,qty})=>`<div class="balance-line"><span>${esc(App.whName(src))} → ${esc(App.whName(dst))}</span><b>${qty} шт.</b></div>`).join('')}
+      <button type="button" class="btn sm" data-act="stockShipments" data-id="${esc(id)}">Найти перемещения по товару</button>`:''}
+    ${incoming?.orders.length?`<h3>От поставщиков</h3>${incoming.orders.map(({order:o,qty})=>`<button type="button" class="balance-line" data-act="poOpen" data-id="${esc(o.id)}"><span>${esc(o.num)} · ${esc(App.whName(o.whId))}<small>${o.expectedDate?App.dt(o.expectedDate):'Срок не указан'}</small></span><b>${qty} шт. ›</b></button>`).join('')}`:''}
     ${units.length?`<h3>IMEI и серийные номера</h3>${units.map(u=>`<button type="button" class="balance-line" data-act="unitHist" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc(App.whName(u.whId))}</small></span><b>${u.status==='reserved'||App.reserveWh(u.whId)?'Резерв':'На складе'} ›</b></button>`).join('')}`:''}
     <div class="acts"><button type="button" class="btn" data-act="openProduct" data-id="${esc(id)}">Карточка товара</button>${quickReceiveButton(p)}</div></section>`);
 };

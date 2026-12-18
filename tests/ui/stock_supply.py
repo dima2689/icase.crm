@@ -50,6 +50,36 @@ def check(browser, width, role):
     page.wait_for_selector('.stock-detail')
     fit(); capture('balance')
     assert page.locator('.stock-detail dd').all_text_contents()==(['7','4','3','7'] if role=='owner' else ['7','4','3'])
+    page.evaluate('''()=>{
+      App.closeModal();const {S}=App;
+      S.porders.shipments=[{src:'other',dst:'wh',product_id:'product',qty:'2',dispatched:true},
+        {src:'wh',dst:'other',product_id:'product',qty:3,dispatched:true},
+        {src:'other',dst:'wh',product_id:'product',qty:8,dispatched:false},
+        {src:'other',dst:'wh',product_id:'phone',qty:1,dispatched:true}];
+    }''')
+    hit('.stock-balance-btn[data-id=product]')
+    assert page.locator('.stock-detail dd').all_text_contents()==(['7','4','3','12'] if role=='owner' else ['7','4','3'])
+    if role=='owner':
+        assert 'Центр →' in page.inner_text('.stock-detail') and '→ Центр' in page.inner_text('.stock-detail')
+        assert page.evaluate('''()=>{
+          const r=App.anProdStats(90,App.ui.anPoint).find(x=>x.p.id==='product');
+          return r.incoming===4 && r.draft===1 && r.need===2 && App.incomingStock('second').get('product').qty===8;
+        }''')
+        fit()
+        page.evaluate('''()=>{
+          const rpc=App.api.rpc;
+          App.api.rpc=async(name,args)=>{
+            if(name!=='shipment_board')return rpc(name,args);
+            window.lookup=args;return {stores:[],docs:[]};
+          };
+        }''')
+        hit('.stock-detail [data-act=stockShipments]')
+        assert page.input_value('#shFilter')=='road' and page.input_value('#shSearch')=='Чехол MagSafe для iPhone 16 Pro'
+        assert page.evaluate('lookup.p_state==="road" && lookup.p_query===App.S.products[0].name && !lookup.p_archive')
+    else:
+        assert not page.locator('[data-act=stockShipments]').count()
+    page.evaluate('App.closeModal();App.S.porders=[...App.S.porders]')
+    hit('.stock-balance-btn[data-id=product]')
     hit('.stock-detail [data-act=quickReceive]')
     page.wait_for_selector('#fastIn .fi-line')
     page.evaluate("App.closeModal()")

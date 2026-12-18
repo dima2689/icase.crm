@@ -441,7 +441,7 @@ App.filterToggle=(id,conditions,label="Фильтры")=>{
 };
 App.ACT.toggleFilters=(_,btn)=>btn.setAttribute("aria-expanded",String(btn.getAttribute("aria-expanded")!=="true"));
 App.area = (id,v="",ph="")=>`<textarea id="${id}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
-App.chk = (id,label,on)=>`<label class="chk"><input type="checkbox" id="${id}" ${on?"checked":""}> ${label}</label>`;
+App.chk = (id,label,on,disabled=false)=>`<label class="chk"><input type="checkbox" id="${id}" ${on?"checked":""} ${disabled?"disabled":""}> ${label}</label>`;
 App.whOpts = (all=false)=>App.whs().map(w=>[w.id,w.name]).concat(all?[]:[]);
 App.catOpts = (withEmpty=true,skip)=>{const out=withEmpty?[["","Без категории"]]:[];const walk=(pid,lvl)=>App.catChildren(pid).forEach(c=>{if(skip&&skip.has(c.id))return;out.push([c.id,"\u00a0\u00a0".repeat(lvl*2)+(lvl?"└ ":"")+c.name]);walk(c.id,lvl+1)});walk("",0);return out};
 App.statusPill = s=>{const x=App.RS[s]||{label:s,cls:"mute"};return `<span class="pill ${x.cls}">${esc(x.label)}</span>`};

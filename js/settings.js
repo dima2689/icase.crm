@@ -552,7 +552,8 @@ function log(){
   ${list.map(l=>`<tr><td>${App.dtt(l.at)}</td><td>${esc(App.nameOf(l.by))}</td><td>${esc(l.action)}</td><td>${l.entity==="product"&&App.byId("products",l.entityId)?`<button class="linkbtn" data-act="openProduct" data-id="${esc(l.entityId)}">${esc(l.ref)}</button>`:esc(l.ref)}</td><td>${esc(l.details)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Записей нет</td></tr>'}
   </tbody></table></div><p class="muted">До 300 совпадений среди последних 500 событий.</p></section>`;
 }
-const cashierActions=['изменена цена','скидка на позицию','скидка на чек','удалена позиция','очищен неоплаченный чек'];
+const cashierActions=['изменена цена','скидка на позицию','скидка на чек','удалена позиция','очищен неоплаченный чек',
+  'чек отложен','возвращён в кассу отложенный чек','удалён отложенный чек'];
 function historyRow(row){
   const action=row.event_name.replace(/^Касса: /,'');
   return `<li><div><b>${esc(action.charAt(0).toUpperCase()+action.slice(1))}</b><time>${App.dtt(row.at_time)}</time></div>

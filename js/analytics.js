@@ -316,11 +316,6 @@ function prodStats(days,pt,bounds){
   if(bounds&&days===90&&end===today+1)return prodStats(90,pt);
   const plan=bounds?new Map(prodStats(90,pt).map(r=>[r.p.id,r])):null;
   const inbound=!plan&&App.incomingStock(pt),drafts=!plan&&App.incomingStock(pt,true);
-  if(!plan)for(const s of S.porders.shipments||[]){
-    if(!s.dispatched||pt&&App.byId('warehouses',s.dst)?.pointId!==pt)continue;
-    const entry=inbound.get(s.product_id)||{qty:0};
-    entry.qty+=num(s.qty);inbound.set(s.product_id,entry);
-  }
   const demand=!plan&&new Map((App.demandRows?.(30,pt)||[]).map(x=>[x.p.id,x]));
   const per={},last={};
   for(const l of allLines()){if(!l.pid||(pt&&l.point!==pt))continue;

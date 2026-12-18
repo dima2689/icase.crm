@@ -32,7 +32,7 @@ App.unitSt=u=>{const s=App.UNIT_ST[u.status]||[u.status,""];return `<span class=
 /* карточка экземпляра */
 ACT.openUnit=id=>{
   const u=App.byId("units",id);if(!u)return;const p=App.byId("products",u.productId)||{};
-  const ed=u.status!=='in_transit'&&(App.can("stock")||App.can("price")),pr=App.can("price"),cost=App.can("cost");
+  const ed=u.status!=='in_transit'&&(App.can("stock")||App.can("price")),pr=ed&&App.can("price"),cost=App.can("cost");
   const sale=App.can('sale')&&App.unitSaleItem?.(u)?.s;
   App.openModal(App.head(esc(App.unitCode(u)),App.unitSt(u))+`
     <p class="muted" style="margin-top:-4px">${esc(p.name||"")}</p>
@@ -45,7 +45,7 @@ ACT.openUnit=id=>{
       ${cost?App.fld("uCost","Себестоимость",`<input id="uCost" value="${u.costKnown===false?'Нет данных':money(u.cost)}" disabled>`):""}
       ${App.fld("uKit","Комплектация",App.inp("uKit",u.kit,"text","",ed?"":"disabled"),"full")}
       ${App.fld("uDiag","Диагностика",App.inp("uDiag",u.diagnostics,"text","",ed?"":"disabled"),"full")}
-      ${p.onSite&&App.isUsedUnit(u,p)?`<div class="fld full">${App.chk("uSite","Показывать этот экземпляр на сайте отдельной карточкой",u.onSite!==false)}</div>`:""}
+      ${p.onSite&&App.isUsedUnit(u,p)?`<div class="fld full">${App.chk("uSite","Показывать этот экземпляр на сайте отдельной карточкой",u.onSite!==false,!ed)}</div>`:""}
       ${App.fld("uNote","Заметка",`<textarea id="uNote" ${ed?"":"disabled"}>${esc(u.note)}</textarea>`,"full")}
     </div>
     ${App.isUsedUnit(u,p)?App.usedForm("uu_",u.attrs,{ro:!ed}):`<details class="more"><summary>Параметры б/у</summary>${App.usedForm("uu_",u.attrs,{ro:!ed})}</details>`}
@@ -53,6 +53,9 @@ ACT.openUnit=id=>{
     <div class="acts"><button class="btn" data-act="openProduct" data-id="${esc(u.productId)}">Карточка товара</button>${ed?`<button class="btn pri" data-act="saveUnit" data-id="${esc(id)}">Сохранить</button>`:""}</div>`,{drawer:true});
 };
 ACT.saveUnit=async(id,btn)=>{
+  const u=App.byId('units',id);
+  if(!u||!App.can('stock')&&!App.can('price'))return;
+  if(u.status==='in_transit')return App.toast('Устройство в пути. Откройте перемещение');
   const V=App.val,n=v=>v===""?null:num(v);
   if(!App.battOk(V("uBatt")))return App.toast("Ёмкость АКБ — число от 0 до 100 %");
   const data={imei:V("uImei")||null,imei2:V("uImei2")||null,serial_no:V("uSn")?V("uSn").toUpperCase():null,condition:V("uCond")||null,battery_health:n(V("uBatt")),kit:V("uKit")||null,diagnostics:V("uDiag")||null,note:V("uNote")||null};
@@ -231,7 +234,7 @@ App.usedCategory=async function(family){
   return kid.id;
 };
 const opt=(arr,v)=>`<option value="">—</option>`+arr.map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
-const multi=(name,arr,sel)=>`<div class="chips">${arr.map(x=>`<label class="chk"><input type="checkbox" data-um="${name}" value="${esc(x)}" ${(sel||[]).includes(x)?"checked":""}> ${esc(x)}</label>`).join("")}</div>`;
+const multi=(name,arr,sel,dis)=>`<div class="chips">${arr.map(x=>`<label class="chk"><input type="checkbox" data-um="${name}" value="${esc(x)}" ${(sel||[]).includes(x)?"checked":""} ${dis}> ${esc(x)}</label>`).join("")}</div>`;
 /* форма параметров б/у; p — префикс id полей */
 App.usedForm=function(p,a={},{battery=null,ro=false}={}){
   a=a||{};const dis=ro?"disabled":"";
@@ -243,8 +246,8 @@ App.usedForm=function(p,a={},{battery=null,ro=false}={}){
       ${App.fld(p+"cycles","Циклы заряда",`<input id="${p}cycles" type="number" min="0" value="${esc(a.cycles||"")}" placeholder="если известно" ${dis}>`)}
       ${sel("body","Корпус",App.USED.body)}${sel("screen","Экран",App.USED.screen)}
       ${sel("repair","Ремонт",App.USED.repair)}${sel("parts","Детали",App.USED.parts)}
-      <div class="fld full ${a.repair==="Был"?"":"dimmed"}" data-repairparts><label>Что меняли</label>${multi(p+"rp",App.USED.repairParts,a.repairParts)}</div>
-      <div class="fld full"><label>Комплект</label>${multi(p+"kit",App.USED.kit,a.kitList)}</div>
+      <div class="fld full ${a.repair==="Был"?"":"dimmed"}" data-repairparts><label>Что меняли</label>${multi(p+"rp",App.USED.repairParts,a.repairParts,dis)}</div>
+      <div class="fld full"><label>Комплект</label>${multi(p+"kit",App.USED.kit,a.kitList,dis)}</div>
       ${sel("faceid","Face ID / Touch ID",App.USED.works)}${sel("truetone","True Tone",App.USED.works)}
       ${sel("icloud","iCloud / Найти iPhone",App.USED.icloud)}${sel("simlock","SIM-lock",App.USED.simlock)}
       ${App.fld(p+"region","Регион модели",`<input id="${p}region" value="${esc(a.region||"")}" placeholder="например, LL/A, ZA/A" ${dis}>`)}
