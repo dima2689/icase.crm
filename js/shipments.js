@@ -8,7 +8,10 @@ const button=(cmd,label,cls="",id="")=>`<button type="button" class="btn ${cls}"
 const status=d=>`<span class="pill ${states[d.state][1]}">${states[d.state][0]}</span>`;
 const sum=(lines,field)=>lines.reduce((a,l)=>a+Number(l[field]||0),0);
 const left=l=>l.qty-l.received;
-const code=u=>u.imei||u.sn;
+const code=u=>u.imei||u.sn||u.imei2;
+const numbers=u=>[u.imei&&'IMEI '+u.imei,u.imei2&&'IMEI2 '+u.imei2,u.sn&&'S/N '+u.sn].filter(Boolean).join(' · ');
+const matches=(u,q)=>!!q&&[u.imei,u.imei2,u.sn].some(x=>norm(x)===norm(q));
+function outstanding(l){const received=new Set(l.receivedIds);return l.labels.filter(u=>!received.has(u.id))}
 const norm=x=>String(x||"").trim().toUpperCase();
 const product=l=>App.byId('products',l.product);
 const route=d=>`<div class="sh-route"><b>${esc(d.fromName)}</b><span aria-label="в">→</span><b>${esc(d.toName)}</b></div>`;
@@ -16,11 +19,56 @@ const onRoad=d=>['sent','partial'].includes(d.state);
 const permitted=()=>!App.restoredPos&&(App.can('stock')||App.me.role==='seller');
 const tableRefresh=['stock','stock_movements','units','preorders','audit_log','waitlist','porders'];
 
+// The manifest records the dispatch label and unit id. A later edit to the catalog
+// or a second receipt must not move the first device to a different employee.
+function shipmentHistory(d,query,staff){
+  const names=new Map(d.lines.map(l=>[l.product,l.name]));
+  const units=new Map(d.lines.flatMap(l=>l.labels.map(u=>[u.id,u])));
+  return d.history.map(e=>{
+    const heading=`<b>${events[e.action]}</b>${e.name?' · '+esc(e.name):''}${e.qty?' · '+e.qty+' шт.':''} · ${App.dtt(e.at)}`;
+    let hit=false;
+    const rows=staff&&['send','receive','loss'].includes(e.action)&&e.items?.map(item=>{
+      const codes=item.ids.map(id=>units.get(id)).filter(Boolean).map(u=>{
+        const match=matches(u,query);if(match)hit=true;
+        return `<small${match?' class="sh-match"':''}>${esc(numbers(u))}</small>`;
+      }).join('');
+      return `<li>${esc(names.get(item.product))} · ${item.qty} шт.${codes}</li>`;
+    }).join('');
+    return `<div>${rows?`<details${hit&&e.action!=='send'?' open':''}><summary>${heading}</summary><ul>${rows}</ul></details>`:heading}${e.note?`<small>${esc(e.note)}</small>`:''}</div>`;
+  }).join('');
+}
+
+function printShipment(d,act){
+  const sent=d.history.find(e=>e.action==='send'),last=d.history.at(-1);
+  if(!App.can('stock')||!sent||act&&!['loss','partial'].includes(d.state))return;
+  const title=act?'Акт расхождений':'Накладная на перемещение';
+  const fmt=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short'});
+  const stamp=e=>fmt.format(new Date(e.at));
+  const rows=[],total=sum(d.lines,'qty'),received=sum(d.lines,'received');
+  for(const l of d.lines){
+    const labels=act?outstanding(l):l.labels;
+    if(act)rows.push([l.name,l.qty,l.received,left(l)]);
+    if(!act&&!labels.length)rows.push([l.name,l.qty]);
+    for(const u of labels){
+      const name={html:`${esc(l.name)}<br><small>${act?'Не принято: ':''}${esc(numbers(u))}</small>`};
+      rows.push(act?[name,'','','']:[name,1]);
+    }
+  }
+  const cols=act?[['Товар'],['Отправлено','n'],['Принято','n'],[d.state==='loss'?'Недостача':'В пути','n']]:[['Товар и номера устройства'],['Кол-во, шт.','n']];
+  const log=act?d.history.filter(e=>['receive','loss'].includes(e.action)).map(e=>
+    `<p class="note"><b>${events[e.action]} · ${stamp(e)} · ${esc(e.name)} · ${e.qty} шт.</b>${e.note?'<br>'+esc(e.note):''}</p>`).join(''):'';
+  const body=App.docHead(title,d.num,stamp(act?last:sent))+App.docMeta([['Откуда',d.fromName],['Куда',d.toName],['Отправил',sent.name],act&&['Отправлено',stamp(sent)]])+
+    (act?`<h3>${d.state==='loss'?'Недостача подтверждена':'Частичная приёмка. Остаток в пути'}</h3>`:'')+
+    App.docTable(cols,rows,act?['Итого, шт.',total,received,total-received]:['Итого',total])+log+
+    `<div class="sg"><div>Передал · подпись</div><div>Принял · подпись</div></div>`;
+  App.printHtml(App.docPage(title+' '+d.num,`<div style="overflow-wrap:anywhere">${body}</div>`));
+}
+
 ACT.shipments=(id)=>App.shipments({dst:id||App.posWarehouse()});
 App.shipments=async(seed={})=>{
   if(!permitted())return App.toast('Перемещения доступны после входа в сеть');
   const staff=App.can('stock'),user=App.me.id;
-  let stores=[],docs=[],archive=false,filter='',offset=0,busy=false,root;
+  let stores=[],docs=[],archive=false,filter='',query='',offset=0,busy=false,root;
   function open(title,html,handle,extra=''){
     App.openModal(App.head(title,extra)+`<div class="shipment">${html}</div>`,{wide:true});
     root=$('#modal .shipment');
@@ -31,7 +79,7 @@ App.shipments=async(seed={})=>{
     open('Между магазинами','<p role="status">Загружаем перемещения…</p>');
     const el=root;
     try{
-      const board=await App.api.rpc('shipment_board',{p_offset:offset,p_archive:archive,p_state:filter});
+      const board=await App.api.rpc('shipment_board',{p_offset:offset,p_archive:archive,p_state:filter,p_query:query});
       if(!current(el))return;
       stores=board.stores;docs=board.docs;
       const d=focus&&docs.find(x=>x.id===focus);
@@ -49,29 +97,35 @@ App.shipments=async(seed={})=>{
     }catch(e){if(current(el))App.toast(e.message);return}
     finally{busy=false;el.inert=false;el.removeAttribute('aria-busy')}
     if(!current(el))return;
-    offset=0;filter='';archive=['received','cancelled','loss'].includes(result.state);
+    offset=0;filter='';query='';archive=['received','cancelled','loss'].includes(result.state);
     await load(result.id);
   }
   function list(){
     const page=docs.slice(0,50);
     const rows=page.map(d=>{
       const n=sum(d.lines,'qty'),received=sum(d.lines,'received');
+      const match=query&&d.lines.find(l=>norm(l.name).includes(norm(query))||l.labels.some(u=>matches(u,query))||[product(l)?.sku,product(l)?.barcode].some(x=>norm(x)===norm(query)));
       return `<button class="sh-manifest" data-sh="view" data-key="${esc(d.id)}"><span><strong>${esc(d.num)}</strong><small>${App.dtt(d.history.at(-1).at)}</small></span>
-        <span>${route(d)}<small>${esc(d.lines[0].name)}${d.lines.length>1?' и ещё '+(d.lines.length-1):''}</small></span>
+        <span>${route(d)}<small>${esc((match||d.lines[0]).name)}${d.lines.length>1?' и ещё '+(d.lines.length-1):''}</small></span>
         <span>${status(d)}<small>${onRoad(d)?`В пути ${n-received} из ${n}`:d.state==='loss'?`Не принято ${n-received}`:n+' шт.'}</small></span></button>`;
     }).join('');
     open('Между магазинами',`<div class="sh-tools"><div class="seg">${['В работе','Архив'].map((t,i)=>`<button data-sh="tab" data-key="${i}" class="${archive===!!i?'on':''}">${t}</button>`).join('')}</div>
       ${button('reload','Обновить','ghost')}${button('new','+ Заявка','pri')}</div>
-      ${App.sel('shFilter',[['','Все статусы'],...(archive?['received','loss','cancelled']:['requested','packed','road','partial']).map(s=>[s,s==='road'?'В пути, включая частичные':states[s][0]])],filter,'aria-label="Статус перемещения"')}
-      ${rows||'<div class="empty">'+(filter?'Нет перемещений с этим статусом':archive?'Нет завершённых перемещений':'Нет открытых заявок и товаров в пути')+'</div>'}
+      <div class="sh-search">${App.sel('shFilter',[['','Все статусы'],...(archive?['received','loss','cancelled']:['requested','packed','road','partial']).map(s=>[s,s==='road'?'В пути, включая частичные':states[s][0]])],filter,'aria-label="Статус перемещения"')}
+        <input id="shSearch" type="search" enterkeyhint="search" maxlength="200" autocomplete="off" aria-label="Поиск перемещений" placeholder="${staff?'№, товар, IMEI или S/N':'№, товар или артикул'}" value="${esc(query)}">${button('find','Найти')}</div>
+      ${rows||'<div role="status" class="empty">'+(query?'Совпадений нет. Проверьте статус или откройте '+(archive?'«В работе»':'«Архив»'):filter?'Нет перемещений с этим статусом':archive?'Нет завершённых перемещений':'Нет открытых заявок и товаров в пути')+'</div>'}
       <div class="sh-tools">${offset?button('prev','Назад'):''}${docs.length>50?button('next','Далее'):''}</div>`,(cmd,id)=>{
       if(cmd==='view')return detail(docs.find(d=>d.id===id));
       if(cmd==='new')return request();
+      if(['find','tab','reload'].includes(cmd))search();
       if(cmd==='tab'){archive=id==='1';offset=0;filter=''}
       if(cmd==='prev')offset-=50;if(cmd==='next')offset+=50;
       load();
     });
-    $('#shFilter').onchange=e=>{filter=e.target.value;offset=0;load()};
+    function search(){const value=App.val('shSearch');if(query!==value)offset=0;query=value}
+    $('#shFilter').onchange=e=>{filter=e.target.value;search();offset=0;load()};
+    $('#shSearch').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();search();load()}};
+    $('#shSearch').onsearch=e=>{if(query&&!e.target.value){query='';offset=0;load()}};
   }
   function request(){
     const opts=stores.map(s=>[s.id,s.name]),dest=stores.filter(w=>w.local&&local(w.id)).map(s=>[s.id,s.name]);
@@ -108,7 +162,8 @@ App.shipments=async(seed={})=>{
     const selected=d.lines.map(()=>[]),qty=d.lines.map(()=>0),goal=receiving?d.lines.reduce((n,l)=>n+left(l),0):sum(d.lines,'qty');
     const stage=['requested','packed','sent','received'].indexOf(d.state==='partial'?'sent':d.state);
     const stages=stage<0?'':`<ol class="sh-track">${['Запрошено','Собрано','В пути','Принято'].map((t,i)=>`<li class="${i<=stage?'done':''}" ${i===stage?'aria-current="step"':''}>${t}</li>`).join('')}</ol>`;
-    const history=d.history.map(e=>`<div><b>${events[e.action]}</b>${e.name?' · '+esc(e.name):''}${e.qty?' · '+e.qty+' шт.':''} · ${App.dtt(e.at)}${e.note?`<small>${esc(e.note)}</small>`:''}</div>`).join('');
+    const history=shipmentHistory(d,query,staff);
+    const prints=staff&&d.history.some(e=>e.action==='send')?`<div class="sh-tools sh-prints">${button('waybill',App.ico('printer','sm')+' Накладная')}${['partial','loss'].includes(d.state)?button('report',App.ico('printer','sm')+' Акт расхождений'):''}</div>`:'';
     const act=packing?'pack':receiving?'receive':sender&&d.state==='packed'?'send':'';
     const cancel=sender&&['requested','packed'].includes(d.state)||!staff&&d.state==='requested'&&d.mine;
     const mayLose=App.can('docCancel')&&d.state==='partial';
@@ -117,7 +172,7 @@ App.shipments=async(seed={})=>{
         <div id="shHint" role="status">${packing?'Сверьте все позиции. Остаток изменится при отправке.':'Отметьте только то, что получили сейчас.'}</div><div id="shTotal"></div>`:''}
       <div id="shRows"></div>
       ${act?`<input id="shNote" aria-label="Комментарий" maxlength="500" placeholder="${receiving?'При неполной приёмке укажите причину':'Комментарий к операции'}">`:''}
-      <div class="sh-log">${history}</div>
+      ${prints}<div class="sh-log">${history}</div>
       <div class="acts">${button('list','К списку')}${cancel?button('cancel','Отменить заявку','ghost danger'):''}${act==='send'?button('repack','Пересобрать'):''}
         ${mayLose?button('loss','Закрыть с недостачей','danger'):''}${act?button(act,{pack:'Собрано',send:'Отправить',receive:'Принять'}[act],'pri'):''}</div>`,handle,status(d));
     const el=root;
@@ -127,7 +182,7 @@ App.shipments=async(seed={})=>{
       $('#shTotal').textContent=`${packing?'Собрано':'К приёмке'}: ${n} из ${goal} шт.`+(receiving&&n<goal?` · Останется в пути: ${goal-n}`:'');
     }
     function row(l,i){
-      const outstanding=l.labels.filter(u=>!l.receivedIds.includes(u.id)),show=onRoad(d)||d.state==='loss'?outstanding:l.labels;
+      const show=onRoad(d)||d.state==='loss'?outstanding(l):l.labels;
       const amount=receiving&&!left(l)?'Принято':editing&&l.serial?`${qty[i]} / ${left(l)}`:editing?`<input type="number" min="0" max="${left(l)}" inputmode="numeric" data-qty="${i}" placeholder="0" value="${qty[i]||''}" aria-label="Количество: ${esc(l.name)}">`:`${l.qty} шт.`;
       return `<div class="sh-row" data-index="${i}"><div><b>${esc(l.name)}</b><small>${packing?'Нужно: '+l.qty+' · свободно: '+App.freeQty(product(l),d.src):onRoad(d)||d.state==='loss'?`Принято ${l.received} из ${l.qty} · ${d.state==='loss'?'недостача':'в пути'} ${left(l)}`:l.serial?'IMEI / S/N':''}</small></div><strong>${amount}</strong>
         ${show.length&&!packing?`<small class="sh-codes">${receiving?'Ожидаем: ':''}${esc(show.map(code).join(', '))}</small>`:''}
@@ -157,6 +212,7 @@ App.shipments=async(seed={})=>{
     }
     function handle(cmd,key,b){
       if(cmd==='list')return list();
+      if(cmd==='waybill'||cmd==='report')return printShipment(d,cmd==='report');
       if(cmd==='repack')return detail(d,true);
       if(cmd==='cam')return App.scan({title:d.num+' · IMEI или штрихкод',onCode:scan});
       if(cmd==='undo'){const [i,j]=key.split(':').map(Number);selected[i].splice(j,1);qty[i]--;return refresh(i)}

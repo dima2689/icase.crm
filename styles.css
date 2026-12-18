@@ -6189,6 +6189,14 @@ input[data-money]{font-variant-numeric:tabular-nums}
 .sh-tools,.sh-route,.sh-row,.sh-scan,.sh-selects{display:flex;align-items:center;gap:10px}
 .sh-tools{flex-wrap:wrap;margin:10px 0}
 .sh-tools .seg{margin-right:auto}
+.sh-search{display:grid;grid-template-columns:minmax(180px,32%) minmax(0,1fr) auto;gap:8px;margin-bottom:14px}
+.sh-prints{gap:6px;margin:14px 0 0}
+.sh-log summary{cursor:pointer;color:var(--ink);padding:8px 0}
+.sh-log summary::marker{color:var(--olive)}
+.sh-log summary:focus-visible{outline:2px solid var(--olive);outline-offset:2px}
+.sh-log ul{list-style:none;margin:0 0 8px;padding:0 0 0 12px;border-left:2px solid var(--line)}
+.sh-log li{color:var(--ink);padding:4px 0}
+.sh-log .sh-match{color:var(--olive);font-weight:600}
 .sh-route{font-size:17px;line-height:1.35}
 .sh-route>span{color:var(--olive);font-size:22px}
 .sh-manifest{display:grid;grid-template-columns:130px 1fr 175px;text-align:left;align-items:center;gap:12px;padding:14px 6px;border:0;border-top:1px solid var(--line);width:100%;background:transparent;color:inherit;cursor:pointer}
@@ -6216,6 +6224,9 @@ input[data-money]{font-variant-numeric:tabular-nums}
 @media(max-width:760px){
   #view .whbox .wh-buttons .sh-launch{grid-column:1/-1;flex-basis:100%}
   .sh-selects{display:grid}
+  .sh-search{grid-template-columns:minmax(0,1fr) auto}
+  .sh-search select{grid-column:1/-1}
+  .sh-prints .btn{flex:1 1 auto}
   .sh-manifest{grid-template-columns:1fr auto;gap:6px;padding:10px 0}
   .sh-manifest>span:nth-child(2){grid-column:1/-1;grid-row:2}
   .sh-route{font-size:15px;gap:6px}

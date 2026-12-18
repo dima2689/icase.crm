@@ -20,15 +20,18 @@ declare doc uuid:=gen_random_uuid(); request jsonb:='{"src":"bad62100-0000-4000-
 "lines":[{"product":"bad62300-0000-4000-8000-000000000001","qty":2},{"product":"bad62300-0000-4000-8000-000000000002","qty":2}]}';
   pack jsonb:='{"lines":[{"product":"bad62300-0000-4000-8000-000000000001","qty":2,"codes":["490154203237518","QA-62-B"]},{"product":"bad62300-0000-4000-8000-000000000002","qty":2,"codes":[]}]}';
   take jsonb:='{"lines":[{"product":"bad62300-0000-4000-8000-000000000001","qty":1,"codes":["qa-62-a"]},{"product":"bad62300-0000-4000-8000-000000000002","qty":1,"codes":[]}]}';
-  n text;
+  n text; q text; found jsonb;
 begin
   begin perform shipment_action(doc,0,'request',request||jsonb_build_object('dst',request->'src')); raise exception 'foreign request';exception when insufficient_privilege then null;end;
   n:=shipment_action(doc,0,'request',request)->>'num';
+  assert shipment_board(0,false,'requested',lower(n))->'docs'->0->>'id'=doc::text;
+  assert shipment_board(0,false,'','%')->'docs'='[]'::jsonb;
   begin perform shipment_action(doc,0,'request',request);raise exception 'duplicate manifest';exception when unique_violation then null;end;
   assert shipment_board(0,false,'road')->'docs'='[]'::jsonb;
   begin perform shipment_action(doc,1,'pack',pack);raise exception 'seller packed';exception when insufficient_privilege then null;end;
   perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000004',true);
   assert not exists(select from jsonb_array_elements(shipment_board()->'docs') x where x->>'id'=doc::text);
+  assert shipment_board(0,false,'',n)->'docs'='[]'::jsonb;
   perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000002',true);
   reset role;
   update staff set point_id='bad62000-0000-4000-8000-000000000002' where id=auth.uid();
@@ -72,8 +75,16 @@ begin
   begin perform shipment_action(doc,4,'loss',take);raise exception 'storekeeper loss';exception when check_violation then null;end;
   perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000001',true);
   assert shipment_board()::text not like '%QA-62-%' and shipment_board()::text not like '%QA pack%';
+  assert shipment_board(0,false,'road',' PhOnE ')->'docs'->0->>'id'=doc::text;
+  foreach q in array array['QA-62-A','490154203237518','123456789012347'] loop
+    assert shipment_board(0,false,'',q)->'docs'='[]'::jsonb;
+  end loop;
   assert not exists(select from shipment_supply());
   perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000003',true);
+  foreach q in array array['qa-62-a','490154203237518','123456789012347',split_part(n,'-',2)] loop
+    assert shipment_board(0,false,'road',q)->'docs'->0->>'id'=doc::text;
+    assert shipment_board(0,true,'',q)->'docs'='[]'::jsonb;
+  end loop;
   begin
     perform shipment_action(doc,4,'loss',take);
     assert (select status='written_off' from units where serial_no='QA-62-B');
@@ -86,5 +97,15 @@ begin
   assert (select sum(qty)=0 from stock_movements where ref=n);
   assert (select count(*)=2 from units where warehouse_id=(request->>'dst')::uuid and status='in_stock');
   assert exists(select from jsonb_array_elements(shipment_board(0,true)->'docs') x where x->>'id'=doc::text and x->>'state'='received' and jsonb_array_length(x->'history')=5);
+  reset role;
+  update units set serial_no='QA-62-NEW' where serial_no='QA-62-A';
+  insert into store_shipments(id,src,dst,state,author,updated_at)
+    select gen_random_uuid(),(request->>'src')::uuid,(request->>'dst')::uuid,'cancelled',auth.uid(),clock_timestamp() from generate_series(1,55);
+  set local role authenticated;
+  assert shipment_board(0,true,'','QA-62-NEW')->'docs'='[]'::jsonb;
+  found:=shipment_board(0,true,'','QA-62-A')->'docs'->0;
+  assert found->>'id'=doc::text and found#>>'{history,3,name}'='QA pack' and found#>>'{history,4,name}'='QA receive';
+  assert found#>>'{history,3,items,0,ids,0}'=found#>>'{lines,1,labels,0,id}';
+  assert found#>>'{history,4,items,0,ids,0}'=found#>>'{lines,1,labels,1,id}';
 end $$;
 rollback;
