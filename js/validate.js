@@ -129,7 +129,7 @@ const R=App.FORM_RULES={
 // Повторяющиеся строки, в том числе без id. Проверяем только поля операции.
 const docLines={'[data-lf=qty]':'req posint','[data-lf=counted]':'int','[data-lf=cost]':'req money',
   '[data-unf$="|battery_health"]':'batt','[data-unf$="|price"]':'money'};
-const delivery={'[data-rl$="|qty"]':'req posint','[data-rl$="|price"],[data-rl$="|cost"],[data-ru$="|price"],input[data-rp]':'money','[data-ru$="|battery_health"]':'batt'};
+const delivery={'[data-rl$="|qty"][min="0"]':'req int','[data-rl$="|qty"]:not([min="0"])':'req posint','[data-rl$="|price"],[data-rl$="|cost"],[data-ru$="|price"],input[data-rp]':'money','[data-ru$="|battery_health"]':'batt'};
 const patents={'input[id^=pt_f],input[id^=pt_t]':'req date','input[id^=pt_c]':'money'};
 const rows={
   tagPrint:{'[data-tagcopy]':'req int'},

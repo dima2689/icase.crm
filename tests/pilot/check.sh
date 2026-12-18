@@ -130,6 +130,28 @@ test "$(sql raceqa -c 'select count(*) from sales')" = 1
 test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 1
 echo "PASS concurrent sales at different warehouses respect the pooled hold"
 
+# Two independent receipts for two of the remaining three units. Neither document
+# closes the order by itself; the second must recheck the partial balance.
+sql raceqa -c "insert into purchase_orders(id,wh_id,status) values ('bad55000-0000-4000-8000-000000000050','bad55000-0000-4000-8000-000000000020','sent');
+  insert into purchase_order_lines(po_id,product_id,qty) select id,'bad55000-0000-4000-8000-000000000030',3 from purchase_orders"
+receipt="select save_stock_document(null,jsonb_build_object('type','in','wh_to','bad55000-0000-4000-8000-000000000020','po_id','bad55000-0000-4000-8000-000000000050'),
+  jsonb_build_array(jsonb_build_object('product_id','bad55000-0000-4000-8000-000000000030','qty',2,'cost',10)),true)"
+sql raceqa -c "$operator $receipt;select pg_sleep(3);commit" < /dev/null &
+pid=$!
+for _ in {1..30}; do
+  waiting=$(sql raceqa -c "select count(*) from pg_stat_activity where datname='raceqa' and wait_event='PgSleep'")
+  if [[ "$waiting" = 1 ]]; then break; fi
+  sleep 0.1
+done
+test "$waiting" = 1
+if sql raceqa -c "$operator $receipt;commit" 2>"$scratch/receipt"; then exit 1; fi
+wait "$pid"
+grep -q 'сверх остатка' "$scratch/receipt"
+test "$(sql raceqa -c 'select received from purchase_order_lines')" = 2
+test "$(sql raceqa -c 'select count(*) from stock_docs where po_id is not null')" = 1
+test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 3
+echo "PASS concurrent receipts, only one posted against the order"
+
 # Each test company has its own DB. No production URL, billing or external provider.
 for db in tenant_a tenant_b; do
   sed -e 's/^rollback;$/commit;/' -e "s/Компания QA/$db/g" -e "s/Тестовый кабель/$db/g" db/tests/pilot_integrity.sql | sql "$db" -f -

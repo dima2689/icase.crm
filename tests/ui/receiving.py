@@ -197,6 +197,93 @@ def check(browser, width):
     print(width,'receipt OK',flush=True)
 
 
+def order_receipt(browser,width,role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm#receive')
+    p.wait_for_selector('#rcvQ')
+    p.evaluate('''()=>{
+      const S=App.S;
+      S.products=[...S.products,...['iPhone 16','AirPods Pro'].map((name,i)=>({
+        ...S.products[0],name,id:'serial'+i,trackSerial:true,categoryId:'',barcode:''}))];
+      S.units[0].imei2='356938035643809';
+      S.porders=[{id:'po',num:'ЗП-64',supplierId:'supplier',whId:'wh',status:'partial',lines:[
+        {productId:'serial0',qty:3,received:1,cost:90000},
+        {productId:'serial1',qty:1,cost:12000},
+        {productId:'product',qty:1,cost:100},{productId:'product',qty:2,cost:110}]}];
+      window.calls=[];App.api.doc=async(head,lines,post)=>{calls.push({head,lines,post});return {id:'posted',num:'ПР-64'}};
+      App.reload=async()=>true;
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}});
+    }''')
+    p.click('[data-act=rcvTab][data-id=queue]')
+    p.click('[data-act=poReceive]')
+    match=p.locator('.rcv-match')
+    assert '3 из 6' in match.inner_text(),match.inner_text()
+    p.click('[data-act=rcvLocate][data-id=serial0]')
+    assert p.evaluate("document.activeElement.id==='rscan_0'")
+    p.fill('#rscan_0','490154203237518 490154203237519 490154203237518 356938035643809')
+    p.press('#rscan_0','Enter')
+    msg=p.inner_text('#rscan_0_error')
+    assert 'контрольная' in msg and 'уже есть' in msg and 'складе' in msg,msg
+    assert p.locator('.runit').count()==1 and '4 из 6' in match.inner_text()
+    assert p.locator('[data-act=rcvLineFilter][data-id=imei]').inner_text().endswith('2')
+    qty='[data-rl="3|qty"]'
+    p.fill(qty,'4')
+    assert '6 из 6' in match.inner_text() and 'Лишних: 2' in match.inner_text()
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length')
+    p.fill(qty,'2')
+    p.fill('[data-rl="3|cost"]','110,01')
+    assert '0,02' in match.inner_text(),match.inner_text()
+    p.click('[data-act=rcvDel][data-id="1"]')
+    assert 'AirPods Pro' in match.inner_text() and '4 из 6' in match.inner_text()
+    p.click('[data-act=rcvLocate][data-id=serial1]')
+    assert p.evaluate("document.activeElement.id==='rscan_3'")
+    p.click('[data-act=rcvCopyDiff]')
+    assert p.evaluate("copied.includes('ЗП-64') && copied.includes('AirPods Pro') && !copied.includes('490154203237518')")
+    p.select_option('#rcvSup','')
+    p.click('[data-act=rcvPost]')
+    assert 'Поставщик не совпадает' in match.inner_text() and not p.evaluate('calls.length')
+    p.select_option('#rcvSup','supplier')
+    assert p.evaluate('''()=>[...document.querySelectorAll('.rcv-match,.rcv-match-list,.rcv-match-tools')].every(
+      el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)''')
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length') and 'частично' in p.inner_text('[data-act=rcvPost]')
+    p.click('[data-act=rcvPost]')
+    p.wait_for_selector('#modal .tiles')
+    doc,=p.evaluate('calls')
+    assert doc['post'] and doc['head']['po_id']=='po'
+    assert [l['qty'] for l in doc['lines']]==[1,1,2] and doc['lines'][2]['cost']==110.01
+    p.click('#modal [data-act=close]')
+    p.evaluate('''()=>{
+      App.ui.rcvDrafts=[{id:'partial',whTo:'wh',supplierId:'supplier',num:'QA',poId:'po',lines:[
+        {productId:'serial0',qty:1,cost:90000,newUnits:[{imei:'490154203237518'}]},
+        {productId:'product',qty:1,cost:100},{productId:'serial1',qty:0,cost:12000}]}];
+      App.ACT.rcvDraftOpen('partial');
+    }''')
+    assert p.locator('[data-act=rcvLineFilter][data-id=imei]').inner_text().endswith('2')
+    p.fill('#rcvQ','490154203237518')
+    p.press('#rcvQ','Enter')
+    assert 'уже есть' in p.inner_text('#rscan_0_error')
+    p.click('.rcv-add-menu summary')
+    p.click('[data-act=rcvBulkModal]')
+    p.select_option('#rcvTarget','2')
+    p.fill('#rcvBulkTxt','SN-ABC sn-abc 490154203237518')
+    p.click('[data-act=rcvBulkRun]')
+    assert 'уже есть' in p.inner_text('#rscan_2_error') and '3 из 6' in match.inner_text()
+    p.click('[data-act=rcvQty][data-id="1|-1"]')
+    assert '2 из 6' in match.inner_text()
+    p.evaluate('App.S.porders[0].lines[0].received=2')
+    p.click('[data-act=rcvRefreshPo]')
+    assert '2 из 5' in match.inner_text()
+    p.click('[data-act=rcvPost]')
+    p.click('[data-act=rcvPost]')
+    p.wait_for_selector('#modal .tiles')
+    assert p.evaluate('calls[1].lines.map(l=>l.product_id)')==['serial0','serial1']
+    assert not errors,errors
+    p.close()
+    print(width,role,'purchase order receipt OK',flush=True)
+
+
 def quick_receipt(browser):
     errors=[]
     p=setup(browser,390,'seller',errors,'/?ws=pos&openShift#pos')
@@ -370,6 +457,8 @@ def quick_receipt(browser):
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        order_receipt(b,320,'owner')
+        order_receipt(b,1366,'storekeeper')
         quick_receipt(b)
         check_invoice(b)
         for w in [390,1366,320]:

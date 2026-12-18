@@ -727,8 +727,22 @@ begin
     raise exception 'Duplicate receipt';
   exception when unique_violation then null; end;
   assert (select status='partial' from purchase_orders where id=po);
+  begin
+    perform save_stock_document(null,arrival-'request_id',jsonb_build_array(item,item),true);
+    raise exception 'Repeated product lines exceeded remaining quantity';
+  exception when check_violation then assert sqlerrm like '%сверх остатка%'; end;
+  begin
+    perform save_stock_document(null,arrival-'request_id'-'supplier_id',jsonb_build_array(item),true);
+    raise exception 'Missing supplier accepted';
+  exception when check_violation then assert sqlerrm like '%поставщик%'; end;
+  assert (select count(*)=1 from stock_docs where po_id=po);
+  assert (select qty=3 from stock where product_id=part and warehouse_id=pt.service_wh);
   tr:=(save_stock_document(null,arrival-'request_id',jsonb_build_array(item),true)->>'id')::uuid;
   assert (select status='done' from purchase_orders where id=po);
+  begin
+    perform save_stock_document(null,arrival-'request_id',jsonb_build_array(item),true);
+    raise exception 'Closed order accepted';
+  exception when check_violation then assert sqlerrm like '%уже закрыт%'; end;
   begin
     perform cancel_doc(doc);
     raise exception 'Earlier cost overwritten';
@@ -772,5 +786,27 @@ begin
   rq:=repair_part_request(other,null,'Разъём',1,null);
   perform repair_part_request_set(rq,'cancelled');
   assert (select status='work' from repairs where id=other),'stuck waiting after cancellation';
+  insert into purchase_orders(wh_id,status) values(pt.cash_wh,'sent') returning id into po;
+  insert into purchase_order_lines(po_id,product_id,qty) values(po,device,1),(po,device,1);
+  arrival:=jsonb_build_object('type','in','wh_to',pt.cash_wh,'po_id',po);
+  begin
+    perform save_stock_document(null,arrival,jsonb_build_array(item),true);
+    raise exception 'Unordered product accepted';
+  exception when check_violation then assert sqlerrm like '%вне заказа%'; end;
+  item:=jsonb_build_object('product_id',device,'qty',1,'cost',3000);
+  begin
+    perform save_stock_document(null,arrival,jsonb_build_array(item||'{"new_units":[{"imei":"490154203237519"}]}'),true);
+    raise exception 'Bad IMEI accepted';
+  exception when check_violation then assert sqlerrm like '%Проверьте IMEI%'; end;
+  assert not exists(select from units where imei='490154203237519');
+  begin
+    perform save_stock_document(null,arrival,jsonb_build_array(item||'{"new_units":[{"imei":"490154203237518"},{"serial_no":"490154203237518"}]}'),true);
+    raise exception 'Same identifier received twice via different fields';
+  exception when check_violation then assert sqlerrm like '%Повтор%'; end;
+  assert not exists(select from units where imei='490154203237518' or serial_no='490154203237518');
+  assert not exists(select from stock_docs where po_id=po);
+  perform save_stock_document(null,arrival,jsonb_build_array(item||'{"new_units":[{"imei":"490154203237518"},{"serial_no":"QA-ORDER-2"}]}'),true);
+  assert (select status='done' from purchase_orders where id=po);
+  assert (select count(*)=2 and min(received)=1 and max(received)=1 from purchase_order_lines where po_id=po);
 end $$;
 rollback;

@@ -3436,7 +3436,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 @media (max-width:1140px){.recv{grid-template-columns:minmax(0,1fr)}}
 
 .rcv-main-col{display:flex;flex-direction:column;gap:12px;min-width:0}
-.rcv-po-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#EFF6FF;border:1px solid #BFDBFE;font-size:13px;font-weight:500}
 
 .rcv-step-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;background:#fff;border:1px solid #E2E8F0;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,0.03)}
 
@@ -3578,8 +3577,20 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .rcv-done-strip{background:var(--ok-soft);border-color:#A7F3D0;color:var(--ok)}
 .rcv-done-strip b{color:var(--ok)}
 .rcv-step-card{border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 2px rgba(15,23,42,.03);padding:14px;gap:12px}
-.rcv-po-banner{background:var(--sage-soft);border-color:var(--line2);color:var(--ink)}
-.rcv-po-banner .pill.info{background:var(--surface);color:var(--olive-d)}
+.rcv-match{display:grid;gap:8px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:12px;font-size:15px;overflow-wrap:anywhere}
+.rcv-match-head,.rcv-match-tools{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.rcv-match-head{justify-content:space-between}
+.rcv-match-head h2{margin:0;font-size:18px}
+.rcv-match-head+div,.rcv-match-list small:not(.badc){color:var(--muted)}
+.rcv-match-list{max-height:32vh;overflow:auto;border-block:1px solid var(--line)}
+.rcv-match-list button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:8px 0;text-align:left;color:var(--ink);background:transparent;border:0;font:inherit;cursor:pointer}
+.rcv-match-list button+button{border-top:1px solid var(--line)}
+.rcv-match-list button:is(:hover,:active){background:var(--sage-soft)}
+.rcv-match-list button:focus-visible{outline:2px solid var(--olive);outline-offset:-2px}
+.rcv-match-list .num{color:var(--olive-d);font-weight:600;white-space:nowrap}
+.rcv-match-list small{display:block;font-size:14px;font-variant-numeric:tabular-nums}
+.rcv-match-tools .btn{min-height:44px;white-space:normal}
+.rcv-scan-error:not(:empty){margin-top:8px;overflow-wrap:anywhere}
 .rcv-scanbar{border:1.5px solid var(--line2);border-radius:10px;transition:border-color .15s,box-shadow .15s}
 .rcv-scanbar:focus-within{border-color:var(--olive);box-shadow:0 0 0 3px var(--sage-soft)}
 .rcv-fold-row summary{background:var(--bg);border:1px solid var(--line);color:var(--ink)}
