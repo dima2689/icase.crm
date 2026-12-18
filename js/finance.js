@@ -328,7 +328,7 @@ function reconciliation(check){
     <small class="muted">Закрытые смены по дате закрытия. Открытые видны, если в период входит сегодня.</small></section>`;
 }
 ACT.finShift=id=>{
-  if(!App.can('finance')||!ledgerReady()||App.ui.view!=='finance')return;
+  if(!App.can('finance')||!ready(['cashops','shifts','points'])||App.ws!=='crm'||App.restoredPos)return;
   const sh=App.byId('shifts',id);if(!sh)return;
   const t=App.shiftTotals(sh),closed=sh.status==='closed',diff=App.moneyDiff(sh.countedCash,sh.expectedCash),user=App.me.id;
   const line=(label,v)=>`<div class="srow"><span>${label}</span><b>${money(v)}</b></div>`;
@@ -340,7 +340,7 @@ ACT.finShift=id=>{
     <div class="acts"><button class="btn" data-act="openShift" data-id="${esc(id)}">${closed?'Z':'X'}-отчёт</button>
     ${App.can('log')?`<button class="btn" data-act="cashierHistory" data-id="${esc(id)}">Действия кассира</button>`:''}</div>
     <h3>Операции смены · ${t.ops.length}</h3><div id="fcOps"></div><button class="btn" id="fcNext">Показать ещё</button>`,
-    {refresh:()=>{if(user!==App.me.id||!App.can('finance')||!ledgerReady())App.closeModal()}});
+    {refresh:()=>{if(user!==App.me.id||!App.can('finance')||!ready(['cashops','shifts','points']))App.closeModal()}});
   const ops=App.sortDesc(t.ops,'at'),box=$('#fcOps'),more=$('#fcNext');let start=0;
   const append=()=>{
     box.insertAdjacentHTML('beforeend',ops.slice(start,start+40).map(o=>`<div class="fc-op"><span>${esc(App.CASHOP[o.type]||o.type)} · ${esc(o.ref)}<small>${App.dtt(o.at)} · ${esc(App.nameOf(o.by))}${o.note?' · '+esc(o.note):''}</small></span><span>${money(o.amount)}<small>${esc(App.payLabel(o.method))}</small></span></div>`).join(''));

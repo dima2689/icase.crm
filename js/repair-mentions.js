@@ -57,11 +57,14 @@ const current=()=>eligible()&&operator===App.me.id;
 function draw(){
   const bell=$("#rdBell"),badge=bell.querySelector("b");
   bell.hidden=!current()||(App.ui.view==="pos"&&!count);
-  badge.hidden=!count;
-  badge.textContent=count>99?"99+":String(count);
-  const label="Упоминания в ремонте"+(count?" · непрочитанных "+count:"");
+  const control=current()&&App.control?.snapshot(),total=count+(control?.counts?.all||0);
+  badge.hidden=!total;
+  badge.textContent=total>99?"99+":String(total);
+  const label=(control?`Контроль сети: ${control.counts.all} · `:'')+"Упоминания в ремонте"+(count?" · непрочитанных "+count:"");
   bell.setAttribute("aria-label",label);
   bell.title=label;
+  const jump=$('#modal [data-act=controlInbox]');
+  if(jump&&control)jump.textContent='Контроль сети · '+control.counts.all;
   const list=$("#modal .rd-inbox");
   if(!list||!current()||opening)return;
   const scroll=list.scrollTop,focus=list.contains(document.activeElement)&&document.activeElement.dataset.id;
@@ -90,11 +93,13 @@ function notify(item){
 function reset(){
   dismissNotice();
   sequence++;operator=null;checking=false;items=[];count=0;opening=false;failed=false;loaded=false;
-  if($("#modal .rd-inbox"))App.closeModal();
+  App.control?.reset();
+  if($("#modal .rd-inbox, #controlRows"))App.closeModal();
   draw();
 }
 async function refresh(){
   if(!current()||document.hidden)return;
+  App.control?.tick();
   const seq=++sequence;
   try{
     const {data,error}=await App.sb.rpc("repair_mention_list",{});
@@ -134,9 +139,11 @@ window.addEventListener("focus",refresh);
 window.addEventListener("online",refresh);
 document.addEventListener("visibilitychange",recheck);
 setInterval(()=>{if(navigator.onLine)refresh()},60000);
-ACT.rdInbox=()=>{
+ACT.rdInbox=mode=>{
   if(!current())return;
-  App.openModal(App.head("Упоминания в ремонте")+'<div class="rd-inbox" aria-live="polite"></div>');
+  const control=App.control?.snapshot();
+  if(control&&mode!=='mentions'&&!count&&control.counts.all)return ACT.controlInbox();
+  App.openModal(App.head("Упоминания в ремонте")+(control?`<button class="btn" data-act="controlInbox">Контроль сети · ${control.counts.all}</button>`:'')+'<div class="rd-inbox" aria-live="polite"></div>');
   recheck();
 };
 ACT.rdMentionOpen=async(id,btn)=>{

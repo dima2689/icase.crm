@@ -223,6 +223,7 @@ const L={
   svcprices:async()=>(await all("service_prices")).map(r=>({id:r.id,serviceId:r.service_id,modelId:r.model_id,price:num(r.price),partId:r.part_product_id||""})),
   customers:async()=>(await all("customers")).map(M.customers),
   products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select,r=>r.order("id")),all("stock","*",r=>r.order("product_id").order("warehouse_id"))]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
+    if(st.length>=readLimit)Object.defineProperty(list,'stockIncomplete',{value:true});
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
   sales:async()=>{
     // Keep receipt-only identifiers out of inventory and the offline catalogue.
@@ -274,8 +275,26 @@ const L={
   },
   deals:async()=>(await all("buy_deals","*",r=>r.order("created_at",{ascending:false}))).map(M.deals),
   evotor:async()=>App.can("sale")||App.can("reports")?(await q(sb.from("evotor_receipts").select("id,store_id,point_id,device_id,doc_type,number,closed_at,total,payments,items,sale_id,return_id,status,note").order("closed_at",{ascending:false}).limit(5000),"evotor")).map(M.evotor):[],
-  log:async()=>(await q(sb.from("audit_log").select("*").order("created_at",{ascending:false}).limit(500),"log")).map(M.log)
+  log:async()=>{
+    const rows=(await q(sb.from('audit_log').select('*').order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500),'log')).map(M.log);
+    // Общая лента может закончиться раньше семи дней. Дочитываем только
+    // метаданные правок чека, не расширяя ленту и не загружая тексты журнала.
+    if(rows.length<500||!App.can('log'))return rows;
+    const from=App.shiftCalendarDays(new Date(),-6);from.setHours(0,0,0,0);
+    if(App.ts(rows[499].at)>=from){
+      let events=null;
+      try{
+        const result=await all('audit_log','id,staff_id,action,created_at,entity,entity_id',r=>r
+          .gte('created_at',from.toISOString()).eq('entity','shift').in('action',App.checkActions)
+          .order('created_at').order('id'));
+        if(result.length<readLimit)events=result.map(M.log);
+      }catch(e){console.warn('Не удалось загрузить действия кассиров',e.code||e.name)}
+      Object.defineProperty(rows,'cashierEdits',{value:events});
+    }
+    return rows;
+  }
 };
+App.checkActions=['Касса: удалена позиция','Касса: очищен неоплаченный чек'];
 /* таблица базы → разделы, которые нужно перечитать */
 const T={service_part_categories:["partcats"],service_part_assignments:["partlinks"],settings:["settings"],points:["points","partlinks"],warehouses:["warehouses"],categories:["categories"],suppliers:["suppliers"],services:["services"],
   customers:["customers"],products:["products"],stock:["products","partlinks"],stock_movements:["movements"],stock_docs:["docs"],stock_doc_lines:["docs"],

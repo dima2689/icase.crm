@@ -559,12 +559,14 @@ function historyRow(row){
     <div class="muted">${esc([row.employee||'Сотрудник',row.location_ref].filter(Boolean).join(' · '))}</div>
     <div>${esc(row.description||'')}</div></li>`;
 }
-ACT.cashierHistory=id=>{
+ACT.cashierHistory=id=>App.cashierHistory(id);
+App.cashierHistory=(id,staffId='')=>{
   if(!App.can('log'))return;
   const sh=id&&App.byId('shifts',id),user=App.me.id;
   if(id&&!sh)return App.toast('Смена не найдена');
   const day=d=>new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10),today=new Date();
   const staff=S.staff.map(s=>[s.id,s.fullName]).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+  if(staffId&&!staff.some(([key])=>key===staffId))staff.push([staffId,App.nameOf(staffId)]);
   App.openModal(App.head('Действия кассира')+`
     <div class="cash-history">
       ${sh?`<b>Смена ${esc(sh.num)} · ${esc(App.pointName(sh.pointId))}</b>`:''}
@@ -572,7 +574,7 @@ ACT.cashierHistory=id=>{
       <form id="cashFilters">
         ${sh?'':App.fld('chFrom','С',App.inp('chFrom',day(App.shiftCalendarDays(today,-6)),'date','','required'))+
           App.fld('chTo','По',App.inp('chTo',day(today),'date','','required'))}
-        ${App.fld('chStaff','Сотрудник',App.sel('chStaff',[['','Все сотрудники'],...staff]))}
+        ${App.fld('chStaff','Сотрудник',App.sel('chStaff',[['','Все сотрудники'],...staff],staffId))}
         ${App.fld('chAction','Действие',App.sel('chAction',[['','Все действия'],...cashierActions.map(a=>['Касса: '+a,a.charAt(0).toUpperCase()+a.slice(1)])]))}
         <div class="ch-search">${App.inp('chQuery',sh?'':App.ui.logQ,'search','Товар, сумма или точка','aria-label="Поиск по действиям"')}<button class="btn pri" type="submit">Найти</button></div>
       </form>

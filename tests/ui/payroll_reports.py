@@ -2,6 +2,68 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def control(page):
+    page.evaluate('''()=>{
+      const S=App.S,at=h=>new Date(Date.now()-h*36e5).toISOString(),day=n=>App.shiftCalendarDays(new Date(),n).toLocaleDateString('sv');
+      S.staff=[{id:'seller',fullName:'Кассир <А>'}];
+      const closed={...S.shifts[0],id:'closed',num:'С-2',status:'closed',closedAt:at(1),openCash:10,expectedCash:10,countedCash:9.99,diff:-0.01,hasCount:true};
+      S.shifts=[...S.shifts,closed,{...closed,id:'old',closedAt:at(200)}];
+      const event={by:'seller',action:'Касса: удалена позиция',entity:'shift',entityId:'closed',at:at(2)};
+      S.log=[{...event,id:1},{...event,id:1},{...event,id:2},{...event,id:3,action:'Касса: очищен неоплаченный чек'},
+        {...event,id:4,by:'other'},{...event,id:5,entityId:'shift'},{...event,id:6,at:at(200)},{...event,id:7,action:'Касса: изменена цена'}];
+      const pre=S.preorders[0],late={...pre,id:'late',num:'ПЗ-2',status:'waiting',dueDate:day(-1)};
+      S.preorders=[{...pre,arrivedAt:at(72)},late,{...late,id:'today',dueDate:day(0)},{...late,id:'done',status:'done'}];
+      const web=S.siteorders[0];S.siteorders=[{...web,createdAt:at(74),items:[{...web.items[0],from:[{wh:'wh',qty:1}]}]},
+        {...web,id:'unheld',createdAt:at(150)},{...web,id:'new',createdAt:at(71),items:[{from:[{qty:1}]}]}];
+      const po={id:'po',num:'ЗП-1',status:'partial',supplierId:'supplier',whId:'wh',expectedDate:day(-2),createdAt:at(120),lines:[{productId:'product',qty:3,received:2,cost:300}]};
+      S.porders=[po,{...po,id:'draft',status:'draft'},{...po,id:'filled',lines:[]},{...po,id:'due',expectedDate:day(0)}];
+      S.products=[{...S.products[0],minQty:1},{...S.products[0],minQty:2,id:'part',stock:{svc:1}}];
+      App.api.rpc=async(name,args)=>{window.historyRead=[name,args.p_shift,args.p_staff];return []};
+      App.render();
+    }''')
+    assert page.evaluate('App.control.snapshot().counts')==dict(all=7,cash=1,staff=1,orders=2,hold=2,stock=1)
+    assert page.inner_text('#rdBell b')=='7'
+    page.click('#rdBell')
+    assert '0,01' in page.inner_text('#controlRows') and 'Кассир <А>' in page.inner_text('#controlRows')
+    assert page.evaluate('''()=>['#modal','#controlRows','html'].every(s=>{const el=document.querySelector(s);return el.scrollWidth<=el.clientWidth+1})''')
+    page.click('#modal [data-act=rdInbox]')
+    page.click('#modal [data-act=controlInbox]')
+    for group,item,selector in [('cash','Недостача','#fcOps'),('staff','Кассир <А>','#chStaff'),
+            ('orders','ЗП-1','#modalTitle:has-text("ЗП-1")'),('orders','ПЗ-2','#modalTitle:has-text("ПЗ-2")'),
+            ('hold','ПЗ-1','#modalTitle:has-text("ПЗ-1")'),('hold','Заказ З-1','#modalTitle:has-text("З-1")'),('stock','Чехол','#modalTitle')]:
+        page.select_option('#controlGroup',group)
+        page.locator('.control-row').filter(has_text=item).click()
+        page.wait_for_selector(selector,state='attached')
+        assert not page.locator('#controlRows').count(),item
+        if group=='staff':assert page.evaluate('window.historyRead')==['cashier_history','closed','seller']
+        page.keyboard.press('Escape')
+        page.click('.control-summary')
+    page.evaluate('App.S.porders=[]')
+    page.locator('.control-row').filter(has_text='ЗП-1').click()
+    page.wait_for_function("document.querySelectorAll('.control-row').length===6 && document.querySelector('#rdBell b').textContent==='6'")
+    page.evaluate('''()=>{App.S.products=Array.from({length:41},(_,i)=>({...App.S.products[0],id:'p'+i,stock:{wh:0}}));App.schedule()}''')
+    page.wait_for_selector('[data-key=more]')
+    page.select_option('#controlGroup','stock')
+    for expected in [40,41]:
+        page.click('[data-key=more]')
+        assert page.locator('.control-row').count()==expected
+    assert not page.locator('[data-key=more]').count()
+    page.evaluate('''async()=>{
+      const from=App.sb.from,at=new Date().toISOString(),events=App.S.log.slice(0,4).map(e=>({id:e.id,created_at:at,staff_id:e.by,entity:e.entity,entity_id:e.entityId,action:e.action}));
+      App.sb.from=name=>name!=='audit_log'?from.call(App.sb,name):{
+        select(){return this},order(){return this},limit(){return this},range(){return this},eq(){return this},gte(){return this},
+        in(){this.filtered=true;return this},then(resolve){resolve(this.filtered&&window.failEdits?{error:{message:'unavailable'}}:{data:this.filtered?events:Array.from({length:500},(_,i)=>({id:500+i,created_at:at,action:'Продажа'}))})}
+      };
+      await App.reload(['log']);
+    }''')
+    assert page.evaluate('App.control.snapshot().counts.staff')==1
+    page.evaluate('''async()=>{window.failEdits=true;await App.reload(['log'])}''')
+    page.wait_for_selector('#controlRows [role=status]:has-text("кассиры")')
+    page.evaluate('''()=>{App.me.role='seller';App.schedule()}''')
+    page.wait_for_selector('#controlRows',state='detached')
+    assert not page.evaluate('App.control.snapshot()') and not page.locator('.control-summary').count()
+
+
 def calculations(page):
     result=page.evaluate('''()=>{
       const S=App.S,staff={id:'seller',role:'seller',fullName:'Продавец',createdAt:'2026-01-01T16:00:00'};
@@ -146,6 +208,11 @@ if __name__=='__main__':
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for width,role,zone in [(320,'owner','Europe/Moscow'),(1440,'manager','America/New_York')]:
             errors=[]
+            page=setup(browser,width,role,errors)
+            page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride',{'timezoneId':zone})
+            control(page)
+            assert not errors,errors
+            page.close()
             page=setup(browser,width,role,errors,'/?ws=crm&openShift#finance')
             page.wait_for_selector('[data-act=finTab]')
             page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride',{'timezoneId':zone})

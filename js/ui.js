@@ -125,7 +125,7 @@ App.schedule = cols=>{
     rq=0;rFull=false;rCols.clear();
     const V=!App.posStartup&&lastView===App.ui.view&&App.VIEWS[App.ui.view];
     if(!full&&V?.deps&&!V.deps.some(d=>changed.has(d))){
-      if(App.me?.role)drawNav();
+      if(App.me?.role){drawNav();App.repairInbox?.render()}
     }else{
       // Обновление данных не должно закрывать меню в момент выбора команды.
       const active=rowMenu&&$("#view").contains(rowMenu.trigger)?rowMenu:null;

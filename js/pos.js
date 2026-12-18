@@ -39,6 +39,7 @@ VIEWS.dashboard={
       <div class="tile dash-revenue"><span>Выручка сегодня</span><b>${money(t.rev)}</b><small>${ptF?esc(App.pointName(ptF)):"Все точки"} · ${App.nw(t.count,"чек","чека","чеков")}${t.reps.length?" · "+App.nw(t.reps.length,"ремонт","ремонта","ремонтов"):""}</small></div>
       ${!sh&&App.can("shift")?'<button type="button" class="tile click" data-act="tShift" aria-haspopup="dialog"><span>Касса</span><b>Закрыта</b><small>Открыть смену</small></button>':App.can("sale")?`<a class="tile click" href="#pos"><span>Касса</span><b>${sh?money(App.shiftTotals(sh).expectedCash):"Закрыта"}</b><small>${sh?"наличных в смене "+esc(sh.num):"Перейти к кассе"}</small></a>`:""}
     </div>
+    ${App.control?.banner()||''}
     <div class="tiles dash dash-stats">
       <div class="tile"><span>Выручка за месяц</span><b>${money(m.rev)}</b><small>${showProfit?"прибыль "+money(m.profit):"средний чек "+money(m.avg)}</small></div>
       ${hasRep?`<a class="tile click" href="#repairs"><span>Ремонт в работе</span><b>${act.length}</b><small>${ready.length||waitParts.length?[ready.length?"готово "+ready.length:"",waitParts.length?"ждут запчасть "+waitParts.length:""].filter(Boolean).join(" · "):"все в процессе"}</small></a>
