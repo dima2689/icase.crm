@@ -313,7 +313,7 @@ async function quickPosted(request){
   if(error)throw error;
   return data?.id===request&&data.status==="posted"?data:null;
 }
-function quickUnits(p,raw,seen){
+function quickUnits(p,raw,seen,stock){
   const codes=splitCodes(raw);
   if(!codes.length)throw Error("Укажите "+App.codeName(p));
   return codes.map(code=>{
@@ -321,7 +321,7 @@ function quickUnits(p,raw,seen){
     if(error)throw Error(error);
     const unit=App.parseCode(code,App.isPhone(p)),key=code.toLowerCase();
     if(seen.has(key))throw Error("Повторяется код "+code);
-    if(knownUnit(code))throw Error("Код "+code+" уже есть в базе. Проверьте устройство в полной приёмке.");
+    if(stock.has(codeKey(code)))throw Error("Код "+code+" уже есть в базе. Проверьте устройство в полной приёмке.");
     seen.add(key);
     return clean({...unit,condition:p.condition||"Новый"});
   });
@@ -473,10 +473,11 @@ ACT.quickReceive=id=>{
       if(offline())throw Error("Для приёмки нужно подключение к сети");
       if(pending)return await submit(pending);
       if(search.value.trim())throw Error("Выберите найденный товар или очистите поиск");
+      let stock;
       for(const {p,row} of entries.values()){
         const current=P(p.id);
         if(!App.quickReceiveItem(current)||current.trackSerial!==p.trackSerial||current.name!==p.name||quickDetails(current)!==quickDetails(p))throw Error("Карточка изменилась. Откройте приёмку заново");
-        const units=p.trackSerial?quickUnits(p,row.querySelector("textarea").value,seen):[];
+        const units=p.trackSerial?quickUnits(p,row.querySelector("textarea").value,seen,stock??=receiptIndex()):[];
         const qty=p.trackSerial?units.length:row.querySelector(".fi-qty").value;
         const price=cost?row.querySelector(".fi-cost").value:0;
         const issue=App.valueError(qty,"req posint")||(cost&&App.valueError(price,"req pos"));
@@ -607,9 +608,7 @@ function readiness(){
   if(!R.lines.length)issues.push("Добавьте хотя бы один товар");
   const needSerial=R.lines.filter(l=>isSer(l)&&!(l.units||[]).length);
   if(needSerial.length&&!order)issues.push(`Не отсканирован IMEI / S/N у ${needSerial.length} поз.`);
-  if(order){
-    const error=orderSerialError();if(error)issues.push(error);
-  }
+  const serialError=receiptSerialError();if(serialError)issues.push(serialError);
   const mismatch=R.lines.filter(l=>isSer(l)&&l.invQty&&lineQty(l)&&lineQty(l)!==l.invQty);
   if(mismatch.length)warns.push(`Количество устройств отличается от накладной: ${mismatch.length} поз.`);
   const badQty=R.lines.filter(badQuantity);
@@ -1316,10 +1315,11 @@ ACT.rcvBulkRun=()=>{
     return App.toast('Выберите строку заказа для IMEI или проверьте уже принятые устройства');
   }
   App.closeModal();
-  let added=0;const unknownImeis=[];const unknownOther=[];
+  let added=0;const unknownImeis=[];const unknownOther=[],batch=receiptBatch();
   for(const raw of codes){
-    const u=knownUnit(raw);
-    if(u){const p=P(u.productId);if(p&&addUnit(p,raw))added++;continue}
+    const u=batch.stock.get(codeKey(raw));
+    if(u===null){batch.errors.push(ambiguousCode(raw));continue}
+    if(u){const p=P(u.productId);if(p&&addUnit(p,raw,{},null,batch))added++;continue}
     const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===raw.toLowerCase()));
     if(p&&!receiveCandidate(p)){unknownOther.push(raw);continue}
     if(p){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++;continue}
@@ -1334,10 +1334,10 @@ ACT.rcvBulkRun=()=>{
       DP.pendingCodes=unknownImeis.slice(1);
       drawDP();
     }
-    App.toast(`Добавлено известных: ${added}. Выберите модель для новых IMEI (${unknownImeis.length} шт.)`);
+    App.toast(`Добавлено известных: ${added}. Выберите модель для новых IMEI (${unknownImeis.length} шт.)`+(batch.errors.length?' · '+batch.errors[0]:''));
     return;
   }
-  App.toast(`Добавлено позиций: ${added}`+(unknownOther.length?` · не найдены в базе: ${unknownOther.slice(0,3).join(", ")}`:""));
+  App.toast(`Добавлено позиций: ${added}`+(batch.errors.length?' · '+batch.errors[0]:'')+(unknownOther.length?` · не найдены в базе: ${unknownOther.slice(0,3).join(", ")}`:""));
 };
 
 /* ---------- ДОБАВЛЕНИЕ ПОЗИЦИЙ И ЭКЗЕМПЛЯРОВ ---------- */
@@ -1373,18 +1373,41 @@ function knownUnit(code){
   const key=code.toUpperCase();
   for(const u of S.sales.soldDevices.values())if([u.imei,u.imei2,u.serialNo].some(c=>c?.toUpperCase()===key))return u;
 }
-function orderSerialError(){
-  const seen=new Set();
-  for(const l of R.lines)for(const u of l.units||[]){
+const codeKey=c=>String(c||'').trim().toUpperCase();
+const ambiguousCode=c=>c+' совпадает у нескольких устройств. Сверьте другой номер';
+const receiptBatch=()=>({seen:new Set(allCodes().map(codeKey)),errors:[],stock:receiptIndex()});
+// Keep alternate labels of the same physical device together across receipt lines.
+function receiptIndex(){
+  const index=new Map();
+  for(const u of App.passportUnits())for(const c of [u.imei,u.imei2,u.serialNo])if(c){
+    const key=codeKey(c);
+    if(!index.has(key))index.set(key,u);
+    else if(index.get(key)?.id!==u.id)index.set(key,null);
+  }
+  return index;
+}
+function receiptSerialError(stock){
+  const seen=new Set(),devices=new Map();
+  for(const [i,l] of R.lines.entries())for(const u of l.units||[]){
     if(!codeOf(u))return 'Укажите IMEI или серийный номер';
-    for(const [code,rule] of [[u.imei,'imei'],[u.imei2,'imei'],[u.serial_no,'serial']]){
+    let device;
+    for(const [code,field,rule] of [[u.imei,'imei','imei'],[u.imei2,'imei2','imei'],[u.serial_no,'serialNo','serial']]){
       if(!code)continue;
-      const key=code.trim().toUpperCase();
+      const key=codeKey(code);
       const error=App.valueError(key,'req '+rule);
       if(error)return `${code}: ${error}`;
       if(seen.has(key))return `Код ${code} повторяется в приёмке`;
       seen.add(key);
+      const found=stock?.get(key);
+      if(found===null)return `Строка ${i+1}: код ${code} совпадает у нескольких устройств`;
+      if(!found)continue;
+      if(codeKey(found[field])!==key)return `Строка ${i+1}: код ${code} записан в другом поле паспорта. Удалите экземпляр и отсканируйте его заново`;
+      if(device&&device!==found.id)return `Строка ${i+1}: коды принадлежат разным устройствам`;
+      if(devices.has(found.id))return `Строка ${i+1}: устройство уже добавлено в строку ${devices.get(found.id)}`;
+      device=found.id;
     }
+    if(device&&!stock.get(codeKey(u.imei))&&!stock.get(codeKey(u.serial_no)))return `Строка ${i+1}: IMEI 2 уже есть в базе. Сверьте основной IMEI`;
+    if(device)devices.set(device,i+1);
   }
   return '';
 }
@@ -1395,13 +1418,24 @@ function addUnit(p,code,extra={},target=null,batch=null){
   if(error)return reject(`${code}: ${error}`);
   const pc=App.parseCode(code,App.isPhone(p));if(!pc)return false;
   const c=pc.imei||pc.serial_no,key=c.toUpperCase();
-  if(batch?batch.seen.has(key):allCodes().some(x=>x.toUpperCase()===key))return reject(c+' уже есть в текущей приёмке');
-  const u=batch?.stock?batch.stock.get(key):knownUnit(c);
+  const added=batch?.seen||new Set(allCodes().map(codeKey));
+  if(added.has(key))return reject(c+' уже есть в текущей приёмке');
+  const stock=batch?.stock||receiptIndex(),u=stock.get(key);
+  if(u===null)return reject(ambiguousCode(c));
+  if(u&&[u.imei,u.imei2,u.serialNo].some(v=>v&&added.has(codeKey(v))))return reject(c+' уже есть в текущей приёмке под другим кодом');
   if(u?.status==='in_transit')return reject(c+' в пути. Примите устройство через «Между магазинами»');
-  if(u&&['in_stock','reserved','in_repair'].includes(u.status))return reject(c+' уже числится на складе «'+App.whName(u.whId)+'»');
+  if(u&&['in_stock','reserved','in_repair'].includes(u.status))return reject(c+' уже числится на складе'+(App.canViewUnit(u)&&u.whId?' «'+App.whName(u.whId)+'»':''));
   if(u&&u.status==="sold"&&!extra.force){
     if(SOLD.some(s=>s.uid===u.id))return reject(c+' уже ожидает проверки');
     SOLD.push({pid:p.id,code:c,extra,uid:u.id,target,receipt:R});return false;
+  }
+  // Match unit_receive by a known primary key, even for a numeric S/N or an IMEI 2 scan.
+  if(u){
+    if(codeKey(u.serialNo)===key){pc.serial_no=u.serialNo;delete pc.imei}
+    else{
+      if(!u.imei||stock.get(codeKey(u.imei))!==u)return reject('Проверьте основной IMEI устройства');
+      pc.imei=u.imei;delete pc.serial_no;
+    }
   }
   if(u&&!extra.force)App.toast("Устройство ранее было в базе — вернётся на склад");
   else if(pc.warn)App.toast(pc.warn);
@@ -1412,7 +1446,7 @@ function addUnit(p,code,extra={},target=null,batch=null){
   if(!Object.keys(unit.attrs).length)delete unit.attrs;
   const line=target||R.lines[ensureLine(p)];
   line.units.push(unit);
-  if(batch)batch.seen.add(key);else save();
+  if(batch)batch.seen.add(codeKey(codeOf(unit)));else save();
   return true;
 }
 
@@ -1456,14 +1490,15 @@ function handleCode(raw){
     return ACT.rcvBulkModal(v);
   }
   if(parts.length>1&&(!matches.length||parts.every(code=>App.findByCode(code,receiveCandidate)))){
-    let added=0;
+    let added=0;const batch=receiptBatch();
     for(const code of parts){
-      const u=knownUnit(code);
-      if(u){const p=P(u.productId);if(p&&addUnit(p,code))added++;continue}
+      const u=batch.stock.get(codeKey(code));
+      if(u===null){batch.errors.push(ambiguousCode(code));continue}
+      if(u){const p=P(u.productId);if(p&&addUnit(p,code,{},null,batch))added++;continue}
       const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===code.toLowerCase()));
       if(p&&receiveCandidate(p)){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++}
     }
-    if(added){save();App.render();soldAsk();App.toast(`Добавлено кодов: ${added} из ${parts.length}`);return}
+    if(added||SOLD.length||batch.errors.length){save();App.render();soldAsk();App.toast(`Добавлено кодов: ${added} из ${parts.length}`+(batch.errors.length?' · '+batch.errors[0]:''));return}
   }
   const u=knownUnit(v);
   if(u){const p=P(u.productId);if(p&&addUnit(p,v)){App.render();setTimeout(()=>focus("#rcvQ"),0)}soldAsk();return}
@@ -1593,11 +1628,7 @@ function bind(){
 function addMany(i,codes){
     const line=R.lines[i];if(!line||!codes.length)return;
     const p=P(line.productId);
-    const batch={seen:new Set(allCodes().map(c=>c.toUpperCase())),errors:[]};
-    if(codes.length>1){
-      batch.stock=new Map();
-      for(const u of App.passportUnits())for(const c of [u.imei,u.imei2,u.serialNo])if(c)batch.stock.set(c.toUpperCase(),u);
-    }
+    const batch=receiptBatch();
     let ok=0;
     for(const c of codes)if(addUnit(p,c,{},line,batch))ok++;
     if(ok){
@@ -1776,7 +1807,8 @@ ACT.rcvClearConfirm=()=>{
 };
 ACT.rcvTags=()=>{
   if(!last)return;App.closeModal();
-  const units=S.units.filter(u=>u.lastRef===last.num&&last.codes.includes(String(App.unitCode(u)).toLowerCase()));
+  const codes=new Set(last.codes);
+  const units=S.units.filter(u=>u.lastRef===last.num&&[u.imei,u.imei2,u.serialNo].some(c=>c&&codes.has(codeKey(c))));
   App.tagReceiptWarehouse(last.wh);
   if(App.workflowPilot?.()&&last.batch){App.tagsForReceipt(last.batch,units)}
   else App.tagsAddUnits(last.productIds,units);
@@ -1815,6 +1847,9 @@ async function saveDoc(forPost){
   const error=paymentError();if(error)throw new Error(error);
   if(R.lines.some(badQuantity))throw new Error("Проверьте количество товара");
   const amountError=receiptAmountError();if(amountError)throw new Error(amountError);
+  if(R.lines.some(l=>l.units?.length)){
+    const serialError=receiptSerialError(receiptIndex());if(serialError)throw new Error(serialError);
+  }
   const head={
     type:"in",wh_to:R.wh,supplier_id:R.supplierId||null,invoice:R.invoice||null,note:R.note||"Приёмка",po_id:R.poId||null,
     extra_cost:App.can("cost")?Math.max(0,num(R.extra)):0,payments:payList()
@@ -1891,7 +1926,7 @@ ACT.rcvPost=async(_,btn)=>{
   busy(true);btn.disabled=true;
   try{
     const doc=await saveDoc(true);
-    const codes=new Set(R.lines.flatMap(l=>(l.units||[]).map(u=>String(codeOf(u)).toLowerCase())));
+    const codes=new Set(allCodes().map(codeKey));
     const accepted=R.lines.filter(l=>lineQty(l)>0);
     last={
       id:doc.id,num:doc.num,wh:R.wh,qty:R.lines.reduce((a,l)=>a+lineQty(l),0),
@@ -2222,6 +2257,7 @@ ACT.dpAdd=async(_,btn)=>{
     }
     DP.pendingCodes=[];
     let addedHere=0;
+    const batch=receiptBatch();
     for(const oneCode of queue){
       const extra={condition:DP.cond,battery_health:DP.battery||""};
       if(DP.part)extra.part_no=DP.part;
@@ -2230,9 +2266,9 @@ ACT.dpAdd=async(_,btn)=>{
         const w=App.usedWarn(r.attrs);if(w)App.toast(w);
       }
       if(DP.cond!=="Новый"&&DP.price)extra.price=DP.price;
-      if(addUnit(p,oneCode,extra))addedHere++;
+      if(addUnit(p,oneCode,extra,null,batch))addedHere++;
     }
-    if(!addedHere){if(btn)btn.disabled=false;return}
+    if(!addedHere){if(btn)btn.disabled=false;if(batch.errors.length)App.toast(batch.errors[0]);soldAsk();return}
     App.ui.rcvTab="work";
     const i=ensureLine(p);
     if(DP.cost)R.lines[i].cost=DP.cost;
@@ -2241,7 +2277,8 @@ ACT.dpAdd=async(_,btn)=>{
     DP.count+=addedHere;DP.code="";DP.info=null;DP.battery="";DP.ua={};
     if(DP.cond!=="Новый")DP.price="";
     drawDP();
-    App.toast(addedHere>1?`Добавлено устройств: ${addedHere}`:"Добавлено: "+code);
+    App.toast(batch.errors.length?`Добавлено ${addedHere} из ${queue.length}. ${batch.errors[0]}`:addedHere>1?`Добавлено устройств: ${addedHere}`:"Добавлено: "+code);
+    soldAsk();
   }catch(e){if(btn)btn.disabled=false;App.toast(e.message)}
 };
 document.addEventListener("dragover",e=>{if(App.ui.view==="receive"&&$("#scrim").hidden&&e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()});

@@ -1052,7 +1052,12 @@ input.err,textarea.err,select.err{border-color:var(--bad)!important;box-shadow:0
 /* поиск: товара нет на этой точке — бледнее */
 .pick :is(button,.pick-result).zero{opacity:.55}
 /* выбор экземпляра: поиск по IMEI */
-.unitq{display:flex;gap:8px;margin:4px 0 10px}.unitq input{flex:1}
+.unitq{display:flex;gap:8px;margin:4px 0 10px}.unitq input{flex:1;min-width:0}
+#unitResult:empty{display:none}
+#unitList button{flex-wrap:wrap;min-height:44px;font-variant-numeric:tabular-nums}
+#unitList button>span{overflow-wrap:anywhere;min-width:0;font-size:15px;line-height:1.45}
+#unitList button small{font-size:13px;line-height:1.45}
+#unitList button>b{white-space:nowrap;margin-left:auto}
 .list-mini button[hidden]{display:none}
 /* выдача ремонта: проверка одной кнопкой, пункты — по желанию */
 .isschk .issok{width:100%;justify-content:center;padding:14px;font-size:15px;font-weight:500;background:#fff;border:1.5px dashed var(--line)}
@@ -1459,6 +1464,7 @@ td>.ferr{max-width:14ch}
 .main:has(.stock-products) #top-acts>.btn.pri{background:var(--brand);border-color:var(--brand)}
 .stock-summary{background:#E9EDF3;border-radius:var(--r-control);color:var(--ink);font-size:13px}
 .stock-summary-line{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap;padding:6px 10px;font-variant-numeric:tabular-nums}
+.serial-note{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .stock-summary-line>span+span::before{content:"·";margin-right:8px;color:var(--muted)}
 .stock-summary summary{min-height:40px;align-content:center;cursor:pointer;list-style:none}
 .stock-summary summary::-webkit-details-marker{display:none}

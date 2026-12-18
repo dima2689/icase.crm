@@ -309,6 +309,42 @@ def stock_conflict(page):
     assert page.evaluate('App.testSales')==[]
 
 
+def serial_picker(page):
+    page.evaluate('''()=>{
+      App.S.products.push({id:'pair',categoryId:'cables',name:'Телефон',trackSerial:true,price:2500,stock:{wh:2}});
+      App.S.units=['first','second'].map((id,i)=>({id,productId:'pair',whId:'wh',status:'in_stock',
+        imei:i?'490154203237518':'123456789012347',imei2:i?'356938035643809':null,
+        serialNo:i?'DEMO-PHONE-SECOND-123456789':'DEMO-FIRST',price:i?4200:2500}));
+      App.render();
+    }''')
+    row=page.locator('.t-product[data-id=pair]')
+    row.click()
+    q=page.locator('#unitQ')
+    q.fill('2500')
+    expect(page.locator('#unitResult')).to_contain_text('Нет совпадений')
+    q.fill('7518')
+    q.press('Enter')
+    expect(page.locator('#unitList button:visible')).to_have_count(1)
+    assert page.evaluate('App.pos.cart.length')==0
+    q.fill('demo-first')
+    page.evaluate("App.S.units[1].serialNo='DEMO-FIRST'")
+    q.press('Enter')
+    expect(page.locator('#unitResult')).to_contain_text('нескольких устройств')
+    page.evaluate("App.S.units[1].serialNo='DEMO-PHONE-SECOND-123456789'")
+    page.evaluate("App.S.units[0].status='reserved'")
+    page.click('#unitList button[data-id=first]')
+    assert page.evaluate('App.pos.cart.length')==0
+    page.evaluate("App.S.units[0].status='in_stock'")
+    row.click()
+    q.fill('356938035643809')
+    q.press('Enter')
+    assert page.evaluate('App.pos.cart.map(x=>[x.unitId,x.price])')==[['second',4200]]
+    page.evaluate('''()=>{App.pos.cart=[];App.scan=({onCode})=>onCode('demo-phone-second-123456789');App.render()}''')
+    row.click()
+    page.click('[data-act=unitScan]')
+    assert page.evaluate('App.pos.cart.map(x=>x.unitId)')==['second']
+
+
 def serial_price_checkout(page):
     page.evaluate("""() => {
         App.S.products.push({id:"device", categoryId:"cables", name:"Тестовый смартфон",
@@ -690,6 +726,8 @@ def main():
             page.set_default_timeout(5000)
             conflicts=[]
             page.on('pageerror',lambda error: conflicts.append(str(error)))
+            serial_picker(page)
+            page.reload()
             stock_conflict(page)
             assert not conflicts,conflicts
             page.reload()

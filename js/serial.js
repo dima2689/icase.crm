@@ -76,22 +76,55 @@ ACT.saveUnit=async(id,btn)=>{
 };
 
 /* выбор экземпляра (касса, документы) */
+const key=value=>String(value||'').trim().toUpperCase();
+const identifiers=u=>[u.imei,u.imei2,u.serialNo].filter(Boolean).map(key);
 App.chooseUnit=function({productId,wh,exclude=[],title="Выберите экземпляр",onPick}){
   const p=App.byId("products",productId),list=App.unitsOf(productId,{wh}).filter(u=>!exclude.includes(u.id));
   if(!list.length){const other=App.unitsOf(productId).filter(u=>App.saleWh(u.whId)&&!exclude.includes(u.id));
     return App.toast("Нет экземпляров на складе «"+App.whName(wh)+"»"+(other.length?". Есть: "+[...new Set(other.map(u=>App.whName(u.whId)))].join(", "):""))}
   if(list.length===1)return onPick(list[0]);
-  App.chooseUnit.cb=onPick;
   App.openModal(App.head(esc(title))+`<p class="muted" style="margin-top:-4px">${esc(p.name)} · ${list.length} шт. на складе «${esc(App.whName(wh))}»</p>
-    ${list.length>2?`<div class="unitq">${App.inp("unitQ","","search","Последние цифры IMEI / S/N",'inputmode="numeric" autocomplete="off" aria-label="Поиск экземпляра"')}${App.scan?'<button type="button" class="btn" data-act="unitScan">Скан</button>':""}</div>`:""}
-    <div class="list-mini" id="unitList">${list.map(u=>`<button data-act="unitChosen" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}<small>${esc([u.condition,u.batteryHealth!=null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":"",(u.attrs||{}).repair==="Был"?"был ремонт":(u.attrs||{}).repair==="Не было"?"без ремонта":"",u.kit].filter(Boolean).join(" · "))}</small></span><b>${money(App.unitPrice(u,p))}</b></button>`).join("")}</div>`);
+    <label for="unitQ">IMEI, IMEI 2 или серийный номер</label>
+    <div class="unitq">${App.inp("unitQ","","search","Код или его часть",'autocomplete="off" spellcheck="false" aria-describedby="unitResult"')}${App.scan?'<button type="button" class="btn" data-act="unitScan">Скан</button>':""}</div>
+    <div class="hint" role="status" id="unitResult"></div>
+    <div class="list-mini" id="unitList">${list.map(u=>{
+      const extra=[u.imei2&&'IMEI 2: '+u.imei2,u.imei&&u.serialNo&&'S/N: '+u.serialNo].filter(Boolean);
+      const info=[u.condition,u.batteryHealth!=null&&u.batteryHealth!==""?"АКБ "+u.batteryHealth+"%":"",u.attrs?.repair==="Был"?"был ремонт":u.attrs?.repair==="Не было"?"без ремонта":"",u.kit];
+      return `<button type="button" data-act="unitChosen" data-id="${esc(u.id)}"><span>${esc(App.unitCode(u))}${extra.map(x=>`<small>${esc(x)}</small>`).join('')}<small>${esc(info.filter(Boolean).join(" · "))}</small></span><b>${money(App.unitPrice(u,p))}</b></button>`;
+    }).join("")}</div>`);
+  const input=$('#unitQ'),result=$('#unitResult');
+  const rows=[...$('#unitList').children].map((btn,i)=>({btn,codes:identifiers(list[i])}));
+  function filter(confirm){
+    const q=key(input.value);
+    let count=0;
+    for(const {btn,codes} of rows){
+      btn.hidden=!!q&&!codes.some(c=>c.includes(q));
+      if(!btn.hidden)count++;
+    }
+    result.textContent=!q?'':!count?'Нет совпадений. Проверьте код и склад.':`Найдено: ${count}. Выберите экземпляр или введите полный код и нажмите Enter.`;
+    if(!q||!count||!confirm)return;
+    const exact=S.units.filter(u=>identifiers(u).includes(q));
+    if(exact.length>1){result.textContent='Код совпадает у нескольких устройств. Сверьте другой номер.';return}
+    const row=rows.find(r=>r.codes.includes(q)&&r.btn.dataset.id===exact[0]?.id);
+    if(row)row.btn.click();
+    else result.textContent='Нет точного совпадения. Сверьте номер и выберите экземпляр.';
+  }
+  input.addEventListener('input',()=>filter(false));
+  input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();filter(true)}});
+  input.scanCode=()=>App.scan({title:'Наведите на IMEI или серийный номер',onCode:code=>{
+    if(input.isConnected){input.value=String(code);filter(true)}return false;
+  }});
+  input.choose=id=>{
+    const u=App.byId('units',id);
+    if(!input.isConnected||!rows.some(r=>!r.btn.hidden&&r.btn.dataset.id===id))return;
+    App.closeModal();
+    if(!u||u.productId!==productId||wh&&u.whId!==wh||u.status!=='in_stock'||App.localPos?.held(id))return App.toast('Экземпляр недоступен. Обновите список');
+    onPick(u);
+  };
+  if(matchMedia('(pointer:fine)').matches)input.focus();
 };
-App.unitFilter=()=>{const q=(App.val("unitQ")||"").replace(/\s/g,"").toLowerCase();const rows=[...document.querySelectorAll("#unitList [data-act=unitChosen]")];
-  rows.forEach(b=>{b.hidden=!!q&&!b.textContent.replace(/\s/g,"").toLowerCase().includes(q)});
-  const vis=rows.filter(b=>!b.hidden);if(q.length>=4&&vis.length===1)vis[0].click()};
-document.addEventListener("input",e=>{if(e.target&&e.target.id==="unitQ")App.unitFilter()});
-ACT.unitScan=()=>App.scan({title:"Наведите на IMEI или серийный номер",onCode:code=>{const i=document.getElementById("unitQ");if(i){i.value=String(code).slice(-15);App.unitFilter()}return false}});
-ACT.unitChosen=id=>{const u=App.byId("units",id),cb=App.chooseUnit.cb;App.closeModal();if(u&&cb)cb(u)};
+ACT.unitScan=()=>$('#unitQ')?.scanCode?.();
+ACT.unitChosen=id=>$('#unitQ')?.choose?.(id);
 
 /* ---------- каталог Apple ---------- */
 App.FAMILIES=["iPhone","iPad","Mac","Apple Watch","AirPods","Другое"];

@@ -197,6 +197,43 @@ def check(browser, width):
     print(width,'receipt OK',flush=True)
 
 
+def serial_receipt(browser,width,role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm#receive')
+    p.wait_for_selector('#rcvQ')
+    p.evaluate('''()=>{
+      const {S}=App;
+      S.products=[...S.products,{...S.products[0],name:'iPhone 16',id:'phone',trackSerial:true,categoryId:''}];
+      S.units=[{id:'old',productId:'phone',status:'returned_supplier',imei:'490154203237518',
+        imei2:'356938035643809',serialNo:'TST12345'}];
+      App.rcvLoad({wh:'wh',lines:[{productId:'phone',qty:2,cost:90000}]});
+      window.calls=[];App.api.doc=async(head,lines)=>{calls.push(lines);return {id:'posted',num:'ПР-64'}};
+      App.reload=async()=>true;App.render();
+    }''')
+    def scan(value):
+        p.fill('#rscan_0',value)
+        p.press('#rscan_0','Enter')
+    scan('356938035643809 490154203237518 tst12345')
+    assert p.locator('.runit').count()==1
+    assert 'под другим кодом' in p.inner_text('#rscan_0_error')
+    p.evaluate('''()=>{App.S.units.push({...App.S.units[0],id:'other',imei:'123456789012347',imei2:null})}''')
+    scan('TST12345')
+    assert 'нескольких устройств' in p.inner_text('#rscan_0_error')
+    p.evaluate('''()=>{App.S.units.pop();App.rcvState().lines[0].units.push({imei:'356938035643809'});App.render()}''')
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length') and 'в другом поле' in p.inner_text('#toast')
+    p.evaluate('''()=>{App.rcvState().lines[0].units[1]={serial_no:'TST12345'};App.render()}''')
+    p.click('[data-act=rcvPost]')
+    assert not p.evaluate('calls.length') and 'уже добавлено' in p.inner_text('#toast')
+    p.click('[data-act=rcvUnitDel][data-id="0|1"]')
+    p.click('[data-act=rcvPost]')
+    p.wait_for_selector('#modal .tiles')
+    assert p.evaluate('calls[0][0].new_units.map(u=>u.imei)')==['490154203237518']
+    assert not errors,errors
+    p.close()
+    print(width,role,'serial receipt OK',flush=True)
+
+
 def order_receipt(browser,width,role):
     errors=[]
     p=setup(browser,width,role,errors,'/?ws=crm#receive')
@@ -457,6 +494,8 @@ def quick_receipt(browser):
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        serial_receipt(b,320,'owner')
+        serial_receipt(b,1366,'storekeeper')
         order_receipt(b,320,'owner')
         order_receipt(b,1366,'storekeeper')
         quick_receipt(b)

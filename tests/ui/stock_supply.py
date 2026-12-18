@@ -227,6 +227,49 @@ def purchase_selection(browser,width):
     print(width,'purchase selection OK')
 
 
+def serial_stock(browser,width,role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
+    p.wait_for_selector('.stock-balance-btn')
+    p.evaluate(SEED)
+    p.evaluate('''()=>{
+      const {S}=App;
+      Object.assign(S.units[0],{imei:'490154203237518',imei2:'356938035643809'});
+      S.units.push({...S.units[0],id:'shipping',status:'in_transit'},
+        {...S.units[0],id:'old',status:'sold'});
+      App.localPos={...App.localPos,held:id=>id==='sn0',reserved:(w,id)=>w==='wh'&&id==='phone'?1:0};
+    }''')
+    p.select_option('#stockAvailability','serial')
+    assert 'расхождений нет' in p.inner_text('#stockBody')
+    p.evaluate('''()=>{App.S.products[1].stock.wh=4;
+      App.S.units.push({id:'extra',whId:'other',productId:'phone',status:'in_stock',serialNo:'EXTRA'});App.render()}''')
+    result=p.inner_text('#stockBody')
+    assert 'остаток 4, устройств 3' in result,result
+    assert ('остаток 0, устройств 1' in result)==(role=='owner'),result
+    p.evaluate('App.S.products[1].stock.other=8;App.render()')
+    p.click('.stock-balance-btn[data-id=phone]')
+    assert p.locator('.stock-detail dd').first.inner_text()==('13' if role=='owner' else '5')
+    assert ('Центр' in p.inner_text('.stock-detail'))==(role=='owner')
+    p.evaluate('App.closeModal();delete App.S.products[1].stock.other;App.render()')
+    if role=='owner':
+        p.evaluate('App.ui.stockWh="other";App.render()')
+        assert 'остаток 0, устройств 1' in p.inner_text('#stockBody')
+        assert 'остаток 4' not in p.inner_text('#stockBody')
+    p.evaluate('''()=>{App.ui.stockWh='wh';App.S.products[1].stock.wh=3;
+      App.S.units[1].serialNo=App.S.units[0].imei2;App.render()}''')
+    assert 'повтор кода 356938035643809' in p.inner_text('#stockBody')
+    p.click('.stock-balance-btn[data-id=phone]')
+    assert 'повтор кода' in p.inner_text('.stock-detail')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    p.evaluate('App.closeModal();App.S.units[1].serialNo="";App.render()')
+    assert 'без кода: 1' in p.inner_text('#stockBody')
+    p.evaluate('App.S.products.stockIncomplete=true;App.render()')
+    assert 'нужны полные остатки' in p.inner_text('#stockBody')
+    assert not errors,errors
+    p.close()
+    print(width,role,'serial stock OK',flush=True)
+
+
 def idle_stock(browser,width,role):
     errors=[]
     page=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
@@ -334,5 +377,7 @@ if __name__=='__main__':
             opening_stock(browser,width)
             for role in ('owner','seller'):
                 check(browser,width,role)
-                if width in (320,1440):idle_stock(browser,width,role)
+                if width in (320,1440):
+                    serial_stock(browser,width,role)
+                    idle_stock(browser,width,role)
         browser.close()

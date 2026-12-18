@@ -95,16 +95,65 @@ function idleFilter(wh,qty){
 }
 App.isDead=(p,wh='')=>idleReady()&&idleFilter(wh,x=>App.freeQty(x,wh))(p);
 const brandOf=p=>(p.brand||"").trim()||"Без бренда";
-const AVAIL=[["all","Все"],["in","В наличии"],["out","Нет в наличии"],["low","Ниже минимума"],["dead","Залежались"]];
+const AVAIL=[["all","Все"],["in","В наличии"],["out","Нет в наличии"],["low","Ниже минимума"],["dead","Залежались"],["serial","Сверить IMEI / S/N"]];
+const serialReady=()=>!S.products.stockIncomplete&&App.reportReady(['products','units','points','warehouses','settings']);
+const visibleWarehouse=w=>App.can('allPoints')||!!w?.pointId&&w.pointId===App.me.pointId;
+const visibleStockWhs=()=>App.retailWhs().filter(visibleWarehouse);
+function visibleBalance(p,wh){
+  if(App.can('allPoints'))return App.stockBalance(p,wh);
+  const stock=Object.fromEntries(Object.entries(p.stock||{}).filter(([id])=>visibleWarehouse(App.byId('warehouses',id))));
+  return App.stockBalance({...p,stock},wh);
+}
+// Compare each warehouse separately: a missing unit and an extra one must not cancel out.
+// Offline sales still belong to both server snapshots until their receipts sync.
+function serialAudit(wh){
+  const scope=new Set(visibleStockWhs().filter(w=>!wh||w.id===wh).map(w=>w.id));
+  const rows=new Map(),codes=new Map(),seen=new Set(),issues=new Map();
+  const rowFor=(pid,id)=>{
+    if(!rows.has(pid))rows.set(pid,new Map());
+    const group=rows.get(pid);
+    if(!group.has(id))group.set(id,{id,qty:0,count:0,duplicate:'',missing:0});
+    return group.get(id);
+  };
+  for(const p of S.products)if(p.trackSerial)for(const [id,n] of Object.entries(p.stock||{})){
+    if(scope.has(id)&&num(n))rowFor(p.id,id).qty=num(n);
+  }
+  for(const u of S.units){
+    if(!scope.has(u.whId)||!['in_stock','reserved'].includes(u.status)||seen.has(u.id))continue;
+    if(!App.byId('products',u.productId)?.trackSerial)continue;
+    seen.add(u.id);
+    const row=rowFor(u.productId,u.whId);
+    row.count++;
+    const labels=new Set([u.imei,u.imei2,u.serialNo].map(c=>String(c||'').trim().toUpperCase()).filter(Boolean));
+    if(!labels.size)row.missing++;
+    for(const key of labels){
+      const other=codes.get(key);
+      if(other){other.duplicate||=key;row.duplicate||=key}
+      else codes.set(key,row);
+    }
+  }
+  for(const [pid,group] of rows){
+    const diff=[...group.values()].filter(r=>r.qty!==r.count||r.duplicate||r.missing);
+    if(diff.length)issues.set(pid,diff);
+  }
+  return issues;
+}
+function serialNote(rows){
+  return rows?.map(r=>`<div class="badc serial-note">${esc(App.whName(r.id))}: остаток ${r.qty}, устройств ${r.count}${r.missing?' · без кода: '+r.missing:''}${r.duplicate?' · повтор кода '+esc(r.duplicate):''}</div>`).join('')||'';
+}
 const SORTS=[["name","По названию"],["new","Сначала новые"],["qty","По остатку"],["price_asc","Цена ↑"],["price_desc","Цена ↓"],["markup","По наценке"]];
 const GROUPS=[["cat","По категориям"],["brand","По брендам"],["model","По моделям"],["none","Без группировки"]];
 
 /* базовый список: всё, кроме фасетов (для подсчётов в фильтрах) */
-function stockBase(skip,qty=p=>App.freeQty(p,App.ui.stockWh)){
+function stockBase(skip,qty=p=>App.freeQty(p,App.ui.stockWh),audit){
   const u=App.ui,f=u.sf,q=u.stockQ.trim().toLowerCase(),words=q?q.split(/\s+/):[];
   if(f.avail==='dead'&&!idleReady())return [];
   const idle=f.avail==='dead'&&idleFilter(u.stockWh,qty);
-  return S.products.filter(p=>App.inRetailCatalog(p,u.stockWh)&&(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
+  if(f.avail==='serial'){
+    if(!serialReady())return [];
+    audit??=serialAudit(u.stockWh);
+  }
+  return S.products.filter(p=>(audit?audit.has(p.id):App.inRetailCatalog(p,u.stockWh))&&(f.arch?p.archived:!p.archived)&&(!f.appr||p.approval)
     &&(skip==="cat"||App.inCat(p,f.cat==="__none"?"":f.cat)&&(f.cat!=="__none"||!p.categoryId))
     &&(skip==="brand"||!f.brands.length||f.brands.includes(brandOf(p)))
     &&(skip==="cond"||!f.conds.length||f.conds.includes(p.condition))
@@ -114,8 +163,11 @@ function stockBase(skip,qty=p=>App.freeQty(p,App.ui.stockWh)){
     &&(!f.track||(f.track==="ser")===!!p.trackSerial)
     &&(!f.chan||(f.chan==="site"?p.onSite:f.chan==="avito"?p.onAvito:!p.onSite&&!p.onAvito))
     &&(f.pmin===""||num(p.price)>=num(f.pmin))&&(f.pmax===""||num(p.price)<=num(f.pmax))
-    &&(f.avail==="all"||f.avail==="in"&&qty(p)>0||f.avail==="out"&&qty(p)<=0||f.avail==="low"&&App.isLow(p)||idle&&idle(p))
-    &&words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,p.model,p.memory,p.color,App.catName(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(w)));
+    &&(audit||f.avail==="all"||f.avail==="in"&&qty(p)>0||f.avail==="out"&&qty(p)<=0||f.avail==="low"&&App.isLow(p)||idle&&idle(p))
+    &&words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,p.model,p.memory,p.color,App.catName(p),audit?auditCodes(p,u.stockWh):App.unitCodes(p.id)].join(" ").toLowerCase().includes(w)));
+}
+function auditCodes(p,wh){
+  return App.grpOf(S.units,'productId',p.id).filter(u=>(!wh||u.whId===wh)&&['in_stock','reserved'].includes(u.status)&&App.canViewUnit(u)).map(u=>[u.imei,u.imei2,u.serialNo].join(' ')).join(' ');
 }
 const ubOn=f=>{const b=f.ub||{};return !!(b.batt!==""&&b.batt!=null||b.repair||b.box||b.never||b.icloud)};
 function usedMatch(p,f,wh){const b=f.ub;return App.unitsOf(p.id,{wh}).some(u=>{const a=u.attrs||{};
@@ -385,6 +437,10 @@ function stockKpiCards(list,totQty,totPrice,totCost,qtyFn){
 }
 
 function stockProductsBody(mob){
+  if(App.ui.sf.avail==='serial'&&!serialReady()){
+    setStockSelection([],[]);
+    return {count:0,html:'<div class="empty">Для сверки IMEI и S/N нужны полные остатки и список устройств. Обновите данные.</div>'};
+  }
   if(App.ui.sf.avail==='dead'&&!idleReady()){
     setStockSelection([],[]);
     return {count:0,html:'<div class="empty">Для фильтра «Залежались» нужны полные данные о продажах, остатках и резервах. Обновите данные.</div>'};
@@ -393,10 +449,15 @@ function stockProductsBody(mob){
     return {count:0,html:'<div class="empty">Не удалось загрузить остатки и резервы. Повторите запрос.</div>'};
   ensureMarketLoaded(false);
   const u=App.ui,f=u.sf,showCost=App.can("cost"),canQuickEdit=App.can("price")||App.can("stock");
+  if(f.avail==='serial'&&!visibleStockWhs().some(w=>!u.stockWh||w.id===u.stockWh)){
+    setStockSelection([],[]);
+    return {count:0,html:'<div class="empty">Для сверки выберите доступный склад своей точки.</div>'};
+  }
   const balances=new Map();
-  const balance=p=>{if(!balances.has(p))balances.set(p,App.stockBalance(p,u.stockWh));return balances.get(p)};
+  const balance=p=>{if(!balances.has(p))balances.set(p,visibleBalance(p,u.stockWh));return balances.get(p)};
   const qty=p=>balance(p).free;
-  const list=stockBase("",qty);
+  const audit=f.avail==='serial'?serialAudit(u.stockWh):null;
+  const list=stockBase("",qty,audit);
   const col=App.coll,cmp={
     name:(a,b)=>col(a.name,b.name),
     new:(a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")),
@@ -432,6 +493,7 @@ function stockProductsBody(mob){
         <label class="row-pick"><input type="checkbox" class="pck" data-act="tagPick" data-id="${esc(p.id)}" aria-label="Выбрать ${esc(p.name)}" ${picked?"checked":""}></label>
         <div class="pci">
           <button type="button" class="product-name" data-act="openProduct" data-id="${esc(p.id)}">${esc(p.name)}</button>
+          ${serialNote(audit?.get(p.id))}
           <div class="chips">${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
           <span class="sub">${esc([f.group!=="cat"?App.catName(p):"",p.memory,p.color,App.skuShow(p.sku)?"арт. "+App.skuShow(p.sku):"",p.barcode?"ШК "+p.barcode:"",usedRange(p)].filter(Boolean).join(" · "))}</span>
         </div>
@@ -464,6 +526,7 @@ function stockProductsBody(mob){
         <div class="stock-name-top"><b title="${esc(p.name)}">${esc(p.name)}</b>${App.apprPill?App.apprPill(p):""}${p.condition&&p.condition!=="Новый"?`<span class="pill">${esc(p.condition)}</span>`:""}${p.trackSerial?'<span class="pill info">'+App.codeLbl(p)+'</span>':""}${p.onSite?'<span class="pill info">Сайт</span>':""}${p.onAvito?'<span class="pill info">Авито</span>':""}</div>
         <span class="stock-inline-cat muted">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span>
         ${specMeta?`<span class="sub">${esc(specMeta)}</span>`:""}
+        ${serialNote(audit?.get(p.id))}
       </td>
       <td class="stock-cat-cell"><span class="pill mute" title="${esc(App.catName(p))}">${esc(App.cat(p.categoryId)?.name||"Без категории")}</span></td>
       <td class="n stock-col-qty">${qtyCell(qty(p),p)}</td>
@@ -477,6 +540,7 @@ function stockProductsBody(mob){
 
   const allShownPicked=shown.length>0&&shown.every(p=>App.ui.tagPick.has(p.id));
   let summary=`<span>${totQty} шт.</span>`;
+  if(audit)summary=`<span>${list.length?'Сверьте остаток по каждому складу':'По этим фильтрам расхождений нет'}</span>`;
   if(f.avail==='dead'){
     summary=`<span>Без продаж ${num(App.settings().deadDays||60)}+ дн.</span><span>Свободно: ${list.reduce((n,p)=>n+qty(p),0)} шт.</span>`;
     if(showCost&&list.length){
@@ -489,7 +553,7 @@ function stockProductsBody(mob){
       ${f.avail==='dead'?'<div class="hint">Ниже — весь остаток этих товаров, включая резерв.</div>':''}
       ${stockKpiCards(list,totQty,totPrice,showCost?totCost:null,qty)}
     </details>
-    ${mob
+    ${audit&&!list.length?'':mob
       ?`<section class="card mlist">
           <div class="stock-mob-head">
             <label class="chk"><input type="checkbox" data-act="tagPickAll" ${allShownPicked?"checked":""}> <span>Выбрать показанные (${shown.length})</span></label>
@@ -1494,7 +1558,7 @@ function stockSummary(count,qty,retail,cost){
 }
 function qtyWhBreak(p){
   if(!p||App.ui.stockWh||App.retailWhs().length<=1)return "";
-  const parts=App.retailWhs().map(w=>[w.name,App.freeQty(p,w.id)]).filter(([,n])=>n>0);
+  const parts=visibleStockWhs().map(w=>[w.name,App.freeQty(p,w.id)]).filter(([,n])=>n>0);
   if(!parts.length)return "";
   return `<small class="stock-wh-sub">${parts.map(([nm,n])=>esc(nm)+": "+n).join(" · ")}</small>`;
 }
@@ -1518,20 +1582,21 @@ ACT.stockBalance=id=>{
   const p=App.byId('products',id);if(!p||!App.inRetailCatalog(p))return App.toast('Товар недоступен');
   if(['products','units','points','warehouses','settings','preorders'].some(key=>App.dataReady?.(key)===false))return App.toast('Остатки и резервы не загружены');
   const wh=App.ui.view==='stock'?App.ui.stockWh||'':'';
-  if(wh&&!App.retailWhs().some(w=>w.id===wh))return App.toast('Выберите действующий склад');
+  if(wh&&!visibleStockWhs().some(w=>w.id===wh))return App.toast('Выберите доступный склад');
   if(S.products.stockIncomplete||App.reportReady?.(['products','units','preorders'])===false)return App.toast('Остатки загружены не полностью. Обновите данные');
-  const b=App.stockBalance(p,wh),incoming=App.incomingStock('',false,wh).get(id),canOrder=App.incomingReady();
+  const b=visibleBalance(p,wh),incoming=App.incomingStock('',false,wh).get(id),canOrder=App.incomingReady();
   const stats=[['Всего',b.total],['Резерв',b.reserved+b.poolLimit],['Свободно',b.free]];
+  const diff=p.trackSerial&&serialReady()?serialAudit(wh).get(id):null;
   if(canOrder)stats.push(['В пути',incoming?.qty||0]);
   const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>(!wh||u.whId===wh)&&['in_stock','reserved'].includes(u.status)&&App.canViewUnit?.(u)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
-  const whs=App.retailWhs().filter(w=>w.id!==wh&&(!App.reserveWh(w.id)||num(p.stock?.[w.id])));
+  const whs=visibleStockWhs().filter(w=>w.id!==wh&&(!App.reserveWh(w.id)||num(p.stock?.[w.id])));
   App.openModal(App.head('Остатки и резервы')+`<section class="stock-detail">
     <strong>${esc(p.name)}</strong>
-    <small class="stock-scope">${wh?esc(App.whName(wh)):'Все склады'}</small>
+    <small class="stock-scope">${wh?esc(App.whName(wh)):App.can('allPoints')?'Все склады':'Склады своей точки'}</small>
     <dl>${stats.map(([label,n])=>`<div><dt>${label}</dt><dd>${n}</dd></div>`).join('')}</dl>
     ${!canOrder&&App.can('stock')?'<p class="muted">Данные о поставках недоступны.</p>':''}
     ${b.offline?`<p>В чеках без синхронизации: ${b.offline} шт.</p>`:''}
-    ${b.unmatched||b.free+b.reserved+b.poolLimit+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
+    ${diff?`${serialNote(diff)}<p>Сверьте номера с последней приёмкой и перемещениями. В подсчёт входят устройства в резерве.</p>`:b.unmatched||b.free+b.reserved+b.poolLimit+b.offline!==b.total?'<p class="badc">Сверьте остаток с резервами и серийными номерами.</p>':''}
     ${b.pooled?`<p>Предзаказы без привязки к складу: ${b.pooled} шт. ${wh?'Ограничивают продажу здесь на '+b.poolLimit+' шт.':'Учтены один раз по всей сети. Свободные остатки точек не суммируются.'}</p>`:''}
     ${whs.length?`<h3>${wh?'Другие склады':'По складам'}</h3>`:''}${whs.map(w=>{const row=App.stockBalance(p,w.id);return `<div class="balance-line"><span>${esc(w.name)}<small>Всего ${row.total}${row.reserved?' · резерв '+row.reserved:''}${row.poolLimit?' · предзаказы сети '+row.poolLimit:''}${row.offline?' · без синхронизации '+row.offline:''}${row.unmatched?' · без номера '+row.unmatched:''}</small></span><b>${row.free} своб.</b></div>`}).join('')}
     ${incoming?.transfers.length?`<h3>Между магазинами</h3>${incoming.transfers.map(({src,dst,qty})=>`<div class="balance-line"><span>${esc(App.whName(src))} → ${esc(App.whName(dst))}</span><b>${qty} шт.</b></div>`).join('')}
