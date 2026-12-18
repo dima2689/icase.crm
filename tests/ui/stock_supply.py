@@ -170,6 +170,63 @@ def check(browser, width, role):
     print(width,role,'OK')
 
 
+def purchase_selection(browser,width):
+    errors=[]
+    page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#stock')
+    page.wait_for_selector('.stock-balance-btn')
+    page.evaluate(SEED.replace("App.offersFor=()=>[{supplierId:'supplier',price:1250.55}];",''))
+    page.evaluate('''()=>{
+      const {S}=App,[p,phone]=S.products;
+      phone.minQty=3;p.sku='same';
+      S.sprices=[{id:1,productId:'phone',sku:p.sku,name:p.name,supplierId:'supplier',price:1},
+        {id:2,productId:p.id,supplierId:'supplier',price:1250.55}];
+      S.warehouses=[...S.warehouses,{id:'new',pointId:App.point().id,name:'Второй склад'}];
+      window.calls=[];App.api.rpc=async(name,a)=>{calls.push([name,a]);return 'saved'};
+      App.authorizeExport=async()=>true;App.download=(_,text)=>window.csv=text;
+      App.reload=async()=>true;App.ACT.anBuy();
+    }''')
+    hit=page.tap if width<500 else page.click
+    assert page.evaluate("App.$('#buySum b').textContent===App.money(5003.2)")
+    assert not page.is_visible('#buyMore')
+    hit('#buyAll')
+    assert page.is_disabled('[data-act=anBuyPo]') and page.is_disabled('[data-act=anBuyCsv]')
+    hit('.buy-row:has-text("Чехол") input')
+    assert page.evaluate("App.$('#buySum b').textContent===App.money(5002.2)&&App.$('#buyAll').indeterminate")
+    hit('[data-act=anBuyCsv]')
+    assert page.evaluate("csv.includes('Чехол')&&!csv.includes('256 ГБ')")
+    page.evaluate("App.S.points=App.S.points.map((pt,i)=>i?pt:{...pt,cashWh:'new'})")
+    hit('[data-act=anBuyPo]')
+    page.wait_for_selector('.buy-list:has-text("Второй склад")')
+    assert page.evaluate("!calls.length&&App.$('#buyAll').indeterminate")
+    page.evaluate("App.S.sprices=App.S.sprices.map(o=>o.id===2?{...o,price:123.45}:o)")
+    hit('[data-act=anBuyPo]')
+    page.wait_for_function("App.$('#buySum b').textContent===App.money(493.8)")
+    assert page.evaluate("!calls.length&&App.$('#buyAll').indeterminate")
+    hit('[data-act=anBuyPo]')
+    page.wait_for_function('calls.length===1')
+    assert page.evaluate('''()=>{const {p_head:h,p_lines:l}=calls[0][1];
+      return h.wh_id==='new'&&l.length===1&&l[0].product_id==='product'&&l[0].qty===4&&l[0].cost===123.45}''')
+    page.wait_for_selector('[data-act=poNew]')
+    page.evaluate('''()=>{
+      const {S}=App;
+      S.products=Array.from({length:51},(_,i)=>({...S.products[0],id:'test'+i,sku:'a'+i,name:'Товар '+i,
+        stock:{},minQty:1,costKnown:false}));
+      S.sprices=S.products.slice(1).map(p=>({sku:p.sku,supplierId:'supplier',price:12.39}));
+      App.ACT.anBuy();
+    }''')
+    assert 'Без цены: 1' in page.inner_text('#buySum')
+    assert page.evaluate("App.$('#buySum b').textContent===App.money(619.5)")
+    hit('#buyAll')
+    hit('#buyMore')
+    assert not page.is_visible('#buyMore') and not page.locator('.buy-row input:checked').count()
+    hit('.buy-row:has-text("Товар 50") input')
+    hit('[data-act=anBuyCsv]')
+    assert page.evaluate("csv.includes('Товар 50;')&&csv.split('\\n').length===2")
+    assert not errors,errors
+    page.close()
+    print(width,'purchase selection OK')
+
+
 def idle_stock(browser,width,role):
     errors=[]
     page=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
@@ -273,6 +330,7 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in [390,320,810,1024,1440]:
+            if width in (320,1440):purchase_selection(browser,width)
             opening_stock(browser,width)
             for role in ('owner','seller'):
                 check(browser,width,role)

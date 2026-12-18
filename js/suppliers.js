@@ -10,39 +10,48 @@ const supName=id=>(App.byId("suppliers",id)||{}).name||"—";
 /* ключ для сравнения одинаковых позиций у разных поставщиков: привязанный товар CRM, иначе артикул, иначе название */
 const offerKey=o=>o.productId?"p:"+o.productId:o.sku?"s:"+norm(o.sku):"n:"+norm(o.name);
 
-let _spSpecSrc=null,_spSpecLen=-1,_spSpecs=new WeakMap();
-function offerSpec(o){
-  if(_spSpecSrc!==S.sprices||_spSpecLen!==S.sprices.length){
-    _spSpecSrc=S.sprices;_spSpecLen=S.sprices.length;_spSpecs=new WeakMap();
+// A refreshed price list replaces S.sprices. Index once for the entire purchase plan.
+let prices;
+function indexOffers(){
+  if(prices?.src===S.sprices&&prices.size===S.sprices.length)return prices;
+  const product=new Map(),sku=new Map(),name=new Map();
+  for(const o of S.sprices){
+    if(!o)continue;
+    // An explicit link overrides every text match, including a reused SKU.
+    if(o.productId){append(product,o.productId,o);continue}
+    append(sku,norm(o.sku),o);append(name,norm(o.name),o);
   }
-  let sp=_spSpecs.get(o);
-  if(!sp&&App.extractPriceSpec){
-    sp=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
-    _spSpecs.set(o,sp);
+  return prices={src:S.sprices,size:S.sprices.length,product,sku,name};
+}
+function append(map,key,value){
+  if(!key)return;
+  if(!map.has(key))map.set(key,[]);
+  map.get(key).push(value);
+}
+function models(index){
+  if(index.models)return index.models;
+  const result=new Map();
+  for(const o of index.src){
+    if(!o||o.productId||!(num(o.price)>0))continue;
+    const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(' '));
+    if(spec?.modelKey&&spec.memory&&!spec.isAccessory)append(result,spec.modelKey+'|'+spec.memory,{o,spec});
   }
-  return sp;
+  return index.models=result;
 }
 
 App.offersFor=p=>{
   if(!p||!Array.isArray(S.sprices)||!S.sprices.length)return[];
-  const sk=[p.sku,p.barcode].filter(Boolean).map(norm),nm=norm(p.name);
-  const seen=new Set(),exact=[],auto=[];
-  for(const o of S.sprices){
-    if(!o)continue;
-    if((p.id&&o.productId===p.id)||(o.sku&&sk.length&&sk.includes(norm(o.sku)))||(!o.productId&&nm&&norm(o.name)===nm)){
-      seen.add(o.id);
-      exact.push(o);
-    }
-  }
+  const index=indexOffers(),seen=new Set(index.product.get(p.id));
+  for(const key of [p.sku,p.barcode])for(const o of index.sku.get(norm(key))||[])seen.add(o);
+  for(const o of index.name.get(norm(p.name))||[])seen.add(o);
+  const exact=[...seen],auto=[];
   const cond=String(p.condition||"Новый").trim();
   const isNew=!cond||cond==="Новый"||cond.toLowerCase()==="new";
   if(isNew&&App.extractPriceSpec){
     const ps=App.extractPriceSpec(p);
     if(ps&&!ps.isAccessory&&ps.modelKey&&ps.memory){
-      for(const o of S.sprices){
-        if(!o||seen.has(o.id)||o.productId||!(num(o.price)>0))continue;
-        const os=offerSpec(o);
-        if(!os||os.isAccessory||os.modelKey!==ps.modelKey||os.memory!==ps.memory)continue;
+      for(const {o,spec:os} of models(index).get(ps.modelKey+'|'+ps.memory)||[]){
+        if(seen.has(o))continue;
         if(ps.sim&&os.sim&&ps.sim!==os.sim)continue;
         if(ps.color&&os.color&&ps.color!==os.color)continue;
         if(ps.color&&!os.color&&exact.length)continue;

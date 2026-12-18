@@ -141,10 +141,17 @@ async function planRequest(orders,point){
     return {ids,clear:()=>sessionStorage.removeItem(key)};
   }catch{throw new Error('Не удалось сохранить номер запроса. Проверьте доступ к памяти браузера')}
 }
-App.poFromNeeds=async function(rows,point=''){
+App.purchaseWarehouse=(point='')=>{
+  if(!point)return App.cashWh();
+  const pt=App.byId('points',point);
+  if(!pt||pt.active===false)return null;
+  return App.posWarehouse(pt)||App.whs().find(w=>w.pointId===point&&App.saleWh(w.id))?.id;
+};
+App.poFromNeeds=async function(rows,point='',expectedWh){
   if(!App.can('stock')||!App.can('cost'))throw new Error('Нет доступа к закупкам');
-  const whId=point?App.posWarehouse(App.byId('points',point)||null)||App.whs().find(w=>w.pointId===point&&App.saleWh(w.id))?.id:App.cashWh();
-  if(point&&!whId)throw new Error('У выбранной точки нет действующего склада магазина');
+  const whId=App.purchaseWarehouse(point);
+  if(!whId)throw new Error('Нет действующего склада для приёмки');
+  if(expectedWh!==undefined&&expectedWh!==whId)throw new Error('Склад приёмки изменился. Проверьте заказ');
   const by={};rows.filter(r=>r.need>0).forEach(r=>{
     const o='offer' in r?r.offer:App.offersFor?.(r.p).find(x=>x.price>0);
     const sid=o?.supplierId||'';

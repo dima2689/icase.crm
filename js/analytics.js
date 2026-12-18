@@ -663,40 +663,90 @@ function stock(){
 function buyRows(){return prodStats(90,App.ui.anPoint).filter(r=>r.need>0).sort((a,b)=>a.cover-b.cover||b.need-a.need)}
 let plan,buying=false;
 function orderPlan(){
+  const point=App.ui.anPoint,wh=App.purchaseWarehouse(point);
   const rows=buyRows().map(r=>{
-    const offer=App.can('cost')?App.offersFor?.(r.p).find(x=>x.price>0):null;
-    return {...r,offer,cents:App.can('cost')?App.kopeks(offer?.price??r.p.cost):0};
+    const offer=App.offersFor?.(r.p).find(x=>x.price>0);
+    const cents=App.kopeks(offer?.price??(r.valued?r.p.cost:0));
+    const key=JSON.stringify([r.p.name,r.p.sku,r.need,r.stock,r.target,r.draft,r.incoming,offer?.supplierId,cents]);
+    return {...r,offer,cents,key};
   });
-  return {point:App.ui.anPoint,rows,key:JSON.stringify(rows.map(r=>[r.p.id,r.need,r.stock,r.target,r.draft,r.incoming,r.offer?.supplierId,r.cents]))};
+  return {point,wh,rows};
 }
-ACT.anBuy=()=>{
-  if(!supplyReady())return App.toast('Нет данных для расчёта закупок');
-  plan=orderPlan();const {point,rows}=plan,cost=App.can('cost');
-  const sum=rows.reduce((a,r)=>a+r.need*r.cents,0),missing=rows.filter(r=>!r.cents).length;
+function showPlan(next,previous){
+  const {point,wh,rows}=next;
+  const selected=new Set(rows.filter(r=>!previous||previous.has(r.p.id)).map(r=>r.p.id));
+  plan={...next,selected};
   const planned=prodStats(90,point).filter(r=>r.shortage&&!r.need).length;
   App.openModal(App.head('Что заказать')+`<section class="buy-list">
     <strong>${point?esc(App.pointName(point)):'Все точки'} · ${rows.length} поз.</strong>
-    ${rows.map(r=>`<details><summary><span>${esc(r.p.name)}<small>Свободно ${r.stock} · в пути ${r.incoming}${r.draft?' · в черновиках '+r.draft:''}</small>
-      ${cost?`<small>${r.offer?esc(App.byId('suppliers',r.offer.supplierId)?.name||'Прайс'):'Без поставщика'} · ${r.cents?money(r.cents/100)+' за шт.':'цена неизвестна'}</small>`:''}</span><b>${r.need} шт.</b></summary>
+    ${rows.length?`<small>${wh?'Склад приёмки: '+esc(App.whName(wh)):'Нет действующего склада для приёмки'}</small>
+      <div class="buy-budget"><label class="chk"><input type="checkbox" id="buyAll">Выбрать все</label><div role="status" id="buySum"></div></div>
+      <div id="buyItems"></div><button type="button" class="btn sm" id="buyMore">Показать ещё</button>`:'<p>Новые заказы не нужны.</p>'}
+    ${planned?`<p>Уже запланировано в черновиках: ${planned} поз.</p>`:''}
+    ${rows.length?'<details class="buy-method"><summary>Как рассчитана закупка?<b aria-hidden="true"></b></summary><p>Цель равна наибольшему из трёх значений: минимум, прогноз или заявки. Если запаса меньше чем на 14 дней, прогнозируем на 37 дней по продажам за 90 дней. В заявки включаем половину упущенного спроса за 30 дней с округлением вверх.</p></details>':''}
+    </section><div class="acts">${rows.length?'<button class="btn" data-act="anBuyCsv">Скачать CSV</button><button class="btn pri" data-act="anBuyPo">Создать черновики</button>':'<button class="btn" data-act="close">Закрыть</button>'}</div>`,{wide:true});
+  if(!rows.length)return;
+  const list=$('#buyItems'),all=$('#buyAll'),more=$('#buyMore'),po=$('[data-act=anBuyPo]');
+  function update(){
+    let sum=0,missing=0,qty=0;
+    for(const r of rows)if(selected.has(r.p.id)){
+      qty+=r.need;sum+=r.need*r.cents;if(!r.cents)missing++;
+    }
+    all.checked=selected.size===rows.length;all.indeterminate=!!selected.size&&!all.checked;
+    $('#buySum').innerHTML=`<b>${missing&&missing===selected.size||!Number.isSafeInteger(sum)?'—':money(sum/100)}</b>
+      <small>Выбрано: ${selected.size} из ${rows.length} · ${qty} шт.</small>${missing?`<small>Без цены: ${missing} поз. Сумма неполная</small>`:''}`;
+    po.disabled=!selected.size||!wh;
+    $('[data-act=anBuyCsv]').disabled=!selected.size;
+  }
+  function moreItems(){
+    const start=list.childElementCount;
+    list.insertAdjacentHTML('beforeend',rows.slice(start,start+50).map((r,i)=>`<div class="buy-row">
+      <label><input type="checkbox" data-buy="${start+i}" aria-label="Выбрать: ${esc(r.p.name)}" ${selected.has(r.p.id)?'checked':''}></label>
+      <details><summary><span>${esc(r.p.name)}<small>Свободно ${r.stock} · в пути ${r.incoming}${r.draft?' · в черновиках '+r.draft:''}</small>
+      <small>${r.offer?esc(App.byId('suppliers',r.offer.supplierId)?.name||'Прайс'):'Без поставщика'} · ${r.cents?money(r.cents/100)+' за шт.':'цена неизвестна'}</small></span><b>${r.need} шт.</b></summary>
       <p>Минимум ${r.minimum} · прогноз ${r.forecast} · заявки ${r.pre+r.wait+Math.ceil(r.lost/2)}<br>
       Предзаказы ${r.pre}, лист ожидания ${r.wait}, не купили ${r.lost}.<br>
-      Цель ${r.target} − свободно ${r.stock} − в пути ${r.incoming} − в черновиках ${r.draft} = <b>${r.need} шт.</b></p></details>`).join('')||'<p>Новые заказы не нужны.</p>'}
-    ${planned?`<p>Уже запланировано в черновиках: ${planned} поз.</p>`:''}
-    ${cost&&rows.length?`<div class="buy-budget"><span>По известным ценам</span><b>${money(sum/100)}</b></div>${missing?`<small>Без цены: ${missing} поз.</small>`:''}`:''}
-    ${rows.length?'<details class="buy-method"><summary>Как рассчитана закупка?<b aria-hidden="true"></b></summary><p>Цель равна наибольшему из трёх значений: минимум, прогноз или заявки. Если запаса меньше чем на 14 дней, прогнозируем на 37 дней по продажам за 90 дней. В заявки включаем половину упущенного спроса за 30 дней с округлением вверх.</p></details>':''}
-    </section><div class="acts">${rows.length?'<button class="btn" data-act="anBuyCsv">Скачать CSV</button>':''}${cost&&rows.length?'<button class="btn pri" data-act="anBuyPo">Создать черновики</button>':'<button class="btn" data-act="close">Закрыть</button>'}</div>`,{wide:true});
+      Цель ${r.target} − свободно ${r.stock} − в пути ${r.incoming} − в черновиках ${r.draft} = <b>${r.need} шт.</b></p></details></div>`).join(''));
+    if(list.childElementCount>=rows.length)more.remove();
+    else more.textContent=`Показать ещё · ${list.childElementCount} из ${rows.length}`;
+    if(start)list.children[start].querySelector('input').focus();
+  }
+  more.onclick=moreItems;
+  all.onchange=()=>{
+    selected.clear();if(all.checked)for(const r of rows)selected.add(r.p.id);
+    for(const el of list.querySelectorAll('input'))el.checked=all.checked;
+    update();
+  };
+  list.onchange=({target})=>{
+    const id=rows[target.dataset.buy].p.id;
+    if(target.checked)selected.add(id);else selected.delete(id);
+    update();
+  };
+  moreItems();update();
+}
+ACT.anBuy=()=>{
+  if(!supplyReady())return App.toast('Нет данных для расчёта закупок');
+  showPlan(orderPlan());
 };
 ACT.anBuyPo=async(_,btn)=>{
-  if(buying||!plan||!supplyReady()||!App.can('cost'))return;
-  const shown=plan;buying=true;btn.disabled=true;
+  if(buying||!plan?.selected.size||!plan.wh)return;
+  if(!supplyReady())return App.toast('Нет данных для расчёта закупок');
+  const shown=plan,list=$('.buy-list');buying=true;btn.disabled=true;list.inert=true;btn.textContent='Проверяем заказ…';
   try{
     if(!await App.reload(['points','warehouses','settings','porders','products','units','preorders','waitlist','lostdemand','sprices','suppliers','sales','returns'],{render:false})||!supplyReady())throw new Error('Не удалось обновить данные закупок');
     if(!btn.isConnected||shown!==plan)return;
-    const fresh=orderPlan();
-    if(fresh.point!==shown.point||fresh.key!==shown.key){ACT.anBuy();return App.toast('Данные изменились. Проверьте обновлённый расчёт')}
-    await App.poFromNeeds(fresh.rows,fresh.point);
-  }catch(e){App.toast(e.message)}finally{buying=false;btn.disabled=false}
+    const fresh=orderPlan(),selected=shown.selected;
+    const rows=fresh.rows.filter(r=>selected.has(r.p.id)),keys=new Map(rows.map(r=>[r.p.id,r.key]));
+    if(fresh.point!==shown.point||fresh.wh!==shown.wh||shown.rows.some(r=>selected.has(r.p.id)&&keys.get(r.p.id)!==r.key)){
+      showPlan(fresh,selected);return App.toast('Данные изменились. Проверьте склад, количество и цены');
+    }
+    await App.poFromNeeds(rows,fresh.point,shown.wh);
+  }catch(e){App.toast(e.message)}finally{buying=false;btn.disabled=false;list.inert=false;btn.textContent='Создать черновики'}
 };
-ACT.anBuyCsv=async()=>{if(!supplyReady()||!await App.authorizeExport())return;
-  const rows=plan?.rows||buyRows();App.download('icase-zakaz.csv',App.toCSV([['Товар','Артикул','Свободно','Продаётся в неделю','Цель','В пути','В черновиках','Заказать'],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.target,r.incoming,r.draft,r.need])]))};
+ACT.anBuyCsv=async()=>{
+  const shown=plan;
+  if(!shown?.selected.size||!supplyReady())return;
+  const rows=shown.rows.filter(r=>shown.selected.has(r.p.id));
+  if(!await App.authorizeExport()||!supplyReady()||shown!==plan||!$('#buyItems'))return;
+  App.download('icase-zakaz.csv',App.toCSV([['Товар','Артикул','Свободно','Продаётся в неделю','Цель','В пути','В черновиках','Заказать'],...rows.map(r=>[r.p.name,r.p.sku,r.stock,(r.rate*7).toFixed(1),r.target,r.incoming,r.draft,r.need])]))};
 })();

@@ -6070,7 +6070,16 @@ input[data-money]{font-variant-numeric:tabular-nums}
 .buy-list details[open] summary b::after{content:' ▴'}
 .buy-list details[open] summary{border:0}
 .buy-list details p{margin:0 0 10px;padding:10px 12px;background:var(--surface-2);border-radius:8px}
-.buy-list .buy-budget{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:14px;font-size:16px}
+.buy-list .buy-budget{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.buy-budget .chk{min-height:44px;cursor:pointer}
+#buySum{text-align:right;margin-left:auto}
+#buySum b{font-size:18px}
+.buy-row{display:grid;grid-template-columns:44px minmax(0,1fr);border-bottom:1px solid var(--line)}
+.buy-row label{display:grid;place-items:center;cursor:pointer;align-self:start;min-height:64px}
+.buy-list .buy-row summary{border:0}
+.buy-list input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--pri)}
+.buy-list input:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+#buyMore{margin-top:8px;width:100%}
 @media(hover:hover){.stock-detail button.balance-line:hover,.buy-list summary:hover,#view .stock-balance-btn:hover{background:var(--pri-soft)}}
 :is(.stock-balance-btn,.stock-detail button,.buy-list summary):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #modal .potbl .poq{width:100%;min-width:76px;text-align:right;font-variant-numeric:tabular-nums}
