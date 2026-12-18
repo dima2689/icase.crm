@@ -21,6 +21,7 @@ function initCatalog(){
   }
 }
 const paths={
+ tune:"M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
  expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",shrink:"M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5",back:"M20 12H4m7-7-7 7 7 7",
  grid:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
  folders:"M3 6h6l2 2h10v12H3zM5 3h5l2 2h7",all:"M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11",
@@ -59,6 +60,7 @@ function productDetails(p,name){
 const customButton=()=>`<button type="button" class="t-custom" data-act="tCustom">${icon("plus")}Вне каталога</button>`;
 function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}){
   const folders=new Map(),entries=[];
+  const inCart=new Set(P.cart.map(i=>i.unitId).filter(Boolean));
   for(const p of allCatalog){
     const path=App.catName(p);
     const inFolder=!folder||path===folder||path.startsWith(folder+" / ");
@@ -81,7 +83,7 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
   const cards=[...folders],count=cards.length+entries.length;
   const renderFolder=([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
   const renderItem=([p,service])=>{
-    const units=service?[]:stockUnits(p,wh);
+    const units=service?[]:stockUnits(p,wh).filter(u=>!inCart.has(u.id));
     const available=service?null:Math.max(0,(wh?App.freeQty(p,wh):0)-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
     const meta=service?"Услуга":`<span class="t-stock"${available===0?' title="Нет на точке"':""}>${available} шт.</span>`;
@@ -166,7 +168,7 @@ function render(c){
       <div class="t-mobile-checkout"><button id="pos-step-cart" class="t-mobile-total${nPos?"":" t-zero"}" data-act="posStep" data-id="cart">
         <span>Чек · <b>${nPos}</b></span> <span>${sum(t.total).replace(" ₽","&nbsp;₽")}</span>${icon("next")}
       </button>${quickMethods(c)}</div>
-      <div class="pos-search">${search}</div>
+      <div class="pos-search">${search}${wh&&App.can('sale')?`<button type="button" class="t-match" data-act="tMatch" aria-haspopup="dialog" title="Подбор по характеристикам">${icon('tune')}Подбор</button>`:''}</div>
       ${!wh?row("posWhDlg","Выбрать склад кассы","",""+(App.can("settings")?"":"disabled")):""}
       ${catalog(c)}
       <footer class="t-status">${!history&&!App.restoredPos?`<small>${esc(c.notice)}</small>`:""}${App.posCache?.status()||""}</footer>
@@ -223,6 +225,110 @@ ACT.tMode=k=>{
 };
 ACT.tFolder=id=>{folder=id;refresh()};
 ACT.tUp=()=>{folder=folder.split(" / ").slice(0,-1).join(" / ");refresh()};
+
+// Build only on demand. Keep the exact unit, its condition and its own price
+// together; two phones on the same product card need not match the same filters.
+function modelWords(value){
+  return String(value||'').toLowerCase().replace(/ё/g,'е').replace(/айфон/g,'iphone').replace(/про(?=макс|[^а-я]|$)/g,'pro ')
+    .replace(/макс/g,'max').replace(/promax/g,'pro max').replace(/гб/g,'gb').replace(/тб/g,'tb')
+    .replace(/([a-zа-я])(\d)/g,'$1 $2').replace(/(\d)([a-zа-я])/g,'$1 $2').split(/[^a-zа-я0-9]+/).filter(Boolean);
+}
+function memoryLabel(value){
+  const raw=String(value||'').trim(),m=raw.match(/^(\d+)\s*(гб|gb|тб|tb)?$/i);
+  return m?m[1]+(/тб|tb/i.test(m[2])?' ТБ':' ГБ'):'';
+}
+function deviceOptions(wh,only=null){
+  const rows=[],inCart=new Set(),qty=new Map();
+  for(const i of P.cart){
+    if(i.unitId)inCart.add(i.unitId);
+    if(i.productId)qty.set(i.productId,(qty.get(i.productId)||0)+num(i.qty));
+  }
+  for(const p of only?[App.byId('products',only)]:App.S.products){
+    if(!App.retailProduct(p)||p.approval==='pending_create'||!p.stock?.[wh])continue;
+    const memory=memoryLabel(p.memory),color=String(p.color||'').trim();
+    if(!p.trackSerial&&!memory&&!p.model&&!App.isDevice(p))continue;
+    const left=App.freeQty(p,wh)-(qty.get(p.id)||0);if(left<=0)continue;
+    const words=modelWords([p.brand,p.model,p.name,memory,color].join(' '));
+    const units=p.trackSerial?App.grpOf(App.S.units,'productId',p.id).filter(u=>
+      u.whId===wh&&u.status==='in_stock'&&!inCart.has(u.id)&&!App.localPos?.held(u.id)):[null];
+    // Never guess which serials are available if the stock ceiling disagrees.
+    if(p.trackSerial&&units.length>left)continue;
+    for(const u of units){
+      const condition=u?.condition||p.condition||'',battery=u?u.batteryHealth:p.batteryHealth;
+      const price=App.kopeks(App.unitPrice(u,p));
+      const codes=[u?.imei,u?.imei2,u?.serialNo,p.sku,p.barcode,p.serial].filter(Boolean).map(x=>String(x).trim().toLowerCase());
+      rows.push({pid:p.id,uid:u?.id,name:p.name,memory,color,condition,battery,price,words,codes,
+        code:u?App.unitCode(u):p.sku,qty:u?1:left});
+    }
+  }
+  return rows.sort((a,b)=>a.price-b.price||App.coll(a.name,b.name)||App.coll(a.uid||a.pid,b.uid||b.pid));
+}
+ACT.tMatch=()=>{
+  const wh=App.posWarehouse(),staff=App.me.id;
+  if(!wh||!App.can('sale')||App.ui.view!=='pos')return;
+  const valid=()=>staff===App.me.id&&App.can('sale')&&App.ui.view==='pos'&&App.posWarehouse()===wh;
+  const fields=[['memory','Память','Любая'],['color','Цвет','Любой'],['condition','Состояние','Любое']];
+  let rows=deviceOptions(wh),limit=30;
+  App.openModal(App.head('Подбор техники')+`<div class="device-match" data-nodirty>
+    <div class="dm-caption"><span>${esc(App.point().name)} · свободно на кассе</span><button type="button" class="linkbtn" id="dmReset">Сбросить</button></div>
+    <input type="search" id="dmQuery" value="${esc($('#posQ')?.value||'')}" placeholder="Модель, IMEI или S/N" aria-label="Модель, IMEI или S/N" autocomplete="off">
+    <div class="dm-fields">
+      ${fields.map(([key,label])=>`<label>${label}<select id="dm-${key}"></select></label>`).join('')}
+      <label>АКБ от ${App.sel('dmBattery',[['','Любая'],[80,'80 %'],[85,'85 %'],[90,'90 %'],[95,'95 %'],[100,'100 %']])}</label>
+      <label>Цена до, ₽<input id="dmMax" inputmode="decimal" placeholder="Без лимита" autocomplete="off"></label>
+    </div>
+    <div id="dmStatus" role="status"></div><div id="dmRows"></div>
+  </div>`,{refresh:()=>reload()});
+  const panel=$('.device-match'),list=$('#dmRows'),query=$('#dmQuery'),status=$('#dmStatus');
+  function options(){
+    for(const [key,,any] of fields){
+      const el=$('#dm-'+key),values=new Set(rows.map(x=>x[key]).filter(Boolean));
+      if(el.value)values.add(el.value);
+      const current=el.value;
+      el.replaceChildren(new Option(any,''),...[...values].sort(App.coll).map(v=>new Option(v,v)));
+      el.value=current;
+    }
+  }
+  function reload(){
+    if(!valid()){App.closeModal();return}
+    rows=deviceOptions(wh);options();draw();
+  }
+  function draw(){
+    const raw=query.value.trim().toLowerCase(),words=modelWords(raw),max=$('#dmMax').value.trim();
+    const budget=max?App.amountCents(max):Infinity,batt=num($('#dmBattery').value);
+    const filters=fields.map(([key])=>[key,$('#dm-'+key).value]).filter(([,v])=>v);
+    if(Number.isNaN(budget)){status.textContent='Укажите цену с точностью до копеек';list.replaceChildren();return}
+    const exact=raw&&rows.some(x=>x.codes.includes(raw));
+    const matches=x=>exact?x.codes.includes(raw):words.length&&words.every(w=>x.words.some(v=>/^\d+$/.test(w)?v===w:v.startsWith(w)));
+    const items=rows.filter(x=>x.price<=budget&&(!batt||num(x.battery)>=batt)&&filters.every(([k,v])=>x[k]===v)&&(!raw||matches(x)));
+    status.textContent=items.length?`Найдено: ${items.length} · сначала дешевле`:'Нет подходящей техники. Измените фильтры или проверьте остатки.';
+    list.replaceChildren();
+    for(const x of items.slice(0,limit)){
+      const row=document.createElement('button');row.type='button';row.className='dm-item';
+      const specs=[x.memory,x.color,x.condition,x.battery!=null&&x.battery!==''?'АКБ '+x.battery+'%':''].filter(Boolean);
+      const code=x.uid?'•••• '+String(x.code).slice(-4):`${x.qty} шт.`;
+      row.innerHTML=`<span><strong>${esc(x.name)}</strong><small>${esc(specs.join(' · '))}</small><small>${esc(code)}</small></span><span><b>${App.money(x.price/100)}</b><span>В чек +</span></span>`;
+      row.onclick=()=>{
+        if(!valid()){App.closeModal();return}
+        const fresh=deviceOptions(wh,x.pid).find(y=>y.uid===x.uid);
+        if(!fresh||(raw&&!matches(fresh))||['price','battery','memory','color','condition','name','code'].some(k=>fresh[k]!==x[k])){
+          reload();App.toast('Цена, характеристики или остаток изменились. Выберите заново');return;
+        }
+        const count=P.cart.reduce((n,i)=>n+num(i.qty),0);
+        App.posCart.posAdd(x.pid,x.uid?App.byId('units',x.uid):null);
+        if(P.cart.reduce((n,i)=>n+num(i.qty),0)>count){App.ui.posSearch='';App.closeModal()}
+      };
+      list.append(row);
+    }
+    if(items.length>limit){
+      const more=document.createElement('button');more.type='button';more.className='btn';more.textContent='Показать ещё';
+      more.onclick=()=>{limit+=30;draw()};list.append(more);
+    }
+  }
+  panel.oninput=()=>{limit=30;draw()};
+  $('#dmReset').onclick=()=>{for(const el of panel.querySelectorAll('input,select'))el.value='';limit=30;draw()};
+  options();draw();
+};
 ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
   if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
 ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};

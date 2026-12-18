@@ -44,10 +44,10 @@ window.supabase={createClient(){
   if(params.has("serialized"))data.products[0].track_serial=true;
   if(params.has('reservedStock')){
     data.preorders=[{id:'private-order',product_id:'product',status:'arrived',customer_id:'private-customer'}];
-    data.products.push({id:'phone',name:'Телефон',price:500,track_serial:true});
+    data.products.push({id:'phone',name:'Телефон',price:500,track_serial:true,model:'iPhone 16 Pro',memory:'256 GB'});
     data.stock.push({product_id:'phone',warehouse_id:'wh',qty:2});
     data.units.push({id:'taken',product_id:'phone',warehouse_id:'wh',status:'reserved',serial_no:'TEST-TAKEN'},
-      {id:'free',product_id:'phone',warehouse_id:'wh',status:'in_stock',serial_no:'TEST-FREE'});
+      {id:'free',product_id:'phone',warehouse_id:'wh',status:'in_stock',serial_no:'TEST-FREE',battery_health:93});
   }
   window.endShift=()=>{data.shifts=[]};
   window.changeStock=qty=>{data.stock=[{...data.stock[0],qty}]};
@@ -362,6 +362,13 @@ async def check_restart(playwright, origin):
             assert await page.evaluate('''App.restoredPos && !App.S.preorders.length &&
                 App.freeQty(App.byId('products','phone'),'wh')===1 && !App.byId('units','taken') &&
                 !!App.byId('units','free') && !JSON.stringify(App.S).includes('private-customer')''')
+            await page.locator('[data-act=tMatch]').click()
+            await page.locator('#dmQuery').fill('16 про 256')
+            await expect(page.locator('.dm-item')).to_have_count(1)
+            await expect(page.locator('.dm-item')).to_contain_text('АКБ 93%')
+            await expect(page.locator('.dm-item')).to_contain_text('FREE')
+            await page.keyboard.press('Escape')
+            await page.locator('#posQ').focus()
             await page.locator('#posPick [data-pick]').first.click()
             await page.locator('.t-mobile-total').click()
             await page.locator('#tPay').click()

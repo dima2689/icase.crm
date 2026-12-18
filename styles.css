@@ -3983,7 +3983,28 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .till .t-quick:hover{background:var(--surface-2)}
 .till .t-checkout .t-total{flex:1 0 100%;margin:0;width:auto}
 .till .pos-search{padding:0;border:0;box-shadow:none;background:transparent;display:flex;margin:8px 12px 3px;position:relative;z-index:2}
-.till .pos-search-field{position:relative;width:100%;flex:1}
+.till .pos-search-field{position:relative;width:100%;min-width:0;flex:1}
+.till .t-match{align-self:flex-start;min-height:44px;flex:none;padding:0 10px;gap:5px;border-radius:9px;background:var(--pri-soft);color:var(--pri);font-size:13px;font-weight:600}
+.till .t-match svg{width:18px;height:18px}
+.device-match{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
+.dm-caption,.dm-item{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.dm-caption,.dm-fields label,#dmStatus,.dm-item small{color:var(--muted);font-size:14px;line-height:1.35}
+.dm-caption button{min-height:44px;flex:none}
+.dm-fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.dm-fields label{grid-column:span 2;display:grid;gap:4px;min-width:0}
+.dm-fields label:nth-last-child(-n+2){grid-column:span 3}
+.device-match :is(input,select){width:100%;min-width:0;min-height:44px;font-size:16px}
+#dmStatus{margin-top:6px}
+.dm-item{width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:12px 0;color:var(--ink);font:inherit;cursor:pointer}
+.dm-item>span{display:grid;gap:4px;min-width:0}
+.dm-item>span+span{text-align:right;flex:none;max-width:44%;font-variant-numeric:tabular-nums}
+.dm-item>span+span span{color:var(--pri);font-size:14px;font-weight:600}
+.dm-item:is(:hover,:focus-visible){background:var(--pri-soft)}
+@media(max-width:520px){
+  .dm-fields label{grid-column:span 3}
+  .dm-fields label:nth-child(3){grid-column:span 6}
+  .till .t-match{padding-inline:8px}
+}
 .till #posQ{height:44px;font-weight:400;font-size:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding-left:40px}
 /* Search replaces the catalog in its own scroll area, leaving the receipt reachable. */
 .till .pos-search:has(#posPick:not([hidden])){flex:1 0 164px;min-height:0;align-items:stretch}

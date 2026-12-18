@@ -303,10 +303,80 @@ def continuous_catalog(page, width):
     page.context.set_offline(False)
 
 
+def match_devices(page):
+    page.evaluate('''()=>{
+      const {S}=App;
+      const phone={id:'p16',name:'Apple смартфон',model:'iPhone 16 Pro',memory:'256GB',color:'Титан',
+        trackSerial:true,price:110000,condition:'Новый',stock:{wh:4,remote:1}};
+      S.products=[...S.products,phone,{...phone,id:'pending',approval:'pending_create'},
+        {...phone,id:'other',model:'iPhone 15',sku:'Pro',barcode:'1616256',memory:'128 ГБ',trackSerial:false}];
+      const u={productId:'p16',whId:'wh',status:'in_stock',condition:'Б/у отличное',batteryHealth:96,price:89990.15};
+      S.units=[{...u,id:'first',imei:'490154203237518',imei2:'356938035643809'},
+        {...u,id:'second',serialNo:'ABC-9955',batteryHealth:80,price:79990},
+        {...u,id:'pending1',productId:'pending',serialNo:'notapproved'},
+        {...u,id:'away',whId:'remote',serialNo:'otherpoint'},
+        {...u,id:'hold',status:'reserved',serialNo:'reserved'},
+        {...u,id:'unsynced',serialNo:'offline'}];
+      App.localPos.held=id=>id==='unsynced';App.render();
+    }''')
+    page.fill('#posQ','айфон16 про 256')
+    page.click('[data-act=tMatch]')
+    rows=page.locator('.dm-item')
+    assert rows.count()==2 and '9955' in rows.first.inner_text(),page.inner_text('#modal')
+    assert page.evaluate('''()=>['#modal','.device-match','.dm-fields','.dm-item'].every(s=>{
+      const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})''')
+    for code,expected in [('pro','128 ГБ'),('1616256','128 ГБ'),('abc-9955','9955')]:
+        page.fill('#dmQuery',code)
+        assert rows.count()==1 and expected in rows.first.inner_text()
+    page.fill('#dmQuery','iPhone16 Pro 256 ГБ')
+    page.select_option('#dm-memory','256 ГБ')
+    page.select_option('#dm-color','Титан')
+    page.select_option('#dm-condition','Б/у отличное')
+    page.select_option('#dmBattery','90')
+    page.fill('#dmMax','89 990,14')
+    assert not rows.count()
+    page.fill('#dmMax','89 990,155')
+    assert 'копеек' in page.inner_text('#dmStatus')
+    page.fill('#dmMax','89 990,15')
+    assert rows.count()==1 and '7518' in rows.first.inner_text()
+    page.evaluate('App.S.units[0].price=90000')
+    rows.first.click()
+    assert not rows.count() and not page.evaluate('App.pos.cart.length')
+    page.click('#dmReset')
+    page.fill('#dmQuery','356938035643809')
+    assert rows.count()==1
+    rows.first.click()
+    page.wait_for_selector('#scrim',state='hidden')
+    assert page.evaluate("App.pos.cart.length===1 && App.pos.cart[0].unitId==='first' && App.pos.cart[0].price===90000")
+    page.click('[data-act=tMatch]')
+    page.fill('#dmQuery','16 про')
+    assert rows.count()==1 and '9955' in rows.first.inner_text()
+    page.evaluate("App.S.units[1].status='reserved'")
+    rows.first.click()
+    assert not rows.count() and page.evaluate('App.pos.cart.length===1')
+    page.click('#dmReset')
+    page.fill('#dmQuery','16')
+    assert not rows.count()
+    page.fill('#dmQuery','15')
+    rows.first.click()
+    assert page.evaluate("App.pos.cart.length===2 && App.pos.cart[1].productId==='other'")
+    page.click('[data-act=tMatch]')
+    page.fill('#dmQuery','15')
+    assert '3 шт.' in rows.first.inner_text()
+    page.evaluate("App.point().cashWh='svc'")
+    rows.first.click()
+    assert page.is_hidden('#scrim') and page.evaluate('App.pos.cart.length===2')
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (320,1366):
+            page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
+            match_devices(page)
+            print(width,'device matcher OK',flush=True)
+            page.close()
         for width,height in ((375,667),(1280,600)):
             page=setup(browser,width,'owner',errors)
             register_menu(page,width,height)
