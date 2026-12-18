@@ -36,7 +36,7 @@ App.appearanceControls=()=>{
     <small>Сохраняется автоматически на этом устройстве</small></section>`;
 };
 const groups=[
-  ["Операции",["dashboard","pos","repairs","sales","orders","preorders"]],
+  ["Операции",["dashboard","sales","orders","preorders"]],
   ["Товар и цены",["stock","market","pricing","receive","docs","suppliers"]],
   ["Клиенты и работа",["clients","tasks"]],
   ["Деньги и аналитика",["finance","reports","analytics"]],
@@ -62,28 +62,10 @@ App.NAV = [
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
 App.navAllowed = (v,ws=App.ws)=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
-function posRailActions(){
-  if(App.ws!=="pos"||!App.can("sale"))return "";
-  const sh=App.openShift(),parked=App.posParkedCount?.()||0;
-  const online=!App.restoredPos,ready=online&&App.posOperationsReady?.()!==false;
-  const btn=(act,icon,label,{badge,id}={})=>
-    `<button type="button" class="pos-rail-btn nav" data-act="${act}"${id?` data-id="${id}"`:""}>`+
-    App.ico(icon)+`<span>${esc(label)}</span>${badge?`<span class="cnt">${badge}</span>`:""}</button>`;
-  return `<section id="pos-rail-actions" class="pos-rail-actions" aria-label="Операции кассы">
-    <h2 class="pos-rail-section">Касса</h2>
-    ${ready&&App.can("shift")?btn("tShift","clock",sh?"Смена "+sh.num:"Открыть смену"):""}
-    ${online?btn("posSalesDlg","receipt","История и возвраты"):""}
-    ${btn("tHeld","cart","Отложенные чеки",{badge:parked})}
-    ${ready&&sh&&App.can("shift")?btn("cashMove","inbound","Внести деньги",{id:"in"}):""}
-    ${ready&&sh&&App.can("cashout")?btn("cashMove","outbound","Выплатить деньги",{id:"out"}):""}
-    ${online&&App.can("settings")?btn("posWhDlg","bank","Склад кассы"):""}
-    ${btn("tSync","refresh","Синхронизация")}
-  </section>`;
-}
 function drawNav(){
-  const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
+  const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.canViewRepair?.(r)&&App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const items=App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
-  if(App.workflowPilot?.()&&App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
+  if(App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   const links=rows=>rows.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const list=$("#navlist"),top=list.dataset.ws===App.ws?list.scrollTop:0;
   list.dataset.ws=App.ws;
@@ -94,7 +76,8 @@ function drawNav(){
       for(const id of ids)remaining.delete(id);
       return rows.length?`<section class="nav-section"><h2>${name}</h2>${links(rows)}</section>`:"";
     }).join("")+links([...remaining.values()]);
-  }else list.innerHTML=links(items)+posRailActions();
+  }else list.innerHTML=links(items);
+  if(App.ws==="service"&&App.ui.view==="repairs")App.orderNav?.(list);
   list.scrollTop=top;
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
@@ -103,7 +86,7 @@ function drawNav(){
     <div class="whotop"><button type="button" class="whobtn" data-act="profile" title="Мой профиль"><span class="ava" aria-hidden="true">${esc(ini)}</span><span class="whonm"><b>${esc(App.me.name)}</b><small>${esc((App.ROLES[App.me.role]||"")!==App.me.name?App.ROLES[App.me.role]||"":"Мой профиль")}</small></span></button>
       <button type="button" class="iconbtn" data-act="logout" title="Выйти" aria-label="Выйти">${ico('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>')}</button></div>
     <div class="whorow">${ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>')}${pts.length>1?`<select id="pointSel" aria-label="Точка">${pts.map(p=>`<option value="${esc(p.id)}"${cur&&cur.id===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:`<span>${esc(cur?cur.name:"Точка не выбрана")}</span>`}</div>
-    ${App.can("shift")&&App.ACT.tShift?`<button type="button" class="whorow shift ${sh?"on":""}" data-act="tShift" aria-haspopup="dialog" aria-label="${sh?"Смена "+esc(sh.num)+", отчёт и операции":"Открыть смену"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"Открыть"}</small></button>`:""}
+    ${App.ws==="pos"&&App.can("shift")&&App.ACT.tShift?`<button type="button" class="whorow shift ${sh?"on":""}" data-act="tShift" aria-haspopup="dialog" aria-label="${sh?"Смена "+esc(sh.num)+", отчёт и операции":"Открыть смену"}"><i aria-hidden="true"></i><span>${sh?"Смена "+esc(sh.num):"Смена закрыта"}</span><small>${sh?"с "+esc(new Date(sh.openedAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})):"Открыть"}</small></button>`:""}
   </div>`;
   if(App.restoredPos){$("#who").replaceChildren();return}
   const ps=$("#pointSel");if(ps)ps.onchange=()=>{
@@ -155,6 +138,7 @@ App.schedule = cols=>{
 };
 App.render = function(){
   if(App.posStartup==="core")return;
+  App.captureWorkspaceDefaults?.();
   clearTimeout(filtT);
   const openingSearch=App.posStartup==="search";
   if(openingSearch)App.ui.view="pos";
@@ -172,7 +156,7 @@ App.render = function(){
   $("#top-acts").innerHTML=V&&V.actions?V.actions():"";App.tidyActs($("#top-acts"));
   const gs=document.querySelector(".top .search");if(gs){const hide=waiting||catalogueFailed||V?.ownSearch;$("#gsearch").disabled=!!hide;gs.style.display=hide?"none":"";if(hide)$("#gresults").hidden=true}
   if(App.ui.view!=="pos")$("#main").classList.remove("t-expanded");
-  const sameView=lastView===App.ui.view;
+  const sameView=lastView===App.ui.view&&$("#view").dataset.ws===App.ws;
   const mainEl=$("#main"),mainSc=sameView&&mainEl?mainEl.scrollTop:null;
   const ctreeSc=sameView?($("#view .ctree")?.scrollTop||0):0;
   const whSc=sameView?($("#view .whlist")?.scrollTop||0):0;
@@ -185,6 +169,7 @@ App.render = function(){
   const opened=sameView?[...$("#view").querySelectorAll("details[id]")].map(d=>[d.id,d.open]):[];
   const expanded=sameView?$("#view .filter-toggle[aria-expanded=true]")?.id:null;
   lastView=App.ui.view;const viewEl=$("#view");viewEl.dataset.view = App.ui.view || "";
+  viewEl.dataset.ws=App.ws;
   if(rowMenu&&viewEl.contains(rowMenu.trigger))closeRowMenu();
   hideHint();
   viewEl.innerHTML=catalogueFailed?'<div class="card empty" role="status">Не удалось загрузить каталог кассы.</div>':waiting?'<div class="card empty" role="status">Загружаем данные раздела…</div>':V?V.render():"";
@@ -257,8 +242,8 @@ App.route = function(){
   }
   const prev=App.ui.view;
   App.ui.view=App.navAllowed(h)?h:(App.wsHome?.()||"dashboard");
-  if(prev!==App.ui.view){
-    if(prev==="repairs")App.ui.rdMode="home";
+  if(prev!==App.ui.view||$("#view").dataset.ws!==App.ws){
+    if(prev==="repairs")App.ui.rdMode="list";
     const search=$("#gsearch"),results=$("#gresults");
     if(search)search.value="";
     if(results)results.hidden=true;
@@ -515,7 +500,7 @@ App.menuSet = on=>{const r=$("#rail");if(!r)return;
   if(!on){
     r.classList.remove("rail-peek");
     if(r.contains(document.activeElement)&&(!desk||document.documentElement.dataset.rail!=="pinned"))
-      document.querySelector(".top .menu-btn")?.focus({preventScroll:true});
+      (document.querySelector('.mp [data-act=tMenu]')||document.querySelector('.top .menu-btn'))?.focus({preventScroll:true});
   }
   let d=document.getElementById("railDim");
   if(!d){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}
@@ -527,11 +512,11 @@ document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
   if(App.ui.view==="repairs"&&e.target.closest('#navlist a[href="#repairs"]')&&!e.metaKey&&!e.ctrlKey){
     e.preventDefault();
     App.menuSet(false);
-    App.ACT.repView("home");
+    App.ACT.repView("list");
     $("#main").scrollTop=0;
     return;
   }
-  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#pos-rail-actions button,#who .shift"))App.menuSet(false);
+  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#who .shift"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
 });
 document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&r&&(r.classList.contains("open")||r.classList.contains("rail-peek")))App.menuSet(false)});
@@ -578,7 +563,7 @@ App.bindCustomer = function(prefix,onFound){
   const ph=document.getElementById(prefix+"Phone"),nm=document.getElementById(prefix+"Name"),h=document.getElementById(prefix+"Hint");
   if(!ph)return;
   const upd=()=>{const c=App.findCustomerByPhone(ph.value);
-    if(c){const sales=S.sales.filter(s=>s.customerId===c.id).length,reps=S.repairs.filter(r=>r.customerId===c.id).length;
+    if(c){const sales=S.sales.filter(s=>s.customerId===c.id).length,reps=S.repairs.filter(r=>App.canViewRepair?.(r)&&r.customerId===c.id).length;
       if(h){h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":"")+"В базе: <b>"+esc(c.name)+"</b> · покупок "+sales+", ремонтов "+reps+(num(c.discount)?" · скидка "+num(c.discount)+"%":"")+((c.tags||[]).length?" · "+esc(c.tags.join(", ")):"");
         h.className="hint "+(c.blacklisted?"bad":"ok")}
       if(nm&&!nm.value)nm.value=c.name}
@@ -841,10 +826,10 @@ App.showLogin=function(mode,opt){
   const reg=mode==="register",np=mode==="newpass",fg=mode==="forgot";
   const eye='<button type="button" class="btn ghost sm pwtoggle" data-pw aria-label="Показать пароль">'+App.ico("eye")+'</button>';
   const pw=(id,label,ac)=>`<div class="fld"><label for="${id}">${label}</label><div class="pwbox">${App.inp(id,"","password","",`autocomplete="${ac}" ${ac==="new-password"?'minlength="8"':""} required`)}${eye}</div></div>`;
-  L.innerHTML=`<form class="login-card" id="loginForm"><div class="brand">${App.logo()}<span>CRM</span></div>
+  L.innerHTML=`<form class="login-card" id="loginForm"><div class="brand">${App.logo()}<span>${esc(App.entryTitle?.()||"CRM")}</span></div>
     <h1>${np?(opt.forced?"Смените временный пароль":"Новый пароль"):fg?"Восстановление доступа":reg?"Регистрация сотрудника":"Вход"}</h1>
     ${np?`<p class="muted">${opt.forced?"Владелец задал вам временный пароль. Придумайте свой — не короче 8 символов.":"Придумайте новый пароль — не короче 8 символов."}</p>`:""}
-    ${fg?'<p class="muted">Введите email, с которым входите в CRM. Пришлём ссылку — по ней вы зададите новый пароль.</p>':""}
+    ${fg?'<p class="muted">Введите email, с которым входите в iCase. Пришлём ссылку — по ней вы зададите новый пароль.</p>':""}
     ${reg?App.fld("lgName","Имя и фамилия",App.inp("lgName","","text","",'autocomplete="name" required')):""}
     ${np?"":App.fld("lgEmail","Email",App.inp("lgEmail",opt.email||"","email","",'autocomplete="username" required'))}
     ${fg?"":pw("lgPass",np?"Новый пароль":"Пароль",reg||np?"new-password":"current-password")}
@@ -861,15 +846,20 @@ App.showLogin=function(mode,opt){
   L.querySelectorAll("[data-pw]").forEach(btn=>btn.onclick=()=>{const i=btn.parentElement.querySelector("input");i.type=i.type==="password"?"text":"password"});
   $("#loginForm").onsubmit=async ev=>{ev.preventDefault();e.className="hint bad";e.textContent="";const b=ev.target.querySelector("button[type=submit]");b.disabled=true;
     try{
-      if((np||reg)&&App.val("lgPass")!==App.val("lgPass2"))throw new Error("Пароли не совпадают");
-      if((np||reg)&&App.val("lgPass").length<8)throw new Error("Пароль — минимум 8 символов");
+      const invalid=(id,message)=>{const field=document.getElementById(id);field.focus();field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby','lgErr');throw new Error(message)};
+      if(reg&&!App.val('lgName'))invalid('lgName','Укажите имя и фамилию');
+      if(!np&&!App.validEmail(App.val('lgEmail')))invalid('lgEmail','Введите email в виде name@example.ru');
+      if(!fg&&!App.val('lgPass'))invalid('lgPass','Введите пароль');
+      if((np||reg)&&App.val("lgPass")!==App.val("lgPass2"))invalid('lgPass2',"Пароли не совпадают");
+      if((np||reg)&&App.val("lgPass").length<8)invalid('lgPass',"Пароль — минимум 8 символов");
       if(np){await App.auth.setPassword(App.val("lgPass"));history.replaceState(null,"",location.pathname);location.reload();return}
-      if(fg){const em=App.val("lgEmail");await App.auth.reset(em);ev.target.innerHTML='<div class="brand">'+App.logo()+'<span>CRM</span></div><h1>Проверьте почту</h1><p>Если '+App.esc(em)+' зарегистрирован в CRM, на него пришла ссылка для смены пароля. Откройте её на этом устройстве.</p><p class="muted small">Нет письма? Проверьте «Спам» или попросите владельца прислать ссылку для входа.</p><div class="acts"><button class="btn" type="button" id="lgToLogin">Ко входу</button></div>';const b0=$("#lgToLogin");if(b0)b0.onclick=()=>App.showLogin();return}
+      if(fg){const em=App.val("lgEmail");await App.auth.reset(em);ev.target.innerHTML='<div class="brand">'+App.logo()+'<span>'+esc(App.entryTitle())+'</span></div><h1>Проверьте почту</h1><p>Если '+App.esc(em)+' зарегистрирован в iCase, на него пришла ссылка для смены пароля. Откройте её на этом устройстве.</p><p class="muted small">Нет письма? Проверьте «Спам» или попросите владельца прислать ссылку для входа.</p><div class="acts"><button class="btn" type="button" id="lgToLogin">Ко входу</button></div>';const b0=$("#lgToLogin");if(b0)b0.onclick=()=>App.showLogin();return}
       if(reg){const d=await App.auth.signUp(App.val("lgEmail"),App.val("lgPass"),App.val("lgName"));
-        if(!d.session){L.querySelector("form").innerHTML='<div class="brand">'+App.logo()+'<span>CRM</span></div><h1>Почти готово</h1><p>Мы отправили письмо на '+App.esc(App.val("lgEmail")||"ваш email")+'. Откройте ссылку из письма, затем войдите — владелец увидит вашу заявку.</p><div class="acts"><button class="btn" type="button" id="lgToLogin">Ко входу</button></div>';const b0=$("#lgToLogin");if(b0)b0.onclick=()=>App.showLogin();return}
+        if(!d.session){L.querySelector("form").innerHTML='<div class="brand">'+App.logo()+'<span>'+esc(App.entryTitle())+'</span></div><h1>Почти готово</h1><p>Мы отправили письмо на '+App.esc(App.val("lgEmail")||"ваш email")+'. Откройте ссылку из письма, затем войдите — владелец увидит вашу заявку.</p><div class="acts"><button class="btn" type="button" id="lgToLogin">Ко входу</button></div>';const b0=$("#lgToLogin");if(b0)b0.onclick=()=>App.showLogin();return}
         await App.enter(d.session.user);return}
       await App.auth.signIn(App.val("lgEmail"),App.val("lgPass"));const {data}=await App.sb.auth.getSession();await App.enter(data.session.user);
     }catch(x){const error=x.message||String(x);if(L.hidden){App.showLogin("",{email:App.me.email,error});return}e.textContent=error;b.disabled=false}};
+  $("#loginForm").oninput=ev=>{if(ev.target.getAttribute('aria-describedby')==='lgErr'){ev.target.removeAttribute('aria-invalid');ev.target.removeAttribute('aria-describedby');e.textContent=''}};
   const sw=$("#lgSwitch");if(sw)sw.onclick=()=>App.showLogin(reg?"":"register");
   const fgb=$("#lgForgot");if(fgb)fgb.onclick=()=>App.showLogin("forgot",{email:App.val("lgEmail")});
   const bk=$("#lgBack");if(bk)bk.onclick=()=>App.showLogin("",{email:App.val("lgEmail")});
@@ -878,7 +868,7 @@ App.showLogin=function(mode,opt){
 };
 App.showPending=function(noOwner,disabled,invited=false){
   $(".app").hidden=true;const L=$("#login");L.hidden=false;
-  L.innerHTML=`<div class="login-card"><div class="brand">${App.logo()}<span>CRM</span></div>
+  L.innerHTML=`<div class="login-card"><div class="brand">${App.logo()}<span>${esc(App.entryTitle())}</span></div>
     ${disabled?`<h1>Доступ отключён</h1><p>Владелец отключил ваш доступ к CRM. Если это ошибка, свяжитесь с ним.</p>`:
     noOwner&&!invited?`<h1>Ожидается владелец</h1><p>Владелец должен первым войти по подтверждённому приглашению и настроить магазин. После этого обновите страницу.</p>`:
     noOwner?`<h1>Первый вход</h1><p>В этой CRM пока нет сотрудников. Первый владелец настраивает точки, склады и доступ команды.</p>
@@ -922,7 +912,7 @@ App.ACT.profOutAll=(_,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз 
 function gsearch(){
   const q=App.val("gsearch").toLowerCase(),box=$("#gresults");if(q.length<2){box.hidden=true;return}
   const k=App.phoneKey(q),out=[];
-  S.repairs.forEach(r=>{if([r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
+  S.repairs.forEach(r=>{if(App.canViewRepair?.(r)&&[r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
   S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
   const service=App.ws==="service",wh=App.serviceWh();
   if(q.length>=4&&App.canViewUnit){

@@ -269,6 +269,7 @@ ACT.pzEditGo=(id,btn)=>run(btn,async()=>{const o=App.byId("preorders",id),p={due
 
 /* ---------- выдача предзаказа с поддержкой разделения оплаты ---------- */
 ACT.pzSell=id=>{
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos","preorders"))return;
   const o=App.byId("preorders",id),p=App.byId("products",o.productId)||{},paid=App.pzPaid(o),left=Math.max(0,App.moneyDiff(o.price,paid)),un=unitOf(o);
   App.openModal(App.head("Выдача · "+esc(o.num))+`
     <section class="rblk">

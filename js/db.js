@@ -563,7 +563,7 @@ App.auth = {
 };
 function openingPos(){return !location.hash||location.hash==="#pos"}
 function openingRegister(){
-  return (App.ws==="pos"&&openingPos())||(App.ws==="crm"&&location.hash==="#pos"&&App.can("sale"));
+  return App.ws==="pos"&&openingPos();
 }
 async function requestPosRead(name,args,signal,timeout=6000){
   if(signal?.aborted)return {cancelled:true};

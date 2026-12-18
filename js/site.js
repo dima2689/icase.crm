@@ -134,6 +134,7 @@ ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
 ACT.openSO=id=>{
+  if(App.ws!=="crm"&&!App.enterWorkspace("crm","orders"))return;
   const draw=()=>{
     const o=App.byId("siteorders",id);if(!o)return App.closeModal();
     const open=["new","confirmed"].includes(o.status),can=App.can("sale");
@@ -313,6 +314,7 @@ ACT.soConfirm=(id,btn)=>run(btn,async()=>{await App.api.rpc("site_order_confirm"
 ACT.soCancel=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз: резерв снимется, на сайте заказ станет «Отменён»"))return;
   run(btn,async()=>{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","stock_movements","tasks"]);await App.reload(["siteorders","products","units","movements","tasks"]);App.toast("Заказ отменён, резерв снят")})};
 ACT.soPay=id=>{
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   const o=App.byId("siteorders",id);if(!o)return;
   const defM=o.paid?"transfer":/карт/i.test(o.payment||"")?"card":/сбп|qr/i.test(o.payment||"")?"sbp":/перевод|онлайн/i.test(o.payment||"")?"transfer":"cash";
   App.openModal(App.head("Провести заказ "+esc(o.num)+" · "+money(o.total))+`
@@ -348,6 +350,7 @@ ACT.soPayOk=(id,btn)=>run(btn,async()=>{
 
 /* ---------- карточка заявки с сайта (Trade-In, сервис, предзаказ, ожидание, звонок) ---------- */
 ACT.openSI=id=>{
+  if(App.ws!=="crm"&&!App.enterWorkspace("crm","orders"))return;
   const draw=()=>{
     const q=App.byId("siteinquiries",id);if(!q)return App.closeModal();
     const p=q.payload||{};

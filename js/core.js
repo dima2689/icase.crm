@@ -125,6 +125,8 @@ App.periodError = (from,to)=>from>=to?"Дата начала должна быт
 App.plural=(n,a,b,c)=>{n=Math.abs(Math.trunc(n))%100;const k=n%10;return n>10&&n<20?c:k===1?a:k>=2&&k<=4?b:c};
 App.nw=(n,a,b,c)=>n+" "+App.plural(n,a,b,c);
 App.phoneKey = p=>String(p||"").replace(/\D/g,"").slice(-10);
+// Вход и регистрация доступны до загрузки остальных форм.
+App.validEmail = v=>/^[^.\s@]+(?:\.[^.\s@]+)*@(?:[\p{L}\d](?:[\p{L}\d-]*[\p{L}\d])?\.)+(?:[\p{L}]{2,}|xn--[a-z\d-]+)$/iu.test(v)&&!/[<>(),:;"\\[\]]/.test(v);
 App.validPhone = value=>{
   const s=String(value??"").trim(),plain=s.replace(/[\s()-]/g,"");
   return /^(?:\+?7|8)?\d{10}$/.test(plain)&&/^(?:(?:\+?7|8)[\s-]*)?(?:\(\s*\d{3}\s*\)|\d)[\d\s-]*\d$/.test(s)&&!/-\s*-/.test(s);

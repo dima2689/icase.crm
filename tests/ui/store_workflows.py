@@ -14,6 +14,8 @@ def capture(p, name):
 
 
 def client(p):
+    if p.locator('.till.mp').count():
+        p.click('[data-act=mpTab][data-id=search]')
     p.fill('#posQ', '100101')
     p.locator('#posPick [data-pick]').first.click()
     before = p.evaluate("""()=>{
@@ -59,6 +61,7 @@ def finance(p):
 
 def repair(p):
     assert p.locator('[data-act=newRepair]:visible').count()==1
+    p.evaluate("App.ACT.repView('home')")
     assert p.locator('[data-act=rdMask]:visible').count()==1
     capture(p,'repairs')
     p.evaluate("""()=>{
@@ -144,16 +147,26 @@ def checkout(p):
             assert not overflow,(pinned,overflow)
         p.mouse.move(width-20,130)
         p.wait_for_function("document.querySelector('#rail').getBoundingClientRect().right<=13")
-    p.locator('#plist .t-product').filter(has_text="Чехол для кассы").first.click()
+    phone=p.locator('.till.mp').count()>0
+    p.locator('#plist .mp-product' if phone else '#plist .t-product').filter(has_text="Чехол для кассы").first.click()
     p.wait_for_function("App.pos.cart.length===1")
     capture(p,'checkout')
-    p.locator('[data-act=tQuick][data-id=exact]:visible').click()
+    if phone:
+        p.click('#pos-step-cart')
+        p.click('#tPay')
+        p.click('#mpExact')
+    else:
+        p.locator('[data-act=tQuick][data-id=exact]:visible').click()
     assert p.input_value('#payGot')=='500'
     assert p.locator('#payOk').is_enabled(), 'Cash confirmation unavailable'
     assert p.locator('#posPayment').is_visible()
     assert p.evaluate("App.pos.cart.length===1")
     p.keyboard.press("Escape")
-    p.locator('[data-act=tQuick][data-id=noncash]:visible').click()
+    if phone:
+        p.click('#tPay')
+        p.click('[data-act=payOne][data-id=card]')
+    else:
+        p.locator('[data-act=tQuick][data-id=noncash]:visible').click()
     assert p.input_value('#pay_card')=='500'
     assert p.locator('#payOk').is_disabled(), 'Card must wait for terminal confirmation'
     p.check('#externalPaid')

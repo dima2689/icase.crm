@@ -196,6 +196,11 @@ async def wait_for_copy(page, timeout=15000):
     await expect(page.locator('#registerCache')).to_be_hidden()
 
 
+async def mobile_search(page):
+    await page.locator('.mp-tabs [data-id=search]').click(timeout=10000)
+    await expect(page.locator('#posQ')).to_be_visible()
+
+
 async def check_pin(playwright, origin):
     url = origin + "/?ws=pos&openShift&restart"
     with tempfile.TemporaryDirectory() as profile:
@@ -254,7 +259,7 @@ async def check_pin(playwright, origin):
             await expect(page.locator("#offlinePin")).to_have_count(0)
             await page.goto(url + "&expired#pos")
             await unlock(page, "084763")
-            await expect(page.locator("#posQ")).to_be_visible()
+            await mobile_search(page)
             await expect(page.locator("#pos-panel-catalog")).not_to_contain_text("ПИН")
             await expect(page.locator("#registerCache")).to_be_visible()
             assert await page.evaluate("App.restoredPos && !App.can('settings') && !window.cashierReads.length")
@@ -305,14 +310,14 @@ async def check_pin(playwright, origin):
         context, page = await boot(True, "&expired")
         try:
             await unlock(page, "084763")
-            await expect(page.locator("#posQ")).to_be_visible()
+            await mobile_search(page)
             await page.locator("#posQ").fill("100101")
             await page.locator("#posPick [data-pick]").first.click()
             await page.keyboard.press("F8")
             await page.locator("#payGot").fill("500")
             other = await context.new_page()
             await other.goto(url + "#pos", wait_until="commit")
-            await expect(other.locator("#posQ")).to_be_visible()
+            await mobile_search(other)
             await other.evaluate("App.posCache.invalidate()")
             await page.evaluate("document.getElementById('payOk')?.click()")
             await expect(page.locator("#login")).to_contain_text("Нет сохранённой", timeout=8000)
@@ -347,6 +352,7 @@ async def check_restart(playwright, origin):
 
         async def lookup(page, qty):
             await expect(page.locator("#pos-panel-cart")).to_have_count(1, timeout=10000)
+            await mobile_search(page)
             await page.locator("#posQ").fill("100101")
             await expect(page.locator("#posPick")).to_contain_text(f"в наличии: {qty} шт")
 
@@ -370,7 +376,7 @@ async def check_restart(playwright, origin):
             await page.keyboard.press('Escape')
             await page.locator('#posQ').focus()
             await page.locator('#posPick [data-pick]').first.click()
-            await page.locator('.t-mobile-total').click()
+            await page.locator('#pos-step-cart').click()
             await page.locator('#tPay').click()
             await page.locator('[data-act=payOne][data-id=cash]').click()
             await page.locator('#payNotes button').first.click()
@@ -451,7 +457,7 @@ async def check_restart(playwright, origin):
                 assert await page.evaluate("App.restoredPos && !App.can('settings')")
                 await context.set_offline(False)
                 await page.wait_for_function("!App.restoredPos && App.posStartup === null")
-                assert await page.evaluate("App.ws === 'crm' && App.navAllowed('settings')")
+                assert await page.evaluate("App.ws === 'pos' && !App.navAllowed('settings') && App.navAllowed('settings','crm')")
                 await expect(page.locator(".till")).to_be_visible()
             finally:
                 await context.close()
@@ -466,9 +472,9 @@ async def check_restart(playwright, origin):
                 await denied.close()
             await lookup(page, 2)
             assert not await page.evaluate("navigator.onLine")
-            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'")
-            # An installed-register shortcut can have been the last workspace.
-            await page.evaluate("localStorage.setItem('icase_ws_owner','pos')")
+            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='pos'")
+            # Offline startup must not overwrite the last online choice.
+            await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
             await page.goto(crm,wait_until="commit")
             await lookup(page, 2)
             await expect(page.locator(".till")).to_be_visible()
@@ -485,7 +491,7 @@ async def check_restart(playwright, origin):
             await page.locator("#posQ").fill("123456789012347")
             await expect(page.locator("#posPick")).to_contain_text("Чехол для кассы")
             await page.locator("#posPick [data-pick]").first.click()
-            await page.locator(".t-mobile-total").click()
+            await page.locator("#pos-step-cart").click()
             await page.evaluate("""() => localStorage.setItem('icase_parked_'+App.point().id,JSON.stringify([{id:"foreign",name:"Other",by:"other"}]))""")
             await page.locator("[data-act=tPark]").click()
             await page.locator("[data-act=tMenu]").click()
@@ -570,11 +576,12 @@ async def check_offline_checkout(browser, origin):
     await page.goto(url, wait_until="commit")
     await page.wait_for_function("window.App?.posStartup === null")
     await context.set_offline(True)
-
     async def pick():
+        if not await page.locator('#posQ').is_visible():
+            await mobile_search(page)
         await page.locator("#posQ").fill("100101")
         await page.locator("#posPick [data-pick]").first.click()
-        await expect(page.locator(".clist .cline")).to_have_count(1)
+        await expect(page.locator(".clist .mp-line")).to_have_count(1)
 
     await pick()
     await page.keyboard.press("F8")
@@ -593,7 +600,8 @@ async def check_offline_checkout(browser, origin):
     await expect(copy).to_contain_text("Сдача 100")
     await expect(copy).to_contain_text("Чехол для кассы")
     await page.locator("[data-act=localNext]").click()
-    await expect(page.locator(".clist .cline")).to_have_count(0)
+    await expect(page.locator(".clist .mp-line")).to_have_count(0)
+    await mobile_search(page)
     await page.locator("#posQ").fill("100101")
     await expect(page.locator("#posPick")).to_contain_text("в наличии: 1 шт")
     await pick()
@@ -607,6 +615,7 @@ async def check_offline_checkout(browser, origin):
     await page.locator("#payOk").click()
     await expect(copy).to_contain_text("СБП")
     await page.locator("[data-act=localNext]").click()
+    await mobile_search(page)
     await page.locator("#posQ").fill("100101")
     await expect(page.locator("#posPick")).to_contain_text("в наличии: 0 шт")
     await page.evaluate("App.ACT.closeShift()")
@@ -746,7 +755,7 @@ async def check_early_cart(browser, origin, assets):
             await expect(page.locator(".till")).to_be_visible()
             if width < 961:
                 await page.locator("#pos-step-cart").click()
-            await expect(page.locator(".clist .cline")).to_have_count(1)
+            await expect(page.locator(".clist [data-act=tEdit]")).to_have_count(1)
             await page.locator("#tPay").click()
             await page.locator("[data-act=payOne][data-id=card]").click()
             await expect(page.locator("#pay_card")).to_have_value(str(qty * 500))
@@ -845,14 +854,21 @@ async def check_till(browser, origin):
         await page.locator(".app").evaluate("app => app.hidden = true")
         await expect(page.locator(".till")).to_be_hidden()
         await page.locator(".app").evaluate("app => app.hidden = false")
-        if width < 961:
-            await expect(page.locator(".t-mobile-total")).to_be_visible()
-        await page.select_option('#tMode','folders')
-        await page.locator("[data-act=tFolder]").filter(has_text="Чехлы").click()
-        await page.select_option('#tMode','grid')
-        await expect(page.locator("#plist.t-grid [data-act=posAdd]")).to_be_visible()
+        async def mode(key):
+            if width < 761:
+                await page.locator('.mp [data-act=tMenu]').click()
+                await page.locator('[data-act=mpSettings]').click()
+                await page.locator(f'[data-act=mpMode][data-id={key}]').click()
+            else:
+                await page.select_option('#tMode',key)
+        if width < 761:
+            await expect(page.locator("#pos-panel-catalog .mp-total")).to_be_visible()
+        await mode('folders')
+        await page.locator("[data-act=tFolder],[data-act=mpFolder]").filter(has_text="Чехлы").click()
+        await mode('grid')
+        await expect(page.locator("#plist:is(.t-grid,.mp-grid) [data-act=posAdd]").first).to_be_visible()
         await expect(page.locator("[data-act=tStar],[data-id=favorites]")).to_have_count(0)
-        await page.locator("#plist [data-act=posAdd]").click()
+        await page.locator("#plist [data-act=posAdd][data-id=product]").click()
         if width < 961:
             await page.locator("#pos-step-cart").click()
         await page.locator("[data-act=tEdit]").click()
@@ -890,7 +906,7 @@ async def check_till(browser, origin):
         await page.get_by_role("dialog").get_by_role("button", name="Отмена", exact=True).click()
         assert await page.evaluate("document.querySelector('.till').scrollWidth <= innerWidth")
         if width < 961:
-            await page.locator("#tBack").click()
+            await page.locator("#pos-panel-cart [data-act=posStep]").click()
         await page.locator("[data-act=tMenu]").click()
         await page.locator(".t-menu [data-act=tShift]").click()
         await expect(page.locator("#modal")).to_contain_text("Денег в кассе")
@@ -905,11 +921,12 @@ async def check_till(browser, origin):
         }""")
         await page.locator("[data-act=tMenu]").click()
         await page.locator(".t-menu [data-act=posSalesDlg]").click()
-        await expect(page.locator("#modal tbody [data-act=openSale]")).to_have_count(2)
+        history = page.locator('#mpHistory' if width < 761 else '#modal tbody')
+        await expect(history.locator('[data-act=openSale]')).to_have_count(2)
         await page.locator("#posSalesQ").fill("1 490,25")
-        await expect(page.locator("#modal tbody [data-act=openSale]")).to_have_count(1)
-        await expect(page.locator("#modal tbody")).to_contain_text("TEST-0")
-        await expect(page.locator("#modal tbody")).to_contain_text("Смена 1")
+        await expect(history.locator('[data-act=openSale]')).to_have_count(1)
+        await expect(history).to_contain_text("TEST-0")
+        await expect(history).to_contain_text(re.compile('Смена №?1'))
         await page.keyboard.press("Escape")
         await page.locator("[data-act=tMenu]").click()
         await expect(page.locator("[data-act=tLayout]")).to_have_count(0)
@@ -920,16 +937,28 @@ async def check_till(browser, origin):
 
         async def navigate_to(view):
             if width < 761:
-                await page.locator(nav).click()
+                if await page.locator('.till.mp').count():
+                    if not await page.locator('.mp [data-act=tMenu]').is_visible():
+                        await page.locator('#pos-panel-cart [data-act=posStep]').click()
+                    await page.locator('.mp [data-act=tMenu]').click()
+                    await page.locator('[data-act=mpCRM]').click()
+                else:
+                    await page.locator(nav).click()
                 await expect(page.locator("#rail.open")).to_be_in_viewport()
-            await page.locator(f"#navlist a[href='#{view}']").click()
+            await expect(page.locator(f"#navlist a[href='#{view}']")).to_have_count(0)
+            key = 'service' if view == 'repairs' else 'pos'
+            await page.locator(f"#who [data-act=wsGo][data-id={key}]").click()
 
-        await expect(page.locator(nav)).to_be_visible()
-        await page.locator("[data-act=tExpand]").click()
-        await expect(page.locator(nav)).to_be_hidden()
+        if width >= 761:
+            await expect(page.locator(nav)).to_be_visible()
+            await page.locator("[data-act=tExpand]").click()
+            await expect(page.locator(nav)).to_be_hidden()
+            await page.locator("[data-act=tExpand]").click()
+            await expect(page.locator(nav)).to_be_visible()
+        else:
+            await expect(page.locator('.mp [data-act=tMenu]')).to_be_visible()
+            await expect(page.locator('[data-act=tExpand]')).to_have_count(0)
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
-        await page.locator("[data-act=tExpand]").click()
-        await expect(page.locator(nav)).to_be_visible()
         assert await page.evaluate("App.pos.cart[0].qty === 2 && App.pos.discSum === 50.25")
         await page.evaluate("localStorage.setItem('icase_till_classic_owner','true'); localStorage.setItem('icase_rail_pin','1')")
         await page.goto(origin+"/?ws=crm&openShift#settings",wait_until="commit")
@@ -938,13 +967,14 @@ async def check_till(browser, origin):
         await navigate_to("pos")
         await expect(page.locator(".till")).to_be_visible()
         await expect(page.locator(".pos-checkout-standard,[data-act=tLayout]")).to_have_count(0)
-        await page.select_option('#tMode','all')
+        await mode('all')
         if width < 961:
             for landscape in [(640,360),(810,390)]:
                 await page.set_viewport_size({"width":landscape[0],"height":landscape[1]})
                 assert await page.locator("#plist").evaluate("el => el.clientHeight >= 100")
-                await page.locator(".t-mobile-total").scroll_into_view_if_needed()
-                await expect(page.locator(".t-mobile-total")).to_be_in_viewport(ratio=0.95)
+                total = page.locator('#pos-panel-catalog :is(.mp-total,.t-mobile-total)')
+                await total.scroll_into_view_if_needed()
+                await expect(total).to_be_in_viewport(ratio=0.95)
             await page.locator("#plist [data-act=posAdd]").first.click()
             await page.locator(".t-mobile-total").click()
             await page.locator("#tPay").scroll_into_view_if_needed()
@@ -954,7 +984,7 @@ async def check_till(browser, origin):
             await page.locator("#plist [data-act=posAdd]").first.click()
         await navigate_to("repairs")
         await expect(page.locator(".till")).to_have_count(0)
-        await expect(page.locator(".rd-home")).to_be_visible()
+        await expect(page.locator(".od-list")).to_be_visible()
         if width < 761:
             await page.locator(nav).click()
         await expect(page.locator("#navlist a[href='#pos']")).to_have_count(0)
@@ -991,6 +1021,8 @@ async def check_shell_restart(playwright, origin, server):
                         await expect(page.locator("#login")).to_contain_text("Проверьте доступ")
                         await expect(page.locator("#posQ")).to_have_count(0)
                         return
+                    if width < 761:
+                        await page.locator('.mp-tabs [data-id=search]').click(timeout=6000)
                     await page.locator("#posQ").fill("100101", timeout=4500)
                     if fault:
                         assert server.shell_hit, (fault, mode)
@@ -1166,6 +1198,7 @@ async def check_browser(origin, assets, directory, server):
         assert await holds.evaluate("App.S.products[0].stock.wh===2 && !App.posOperationsReady()")
         await holds.evaluate('window.holdsError=null')
         await holds.get_by_role('button',name='Повторить запрос').click()
+        await mobile_search(holds)
         await holds.locator('#posQ').fill('100101')
         await expect(holds.locator('#posPick')).to_contain_text('в наличии: 8 шт')
         await holds.close()

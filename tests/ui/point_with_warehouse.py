@@ -9,7 +9,7 @@ from cashier_checkout import ROOT, TYPES
 
 
 ORIGIN = "http://localhost:39415"
-SCRIPTS = {"js/core.js", "js/ui.js", "js/settings.js"}
+SCRIPTS = {"js/core.js", "js/ui.js", "js/workspace.js", "js/settings.js", "js/validate.js"}
 INIT = """
 <script>
 App.me = {role:"owner", id:"owner", name:"Тестовый владелец"};
@@ -69,7 +69,8 @@ def check_settings(page):
     name = dialog.get_by_label("Название")
     save = dialog.get_by_role("button", name="Сохранить", exact=True)
     save.click()
-    expect(page.locator("#toast")).to_have_text("Укажите название")
+    expect(page.locator("#ptName_err")).to_have_text("Заполните поле")
+    assert not page.evaluate('App.testPointRequests.length')
     name.fill("Новая точка")
     dialog.get_by_label("Адрес").fill("Тестовый адрес")
     save.click()

@@ -206,6 +206,7 @@ def uncertain_return(p):
 
 
 def sale(p):
+    if p.locator('.till.mp').count():p.click('.mp-tabs [data-id=search]')
     p.fill('#posQ','100101')
     p.locator('#posPick [data-pick]').first.click()
     if p.locator('#pos-step-cart').is_visible():
@@ -272,6 +273,8 @@ def sale(p):
       };
     }""",req['p_request'])
     p.click('[data-act=posCheckSale]')
+    p.wait_for_selector('.till')
+    if p.locator('.till.mp').count():p.click('.mp-tabs [data-id=search]')
     p.fill('#posQ','100101')
     p.locator('#posPick [data-pick]').first.click()
     if p.locator('#pos-step-cart').is_visible():
@@ -285,7 +288,7 @@ def sale(p):
 
 
 def repairs(p):
-    p.click('[data-act=repView][data-id=list]')
+    p.wait_for_selector('.od-list')
     p.fill('#repQ','Р-1')
     p.click('#view [data-act=openRepair][data-id=repair]')
     p.wait_for_selector('#reDiag')
@@ -320,7 +323,7 @@ def repairs(p):
     expected=details()
     assert expected[0]=='repair' and expected[2]=='QA-диагностика'
     p.keyboard.press('Escape')
-    p.locator('#view [data-act=rdSearch]').first.click()
+    p.locator('#main [data-act=rdSearch]:visible').first.click()
     p.fill('#rdQuery','Р-1')
     p.click('#rdResults [data-act=rdPreview][data-id=repair]')
     p.click('[data-rd=full]')

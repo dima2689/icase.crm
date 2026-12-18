@@ -311,13 +311,13 @@ document.addEventListener("mousedown",e=>{if(e.target.closest?.('#stockFilterBut
 ACT.sfFilters=(_,btn)=>{
   const {sf:f,stockWh}=App.ui;
   const select=(key,label,options,value=f[key])=>App.fld("sf_"+key,label,App.sel("sf_"+key,options,value,`name="${key}"`));
-  const number=(key,label,value=f[key],max="")=>App.fld("sf_"+key,label,App.inp("sf_"+key,value,"number","",`name="${key}" min="0" ${max}`));
+  const number=(key,label,value=f[key],max="")=>App.fld("sf_"+key,label,App.inp("sf_"+key,value,key==='batt'?'number':'money',"",`name="${key}" min="0" ${max}`));
   const check=(key,label,on,value="1")=>`<label class="chk"><input type="checkbox" name="${key}" value="${esc(value)}"${on?" checked":""}> <span>${esc(label)}</span></label>`;
   const choices=filterGroups.map(([key,label,read])=>{
     const values=[...new Set([...facet(S.products.filter(App.retailProduct),read).map(([v])=>v).filter(Boolean),...f[key]])];
     return values.length?`<details class="stock-filter-group"${f[key].length?" open":""}><summary>${label}</summary><div class="chips">${values.map(v=>check(key,v,f[key].includes(v),v)).join("")}</div></details>`:"";
   }).join("");
-  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" novalidate>
+  App.openModal(App.head("Фильтры товаров")+`<form id="stockFilters" class="stock-filter-form" data-validate="stockFilters" novalidate>
     <div class="form stock-filter-grid">
       ${select("cat","Категория",[["","Все категории"],["__none","Без категории"],...App.catOpts(false)])}
       ${select("wh","Склад",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh)}
@@ -332,22 +332,14 @@ ACT.sfFilters=(_,btn)=>{
       ${number("batt","АКБ от, %",f.ub.batt,'max="100"')}${select("repair","Ремонт",[["","Любой"],["Не было","Без ремонта"],["Был","Был ремонт"]],f.ub.repair)}
       <div class="chips full">${check("box","С коробкой",f.ub.box)}${check("never","Neverlock",f.ub.never)}${check("icloud","iCloud отвязан",f.ub.icloud)}</div>
     </div></details>
-    <p class="hint bad" id="stockFilterError" role="alert" hidden></p>
     <div class="acts"><button type="button" class="btn" data-act="sfFilterReset">Сбросить</button><button type="submit" class="btn pri">Применить</button></div>
   </form>`,{opener:btn});
   $("#stockFilters").addEventListener("keydown",e=>{if((e.target.name==="pmin"||e.target.name==="pmax")&&e.key==="-")e.preventDefault()});
   $("#stockFilters").addEventListener("submit",e=>{
-    e.preventDefault();const fields=new FormData(e.currentTarget),priceFrom=fields.get("pmin"),priceTo=fields.get("pmax");
-    const form=e.currentTarget,error=$("#stockFilterError");["pmin","pmax"].forEach(k=>form.elements[k]?.removeAttribute("aria-invalid"));error.hidden=true;
-    if((priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)||(priceTo!==""&&priceTo!=null&&num(priceTo)<0)){
-      if(priceFrom!==""&&priceFrom!=null&&num(priceFrom)<0)form.elements.pmin?.setAttribute("aria-invalid","true");
-      if(priceTo!==""&&priceTo!=null&&num(priceTo)<0)form.elements.pmax?.setAttribute("aria-invalid","true");
-      error.textContent="Не может быть меньше нуля";error.hidden=false;return;
-    }
-    if(priceFrom&&priceTo&&num(priceFrom)>num(priceTo)){
-      form.elements.pmin?.setAttribute("aria-invalid","true");form.elements.pmax?.setAttribute("aria-invalid","true");
-      error.textContent="Цена от должна быть не больше цены до";error.hidden=false;return;
-    }
+    e.preventDefault();
+    if(!App.validateFor('stockFilters',e.currentTarget))return;
+    const fields=new FormData(e.currentTarget);
+    for(const key of ['pmin','pmax'])fields.set(key,fields.get(key).trim());
     filterFields.forEach(key=>f[key]=["arch","appr"].includes(key)?fields.has(key):fields.get(key)||"");
     filterGroups.forEach(([key])=>f[key]=fields.getAll(key));
     usedFields.forEach(key=>f.ub[key]=["box","never","icloud"].includes(key)?fields.has(key):fields.get(key)||"");
@@ -358,7 +350,7 @@ ACT.sfFilters=(_,btn)=>{
 ACT.sfFilterReset=()=>{
   const defaults=SF0(),form=$("#stockFilters");if(!form)return;
   Array.from(form.elements).forEach(el=>{if(el.type==="checkbox")el.checked=false;else if(el.name)el.value=defaults[el.name]??defaults.ub[el.name]??""});
-  $("#stockFilterError").hidden=true;
+  App.validateFor('stockFilters',form);
 };
 
 /* ---------- Плавающая панель массовых действий ---------- */
@@ -1677,7 +1669,7 @@ ACT.whStock=id=>{
   }
   Object.assign(App.ui,{stockWh:id,stockQ:"",stockLimit:0,sf:SF0()});
   App.ui.sf.view="products";sfSave();
-  if(App.ws==="service")return App.changeWorkspace(App.workflowPilot()?"inventory":"crm","stock");
+  if(App.ws==="service")return App.changeWorkspace("crm","stock");
   if(App.ui.view==="stock")App.render();else location.hash="stock"};
 ACT.moreStock=()=>{App.ui.stockLimit=(App.ui.stockLimit||300)+300;App.render()};
 
@@ -1719,7 +1711,7 @@ function productView(p){
     </div>
     <div class="acts"><button class="btn" data-act="tagOne" data-id="${esc(p.id)}">Ценник</button><button class="btn" data-act="thermalTag" data-id="${esc(p.id)}">Термоэтикетка</button>${App.can("sale")&&here&&p.approval!=="pending_create"?`<button class="btn pri" data-act="pvSell" data-id="${esc(p.id)}">Добавить в чек</button>`:""}</div>`);
 }
-ACT.pvSell=id=>{App.closeModal();location.hash="pos";setTimeout(()=>ACT.posAdd(id),150)};
+ACT.pvSell=id=>{if(App.enterWorkspace("pos")){App.closeModal();ACT.posAdd(id)}};
 ACT.unitAll=()=>{App.ui.unitAll=!App.ui.unitAll;if(App.ui.prodOpen)productForm(App.ui.prodOpen,null,App.ui.productWarehouse)};
 
 /* Интерактивный блок сверки цены с закупкой, поставщиком и iPhoriya внутри карточки товара */

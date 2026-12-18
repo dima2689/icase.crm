@@ -3,18 +3,21 @@
 (function(){
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.repairs="Ремонт";
-Object.assign(App.ui,{repFilter:"active",repQ:"",repMaster:"",repView:window.innerWidth<700?"list":"board",repPartInSvc:false});
+Object.assign(App.ui,{repFilter:"all",repQ:"",repMaster:"",rdMode:"list",repPartInSvc:false});
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const RL=["repairs","cashops","products","stock","movements","log"];
 const masters=()=>S.staff.filter(s=>s.active!==false&&["master","owner","manager"].includes(s.role));
+App.canViewRepair=r=>!!r&&App.can("repair")&&(App.can("allPoints")||!!App.point()?.id&&r.pointId===App.point().id);
+function enterRepair(id){
+  if(id&&!App.canViewRepair(App.byId("repairs",id))){App.toast("Заказ недоступен");return false}
+  return App.ws==="service"?App.wsAllowed("service"):App.enterWorkspace("service");
+}
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 App.repDue=r=>Math.max(0,App.moneyDiff(App.repairTotal(r),App.repairPaid(r)));
 App.repWarrantyEnd=r=>r.status==="done"&&r.closedAt&&num(r.warrantyDays)>0?new Date(+new Date(r.closedAt)+num(r.warrantyDays)*864e5):null;
 const inWarranty=r=>{const e=App.repWarrantyEnd(r);return e&&e>new Date()};
 
-/* ---------- список и KPI ---------- */
-const FILTERS=[["active","В работе"],["late","Просрочены"],["ready","Готовы"],["stored","Не забирают"],["parts","Ждут запчасть"],["approve","Согласование"],["done","Выданы"],["cancel","Отказы"],["all","Все"]];
-const flt=(f,r)=>f==="active"?App.ACTIVE.includes(r.status):f==="late"?App.isLate(r):f==="stored"?App.isStored(r):f==="all"?true:r.status===f;
+/* ---------- доска ---------- */
 /* с какого момента ремонт в текущем статусе */
 App.repStAt=r=>{const h=r.history||[];let at=null;for(let i=h.length-1;i>=0;i--){if(h[i].status!==r.status)break;at=h[i].at}return at||r.createdAt};
 const AGE={new:["ждёт мастера",1],diag:["на диагностике",2],approve:["ждём ответа",1],parts:["ждёт запчасть",5]};
@@ -22,60 +25,38 @@ const ageHtml=r=>{const a=AGE[r.status];if(!a)return "";const d=App.days(App.rep
 /* следующий шаг прямо с карточки, без открытия ремонта */
 const quick=r=>r.status==="new"&&App.can("repairWork")?["repNext","В диагностику"]:r.status==="work"&&App.can("repairWork")?["repReady","Ремонт готов"]:r.status==="ready"&&App.can("repair")?["repIssue","Выдать клиенту"]:null;
 /* срочные сверху: в работе — по сроку, готовые — кто дольше ждёт */
-const URGENT=["active","late","ready","stored","parts","approve"];
 const urgKey=r=>r.status==="ready"?"1"+String(r.readyAt||""):"0"+(r.dueDate||"9999-12-31")+String(r.createdAt||"");
 function card(r){
   const q=quick(r);return `<div class="rwrap${q?" hasq":""}">${cardBtn(r)}${q?`<button type="button" class="btn sm rquick ${r.status==="ready"?"pri":""}" data-act="${q[0]}" data-id="${esc(r.id)}">${q[1]}</button>`:""}</div>`}
 function cardBtn(r){
-  const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),late=App.isLate(r),stored=App.isStored(r),due=App.repDue(r),tot=App.repairTotal(r);
+  const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),late=App.isLate(r),stored=App.isStored(r),due=App.repDue(r),tot=App.repairTotal(r),age=ageHtml(r);
   return `<button class="rcard ${late?"late":""} ${r.status==="ready"?"ready":""}" data-act="openRepair" data-id="${esc(r.id)}">
-    <div class="rc-h"><b>${esc(r.num)}</b>${r.warrantyOf?'<span class="pill info">гарантия</span>':""}<span class="rc-st">${App.statusPill(r.status)}</span></div>
-    <div class="rc-dev">${esc(r.device)}</div>${ageHtml(r)?`<div>${ageHtml(r)}</div>`:""}<div class="rc-m">${esc(r.problem)}</div>
+    <div class="rc-h"><b>${esc(r.num)}</b>${r.warrantyOf?'<span class="pill info">гарантия</span>':""}</div>
+    <div class="rc-dev">${esc(r.device)}</div>${age?`<div>${age}</div>`:""}<div class="rc-m">${esc(r.problem)}</div>
     <div class="rc-m">${esc(c.name||"—")}${ph?` · <span class="phone num">${esc(ph)}</span>`:""}</div>
-    <div class="rc-f"><span>${r.masterId||r.master?esc(App.nameOf(r.masterId)||r.master):'<span class="badc">мастер не назначен</span>'}</span>
+    <div class="rc-f">${r.masterId||r.master?`<span>${esc(App.nameOf(r.masterId)||r.master)}</span>`:r.status==='new'&&age?'':'<span class="badc">мастер не назначен</span>'}
       <span>${late?`<span class="pill bad">срок ${App.dt(r.dueDate)}</span>`:stored?`<span class="pill warn">ждёт ${App.days(r.readyAt)} дн.</span>`:r.dueDate&&App.ACTIVE.includes(r.status)?"до "+App.dt(r.dueDate):App.dt(r.createdAt)}</span></div>
-    <div class="rc-f num"><span class="muted">${tot?money(tot):"оценка после диагн."}</span>${due&&App.ACTIVE.includes(r.status)?`<b>к оплате ${money(due)}</b>`:tot&&App.ACTIVE.includes(r.status)?'<span class="okc">оплачен</span>':""}</div></button>`;
-}
-function repKpiHtml(base,cur){
-  const act=base.filter(r=>App.ACTIVE.includes(r.status));
-  const ready=act.filter(r=>r.status==="ready"),readyDue=ready.reduce((a,r)=>a+App.repDue(r),0);
-  const waitParts=act.filter(r=>r.status==="parts").length,waitAppr=act.filter(r=>r.status==="approve").length;
-  const late=base.filter(App.isLate).length,stored=base.filter(App.isStored).length;
-  const newCnt=act.filter(r=>r.status==="new"||r.status==="diag").length;
-  return `<div class="tiles rep-kpi">
-    <button type="button" class="tile tlink ${cur==="active"?"on":""}" data-act="repFilter" data-id="active"><span>В работе</span><b class="num">${act.length}</b><small>${newCnt?newCnt+" на приёме/диагностике":"активные ремонты"}</small></button>
-    <button type="button" class="tile tlink ${cur==="ready"?"on":""}" data-act="repFilter" data-id="ready"><span>Готовы к выдаче</span><b class="num ${ready.length?"okc":""}">${ready.length}</b><small class="num">${readyDue?"к доплате "+money(readyDue):"ожидают выдачи"}</small></button>
-    <button type="button" class="tile tlink ${cur==="parts"?"on":""}" data-act="repFilter" data-id="parts"><span>Ждут запчасть</span><b class="num">${waitParts}</b><small>${waitAppr?"на согласовании: "+waitAppr:"заказы деталей"}</small></button>
-    <button type="button" class="tile tlink ${cur==="late"?"on":""}" data-act="repFilter" data-id="late"><span>Просрочены</span><b class="num ${late?"badc":""}">${late}</b><small>${stored?"не забирают: "+stored:"контроль сроков"}</small></button>
-  </div>`;
+    <div class="rc-f num">${due===tot&&due?"":`<span class="muted">${tot?money(tot):"оценка после диагностики"}</span>`}${due?`<b>к оплате ${money(due)}</b>`:tot?'<span class="okc">оплачен</span>':""}</div></button>`;
 }
 VIEWS.repairs={
   ownSearch:true,
   actions:()=>(App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="repair_order">Бланки</button>':'<button class="btn" data-act="printBlankForm" data-id="repair_intake">Пустой бланк</button>')+(App.can("repair")?'<button class="btn pri" data-act="newRepair">+ Принять в ремонт</button>':""),
   render(){
-    const u=App.ui,q=u.repQ.trim().toLowerCase(),qk=App.phoneKey(u.repQ),pt=App.can("allPoints")?null:(App.point()||{}).id;
-    const base=S.repairs.filter(r=>{
-      if(pt&&r.pointId!==pt)return false;
+    const u=App.ui,q=u.repQ.trim().toLowerCase(),qk=App.phoneKey(u.repQ);
+    const orders=S.repairs.filter(App.canViewRepair);
+    const base=orders.filter(r=>{
       if(u.repMaster&&(u.repMaster==="__none"?!!r.masterId:u.repMaster==="__minefree"?(r.masterId&&r.masterId!==App.me.id):r.masterId!==u.repMaster))return false;
       if(!q)return true;
       const c=App.cust(r.customerId)||{};
       return [r.num,r.device,r.imei,r.problem,r.diagnosis,c.name,c.phone,fmtPh(c.phone)].join(" ").toLowerCase().includes(q)||(qk.length>=4&&App.phoneKey(c.phone).includes(qk));
     });
-    const fl=base.filter(r=>flt(u.repFilter,r));
-    const list=URGENT.includes(u.repFilter)?fl.sort((a,b)=>urgKey(a).localeCompare(urgKey(b))):App.sortDesc(fl);
-    const board=u.repView==="board"&&u.repFilter==="active";
+    if(u.rdMode!=="board")return App.orderList(base);
+    const list=App.boardOrders(base).filter(r=>App.ACTIVE.includes(r.status)).sort((a,b)=>urgKey(a).localeCompare(urgKey(b)));
     const cols=App.RSTAT.filter(s=>App.ACTIVE.includes(s[0]));
-    return `${repKpiHtml(base,u.repFilter)}
-      <div class="cfilt rep3"><input id="repQ" type="search" placeholder="№, IMEI, клиент" value="${esc(u.repQ)}" data-filter="repQ" aria-label="Поиск ремонта">
-        ${App.me.role==="seller"?"":App.sel("repMaster",[["","Все мастера"],...(App.can("repairWork")?[["__minefree","Мои и без мастера"]]:[]),...masters().map(m=>[m.id,m.fullName])],u.repMaster,'data-filter-sel="repMaster" aria-label="Мастер"')}
-      </div>
-      <div class="chips rchips">${FILTERS.map(([k,l])=>{const n=base.filter(r=>flt(k,r)).length;if(!n&&u.repFilter!==k&&!["active","all"].includes(k))return "";return `<button class="chip ${u.repFilter===k?"on":""} ${k==="late"&&n?"bad":""}" data-act="repFilter" data-id="${k}">${l} <b class="num">${n}</b></button>`}).join("")}</div>
-      ${board?`<div class="rboard">${cols.map(([s,l])=>{const rs=list.filter(r=>r.status===s);return `<div class="rcol ${rs.length?"has-items":"is-empty"}"><div class="rcol-h"><span>${esc(l)}</span><b class="num">${rs.length}</b></div>${rs.map(card).join("")||'<div class="rcol-e">Пусто</div>'}</div>`}).join("")}</div>`
-        :`<div class="rlist">${list.length?App.repairDeskRows(list):'<section class="card"><div class="empty">Ремонтов по выбранному фильтру нет. Нажмите «+ Принять в ремонт», чтобы оформить квитанцию.</div></section>'}</div>`}`;
+    return `${App.boardFilters(orders)}
+      <div class="rboard">${cols.map(([s,l])=>{const rs=list.filter(r=>r.status===s);return `<div class="rcol ${rs.length?"has-items":"is-empty"}"><button type="button" class="rcol-h" data-act="repFilter" data-id="${s}" title="Открыть в заказах"><span>${esc(l)}</span><b class="num">${rs.length}</b></button>${rs.map(card).join("")}</div>`}).join("")}</div>`;
   }
 };
-ACT.repFilter=k=>{App.ui.repFilter=k;if(k!=="active")App.ui.repView="list";if(App.ui.view!=="repairs")location.hash="repairs";else App.render()};
-ACT.repView=k=>{App.ui.repView=k;if(k==="board")App.ui.repFilter="active";App.render()};
 
 /* строка ремонта для коротких списков (сводка, клиент) */
 App.repMini=r=>{const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),due=App.repDue(r);return `<button data-act="openRepair" data-id="${esc(r.id)}"><span>${esc(r.num)} · ${esc(r.device)}<small>${esc(c.name||"—")}${ph?" · "+esc(ph):""}${r.readyAt?" · готов "+App.dt(r.readyAt):""}</small></span>${due?`<b class="num">${money(due)}</b>`:'<span class="pill ok">оплачен</span>'}</button>`};
@@ -95,43 +76,70 @@ ACT.repPreQ=v=>{const e=$("#rPre");if(!e)return;const est=Math.max(0,num(App.val
   e.value=next>0?String(next):"";e.dispatchEvent(new Event("input",{bubbles:true}))};
 ACT.repScanImei=()=>{if(!App.scan)return App.toast("Сканер недоступен");App.scan({title:"Наведите на IMEI или серийный номер",onCode:c=>{const i=$("#rImei");if(i){i.value=c;i.dispatchEvent(new Event("input",{bubbles:true}))}return false}})};
 const sec=(n,t,body,note="")=>`<section class="rsec"><h3><i>${n}</i>${t}${note?`<small>${note}</small>`:""}</h3><div class="form">${body}</div></section>`;
+const office=pt=>`<span class="od-office">${esc(pt?.name||'Точка не выбрана')}</span>`;
+const orderDetails=()=>({kind:App.val('rKind'),brand:App.val('rBrand'),color:App.val('rColor'),email:App.val('rEmail'),telegram:App.val('rTelegram'),comment:App.val('rComment'),urgent:$('#rUrgent').checked,informed:$('#rInformed').checked});
+function orderIntake(pre,c,st,ms,meM){
+  const text=(id,label,v='',attr='')=>App.fld(id,label,App.inp(id,v,'text','',attr));
+  const suggest=(id,label,opts)=>text(id,label,'',`list="${id}List"`)+`<datalist id="${id}List">${opts.map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist>`;
+  const quick=id=>`<details class="od-quick"><summary>Подсказки</summary>${chips(id)}</details>`;
+  const toggle=(id,label)=>`<label class="od-toggle">${label}: <input type="checkbox" id="${id}"><span></span></label>`;
+  return App.head('Новый заказ',office(App.point()))+`<div class="rin od-intake">
+    ${sec(1,'Тип заказа',`<div class="od-type-value">${pre.warrantyOf?'Гарантийный · '+esc(pre.warrantyNum):'Платный'}</div>`)}
+    ${sec(2,'Клиент',`${text('rName','Имя',c?.name||'')}
+      ${App.fld('rPhone','Телефон',App.inp('rPhone',c?fmtPh(c.phone):'','tel','','autocomplete="off" required'))}
+      <div class="full" id="rCust"></div>
+      ${App.fld('rEmail','Email',App.inp('rEmail',c?.email||'','email'))}
+      ${App.fld('rSrc','Рекламный источник',App.sel('rSrc',App.SOURCES))}
+      ${text('rTelegram','Телеграм','','placeholder="@имя"')}`)}
+    ${sec(3,'Устройство и неисправности',`
+      <div class="fld"><label for="rImei">Серийный номер / IMEI</label><div class="row-f">${App.inp('rImei',pre.imei||'','text','','autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
+      ${suggest('rKind','Тип устройства',['Телефон','Планшет','Ноутбук','Часы','Наушники','Консоль','Другое'])}
+      ${suggest('rBrand','Марка',['Apple','Samsung','Xiaomi','Huawei','Honor','Asus','Lenovo','Sony'])}
+      ${text('rDevice','Модель',pre.device||'','autocomplete="off" required')}
+      <div class="full" id="rInModel"></div><div class="full" id="rPrev"></div>
+      ${suggest('rColor','Цвет',['Чёрный','Белый','Синий','Красный','Золотой','Серебристый','Серый'])}
+      ${text('rKit','Комплектация')}${text('rLook','Внешний вид')}
+      <div class="fld od-photos">${App.repIntakePhotos()}</div>
+      ${App.fld('rProblem','Неисправность',App.area('rProblem',pre.problem||'')+quick('rProblem'))}
+      <div class="fld"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp('rPass')}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>
+      <details class="full"><summary>Осмотр при клиенте</summary>${App.repIntakeCheck()}${quick('rLook')}${chips('rKit')}</details>`)}
+    ${sec(4,'Дополнительная информация',`
+      ${App.fld('rEst','Ориентировочная цена, ₽',App.inp('rEst',pre.warrantyOf?0:'','money'))}
+      <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp('rPre','','money','0')}${App.sel('rPreM',Object.entries(App.PAY),'','aria-label="Способ предоплаты"')}</div>${App.shiftNote()}</div>
+      ${App.fld('rMaster','Мастер',App.sel('rMaster',[["","Не назначен"],...ms.map(m=>[m.id,m.fullName])],meM?.id||(ms.filter(m=>m.role==='master').length===1?ms.find(m=>m.role==='master').id:'')))}
+      ${App.fld('rDue','Крайний срок',App.inp('rDue',dayIso(3),'date'))}
+      <div class="fld"><label>Менеджер</label><div class="od-type-value">${esc(App.me.name)}</div></div>${toggle('rUrgent','Срочно')}
+      ${App.fld('rComment','Комментарий приёмщика',App.area('rComment'))}${toggle('rInformed','Проинформирован')}
+      ${App.fld('rWar','Гарантия на работы, дней',App.inp('rWar',st.repairWarrantyDays??90,'number'))}`)}
+    </div><div class="acts rin-acts"><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||'')}">Создать</button><button class="btn" data-act="close">Закрыть</button><span class="rin-sum num" id="rSum"></span><label class="chk"><input type="checkbox" id="rPrint" checked> Печать</label></div>`;
+}
 ACT.newRepair=(arg)=>{
   if(!App.can("repair"))return App.toast("Нет права принимать ремонт");
+  if(!enterRepair())return;
   const pre=arg&&typeof arg==="object"&&!arg.nodeType?arg:{};const c=pre.customerId?App.cust(pre.customerId):null;
   const st=App.settings(),ms=masters(),meM=ms.find(m=>m.id===App.me.id&&App.me.role==="master");
-  App.openModal(App.head(pre.warrantyOf?"Гарантийный ремонт по "+esc(pre.warrantyNum):"Приём в ремонт")+`<div class="rin">
-    ${sec(1,"Клиент",`${App.fld("rPhone","Телефон",App.inp("rPhone",c?fmtPh(c.phone):"","tel","+7 900 000-00-00",'autocomplete="off"'))}
-      ${App.fld("rName","Имя",App.inp("rName",c?c.name:"","text","Как обращаться"))}
-      <div class="full" id="rCust"></div>`)}
-    ${sec(2,"Устройство",`<div class="fld"><label for="rImei">IMEI / серийный номер</label><div class="row-f">${App.inp("rImei",pre.imei||"","text","Введите номер",'autocomplete="off"')}<button type="button" class="btn" data-act="repScanImei" aria-label="Сканировать IMEI камерой">Скан</button></div></div>
-      ${App.fld("rDevice","Устройство",App.inp("rDevice",pre.device||"","text","iPhone 13, 128 ГБ",'autocomplete="off"'))}
-      <div class="full" id="rInModel"></div><div class="full" id="rPrev"></div>
-      <div class="fld full"><label for="rPass">Пароль / графический ключ</label><div class="row-f">${App.inp("rPass","","text","Если указан")}<button type="button" class="btn" data-act="patOpen">Ключ</button></div><div id="patBox" class="patbox" hidden></div></div>`,"IMEI подскажет модель")}
-    ${sec(3,"Неисправность",`<div class="fld full"><label for="rProblem">Со слов клиента</label>${App.area("rProblem",pre.problem||"","Что случилось и когда")}${chips("rProblem")}</div>`)}
-    ${sec(4,"Осмотр и комплектация",`<div class="fld full"><label>Проверка при клиенте <small class="muted">Нажимайте для смены статуса. ${App.ico("check","sm")} В порядке · <span class="bad">${App.ico("x","sm")} Дефект</span> · ? Не проверить</small></label>${App.repIntakeCheck()}</div>
-      ${App.fld("rLook","Внешний вид",App.inp("rLook","","text","Корпус и экран")+chips("rLook"),"full")}
-      ${App.fld("rKit","Что оставили вместе с устройством",App.inp("rKit","","text","Только устройство")+chips("rKit"),"full")}
-      <div class="fld full"><label>Фото <small class="muted">экран, корпус со всех сторон — защита от споров при выдаче</small></label>${App.repIntakePhotos()}</div>`)}
-    ${sec(5,"Сроки и оплата",`${App.fld("rEst","Стоимость, ₽",App.inp("rEst",pre.warrantyOf?0:"","money","По итогам диагностики",'min="0"'))}
-      ${App.fld("rDue","Срок готовности",App.inp("rDue",dayIso(3),"date")+`<div class="qk"><button type="button" class="chip" data-act="repDueQ" data-id="0">Сегодня</button><button type="button" class="chip" data-act="repDueQ" data-id="1">Завтра</button><button type="button" class="chip" data-act="repDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="repDueQ" data-id="7">Неделя</button></div>`)}
-      ${App.fld("rMaster","Мастер",App.sel("rMaster",[["","— назначить позже —"],...ms.map(m=>[m.id,m.fullName])],meM?meM.id:ms.filter(m=>m.role==="master").length===1?ms.find(m=>m.role==="master").id:""))}
-      <div class="fld"><label for="rPre">Предоплата, ₽</label><div class="row-f">${App.inp("rPre","","money","0",'min="0"')}${App.sel("rPreM",Object.entries(App.PAY),"",'aria-label="Способ предоплаты"')}</div>
-        <div class="qk"><button type="button" class="chip" data-act="repPreQ" data-id="0">Без предоплаты</button><button type="button" class="chip" data-act="repPreQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="1000">1 000 ₽</button><button type="button" class="chip" data-act="repPreQ" data-id="50%">50%</button></div>${App.shiftNote()}</div>
-      <details class="full rmore"><summary>Гарантия и откуда узнал</summary><div class="form">${App.fld("rWar","Гарантия на работы, дней",App.inp("rWar",st.repairWarrantyDays??90,"number"))}${App.fld("rSrc","Как узнал о нас",App.sel("rSrc",App.SOURCES))}</div></details>`)}
-    </div>
-    <div class="acts rin-acts"><span class="rin-sum num" id="rSum"></span><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveRepair" data-id="${esc(pre.warrantyOf||"")}">Принять в ремонт</button></div>`,{wide:true});
+  App.openModal(orderIntake(pre,c,st,ms,meM),{wide:true});
   const ph=$("#rPhone"),name=$("#rName");
   ph.dataset.requestId=App.uuid();
-  let matchedName=c?.name||"";
+  let matchedName=c?.name||"",matchedEmail=c?.email||"";
   const who=()=>{const c2=App.findCustomerByPhone(ph.value),box=$("#rCust");if(!box)return;
     if(!name.value||name.value===matchedName)name.value=c2?.name||"";
     matchedName=c2?.name||"";
-    if(c2){const n=S.repairs.filter(r=>r.customerId===c2.id).length,ds=App.clientDevices?App.clientDevices(c2.id):[];
+    const email=$('#rEmail');
+    if(email&&(!email.value||email.value===matchedEmail))email.value=c2?.email||'';
+    matchedEmail=c2?.email||'';
+    if(c2){const n=S.repairs.filter(r=>App.canViewRepair(r)&&r.customerId===c2.id).length,ds=App.clientDevices?App.clientDevices(c2.id):[];
       box.innerHTML=`<div class="rcust ${c2.blacklisted?"bad":""}"><span>Клиент найден: <b>${esc(c2.name)}</b>${n?` · ремонтов: ${n}`:""}${c2.blacklisted?' · <b class="badc">в чёрном списке</b>'+(c2.blackReason?" — "+esc(c2.blackReason):""):""}</span>
         ${ds.length?`<div class="qk"><small class="muted">Его устройства:</small>${ds.slice(0,6).map((d,i)=>`<button type="button" class="chip" data-act="inDev" data-id="${i}">${esc(d.name)}${d.code?` <small>…${esc(String(d.code).slice(-4))}</small>`:""}</button>`).join("")}</div>`:""}</div>`;box._ds=ds}
-    else{box.innerHTML=App.phoneKey(ph.value).length===10?'<span class="muted">Новый клиент — карточка создастся при приёме</span>':"";box._ds=[]}};
+    else{box.innerHTML=App.validPhone(ph.value)?'<span class="muted">Новый клиент — карточка создастся при приёме</span>':"";box._ds=[]}};
   if(ph){ph.addEventListener("input",who);who()}
-  const sum=()=>{const e=Math.max(0,num(App.val("rEst"))),p=Math.max(0,num(App.val("rPre"))),b=$("#rSum");if(b)b.innerHTML=e||p?`${e?"Стоимость <b>"+money(e)+"</b>":"Оценка после диагн."}${p?" · предоплата <b>"+money(p)+"</b>":""}`:""};
+  const sum=()=>{
+    const b=$("#rSum"),est=App.val('rEst'),pre=App.val('rPre');
+    if(!b)return;
+    const e=App.amountCents(est||'0'),p=App.amountCents(pre||'0');
+    if(App.valueError(est,'money')||App.valueError(pre,'money')||(e>0&&p>e)){b.textContent='Проверьте суммы';return}
+    b.innerHTML=e||p?`${e?"Стоимость <b>"+money(e/100)+"</b>":"Оценка после диагн."}${p?" · предоплата <b>"+money(p/100)+"</b>":""}`:"";
+  };
   ["rEst","rPre"].forEach(k=>{const e=document.getElementById(k);if(e){e.addEventListener("keydown",ev=>{if(ev.key==="-"||ev.key==="e"||ev.key==="E")ev.preventDefault()});e.addEventListener("input",sum)}});
   if(App.comboPicker)App.comboPicker("rDevice",()=>{
     const seen=new Set(),out=[],push=(val,sub="")=>{const k=String(val||"").trim();if(!k||seen.has(k.toLowerCase()))return;seen.add(k.toLowerCase());out.push({value:k,label:k,sub})};
@@ -150,7 +158,7 @@ const code=v=>String(v||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
 const mkd=v=>String(v||"").toLowerCase().replace(/ё/g,"е").replace(/\s+/g," ").trim();
 function prevHtml(imei,cust,dev){
   const k=code(imei),d=mkd(dev);if(k.length<8&&!(cust&&d))return "";
-  const hit=App.sortDesc(S.repairs.filter(r=>(k.length>=8&&code(r.imei)===k)||(cust&&d&&r.customerId===cust.id&&mkd(r.device)===d)),"createdAt").slice(0,3);
+  const hit=App.sortDesc(S.repairs.filter(App.canViewRepair).filter(r=>(k.length>=8&&code(r.imei)===k)||(cust&&d&&r.customerId===cust.id&&mkd(r.device)===d)),"createdAt").slice(0,3);
   if(!hit.length)return "";
   return `<div class="rprev">${hit.map(r=>{const we=App.repWarrantyEnd(r),ok=inWarranty(r);
     const st=App.ACTIVE.includes(r.status)?`<b class="badc">сейчас в ремонте</b> · ${esc(App.RS[r.status].label)}`:r.status==="cancel"?"отказ":`выдан ${App.dt(r.closedAt)}${we?ok?` · <b class="okc">гарантия до ${App.dt(we.toISOString())}</b>`:" · гарантия истекла":""}`;
@@ -171,6 +179,8 @@ ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   if(quote&&App.kopeks(pre)>quote)bad("rPre","Предоплата превышает стоимость выбранных работ");
   const payload={request_id:phone.dataset.requestId,...intake.fields,point_id:pt.id,device:V("rDevice"),imei:V("rImei"),problem:V("rProblem"),kit:V("rKit"),appearance:V("rLook"),
     device_pass:V("rPass"),master_id:V("rMaster"),estimate:V("rEst")?String(est):"",due_date:V("rDue"),warranty_days:V("rWar"),source:V("rSrc"),warranty_of:warrantyOf||null,prepay:V("rPre")?String(pre):"",prepay_method:V("rPreM")};
+  const print=!$('#rPrint')||$('#rPrint').checked;
+  if($('#rKind'))payload.checklist.order=orderDetails();
   payload.customer_id=await App.api.customer(phone.value,V("rName"),V("rSrc")||"Магазин");
   if(!phone.isConnected)return;
   const id=await App.api.rpc("repair_create",{p:payload});
@@ -181,7 +191,7 @@ ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   App.toast("Принят в ремонт. "+warning);
   if(!phone.isConnected)return;
   App.closeModal();
-  const r=App.byId("repairs",id);if(r){ACT.openRepair(id);ACT.repReceipt(id)}
+  const r=App.byId("repairs",id);if(r){ACT.openRepair(id);if(print)ACT.repReceipt(id)}
 });
 
 /* ---------- карточка ремонта ---------- */
@@ -231,10 +241,67 @@ function showSaveFailure(field,edit){
   warning.append(retry);field.after(warning);field._failure=warning;
   field.setAttribute("aria-invalid","true");
 }
+// Keep the original form controls mounted when switching tabs, including pending edits.
+function orderDrawer(r,tab,scroll){
+  const modal=$('#modal'),head=modal.querySelector('.m-h'),grid=modal.querySelector('.rgrid'),acts=modal.querySelector('.racts');
+  const info=grid.querySelector('.rside'),work=grid.querySelector('.rmain'),history=modal.querySelector('.rhist'),meta=r.checklist?.order||{};
+  const pane=document.createElement('div');pane.className='od-pane';
+  const content=document.createElement('div');content.className='od-content';
+  pane.append(head,content,acts);modal.prepend(pane);
+  content.innerHTML=`<nav class="od-switch">${nb('info','odTab','Информация о заказе')}${nb('work','odTab','Работы и материалы')}${nb('history','odTab','История')}</nav><div class="od-state">${App.orderStage(r.status)}</div>`;
+  const identity=modal.querySelector('.rd-identity');
+  content.append(identity,grid);
+  const contact=info.firstElementChild,assignment=info.querySelector('#reMaster')?.closest('.fld');
+  const original=assignment?.parentElement;
+  const note=[meta.email,meta.telegram&&'Телеграм: '+meta.telegram,meta.kind,meta.brand,meta.color,meta.urgent?'Срочно':'',meta.informed?'Клиент проинформирован':'',meta.comment].filter(Boolean).join(' · ');
+  if(note)contact.insertAdjacentHTML('afterend',`<p class="od-detail">${esc(note)}</p>`);
+  for(const el of modal.querySelectorAll(':scope > .rnext,:scope > .rflow,:scope > .rflow-x'))info.append(el);
+  const next=info.querySelector('.rnext-b .pri');
+  const print=document.createElement('details');print.className='od-print';print.innerHTML='<summary>Печать</summary><div></div>';
+  for(const b of acts.querySelectorAll('button:not(.danger)'))print.lastElementChild.append(b);
+  acts.prepend(print);
+  if(next){
+    if(next.dataset.act==='repIssue')next.textContent='Выдать';
+    acts.prepend(next);
+  }
+  const status=acts.querySelector('.rst-man');if(status)info.append(status);
+  const cancel=acts.querySelector('.danger');if(cancel)info.append(cancel);
+  const lines=work.lastElementChild;work.prepend(lines);
+  const add=lines.querySelector('.radd');
+  if(add){
+    lines.prepend(add);
+    const parts=add.querySelector('.rep-part-box'),service=add.querySelector('#rsSvc');
+    const options=document.createElement('details');options.className='od-materials';
+    options.innerHTML='<summary>Запчасти / Работы</summary>';
+    add.prepend(options);options.append(service);
+    if(parts)options.append(parts);
+    options.append(add.querySelector('[data-act=rqNew]').parentElement);
+    options.open=tab==='work'&&scroll.materials;
+    const name=add.querySelector('#rsName');name.placeholder='Выполненную работу';
+    const submit=add.querySelector('[data-act=repSvcAdd]');submit.textContent='+';submit.setAttribute('aria-label','Добавить работу');
+  }
+  lines.querySelector('.rlns').insertAdjacentHTML('beforebegin','<div class="od-linehead">Наименование <span>Сумма, руб.</span></div>');
+  const input=history.querySelector('#reNote');
+  if(input){
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();input.nextElementSibling.click()}};
+  }
+  const setTab=k=>{
+    pane.dataset.tab=k;
+    for(const btn of pane.querySelectorAll('.od-switch button'))btn.setAttribute('aria-pressed',String(btn.dataset.id===k));
+    if(assignment){
+      if(k==='work')work.prepend(assignment);
+      else original.querySelector('h3').after(assignment);
+    }
+    content.scrollTop=0;
+  };
+  pane.showTab=setTab;setTab(tab);content.scrollTop=scroll.top;
+}
+ACT.odTab=k=>$('#modal .od-pane')?.showTab(k);
 ACT.openRepair=id=>{
+  if(!enterRepair(id))return;
   repairEdits=new Map();
   App.ui.repPartInSvc=false;
-  const draw=()=>{const r=App.byId("repairs",id);if(!r)return App.closeModal();
+  const draw=()=>{const r=App.byId("repairs",id);if(!App.canViewRepair(r)||App.ws!=="service")return App.closeModal();
     const c=App.cust(r.customerId)||{},ph=fmtPh(c.phone),open=App.ACTIVE.includes(r.status),paid=App.repairPaid(r),tot=App.repairTotal(r),due=App.repDue(r);
     const canEdit=open||App.can("del"),cost=App.can("cost"),canW=App.can("repairWork"),m=App.repModel?App.repModel(r):null,ck=r.checklist||{};
     const hasLines=(r.services||[]).length||(r.parts||[]).some(p=>!p.returned);
@@ -243,13 +310,14 @@ ACT.openRepair=id=>{
       const initial=field.tagName==="SELECT"?[...field.options].find(o=>o.defaultSelected)?.value:field.defaultValue;
       if(field.value===(initial??""))field.dataset.live="1";
     }
-    App.redrawModal(App.head(App.ws==="service"?"Заказ "+esc(r.num):`${esc(r.num)} · ${esc(r.device)}`,App.statusPill(r.status)+(r.warrantyOf?' <span class="pill info">гарантийный</span>':""))+`
-      ${App.ws==="service"?App.repairDeskHeader(r):""}
+    const tab=$('#modal .od-pane')?.dataset.tab||'work',scroll={top:$('#modal .od-content')?.scrollTop||0,materials:!!$('#modal .od-materials')?.open};
+    App.redrawModal(App.head("Заказ №"+esc(r.num),(r.warrantyOf?'<span class="pill info">гарантийный</span>':'')+office(App.byId('points',r.pointId)))+`
+      ${App.repairDeskHeader(r)}
       ${flowHtml(r)}${App.isLate(r)&&canEdit?`<div class="rnext bad"><p>Срок ${App.dt(r.dueDate)} прошёл. Перенесите срок — CRM подготовит сообщение клиенту с новой датой.</p><div class="rnext-b">${[[1,"+1 день"],[3,"+3 дня"],[7,"+7 дней"]].map(([n,l])=>nb(r.id+"|"+n,"repShift",l,"sm")).join("")}</div></div>`:""}${nextHtml(r)}
       <div class="rgrid">
         <div class="rmain">
           <section class="rblk"><h3>Диагноз и что сделано</h3>${canEdit?`<textarea id="reDiag" rows="2" aria-label="Диагноз и что сделано" data-rsave="diagnosis" placeholder="Причина неисправности, что заменили">${esc(r.diagnosis||"")}</textarea>`:`<p>${esc(r.diagnosis||"—")}</p>`}</section>
-          <section class="rblk"><h3>Работы и запчасти</h3>
+          <section class="rblk" aria-label="Работы и запчасти">
             <div class="rlns">${lineRows(r,open,cost)||'<div class="muted">Пока пусто. Добавьте работы из прайса или спишите запчасть со склада — сумма посчитается автоматически.</div>'}</div>
             <div class="rtot num"><span>${hasLines?"Сумма для клиента":num(r.approvedSum)?"Согласовано":"Предварительная оценка"}</span><b>${money(tot)}</b></div>
             ${cost&&hasLines?(()=>{const pc=(r.parts||[]).filter(x=>!x.returned).reduce((a,x)=>a+num(x.cost)*num(x.qty),0);return `<div class="rprofit num"><span>Запчасти по закупке ${money(pc)} · прибыль до зарплаты мастера</span><b class="${tot-pc<0?"badc":""}">${money(tot-pc)}</b></div>`})():""}
@@ -276,7 +344,7 @@ ACT.openRepair=id=>{
             ${c.phone?`<p class="num"><a href="tel:+7${App.phoneKey(c.phone)}">${esc(ph)}</a></p>`:""}
             <div class="row-f wrap">${nb(r.id,"repMsg","Написать клиенту","sm")}${["new","diag"].includes(r.status)?nb(r.id,"repLink","Ссылка на согласование","sm"):""}</div>
           </section>
-          <section class="rblk ${App.ws==="service"?"rd-payment":""}"><h3>Оплата</h3>
+          <section class="rblk rd-payment"><h3>Оплата</h3>
             <div class="rpay num"><div><span>Сумма</span><b>${money(tot)}</b></div><div><span>Оплачено</span><b>${money(paid)}</b></div><div><span>${open?"К оплате":"Остаток"}</span><b class="${due>0&&open?"badc":"okc"}">${money(open?due:0)}</b></div></div>
             ${open?`<div class="row-f wrap" style="margin-top:8px">${nb(r.id,"repPay","Принять предоплату","sm")}</div>`:""}
           </section>
@@ -297,14 +365,15 @@ ACT.openRepair=id=>{
           </section>
         </aside>
       </div>
-      <details class="rhist"><summary>История и платежи по квитанции</summary>
-        ${canEdit?`<div class="row-f addrow"><input id="reNote" placeholder="Заметка: позвонили клиенту, согласовал замену…" aria-label="Заметка в историю"><button class="btn sm" data-act="repNote" aria-label="Добавить заметку" data-id="${r.id}">Добавить</button></div>`:""}
-        <div class="rhst">${histRows(r)}</div></details>
+      <aside class="rhist"><h2>История</h2><div class="rhst">${histRows(r)}</div>
+        ${canEdit?`<div class="row-f addrow"><input id="reNote" placeholder="Комментарий…" aria-label="Заметка в историю"><button class="btn sm" data-act="repNote" aria-label="Добавить заметку" data-id="${r.id}">${App.ico('rdNote')}</button></div>`:""}
+      </aside>
       <div class="acts racts">
         ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${r.status!=="done"?nb(r.id,"repAct","Акт работ"):""}${nb(r.id,"repLabel","Наклейка")}
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);
+    orderDrawer(r,tab,scroll);
     for(const field of document.querySelectorAll("#modal [data-rsave]"))
       showSaveFailure(field,repairEdits.get(field.dataset.rsave));
     const svcSel=document.getElementById("rsSvc"),rsName=document.getElementById("rsName"),rsPrice=document.getElementById("rsPrice");
@@ -386,7 +455,7 @@ ACT.repReady=(id,btn)=>run(btn,async()=>{const r=App.byId("repairs",id);if(needP
 ACT.repShift=(arg,btn)=>run(btn,async()=>{const [id,n]=ref(arg),d=dayIso(+n);
   await setSt(id,{due_date:d,note:"Срок перенесён на "+App.dt(d)},"Новый срок: "+App.dt(d));ACT.repMsg(id,null,null,"due")});
 ACT.repResume=(id,btn)=>run(btn,async()=>{await setSt(id,{status:"work"},"Ремонт продолжен")});
-ACT.repNote=(id,btn)=>run(btn,async()=>{const v=App.val("reNote").trim();if(!v)throw new Error("Напишите заметку");await setSt(id,{note:v},"Заметка добавлена")});
+ACT.repNote=(id,btn)=>run(btn,async()=>{const v=App.val("reNote").trim();if(!v)throw new Error("Напишите заметку");await setSt(id,{note:v},"Заметка добавлена");if($('#reNote')?.value.trim()===v&&$('#modal [data-act=repNote]')?.dataset.id===id)$('#reNote').value=''});
 ACT.repStatus=(arg,btn)=>run(btn,async()=>{const [id,s]=ref(arg);await setSt(id,{status:s})});
 ACT.repSave=(id,btn)=>run(btn,async()=>{App.toast("Изменения сохраняются сразу")});
 ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.byId("services",sid):null,name=(App.val("rsName")||"").trim()||(s&&s.name),price=App.val("rsPrice")!==""?num(App.val("rsPrice")):s?num(s.price):0;
@@ -442,7 +511,7 @@ ACT.repPartBack=(arg,btn)=>run(btn,async()=>{
 
 /* ---------- оплата, выдача, отказ ---------- */
 ACT.repPayQ=v=>{const e=$("#rpAmt");if(e)e.value=String(num(v)||"")};
-ACT.repPay=id=>{const r=App.byId("repairs",id),due=App.repDue(r);
+ACT.repPay=id=>{if(!enterRepair(id))return;const r=App.byId("repairs",id),due=App.repDue(r);
   App.openModal(App.head("Предоплата · "+esc(r.num))+`<div class="form">${App.fld("rpAmt","Сумма, ₽",App.inp("rpAmt",due>0?String(due):"","money","0",'autofocus'))}${App.fld("rpM","Способ",App.sel("rpM",Object.entries(App.PAY)))}
     <div class="fld full"><div class="qk"><button type="button" class="chip" data-act="repPayQ" data-id="500">500 ₽</button><button type="button" class="chip" data-act="repPayQ" data-id="1000">1 000 ₽</button>${due>0?`<button type="button" class="chip" data-act="repPayQ" data-id="${due}">Весь остаток (${money(due)})</button>`:""}</div>${App.shiftNote()}</div></div>
     <div class="acts"><button class="btn" data-act="openRepair" data-id="${id}">Назад</button><button class="btn pri" data-act="repPayOk" data-id="${id}">Принять оплату</button></div>`);
@@ -483,6 +552,7 @@ async function readIssue(id){
 }
 ACT.repIssueCheck=(id,btn)=>run(btn,()=>readIssue(id));
 ACT.repIssue=id=>{
+  if(!enterRepair(id))return;
   if(issuing.has(id))return App.toast("Проверяем выдачу");
   if(unverified.has(id))return checkIssueDialog(id);
   const r=App.byId("repairs",id);

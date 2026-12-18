@@ -3,7 +3,7 @@ from crm_workflows import os, setup, sync_playwright
 
 
 def check_mentions(page,role):
-    page.wait_for_selector('.rd-home')
+    page.wait_for_selector('.od-list')
     assert page.locator('#rdBell').is_visible()
     page.evaluate('App.repairInbox.refresh()')
     page.evaluate("""()=>{
@@ -83,6 +83,7 @@ def check_mentions(page,role):
 
 
 def check_desk(page,role):
+    page.evaluate("App.ACT.repView('home')")
     def fits(selector):
         assert page.locator(selector).first.evaluate('n=>n.scrollWidth<=n.clientWidth+2'),selector
     fits('.rd-home')
@@ -155,7 +156,15 @@ def check_desk(page,role):
 
 
 def exercise(page, width, role):
-    page.wait_for_selector('.rd-home')
+    page.wait_for_selector('.od-list')
+    page.locator('.od-head .od-by').click()
+    page.get_by_text('Сначала старые',exact=True).click()
+    page.locator('.od-gear').click()
+    page.locator('.od-fields input[value=master]').check()
+    page.locator('[data-act=odSaveCols].pri').click()
+    assert page.locator('.rd-record .od-master').count()
+    page.locator('.od-gear').click()
+    page.locator('[data-act=odSaveCols][data-id=default]').click()
     page.evaluate('''() => {
         const {S}=App;
         S.products.push({id:'flex',name:'Шлейф',barcode:'200202',price:590,stock:{svc:2}},
@@ -166,7 +175,7 @@ def exercise(page, width, role):
     check_desk(page,role)
     assert page.evaluate("App.ws==='service' && App.ui.view==='repairs'")
     assert page.locator('[data-act=newRepair]').count()
-    page.locator('[data-act=repView][data-id=board]').click()
+    page.locator('.rd-tabs [data-id=board]').click()
     page.wait_for_selector('.rboard')
     page.locator('[data-act=repFilter][data-id=ready]').last.click()
     assert page.locator('.rlist').is_visible()
@@ -174,11 +183,17 @@ def exercise(page, width, role):
     page.wait_for_selector('.rlist .empty')
     page.locator('#repQ').fill('9000000000')
     page.wait_for_function("App.ui.repQ==='9000000000'")
-    page.locator('[data-act=repView][data-id=list]').click()
+    page.locator('.od-tabs [data-id=all]').click()
     page.locator('[data-act=openRepair][data-id=repair]').first.click()
     page.wait_for_selector('#reDiag')
+    page.locator('#rsName').fill('Черновик работы')
+    page.locator('[data-act=odTab][data-id=info]').click()
+    assert page.locator('.rside').is_visible()
+    page.locator('[data-act=odTab][data-id=work]').click()
+    assert page.locator('#rsName').input_value()=='Черновик работы'
     assert page.locator('#rpQ').count()==int(role!='seller')
     if role!='seller':
+        page.locator('.od-materials summary').click()
         q=page.locator('#rpQ')
         q.fill('100101')
         assert 'Чехол' not in page.locator('#rpBox').inner_text()
@@ -323,7 +338,7 @@ def exercise(page, width, role):
 
 
 def stock_flow(page,width,role):
-    page.wait_for_selector('.rd-home')
+    page.wait_for_selector('.od-list')
     page.evaluate("""()=>{
       const {S}=App;
       S.products.push({id:'only',name:'Шлейф кнопки включения',sku:'SP-12',price:500,stock:{svc:2}},
@@ -462,6 +477,7 @@ def stock_flow(page,width,role):
       App.reload=async()=>true;
     }""")
     assert 'получено 1 из 2' in page.locator('#modal').inner_text()
+    page.locator('.od-materials summary').click()
     part=page.locator('#rpQ')
     page.locator('#rpCategory').select_option('display')
     part.fill('SP-12')
@@ -533,8 +549,9 @@ def stock_flow(page,width,role):
         page.evaluate("""()=>{
           App.closeModal();
           App.rcvLoad({wh:'svc',lines:[{productId:'only',qty:1,cost:200}]});
-          return App.changeWorkspace('pos','receive');
+          return App.ACT.wsGo('pos');
         }""")
+        assert page.evaluate("App.ws==='pos' && !App.navAllowed('receive')")
         assert page.evaluate("App.rcvState().wh==='svc' && App.rcvState().lines.length===1")
         assert not page.locator('#rcvWh').count()
         page.evaluate("App.changeWorkspace('crm','receive')")
@@ -569,7 +586,7 @@ def main():
                 issues=exercise(page,width,role)
                 if role=='owner':
                     page.evaluate('App.closeModal()')
-                    page.locator('.rd-tabs [data-id=home]').click()
+                    page.evaluate("App.ACT.repView('home')")
                     page.locator('[data-act=rdReports]').click()
                     page.wait_for_function("App.ws==='crm' && App.ui.view==='reports'")
                 print(width,role,issues,flush=True)

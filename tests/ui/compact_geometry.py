@@ -38,6 +38,7 @@ CHECK = """async ws=>{
     route('dashboard');
     check('.list-mini [data-act=openRepair]');
     route('repairs');
+    App.ACT.repView('home');
     check('.rd-tabs button');
     App.ACT.repView('list');
     check('.rd-record');
@@ -106,6 +107,14 @@ CHECK = """async ws=>{
     fits('.rd-record>b','.rd-record');
     route('clients');
     check('[data-act=openClient] .cnm b');
+  }else if(document.querySelector('.mp')){
+    check('.mp-bar');
+    check('#plist .mp-product');
+    targets('.mp-tabs button,.mp-bar button,.mp-total');
+    App.ACT.posStep('cart');
+    check('.clist .mp-line');
+    check('#tPay');
+    targets('.mp-tools button');
   }else{
     App.S.categories[0].name='БезПробеловОченьДлиннаяКатегорияАксессуаровДляМобильныхТелефонов';
     App.ACT.tMode('folders');
@@ -155,7 +164,7 @@ CHECK = """async ws=>{
 HEADER = """(bar,ws)=>{
   const mobile=innerWidth<=760, issues=[];
   const title=bar.querySelector('#title');
-  if(parseFloat(getComputedStyle(title).fontSize)>16)issues.push('title size');
+  if(parseFloat(getComputedStyle(title).fontSize)>(!mobile&&ws==='service'?21:16))issues.push('title size');
   if(bar.scrollWidth>bar.clientWidth+1)issues.push('header overflow');
   if(bar.offsetHeight>(mobile?{pos:46,service:90,crm:134}[ws]:42))issues.push('bar '+bar.offsetHeight);
   for(const el of bar.querySelectorAll(':scope>.btn,#rdBell,#gsearch,#top-acts>.btn')){
@@ -172,12 +181,13 @@ HEADER = """(bar,ws)=>{
 
 
 def exercise(page, ws):
-    page.wait_for_selector({'pos':'#posQ','crm':'#view .tile','service':'.rd-home'}[ws])
+    page.wait_for_selector({'pos':'#posQ:visible,.mp-bar:visible','crm':'#view .tile','service':'.od-list'}[ws])
+    handheld=page.locator('.mp').count()>0
     viewport=page.viewport_size
     width=viewport['width']
     header=page.locator('#main>.top').evaluate(HEADER,ws)
     assert not header,(width,ws,header)
-    if ws=='pos' and width in (320,1024):
+    if ws=='pos' and not handheld and width in (320,1024):
         assert page.evaluate('''()=>{
           const root=document.documentElement,bell=document.querySelector('#rdBell');
           const badge=bell.querySelector('b'),rail=root.getAttribute('data-rail');
@@ -202,7 +212,11 @@ def exercise(page, ws):
     assert page.locator('#tabbar,.tabbar').count()==0,(width,ws,'bottom menu')
     if width<=760:
         assert page.locator('#main').evaluate('e=>parseFloat(getComputedStyle(e).paddingBottom)<=16'),(width,ws,'reserved space')
-        page.locator('.top .menu-btn').click(timeout=4000)
+        if handheld:
+            page.locator('.mp [data-act=tMenu]').click()
+            page.locator('[data-act=mpCRM]').click()
+        else:
+            page.locator('.top .menu-btn').click(timeout=4000)
         if width==390:
             page.set_viewport_size({'width':640,'height':360})
             assert page.locator('#navlist').evaluate('e=>e.clientHeight>=120'),(ws,'landscape menu')
@@ -213,7 +227,7 @@ def exercise(page, ws):
         page.evaluate("()=>{Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:true})}")
         page.locator('#rail.open [data-act=camScan]').click(timeout=4000)
         page.locator('.camscrim [data-cam=close]').click(timeout=4000)
-        assert page.evaluate('!document.querySelector("#rail.open,.camscrim") && document.activeElement.matches(".menu-btn")'),(width,ws,'scanner')
+        assert page.evaluate('!document.querySelector("#rail.open,.camscrim") && document.activeElement.matches(".menu-btn,[data-act=tMenu]")'),(width,ws,'scanner')
         page.evaluate("delete navigator.mediaDevices")
     page.evaluate("""()=>{
       const s=App.S;
@@ -231,26 +245,32 @@ def exercise(page, ws):
           for(let i=0;i<65;i++)s.products.push({...s.products[0],id:'extra'+i,barcode:String(100103+i)});
           App.ACT.posStep('catalog');
         }""")
+        if handheld:page.click('.mp-tabs [data-id=search]')
         page.locator('#posQ').fill('Чехол')
         page.locator('#posPick [data-pick]').first.wait_for()
         if not page.evaluate('''()=>{
-          const pick=document.querySelector('#posPick'),cart=document.querySelector('.t-mobile-total');
+           const pick=document.querySelector('#posPick'),cart=document.querySelector('.t-mobile-total,.mp-total');
+           if(cart.matches('.mp-total'))return pick.scrollWidth<=pick.clientWidth+1 && pick.getBoundingClientRect().top>=cart.getBoundingClientRect().bottom;
           return pick.scrollWidth<=pick.clientWidth+1 && (!cart.offsetWidth ||
              pick.getBoundingClientRect().bottom<=cart.getBoundingClientRect().top);
         }'''):
             issues.append('search overflow')
         page.locator('#posQ').fill('')
-        page.wait_for_selector('#plist .t-product')
+        if handheld:page.click('.mp-tabs [data-id=catalog]')
+        page.wait_for_selector('#plist button')
         assert not page.locator('.t-pages').count()
-        initial=page.locator('#plist .t-product').count()
-        page.locator('#plist').evaluate('list=>list.scrollTop=list.scrollHeight')
-        page.wait_for_function("n=>document.querySelectorAll('#plist .t-product').length>n",arg=initial)
+        # A fast browser may have already appended the second batch.
+        page.wait_for_function("""()=>{
+          const list=document.querySelector('#plist');
+          list.scrollTop=list.scrollHeight;
+          return list.querySelectorAll('button').length>=66;
+        }""")
         if page.viewport_size['width']==390:
             page.set_viewport_size({'width':390,'height':320})
             page.evaluate("App.toast('Товар '+ 'Описание'.repeat(25))")
             if page.locator('.till').bounding_box()['height']<100:
                 issues.append('collapsed register')
-            page.locator('.t-mobile-total').click(timeout=4000)
+            page.locator('#pos-panel-catalog .mp-total').click(timeout=4000)
             page.wait_for_selector('#tPay')
     return issues
 

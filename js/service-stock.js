@@ -89,8 +89,7 @@ function serviceStock(){
   const wh=App.serviceWh();
   if(wh!==servicePoint){servicePoint=wh;selected="";serviceQuery="";availableOnly=false;serviceLimit=60}
   if(!wh)return '<section class="card empty">Для этой точки не настроен склад сервиса. Обратитесь к управляющему.</section>';
-  const target=App.workflowPilot?.()?"inventory":"crm";
-  const manage=App.can("stock")&&App.wsAllowed(target);
+  const manage=App.can("stock")&&App.wsAllowed("crm");
   const parts=S.products.filter(p=>App.servicePart(p,wh));
   const empty=!parts.length;
   if(empty||!options().some(([id])=>id===selected))selected="";
@@ -152,7 +151,7 @@ ACT.serviceDoc=async type=>{
   const wh=App.serviceWh(),cash=App.posWarehouse();
   if(!wh||!App.can("stock")||!["in","transfer","back"].includes(type))return;
   if(type!=="in"&&!cash)return App.toast("Склад магазина не настроен");
-  await App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","docs");
+  await App.changeWorkspace("crm","docs");
   if(App.ui.view!=="docs"||App.serviceWh()!==wh||App.posWarehouse()!==cash)return;
   App.selectWarehouse(wh,"balance");
   if(type==="back")ACT.newDoc("transfer",{source:wh,destination:cash});

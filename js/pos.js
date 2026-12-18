@@ -20,52 +20,56 @@ function setupPoint(){
 }
 TITLES.dashboard="Сводка";
 VIEWS.dashboard={
-  actions:()=>(App.can("repair")&&App.VIEWS.repairs?'<button class="btn" data-act="newRepair">+ Ремонт</button>':"")+(App.can("sale")?'<a class="btn pri" href="#pos">Открыть кассу</a>':""),
+  actions:()=>"",
   render(){
     if(!App.point()&&App.can("settings"))return setupPoint();
     const now=new Date(),d0=new Date(now.toDateString()),m0=new Date(now.getFullYear(),now.getMonth(),1),tom=new Date(+d0+864e5);
-    const ptF=App.can("allPoints")?null:(App.point()||{}).id;const t=App.periodStats(d0,tom,ptF),m=App.periodStats(m0,tom,ptF);const hasRep=!!App.VIEWS.repairs;
-    const act=S.repairs.filter(r=>App.ACTIVE.includes(r.status)),ready=act.filter(r=>r.status==="ready"),late=act.filter(App.isLate),stored=act.filter(App.isStored),waitParts=act.filter(r=>r.status==="parts");
+    const ptF=App.can("allPoints")?null:(App.point()||{}).id;const t=App.periodStats(d0,tom,ptF),m=App.periodStats(m0,tom,ptF);const hasRep=App.wsAllowed("service")&&!!App.VIEWS.repairs;
+    const act=hasRep?S.repairs.filter(r=>App.canViewRepair(r)&&App.ACTIVE.includes(r.status)):[];
+    const ready=[],stored=[],late=act.filter(App.isLate),waitParts=act.filter(r=>r.status==="parts");
+    for(const r of act)if(r.status==="ready")(App.isStored(r)?stored:ready).push(r);
+    const readyCount=ready.length+stored.length;
     const low=S.products.filter(App.isLow),sh=App.openShift();
     const days=[];for(let i=13;i>=0;i--){const d=new Date(d0);d.setDate(d.getDate()-i);days.push(d)}
     const vals=days.map(d=>App.periodStats(d,new Date(+d+864e5),ptF).rev);
     const bd=S.customers.filter(c=>c.birthday&&!c.mergedInto&&c.birthday.slice(5)===now.toISOString().slice(5,10));
+    const drafts=S.docs.filter(d=>d.status==="draft");
+    const attention=waitParts.length||stored.length||drafts.length||bd.length;
     const reqs=App.can("staff")?S.staffreq.filter(r=>!App.byId("staff",r.id)):[];
     const showProfit=App.can("cost");
     return `
     ${reqs.length?`<div class="banner info">Новые сотрудники ждут назначения роли: ${reqs.length}. <a href="#settings" data-act="settingsTab" data-id="staff">Назначить</a></div>`:""}
-    ${sh&&!App.sameDay(sh.openedAt,now)?`<div class="banner warn">Смена ${esc(sh.num)} открыта ${App.dtt(sh.openedAt)} и не закрыта. ${App.can("shift")?'<button type="button" class="btn sm" data-act="closeShift">Закрыть смену</button>':""}</div>`:""}
+    ${sh&&!App.sameDay(sh.openedAt,now)?`<div class="banner warn">Смена ${esc(sh.num)} открыта ${App.dtt(sh.openedAt)} и не закрыта. ${App.can("shift")?'<a class="btn sm" href="#pos">Перейти в кассу</a>':""}</div>`:""}
     <div class="tiles dash dash-hero">
       <div class="tile dash-revenue"><span>Выручка сегодня</span><b>${money(t.rev)}</b><small>${ptF?esc(App.pointName(ptF)):"Все точки"} · ${App.nw(t.count,"чек","чека","чеков")}${t.reps.length?" · "+App.nw(t.reps.length,"ремонт","ремонта","ремонтов"):""}</small></div>
-      ${!sh&&App.can("shift")?'<button type="button" class="tile click" data-act="tShift" aria-haspopup="dialog"><span>Касса</span><b>Закрыта</b><small>Открыть смену</small></button>':App.can("sale")?`<a class="tile click" href="#pos"><span>Касса</span><b>${sh?money(App.shiftTotals(sh).expectedCash):"Закрыта"}</b><small>${sh?"наличных в смене "+esc(sh.num):"Перейти к кассе"}</small></a>`:""}
+      ${App.can("sale")?`<a class="tile click" href="#pos"><span>Касса</span><b>${sh?money(App.shiftTotals(sh).expectedCash):"Закрыта"}</b><small>${sh?"наличных в смене "+esc(sh.num):"Перейти к кассе"}</small></a>`:""}
     </div>
     ${App.control?.banner()||''}
     <div class="tiles dash dash-stats">
       <div class="tile"><span>Выручка за месяц</span><b>${money(m.rev)}</b><small>${showProfit?"прибыль "+money(m.profit):"средний чек "+money(m.avg)}</small></div>
-      ${hasRep?`<a class="tile click" href="#repairs"><span>Ремонт в работе</span><b>${act.length}</b><small>${ready.length||waitParts.length?[ready.length?"готово "+ready.length:"",waitParts.length?"ждут запчасть "+waitParts.length:""].filter(Boolean).join(" · "):"все в процессе"}</small></a>
-      <button class="tile click ${late.length?"alert":""}" data-act="repFilter" data-id="late"><span>Просроченные ремонты</span><b>${late.length}</b><small>${late.length?[late.length-stored.length>0?"не готовы "+(late.length-stored.length):"",stored.length?"не забирают "+stored.length:""].filter(Boolean).join(" · "):"всё в срок"}</small></button>`:""}
+      ${hasRep?`<button class="tile click" data-act="repFilter" data-id="active"><span>Ремонт в работе</span><b>${act.length}</b><small>${[readyCount?"готово "+readyCount:"",waitParts.length?"ждут запчасть "+waitParts.length:""].filter(Boolean).join(" · ")||"К заказам"}</small></button>
+      <button class="tile click ${late.length?"alert":""}" data-act="repFilter" data-id="late"><span>Просроченные ремонты</span><b>${late.length}</b><small>${late.length?"срок ремонта истёк":"всё в срок"}</small></button>`:""}
       ${App.tasksDue?`<a class="tile click" href="#tasks"><span>Задачи на сегодня</span><b>${App.tasksDue()}</b><small>${S.waitlist.filter(w=>w.status==="ready").length?"звонков "+S.waitlist.filter(w=>w.status==="ready").length:"напоминания и звонки"}</small></a>`:""}
       ${App.apprTile?App.apprTile():""}<button class="tile click ${low.length?"warn":""}" data-act="lowStock"><span>Заканчиваются товары</span><b>${low.length}</b><small>ниже минимума</small></button>
     </div>
-    <div class="grid g2">
+    <div class="grid ${!hasRep||ready.length?'g2':''}">
       <section class="card"><div class="card-h"><h2>Выручка за 14 дней</h2></div>${App.barChart(days,vals)}</section>
-      ${hasRep?`<section class="card"><div class="card-h"><h2>Ремонт</h2><a class="btn sm" href="#repairs">Все</a></div>
-        <h3 class="sub-h">Готовы к выдаче</h3>
-        <div class="list-mini">${ready.length?ready.slice(0,5).map((App.repMini||(()=>''))).join(""):'<div class="empty sm">Нет</div>'}</div>
-      </section>`:`<section class="card"><div class="card-h"><h2>Точки сегодня</h2></div><div class="list-mini">${App.myPoints().map(p=>{const s2=App.openShift(p.id);const r=App.periodStats(d0,tom,p.id);return `<div class="lrow"><span><b>${esc(p.name)}</b><small>${r.count} чеков${s2?" · наличных "+money(App.shiftTotals(s2).expectedCash):""}</small></span><span class="row-f"><b class="num">${money(r.rev)}</b><span class="pill ${s2?"ok":"mute"}">${s2?"смена открыта":"закрыта"}</span></span></div>`}).join("")||'<div class="empty sm">Точек нет. Добавьте их в настройках</div>'}</div></section>`}
+      ${ready.length?`<section class="card"><div class="card-h"><h2>Готовы к выдаче</h2><button class="btn sm" data-act="repFilter" data-id="ready">Все · ${readyCount}</button></div>
+        <div class="list-mini">${ready.slice(0,5).map(App.repMini).join("")}</div>
+      </section>`:''}
+      ${hasRep?'':`<section class="card"><div class="card-h"><h2>Точки сегодня</h2></div><div class="list-mini">${App.myPoints().map(p=>{const s2=App.openShift(p.id);const r=App.periodStats(d0,tom,p.id);return `<div class="lrow"><span><b>${esc(p.name)}</b><small>${r.count} чеков${s2?" · наличных "+money(App.shiftTotals(s2).expectedCash):""}</small></span><span class="row-f"><b class="num">${money(r.rev)}</b><span class="pill ${s2?"ok":"mute"}">${s2?"смена открыта":"закрыта"}</span></span></div>`}).join("")||'<div class="empty sm">Точек нет. Добавьте их в настройках</div>'}</div></section>`}
     </div>
-    <div class="grid g2">
-      <section class="card"><div class="card-h"><h2>Последние продажи</h2><a class="btn sm" href="#sales">Все</a></div>
-        <div class="list-mini">${App.sortDesc(S.sales).slice(0,6).map(App.saleMini).join("")||'<div class="empty sm">Продаж нет</div>'}</div></section>
-      <section class="card"><div class="card-h"><h2>Внимание</h2></div>
+    ${S.sales.length||attention?`<div class="grid ${S.sales.length&&attention?'g2':''}">
+      ${S.sales.length?`<section class="card"><div class="card-h"><h2>Последние продажи</h2><a class="btn sm" href="#sales">Все</a></div>
+        <div class="list-mini">${App.sortDesc(S.sales).slice(0,6).map(App.saleMini).join("")}</div></section>`:''}
+      ${attention?`<section class="card"><div class="card-h"><h2>Внимание</h2></div>
         <div class="list-mini">
-          ${waitParts.map(r=>`<button data-act="openRepair" data-id="${esc(r.id)}"><span>${esc(r.num)} ждёт запчасть<small>${esc(r.device)}</small></span>${App.statusPill(r.status)}</button>`).join("")}
+          ${waitParts.map(r=>`<button data-act="openRepair" data-id="${esc(r.id)}"><span>${esc(r.num)}<small>${esc(r.device)}</small></span>${App.statusPill(r.status)}</button>`).join("")}
           ${stored.map(r=>`<button data-act="openRepair" data-id="${esc(r.id)}"><span>${esc(r.num)} не забирают<small>готов с ${App.dt(r.readyAt)}</small></span><span class="pill warn">хранение</span></button>`).join("")}
-          ${S.docs.filter(d=>d.status==="draft").map(d=>`<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(App.DOCT[d.type].one)} ${esc(d.num)} ${({transfer:"не проведено",writeoff:"не проведено",inventory:"не проведена"}[d.type]||"не проведён")}<small>${App.dt(d.createdAt)}</small></span><span class="pill mute">черновик</span></button>`).join("")}
+          ${drafts.map(d=>`<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(App.DOCT[d.type].one)} ${esc(d.num)} ${({transfer:"не проведено",writeoff:"не проведено",inventory:"не проведена"}[d.type]||"не проведён")}<small>${App.dt(d.createdAt)}</small></span><span class="pill mute">черновик</span></button>`).join("")}
           ${bd.map(c=>`<button data-act="openClient" data-id="${esc(c.id)}"><span>День рождения: ${esc(c.name)}<small>${esc(c.phone)}</small></span><span class="pill ok">сегодня</span></button>`).join("")}
-          ${!waitParts.length&&!stored.length&&!bd.length&&!S.docs.some(d=>d.status==="draft")?'<div class="empty sm">Всё спокойно</div>':""}
-        </div></section>
-    </div>`;
+        </div></section>`:''}
+    </div>`:''}`;
   }
 };
 App.saleMini = s=>{const c=App.cust(s.customerId);return `<button data-act="openSale" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${esc((s.items||[]).map(i=>i.name).join(", "))}<small>${esc(c?c.name:"Без клиента")} · ${App.dtt(s.createdAt)}${s.status&&s.status!=="done"?" · возврат":""}</small></span><b class="num">${money(s.total)}</b></button>`};
@@ -147,7 +151,7 @@ const parkSave=l=>{
   try{localStorage.setItem(parkKey(),JSON.stringify(l));return true}catch(e){App.toast("Не удалось сохранить отложенный чек в браузере");return false}};
 function parkSnapshot(){
   const at=Date.now();
-  const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct}));
+  const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct,comment:P.comment}));
   return {id:App.uid("park"),at,by:App.me.id,name:P.name,phone:P.phone,total:posTotals().total,state};
 }
 // A local draft may contain customer data. Only log the receipt reference and totals.
@@ -200,7 +204,7 @@ ACT.posResume=id=>{
   if(!x||!Array.isArray(x.state?.cart))return false;
   const rest=l.filter(y=>y.id!==id),current=P.cart.length?parkSnapshot():null;
   if(current)rest.unshift(current);
-  const st={...x.state};let lost=0;
+  const st={comment:'',...x.state};let lost=0;
   st.cart=st.cart.filter(i=>{
     const p=i.productId&&App.byId("products",i.productId);
     if((i.unitId&&App.posCart.unitIssue(i,posWh()))||(i.productId&&(!p||p.archived))){lost++;return false}
@@ -240,6 +244,7 @@ document.addEventListener("keydown",e=>{
   if(e.key!=="F2"&&App.posOperationsReady?.()===false)return;
   e.preventDefault();
   if(e.key==="F2"){
+    if($('.till.mp'))return ACT.mpTab('search');
     const q=$("#posQ");
     if(q&&!q.getClientRects().length)ACT.posStep("catalog");
     $("#posQ")?.focus();
@@ -399,7 +404,7 @@ VIEWS.pos={
     const custSalesCnt=c&&posHistoryReady()?S.sales.filter(s=>s.customerId===c.id).length:0;
     const custBonus=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0;
     const readyPreorders=c?S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&(!o.pointId||o.pointId===point.id)):[];
-    const readyRepairs=c?S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&(!r.pointId||r.pointId===point.id)):[];
+    const readyRepairs=c?S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===point.id&&App.canViewRepair?.(r)):[];
 
     const clientPanel=`<div class="posclient">
           <div class="pos-customer-search">${App.posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Имя или телефон",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
@@ -478,7 +483,8 @@ VIEWS.pos={
         const code=raw.trim().toUpperCase();
         if(!code||App.findByCode(code)||App.findUnit?.(code))return null;
         const here=App.point()?.id;
-        const jobs=[[S.repairs.filter(r=>r.pointId===here),"openRepair"],[S.preorders.filter(o=>o.pointId===here),"pzOpen"],[S.siteorders,"openSO"],[S.siteinquiries||[],"openSI"]];
+        const jobs=[[S.repairs.filter(r=>r.pointId===here&&App.canViewRepair?.(r)),"openRepair"],[S.preorders.filter(o=>o.pointId===here),"pzOpen"]];
+        if(App.navAllowed("orders","crm"))jobs.push([S.siteorders,"openSO"],[S.siteinquiries||[],"openSI"]);
         for(const [list,action] of jobs){
           const record=list.find(x=>String(x.num||"").toUpperCase()===code);
           if(record)return {action,id:record.id,label:record.num};
@@ -660,6 +666,7 @@ function saleRowActions(s,compact=false){
 ACT.posSalesDlg=()=>{
   if(!posHistoryReady())return App.toast(posHistoryNotice());
   const pt=App.point();
+  const mobileHistory=!!$('.till.mp');
   const draw=(qText="")=>{
     const q=qText.trim().toLowerCase();
     const amount=q.replace(/\s/g,"").replace(",",".").replace(/₽$/,"");
@@ -671,6 +678,12 @@ ACT.posSalesDlg=()=>{
       const heading=shift&&group!==s.shiftId?`<tr><th colspan="4">Смена ${esc(shift.num)} · ${App.dtt(shift.openedAt)}</th></tr>`:"";
       group=s.shiftId;
       const c=App.cust(s.customerId);
+      if(mobileHistory){
+        const status=s.status==='returned'?'Возврат':s.status==='partial'?'Частичный возврат':'Продажа';
+        return (heading?`<div class="mp-shift">Смена №${esc(shift.num)} · ${App.dtt(shift.openedAt)}</div>`:'')+
+          `<button data-act="openSale" data-id="${esc(s.id)}"><span>${status} №${esc(s.num)}<small>${App.dtt(s.createdAt)}${c?' · '+esc(c.name):''}</small></span>
+            <span><b>${posMoney(s.total)}</b><small>${esc((s.payments||[]).map(x=>App.payLabel(x.method)).join(' + '))}</small></span></button>`;
+      }
       const stBadge=s.status==="returned"?'<span class="pill bad">возврат</span>':s.status==="partial"?'<span class="pill warn">част. возврат</span>':'<span class="pill ok">проведён</span>';
       return heading+`<tr>
         <td><b>${esc(s.num)}</b> ${stBadge}<span class="sub">${App.dtt(s.createdAt)}</span></td>
@@ -678,13 +691,22 @@ ACT.posSalesDlg=()=>{
         <td class="n"><b>${money(s.total)}</b><span class="sub">${esc(App.paysText(s.payments))}</span></td>
         <td class="n row-ops">${saleRowActions(s)}</td>
       </tr>`;
-    }).join("")||'<tr><td colspan="4" class="empty">Чеков по этой точке пока нет</td></tr>';
+    }).join("");
+    if(mobileHistory){
+      if(!$('#mpHistory')){
+        App.openModal(App.head('История / Возврат')+`<input id="posSalesQ" type="search" aria-label="Поиск по чекам" placeholder="№, товар, сумма, клиент" autocomplete="off"><div id="mpHistory"></div>`);
+        $('#posSalesQ').oninput=e=>draw(e.target.value);
+      }
+      $('#mpHistory').innerHTML=rows||`<p class="empty">${q?'Чеки не найдены':'Чеков по этой точке пока нет'}</p>`;
+      return;
+    }
+    const tableRows=rows||'<tr><td colspan="4" class="empty">Чеков по этой точке пока нет</td></tr>';
     const bodyHtml=App.head("Чеки и возврат"+(pt?" · "+esc(pt.name):""))+`
       <div class="row-f"><input id="posSalesQ" type="search" aria-label="Поиск по чекам" value="${esc(qText)}" placeholder="№, товар, сумма, клиент" autocomplete="off" style="flex:1"></div>
-      <div class="tbl-wrap"><table><thead><tr><th>Чек</th><th>Товары и клиент</th><th class="n">Сумма</th><th class="n">Действия</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="tbl-wrap"><table><thead><tr><th>Чек</th><th>Товары и клиент</th><th class="n">Сумма</th><th class="n">Действия</th></tr></thead><tbody>${tableRows}</tbody></table></div>
       <div class="acts"><button type="button" class="btn" data-act="close">Закрыть</button></div>`;
     if(!$("#scrim").hidden&&$("#posSalesQ")){
-      const table=$("#modal table");table.tBodies[0].innerHTML=rows;
+      const table=$("#modal table");table.tBodies[0].innerHTML=tableRows;
       delete table.dataset.st;App.stackTables($("#modal"));
     }
     else{
@@ -869,14 +891,16 @@ ACT.posPay=mode=>{
   const bal=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0;
   const limit=App.kopeks(App.settings().loyalty?.max_pay_pct??100);
   const bmax=bal?Math.min(bal,Math.floor(App.kopeks(t.total)*limit/1000000)):0;
-  App.openModal(App.head("Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
+  const phone=!!$('.till.mp');
+  App.openModal(App.head(phone?'Оплата':"Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
     <div id="posPayment">
     <div id="localPayment" class="fbox" hidden><span id="localMode">Без сети · чек останется на устройстве до отправки.</span>
       <label id="externalLabel" hidden><input type="checkbox" id="externalPaid"> На терминале или в банке вижу подтверждение всей безналичной суммы</label>
     </div>
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
-    <div class="paym">${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${l}</button>`).join("")}</div>
+    ${phone?`<div class="mp-due">К оплате ${posMoney(t.total)}</div>`:''}
+    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':l}</button>`).join("")}</div>
     <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
       <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","money","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000)}
@@ -952,12 +976,13 @@ ACT.posPay=mode=>{
   ACT.payAll=m=>{PAYK().forEach(k=>{$("#pay_"+k).value=k===m?(t.totalCents-posCents(bon()))/100:""});upd()};
   ACT.payOne=m=>{ACT.payAll(m);if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}};
   ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
+  if($('#mpExact'))$('#mpExact').onclick=()=>{ACT.payAll('cash');ACT.payGotQ($('#pay_cash').value)};
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
   if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);$("#modal .paybtn[data-id=cash]")?.focus()}
-  else if(mode==="cash"&&t.total>0)ACT.payOne("cash");
+  else if(mode==="cash"&&t.total>0){ACT.payAll("cash");$("#payGot").focus({preventScroll:true})}
   else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus()}
   else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus()}
-  else if(mode==="split")$("#paySplit summary")?.focus();
+  else if(mode==="split")$("#paySplit summary")?.focus({preventScroll:true});
   upd();
 };
 async function reloadAfterCommit(cols,message){
@@ -1156,6 +1181,7 @@ async function submitShift(btn,field,note){
   }
 }
 ACT.openShiftDlg=()=>{
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   if(!canOperatePos())return;
   if(!App.point())return App.toast("Нет торговой точки");
   if(!App.can("shift"))return App.toast("Нет права открывать смену");
@@ -1169,6 +1195,7 @@ ACT.openShiftDlg=()=>{
 ACT.openShiftOk=(_,btn)=>submitShift(btn,"shCash","shNote");
 ACT.cmNoteQ=v=>{const i=document.getElementById("cmNote");if(i)i.value=v};
 ACT.cashMove=dir=>{
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return App.toast("Смена закрыта");
   if(dir==="out"&&!App.can("cashout"))return App.toast("Изъятие делает управляющий или владелец");
@@ -1199,6 +1226,7 @@ App.shiftModal=(sh,title)=>App.openModal(App.head(esc(title))+shiftHtml(sh)+`<pr
   <div class="acts">${App.can('log')?`<button class="btn" data-act="cashierHistory" data-id="${esc(sh.id)}">Действия кассира</button>`:''}<button class="btn" data-act="printShift" data-id="${esc(sh.id)}">Печать A4</button><button class="btn" data-act="copy">Скопировать текстом</button><button class="btn pri" data-act="close">Готово</button></div>`);
 ACT.xReport=()=>{const sh=App.openShift();if(sh)App.shiftModal(sh,"X-отчёт · смена "+sh.num)};
 ACT.closeShift=()=>{
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   if(App.localPos?.forShift(App.openShift()))return App.toast("Сначала отправьте чеки с этого устройства");
   if(!canOperatePos())return;
   const sh=App.openShift();if(!sh)return;
@@ -1246,13 +1274,13 @@ function receiptLine(s,c){
 }
 VIEWS.sales={
   ownSearch:true,
-  actions:()=>(App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="receipt">Шаблоны чеков</button>':"")+'<button class="btn" data-act="printView">Печать</button>'+(App.can("sale")?'<a class="btn pri" href="#pos">+ Новая продажа</a>':""),
+  actions:()=>(App.ws==="crm"&&App.can("settings")?'<button class="btn" data-act="openDocTpl" data-id="receipt">Шаблоны чеков</button>':"")+'<button class="btn" data-act="printView">Печать</button>'+(App.can("sale")?'<a class="btn pri" href="#pos">'+(App.ws==="pos"?"+ Новая продажа":"Перейти в кассу")+'</a>':""),
   render({forPrint=false}={}){
     const u=App.ui,[from,to]=App.periodRange(u.salesPeriod);
     const q=u.salesQ.toLowerCase();
     const compact=!forPrint&&phoneSales.matches;
     const sections=[["sales","Чеки"],["returns","Возвраты"],["shifts","Смены"],["cash","Кассовые операции","Операции"]];
-    if(App.evoOn?.())sections.push(["evotor","Сверка с Эвотором","Эвотор"]);
+    if(App.ws==="crm"&&App.evoOn?.())sections.push(["evotor","Сверка с Эвотором","Эвотор"]);
     const tabs=`<div class="tabs sales-tabs">${sections.map(([k,l,short])=>`<button class="tab ${u.salesTab===k?"on":""}" data-act="salesTab" data-id="${k}" aria-label="${l}">${compact&&short?short:l}</button>`).join("")}</div>`;
     if(["sales","returns"].includes(u.salesTab)&&!posHistoryReady())return tabs+`<div class="card empty" role="status">${posHistoryNotice()}</div>`;
     const filt=`<div class="row-f salesf quick-filters">
@@ -1361,6 +1389,7 @@ function returnQuote(sale){
   return {lines,remaining:Math.max(0,net-paid)};
 }
 ACT.returnDlg=id=>{
+  if(!App.can("ret")||App.ws!=="pos"&&!App.enterWorkspace("pos","sales"))return;
   if(!posHistoryReady())return App.toast(posHistoryNotice());
   const s=App.byId("sales",id);if(!s)return;
   const shiftId=App.openShift(s.pointId)?.id||null;

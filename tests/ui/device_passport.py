@@ -82,6 +82,7 @@ def service(browser):
       S.sales.soldDevices=new Map([[u.id,{...u,receiptOnly:true}]]);
     }''')
     page.evaluate("App.ACT.openRepair('repair')")
+    page.tap('#modal [data-act=odTab][data-id=info]')
     page.tap('#modal .device-link')
     page.wait_for_selector('.device-cover')
     text=page.inner_text('.device-passport')

@@ -6,57 +6,80 @@
 const {S,$,esc,ACT}=App;
 const WS={
   service:{title:"Ремонт",home:"repairs",need:"repair",
-    nav:["repairs","stock","clients","tasks","print"],
+    nav:["repairs","stock","clients","tasks","print","help"],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","log","staffreq","docs","evotor","deals","siteorders","bonusops","lostdemand"]},
   pos:{title:"Касса",home:"pos",need:"sale",
-    nav:["pos","repairs","preorders","receive","sales","orders","stock","market","pricing","clients","tasks","print"],
+    nav:["pos","sales","preorders","clients","help"],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs","partcats","partlinks"]},
-  crm:{title:"CRM",home:"dashboard",need:null,nav:null,
+  crm:{title:"CRM",home:"dashboard",need:null,
+    nav:["dashboard","sales","orders","preorders","stock","pricing","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],
     skip:[]}
 };
 const catalogNav=["stock","pricing","market","receive","docs","suppliers","print","tasks","help"];
-const workspaces={
-  pos:{title:"Торговый зал",home:"pos",need:"sale",nav:["pos","repairs","receive","sales","preorders","orders","clients","stock","market","pricing","tasks","print","help"],skip:WS.pos.skip},
-  service:{...WS.service,title:"Сервис",nav:[...WS.service.nav,"help"],skip:WS.service.skip.filter(k=>k!=="bonusops")},
-  inventory:{title:"Товар и склад",home:"stock",need:null,nav:catalogNav,skip:[]},
-  crm:{title:"Управление и деньги",home:"dashboard",need:"reports",nav:["dashboard","pos","repairs","sales","orders","preorders","stock","pricing","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],skip:[]}
-};
+// Existing pilot warehouse links now open the stock section of CRM. The
+// restricted warehouse role still gets only its original set of screens.
+const warehouseCRM={...WS.crm,home:"stock",nav:catalogNav};
 const params=()=>new URLSearchParams(location.search);
+const entryWorkspace=window.entryWorkspace;
+App.entryTitle=()=>WS[entryWorkspace()]?.title||"CRM";
 App.posWorkspaceRequested=(includeDefault=false)=>{
-  const ws=params().get("ws");
-  return ws==="pos"||((ws==="crm"||!ws)&&location.hash==="#pos")||(includeDefault&&!ws);
+  const ws=entryWorkspace();
+  return ws==="pos"||(includeDefault&&!ws);
 };
 App.workflowPilot=()=>S.points.length>0&&(params().get("pilot")==="1"||params().has("pilot"));
 App.WS=WS;
 App.ws="crm";
-const defaultWs=()=>({seller:"pos",master:"service",storekeeper:App.workflowPilot()?"inventory":"crm"})[App.me.role]||"crm";
+const defaultWs=()=>({seller:"pos",master:"service"})[App.me.role]||"crm";
 App.wsAllowed=w=>{
   if(App.restoredPos&&w!=="pos")return false;
   const ws=App.WS[w];
-  if(!ws)return false;
-  if(w==="inventory")return App.can("receive")||App.can("stock");
+  if(!Object.hasOwn(App.WS,w))return false;
+  if(ws===warehouseCRM)return App.can("receive")||App.can("stock");
   return !ws.need||App.can(ws.need);
 };
 App.wsList=()=>Object.keys(App.WS).filter(App.wsAllowed);
 const wsKey=()=>(App.workflowPilot()?"icase_workflows_":"icase_ws_")+App.me.id;
 let skipped=WS.crm.skip, initialWorkspace;
+// Shared screens have separate filters and tabs. Records, the current point and
+// the checkout draft belong to the session and must never be copied here.
+const localKeys=["clientQ","clientTag","clientSort","tkTab","tkWho","tkBucket","tkCat","tkMode","tkColAdd","tkQ","printTab","tagQ","salesTab","salesPeriod","salesQ","salesPay","salesBy","pzTab","pzQ","pzPt","helpId"];
+const screens=new Map();
+const screenState=()=>Object.fromEntries(localKeys.map(k=>[k,App.ui[k]]));
+let defaults;
+App.captureWorkspaceDefaults=()=>{if(!defaults&&App.VIEWS.clients)defaults=screenState()};
+function switchScreens(w){
+  App.captureWorkspaceDefaults();
+  if(defaults){
+    screens.set(App.ws,screenState());
+    Object.assign(App.ui,screens.get(w)||defaults);
+  }
+  routes.length=0;
+  if(!$("#scrim").hidden)App.closeModal();
+}
 App.pickWs=function(preferred,{switching=false}={}){
   const pilot=App.workflowPilot();
-  App.WS=pilot?workspaces:WS;
+  App.WS=pilot&&!App.can("reports")?{...WS,crm:warehouseCRM}:WS;
   document.documentElement.toggleAttribute("data-workflows",pilot);
-  let w=preferred||params().get("ws");
+  let w=preferred||entryWorkspace();
   if(!App.wsAllowed(w)){try{w=localStorage.getItem(wsKey())}catch(e){}}
   if(!App.wsAllowed(w))w=defaultWs();
+  if(!App.wsAllowed(w))w=App.wsList()[0];
+  if(switching&&w!==App.ws)switchScreens(w);
   App.ws=w;
   // Keep refreshing collections already visible to this employee until the next sign-in.
-  if(!switching){initialWorkspace=w;routes.length=0}
+  if(!switching){initialWorkspace=w;routes.length=0;screens.clear();defaults=null}
   skipped=switching?skipped.filter(c=>App.WS[w].skip.includes(c)):App.WS[w].skip;
-  // An explicit CRM link can replace a stale preference, never the offline permissions.
-  const remembered=App.restoredPos?(params().get("ws")==="crm"&&location.hash==="#pos"?"crm":null):w;
-  if(remembered)try{localStorage.setItem(wsKey(),remembered)}catch(e){}
+  if(!App.restoredPos){
+    try{localStorage.setItem(wsKey(),w)}catch(e){}
+    // Pin the workspace in this tab even if another tab changes the preference.
+    if(location.protocol!=="file:"&&params().get("ws")!==w){
+      const url=new URL(location.href);url.searchParams.set("ws",w);
+      history.replaceState(history.state,"",url);
+    }
+  }
   document.documentElement.dataset.ws=w;
   const title=App.WS[w].title;
-  window.setWorkspaceIcon?.(remembered||w);
+  window.setWorkspaceIcon?.(w);
   document.title="iCase · "+title;
   $(".rail .brand span").textContent=title;
   return w;
@@ -80,11 +103,12 @@ App.loadViewData=view=>{
   return App.reload(required).catch(e=>console.warn(e));
 };
 App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
-App.wsHas=(view,w=App.ws)=>!!App.WS[w]&&(!App.WS[w].nav||App.WS[w].nav.includes(view));
-// Repair links always use the service data set, navigation and parts warehouse.
+App.wsHas=(view,w=App.ws)=>!!App.WS[w]?.nav?.includes(view);
+// Prefer the current workspace for shared views. Stock links from checkout
+// refer to retail inventory, never to the repair parts warehouse.
 App.workspaceFor=view=>{
-  if(view==="repairs"&&App.wsAllowed("service")&&App.navAllowed(view,"service"))return "service";
-  return App.navAllowed(view)?App.ws:App.wsList().find(w=>App.navAllowed(view,w))||null;
+  if(App.navAllowed(view))return App.ws;
+  return ["crm","service","pos"].find(w=>App.wsAllowed(w)&&App.navAllowed(view,w))||null;
 };
 async function activateWorkspace(w){
   const previous=skipped;
@@ -94,16 +118,23 @@ async function activateWorkspace(w){
 }
 App.changeWorkspace=(w,view,{replace=false}={})=>{
   if(!App.wsAllowed(w)||!App.navAllowed(view,w))return;
-  if(view==="repairs")w=App.workspaceFor(view);
+  if(w!==App.ws&&$("#modal").hasAttribute("aria-busy"))return;
   const url=new URL(location.href);
-  url.searchParams.set("ws",w);
+  if(location.protocol!=="file:")url.searchParams.set("ws",w);
   url.hash=view;
-  if(url.href!==location.href)history[replace?"replaceState":"pushState"](null,"",url);
+  if(url.href!==location.href||w!==App.ws)history[replace?"replaceState":"pushState"]({ws:w},"",url);
   return activateWorkspace(w);
 };
-window.addEventListener("popstate",()=>{
+// Route synchronously before mounting a form. The destination can then load
+// supplemental collections without losing the selected record or checkout.
+App.enterWorkspace=(w,view=App.WS[w]?.home)=>{
+  if(!App.wsAllowed(w)||!App.navAllowed(view,w))return false;
+  if(App.ws!==w||App.ui.view!==view)App.changeWorkspace(w,view);
+  return App.ws===w&&App.ui.view===view;
+};
+window.addEventListener("popstate",e=>{
   if(!App.me.role||App.restoredPos||!initialWorkspace)return;
-  const w=params().get("ws")||initialWorkspace;
+  const w=params().get("ws")||e.state?.ws||initialWorkspace;
   if(w!==App.ws&&App.wsAllowed(w))activateWorkspace(w);
 });
 // Internal history never follows an external referrer or keeps form contents.
@@ -117,7 +148,7 @@ function currentRoute(){
   const {view,sf}=App.ui;
   const tab=view==="stock"&&App.ws!=="service"?sf?.view:
     view==="suppliers"?(App.ui.supTab==="po"?"po":App.ui.spTab||"prices"):App.ui[tabFields[view]];
-  return {ws:App.ws,view,tab:tab||(view==="repairs"?"home":"")};
+  return {ws:App.ws,view,tab:tab||(view==="repairs"?"list":"")};
 }
 const same=(a,b)=>a&&a.ws===b.ws&&a.view===b.view&&a.tab===b.tab;
 function previousRoute(){
@@ -127,7 +158,7 @@ function previousRoute(){
     routes.splice(-2,1);
   }
   const view=App.wsHome();
-  if(view!==App.ui.view&&App.navAllowed(view))return {ws:App.ws,view,tab:view==="repairs"?"home":""};
+  if(view!==App.ui.view&&App.navAllowed(view))return {ws:App.ws,view,tab:view==="repairs"?"list":""};
 }
 App.syncBack=()=>{
   const btn=$("#navBack");
@@ -157,15 +188,12 @@ ACT.navBack=()=>{
       App.ui.supTab=to.tab;
       if(to.tab!=="po")App.ui.spTab=to.tab;
     }else if(tabFields[to.view])App.ui[tabFields[to.view]]=to.tab;
-    if(to.view==="repairs"&&to.tab!=="home"){
-      App.ui.repView=to.tab;
-      if(to.tab==="board")App.ui.repFilter="active";
-    }
+    if(to.view==="repairs"&&to.tab==="board")App.ui.repFilter="active";
   }
   return App.changeWorkspace(to.ws,to.view,{replace:true});
 };
 ACT.wsGo=w=>{
-  if(w==="service")App.ui.rdMode="home";
+  if(w==="service")App.ui.rdMode="list";
   if(App.wsAllowed(w))return App.changeWorkspace(w,App.WS[w].home);
 };
 App.wsSwitch=()=>{

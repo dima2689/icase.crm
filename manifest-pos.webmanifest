@@ -1,7 +1,7 @@
 {
   "name": "iCase Касса",
   "short_name": "Касса",
-  "description": "Касса, склад, ремонт и клиенты сети iCase",
+  "description": "Продажи, чеки, возвраты и смены iCase",
   "lang": "ru",
   "id": "./?ws=pos",
   "start_url": "./?ws=pos#pos",
@@ -43,8 +43,8 @@
       ]
     },
     {
-      "name": "Принять в ремонт",
-      "url": "./?ws=pos#repairs",
+      "name": "История продаж",
+      "url": "./?ws=pos#sales",
       "icons": [
         {
           "src": "icons/pos-192.png",

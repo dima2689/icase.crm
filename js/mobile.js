@@ -88,7 +88,7 @@ App.lookupCode=code=>{const c=String(code||"").trim();if(!c)return false;const l
     fn(id);return true;
   };
   const p=App.findByCode(c,service?p=>App.servicePart(p,App.serviceWh()):App.retailProduct);if(p)return open(service?ACT.rdStock:ACT.openProduct,p.id);
-  const r=S.repairs.find(x=>String(x.num||"").toLowerCase()===lc||(x.imei&&String(x.imei).trim().toLowerCase()===lc));if(r)return open(ACT.openRepair,r.id);
+  const r=S.repairs.find(x=>App.canViewRepair?.(x)&&(String(x.num||"").toLowerCase()===lc||(x.imei&&String(x.imei).trim().toLowerCase()===lc)));if(r)return open(ACT.openRepair,r.id);
   const s=S.sales.find(x=>String(x.num||"").toLowerCase()===lc);if(s&&ACT.openSale){ACT.openSale(s.id);return true}
   const g=$("#gsearch");if(g){g.value=c;g.dispatchEvent(new Event("input",{bubbles:true}));g.focus()}
   App.toast("Код «"+c+"» в базе не найден");return false};
@@ -233,6 +233,6 @@ $("#navlist").insertAdjacentHTML("beforebegin",`<button type="button" class="nav
 
 /* ярлыки с иконки приложения: #scan открывает сканер после входа */
 let scanOnStart=location.hash==="#scan";
-if(scanOnStart)history.replaceState(null,"",location.pathname+location.search+"#dashboard");
+if(scanOnStart)history.replaceState(null,"",location.pathname+location.search);
 const rt=App.route;App.route=function(){const out=rt.apply(this,arguments);if(scanOnStart&&App.me.role){scanOnStart=false;setTimeout(()=>ACT.camScan(),300)}return out};
 })();

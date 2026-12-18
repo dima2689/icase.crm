@@ -5,21 +5,21 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.clients="Клиенты";
 Object.assign(App.ui,{clientQ:"",clientTag:"",clientSort:"last"});
 function stat(c){
-  const s=App.grpOf(S.sales,"customerId",c.id),r=App.grpOf(S.repairs,"customerId",c.id),ret=App.grpOf(S.returns,"customerId",c.id);
+  const s=App.grpOf(S.sales,"customerId",c.id),r=App.grpOf(S.repairs,"customerId",c.id).filter(App.canViewRepair),ret=App.grpOf(S.returns,"customerId",c.id);
   const spent=s.reduce((a,x)=>a+num(x.total),0)-ret.reduce((a,x)=>a+num(x.amount),0)+r.filter(x=>x.status==="done"||x.status==="cancel").reduce((a,x)=>a+num(x.finalPrice),0);
   const last=[...s.map(x=>x.createdAt),...r.map(x=>x.createdAt)].sort().pop()||c.createdAt;
   return{s,r,ret,spent,last};
 }
 VIEWS.clients={
   ownSearch:true,
-  actions:()=>(App.can("io")?'<button class="btn" data-act="exportDlg" data-id="customers">Экспорт</button><button class="btn" data-act="importDlg" data-id="customers">Импорт</button>':"")+'<button class="btn pri" data-act="newClient">+ Клиент</button>',
+  actions:()=>(App.ws==="crm"&&App.can("io")?'<button class="btn" data-act="exportDlg" data-id="customers">Экспорт</button><button class="btn" data-act="importDlg" data-id="customers">Импорт</button>':"")+'<button class="btn pri" data-act="newClient">+ Клиент</button>',
   render(){
     const u=App.ui,q=u.clientQ.toLowerCase(),qk=App.phoneKey(u.clientQ);
     const tags=[...new Set(S.customers.flatMap(c=>c.tags||[]))].sort();
     let rows=S.customers.filter(c=>!c.mergedInto&&(!q||String(c.name).toLowerCase().includes(q)||(qk.length>=3&&App.phoneKey(c.phone).includes(qk))||String(c.email||"").toLowerCase().includes(q))&&(!u.clientTag||(u.clientTag==="__black"?c.blacklisted:(c.tags||[]).includes(u.clientTag))))
       .map(c=>Object.assign({c},stat(c)));
     rows.sort((a,b)=>u.clientSort==="spent"?b.spent-a.spent:u.clientSort==="name"?String(a.c.name).localeCompare(b.c.name):String(b.last).localeCompare(String(a.last)));
-    const dup=["owner","manager"].includes(App.me.role)?dupGroups().length:0;
+    const dup=App.ws==="crm"&&App.can("del")?dupGroups().length:0;
     return `<div class="cfilt quick-filters"><input id="clientQ" type="search" placeholder="Имя, телефон, email" value="${esc(u.clientQ)}" data-filter="clientQ" aria-label="Поиск клиента">
       ${App.filterToggle("clientFilters",[u.clientTag,u.clientSort!=="last"],"Фильтры и сортировка")}
       ${App.sel("clientTag",[["","Все клиенты"],["__black","Чёрный список"],...tags.map(t=>[t,"Метка: "+t])],u.clientTag,'data-filter-sel="clientTag" aria-label="Фильтр"')}
@@ -86,7 +86,7 @@ ACT.openClient=id=>{
     <section><h3 class="sub-h">Ремонты</h3><div class="list-mini">${App.sortDesc(r).map(x=>`<button data-act="openRepair" data-id="${esc(x.id)}"><span>${esc(x.num)} · ${esc(x.device)}<small>${App.dt(x.createdAt)} · ${esc(x.problem)}</small></span>${App.statusPill(x.status)}</button>`).join("")||'<div class="hist">Нет</div>'}</div></section>
     <section><h3 class="sub-h">Покупки</h3><div class="list-mini">${App.sortDesc(s).map(App.saleMini).join("")||'<div class="hist">Нет</div>'}</div></section>
     ${App.clientExtra?App.clientExtra(id):""}
-    <div class="acts"><button class="btn" data-act="waitNew" data-id="${esc(id)}">Лист ожидания</button><button class="btn" data-act="taskNewFor" data-id="${esc(id)}">Задача</button><button class="btn" data-act="printClient" data-id="${esc(id)}">Печать</button>${App.can("del")?`<button class="btn" data-act="mergeDlg" data-id="${esc(id)}">Объединить с…</button>`:""}</div>`);
+    <div class="acts">${App.navAllowed("tasks")?`<button class="btn" data-act="waitNew" data-id="${esc(id)}">Лист ожидания</button><button class="btn" data-act="taskNewFor" data-id="${esc(id)}">Задача</button>`:""}<button class="btn" data-act="printClient" data-id="${esc(id)}">Печать</button>${App.ws==="crm"&&App.can("del")?`<button class="btn" data-act="mergeDlg" data-id="${esc(id)}">Объединить с…</button>`:""}</div>`);
   };
   App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
 };

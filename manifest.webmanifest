@@ -1,7 +1,7 @@
 {
   "name": "iCase CRM",
-  "short_name": "iCase",
-  "description": "Касса, склад, ремонт и клиенты сети iCase",
+  "short_name": "iCase CRM",
+  "description": "Управление сетью iCase, клиентами, складом и финансами",
   "lang": "ru",
   "id": "./",
   "start_url": "./?ws=crm#dashboard",
@@ -34,7 +34,7 @@
     {
       "name": "Сканировать",
       "short_name": "Скан",
-      "url": "./#scan",
+      "url": "./?ws=crm#scan",
       "icons": [
         {
           "src": "icons/icon-192.png",
@@ -43,8 +43,8 @@
       ]
     },
     {
-      "name": "Касса",
-      "url": "./#pos",
+      "name": "Клиенты",
+      "url": "./?ws=crm#clients",
       "icons": [
         {
           "src": "icons/icon-192.png",
@@ -53,8 +53,8 @@
       ]
     },
     {
-      "name": "Ремонт",
-      "url": "./#repairs",
+      "name": "Товары",
+      "url": "./?ws=crm#stock",
       "icons": [
         {
           "src": "icons/icon-192.png",
@@ -64,7 +64,7 @@
     },
     {
       "name": "Задачи",
-      "url": "./#tasks",
+      "url": "./?ws=crm#tasks",
       "icons": [
         {
           "src": "icons/icon-192.png",

@@ -2,26 +2,36 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def register_rail(page):
+    if page.locator('.till.mp').count():
+        page.click('.mp [data-act=tMenu]')
+        page.click('[data-act=mpCRM]')
+    else:
+        page.click('.menu-btn')
+
+
 def register_menu(page, width, height):
     page.set_viewport_size({'width':width,'height':height})
     page.click('.menu-btn')
     page.click('#who [data-act=wsGo][data-id=pos]')
     page.wait_for_selector('.till')
+    register_rail(page)
+    assert not page.locator('#navlist a[href="#receive"],#navlist a[href="#repairs"]').count()
+    page.click('#navlist a[href="#clients"]')
+    page.wait_for_selector('#clientQ')
     page.click('.menu-btn')
-    page.click('#navlist a[href="#receive"]')
-    page.wait_for_selector('.rcv-page')
-    page.click('.menu-btn')
-    page.click('#pos-rail-actions [data-act=tSync]')
+    assert page.locator('#rail [data-act=tShift]').count()==1
+    page.click('#navlist a[href="#pos"]')
+    page.wait_for_selector('.till')
+    page.click('[data-act=tMenu]')
+    page.click('.t-menu [data-act=tSync]')
     page.wait_for_selector('#modal #syncCache')
     page.keyboard.press('Escape')
     page.wait_for_selector('#railDim',state='hidden')
-    page.click('.menu-btn')
-    page.click('#navlist a[href="#pos"]')
-    page.wait_for_selector('.till')
-    page.click('.menu-btn')
+    register_rail(page)
     page.click('#who [data-act=wsGo][data-id=crm]')
     page.wait_for_function("App.ws==='crm' && App.ui.view==='dashboard'")
-    assert not page.locator('#pos-rail-actions').count()
+    assert not page.locator('#rail [data-act=tShift]').count()
 
 
 def exercise(page, width, role):
@@ -29,23 +39,27 @@ def exercise(page, width, role):
         page.set_viewport_size({'width':810,'height':390})
     if width==320:
         page.set_viewport_size({'width':320,'height':568})
-    page.select_option('#tMode','all')
-    page.wait_for_selector('#plist .t-product')
+    if width>760:
+        page.select_option('#tMode','all')
+    page.wait_for_selector('#plist button')
     assert not page.locator('#pos-panel-catalog [data-act=pinSetup]').count()
-    product = page.locator('#plist .t-product').first
-    assert 44 <= product.bounding_box()['height'] <= 56
-    name_size,price_size=product.evaluate('''e=>['.t-name','b'].map(s=>Number(getComputedStyle(e.querySelector(s)).fontSize.replace('px','')))''')
-    if width<=960:
+    product = page.locator('#plist button').first
+    assert 44 <= product.bounding_box()['height'] <= (180 if width<=760 else 56)
+    name_size,price_size=product.evaluate('''e=>['.t-name,.mp-name','b'].map(s=>Number(getComputedStyle(e.querySelector(s)).fontSize.replace('px','')))''')
+    if width<=760:
+        assert min(name_size,price_size)>=14
+    elif width<=960:
         assert 13<=name_size<=14 and 14<=price_size<=15
     else:
         assert min(name_size,price_size)>=15
-    assert page.locator('.t-tools button,.t-context button,#tMode').evaluate_all('controls=>controls.length>=4 && controls.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44)')
+    assert page.locator('.t-tools button,.t-context button,#tMode,.mp-tabs button').evaluate_all('controls=>controls.length>=4 && controls.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44)')
     page.locator('[data-act=tMenu]').click()
     page.locator('.t-menu [data-act=tSync]').click()
     page.wait_for_selector('#modal #syncCache')
     if page.evaluate('!!crypto.subtle'):
         page.wait_for_selector('#modal [data-act=pinSetup]')
     page.keyboard.press('Escape')
+    if width<=760:page.click('.mp-tabs [data-id=search]')
     page.locator('#posQ').fill('100101')
     page.locator('#posPick [data-pick]').first.click()
     page.wait_for_function('App.pos.cart.length===1')
@@ -213,10 +227,20 @@ def exercise(page, width, role):
 
 
 def continuous_catalog(page, width):
+    def change_mode(mode):
+        if width<=760:
+            page.click('.mp [data-act=tMenu]')
+            page.click('[data-act=mpSettings]')
+            page.click(f'[data-act=mpMode][data-id={mode}]')
+        else:
+            page.select_option('#tMode',mode)
     page.evaluate("""localStorage.setItem("icase_till_mode_"+App.me.id, '"favorites"')""")
     page.reload()
     page.wait_for_selector('#plist')
-    assert page.input_value('#tMode')=='all'
+    if width<=760:
+        assert page.is_visible('.mp-grid')
+    else:
+        assert page.input_value('#tMode')=='all'
     page.evaluate("""()=>{
       const s=App.S;
       s.products=Array.from({length:139},(_,i)=>({
@@ -229,7 +253,7 @@ def continuous_catalog(page, width):
     feed=page.locator('#plist')
     assert not page.locator('#pos-panel-catalog :is(.t-pages,.t-bar,.t-state,.t-code,[data-act=tStar],[data-id=favorites])').count()
     assert 'TESTSKU' not in feed.inner_text()
-    assert page.locator('#pos-panel-catalog [data-act=posStep][data-id=cart]').count()==1
+    assert page.locator('#pos-panel-catalog [data-act=posStep][data-id=cart]').count()==(2 if width<=760 else 1)
     def load_all(count):
         start=feed.locator('button').count()
         assert 0 < start < count
@@ -245,22 +269,27 @@ def continuous_catalog(page, width):
     item.scroll_into_view_if_needed()
     offset=feed.evaluate('e=>e.scrollTop')
     item.click()
-    page.wait_for_function("App.pos.cart[0]?.productId==='item133' && document.querySelector('#plist [data-id=item133] small').innerText.includes('2 шт.')")
+    page.wait_for_function("App.pos.cart[0]?.productId==='item133' && document.querySelector('#plist [data-id=item133] :is(.mp-stock,small)').innerText.includes('2')")
     if width<961:
         page.locator('#pos-step-cart').click()
-        page.locator('#tBack').click()
+        page.locator('#pos-panel-cart [data-act=posStep]').click()
     assert abs(feed.evaluate('e=>e.scrollTop')-offset)<2
+    if width<=760:page.click('.mp-tabs [data-id=search]')
     page.locator('#posQ').fill('TESTSKU-137')
     page.wait_for_selector('#posPick [data-pick=item137]')
     page.locator('#posQ').fill('')
+    if width<=760:page.click('.mp-tabs [data-id=catalog]')
     feed.wait_for()
     assert abs(feed.evaluate('e=>e.scrollTop')-offset)<2
     for mode in ['folders','grid']:
-        page.select_option('#tMode',mode)
+        change_mode(mode)
         if mode=='folders':
-            page.locator('[data-act=tFolder]').filter(has_text='Чехлы').click()
-        assert load_all(139)==products
-    page.select_option('#tMode','all')
+            page.locator('[data-act=tFolder],[data-act=mpFolder]').filter(has_text='Чехлы').click()
+        if width<=760 and mode=='grid':
+            assert load_all(140)==products+['service']
+        else:
+            assert load_all(139)==products
+    change_mode('all')
     assert feed.evaluate("e=>!e.scrollTop && e.querySelectorAll('button').length<140")
 
     # Walk a full-size local inventory with no network, then back to the start.
@@ -291,10 +320,10 @@ def continuous_catalog(page, width):
     assert feed.locator('button').count()<=240
     feed.locator('[data-id=deep1729]').click()
     page.wait_for_function("App.pos.cart.some(i=>i.productId==='deep1729')")
-    page.wait_for_function("document.querySelector('#plist [data-id=deep1729] small')?.innerText.includes('2 шт.')")
+    page.wait_for_function("document.querySelector('#plist [data-id=deep1729] :is(.mp-stock,small)')?.innerText.includes('2')")
     if width<961:
         page.locator('#pos-step-cart').click()
-        page.locator('#tBack').click()
+        page.locator('#pos-panel-cart [data-act=posStep]').click()
     assert feed.evaluate('e=>e.scrollHeight-e.clientHeight-e.scrollTop<3')
     feed.evaluate('e=>e.scrollTop=0')
     feed.locator('[data-id=deep0]').wait_for()
@@ -319,6 +348,7 @@ def match_devices(page):
         {...u,id:'unsynced',serialNo:'offline'}];
       App.localPos.held=id=>id==='unsynced';App.render();
     }''')
+    if page.viewport_size['width']<=760:page.click('.mp-tabs [data-id=search]')
     page.fill('#posQ','айфон16 про 256')
     page.click('[data-act=tMatch]')
     rows=page.locator('.dm-item')

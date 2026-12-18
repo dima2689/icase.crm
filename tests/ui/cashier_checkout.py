@@ -68,13 +68,41 @@ def no_overflow(page):
                          .every(e => e.scrollWidth <= e.clientWidth + 1)""")
 
 
+def phone(page):
+    return page.viewport_size['width'] <= 760
+
+
+def search_field(page):
+    if phone(page):
+        page.click('.mp-tabs [data-id=search]')
+    return page.locator('#posQ')
+
+
+def total_is(page, value):
+    text = value if ',' in value or not phone(page) else value + ',00'
+    expect(page.locator('#posTotal')).to_have_text(text if phone(page) else text + ' ₽')
+
+
 def mobile(page):
     catalog, cart, pay = (page.locator("#pos-panel-" + key) for key in ("catalog", "cart", "pay"))
     expect(catalog).to_be_visible()
     expect(cart).to_be_hidden()
     expect(pay).to_be_hidden()
-    page.select_option('#tMode','all')
-    cover = page.locator('.t-product[data-id=cover]')
+    if phone(page):
+        cover = page.locator('.mp-product[data-id=cover]')
+        box = cover.bounding_box()
+        touch = page.context.new_cdp_session(page)
+        touch.send('Input.dispatchTouchEvent', {'type':'touchStart','touchPoints':[
+            {'x':box['x']+20,'y':box['y']+20}]})
+        page.wait_for_timeout(600)
+        touch.send('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]})
+        touch.detach()
+        expect(cover.locator('.mp-star')).to_be_visible()
+        expect(page.locator('.mp-product').first).to_have_attribute('data-id','cover')
+        expect(page.locator('#pos-step-cart b')).to_have_count(0)
+    else:
+        page.select_option('#tMode','all')
+        cover = page.locator('.t-product[data-id=cover]')
     cover.click()
     expect(cover).to_be_visible()
     cover.click()
@@ -82,16 +110,16 @@ def mobile(page):
     page.locator("#pos-step-cart").click()
     expect(cart).to_be_visible()
     expect(catalog).to_be_hidden()
-    cart.locator(".cline").click()
+    cart.locator('[data-act=tEdit]').click()
     expect(page.locator("#tQty")).to_have_value("2")
     page.locator("#tApply").click()
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s980\s*₽"))
+    total_is(page, '1 980')
     expect(pay.get_by_text("Оплата после открытия смены")).to_be_visible()
     expect(pay.locator("[data-act=posPay]")).to_have_count(0)
     pay.locator("#tPay").click()
     expect(page.locator("#shCash")).to_be_visible()
     page.get_by_role("button", name="Отмена", exact=True).click()
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"1\s980\s*₽"))
+    total_is(page, '1 980')
     page.keyboard.press("F8")
     expect(page.locator("#toast")).to_have_text("Сначала откройте смену")
     page.evaluate("""() => {
@@ -122,7 +150,10 @@ def mobile(page):
     assert page.evaluate("App.pos.cart[0].qty") == 2
     cart.get_by_role("button", name="Очистить чек").click()
     page.get_by_role("button", name="Очистить", exact=True).click()
-    expect(page.locator("#posQ")).to_be_focused()
+    if phone(page):
+        expect(page.locator('.mp-grid')).to_be_visible()
+    else:
+        expect(page.locator("#posQ")).to_be_focused()
     page.locator("#pos-step-cart").click()
     pay.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("")
@@ -170,7 +201,7 @@ def service_search(page):
         {id:'code',name:'123456',price:999});
       App.render();
     }''')
-    query=page.locator('#posQ')
+    query=search_field(page)
     query.fill('кабел')
     expect(page.locator('#posPick [data-pick]')).to_have_count(1)
     expect(page.locator('#posPick [data-pick-service]')).to_have_count(1)
@@ -195,7 +226,12 @@ def service_search(page):
     query.press('Enter')
     assert page.evaluate('App.pos.cart.map(i=>[i.name,i.qty,i.price])')==[
         ['Наклейка стекла',2,400],['Тестовый противоударный чехол с длинным названием',1,990]]
-    page.locator('[data-act=tQuick][data-id=exact]:visible').click()
+    if phone(page):
+        page.click('#pos-step-cart')
+        page.click('#tPay')
+        page.click('#mpExact')
+    else:
+        page.locator('[data-act=tQuick][data-id=exact]:visible').click()
     expect(page.locator('#payGot')).to_have_value('1790')
     expect(page.locator('#payGot')).not_to_be_focused()
     expect(page.locator('#payOk')).to_be_enabled()
@@ -206,11 +242,11 @@ def service_search(page):
 
 def pilot_mobile(page):
     expect(page.locator(".till")).to_be_visible()
-    page.select_option('#tMode','all')
+    expect(page.locator('.mp-grid')).to_be_visible()
     page.locator("[data-act=posQuickService]").click()
     page.locator("#pos-step-cart").click()
     expect(page.locator("[data-act=posAskClear]")).to_be_enabled()
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"400\s*₽"))
+    total_is(page,'400')
 
 
 def warehouse_checkout(page):
@@ -228,7 +264,7 @@ def warehouse_checkout(page):
         App.reload = async cols => { App.testReloads.push(cols); };
         App.render();
     }""")
-    query = page.locator("#posQ")
+    query = search_field(page)
     query.fill("123456")
     query.press("Enter")
     narrow = page.viewport_size["width"] <= 960
@@ -245,12 +281,12 @@ def warehouse_checkout(page):
         page.evaluate(f"{change}; App.render()")
         expect(notice).to_be_visible(timeout=2000)
         expect(card).to_be_disabled()
-        expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+        total_is(page,'990')
         page.keyboard.press("F9")
         expect(dialog).to_be_hidden()
 
     cart = page.locator("#pos-panel-cart")
-    cart.locator(".cline").click()
+    cart.locator('[data-act=tEdit]').click()
     expect(page.locator("#tPlus")).to_be_disabled()
     expect(page.locator("#tQty")).to_be_disabled()
     page.keyboard.press("Escape")
@@ -264,7 +300,7 @@ def warehouse_checkout(page):
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden(timeout=2000)
     expect(page.locator("#toast")).to_contain_text("Откройте оплату заново")
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+    total_is(page,'990')
     assert page.evaluate("App.testSales.length") == 0
 
     page.evaluate('App.S.points[0].cashWh = "wh"; App.render()')
@@ -274,7 +310,7 @@ def warehouse_checkout(page):
     dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden(timeout=2000)
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+    total_is(page,'990')
     assert page.evaluate("App.testReloads[0]") == ["points", "warehouses"]
 
     page.evaluate('App.testStaleSale = false')
@@ -299,11 +335,12 @@ def stock_conflict(page):
       App.testSales=[];App.api={rpc:async name=>App.testSales.push(name)};
       App.render();
     }''')
-    query=page.locator('#posQ')
+    query=search_field(page)
+    line=page.locator('.clist [data-act=tEdit]')
     for n in (1,2,3):
         query.fill('123456')
         query.press('Enter')
-        expect(page.locator('.cline small').first).to_contain_text(f'{n} ×')
+        expect(line.locator('small').first).to_contain_text(f'{n} ×')
     query.fill('123456')
     expect(page.locator('#posPick')).to_contain_text('в чеке: 3 шт. · можно добавить: 3 шт')
     query.fill('')
@@ -314,15 +351,15 @@ def stock_conflict(page):
       App.S.preorders=[{productId:'cover',status:'arrived'}]}''')
     page.click('#payOk')
     expect(page.locator('#posPayment')).to_have_count(0)
-    expect(page.locator('.cline .t-issue')).to_contain_text('В чеке 3 шт., свободно 2 шт. В резерве: 1 шт.')
+    expect(line).to_contain_text('В чеке 3 шт., свободно 2 шт. В резерве: 1 шт.')
     expect(page.locator('#tPay')).to_contain_text('Проверить чек')
     expect(page.locator('[data-act=tQuick]')).to_have_count(0)
     for key in ('F8','F9'):
         page.keyboard.press(key)
         expect(page.get_by_role('dialog')).to_be_hidden()
     page.click('#tPay')
-    expect(page.locator('.cline')).to_be_focused()
-    page.click('.cline')
+    expect(line).to_be_focused()
+    line.click()
     expect(page.locator('#tApply')).to_be_disabled()
     page.click('#tFitQty')
     expect(page.locator('#tQty')).to_have_value('2')
@@ -332,7 +369,7 @@ def stock_conflict(page):
     expect(page.locator('#tFitQty')).to_have_text('Оставить 1 шт.')
     page.click('#tFitQty')
     page.click('#tApply')
-    expect(page.locator('#posTotal')).to_have_text(re.compile(r'990,25\s*₽'))
+    total_is(page,'990,25')
     expect(page.locator('.t-issue')).to_have_count(0)
     page.click('#tPay')
     expect(page.locator('#posPayment')).to_be_visible()
@@ -343,10 +380,10 @@ def stock_conflict(page):
     expect(page.locator('#posPaidConflict')).to_contain_text('Не принимайте деньги повторно')
     expect(page.locator('#posPaidConflict .num')).to_have_text(re.compile(r'990,25\s*₽'))
     page.click('#posPaidConflict button')
-    page.click('.cline')
+    line.click()
     expect(page.locator('#tApply')).to_be_disabled()
     page.click('#tRemove')
-    expect(page.locator('.cline')).to_have_count(0)
+    expect(line).to_have_count(0)
     assert page.evaluate('App.testSales')==[]
 
 
@@ -358,7 +395,7 @@ def serial_picker(page):
         serialNo:i?'DEMO-PHONE-SECOND-123456789':'DEMO-FIRST',price:i?4200:2500}));
       App.render();
     }''')
-    row=page.locator('.t-product[data-id=pair]')
+    row=page.locator('#plist [data-id=pair]')
     row.click()
     q=page.locator('#unitQ')
     q.fill('2500')
@@ -543,19 +580,28 @@ def parked_checkout(page, single_column):
             expect(catalog).to_be_visible()
         expect(cart).to_be_visible()
 
-    query=page.locator("#posQ")
+    query=search_field(page)
     query.fill("123456")
     query.press("Enter")
     show_receipt()
     pay.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
+    if phone(page):
+        page.click('[data-act=mpComment]')
+        page.fill('#mpText','Отложить до завтра')
+        page.click('#mpComment button')
     page.keyboard.press("F4")
-    expect(query).to_be_focused()
+    if phone(page):
+        expect(page.locator('.mp-grid')).to_be_visible()
+        expect(page.locator('.mp-note')).to_have_count(0)
+    else:
+        expect(query).to_be_focused()
     assert page.evaluate("JSON.parse(localStorage.icase_parked_point).length") == 1
     if page.viewport_size["width"] <= 700:
         expect(page.locator("#toast")).to_have_css("top","auto")
         expect(page.locator("#toast")).to_have_css("pointer-events","none")
-    page.select_option('#tMode','all')
+    if not phone(page):
+        page.select_option('#tMode','all')
     page.locator("[data-act=posQuickService]").click()
     show_receipt()
     expect(cart.locator(".clist")).to_contain_text("Наклейка стекла")
@@ -587,7 +633,9 @@ def parked_checkout(page, single_column):
     expect(cart.locator("[data-act=tHeld]")).to_contain_text("1")
     pay.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("89123456789")
-    expect(page.locator("#posTotal")).to_have_text(re.compile(r"990\s*₽"))
+    total_is(page,'990')
+    if phone(page):
+        expect(cart.locator('.mp-note')).to_contain_text('Отложить до завтра')
 
     cart.locator("[data-act=tHeld]").click()
     delete=page.get_by_role("button",name="Удалить отложенный чек")
@@ -702,7 +750,7 @@ def capture_reference(browser, directory):
         page=ctx.new_page()
         page.goto(ORIGIN+"/#pos")
         page.evaluate("() => { App.tm=()=>'12:30'; }")
-        page.locator("#posQ").fill("123456")
+        search_field(page).fill("123456")
         page.locator("#posQ").press("Enter")
         page.keyboard.press("F4")
         if width<768: page.locator("#pos-step-cart").click()

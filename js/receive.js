@@ -693,7 +693,7 @@ function readiness(){
 }
 
 const blockedDraft=()=>!!(R.lines.length||R.draftId||R.poId)&&!rcvWhOpts().some(([id])=>id===R.wh);
-ACT.rcvResume=()=>App.changeWorkspace(App.workflowPilot?.()?"inventory":"crm","receive");
+ACT.rcvResume=()=>App.changeWorkspace("crm","receive");
 VIEWS.receive={
   ownSearch:true,
   actions(){selectOperator();return blockedDraft()||serviceReceipt()?"":''},

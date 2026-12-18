@@ -242,7 +242,7 @@ if __name__=='__main__':
         for width,height in [(320,860),(390,860),(390,360),(667,375),(768,860),(1440,860)]:
             for ws,route in [('crm','dashboard'),('service','repairs'),('pos','pos')]:
                 page=setup(b,width,'owner',errors,'/?ws='+ws+'&openShift#'+route)
-                page.wait_for_selector('#posQ' if ws=='pos' else '#view .tile' if ws=='crm' else '.rd-home')
+                page.wait_for_selector('#posQ:visible,.mp-bar:visible' if ws=='pos' else '#view .tile' if ws=='crm' else '.od-list')
                 if height!=860:
                     resize_viewport(page,width,height)
                 errors.extend(audit(page,ws,width))

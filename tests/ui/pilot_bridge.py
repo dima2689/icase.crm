@@ -97,6 +97,7 @@ def exercise(context,host,width):
       end $$""")
     p.reload()
     p.wait_for_function("App.posStartup===null && !!App.ACT.pointForm")
+    if p.locator('.till.mp').count():p.click('.mp-tabs [data-id=search]')
     p.fill('#posQ','100101')
     item=p.locator('#posPick [data-pick]').first
     assert db in item.inner_text()
@@ -124,7 +125,7 @@ def exercise(context,host,width):
     p.wait_for_selector('[data-act=posCheckSale]')
     p.evaluate("()=>{App.api.rpc=(name,args)=>window.testRpc(name,args)}")
     p.click('[data-act=posCheckSale]')
-    p.wait_for_selector('#posQ')
+    p.wait_for_selector('#posQ:visible,.mp-tabs [data-id=search]:visible')
     assert sql(db,"select id from sales where total=123.45")==sale
     assert sql(db,"select count(*) from sales")=='1'
     assert sql(db,"select count(*) from cash_ops where type='sale' and amount=123.45")=='1'

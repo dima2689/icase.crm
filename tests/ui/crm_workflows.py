@@ -29,7 +29,7 @@ def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard
                           is_mobile=width<500,service_workers='block')
     page.set_default_timeout(5000)
     page.on('pageerror',lambda e:errors.append(str(e)))
-    mock=MOCK_DB.replace("  const data={","  const data={"+SAMPLE).replace(
+    mock=MOCK_DB.replace("  const data={","  const data=window.fixture={"+SAMPLE).replace(
         "role:params.has('seller')?'seller':'owner'",f"role:'{role}'")
     def route(r):
         url=urlsplit(r.request.url)
@@ -64,7 +64,12 @@ def workspaces(page, role, width):
     page.evaluate('window.switchTest=true')
 
     def switch(key,view,title):
-        if width < 761:
+        if page.locator('.till.mp').count():
+            if not page.is_visible('.mp [data-act=tMenu]'):
+                page.click('#pos-panel-cart [data-act=posStep]')
+            page.click('.mp [data-act=tMenu]')
+            page.click('[data-act=mpCRM]')
+        elif width < 761:
             page.locator('.top .menu-btn').click()
         else:
             page.mouse.move(4,80)
@@ -83,6 +88,8 @@ def workspaces(page, role, width):
         await App.reload(['porders']);
         return !App.S.porders.some(order=>order.id==='previous')
     }""")
+    if page.locator('.till.mp').count():
+        page.click('[data-act=mpTab][data-id=search]')
     page.locator('#posQ').fill('100101')
     page.locator('#posPick [data-pick]').first.click()
     switch('service','repairs','Ремонт')
@@ -142,7 +149,8 @@ def navigation(page, role, width, errors):
     }""")
     print(width,role,len(result['views']),result['tabs'],result['acts'],result['errors'],flush=True)
     if role=='owner':
-        assert len(result['views'])>=19 and result['tabs']>=45
+        assert len(result['views'])==18 and result['tabs']>=45
+        assert not {'pos','repairs'}.intersection(result['views'])
         print(result['views'],flush=True)
     errors.extend(result['errors'])
 
@@ -158,6 +166,7 @@ def dialogs(page, errors):
         const [act,id]=pair.split(':');
         App.closeModal();
         try{
+          if(act==='openClient')await App.ACT.wsGo('crm');
           await App.ACT[act](id||'');
           const modal=document.querySelector('#modal');
           if(document.querySelector('#scrim').hidden)issues.push(pair+' did not open');
@@ -344,7 +353,8 @@ def main():
             page.wait_for_function("App.ui.view==='receive'")
             assert page.evaluate("!App.wsSkip('docs') && !App.wsSkip('porders') && !App.wsSkip('sprices')")
             page.wait_for_function("['purchase_orders','stock_docs','supplier_prices'].every(t=>cashierReads.includes(t))")
-            assert not page.locator('#rcvWh option[value=svc]').count()
+            assert page.evaluate("App.ws==='crm' && App.can('stock')")
+            assert page.locator('#rcvWh option[value=svc]').count()==1
             page.evaluate("App.changeWorkspace('service','stock')")
             page.wait_for_selector('#serviceCategory option[value=display]',state='attached')
             assert page.locator('#serviceCategory option[value=display]').count()==1

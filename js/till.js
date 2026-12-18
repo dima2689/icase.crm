@@ -11,16 +11,32 @@ function write(name,value){try{localStorage.setItem(key(name),JSON.stringify(val
 const batchSize=60,spacers=new Map();
 let owner,mode,folder="",scroll=0,visible=batchSize,feed,context,previous,section="";
 const modes={all:"Список",folders:"Категории",grid:"Плитки"};
+const phone=matchMedia('(max-width:760px)');
+const mobile=()=>phone.matches&&App.ui.view==='pos';
+const amount=v=>(cents(v)/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+let tab='catalog',layout='grid',group='',stars=new Set();
+phone.addEventListener('change',()=>{if($('.till')){resetFeed();App.render()}});
 function resetFeed(){scroll=0;visible=batchSize;spacers.clear()}
 function initCatalog(){
   if(owner!==App.me.id){
     owner=App.me.id;
+    const saved=read('stars',[]);stars=new Set(Array.isArray(saved)?saved:[]);
+    tab='catalog';group='';layout=read('phoneMode','grid');
+    if(!Object.hasOwn(modes,layout))layout='grid';
     mode=read("mode","all");
     if(!Object.hasOwn(modes,mode))mode="all";
     folder=section="";resetFeed();
   }
 }
 const paths={
+ menu:'M3 5h18M3 12h18M3 19h18',
+ basket:'M1 8h22M3 8l2 13h14l2-13M6 8V5q0-3 3-3h6q3 0 3 3v3M8 11l.5 7M12 11v7M16 11l-.5 7',
+ list:'M4 3h16q2 0 2 2v14q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM6 7h.5M10 7h8M6 12h.5M10 12h8M6 17h.5M10 17h8',
+ barcode:'M2 3v18M6 3v13M10 3v13M14 3v13M18 3v13M22 3v18M6 20v.1M10 20v.1M14 20v.1M18 20v.1',
+ search:'M16 16l6 6M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+ star:'M12 2l3.1 6.4 7 .9-5.1 5 1.3 7-6.3-3.4-6.3 3.4 1.3-7-5.1-5 7-.9Z',
+ comment:'M5 2h14q3 0 3 3v9q0 3-3 3v5l-6-5H5q-3 0-3-3V5q0-3 3-3ZM7 9h.1M12 9h.1M17 9h.1',
+ check:'M3 13l6 6L21 6',camera:'M2 6h5l2-3h6l2 3h5v15H2ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
  tune:"M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
  expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",shrink:"M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5",back:"M20 12H4m7-7-7 7 7 7",
  plus:"M4 12h16M12 4v16",scan:"M3 4v16M7 4v12M10 4v12M15 4v12M17 4v12M21 4v16",
@@ -53,8 +69,9 @@ function productDetails(p,name){
   return details?`<span class="t-detail">${esc(details)}</span>`:"";
 }
 const customButton=()=>`<button type="button" class="t-custom" data-act="tCustom">${icon("plus")}Вне каталога</button>`;
-function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}){
+function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st},kind=mode,pathRoot=folder){
   const folders=new Map(),entries=[];
+  const handheld=mobile(),byGroup=kind==='folders'||kind==='grid'&&!handheld;
   const inCart=new Set(P.cart.map(i=>i.unitId).filter(Boolean));
   const serviceQty=new Map();
   const serviceKey=s=>JSON.stringify([s.name,cents(s.price)]);
@@ -63,29 +80,31 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
   }
   for(const p of allCatalog){
     const path=App.catName(p);
-    const inFolder=!folder||path===folder||path.startsWith(folder+" / ");
-    if(mode==="folders"||mode==="grid"){
+    const inFolder=!pathRoot||path===pathRoot||path.startsWith(pathRoot+" / ");
+    if(byGroup){
       if(!inFolder)continue;
-      if(path!==folder&&path!=="Без категории"){
-        const next=path.slice(folder?folder.length+3:0).split(" / ")[0];
-        const full=folder?folder+" / "+next:next;
+      if(path!==pathRoot&&path!=="Без категории"){
+        const next=path.slice(pathRoot?pathRoot.length+3:0).split(" / ")[0];
+        const full=pathRoot?pathRoot+" / "+next:next;
         folders.set(full,next);continue;
       }
     }
     entries.push([p,false]);
   }
   if(activeServices.length){
-    if((mode==="folders"||mode==="grid")&&!folder)folders.set("Услуги","Услуги");
-    else if(!folder||folder==="Услуги")for(const s of activeServices)
+    if(byGroup&&!pathRoot)folders.set("Услуги","Услуги");
+    else if(!pathRoot||pathRoot==="Услуги")for(const s of activeServices)
       entries.push([s,true]);
   }
-  if(mode==="all")entries.sort(([a],[b])=>App.coll(a.name,b.name));
+  if(kind==="all")entries.sort(([a],[b])=>App.coll(a.name,b.name));
+  if(handheld&&stars.size)entries.sort(([a,x],[b,y])=>Number(stars.has(starKey(b,y)))-Number(stars.has(starKey(a,x))));
   const cards=[...folders],count=cards.length+entries.length;
-  const renderFolder=([full,title])=>`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
+  const renderFolder=([full,title])=>handheld?row('mpFolder',esc(title),full):`<button class="t-folder" data-act="tFolder" data-id="${esc(full)}">${icon("folders")}<b>${esc(title)}</b>${icon("next")}</button>`;
   const renderItem=([p,service])=>{
     const units=service?[]:stockUnits(p,wh).filter(u=>!inCart.has(u.id));
     const available=service?null:Math.max(0,(wh?App.freeQty(p,wh):0)-(cartByPid[p.id]||0));
     const price=units.length?units.reduce((a,u)=>Math.min(a,App.unitPrice(u,p)),Infinity):p.price;
+    if(handheld)return mobileProduct(p,service,available,price,units.some(u=>cents(App.unitPrice(u,p))!==cents(price)));
     const meta=service?"Услуга":`<span class="t-stock"${available===0?' title="Нет на точке"':""}>${available} шт.</span>`;
     const added=service?serviceQty.get(serviceKey(p)):cartByPid[p.id];
     return `<div class="t-item${available===0?" unavailable":""}"><button class="t-product" data-act="${service?"posQuickService":"posAdd"}" data-id="${esc(p.id)}" title="${esc(p.name)}">
@@ -107,11 +126,97 @@ function catalog({allCatalog,activeServices,wh,cartByPid,stockUnits,point,sh,st}
   const chunks=[];
   for(let start=0;start<visible;start+=batchSize)chunks.push(chunk(start));
   feed={rows,count,chunk};
+  if(handheld)return `<div id="plist" class="t-results ${kind==='grid'?'mp-grid':'mp-list'}">${chunks.join('')||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
   return `<div class="t-context">${App.can("shift")&&!App.restoredPos?`<button type="button" class="t-shift" data-act="tShift" aria-haspopup="dialog" title="${esc(point.name)}"><b>${esc(point.name)}</b><span class="${sh?"t-open":""}">${sh?"Смена открыта":"Открыть смену"}</span></button>`:`<div>${esc(point.name)}${sh?'<span class="t-open">Смена открыта</span>':st.requireShift?'<span>Смена закрыта</span>':''}</div>`}
       <select id="tMode" aria-label="Вид каталога">${Object.entries(modes).map(([k,l])=>`<option value="${k}" ${mode===k?"selected":""}>${l}</option>`).join("")}</select>${customButton()}</div>
     ${folder?`<div class="t-path">${ib("tUp","back","Назад к категориям")}<strong>${esc(folder)}</strong></div>`:""}
     <div id="plist" class="t-results ${mode==="grid"?"t-grid":""}">${chunks.join("")||'<p class="t-empty">Здесь пока нет товаров</p>'}</div>`;
 }
+const starKey=(p,service)=>(service?'s:':'p:')+p.id;
+function mobileProduct(p,service,left,price,variable){
+  const key=starKey(p,service),star=stars.has(key),category=service?'Услуги':App.catName(p);
+  let color=0;for(const ch of category)color=(color*31+ch.charCodeAt(0))%7;
+  const details=[p.memory,p.color].filter(x=>x&&!String(p.name).toLowerCase().includes(String(x).toLowerCase())).join(' · ');
+  return `<button class="mp-product mp-c${color}" data-star="${esc(key)}" data-act="${service?'posQuickService':'posAdd'}" data-id="${esc(p.id)}" aria-label="${esc([p.name,details,amount(price),service?'Услуга':left+' шт.',star?'В избранном':''].filter(Boolean).join(', '))}">
+    ${star?`<span class="mp-star">${icon('star')}</span>`:''}
+    <span class="mp-name">${esc(p.name)}${details?`<small>${esc(details)}</small>`:''}</span>
+    <span class="mp-stock">${service?'Услуга':icon('box')+left}</span><b>${variable?'от ':''}${amount(price)}</b></button>`;
+}
+function bindStars(list){
+  let press,held=false;
+  // After the tiles reorder, a synthetic tap could land on another product.
+  list.addEventListener('touchend',e=>{if(held&&e.cancelable)e.preventDefault()},{passive:false});
+  const cancel=()=>{press=null};
+  list.onpointerdown=e=>{
+    const item=e.target.closest('[data-star]');
+    if(item&&e.isPrimary&&e.button===0)press={item,x:e.clientX,y:e.clientY,at:e.timeStamp};
+  };
+  list.onpointermove=e=>{if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)cancel()};
+  list.onpointercancel=cancel;
+  list.oncontextmenu=e=>{if(e.target.closest('[data-star]'))e.preventDefault()};
+  list.onpointerup=e=>{
+    const start=press;cancel();
+    if(!start||e.timeStamp-start.at<480||!start.item.contains(e.target))return;
+    held=true;
+    const id=start.item.dataset.star;
+    if(stars.has(id))stars.delete(id);else stars.add(id);
+    write('stars',[...stars]);refresh();
+    App.toast(stars.has(id)?'Добавлено в избранное':'Удалено из избранного');
+  };
+}
+function mobileSale(c,screen){
+  const {nPos,t,wh,sh,st,issues}=c,closed=!sh&&st.requireShift;
+  const tabs=[['catalog','list','Каталог'],['scan','barcode','Сканер'],['search','search','Поиск']];
+  const cart=screen==='cart',inList=tab==='catalog';
+  const total=`Итого: ${amount(t.total)}`;
+  return `<div class="till mp" data-screen="${screen}">
+    <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
+      <header class="mp-bar">${ib('tMenu','menu','Меню кассы')}<strong>Продажа</strong>
+        <button id="pos-step-cart" data-act="posStep" data-id="cart" aria-label="Чек, товаров: ${nPos}">${icon('basket')}${nPos?`<b>${nPos}</b>`:''}</button></header>
+      <button class="mp-total${nPos?' ready':''}" data-act="posStep" data-id="cart">${total}</button>
+      ${!wh?row('posWhDlg','Выбрать склад кассы','',App.can('settings')?'':'disabled'):closed?row('tShift',App.can('shift')?'Открыть смену':'Смена закрыта','',App.can('shift')?'':'disabled'):''}
+      <nav class="mp-tabs" aria-label="Добавить в чек">${tabs.map(([id,k,label])=>ib('mpTab',k,label,id,`aria-pressed="${tab===id}"`)).join('')}${ib('tCustom','plus','Добавить вне каталога')}</nav>
+      <div class="mp-find" ${inList?'hidden':''}>${App.posSearchField(false,tab==='scan'?'Штрихкод или IMEI':'Наименование, код, артикул или штрихкод')}
+        ${tab==='scan'?`<button class="mp-camera" data-act="camScan" data-id="posQ">${icon('camera')}Сканировать камерой</button>`:wh&&App.can('sale')?ib('tMatch','tune','Подбор по характеристикам'):''}</div>
+      ${inList&&!cart?(group?row('mpFolder',icon('back')+esc(group),group.split(' / ').slice(0,-1).join(' / ')):'')+catalog(c,layout,group):''}
+      ${App.restoredPos?`<footer class="t-status">${App.posCache?.status()||''}</footer>`:''}
+    </section>
+    <section id="pos-panel-cart" tabindex="-1" aria-label="Чек">
+      <header class="mp-bar">${ib('posStep','back','Назад в каталог','catalog')}<strong>Чек</strong>
+        ${ib('mpComment','comment','Комментарий')}${ib('posAskClear','trash','Очистить чек','',nPos?'':'disabled')}</header>
+      ${c.parkNotice?`<p class="hint warn" role="status">${esc(c.parkNotice)}</p>`:''}
+      <div class="clist">${P.cart.map((i,k)=>`<button class="mp-line" data-act="tEdit" data-id="${k}"><span>${esc(i.name)}
+        <small>${i.serial?esc(i.serial)+' · ':''}${i.qty} × ${amount(i.price)}${i.disc?' − '+amount(i.disc):''}</small>
+        ${issues.has(k)?`<small class="badc">${esc(issues.get(k))}</small>`:''}</span><b>${amount((cents(i.price)*i.qty-cents(i.disc))/100)}</b></button>`).join('')||'<p class="t-empty">Чек пуст</p>'}
+        ${P.comment?`<button class="mp-note" data-act="mpComment">${icon('comment')}${esc(P.comment)}</button>`:''}
+        ${c.parkedCount?row('tHeld','Отложенные чеки · '+c.parkedCount):''}
+        ${P.tiAmt||P.tiDev||P.tiImei?row('tSection','Trade-in · '+amount(P.tiAmt),'trade'):''}
+      </div>
+      <div id="pos-panel-pay" tabindex="-1">
+        ${section?`<div class="mp-options"><button class="btn" data-act="tSection">Готово</button>${section==='customer'?c.clientPanel:c.trade}</div>`:''}
+        <div class="mp-tools">${ib('tPark','hold','Отложить чек','',nPos?'':'disabled')}<button data-act="tDiscount" ${nPos?'':'disabled'}>${icon('discount')}${t.disc?amount(t.disc):'Скидка'}</button><button data-act="tSection" data-id="customer">${icon('person')}<span>${esc(P.name||P.phone||'Покупатель')}</span></button></div>
+        ${!wh?'<p class="hint bad" role="status">Для точки нужен действующий склад кассы.</p>':''}
+        ${closed?`<p class="hint" role="status">${App.can('shift')?'Оплата после открытия смены':'Попросите ответственного открыть смену.'}</p>`:''}
+        <button class="mp-total ready" id="tPay" data-act="${closed?'tShift':'tPay'}" ${(closed?!App.can('shift'):!wh||!nPos)?'disabled':''}>
+          ${closed?(App.can('shift')?'Открыть смену':'Смена закрыта'):!wh?'Нет склада':issues.size?'Проверить чек':'К оплате:'} <b id="posTotal">${amount(t.total)}</b></button>
+      </div>
+    </section></div>`;
+}
+ACT.mpTab=id=>{
+  tab=id;App.ui.posSearch='';App.ui.posStep='catalog';App.render();
+  if(id==='search')$('#posQ').focus();
+  if(id==='scan')ACT.camScan('posQ');
+};
+ACT.mpFolder=id=>{group=id;refresh()};
+ACT.mpMode=id=>{layout=id;write('phoneMode',id);group='';tab='catalog';App.closeModal();refresh()};
+ACT.mpSettings=()=>App.openModal(App.head('Показывать товары')+`<nav class="t-menu">${Object.entries(modes).map(([id,name])=>row('mpMode',name+(id===layout?icon('check'):''),id)).join('')}</nav>`);
+ACT.mpCRM=()=>{App.closeModal();$('#main').classList.remove('t-expanded');App.menuSet(true)};
+ACT.mpComment=()=>{
+  const cart=P.cart;
+  App.openModal(App.head('Комментарий')+`<form id="mpComment"><textarea id="mpText" aria-label="Комментарий" placeholder="Введите комментарий" maxlength="500">${esc(P.comment||'')}</textarea>
+    <small>Для текущего и отложенного чека. Не печатается.</small><button class="btn pri" type="submit">Сохранить</button></form>`);
+  $('#mpComment').onsubmit=e=>{e.preventDefault();if(cart===P.cart)P.comment=App.val('mpText');App.closeModal();App.render()};
+};
 function quickMethods(c){
   if(!c.nPos||!c.t.totalCents||!c.wh||c.issues.size||(!c.sh&&c.st.requireShift)||!App.can("sale"))return "";
   return `${c.sh?'<button type="button" class="t-quick" data-act="tQuick" data-id="exact" title="Наличные без сдачи">Без сдачи</button>':""}
@@ -145,9 +250,10 @@ function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice,issue
     </div></section>`;
 }
 function actions(){
+  if(mobile())return '';
   const expanded=$("#main").classList.contains("t-expanded");
   return `<button class="btn" data-act="tMenu">Операции</button>
-    <button class="btn t-expand" data-act="tExpand" aria-pressed="${expanded}" aria-label="${expanded?"Вернуть меню CRM":"На весь экран"}" title="${expanded?"Вернуть меню CRM":"На весь экран"}">${icon(expanded?"shrink":"expand")}</button>`;
+    <button class="btn t-expand" data-act="tExpand" aria-pressed="${expanded}" aria-label="${expanded?"Вернуть меню кассы":"На весь экран"}" title="${expanded?"Вернуть меню кассы":"На весь экран"}">${icon(expanded?"shrink":"expand")}</button>`;
 }
 ACT.tExpand=()=>{
   $("#main").classList.toggle("t-expanded");
@@ -158,8 +264,9 @@ function render(c){
   initCatalog();
   context=c;
   const {wh,point,nPos,t,history}=c;
-  if(previous!==point.id){previous=point.id;folder=section="";resetFeed()}
+  if(previous!==point.id){previous=point.id;group=folder=section="";resetFeed()}
   const screen=App.ui.posStep==="cart"||App.ui.posStep==="pay"?"cart":"catalog";
+  if(mobile())return mobileSale(c,screen);
   const search=App.posSearchField(false,"Товар, услуга, IMEI");
   return `<div class="till" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
@@ -174,8 +281,12 @@ function render(c){
     </div>`;
 }
 function after(){
+  const lines=$(".till .clist");
+  lines.scrollTop=App.ui.tLineScroll||0;
+  lines.onscroll=()=>{if(lines.isConnected)App.ui.tLineScroll=lines.scrollTop};
   const list=$("#plist");if(!list)return;
-  $("#tMode").onchange=e=>{ACT.tMode(e.target.value);$("#tMode")?.focus({preventScroll:true})};
+  if(mobile())bindStars(list);
+  if($("#tMode"))$("#tMode").onchange=e=>{ACT.tMode(e.target.value);$("#tMode")?.focus({preventScroll:true})};
   const {rows,count,chunk}=feed;
   const extend=()=>{
     if(!list.isConnected||!list.clientHeight||!count)return;
@@ -211,11 +322,8 @@ function after(){
   list.scrollTop=scroll;
   list.onscroll=extend;
   if(visible<count||spacers.size)requestAnimationFrame(extend);
-  const lines=$(".till .clist");
-  lines.scrollTop=App.ui.tLineScroll||0;
-  lines.onscroll=()=>{if(lines.isConnected)App.ui.tLineScroll=lines.scrollTop};
 }
-function reset(){section="";App.ui.tLineScroll=0}
+function reset(){section="";App.ui.tLineScroll=0;tab='catalog';P.comment=''}
 function refresh(){resetFeed();App.render()}
 ACT.tMode=k=>{
   if(!Object.hasOwn(modes,k))return;
@@ -439,6 +547,7 @@ ACT.tQuick=id=>{
 ACT.tShift=()=>{
   if(App.restoredPos)return App.toast("Для операций со сменой нужна связь");
   if(!App.can("shift"))return App.toast("Нет права управлять сменой");
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   if(!App.canOperatePos())return;
   const sh=App.openShift();
   if(!sh)return ACT.openShiftDlg();
@@ -467,23 +576,22 @@ ACT.tShift=()=>{
 };
 ACT.tMenu=()=>{
   const online=!App.restoredPos;
+  const held=App.posParkedCount?.()??context?.parkedCount??0;
   const today=online&&App.posSalesReady?.()&&App.posToday(App.point()?.id);
   const option=(act,label,key,id="")=>row(act,`<span class="t-option-icon">${App.ico(key)}</span><span>${label}</span>`,id);
   App.openModal(App.head("Операции кассы")+`<nav class="t-menu">
     <div class="t-location"><span>Точка продаж</span><strong>${esc(App.point()?.name||"Не выбрана")}</strong>
       <span>Склад</span><strong>${esc(App.whName(App.posWarehouse())||"Не выбран")}</strong>
       ${today?`<span>Выручка сегодня</span><b>${sum(today.total)}</b>`:""}</div>
-    <h3>Смена и чеки</h3>
+    ${online?'<h3>Смена и чеки</h3>':''}
     ${online&&App.can("shift")?option("tShift",App.openShift()?"Смена":"Открыть смену","clock"):""}
     ${online?option("posSalesDlg","История и возвраты","receipt"):""}
-    ${option("tHeld","Отложенные чеки · "+((context&&context.parkedCount)??(App.posParkedCount?App.posParkedCount():0)),"cart")}
-    ${online&&App.posWarehouse()&&App.can("receive")&&ACT.quickReceive&&App.valueError&&App.scan?option("quickReceive","Приёмка","inbound"):""}
-    ${online&&App.can("stock")&&ACT.newProduct&&!App.localPos?.offline()?option("newProduct","Новый товар на складе","plus"):""}
+    ${held?option("tHeld","Отложенные чеки · "+held,"cart"):''}
     ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}
-    ${online&&App.can("repair")&&ACT.newRepair?option("newRepair","Принять ремонт","pencil"):""}
     ${online&&App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
     ${online&&ACT.shipments&&App.posWarehouse()&&App.can('sale')?option('shipments','Между магазинами','swap'):''}
     <h3>Управление кассой</h3>
+    ${mobile()?option('mpSettings','Показывать товары · '+modes[layout],'menu')+(online?option('mpCRM','Разделы и рабочие места','next'):''):''}
     ${option("tSync","Синхронизация","swap")}
     ${online&&App.can("settings")?option("posWhDlg","Склад кассы","bank"):""}
     ${online&&ACT.helpGo?option("tHelp","Как работать","menu"):""}

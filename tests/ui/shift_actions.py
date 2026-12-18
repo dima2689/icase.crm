@@ -33,23 +33,31 @@ def check(browser, width, height, role, ws, route, errors):
     def click(sel):
         if width<500:p.tap(sel)
         else:p.click(sel)
+    def open_menu():
+        if p.locator('.till.mp').count():
+            click('.mp [data-act=tMenu]')
+            click('[data-act=mpCRM]')
+        else:click('.top .menu-btn')
     def rail():
-        click('.top .menu-btn')
+        open_menu()
         p.wait_for_selector('#rail.open')
         assert p.locator('#who .shift').bounding_box()['height']>=44
         shot('menu' if not p.evaluate('App.openShift()') else 'open')
         click('#who .shift small')
         p.wait_for_selector('#railDim',state='hidden')
-        assert p.evaluate('[App.ws,App.ui.view]')==[ws,route]
-    if ws=='crm':
-        click('.dash-hero [data-act=tShift]')
-        p.wait_for_selector('#shCash')
-        click('.shift-acts [data-act=close]')
+        assert p.evaluate('[App.ws,App.ui.view]')==['pos','pos']
+    if ws!='pos':
+        assert not p.locator('[data-act=tShift], [data-act=closeShift], #who .shift').count()
+        if ws=='crm':click('.dash-hero a[href="#pos"]')
+        else:
+            if width < 761:open_menu()
+            else:p.mouse.move(4,80)
+            click('#who [data-act=wsGo][data-id=pos]')
+        p.wait_for_selector('.till')
     if ws=='pos':
-        click('.t-product[data-id=product]')
+        click('#plist [data-id=product]')
         p.wait_for_function('App.pos.cart.length===1')
-        for selector in ['.t-shift','#pos-rail-actions [data-act=tShift]','.t-menu [data-act=tShift]']:
-            if selector.startswith('#'):click('.menu-btn')
+        for selector in ['#pos-panel-catalog [data-act=tShift]','.t-menu [data-act=tShift]']:
             if selector.startswith('.t-menu'):click('[data-act=tMenu]')
             click(selector)
             p.wait_for_selector('#shCash')
@@ -58,7 +66,7 @@ def check(browser, width, height, role, ws, route, errors):
         click('#tPay')
         p.wait_for_selector('#shCash')
         click('.shift-acts [data-act=close]')
-        if width<961:click('#tBack')
+        if width<961:click('#pos-panel-cart [data-act=posStep]')
     rail()
     p.wait_for_selector('#shCash')
     visible_field(p,'#shCash')

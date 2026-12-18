@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/workspace.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
@@ -42,7 +42,8 @@ App.S.units.push(
 App.S.services.push({id:"blank-quick",name:"  ",price:500},{id:"named-quick",name:"Перенос данных",price:1500});
 App.pos.cart.push({line:"keep",name:"Тестовый товар",kind:"service",qty:1,price:200,disc:0});
 App.ui.view = "pos";
-document.documentElement.dataset.ws = "pos";
+App.pickWs('pos');
+App.reload=async()=>{};
 App.testHasSnapshot = false;
 App.api = {rpc:async (name,{p_query:q})=>{
   if(name==="market_collect_status")return {sources:[{name:"iPhoriya",status:"ok",checkedAt:now,count:1}]};
@@ -129,7 +130,11 @@ def main():
             }""")
             assert ram == ["12 ГБ ОЗУ",39000,"galaxy z trifold",None], ram
             draft = page.locator("#posTotal")
-            page.select_option('#tMode','all')
+            expected_total = '200,00' if width <= 760 else re.compile(r'200\s*₽')
+            if width <= 760:
+                page.evaluate("App.ACT.mpMode('all')")
+            else:
+                page.select_option('#tMode','all')
             quick = page.locator("#plist")
             expect(quick.get_by_role("button", name=re.compile("Перенос данных"))).to_have_count(1)
             expect(quick.locator('[data-id="blank-quick"]')).to_have_count(0)
@@ -172,11 +177,10 @@ def main():
             page.evaluate("delete App.posCatalogueReady")
             quote.press("Escape")
             expect(page.get_by_role("dialog")).to_be_hidden()
-            expect(draft).to_have_text(re.compile(r"200\s*₽"))
+            expect(draft).to_have_text(expected_total)
             expect(page.locator("#top-acts").get_by_role("button", name="Цены конкурентов")).to_have_count(0)
-            if width <= 760:
-                page.locator(".menu-btn").click()
-            page.get_by_role("link", name="Цены конкурентов", exact=True).click()
+            assert not page.locator('#navlist a[href="#market"]').count()
+            page.evaluate("App.changeWorkspace('crm','market')")
             expect(page.get_by_role("heading", name="Цены конкурентов")).to_be_visible()
             expect(page.get_by_role("dialog")).to_be_hidden()
             status = page.locator("#marketPriceStatus")
@@ -201,13 +205,11 @@ def main():
             expect(page.locator(".market-offers .pill.warn").first).to_be_visible()
             expect(page.locator(".market-ours")).to_contain_text(re.compile(r"10\s000.*дороже"))
             assert page.locator("#main").evaluate("e => e.scrollWidth <= e.clientWidth+1")
-            if width <= 760:
-                page.locator(".menu-btn").click()
-            page.get_by_role("link", name="Касса", exact=True).click()
-            expect(draft).to_have_text(re.compile(r"200\s*₽"))
+            page.evaluate("App.changeWorkspace('pos','pos')")
+            expect(draft).to_have_text(expected_total)
             if width == 1440:
                 page.evaluate("App.me.role='manager'; App.render()")
-                page.get_by_role("link", name="Цены конкурентов", exact=True).click()
+                page.evaluate("App.changeWorkspace('crm','market')")
                 if not page.locator("#marketRefresh").is_visible():
                     page.get_by_text("Источники цен", exact=True).click()
                 page.get_by_role("button", name="Обновить цены").click()

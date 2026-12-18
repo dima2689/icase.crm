@@ -18,7 +18,7 @@ CHECK = """label=>{
   const report=(e,problem)=>issues.push([label,e.id||e.dataset.act||e.className,problem]);
   const view=document.querySelector('#view');
   const title=document.querySelector('#main .top h1');
-  if(parseFloat(getComputedStyle(title).fontSize)>16)report(title,'title size');
+  if(parseFloat(getComputedStyle(title).fontSize)>(!mobile&&view.querySelector('.od-list')?21:16))report(title,'title size');
   const header=title.closest('.top');
   if(header.scrollWidth>header.clientWidth+2)report(header,'header overflow');
   for(const el of header.querySelectorAll('#title,.btn,#rdBell,#gsearch')){
@@ -86,12 +86,13 @@ def repair(page, width):
     assert page.locator('.rd-record').first.evaluate('e=>parseFloat(getComputedStyle(e).paddingTop)<=9')
     assert page.locator('.rd-record').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     if width<=760:
-        assert page.locator('.rep-kpi').bounding_box()['height']<320
+        assert page.locator('.od-bar').bounding_box()['height']<160
     page.evaluate("App.ACT.repView('board')")
     page.wait_for_selector('.rboard')
     page.evaluate("App.ACT.repView('home')")
     assert '1заказ' == ''.join(page.locator('.rd-ring').inner_text().split())
     page.evaluate("App.ACT.newRepair()")
+    page.locator('.od-quick summary').first.click()
     for group in ['#modal .rin','#modal .rsec .form']:
         assert page.locator(group).first.evaluate('e=>parseFloat(getComputedStyle(e).rowGap)<=11'),group
     for sel in ['#rImei','#rDevice','#rProblem','[data-act=repQk]']:
@@ -141,7 +142,7 @@ if __name__=='__main__':
                 p=setup(b,width,'owner',errors,'/?ws='+ws+'&openShift#'+route)
                 count,tabs,issues=inspect(p)
                 print(width,ws,count,tabs,len(issues),issues[:5],flush=True)
-                assert count>=(19 if ws=='crm' else 6)
+                assert count==(18 if ws=='crm' else 6)
                 if ws=='crm':
                     assert tabs>=45
                     for action,arg,selectors in [
@@ -152,9 +153,10 @@ if __name__=='__main__':
                         for selector in selectors:
                             assert p.locator(selector).evaluate(TEXT),selector
                     p.evaluate("App.closeModal()")
-                    # Checkout is also reachable without leaving the CRM workspace.
+                    # Old checkout links must leave the CRM workspace.
                     p.evaluate("history.replaceState(null,'','#pos');App.route()")
-                    p.wait_for_selector('#view[data-view=pos] #posQ')
+                    p.wait_for_selector('#view[data-view=pos] #posQ:visible, #view[data-view=pos] .mp-bar:visible')
+                    assert p.evaluate('App.ws')=='pos'
                     p.evaluate('App.ACT.closeShift()')
                     p.wait_for_selector('#modal #csCash')
                     assert not p.locator('#modal').evaluate("el=>getComputedStyle(el).getPropertyValue('--dialog-gap')")

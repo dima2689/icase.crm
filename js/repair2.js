@@ -2,7 +2,7 @@
    заявки на запчасти, мастера и сроки, согласование клиентом по ссылке, устройства клиента */
 "use strict";
 (function(){
-const {S,$,esc,num,money,ACT,VIEWS}=App;
+const {S,$,esc,num,money,ACT}=App;
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message||String(e))}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 
 /* ---------- модель устройства из текста ---------- */
@@ -181,25 +181,12 @@ ACT.repLink=id=>{const r=App.byId("repairs",id),url=App.repApproveLink(r),c=App.
     <p class="muted">Страница согласования — готовый файл для сайта на Next.js: integrations/nextjs/app/repair/approve/page.tsx.</p>`)};
 ACT.rlCopy=()=>ACT.copyTxt?ACT.copyTxt(App.val("rlT")):navigator.clipboard.writeText(App.val("rlT"));
 
-/* ---------- список: мои ремонты, нагрузка мастеров ---------- */
 App.plural=App.plural||((n,a,b,c)=>{n=Math.abs(n)%100;const k=n%10;return n>10&&n<20?c:k===1?a:k>=2&&k<=4?b:c});
-const masters=()=>S.staff.filter(s=>s.active!==false&&["master","owner","manager"].includes(s.role));
-App.repWorkload=()=>{if(!["owner","manager"].includes(App.me.role))return "";const ms=masters().filter(m=>m.id!==App.me.id||App.me.role==="master");if(!ms.length)return "";
-  const act=S.repairs.filter(r=>App.ACTIVE.includes(r.status));const un=act.filter(r=>!r.masterId).length;
-  return `<div class="workload">${ms.map(m=>{const mine=act.filter(r=>r.masterId===m.id),late=mine.filter(App.isLate).length,ready=mine.filter(r=>r.status==="ready").length,inw=mine.length-ready;
-    return `<button type="button" class="wl ${App.ui.repMaster===m.id?"on":""}" data-act="repMasterPick" data-id="${esc(m.id)}"><b class="wl-f">${esc(m.fullName)}</b><b class="wl-s">${esc((m.fullName||"").split(/\s+/).slice(0,2).map((w,i)=>i?w[0]+".":w).join(" "))}</b><span>${inw} в работе${ready?" · "+ready+" готово":""}</span>${late?`<em>${late} просрочено</em>`:""}<i class="wl-n num" title="в работе">${inw+ready}</i>${late?`<i class="wl-late num" title="просрочено">${late}</i>`:""}</button>`}).join("")}
-    ${un?`<button type="button" class="wl warn ${App.ui.repMaster==="__none"?"on":""}" data-act="repMasterPick" data-id="__none"><b>Без мастера</b><span>${un} ${App.plural?App.plural(un,"ремонт","ремонта","ремонтов"):"шт."}</span><i class="wl-n num">${un}</i></button>`:""}</div>`};
-ACT.repMasterPick=id=>{App.ui.repMaster=App.ui.repMaster===id?"":id;App.render()};
-const rv=VIEWS.repairs;if(rv){const r0=rv.render.bind(rv);rv.render=function(){
-  const mine=App.can("repairWork");const n=S.repairs.filter(r=>r.masterId===App.me.id&&App.ACTIVE.includes(r.status)).length;const free=S.repairs.filter(r=>!r.masterId&&App.ACTIVE.includes(r.status)&&(!App.point()||r.pointId===App.point().id)).length;
-  const bar=mine||App.repWorkload()?`<div class="repbar">${mine?`<button type="button" class="wl ${App.ui.repMaster===App.me.id||App.ui.repMaster==="__minefree"?"on":""}" data-act="repMine"><b class="wl-f">Мои ремонты</b><b class="wl-s">Мои</b><span>${n?n+" в работе":"нет активных"}${free?" · "+free+" без мастера":""}</span><i class="wl-n num">${n+free}</i></button>`:""}${App.repWorkload()}</div>`:"";
-  return bar+r0()}}
-ACT.repMine=()=>{const on=App.ui.repMaster===App.me.id||App.ui.repMaster==="__minefree";App.ui.repMaster=on?"":"__minefree";App.render()};
 
 /* ---------- устройства клиента ---------- */
 App.clientDevices=cid=>{const out=new Map(),add=(key,o)=>{const k=key||o.name;if(!k)return;const x=out.get(k);if(!x||String(o.at)>String(x.at))out.set(k,Object.assign({},x||{},o,{events:((x&&x.events)||0)+1}))};
   S.sales.filter(s=>s.customerId===cid).forEach(s=>(s.items||[]).forEach(i=>{if(!i.unitId&&!i.serial)return;const u=i.unitId?App.byId("units",i.unitId):null;add(u?App.unitCode(u):i.serial,{name:i.name,code:u?App.unitCode(u):i.serial,at:s.createdAt,unitId:u?u.id:"",src:"Куплен "+App.dt(s.createdAt)})}));
-  S.repairs.filter(r=>r.customerId===cid).forEach(r=>add(r.imei||r.device,{name:r.device,code:r.imei||"",at:r.createdAt,repairId:r.id,src:"Ремонт "+r.num}));
+  S.repairs.filter(r=>App.canViewRepair(r)&&r.customerId===cid).forEach(r=>add(r.imei||r.device,{name:r.device,code:r.imei||"",at:r.createdAt,repairId:r.id,src:"Ремонт "+r.num}));
   (S.deals||[]).filter(d=>d.customerId===cid).forEach(d=>add(d.imei||d.device,{name:d.device,code:d.imei||"",at:d.createdAt,src:(d.kind==="commission"?"Комиссия ":"Выкуп ")+d.num}));
   return [...out.values()].sort((a,b)=>String(b.at).localeCompare(String(a.at)))};
 const ce=App.clientExtra;App.clientExtra=function(id){const ds=App.clientDevices(id);

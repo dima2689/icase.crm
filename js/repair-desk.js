@@ -4,7 +4,7 @@
 const {S,ACT,ui,$,esc,money,ico,kopeks}=App;
 const view=App.VIEWS.repairs,register=view.render.bind(view);
 const service=()=>App.ws==="service"&&App.can("repair")&&!App.restoredPos;
-const orders=()=>S.repairs.filter(r=>App.can("allPoints")||!!App.point()?.id&&r.pointId===App.point().id);
+const orders=()=>S.repairs.filter(App.canViewRepair);
 const active=r=>App.ACTIVE.includes(r.status);
 const master=r=>r.masterId?App.nameOf(r.masterId):r.master||"Не назначен";
 const colors={new:"#437cf7",diag:"#4ab8ec",approve:"#f4b14b",work:"#6854d8",parts:"#ed8c60",ready:"#22ae86",done:"#33a185",cancel:"#99a3b5"};
@@ -41,17 +41,153 @@ function row(r,amount=App.repairTotal(r)){
     <span><strong>${esc(r.device)}</strong><small>${esc(r.num)} · ${esc(c.name||"Без имени")}</small></span>
     <span class="rd-end">${status(r)}<small>${money(amount)}</small></span>${arrow}`,"rd-row");
 }
-App.repairDeskRows=list=>`<div class="rd-register">
-  <div class="rd-labels"><span>Заказ</span><span>Клиент</span><span>Устройство</span><span>Статус</span><span>Срок</span><span>Мастер</span><span>Стоимость</span></div>
-  ${list.map(r=>{
-    const c=App.cust(r.customerId)||{};
-    return button("openRepair",r.id,`<span><b>${esc(r.num)}</b><small>${App.dt(r.createdAt)}</small></span>
-      <span>${esc(c.name||"—")}<small>${esc(App.fmtPhone(c.phone)||c.phone||"")}</small></span>
-      <span class="rd-line">${badge(r)}<span>${esc(r.device)}<small>${esc(r.problem)}</small></span></span>
-      <span>${status(r)}<small>${r.warrantyOf?"Гарантия":"Платный"}</small></span>
-      <span class="${App.isLate(r)?"badc":""}">${r.dueDate?App.dt(r.dueDate):"—"}${App.isLate(r)?"<small>Просрочен</small>":""}</span>
-      <span>${esc(master(r))}</span><b>${money(App.repairTotal(r))}</b>`,"rd-record")
-  }).join("")}</div>`;
+Object.assign(App.ICO,{
+  odFilter:'<path d="M3 4h18l-7 9v6l-4 2v-8z"/>',
+  odGear:'<path d="m10 2-.6 2.6-2 .9-2.6-.9-2 3.6 2 1.8v4l-2 1.8 2 3.6 2.6-.9 2 .9.6 2.6h4l.6-2.6 2-.9 2.6.9 2-3.6-2-1.8v-4l2-1.8-2-3.6-2.6.9-2-.9L14 2Z"/><circle cx="12" cy="12" r="3.6"/>',
+  odTime:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  odUser:'<circle cx="12" cy="7" r="4"/><path d="M4 20v-2c0-6 16-6 16 0v2Z"/>',
+  odFire:'<path d="M10 3c1 5-5 7-5 12a7 7 0 0 0 14 0c0-3-1-5-3-7l-1 4c0-5-2-8-5-9Z"/>',
+  odExport:'<path d="M12 16V3m-5 8 5 5 5-5M4 16v5h16v-5"/>',
+  odChart:'<path d="M10 3a9 9 0 1 0 11 11H10Z M14 2v8h8a9 9 0 0 0-8-8Z"/>',
+  odBoard:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>'
+});
+App.orderNav=list=>{
+  if(ui.rdMode!=='list')return;
+  const link=list.querySelector('[href="#repairs"]');if(!link)return;
+  link.querySelector('span').textContent="Заказы";
+  const nav=(id,icon,label)=>button('repView',id,ico(icon)+`<span>${label}</span>`,"nav");
+  link.insertAdjacentHTML('beforebegin',nav('home','odChart','Главная'));
+  link.insertAdjacentHTML('afterend',nav('board','odBoard','Доска'));
+};
+const oldActions=view.actions;
+view.actions=()=>service()&&ui.rdMode==='list'?`<div class="od-actions">${button('rdSearch','',ico('rdFind')+'<span>Поиск по базе</span>')}${App.can('reports')?button('odExport','',ico('odExport')+' Экспорт'):''}</div>`:oldActions();
+const stage={new:'Новый',diag:'Диагностика',approve:'Согласование',work:'На ремонте',parts:'Ждёт запчасть',ready:'Готов',done:'Выдан',cancel:'Отказ'};
+App.orderStage=k=>`<span class="od-stage od-${esc(k)}">${esc(stage[k]||k)}</span>`;
+const columns={num:['Заказ',74],mark:['Метки',34],status:['Статус',104],due:['Крайний срок',94],by:['Менеджер',124],type:['Тип заказа',86],kind:['Тип устройства',102],device:['Устройство',116],problem:['Неисправность',132],client:['Контрагент',147],total:['Сумма',86],master:['Мастер',124],source:['Источник рекламы',122],point:['Локация',115]};
+const defaults=Object.keys(columns).slice(0,11);
+const prefs=()=>`icase_order_columns:${App.me.id}`;
+function visibleCols(){
+  try{const saved=JSON.parse(localStorage.getItem(prefs()));if(Array.isArray(saved)&&saved.includes('num'))return Object.keys(columns).filter(k=>saved.includes(k))}catch{}
+  return defaults;
+}
+const extra=r=>r.checklist?.order||{};
+const type=r=>r.warrantyOf?'Гарантийный':'Платный';
+function record(r){
+  const c=App.cust(r.customerId)||{},d=extra(r),kind=device(r.device)[1];
+  return {r,num:r.num,mark:d.urgent?'Срочно':App.isLate(r)?'Просрочен':!r.masterId&&active(r)?'Без мастера':'',status:stage[r.status],due:r.dueDate,by:App.nameOf(r.by),type:type(r),
+    kind:d.kind||(/iPhone|Android/.test(kind)?'Телефон':kind),device:r.device,problem:r.problem,client:c.name,phone:App.fmtPhone(c.phone)||c.phone||'',total:App.repairTotal(r),master:master(r),source:r.source,point:App.byId('points',r.pointId)?.name||'',created:r.createdAt};
+}
+const conditions={all:()=>true,active,late:App.isLate,stored:App.isStored,urgent:r=>active(r)&&extra(r).urgent,free:r=>active(r)&&!r.masterId};
+const accepts=(r,k)=>conditions[k]?conditions[k](r):r.status===k;
+const initialFilters={by:'',from:'',to:'',type:'',point:''};
+let filter={...initialFilters},sort='created',dir=-1;
+const compare=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+const localDay=at=>{const d=new Date(at);return isNaN(d)?'':new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
+function selected(base){return base.filter(r=>{
+  if(filter.by&&filter.by!==r.by||filter.point&&filter.point!==r.pointId||filter.type&&filter.type!==type(r))return false;
+  if(!filter.from&&!filter.to)return true;
+  const day=localDay(r.createdAt);return (!filter.from||day>=filter.from)&&(!filter.to||day<=filter.to);
+})}
+const iconButton=(action,icon,label,cls='')=>`<button type="button" class="${cls}" data-act="${action}" aria-label="${label}" title="${label}">${ico(icon)}</button>`;
+function table(list,cols){
+  const grid=cols.map(k=>`minmax(${columns[k][1]}px,${columns[k][1]}fr)`).join(' ');
+  const header=cols.map(k=>button(k==='by'?'odManager':'odSort',k,(k==='mark'?ico('odTime'):columns[k][0])+((sort===k||k==='by'&&sort==='created')?` <i>${dir>0?'↑':'↓'}</i>`:'')+(k==='by'?ico('odFilter'):''),'od-'+k)).join('');
+  const rows=list.map(x=>{
+    const r=x.r,d=extra(r),late=App.isLate(r);
+    const cells={mark:x.mark?`<span aria-label="${x.mark}" title="${x.mark}">${ico(d.urgent?'odFire':late?'odTime':'odUser')}</span>`:'',status:App.orderStage(r.status)+(late?'<small class="od-late">Просрочен</small>':''),
+      due:x.due?App.dt(x.due):'',by:esc(x.by)+`<small>${App.dtt(x.created)}</small>`,kind:esc(x.kind)+`<small>${esc(d.color||'')}</small>`,device:esc(x.device)+`<small>${esc(r.imei)}</small>`,client:esc(x.client)+`<small>${esc(x.phone)}</small>`,total:money(x.total)};
+    return button('openRepair',r.id,cols.map(k=>{const tag=k==='total'?'b':'span';return `<${tag} class="od-${k}" title="${esc(x[k]??'')}">${cells[k]??esc(x[k]||'')}</${tag}>`}).join(''),'rd-record');
+  }).join('');
+  return `<div class="od-table rlist" style="--cols:${grid};--min:${cols.reduce((s,k)=>s+columns[k][1],0)}px"><div class="od-head">${header}${iconButton('odColumns','odGear','Настройка столбцов','od-gear')}</div>${rows||'<div class="empty">Заказов не найдено. Измените поиск или фильтры.</div>'}</div>`;
+}
+App.orderList=base=>{
+  const rows=selected(base),cols=visibleCols(),list=rows.filter(r=>accepts(r,ui.repFilter)).map(record);
+  list.sort((a,b)=>dir*(sort==='total'?kopeks(a.total)-kopeks(b.total):compare.compare(a[sort]||'',b[sort]||'')));
+  const count=k=>rows.filter(r=>accepts(r,k)).length;
+  const tabs=[['all','Все заказы'],['active','В работе'],['ready','Готовые'],['done','Выданные']];
+  const applied=!!(ui.repMaster||Object.values(filter).some(Boolean)||!tabs.some(([k])=>k===ui.repFilter));
+  const stats=[['free','odUser','Без мастера'],['parts','rdTools','Ждут запчасть'],['late','odTime','Просрочены'],['urgent','odFire','Срочные']];
+  const totals=statuses.map(k=>[k,list.filter(x=>x.r.status===k).length]).filter(([,n])=>n);
+  const place=App.byId('points',filter.point)||App.point();
+  const employee=ui.repMaster==='__none'?'Без мастера':ui.repMaster==='__minefree'?'Мои и без мастера':ui.repMaster&&App.nameOf(ui.repMaster);
+  return `<section class="od-list">
+    <header class="od-bar">${button('newRepair','',ico('rdPlus')+' Создать','od-create')}
+      <label class="od-search">${ico('rdFind')}<input id="repQ" type="search" data-filter="repQ" value="${esc(ui.repQ)}" placeholder="Поиск..." aria-label="Поиск по заказам"></label>
+      <div class="od-tabs">${tabs.map(([k,l])=>button('repFilter',k,l+(k==='all'?'':` <b>${count(k)}</b>`),ui.repFilter===k?'selected':'')).join('')}</div>
+      ${button('odFilters','',ico('odFilter')+' Фильтры','od-filters'+(applied?' selected':''))}
+      <div class="od-stats">${stats.map(([k,i,t])=>`<button type="button" data-act="repFilter" data-id="${k}" aria-label="${t}: ${count(k)}" title="${t}" class="${ui.repFilter===k?'selected':''}">${count(k)}${ico(i)}</button>`).join('')}</div>
+    </header>
+    ${applied?`<div class="od-applied">${esc([stage[ui.repFilter]||stats.find(([k])=>k===ui.repFilter)?.[2]||(ui.repFilter==='stored'?'Не забирают':''),filter.point&&place?.name,filter.by&&App.nameOf(filter.by),filter.from&&'от '+App.dt(filter.from),filter.to&&'до '+App.dt(filter.to),filter.type,employee].filter(Boolean).join(' · '))}${button('odReset','','Сбросить ×')}</div>`:''}
+    ${table(list,cols)}
+    <footer>Всего заказов: <b>${list.length}</b><div>${totals.map(([k,n])=>`<span><i class="od-${k}"></i>${stage[k]} <b>${n}</b></span>`).join('')}</div></footer></section>`;
+};
+ACT.odExport=()=>{
+  if(!service()||!App.can('reports')||ui.view!=='repairs')return;
+  const ids=new Set([...document.querySelectorAll('.od-list .rd-record')].map(b=>b.dataset.id));
+  const data=orders().filter(r=>ids.has(r.id)).map(record),cols=visibleCols();
+  App.download('Заказы.csv',App.toCSV([[...cols.map(k=>columns[k][0]),'Создан','Телефон','IMEI'],...data.map(x=>[...cols.map(k=>x[k]),App.dtt(x.created),x.phone,x.r.imei])]));
+};
+ACT.odSort=k=>{dir=k===sort?-dir:1;sort=k;App.render()};
+ACT.odColumns=()=>{
+  const cols=visibleCols();
+  App.openModal(App.head('Настройка столбцов')+`<div class="od-fields">${Object.entries(columns).map(([k,[label]])=>`<label><input type="checkbox" value="${k}" ${cols.includes(k)?'checked':''} ${k==='num'?'disabled':''}>${label}</label>`).join('')}</div><div class="acts">${button('odSaveCols','default','По умолчанию','btn')}${button('odSaveCols','','Применить','btn pri')}</div>`);
+};
+ACT.odSaveCols=k=>{
+  const choice=k?defaults:[...document.querySelectorAll('.od-fields input:checked')].map(i=>i.value);
+  try{localStorage.setItem(prefs(),JSON.stringify(choice))}catch{return App.toast('Не удалось сохранить настройки')}
+  App.closeModal();App.render();
+};
+const people=key=>[...new Set(orders().map(r=>r[key]).filter(Boolean))].map(id=>[id,App.nameOf(id)]);
+function masterOptions(rows,showLoad=false){
+  const options=[["","Все мастера"],["__none","Без мастера"]];
+  if(App.can('repairWork'))options.push(['__minefree','Мои и без мастера']);
+  const load=new Map();
+  for(const r of rows){
+    if(!r.masterId)continue;
+    if(!load.has(r.masterId))load.set(r.masterId,{total:0,late:0});
+    const n=load.get(r.masterId);
+    if(active(r))n.total++;
+    if(App.isLate(r))n.late++;
+  }
+  for(const [id,n] of load){
+    const detail=showLoad?` · ${n.total} в работе${n.late?', просрочено: '+n.late:''}`:'';
+    options.push([id,App.nameOf(id)+detail]);
+  }
+  return options;
+}
+App.boardOrders=selected;
+App.boardFilters=rows=>{
+  const n=Object.values(filter).filter(Boolean).length;
+  return `<div class="board-filters"><input id="repQ" type="search" placeholder="№, IMEI, клиент" value="${esc(ui.repQ)}" data-filter="repQ" aria-label="Поиск ремонта">
+    ${App.me.role==='seller'?'':App.sel('repMaster',masterOptions(rows,true),ui.repMaster,'data-filter-sel="repMaster" aria-label="Мастер"')}
+    ${button('odFilters','',ico('odFilter')+'Фильтры'+(n?' · '+n:''),'btn'+(n?' pri':''))}</div>`;
+};
+ACT.odManager=(_,btn)=>{
+  const p=document.createElement('div');p.className='od-pop';p.popover='auto';
+  const radio=(k,d,label)=>`<label><input type="radio" name="orderSort" value="${k}:${d}" ${sort===k&&dir===d?'checked':''}>${label}</label>`;
+  p.innerHTML=App.sel('odBy',[["","Все менеджеры"],...people('by')],filter.by,'aria-label="Менеджер"')+radio('by',1,'По возрастанию (А-Я)')+radio('by',-1,'По убыванию (Я-А)')+'<b>Дата создания</b>'+radio('created',-1,'Сначала новые')+radio('created',1,'Сначала старые');
+  btn.after(p);p.showPopover();const rect=btn.getBoundingClientRect();
+  p.style.left=Math.max(4,Math.min(rect.right-12,innerWidth-p.offsetWidth-6))+'px';p.style.top=Math.max(4,Math.min(rect.top,innerHeight-p.offsetHeight-6))+'px';
+  p.onchange=e=>{if(e.target.id==='odBy')filter.by=e.target.value;else{const [k,d]=e.target.value.split(':');sort=k;dir=Number(d)}p.hidePopover();App.render()};
+  p.ontoggle=e=>{if(e.newState==='closed')p.remove()};
+};
+ACT.odFilters=()=>{
+  const field=(id,label,options,value)=>App.fld(id,label,App.sel(id,options,value));
+  App.openModal(App.head('Фильтры')+`<div class="form">
+    ${field('odStatus','Статус',[['all','Все заказы'],['active','В работе'],...Object.entries(stage),['late','Просрочены'],['stored','Не забирают'],['urgent','Срочные'],['free','Без мастера']],ui.repFilter)}
+    ${field('odType','Тип заказа',[["","Все"],'Платный','Гарантийный'],filter.type)}
+    ${field('odBy','Менеджер',[["","Все менеджеры"],...people('by')],filter.by)}
+    ${App.me.role==='seller'?'':field('odMaster','Мастер',masterOptions(orders()),ui.repMaster)}
+    ${App.fld('odFrom','Дата создания от',App.inp('odFrom',filter.from,'date'))}${App.fld('odTo','Дата создания до',App.inp('odTo',filter.to,'date'))}
+    ${App.can('allPoints')?field('odPoint','Локация',[["","Все точки"],...App.myPoints().map(p=>[p.id,p.name])],filter.point):''}
+    </div><div class="acts">${button('odReset','','Сбросить','btn')}${button('odApply','','Применить','btn pri')}</div>`);
+};
+ACT.odApply=()=>{
+  const val=id=>document.getElementById(id)?.value||'',from=val('odFrom'),to=val('odTo');
+  filter={from,to,by:val('odBy'),type:val('odType'),point:val('odPoint')};ui.repMaster=val('odMaster');
+  const status=val('odStatus');App.closeModal();ACT.repFilter(status);
+};
+ACT.odReset=()=>{filter={...initialFilters};ui.repMaster='';ui.repFilter=ui.rdMode==='board'?'active':'all';if(!$('#scrim').hidden)App.closeModal();App.render()};
 
 const monthStart=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1)};
 const inMonth=at=>at&&+new Date(at)>=+monthStart()&&+new Date(at)<=Date.now();
@@ -103,8 +239,8 @@ function home(){
   for(const r of rows)counts[r.status]=(counts[r.status]||0)+1;
   const open=group("active",rows).length,totals=metrics(rows),finished=group("completed",rows);
   for(const r of finished)if(r.masterId)staff.set(r.masterId,(staff.get(r.masterId)||0)+1);
-  const shortcuts=[...(App.wsAllowed("pos")?[["wsGo","cart","Касса","pos"]]:[]),
-    ...(App.navAllowed("stock")?[["rdGo","rdTools","Запчасти","stock"]]:[]),...(App.can("reports")&&App.wsAllowed("crm")?[["rdReports","file","Отчёты"]]:[])];
+  const shortcuts=[["rdGo","rdTools","Запчасти","stock"],["rdGo","message","Клиенты","clients"],
+    ...(App.can("reports")&&App.wsAllowed("crm")?[["rdReports","file","Отчёты CRM"]]:[])];
   let offset=0;
   const stops=App.ACTIVE.map(k=>{const start=offset;offset+=(counts[k]||0)*100/(open||1);return colors[k]+" "+start+"% "+offset+"%"}).join(",");
   const groupBtn=(key,label,cls="")=>button("rdGroup",key,label,cls);
@@ -135,7 +271,6 @@ function home(){
       </section>
       ${finance?`<section class="rd-card"><header><h3>Финансы за месяц</h3></header>
         <div class="rd-fin">${[["payments","Приход",totals.received],["refunds","Возвраты",totals.refunded],["net","Итого",totals.received-totals.refunded]].map(([k,l,v])=>groupBtn(k,`<span>${l}</span><b>${concealed?"•••• ₽":money(v/100)}</b>`)).join("")}</div>
-        <div class="rd-trend">${graph(totals.days,"monthly")}</div><small>Поступления за вычетом возвратов · 14 дней</small>
       </section>`:""}
       <section class="rd-card">${title("Последние заказы","rdGroup","recent","Все")}
         ${rows.slice(0,5).map(r=>row(r)).join("")||'<p class="rd-muted">Пока нет заказов</p>'}
@@ -146,25 +281,33 @@ function home(){
     </div></div>`;
 }
 const toolBar=()=>`<div class="rd-toolbar">
-  ${button("rdSearch","",ico("rdFind")+" Заказы, клиенты и запчасти <kbd>Ctrl K</kbd>","rd-search")}
+  ${ui.rdMode==='board'?iconButton('rdSearch','rdFind','Поиск по базе (Ctrl K)','btn rd-global'):button('rdSearch','',ico('rdFind')+' Заказы, клиенты и запчасти <kbd>Ctrl K</kbd>','rd-search')}
   <div class="rd-tabs">${[["home","Главная"],["list","Заказы"],["board","Доска"]].map(([key,label])=>button("repView",key,label,(ui.rdMode||"home")===key?"selected":"")).join("")}</div></div>`;
 view.render=function(){
   if(!service())return "";
-  return toolBar()+(!ui.rdMode||ui.rdMode==="home"?home():register());
+  if(ui.rdMode==='list'){
+    $('#title').innerHTML=`Заказы <button type="button" data-act="odFilters">${esc(App.byId('points',filter.point)?.name||(App.can('allPoints')&&App.myPoints().length>1?'Все точки':App.point()?.name)||'Локация')}</button>`;
+    return register();
+  }
+  return toolBar()+(ui.rdMode==="home"?home():register());
 };
-const prevFilter=ACT.repFilter,prevView=ACT.repView;
 ACT.repFilter=k=>{
-  if(ui.view!=="repairs")ui.repView="list";
-  ui.rdMode=k==="active"&&ui.repView==="board"?"board":"list";
-  prevFilter(k);
+  if(!App.wsAllowed('service'))return;
+  if(ui.view!=='repairs'){
+    filter={...initialFilters};ui.repQ='';ui.repMaster='';
+  }
+  if(k!=='active'||ui.view!=='repairs')ui.rdMode='list';
+  ui.repFilter=k;
+  if(ui.view!=='repairs')return App.changeWorkspace('service','repairs');
+  App.render();
 };
 ACT.repView=k=>{
-  if(service()){
-    if(k==="home"){ui.rdMode=k;App.render();return}
-    if(!ui.rdMode||ui.rdMode==="home"){ui.repQ="";ui.repMaster="";ui.repFilter=k==="board"?"active":"all"}
-    ui.rdMode=k;
-  }
-  prevView(k);
+  if(!service()||!['home','list','board'].includes(k))return;
+  App.menuSet(false);
+  if(ui.rdMode==='home'){ui.repQ='';ui.repMaster='';ui.repFilter='all'}
+  if(k==='board')ui.repFilter='active';
+  ui.rdMode=k;
+  App.render();
 };
 ACT.rdReports=()=>{if(App.can("reports"))App.changeWorkspace("crm","reports")};
 ACT.rdMask=()=>{concealed=!concealed;App.render()};
@@ -261,6 +404,7 @@ document.addEventListener("keydown",e=>{
 
 // Keep the results and any unsaved order fields mounted underneath the top dialog.
 App.clearRepairDesk=()=>{
+  filter={...initialFilters};ui.repMaster='';ui.repQ='';
   App.repairInbox?.reset();
   recent=[];concealed=true;
   for(const d of document.querySelectorAll(".rd-dialog")){d.close();d.remove()}

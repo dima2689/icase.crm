@@ -62,6 +62,7 @@ def inspect(page,role,width):
         barcode:'910000'+i,name:'Кабель питания с длинным названием для зарядки устройства '+i}));
       App.render()
     }""")
+    if page.locator('.till.mp').count():page.click('.mp-tabs [data-id=search]')
     page.wait_for_selector('#posQ')
     page.evaluate('window.beforeSearch=performance.now()')
     page.fill('#posQ','9100001729')

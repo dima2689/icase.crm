@@ -27,7 +27,7 @@ function taxId(s){
 /* проверки: возвращают текст ошибки или "" (пустое значение проверяет только req) */
 const T={
   phone:v=>App.validPhone(v)?"":"Телефон: 10 цифр, например +7 900 123-45-67",
-  email:v=>/^[^.\s@]+(?:\.[^.\s@]+)*@(?:[\p{L}\d](?:[\p{L}\d-]*[\p{L}\d])?\.)+(?:[\p{L}]{2,}|xn--[a-z\d-]+)$/iu.test(v)&&!/[<>(),:;"\\[\]]/.test(v)?"":"Email в виде name@example.ru",
+  email:v=>App.validEmail(v)?"":"Email в виде name@example.ru",
   url:v=>webAddress(v,false),https:v=>webAddress(v,true),
   imei:v=>{const d=v.replace(/\s/g,"");if(!/^\d{15}$/.test(d))return "IMEI — 15 цифр";return App.luhnOk(d)?"":"IMEI с ошибкой: не сходится контрольная цифра"},
   imeiSn:v=>{const d=v.replace(/\s/g,"");if(/^\d+$/.test(d))return T.imei(d);return /^[A-Za-z0-9]{8,14}$/.test(d)?"":"Серийный номер: 8–14 латинских букв и цифр"},
@@ -57,7 +57,9 @@ const finConfig={fcCard:"req money rate",fcSbp:"req money rate",fcTr:"req money 
 
 /* правила форм: кнопка → поле → "req тип" */
 const R=App.FORM_RULES={
-  saveRepair:{rPhone:"req phone",rImei:"imeiSn",rDevice:"req",rProblem:"req",rEst:"money",rDue:"future",rPre:"money",rWar:"int"},
+  saveRepair:{rPhone:"req phone",rEmail:"email",rImei:"imeiSn",rDevice:"req",rProblem:"req",rEst:"money",rPre:"money",rDue:"future",rWar:"int"},
+  odApply:{odFrom:"date",odTo:"date"},
+  stockFilters:{sf_pmin:"money",sf_pmax:"money",sf_batt:"batt"},
   pzSave:{pzPhone:"req phone",pzPrice:"req pos",pzDue:"future",pzDep:"money"},
   taskSave:{tkT:"req",tkD:"future",tkPh:"phone"},
   taskUpdate:{tkT:"req",tkD:"date",tkPh:"phone"},
@@ -190,7 +192,7 @@ App.valueError=(value,spec)=>{
     if(!Object.hasOwn(T,p))throw new Error("Неизвестное правило поля: "+p);
     if(["int","posint","nonzero","money","pos","signed","year"].includes(p)&&!/^[-+]?(?:(?:\d+|\d{1,3}(?:\s\d{3})+)(?:[.,]\d+)?|[.,]\d+)$/.test(v))return "Введите число";
     const error=T[p](v);if(error)return error;
-    if((p==="money"||p==="pos")&&!Number.isSafeInteger(App.amountCents(v)))return "Введите сумму до копейки, например 1 000,50";
+    if(["money","pos","signed"].includes(p)&&!Number.isSafeInteger(App.amountCents(p==="signed"?v.replace(/^[-+]/,""):v)))return "Введите сумму до копейки, например 1 000,50";
   }
   return "";
 };
@@ -212,6 +214,8 @@ function check(el,spec){
   if(el.id==="rPre"&&num(App.val("rEst"))>0&&num(v)>num(App.val("rEst")))return "Предоплата больше стоимости ремонта";
   if(el.id==="uImei2"&&App.val("uImei").replace(/\s/g,"")===v.replace(/\s/g,""))return "Второй IMEI совпадает с первым";
   if(el.id==="dlIssD"&&App.val("dlBirth")>v)return "Дата выдачи раньше даты рождения";
+  if(el.id==="odTo"&&App.val("odFrom")>v)return "Дата окончания раньше начала периода";
+  if(el.id==="sf_pmax"&&App.amountCents(App.val("sf_pmin"))>App.amountCents(v))return "Цена до меньше цены от";
   if(el.id.startsWith("pt_t")&&App.val("pt_f"+el.id.slice(4))>v)return "Окончание раньше начала патента";
   if(el.id==="pzDep"&&num(v)>num(App.val("pzPrice"))||el.id==="siPzDep"&&num(v)>num(App.val("siPzPrice")))return "Предоплата больше цены";
   const max=+el.getAttribute("maxlength")||LEN[el.type];if(max&&v.length>max)return "Не больше "+max+" символов";
@@ -251,7 +255,7 @@ App.guardedForm=fn=>guarded.has(fn);
 
 /* разметка: звёздочка у обязательных, ограничения ввода, подсказки клавиатуры на телефоне */
 function decorate(root){
-  const acts=new Set([...root.querySelectorAll("[data-act]")].map(b=>b.dataset.act));
+  const acts=new Set([...root.querySelectorAll("[data-act],form[data-validate]")].map(b=>b.dataset.act||b.dataset.validate));
   for(const a of acts){if(!R[a]&&!rows[a])continue;
     for(const [el,spec] of fields(root,a)){if(el.dataset.vdone)continue;el.dataset.vdone="1";el.dataset.vrule=spec;
       const ps=spec.split(/\s+/);

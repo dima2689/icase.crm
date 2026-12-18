@@ -72,7 +72,7 @@ def exercise(p,w):
     p.evaluate('App.closeModal();App.ACT.openRepair("repair")')
     visible_field(p,'#reDiag')
     visible_field(p,'#rsName')
-    p.evaluate("App.closeModal()")
+    p.evaluate("App.closeModal();App.changeWorkspace('pos','pos')")
     p.locator('[data-act=tMenu]').click()
     visible_field(p,'.t-menu [data-act=tSync]')
     visible_field(p,'.t-menu [data-act=pzNew]')
@@ -84,14 +84,21 @@ def exercise(p,w):
         visible_field(p,'#tApply')
         assert p.locator('#modal').evaluate('el=>el.getBoundingClientRect().bottom<=320.5')
         p.evaluate("App.closeModal();document.querySelector('#scrim').style.removeProperty('--dialog-height')")
-    p.select_option('#tMode','all')
+    if w<=760:
+        p.evaluate("App.ACT.mpMode('all')")
+    else:
+        p.select_option('#tMode','all')
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#plist').scrollWidth<=document.querySelector('#plist').clientWidth+1")
 
     before=p.locator('#view').bounding_box()
     p.evaluate("emitSyncStatus('CHANNEL_ERROR');emitSyncStatus('TIMED_OUT')")
     assert p.locator('#view').bounding_box()==before
     assert not p.locator('#banner').inner_text()
-    p.locator('.top .menu-btn').click()
+    if w<=760:
+        p.click('.mp [data-act=tMenu]')
+        p.click('[data-act=mpCRM]')
+    else:
+        p.locator('.top .menu-btn').click()
     retry=p.locator('#rail.open #who + #syncWarning button')
     retry.wait_for()
     assert retry.count()==1

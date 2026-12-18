@@ -1,7 +1,7 @@
 {
   "name": "iCase Ремонт",
   "short_name": "Ремонт",
-  "description": "Касса, склад, ремонт и клиенты сети iCase",
+  "description": "Заказы, диагностика, работы и запчасти сервиса iCase",
   "lang": "ru",
   "id": "./?ws=service",
   "start_url": "./?ws=service#repairs",
@@ -41,6 +41,8 @@
           "sizes": "192x192"
         }
       ]
-    }
+    },
+    {"name":"Запчасти","url":"./?ws=service#stock"},
+    {"name":"Заказы","url":"./?ws=service#repairs"}
   ]
 }

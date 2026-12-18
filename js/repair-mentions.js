@@ -52,7 +52,7 @@ App.bindRepairMentions=(contacts,field,tag,privateBox,send)=>{
 
 // Do not store notification data in the checkout cache or block first paint on it.
 let items=[],count=0,operator=null,checking=false,sequence=0,opening=false,failed=false,loaded=false;
-const eligible=()=>!!App.me.id&&App.me.id===App.sessionOperator&&App.can("repair")&&!App.restoredPos&&!App.posStartup&&$("#login").hidden;
+const eligible=()=>App.ws!=="pos"&&!!App.me.id&&App.me.id===App.sessionOperator&&App.can("repair")&&!App.restoredPos&&!App.posStartup&&$("#login").hidden;
 const current=()=>eligible()&&operator===App.me.id;
 function draw(){
   const bell=$("#rdBell"),badge=bell.querySelector("b");

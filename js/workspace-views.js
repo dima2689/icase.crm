@@ -1,24 +1,21 @@
 "use strict";
 (function(){
 const {S,esc,ACT}=App;
-/* ---------- касса: приём и выдача ремонта прямо с экрана продажи ---------- */
+/* Касса: выдача предзаказов. Ремонты открываются в сервисе. */
 const pv=App.VIEWS.pos;
-/* касса: одна строка быстрых действий — принять ремонт или предзаказ и выдать то, что ждёт клиента */
 if(pv){
 const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point())return html;
-  const pt=(App.point()||{}).id,canR=App.can("repair"),canS=App.can("sale");
-  const ready=canR?S.repairs.filter(r=>r.status==="ready"&&(!r.pointId||r.pointId===pt)).sort((a,b)=>String(a.readyAt||"").localeCompare(String(b.readyAt||""))):[];
+  const pt=App.point().id,canS=App.can("sale");
   const pz=canS&&App.pzArrived?App.pzArrived(pt):[];
   const first=x=>esc((x||"").split(" ")[0]||"");
-  const wait=[...ready.map(r=>`<button class="wchip" data-act="repIssue" data-id="${esc(r.id)}" title="${esc(r.device)}"><i>ремонт</i>${esc(r.num)} · ${first((App.cust(r.customerId)||{}).name)||esc(r.device)}</button>`),
-    ...pz.map(o=>`<button class="wchip pz" data-act="pzOpen" data-id="${esc(o.id)}"><i>предзаказ</i>${esc(o.num)} · ${first((App.cust(o.customerId)||{}).name)}</button>`)];
-  if(App.workflowPilot()&&canS){
+  const wait=pz.map(o=>`<button class="wchip pz" data-act="pzOpen" data-id="${esc(o.id)}"><i>предзаказ</i>${esc(o.num)} · ${first((App.cust(o.customerId)||{}).name)}</button>`);
+  if(App.workflowPilot()&&canS&&App.navAllowed("orders","crm")){
     const atPoint=f=>App.byId("warehouses",f.wh)?.pointId===pt;
     for(const order of S.siteorders.filter(o=>o.status==="confirmed"&&o.items?.some(i=>i.from?.some(atPoint)))){
       wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">Заказ сайта ${esc(order.num)}</button>`);
     }
   }
-  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${ready.length&&wait.length>6?'<a class="btn sm ghost" href="#repairs">Все ремонты</a>':""}${pz.length&&wait.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
+  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${pz.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
   return (!App.workflowPilot()&&App.ws!=="crm"&&App.installCard?App.installCard():"")+bar+html}}
 const managementTabs=[["dashboard","","Пульс дня"],["finance","report","P&L"],["analytics","prod","Товары и склад"],["analytics","team","Персонал и клиенты"]];
 for(const view of new Set(managementTabs.map(t=>t[0]))){

@@ -425,8 +425,13 @@ def order_receipt(browser,width,role):
 def quick_receipt(browser):
     errors=[]
     p=setup(browser,390,'seller',errors,'/?ws=pos&openShift#pos')
-    p.click('.t-product[data-id=product]')
+    p.click('.mp-product[data-id=product]')
     p.wait_for_function('App.pos.cart.length===1')
+    p.click('[data-act=tMenu]')
+    assert not p.locator('.t-menu [data-act=quickReceive]').count()
+    p.keyboard.press('Escape')
+    p.evaluate("App.changeWorkspace('crm','stock')")
+    p.wait_for_selector('.stock-receive[data-id=product]')
     p.evaluate('''()=>{
       const s=App.S;
       s.products[0].lastCost=123.45;
@@ -454,8 +459,7 @@ def quick_receipt(browser):
       };
       App.scan=({onCode})=>onCode(window.nextCode);
     }''')
-    p.click('[data-act=tMenu]')
-    p.click('.t-menu [data-act=quickReceive]')
+    p.evaluate('App.ACT.quickReceive()')
     assert p.locator('#fiHits button').count()==3
     p.evaluate("window.nextCode='100101'")
     p.click('.fi-search .scanbtn')
@@ -500,8 +504,7 @@ def quick_receipt(browser):
     p.wait_for_selector('#fiError')
     assert 'Нет ответа' in p.inner_text('#fiError') and p.is_disabled('.fi-qty')
     p.click('#modal [data-act=close]')
-    p.click('[data-act=tMenu]')
-    p.click('.t-menu [data-act=quickReceive]')
+    p.click('.stock-receive[data-id=product]')
     assert 'Проверить и повторить' in p.inner_text('#fiPost') and '2 шт.' in p.inner_text('#fiRows')
     assert not p.is_visible('.fi-search')
     p.context.set_offline(True)
@@ -521,16 +524,16 @@ def quick_receipt(browser):
     assert phone['qty']==1 and phone['new_units'][0]['serial_no']=='QA-C' and phone['new_units'][0]['imei2']=='359999999999998'
     p.evaluate('finish()')
     p.wait_for_selector('#fastIn',state='detached')
-    assert 'QA-2' in p.inner_text('#toast') and '3 шт.' in p.inner_text('.t-product[data-id=product]')
+    assert 'QA-2' in p.inner_text('#toast') and p.evaluate("App.qtyIn(App.byId('products','product'),'wh')===4")
     assert p.evaluate('App.rcvState().lines[0].qty===7 && App.pos.cart[0].qty===1')
-    p.click('[data-act=tMenu]')
-    p.click('.t-menu [data-act=quickReceive]')
+    p.evaluate('App.ACT.quickReceive()')
     assert p.is_enabled('#fiQ') and p.is_disabled('#fiPost')
     p.click('#modal [data-act=close]')
     p.evaluate('App.S.settings[0].approvals={sellerReceive:false}; App.render(); App.ACT.quickReceive()')
     assert not p.locator('#fastIn').count()
-    p.click('[data-act=tMenu]')
-    assert not p.locator('.t-menu [data-act=quickReceive]').count()
+    assert not p.locator('.stock-receive').count()
+    p.evaluate("App.changeWorkspace('pos','pos')")
+    assert p.inner_text('.mp-product[data-id=product] .mp-stock').strip()=='3'
     p.close()
 
     for width in [320,961,1024,1366]:
