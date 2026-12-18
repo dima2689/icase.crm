@@ -4,3 +4,6 @@
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
 revoke execute on all functions in schema public from anon;
+-- После pg_restore у identity-счётчика могут появиться стандартные права Supabase.
+-- Номер МП выдаётся только внутри shipment_action.
+revoke all on sequence public.store_shipments_seq_seq from public,authenticated,service_role;
