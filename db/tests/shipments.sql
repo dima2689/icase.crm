@@ -56,23 +56,43 @@ begin
   update units set serial_no='QA-62-B' where serial_no='QA-62-C';
   set local role authenticated;
   perform shipment_action(doc,2,'send','{}');
+  assert shipment_board(0,false,'aged',n)->'docs'='[]'::jsonb;
   assert (select sum(qty)=4 from shipment_supply() where dispatched and dst=(request->>'dst')::uuid);
   assert (select sum(qty)=0 from stock where product_id::text like 'bad62300-%');
   assert (select count(*)=2 from units where status='in_transit' and warehouse_id is null and last_ref=n);
   begin perform shipment_action(doc,3,'receive',take);raise exception 'foreign receipt';exception when insufficient_privilege then null;end;
   reset role;
   update staff set point_id=null where id=auth.uid();
+  update store_shipments set history=jsonb_set(history,'{2,at}',to_jsonb(statement_timestamp()-interval '48 hours')) where id=doc;
   begin update units set status='in_stock' where last_ref=n;raise exception 'direct re-receipt';exception when check_violation then null;end;
   set local role authenticated;
   begin perform shipment_action(doc,3,'cancel','{}');raise exception 'cancel sent';exception when check_violation then null;end;
   begin perform shipment_action(doc,3,'receive',take);raise exception 'missing reason';exception when check_violation then null;end;
   take:=take||'{"note":"Проверить второе место"}';
   perform shipment_action(doc,3,'receive',take);
+  assert shipment_board(0,false,'aged','QA-62-B')#>>'{docs,0,roadHours}'='48';
+  begin
+    reset role;
+    insert into store_shipments(id,src,dst,state,author,updated_at,history)
+      select gen_random_uuid(),src,dst,'sent',author,clock_timestamp(),
+        jsonb_set(history,'{2,at}',to_jsonb(statement_timestamp()-make_interval(hours=>i))) - 3
+      from store_shipments cross join generate_series(1,101) i where id=doc and i<>48;
+    set local role authenticated;
+    found:=shipment_board(0,false,'aged')->'docs';
+    assert jsonb_array_length(found)=51 and found#>>'{0,roadHours}'='101' and found#>>'{50,roadHours}'='51';
+    assert shipment_board(50,false,'aged')#>>'{docs,3,id}'=doc::text;
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null;end;
   assert (select sum(qty)=2 from shipment_supply() where dispatched and dst=(request->>'dst')::uuid);
   begin perform shipment_action(doc,3,'receive',take);raise exception 'replayed';exception when check_violation then null;end;
   begin perform shipment_action(doc,4,'receive',take);raise exception 'duplicate device';exception when check_violation then null;end;
   assert (select sum(qty)=2 from stock where warehouse_id=(request->>'dst')::uuid);
   begin perform shipment_action(doc,4,'loss',take);raise exception 'storekeeper loss';exception when check_violation then null;end;
+  perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000001',true);
+  assert shipment_board(0,false,'aged',n)#>>'{docs,0,id}'=doc::text;
+  assert shipment_board(0,false,'aged','QA-62-B')->'docs'='[]'::jsonb;
+  perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000004',true);
+  assert shipment_board(0,false,'aged',n)->'docs'='[]'::jsonb;
   perform set_config('request.jwt.claim.sub','bad62200-0000-4000-8000-000000000001',true);
   assert shipment_board()::text not like '%QA-62-%' and shipment_board()::text not like '%QA pack%';
   assert shipment_board(0,false,'road',' PhOnE ')->'docs'->0->>'id'=doc::text;
@@ -92,6 +112,8 @@ begin
     raise sqlstate 'ZX001'; -- roll back only this alternative resolution
   exception when sqlstate 'ZX001' then null;end;
   perform shipment_action(doc,4,'receive',jsonb_set(take,'{lines,0,codes,0}','"QA-62-B"'));
+  assert shipment_board(0,false,'aged',n)->'docs'='[]'::jsonb;
+  assert shipment_board(0,true,'aged',n)->'docs'='[]'::jsonb;
   assert not exists(select from shipment_supply() where dst=(request->>'dst')::uuid);
   assert (select sum(qty)=4 from stock where warehouse_id=(request->>'dst')::uuid);
   assert (select sum(qty)=0 from stock_movements where ref=n);

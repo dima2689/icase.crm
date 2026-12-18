@@ -6203,9 +6203,12 @@ input[data-money]{font-variant-numeric:tabular-nums}
 .sh-log .sh-match{color:var(--olive);font-weight:600}
 .sh-route{font-size:17px;line-height:1.35}
 .sh-route>span{color:var(--olive);font-size:22px}
-.sh-manifest{display:grid;grid-template-columns:130px 1fr 175px;text-align:left;align-items:center;gap:12px;padding:14px 6px;border:0;border-top:1px solid var(--line);width:100%;background:transparent;color:inherit;cursor:pointer}
+.sh-manifest{display:grid;grid-template-columns:155px 1fr 175px;text-align:left;align-items:center;gap:12px;padding:14px 6px;border:0;border-top:1px solid var(--line);width:100%;background:transparent;color:inherit;cursor:pointer}
 .sh-manifest:hover{background:var(--surface-2)}
 .sh-manifest>span:last-child{text-align:right}
+.sh-transit{font-size:15px;line-height:1.5;margin:12px 0}
+.sh-age{white-space:normal;font-variant-numeric:tabular-nums}
+.sh-aged{color:var(--warn);font-weight:700}
 .sh-selects,.sh-scan,#shRows,.sh-log{margin:14px 0}
 .sh-track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;padding:0;margin:16px 0;font-size:14px;text-align:center}
 .sh-track li{position:relative;color:var(--muted);padding-top:16px}

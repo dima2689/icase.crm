@@ -8,11 +8,11 @@ MOCK = '''()=>{
   const docs=window.parcels=[];
   App.api.rpc=async(name,{p_id:id,p_action:action,p_revision:revision,p_data:data,p_archive,p_state,p_offset,p_query=''})=>{
     const q=p_query.toUpperCase();
-    if(name==='shipment_board')return {stores,docs:structuredClone(docs.filter(d=>
+    if(name==='shipment_board')return {stores,docs:structuredClone(docs.map(d=>({...d,roadHours:Math.floor((Date.now()-Date.parse(d.history.find(e=>e.action==='send')?.at))/3600000)})).filter(d=>
       (!q||[d.num,d.num.slice(3)].includes(q)||d.lines.some(l=>l.name.toUpperCase().includes(q)||
         [App.byId('products',l.product)?.sku,App.byId('products',l.product)?.barcode].some(x=>x?.toUpperCase()===q)||
         !seller&&l.labels.some(u=>[u.imei,u.imei2,u.sn].some(x=>x?.toUpperCase()===q))))&&
-      ['cancelled','loss','received'].includes(d.state)===p_archive&&(!p_state||p_state===d.state||p_state==='road'&&['sent','partial'].includes(d.state))).slice(p_offset,p_offset+51))};
+      ['cancelled','loss','received'].includes(d.state)===p_archive&&(!p_state||p_state===d.state||(p_state==='road'||p_state==='aged'&&d.roadHours>=48)&&['sent','partial'].includes(d.state))).slice(p_offset,p_offset+51))};
     if(name!=='shipment_action')throw Error(name);
     if(action==='request')docs.unshift({id,num:'МП-'+(42+docs.length),mine:true,src:data.src,dst:data.dst,
       fromName:stores.find(x=>x.id===data.src).name,toName:stores.find(x=>x.id===data.dst).name,
@@ -118,6 +118,8 @@ def run(browser, width, role):
         assert not p.locator('.sh-prints').count()
         act('send',2)
         assert p.evaluate('parcels[0].state')=='sent'
+        assert 'Меньше часа' in p.inner_text('.sh-transit')
+        p.evaluate('parcels[0].history[2].at=new Date(Date.now()-53*3600000).toISOString()')
         if role=='storekeeper':
             assert not p.locator('[data-sh=receive],#shScan').count()
             act('list')
@@ -136,11 +138,30 @@ def run(browser, width, role):
         act('receive',2)
         assert p.is_visible('[data-sh=loss]')==(role!='storekeeper')
         assert p.evaluate('parcels[0].state')=='partial'
+        assert '2 дн. 5 ч в пути' in p.inner_text('.sh-transit .sh-aged')
+        assert 'Осталось принять: 2 шт.' in p.inner_text('.sh-transit')
         text=preview('report')
         assert 'Второе место в пути' in text and 'QA-A' not in text and 'Анна Миронова' in text,text
         scan('123456789012347')
         assert 'уже учтено' in p.inner_text('#shHint')
         act('list')
+        p.select_option('#shFilter','aged')
+        assert 'Ожидаем: Чехол' in p.inner_text('.sh-manifest')
+        assert '2 дн. 5 ч' in p.inner_text('.sh-manifest .sh-aged')
+        geometry()
+        # One model, two devices: the IMEI2 of the accepted phone must not
+        # be presented as pending just because its sibling is still in transit.
+        p.evaluate('''()=>{
+          const copy=structuredClone(parcels[0]);copy.id='siblings';copy.num='МП-43';
+          copy.lines[0].qty=2;copy.lines[0].labels.push({id:'B',sn:'QA-B'});
+          parcels.unshift(copy);
+        }''')
+        scan('490154203237518','#shSearch')
+        assert 'Уже принято: Телефон' in p.inner_text('[data-key=siblings]')
+        scan('QA-B','#shSearch')
+        assert 'Ожидаем: Телефон' in p.inner_text('[data-key=siblings]')
+        p.evaluate('parcels.shift()')
+        p.fill('#shSearch','')
         p.select_option('#shFilter','road')
         assert 'В пути 2 из 3' in p.inner_text('.sh-manifest')
         scan('qa-unknown','#shSearch')
@@ -148,6 +169,7 @@ def run(browser, width, role):
         p.fill('#shSearch','490154203237518')
         act('find')
         assert p.input_value('#shFilter')=='road'
+        assert 'Уже принято: Телефон' in p.inner_text('.sh-manifest')
         geometry()
         act('view')
         assert 'QA-A' in p.inner_text('.sh-log details[open]')
@@ -165,6 +187,7 @@ def run(browser, width, role):
         p.fill('#shRows [data-qty="1"]','2')
         act('receive',2)
         assert p.evaluate('parcels[0].state')=='received'
+        assert not p.locator('.sh-transit').count()
         assert not p.locator('[data-sh=receive]').count()
         assert p.locator('.sh-log>div').count()==5
         assert not p.locator('[data-sh=report]').count()

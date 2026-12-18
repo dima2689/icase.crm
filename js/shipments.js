@@ -12,10 +12,34 @@ const code=u=>u.imei||u.sn||u.imei2;
 const numbers=u=>[u.imei&&'IMEI '+u.imei,u.imei2&&'IMEI2 '+u.imei2,u.sn&&'S/N '+u.sn].filter(Boolean).join(' · ');
 const matches=(u,q)=>!!q&&[u.imei,u.imei2,u.sn].some(x=>norm(x)===norm(q));
 function outstanding(l){const received=new Set(l.receivedIds);return l.labels.filter(u=>!received.has(u.id))}
+function linePreview(d,query){
+  const serial=query&&d.lines.find(l=>l.labels.some(u=>matches(u,query)));
+  const match=serial||query&&d.lines.find(l=>norm(l.name).includes(norm(query))||[product(l)?.sku,product(l)?.barcode].some(x=>norm(x)===norm(query)));
+  const pending=onRoad(d)?d.lines.filter(l=>left(l)>0):d.lines;
+  const line=match||pending[0]||d.lines[0],name=esc(line.name);
+  const extra=pending.length>1?' и ещё '+(pending.length-1)+' поз.':'';
+  if(!onRoad(d))return name+extra;
+  if(serial){
+    const hits=line.labels.filter(u=>matches(u,query));
+    if(hits.length===1)return (line.receivedIds.includes(hits[0].id)?'Уже принято: ':'Ожидаем: ')+name+' · '+esc(code(hits[0]));
+  }
+  return left(line)?`Ожидаем: ${name} × ${left(line)}`+extra:`Уже принято: ${name}`;
+}
 const norm=x=>String(x||"").trim().toUpperCase();
 const product=l=>App.byId('products',l.product);
 const route=d=>`<div class="sh-route"><b>${esc(d.fromName)}</b><span aria-label="в">→</span><b>${esc(d.toName)}</b></div>`;
 const onRoad=d=>['sent','partial'].includes(d.state);
+function transit(d,detail=false){
+  if(!onRoad(d))return '';
+  const h=d.roadHours,at=d.history.find(e=>e.action==='send')?.at;
+  if(!Number.isInteger(h)||h<0||!at)return '';
+  const age=h<1?'Меньше часа':h<24?h+' ч':Math.floor(h/24)+' дн.'+(h%24?' '+h%24+' ч':'');
+  const stamp=`<span class="sh-age${h>=48?' sh-aged':''}">${age} в пути</span>`;
+  if(!detail)return stamp;
+  const pending=d.lines.reduce((n,l)=>n+left(l),0);
+  return `<div class="sh-transit">${stamp} · Осталось принять: ${pending} шт.
+    <small>Отправлено ${App.dtt(at)}${h>=48?'. Уточните срок доставки у отправителя.':''}</small></div>`;
+}
 const permitted=()=>!App.restoredPos&&(App.can('stock')||App.me.role==='seller');
 const tableRefresh=['stock','stock_movements','units','preorders','audit_log','waitlist','porders'];
 
@@ -108,16 +132,15 @@ App.shipments=async(seed={})=>{
     const page=docs.slice(0,50);
     const rows=page.map(d=>{
       const n=sum(d.lines,'qty'),received=sum(d.lines,'received');
-      const match=query&&d.lines.find(l=>norm(l.name).includes(norm(query))||l.labels.some(u=>matches(u,query))||[product(l)?.sku,product(l)?.barcode].some(x=>norm(x)===norm(query)));
-      return `<button class="sh-manifest" data-sh="view" data-key="${esc(d.id)}"><span><strong>${esc(d.num)}</strong><small>${App.dtt(d.history.at(-1).at)}</small></span>
-        <span>${route(d)}<small>${esc((match||d.lines[0]).name)}${d.lines.length>1?' и ещё '+(d.lines.length-1):''}</small></span>
+      return `<button class="sh-manifest" data-sh="view" data-key="${esc(d.id)}"><span><strong>${esc(d.num)}</strong><small>${transit(d)||App.dtt(d.history.at(-1).at)}</small></span>
+        <span>${route(d)}<small>${linePreview(d,query)}</small></span>
         <span>${status(d)}<small>${onRoad(d)?`В пути ${n-received} из ${n}`:d.state==='loss'?`Не принято ${n-received}`:n+' шт.'}</small></span></button>`;
     }).join('');
     open('Между магазинами',`<div class="sh-tools"><div class="seg">${['В работе','Архив'].map((t,i)=>`<button data-sh="tab" data-key="${i}" class="${archive===!!i?'on':''}">${t}</button>`).join('')}</div>
       ${button('reload','Обновить','ghost')}${button('new','+ Заявка','pri')}</div>
-      <div class="sh-search">${App.sel('shFilter',[['','Все статусы'],...(archive?['received','loss','cancelled']:['requested','packed','road','partial']).map(s=>[s,s==='road'?'В пути, включая частичные':states[s][0]])],filter,'aria-label="Статус перемещения"')}
+      <div class="sh-search">${App.sel('shFilter',[['','Все статусы'],...(archive?['received','loss','cancelled']:['requested','packed','road','aged','partial']).map(s=>[s,s==='road'?'В пути, включая частичные':s==='aged'?'В пути от 48 часов':states[s][0]])],filter,'aria-label="Статус перемещения"')}
         <input id="shSearch" type="search" enterkeyhint="search" maxlength="200" autocomplete="off" aria-label="Поиск перемещений" placeholder="${staff?'№, товар, IMEI или S/N':'№, товар или артикул'}" value="${esc(query)}">${button('find','Найти')}</div>
-      ${rows||'<div role="status" class="empty">'+(query?'Совпадений нет. Проверьте статус или откройте '+(archive?'«В работе»':'«Архив»'):filter?'Нет перемещений с этим статусом':archive?'Нет завершённых перемещений':'Нет открытых заявок и товаров в пути')+'</div>'}
+      ${rows||'<div role="status" class="empty">'+(query?'Совпадений нет. Проверьте статус или откройте '+(archive?'«В работе»':'«Архив»'):filter==='aged'?'Нет отправлений в пути от 48 часов':filter?'Нет перемещений с этим статусом':archive?'Нет завершённых перемещений':'Нет открытых заявок и товаров в пути')+'</div>'}
       <div class="sh-tools">${offset?button('prev','Назад'):''}${docs.length>50?button('next','Далее'):''}</div>`,(cmd,id)=>{
       if(cmd==='view')return detail(docs.find(d=>d.id===id));
       if(cmd==='new')return request();
@@ -171,7 +194,7 @@ App.shipments=async(seed={})=>{
     const act=packing?'pack':receiving?'receive':sender&&d.state==='packed'?'send':'';
     const cancel=sender&&['requested','packed'].includes(d.state)||!staff&&d.state==='requested'&&d.mine;
     const mayLose=App.can('docCancel')&&d.state==='partial';
-    open('Перемещение '+esc(d.num),`${route(d)}${stages}
+    open('Перемещение '+esc(d.num),`${route(d)}${stages}${transit(d,true)}
       ${editing?`<div class="sh-scan"><input type="search" aria-label="Сканировать" id="shScan" placeholder="Штрихкод, IMEI или S/N" autocomplete="off">${button('cam',App.ico('photo','sm')+' Камера')}</div>
         <div id="shHint" role="status">${packing?'Сверьте все позиции. Остаток изменится при отправке.':'Отметьте только то, что получили сейчас.'}</div><div id="shTotal"></div>`:''}
       <div id="shRows"></div>
