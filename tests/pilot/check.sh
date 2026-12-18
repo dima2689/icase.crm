@@ -52,7 +52,7 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
-for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory shipments market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
@@ -158,6 +158,39 @@ test "$(sql raceqa -c 'select received from purchase_order_lines')" = 2
 test "$(sql raceqa -c 'select count(*) from stock_docs where po_id is not null')" = 1
 test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 3
 echo "PASS concurrent receipts, only one posted against the order"
+
+# Restore a second preorder after the earlier cancellation. Dispatch and a sale
+# compete for it; duplicate receipts must serialize on the manifest.
+sql raceqa -c "$operator $reserve;commit"
+test "$(sql raceqa -c "select count(*) from preorders where status='arrived'")" = 2
+parcel="'bad62000-0000-4000-8000-000000000123'"
+contents="jsonb_build_object('src','bad55000-0000-4000-8000-000000000020','dst','bad55000-0000-4000-8000-000000000021',
+  'lines',jsonb_build_array(jsonb_build_object('product','bad55000-0000-4000-8000-000000000030','qty',1,'codes','[]'::jsonb)))"
+sql raceqa -c "$operator select shipment_action($parcel,0,'request',$contents);select shipment_action($parcel,1,'pack',$contents);commit"
+for stage in send receive; do
+  if [[ $stage == send ]]; then
+    operation="select shipment_action($parcel,2,'send','{}')"
+    competing="select create_sale('bad55000-0000-4000-8000-000000000020',$sale_args)"
+  else
+    operation="select shipment_action($parcel,3,'receive',$contents)"
+    competing=$operation
+  fi
+  sql raceqa -c "$operator $operation;select pg_sleep(3);commit" < /dev/null &
+  pid=$!
+  for _ in {1..30}; do
+    waiting=$(sql raceqa -c "select count(*) from pg_stat_activity where datname='raceqa' and wait_event='PgSleep'")
+    if [[ "$waiting" = 1 ]]; then break; fi
+    sleep 0.1
+  done
+  test "$waiting" = 1
+  if sql raceqa -c "$operator $competing;commit" 2>"$scratch/$stage"; then exit 1; fi
+  wait "$pid"
+done
+grep -q 'в резерве по предзаказу' "$scratch/send"
+grep -q 'Перемещение изменилось' "$scratch/receive"
+test "$(sql raceqa -c "select sum(qty) from stock where product_id='bad55000-0000-4000-8000-000000000030'")" = 3
+test "$(sql raceqa -c "select count(*) from stock_movements where ref like 'МП-%'")" = 2
+echo "PASS competing sale, shipment and duplicate receipt"
 
 # Each test company has its own DB. No production URL, billing or external provider.
 for db in tenant_a tenant_b; do

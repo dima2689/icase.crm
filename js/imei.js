@@ -26,7 +26,7 @@ App.devGuess=(info,field)=>{const b=info&&info.learned&&info.learned.best&&info.
 App.devName=(info)=>{if(!info)return "";if(info.unit&&info.unit.name)return info.unit.name;
   const base=info.model?info.model.name:info.ref?(/^apple$/i.test(info.ref.brand)?info.ref.model:info.ref.brand+" "+info.ref.model):(info.learned&&info.learned.name)||"";
   if(!base)return "";const mem=App.devSure(info,"memory"),col=App.devSure(info,"color");return [base,mem,col].filter(Boolean).join(", ")};
-const ST={in_stock:"на складе",reserved:"в резерве",sold:"продан",in_repair:"в ремонте",written_off:"списан",returned_supplier:"возвращён поставщику"};
+const ST={in_stock:"на складе",in_transit:"в пути",reserved:"в резерве",sold:"продан",in_repair:"в ремонте",written_off:"списан",returned_supplier:"возвращён поставщику"};
 /* строка-подсказка под полем */
 App.devHint=(info,{compact=false}={})=>{if(!info)return "";const out=[];
   if(info.kind==="imei"&&info.valid===false)out.push(`<span class="pill bad">Контрольная цифра IMEI не сходится — проверьте ввод</span>`);
@@ -37,7 +37,7 @@ App.devHint=(info,{compact=false}={})=>{if(!info)return "";const out=[];
   else if(info.kind==="imei")out.push(`<span class="muted">Модель по IMEI не найдена в справочнике — выберите вручную, CRM запомнит</span>`);
   if(!compact&&info.learned){const g=["memory","color"].map(f=>App.devSure(info,f)?null:App.devGuess(info,f)).filter(Boolean);
     if(g.length)out.push(`<span class="muted">Чаще всего с этим кодом: ${esc(g.join(", "))}</span>`)}
-  if(info.unit){const bad=["in_stock","reserved","in_repair"].includes(info.unit.status);
+  if(info.unit){const bad=["in_stock","reserved","in_repair","in_transit"].includes(info.unit.status);
     out.push(`<span class="pill ${bad?"bad":"warn"}">Уже в базе: ${esc(info.unit.name)} · ${esc(ST[info.unit.status]||info.unit.status)}</span> <button type="button" class="btn sm ghost" data-act="openUnit" data-id="${esc(info.unit.id)}">История</button>`)}
   return out.length?`<div class="devhint">${out.join(" ")}</div>`:""};
 

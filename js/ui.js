@@ -666,7 +666,7 @@ App.pickerMatches=(text,wh,inStock=false,accept=null,free=false)=>{
 App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
-  const free=inputId==='posQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
+  const free=inputId==='posQ'||inputId==='shQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
   const quantity=(p,id)=>free?App.freeQty(p,id):id?App.qtyIn(p,id):App.retailQty(p);
   const accept=partsOnly?p=>App.servicePart(p,warehouseId())&&(!filterProduct||filterProduct(p)):filterProduct||App.retailProduct;
   if(showInitial&&!lookup&&!q.disabled)q.classList.add("combo-inp");
@@ -720,7 +720,7 @@ App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterP
     const whv=typeof wh==="function"?wh():wh;
     const hereOf=p=>quantity(p,whv);
     const list=App.pickerMatches(s,whv,inStock,accept,free);
-    paint(list,p=>({here:hereOf(p),other:!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
+    paint(list,p=>({here:hereOf(p),other:inputId!=='shQ'&&!partsOnly&&whv&&hereOf(p)<=0?App.whereElse(p,whv):"",category:partsOnly||App.isServiceWarehouse(whv)?App.serviceStock.categoryName(p):App.catName(p)}),whv);
   };
   q.addEventListener("input",()=>draw(false));
   if(showInitial&&!lookup){

@@ -257,7 +257,13 @@ const L={
   debts:async()=>App.can("finance")?(await all("debts")).map(M.debts):[],
   finplans:async()=>App.can("finance")?(await all("fin_plans")).map(M.finplans):[],
   repairs:async()=>(await all("repairs","*,repair_services(*),repair_parts("+sel("repair_parts")+"),repair_history(*),repair_photos(*),repair_part_requests(*)",r=>r.order("created_at",{ascending:false}))).map(M.repairs),
-  porders:async()=>App.can("stock")?(await all("purchase_orders","*,purchase_order_lines(*)",r=>r.order("created_at",{ascending:false}))).map(M.porders):[],
+  porders:async()=>{
+    if(!App.can('stock'))return [];
+    const [rows,supply]=await Promise.all([all('purchase_orders','*,purchase_order_lines(*)',r=>r.order('created_at',{ascending:false})),allRpc('shipment_supply')]);
+    const list=rows.map(M.porders);
+    Object.defineProperty(list,'shipments',{value:supply});
+    return list;
+  },
   payrules:async()=>(await all("pay_rules")).map(M.payrules),
   unitcosts:async()=>App.can("cost")||App.me.role==="master"?(await all("unit_costs")).map(M.unitcosts):[],
   waitlist:async()=>(await all("waitlist","*",r=>r.order("created_at",{ascending:false}))).map(M.waitlist),
@@ -522,6 +528,8 @@ function subscribe(){
     if(channel!==current)return;
     if(p.table==="staff"&&(p.new?.id===App.me.id||p.old?.id===App.me.id))void verifyAssignment();
     if(p.table==="repair_history")App.repairInbox?.refresh();
+    if(App.can('stock')&&((p.table==='stock_movements'&&p.new?.ref?.startsWith('МП-'))||
+      (p.table==='audit_log'&&p.new?.action?.startsWith('Между магазинами:'))))queueReload(['porders']);
     if(p.table==="staff"||p.table==="repairs"&&p.old?.point_id!==p.new?.point_id)App.repairInbox?.recheck();
     const cols=T[p.table];if(cols)queueReload(cols);
   }).subscribe(status=>{

@@ -65,8 +65,27 @@ def analytics(page):
     page.click('[data-act=anMove]')
     assert not page.locator('#dFrom,[data-act=anMove]').count()
     page.evaluate('App.S.preorders=[];App.render()')
+    page.evaluate('''()=>{
+      const S=App.S;
+      S.products=S.products.map(p=>p.id==='product'?{...p,trackSerial:true}:p);
+      S.units=Array.from({length:8},(_,i)=>({id:'u'+i,productId:'product',whId:i<2?'wh':'other',serialNo:'S'+i,status:i===7?'reserved':'in_stock'}));
+      App.render();
+    }''')
+    assert not page.locator('[data-act=anMove]').count()
+    page.evaluate("App.S.units=App.S.units.map(u=>({...u,status:'in_stock'}));App.render()")
     page.click('[data-act=anMove]')
     assert page.input_value('#dFrom')=='other' and page.input_value('#dTo')=='wh'
+    page.evaluate('''()=>{
+      App.api.rpc=async name=>{if(name!=='shipment_board')throw Error(name);
+        return {stores:App.S.warehouses.map(w=>({...w,local:true})),docs:[]}};
+    }''')
+    page.click('[data-act=shipFromDoc]')
+    assert page.input_value('#shFrom')=='other' and page.input_value('#shTo')=='wh'
+    assert page.input_value('#shRows input')=='2'
+    page.evaluate('''()=>{
+      App.closeModal();App.S.porders=Object.assign([],{shipments:[{src:'other',dst:'wh',product_id:'product',qty:2,dispatched:true}]});App.render();
+    }''')
+    assert not page.locator('[data-act=anMove]').count()
     page.evaluate('''()=>{App.closeModal();App.S.products.stockIncomplete=true;App.render()}''')
     assert page.is_visible('#view [role=alert]') and not page.locator('[data-act=anMove]').count()
     assert page.evaluate("()=>{App.me.role='seller';return !App.VIEWS.analytics.render()}")

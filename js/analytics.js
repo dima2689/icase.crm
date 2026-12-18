@@ -316,6 +316,11 @@ function prodStats(days,pt,bounds){
   if(bounds&&days===90&&end===today+1)return prodStats(90,pt);
   const plan=bounds?new Map(prodStats(90,pt).map(r=>[r.p.id,r])):null;
   const inbound=!plan&&App.incomingStock(pt),drafts=!plan&&App.incomingStock(pt,true);
+  if(!plan)for(const s of S.porders.shipments||[]){
+    if(!s.dispatched||pt&&App.byId('warehouses',s.dst)?.pointId!==pt)continue;
+    const entry=inbound.get(s.product_id)||{qty:0};
+    entry.qty+=num(s.qty);inbound.set(s.product_id,entry);
+  }
   const demand=!plan&&new Map((App.demandRows?.(30,pt)||[]).map(x=>[x.p.id,x]));
   const per={},last={};
   for(const l of allLines()){if(!l.pid||(pt&&l.point!==pt))continue;
@@ -602,12 +607,16 @@ function transfers(pt,needs){
   const active=new Set(App.points().map(p=>p.id));
   const sources=App.retailWhs().filter(w=>active.has(w.pointId)&&w.pointId!==pt&&App.saleWh(w.id));
   const busy=new Set(),[from,to]=range('90');
+  for(const s of S.porders.shipments||[]){
+    if(!s.dispatched&&s.dst===dest.id)busy.add(':'+s.product_id);
+    if(!s.dispatched)busy.add(App.byId('warehouses',s.src)?.pointId+':'+s.product_id);
+  }
   for(const l of linesIn(from,to,''))if(!l.ret)busy.add(l.point+':'+l.pid);
   for(const o of [...S.preorders.filter(o=>o.status==='waiting'),...S.waitlist.filter(w=>['open','ready'].includes(w.status)),...S.lostdemand.filter(d=>App.ts(d.createdAt)>=from)])busy.add((o.pointId||'')+':'+o.productId);
   const result=[];
   for(const r of needs){
     const p=r.p,b=App.stockBalance(p);
-    if(p.trackSerial||b.pooled||b.offline||!r.valued||busy.has(':'+p.id))continue;
+    if(b.reserved||b.offline||b.unmatched||!r.valued||busy.has(':'+p.id))continue;
     let best;
     for(const w of sources){
       if(busy.has(w.pointId+':'+p.id)||!p.stock[w.id])continue;

@@ -1397,6 +1397,7 @@ function addUnit(p,code,extra={},target=null,batch=null){
   const c=pc.imei||pc.serial_no,key=c.toUpperCase();
   if(batch?batch.seen.has(key):allCodes().some(x=>x.toUpperCase()===key))return reject(c+' уже есть в текущей приёмке');
   const u=batch?.stock?batch.stock.get(key):knownUnit(c);
+  if(u?.status==='in_transit')return reject(c+' в пути. Примите устройство через «Между магазинами»');
   if(u&&['in_stock','reserved','in_repair'].includes(u.status))return reject(c+' уже числится на складе «'+App.whName(u.whId)+'»');
   if(u&&u.status==="sold"&&!extra.force){
     if(SOLD.some(s=>s.uid===u.id))return reject(c+' уже ожидает проверки');
@@ -2202,7 +2203,7 @@ ACT.dpAdd=async(_,btn)=>{
   const bad=queue.find(v=>App.valueError(v,rule));
   if(bad)return App.toast("Проверьте список устройств: "+App.valueError(bad,rule));
   const used=new Set(allCodes().map(s=>s.toUpperCase()));
-  if(queue.every(v=>used.has(v.toUpperCase())||["in_stock","reserved","in_repair"].includes(App.findUnit(v)?.status)))return App.toast("Устройство уже на складе или в приёмке");
+  if(queue.every(v=>used.has(v.toUpperCase())||["in_stock","reserved","in_repair","in_transit"].includes(App.findUnit(v)?.status)))return App.toast("Устройство уже на складе, в пути или в приёмке");
   if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
   try{
     const name=dpName();

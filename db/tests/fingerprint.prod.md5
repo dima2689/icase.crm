@@ -25,6 +25,7 @@
 # 0060_purchase_receipt_check: сверка приёмки с остатком заказа поставщику.
 # 0061_inventory_counts: сверка склада, экземпляров и подтверждение расхождений.
 # отпечаток рабочей базы (prod, 2026-11-12, с правами доступа): left(md5(строка),10) для строк db/tests/fingerprint.sql
+# 0062_store_shipments: заявки, отправка и частичная приёмка.
 004c4a5bbb
 014456e917
 017b2f2ed0
@@ -184,11 +185,13 @@
 1c019d7cd4
 1c6efa8949
 1c92783f7a
+1cfbdfe336
 1d6e294911
 1d6f035d29
 1d7306dd26
 1d89c46223
 1da01692cd
+1dcdbc5972
 1defddd201
 1e16a0ff95
 1e38f0144b
@@ -227,6 +230,7 @@
 24f0b27797
 24f22761ec
 2560207e39
+2566745602
 257967569a
 2582b3f1db
 25c3e5f45a
@@ -279,6 +283,7 @@
 2f16d037a7
 2f19ccd86d
 2f4155106c
+2fa32d9e82
 2fa7ed78a6
 2fada912fc
 2fcd7ba05b
@@ -316,7 +321,6 @@
 34d550b8c0
 3558c50dbe
 362e0cb23a
-3636bcac40
 365503fa3c
 36658754fa
 369bd2d053
@@ -404,6 +408,7 @@
 471e726ae8
 472948ca1e
 47df9a27ba
+47e69c293a
 47f159df41
 481463e4cd
 48203141ce
@@ -471,6 +476,7 @@
 51d63b238d
 520f93e268
 52494cfeb6
+524a9c6cb5
 524ca8405f
 5251e8f6a1
 5263ee1044
@@ -516,6 +522,7 @@
 5a68969a7b
 5a6e2ca129
 5a789b280d
+5af9996b39
 5b00765c51
 5b5f2a2615
 5bd78dbf8c
@@ -572,12 +579,14 @@
 658e2ca8fe
 65a3d330db
 65ac0341f3
+65b8b7005c
 65c8968bc7
 65e1109ea5
 6602625cbc
 66158c4e78
 661f577fa0
 666e961a9b
+667fa65564
 66a0773b6d
 66c5d62c35
 66d2faec10
@@ -596,6 +605,7 @@
 69c1b8b4d3
 69c8f99bc8
 6a0c7c755f
+6a663f2016
 6a9da2e045
 6aa6da2eff
 6aa740efee
@@ -791,12 +801,14 @@
 8d34ea9db6
 8d684f7f0b
 8e4f14fcc8
+8eabd093f3
 8eccdea024
 8ef61e3f69
 8f1959e9d1
 8f1f50feb6
 8f340982ca
 8f4825cc60
+8f6d7c68ad
 8fd89c546e
 8fea37b5d5
 9031b9ab21
@@ -878,6 +890,7 @@
 a045079222
 a0516419a7
 a06bf5db4c
+a0983e897e
 a0a165437e
 a113dc009f
 a11acbfab9
@@ -1041,11 +1054,13 @@ c0c673cb3b
 c0eda3e927
 c1005e03d2
 c110e498b9
+c159dc54c9
 c16b6e989a
 c1b0bca24d
 c1db9e1eba
 c21418ac3f
 c21aa41e52
+c21c87b2e9
 c225ab9452
 c25e419754
 c286213f97
@@ -1054,6 +1069,7 @@ c2c10bfaa8
 c2c6a3bbac
 c2d0ad8360
 c2f37cae31
+c31c81178c
 c37c3b9c4a
 c3a9444ec1
 c3e7eeacbd
@@ -1066,6 +1082,7 @@ c4fe0d535d
 c51b1b5db1
 c5c2020a13
 c698338bec
+c6c666a053
 c70c7b7b3e
 c712efd288
 c73f652cdf
@@ -1154,6 +1171,7 @@ d5d706ba9c
 d609d4faec
 d6882b7884
 d69a35a3f2
+d6dc6a128f
 d74d245745
 d753e0ed50
 d78f93fd67
@@ -1233,6 +1251,7 @@ e4000c9ab1
 e44ad8131b
 e481d78fd5
 e5189dd94d
+e5206f61aa
 e54af7bd99
 e57b784591
 e58b08ffc0
@@ -1242,6 +1261,7 @@ e5ca24bc38
 e5df8933d7
 e60320adbd
 e642941b9e
+e681f06426
 e6b5c9e0ea
 e6d5cd2c1d
 e72010de77
@@ -1356,6 +1376,8 @@ fada0903c1
 faf21e72ed
 fb4f7f564b
 fb7baf98b6
+fb8bc20c20
+fbd86d6775
 fc09858055
 fc2e0581fe
 fc3f5317ba

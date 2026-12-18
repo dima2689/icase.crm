@@ -486,6 +486,7 @@ ACT.tMenu=()=>{
     ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}
     ${online&&App.can("repair")&&ACT.newRepair?option("newRepair","Принять ремонт","pencil"):""}
     ${online&&App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
+    ${online&&ACT.shipments&&App.posWarehouse()&&App.can('sale')?option('shipments','Между магазинами','swap'):''}
     <h3>Управление кассой</h3>
     ${option("tSync","Синхронизация","swap")}
     ${online&&App.can("settings")?option("posWhDlg","Склад кассы","bank"):""}

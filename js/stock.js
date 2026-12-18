@@ -555,6 +555,7 @@ function stockUnitsView(mob){
   const totPrice=list.reduce((a,x)=>a+App.unitPrice(x,App.byId("products",x.productId)),0);
   const totCost=list.reduce((a,x)=>a+num(x.cost),0);
   const stTabs=[["in_stock","В наличии",bySt("in_stock")],["reserved","В резерве",bySt("reserved")],["in_repair","В ремонте",bySt("in_repair")],["sold","Проданы",bySt("sold")],["all","Все",bySt("all")]];
+  if(bySt('in_transit')||stF==='in_transit')stTabs.splice(2,0,['in_transit','В пути',bySt('in_transit')]);
   const shown=list.slice(0,250);
   const rows=shown.map(x=>{
     const p=App.byId("products",x.productId)||{};
@@ -1921,6 +1922,7 @@ VIEWS.docs={
         ${active?`<button class="btn pri" data-act="whDoc" data-id="in|${wh}">Приход</button>
           <button class="btn" data-act="whDoc" data-id="transfer|${wh}">Переместить</button>`:""}
         <button class="btn" data-act="whMore" data-id="${wh}">Ещё</button>
+        ${active&&App.saleWh(cw.id)?`<button class="btn sh-launch" data-act="shipments" data-id="${wh}">${App.ico('swap','sm')} Между магазинами</button>`:''}
       </div>`:""}
     </section>`;
     if(!cw)return header;
@@ -2075,13 +2077,18 @@ function docEditor(editedField){
       ${D.id?`<button class="btn" data-act="printStockDoc" data-id="${esc(D.id)}">Печать</button>`:""}${App.can("settings")?`<button class="btn ghost" data-act="openDocTpl" data-id="transfer">⚙ Шаблон</button>`:""}
       ${D.id&&D.status==="draft"?`<button class="btn danger" data-act="docDelete">Удалить черновик</button>`:""}
       ${D.status==="posted"&&App.can("docCancel")?`<button class="btn danger" data-act="docCancel">Отменить проведение</button>`:""}
-      ${!ro?`<button class="btn" data-act="stockDocSave">Сохранить черновик</button>${App.can("docPost")?`<button class="btn pri" data-act="docPost">Провести</button>`:""}`:""}
+      ${!ro&&D.type==='transfer'&&!D.id&&!serviceDocument()?'<button class="btn" data-act="shipFromDoc">Через доставку</button>':''}
+      ${!ro?`<button class="btn" data-act="stockDocSave">Сохранить черновик</button>${App.can("docPost")?`<button class="btn pri" data-act="docPost">${D.type==='transfer'&&!serviceDocument()?'Переместить сразу':'Провести'}</button>`:""}`:""}
     </div>`;
   if($("#scrim").hidden){App.openModal(html,{wide:true})}
   else{const m=$("#modal"),f=document.activeElement&&document.activeElement.id,sc=m.parentElement.scrollTop;m.className="modal wide";m.innerHTML=html;App.modalRefresh=null;
     if(f){const el=document.getElementById(f);if(el)el.focus()}m.parentElement.scrollTop=sc}
   bindDoc();
 }
+ACT.shipFromDoc=()=>{
+  if(D?.type!=='transfer'||D.id||!D.whFrom||!D.whTo||D.whFrom===D.whTo)return App.toast('Выберите разные склады');
+  return App.shipments({src:D.whFrom,dst:D.whTo,lines:D.lines,note:D.note});
+};
 function bindDoc(){
   document.querySelectorAll("#modal [data-d]").forEach(el=>el.addEventListener("change",()=>{
     const key=el.dataset.d;
@@ -2176,6 +2183,7 @@ function lineScan(k,raw){
   const u=App.findUnit(code);
   if(D.type==="in"){
     if(D.lines.some(x=>(x.newUnits||[]).some(n=>(n.imei||n.serial_no)===code))){App.toast("Этот код уже есть в документе");return false}
+    if(u?.status==='in_transit'){App.toast('Устройство в пути. Примите его через «Между магазинами»');return false}
     if(u&&["in_stock","reserved","in_repair"].includes(u.status)){App.toast(App.codeLbl(p)+" "+code+" уже числится на складе: «"+(App.byId("products",u.productId)||{}).name+"»");return false}
     if(u)App.toast("Этот экземпляр уже был в базе ("+(App.UNIT_ST[u.status]||[u.status])[0].toLowerCase()+") — вернётся на склад");
     else if(pc.warn)App.toast(pc.warn);

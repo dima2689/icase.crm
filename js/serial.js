@@ -4,7 +4,7 @@
 const {S,$,esc,num,money,ACT}=App;
 
 /* ---------- экземпляры ---------- */
-App.UNIT_ST={in_stock:["В наличии","ok"],reserved:["В резерве","info"],in_repair:["В ремонте","warn"],sold:["Продан","mute"],written_off:["Списан","bad"],returned_supplier:["Возвращён поставщику","mute"]};
+App.UNIT_ST={in_stock:["В наличии","ok"],in_transit:["В пути","warn"],reserved:["В резерве","info"],in_repair:["В ремонте","warn"],sold:["Продан","mute"],written_off:["Списан","bad"],returned_supplier:["Возвращён поставщику","mute"]};
 App.unitCode=u=>u?(u.imei||u.serialNo||""):"";
 /* IMEI — только у телефонов; у остальной техники серийный номер */
 App.isPhone=p=>{if(typeof p==="string")p=App.byId("products",p);if(!p)return false;
@@ -32,7 +32,7 @@ App.unitSt=u=>{const s=App.UNIT_ST[u.status]||[u.status,""];return `<span class=
 /* карточка экземпляра */
 ACT.openUnit=id=>{
   const u=App.byId("units",id);if(!u)return;const p=App.byId("products",u.productId)||{};
-  const ed=App.can("stock")||App.can("price"),pr=App.can("price"),cost=App.can("cost");
+  const ed=u.status!=='in_transit'&&(App.can("stock")||App.can("price")),pr=App.can("price"),cost=App.can("cost");
   const sale=App.can('sale')&&App.unitSaleItem?.(u)?.s;
   App.openModal(App.head(esc(App.unitCode(u)),App.unitSt(u))+`
     <p class="muted" style="margin-top:-4px">${esc(p.name||"")}</p>
