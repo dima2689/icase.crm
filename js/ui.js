@@ -877,7 +877,16 @@ function gsearch(){
   S.repairs.forEach(r=>{if([r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
   S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
   const service=App.ws==="service",wh=App.serviceWh();
-  if(!service&&q.length>=4)S.units.filter(u=>[u.imei,u.imei2,u.serialNo].some(x=>x&&x.toLowerCase().includes(q))).slice(0,6).forEach(u=>{const p=App.byId("products",u.productId)||{};out.push(`<button data-act="unitHist" data-id="${esc(u.id)}"><b>${esc(App.unitCode(u))}</b> <small>${esc(p.name||"")} · ${esc((App.UNIT_ST[u.status]||[u.status])[0])}</small></button>`)});
+  if(q.length>=4&&App.canViewUnit){
+    let shown=0;
+    for(const u of App.passportUnits()){
+      const code=[u.imei,u.imei2,u.serialNo].find(x=>x&&x.toLowerCase().includes(q));
+      if(!code||!App.canViewUnit(u))continue;
+      const p=App.byId('products',u.productId)||{};
+      out.push(`<button data-act="unitHist" data-id="${esc(u.id)}"><b>${esc(code)}</b> <small>${esc(p.name||'')} · ${esc(App.deviceStatus(u)[0])}</small></button>`);
+      if(++shown===6)break;
+    }
+  }
   App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.freeQty(p)} шт · ${money(p.price)}</small></button>`));
   S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
   (S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});

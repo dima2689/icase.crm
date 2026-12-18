@@ -33,7 +33,7 @@ App.unitSt=u=>{const s=App.UNIT_ST[u.status]||[u.status,""];return `<span class=
 ACT.openUnit=id=>{
   const u=App.byId("units",id);if(!u)return;const p=App.byId("products",u.productId)||{};
   const ed=App.can("stock")||App.can("price"),pr=App.can("price"),cost=App.can("cost");
-  const sale=u.saleItemId?S.sales.find(s=>(s.items||[]).some(i=>i.line===u.saleItemId)):null;
+  const sale=App.can('sale')&&App.unitSaleItem?.(u)?.s;
   App.openModal(App.head(esc(App.unitCode(u)),App.unitSt(u))+`
     <p class="muted" style="margin-top:-4px">${esc(p.name||"")}</p>
     <div class="form">
@@ -42,7 +42,7 @@ ACT.openUnit=id=>{
       ${App.fld("uCond","Состояние",App.sel("uCond",App.CONDS,u.condition||p.condition,ed?"":"disabled"))}
       ${App.fld("uBatt","Ёмкость АКБ, %",App.inp("uBatt",u.batteryHealth==null?"":u.batteryHealth,"number","",ed?"":"disabled"))}
       ${App.fld("uPrice","Цена этого экземпляра, ₽",App.inp("uPrice",u.price,"number","как у товара: "+num(p.price),pr?"":"disabled"))}
-      ${cost?App.fld("uCost","Закупка",`<input id="uCost" value="${money(u.cost)}" disabled>`):""}
+      ${cost?App.fld("uCost","Себестоимость",`<input id="uCost" value="${u.costKnown===false?'Нет данных':money(u.cost)}" disabled>`):""}
       ${App.fld("uKit","Комплектация",App.inp("uKit",u.kit,"text","",ed?"":"disabled"),"full")}
       ${App.fld("uDiag","Диагностика",App.inp("uDiag",u.diagnostics,"text","",ed?"":"disabled"),"full")}
       ${p.onSite&&App.isUsedUnit(u,p)?`<div class="fld full">${App.chk("uSite","Показывать этот экземпляр на сайте отдельной карточкой",u.onSite!==false)}</div>`:""}

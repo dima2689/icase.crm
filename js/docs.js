@@ -659,6 +659,16 @@ function buildChecklistRows(chkObj){
 }
 
 /* 3.1. Гарантийный талон */
+App.deviceWarranty=(sale,item,cfg=App.formCfg('warranty'))=>{
+  const months=num(item.warranty)>0?num(item.warranty):Math.max(0,num(cfg.defaultMonths)||num(App.settings().deviceWarrantyMonths)||12);
+  const end=new Date(sale.createdAt);
+  if(!months||!sale.createdAt||!Number.isFinite(+end))return null;
+  // Clamp the anniversary to the last day of shorter months (31 Jan → 28/29 Feb).
+  const day=end.getDate();
+  end.setMonth(end.getMonth()+months+1,0);
+  end.setDate(Math.min(day,end.getDate()));
+  return {months,end,byDefault:!(num(item.warranty)>0)};
+};
 function renderWarrantyDoc(sale,cfg){
   const s=sale||App.demoSale();
   const ctx=shopContext(s.pointId);
@@ -666,7 +676,6 @@ function renderWarrantyDoc(sale,cfg){
   const defM=Math.max(0,num(cfg.defaultMonths)||num(ctx.st.deviceWarrantyMonths)||12);
   let items=(s.items||[]).filter(i=>num(i.warranty)>0||i.serial);
   if(!items.length)items=(s.items||[]);
-  const till=m=>{if(!(num(m)>0))return "—";const d=new Date(s.createdAt||new Date().toISOString());d.setMonth(d.getMonth()+num(m));return App.dt(d.toISOString())};
   const vars={shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,num:s.num||"______",date:D(s.createdAt)||"__.__.20__",client:c.name||"__________________",warranty_months:defM};
   const cols=[["№","c"],["Наименование изделия и характеристики"],["IMEI / Серийный №"],...(cfg.showPrice?[["Цена","n"]]:[]),["Гарантия","c"],["Действует до","c"]];
   const rows=items.map((i,k)=>{
@@ -678,7 +687,7 @@ function renderWarrantyDoc(sale,cfg){
       i.serial||"__________________",
       ...(cfg.showPrice?[rub(num(i.price)*num(i.qty||1)-num(i.disc))]:[]),
       wm?wm+" мес.":"по закону",
-      till(wm)
+      App.dt(App.deviceWarranty(s,i,cfg)?.end)
     ];
   });
   const sections=[{cols,rows}];

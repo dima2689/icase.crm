@@ -110,6 +110,7 @@ function applyCosts(col,rows,prices){
     for(const row of rows){
       const price=prices.get(row.id);if(!price)continue;
       row.cost=num(price.cost);
+      if(col==='units')row.costKnown=price.cost!=null;
       if(col==="products")row.lastCost=num(price.last_cost);
     }
     return;
@@ -118,7 +119,7 @@ function applyCosts(col,rows,prices){
   const key=lines==="items"?"line":"id";
   for(const row of rows){
     for(const line of row[lines]||[]){
-      const price=prices.get(line[key]);if(price)line.cost=num(price.cost);
+      const price=prices.get(line[key]);if(price){line.cost=num(price.cost);if(col==='sales')line.costKnown=price.cost!=null}
     }
   }
 }
@@ -154,7 +155,7 @@ const M={
     createdAt:r.created_at,stock:{}}),
   sales:r=>({id:r.id,num:r.num,pointId:r.point_id,whId:r.warehouse_id,shiftId:r.shift_id,customerId:r.customer_id,channel:r.channel,subtotal:num(r.subtotal),discount:num(r.discount),
     tradeIn:r.tradein_device||num(r.tradein_amount)>0?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
-    items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
+    items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),costKnown:i.cost!=null,warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
     payments:(r.sale_payments||[]).map(p=>({method:p.method,amount:num(p.amount)}))}),
   returns:r=>({id:r.id,num:r.num,saleId:r.sale_id,customerId:r.customer_id,amount:num(r.amount),method:r.method,reason:r.reason,note:r.note||"",whId:r.warehouse_id,defect:r.is_defect,
     shiftId:r.shift_id,by:r.staff_id,createdAt:r.created_at,
@@ -163,7 +164,7 @@ const M={
     by:r.created_by,createdAt:r.created_at,postedAt:r.posted_at,cancelledAt:r.cancelled_at,
     photos:(r.stock_doc_photos||[]).sort((a,b)=>String(a.created_at).localeCompare(b.created_at)).map(p=>({id:p.id,path:p.path,at:p.created_at})),
     lines:(r.stock_doc_lines||[]).sort((a,b)=>a.id-b.id).map(l=>({id:l.id,productId:l.product_id,name:(App.byId("products",l.product_id)||{}).name||"Товар",qty:l.qty,expected:l.expected,counted:l.counted==null?"":l.counted,cost:num(l.cost),salePrice:l.sale_price==null?"":num(l.sale_price),newUnits:l.new_units||[],unitIds:l.unit_ids||[],foundCodes:l.found_codes||[],unitLog:l.unit_log||[]}))}),
-  units:r=>({id:r.id,productId:r.product_id,imei:r.imei||"",imei2:r.imei2||"",serialNo:r.serial_no||"",partNo:r.part_no||"",whId:r.warehouse_id||"",status:r.status,condition:r.condition||"",batteryHealth:r.battery_health,
+  units:r=>({id:r.id,productId:r.product_id,imei:r.imei||"",imei2:r.imei2||"",serialNo:r.serial_no||"",partNo:r.part_no||"",whId:r.warehouse_id||"",status:r.status,condition:r.condition||"",batteryHealth:r.battery_health,costKnown:r.cost!=null,
     diagnostics:r.diagnostics||"",kit:r.kit||"",cost:num(r.cost),price:r.price==null?"":num(r.price),note:r.note||"",saleItemId:r.sale_item_id,lastRef:r.last_ref||"",attrs:r.attrs||{},createdAt:r.created_at,updatedAt:r.updated_at,onSite:r.on_site!==false,wooId:r.woo_id||null,originRef:r.origin_ref||""}),
   models:r=>({id:r.id,family:r.family,name:r.name,year:r.year,memories:r.memories||[],colors:r.colors||[],options:r.options||{},order:r.sort,active:r.is_active}),
   movements:r=>({id:r.id,productId:r.product_id,productName:(App.byId("products",r.product_id)||{}).name||"Товар",whId:r.warehouse_id,qty:r.qty,type:r.type,ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
@@ -183,7 +184,7 @@ const M={
     amount:num(r.amount),dueDate:r.due_date||"",note:r.note||"",status:r.status,createdAt:r.created_at,closedAt:r.closed_at||""}),
   finplans:r=>({id:r.id,name:r.name,kind:r.kind,amount:num(r.amount),catId:r.category_id||"",accountId:r.account_id||"",counterparty:r.counterparty||"",period:r.period,nextDate:r.next_date,note:r.note||"",active:r.is_active!==false}),
   repairs:r=>({id:r.id,num:r.num,pointId:r.point_id||"",customerId:r.customer_id,device:r.device,imei:r.imei||"",problem:r.problem||"",kit:r.kit||"",appearance:r.appearance||"",devicePass:r.device_pass||"",
-    status:r.status,master:r.master||"",masterId:r.master_id||"",diagnosis:r.diagnosis||"",estimate:num(r.estimate),approved:r.approved,approvedSum:r.approved_sum==null?null:num(r.approved_sum),finalPrice:num(r.final_price),
+    status:r.status,master:r.master||"",masterId:r.master_id||"",diagnosis:r.diagnosis||"",estimate:num(r.estimate),approved:r.approved,approvedSum:r.approved_sum==null?null:num(r.approved_sum),finalPrice:num(r.final_price),finalPriceKnown:r.final_price!=null,
     dueDate:r.due_date||"",readyAt:r.ready_at||"",closedAt:r.closed_at||"",warrantyDays:num(r.warranty_days),warrantyOf:r.warranty_of||"",cancelReason:r.cancel_reason||"",source:r.source||"",diagFee:num(r.diag_fee),saleId:r.sale_id||"",unitId:r.unit_id||"",
     by:r.created_by,createdAt:r.created_at,checklist:r.checklist||{},modelId:r.model_id||"",approveToken:r.approve_token||"",clientDecision:r.client_decision||null,
     photos:(r.repair_photos||[]).map(x=>({id:x.id,path:x.path,kind:x.kind,by:x.created_by,at:x.created_at})).sort((a,b)=>String(a.at).localeCompare(b.at)),
@@ -222,7 +223,20 @@ const L={
   customers:async()=>(await all("customers")).map(M.customers),
   products:async(select=sel("products"))=>{const [ps,st]=await Promise.all([all("products",select,r=>r.order("id")),all("stock","*",r=>r.order("product_id").order("warehouse_id"))]);const list=ps.map(M.products);const by=Object.fromEntries(list.map(p=>[p.id,p]));
     st.forEach(s=>{const p=by[s.product_id];if(p)p.stock[s.warehouse_id]=s.qty});return list},
-  sales:async()=>(await all("sales","*,sale_items("+sel("sale_items")+"),sale_payments(*)",r=>r.order("created_at",{ascending:false}))).map(M.sales),
+  sales:async()=>{
+    // Keep receipt-only identifiers out of inventory and the offline catalogue.
+    const scoped=['seller','master'].includes(App.me.role);
+    const [sales,devices]=await Promise.all([
+      all('sales','*,sale_items('+sel('sale_items')+'),sale_payments(*)',r=>r.order('created_at',{ascending:false}).order('id')),
+      scoped?allRpc('local_sold_devices').catch(e=>{console.warn('local_sold_devices',e);return []}):[]
+    ]);
+    const rows=sales.map(M.sales);
+    if(devices.length)Object.defineProperty(rows,'soldDevices',{value:new Map(devices.map(r=>[r.id,{
+      id:r.id,productId:r.product_id,saleItemId:r.sale_item_id,imei:r.imei,imei2:r.imei2,serialNo:r.serial_no,
+      status:'sold',receiptOnly:true
+    }]))});
+    return rows;
+  },
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
   docs:async()=>(await all("stock_docs","*,stock_doc_lines("+sel("stock_doc_lines")+"),stock_doc_photos(id,path,created_at)")).map(M.docs),
   movements:async()=>(await q(sb.from("stock_movements").select("*").order("created_at",{ascending:false}).limit(1000),"movements")).map(M.movements),

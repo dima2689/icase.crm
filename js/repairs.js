@@ -288,7 +288,7 @@ ACT.openRepair=id=>{
           </section>
           <section class="rblk"><h3>Устройство и приём · ${App.dtt(r.createdAt)}</h3>
             <dl class="rdl"><dt>Модель</dt><dd>${open&&App.repModelSel?App.repModelSel(r,m):esc(m?m.name:"—")}</dd>
-              <dt>IMEI / S/N</dt><dd class="mono num">${esc(r.imei||"—")}</dd>
+              <dt>IMEI / S/N</dt><dd><span class="mono num">${esc(r.imei||"—")}</span>${App.repairPassport?.(r)||''}</dd>
               ${r.devicePass?`<dt>Пароль</dt><dd class="rpass">${App.patSvg&&App.patSvg(r.devicePass)||esc(r.devicePass)}</dd>`:""}
               <dt>Неисправность</dt><dd>${esc(r.problem)}</dd><dt>Внешний вид</dt><dd>${esc(r.appearance||"—")}</dd><dt>Оставили</dt><dd>${esc(r.kit||"—")}</dd>
               <dt>Осмотр</dt><dd>${ck.intake&&App.checkSummary?esc(App.checkSummary(ck.intake)):"не заполнен"}${ck.issue&&App.checkSummary?`<br><small>при выдаче: ${esc(App.checkSummary(ck.issue))}</small>`:""} <button class="btn sm ghost" data-act="repCheck" data-id="${r.id}">${ck.intake?"Открыть":"Заполнить"}</button></dd>

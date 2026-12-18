@@ -115,7 +115,7 @@ jobs:
           export PILOT_OUTPUT="$RUNNER_TEMP/pilot"
           export PILOT_PYTHON="$RUNNER_TEMP/cashier-qa/bin/python"
           export APPEARANCE_OUTPUT="$PILOT_OUTPUT/appearance"
-          for test in shift_actions receiving stock_supply warehouse_routes price_analysis row_actions row_selection save_outcomes payroll_reports appearance store_workflows compact_geometry pilot pilot_map pilot_session; do
+          for test in shift_actions receiving stock_supply device_passport warehouse_routes price_analysis row_actions row_selection save_outcomes payroll_reports appearance store_workflows compact_geometry pilot pilot_map pilot_session; do
             "$PILOT_PYTHON" "tests/ui/$test.py"
           done
           docker pull postgres:18-alpine

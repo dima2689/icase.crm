@@ -6,6 +6,47 @@ TITLES.reports="Отчёты";
 Object.assign(App.ui,{repPeriod:"month",repFrom:"",repTo:"",repPoint:""});
 const reportRange=()=>App.periodRange(App.ui.repPeriod,App.ui.repFrom,App.ui.repTo);
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
+// One allocation for reports and device history. Round cumulative amounts so
+// the last kopek stays on the same line in both views.
+function distribute(items,amount,weights,apply){
+  const sum=weights.reduce((a,b)=>a+b,0);
+  let offset=0,used=0;
+  items.forEach((item,i)=>{
+    offset+=weights[i];
+    const next=sum?App.scaledCents(amount,offset,sum):App.scaledCents(amount,i+1,items.length);
+    apply(item,next-used);used=next;
+  });
+}
+App.receiptLines=(sale,refund=null)=>{
+  const {kopeks}=App;
+  const gross=i=>Math.max(0,i.price!=null?num(i.qty)*kopeks(i.price)-kopeks(i.disc):kopeks(i.amount));
+  const items=refund?[...(refund.items||[])].sort((a,b)=>a.line-b.line):sale.items||[];
+  let weights=items.map(gross);
+  if(refund&&sale.items?.length){
+    // Use the original line shares (including the rounding kopek), as in
+    // register_return. A manager can refund less than the quoted amount.
+    const original=new Map(App.receiptLines(sale).map(x=>[x.item.line,x]));
+    const previous=new Map();
+    if(items.some(i=>original.get(i.line)?.item.qty>1)){
+      for(const r of App.grpOf(S.returns,'saleId',sale.id)){
+        if(r.id===refund.id||App.ts(r.createdAt)>App.ts(refund.createdAt)||
+          (r.createdAt===refund.createdAt&&r.id>refund.id))continue;
+        for(const i of r.items||[])previous.set(i.line,(previous.get(i.line)||0)+num(i.qty));
+      }
+    }
+    weights=items.map((i,k)=>{
+      const ref=original.get(i.line);
+      if(!ref?.item.qty)return gross(i);
+      items[k]={...ref.item,...i};
+      const done=previous.get(i.line)||0,at=q=>App.scaledCents(ref.cents,q,ref.item.qty);
+      return at(done+num(i.qty))-at(done);
+    });
+  }
+  const amount=refund?-kopeks(refund.amount??refund.total):kopeks(App.saleRevenue(sale));
+  const lines=[];
+  distribute(items,amount,weights,(item,cents)=>lines.push({item,cents}));
+  return lines;
+};
 function bars(rows,fmt=money){const max=Math.max(1,...rows.map(r=>Math.abs(r[1])));
   return `<div class="hbars">${rows.map(([l,v,sub])=>`<div class="hb"><span class="hb-l">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="hb-t"><i style="width:${Math.max(1,Math.abs(v)/max*100)}%"></i></span><b class="num">${fmt(v)}</b></div>`).join("")||'<div class="empty sm">Нет данных</div>'}</div>`}
 ACT.repPerSet=k=>{App.ui.repPeriod=k;App.render()};
@@ -29,20 +70,9 @@ VIEWS.reports={
     const {kopeks}=App;
     const add=(map,key,cents)=>{map[key]=(map[key]||0)+cents};
     const rubles=map=>Object.entries(map).map(([k,v])=>[k,v/100]);
-    // Allocate the final receipt total, including order-level discounts, once.
-    function distribute(items,amount,weights,apply){
-      const sum=weights.reduce((a,b)=>a+b,0);
-      let offset=0,used=0;
-      items.forEach((item,i)=>{
-        offset+=weights[i];
-        const next=sum?App.scaledCents(amount,offset,sum):App.scaledCents(amount,i+1,items.length);
-        apply(item,next-used);used=next;
-      });
-    }
-    function products(items,amount,sign){
-      if(!items.length){if(amount)add(byCat,"Прочее",amount);return}
-      const weights=items.map(i=>Math.max(0,i.price!=null?num(i.qty)*kopeks(i.price)-kopeks(i.disc):kopeks(i.amount)));
-      distribute(items,amount,weights,(i,v)=>{
+    function products(lines,amount,sign){
+      if(!lines.length){if(amount)add(byCat,"Прочее",amount);return}
+      lines.forEach(({item:i,cents:v})=>{
         const p=App.byId("products",i.productId)||{},k=i.productId?App.catName(p).split(" / ")[0]:(i.kind==="goods"?"Товары вне каталога":"Услуги");
         add(byCat,k,v);
         const x=byProd[i.name]??={v:0,q:0,pr:0};
@@ -51,7 +81,7 @@ VIEWS.reports={
     }
     st.sales.forEach(s=>{
       const amount=kopeks(App.saleRevenue(s));
-      products(s.items||[],amount,1);add(bySeller,s.by||"",amount);
+      products(App.receiptLines(s),amount,1);add(bySeller,s.by||"",amount);
       (s.payments||[]).forEach(p=>add(byPay,p.method,kopeks(p.amount)));
     });
     st.rets.forEach(r=>{
@@ -61,11 +91,7 @@ VIEWS.reports={
       else if(r.method)add(byPay,r.method,amount);
       else if(orig.payments?.length)distribute(orig.payments,amount,orig.payments.map(p=>kopeks(p.amount)),(p,v)=>add(byPay,p.method,v));
       else add(byPay,"cash",amount);
-      const items=(r.items||[]).map(i=>{
-        const line=orig.items?.find(x=>x.line===i.line);
-        return line?{...line,...i,disc:App.scaledCents(kopeks(line.disc),i.qty,line.qty)/100}:i;
-      });
-      products(items,amount,-1);
+      products(App.receiptLines(orig,r),amount,-1);
     });
     const top=Object.entries(byProd).filter(([,x])=>x.v>0||x.q>0).sort((a,b)=>b[1].v-a[1].v).slice(0,10);
     const repByMaster={};st.reps.forEach(r=>{const k=r.master||"Без мастера";repByMaster[k]=repByMaster[k]||{v:0,n:0,d:0};repByMaster[k].v+=num(r.finalPrice);repByMaster[k].n++;repByMaster[k].d+=App.days(r.createdAt,r.closedAt)});

@@ -22,11 +22,16 @@ begin
   assert sale=create_pos_sale_once(request_id,pt,sh,payload);
   select jsonb_build_array(jsonb_build_object('sale_item_id',id,'qty',1))
     into strict items from sale_items where sale_id=sale;
+  assert not exists(select from units where id=unit);
+  assert exists(select from local_sold_devices() where id=unit and product_id=prod
+    and sale_item_id=(items->0->>'sale_item_id')::bigint and imei='359999999999998');
+  assert not has_function_privilege('anon','public.local_sold_devices()','EXECUTE');
   reset role;
   assert (select cost=20 from sale_items where sale_id=sale);
   assert (select warehouse_id is null and status='sold' from units where id=unit);
   update staff set point_id=other where id=seller;
   set local role authenticated;
+  assert not exists(select from local_sold_devices() where id=unit);
   begin
     perform create_return(sale,items,99.50,'card','QA',other_wh);
     raise exception 'Foreign sale returned';
@@ -44,9 +49,12 @@ begin
   assert (select count(*)=1 from returns where sale_id=sale);
   assert (select qty=1 from stock where warehouse_id=wh and product_id=prod);
   assert (select status='in_stock' and warehouse_id=wh and sale_item_id is null from units where id=unit);
+  assert not exists(select from local_sold_devices() where id=unit);
   assert (select count(*)=3 from stock_movements where product_id=prod);
   -- Sell the same, now returned unit. Close the original shift before the refund.
   sale:=create_pos_sale_once(gen_random_uuid(),pt,sh,payload);
+  assert exists(select from local_sold_devices() d join sale_items i on i.id=d.sale_item_id
+    where d.id=unit and i.sale_id=sale);
   select jsonb_build_array(jsonb_build_object('sale_item_id',id,'qty',1))
     into strict items from sale_items where sale_id=sale;
   reset role;
@@ -57,6 +65,7 @@ begin
   request_id:=gen_random_uuid();
   refund:=pos_return_once(request_id,null,sale,items,99.50,'card','QA',wh,true,null);
   assert refund=pos_return_once(request_id,null,sale,items,99.50,'card','QA',wh,true,null);
+  assert not exists(select from local_sold_devices() where id=unit);
   assert coalesce((select qty from stock where warehouse_id=wh and product_id=prod),0)=0;
   assert (select count(*)=1 from cash_ops where ref=(select num from returns where id=refund)
     and amount=-99.50 and point_id=pt and shift_id is null);

@@ -119,7 +119,11 @@ test("касса совмещает независимые чтения и от�
 
 test("касса продавца соблюдает доступ к полям, не запрашивая себестоимость", async () => {
   const f = fixture("seller");
+  f.data.local_sold_devices=[{id:'sold',product_id:'product',sale_item_id:8,serial_no:'LOCAL-8'}];
   await f.enter();
+  assert.equal(f.App.S.sales.soldDevices.get('sold').serialNo,'LOCAL-8');
+  assert.equal(f.App.S.units.length,1);
+  assert.equal(f.App.S.units[0].id,'unit');
   assert.equal(f.calls.find(call=>call.key==="products").fields,"id,name");
   assert.ok(f.calls.find(call=>call.key==="sales").fields.includes("sale_items(id,name)"));
   assert.equal(f.calls.some(call=>call.key.startsWith("costs_")), false);

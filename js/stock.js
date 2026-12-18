@@ -1496,7 +1496,7 @@ ACT.stockBalance=id=>{
   const b=App.stockBalance(p),incoming=App.incomingStock().get(id),canOrder=App.incomingReady();
   const stats=[['Всего',b.total],['Резерв',b.reserved],['Свободно',b.free]];
   if(canOrder)stats.push(['В пути',incoming?.qty||0]);
-  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>['in_stock','reserved'].includes(u.status)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
+  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>['in_stock','reserved'].includes(u.status)&&App.canViewUnit?.(u)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
   const whs=App.retailWhs().filter(w=>!App.reserveWh(w.id)||num(p.stock?.[w.id]));
   App.openModal(App.head('Остатки и резервы')+`<section class="stock-detail">
     <strong>${esc(p.name)}</strong>

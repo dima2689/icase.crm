@@ -14,7 +14,39 @@ const docByNum=n=>S.docs.find(d=>d.num===n);
 const saleByNum=n=>App.idx(S.sales,"num").get(n);
 
 /* =================== ЭКЗЕМПЛЯР: ПОЛНАЯ ИСТОРИЯ ПО IMEI =================== */
-App.unitSaleItem=u=>{for(const s of S.sales)for(const i of (s.items||[]))if((i.unitId&&i.unitId===u.id)||(u.saleItemId&&i.line===u.saleItemId))return {s,i};return null};
+const ready=key=>App.dataReady?.(key)!==false&&!App.wsSkip?.(key)&&
+  (!['sales','returns'].includes(key)||App.posSalesReady?.()!==false);
+const localPoint=point=>App.can('allPoints')||!!point&&point===App.me.pointId;
+const localWarehouse=id=>localPoint(App.byId('warehouses',id)?.pointId);
+// A returned defective unit can retain sale_item_id. Only the current, live
+// line is a sale for warranty purposes. Historical lines stay in the timeline.
+const matchesUnit=(u,i)=>i.unitId?i.unitId===u.id:u.saleItemId!=null&&i.line===u.saleItemId;
+function currentLine(u,s,i){
+  return u.status==='sold'&&u.saleItemId!=null&&u.saleItemId===i.line&&matchesUnit(u,i)&&
+    s.status!=='returned'&&localPoint(s.pointId)&&!App.returnedQty(s.id,i.productId,i.line);
+}
+// Build once per sales snapshot, not once per matching IMEI in global search.
+const saleIndex=new WeakMap();
+App.unitSaleItem=u=>{
+  if(!ready('sales')||!ready('returns')||u.status!=='sold'||u.saleItemId==null)return null;
+  let byLine=saleIndex.get(S.sales);
+  if(!byLine){
+    byLine=new Map();
+    for(const s of S.sales)for(const i of s.items||[])byLine.set(i.line,s);
+    saleIndex.set(S.sales,byLine);
+  }
+  const s=byLine.get(u.saleItemId),i=s?.items.find(x=>x.line===u.saleItemId);
+  return i&&currentLine(u,s,i)?{s,i}:null;
+};
+App.canViewUnit=u=>!!u&&!App.restoredPos&&ready('units')&&(App.can('allPoints')||
+  (u.whId?localWarehouse(u.whId):!!App.unitSaleItem(u)));
+App.passportUnit=id=>App.byId('units',id)||S.sales.soldDevices?.get(id);
+App.passportUnits=function*(){
+  yield* S.units;
+  if(S.sales.soldDevices&&ready('sales'))for(const u of S.sales.soldDevices.values()){
+    if(!App.idx(S.units).has(u.id))yield u;
+  }
+};
 /* откуда пришёл: документ прихода с поставщиком или trade-in из продажи */
 App.unitOrigin=function(u){const ref=u.originRef||u.lastRef||"";const d=docByNum(ref);
   if(d)return {kind:d.type==="in"?"supplier":"doc",ref,doc:d,supplierId:d.supplierId||"",at:d.postedAt||d.createdAt};
@@ -25,26 +57,141 @@ App.unitPrepSum=id=>S.unitcosts.filter(c=>c.unitId===id).reduce((a,c)=>a+num(c.a
 App.supplierOf=function(productId,unitId){if(unitId){const u=App.byId("units",unitId);if(u){const o=App.unitOrigin(u);if(o.supplierId)return o.supplierId}}
   const ds=S.docs.filter(d=>d.type==="in"&&d.status==="posted"&&d.supplierId&&d.lines.some(l=>l.productId===productId)).sort((a,b)=>String(b.postedAt||b.createdAt).localeCompare(a.postedAt||a.createdAt));
   return ds[0]?ds[0].supplierId:""};
-ACT.unitHist=id=>{const u=App.byId("units",id);if(!u)return;const p=App.byId("products",u.productId)||{},code=App.unitCode(u),cost=App.can("cost");
-  const o=App.unitOrigin(u),prep=S.unitcosts.filter(c=>c.unitId===id),prepSum=prep.reduce((a,c)=>a+num(c.amount),0),buy=num(u.cost)-prepSum;
-  const sold=App.unitSaleItem(u),ev=[];
-  if(o.kind==="supplier")ev.push([o.at,`Приход ${o.ref}`+(o.supplierId?` от «${(App.byId("suppliers",o.supplierId)||{}).name||""}»`:""),cost?money(buy):"",["openDoc",o.doc.id]]);
-  else if(o.kind==="tradein")ev.push([o.at,`Принят в trade-in по продаже ${o.ref} от ${(App.cust(o.customerId)||{}).name||"клиента"}`,cost?money(o.amount):"",["openSale",o.sale.id]]);
-  else ev.push([o.at,"Поступил на склад"+(o.ref?" · "+o.ref:""),cost?money(buy):"",null]);
-  S.docs.filter(d=>d.status!=="draft"&&d.num!==o.ref&&d.lines.some(l=>(l.unitIds||[]).includes(id)||(l.newUnits||[]).some(x=>(x.imei||x.serial_no)===code)||(l.foundCodes||[]).includes(code)))
-    .forEach(d=>ev.push([d.postedAt||d.createdAt,`${(App.DOCT[d.type]||{}).one||"Документ"} ${d.num}${d.type==="transfer"?": "+App.whName(d.whFrom)+" → "+App.whName(d.whTo):""}${d.status==="cancelled"?" (отменён)":""}`,"",["openDoc",d.id]]));
-  prep.forEach(c=>ev.push([c.at,`Подготовка: ${c.name}${c.qty>1?" ×"+c.qty:""}${c.note?" · "+c.note:""}`,cost?"+"+money(c.amount):"",null]));
-  if(sold){ev.push([sold.s.createdAt,`Продан ${sold.s.num}${sold.s.customerId?" · "+((App.cust(sold.s.customerId)||{}).name||""):""}`,money(num(sold.i.price)-num(sold.i.disc)),["openSale",sold.s.id]]);
-    S.returns.filter(r=>r.saleId===sold.s.id&&(r.items||[]).some(i=>i.line===sold.i.line)).forEach(r=>ev.push([r.createdAt,`Возврат ${r.num}${r.defect?" · брак":""} · ${r.reason||""}`,money(-r.amount),["openSale",sold.s.id]]))}
-  S.repairs.filter(r=>r.unitId===id||(code&&String(r.imei).trim()===code)).forEach(r=>ev.push([r.createdAt,`Ремонт ${r.num}: ${r.problem}${r.saleId?" · гарантийный по продаже":""}`,money(App.repairTotal(r)),["openRepair",r.id]]));
-  ev.sort((a,b)=>String(a[0]).localeCompare(b[0]));
-  const sale=sold?num(sold.i.price)-num(sold.i.disc):0,days=Math.round(((sold?new Date(sold.s.createdAt):new Date())-new Date(o.at||u.createdAt))/DAY);
-  App.openModal(App.head("История "+esc(code),App.unitSt(u))+`<p class="muted" style="margin-top:-4px">${esc(p.name||"")}</p>
-    <div class="tiles">${cost?`<div class="tile"><span>${o.kind==="tradein"?"Выкуплен за":"Закупка"}</span><b>${money(buy)}</b></div><div class="tile"><span>Подготовка</span><b>${money(prepSum)}</b><small>${prep.length} поз.</small></div><div class="tile"><span>Себестоимость</span><b>${money(u.cost)}</b></div>`:""}
-      <div class="tile"><span>${sold?"Продан за":"Цена"}</span><b>${money(sold?sale:App.unitPrice(u,p))}</b>${cost&&sold?`<small class="${sale-num(sold.i.cost)<0?"badc":"okc"}">прибыль ${money(sale-num(sold.i.cost))}</small>`:""}</div>
-      <div class="tile"><span>${sold?"Был на складе":"На складе"}</span><b>${days} дн.</b></div></div>
-    <div class="rhst" style="max-height:none">${ev.map(([at,t,v,a])=>`<div class="rhr"><span class="rhr-d">${App.dtt(at)}</span><span>${a?`<a href="#" data-act="${a[0]}" data-id="${esc(a[1])}">${esc(t)}</a>`:esc(t)}</span><small>${esc(v)}</small></div>`).join("")}</div>
-    <div class="acts"><button class="btn" data-act="openUnit" data-id="${esc(id)}">Карточка экземпляра</button>${u.status==="in_stock"&&(App.can("stock")||App.can("repairWork"))?`<button class="btn pri" data-act="unitPrep" data-id="${esc(id)}">Подготовка к продаже</button>`:""}</div>`,{wide:true})};
+const normalizedCode=x=>String(x||'').trim().toUpperCase();
+App.repairPassport=r=>{
+  if(!localPoint(r.pointId)||!App.can('repair')||!ready('units'))return '';
+  let u=r.unitId?App.passportUnit(r.unitId):null;
+  if(!r.unitId&&r.imei){
+    const code=normalizedCode(r.imei);
+    if(!code)return '';
+    for(const device of App.passportUnits())if([device.imei,device.imei2,device.serialNo].some(v=>normalizedCode(v)===code)){
+      if(u)return '';
+      u=device;
+    }
+  }
+  if(!App.canViewUnit(u))return '';
+  return `<button type="button" class="linkbtn device-link" data-act="unitHist" data-id="${esc(u.id)}">Паспорт устройства</button>`;
+};
+function deviceMatches(u){
+  const codes=new Set([u.imei,u.imei2,u.serialNo].map(normalizedCode).filter(Boolean));
+  // Bare text is useful on older documents only if it identifies one unit.
+  for(const other of App.passportUnits())if(other.id!==u.id){
+    for(const v of [other.imei,other.imei2,other.serialNo])if(v)codes.delete(normalizedCode(v));
+  }
+  const code=v=>codes.has(normalizedCode(v));
+  function line(l){
+    if(l.unitLog?.length)return l.unitLog.some(x=>x.id===u.id);
+    if(l.unitIds?.length)return l.unitIds.includes(u.id);
+    return l.productId===u.productId&&(l.foundCodes?.some(code)||l.newUnits?.some(x=>[x.imei,x.imei2,x.serial_no,x.serialNo].some(code)));
+  }
+  return {code,line};
+}
+function deviceHistory(u){
+  const events=[],match=deviceMatches(u),cost=App.can('cost'),manager=App.can('allPoints');
+  const add=(at,title,detail,amount,act,id)=>events.push({at,title,detail,amount,act,id});
+  let origin=false,sold=null;
+  // Service staff may check warranty for a local device, without opening
+  // a customer's receipt, viewing prices or seeing another location's sales.
+  if(!App.can('sale')&&App.can('repair'))sold=App.unitSaleItem(u);
+  if(ready('docs')&&App.can('stock'))for(const d of S.docs){
+    if(d.status==='draft'||(!manager&&![d.whFrom,d.whTo].filter(Boolean).every(localWarehouse)))continue;
+    const source=d.type==='in'&&u.originRef&&d.num===u.originRef;
+    if(!source&&!d.lines.some(match.line))continue;
+    const supplier=d.type==='in'&&ready('suppliers')?App.byId('suppliers',d.supplierId)?.name:'';
+    const path=[d.whFrom,d.whTo].filter(Boolean).map(id=>App.whName(id)).join(' → ');
+    add(d.postedAt||d.createdAt,`${App.DOCT[d.type]?.one||'Документ'} ${d.num}`,
+      [d.status==='cancelled'?'Отменён':'',supplier,path].filter(Boolean).join(' · '),null,'openDoc',d.id);
+    if(d.type==='in'&&d.status==='posted')origin=true;
+  }
+  if(manager&&ready('deals'))for(const d of App.grpOf(S.deals,'unitId',u.id)){
+    origin=true;add(d.createdAt,`${d.kind==='commission'?'Комиссия':'Выкуп'} ${d.num}`,'',App.kopeks(d.amount),'dealOpen',d.id);
+  }
+  if(ready('sales')&&App.can('sale'))for(const s of S.sales){
+    if(!localPoint(s.pointId))continue;
+    if(s.tradeIn&&(u.originRef?s.num===u.originRef:match.code(s.tradeIn.imei))){
+      origin=true;add(s.createdAt,`Trade-in · ${s.num}`,s.tradeIn.device,cost?App.kopeks(s.tradeIn.amount):null,'openSale',s.id);
+    }
+    if(!s.items?.some(i=>matchesUnit(u,i)))continue;
+    for(const {item:i,cents} of App.receiptLines(s)){
+      if(!matchesUnit(u,i))continue;
+      if(ready('returns')&&currentLine(u,s,i))sold={s,i,cents};
+      add(s.createdAt,`Продажа ${s.num}`,[App.pointName(s.pointId),s.by&&App.nameOf(s.by)].filter(Boolean).join(' · '),cents,ready('returns')?'openSale':null,s.id);
+      if(ready('returns'))for(const r of App.grpOf(S.returns,'saleId',s.id)){
+        const part=App.receiptLines(s,r).find(x=>x.item.line===i.line);
+        if(part)add(r.createdAt,`Возврат ${r.num}`,[r.defect?'Брак':'',r.reason].filter(Boolean).join(' · '),part.cents,'openSale',s.id);
+      }
+    }
+  }
+  if(!origin&&u.createdAt&&manager)add(u.createdAt,'Экземпляр добавлен');
+  if(ready('preorders')&&App.can('sale'))for(const o of App.grpOf(S.preorders,'unitId',u.id)){
+    if(!localPoint(o.pointId))continue;
+    add(o.arrivedAt||o.createdAt,`Предзаказ ${o.num}`,({arrived:'В резерве',done:'Выдан',cancelled:'Отменён',waiting:'Ожидается'})[o.status],null,'pzOpen',o.id);
+  }
+  if(ready('repairs')&&App.can('repair'))for(const r of S.repairs){
+    if(!localPoint(r.pointId)||!(r.unitId?r.unitId===u.id:match.code(r.imei)))continue;
+    const limit=App.repWarrantyEnd(r);
+    add(r.createdAt,`Ремонт ${r.num}`,[App.RS[r.status]?.label,r.problem,limit&&`Гарантия на работы до ${App.dt(limit)}`].filter(Boolean).join(' · '),
+      r.status==='done'&&r.finalPrice!=null&&r.finalPriceKnown!==false?App.kopeks(r.finalPrice):null,'openRepair',r.id);
+  }
+  const preparation=cost&&ready('unitcosts')?App.grpOf(S.unitcosts,'unitId',u.id).filter(c=>manager||localWarehouse(c.whId)):null;
+  if(preparation)for(const c of preparation)add(c.at,'Подготовка',`${c.name}${c.qty>1?' × '+c.qty:''}`,App.kopeks(c.amount));
+  events.sort((a,b)=>App.ts(b.at)-App.ts(a.at));
+  return {events,sold,preparation};
+}
+App.deviceStatus=u=>{
+  if(App.localPos?.held(u.id))return ['Чек ожидает отправки','warn'];
+  if(u.status==='in_stock'&&App.reserveWh(u.whId))return ['В резерве','info'];
+  return App.UNIT_ST[u.status]||['Статус не определён','mute'];
+};
+function deviceEvent(e){
+  const tag=e.act?'button':'div',attrs=e.act?`type="button" data-act="${e.act}" data-id="${esc(e.id)}"`:'';
+  return `<li><${tag} ${attrs}><span><time>${App.dt(e.at)}</time><b>${esc(e.title)}</b>${e.detail?`<small>${esc(e.detail)}</small>`:''}</span>
+    ${e.amount!=null?`<strong>${money(e.amount/100)}</strong>`:''}${e.act?'<span aria-hidden="true">›</span>':''}</${tag}></li>`;
+}
+function devicePassport(u){
+  const p=App.byId('products',u.productId)||{}, {events,sold,preparation}=deviceHistory(u);
+  const [state,tone]=App.deviceStatus(u),cost=App.can('cost'),id=esc(u.id);
+  const fields=[['IMEI',u.imei],['IMEI 2',u.imei2],['S/N',u.serialNo],['Артикул',u.partNo]].filter(([,v])=>v);
+  const specs=[p.memory,p.color,u.condition||p.condition,u.batteryHealth!=null&&u.batteryHealth!==''?`АКБ ${u.batteryHealth}%`:''].filter(Boolean);
+  const warranty=sold&&App.deviceWarranty(sold.s,sold.i);
+  const facts=[],fact=(k,v,cls='')=>facts.push(`<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}</dd></div>`);
+  if(sold&&App.can('sale'))fact('Продано за',money(sold.cents/100));
+  else if(u.status==='in_stock'&&App.saleWh(u.whId)&&!App.localPos?.held(u.id)&&ready('products')&&(u.price!=null&&u.price!==''||p.price!=null))fact('Цена',money(App.unitPrice(u,p)));
+  if(cost){
+    const basis=sold?sold.i:u,known=basis.costKnown===true;
+    const cents=App.kopeks(basis.cost),prep=preparation?.reduce((a,c)=>a+App.kopeks(c.amount),0);
+    if(sold&&known)fact('Валовая прибыль',money((sold.cents-cents)/100),sold.cents<cents?'badc':'okc');
+    fact('Себестоимость',known?money(cents/100):'Нет данных');
+    if(App.can('allPoints')&&known&&prep>0&&prep<=cents&&S.unitcosts.length<50000&&(!sold||preparation.every(c=>App.ts(c.at)<=App.ts(sold.s.createdAt)))){
+      fact('Из неё подготовка',money(prep/100));
+    }
+  }
+  const incomplete=[...(App.can('sale')?['sales','returns','preorders']:[]),...(App.can('repair')?['repairs']:[]),
+    ...(App.can('stock')?['docs','suppliers']:[]),...(cost?['unitcosts']:[]),...(App.can('allPoints')?['deals']:[])].some(k=>!ready(k)||S[k].length>=50000);
+  return App.head('Паспорт устройства')+`<section class="device-passport">
+    <header><h3>${esc(p.name||'Устройство')}</h3><span class="pill ${tone}">${esc(state)}</span></header>
+    ${specs.length?`<p>${esc(specs.join(' · '))}</p>`:''}
+    <dl class="device-codes">${fields.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}${u.whId?`<dt>Склад</dt><dd>${esc(App.whName(u.whId))}</dd>`:''}</dl>
+    ${warranty?`<div class="device-cover"><b>${App.dayIndex(warranty.end)<App.dayIndex(new Date())?'Гарантия истекла':'Гарантия до'} ${App.dt(warranty.end)}</b>
+      <span>${warranty.months} мес. ${warranty.byDefault?'по шаблону':'по чеку'}${App.can('sale')?' · '+esc(sold.s.num):''}</span></div>`:''}
+    ${!sold&&u.status==='sold'&&App.can('sale')?'<p>Срок гарантии не подтверждён. Проверьте чек и возвраты.</p>':''}
+    ${facts.length?`<dl class="device-facts">${facts.join('')}</dl>`:''}
+    <h3>История устройства</h3>${incomplete?'<p>Показаны только доступные записи. Часть истории не загружена.</p>':''}
+    ${events.length?`<ol class="device-events">${events.map(deviceEvent).join('')}</ol>`:'<p>Нет доступных документов по этому экземпляру.</p>'}
+  </section><div class="acts">
+    ${u.receiptOnly?'<button class="btn" data-act="close">Закрыть</button>':`<button class="btn" data-act="openUnit" data-id="${id}">Карточка экземпляра</button>`}
+    ${sold&&App.can('sale')?`<button class="btn pri" data-act="openSale" data-id="${esc(sold.s.id)}">Чек ${esc(sold.s.num)}</button>`:''}
+    ${u.status==='in_stock'&&App.saleWh(u.whId)&&!App.localPos?.held(u.id)&&(App.can('stock')||App.can('repairWork'))?`<button class="btn pri" data-act="unitPrep" data-id="${id}">Подготовка к продаже</button>`:''}</div>`;
+}
+ACT.unitHist=id=>{
+  const u=App.passportUnit(id);
+  if(!App.canViewUnit(u))return App.toast('Экземпляр недоступен');
+  App.openModal(devicePassport(u),{refresh:()=>{
+    const latest=App.passportUnit(id);
+    if(!App.canViewUnit(latest))return App.closeModal();
+    App.redrawModal(devicePassport(latest));
+  }});
+};
 
 /* подготовка б/у к продаже: запчасти со склада + работа → в себестоимость экземпляра */
 let PR=null;
@@ -1299,7 +1446,7 @@ App.anTeamExtra=function(f,t,pt){const R=[f,t];const m={};
     "«С аксессуаром/услугой» — доля чеков с телефоном, где продали ещё стекло, чехол или услугу. Продажи ниже закупки может провести только управляющий — здесь видно, кто и сколько раз.")};
 
 /* --- точки входа: глобальный поиск по IMEI, карточка экземпляра, клиент, сводка --- */
-const baseUnit=ACT.openUnit;ACT.openUnit=function(id){baseUnit(id);const a=document.querySelector("#modal .acts");if(a)a.insertAdjacentHTML("afterbegin",`<button class="btn" data-act="unitHist" data-id="${esc(id)}">История и себестоимость</button>`)};
+const baseUnit=ACT.openUnit;ACT.openUnit=function(id){baseUnit(id);const a=document.querySelector("#modal .acts");if(a&&App.canViewUnit(App.byId('units',id)))a.insertAdjacentHTML("afterbegin",`<button class="btn" data-act="unitHist" data-id="${esc(id)}">Паспорт устройства</button>`)};
 App.clientExtra=function(id){
   if(App.ws==="pos"&&App.posStartup==="background")return '<p class="muted" role="status">Загружаем напоминания…</p>';
   const w=S.waitlist.filter(x=>x.customerId===id&&["open","ready"].includes(x.status)),t=S.tasks.filter(x=>x.customerId===id&&x.status==="open");
