@@ -119,20 +119,21 @@ function applyCosts(col,rows,prices){
   const key=lines==="items"?"line":"id";
   for(const row of rows){
     for(const line of row[lines]||[]){
-      const price=prices.get(line[key]);if(price){line.cost=num(price.cost);if(col==='sales')line.costKnown=price.cost!=null}
+      const price=prices.get(line[key]);if(price){line.cost=num(price.cost);if(col!=='docs')line.costKnown=price.cost!=null}
     }
   }
 }
 async function q(promise,ctx){const {data,error}=await promise;if(error)throw err(error,ctx);return data}
 /* выборка всех строк с постраничной загрузкой (у Supabase лимит 1000 строк на запрос) */
+const readLimit=50000;
 async function all(table,select="*",mod){
   const out=[];const step=1000;
-  for(let from=0;from<50000;from+=step){
+  for(let from=0;from<readLimit;from+=step){
     let r=sb.from(table).select(select).range(from,from+step-1);
     if(mod)r=mod(r);
     const rows=await q(r,table);out.push(...rows);if(rows.length<step)break;
   }
-  if(out.length>=50000)console.warn("[db] all("+table+"): достигнут лимит 50 000 строк, данные могут быть неполными");
+  if(out.length>=readLimit)console.warn("[db] all("+table+"): достигнут лимит 50 000 строк, данные могут быть неполными");
   return out;
 }
 
@@ -159,7 +160,7 @@ const M={
     payments:(r.sale_payments||[]).map(p=>({method:p.method,amount:num(p.amount)}))}),
   returns:r=>({id:r.id,num:r.num,saleId:r.sale_id,customerId:r.customer_id,amount:num(r.amount),method:r.method,reason:r.reason,note:r.note||"",whId:r.warehouse_id,defect:r.is_defect,
     shiftId:r.shift_id,by:r.staff_id,createdAt:r.created_at,
-    items:(r.return_items||[]).map(i=>({line:i.sale_item_id,qty:i.qty,productId:i.sale_items&&i.sale_items.product_id,name:i.sale_items&&i.sale_items.name,price:num(i.sale_items&&i.sale_items.price),cost:num(i.sale_items&&i.sale_items.cost)}))}),
+    items:(r.return_items||[]).map(i=>({line:i.sale_item_id,qty:i.qty,productId:i.sale_items&&i.sale_items.product_id,name:i.sale_items&&i.sale_items.name,price:num(i.sale_items&&i.sale_items.price),cost:num(i.sale_items&&i.sale_items.cost),costKnown:i.sale_items?.cost!=null}))}),
   docs:r=>({id:r.id,num:r.num,type:r.type,poId:r.po_id||"",status:r.status,whFrom:r.wh_from||"",whTo:r.wh_to||"",supplierId:r.supplier_id||"",invoice:r.invoice||"",reason:r.reason||"",catId:r.category_id||"",note:r.note||"",payments:Array.isArray(r.payments)?r.payments:[],extraCost:num(r.extra_cost),payAccount:r.pay_account||"",
     by:r.created_by,createdAt:r.created_at,postedAt:r.posted_at,cancelledAt:r.cancelled_at,
     photos:(r.stock_doc_photos||[]).sort((a,b)=>String(a.created_at).localeCompare(b.created_at)).map(p=>({id:p.id,path:p.path,at:p.created_at})),
@@ -169,7 +170,7 @@ const M={
   models:r=>({id:r.id,family:r.family,name:r.name,year:r.year,memories:r.memories||[],colors:r.colors||[],options:r.options||{},order:r.sort,active:r.is_active}),
   movements:r=>({id:r.id,productId:r.product_id,productName:(App.byId("products",r.product_id)||{}).name||"Товар",whId:r.warehouse_id,qty:r.qty,type:r.type,ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
   shifts:r=>({id:r.id,num:r.num,pointId:r.point_id,status:r.status,openedAt:r.opened_at,openedBy:r.opened_by,openCash:num(r.open_cash),closedAt:r.closed_at,closedBy:r.closed_by,
-    countedCash:num(r.counted_cash),expectedCash:num(r.expected_cash),diff:num(r.diff),closeNote:r.close_note||""}),
+    countedCash:num(r.counted_cash),expectedCash:num(r.expected_cash),diff:num(r.diff),hasCount:r.counted_cash!=null&&r.expected_cash!=null,closeNote:r.close_note||""}),
   cashops:r=>({id:r.id,shiftId:r.shift_id,pointId:r.point_id,type:r.type,method:r.method,amount:num(r.amount),ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
   staff:r=>({id:r.id,fullName:r.full_name,role:r.role,pointId:r.point_id,phone:r.phone||"",active:r.is_active,email:r.email||"",mustChange:!!r.must_change_password,createdAt:r.created_at,lastSeen:r.last_seen_at||"",blockedAt:r.blocked_at||""}),
   staffreq:r=>({id:r.id,email:r.email||"",fullName:r.full_name||"",at:r.created_at}),
@@ -190,7 +191,7 @@ const M={
     photos:(r.repair_photos||[]).map(x=>({id:x.id,path:x.path,kind:x.kind,by:x.created_by,at:x.created_at})).sort((a,b)=>String(a.at).localeCompare(b.at)),
     partReqs:(r.repair_part_requests||[]).map(x=>({id:x.id,productId:x.product_id||"",name:x.name,qty:num(x.qty)||1,receivedQty:num(x.received_qty),status:x.status,note:x.note||"",at:x.created_at,arrivedAt:x.arrived_at||""})).sort((a,b)=>String(a.at).localeCompare(b.at)),
     services:(r.repair_services||[]).map(x=>({id:x.id,serviceId:x.service_id||"",name:x.name,price:num(x.price),qty:num(x.qty)||1})).sort((a,b)=>a.id-b.id),
-    parts:(r.repair_parts||[]).map(x=>({id:x.id,productId:x.product_id,whId:x.warehouse_id,name:x.name,qty:num(x.qty),price:num(x.price),cost:num(x.cost),returned:!!x.returned})).sort((a,b)=>a.id-b.id),
+    parts:(r.repair_parts||[]).map(x=>({id:x.id,productId:x.product_id,whId:x.warehouse_id,name:x.name,qty:num(x.qty),price:num(x.price),cost:num(x.cost),costKnown:x.cost!=null,returned:!!x.returned})).sort((a,b)=>a.id-b.id),
     history:(r.repair_history||[]).map(h=>({id:h.id,status:h.status,note:h.note||"",by:h.staff_id,at:h.created_at})).sort((a,b)=>String(a.at).localeCompare(b.at))}),
   porders:r=>({id:r.id,num:r.num,supplierId:r.supplier_id||"",whId:r.wh_id||"",status:r.status,expectedDate:r.expected_date||"",note:r.note||"",by:r.created_by,createdAt:r.created_at,
     lines:(r.purchase_order_lines||[]).sort((a,b)=>a.id-b.id).map(l=>({id:l.id,productId:l.product_id,qty:num(l.qty),cost:num(l.cost),received:num(l.received)}))}),
@@ -240,8 +241,8 @@ const L={
   returns:async()=>(await all("returns","*,return_items(*,sale_items(product_id,name,price"+(secured()?"":",cost")+"))")).map(M.returns),
   docs:async()=>(await all("stock_docs","*,stock_doc_lines("+sel("stock_doc_lines")+"),stock_doc_photos(id,path,created_at)")).map(M.docs),
   movements:async()=>(await q(sb.from("stock_movements").select("*").order("created_at",{ascending:false}).limit(1000),"movements")).map(M.movements),
-  shifts:async()=>(await all("shifts")).map(M.shifts),
-  cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}))).map(M.cashops),
+  shifts:async()=>(await all("shifts","*",r=>r.order('id'))).map(M.shifts),
+  cashops:async()=>(await all("cash_ops","*",r=>r.order("created_at",{ascending:false}).order('id'))).map(M.cashops),
   staff:async()=>(await all("staff")).map(M.staff),
   staffreq:async()=>(await all("staff_requests")).map(M.staffreq),
   units:async(select=sel("units"))=>(await all("units",select,r=>r.order("id"))).map(M.units),
@@ -251,7 +252,7 @@ const L={
   sprices:async()=>App.can("cost")?(await all("supplier_prices")).map(M.sprices):[],
   finaccounts:async()=>App.can("finance")?(await all("fin_accounts")).map(M.finaccounts):[],
   fincats:async()=>App.can("finance")?(await all("fin_categories")).map(M.fincats):[],
-  finops:async()=>App.can("finance")?(await all("fin_ops")).map(M.finops):[],
+  finops:async()=>App.can("finance")?(await all("fin_ops","*",r=>r.order('id'))).map(M.finops):[],
   debts:async()=>App.can("finance")?(await all("debts")).map(M.debts):[],
   finplans:async()=>App.can("finance")?(await all("fin_plans")).map(M.finplans):[],
   repairs:async()=>(await all("repairs","*,repair_services(*),repair_parts("+sel("repair_parts")+"),repair_history(*),repair_photos(*),repair_part_requests(*)",r=>r.order("created_at",{ascending:false}))).map(M.repairs),
@@ -309,6 +310,8 @@ const posCatalogueFields=new Map([
 ]);
 const posTransactionData=["settings","shifts","cashops","customers","bonusops"];
 App.dataReady=key=>lastGood.has(key)&&!failedLoads.has(key)&&!App.wsSkip?.(key);
+// Только для полных выборок через all(): на границе лимита полнота не гарантирована.
+App.reportReady=keys=>keys.every(key=>App.dataReady(key)&&S[key].length<readLimit);
 const posSalesHistory=["sales","returns"];
 let posHistoryLoading=false;
 const loadedVersions=new Map(),historyVersions=new Map(),costVersions=new Map();

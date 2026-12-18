@@ -39,16 +39,10 @@ App.debtLeft=d=>Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
 const overdue=d=>d.status==="open"&&d.dueDate&&d.dueDate<today();
 const openDebts=dir=>S.debts.filter(d=>d.direction===dir&&d.status==="open");
 const sumLeft=list=>list.reduce((s,d)=>s+App.kopeks(App.debtLeft(d)),0)/100;
-/* прибыль за период: продажи и ремонт из учёта + расходы по статьям */
-App.finPnl=function(from,to){
-  const st=App.periodStats(from,to,null);
-  const inP=o=>{const t=new Date(o.date+"T12:00");return t>=from&&t<to};
-  const ops=S.finops.filter(o=>live(o)&&o.kind!=="transfer"&&inP(o));
-  const by=(k)=>{const m={};ops.filter(o=>o.kind===k).forEach(o=>{const c=cat(o.catId);if(c&&!c.inPnl)return;const n=c?c.name:(k==="out"?"Без статьи":"Прочие доходы");m[n]=(m[n]||0)+o.amount});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
-  const exp=by("out"),oth=by("in");
-  const expSum=exp.reduce((s,x)=>s+x[1],0),othSum=oth.reduce((s,x)=>s+x[1],0);
-  return{rev:st.rev,cogs:st.rev-st.profit,gross:st.profit,exp,expSum,oth,othSum,net:st.profit-expSum+othSum};
-};
+// Расчёт прибыли един для сводки и отчёта (finlinks.js).
+const ready=App.reportReady;
+const ledgerReady=()=>ready(['cashops','shifts','points','finaccounts','finops','fincats']);
+const profitReady=()=>ledgerReady()&&ready(['sales','returns','repairs','settings','staff','payrules']);
 
 /* ---------- экран ---------- */
 const TABS=[["sum","Сводка"],["ops","Операции"],["debts","Долги"],["plans","Платежи"],["report","Прибыль"],["pay","Зарплата"],["setup","Счета и статьи"]];
@@ -56,6 +50,8 @@ VIEWS.finance={
   ownSearch:true,
   actions:()=>!S.finaccounts.length?"":`<button class="btn" data-act="printView">Печать</button><button class="btn" data-act="finOp" data-id="in">+ Приход</button><button class="btn" data-act="finOp" data-id="out">− Расход</button><button class="btn pri" data-act="finOp" data-id="transfer">Перевод</button>`,
   render(){
+    if(!App.can('finance'))return '';
+    if(!ready(['finaccounts']))return '<p class="hint bad" role="alert">Не удалось загрузить счета. Обновите данные.</p>';
     if(!S.finaccounts.length)return `<section class="card"><div class="empty"><p>Раздел ещё не настроен.</p><button class="btn pri" data-act="finSetup">Создать счета и статьи</button>
       <p class="muted">Появятся касса для каждой точки, расчётный счёт (сюда идёт безнал с касс), сейф и обычные статьи расходов. Всё можно поменять.</p></div></section>`;
     const t=App.ui.finTab;
@@ -76,17 +72,20 @@ const duePlans=(days=7)=>{const lim=ymd(Date.now()+days*864e5);return S.finplans
 
 /* --- сводка --- */
 function sum(){
-  const list=accs(),total=list.reduce((s,a)=>s+App.finBalance(a),0);
+  if(!ledgerReady()||!ready(['debts','finplans']))return '<p class="hint bad" role="alert">Для сводки не хватает данных. Обновите страницу.</p>';
+  const list=accs(),total=list.reduce((s,a)=>s+App.kopeks(App.finBalance(a)),0)/100;
   const inD=openDebts("in"),outD=openDebts("out");
-  const [f,t]=App.periodRange("month"),pnl=App.finPnl(f,t);
+  const [f,t]=App.periodRange("month"),pnl=profitReady()?App.finPnl(f,t):null;
+  const check=App.shiftCheck(f,t,''),known=pnl&&!App.missingCosts(pnl.stats);
   const od=S.debts.filter(overdue).sort((a,b)=>a.dueDate.localeCompare(b.dueDate)),plans=duePlans(14);
   return `<div class="tiles fin-kpi">
       <button class="tile tlink" data-act="finTab" data-id="setup"><span>Деньги на счетах</span><b class="num">${money(total)}</b><small>${list.length} ${plural(list.length,"счёт","счёта","счетов")}</small></button>
       <button class="tile tlink" data-act="finDebts" data-id="in"><span>Нам должны</span><b class="okc num">${money(sumLeft(inD))}</b><small>${inD.length?inD.length+" "+plural(inD.length,"долг","долга","долгов"):"долгов нет"}${inD.some(overdue)?` · <span class="badc">просрочено ${inD.filter(overdue).length}</span>`:""}</small></button>
       <button class="tile tlink" data-act="finDebts" data-id="out"><span>Мы должны</span><b class="badc num">${money(sumLeft(outD))}</b><small>${outD.length?outD.length+" "+plural(outD.length,"долг","долга","долгов"):"долгов нет"}${outD.some(overdue)?` · <span class="badc">просрочено ${outD.filter(overdue).length}</span>`:""}</small></button>
-      <button class="tile tlink" data-act="finTab" data-id="report"><span>Прибыль за месяц</span><b class="num ${pnl.net<0?"badc":""}">${money(pnl.net)}</b><small>выручка ${money(pnl.rev)} · расходы ${money(pnl.expSum)}</small></button>
+      <button class="tile tlink" data-act="finMonth"><span>Прибыль за месяц</span><b class="num ${known&&pnl.net<0?'badc':''}">${known?money(pnl.net):'Нет данных'}</b><small>${known?`выручка ${money(pnl.rev)} · расходы ${money(pnl.expSum)}`:pnl?'Не хватает себестоимости':'Обновите данные'}</small></button>
       ${App.psnTile?App.psnTile():""}
     </div>
+    ${check?.errors?`<button class="fin-alert" data-act="finMonth" data-id="issues"><strong>Сверить смены: ${check.errors}</strong><span>Недостачи ${money(check.shortage/100)} · излишки ${money(check.surplus/100)}</span>${App.ico('next','sm')}</button>`:''}
     <div class="fgrid">
       <section class="card"><div class="card-h"><h2>Счета</h2><button class="btn sm" data-act="finOp" data-id="transfer">Инкассация / перевод</button></div>
         <div class="flist">${list.map(a=>{const b=App.finBalance(a);return `<button class="frow" data-act="finAcc" data-id="${a.id}"><span class="fic ${a.kind}">${icon(a.kind)}</span>
@@ -305,36 +304,109 @@ ACT.planSave=(id,btn)=>run(btn,async()=>{const V=App.val,eName=!String(V("plName
 ACT.planDel=(id,btn)=>{if(!App.confirm2(btn,"Удалить платёж? Ещё раз"))return;run(btn,async()=>{await App.api.remove("fin_plans",id);await App.reload(["finplans"]);App.closeModal();App.render()})};
 
 /* --- прибыль и движение денег --- */
+const finRange=()=>App.periodRange(App.ui.repFinPeriod,App.ui.finFrom,App.ui.finTo);
+ACT.finMonth=mode=>{
+  Object.assign(App.ui,{repFinPeriod:'month',repFinPoint:'',finIssues:mode==='issues',finLimit:6});
+  ACT.finTab('report');
+};
+ACT.finIssues=()=>{App.ui.finIssues=!App.ui.finIssues;App.ui.finLimit=6;App.render()};
+ACT.finMore=()=>{App.ui.finLimit=(App.ui.finLimit||6)+20;App.render()};
+const rub=c=>money(c/100);
+function reconciliation(check){
+  const {rows,errors,opened,shortage,surplus}=check,only=App.ui.finIssues,limit=App.ui.finLimit||6;
+  const list=only?rows.filter(x=>x.diff||x.conflict):rows;
+  return `<section class="card fin-check"><div class="card-h"><h2>Сверка касс</h2>
+    <button class="btn" data-act="finIssues" aria-pressed="${!!only}">Только расхождения · ${errors}</button></div>
+    <div class="fc-totals"><span>Закрыто <b>${rows.length-opened}</b></span>${opened?`<span>Открыто <b>${opened}</b></span>`:''}
+      <span>Недостачи <b class="${shortage?'badc':''}">${rub(shortage)}</b></span><span>Излишки <b>${rub(surplus)}</b></span></div>
+    ${list.slice(0,limit).map(({sh,open,expected,counted,diff,conflict})=>`<button class="fc-row" data-act="finShift" data-id="${esc(sh.id)}">
+      <span><strong>${esc(App.pointName(sh.pointId))} · ${esc(sh.num)}</strong><small>${App.dtt(sh.closedAt||sh.openedAt)} · ${esc(App.nameOf(sh.closedBy||sh.openedBy))}</small></span>
+      <span><small>По расчёту</small>${expected==null?'Нет данных':rub(expected)}</span><span><small>По факту</small>${open?'Нет пересчёта':counted==null?'Нет данных':rub(counted)}</span>
+      <span class="${diff||conflict?'badc':open?'muted':'okc'}">${open?'Открыта':diff?`${diff<0?'Недостача':'Излишек'} ${rub(Math.abs(diff))}`:conflict?'':'Сходится'}${conflict?'<small>Сверить журнал</small>':''}</span>
+    </button>`).join('')||`<p class="muted">${only?'Расхождений нет.':'За этот период нет смен.'}</p>`}
+    ${list.length>limit?`<button class="btn" data-act="finMore">Показать ещё (${list.length-limit})</button>`:''}
+    <small class="muted">Закрытые смены по дате закрытия. Открытые видны, если в период входит сегодня.</small></section>`;
+}
+ACT.finShift=id=>{
+  if(!App.can('finance')||!ledgerReady()||App.ui.view!=='finance')return;
+  const sh=App.byId('shifts',id);if(!sh)return;
+  const t=App.shiftTotals(sh),closed=sh.status==='closed',diff=App.moneyDiff(sh.countedCash,sh.expectedCash),user=App.me.id;
+  const line=(label,v)=>`<div class="srow"><span>${label}</span><b>${money(v)}</b></div>`;
+  App.openModal(App.head('Смена '+esc(sh.num))+`<div class="srep"><p>${esc(App.pointName(sh.pointId))} · ${esc(App.nameOf(sh.closedBy||sh.openedBy))}</p>
+    <section>${line('На начало',sh.openCash)}${line('По журналу наличных',t.expectedCash)}
+    ${closed&&sh.hasCount!==false?line('При закрытии ожидали',sh.expectedCash)+line('Пересчитали',sh.countedCash)+line('Расхождение',diff):''}</section>
+    ${closed&&sh.hasCount===false?'<p class="badc">Нет данных пересчёта при закрытии.</p>':closed&&(App.kopeks(t.expectedCash)!==App.kopeks(sh.expectedCash)||App.kopeks(diff)!==App.kopeks(sh.diff))?'<p class="badc">Журнал или записанная разница не совпадает с расчётом при закрытии. Проверьте операции смены.</p>':''}
+    ${sh.closeNote?`<p>${esc(sh.closeNote)}</p>`:''}</div>
+    <div class="acts"><button class="btn" data-act="openShift" data-id="${esc(id)}">${closed?'Z':'X'}-отчёт</button>
+    ${App.can('log')?`<button class="btn" data-act="cashierHistory" data-id="${esc(id)}">Действия кассира</button>`:''}</div>
+    <h3>Операции смены · ${t.ops.length}</h3><div id="fcOps"></div><button class="btn" id="fcNext">Показать ещё</button>`,
+    {refresh:()=>{if(user!==App.me.id||!App.can('finance')||!ledgerReady())App.closeModal()}});
+  const ops=App.sortDesc(t.ops,'at'),box=$('#fcOps'),more=$('#fcNext');let start=0;
+  const append=()=>{
+    box.insertAdjacentHTML('beforeend',ops.slice(start,start+40).map(o=>`<div class="fc-op"><span>${esc(App.CASHOP[o.type]||o.type)} · ${esc(o.ref)}<small>${App.dtt(o.at)} · ${esc(App.nameOf(o.by))}${o.note?' · '+esc(o.note):''}</small></span><span>${money(o.amount)}<small>${esc(App.payLabel(o.method))}</small></span></div>`).join(''));
+    start+=40;if(start>=ops.length)more.remove();
+  };
+  more.onclick=append;append();
+};
+
+// Финансовая операция и её кассовые записи (включая сторно) представляют
+// одно движение. Связи собираем до фильтрации: даты проводки и кассы различаются.
+App.finFlow=(from,to,pt)=>{
+  const ids=new Set(),refs=new Set(),incoming=new Map(),outgoing=new Map();
+  let received=0,paid=0;
+  const add=(label,cents)=>{
+    if(!cents)return;
+    const group=cents>0?incoming:outgoing;
+    group.set(label,(group.get(label)||0)+cents);
+    if(cents>0)received+=cents;else paid-=cents;
+  };
+  for(const o of S.finops){
+    for(const id of o.cashOpIds||[])ids.add(String(id));
+    if(o.num)refs.add(o.num);
+    if(!live(o)||o.kind==='transfer'||(pt&&(o.pointId||App.byId('finaccounts',o.accountId)?.pointId)!==pt))continue;
+    const at=App.ts(o.date+'T12:00');if(!(at>=from&&at<to))continue;
+    add(App.byId('fincats',o.catId)?.name||'Без статьи',App.kopeks(o.amount)*(o.kind==='in'?1:-1));
+  }
+  for(const c of S.cashops){
+    const at=App.ts(c.at);if(!(at>=from&&at<to)||(pt&&c.pointId!==pt))continue;
+    if(c.method!=='cash'&&!NONCASH.includes(c.method))continue;
+    const move=c.type==='cashin'||c.type==='cashout';
+    if(move&&(ids.has(String(c.id))||refs.has(c.ref)))continue;
+    const label=move?(c.type==='cashin'?'Внесения':'Изъятия и выкупы'):c.type==='refund'?'Возвраты':'Оплаты и авансы';
+    add(label+' · '+App.payLabel(c.method),App.kopeks(c.amount));
+  }
+  return {incoming,outgoing,received,paid,net:received-paid};
+};
 function report(){
-  const u=App.ui,[from,to]=App.periodRange(u.repFinPeriod),pt=u.repFinPoint||"",p=App.finPnl(from,to,pt||null),cost=App.can("cost");
-  const inP=o=>{const t=new Date(o.date+"T12:00");return t>=from&&t<to},inPa=x=>{const t=new Date(x.at);return t>=from&&t<to};
-  const cash=S.cashops.filter(c=>inPa(c)&&(!pt||c.pointId===pt)),sumM=(f)=>cash.filter(f).reduce((s,c)=>s+App.kopeks(c.amount),0);
-  const salesCash=sumM(c=>["sale","refund","repair","prepay"].includes(c.type)&&c.method==="cash"),salesNon=sumM(c=>["sale","refund","repair","prepay"].includes(c.type)&&NONCASH.includes(c.method));
-  const ops=S.finops.filter(o=>live(o)&&o.kind!=="transfer"&&inP(o)&&(!pt||(o.pointId||acc(o.accountId).pointId)===pt));
-  const grp=k=>{const m=Object.create(null);ops.filter(o=>o.kind===k).forEach(o=>{const n=(cat(o.catId)||{}).name||"Без статьи";m[n]=(m[n]||0)+App.kopeks(o.amount)});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
-  const fin=grp("in"),fout=grp("out"),finS=fin.reduce((s,x)=>s+x[1],0),foutS=fout.reduce((s,x)=>s+x[1],0);
+  const u=App.ui,[from,to]=finRange(),pt=u.repFinPoint||'',error=App.periodError(from,to);
+  const filters=`<div class="cfilt fin2">${App.sel('repFinPeriod',[...App.PERIODS,['custom','Свой период']],u.repFinPeriod,'data-filter-sel="repFinPeriod" aria-label="Период"')}
+    ${App.sel('repFinPoint',[["","Вся сеть"],...S.points.map(x=>[x.id,x.name])],pt,'data-filter-sel="repFinPoint" aria-label="Точка"')}
+    ${u.repFinPeriod==='custom'?App.inp('finFrom',u.finFrom,'date','','data-filter-sel="finFrom" aria-label="С"')+App.inp('finTo',u.finTo,'date','','data-filter-sel="finTo" aria-label="По"'):''}</div>`;
+  if(error||!ledgerReady())return filters+`<p class="hint bad" role="alert">${error||'Для сверки не хватает данных. Обновите страницу.'}</p>`;
+  const check=App.shiftCheck(from,to,pt),flow=App.finFlow(from,to,pt);
+  const p=profitReady()?App.finPnl(from,to,pt||null):null,known=p&&!App.missingCosts(p.stats),cost=App.can('cost');
   const line=(l,v,cls="")=>`<div class="pl num ${cls}"><span>${esc(l)}</span><b>${money(v)}</b></div>`;
-  return `<div class="cfilt fin2">${App.sel("repFinPeriod",App.PERIODS,u.repFinPeriod,'data-filter-sel="repFinPeriod" aria-label="Период"')}${S.points.length>1?App.sel("repFinPoint",[["","Вся сеть"],...S.points.filter(x=>x.active!==false).map(x=>[x.id,x.name])],pt,'data-filter-sel="repFinPoint" aria-label="Точка"'):"<span></span>"}</div>
-    ${pt?`<p class="muted">Точка: продажи, ремонт и кассовые движения этой точки, её прямые расходы, зарплата её сотрудников и ${Math.round((p.share||0)*100)}% общих расходов сети.</p>`:""}
+  const entries=group=>[...group].sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([n,v])=>line(n,v/100,'sub')).join('');
+  return `${filters}${reconciliation(check)}
+    ${pt&&p?`<p class="muted">Прибыль точки включает прямые расходы, зарплату её сотрудников и ${Math.round(p.share*100)}% общих расходов сети.</p>`:''}
     <div class="fgrid">
       <section class="card"><div class="card-h"><h2>Прибыль</h2></div>
+        ${!known?`<p class="hint warn">${p?'Нет данных о себестоимости части товаров или запчастей.':'Обновите данные продаж, ремонтов и зарплаты.'} Прибыль не рассчитана.</p>`:`
         ${line("Выручка (продажи − возвраты + ремонт)",p.rev)}
         ${cost?line("Себестоимость проданного",-p.cogs,"sub"):""}
         ${line("Валовая прибыль",p.gross,"tot")}
         ${p.exp.map(([n,v])=>line(n,-v,"sub")).join("")||`<div class="pl sub num"><span>Расходов по статьям нет</span><b>0 ₽</b></div>`}
         ${p.oth.map(([n,v])=>line(n,v,"sub")).join("")}
         ${line("Чистая прибыль",p.net,"tot big "+(p.net<0?"neg":""))}
-        <p class="muted">Закупка товара, вложения и выплаты владельцу, займы и оплата долгов не уменьшают прибыль — товар попадает в расход через себестоимость при продаже. Какие статьи считать в прибыли, настраивается во вкладке «Счета и статьи».</p></section>
+        <p class="muted">Себестоимость товара учитывается при продаже. Состав расходов задаётся во вкладке «Счета и статьи».</p>`}</section>
       <section class="card"><div class="card-h"><h2>Движение денег${pt?" (по точке)":""}</h2></div>
         <h3 class="sub-h">Поступило</h3>
-        ${line("Касса: наличные (продажи, ремонт, минус возвраты)",salesCash/100,"sub")}${line("Касса: безнал",salesNon/100,"sub")}
-        ${fin.map(([n,v])=>line(n,v/100,"sub")).join("")}
-        ${line("Всего поступило",(salesCash+salesNon+finS)/100,"tot")}
+        ${entries(flow.incoming)}${line('Всего поступило',flow.received/100,'tot')}
         <h3 class="sub-h">Выплачено</h3>
-        ${fout.map(([n,v])=>line(n,-v/100,"sub")).join("")||`<div class="pl sub num"><span>Выплат не было</span><b>0 ₽</b></div>`}
-        ${line("Всего выплачено",-foutS/100,"tot")}
-        ${line("Итого за период",(salesCash+salesNon+finS-foutS)/100,"tot big "+(salesCash+salesNon+finS-foutS<0?"neg":""))}</section>
-    </div>${pt?"":App.finPointsTable?App.finPointsTable(from,to):""}`;
+        ${entries(flow.outgoing)}${line('Всего выплачено',-flow.paid/100,'tot')}
+        ${line('Итого за период',flow.net/100,'tot big '+(flow.net<0?'neg':''))}
+        <p class="muted">Переводы между счетами исключены. Внесения и изъятия без финансового документа учтены только в движении денег.</p></section>
+    </div>${pt||!known?'':App.finPointsTable(from,to)}`;
 }
 
 /* --- счета и статьи --- */

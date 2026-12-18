@@ -84,6 +84,63 @@ def payment(page,role):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
 
 
+def reconciliation(page):
+    result=page.evaluate('''()=>{
+      const S=App.S,at=new Date(),date=at.toLocaleDateString('sv'),old='2020-01-01',pointId='a';
+      S.settings=[{finConfig:{accrual:false}}];S.sales=[];S.returns=[];S.repairs=[];
+      S.points=[{id:'a',name:'Центр'},{id:'b',name:'Юг'}];
+      S.finaccounts=S.points.map(p=>({id:p.id,pointId:p.id,name:p.name,kind:'drawer',active:true}));
+      S.shifts=[{id:'one',num:'С-1',status:'closed',pointId,openedAt:old,closedAt:at,closedBy:'one',openCash:100,expectedCash:180.01,countedCash:175,diff:-5.01},
+        {id:'two',num:'С-2',status:'closed',pointId:'b',openedAt:at,closedAt:at,openCash:100,expectedCash:100,countedCash:105.01,diff:5.01},
+        {id:'live',num:'С-3',status:'open',pointId,openedAt:old,openCash:175}];
+      S.finops=[{id:'x',num:'Ф-1',accountId:'a',date,amount:20,kind:'out',cashOpIds:['4'],pointId},
+        {id:'y',num:'Ф-2',accountId:'a',toAccountId:'b',date,amount:10,kind:'transfer',cashOpIds:[5,6]},
+        {id:'z',num:'Ф-3',accountId:'a',date:old,amount:5,kind:'out',cancelledAt:at,cashOpIds:[7]},
+        {id:'g',num:'Ф-4',accountId:'a',date:old,amount:10,kind:'out',cashOpIds:[9]}];
+      S.cashops=[['sale',100.01],['cashin',30],['refund',-10],['cashout',-20],['cashout',-10],['cashin',10,'two'],
+        ['cashout',-5],['cashin',5,'one','cash','Ф-3'],['cashout',-10,'two'],['cashout',-50,'one','card'],
+        ['sale',240,'one','debt'],['sale',25,'one','prepaid'],['prepay',25,'two','sbp'],['sale',-10,'one','cash','Ч-0',old]]
+        .map(([type,amount,shiftId='one',method='cash',ref='Ч-1',when=at],i)=>({id:i+1,at:when,pointId:shiftId==='two'?'b':pointId,method,shiftId,type,amount,ref}));
+      const range=App.periodRange('today'),check=App.shiftCheck(...range),flow=App.finFlow(...range);
+      App.ACT.finTab('sum');
+      return [check.errors,check.shortage,check.surplus,check.opened,flow.received,flow.paid,flow.net,App.finFlow(...range,'a').net];
+    }''')
+    assert result==[2,501,501,1,15501,8000,7501,5001],result
+    page.click('.fin-alert')
+    assert page.locator('.fc-row').count()==2 and '5,01' in page.inner_text('.fc-totals')
+    assert 'Сверить журнал' not in page.inner_text('.fin-check')
+    page.select_option('#repFinPoint','a')
+    assert page.locator('.fc-row').count()==1 and 'Недостача' in page.inner_text('.fc-row')
+    page.click('.fc-row')
+    assert '180,01' in page.inner_text('.srep') and 'Ч-0' in page.inner_text('#fcOps')
+    assert not page.is_visible('#fcNext')
+    assert page.locator('#modal [data-act=cashierHistory][data-id=one]').count()==1
+    page.evaluate('''()=>{App.api.rpc=async(name,args)=>{if(name!=='cashier_history'||args.p_shift!=='one')throw Error(name);return []}}''')
+    page.click('#modal [data-act=cashierHistory]')
+    page.wait_for_selector('#chStatus:has-text("Действий не найдено")')
+    page.click('#modal [data-act=openShift]')
+    assert 'Z-отчёт' in page.inner_text('#modalTitle')
+    page.keyboard.press('Escape')
+    page.click('[data-act=finIssues]')
+    assert page.locator('.fc-row').count()==2
+    page.click('.fc-row[data-id=live]')
+    page.click('#modal [data-act=openShift]')
+    assert 'X-отчёт' in page.inner_text('#modalTitle')
+    page.keyboard.press('Escape')
+    page.select_option('#repFinPeriod','custom')
+    page.fill('#finFrom','2026-03-09')
+    page.fill('#finTo','2026-03-08')
+    assert page.is_visible('.fin [role=alert]') and not page.locator('.fc-row').count()
+    page.select_option('#repFinPeriod','today')
+    page.evaluate('''()=>{App.S.cashops[0].amount=102;App.S.sales=[{id:'missing',pointId:'a',total:100,createdAt:new Date(),items:[{qty:1,cost:0,costKnown:false}]}];App.render()}''')
+    assert 'Сверить журнал' in page.inner_text('.fin-check') and 'Прибыль не рассчитана' in page.inner_text('.fin')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    page.evaluate('''()=>{const ok=App.dataReady;App.dataReady=k=>k!=='cashops'&&ok(k);App.render()}''')
+    assert page.is_visible('.fin [role=alert]') and not page.locator('.fc-row,.fin .pl').count()
+    page.evaluate('''()=>{App.me.role='seller';App.ACT.finShift('one')}''')
+    assert not page.is_visible('#fcOps') and not page.evaluate('App.VIEWS.finance.render()')
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
@@ -95,7 +152,8 @@ if __name__=='__main__':
             calculations(page)
             sales(page)
             payment(page,role)
+            reconciliation(page)
             assert not errors,errors
-            print(width,role,zone,'payroll, allocation, trade-in, discounts, returns and payment OK')
+            print(width,role,zone,'payroll, allocation, trade-in, discounts, returns, cash flow and reconciliation OK')
             page.close()
         browser.close()

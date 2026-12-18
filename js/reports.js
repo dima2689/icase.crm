@@ -5,6 +5,30 @@ const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.reports="Отчёты";
 Object.assign(App.ui,{repPeriod:"month",repFrom:"",repTo:"",repPoint:""});
 const reportRange=()=>App.periodRange(App.ui.repPeriod,App.ui.repFrom,App.ui.repTo);
+App.missingCosts=stats=>stats.sales.some(s=>s.items?.some(i=>i.costKnown===false))||
+  stats.rets.some(r=>r.items?.some(i=>i.costKnown===false))||
+  stats.reps.some(r=>r.parts?.some(i=>!i.returned&&i.costKnown===false));
+// Смена целиком относится к дате закрытия. Пересчёт сверяем со снимком
+// при закрытии, а журнал с этим снимком, чтобы не приписать сбой кассиру.
+App.shiftCheck=(from,to,pt)=>{
+  const rows=[],now=Date.now(),ops=App.grp(S.cashops,'shiftId');
+  let shortage=0,surplus=0,errors=0,opened=0;
+  for(const sh of S.shifts){
+    if(pt&&sh.pointId!==pt)continue;
+    const open=sh.status==='open',at=open?now:App.ts(sh.closedAt);
+    if(!(at>=from&&at<to)||(!open&&sh.status!=='closed'))continue;
+    const journal=(ops.get(sh.id)||[]).reduce((a,c)=>a+(c.method==='cash'?App.kopeks(c.amount):0),App.kopeks(sh.openCash));
+    const missing=!open&&sh.hasCount===false;
+    const expected=open?journal:missing?null:App.kopeks(sh.expectedCash),counted=open||missing?null:App.kopeks(sh.countedCash);
+    const diff=counted==null?0:counted-expected,conflict=!open&&(journal!==expected||App.kopeks(sh.diff)!==diff);
+    if(open)opened++;
+    if(diff<0)shortage-=diff;else surplus+=diff;
+    if(diff||conflict)errors++;
+    rows.push({sh,open,at,expected,counted,diff,conflict,journal});
+  }
+  rows.sort((a,b)=>b.at-a.at||App.coll(b.sh.num,a.sh.num));
+  return {rows,shortage,surplus,errors,opened};
+};
 const fmtPh=ph=>ph?(App.fmtPhone(ph)||ph):"";
 // One allocation for reports and device history. Round cumulative amounts so
 // the last kopek stays on the same line in both views.
@@ -64,6 +88,7 @@ VIEWS.reports={
       ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"'+invalid)+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'+invalid):""}
       ${error?`<span class="hint bad" id="repPeriodError" role="alert">${error}</span>`:`<span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span>`}</div>`;
     if(error)return filters;
+    if(!App.reportReady(['cashops','shifts','sales','returns','repairs']))return filters+'<p class="hint bad" role="alert">История загружена не полностью. Обновите данные для сверки.</p>';
     const st=App.periodStats(from,to,pt||null),cost=App.can("cost");
     const byPoint=App.points(true).map(p=>[p.name,App.periodStats(from,to,p.id).rev]);
     const byCat=Object.create(null),byProd=Object.create(null),bySeller=Object.create(null),byPay=Object.create(null);
@@ -77,6 +102,7 @@ VIEWS.reports={
         add(byCat,k,v);
         const x=byProd[i.name]??={v:0,q:0,pr:0};
         x.v+=v;x.q+=sign*num(i.qty);x.pr+=v-sign*kopeks(i.cost)*num(i.qty);
+        if(i.costKnown===false)x.unknown=true;
       });
     }
     st.sales.forEach(s=>{
@@ -99,15 +125,14 @@ VIEWS.reports={
     const whOnPt=whId=>!pt||(App.byId("warehouses",whId)||{}).pointId===pt;
     const accepted=S.repairs.filter(r=>inP(r.createdAt)&&(!pt||r.pointId===pt)).length;
     const whVal=App.whs().filter(w=>!pt||w.pointId===pt).map(w=>{let c=0,p=0;S.products.forEach(x=>{const q=App.qtyIn(x,w.id);if(q>0){c+=q*num(x.cost);p+=q*num(x.price)}});return[w.name,c,p]});
-    const shifts=S.shifts.filter(s=>s.status==="closed"&&inP(s.closedAt)&&(!pt||s.pointId===pt));
-    const shortage=shifts.reduce((a,s)=>a+num(s.diff),0);
+    const check=App.shiftCheck(from,to,pt),shifts=check.rows.filter(r=>!r.open);
     const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at)&&whOnPt(m.whId));
     const woSum=wo.reduce((a,m)=>{const p=App.byId("products",m.productId);return a+(p?-num(m.qty)*num(p.cost):0)},0);
     const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt)&&whOnPt(d.whTo));
     return `${filters}
     <div class="tiles">
       <div class="tile"><span>Выручка</span><b class="num">${money(st.rev)}</b><small>продажи ${money(st.saleRev)} · ремонт ${money(st.repRev)}</small></div>
-      ${cost?`<div class="tile"><span>Валовая прибыль</span><b class="num">${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small></div>`:""}
+      ${cost?`<div class="tile"><span>Валовая прибыль</span>${App.missingCosts(st)?'<b>Нет данных</b><small>Не хватает себестоимости</small>':`<b class="num">${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small>`}</div>`:""}
       <div class="tile"><span>Чеков</span><b class="num">${st.count}</b><small>средний ${money(st.avg)}</small></div>
       <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b class="num">${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
       <div class="tile"><span>Ремонт</span><b class="num">${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>
@@ -120,7 +145,7 @@ VIEWS.reports={
     </div>
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Топ товаров</h2></div><div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Шт</th><th class="n">Выручка</th>${cost?'<th class="n">Прибыль</th>':""}</tr></thead><tbody>
-      ${top.map(([n,x])=>`<tr><td>${esc(n)}</td><td class="n num">${x.q}</td><td class="n num">${money(x.v/100)}</td>${cost?`<td class="n num">${money(x.pr/100)}</td>`:""}</tr>`).join("")||'<tr><td colspan="4" class="empty">Нет продаж</td></tr>'}</tbody></table></div></section>
+      ${top.map(([n,x])=>`<tr><td>${esc(n)}</td><td class="n num">${x.q}</td><td class="n num">${money(x.v/100)}</td>${cost?`<td class="n num">${x.unknown?'Нет данных':money(x.pr/100)}</td>`:""}</tr>`).join("")||'<tr><td colspan="4" class="empty">Нет продаж</td></tr>'}</tbody></table></div></section>
       <section class="card"><div class="card-h"><h2>Продавцы</h2></div>${bars(rubles(bySeller).map(([id,v])=>[App.nameOf(id),v]).sort((a,b)=>b[1]-a[1]))}</section>
     </div>
     <div class="grid g2">
@@ -130,8 +155,9 @@ VIEWS.reports={
       ${whVal.map(([n,c,p])=>`<tr><td>${esc(n)}</td>${cost?`<td class="n num">${money(c)}</td>`:""}<td class="n num">${money(p)}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">Нет складов</td></tr>'}</tbody></table></div></section>
     </div>
     <div class="grid g2">
-      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill num ${App.kopeks(shortage)!==0?"bad":"ok"}">расхождения ${money(shortage)}</span></div><div class="list-mini">
-      ${App.sortDesc(shifts,"closedAt").slice(0,8).map(s=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.openedAt)}<small>${esc(App.nameOf(s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill num ${App.kopeks(s.diff)===0?"ok":"bad"}">${money(s.diff)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
+      <section class="card"><div class="card-h"><h2>Кассовые смены</h2><span class="pill num ${check.errors?'bad':'ok'}">Расхождений: ${check.errors}</span></div>
+      ${check.errors?`<p class="num">Недостачи ${money(check.shortage/100)} · излишки ${money(check.surplus/100)}</p>`:''}<div class="list-mini">
+      ${shifts.slice(0,8).map(({sh:s,diff,conflict})=>`<button data-act="openShift" data-id="${esc(s.id)}"><span>${esc(s.num)} · ${App.dt(s.closedAt)}<small>${esc(App.nameOf(s.closedBy||s.openedBy))} · продажи ${money(App.shiftTotals(s).sales)}</small></span><span class="pill num ${diff||conflict?'bad':'ok'}">${conflict?'Сверить журнал':money(diff/100)}</span></button>`).join("")||'<div class="empty sm">Закрытых смен нет</div>'}</div></section>
       <section class="card"><div class="card-h"><h2>Инвентаризации</h2></div><div class="list-mini">
       ${inv.map(d=>{const diff=(d.lines||[]).reduce((a,l)=>a+(num(l.counted)-num(l.expected))*num(l.cost),0);return `<button data-act="openDoc" data-id="${esc(d.id)}"><span>${esc(d.num)} · ${esc(App.whName(d.whTo))}<small>${App.dt(d.postedAt)} · ${(d.lines||[]).length} ${App.nw((d.lines||[]).length,"позиция","позиции","позиций")}</small></span>${cost?`<span class="pill num ${diff<0?"bad":"ok"}">${money(diff)}</span>`:""}</button>`}).join("")||'<div class="empty sm">Не проводились</div>'}</div></section>
     </div>`;
