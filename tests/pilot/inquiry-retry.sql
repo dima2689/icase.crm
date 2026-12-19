@@ -14,7 +14,11 @@ insert into shifts(point_id,num,open_cash) values (:'pt','QA inquiry',0);
 insert into products(name,price,track_serial) values ('QA phone',30000,true) returning id as pid \gset
 insert into stock_movements(product_id,warehouse_id,type,qty,ref) values (:'pid',:'wh','in',1,'QA inquiry');
 insert into units(product_id,warehouse_id,serial_no,status) values (:'pid',:'wh','QA-INQUIRY-01','in_stock');
+insert into points(name) values ('Elsewhere QA') returning id as other_pt \gset
+insert into customers(name,phone,point_id) values ('Elsewhere QA','9900000071',:'other_pt') returning id as other_customer \gset
 set local role service_role;
+select site_inquiry_upsert(jsonb_build_object('source','site','ext_id','qa-foreign','kind','preorder',
+  'point_id',:'pt','product_id',:'pid','phone','9900000071')) \g /dev/null
 select site_inquiry_upsert(jsonb_build_object('source','site','ext_id','qa-retry','kind','preorder',
   'point_id',:'pt','product_id',:'pid','name','QA Buyer','phone','9900000070','estimate',30000))->>'id' as qid \gset
 commit;
@@ -45,6 +49,8 @@ commit;
 
 -- Read authoritative rows without seller visibility filters. Count even unlinked duplicates.
 select (:'original'=:'retried'
+  and (select count(*)=1 and bool_and(id=:'other_customer' and point_id=:'other_pt') from customers where phone='9900000071')
+  and (select count(*)=1 and bool_and(point_id=:'pt') from customers where phone='9900000070')
   and (select count(*)=1 from site_inquiries where source='site' and ext_id='qa-retry')
   and (select count(*)=1 from preorders where product_id=:'pid' or point_id=:'pt')
   and exists(select from site_inquiries q join preorders p on p.id=q.preorder_id
