@@ -49,7 +49,7 @@ ACT.rdStock=(id,opener)=>{
   const editor=App.can("stock");
   const edit=editor&&App.serviceCategoriesReady()&&(!categoryId(p)||App.byId("partcats",categoryId(p)));
   App.openModal(App.head(esc(p.name))+`<div class="rd-preview">
-    <p>Цена · ${money(p.price)}</p><p>${esc(w.name)} · ${App.qtyIn(p,wh)} шт.</p>
+    <p>Цена · ${money(p.price)}</p><p>${esc(w.name)} · ${App.qtyIn(p,wh)} шт.${App.singleShop()?" · Свободно "+App.partFree(p,wh):""}</p>
     ${edit?App.fld("assignPartCategory","Категория запчасти",App.sel("assignPartCategory",[["","Без категории"],...categories()],categoryId(p))):
       `<p>Категория · ${esc(categoryName(p))}</p>`}</div>`+
     (editor?`<div class="acts">
@@ -69,7 +69,7 @@ ACT.rdStock=(id,opener)=>{
 
 // The service workspace never reuses retail filters, selection, or product detail actions.
 let selected="",serviceQuery="",servicePoint="",availableOnly=false,serviceLimit=60;
-const visible=(p,wh)=>App.servicePart(p,wh)&&matches(p,selected)&&(!availableOnly||App.qtyIn(p,wh)>0);
+const visible=(p,wh)=>App.servicePart(p,wh)&&matches(p,selected)&&(!availableOnly||App.partFree(p,wh)>0);
 function serviceResults(){
   const wh=App.serviceWh();
   if(!wh)return "";
@@ -78,10 +78,10 @@ function serviceResults(){
     S.products.filter(accept).sort((a,b)=>App.coll(a.name,b.name));
   if(!rows.length)return '<div class="parts-missing"><strong>Запчасти не найдены</strong><span>Измените запрос или сбросьте фильтры.</span></div>';
   return rows.slice(0,serviceLimit).map(p=>{
-    const qty=App.qtyIn(p,wh);
+    const qty=App.partFree(p,wh);
     return `<button class="service-part" data-act="rdStock" data-id="${esc(p.id)}">
       <span><strong>${esc(p.name)}</strong><small>${esc([categoryName(p),p.sku,p.barcode].filter(Boolean).join(" · "))}</small></span>
-      <span><b>${money(p.price)}</b><small class="${qty?"":"badc"}">${qty?qty+" шт.":"Нет в наличии"}</small></span>
+      <span><b>${money(p.price)}</b><small class="${qty?"":"badc"}">${qty?qty+" шт.":App.qtyIn(p,wh)>0?"В резерве":"Нет в наличии"}</small></span>
     </button>`;
   }).join("")+(rows.length>serviceLimit?'<button class="btn wide" data-act="serviceMore">Показать ещё</button>':"");
 }

@@ -2,6 +2,7 @@
 "use strict";
 (function(){
 const {S,num}=App;
+App.singleShop=()=>!!S.points?.some(pt=>pt.singleShop&&pt.active!==false);
 const cfg=window.ICASE_CONFIG||{};
 // Persist SDK sessions independently from the catalog, PIN and receipt queue.
 function sessionStorageAdapter(){
@@ -141,7 +142,7 @@ async function all(table,select="*",mod){
 const M={
   settings:r=>({id:"main",shopName:r.shop_name,city:r.city||"",address:r.address||"",phone:r.phone||"",inn:r.inn||"",
     deviceWarrantyMonths:r.device_warranty_months,repairWarrantyDays:r.repair_warranty_days,requireShift:r.require_shift,approvals:r.approvals||{},storageDays:r.storage_days,deadDays:r.dead_days,receiptFooter:r.receipt_footer||"",finConfig:r.fin_config||{},loyalty:r.loyalty||{},evotor:r.evotor||{},legalName:r.legal_name||"",ogrnip:r.ogrnip||"",siteUrl:r.site_url||"",reviewUrl:r.review_url||"",receiptAck:r.receipt_ack||"",docConfig:r.doc_config||{},siteSync:!!r.site_sync,siteOrders:!!r.site_orders,siteWarehouses:r.site_warehouses||[],siteNewStatus:r.site_new_status||"draft",siteReserveWh:r.site_reserve_wh||"",siteLastSync:r.site_last_sync||"",siteLastError:r.site_last_error||"",siteFields:r.site_fields||null,siteMode:r.site_mode||"custom",siteHookUrl:r.site_hook_url||"",siteInquiries:r.site_inquiries!==false,siteCmsUrl:r.site_cms_url||"",tagTemplates:Array.isArray(r.tag_templates)?r.tag_templates:[],receive:Object.assign({markup:0,round:10},r.receive||{})}),
-  points:r=>({id:r.id,name:r.name,address:r.address||"",phone:r.phone||"",patentNo:r.patent_no||"",evotorStoreId:r.evotor_store_id||"",cashWh:r.cash_wh,serviceWh:r.service_wh,order:r.sort,active:r.is_active}),
+  points:r=>({id:r.id,name:r.name,address:r.address||"",phone:r.phone||"",patentNo:r.patent_no||"",evotorStoreId:r.evotor_store_id||"",singleShop:r.single_shop===true,cashWh:r.cash_wh,serviceWh:r.service_wh,order:r.sort,active:r.is_active}),
   warehouses:r=>({id:r.id,name:r.name,kind:r.kind||"",address:r.address||"",pointId:r.point_id,order:r.sort,active:r.is_active}),
   categories:r=>({id:r.id,name:["акссесуары","акcсесуары","аксcесуары","акccесуары"].includes(String(r.name||"").trim().toLowerCase())?"Аксессуары":r.name,parentId:r.parent_id||"",isDevice:r.is_device,isUsed:!!r.is_used}),
   suppliers:r=>({id:r.id,name:r.name,inn:r.inn||"",contact:r.contact||"",phone:r.phone||"",note:r.note||"",priceUpdatedAt:r.price_updated_at||""}),
@@ -256,7 +257,15 @@ const L={
   finops:async()=>App.can("finance")?(await all("fin_ops","*",r=>r.order('id'))).map(M.finops):[],
   debts:async()=>App.can("finance")?(await all("debts")).map(M.debts):[],
   finplans:async()=>App.can("finance")?(await all("fin_plans")).map(M.finplans):[],
-  repairs:async()=>(await all("repairs","*,repair_services(*),repair_parts("+sel("repair_parts")+"),repair_history(*),repair_photos(*),repair_part_requests(*)",r=>r.order("created_at",{ascending:false}))).map(M.repairs),
+  repairs:async()=>{
+    const [repairs,holds]=await Promise.all([
+      all("repairs","*,repair_services(*),repair_parts("+sel("repair_parts")+"),repair_history(*),repair_photos(*),repair_part_requests(*)",r=>r.order("created_at",{ascending:false})),
+      App.singleShop()?allRpc("service_holds"):[]
+    ]);
+    const rows=repairs.map(M.repairs);
+    Object.defineProperty(rows,"partHolds",{value:new Map(holds.map(h=>[h.product_id,num(h.qty)]))});
+    return rows;
+  },
   porders:async()=>{
     if(!App.can('stock'))return [];
     const [rows,supply]=await Promise.all([all('purchase_orders','*,purchase_order_lines(*)',r=>r.order('created_at',{ascending:false})),allRpc('shipment_supply')]);

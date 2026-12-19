@@ -31,7 +31,7 @@ window.supabase={createClient(){
     staff:{id:'owner',role:params.has('seller')?'seller':'owner',point_id:point,full_name:'Владелец'},
     settings:[{require_shift:true}],
     shifts:(params.has("holdSales")||params.has("openShift"))?[{id:"shift",point_id:point,status:"open",num:"1",opened_at:new Date().toISOString()}]:[],
-    points:[{id:point,name:'Точка',is_active:true,cash_wh:'wh',service_wh:'svc'}],
+    points:[{id:point,name:'Точка',single_shop:params.has('singleShop'),is_active:true,cash_wh:'wh',service_wh:'svc'}],
     warehouses:[{id:'wh',name:'Склад',is_active:true,point_id:point},{id:'svc',name:'Сервис',is_active:true,point_id:point}],
     products:[{id:'product',name:'Чехол для кассы',price:500,category_id:'case',barcode:'100101'}],
     stock:[{product_id:'product',warehouse_id:'wh',qty:2}],

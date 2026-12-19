@@ -36,7 +36,7 @@ App.appearanceControls=()=>{
     <small>Сохраняется автоматически на этом устройстве</small></section>`;
 };
 const groups=[
-  ["Операции",["dashboard","sales","orders","preorders"]],
+  ["Операции",["dashboard","pos","repairs","sales","orders","preorders"]],
   ["Товар и цены",["stock","market","pricing","receive","docs","suppliers"]],
   ["Клиенты и работа",["clients","tasks"]],
   ["Деньги и аналитика",["finance","reports","analytics"]],
@@ -64,12 +64,15 @@ App.NAV = [
 App.navAllowed = (v,ws=App.ws)=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.canViewRepair?.(r)&&App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
-  const items=App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
+  const unified=App.singleShop()&&!App.restoredPos;
+  const items=unified?App.NAV.filter(([v])=>App.menuWorkspace(v)).map(n=>
+    n[0]==="orders"?[n[0],"Заказы сайта",n[2]]:n[0]==="stock"&&App.me.role==="master"?[n[0],"Запчасти",n[2]]:n):
+    App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
   if(App.WS[App.ws]?.nav){const order=App.WS[App.ws].nav;items.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
   const links=rows=>rows.map(([v,l,ic])=>`<a class="nav ${App.ui.view===v?"on":""}" href="#${v}"${App.ui.view===v?' aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">${ic}</svg><span>${l}</span>${counts[v]?`<span class="cnt">${counts[v]}</span>`:""}</a>`).join("");
   const list=$("#navlist"),top=list.dataset.ws===App.ws?list.scrollTop:0;
   list.dataset.ws=App.ws;
-  if(App.ws==="crm"){
+  if(unified||App.ws==="crm"){
     const remaining=new Map(items.map(row=>[row[0],row]));
     list.innerHTML=groups.map(([name,ids])=>{
       const rows=ids.map(id=>remaining.get(id)).filter(Boolean);
@@ -508,6 +511,16 @@ App.menuSet = on=>{const r=$("#rail");if(!r)return;
 };
 App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.contains("open"))};
 document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
+  // Keep contextual #stock links (e.g. service parts) intact outside the main menu.
+  const link=e.target.closest("#navlist a.nav");
+  if(link&&App.singleShop()&&!App.restoredPos&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){
+    const view=link.hash.slice(1),target=App.menuWorkspace(view);
+    if(target&&target!==App.ws){
+      e.preventDefault();
+      App.menuSet(false);
+      return App.changeWorkspace(target,view);
+    }
+  }
   if(App.ui.view==="repairs"&&e.target.closest('#navlist a[href="#repairs"]')&&!e.metaKey&&!e.ctrlKey){
     e.preventDefault();
     App.menuSet(false);

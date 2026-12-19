@@ -14,7 +14,7 @@ App.repModel=r=>(r.modelId&&App.byId("models",r.modelId))||App.detectModel(r.dev
 /* прайс работ для модели: [{svc, price, part}] — цена модели, иначе базовая */
 App.modelPrice=modelId=>{const rows=S.svcprices.filter(x=>x.modelId===modelId);return rows.map(x=>({svc:App.byId("services",x.serviceId),price:x.price,part:x.partId?App.byId("products",x.partId):null})).filter(x=>x.svc&&x.svc.active!==false)
   .sort((a,b)=>String(a.svc.group||"").localeCompare(b.svc.group||"")||String(a.svc.name).localeCompare(b.svc.name))};
-const partStock=(p,wh)=>App.servicePart(p,wh)?App.qtyIn(p,wh):0;
+const partStock=(p,wh,r)=>App.servicePart(p,wh)?App.partFree(p,wh,r):0;
 
 /* ---------- чек-лист осмотра ---------- */
 App.CHECK=["Экран","Сенсор","Корпус / рамка","Задняя крышка","Камеры","Face ID / Touch ID","Кнопки","Динамики и микрофон","Зарядка","Wi-Fi / Bluetooth","Связь / SIM","Следы влаги"];
@@ -110,7 +110,7 @@ App.repIntakeData=()=>{
 App.repModelSel=(r,m)=>App.sel("rxModel",[["","— не определена —"],...App.models(m?m.family:"").map(x=>[x.id,x.name])],m?m.id:"",'aria-label="Модель устройства" data-rid="'+esc(r.id)+'"');
 App.repModelChips=r=>{const m=App.repModel(r);if(!m)return "";const rows=App.modelPrice(m.id);if(!rows.length)return "";
   const wh=App.serviceWhOf(r),have=new Set((r.services||[]).map(s=>s.serviceId));
-  return `<div class="inmodel"><span class="muted">Прайс ${esc(m.name)} — нажмите, чтобы добавить:</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh);
+  return `<div class="inmodel"><span class="muted">Прайс ${esc(m.name)} — нажмите, чтобы добавить:</span><div class="qk">${rows.map(x=>{const st=partStock(x.part,wh,r);
     return `<button type="button" class="chip ${have.has(x.svc.id)?"on":""}" data-act="rxAdd" data-id="${esc(r.id)}|${esc(x.svc.id)}" ${have.has(x.svc.id)?"disabled":""}>${esc(x.svc.name)} · ${money(x.price)}${x.part?` <small class="${st>0?"okc":"badc"}">${st>0?"+ запчасть со склада":"запчасть закажем"}</small>`:""}</button>`}).join("")}</div></div>`};
 App.repIssueCheckInit=r=>{CK.out=Object.assign({},((r.checklist||{}).issue)||{})};
 App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn issok" data-act="chkAll" data-id="out|ok" id="issOk"><i aria-hidden="true">${App.ico("check","sm")}</i> Клиент проверил — всё работает</button>
@@ -118,7 +118,7 @@ App.repIssueCheckHtml=()=>`<div class="isschk"><button type="button" class="btn 
 App.repIssueCheckSave=async id=>{if(Object.keys(CK.out||{}).length)await App.api.rpc("repair_set",{p_id:id,p:{checklist:{issue:CK.out}}})};
 ACT.rxAdd=(arg,btn)=>run(btn,async()=>{const [id,sid]=arg.split("|"),r=App.byId("repairs",id),m=App.repModel(r),x=App.modelPrice(m.id).find(y=>y.svc.id===sid);if(!x)return;
   const wh=App.serviceWhOf(r);
-  const available=partStock(x.part,wh)>0?wh:null;
+  const available=partStock(x.part,wh,r)>0?wh:null;
   await App.api.rpc("repair_set",{p_id:id,p:{model_id:m.id,model_service:sid,price:x.price,part_id:x.part?.id||null,warehouse_id:available||null}});
   let msg="Работа добавлена";
   if(x.part)msg+=!available?" · заявка на запчасть создана":App.can("repairWork")?", запчасть списана со склада «"+App.whName(available)+"»":" · запчасть должен списать мастер";

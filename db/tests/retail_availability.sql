@@ -20,6 +20,11 @@ select preorder_create('{"product_id":"bad55000-0000-4000-8000-000000000030","po
 do $$begin assert (select status='waiting' from preorders where product_id='bad55000-0000-4000-8000-000000000030'); end$$;
 reset role;
 insert into stock_movements(product_id,warehouse_id,type,qty,ref) values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000020','in',1,'QA incoming');
+update settings set site_warehouses=array['bad55000-0000-4000-8000-000000000020'::uuid] where id=1;
+update products set on_site=true where name='QAhold';
+do $$begin
+  assert (site_feed(array['bad55000-0000-4000-8000-000000000030'::uuid])->0->>'qty')='0','Web offered a held item';
+end$$;
 set local role authenticated;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000002';
 do $$

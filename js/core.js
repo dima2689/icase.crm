@@ -220,6 +220,17 @@ App.inCat = (p,catId)=>!catId||(!!p.categoryId&&App.catDesc(catId).has(p.categor
 
 /* ---------- остатки ---------- */
 App.qtyIn = (p,wh)=>p&&p.stock?num(p.stock[wh])-(App.localPos?.reserved(wh,p.id)||0):0;
+// Own received parts can be installed on their order. Other orders see free stock only.
+App.partFree=(p,wh,r=null)=>{
+  const physical=App.qtyIn(p,wh);
+  if(!App.singleShop()||!App.isServiceWarehouse(wh))return physical;
+  const held=S.repairs.partHolds?.get(p.id)||0;
+  if(!held)return physical;
+  const received=(r?.partReqs||[]).filter(q=>q.productId===p.id&&["ordered","arrived"].includes(q.status))
+    .reduce((n,q)=>n+q.receivedQty,0);
+  const installed=(r?.parts||[]).filter(i=>i.productId===p.id&&!i.returned).reduce((n,i)=>n+i.qty,0);
+  return Math.max(0,physical-Math.max(0,held-Math.max(0,received-installed)));
+};
 App.qtyTotal = p=>p&&p.stock?Object.values(p.stock).reduce((a,v)=>a+num(v),0):0;
 // Physical ledger quantities remain distinct from promises to customers. A site
 // reserve is already a transfer; a serial preorder only changes the unit status.

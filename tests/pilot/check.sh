@@ -52,7 +52,7 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
-for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory shipments unit_identity market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability single_shop crm_workflows inventory shipments unit_identity market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done

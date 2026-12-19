@@ -1,0 +1,25 @@
+## ADDED Requirements
+### Requirement: One active warehouse
+The store SHALL keep one active warehouse, with distinct purposes for merchandise and service parts.
+#### Scenario: Used warehouse
+- **WHEN** a warehouse has references, balances, reservations or history
+- **THEN** deletion is refused with specific reasons
+#### Scenario: Service inventory
+- **WHEN** a part is received
+- **THEN** it is available for repairs and excluded from retail and web publication
+### Requirement: Shared availability
+The register and storefront SHALL use the same available retail quantity.
+#### Scenario: Last item held
+- **WHEN** an order reserves the last item
+- **THEN** no further sale or website order may claim it until released
+
+### Requirement: Received repair parts
+The warehouse SHALL reserve received quantities for their open repair and account for installed parts once.
+#### Scenario: Another repair tries to consume the last held part
+- **WHEN** another repair attempts installation without free stock
+- **THEN** the transaction fails and the original repair can install the part
+### Requirement: Unified navigation
+The staff menu SHALL resolve authorized screens through the existing routes.
+#### Scenario: Service context
+- **WHEN** the user opens a service parts link
+- **THEN** the link preserves the service context and the sidebar continues to offer authorized sections

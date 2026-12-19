@@ -106,6 +106,13 @@ App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
 App.wsHas=(view,w=App.ws)=>!!App.WS[w]?.nav?.includes(view);
 // Prefer the current workspace for shared views. Stock links from checkout
 // refer to retail inventory, never to the repair parts warehouse.
+App.menuWorkspace=view=>{
+  if(App.singleShop()&&!App.restoredPos){
+    const target=view==="repairs"||view==="stock"&&App.me.role==="master"?"service":view==="pos"?"pos":"crm";
+    if(App.wsAllowed(target)&&App.navAllowed(view,target))return target;
+  }
+  return App.workspaceFor(view);
+};
 App.workspaceFor=view=>{
   if(App.navAllowed(view))return App.ws;
   return ["crm","service","pos"].find(w=>App.wsAllowed(w)&&App.navAllowed(view,w))||null;
@@ -198,6 +205,7 @@ ACT.wsGo=w=>{
   return App.changeWorkspace(w,App.WS[w].home);
 };
 App.wsSwitch=()=>{
+  if(App.singleShop())return "";
   const l=App.wsList();
   if(l.length<2)return "";
   if(App.workflowPilot())return `<label class="workspace-choice">Рабочее место<select id="workspaceSelect">${l.map(w=>`<option value="${w}" ${w===App.ws?"selected":""}>${App.WS[w].title}</option>`).join("")}</select></label>`;

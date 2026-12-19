@@ -232,3 +232,16 @@ test("касса не открывает историю с незагружен�
     await Promise.all([entered,recent]);
   }
 });
+
+test("поступившие под ремонт детали загружаются только в режиме одного магазина", async () => {
+  for (const enabled of [false,true]) {
+    const f=fixture("owner");
+    f.data.points[0].single_shop=enabled;
+    f.data.service_holds=[{product_id:"part",qty:2}];
+    await f.enter();
+    await tick();
+    assert.equal(f.App.singleShop(),enabled);
+    assert.equal(f.called("service_holds"),enabled);
+    assert.equal(f.App.S.repairs.partHolds.get("part"),enabled?2:undefined);
+  }
+});

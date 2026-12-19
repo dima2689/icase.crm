@@ -587,7 +587,7 @@ ACT.tShift=()=>{
 };
 ACT.tMenu=()=>{
   const online=!App.restoredPos;
-  const destinations=online?App.wsList().filter(w=>w!==App.ws&&App.navAllowed(App.WS[w].home,w)):[];
+  const destinations=online&&!App.singleShop()?App.wsList().filter(w=>w!==App.ws&&App.navAllowed(App.WS[w].home,w)):[];
   const held=App.posParkedCount?.()??context?.parkedCount??0;
   const today=online&&App.posSalesReady?.()&&App.posToday(App.point()?.id);
   const option=(act,label,key,id="")=>row(act,`<span class="t-option-icon">${App.ico(key)}</span><span>${label}</span>`,id);

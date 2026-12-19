@@ -475,7 +475,8 @@ async function partAdd(r,p){
   const key=[App.me.id,r.id,p.id,whId,price].join("|");
   let op=pendingParts.get(key);
   if(op?.busy)return;
-  if(!op&&App.qtyIn(p,whId)<=0){
+  if(!op&&App.partFree(p,whId,r)<=0){
+    if(App.qtyIn(p,whId)>0)return App.toast("Запчасть в резерве для другого ремонта");
     App.toast("В сервисе нет остатка. Оформите заявку на запчасть");
     ACT.rqNew(r.id,p);return;
   }

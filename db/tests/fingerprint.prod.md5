@@ -29,6 +29,43 @@
 # 0063_shipment_search: поиск по составу отправлений до разбивки на страницы.
 # 0064_shipment_age: срок доставки от отправки и фильтр от 48 часов.
 # 0065_unit_identity: общий контроль IMEI, IMEI 2 и серийного номера при поступлении и в паспорте.
+# 0066_single_shop: тестовая схема единого склада.
+0965b3cc18
+0975c0a014
+0c7d17d70b
+106fa90265
+11131b90a3
+1a6f3c12bd
+1b3e327fe0
+1cd924b9a4
+39ab805dd1
+3c50211f58
+424e4698b5
+61c5418787
+66c6a68f9d
+69e54fa43a
+6c588450c4
+6e8bc3ddba
+7722e163e8
+78abcd37fa
+80b9d3b43a
+949a06f1f0
+a97e995354
+ac0676127b
+aeffb6151d
+b8ca6868bb
+b909fa8b81
+bbac120d9f
+c50de2a28a
+c70c950d53
+c740cf027b
+cee9e6bdca
+da26a14499
+ebce42af6f
+f6b303e57c
+f80fda56f5
+fa21775390
+fd382d5f7c
 3108b5faaa
 dbc4acc57e
 7696f5763d
@@ -542,7 +579,6 @@ ea73ab4708
 5c8eb71244
 5cc21a443e
 5cd7d3826f
-5d0c166652
 5d1fdf0ecd
 5d6a4baf78
 5d77691cb1
@@ -834,7 +870,6 @@ ea73ab4708
 92471ef17f
 9249f77f05
 926369246b
-928aa5349b
 92b1bcde10
 92b7442b26
 92e636418a
@@ -967,7 +1002,6 @@ acbecf3e3b
 ace07bc519
 ace32879ae
 ad48233ecf
-ad60b1f167
 ad7c609a95
 ad94675ea3
 ae0a53375f
@@ -1112,8 +1146,6 @@ c99811c2cf
 c9ac67e001
 c9f3cfd842
 ca365f2676
-ca749c96ca
-caae13671f
 cad44fa790
 cb270e7904
 cb2ed27350
@@ -1131,7 +1163,6 @@ cd29a2fbdc
 cd60abd4f3
 cd6ea0a574
 cd864c362d
-cdb28555fb
 cdedd84812
 ce036f0de3
 ce1af16d30
@@ -1153,9 +1184,7 @@ d0ce99c6ff
 d0e677fc84
 d1538e085c
 d160485316
-d16a5820fd
 d197c8271f
-d1ded55bc4
 d224169d1b
 d22bf22bcf
 d2331c5adf
