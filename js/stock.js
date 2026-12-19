@@ -743,7 +743,9 @@ function calcBulkRowPrice(p,cfg,cost=num(p.cost)){
     if(v<0&&next>=refBase&&next>stepUnit)next-=stepUnit;
     else if(v>0&&next<=refBase)next+=stepUnit;
   }
-  const effFloor=cfg.floorCost?(cost>0?cost:(sup?num(sup.price):0)):0;
+  const automatic=mode.startsWith("iphoriya")||mode==="market_delta"||mode==="sup_rub"||mode.startsWith("cost_");
+  const effFloor=automatic||cfg.floorCost?(cost>0?cost:num(sup?.price)):0;
+  if(automatic&&!(effFloor>0))return {changed:false,price:cur,skipped:"нет подтверждённой закупки"};
   let clamped=false;
   if(effFloor>0&&next<effFloor){
     next=App.kopeks(effFloor)/100;
@@ -1095,9 +1097,9 @@ ACT.quickPrice=(id,btn)=>{
       ${canPrice&&adv?`<div class="pintel-acts">
         <span class="pintel-head">${esc(adv.headline)}</span>
         <div class="row-f wrap">
-          <button type="button" class="btn sm ${adv.suggestAction==="lower"?"pri":""}" data-act="qpSetPrice" data-id="${adv.lowerPrice}">↓ Опустить (${money(adv.lowerPrice)})</button>
-          <button type="button" class="btn sm ${adv.suggestAction==="equal"?"pri":""}" data-act="qpSetPrice" data-id="${adv.equalPrice}">= Сравнять (${money(adv.equalPrice)})</button>
-          <button type="button" class="btn sm ${adv.suggestAction==="raise"?"pri":""}" data-act="qpSetPrice" data-id="${adv.raisePrice}">↑ Поднять (${money(adv.raisePrice)})</button>
+          <button type="button" class="btn sm ${adv.suggestAction==="lower"?"pri":""}" data-act="qpSetPrice" data-id="${adv.lowerPrice}" ${adv.allowedPrices.includes(adv.lowerPrice)?"":"disabled"}>↓ Опустить (${money(adv.lowerPrice)})</button>
+          <button type="button" class="btn sm ${adv.suggestAction==="equal"?"pri":""}" data-act="qpSetPrice" data-id="${adv.equalPrice}" ${adv.allowedPrices.includes(adv.equalPrice)?"":"disabled"}>= Сравнять (${money(adv.equalPrice)})</button>
+          <button type="button" class="btn sm ${adv.suggestAction==="raise"?"pri":""}" data-act="qpSetPrice" data-id="${adv.raisePrice}" ${adv.allowedPrices.includes(adv.raisePrice)?"":"disabled"}>↑ Поднять (${money(adv.raisePrice)})</button>
         </div>
       </div>`:""}
     </div>`;
@@ -1245,8 +1247,9 @@ function renderPriceAnalysisContent(embeddedInStock){
     if(!canPrice)return "";
     const adv=r.advice;
     if(!adv)return mob?"":quick(r);
+    if(!adv.allowedPrices.length)return `<small class="muted">${esc(adv.headline)}</small>${mob?"":quick(r)}`;
     const options=[["equal","Сравнять",adv.equalPrice],["lower","Снизить",adv.lowerPrice],["raise","Поднять",adv.raisePrice]]
-      .filter(([key,,price],i,all)=>price>0&&price!==r.price&&all.findIndex(a=>a[2]===price)===i&&
+      .filter(([key,,price],i,all)=>adv.allowedPrices.includes(price)&&price!==r.price&&all.findIndex(a=>a[2]===price)===i&&
         (key==="equal"||(key==="lower"?price<r.price:price>r.price)));
     const buttons=`<div class="pa-row-acts">
       ${options.length?`<small>Сразу установить цену · ориентир ${esc(r.ref.shop)}</small>`:""}
@@ -1267,7 +1270,7 @@ function renderPriceAnalysisContent(embeddedInStock){
     return `<span class="pill ${r.diff>500?"warn":r.diff < -500?"info":"mute"}">${r.diff>0?"Дороже на":"Дешевле на"} ${money(Math.abs(r.diff))}</span>`;
   }
   function supplier(r){
-    if(!r.bestSup)return '<span class="muted">Нет прайса</span>';
+    if(!r.bestSup)return '<span class="muted">Нет подтверждённого прайса</span>';
     const d=r.cost>0?App.moneyDiff(r.bestSup.price,r.cost):0;
     return `<button type="button" class="pa-sup-btn" data-act="spOpen" data-id="${esc(r.bestSup.id)}">
       <b>${money(r.bestSup.price)}</b>
@@ -1423,6 +1426,8 @@ ACT.paQuickSet=async(arg,btn)=>{
   const p=App.byId("products",pid);
   const nextPrice=App.kopeks(rawPrice)/100;
   if(!p||!(nextPrice>0))return;
+  const advice=App.matchMarketForProduct(p,{newOnly:true})?.advice;
+  if(!advice?.allowedPrices.includes(nextPrice))return App.toast("Предложение изменилось. Обновите анализ цен");
   const cost=num(p.cost);
   if(cost>0&&nextPrice<cost&&!App.can("belowCost")){
     return App.toast("Новая цена ниже закупки — требуется право управляющего");
@@ -1889,7 +1894,7 @@ function renderProductPriceIntel(draft,showCost,canPrice){
         ${bestSup
           ?`<div class="pintel-val"><b class="num">${money(bestSup.price)}</b>${canPrice&&App.kopeks(bestSup.price)/100!==App.kopeks(curCost)/100?`<button type="button" class="btn sm ghost" data-act="pSetCost" data-id="${App.kopeks(bestSup.price)/100}" title="Подставить в поле Закупка">← В закупку</button>`:""}</div>
             <small>${esc(supName)}${supOffers.length>1?` · ещё ${supOffers.length-1} предл.`:""}</small>`
-          :`<span class="muted">Нет в прайсах</span><small class="muted">Загрузите прайс в «Поставщиках»</small>`}
+          :`<span class="muted">Нет подтверждённой цены</span><small class="muted">Проверьте наличие и срок действия прайса</small>`}
       </div>`:""}
       <div class="pintel-box pintel-iph">
         <span>Цена у iPhoriya</span>
@@ -1903,9 +1908,9 @@ function renderProductPriceIntel(draft,showCost,canPrice){
         <b>${esc(adv.headline)}</b>
       </div>
       <div class="row-f wrap pintel-btns">
-        <button type="button" class="btn sm ${adv.suggestAction==="lower"?"pri":""}" data-act="pSetPrice" data-id="${adv.lowerPrice}">↓ Опустить (${money(adv.lowerPrice)})</button>
-        <button type="button" class="btn sm ${adv.suggestAction==="equal"?"pri":""}" data-act="pSetPrice" data-id="${adv.equalPrice}">= Сравнять с ${esc(adv.refShop)} (${money(adv.equalPrice)})</button>
-        <button type="button" class="btn sm ${adv.suggestAction==="raise"?"pri":""}" data-act="pSetPrice" data-id="${adv.raisePrice}">↑ Поднять (${money(adv.raisePrice)})</button>
+        <button type="button" class="btn sm ${adv.suggestAction==="lower"?"pri":""}" data-act="pSetPrice" data-id="${adv.lowerPrice}" ${adv.allowedPrices.includes(adv.lowerPrice)?"":"disabled"}>↓ Опустить (${money(adv.lowerPrice)})</button>
+        <button type="button" class="btn sm ${adv.suggestAction==="equal"?"pri":""}" data-act="pSetPrice" data-id="${adv.equalPrice}" ${adv.allowedPrices.includes(adv.equalPrice)?"":"disabled"}>= Сравнять с ${esc(adv.refShop)} (${money(adv.equalPrice)})</button>
+        <button type="button" class="btn sm ${adv.suggestAction==="raise"?"pri":""}" data-act="pSetPrice" data-id="${adv.raisePrice}" ${adv.allowedPrices.includes(adv.raisePrice)?"":"disabled"}>↑ Поднять (${money(adv.raisePrice)})</button>
       </div>
       ${adv.belowCostLower||adv.belowCostEqual?`<small class="hint bad">Внимание: цена конкурента близка к закупке или ниже неё (${money(effCost)}) — проверьте маржу перед сохранением.</small>`:""}
     </div>`:""}
