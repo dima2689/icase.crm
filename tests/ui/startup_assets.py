@@ -78,7 +78,7 @@ window.supabase={createClient(){
         if(params.has("restart")&&args.p_request!==window.alreadySold)data.stock[0].qty-=args.p.p_items[0].qty;
         if(window.syncCalls.length===2&&!window.allowSync)
           return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
-        return Promise.resolve({data:"confirmed-sale"}).then(resolve);
+        return Promise.resolve({data:"a1234567-abcd-4123-a234-123456789abc"}).then(resolve);
       }
       if(name==="api_cols"&&params.has("holdColumnMap")){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
@@ -1052,6 +1052,18 @@ async def check_shell_restart(playwright, origin, server):
                     await page.locator("#externalPaid").check()
                     await expect(page.locator("#payOk")).to_be_enabled()
                     print("restart", width, fault or ("offline" if offline else "online"), mode, round(asyncio.get_running_loop().time()-start, 2), flush=True)
+                    if offline:
+                        draft = await page.evaluate("App.pos.cart")
+                        await page.reload(wait_until="commit")
+                        await page.wait_for_function("window.App?.restoredPos && App.posStartup === null")
+                        await expect(page.locator("#tPay")).to_be_visible()
+                        assert await page.evaluate("App.pos.cart") == draft and len(draft)==1
+                        await page.locator("#tPay").click()
+                        await page.locator("[data-act=payOne][data-id=sbp]").click()
+                        await expect(page.locator("#externalPaid")).not_to_be_checked()
+                        await expect(page.locator("#payOk")).to_be_disabled()
+                        assert not await page.evaluate("window.cashierReads.length")
+                        print("offline reload", width, "draft retained, confirmation reset", flush=True)
                 finally:
                     server.shell_fault = None
                     release.set()

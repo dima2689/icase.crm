@@ -259,7 +259,7 @@ def warehouse_checkout(page):
         App.api = {rpc: async (name, args) => {
             App.testSales.push({name, args});
             if (App.testStaleSale) throw new Error("Для точки нужен действующий склад кассы");
-            return "sale";
+            return "a1234567-abcd-4123-a234-123456789abc";
         }};
         App.reload = async cols => { App.testReloads.push(cols); };
         App.render();
@@ -463,7 +463,7 @@ def debt_checkout(page):
         App.testSales = [];
         App.api = {
             customer: () => new Promise(resolve => { App.testCustomer = resolve; }),
-            rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }
+            rpc: async (name, args) => { App.testSales.push({name,args}); return "a1234567-abcd-4123-a234-123456789abc"; }
         };
         App.reload = async () => {};
         App.render();
@@ -497,7 +497,7 @@ def payment_checkout(page):
         App.S.products[0].warrantyMonths = 6;
         App.S.shifts.push({id:"shift", pointId:"point", status:"open"});
         App.testSales = [];
-        App.api = {rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }};
+        App.api = {rpc: async (name, args) => { App.testSales.push({name,args}); return "a1234567-abcd-4123-a234-123456789abc"; }};
         App.reload = async () => {};
         App.render();
     }""")
@@ -763,10 +763,80 @@ def capture_reference(browser, directory):
         ctx.close()
 
 
+def recovery(browser, width):
+    ctx = browser.new_context(viewport={"width": width, "height": 844}, has_touch=width<760)
+    ctx.route("**/*", fixture)
+    page = ctx.new_page()
+    page.set_default_timeout(5000)
+    page.goto(ORIGIN+"/#pos")
+    def shift(key="open"):
+        page.evaluate("""id=>{
+            App.S.shifts=[{id, pointId:'point',status:'open'}];
+            App.reload=async()=>true;
+            App.render();
+        }""",key)
+    shift()
+    page.evaluate("App.ACT.posAdd('cover');App.pos.comment='Проверить';App.ACT.posPay('noncash')")
+    page.locator('#externalPaid').check()
+    draft=page.evaluate("App.pos.cart")
+    assert len(draft)==1
+    page.reload()
+    shift()
+    assert page.evaluate("App.pos.cart")==draft, "Reload lost draft"
+    assert page.evaluate("App.pos.comment")=="Проверить"
+    page.evaluate("App.ACT.posPay('noncash')")
+    expect(page.locator('#externalPaid')).not_to_be_checked()
+    page.reload()
+    shift("other")
+    assert not page.evaluate("App.pos.cart"), "Draft crossed shift"
+    for change in ("App.me.id='next'", "App.me.role='owner'",
+                   "App.S.warehouses.push({id:'alt',pointId:'point'});App.point().cashWh='alt'"):
+        page.evaluate("App.ACT.posAdd('cover')")
+        assert page.evaluate("App.pos.cart.length===1")
+        page.reload()
+        page.evaluate(change)
+        shift("other")
+        assert not page.evaluate("App.pos.cart"), change
+        page.reload()
+        shift("other")
+    page.evaluate("""()=>{
+        window.calls=[];
+        App.api={rpc:async(name,args)=>{calls.push([name,args]);return name==='pos_register_result'?{}:null}};
+        App.ACT.posAdd('cover');App.ACT.posPay('exact');
+    }""")
+    page.locator('#payOk').click()
+    assert page.evaluate("App.pos.cart.length===1 && !!localStorage['icase_pending_sale:seller:point']"), "Invalid response cleared sale"
+    page.locator('#payOk').click()
+    assert page.evaluate("calls.length===2 && calls[1][0]==='pos_register_result' && App.pos.cart.length===1")
+    page.reload()
+    shift("other")
+    assert not page.evaluate("App.pos.cart"), "Pending payment restored as fresh draft"
+    expect(page.locator('[data-act=posCheckSale]')).to_be_visible()
+    page.evaluate("""()=>{
+        App.api={rpc:async()=>null};
+        App.S.sales=[{id:'one',num:'1',pointId:'point',whId:'wh',total:990,subtotal:990,
+           items:[{line:1,qty:1,name:'Товар',price:990,disc:0,productId:'cover'}],
+           payments:[{method:'card',amount:990}]}];
+        App.ACT.returnDlg('one');
+    }""")
+    submit=page.locator('[data-act=returnOk]')
+    ctx.set_offline(True)
+    submit.click()
+    assert not page.evaluate("localStorage['icase_pending_return:seller:point:one']"), "Offline refund attempted"
+    ctx.set_offline(False)
+    submit.click()
+    assert page.evaluate("!!localStorage['icase_pending_return:seller:point:one']"), "Invalid response cleared refund"
+    expect(submit).to_be_visible()
+    ctx.close()
+    print(width, "draft reload, shift boundary, uncertain payment and refund OK",flush=True)
+
+
 def main():
     with sync_playwright() as p:
         executable = os.environ.get("CHROMIUM_BIN")
         browser = p.chromium.launch(executable_path=executable)
+        for width in (390,1440):
+            recovery(browser,width)
         for width, pilot in ((360, False), (390, False), (768, False), (960, False),
                              (961, False), (1280, False), (1440, False), (390, True)):
             ctx = browser.new_context(viewport={"width": width, "height": 900},

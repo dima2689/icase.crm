@@ -149,9 +149,10 @@ const parked=()=>App.restoredPos?allParked().filter(x=>x.by===App.me.id):allPark
 const parkSave=l=>{
   if(App.restoredPos)l=l.concat(allParked().filter(x=>x.by!==App.me.id));
   try{localStorage.setItem(parkKey(),JSON.stringify(l));return true}catch(e){App.toast("Не удалось сохранить отложенный чек в браузере");return false}};
+const draftFields=["cart","phone","name","discPct","discSum","tiDev","tiAmt","tiImei","manualPct","comment"];
 function parkSnapshot(){
   const at=Date.now();
-  const state=JSON.parse(JSON.stringify({cart:P.cart,phone:P.phone,name:P.name,discPct:P.discPct,discSum:P.discSum,tiDev:P.tiDev,tiAmt:P.tiAmt,tiImei:P.tiImei,manualPct:P.manualPct,comment:P.comment}));
+  const state=Object.fromEntries(draftFields.map(key=>[key,P[key]]));
   return {id:App.uid("park"),at,by:App.me.id,name:P.name,phone:P.phone,total:posTotals().total,state};
 }
 // A local draft may contain customer data. Only log the receipt reference and totals.
@@ -316,7 +317,7 @@ ACT.posQuote=()=>{
   draw();
 };
 TITLES.pos="Касса";
-// Persist only the request UUID. The receipt itself stays in memory.
+// Pending payments are tracked by request ID, never as new drafts.
 const pendingKey=point=>"icase_pending_sale:"+App.me.id+":"+point.id;
 let inFlightSale=null,unconfirmedCart=null;
 // An absent result can precede a slow original POST. Reuse its ID on retry.
@@ -359,7 +360,7 @@ ACT.posCheckSale=async(_,btn)=>{
   try{
     const sale=await App.api.rpc("pos_register_result",{p_request:id});
     if(point.id!==App.point()?.id||key!==pendingKey(point)||pendingSale(point)!==id)return;
-    if(sale!=null&&typeof sale!=="string")throw new Error("Unexpected pos_register_result type");
+    if(sale!==null&&!App.posDocumentId(sale))throw new Error("Unexpected pos_register_result type");
     if(sale&&unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
     if(sale)forgetRequest(key,id);
     else if(!markRetry(key,id))throw new Error("Too many retries — check sale manually");
@@ -371,10 +372,45 @@ ACT.posCheckSale=async(_,btn)=>{
   }catch{App.toast("Статус неизвестен. Повторите проверку после подключения")}
   finally{btn.disabled=false}
 };
+// One-use tab snapshot. A duplicated/new tab must never inherit an active sale.
+const reloadKey="icase_reload_draft";
+let reloadDraft=null,renderedScope="";
+try{
+  const raw=sessionStorage.getItem(reloadKey);
+  sessionStorage.removeItem(reloadKey);
+  if(raw&&performance.getEntriesByType("navigation")[0]?.type==="reload")reloadDraft=JSON.parse(raw);
+}catch{/* Explicit parking still reports storage errors. */}
+function draftScope(){
+  const point=App.point(),shift=App.openShift(),wh=posWh(point);
+  return App.me?.id&&point?.id&&shift?.id&&wh&&App.can("sale")
+    ?JSON.stringify([App.me.id,App.me.role,point.id,wh,shift.id]):"";
+}
+function recoverDraft(){
+  if(App.posOperationsReady?.()===false)return;
+  renderedScope=draftScope();
+  if(!renderedScope||!reloadDraft)return;
+  const {scope,state,at}=reloadDraft;
+  reloadDraft=null;
+  if(scope!==renderedScope||P.cart.length||pendingSale(App.point())||
+     !(Date.now()>=at&&Date.now()-at<12*3600000)||!Array.isArray(state?.cart)||
+     !state.cart.length||!state.cart.every(i=>i&&Number.isInteger(i.qty)&&i.qty>0&&Number.isFinite(i.price)))return;
+  for(const field of draftFields)if(Object.hasOwn(state,field))P[field]=state[field];
+  App.ui.posParkNotice={scope:parkKey(),text:"Чек восстановлен. Проверьте позиции и сумму перед оплатой."};
+  App.ui.posStep="cart";
+}
+window.addEventListener("pagehide",event=>{
+  if(event.persisted||!P.cart.length||!renderedScope||renderedScope!==draftScope()||
+     inFlightSale||pendingSale(App.point())||$("#modal")?.hasAttribute("aria-busy"))return;
+  try{
+    const {state,at}=parkSnapshot();
+    sessionStorage.setItem(reloadKey,JSON.stringify({scope:renderedScope,state,at}));
+  }catch{App.toast("Не удалось сохранить чек перед обновлением")}
+});
 VIEWS.pos={
   ownSearch:true,
   actions(){const p=App.point();return p&&!pendingSale(p)?App.till.actions():""},
   render(){
+    recoverDraft();
     const point=App.point(),sh=App.openShift(),wh=posWh(point),t=posTotals(),c=App.findCustomerByPhone(P.phone);
     const st=App.settings();
     if(!point)return setupPoint();
@@ -998,6 +1034,7 @@ async function reconcile(btn){
   let result;
   try{
     result=await App.api.rpc("pos_register_result",{p_request:pending.id});
+    if(pending.key&&result!==null&&!App.posDocumentId(result))throw new Error("Неизвестный результат операции");
   }catch(e){
     App.toast("Не удалось проверить операцию. Повторите проверку после подключения");
     return true;
@@ -1083,6 +1120,7 @@ ACT.posConfirm=async(_,btn)=>{
       inFlightSale=form.request;
       unconfirmedCart={key,id:form.request,receipt:form.receipt};
       id=await App.api.rpc("create_pos_sale_once",{p_request:form.request,p_point:point.id,p_shift:btn.dataset.shift||null,p:args,p_bonus:bonus},refresh);
+      if(!App.posDocumentId(id))throw new Error("Нет подтверждения продажи. Проверьте операцию");
       inFlightSale=null;forgetRequest(key,form.request);
     }
   }catch(e){
@@ -1411,7 +1449,7 @@ ACT.returnDlg=id=>{
       button.disabled=true;
       try{
         const result=await App.api.rpc("pos_register_result",{p_request:pending});
-        if(result!=null&&typeof result!=="string")throw new Error("Unexpected pos_register_result type");
+        if(result!==null&&!App.posDocumentId(result))throw new Error("Unexpected pos_register_result type");
         if(localStorage.getItem(key)!==pending)return App.closeModal();
         if(!await App.reload(["returns","sales","products","cashops","units"],{render:false}))throw new Error("Reload failed after refund check");
         if(result)forgetRequest(key,pending);
@@ -1483,6 +1521,8 @@ ACT.returnDlg=id=>{
   upd();
   ACT.returnOk=async(_,btn)=>{
     if(busy||btn.disabled)return;
+    if(navigator.onLine===false||App.restoredPos||App.localPos?.offline())
+      return App.toast("Для возврата нужна связь. Не выдавайте деньги до подтверждения");
     if(btn.pendingRequest&&await reconcile(btn))return;
     const items=quote(false);
     if(!items)return;
@@ -1502,8 +1542,9 @@ ACT.returnDlg=id=>{
     modal.setAttribute("aria-busy","true");modal.inert=true;
     btn.pendingRequest={id:request,key,done:finishReturn};
     try{
-      await App.api.rpc("pos_return_once",{p_request:request,p_shift:shiftId,p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
+      const refund=await App.api.rpc("pos_return_once",{p_request:request,p_shift:shiftId,p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
         ["returns","sales","stock","stock_movements","cash_ops","audit_log","units"]);
+      if(!App.posDocumentId(refund))throw new Error("Нет подтверждения возврата. Не выдавайте деньги повторно");
     }catch(e){
       busy=false;if(btn.isConnected)quote(false);btn.textContent="Проверить и повторить возврат";return App.toast(e.message);
     }finally{modal.inert=false;modal.removeAttribute("aria-busy")}

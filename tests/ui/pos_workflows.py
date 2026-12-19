@@ -123,7 +123,7 @@ def exercise(page, width, role):
             }
             writes.push({name,args});
             if(writes.length===1)throw Error('Ответ потерян');
-            return 'ok';
+            return name==='pos_shift_operation'?'1':'a1234567-abcd-4123-a234-123456789abc';
         };
         App.api.insert=async name=>{writes.push({name});return {}};
         App.api.audit=App.reload=async()=>{};
@@ -172,7 +172,7 @@ def exercise(page, width, role):
     }""")
     page.locator('#payGot').fill('500')
     submit.click()
-    page.evaluate("window.committed='sale';App.S.products[0].stock.wh=0")
+    page.evaluate("window.committed='a1234567-abcd-4123-a234-123456789abc';App.S.products[0].stock.wh=0")
     submit.click()
     assert page.evaluate('writes.length===1 && !App.pos.cart.length')
     page.evaluate("writes=[];window.committed=null;App.ACT.posStep('catalog')")

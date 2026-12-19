@@ -176,7 +176,7 @@ def uncertain_return(p):
     assert req in p.inner_text('#modal')
     p.evaluate("""()=>{
       window.lookups=[];
-      App.api.rpc=async(name,args)=>{lookups.push([name,args.p_request]);return 'return-1'};
+      App.api.rpc=async(name,args)=>{lookups.push([name,args.p_request]);return 'ba234567-abcd-4123-a234-123456789abc'};
       App.reload=async()=>true;
     }""")
     p.click('#modal [data-act=checkRefund]')
@@ -256,7 +256,7 @@ def sale(p):
     p.evaluate("""id=>{
       window.checks=[];
       App.api.rpc=async(name,args)=>{
-        checks.push([name,args.p_request]);return args.p_request===id?'qa-sale':null
+        checks.push([name,args.p_request]);return args.p_request===id?'a1234567-abcd-4123-a234-123456789abc':null
       }
     }""",req['p_request'])
     assert not p.locator('[data-act=tMenu]').count()

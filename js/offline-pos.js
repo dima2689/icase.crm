@@ -93,7 +93,7 @@ async function send(row){
   try{
     const response=await Promise.race([App.sb.rpc("sync_pos_sale",row.args),
       new Promise(resolve=>{timer=setTimeout(()=>resolve(null),8000)})]);
-    if(response?.data&&!response.error){unreachable=false;return {id:response.data}}
+    if(App.posDocumentId(response?.data)&&!response.error){unreachable=false;return {id:response.data}}
     const e=response?.error;
     if(e?.code&&/^(22|23|42|P0)/.test(e.code))return {error:e.message||"Сервер отклонил чек"};
   }catch(e){/* A lost response is not a rejected sale. Retry the original identifier. */}
