@@ -144,7 +144,9 @@ App.extractPriceSpec=function(input){
 
 // Pricing needs a confirmed offer. Keep raw purchase lists available for manual review.
 function usableSupplierOffer(o,target,now,spec){
-  if(!o||!o.supplierId||!(num(o.price)>0)||!Number.isFinite(num(o.price)))return false;
+  if(!o||!o.supplierId)return false;
+  const price=num(o.price);
+  if(!(price>0)||!App.isAmount(price)||!Number.isSafeInteger(App.kopeks(price)))return false;
   const stamp=o.updatedAt||App.byId?.("suppliers",o.supplierId)?.priceUpdatedAt;
   if(!fresh(stamp,now))return false;
   const stock=String(o.stock??"").trim().toLowerCase();
@@ -414,7 +416,7 @@ function getIndexedSupplierPrices(){
   for(const o of list){
     if(!o||!(num(o.price)>0))continue;
     const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
-    _supIndexed.push({raw:o,price:Math.round(num(o.price)),productId:o.productId||"",spec});
+    _supIndexed.push({raw:o,price:App.kopeks(o.price)/100,productId:o.productId||"",spec});
   }
   return _supIndexed;
 }
