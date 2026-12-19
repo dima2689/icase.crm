@@ -42,7 +42,12 @@ create trigger access_document before insert or update of type,status on public.
 create trigger access_product_price before update of price on public.products for each row when (new.price is distinct from old.price) execute function public.check_employee_access('price');
 create trigger access_unit_price before update of price on public.units for each row when (new.price is distinct from old.price) execute function public.check_employee_access('price');
 create trigger access_client_edit before update of name,phone,phone2,email,birthday,discount on public.customers for each row
-when ((new.name,new.phone,new.phone2,new.email,new.birthday,new.discount) is distinct from (old.name,old.phone,old.phone2,old.email,old.birthday,old.discount)) execute function public.check_employee_access('clientWrite');
+when (new.name is distinct from old.name or
+      new.phone is distinct from old.phone or
+      new.phone2 is distinct from old.phone2 or
+      new.email is distinct from old.email or
+      new.birthday is distinct from old.birthday or
+      new.discount is distinct from old.discount) execute function public.check_employee_access('clientWrite');
 create trigger access_client before insert on public.customers for each row execute function public.check_employee_access('clientWrite');
 create trigger access_repair before insert on public.repairs for each row execute function public.check_employee_access('repairCreate');
 create trigger access_repair_status before update of status on public.repairs for each row execute function public.check_employee_access();
