@@ -184,7 +184,7 @@ App.render = function(){
   placeToast();
   if(App.stackTables)App.stackTables(viewEl);
   App.tabObserver?.disconnect();
-  if(["finance","analytics","settings"].includes(App.ui.view)){
+  if(["finance","analytics"].includes(App.ui.view)){
     const strip=viewEl.querySelector(".tabs");
     if(strip){
       const wrap=document.createElement("div");

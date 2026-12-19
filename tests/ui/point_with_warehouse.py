@@ -60,7 +60,11 @@ def fixture(route):
 
 def check_settings(page):
     page.goto(ORIGIN + "/?ws=crm#settings")
-    page.get_by_role("button", name="Точки и склады").click()
+    page.wait_for_selector('.settings-grid')
+    if page.locator('#settingsSection').is_visible():
+        page.select_option('#settingsSection','points')
+    else:
+        page.get_by_role("button", name="Точки и склады").click()
     page.get_by_role("button", name="+ Точка", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Для точки будут созданы два склада. Магазин и сервис ведут остатки отдельно.")).to_be_visible()

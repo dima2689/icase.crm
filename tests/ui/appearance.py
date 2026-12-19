@@ -50,8 +50,9 @@ def preference_check(browser, root, errors):
     p.wait_for_selector("html[data-density=comfortable]")
     p.emulate_media(color_scheme="light")
     p.wait_for_selector("html[data-theme=light]")
-    p.locator("#view .tab-strip > button").last.click()
-    p.wait_for_function("document.querySelector('.tabs-scroll').scrollLeft>0")
+    p.select_option('#settingsSection','data')
+    assert p.locator('#view [data-act=reloadAll]').is_visible()
+    assert not p.locator('.tab-strip').count()
     p.evaluate("App.ui.authUsers={}; App.ACT.settingsTab('staff')")
     assert p.locator(".permissions tbody tr").count()>=10
     assert p.locator(".permissions thead th").count()==6
@@ -147,7 +148,10 @@ def audit(browser, root, errors):
                             '#view button, #view select, #view a.btn, #view input:not([type=checkbox]), #main>.top button'
                         )].filter(el=>el.offsetWidth && el.offsetHeight && (el.offsetWidth<44 || el.offsetHeight<44))
                           .map(el=>'small target '+(el.dataset.act || el.id || el.className)+' '+el.offsetWidth+'x'+el.offsetHeight)"""))
-                    if view in ("settings","analytics","finance"):
+                    if view=="settings":
+                        assert p.locator("#settingsSection").is_visible() != p.locator(".settings-nav").is_visible()
+                        assert not p.locator(".tabs-scroll").count()
+                    if view in ("analytics","finance"):
                         assert p.locator(".tabs-scroll").first.evaluate(
                             "el=>getComputedStyle(el).flexWrap==='nowrap' && el.scrollHeight<=el.clientHeight+1")
                     if view=="pos" and width==820:

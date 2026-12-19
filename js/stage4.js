@@ -10,17 +10,17 @@ const BK={earn:"Начислено",spend:"Оплата бонусами",return
 App.loyaltyTab=function(){const l=App.loyalty(),ed=App.can("settings"),dis=ed?"":"disabled";
   const total=S.customers.reduce((a,c)=>a+Math.max(0,App.bonusBal(c.id)),0),m0=new Date(new Date().getFullYear(),new Date().getMonth(),1);
   const mo=S.bonusops.filter(o=>new Date(o.at)>=m0),earn=mo.filter(o=>o.amount>0).reduce((a,o)=>a+o.amount,0),spent=-mo.filter(o=>o.kind==="spend").reduce((a,o)=>a+o.amount,0);
-  return `<section class="card" data-nodirty><div class="card-h"><h2>Бонусная программа</h2></div>
+  return `<section class="card" data-nodirty data-settings-form="loyalty"><div class="card-h"><h2>Бонусная программа</h2></div>
     <div class="form"><div class="fld full">${App.chk("lyOn","Включить: покупатели с телефоном копят бонусы и оплачивают ими часть покупки",l.on)}</div>
       ${App.fld("lyEarn","Начислять с покупки, %",App.inp("lyEarn",l.earn_pct,"number","3",dis+' min="0" max="100"'))}${App.fld("lyMax","Бонусами можно оплатить до, % чека",App.inp("lyMax",l.max_pay_pct,"number","30",dis+' min="0" max="100"'))}
       ${App.fld("lyWel","Приветственные бонусы новому клиенту",App.inp("lyWel",l.welcome,"number","0",dis))}</div>
     <p class="muted">1 бонус = 1 ₽. Бонусы начисляются от суммы, которую клиент заплатил. При возврате начисленные за эту покупку бонусы списываются. Оплата бонусами уменьшает чек как скидка — в прибыли это видно сразу.</p>
-    ${ed?'<div class="acts"><button class="btn pri" data-act="lySave">Сохранить</button></div>':""}</section>
+    ${ed?'<div class="acts"><button class="btn pri" data-act="lySave">Сохранить правила бонусов</button></div>':""}</section>
     <div class="tiles"><div class="tile"><span>Бонусов на счетах клиентов</span><b>${money(total)}</b><small>это будущая скидка — обязательство магазина</small></div><div class="tile"><span>Начислено в этом месяце</span><b>${money(earn)}</b></div><div class="tile"><span>Оплачено бонусами в этом месяце</span><b>${money(spent)}</b></div></div>`};
 ACT.lySave=(_,btn)=>run(btn,async()=>{
   const V=App.val,l={on:App.checked("lyOn"),earn_pct:num(V("lyEarn")),max_pay_pct:num(V("lyMax")),welcome:num(V("lyWel"))};
   if(l.earn_pct<0||l.earn_pct>100||l.max_pay_pct<0||l.max_pay_pct>100)throw new Error("Проверьте проценты");
-  await App.api.update("settings",1,{loyalty:l});await App.reload(["settings"]);App.render();App.toast("Сохранено")});
+  await App.saveSettingsGroup("loyalty",{loyalty:{...App.settings().loyalty,...l}});await App.reload(["settings"]);App.render();App.toast("Сохранено")});
 ACT.bonusHist=cid=>{const c=App.cust(cid)||{},ops=S.bonusops.filter(o=>o.customerId===cid).sort((a,b)=>String(b.at).localeCompare(a.at));
   App.openModal(App.head("Бонусы · "+esc(c.name||""))+`<div class="tiles"><div class="tile"><span>На счёте</span><b>${App.bonusBal(cid)}</b></div></div>
     <div class="rhst" style="max-height:none">${ops.map(o=>`<div class="rhr"><span class="rhr-d">${App.dtt(o.at)}</span><span>${esc(BK[o.kind]||o.kind)}${o.note?" · "+esc(o.note):""}</span><small class="${o.amount<0?"badc":"okc"}">${o.amount>0?"+":""}${o.amount}</small></div>`).join("")||'<div class="muted">Операций нет</div>'}</div>

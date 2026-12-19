@@ -4,41 +4,149 @@
 const {S,$,esc,num,money,ACT,VIEWS,TITLES}=App;
 TITLES.settings="Настройки";
 App.ui.setTab="shop";
-const TABS=[["shop","Магазин"],["points","Точки и склады"],["docs","Шаблоны документов"],["categories","Категории"],["catalog","Каталог Apple"],["suppliers","Поставщики"],["services","Прайс работ"],["loyalty","Бонусы"],["evotor","Эвотор"],["site","Сайт"],["staff","Сотрудники"],["log","Журнал"],["data","Данные"]];
+const sections=[
+  ["Магазин и команда",[
+    ["shop","Магазин",shop],["points","Точки и склады",points],["staff","Сотрудники",staff,"staff"],
+    ["docs","Шаблоны документов",docsTplTab],["loyalty","Бонусы",()=>App.loyaltyTab?.()]
+  ]],
+  ["Справочники",[
+    ["categories","Категории",categories],["catalog","Каталог Apple",()=>App.catalogTab()],
+    ["suppliers","Поставщики",suppliers],["services","Прайс работ",services]
+  ]],
+  ["Интеграции",[["site","Сайт",()=>App.siteTab()],["evotor","Эвотор",()=>App.evoTab()]]],
+  ["Контроль и данные",[["log","Журнал",log,"log"],["data","Данные",data,"io"]]]
+];
+const allowedSections=()=>sections.map(([title,items])=>[title,items.filter(([,,,permission])=>
+  App.can("settings")&&(!permission||App.can(permission)))]).filter(([,items])=>items.length);
+
+// Only non-secret business inputs in explicitly marked forms live across section changes.
+const drafts=new Map(),saving=new Set();
+let draftOwner;
+function formKey(el){return el.id||el.dataset.sitef||(el.classList.contains("sswh")?"warehouse:"+el.value:"")}
+function rememberSetting(e){
+  const el=e.target,scope=el.closest?.("[data-settings-form]")?.dataset.settingsForm;
+  if(!scope||el.type==="password"||!formKey(el))return;
+  const draft=drafts.get(scope)||new Map();
+  draft.set(formKey(el),el.type==="checkbox"?el.checked:el.value);
+  drafts.set(scope,draft);
+  indicateDrafts();
+}
+function indicateDrafts(){
+  for(const form of document.querySelectorAll("[data-settings-form]")){
+    const note=form.querySelector("[data-unsaved]");
+    if(note)note.hidden=!drafts.has(form.dataset.settingsForm);
+  }
+}
+document.addEventListener("input",rememberSetting);
+document.addEventListener("change",e=>{
+  if(e.target.id==="settingsSection")ACT.settingsTab(e.target.value);
+  else rememberSetting(e);
+});
+App.saveSettingsGroup=async(scope,patch)=>{
+  if(!App.can("settings"))throw new Error("Нет прав на изменение настроек");
+  if(saving.has(scope))throw new Error("Сохранение уже выполняется");
+  const pending=new Map(drafts.get(scope)),owner=App.me.id;
+  saving.add(scope);
+  try{
+    const row=await App.api.update("settings",1,patch);
+    if(App.me?.id!==owner)return;
+    // The automatic refresh is deferred. Use the confirmed row before releasing the draft.
+    if(row?.id===1)S.settings[0]=App.mapRow.settings(row);
+  }finally{saving.delete(scope)}
+  const draft=drafts.get(scope);
+  if(draft){
+    for(const [key,value] of pending)if(draft.get(key)===value)draft.delete(key);
+    if(!draft.size)drafts.delete(scope);
+  }
+  indicateDrafts();
+};
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 VIEWS.settings={
+  ownSearch:true,
   render(){
-    const t=App.ui.setTab;
-    const body={shop,points,docs:docsTplTab,categories,catalog:()=>App.catalogTab(),site:()=>App.siteTab(),suppliers,services,staff,log,data,loyalty:()=>App.loyaltyTab?App.loyaltyTab():"",evotor:()=>App.evoTab?App.evoTab():""}[t]();
-    return `<div class="tabs">${TABS.filter(([k])=>k!=="staff"||App.can("staff")).filter(([k])=>!["site","evotor","loyalty"].includes(k)||App.can("settings")).filter(([k])=>k!=="log"||App.can("log")).map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="settingsTab" data-id="${k}">${l}</button>`).join("")}</div>${body}`;
+    if(draftOwner!==App.me.id){draftOwner=App.me.id;drafts.clear()}
+    const groups=allowedSections(),items=groups.flatMap(([,rows])=>rows);
+    if(!items.length)return '<p class="card empty">Нет доступа к настройкам.</p>';
+    const [active,,render]=items.find(([k])=>k===App.ui.setTab)||items[0];
+    App.ui.setTab=active;
+    return `<div class="settings-grid">
+      <select id="settingsSection" data-nodirty aria-label="Раздел настроек">
+        ${groups.map(([group,rows])=>`<optgroup label="${esc(group)}">${rows.map(([key,label])=>`<option value="${key}" ${active===key?"selected":""}>${esc(label)}</option>`).join("")}</optgroup>`).join("")}
+      </select>
+      <nav class="settings-nav card" aria-label="Разделы настроек">
+        ${groups.map(([group,rows])=>`<div><h3>${esc(group)}</h3>${rows.map(([key,label])=>`<button type="button" data-act="settingsTab" data-id="${key}" ${active===key?'aria-current="page"':""}>${esc(label)}</button>`).join("")}</div>`).join("")}
+      </nav>
+      <div class="settings-body">${render()||'<p class="card empty">Раздел не загрузился. Обновите страницу.</p>'}</div>
+    </div>`;
+  },
+  after(){
+    for(const form of document.querySelectorAll("[data-settings-form]")){
+      const draft=drafts.get(form.dataset.settingsForm);
+      const bar=form.querySelector(".acts");
+      if(bar)bar.insertAdjacentHTML("afterbegin",'<small data-unsaved hidden role="status">Не сохранено</small>');
+      if(!draft)continue;
+      for(const el of form.querySelectorAll("input,textarea,select")){
+        const key=formKey(el);
+        if(!draft.has(key))continue;
+        if(el.type==="checkbox"){
+          el.checked=draft.get(key);
+        }else el.value=draft.get(key);
+      }
+    }
+    indicateDrafts();
   }
 };
-ACT.settingsTab=k=>{App.ui.setTab=k;if(App.ui.view!=="settings")location.hash="settings";else App.render()};
+ACT.settingsTab=k=>{
+  if(!allowedSections().some(([,rows])=>rows.some(([key])=>key===k)))return App.toast("Нет доступа к разделу настроек");
+  App.ui.setTab=k;
+  if(App.ui.view!=="settings")location.hash="settings";
+  else {App.render();$("#main").scrollTop=0}
+};
 
-/* ---------- магазин ---------- */
 function shop(){
-  const s=App.settings(),ed=App.can("settings");
-  return `${App.appearanceControls()}<section class="card"><div class="card-h"><h2>Магазин и правила</h2></div><div class="form">
-    ${App.fld("sName","Название",App.inp("sName",s.shopName))}${App.fld("sCity","Город",App.inp("sCity",s.city))}
-    ${App.fld("sAddr","Адрес (по умолчанию для чеков)",App.inp("sAddr",s.address))}${App.fld("sPhone","Телефон",App.inp("sPhone",s.phone))}
-    ${App.fld("sLegal","Продавец для документов",App.inp("sLegal",s.legalName,"text","ИП Иванов И. И."))}${App.fld("sInn","ИНН",App.inp("sInn",s.inn))}${App.fld("sOgrn","ОГРНИП",App.inp("sOgrn",s.ogrnip,"text","",'inputmode="numeric"'))}
+  const s=App.settings();
+  const group=(title,body)=>`<section class="card"><div class="card-h"><h2>${title}</h2></div><div class="form">${body}</div></section>`;
+  return `<div class="shop-settings" data-settings-form="shop" data-nodirty>
+    ${group("Магазин и контакты",`
+    ${App.fld("sName","Название магазина",App.inp("sName",s.shopName))}${App.fld("sCity","Город",App.inp("sCity",s.city))}
+    ${App.fld("sAddr","Адрес для чеков",App.inp("sAddr",s.address))}${App.fld("sPhone","Телефон",App.inp("sPhone",s.phone))}
+    `)}
+    ${group("Реквизиты и ссылки для печати",`
+    ${App.fld("sLegal","ИП или организация",App.inp("sLegal",s.legalName,"text","ИП Иванов И. И."),"full")}${App.fld("sInn","ИНН",App.inp("sInn",s.inn))}${App.fld("sOgrn","ОГРНИП",App.inp("sOgrn",s.ogrnip,"text","",'inputmode="numeric"'))}
     ${App.fld("sSite","Сайт (QR в чеке)",App.inp("sSite",s.siteUrl,"url","https://…"))}${App.fld("sRev","Ссылка на отзывы (QR в чеке)",App.inp("sRev",s.reviewUrl,"url","Яндекс Карты, 2ГИС"))}
+      <div class="full"><button type="button" class="linkbtn" data-act="openDocTpl" data-id="receipt">Настроить текст и подпись чека →</button></div>
+    `)}
+    ${group("Гарантия и хранение",`
     ${App.fld("sWarr","Гарантия на устройства, мес.",App.inp("sWarr",s.deviceWarrantyMonths,"number"))}${App.fld("sRw","Гарантия на ремонт, дней",App.inp("sRw",s.repairWarrantyDays,"number"))}
-    ${App.fld("sStore","Бесплатное хранение готовых ремонтов, дней",App.inp("sStore",s.storageDays,"number"))}${App.fld("sDead","Товар «залежался» через, дней",App.inp("sDead",s.deadDays,"number"))}
-    ${App.fld("sRcvM","Приёмка: наценка по умолчанию, %",App.inp("sRcvM",num((s.receive||{}).markup)||"","number","0 — не подставлять"))}${App.fld("sRcvR","Приёмка: округлять цену до, ₽",App.sel("sRcvR",[["1","1 ₽"],["10","10 ₽"],["100","100 ₽"],["1000","1 000 ₽"]],String(num((s.receive||{}).round)||10)))}
-    ${App.fld("sAck","Отметка покупателя в товарном чеке",`<textarea id="sAck" rows="2">${esc(s.receiptAck||"")}</textarea>`,"full")}${App.fld("sFoot","Подпись в чеке",App.inp("sFoot",s.receiptFooter),"full")}
+    ${App.fld("sStore","Бесплатное хранение готовых ремонтов, дней",App.inp("sStore",s.storageDays,"number"))}${App.fld("sDead","Товар без движения, дней",App.inp("sDead",s.deadDays,"number"))}
+    `)}
+    ${group("Приёмка товаров",`
+    ${App.fld("sRcvM","Наценка по умолчанию, %",App.inp("sRcvM",num((s.receive||{}).markup)||"","number","0 — не подставлять"))}${App.fld("sRcvR","Округлять цену до, ₽",App.sel("sRcvR",[["1","1 ₽"],["10","10 ₽"],["100","100 ₽"],["1000","1 000 ₽"]],String(num((s.receive||{}).round)||10)))}
+    `)}
+    ${group("Касса и полномочия",`
     <div class="fld full">${App.chk("sShift","Продажи только при открытой кассовой смене",s.requireShift)}</div>
-    <div class="fld full"><label>Права и подтверждение управляющим или владельцем</label>
-      ${App.chk("sApC","Новые товары, заведённые кладовщиком, — только после подтверждения (до этого их можно принять на склад, но нельзя продать)",!!(s.approvals||{}).productCreate)}
-      ${App.chk("sApD","Удаление и отправка товаров в архив кладовщиком — только по запросу с подтверждением",!!(s.approvals||{}).productDelete)}
+    <div class="fld full">
+      ${App.chk("sApC","Разрешать продажу новых товаров кладовщика только после подтверждения руководителем",!!(s.approvals||{}).productCreate)}
+      ${App.chk("sApD","Запрашивать подтверждение, когда кладовщик удаляет или архивирует товар",!!(s.approvals||{}).productDelete)}
       ${App.chk("sApR","Продавцы принимают товар на склады своей точки (без закупочных цен — их проверит управляющий)",(s.approvals||{}).sellerReceive!==false)}
       <small class="muted">Создание, удаление, архив и переименование товаров всегда записываются в журнал.</small></div>
-  </div><div class="acts">${ed?'<button class="btn pri" data-act="saveSettings">Сохранить</button>':'<span class="muted">Изменять может управляющий или владелец</span>'}</div></section>`;
+    `)}
+    <div class="acts settings-save"><button class="btn pri" data-act="saveSettings">Сохранить настройки</button></div>
+  </div>${App.appearanceControls()}`;
 }
 ACT.saveSettings=(_,btn)=>run(btn,async()=>{
-  const V=App.val;
-  await App.api.update("settings",1,{shop_name:V("sName")||"iCase",city:V("sCity"),address:V("sAddr")||null,phone:V("sPhone")||null,inn:V("sInn")||null,legal_name:V("sLegal")||null,ogrnip:V("sOgrn")||null,site_url:V("sSite")||null,review_url:V("sRev")||null,receipt_ack:V("sAck")||App.DEFAULTS.receiptAck,
-    device_warranty_months:num(V("sWarr")),repair_warranty_days:num(V("sRw")),storage_days:num(V("sStore")||30),dead_days:num(V("sDead"))||60,receive:{markup:num(V("sRcvM")),round:num(V("sRcvR"))||10},receipt_footer:V("sFoot")||null,require_shift:App.checked("sShift"),approvals:{productCreate:App.checked("sApC"),productDelete:App.checked("sApD"),sellerReceive:App.checked("sApR")}});
+  if(!$("#sName")||!App.can("settings"))return;
+  const V=App.val,s=App.settings();
+  await App.saveSettingsGroup("shop",{
+    shop_name:V("sName"),city:V("sCity"),address:V("sAddr")||null,phone:V("sPhone")||null,
+    inn:V("sInn")||null,legal_name:V("sLegal")||null,ogrnip:V("sOgrn")||null,
+    site_url:V("sSite")||null,review_url:V("sRev")||null,
+    device_warranty_months:num(V("sWarr")),repair_warranty_days:num(V("sRw")),
+    storage_days:num(V("sStore")||30),dead_days:num(V("sDead"))||60,
+    receive:{...s.receive,markup:num(V("sRcvM")),round:num(V("sRcvR"))||10},
+    require_shift:App.checked("sShift"),
+    approvals:{...s.approvals,productCreate:App.checked("sApC"),productDelete:App.checked("sApD"),sellerReceive:App.checked("sApR")}
+  });
   await App.api.audit("Настройки изменены","","");App.toast("Настройки сохранены");
 });
 

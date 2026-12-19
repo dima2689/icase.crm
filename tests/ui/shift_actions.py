@@ -150,7 +150,11 @@ def check(browser, width, height, role, ws, route, errors):
     assert p.evaluate('!App.openShift()')
     if role=='owner' and ws=='crm':
         p.evaluate("location.hash='settings'")
-        click('[data-act=settingsTab][data-id=log]')
+        p.wait_for_selector('.settings-grid')
+        if p.locator('#settingsSection').is_visible():
+            p.select_option('#settingsSection','log')
+        else:
+            click('[data-act=settingsTab][data-id=log]')
         click('#view [data-act=cashierHistory]')
         p.fill('#chFrom','2026-12-18')
         p.fill('#chTo','2026-12-17')

@@ -2091,7 +2091,7 @@ input[type="checkbox"],input[type="radio"]{
   width:18px !important;height:18px !important;min-width:18px !important;min-height:18px !important;
   padding:0 !important;flex:0 0 18px;accent-color:#2563eb;vertical-align:middle;
 }
-.chk{
+.chk:not(:where([data-settings-form] .chk)){
   display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:8px !important;
   min-height:36px !important;padding:6px 14px !important;line-height:1.2 !important;
   background-color:#ffffff !important;border:1px solid #e2e8f0 !important;border-radius:999px !important;color:#0f172a !important;
@@ -6840,4 +6840,31 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
   #doc-state:not(:empty){width:100%}
   #doc-editor .doc-save .btn{flex:auto}
   #doc-editor .tpl-desc{display:none}
+}
+
+/* Settings use the same section registry at every width. */
+.settings-grid{width:100%;min-width:0;display:grid;grid-template-columns:224px minmax(0,1fr);gap:16px;align-items:start;max-width:1360px;margin-inline:auto}
+.settings-body,.shop-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.settings-body>.card,.shop-settings>.card{margin:0}
+.settings-nav.card{display:grid;gap:14px;padding:12px}
+.settings-nav h3{margin:0 10px 4px;color:#516079;font-size:12px;line-height:20px;font-weight:600}
+.settings-nav button{background:transparent;border:0;text-align:left;width:100%;display:block;padding:9px 10px;border-radius:8px;color:var(--ink);font:inherit;line-height:1.35;cursor:pointer}
+.settings-nav button:hover{background:#f1f5f9}
+.settings-nav button[aria-current]{background:#eaf1ff;color:#1749be;font-weight:600}
+#settingsSection{display:none;width:100%;max-width:none;min-width:0}
+.settings-body [data-settings-form] .chk{display:flex;justify-content:flex-start;width:100%;min-height:44px;align-items:flex-start;text-align:left;font-size:14px;line-height:1.45;white-space:normal;height:auto;border:0;border-radius:0;background:transparent;padding:10px 0;gap:10px}
+.settings-body [data-settings-form] .chk input{flex:none;margin-top:1px}
+.settings-body [data-settings-form] .fld.full:has(>.chk){gap:0}
+.settings-body [data-settings-form] .fld:has(>.chk)+.fld:has(>.chk){border-top:1px solid var(--line)}
+.settings-body [data-unsaved]{color:#894700;font-size:13px;margin-right:auto}
+.settings-body .settings-save:has([data-unsaved]:not([hidden])){position:sticky;bottom:0}
+.settings-body .settings-save{z-index:3;background:var(--surface);padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);margin:0;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.shop-settings :is(input,select){scroll-margin-bottom:104px}
+.settings-body .linkbtn{white-space:normal;text-align:left;min-height:44px}
+@media(min-width:1051px) and (min-height:820px){.settings-nav.card{position:sticky;top:54px}}
+@media(max-width:1050px){
+  .settings-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+  .settings-nav.card{display:none}
+  #settingsSection{display:block;font-weight:600;min-height:44px}
+  .settings-body .settings-save .btn{width:auto;flex:1}
 }

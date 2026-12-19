@@ -15,7 +15,11 @@ def visit(page, width, view):
 def management(browser,width):
     errors=[]
     p=setup(browser,width,'manager',errors,'/?ws=crm#settings')
-    p.click('[data-act=settingsTab][data-id=points]')
+    p.wait_for_selector('.settings-grid')
+    if p.locator('#settingsSection').is_visible():
+        p.select_option('#settingsSection','points')
+    else:
+        p.click('[data-act=settingsTab][data-id=points]')
     p.evaluate("""()=>{
       App.api.audit=App.reload=async()=>true;
       window.changes=[];

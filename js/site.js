@@ -597,7 +597,7 @@ App.siteTab=()=>{
   const secret=(label,key,act,actNew)=>`<div class="kvcopy"><span>${label}</span><code>${App.ui[key]?esc(App.ui[key]):"••••••••••••"}</code>${App.ui[key]?`<button class="btn sm" data-act="copyTxt" data-id="${esc(App.ui[key])}">Копировать</button><button class="btn sm ghost" data-act="${actNew}">Новый</button>`:`<button class="btn sm" data-act="${act}">Показать</button>`}</div>`;
   const test=App.ui.siteTest?`<div class="banner ${App.ui.siteTest.ok?"ok":"err"}">${App.ui.siteTest.ok?(App.ui.siteTest.mode==="custom"?(App.ui.siteTest.hook?"Сайт принял проверочное уведомление — подпись и адрес верные."+(App.ui.siteTest.cms?" Мост CMS (icase-bridge) отвечает.":""):esc(App.ui.siteTest.note||"Готово")):"Подключение работает."+(App.ui.siteTest.sample?" Сайт отвечает, пример товара: «"+esc(App.ui.siteTest.sample)+"».":"")+((App.ui.siteTest.global_attributes||[]).length?" Атрибуты сайта: "+esc(App.ui.siteTest.global_attributes.join(", "))+".":"")+esc(App.ui.siteTest.cms_note||"")):"Не удалось: "+esc(App.ui.siteTest.error||"")}</div>`:"";
   const noCatWarning=noCatCount>0?`<div class="banner warn"><strong>Товары без категории</strong><p>На сайте отмечено ${noCatCount} товаров без категории. Они попадут в категорию «Без категории» на сайте. ${ed?'Добавьте категории в «Склад → Категории».':''}</p></div>`:"";
-  return `<section class="card"><div class="card-h"><h2>Обмен с сайтом</h2>${custom?'<span class="pill info">свой сайт · API</span>':(st&&st.has_keys?'<span class="pill ok">ключи WooCommerce сохранены</span>':'<span class="pill warn">ключи не заданы</span>')}</div>
+  return `<section class="card" data-settings-form="exchange" data-nodirty><div class="card-h"><h2>Обмен с сайтом</h2>${custom?'<span class="pill info">свой сайт · API</span>':(st&&st.has_keys?'<span class="pill ok">ключи WooCommerce сохранены</span>':'<span class="pill warn">ключи не заданы</span>')}</div>
     ${window.ICASE_CONFIG&&window.ICASE_CONFIG.testDb?`<div class="banner warn">Сейчас база CRM — тестовая (Supabase, Франкфурт). Каталог отдавать можно, а <b>приём заказов с настоящего сайта включайте только после переезда базы на российский сервер</b>: в заказах есть персональные данные покупателей (152-ФЗ).</div>`:""}
     ${noCatWarning}
     <div class="form">
@@ -606,10 +606,10 @@ App.siteTab=()=>{
       <div class="fld full">${App.chk("ssOrders","Принимать заказы с сайта (резерв товара и раздел «Заказы»)",s.siteOrders)}</div>
       <div class="fld full">${App.chk("ssInquiries","Принимать заявки Trade-In, ремонт, предзаказы и обратные звонки",s.siteInquiries!==false)}</div>
       ${custom?"":App.fld("ssNew","Новые товары появляются на сайте",App.sel("ssNew",[["draft","Черновиком (проверю сам)"],["publish","Сразу опубликованными"]],s.siteNewStatus))}
-      ${App.singleShop()?'<div class="fld full"><b>Остатки магазина</b><small>На сайт передаётся свободное количество без запчастей и резервов. Заказ резервирует товар сразу.</small></div>':`<div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>{const swh=Array.isArray(s.siteWarehouses)?s.siteWarehouses:[];return `<label class="chip ${swh.includes(w.id)?"on":""}"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${swh.includes(w.id)?"checked":""} style="display:none">${esc(w.name)}</label>`}).join("")}</div>
+      ${App.singleShop()?'<div class="fld full"><b>Остатки магазина</b><small>На сайт передаётся свободное количество без запчастей и резервов. Заказ резервирует товар сразу.</small></div>':`<div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>{const swh=Array.isArray(s.siteWarehouses)?s.siteWarehouses:[];return `<label class="chk"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${swh.includes(w.id)?"checked":""} >${esc(w.name)}</label>`}).join("")}</div>
         <small class="muted">На сайте наличие = сумма по отмеченным складам. Заказ с сайта резервирует товар с этих складов на склад «Резерв · сайт».</small></div>`}
     </div>
-    <div class="acts">${ed?'<button class="btn pri" data-act="siteSave">Сохранить</button>':""}</div></section>
+    <div class="acts">${ed?'<button class="btn pri" data-act="siteSave">Сохранить обмен</button>':""}</div></section>
 
   ${App.siteFieldsCard()}
   ${custom?`<section class="card"><div class="card-h"><h2>Подключение сайта и CMS (API)</h2></div>
@@ -669,7 +669,7 @@ App.siteTab=()=>{
 ACT.siteSave=(_,btn)=>run(btn,async()=>{
   const wh=App.singleShop()?[App.cashWh()].filter(Boolean):[...document.querySelectorAll(".sswh:checked")].map(x=>x.value);
   if((App.checked("ssSync")||App.checked("ssOrders"))&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
-  await App.api.update("settings",1,{
+  await App.saveSettingsGroup("exchange",{
     site_mode:App.val("ssMode"),
     site_sync:App.checked("ssSync"),
     site_orders:App.checked("ssOrders"),
@@ -690,14 +690,14 @@ ACT.siteKeys=(_,btn)=>run(btn,async()=>{
 const SF_DEF={create:{categories:true,attributes:true,description:true,photos:true},
   update:{price:true,stock:true,status:true,name:false,categories:false,attributes:false,description:false,photos:false},
   attrs:{brand:true,model:true,memory:true,color:true,condition:true,warranty:true,battery:true,kit:true,used:true,extra:true},global_attrs:true};
-const sfNow=()=>{const f=App.settings().siteFields||{};return{create:{...SF_DEF.create,...(f.create||{})},update:{...SF_DEF.update,...(f.update||{})},attrs:{...SF_DEF.attrs,...(f.attrs||{})},global_attrs:f.global_attrs!==false}};
+const sfNow=()=>{const f=App.settings().siteFields||{};return{...f,create:{...SF_DEF.create,...(f.create||{})},update:{...SF_DEF.update,...(f.update||{})},attrs:{...SF_DEF.attrs,...(f.attrs||{})},global_attrs:f.global_attrs!==false}};
 const SF_LBL={
   create:[["categories","Категория (создаётся на сайте, если её нет)"],["attributes","Характеристики"],["description","Описание (у б/у — состояние, АКБ, комплект, диагностика)"],["photos","Фото из карточки товара"]],
   update:[["price","Цена"],["stock","Остаток"],["status","Прятать проданное, снятое с сайта и архив"],["name","Название"],["categories","Категория"],["attributes","Характеристики"],["description","Описание"],["photos","Фото"]],
   attrs:[["brand","Бренд"],["model","Модель"],["memory","Память"],["color","Цвет"],["condition","Состояние"],["warranty","Гарантия"],["battery","Ёмкость АКБ (б/у)"],["kit","Комплект (б/у)"],["used","Параметры б/у: циклы, корпус, экран, ремонт, Face ID, True Tone, регион, диагностика"],["extra","Доп. параметры из карточки: SIM, ОЗУ, размер и др."]]};
 App.siteFieldsCard=()=>{const f=sfNow(),ed=App.can("settings"),custom=App.settings().siteMode!=="woocommerce";
   const box=(g,k,l)=>`<label class="chk sfchk"><input type="checkbox" data-sitef="${g}.${k}" ${f[g][k]?"checked":""} ${ed?"":"disabled"}> ${esc(l)}</label>`;
-  return `<section class="card"><div class="card-h"><h2>Что передавать на сайт</h2></div>
+  return `<section class="card" data-settings-form="fields" data-nodirty><div class="card-h"><h2>Что передавать на сайт</h2></div>
     <div class="sfgrid ${custom?"two":""}">
       <div><h3 class="sub-h">${custom?"Поля товара":"Новая карточка на сайте"}</h3><label class="chk sfchk"><input type="checkbox" checked disabled> Название, артикул, цена, наличие${custom?", адрес (slug) и склады":""} — всегда</label>${SF_LBL.create.map(([k,l])=>box("create",k,l)).join("")}</div>
       ${custom?"":`<div><h3 class="sub-h">Обновление существующей</h3>${SF_LBL.update.map(([k,l])=>box("update",k,l)).join("")}
@@ -705,11 +705,11 @@ App.siteFieldsCard=()=>{const f=sfNow(),ed=App.can("settings"),custom=App.settin
       <div><h3 class="sub-h">Характеристики</h3>${SF_LBL.attrs.map(([k,l])=>box("attrs",k,l)).join("")}
         <label class="chk sfchk"><input type="checkbox" data-sitef="global_attrs" ${f.global_attrs?"checked":""} ${ed?"":"disabled"}> Использовать атрибуты сайта с тем же названием (для фильтров каталога)</label></div>
     </div>
-    ${ed?'<div class="acts"><button class="btn pri" data-act="siteFieldsSave">Сохранить</button></div>':""}
+    ${ed?'<div class="acts"><button class="btn pri" data-act="siteFieldsSave">Сохранить состав полей</button></div>':""}
     <p class="muted">После сохранения товары, уже связанные с сайтом, выгрузятся заново по новым правилам. Как конкретный товар уйдёт на сайт — кнопка «Как уйдёт на сайт» в карточке товара.</p></section>`};
 ACT.siteFieldsSave=(_,btn)=>run(btn,async()=>{const f=sfNow();
   document.querySelectorAll("[data-sitef]").forEach(x=>{const [g,k]=x.dataset.sitef.split(".");if(k)f[g][k]=x.checked;else f[g]=x.checked});
-  await App.api.update("settings",1,{site_fields:f});App.toast("Сохранено")});
+  await App.saveSettingsGroup("fields",{site_fields:f});App.toast("Сохранено")});
 ACT.siteTest=(_,btn)=>run(btn,async()=>{App.ui.siteTest=await App.api.invoke("site-sync",{test:true});App.render()});
 ACT.sitePreview=(id,btn)=>run(btn,async()=>{
   const r=await App.api.invoke("site-sync",{preview:id});const p=App.byId("products",id)||{};
@@ -747,6 +747,6 @@ ACT.siteResync=(_,btn)=>run(btn,async()=>{const n=await App.api.rpc("site_resync
 ACT.siteNow=(_,btn)=>run(btn,async()=>{const r=await App.api.invoke("site-sync");App.ui.siteStatus=null;await App.reload(["settings","siteorders","siteinquiries"]);
   const cmsMsg=r&&r.cms&&r.cms.pulled?` · из CMS получено ${num(r.cms.pulled)}`:"";
   App.toast(r&&r.skipped?"Выгрузка выключена или не заданы ключи":r&&r.error?r.error:"Синхронизация выполнена: заданий "+num(r&&r.jobs)+cmsMsg+(num(r&&r.failed)?", ошибок "+num(r&&r.failed):""));App.render()});
-document.addEventListener("change",e=>{if(e.target.classList&&e.target.classList.contains("sswh"))e.target.parentElement.classList.toggle("on",e.target.checked)});
+
 ACT.copyTxt=t=>{try{navigator.clipboard.writeText(t);App.toast("Скопировано")}catch(e){App.toast("Не удалось скопировать")}};
 })();
