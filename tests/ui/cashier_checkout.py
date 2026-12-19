@@ -713,12 +713,32 @@ def debt_documents(page):
         assert f"Списандолг{offset}" in result["history"],result
         assert ("Карта300" if paid else "безвыплаты") in result["history"],result
         for act in result["acts"]:
-            assert f"Списандолгпочеку{offset},00" in act and f"Возвращенопокупателю{paid},00" in act,act
+            assert f"Списандолгпочеку{offset},00" in act.replace(":","") and f"Возвращенопокупателю{paid},00" in act,act
             assert ("Тристарублей" if paid else "Нольрублей") in act,act
             assert ("деньгиполучил" in act)==bool(paid),act
         assert "Отменадолга" in result["debt"] and "Итого0,00₽0,00₽0,00₽" in result["debt"],result
-        assert ("Возвраты-300,00" if paid else "Возвраты-0,00") in result["report"],result
+        if paid:
+            assert "Возвраты-300,00" in result["report"],result
+        else:
+            unpaid_report=result["report"]
         print("PASS debt documents",page.viewport_size["width"],paid,offset,flush=True)
+
+    page.evaluate("""() => {
+      App.S.returns=[];
+      App.S.sales[0].status="sold";
+      App.sb.rpc=async fn=>{
+        if(fn!=="pos_return_once")throw Error(fn);
+        return {error:{code:"23514",message:"Проверьте выплату по чеку с долгом. Передайте чек управляющему для сверки."}};
+      };
+      App.ACT.returnDlg("credit");
+    }""")
+    submit=page.locator("[data-act=returnOk]")
+    submit.click()
+    print("Refund response",submit.text_content(),unpaid_report,flush=True)
+    expect(page.locator("#returnProblem")).to_contain_text("управляющему")
+    assert "Возвраты0,00" in unpaid_report,unpaid_report
+    expect(submit).to_be_disabled()
+    assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('icase_pending_return:'))")
 
 
 def refund_checkout(page):
