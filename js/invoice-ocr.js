@@ -1686,7 +1686,7 @@ ACT.ocrApplyGo=async(_,btn)=>{
             condition:r.condition||"Новый",
             price:num(r.salePrice)>0?Math.round(num(r.salePrice)*100)/100:0,
             track_serial:!!r.trackSerial,
-            on_site:true
+            on_site:!App.singleShop()
           }
         });
       }else{

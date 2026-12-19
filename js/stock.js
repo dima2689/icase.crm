@@ -1109,7 +1109,7 @@ ACT.quickPrice=(id,btn)=>{
     <div class="form" style="margin-top:10px">
       ${App.fld("qpPrice","Цена продажи, ₽",App.inp("qpPrice",p.price||0,"money","",canPrice?"":"disabled"))}
       ${canCost?App.fld("qpCost","Закупка, ₽",App.inp("qpCost",p.cost||0,"money","")):""}
-      ${canStock?`<div class="fld full"><label>Витрины</label><div class="chips">${App.chk("qpSite","Выставлен на сайте",p.onSite)}${App.chk("qpAvito","Выставлен на Авито",p.onAvito)}</div></div>`:""}
+      ${canStock?`<div class="fld full"><label>Витрины</label><div class="chips">${App.singleShop()?"":App.chk("qpSite","Выставлен на сайте",p.onSite)}${App.chk("qpAvito","Выставлен на Авито",p.onAvito)}</div></div>`:""}
     </div>
     <div class="acts">
       <button type="button" class="btn ghost" data-act="openProduct" data-id="${esc(p.id)}">Полная карточка</button>
@@ -1162,8 +1162,8 @@ ACT.quickPriceSave=async(id,btn)=>{
     if(num(p.oldPrice)>0&&num(p.oldPrice)<=patch.price)patch.old_price=null;
   }
   if(App.can("cost")&&App.can("price")&&document.getElementById("qpCost"))patch.cost=App.kopeks(App.val("qpCost"))/100;
-  if(App.can("stock")&&document.getElementById("qpSite")){
-    patch.on_site=App.checked("qpSite");
+  if(App.can("stock")&&document.getElementById("qpAvito")){
+    if(!App.singleShop())patch.on_site=App.checked("qpSite");
     patch.on_avito=App.checked("qpAvito");
   }
   return saveProductPrice(p,patch,btn,"Товар обновлён",true);
@@ -1644,6 +1644,7 @@ ACT.whOpen=id=>{
 };
 ACT.whDoc=arg=>{
   const [type,id,pid]=arg.split("|"),p=App.byId("products",pid);
+  if(App.singleShop()&&type==="in"&&!pid&&App.navAllowed("receive","crm"))return App.shopReceive(id);
   if(!App.whs().some(w=>w.id===id)||pid&&!p)return App.toast("Склад или товар недоступен");
   const input=["in","inventory"].includes(type)?{destination:id}:{source:id};
   if(p)Object.assign(input,{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]});
@@ -1673,7 +1674,104 @@ ACT.moreStock=()=>{App.ui.stockLimit=(App.ui.stockLimit||300)+300;App.render()};
 
 /* ======================= КАРТОЧКА ТОВАРА + СВЕРКА С iPHORIYA ======================= */
 ACT.newProduct=(_,button)=>productForm(null,button);
-ACT.openProduct=(id,btn)=>productForm(id,btn);
+// The default card is read-only. Edits use the existing form and the same product ID.
+const showcaseAllowed=()=>App.singleShop()&&App.can("stock")&&!App.restoredPos;
+const webItems=()=>S.products.filter(p=>App.retailProduct(p)||p.onSite);
+const storefront={query:"",filter:"all",limit:60};
+function webRows(){
+  const {query,filter,limit}=storefront;
+  const tokens=query.toLowerCase().trim().split(/\s+/);
+  const items=webItems().filter(p=>{
+    if(filter!=="all"&&!!p.onSite!==(filter==="selected"))return false;
+    const search=[p.name,p.sku,p.barcode,p.brand,p.model].join(" ").toLowerCase();
+    return tokens.every(t=>search.includes(t));
+  });
+  return `<p class="web-count">Найдено · ${items.length}</p>`+
+    items.slice(0,limit).map(p=>`<button class="web-entry" data-act="openProduct" data-id="${esc(p.id)}">
+      <span><b>${esc(p.name)}</b><small>${p.archived?"В архиве":App.retailProduct(p)?"К продаже · "+App.freeQty(p)+" шт.":"Только для ремонта"}</small></span>
+      <span><b>${money(p.price)}</b><small class="${p.onSite?"okc":""}">${p.onSite?"Выбран":"Скрыт"}</small></span>
+    </button>`).join("")+(items.length>limit?'<button class="btn wide" data-act="webMore">Показать ещё</button>':"")+
+    (items.length?"":'<div class="empty">Товаров нет. Измените фильтр или добавьте товар в каталог.</div>');
+}
+TITLES.showcase="Витрина";
+VIEWS.showcase={
+  ownSearch:true,deps:["products","units","preorders","settings","warehouses","points"],
+  render(){
+    if(!showcaseAllowed())return '<p>Нет доступа к витрине</p>';
+    const sync=App.settings().siteSync;
+    return `<section class="card web-shop" data-nodirty>
+      <div class="row-f wrap"><h2>Товары для сайта</h2><span class="pill ${sync?"ok":"warn"}">${sync?"Синхронизация включена":"Автообмен выключен"}</span></div>
+      <p>Откройте товар, чтобы добавить его на витрину или снять с неё. Выбор в CRM не подтверждает обновление страницы сайта.</p>
+      <div class="web-filter"><input type="search" id="webSearch" aria-label="Поиск по витрине" placeholder="Товар, артикул или код" value="${esc(storefront.query)}">
+      ${App.sel("webFilter",[["all","Все товары"],["selected","Выбранные"],["hidden","Скрытые"]],storefront.filter,'aria-label="Отбор для сайта"')}</div>
+      <div id="webList">${webRows()}</div></section>`;
+  },
+  after(){
+    if(!$("#webList"))return;
+    const change=()=>{Object.assign(storefront,{query:$("#webSearch").value,filter:$("#webFilter").value,limit:60});$("#webList").innerHTML=webRows()};
+    $("#webSearch").oninput=change;$("#webFilter").onchange=change;
+  }
+};
+ACT.webMore=()=>{storefront.limit+=60;$("#webList").innerHTML=webRows()};
+async function readPublication(id,box,enabled=null){
+  if(!showcaseAllowed()||!box||box.dataset.busy)return;
+  box.dataset.busy="1";
+  box.innerHTML=enabled===null?"Проверяем витрину…":"Сохраняем выбор…";
+  const request=value=>App.api.rpc("shop_publication",{p_product:id,p_enabled:value});
+  try{
+    let result;
+    try{result=await request(enabled)}
+    catch(e){
+      if(enabled===null)throw e;
+      result=await request(null);
+      if(result?.selected!==enabled)throw e;
+    }
+    if(typeof result?.selected!=="boolean")throw Error("Нет ответа сервера");
+    const p=App.byId("products",id);
+    if(!p||!showcaseAllowed())return;
+    p.onSite=result.selected;
+    if($("#webList"))$("#webList").innerHTML=webRows();
+    if(!box.isConnected)return;
+    const queue={pending:"В очереди на отправку",error:"Ошибка отправки",done:"Задание обработано"}[result.queue];
+    box.innerHTML=`<b>Сайт · ${result.selected?"выбран":"скрыт"}</b>
+      <small>${result.visible?"В выгрузке · "+num(result.qty)+" шт.":"Нет в открытой выгрузке"}${queue?" · "+queue:""}</small>
+      ${App.settings().siteSync?"":"<small>Автообмен выключен</small>"}
+      ${result.eligible||result.selected?`<button type="button" class="btn" data-act="publishItem" data-id="${esc(id)}" data-enable="${!result.selected}">${result.selected?"Снять с витрины":"Добавить на витрину"}</button>`:"<small>Публикация недоступна</small>"}`;
+  }catch(e){
+    if(box.isConnected)box.innerHTML=`<span role="alert">${enabled===null?"Статус недоступен":"Изменение не подтверждено"}. ${esc(e.message)}</span><button class="btn" data-act="publicationCheck" data-id="${esc(id)}">Проверить статус</button>`;
+  }finally{delete box.dataset.busy}
+}
+ACT.publishItem=(id,btn)=>readPublication(id,btn.closest(".web-choice"),btn.dataset.enable==="true");
+ACT.publicationCheck=(id,btn)=>readPublication(id,btn.closest(".web-choice"));
+function shopCard(id,opener){
+  const p=App.byId("products",id);
+  if(!p)return App.toast("Позиция не найдена. Обновите каталог");
+  const wh=App.serviceWh(),edit=App.can("stock");
+  const pendingPart=!!wh&&opener?.dataset?.warehouse===wh&&!Object.keys(p.stock||{}).length;
+  const part=pendingPart||App.servicePart(p,wh);
+  const retail=!pendingPart&&App.inRetailCatalog(p),b=App.stockBalance(p);
+  const service=part?App.qtyIn(p,wh):0,free=part?App.partFree(p,wh):0;
+  const rows=[["Товары",b.total,b.reserved,b.free],["Запчасти",service,service-free,free]]
+    .filter((_,i)=>i?part:retail);
+  const info=[p.brand,p.model,p.memory,p.color,p.condition,p.sku,p.barcode].filter(Boolean).join(" · ");
+  App.openModal(App.head(part&&!retail?"Запчасть":"Карточка товара")+`
+    <section class="shop-card">
+      <h3>${esc(p.name)}</h3><span>${esc(info)}</span>
+      <strong>${money(p.price)}</strong>
+      <div class="shop-qty"><small>Зона</small><small>Всего</small><small>Резерв</small><small>Свободно</small>
+        ${rows.map(([label,total,held,ready])=>`<b>${label}</b><span>${total}</span><span>${held}</span><b>${ready}</b>`).join("")}</div>
+      ${b.offline?`<small>Без связи оформлено · ${b.offline} шт.</small>`:""}
+      ${b.unmatched?`<small>Проверить серийные номера · ${b.unmatched} шт.</small>`:""}
+      ${part?`<div>Категория запчасти · ${esc(App.serviceStock.categoryName(p))}</div>`:""}
+      ${edit&&(retail||p.onSite)?'<div class="web-choice" aria-live="polite"></div>':""}
+      ${part&&!pendingPart&&edit?`<button class="btn" data-act="shopPartCategory" data-id="${esc(id)}">Категория запчасти</button>`:""}
+    </section>
+    <div class="acts">${retail||edit?`<button class="btn pri" data-act="shopProductDetails" data-id="${esc(id)}" data-warehouse="${esc(opener?.dataset?.warehouse||"")}">${edit?"Изменить карточку":"Подробнее"}</button>`:""}</div>`);
+  if($("#modal .web-choice"))readPublication(id,$("#modal .web-choice"));
+}
+ACT.shopProductDetails=(id,btn)=>productForm(id,btn);
+ACT.openProduct=(id,btn)=>App.singleShop()&&id?shopCard(id,btn):productForm(id,btn);
+
 
 /* Розничная плашка конкурента для продавца (без закупочных цен) */
 function renderSellerMarketStrip(p){
@@ -1802,7 +1900,7 @@ ACT.pSetCost=val=>{
 ACT.pOpenPricing=()=>{App.closeModal();location.hash="pricing";};
 
 function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
-  const p=id?App.byId("products",id):{condition:"Новый",onSite:true,onAvito:false,minQty:0,categoryId:(App.catChildren("")[0]||{}).id||""};
+  const p=id?App.byId("products",id):{condition:"Новый",onSite:!App.singleShop(),onAvito:false,minQty:0,categoryId:(App.catChildren("")[0]||{}).id||""};
   if(!p)return;
   App.ui.prodOpen=id||"";
   App.ui.productWarehouse=warehouse;
@@ -1835,8 +1933,8 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     <div class="fld full"><label class="serial-check"><input type="checkbox" id="pTrack" ${edit?"":"disabled"} ${p.trackSerial?"checked":""}><span><strong>Поштучный учёт</strong><small>У каждого устройства свой IMEI или серийный номер</small></span></label></div>
     <div id="pSerialWrap" class="fld full" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
     ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
-    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.retailWhs().map(w=>[w.id,w.name]),App.ui.view==="stock"&&App.ui.stockWh||App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
-    <div class="fld full"><label>Где продаём</label><div class="chips">${App.chk("pSite","Сайт",p.onSite)}${App.chk("pOnAvito","Авито",p.onAvito)}</div></div>
+    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.whOpts().filter(([id])=>!App.isServiceWarehouse(id)),App.ui.view==="stock"&&App.ui.stockWh||App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
+    <div class="fld full"><label>Где продаём</label><div class="chips">${App.singleShop()?"":App.chk("pSite","Сайт",p.onSite)}${App.chk("pOnAvito","Авито",p.onAvito)}</div></div>
   </div>
   <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно</summary><div class="form">
     ${App.fld("pSku","Артикул",App.inp("pSku",p.sku,"text","",edit?"":"disabled"))}
@@ -1923,6 +2021,7 @@ ACT.saveProduct=async(id,btn)=>{
   const data={name:V("pName").replace(/\s*\n\s*/g," "),category_id:V("pCat")||null,condition:V("pCond"),brand:V("pBrand")||null,sku:V("pSku")||null,barcode:V("pBar")||null,serial:V("pSerial")||null,
     track_serial:App.checked("pTrack"),price:num(V("pPrice")),min_qty:num(V("pMin")),warranty_months:num(V("pWarr")),battery_health:n(V("pBatt")),diagnostics:V("pDiag")||null,kit:V("pKit")||null,model:V("pModel")||null,memory:V("pMem")||null,color:V("pColor")||null,
     avito_price:n(V("pAvito")),old_price:n(V("pOld")),on_site:App.checked("pSite"),on_avito:App.checked("pOnAvito"),description:V("pNote")||null};
+  if(App.singleShop()&&id)delete data.on_site;
   if(data.battery_health!=null&&(data.battery_health<0||data.battery_health>100))return App.toast("Ёмкость АКБ — от 0 до 100%");
   if(App.can("cost")&&document.getElementById("pCost"))data.cost=num(V("pCost"));
   if(old&&old.trackSerial&&!data.track_serial&&S.units.some(u=>u.productId===id))return App.toast("У товара есть экземпляры с IMEI — учёт по серийным номерам отключить нельзя");
@@ -2116,7 +2215,7 @@ ACT.docSort=col=>{const cur=App.ui.docSortCol||"date",curDir=App.ui.docSortDir||
 let D=null;
 App.docSet=fn=>{if(D){fn(D);docEditor()}};
 function destinations(source,lines){
-  return App.whs().filter(w=>w.id!==source&&(!App.isServiceWarehouse(w.id)||
+  return App.whs().filter(w=>(!App.singleShop()||!App.reserveWh(w.id))&&w.id!==source&&(!App.isServiceWarehouse(w.id)||
     lines.every(line=>App.eligibleServicePart(App.byId("products",line.productId)))));
 }
 ACT.newDoc=(type,prefill)=>{
@@ -2159,7 +2258,7 @@ function docEditor(editedField){
   if(D.type==="inventory")return App.inventoryEditor(D,statusDoc(D));
   const T=App.DOCT[D.type],ro=D.status!=="draft",cost=App.can("cost");
   const whSel=(id,label,v)=>{
-    const list=id==="dTo"&&D.type==="transfer"?destinations(D.whFrom,D.lines):App.whs();
+    const list=id==="dTo"&&D.type==="transfer"?destinations(D.whFrom,D.lines):App.whs().filter(w=>!App.singleShop()||!App.reserveWh(w.id));
     const options=list.map(w=>[w.id,w.name+(App.isServiceWarehouse(w.id)&&!/сервис/i.test(w.name)?" · сервис":"")]);
     if(!list.some(w=>w.id===v))options.unshift([v||"",v?App.whName(v)+" · недоступен":"Выберите склад"]);
     return App.fld(id,label,App.sel(id,options,v,(ro?"disabled ":"")+'data-d="'+(id==="dFrom"?"whFrom":"whTo")+'"'));

@@ -122,4 +122,40 @@ begin
   perform preorder_cancel(hold,0,'cash','QA');
   assert (site_feed(array[pid])->0->>'qty')::int=2;
 end$$;
+set local role authenticated;
+do $$
+declare part uuid; item uuid; web uuid; payload jsonb;
+begin
+  select id into strict part from products where name='Part QA';
+  select id into strict item from products where name='Shop QA';
+  select site_reserve_wh into strict web from settings where id=1;
+  update products set on_site=false where id=part;
+  begin
+    update products set on_site=true where id=part;
+    raise exception 'Service part publication was accepted';
+  exception when check_violation then assert sqlerrm like 'Запчасть%'; end;
+  begin
+    perform save_stock_document(null,jsonb_build_object('type','in','wh_to',web),
+      jsonb_build_array(jsonb_build_object('product_id',item,'cost',50,'qty',1)),true);
+    raise exception 'Website reserve accepted a receipt';
+  exception when check_violation then assert sqlerrm like 'Резерв сайта%'; end;
+  payload:=shop_publication(item,false);
+  assert payload->>'selected'='false' and payload->>'visible'='false';
+  payload:=shop_publication(item,true);
+  assert payload->>'selected'='true' and payload->>'visible'='true' and payload->>'qty'='2';
+  assert payload->>'queue'='pending';
+  assert shop_publication(item,true)=payload;
+  assert not has_function_privilege('anon','public.shop_publication(uuid,boolean)','execute');
+end$$;
+reset role;
+insert into staff(id,full_name,role,point_id)
+select 'bad50000-0000-4000-8000-000000000002','Seller','seller',id from points where single_shop;
+set local role authenticated;
+set local request.jwt.claim.sub='bad50000-0000-4000-8000-000000000002';
+do $$
+begin
+  perform shop_publication((select id from products where name='Shop QA'),false);
+  raise exception 'Seller changed publication';
+exception when insufficient_privilege then null;
+end$$;
 rollback;

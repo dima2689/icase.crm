@@ -12,7 +12,7 @@ const WS={
     nav:["pos","sales","preorders","clients","help"],
     skip:["sprices","finaccounts","fincats","finops","finplans","debts","porders","unitcosts","log","staffreq","docs","partcats","partlinks"]},
   crm:{title:"CRM",home:"dashboard",need:null,
-    nav:["dashboard","sales","orders","preorders","stock","pricing","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],
+    nav:["dashboard","sales","orders","preorders","stock","showcase","pricing","receive","docs","suppliers","market","finance","reports","analytics","clients","tasks","print","settings","help"],
     skip:[]}
 };
 const catalogNav=["stock","pricing","market","receive","docs","suppliers","print","tasks","help"];

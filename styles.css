@@ -6590,3 +6590,34 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
 .shop-breakdown b{display:block;margin:10px 0}
 .shop-breakdown div{padding:8px 0;border-top:1px solid #e1e6ef;overflow-wrap:anywhere}
 .shop-breakdown small{color:#46566c}
+
+/* One shop · product, storefront and receiving */
+.web-shop,.shop-card{color:#152338;overflow-wrap:anywhere}
+.web-shop{max-width:980px;margin-inline:auto;padding:clamp(12px,2vw,24px)}
+.web-shop h2,.shop-card h3{margin:0;font-size:19px;line-height:1.35}
+.web-shop h2{margin-right:auto}
+.web-shop p,.shop-card small,.web-entry small,.shop-card>span,.shop-purpose small{color:#506078;font-size:14px;line-height:1.5}
+.web-filter,.shop-purpose{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.web-filter{grid-template-columns:minmax(0,1fr) minmax(155px,25%)}
+.web-filter>*{min-width:0;width:100%}
+.web-entry{display:grid;align-items:center;text-align:left;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:15px 4px;width:100%;border:0;border-top:1px solid #dfe5ee;background:white;color:inherit;font:inherit;cursor:pointer}
+.web-entry:hover,.web-entry:focus-visible{background:#f4f7fc}
+.web-entry span{display:grid;gap:4px;min-width:0}
+.web-entry span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.shop-card{display:grid;gap:12px;padding:16px 0}
+.shop-card>strong{font-size:23px}
+.shop-qty{display:grid;grid-template-columns:1.2fr .8fr .9fr 1.15fr;align-items:center;gap:14px 5px;text-align:right;font-variant-numeric:tabular-nums}
+.shop-qty>:nth-child(4n+1){text-align:left}
+.shop-qty b:last-child{color:#1454bf}
+.web-choice{display:grid;gap:7px;padding:14px;background:#f1f5fb;border-radius:12px}
+.web-choice .btn{margin-top:5px}
+.shop-purpose .btn:only-child,.shop-purpose small{grid-column:1/-1}
+.shop-purpose .btn{min-height:44px}
+.shop-line{border:0;background:transparent;color:#174eae;font:inherit;font-weight:600;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+#view .shop-purpose+.rcv-step-card .rcv-head-grid{grid-template-columns:1fr 1.5fr}
+#view .shop-purpose+.rcv-step-card .rcv-sup-fld{grid-column:auto}
+@media(max-width:600px){
+ .web-filter,#view .shop-purpose+.rcv-step-card .rcv-head-grid{grid-template-columns:1fr}
+ .web-entry small,.shop-qty small{font-size:12px}
+ .shop-qty{font-size:13px}
+}

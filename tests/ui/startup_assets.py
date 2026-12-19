@@ -40,6 +40,11 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has('shopPart')){
+    data.warehouses.push({id:'web',name:'Резерв',kind:'Резерв',is_active:true,point_id:point});
+    data.products.push({id:'part',name:'Дисплей',price:1200,barcode:'56781234'});
+    data.stock.push({warehouse_id:'svc',product_id:'part',qty:2});
+  }
   if(params.has("disabledStaff"))data.staff.is_active=false;
   if(params.has("serialized"))data.products[0].track_serial=true;
   if(params.has('reservedStock')){

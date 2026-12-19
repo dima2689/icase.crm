@@ -10,6 +10,7 @@ const readDraft=key=>{try{return key&&JSON.parse(localStorage.getItem(key))}catc
 
 /* склады для приёмки: продавец — только склады своей точки */
 function rcvWhOpts(){
+  if(App.singleShop())return [[App.posWarehouse(),"Товар"],[App.can("stock")&&App.ws!=="pos"&&App.serviceWh(),"Запчасть"]].filter(([id])=>id);
   const all=App.whOpts().filter(([id])=>(App.ws!=="pos"&&App.can("stock"))||!App.isServiceWarehouse(id));
   if(App.can("stock"))return all;
   const pt=(App.point()||{}).id;
@@ -79,6 +80,30 @@ const save=()=>{
   if(!ownerKey||ownerKey!==draftKey())return;
   try{localStorage.setItem(ownerKey,JSON.stringify(R))}
   catch{App.toast("Не удалось сохранить приёмку на устройстве. Сохраните черновик на сервере")}
+};
+const purposeLocked=()=>!!(R.lines.length||R.poId||R.draftId);
+function receiptPurpose(){
+  const options=rcvWhOpts();
+  return `<div class="shop-purpose" role="group" aria-label="Назначение приёмки">
+    ${options.map(([id,label])=>`<button type="button" class="btn ${id===R.wh?"pri":""}" data-act="receiptPurpose" data-id="${esc(id)}" aria-pressed="${id===R.wh}" ${purposeLocked()&&id!==R.wh?"disabled":""}>${label}</button>`).join("")}
+    ${purposeLocked()&&options.length>1?"<small>Назначение закреплено за текущей приёмкой</small>":""}</div>`;
+}
+ACT.receiptPurpose=id=>{
+  if(!App.singleShop()||saving||purposeLocked()||!rcvWhOpts().some(([v])=>v===id)||id===R.wh)return;
+  R.wh=id;query="";App.ui.rcvLineFilter="all";save();App.render();
+};
+App.shopReceive=async id=>{
+  if(!App.singleShop()||!App.navAllowed("receive","crm")||saving)return;
+  selectOperator();
+  if(started()&&R.wh!==id){
+    App.ui.rcvTab="work";
+    App.closeModal();
+    await App.changeWorkspace("crm","receive");
+    return App.toast("Открыта текущая приёмка. Завершите её или сохраните в черновики");
+  }
+  if(!rcvWhOpts().some(([v])=>v===id))return App.toast("Зона приёмки недоступна");
+  R.wh=id;query="";App.ui.rcvTab="work";save();App.closeModal();
+  await App.changeWorkspace("crm","receive");
 };
 const started=()=>!!(R.lines.length||R.draftId||R.poId||R.supplierId||R.invoice||R.invTotal||R.note||R.extra||R.pays.length);
 App.rcvCanReplace=btn=>{
@@ -784,13 +809,14 @@ function renderWorkTab(){
     <div class="rcv-main-col">
       ${check?`<section class="rcv-match" aria-label="Сверка с заказом">${orderHtml(check)}</section>`:''}
 
+      ${App.singleShop()?receiptPurpose():""}
       <section class="card rcv-step-card">
         <div class="rcv-item-head rcv-doc-head">
           <h2>${R.draftId?`Черновик ${esc(R.draftNum||"")}`:"Накладная"}</h2>
           <button type="button" class="btn rcv-read-doc" data-act="rcvScanDoc">${App.ico("file")}Распознать по фото</button>
         </div>
         <div class="rcv-head-grid">
-          ${App.fld("rcvWh","Склад приёмки",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
+          ${App.singleShop()?"":App.fld("rcvWh","Склад приёмки",App.sel("rcvWh",rcvWhOpts(),R.wh,'data-rh="wh"'))}
           ${App.fld("rcvInv","№ накладной",App.inp("rcvInv",R.invoice,"text","ТН-418",'data-rh="invoice"'))}
           <div class="fld rcv-sup-fld">
             <label for="rcvSup">Поставщик ${supPricesCnt?`<small class="okc num">· прайс ${supPricesCnt} поз.</small>`:""}</label>
@@ -1179,7 +1205,7 @@ function lineHtml(l,i,{cost,price,rate,validCosts,orderRow}){
       <div class="rcv-line-title">
         <div class="rcv-line-badges">
           <span class="rcv-idx num">#${i+1}</span>
-          <b>${esc(p.name)}</b>
+          ${App.singleShop()?`<button class="shop-line" data-warehouse="${esc(R.wh)}" type="button" data-act="openProduct" data-id="${esc(p.id)}">${esc(p.name)}</button>`:`<b>${esc(p.name)}</b>`}
           ${orderRow?`<span class="pill info num" data-order-qty>${orderCount(orderRow)}</span>`:''}${l.invQty?`<span class="pill ${q===l.invQty?"ok":"warn"} num">по накладной: ${q} из ${l.invQty} шт</span>`:""}
           ${dem.pre.length?`<span class="pill warn">предзаказ: ${dem.pre.length} шт (в резерв)</span>`:""}
           ${dem.wait.length?`<span class="pill info">лист ожидания: ${dem.wait.length}</span>`:""}
@@ -2174,7 +2200,7 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
     ${App.fld("niQty","Количество в приёмку, шт.",App.inp("niQty","1","number","1",'min="1"'))}
     ${App.fld("niCond","Состояние",App.sel("niCond",App.CONDS,"Новый"))}
     <div class="fld full">${App.chk("niSer","Поштучный учёт по IMEI / серийному номеру",false)}</div>
-    <div class="fld full">${App.chk("niSite","Показывать товар на сайте",!serviceReceipt())}</div>
+    <div class="fld full" ${App.singleShop()?"hidden":""}>${App.chk("niSite","Показывать товар на сайте",!serviceReceipt()&&!App.singleShop())}</div>
   </div>
   <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="rcvNewItemSave">Создать и добавить</button></div>`,{wide:true});
 
@@ -2200,7 +2226,7 @@ ACT.rcvNewItemSave=async(_,btn)=>{
   const data={
     name:V("niName"),category_id:select?.value||null,brand:V("niBrand")||null,barcode:V("niBar")||null,sku:V("niSku")||null,
     condition:V("niCond"),price:num(V("niPrice")),track_serial:App.checked("niSer"),
-    on_site:document.getElementById("niSite")?App.checked("niSite"):!serviceReceipt()
+    on_site:App.singleShop()?false:document.getElementById("niSite")?App.checked("niSite"):!serviceReceipt()
   };
   if(!receiveCandidate({categoryId:data.category_id,trackSerial:data.track_serial}))return wrongWarehouse();
   if(data.category_id==="__new"&&(!App.can("settings")||!categoryName))return App.toast("Введите название новой категории");

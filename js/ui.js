@@ -37,7 +37,7 @@ App.appearanceControls=()=>{
 };
 const groups=[
   ["Операции",["dashboard","pos","repairs","sales","orders","preorders"]],
-  ["Товар и цены",["stock","market","pricing","receive","docs","suppliers"]],
+  ["Товар и цены",["stock","showcase","market","pricing","receive","docs","suppliers"]],
   ["Клиенты и работа",["clients","tasks"]],
   ["Деньги и аналитика",["finance","reports","analytics"]],
   ["Система",["print","settings","help"]]
@@ -49,6 +49,7 @@ App.NAV = [
   ["sales","Продажи",'<path d="M4 4h16v16l-3-2-3 2-2-2-2 2-3-2-3 2z"/><path d="M8 9h8M8 13h5"/>',"sale"],
   ["orders","Заказы",'<path d="M6 6h15l-1.5 9h-12z"/><path d="M6 6 5 3H2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',"sale"],
   ["stock","Товары",'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',null],
+  ["showcase","Витрина",'<path d="M3 10h18l-2-7H5zM5 10v11h14V10M10 21v-7h4v7"/>',"stock"],
   ["market","Цены конкурентов",'<path d="M4 20h16M6 17v-4m6 4V8m6 9V4"/>',"marketPrices"],
   ["pricing","Анализ цен",'<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/><circle cx="20" cy="7" r="1.5"/>',"cost"],
   ["receive","Приёмка",'<path d="M3 9l9-5 9 5v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 9v7M9 13l3 3 3-3"/>',"receive"],
@@ -61,7 +62,7 @@ App.NAV = [
   ["print","Печать",'<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><path d="M17 12h.01"/>',null],
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
-App.navAllowed = (v,ws=App.ws)=>{if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
+App.navAllowed = (v,ws=App.ws)=>{if(v==="showcase"&&!App.singleShop())return false;if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.canViewRepair?.(r)&&App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const unified=App.singleShop()&&!App.restoredPos;
@@ -429,7 +430,7 @@ App.filterToggle=(id,conditions,label="Фильтры")=>{
 App.ACT.toggleFilters=(_,btn)=>btn.setAttribute("aria-expanded",String(btn.getAttribute("aria-expanded")!=="true"));
 App.area = (id,v="",ph="")=>`<textarea id="${id}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
 App.chk = (id,label,on,disabled=false)=>`<label class="chk"><input type="checkbox" id="${id}" ${on?"checked":""} ${disabled?"disabled":""}> ${label}</label>`;
-App.whOpts = (all=false)=>App.whs().map(w=>[w.id,w.name]).concat(all?[]:[]);
+App.whOpts = ()=>App.whs().filter(w=>!App.singleShop()||!App.reserveWh(w.id)).map(w=>[w.id,w.name]);
 App.catOpts = (withEmpty=true,skip)=>{const out=withEmpty?[["","Без категории"]]:[];const walk=(pid,lvl)=>App.catChildren(pid).forEach(c=>{if(skip&&skip.has(c.id))return;out.push([c.id,"\u00a0\u00a0".repeat(lvl*2)+(lvl?"└ ":"")+c.name]);walk(c.id,lvl+1)});walk("",0);return out};
 App.statusPill = s=>{const x=App.RS[s]||{label:s,cls:"mute"};return `<span class="pill ${x.cls}">${esc(x.label)}</span>`};
 App.payLabel = m=>App.PAYALL[m]||m||"—";

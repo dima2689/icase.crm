@@ -43,6 +43,10 @@ ACT.partCategories=()=>{
 };
 
 ACT.rdStock=(id,opener)=>{
+  if(App.singleShop())return ACT.openProduct(id,opener);
+  return ACT.shopPartCategory(id,opener);
+};
+ACT.shopPartCategory=(id,opener)=>{
   const p=App.byId("products",id),wh=opener?.dataset?.warehouse||App.serviceWh();
   const w=App.byId("warehouses",wh);
   if(!App.servicePart(p,wh)||!App.myPoints().some(pt=>pt.id===w?.pointId))return App.toast("Запчасть недоступна");
@@ -150,6 +154,7 @@ ACT.serviceMore=()=>{serviceLimit+=60;refreshParts()};
 ACT.serviceDoc=async type=>{
   const wh=App.serviceWh(),cash=App.posWarehouse();
   if(!wh||!App.can("stock")||!["in","transfer","back"].includes(type))return;
+  if(App.singleShop()&&type==="in")return App.shopReceive(wh);
   if(type!=="in"&&!cash)return App.toast("Склад магазина не настроен");
   await App.changeWorkspace("crm","docs");
   if(App.ui.view!=="docs"||App.serviceWh()!==wh||App.posWarehouse()!==cash)return;
