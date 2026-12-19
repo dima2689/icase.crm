@@ -35,13 +35,23 @@ start auth -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 -e API_EXTERNAL_UR
   -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_JWT_ADMIN_ROLES=service_role \
   -e GOTRUE_DISABLE_SIGNUP=true -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=false \
   supabase/gotrue:v2.197.0
-for _ in {1..30}; do
-  if [[ $(sql -c "select to_regclass('auth.users') is not null") == t ]]; then break; fi
-  if [[ $(docker inspect -f '{{.State.Running}}' "$net-auth") == false ]]; then
-    echo "GoTrue migration failed"; exit 1
-  fi
-  sleep 1
-done
+# auth.users exists before GoTrue finishes replacing auth.uid(). Wait for
+# its HTTP server before applying the CRM fixture to the same schema.
+docker run --rm -i --pull=never --network "$net" python:3.12-alpine python - <<'READY'
+import time
+from urllib.request import urlopen
+
+for _ in range(30):
+    try:
+        with urlopen("http://auth:9999/health", timeout=1) as response:
+            if response.status == 200:
+                break
+    except OSError:
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit("GoTrue did not finish starting")
+READY
 {
   echo 'begin;'
   sed -e '/^create schema auth;/d' -e '/^create table auth.users/d' -e '/^create function auth[.]/d' tests/pilot/prelude.sql

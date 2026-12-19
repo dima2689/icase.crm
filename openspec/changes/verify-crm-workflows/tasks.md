@@ -30,3 +30,4 @@
 - [x] Reproduce stale profit on full and partial refunds.
 - [x] Share receipt profit across detail and list, preserve period boundaries.
 - [ ] Verify checks and release with backup.
+- [ ] Check GoTrue readiness before replacing auth.uid in isolated CI fixture (run 50534124362).
