@@ -87,6 +87,53 @@ def management(browser,width):
     print(width,'management OK',flush=True)
 
 
+def receiving_route(browser,width):
+    errors=[]
+    p=setup(browser,width,'owner',errors,'/?ws=crm#docs')
+    p.wait_for_selector('#docWh')
+    p.evaluate("""()=>{
+      App.S.warehouses.push({id:'extra',name:'Дополнительный',active:true});
+      App.byId('products','product').stock.extra=3;
+      App.S.products.push({id:'qa221',name:'QA Phone',stock:{extra:1},price:250.25,cost:120,trackSerial:true});
+      App.S.units.push({id:'serial221',productId:'qa221',whId:'extra',status:'in_stock',
+        imei:'490154203237518',imei2:'359999999999998',serialNo:'QA-SN-221'});
+      App.render();
+    }""")
+    p.select_option('#docWh','extra')
+    p.click('[data-act=docsTab][data-id=balance]')
+    summary=p.locator('.wh-balance .stock-summary')
+    for term,n,qty in [('missing-221',0,0),('QA-SN-221',1,1),('359999999999998',1,1),('',2,4)]:
+        p.fill('.whQ',term)
+        assert f'{n} поз.' in summary.text_content() and f'{qty} шт.' in summary.text_content(),summary.text_content()
+        assert p.locator('.whr:visible').count()==n
+        if n==1:
+            assert '250,25' in summary.text_content()
+        assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    p.click('.wh-buttons [data-id="in|extra"]')
+    p.wait_for_selector('#rcvQ')
+    assert p.evaluate("App.rcvState().wh==='extra'")
+    p.fill('#rcvQ','100101')
+    p.press('#rcvQ','Enter')
+    p.wait_for_function('App.rcvState().lines.length===1')
+    p.evaluate("App.shopReceive('wh')")
+    assert p.evaluate("App.rcvState().wh==='extra' && App.rcvState().lines.length===1")
+    assert not errors,errors
+    p.close()
+    p=setup(browser,width,'manager',errors,'/?ws=crm#receive')
+    p.wait_for_selector('#rcvQ')
+    p.evaluate("App.me.denied=['docPost'];App.render()")
+    p.fill('#rcvQ','100101')
+    p.press('#rcvQ','Enter')
+    p.wait_for_function('App.rcvState().lines.length===1')
+    assert not p.locator('[data-act=rcvPost]').count()
+    assert p.is_enabled('[data-act=rcvDraft]')
+    p.evaluate("App.ACT.quickReceive('product')")
+    assert not p.locator('#fastIn').count()
+    assert not errors,errors
+    p.close()
+    print(width,'filtered stock and receipt OK',flush=True)
+
+
 def check(browser, width):
     errors=[]
     for ws,home in [('crm','dashboard'),('pos','pos')]:
@@ -310,6 +357,7 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for width in [390,1440,320]:
+            receiving_route(b,width)
             management(b,width)
             stock_screens(b,width)
             check(b,width)

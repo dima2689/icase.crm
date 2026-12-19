@@ -93,7 +93,8 @@ ACT.receiptPurpose=id=>{
   R.wh=id;query="";App.ui.rcvLineFilter="all";save();App.render();
 };
 App.shopReceive=async id=>{
-  if(!App.singleShop()||!App.navAllowed("receive","crm")||saving)return;
+  if(!App.navAllowed("receive","crm")||!App.can("receive"))return App.toast("Нет права принимать товар");
+  if(saving)return App.toast("Дождитесь сохранения приёмки");
   selectOperator();
   if(started()&&R.wh!==id){
     App.ui.rcvTab="work";
@@ -352,7 +353,9 @@ const scanIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const scanButton=(id,label)=>`<button type="button" class="btn scanbtn" data-act="camScan" data-id="${id}" aria-label="${label}" title="${label}">${scanIcon}</button>`;
 
 /* Отдельный приход без поставщика. Не меняем черновик накладной и чек кассы. */
-App.quickReceiveItem=p=>App.retailProduct(p)&&!App.isServiceItem(p)&&p.approval!=="pending_create";
+// Seller receipt is a separate grant. Only an explicit posting restriction blocks it.
+const canPostReceipt=()=>App.can("receive")&&!App.denied("docPost");
+App.quickReceiveItem=p=>canPostReceipt()&&App.retailProduct(p)&&!App.isServiceItem(p)&&p.approval!=="pending_create";
 const quickWarehouses=()=>rcvWhOpts().filter(([id])=>!App.isServiceWarehouse(id));
 // Отдельно от обычного черновика. Сохраняем исходный запрос до подтверждения сервера.
 const quickInFlight=new Map();
@@ -406,7 +409,7 @@ function quickUnits(p,raw,seen,stock){
   });
 }
 ACT.quickReceive=id=>{
-  if(!App.can("receive")||App.ws==="service")return App.toast("Нет права принимать товар");
+  if(!canPostReceipt()||App.ws==="service")return App.toast("Нет права принимать товар");
   const pos=App.ui.view==="pos",cost=App.can("cost"),operator=draftKey(),options=quickWarehouses();
   const wh=pos?App.posWarehouse():App.ui.stockWh||App.cashWh();
   if(!options.length||pos&&!options.some(([k])=>k===wh))return App.toast("Проверьте склад точки");
@@ -524,7 +527,7 @@ ACT.quickReceive=id=>{
     if(pending){
       const found=await quickPosted(request);
       if(found)return found;
-      if(operator!==draftKey()||!App.can("receive")||App.can("cost")!==cost||!quickWarehouses().some(([k])=>k===head.wh_to)||pos&&head.wh_to!==App.posWarehouse())throw Error("Проверьте права и склад приёмки");
+      if(operator!==draftKey()||!canPostReceipt()||App.can("cost")!==cost||!quickWarehouses().some(([k])=>k===head.wh_to)||pos&&head.wh_to!==App.posWarehouse())throw Error("Проверьте права и склад приёмки");
       if(lines.some(l=>!App.quickReceiveItem(P(l.product_id))||!!P(l.product_id).trackSerial!==!!l.new_units.length))throw Error("Карточка изменилась. Проверьте товар на складе");
     }
     rememberQuick(key,{head,lines,operator});
@@ -554,7 +557,7 @@ ACT.quickReceive=id=>{
     error.textContent="";
     const dest=pending?.head.wh_to||warehouse(),seen=new Set(),lines=[];
     try{
-      if(operator!==draftKey()||!App.can("receive")||App.can("cost")!==cost||App.ws==="service")throw Error("Проверьте права и откройте приёмку заново");
+      if(operator!==draftKey()||!canPostReceipt()||App.can("cost")!==cost||App.ws==="service")throw Error("Проверьте права и откройте приёмку заново");
       if(!quickWarehouses().some(([k])=>k===dest)||pos&&dest!==App.posWarehouse())throw Error("Проверьте склад приёмки");
       if(offline())throw Error("Для приёмки нужно подключение к сети");
       if(pending)return await submit(pending);
@@ -904,7 +907,7 @@ function renderWorkTab(){
       <button type="button" class="btn ghost" data-act="rcvClear" ${started()?"":"disabled"}>Очистить</button>
     </aside>
     <div class="rcv-actions">
-      <button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>
+      ${canPostReceipt()?`<button type="button" class="btn pri big" data-act="rcvPost" ${R.lines.length?"":"disabled"}>Провести приёмку</button>`:'<span class="muted small">Можно сохранить черновик. Для проведения нужны права.</span>'}
       <button type="button" class="btn" data-act="rcvDraft" ${R.lines.length?"":"disabled"}>В черновик</button>
     </div>
     </div>
@@ -2105,7 +2108,7 @@ ACT.rcvDraftDel=async(id,el)=>{
 };
 
 ACT.rcvPost=async(_,btn)=>{
-  if(!App.can("receive"))return App.toast("Нет права принимать товар");
+  if(!canPostReceipt())return App.toast("Нет права принимать товар");
   if(saving||btn.disabled)return;
   const rd=readiness();
   if(!rd.ok)return App.toast(rd.issues[0]);

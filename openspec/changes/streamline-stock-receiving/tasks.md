@@ -1,0 +1,4 @@
+- [x] 1.1 Reproduce misleading totals and alternate editor on live site
+- [x] 1.2 Cover warehouse search and receipt routing in browser
+- [x] 1.3 Fix search, totals and routing
+- [x] 1.4 Verify browser regressions and configure backup-gated checks

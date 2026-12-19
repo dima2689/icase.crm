@@ -1602,21 +1602,30 @@ function warehouseLink(id){
   if(id===App.serviceWh()&&App.wsAllowed("service"))return `<button type="button" class="btn" data-act="whStock" data-id="${esc(id)}">Открыть запчасти</button>`;
   return App.can("stock")?'<button class="btn" data-act="partCategories">Категории запчастей</button>':"";
 }
+function whTotals(products,id,label){
+  let count=0,cost=0,retail=0;
+  for(const p of products){
+    const qty=Math.max(0,App.qtyIn(p,id));
+    count+=qty;
+    retail+=qty*App.kopeks(p.price);
+    if(App.can("cost"))cost+=qty*App.kopeks(p.cost);
+  }
+  return `<summary class="stock-summary-line"><b>${label}</b>
+      <span>${products.length} поз.</span><span>${count} шт.</span></summary>
+      <div>В рознице <b>${money(retail/100)}</b>${App.can("cost")?` · В закупке <b>${money(cost/100)}</b> · Маржа <b>${money((retail-cost)/100)}</b>`:""}</div>`;
+}
 function whBody(id,{noActs=false}={}){
   const w=App.byId("warehouses",id);if(!w)return '<div class="empty">Склад не найден</div>';
-  const cost=App.can("cost"),st=App.can("stock")&&w.active!==false;
+  const st=App.can("stock")&&w.active!==false;
   const service=App.isServiceWarehouse(id);
   const category=service?App.serviceStock.categoryName:App.catName;
   const ps=S.products.filter(p=>App.qtyIn(p,id)!==0).sort((a,b)=>category(a).localeCompare(category(b))||String(a.name).localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
-  const qn=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id)),0);
-  const sumC=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.cost),0),sumP=ps.reduce((a,p)=>a+Math.max(0,App.qtyIn(p,id))*num(p.price),0);
-  return `<details class="stock-summary"><summary class="stock-summary-line"><b>${noActs?(App.singleShop()?"В зоне":"Итого"):"Остатки"}</b>
-      <span>${ps.length} поз.</span><span>${qn} шт.</span></summary>
-      <div>В рознице <b>${money(sumP)}</b>${cost?` · В закупке <b>${money(sumC)}</b> · Маржа <b>${money(sumP-sumC)}</b>`:""}</div></details>
+  const label=noActs?(App.singleShop()?"В зоне":"Итого"):"Остатки";
+  return `<details class="stock-summary" data-wh="${esc(id)}" data-label="${label}">${whTotals(ps,id,label)}</details>
     ${st&&!noActs?`<div class="row-f wrap whacts"><button class="btn pri sm" data-act="whDoc" data-id="in|${esc(id)}">+ Приход</button><button class="btn sm" data-act="whDoc" data-id="transfer|${esc(id)}">${App.ico("swap","sm")} Переместить</button><button class="btn sm" data-act="whDoc" data-id="writeoff|${esc(id)}">− Списать</button><button class="btn sm" data-act="whDoc" data-id="inventory|${esc(id)}">Инвентаризация</button><button class="btn sm" data-act="printWh" data-id="${esc(id)}">Печать остатков</button></div>`:""}
     <input type="search" class="whQ" placeholder="Товар или IMEI на складе" autocomplete="off" data-nodirty aria-label="Поиск по складу" style="width:100%;margin:12px 0 8px">
     <div class="whlist">${ps.map(p=>{const q=App.qtyIn(p,id),free=App.singleShop()&&App.saleWh(id)?App.freeQty(p,id):service?App.partFree(p,id):q,units=p.trackSerial?App.unitsOf(p.id,{wh:id}):[];
-      return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,category(p),...units.map(App.unitCode)].join(" ").toLowerCase())}">
+      return `<div class="whr" data-s="${esc([p.name,p.brand,p.sku,p.barcode,category(p),...units.flatMap(u=>[u.imei,u.imei2,u.serialNo])].join(" ").toLowerCase())}">
         <button type="button" class="whr-main" data-warehouse="${esc(id)}" data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}${p.trackSerial?` <span class="pill info">${App.codeLbl(p)}</span>`:""}</b><small>${esc(category(p))}${free!==q?` · Свободно ${free} из ${q}`:""}${units.length?" · "+units.slice(0,3).map(u=>esc(App.unitCode(u))).join(", ")+(units.length>3?" и ещё "+(units.length-3):""):""}</small></button>
         <span class="whr-q ${q<0?"bad":""}"><span class="pill ${q<=0?"bad":App.isLow(p)?"warn":"ok"}">${q} шт.</span></span><span class="whr-p">${money(p.price)}</span>
         ${st&&!(App.singleShop()&&App.reserveWh(id))?`<span class="whr-a">${App.rowActions(p.name,[
@@ -1624,9 +1633,24 @@ function whBody(id,{noActs=false}={}){
         ],[["whDoc",`writeoff|${id}|${p.id}`,"minus","Списать товар"]])}</span>`:""}</div>`}).join("")||'<div class="empty">На складе пока нет товаров. Добавьте их приходом или перемещением.</div>'}
       <div class="empty whNone" hidden>Ничего не найдено</div></div>`;
 }
-function whSearchBind(root){root=root||document;root.querySelectorAll(".whQ").forEach(q=>{const box=q.parentElement;
-  q.addEventListener("input",()=>{const t=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let n=0;
-    box.querySelectorAll(".whr").forEach(r=>{const ok=t.every(x=>r.dataset.s.includes(x));r.hidden=!ok;if(ok)n++});const e=box.querySelector(".whNone");if(e)e.hidden=!!n||!box.querySelector(".whr")})})}
+function whSearchBind(root=document){
+  root.querySelectorAll(".whQ").forEach(q=>{
+    const box=q.parentElement,summary=box.querySelector(".stock-summary[data-wh]");
+    const rows=[...box.querySelectorAll(".whr")];
+    const filter=()=>{
+      const terms=q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const matches=[];
+      for(const row of rows){
+        row.hidden=!terms.every(term=>row.dataset.s.includes(term));
+        if(!row.hidden)matches.push(App.byId("products",row.querySelector(".whr-main").dataset.id));
+      }
+      box.querySelector(".whNone").hidden=matches.length>0||!rows.length;
+      summary.innerHTML=whTotals(matches.filter(Boolean),summary.dataset.wh,terms.length?"Найдено":summary.dataset.label);
+    };
+    q.oninput=filter;
+    if(q.value)filter();
+  });
+}
 const whLabel=w=>{
   const pt=w.pointId?App.byId("points",w.pointId):null;
   const cash=pt?.cashWh===w.id,service=pt?.serviceWh===w.id;
@@ -1644,7 +1668,7 @@ ACT.whOpen=id=>{
 };
 ACT.whDoc=arg=>{
   const [type,id,pid]=arg.split("|"),p=App.byId("products",pid);
-  if(App.singleShop()&&type==="in"&&!pid&&App.navAllowed("receive","crm"))return App.shopReceive(id);
+  if(type==="in"&&!pid&&!App.reserveWh(id)&&App.navAllowed("receive","crm")&&App.can("receive")&&App.shopReceive)return App.shopReceive(id);
   if(!App.whs().some(w=>w.id===id)||pid&&!p)return App.toast("Склад или товар недоступен");
   const input=["in","inventory"].includes(type)?{destination:id}:{source:id};
   if(p)Object.assign(input,{productId:p.id,name:p.name,qty:p.trackSerial?0:1,cost:num(p.cost),newUnits:[],unitIds:[],foundCodes:[]});
@@ -2147,7 +2171,7 @@ VIEWS.docs={
       ${cw?`<div class="wh-label"><span>${esc(whLabel(cw))}</span>
         ${active&&App.saleWh(cw.id)?`<button class="btn sm ghost sh-launch" data-act="shipments" data-id="${wh}">${App.ico('swap','sm')} Между магазинами</button>`:''}</div>
       <div class="wh-buttons">
-        ${active?`<button class="btn pri" data-act="whDoc" data-id="in|${wh}">Приход</button>
+        ${active?`<button class="btn pri" data-act="whDoc" data-id="in|${wh}">Принять товар</button>
           <button class="btn" data-act="whDoc" data-id="transfer|${wh}">Переместить</button>`:""}
         <button class="btn" data-act="whMore" data-id="${wh}">Ещё</button>
 

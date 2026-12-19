@@ -1,0 +1,9 @@
+## Why
+Warehouse search presents totals for unrelated items and skips secondary serial identifiers. The primary inbound button opens a separate form.
+## What Changes
+Filter summaries and unify inbound navigation while preserving existing documents and permissions.
+## Capabilities
+### New Capabilities
+- stock-receiving
+## Impact
+Warehouse and receiving UI only.
