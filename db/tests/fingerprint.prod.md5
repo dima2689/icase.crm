@@ -1,3 +1,4 @@
+# 0066_restore_sale: aligns drifted installations, clean hashes unchanged.
 # 0012_market_prices: ожидаемые таблица, операции и права после миграции.
 # 0013_standalone_market_collector: отдельный сбор, расписание и права.
 # 0016_point_with_warehouse: операция создания точки и право вызова.

@@ -939,15 +939,15 @@ ACT.posPay=mode=>{
   const limit=App.kopeks(App.settings().loyalty?.max_pay_pct??100);
   const bmax=bal?Math.min(bal,Math.floor(App.kopeks(t.total)*limit/1000000)):0;
   const phone=!!$('.till.mp');
-  App.openModal(App.head(phone?'Оплата':"Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
+  App.openModal(App.head('Оплата',c&&!P.name&&!P.phone?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
     <div id="posPayment">
     <div id="localPayment" class="fbox" hidden><span id="localMode">Без сети · чек останется на устройстве до отправки.</span>
       <label id="externalLabel" hidden><input type="checkbox" id="externalPaid"><span><strong id="externalAmounts"></strong>Вижу подтверждение оплаты на терминале или в банке</span></label>
     </div>
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
-    ${phone?`<div class="sale-extras"><button type="button" data-act="tSection" data-id="customer">${App.till.icon("person")} ${esc(P.name||P.phone||"Покупатель")}</button><button type="button" data-act="tDiscount">${App.ico("tag")} Скидка</button></div><div class="mp-due">Итого: ${posMoney(t.total)}</div>`:''}
-    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`${phone&&m==="card"?'<small class="sale-noncash">Картой и онлайн</small>':""}<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':phone&&m==='card'?'Картой':l}</button>`).join("")}</div>
+    <div class="sale-extras"><button type="button" data-act="tSection" data-id="customer">${App.till.icon("person")} ${esc(P.name||P.phone||"Покупатель")}</button><button type="button" data-act="tDiscount">${App.ico("tag")} Скидка</button></div><div class="mp-due">${phone?"Итого:":"К оплате"} ${posMoney(t.total)}</div>
+    <div class="paym">${phone?'<button type="button" id="mpExact" aria-pressed="false">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`${phone&&m==="card"?'<small class="sale-noncash">Картой и онлайн</small>':""}<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':phone&&m==='card'?'Картой':l}</button>`).join("")}</div>
     <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
       <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","money","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000)}
@@ -959,6 +959,7 @@ ACT.posPay=mode=>{
     <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
     ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
       <div id="payDueField" hidden>${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div></div>`:`<p class="muted paydebt-hint">Для продажи в долг укажите телефон покупателя в чеке.</p>`}</details>
+    <p id="payFailure" class="warn" role="alert" hidden></p>
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
@@ -978,6 +979,7 @@ ACT.posPay=mode=>{
   const retry=retryId(pendingKey(point));
   form.request=retry||App.uuid();
   if(retry)form.onlineOnly=true;
+  let exact=false;
   const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
   const upd=()=>{
     const payment=posPayment(t.totalCents),{cash,got}=payment;
@@ -985,15 +987,26 @@ ACT.posPay=mode=>{
     $("#payLeft").textContent=payment.left&&(payment.payments.length||payment.bonus)?posMoney(Math.abs(payment.left)/100):"";
     $("#payLeft").className="num "+(payment.error?"bad":"ok");
     $("#payLeftL").textContent=payment.error||"Оплата распределена";
+    for(const button of form.querySelectorAll('#paySplit [data-act=payAll]')){
+      const other=payment.payments.some(p=>p.method!==button.dataset.id);
+      const useRest=other&&payment.left>0;
+      button.textContent=useRest?"Остаток":"Всё";
+      button.dataset.rest=useRest?"1":"";
+    }
+    const exactButton=form.querySelector("#mpExact");
+    if(exact&&(cash!==got||cash<=0||payment.payments.length!==1||payment.error))exact=false;
+    exactButton?.setAttribute("aria-pressed",String(exact));
+    form.classList.toggle("awaiting-tender",phone&&t.totalCents>0&&!payment.payments.length&&!payment.bonus&&!$("#payOk").pendingRequest);
     form.querySelectorAll(".paybtn").forEach(b=>{
       const v=num(App.val("pay_"+b.dataset.id));
-      b.classList.toggle("on",v>0);
-      b.setAttribute("aria-pressed",String(v>0));
+      const selected=v>0&&!exact;
+      b.classList.toggle("on",selected);
+      b.setAttribute("aria-pressed",String(selected));
       b.querySelector("small")?.remove();
       if(v>0&&posCents(v)<t.totalCents-posCents(bon()))b.insertAdjacentHTML("beforeend",`<small>${posMoney(v)}</small>`);
     });
     $("#paySbpHint").hidden=!payment.payments.some(p=>p.method==="sbp");
-    $("#payCash").hidden=cash<=0;
+    $("#payCash").hidden=cash<=0||exact;
     if(cash>0){
       const notes=[...new Set([cash,...[100,500,1000,5000].map(n=>Math.ceil(cash/(n*100))*n*100)])];
       const nb=$("#payNotes");
@@ -1036,14 +1049,43 @@ ACT.posPay=mode=>{
       $("#payOk").click();
     }
   });
-  ACT.payAll=m=>{PAYK().forEach(k=>{$("#pay_"+k).value=k===m?(t.totalCents-posCents(bon()))/100:""});upd()};
+  ACT.payAll=(m,button)=>{
+    const field=$("#pay_"+m);
+    if(button?.dataset.rest){
+      const payment=posPayment(t.totalCents);
+      if(payment.left<=0||PAYK().some(k=>!validTender($("#pay_"+k))))return upd();
+      field.value=(posCents(field.value)+payment.left)/100;
+    }else{
+      PAYK().forEach(k=>{$("#pay_"+k).value=k===m?(t.totalCents-posCents(bon()))/100:""});
+    }
+    upd();
+  };
   ACT.payOne=m=>{
+    exact=false;
+    $("#paySplit").open=false;
+    $("#payGot").value="";
     ACT.payAll(m);
-    if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}
-    else if(phone&&!$("#externalLabel").hidden)$("#externalLabel").scrollIntoView({block:"nearest"});
+    if(m==="cash"){$("#payGot").focus();upd()}
+    else if(phone&&!$("#externalLabel").hidden){
+      form.scrollIntoView({block:"end"});
+      $("#externalLabel").scrollIntoView({block:"nearest"});
+    }
   };
   ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
-  if($('#mpExact'))$('#mpExact').onclick=()=>{ACT.payAll('cash');ACT.payGotQ($('#pay_cash').value)};
+  if(phone){
+    const split=$("#paySplit");
+    split.addEventListener("toggle",()=>{
+      if(split.open&&exact){exact=false;upd()}
+    });
+    $("#mpExact").onclick=()=>{
+      split.open=false;
+      ACT.payAll("cash");
+      $("#payGot").value=$("#pay_cash").value;
+      exact=true;
+      upd();
+      $("#payOk").scrollIntoView({block:"nearest"});
+    };
+  }
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
   if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);$("#modal .paybtn[data-id=cash]")?.focus()}
   else if(mode==="cash"&&t.total>0){ACT.payAll("cash");$("#payGot").focus({preventScroll:true})}
@@ -1156,11 +1198,19 @@ ACT.posConfirm=async(_,btn)=>{
     }
   }catch(e){
     if(inFlightSale===form.request)inFlightSale=null;
+    const shiftRejected=e.message==="Смена изменилась. Проверьте чек"||
+      e.message==="Исходная смена закрыта или изменилась. Нужна сверка"||e.message==="Откройте кассовую смену";
     if(btn.pendingRequest?.key){
-      if(e.message===POS_WAREHOUSE_ERROR)forgetRequest(btn.pendingRequest.key,form.request);
+      if(shiftRejected||e.message===POS_WAREHOUSE_ERROR)forgetRequest(btn.pendingRequest.key,form.request);
       else App.render();
     }
     modal.removeAttribute("aria-busy");
+    if(shiftRejected){
+      if(btn.isConnected)App.closeModal();
+      const message="Продажа отклонена. Проверьте смену и чек. Не принимайте деньги повторно";
+      await reloadAfterCommit(["shifts","settings","points","warehouses"],message);
+      return App.toast(message);
+    }
     if(e.message===POS_WAREHOUSE_ERROR){
       if(btn.isConnected)App.closeModal();
       await App.reload(["points","warehouses"]);
@@ -1168,6 +1218,10 @@ ACT.posConfirm=async(_,btn)=>{
     }
     form.inert=false;
     form.dispatchEvent(new Event("input"));
+    const failure=form.querySelector("#payFailure");
+    failure.textContent=(e.message||"Ошибка продажи")+(needsConfirmation(payments)?" Не принимайте деньги повторно.":"");
+    failure.hidden=false;
+    failure.scrollIntoView({block:"nearest"});
     return App.toast(e.message||"Ошибка продажи");
   }
   modal.removeAttribute("aria-busy");

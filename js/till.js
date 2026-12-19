@@ -183,13 +183,13 @@ function bindStars(list){
 }
 function mobileSale(c,screen){
   const {nPos,t,wh,sh,st,issues}=c,closed=!sh&&st.requireShift;
-  const tabs=[['catalog','list','Каталог'],['scan','barcode','Сканер'],['search','search','Поиск']];
+  const tabs=[['catalog',layout==='grid'?'list':'grid',tab!=='catalog'?'Каталог':layout==='grid'?'Каталог · показать списком':'Каталог · показать плитками'],['scan','barcode','Сканер'],['search','search','Поиск']];
   const cart=screen==='cart',inList=tab==='catalog';
   const sections=App.restoredPos?'':ib('menu','menu','Разделы','',`aria-controls="rail" aria-expanded="${$('#rail').classList.contains('open')}"`);
   return `<div class="till mp" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
       <header class="mp-bar">${sections}
-        <button type="button" class="sale-title" data-act="tMenu" aria-label="Продажа · операции кассы">Продажа</button>
+        <button type="button" class="sale-title" data-act="tMenu" aria-label="Продажа · операции кассы">Продажа${icon("next")}</button>
         <button type="button" data-act="mpBasket" aria-label="Открыть чек" class="mp-basket">${icon("basket")}</button>
       </header>
       <button id="pos-step-cart" class="mp-total${nPos?' ready':''}" data-act="posStep" data-id="cart" aria-label="Чек, товаров: ${nPos}, сумма ${amount(t.total)} ₽">
@@ -226,7 +226,12 @@ function mobileSale(c,screen){
 }
 ACT.mpBasket=(_,btn)=>ACT.posStep("cart",btn);
 ACT.mpTab=id=>{
-  if(id===tab&&id==='catalog')return;
+  if(id===tab&&id==='catalog'){
+    layout=layout==='grid'?'folders':'grid';
+    write('phoneMode',layout);
+    refresh();
+    return;
+  }
   if(tab==='catalog')savedFeed={scroll:$("#plist")?.scrollTop??scroll,visible,heights:new Map(spacers)};
   scroll=0;visible=batchSize;spacers.clear();
   if(id==='catalog'&&savedFeed){

@@ -28,3 +28,21 @@ The register SHALL keep the final sale action accessible on small screens.
 #### Scenario: A narrow phone
 - **WHEN** a cashier selects a card payment
 - **THEN** the confirmation control and sale action are visible and confirmation remains mandatory
+
+### Requirement: Quick register controls
+The register SHALL preserve receipt contents when changing catalog presentation and distinguish exact cash from a custom tender.
+#### Scenario: Catalog
+- **WHEN** the active catalog tab is pressed again
+- **THEN** the phone switches grouped list and tile view without clearing the receipt
+#### Scenario: Cash
+- **WHEN** exact cash is selected
+- **THEN** only that choice is selected, the confirmation remains explicit and no change entry is required
+#### Scenario: Recovery
+- **WHEN** the idle receipt store closed before sending a sale
+- **THEN** reopen once before dispatch and preserve the draft on rejection
+#### Scenario: Mixed payment
+- **WHEN** a cashier assigns the unpaid remainder to another tender
+- **THEN** retain all previous amounts and require confirmation for the electronic amount
+#### Scenario: Fully offset receipt
+- **WHEN** trade-in and discount cover the receipt
+- **THEN** the final action remains visible with no positive tender

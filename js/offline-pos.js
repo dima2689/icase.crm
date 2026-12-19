@@ -39,9 +39,17 @@ function open(){
   });
 }
 // Read and reserve stock in one write transaction even with two register tabs.
-function transaction(edit){
+async function transaction(edit){
+  // Mobile browsers can close an idle connection. Retry only before a transaction exists.
+  const begin=()=>db.transaction("receipts",edit?"readwrite":"readonly",{durability:"strict"});
+  let tx;
+  try{tx=begin()}
+  catch(e){
+    if(e.name!=="InvalidStateError")throw e;
+    db=await open();
+    tx=begin();
+  }
   return new Promise((resolve,reject)=>{
-    const tx=db.transaction("receipts",edit?"readwrite":"readonly",{durability:"strict"});
     const store=tx.objectStore("receipts"),get=store.getAll();
     let list,error;
     get.onsuccess=()=>{

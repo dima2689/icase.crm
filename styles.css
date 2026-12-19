@@ -6682,7 +6682,7 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   #modal #tEdit #tRemove{font-size:16px;border-color:#ef5555}
   .sale-extras{display:grid;gap:12px}
   .sale-extras button{display:flex;align-items:center;gap:12px;text-align:left;background:white;color:#087eaf;border:1px solid #209bd1;border-radius:3px;padding:12px;font:inherit;min-height:52px;overflow-wrap:anywhere}
-  body:has(.mp) #scrim #modal #posPayment .paym button{min-height:76px!important;border-radius:4px;box-shadow:0 3px 5px #0002}
+  body:has(.mp) #scrim #modal #posPayment .paym button{min-height:clamp(50px,8.5dvh,80px)!important;border-radius:4px;box-shadow:0 3px 5px #0002}
   #modal #posPayment #paySplit>summary{display:flex;align-items:center;justify-content:center;min-height:64px;color:white;background:#d85080;border-radius:4px;font-weight:600;margin:12px 0}
   #modal #posPayment #paySplit[open]>summary{min-height:44px}
   #modal #posPayment .paym:before{content:"НАЛИЧНЫМИ";grid-column:1/-1;color:#74777c;font-size:12px}
@@ -6759,6 +6759,9 @@ body:has(.till) #modal:has(.sale-drawer) .m-h button{color:white;background:none
   body:has(.sale-desk) #scrim #modal:has(#posPayment,#tEdit){border-radius:0;max-height:100%;height:100%;width:min(100%,480px);margin:0 auto;padding:0 16px 20px}
   body:has(.sale-desk) #modal:has(#posPayment,#tEdit) .m-h{display:flex;justify-content:center;position:sticky;top:0;padding:0 44px;margin:0 0 16px;min-height:54px}
   body:has(.sale-desk) #modal:has(#posPayment,#tEdit) .m-h [data-act=close]{position:absolute;right:0}
+  body:has(.sale-desk) #posPayment .mp-due{text-align:center;font-size:21px;font-weight:650;margin:18px 0}
+  body:has(.sale-desk) #posPayment .sale-extras{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  body:has(.sale-desk) #posPayment .sale-extras button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;background:white;color:#086c92;border:1px solid #aacad7;border-radius:3px;font:inherit;overflow-wrap:anywhere;cursor:pointer}
   body:has(.sale-desk) #modal #posPayment .paym{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   body:has(.sale-desk) #modal #posPayment .paym button,body:has(.sale-desk) #modal #paySplit summary,body:has(.sale-desk) #modal #tApply{color:#fff;background:#0786b8;border:0;border-radius:2px;min-height:44px;text-align:center;align-content:center;cursor:pointer}
   body:has(.sale-desk) #modal #posPayment .paym button[aria-pressed=true]{background:#005676;box-shadow:inset 0 0 0 2px #003d55}
@@ -6821,7 +6824,10 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
   body:has(.mp) #scrim #modal #posPayment .paym .paybtn small{color:white}
 }
 @media(max-width:760px){
-  body:has(.mp) #scrim #modal #posPayment:not(:has(.paybtn.on,#paySplit[open])) .acts{position:static;box-shadow:none}
+  body:has(.mp) #scrim #modal #posPayment.awaiting-tender:not(:has(#paySplit[open])) :is(.acts,.pos-modal-total){display:none}
+  body:has(.mp) #scrim #modal #posPayment #mpExact[aria-pressed=true]{background:#14844d;box-shadow:inset 0 0 0 3px #055731}
+  #modal #posPayment #paySplit:not([open])>summary{min-height:clamp(50px,8.5dvh,80px);font-size:15px}
+  #modal #payFailure{scroll-margin-block:64px 105px;overflow-wrap:anywhere}
 }
 @media(max-width:760px) and (max-height:640px){
   body:has(.mp) #modal #posPayment #paySplit:not([open])>summary{width:100%;min-height:48px;margin:6px 0}

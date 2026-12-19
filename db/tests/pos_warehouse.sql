@@ -116,6 +116,32 @@ begin
   end if;
 end $$;
 
+-- Cash checkout on a register upgraded from the removed 0043 body.
+savepoint sale_upgrade;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid := gen_random_uuid(); payload jsonb;
+begin
+  insert into products(name,price,cost) values ('QA cash',22900,12000) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,1);
+  payload:=jsonb_build_object('p_wh',wh,'p_discount',0,
+    'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',1,'price',22900,'discount',0)),
+    'p_payments',jsonb_build_array(jsonb_build_object('method','cash','amount',22900)));
+  set local role authenticated;
+  receipt:=sync_pos_sale(req,auth.uid(),pt,sh,now(),payload);
+  assert receipt=sync_pos_sale(req,auth.uid(),pt,sh,now(),payload);
+  assert (select total from sales where id=receipt)=22900;
+  assert (select count(*) from sale_payments where sale_id=receipt and method='cash' and amount=22900)=1;
+  assert (select count(*) from cash_ops where ref=(select num from sales where id=receipt) and amount=22900)=1;
+  assert (select count(*) from stock_movements where product_id=sku and qty=-1)=1;
+  assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+end $$;
+rollback to sale_upgrade;
+
 -- Return amounts must match the discounted entitlement down to one kopek.
 do $$
 declare
