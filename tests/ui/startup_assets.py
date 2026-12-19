@@ -487,6 +487,8 @@ async def check_restart(playwright, origin):
         try:
             await lookup(page, 2)
             await wait_for_copy(page)
+            await page.goto(crm.replace("#pos", "#settings"))
+            await page.wait_for_selector("#sName")
             assert await page.evaluate("!App.restoredPos && App.ws==='crm' && localStorage.getItem('icase_ws_owner')==='crm'")
         finally:
             await context.close()
