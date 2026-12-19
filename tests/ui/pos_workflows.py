@@ -2,6 +2,50 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def payment_recovery(page):
+    page.wait_for_function('App.localPos.available()')
+    page.evaluate("""() => {
+        window.sent=[];
+        App.sb.rpc=async(name,args)=>{
+            if(name!=='sync_pos_sale')throw Error(name);
+            sent.push(args);
+            return {error:{code:'23514',message:'Исходная смена закрыта или изменилась. Нужна сверка'}};
+        };
+        window.refreshed=[];
+        App.reload=async cols=>{refreshed.push(...cols);return true};
+        App.posCart.posAdd('product');
+        App.ACT.posPay('cash');
+        const transaction=IDBDatabase.prototype.transaction;
+        IDBDatabase.prototype.transaction=function(store,mode,...args){
+            if(store==='receipts' && mode==='readwrite'){
+                IDBDatabase.prototype.transaction=transaction;
+                this.close();
+            }
+            return transaction.call(this,store,mode,...args);
+        };
+    }""")
+    page.fill('#payGot','500')
+    page.click('#payOk')
+    page.wait_for_function("sent.length===1")
+    page.wait_for_function("refreshed.includes('shifts') && !document.querySelector('#payOk')")
+    assert page.evaluate("App.pos.cart.length===1 && sent.length===1 && App.localPos.reconciled([])")
+    page.evaluate("""()=>{
+        App.localPos.available=()=>false;
+        App.api.rpc=async(name,args)=>{
+            if(name==='pos_register_result')return args.p_request===sent[1].p_request?'bad60000-0000-4000-8000-000000000201':null;
+            sent.push(args);return innerWidth<500?null:'ok';
+        };
+        App.ACT.posPay('cash');
+    }""")
+    page.fill('#payGot','500')
+    page.click('#payOk')
+    page.wait_for_function("document.querySelector('#payOk')?.pendingRequest")
+    assert page.evaluate("App.pos.cart.length===1 && sent.length===2")
+    page.click('#payOk')
+    page.wait_for_function("!App.pos.cart.length")
+    assert page.evaluate("sent.length===2")
+
+
 def register_rail(page):
     if page.locator('.till.mp').count():
         page.click('#pos-panel-catalog [data-act=menu]')
@@ -464,6 +508,10 @@ def main():
             workspace_exit(page,width)
             page.close()
         for width in (320,1366):
+            page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
+            payment_recovery(page)
+            print(width,'payment recovery OK',flush=True)
+            page.close()
             page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
             match_devices(page)
             print(width,'device matcher OK',flush=True)
