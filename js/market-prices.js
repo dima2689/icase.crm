@@ -142,6 +142,27 @@ App.extractPriceSpec=function(input){
   return {isAccessory,modelKey,memory,sim,ram,color,blob};
 };
 
+// Pricing needs a confirmed offer. Keep raw purchase lists available for manual review.
+function usableSupplierOffer(o,target,now,spec){
+  if(!o||!o.supplierId||!(num(o.price)>0)||!Number.isFinite(num(o.price)))return false;
+  const stamp=o.updatedAt||App.byId?.("suppliers",o.supplierId)?.priceUpdatedAt;
+  if(!fresh(stamp,now))return false;
+  const stock=String(o.stock??"").trim().toLowerCase();
+  if(!/^(?:в наличии|есть|да|in stock|available|\+)$/.test(stock)){
+    const qty=stock.match(/^(\d+)(?:[.,]0+)?\s*(?:шт\.?|pcs?|\+)?$/);
+    if(!qty||Number(qty[1])<=0)return false;
+  }
+  const offer=spec||App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
+  if(!target.modelKey)return !offer.modelKey;
+  return !offer.isAccessory&&["modelKey","memory","color","sim","ram"].every(key=>target[key]===offer[key]);
+}
+
+App.pricingOffersFor=(p,offers=App.offersFor?.(p)||[])=>{
+  if(!offers.length)return [];
+  const target=App.extractPriceSpec(p),now=Date.now();
+  return offers.filter(o=>(!o.productId||o.productId===p.id)&&usableSupplierOffer(o,target,now));
+};
+
 const catalogCache={user:null,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""};
 App.marketCatalog=catalogCache;
 
@@ -361,7 +382,7 @@ App.matchMarketForProduct=function(prod,opts){
 
   const chosenItem=pool[0].entry.item;
   const variantLabel=[chosenItem.model,chosenItem.memory,chosenItem.variant,chosenItem.color].filter(Boolean).join(" · ");
-  const supBest=opts?.supplierOffers?opts.supplierOffers[0]:App.offersFor?.(prod).find(o=>num(o.price)>0);
+  const supBest=App.pricingOffersFor(prod,opts?.supplierOffers)[0];
   const effCost=num(prod.cost)>0?num(prod.cost):(supBest?num(supBest.price):0);
   const advice=buildPriceAdvice(prod.price,effCost,iphoriya,bestMarket);
 
@@ -476,21 +497,13 @@ function resolveSuppliers(item,our){
   const itemSim=varLow==="sim+esim"?"sim+esim":varLow==="esim"?"esim":varLow==="2 sim"?"2 sim":itemSpec.sim;
   const pidSet=new Set((our&&our.productIds)||[]);
 
-  const matches=[];
+  const matches=[],now=Date.now();
+  itemSpec.sim=itemSim;
   if(indexed.length&&itemSpec.modelKey){
     for(const entry of indexed){
       const linked=Boolean(entry.productId&&pidSet.has(entry.productId));
-      let exactColor=true,exactSim=true;
-      if(!linked){
-        if(entry.productId)continue;
-        const os=entry.spec;
-        if(!os||os.isAccessory||os.modelKey!==itemSpec.modelKey)continue;
-        if(itemSpec.memory&&os.memory!==itemSpec.memory)continue;
-        if(itemSim&&os.sim&&os.sim!==itemSim)continue;
-        if(itemSpec.color&&os.color&&os.color!==itemSpec.color)continue;
-        exactColor=Boolean(!itemSpec.color||os.color===itemSpec.color);
-        exactSim=Boolean(!itemSim||os.sim===itemSim);
-      }
+      if(entry.productId&&!linked)continue;
+      if(!usableSupplierOffer(entry.raw,itemSpec,now,entry.spec))continue;
       const supObj=entry.raw.supplierId&&App.byId?App.byId("suppliers",entry.raw.supplierId):null;
       matches.push({
         id:entry.raw.id,
@@ -501,21 +514,12 @@ function resolveSuppliers(item,our){
         stock:entry.raw.stock||"",
         note:entry.raw.note||"",
         updatedAt:entry.raw.updatedAt||(supObj&&supObj.priceUpdatedAt)||"",
-        linked,
-        exactColor,
-        exactSim
+        linked
       });
     }
   }
 
-  // Если есть точные совпадения по цвету — приоритет им, иначе показываем общие позиции поставщика по модели/памяти
-  let pool=matches;
-  if(itemSpec.color&&matches.some(m=>m.linked||m.exactColor)){
-    pool=matches.filter(m=>m.linked||m.exactColor);
-  }
-  if(itemSim&&pool.some(m=>m.linked||m.exactSim)){
-    pool=pool.filter(m=>m.linked||m.exactSim);
-  }
+  const pool=matches;
   pool.sort((a,b)=>a.price-b.price||Number(b.linked)-Number(a.linked)||a.supplierName.localeCompare(b.supplierName,"ru"));
 
   // Оставляем лучшее предложение от каждого поставщика, чтобы список был чистым и наглядным
