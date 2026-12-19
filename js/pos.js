@@ -1060,13 +1060,13 @@ ACT.posPay=mode=>{
     }
     upd();
   };
-  ACT.payOne=m=>{
+  ACT.payOne=(m,button)=>{
     exact=false;
     $("#paySplit").open=false;
     $("#payGot").value="";
     ACT.payAll(m);
     if(m==="cash"){$("#payGot").focus();upd()}
-    else if(phone&&!$("#externalLabel").hidden){
+    else if(phone&&button&&!$("#externalLabel").hidden){
       form.scrollIntoView({block:"end"});
       $("#externalLabel").scrollIntoView({block:"nearest"});
     }
@@ -1087,7 +1087,7 @@ ACT.posPay=mode=>{
     };
   }
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
-  if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);$("#modal .paybtn[data-id=cash]")?.focus()}
+  if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);exact=phone;$(phone?"#mpExact":"#modal .paybtn[data-id=cash]")?.focus({preventScroll:true})}
   else if(mode==="cash"&&t.total>0){ACT.payAll("cash");$("#payGot").focus({preventScroll:true})}
   else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus({preventScroll:phone})}
   else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus({preventScroll:phone})}

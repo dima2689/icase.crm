@@ -6222,6 +6222,12 @@ input[data-money]{font-variant-numeric:tabular-nums}
   .mp-tabs [aria-pressed=true]::after{content:'';position:absolute;bottom:-1px;left:10%;width:80%;height:4px;border-radius:4px 4px 0 0;background:var(--pri)}
   #view .mp .t-results{padding:9px 10px;min-height:120px}
   .mp-grid .t-chunk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:7px}
+  @media(min-width:356px) and (max-width:430px){
+    #view .mp .t-results.mp-grid{padding-inline:5px}
+    .mp-grid .t-chunk{gap:4px;margin-bottom:4px}
+    #view .mp .mp-grid .mp-product{padding-inline:4px}
+    .mp-grid .mp-name{font-size:14px;letter-spacing:-.25px}
+  }
   @media(max-width:355px){.mp-grid .t-chunk{grid-template-columns:repeat(2,minmax(0,1fr))}}
   #view .mp .mp-product{position:relative;display:grid;width:100%;font-size:15px;line-height:1.23;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;overflow-wrap:anywhere}
   #view .mp-grid .mp-product{grid-template-rows:1fr auto auto;align-items:start;gap:4px;min-height:clamp(116px,32vw,150px);padding:9px 7px 8px;border-radius:4px;border:1px solid #dedede;border-top:6px solid var(--stripe);box-shadow:0 1px 2px #0001}
@@ -6670,7 +6676,7 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   .sale-line-name{grid-column:3;line-height:1.35}
   .mp-line b{grid-column:3;justify-self:end}
   #view .mp #tPay{border-radius:3px}
-  body:has(.mp) #scrim #modal .m-h #tApply{position:absolute;right:10px;top:6px;min-height:42px!important;width:42px;height:42px;border-radius:50%;padding:0;background:#1e9ed4!important}
+  body:has(.mp) #scrim #modal .m-h #tApply{position:absolute;right:10px;top:5px;min-height:44px!important;width:44px;height:44px;border-radius:50%;padding:0;background:#1e9ed4!important}
   #tApply svg{stroke:currentColor;fill:none;width:24px;height:24px;stroke-width:1.6}
   #modal #tEdit .t-summary{display:grid;background:none;padding:0;gap:5px}
   #tEdit .sale-avatar{justify-self:center;width:78px;height:78px;margin:10px 0 16px}
