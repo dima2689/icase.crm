@@ -479,7 +479,21 @@ async def check_restart(playwright, origin):
             assert not await page.evaluate("navigator.onLine")
             assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='pos'")
             # Offline startup must not overwrite the last online choice.
-            await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
+            # Establish the saved choice in another document before navigating.
+            # Chromium can replace the current renderer before its storage IPC completes.
+            observer = await context.new_page()
+            try:
+                await observer.goto(origin + "/styles.css", wait_until="domcontentloaded")
+                await observer.evaluate("""() => {
+                    window.received = new Promise(resolve => addEventListener('storage', e => {
+                        if (e.key === 'icase_ws_owner') resolve(e.newValue)
+                    }))
+                }""")
+                await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
+                assert await asyncio.wait_for(observer.evaluate("window.received"), 5) == "crm"
+                assert await observer.evaluate("localStorage.getItem('icase_ws_owner') === 'crm'")
+            finally:
+                await observer.close()
             await page.goto(crm,wait_until="domcontentloaded")
             await page.wait_for_function('App.restoredPos && App.posStartup === null')
             await lookup(page, 2)
