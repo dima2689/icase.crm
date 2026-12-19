@@ -61,11 +61,20 @@ def inspect(page):
         issues.push(...check(key));
         const controls=[...document.querySelectorAll('#view [data-act$="Tab"][data-id]')]
           .filter(el=>el.getClientRects().length).map(el=>[el.dataset.act,el.dataset.id]);
+        const section=document.querySelector('#settingsSection');
+        if(key==='settings' && section?.getClientRects().length){
+          for(const option of section.options)controls.push(['settingsTab',option.value]);
+        }
         for(const [act,id] of controls){
           const label=[key,act,id].join('/');
           if(tabs.has(label))continue;
           tabs.add(label);
-          await App.ACT[act](id);
+          const select=document.querySelector('#settingsSection');
+          if(act==='settingsTab' && select?.getClientRects().length){
+            select.value=id;
+            select.dispatchEvent(new Event('change',{bubbles:true}));
+            if(App.ui.setTab!==id)issues.push(label+' wrong section');
+          }else await App.ACT[act](id);
           issues.push(...check(label));
         }
       }
