@@ -192,6 +192,41 @@ def desktop(page, width):
     no_overflow(page)
 
 
+def service_price(page, role):
+    page.evaluate("""role=>{
+      App.me.role=role;
+      App.S.shifts.push({id:'shift',pointId:'point',status:'open',openedAt:new Date().toISOString()});
+      App.S.services[0].price=990;
+      App.render();
+    }""", role)
+    search_field(page).fill('наклей')
+    activate = page.tap if phone(page) else page.click
+    activate('#posPick [data-pick-service]')
+    if phone(page):
+        activate('#pos-step-cart')
+    if role == 'owner':
+        activate('[data-act=tEdit]')
+        price = page.locator('#tPrice')
+        expect(price).to_have_value('990')
+        activate('#tPrice')
+        price.select_text()
+        # Type through the page so a lost focus cannot be repaired by the locator.
+        for key, value, caret in [('1','1',1), ('2','12',2), ('0','120',3),
+                                  ('ArrowLeft','120',2), ('9','1290',3)]:
+            page.keyboard.press(key)
+            expect(price).to_be_focused()
+            expect(price).to_have_value(value)
+            assert price.evaluate('e=>[e.selectionStart,e.selectionEnd]') == [caret,caret]
+        activate('#tApply')
+        expect(page.locator('#tEdit')).to_have_count(0)
+    activate('#tPay')
+    expect(page.locator('#posPayment')).to_be_visible()
+    amount = 1290 if role == 'owner' else 990
+    expect(page.locator('#payOk')).to_have_attribute('data-total', str(amount * 100))
+    assert page.evaluate('App.pos.cart.map(i=>[i.name,i.qty,i.price])') == [['Наклейка стекла',1,amount]]
+    assert page.evaluate('App.S.services[0].price') == 990
+
+
 def service_search(page):
     page.evaluate('''()=>{
       App.S.shifts.push({id:'shift',pointId:'point',status:'open',openedAt:new Date().toISOString()});
@@ -867,6 +902,13 @@ def main():
                 service_search(page)
                 page.reload()
             if width in (390,1440) and not pilot:
+                for role in ('seller','owner'):
+                    sale = ctx.new_page()
+                    sale.set_default_timeout(4500)
+                    sale.on("pageerror", lambda error: errors.append(str(error)))
+                    sale.goto(ORIGIN + "/#pos")
+                    service_price(sale, role)
+                    sale.close()
                 refund_checkout(page)
                 page.reload()
             if pilot:
