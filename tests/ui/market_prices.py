@@ -115,6 +115,41 @@ def main():
                 } finally { cache.indexed=saved; }
             }""")
             assert advice == ["Hi Store",9485.25,1004.75,True], advice
+            supplier_checks = page.evaluate("""() => {
+                const cache=App.marketCatalog, saved=cache.indexed;
+                try {
+                    const name="iPhone 16 Pro 256GB Black SIM + eSIM",p={id:"p",sku:"phone",name,price:125000};
+                    const checkedAt=new Date(Date.now()-1000).toISOString();
+                    const item={model:"iPhone 16 Pro",memory:"256GB",color:"Black",variant:"sim+esim",offers:[{shop:"Hi Store",price:100000,inStock:true,eligible:true,checkedAt}]};
+                    cache.indexed=[{item,idx:0,...App.extractPriceSpec(p)}];
+                    const good={id:"ok",supplierId:"s",price:105000,updatedAt:checkedAt,stock:"3 шт.",name};
+                    const cases={
+                        stale:{updatedAt:new Date(Date.now()-172800000).toISOString()},
+                        future:{updatedAt:new Date(Date.now()+3600000).toISOString()},
+                        undated:{updatedAt:""},
+                        zero:{stock:"0"},
+                        sold:{stock:"Нет в наличии"},
+                        unknown:{stock:""},
+                        wrongModel:{name:name.replace("16","15")},
+                        memory:{name:name.replace("256","128")},
+                        color:{name:name.replace("Black","White")},
+                        sim:{name:name.replace("SIM + eSIM","Dual eSIM")},
+                        missingSim:{name:name.replace("SIM + eSIM","")},
+                        missingColor:{name:name.replace("Black","")},
+                        noPrice:{price:0}
+                    };
+                    
+                    return Object.entries(cases).map(([key,patch])=>{
+                        const bad={...good,id:"bad",productId:p.id,price:85000,...patch};
+                        const offers=[bad,good];
+                        const advice=App.matchMarketForProduct(p,{supplierOffers:offers}).advice;
+                        return [key,App.pricingOffersFor(p,offers).map(o=>o.id),
+                                advice.belowCostEqual,App.pricingOffersFor(p,[bad]).length];
+                    });
+                } finally { cache.indexed=saved; }
+            }""")
+            for key, ids, below_cost, invalid_count in supplier_checks:
+                assert (ids, below_cost, invalid_count) == (["ok"], True, 0), key
             ram = page.evaluate("""() => {
                 const cache=App.marketCatalog, saved=cache.indexed, checkedAt=new Date().toISOString();
                 try {
