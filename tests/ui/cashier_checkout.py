@@ -675,7 +675,7 @@ def refund_checkout(page):
         page.evaluate("""paid => {
           const payments=[{method:"debt",amount:1000-paid}];
           if(paid)payments.push({method:"card",amount:paid});
-          App.S.sales=[{id:"credit",num:"D1",pointId:"point",whId:"wh",total:1000,subtotal:1000,
+          App.S.sales=[{id:"credit",num:"D1",createdAt:new Date().toISOString(),pointId:"point",whId:"wh",total:1000,subtotal:1000,
             items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:500,disc:0}],payments}];
           App.ACT.returnDlg("credit");
         }""",paid)
@@ -688,7 +688,16 @@ def refund_checkout(page):
         page.locator("#rq0").fill("1")
         expect(page.locator("[data-act=returnOk]")).to_be_disabled()
         expect(page.locator("#returnProblem")).to_contain_text("целиком")
-        page.evaluate("App.closeModal()")
+        totals=page.evaluate("""paid => {
+          App.closeModal();
+          const previous=App.S.returns;
+          try{
+            App.S.returns=[{saleId:"credit",createdAt:new Date().toISOString(),method:"card",
+              amount:1000,debtOffset:1000-paid}];
+            return App.posToday("point");
+          }finally{App.S.returns=previous}
+        }""",paid)
+        assert totals["total"]==totals["non"]==totals["debt"]==0 and totals["ret"]==1000,totals
 
     page.evaluate("""() => {
       App.S.sales=[{id:"audit",num:"T1",pointId:"point",whId:"wh",total:200.50,subtotal:200.50,

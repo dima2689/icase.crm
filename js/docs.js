@@ -1531,9 +1531,10 @@ ACT.printDebt=id=>{const d=S.debts.find(x=>x.id===id);if(!d)return;const ops=S.f
   const left=App.debtLeft(d),inc=d.direction==="in";
   let bal=num(d.amount);const rows=[[D(d.createdAt),"Долг "+(d.note?"· "+d.note:""),rub2(d.amount),"",rub2(bal)]];
   ops.forEach(o=>{bal-=num(o.amount);rows.push([D(o.date),"Оплата "+o.num+(o.note?" · "+o.note:""),"",rub2(o.amount),rub2(bal)])});
+  if(d.status==="cancelled")rows.push([d.closedAt?D(d.closedAt):"—","Отмена долга",rub2(-bal),"",rub2(0)]);
   print("Акт сверки "+d.num,head("Акт сверки взаиморасчётов",d.num,App.dt(new Date().toISOString()))
     +meta([["Контрагент",d.counterparty],["Кто должен",inc?"контрагент — нам":"мы — контрагенту"],["Срок оплаты",d.dueDate?D(d.dueDate):"не указан"],["Статус",d.status==="closed"?"погашен":d.status==="cancelled"?"отменён":"не погашен"]])
-    +table([["Дата"],["Операция"],["Начислено","n"],["Оплачено","n"],["Остаток","n"]],rows,["","Итого",rub2(d.amount),rub2(num(d.amount)-left),rub2(left)])
+    +table([["Дата"],["Операция"],["Начислено","n"],["Оплачено","n"],["Остаток","n"]],rows,["","Итого",rub2(d.status==="cancelled"?App.debtPaid(d):d.amount),rub2(App.debtPaid(d)),rub2(left)])
     +`<p class="note">По состоянию на ${esc(App.dt(new Date().toISOString()))} задолженность ${inc?esc(d.counterparty)+" перед "+esc(App.settings().shopName||"нами"):esc(App.settings().shopName||"нашей")+" перед "+esc(d.counterparty)} составляет <b>${esc(rub2(left))}</b>.</p>`+words(left)
     +signs(["От "+(App.settings().shopName||"магазина")+": подпись / ФИО","От контрагента: подпись / ФИО"]))};
 
