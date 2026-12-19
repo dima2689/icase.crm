@@ -671,6 +671,25 @@ def parked_checkout(page, single_column):
 
 
 def refund_checkout(page):
+    for paid in (0,300):
+        page.evaluate("""paid => {
+          const payments=[{method:"debt",amount:1000-paid}];
+          if(paid)payments.push({method:"card",amount:paid});
+          App.S.sales=[{id:"credit",num:"D1",pointId:"point",whId:"wh",total:1000,subtotal:1000,
+            items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:500,disc:0}],payments}];
+          App.ACT.returnDlg("credit");
+        }""",paid)
+        expect(page.locator("#rAmount")).to_be_disabled()
+        expect(page.locator("#rAmount")).to_have_value(str(paid))
+        expect(page.locator("#rMethod")).to_be_disabled()
+        if paid:
+            expect(page.locator("#rMethod")).to_have_value("card")
+        expect(page.locator("[data-act=returnOk]")).to_be_enabled()
+        page.locator("#rq0").fill("1")
+        expect(page.locator("[data-act=returnOk]")).to_be_disabled()
+        expect(page.locator("#returnProblem")).to_contain_text("целиком")
+        page.evaluate("App.closeModal()")
+
     page.evaluate("""() => {
       App.S.sales=[{id:"audit",num:"T1",pointId:"point",whId:"wh",total:200.50,subtotal:200.50,
         items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:100.25,disc:0}],

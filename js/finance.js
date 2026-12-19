@@ -35,7 +35,7 @@ App.finBalance=a=>{
   return b/100;
 };
 App.debtPaid=d=>S.finops.filter(o=>live(o)&&o.debtId===d.id).reduce((s,o)=>s+App.kopeks(o.amount),0)/100;
-App.debtLeft=d=>Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
+App.debtLeft=d=>d.status==="cancelled"?0:Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
 const overdue=d=>d.status==="open"&&d.dueDate&&d.dueDate<today();
 const openDebts=dir=>S.debts.filter(d=>d.direction===dir&&d.status==="open");
 const sumLeft=list=>list.reduce((s,d)=>s+App.kopeks(App.debtLeft(d)),0)/100;

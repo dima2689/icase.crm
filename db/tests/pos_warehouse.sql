@@ -234,9 +234,17 @@ begin
     assert not exists(select from returns where sale_id=receipt);
     assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
     assert (select amount from debts where sale_id=receipt and status='open')=1000-paid;
+    if paid>0 then
+      begin
+        perform pos_return_once(req,sh,receipt,lines,paid,'cash','QA',wh,false,null);
+        raise exception 'Wrong refund tender accepted';
+      exception when check_violation then
+        if sqlerrm not like 'Проверьте выплату по чеку с долгом%' then raise; end if;
+      end;
+    end if;
     refund:=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
     assert refund=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
-    assert (select count(*)=1 and sum(amount)=1000 from returns where sale_id=receipt);
+    assert (select count(*)=1 and sum(amount)=1000 and sum(debt_offset)=1000-paid from returns where sale_id=receipt);
     assert (select count(*)=1 and bool_and(status='cancelled') from debts where sale_id=receipt);
     assert (select count(*)=case when paid=0 then 0 else 1 end and coalesce(sum(amount),0)=-paid
             from cash_ops where ref=(select num from returns where id=refund));

@@ -1465,7 +1465,7 @@ const words=v=>App.rubWords?`<div class="words">Сумма прописью: ${e
 ACT.printReturn=id=>{
   const r=App.byId("returns",id);if(!r)return;
   const s=App.byId("sales",r.saleId)||{},c=App.cust(r.customerId)||{};
-  const ctx=shopContext(s.pointId);
+  const ctx=shopContext(s.pointId),payout=App.moneyDiff(r.amount,r.debtOffset||0);
   const renderFn=(v,cp)=>renderStructuredDoc({
     ctx,
     title:"Акт о возврате товара покупателем",
@@ -1474,9 +1474,9 @@ ACT.printReturn=id=>{
     cards:[
       {label:"Магазин",title:ctx.legal,sub:ctx.address},
       {label:"Покупатель",title:c.name||"—",sub:c.phone||""},
-      {label:"Основание возврата",title:s.num?`Чек № ${s.num} от ${D(s.createdAt)}`:"—",sub:`Способ возврата: ${App.payLabel(r.method)}`}
+      {label:"Основание возврата",title:s.num?`Чек № ${s.num} от ${D(s.createdAt)}`:"—",sub:!payout?"Без выплаты":`Способ возврата: ${App.payLabel(r.method)}`}
     ],
-    kvRows:[["Причина возврата",r.reason||"—"],["Наличие дефекта / брака",r.defect?"Да":"Нет"],...(r.note?[["Комментарий",r.note,true]]:[])],
+    kvRows:[...(r.debtOffset?[["Списан долг по чеку",rub2(r.debtOffset)]]:[]),["Причина возврата",r.reason||"—"],["Наличие дефекта / брака",r.defect?"Да":"Нет"],...(r.note?[["Комментарий",r.note,true]]:[])],
     sections:[{
       cols:[["№","c"],["Возвращаемый товар"],["Кол-во","n"],["Цена","n"]],
       rows:(r.items||[]).map((i,k)=>{
@@ -1484,11 +1484,11 @@ ACT.printReturn=id=>{
         const codes=App.documentCodes(original||i);
         return [k+1,{html:esc(i.name)+(codes?"<small>"+esc(codes)+"</small>":"")},qn(i.qty),rub2(i.price)];
       }),
-      foot:["","Возвращено покупателю","",rub2(r.amount)]
+      foot:["","Возвращено покупателю","",rub2(payout)]
     }],
-    wordsSum:r.amount,
-    ackText:`Покупатель передал товар, а Продавец возвратил денежные средства в сумме ${rub2(r.amount)}. Стороны взаимных претензий не имеют.`,
-    signatures:[["Покупатель (деньги получил)",c.name||""],["Принял возврат",who(r.by)]]
+    wordsSum:payout,
+    ackText:!payout?"Покупатель передал товар без денежной выплаты.":`Покупатель передал товар, а Продавец возвратил денежные средства в сумме ${rub2(payout)}. Стороны взаимных претензий не имеют.`,
+    signatures:[[payout?"Покупатель (деньги получил)":"Покупатель",c.name||""],["Принял возврат",who(r.by)]]
   },{template:v,copies:cp,scale:100});
   const defT=App.docCfg().template||"brand";
   App.printHtml(renderFn(defT,1),{renderFn,initVariant:defT,initCopies:1});
