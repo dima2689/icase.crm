@@ -670,6 +670,57 @@ def parked_checkout(page, single_column):
     no_overflow(page)
 
 
+def debt_documents(page):
+    # No external connection or print device. Capture the real document templates.
+    page.evaluate("window.supabase={createClient:()=>({})}")
+    for script in ("brand", "db", "print", "finance", "docs"):
+        page.add_script_tag(path=str(ROOT / "js" / (script+".js")))
+    for paid in (0,300):
+        result=page.evaluate(r"""paid => {
+          const {S,mapRow:m,ACT}=App,now=new Date().toISOString(),offset=1000-paid;
+          const item={id:1,product_id:"cable",name:"Кабель",qty:1,price:1000,cost:100};
+          const tenders=[{method:"debt",amount:offset}];
+          if(paid)tenders.push({method:"card",amount:paid});
+          S.sales=[m.sales({id:"credit",num:"D1",point_id:"point",warehouse_id:"wh",total:1000,subtotal:1000,
+            status:"returned",sale_items:[item],sale_payments:tenders,created_at:now})];
+          S.returns=[m.returns({id:"refund",num:"В-1",sale_id:"credit",amount:"1000.00",debt_offset:String(offset),
+            method:"card",reason:"QA",created_at:now,return_items:[{sale_item_id:1,qty:1,sale_items:item}]})];
+          S.debts=[m.debts({id:"d",num:"Д-1",amount:offset,status:"cancelled",direction:"in",created_at:now,closed_at:now})];
+          S.shifts=[{id:"sh",num:"C1",pointId:"point",openedAt:now,status:"open",openCash:100}];
+          S.finops=[];
+          S.cashops=paid?["sale","refund"].map((type,i)=>m.cashops({id:i+1,type,ref:i?"В-1":"D1",
+            amount:i?-paid:paid,method:"card",shift_id:"sh",point_id:"point",created_at:now})):[];
+          const flow=App.finFlow(0,Infinity,"point"),shift=App.shiftTotals(S.shifts[0]);
+          const stats=App.periodStats(0,Infinity,"point"),d=S.debts[0],today=App.posToday("point");
+          ACT.openSale("credit");
+          const history=document.querySelector("#modal .hist").textContent.replace(/\s/g,"");
+          App.closeModal();
+          let html,opts;
+          App.printHtml=(body,options)=>{html=body;opts=options};
+          const text=source=>new DOMParser().parseFromString(source,"text/html").body.textContent.replace(/\s/g,"");
+          ACT.printReturn("refund");
+          const acts=[html,...["brand","classic","minimal"].map(t=>opts.renderFn(t,1))].map(text);
+          ACT.printDebt("d");
+          const debt=text(html);
+          ACT.printShift("sh");
+          const report=text(html);
+          return {acts,debt,report,history,values:[flow.received/100,flow.paid/100,flow.net,shift.sales,shift.refunds,
+            shift.expectedCash,App.finBalance({noncash:true,opening:0}),App.debtLeft(d),App.debtPaid(d),stats.retSum,
+            stats.rev,stats.profit,today.total,today.debt,...S.returns[0].payments.map(p=>p.amount)]};
+        }""",paid)
+        offset=1000-paid
+        assert result["values"]==[paid,paid,0,paid,paid,100,0,0,0,1000,0,0,0,0,offset,paid],result
+        assert f"Списандолг{offset}" in result["history"],result
+        assert ("Карта300" if paid else "безвыплаты") in result["history"],result
+        for act in result["acts"]:
+            assert f"Списандолгпочеку{offset},00" in act and f"Возвращенопокупателю{paid},00" in act,act
+            assert ("Тристарублей" if paid else "Нольрублей") in act,act
+            assert ("деньгиполучил" in act)==bool(paid),act
+        assert "Отменадолга" in result["debt"] and "Итого0,00₽0,00₽0,00₽" in result["debt"],result
+        assert ("Возвраты-300,00" if paid else "Возвраты-0,00") in result["report"],result
+        print("PASS debt documents",page.viewport_size["width"],paid,offset,flush=True)
+
+
 def refund_checkout(page):
     for paid in (0,300):
         page.evaluate("""paid => {
@@ -896,6 +947,8 @@ def main():
                 page.reload()
             if width in (390,1440) and not pilot:
                 refund_checkout(page)
+                page.reload()
+                debt_documents(page)
                 page.reload()
             if pilot:
                 pilot_mobile(page)

@@ -255,6 +255,61 @@ begin
 end $$;
 rollback to debt_refunds;
 
+-- Exercise the legacy RPC payload and cases that require manual reconciliation.
+savepoint debt_refusal;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; account uuid; receipt uuid; obligation uuid; req uuid; lines jsonb;
+  scenario text; payments jsonb; before_debt jsonb; before_sale jsonb; counters bigint[];
+begin
+  insert into fin_accounts(name,kind) values ('QA only','bank') returning id into account;
+  foreach scenario in array array['legacy','partial','repayment','settled','split'] loop
+    reset role;
+    insert into products(name,price,cost) values ('QA refusal '||scenario,500,100) returning id into sku;
+    insert into stock(product_id,warehouse_id,qty) values (sku,wh,2);
+    set local role authenticated;
+    payments:=case when scenario='split'
+      then '[{"method":"card","amount":200},{"method":"cash","amount":100},{"method":"debt","amount":700}]'::jsonb
+      else '[{"method":"card","amount":300},{"method":"debt","amount":700}]'::jsonb end;
+    receipt:=create_pos_sale_once(gen_random_uuid(),pt,sh,jsonb_build_object('p_wh',wh,
+      'p_customer','b1070000-0000-4000-8000-000000000030',
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',2,'price',500,'discount',0)),
+      'p_payments',payments));
+    select id into strict obligation from debts where sale_id=receipt;
+    if scenario in ('repayment','settled') then
+      perform fin_op_create(jsonb_build_object('account_id',account,'kind','in','debt_id',obligation,
+        'amount',case when scenario='settled' then 700 else 100 end));
+    end if;
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),
+      'qty',case when scenario='partial' then 1 else 2 end));
+    req:=gen_random_uuid();
+    select to_jsonb(d) into before_debt from debts d where id=obligation;
+    select to_jsonb(s) into before_sale from sales s where id=receipt;
+    counters:=array[(select count(*) from cash_ops),(select count(*) from fin_ops),(select count(*) from stock_movements)];
+    begin
+      perform pos_return_once(req,sh,receipt,lines,case when scenario='legacy' then 1000 else 300 end,'card','QA',wh,false,null);
+      raise exception 'Unsafe debt refund accepted for %',scenario;
+    exception when check_violation then
+      if sqlerrm not like 'Проверьте выплату по чеку с долгом%' or
+         (scenario='legacy' and sqlerrm not like '%К выплате 300%') or
+         (scenario<>'legacy' and sqlerrm not like '%управляющему%') then raise; end if;
+    end;
+    assert before_debt=(select to_jsonb(d) from debts d where id=obligation);
+    assert before_sale=(select to_jsonb(s) from sales s where id=receipt);
+    assert counters=array[(select count(*) from cash_ops),(select count(*) from fin_ops),(select count(*) from stock_movements)];
+    assert not exists(select from returns where sale_id=receipt);
+    assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+    assert pos_register_result(req) is null;
+    raise notice 'PASS debt refusal % unchanged',scenario;
+  end loop;
+end $$;
+rollback to debt_refusal;
+
+
 
 -- Return amounts must match the discounted entitlement down to one kopek.
 do $$
