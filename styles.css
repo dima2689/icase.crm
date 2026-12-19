@@ -6818,3 +6818,26 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
 #quickProduct [role=alert]{color:#b42318}
 #quickProduct [role=alert]:empty{display:none}
 #siSelection .row-f b{overflow-wrap:anywhere;min-width:0}
+
+/* Document templates */
+.doc-builder{font-variant-numeric:tabular-nums}
+.doc-builder .doc-label,.doc-group summary{display:block;font-weight:600;margin-bottom:8px}
+.doc-group summary{display:list-item;cursor:pointer;padding:8px 0}
+.doc-builder .doc-links,.doc-save{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.doc-links{margin:8px 0;font-size:13px}
+.doc-note{font-size:13px;line-height:1.45;color:#475569;margin:0 0 12px}
+#doc-macro,#doc-kind{width:100%;max-width:100%}
+#doc-macro{margin:0 0 12px}
+#doc-editor,#doc-preview{scroll-margin-top:100px;min-width:0}
+#doc-editor .doc-save{position:sticky;bottom:0;background:white;z-index:2;border-top:1px solid var(--line);padding:10px 0}
+#doc-editor textarea{scroll-margin-bottom:105px}
+#doc-state{color:#92400e;margin-right:auto}
+#doc-state:empty{display:none}
+#doc-preview .card-h{flex-wrap:wrap;gap:8px}
+#doc-preview .seg{max-width:100%}
+@media(min-width:1001px){#view .doc-jump{display:none}}
+@media(max-width:500px){
+  #doc-state:not(:empty){width:100%}
+  #doc-editor .doc-save .btn{flex:auto}
+  #doc-editor .tpl-desc{display:none}
+}

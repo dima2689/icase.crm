@@ -347,14 +347,24 @@ function curDocType(){
   if(!App.ui.docFormType||!forms[App.ui.docFormType])App.ui.docFormType="receipt";
   return App.ui.docFormType;
 }
+const drafts=new Map();
 function docDraft(){
-  const t=curDocType();
-  if(!App.ui.docEdit||App.ui.docEditType!==t){
-    App.ui.docEdit=App.formCfg?App.formCfg(t):App.docCfg();
-    App.ui.docEditType=t;
+  const type=curDocType();
+  if(!App.ui.docEdit||App.ui.docEditType!==type||App.ui.docOwner!==App.me.id){
+    App.ui.docOwner=App.me.id;
+    const draft=drafts.get(type);
+    App.ui.docEdit=draft?.owner===App.me.id?draft.data:App.formCfg(type);
+    App.ui.docEditType=type;
   }
   return App.ui.docEdit;
 }
+function changed(){
+  const type=curDocType();
+  drafts.set(type,{owner:App.me.id,data:docDraft()});
+  const status=$("#doc-state");
+  if(status)status.textContent="Не сохранено";
+}
+ACT.docJump=id=>document.getElementById(id)?.scrollIntoView({block:"start"});
 function doctpl(){
   const forms=App.DOC_FORMS||{};
   const type=curDocType();
@@ -365,49 +375,38 @@ function doctpl(){
   const vNames=App.DOC_VARIANT_NAMES||{brand:["Фирменный",""],classic:["Классический",""],minimal:["Минимал",""]};
   const macros=App.DOC_MACROS_FOR?App.DOC_MACROS_FOR(type):[];
 
-  const typeCards=Object.values(forms).map(f=>{
-    const fc=f.id===type?d:(App.formCfg?App.formCfg(f.id):{template:"brand",copies:1});
-    const vLbl=(vNames[fc.template]||vNames.brand)[0];
-    const cp=Number(fc.copies)===2?" · 2 экз.":"";
-    return `<button type="button" class="doc-type-btn ${f.id===type?"on":""}" data-act="docFormPick" data-id="${esc(f.id)}">
-      <b>${esc(f.short||f.name)}</b>
-      <small>${esc(vLbl)}${cp}</small>
-    </button>`;
-  }).join("");
-
+  const groups=new Map();
+  for(const form of Object.values(forms)){
+    if(!groups.has(form.group))groups.set(form.group,[]);
+    groups.get(form.group).push(form);
+  }
+  const options=Array.from(groups,([group,rows])=>`<optgroup label="${esc(group)}">${rows.map(f=>`<option value="${f.id}" ${type===f.id?"selected":""}>${esc(f.name)}${drafts.get(f.id)?.owner===App.me.id?" •":""}</option>`).join("")}</optgroup>`).join("");
+  const tape=meta.allow80&&App.ui.docPrev==="80";
   const renderField=([k,label,kind,ph])=>{
     const val=d[k]==null?"":d[k];
     if(kind==="area"){
       return App.fld("dc_"+k,label,`<textarea id="dc_${k}" rows="3" data-dcfg="${esc(k)}" placeholder="${esc(ph||"")}" ${canSave?"":"readonly"}>${esc(val)}</textarea>`,"full");
     }
     if(kind==="number"){
-      return App.fld("dc_"+k,label,`<input id="dc_${k}" type="number" min="0" max="365" value="${esc(val)}" data-dcfg="${esc(k)}" ${canSave?"":"readonly"}>`,"full");
+      return App.fld("dc_"+k,label,`<input id="dc_${k}" type="number" required min="1" max="365" value="${esc(val)}" data-dcfg="${esc(k)}" ${canSave?"":"readonly"}>`,"full");
     }
     return App.fld("dc_"+k,label,`<textarea id="dc_${k}" rows="2" class="ta-compact" data-dcfg="${esc(k)}" placeholder="${esc(ph||"")}" ${canSave?"":"readonly"}>${esc(val)}</textarea>`,"full");
   };
 
   const ck=([k,l])=>`<label class="chk"><input type="checkbox" data-dcfg="${esc(k)}" ${d[k]?"checked":""} ${canSave?"":"disabled"}><span>${esc(l)}</span></label>`;
 
-  return `<section class="card doc-picker-card">
-    <div class="card-h">
-      <div><h2>Выберите документ для настройки</h2><small class="muted">8 документов · у каждого 3 вида оформления (Фирменный, Классический, Минимал), гибкие тексты и печать 1 или 2 экз. на A4</small></div>
-      <div class="row-f wrap">
-        ${meta.sectionHref?`<a class="btn sm" href="${esc(meta.sectionHref)}">Перейти в раздел →</a>`:""}
-        <button type="button" class="btn sm" data-act="printBlankForm" data-id="${esc(type)}">Пустой бланк</button>
-      </div>
-    </div>
-    <div class="doc-type-grid" role="tablist" aria-label="Типы документов">${typeCards}</div>
-  </section>
-
-  <div class="pgrid pset">
-    <section class="card">
-      <div class="card-h">
-        <h2>${esc(meta.name)}</h2>
-        <span class="pill">${esc(meta.group||"Документ")}</span>
-      </div>
-
+  return `<div class="pgrid pset doc-builder">
+    <section class="card" id="doc-editor">
       <div class="tsec">
-        <h3 class="sub">1. Вид и вариант оформления (3 стиля)</h3>
+        <label for="doc-kind" class="doc-label">Документ</label>
+        <select id="doc-kind">${options}</select>
+        <div class="doc-links">
+          ${meta.sectionHref?`<a href="${esc(meta.sectionHref)}">Перейти в раздел →</a>`:""}
+          <button type="button" class="btn sm doc-jump" data-act="docJump" data-id="doc-preview">Предпросмотр ↓</button>
+        </div>
+      </div>
+      <div class="tsec" ${tape?"hidden":""}>
+        <h3 class="sub">Оформление A4</h3>
         <div class="tplpick doc-var-pick">
           ${App.DOC_TEMPLATES.map(([k,l])=>`<button type="button" class="tplbtn ${d.template===k?"on":""}" data-act="docTpl" data-id="${k}">
             <span class="tpl-${k}"></span>
@@ -425,43 +424,47 @@ function doctpl(){
           </div>
           ${App.fld("dc_scale",'Масштаб текста: <b id="dcScaleV">'+(num(d.scale)||100)+"%</b>",`<input id="dc_scale" type="range" min="85" max="115" step="5" value="${num(d.scale)||100}" data-dcfg="scale" ${canSave?"":"disabled"}>`)}
         </div>
+        ${Number(d.copies)===2?'<p class="szhint">Если текст не помещается на листе, печать продолжится на следующем.</p>':""}
       </div>
 
+      <details class="tsec doc-group">
+        <summary>Поля документа</summary>
+        <div class="chips doc-toggles">${(meta.toggles||[]).map(ck).join("")}</div>
+        <p class="szhint">Реквизиты берутся из настроек магазина и точки.</p>
+      </details>
       <div class="tsec">
-        <h3 class="sub">2. Заголовок, условия, пункты и подписи</h3>
-        ${macros.length&&canSave?`<div class="macro-bar"><span class="muted">Вставить переменную в текст:</span><div class="macro-chips">${macros.map(([m,lbl])=>`<button type="button" class="chip sm" data-act="docMacro" data-id="${esc(m)}" title="${esc(lbl)}"><code>${esc(m)}</code> ${esc(lbl)}</button>`).join("")}</div></div>`:""}
+        <h3 class="sub">Текст и подписи</h3>
+        <p class="doc-note">IMEI, второй IMEI и S/N подставляются из документа и связанного экземпляра, если они указаны.</p>
+        ${macros.length&&canSave?`<select id="doc-macro" aria-label="Вставить данные в текст"><option value="">Вставить данные в текст…</option>${macros.map(([m,lbl])=>`<option value="${esc(m)}">${esc(lbl)} · ${esc(m)}</option>`).join("")}</select>`:""}
         <div class="form">${(meta.fields||[]).map(renderField).join("")}</div>
       </div>
-
-      <div class="tsec">
-        <h3 class="sub">3. Блоки и поля документа</h3>
-        <div class="chips doc-toggles">${(meta.toggles||[]).map(ck).join("")}</div>
-        <p class="szhint">Реквизиты ИП/ООО, ИНН, адрес и ссылки для QR-кодов подставляются из «Настройки → Магазин» и карточки точки. При печати любого документа вариант («Фирменный», «Классический», «Минимал») также можно переключить прямо в окне предпросмотра.</p>
-      </div>
-
-      <div class="acts">
-        <button type="button" class="btn" data-act="docPrintSample">Печать образца</button>
-        <button type="button" class="btn" data-act="printBlankForm" data-id="${esc(type)}">Пустой бланк</button>
-        ${canSave?`<button type="button" class="btn" data-act="docReset">Сбросить шаблон</button><button type="button" class="btn pri" data-act="docTemplateSave">Сохранить шаблон</button>`:`<span class="muted">Сохранение шаблона доступно управляющему и владельцу</span>`}
-      </div>
+      ${canSave?`<div class="doc-save">
+        <small id="doc-state" role="status">${drafts.get(type)?.owner===App.me.id?"Не сохранено":""}</small>
+        <button type="button" class="btn" data-act="docReset">Сбросить</button>
+        <button type="button" class="btn pri" data-act="docTemplateSave">Сохранить шаблон</button>
+      </div>`:`<p class="muted">Только просмотр. Для сохранения нужны права на настройки.</p>`}
     </section>
 
-    <section class="card">
+    <section class="card" id="doc-preview">
       <div class="card-h">
-        <h2>Живой предпросмотр</h2>
+        <h2>Предпросмотр</h2>
         <div class="row-f wrap">
           <div class="seg" role="group" aria-label="Данные предпросмотра">
-            <button type="button" class="${!App.ui.docPrevBlank?"on":""}" data-act="docPrevMode" data-id="sample">С данными</button>
+            <button type="button" class="${!App.ui.docPrevBlank?"on":""}" data-act="docPrevMode" data-id="sample">Образец</button>
             <button type="button" class="${App.ui.docPrevBlank?"on":""}" data-act="docPrevMode" data-id="blank">Бланк</button>
           </div>
           ${meta.allow80?`<div class="seg" role="group" aria-label="Формат бумаги"><button type="button" class="${App.ui.docPrev==="a4"?"on":""}" data-act="docPrev" data-id="a4">A4</button><button type="button" class="${App.ui.docPrev==="80"?"on":""}" data-act="docPrev" data-id="80">80 мм</button></div>`:""}
         </div>
       </div>
       <div class="tsec">
+        <div class="doc-links">
+          <button type="button" class="btn sm doc-jump" data-act="docJump" data-id="doc-editor">↑ К настройкам</button>
+          <button type="button" class="btn sm" data-act="docPrintSample">${App.ui.docPrevBlank?"Печать бланка":"Печать образца"}</button>
+        </div>
         <div class="prevbox doc ${meta.allow80&&App.ui.docPrev==="80"?"tape":""}">
           <iframe id="docPrev" title="Предпросмотр шаблона документа"></iframe>
         </div>
-        <p class="szhint">${App.ui.docPrevBlank?"Показан пустой бланк для ручного заполнения":"Показан образец документа на реальных или демонстрационных данных CRM"} · стиль «${esc((vNames[d.template]||vNames.brand)[0])}»${Number(d.copies)===2&&!(meta.allow80&&App.ui.docPrev==="80")?" · 2 экз. на листе A4":""}.</p>
+        <p class="szhint">${App.ui.docPrevBlank?"Бланк для заполнения":"Пример с тестовыми данными и реквизитами магазина"} · ${tape?"Лента 80 мм":esc(vNames[d.template]?.[0]||"Фирменный")+" · "+d.copies+" экз."}</p>
       </div>
     </section>
   </div>`;
@@ -476,8 +479,8 @@ ACT.docFormPick=type=>{
   if(!App.DOC_FORMS[type].allow80)App.ui.docPrev="a4";
   App.render();
 };
-ACT.docTpl=k=>{docDraft().template=k;App.render()};
-ACT.docCopies=n=>{docDraft().copies=Number(n)===2?2:1;App.render()};
+ACT.docTpl=k=>{docDraft().template=k;changed();App.render()};
+ACT.docCopies=n=>{docDraft().copies=Number(n)===2?2:1;changed();App.render()};
 ACT.docPrev=k=>{App.ui.docPrev=k;App.render()};
 ACT.docPrevMode=m=>{App.ui.docPrevBlank=(m==="blank");App.render()};
 ACT.docPrintSample=()=>{
@@ -487,7 +490,7 @@ ACT.docPrintSample=()=>{
   const initVar=(allow80&&App.ui.docPrev==="80")?"80":(d.template||"brand");
   const initCp=Number(d.copies)===2?2:1;
   const renderFn=(v,cp)=>v==="80"?App.receipt80(ent,d):App.renderDocForm(type,ent,Object.assign({},d,{template:v,copies:cp}));
-  App.printHtml(renderFn(initVar,initCp),{docType:type,renderFn,initVariant:initVar,initCopies:initCp,allow80,printLabel:"Печать образца"});
+  App.printHtml(renderFn(initVar,initCp),{docType:type,renderFn,initVariant:initVar,initCopies:initCp,allow80,printLabel:App.ui.docPrevBlank?"Печать бланка":"Печать образца"});
 };
 ACT.docMacro=macro=>{
   const type=curDocType(),meta=(App.DOC_FORMS||{})[type];if(!meta)return;
@@ -500,7 +503,7 @@ ACT.docMacro=macro=>{
     const s=el.selectionStart!=null?el.selectionStart:el.value.length;
     const e=el.selectionEnd!=null?el.selectionEnd:el.value.length;
     el.value=el.value.slice(0,s)+macro+el.value.slice(e);
-    d[key]=el.value;
+    d[key]=el.value;changed();
     el.focus();
     const pos=s+macro.length;
     try{el.setSelectionRange(pos,pos)}catch(err){}
@@ -508,17 +511,24 @@ ACT.docMacro=macro=>{
   }
 };
 ACT.docReset=()=>{
+  if(!confirm("Вернуть стандартное оформление и текст этого документа? Чтобы применить сброс, сохраните шаблон."))return;
   const type=curDocType(),meta=(App.DOC_FORMS||{})[type];
   App.ui.docEdit=meta?meta.defaults():Object.assign({},App.DOC_DEFAULT,{ackText:App.DEFAULTS.receiptAck,thanks:App.DEFAULTS.receiptFooter});
-  App.ui.docEditType=type;
+  App.ui.docEditType=type;changed();
   App.render();
   App.toast("Подставлены стандартные настройки — нажмите «Сохранить шаблон», чтобы закрепить");
 };
 ACT.docTemplateSave=(_,btn)=>run(btn,async()=>{
   if(!App.can("settings"))return App.toast("Сохранять шаблоны может управляющий или владелец");
   const type=curDocType(),meta=(App.DOC_FORMS||{})[type];
-  await App.saveDocFormCfg(type,docDraft());
-  App.ui.docEdit=null;App.ui.docEditType=null;
+  const invalid=document.querySelector("#doc-editor input:invalid");
+  if(invalid){invalid.reportValidity();return}
+  const draft={...docDraft()};
+  await App.saveDocFormCfg(type,draft);
+  if(JSON.stringify(drafts.get(type)?.data||draft)===JSON.stringify(draft)){
+    drafts.delete(type);
+    if(App.ui.docEditType===type){App.ui.docEdit=null;App.ui.docEditType=null}
+  }
   App.render();
   App.toast(`Шаблон «${meta?meta.name:"Документ"}» сохранён`);
 });
@@ -546,9 +556,11 @@ document.addEventListener("input",e=>{const t=e.target;
     App.render();return}
   if(t.dataset.tbn){const b=selB();if(!b)return;const v=num(t.value);if(!(v>0)&&t.dataset.tbn!=="x"&&t.dataset.tbn!=="y")return;b[t.dataset.tbn]=v;if(t.dataset.tbn!=="fs")b.m=1;clampB(b,tagDraft());drawCanvas();return}
   if(t.dataset.tbcolor){const a=t.dataset.tbcolor;if(a==="tagBg")tagDraft().bg=t.value;else{const b=selB();if(!b)return;b[a==="tbC"?"c":"bg"]=t.value}drawCanvas();return}
-  if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"||t.type==="number"?num(t.value):t.value);if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
+  if(t.dataset.dcfg){const d=docDraft(),k=t.dataset.dcfg;d[k]=t.type==="checkbox"?t.checked:(k==="scale"||t.type==="number"?num(t.value):t.value);changed();if(k==="scale"){const v=$("#dcScaleV");if(v)v.textContent=d.scale+"%"}previewSoon()}
 });
-document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
+document.addEventListener("change",e=>{const t=e.target;if(t.id==="doc-kind")return ACT.docFormPick(t.value);
+  if(t.id==="doc-macro"&&t.value){ACT.docMacro(t.value);t.value="";return}
+  if(t.dataset&&t.dataset.tbcolor){if(t.dataset.tbcolor==="tagBg")App.render();else drawEd();return}
   if(t.dataset&&t.dataset.tagcopy!=null){App.validateField(t,"req int");return}
   if(t.dataset&&t.dataset.tbn){const b=selB();if(b)t.value=b[t.dataset.tbn];drawCanvas();return}
   if(t.type==="checkbox"&&(t.dataset.tcfg||t.dataset.tfield||t.dataset.dcfg))t.dispatchEvent(new Event("input",{bubbles:true}));

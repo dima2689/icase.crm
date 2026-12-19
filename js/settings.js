@@ -308,15 +308,13 @@ ACT.whConfirmDelete=(id,btn)=>run(btn,async()=>{
 /* ---------- шаблоны документов (реестр всех 8 форм в 3 вариантах) ---------- */
 function docsTplTab(){
   const forms=Object.values(App.DOC_FORMS||{});
-  const ed=App.can("settings");
   const vNames=App.DOC_VARIANT_NAMES||{brand:["Фирменный",""],classic:["Классический",""],minimal:["Минимал",""]};
   return `<section class="card">
     <div class="card-h">
       <div>
         <h2>Шаблоны печатных документов</h2>
-        <small class="muted">Все 8 документов доступны в 3 вариантах оформления («Фирменный», «Классический», «Минимал») с гибкой настройкой текстов, условий, подписей и количества экземпляров на листе</small>
+        <small class="muted">Выберите документ, чтобы изменить оформление, поля и подписи или распечатать бланк.</small>
       </div>
-      <button type="button" class="btn pri sm" data-act="openDocTpl" data-id="receipt">Открыть конструктор →</button>
     </div>
     <div class="doc-settings-grid">
       ${forms.map(f=>{
@@ -329,11 +327,7 @@ function docsTplTab(){
             <span class="pill">${esc((vNames[curV]||vNames.brand)[0])}${curCp===2?" · 2 экз.":" · 1 экз."}</span>
           </div>
           <h3>${esc(f.name)}</h3>
-          <p class="muted">${esc(cfg.title||f.name)}</p>
-          <div class="doc-tpl-vars" role="group" aria-label="Стиль по умолчанию: ${esc(f.name)}">
-            ${(App.DOC_TEMPLATES||[]).map(([vk,vl])=>`<button type="button" class="chip sm ${curV===vk?"on":""}" ${ed?`data-act="setDocQuickVar" data-id="${esc(f.id)}|${vk}"`:"disabled"}>${esc(vl)}</button>`).join("")}
-            <button type="button" class="chip sm ${curCp===2?"on":""}" ${ed?`data-act="setDocQuickCp" data-id="${esc(f.id)}|${curCp===2?1:2}"`:"disabled"} title="Переключить 1 или 2 экземпляра на листе A4">${curCp===2?"2 экз. ✂":"1 экз."}</button>
-          </div>
+          ${cfg.title&&cfg.title!==f.name?`<p class="muted">${esc(cfg.title)}</p>`:""}
           <div class="doc-tpl-acts">
             <button type="button" class="btn sm pri" data-act="openDocTpl" data-id="${esc(f.id)}">Настроить шаблон</button>
             <button type="button" class="btn sm" data-act="printBlankForm" data-id="${esc(f.id)}">Пустой бланк</button>
@@ -343,28 +337,6 @@ function docsTplTab(){
     </div>
   </section>`;
 }
-ACT.setDocQuickVar=(arg,btn)=>run(btn,async()=>{
-  if(!App.can("settings")||!App.saveDocFormCfg)return;
-  const [type,variant]=String(arg||"").split("|");
-  if(!App.DOC_FORMS||!App.DOC_FORMS[type])return;
-  const cfg=Object.assign({},App.formCfg(type),{template:variant});
-  await App.saveDocFormCfg(type,cfg);
-  if(App.ui.docEditType===type)App.ui.docEdit=null;
-  App.render();
-  App.toast(`${App.DOC_FORMS[type].short||App.DOC_FORMS[type].name}: стиль «${(App.DOC_VARIANT_NAMES[variant]||[variant])[0]}»`);
-});
-ACT.setDocQuickCp=(arg,btn)=>run(btn,async()=>{
-  if(!App.can("settings")||!App.saveDocFormCfg)return;
-  const [type,cp]=String(arg||"").split("|");
-  if(!App.DOC_FORMS||!App.DOC_FORMS[type])return;
-  const copies=Number(cp)===2?2:1;
-  const cfg=Object.assign({},App.formCfg(type),{copies});
-  await App.saveDocFormCfg(type,cfg);
-  if(App.ui.docEditType===type)App.ui.docEdit=null;
-  App.render();
-  App.toast(`${App.DOC_FORMS[type].short||App.DOC_FORMS[type].name}: ${copies} экз. на листе A4`);
-});
-
 /* ---------- категории ---------- */
 function categories(){
   const cnt=id=>S.products.filter(p=>!p.archived&&App.inCat(p,id)).length;

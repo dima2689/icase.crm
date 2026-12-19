@@ -630,7 +630,7 @@ function renderStructuredDoc(spec,cfg){
     ${validQrs.length?`<div class="qrs">${validQrs.map(([u,l])=>`<div class="qr">${App.qrSvg(u)}${esc(l)}</div>`).join("")}</div>`:""}
   </div>`:"";
 
-  const single=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title+(docNum?" "+docNum:""))}</title><style>${css}</style></head><body><div class="page">
+  const single=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title+(docNum?" "+docNum:""))}</title><style>${css}body{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}tr,.sigs,.act-box{break-inside:avoid}table.dtbl small{display:block;line-height:1.4;font-size:.57rem}table.dtbl{font-size:.61rem}</style></head><body><div class="page">
     ${headerHtml}${partyHtml}${secHtml}${totHtml}${clausesHtml}${actHtml}${ackAndSigs}${footHtml}
   </div></body></html>`;
 
@@ -674,7 +674,7 @@ function renderWarrantyDoc(sale,cfg){
   const ctx=shopContext(s.pointId);
   const c=App.cust(s.customerId)||{};
   const defM=Math.max(0,num(cfg.defaultMonths)||num(ctx.st.deviceWarrantyMonths)||12);
-  let items=(s.items||[]).filter(i=>num(i.warranty)>0||i.serial);
+  let items=(s.items||[]).filter(i=>num(i.warranty)>0||App.documentCodes(i));
   if(!items.length)items=(s.items||[]);
   const vars={shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,num:s.num||"______",date:D(s.createdAt)||"__.__.20__",client:c.name||"__________________",warranty_months:defM};
   const cols=[["№","c"],["Наименование изделия и характеристики"],["IMEI / Серийный №"],...(cfg.showPrice?[["Цена","n"]]:[]),["Гарантия","c"],["Действует до","c"]];
@@ -684,7 +684,7 @@ function renderWarrantyDoc(sale,cfg){
     return [
       k+1,
       {html:`<b>${esc(i.name||"________________________")}</b>${spec?`<small>${esc(spec)}</small>`:""}`},
-      i.serial||"__________________",
+      App.documentCodes(i)||"__________________",
       ...(cfg.showPrice?[rub(num(i.price)*num(i.qty||1)-num(i.disc))]:[]),
       wm?wm+" мес.":"по закону",
       App.dt(App.deviceWarranty(s,i,cfg)?.end)
@@ -729,20 +729,21 @@ function renderWarrantyDoc(sale,cfg){
 /* 3.2. Ремонт: Договор-квитанция (repair_order) */
 function renderRepairOrderDoc(rep,cfg){
   const r=rep||App.demoDocEntity("repair_order");
+  const identifiers=App.documentCodes(r);
   const ctx=shopContext(r.pointId);
   const c=App.cust(r.customerId)||{};
-  const paid=r.id&&!r._blank?App.repairPaid(r):num(r._demoPaid);
+  const paid=r._demoPaid!=null?num(r._demoPaid):r.id&&!r._blank?App.repairPaid(r):0;
   const est=num(r.estimate)||App.repairTotal?.(r)||0;
   const statusUrl=ctx.site&&r.num?`${ctx.site}/repair?n=${encodeURIComponent(r.num)}`:"";
   const vars={
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(r.createdAt)||"__.__.20__",client:c.name||"__________________",
-    device:r.device||"__________________",imei:r.imei||"—",
+    device:r.device||"__________________",imei:identifiers||"—",
     storage_days:num(ctx.st.storageDays??30),warranty_days:num(r.warrantyDays??ctx.st.repairWarrantyDays??90)
   };
   const kv=[
     ["Устройство",r.device||"____________________________"],
-    ["IMEI / Серийный №",r.imei||"________________"],
+    ["IMEI / Серийный №",identifiers||"________________"],
     ["Неисправность (со слов клиента)",r.problem||"________________________________________",true],
   ];
   if(cfg.showAppearance!==false){
@@ -790,21 +791,22 @@ function renderRepairOrderDoc(rep,cfg){
 /* 3.3. Акт приёма устройства в ремонт (repair_intake) */
 function renderRepairIntakeDoc(rep,cfg){
   const r=rep||App.demoDocEntity("repair_intake");
+  const identifiers=App.documentCodes(r);
   const ctx=shopContext(r.pointId);
   const c=App.cust(r.customerId)||{};
-  const paid=r.id&&!r._blank?App.repairPaid(r):num(r._demoPaid);
+  const paid=r._demoPaid!=null?num(r._demoPaid):r.id&&!r._blank?App.repairPaid(r):0;
   const est=num(r.estimate)||0;
   const photosCnt=((r.photos||[]).filter(p=>p.kind==="intake")).length;
   const statusUrl=ctx.site&&r.num?`${ctx.site}/repair?n=${encodeURIComponent(r.num)}`:"";
   const vars={
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(r.createdAt)||"__.__.20__",client:c.name||"__________________",
-    device:r.device||"__________________",imei:r.imei||"—",
+    device:r.device||"__________________",imei:identifiers||"—",
     storage_days:num(ctx.st.storageDays??30)
   };
   const kv=[
     ["Оборудование (модель)",r.device||"____________________________"],
-    ["IMEI / Серийный №",r.imei||"________________"],
+    ["IMEI / Серийный №",identifiers||"________________"],
     ["Заявленная неисправность",r.problem||"________________________________________",true],
     ["Принятая комплектация",r.kit||"Устройство без коробки, кабеля, чехла и SIM-карты",true],
     ["Внешнее состояние (сколы, царапины)",r.appearance||"Б/у, естественные следы эксплуатации",true]
@@ -853,9 +855,10 @@ function renderRepairIntakeDoc(rep,cfg){
 /* 3.4. Акт выполненных работ (repair_works) */
 function renderRepairWorksDoc(rep,cfg){
   const r=rep||App.demoDocEntity("repair_works");
+  const identifiers=App.documentCodes(r);
   const ctx=shopContext(r.pointId);
   const c=App.cust(r.customerId)||{};
-  const paid=r.id&&!r._blank?App.repairPaid(r):num(r._demoPaid);
+  const paid=r._demoPaid!=null?num(r._demoPaid):r.id&&!r._blank?App.repairPaid(r):0;
   const tot=r.status==="done"&&num(r.finalPrice)>=0?num(r.finalPrice):(App.repairTotal?App.repairTotal(r):0);
   const wDays=num(r.warrantyDays??ctx.st.repairWarrantyDays??90);
   const closeIso=r.closedAt||new Date().toISOString();
@@ -863,7 +866,7 @@ function renderRepairWorksDoc(rep,cfg){
   const vars={
     shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,
     num:r.num||"______",date:D(closeIso)||"__.__.20__",client:c.name||"__________________",
-    device:r.device||"__________________",imei:r.imei||"—",
+    device:r.device||"__________________",imei:identifiers||"—",
     amount:rub(tot),warranty_days:wDays,warranty_end:wEndDate
   };
   const lines=[
@@ -883,7 +886,7 @@ function renderRepairWorksDoc(rep,cfg){
   const cols=[["№","c"],...(cfg.splitParts?[["Тип"]]:[]),["Наименование выполненных работ и комплектующих"],["Кол-во","n"],["Цена","n"],["Сумма","n"]];
   const kv=[
     ["Устройство",r.device||"____________________________"],
-    ["IMEI / Серийный №",r.imei||"—"],
+    ["IMEI / Серийный №",identifiers||"—"],
     ["Заявленная неисправность",r.problem||"—"],
     ["Гарантия на работы",wDays>0?`${wDays} дн. (до ${wEndDate})`:"Без гарантии"]
   ];
@@ -943,7 +946,7 @@ function renderBuyoutDoc(deal,cfg){
   const vars={
     shop:ctx.shop,legal:ctx.legal,city:ctx.city||"________",address:ctx.address,phone:ctx.phone,
     num:d.num||"______",date:D(d.createdAt)||"__.__.20__",client:sellerName,
-    device:d.device||"________________________",imei:d.imei||(u&&App.unitCode(u))||"________________",
+    device:d.device||"________________________",imei:App.documentCodes(d)||"________________",
     amount:amtStr
   };
   const devCond=(u&&u.condition)||d.condition||"Б/у";
@@ -983,7 +986,7 @@ function renderBuyoutDoc(deal,cfg){
     ],
     actBlock:cfg.showActBlock!==false?{
       title:"Акт приёма-передачи и расписка в получении денежных средств",
-      text:`Устройство «${vars.device}» (IMEI/SN: ${vars.imei}) передано Продавцом и принято Покупателем. `+fillVars(cfg.receiptText,vars)
+      text:`Устройство «${vars.device}» (${vars.imei}) передано Продавцом и принято Покупателем. `+fillVars(cfg.receiptText,vars)
     }:null,
     signatures:[
       [fillVars(cfg.signLeft,vars)||"Продавец",p.name||""],
@@ -1010,7 +1013,7 @@ function renderCommissionDoc(deal,cfg){
   const vars={
     shop:ctx.shop,legal:ctx.legal,city:ctx.city||"________",address:ctx.address,phone:ctx.phone,
     num:d.num||"______",date:D(d.createdAt)||"__.__.20__",client:clientName,
-    device:d.device||"________________________",imei:d.imei||(u&&App.unitCode(u))||"________________",
+    device:d.device||"________________________",imei:App.documentCodes(d)||"________________",
     amount:amtStr,term_days:termDays,payout_days:payoutDays
   };
   const devCond=(u&&u.condition)||d.condition||"Б/у";
@@ -1055,7 +1058,7 @@ function renderCommissionDoc(deal,cfg){
     ],
     actBlock:cfg.showActBlock!==false?{
       title:"Акт приёма-передачи товара на комиссию",
-      text:fillVars(cfg.actText,vars)+` Товар: ${vars.device} (IMEI/SN: ${vars.imei}).`
+      text:fillVars(cfg.actText,vars)+` Товар: ${vars.device} (${vars.imei}).`
     }:null,
     signatures:[
       [fillVars(cfg.signLeft,vars)||"Комитент",p.name||""],
@@ -1071,6 +1074,9 @@ function renderStockDocForm(docObj,cfg){
   const whRef=isTransfer?(d.whTo||d.whFrom):App.docWarehouse(d);
   const ptId=(App.byId("warehouses",whRef)||{}).pointId;
   const ctx=shopContext(ptId);
+  const vars={shop:ctx.shop,legal:ctx.legal,city:ctx.city,address:ctx.address,phone:ctx.phone,num:d.num||"",date:D(d.createdAt)};
+  cfg={...cfg};
+  for(const key of ["title","signLeft","signRight","signExtra"])cfg[key]=fillVars(cfg[key],vars);
   const canCost=App.can("cost")&&cfg.showCost!==false;
   const showRetail=Boolean(cfg.showRetail);
   const showCheck=Boolean(cfg.showCheckCol)&&d.type!=="inventory";
@@ -1085,8 +1091,8 @@ function renderStockDocForm(docObj,cfg){
   const title=isTransfer?(cfg.title||defaultTitles.transfer):(defaultTitles[d.type]||"Складской документ");
   const status=d.status==="posted"?"Проведён "+D(d.postedAt):d.status==="cancelled"?"Отменён":"Черновик";
   const serOf=l=>cfg.showSerials===false?[]:[
-    ...(l.newUnits||[]).map(u=>u.imei||u.serial_no),
-    ...(d.type==="inventory"?[]:l.unitIds||[]).map(x=>{const u=App.byId("units",x);return u?App.unitCode(u):""}),
+    ...(l.newUnits||[]).map(u=>App.documentCodes(u)),
+    ...(d.type==="inventory"?[]:l.unitIds||[]).map(x=>{const u=App.byId("units",x);return u?App.documentCodes(u):""}),
     ...(l.foundCodes||[]),
     ...(l._demoSerials||[])
   ].filter(Boolean);
@@ -1216,12 +1222,10 @@ App.demoDocEntity=function(type,blank=false){
       estimate:0,warrantyDays:App.settings().repairWarrantyDays??90,checklist:{intake:{}},
       services:[{name:"________________________________________",qty:1,price:0}]
     };
-    const real=App.sortDesc?App.sortDesc(S.repairs,"createdAt")[0]:S.repairs[0];
-    if(real&&((type!=="repair_works")||(real.services?.length||real.parts?.length||real.diagnosis)))return real;
     return {
-      id:"demo-rep",_demoPaid:1500,num:"Р-0142",createdAt:now,closedAt:now,
+      id:"demo-rep",_demoPaid:1500,num:"ОБРАЗЕЦ Р-0142",createdAt:now,closedAt:now,
       dueDate:new Date(Date.now()+2*864e5).toISOString().slice(0,10),
-      pointId:ptId,customerId:(S.customers[0]||{}).id||null,createdBy:App.me.id,masterId:App.me.id,
+      pointId:ptId,customerId:null,createdBy:App.me.id,masterId:App.me.id,
       device:"iPhone 15 Pro 256 ГБ, натуральный титан",imei:"353912109482715",
       problem:"Разбито стекло дисплея после падения, быстро разряжается аккумулятор",
       kit:"Устройство, прозрачный чехол MagSafe (без коробки и SIM)",
@@ -1248,14 +1252,12 @@ App.demoDocEntity=function(type,blank=false){
       amount:0,price:0,termDays:30,payMethod:"cash",
       person:{name:"________________________________________",doc:"____ ______",issued:"________________________________",address:"________________________________"}
     };
-    const real=(S.deals||[]).find(d=>d.kind===type);
-    if(real)return real;
     return {
-      id:"demo-deal",kind:type,num:type==="buyout"?"ВК-0048":"КМ-0019",createdAt:now,by:App.me.id,
+      id:"demo-deal",kind:type,num:type==="buyout"?"ОБРАЗЕЦ ВК-0048":"ОБРАЗЕЦ КМ-0019",createdAt:now,by:App.me.id,
       device:"iPhone 15 Pro 256 ГБ, синий титан",imei:"354891092345612",
       condition:"Б/у отличное",batteryHealth:92,kit:"Коробка, оригинальный кабель USB‑C",
       amount:type==="buyout"?68000:74000,price:84990,termDays:30,payMethod:"cash",
-      person:{name:"Соколов Алексей Владимирович",doc:"2218 654321",issued:"ГУ МВД России по Нижегородской обл.",issued_date:"2019-06-14",birth:"1994-03-21",address:"г. Дзержинск, пр-т Циолковского, д. 54, кв. 18"}
+      person:{name:"Образец Алексей Иванович",doc:"0000 000000",issued:"ГУ МВД России по Нижегородской обл.",issued_date:"2019-06-14",birth:"1994-03-21",address:"г. Пример, ул. Тестовая, д. 1"}
     };
   }
   if(type==="transfer"){
@@ -1265,10 +1267,8 @@ App.demoDocEntity=function(type,blank=false){
       id:"blank",type:"transfer",num:"________",status:"draft",whFrom:w1,whTo:w2,createdAt:now,by:App.me.id,
       lines:[{name:"________________________________________",qty:1,cost:0},{name:"________________________________________",qty:1,cost:0}]
     };
-    const real=(S.docs||[]).find(d=>d.type==="transfer")||(S.docs||[])[0];
-    if(real)return real;
     return {
-      id:"demo-tr",type:"transfer",num:"ПМ-0084",status:"posted",whFrom:w1,whTo:w2,createdAt:now,postedAt:now,by:App.me.id,
+      id:"demo-tr",type:"transfer",num:"ОБРАЗЕЦ ПМ-0084",status:"posted",whFrom:w1,whTo:w2,createdAt:now,postedAt:now,by:App.me.id,
       note:"Пополнение витрины торгового зала на выходные",
       lines:[
         {name:"iPhone 17 Pro 256 ГБ Чёрный · eSIM",qty:2,cost:101000,price:114990,_demoSerials:["353912109123456","353912109123464"]},
@@ -1346,8 +1346,14 @@ App.DOC_MACROS_FOR=function(type){
   return [...base,...(extra[type]||[])];
 };
 
-/* Атомарное сохранение настроек любого из 8 шаблонов без затирания остальных форм в settings.doc_config */
-App.saveDocFormCfg=async function(type,draft){
+/* Sequence writes from the same editor so each reads the refreshed settings. */
+let pendingSave=Promise.resolve();
+App.saveDocFormCfg=function(type,draft){
+  const task=pendingSave.then(()=>saveForm(type,draft));
+  pendingSave=task.catch(()=>{});
+  return task;
+};
+async function saveForm(type,draft){
   const curDc=Object.assign({},App.settings().docConfig||{});
   const curForms=Object.assign({},curDc.forms||{});
   const meta=App.DOC_FORMS[type];
@@ -1397,7 +1403,7 @@ App.printCommissionReport=function(deal){
     ],
     kvRows:[
       ["Реализованный товар",d.device||"—"],
-      ["IMEI / Серийный №",d.imei||(u&&App.unitCode(u))||"—"]
+      ["IMEI / Серийный №",App.documentCodes(d)||"—"]
     ],
     sections:[{
       heading:"Финансовый расчёт по договору комиссии",
@@ -1473,7 +1479,11 @@ ACT.printReturn=id=>{
     kvRows:[["Причина возврата",r.reason||"—"],["Наличие дефекта / брака",r.defect?"Да":"Нет"],...(r.note?[["Комментарий",r.note,true]]:[])],
     sections:[{
       cols:[["№","c"],["Возвращаемый товар"],["Кол-во","n"],["Цена","n"]],
-      rows:(r.items||[]).map((i,k)=>[k+1,i.name,qn(i.qty),rub2(i.price)]),
+      rows:(r.items||[]).map((i,k)=>{
+        const original=i.line!=null&&(s.items||[]).find(line=>line.line===i.line);
+        const codes=App.documentCodes(original||i);
+        return [k+1,{html:esc(i.name)+(codes?"<small>"+esc(codes)+"</small>":"")},qn(i.qty),rub2(i.price)];
+      }),
       foot:["","Возвращено покупателю","",rub2(r.amount)]
     }],
     wordsSum:r.amount,
@@ -1531,7 +1541,7 @@ ACT.printDebt=id=>{const d=S.debts.find(x=>x.id===id);if(!d)return;const ops=S.f
 ACT.printSO=id=>{const o=S.siteorders.find(x=>x.id===id);if(!o)return;
   print("Заказ "+o.num,head("Заказ с сайта",o.num,D(o.createdAt))
     +meta([["Покупатель",o.name],["Телефон",o.phone],["Email",o.email],["Доставка",o.delivery],["Адрес",o.address],["Оплата",(o.payment||"")+(o.paid?" · оплачен":" · не оплачен")],["Комментарий",o.note]])
-    +table([["№"],["Товар"],["Артикул"],["Откуда взять"],["Кол-во","n"],["Цена","n"],["Сумма","n"]],(o.items||[]).map((i,k)=>[k+1,i.name,i.sku,(i.from||[]).map(f=>f.unit?(()=>{const u=App.byId("units",f.unit);return u?App.unitCode(u):""})():App.whName(f.wh)+(f.qty>1?" ×"+f.qty:"")).filter(Boolean).join(", ")||"—",qn(i.qty),rub2(i.price),rub2(num(i.qty)*num(i.price))]),["","Итого","","","","",rub2(o.total)])
+    +table([["№"],["Товар"],["Артикул"],["Откуда взять"],["Кол-во","n"],["Цена","n"],["Сумма","n"]],(o.items||[]).map((i,k)=>[k+1,i.name,i.sku,(i.from||[]).map(f=>f.unit?(()=>{const u=App.byId("units",f.unit);return u?App.documentCodes(u):""})():App.whName(f.wh)+(f.qty>1?" ×"+f.qty:"")).filter(Boolean).join(", ")||App.documentCodes(i)||"—",qn(i.qty),rub2(i.price),rub2(num(i.qty)*num(i.price))]),["","Итого","","","","",rub2(o.total)])
     +words(o.total)+signs(["Собрал: подпись / ФИО","Заказ получил, претензий нет: подпись покупателя"]))};
 
 /* ---------- карточка клиента ---------- */

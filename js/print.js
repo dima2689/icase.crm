@@ -34,9 +34,27 @@ App.qrSvg=function(text){
 };
 
 /* ---------- данные продажи для документов ---------- */
+// A saved line is authoritative. Never match a device by product name or SKU.
+App.documentCodes=function(item={}){
+  const values=u=>[["IMEI",u.imei],["IMEI 2",u.imei2],["S/N",u.serialNo||u.serial_no]]
+    .filter(([,v])=>v).map(([label,v])=>[label,String(v).trim()]);
+  const linked=item.unitId&&App.byId("units",item.unitId);
+  const own=values(item);
+  const snapshot=String(item.serial||"").trim();
+  const matches=linked&&(!item.productId||!linked.productId||linked.productId===item.productId)
+    &&(!snapshot||values(linked).some(([,v])=>v===snapshot))
+    &&own.every(([,code])=>values(linked).some(([,v])=>v===code));
+  const codes=new Map();
+  for(const [label,v] of [...own,...(matches?values(linked):[])]){
+    if(v&&!codes.has(v))codes.set(v,label==="IMEI"&&!/^[0-9]{15}$/.test(v)?"S/N":label);
+  }
+  if(snapshot&&!codes.has(snapshot))codes.set(snapshot,/^[0-9]{15}$/.test(snapshot)?"IMEI":"S/N");
+  return Array.from(codes,([value,label])=>label+" "+value).join(" · ");
+};
+
 App.saleDocData=function(s){
   const st=App.settings(),pt=s.pointId?App.byId("points",s.pointId):null,c=App.cust(s.customerId);
-  const items=(s.items||[]).map((i,k)=>({n:k+1,name:i.name,spec:[i.model,i.memory,i.color].filter(Boolean).join(", "),model:i.model||"",memory:i.memory||"",color:i.color||"",cond:i.condition||"",serial:i.serial||"",ser:i.productId?App.codeLbl(i.productId):(/^\d{15}$/.test(i.serial||"")?"IMEI":"S/N"),
+  const items=(s.items||[]).map((i,k)=>({n:k+1,name:i.name,spec:[i.model,i.memory,i.color].filter(Boolean).join(", "),model:i.model||"",memory:i.memory||"",color:i.color||"",cond:i.condition||"",serial:App.documentCodes(i),
     qty:num(i.qty),price:num(i.price),disc:num(i.disc),sum:num(i.qty)*num(i.price)-num(i.disc),warranty:num(i.warranty)}));
   const goods=items.reduce((a,i)=>a+i.sum,0);
   return {st,s,c,items,goods,
@@ -74,7 +92,7 @@ function parts(s,cfg){
 }
 const scaleCss=cfg=>`html{font-size:${Math.max(80,Math.min(125,num(cfg.scale)||100))}%}`;
 const LOGO_CSS=".logo-svg{display:inline-block;height:.9em;width:auto;vertical-align:middle;fill:currentColor}";
-const wrap=(title,css,body)=>`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${title}</title><style>${css}${LOGO_CSS}</style></head><body>${body}</body></html>`;
+const wrap=(title,css,body)=>`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${title}</title><style>${css}${LOGO_CSS}body{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.imei,.ir,.it,tr{break-inside:avoid}.imei{font-size:.64rem;line-height:1.45;color:#111;white-space:pre-line}</style></head><body>${body}</body></html>`;
 
 /* ---------- 1. Фирменный ---------- */
 const CSS_BRAND=`@page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0}
@@ -120,7 +138,7 @@ function brand(s,cfg){
     <div class="card"><div class="lbl">Магазин</div><b>${esc(D.address||D.pointName||"—")}</b><div class="m">${esc(P.contact)||"&nbsp;"}</div></div>
     <div class="card"><div class="lbl">Покупатель</div><b>${c?esc(c.name):"—"}</b><div class="m">${c&&c.phone?esc(c.phone):"&nbsp;"}</div></div></div>
   <div class="items"><div class="ih"><span>№</span><span>Товар</span><span class="r">Кол-во</span><span class="r">Цена</span><span class="r">Скидка</span><span class="r">Сумма</span></div>
-    ${D.items.map(i=>`<div class="ir"><span class="k">${String(i.n).padStart(2,"0")}</span><div><div class="nm">${esc(i.name)}</div>${i.model&&i.model!==i.name?`<div class="md">${esc(i.model)}</div>`:""}${P.chips(i)?`<div class="chips">${P.chips(i)}</div>`:""}${i.serial?`<div class="imei">${i.ser} ${esc(i.serial)}</div>`:""}</div>
+    ${D.items.map(i=>`<div class="ir"><span class="k">${String(i.n).padStart(2,"0")}</span><div><div class="nm">${esc(i.name)}</div>${i.model&&i.model!==i.name?`<div class="md">${esc(i.model)}</div>`:""}${P.chips(i)?`<div class="chips">${P.chips(i)}</div>`:""}${i.serial?`<div class="imei">${esc(i.serial.split(" · ").join("\n"))}</div>`:""}</div>
       <span class="r">${i.qty}</span><span class="r">${rub(i.price)}</span><span class="r">${i.disc?"−"+rub(i.disc):"—"}</span><span class="r sum">${rub(i.sum)}</span></div>`).join("")}</div>
   <div class="bottom"><div>
     ${P.ti?`<div class="card ti"><div class="lbl">Зачёт Trade-in</div><b>${esc(P.ti.device)}</b><div class="m">${P.ti.imei?"IMEI "+esc(P.ti.imei)+" · ":""}зачтено ${rub(P.ti.amount)}</div></div>`:""}
@@ -203,7 +221,7 @@ function minimal(s,cfg){
   <div class="cols"><div><div class="lbl">Продавец</div><b>${esc(st.legalName||st.shopName||"")}</b><br>${esc(P.reqLine)}</div>
     <div><div class="lbl">Магазин</div>${esc(D.address||"—")}<br>${esc(P.contact)}</div>
     <div><div class="lbl">Покупатель</div>${c?`<b>${esc(c.name)}</b><br>${esc(c.phone||"")}`:"—"}</div></div>
-  ${D.items.map(i=>`<div class="it"><div><div class="nm">${esc(i.name)}</div><div class="ds">${[i.model&&i.model!==i.name?i.model:"",cfg.chips?i.memory:"",cfg.chips?i.color:"",cfg.chips?i.cond:"",i.serial?i.ser+" "+i.serial:"",cfg.chips&&i.warranty?"гарантия "+i.warranty+" мес.":""].filter(Boolean).map(esc).join(" · ")}</div></div>
+  ${D.items.map(i=>`<div class="it"><div><div class="nm">${esc(i.name)}</div><div class="ds">${[i.model&&i.model!==i.name?i.model:"",cfg.chips?i.memory:"",cfg.chips?i.color:"",cfg.chips?i.cond:"",i.serial,cfg.chips&&i.warranty?"гарантия "+i.warranty+" мес.":""].filter(Boolean).map(esc).join(" · ")}</div></div>
     <div class="pr"><b>${rub(i.sum)}</b><small>${i.qty} × ${rub(i.price)}${i.disc?" − "+rub(i.disc):""}</small></div></div>`).join("")}
   <div class="sum"><span>Товары</span><span class="r">${rub(D.goods)}</span>${num(s.discount)?`<span>Скидка</span><span class="r">−${rub(s.discount)}</span>`:""}
     ${s.tradeIn?`<span>Trade-in${P.ti?": "+esc(P.ti.device)+(P.ti.imei?", IMEI "+esc(P.ti.imei):""):""}</span><span class="r">−${rub(s.tradeIn.amount)}</span>`:""}<span>Оплата</span><span class="r">${esc(D.pays)}</span></div>
@@ -234,7 +252,7 @@ App.receipt80=function(s,over){
   <div class="c"><div class="logo">${P.logo}</div><div class="small">${esc(D.seller)}${D.address?"<br>"+esc(D.address):""}${D.phone?"<br>Тел. "+esc(D.phone):""}${D.site?"<br>"+esc(siteLabel(D.site)):""}</div></div>
   <hr><h1>${P.title} № ${P.num}</h1><div class="c small">${P.dt}${cfg.showStaff?" · продавец "+esc(D.staff):""}</div>
   ${c?`<div class="small c">Покупатель: ${esc(c.name)}${c.phone?" · "+esc(c.phone):""}</div>`:""}<hr>
-  ${items.map(i=>`<div class="it"><b>${i.n}. ${esc(i.name)}</b>${i.spec?`<div class="small">${esc(i.spec)}</div>`:""}${i.cond||i.serial?`<div class="small">${[i.cond,i.serial?i.ser+" "+i.serial:""].filter(Boolean).map(esc).join(" · ")}</div>`:""}
+  ${items.map(i=>`<div class="it"><b>${i.n}. ${esc(i.name)}</b>${i.spec?`<div class="small">${esc(i.spec)}</div>`:""}${i.cond||i.serial?`<div class="small">${[i.cond,i.serial].filter(Boolean).map(esc).join(" · ")}</div>`:""}
     <div class="row"><span>${i.qty} × ${rub(i.price)}${i.disc?" − "+rub(i.disc):""}</span><span>${rub(i.sum)}</span></div>${i.warranty?`<div class="small">Гарантия ${i.warranty} мес.</div>`:""}</div>`).join("")}
   <hr><div class="row"><span>Сумма по товарам</span><span>${rub(D.goods)}</span></div>
   ${num(s.discount)?`<div class="row"><span>Скидка на чек</span><span>−${rub(s.discount)}</span></div>`:""}
@@ -243,17 +261,15 @@ App.receipt80=function(s,over){
   ${cfg.words?`<div class="small">${esc(App.rubWords(s.total))}</div>`:""}<div class="small">Оплата: ${esc(D.pays)}</div>
   ${cfg.ack?`<div class="ack">${esc(cfg.ackText)}<div class="sl"></div>подпись покупателя</div>`:`<div class="sl"></div><div class="small">подпись покупателя</div>`}
   <div class="small" style="margin-top:6px">Продавец ____________ ${cfg.showStaff?esc(D.staff):""}</div>
-  <hr><div class="small c">${P.legal.length?esc(P.legal[0]):""}${cfg.thanks?"<br><b>"+esc(cfg.thanks)+"</b>":""}</div>
+  <hr><div class="small c">${P.legal.map(esc).join("<br>")}${cfg.thanks?"<br><b>"+esc(cfg.thanks)+"</b>":""}</div>
   ${P.qrs.length?`<div class="qrs">${P.qrs.map(([u,l])=>`<div class="qr">${App.qrSvg(u)}${esc(l.replace("Наш сайт","Сайт").replace("Оставить отзыв","Отзыв"))}</div>`).join("")}</div>`:""}`);
 };
 
 /* пример продажи для предпросмотра, если продаж ещё нет */
 App.demoSale=function(){
-  const real=App.sortDesc?App.sortDesc(App.S.sales,"createdAt")[0]:App.S.sales[0];
-  if(real)return real;
-  return {id:"demo",num:"П-0000",createdAt:new Date().toISOString(),pointId:(App.point()||{}).id,customerId:null,by:App.me.id,discount:0,
+  return {id:"demo",num:"ОБРАЗЕЦ П-0000",createdAt:new Date().toISOString(),pointId:(App.point()||{}).id,customerId:null,by:App.me.id,discount:0,
     tradeIn:{device:"iPhone 11 64 ГБ",imei:"350000000000000",amount:12000},total:36490,payments:[{method:"card",amount:36490}],
-    items:[{name:"iPhone 14 128 ГБ",model:"iPhone 14",memory:"128 ГБ",color:"синий",condition:"Б/у",serial:"350000000000001",qty:1,price:47500,disc:0,warranty:App.settings().deviceWarrantyMonths||0},
+    items:[{name:"iPhone 14 128 ГБ",model:"iPhone 14",memory:"128 ГБ",color:"синий",condition:"Б/у",imei:"350000000000001",imei2:"350000000000002",serialNo:"DEMO-14001",qty:1,price:47500,disc:0,warranty:App.settings().deviceWarrantyMonths||0},
       {name:"Чехол силиконовый",condition:"Новый",qty:1,price:990,disc:0,warranty:0}]};
 };
 
@@ -450,10 +466,12 @@ App.twoUpHtml=function(singleHtml){
   if(!mBody)return singleHtml;
   const inner=mBody[1];
   const extraCss=`@page{size:A4;margin:8mm !important}
-    .twoup-wrap{display:flex;flex-direction:column;gap:5mm}
-    .twoup-half{zoom:.74;max-height:134mm;overflow:hidden}
-    .twoup-half .page{min-height:0 !important;width:100% !important;padding:6mm 8mm !important;box-shadow:none !important;margin:0 !important}
-    .twoup-cut{border-top:1px dashed #64748b;text-align:center;font:8pt/1 Arial,sans-serif;color:#64748b;margin:2mm 0;position:relative}
+    .twoup-wrap{display:block}
+    .twoup-half{zoom:.72;break-inside:avoid}
+    .twoup-half .page{min-height:0 !important;width:100% !important;padding:2mm 3mm !important;gap:2mm;max-width:none!important;box-shadow:none !important;margin:0 !important}
+    .twoup-half .items,.twoup-half .bottom,.twoup-half .ack,.twoup-half .sigs{margin-top:3mm}
+    .twoup-half .foot,.twoup-half .b-foot{padding-top:2mm}
+    .twoup-cut{border-top:1px dashed #64748b;text-align:center;font:8pt/1 Arial,sans-serif;color:#64748b;margin:4mm 0;position:relative}
     .twoup-cut span{background:#fff;padding:0 8px;position:relative;top:-5px}`;
   return singleHtml
     .replace("</style>",extraCss+"</style>")
