@@ -407,7 +407,7 @@ function rowPriceSubHtml(p,showCost){
 
 function rowCostCellHtml(p){
   const c=num(p.cost);
-  const sup=App.offersFor?App.offersFor(p).find(o=>num(o.price)>0):null;
+  const sup=App.pricingOffersFor?.(p)[0];
   const supSub=sup?`<small class="stock-sup-sub" title="Прайс: ${esc((App.byId("suppliers",sup.supplierId)||{}).name||"Поставщик")}">прайс ${money(sup.price)}</small>`:"";
   return `<div class="stock-cost-wrap"><span>${c>0?money(c):'<span class="muted">—</span>'}</span>${supSub}</div>`;
 }
@@ -701,7 +701,7 @@ function calcBulkRowPrice(p,cfg,cost=num(p.cost)){
   if(mode==="keep")return {changed:false,price:num(p.price),note:""};
   const v=num(cfg.priceVal);
   const cur=num(p.price);
-  const sup=App.offersFor?App.offersFor(p).find(o=>num(o.price)>0):null;
+  const sup=App.pricingOffersFor?.(p)[0];
   const mkt=App.matchMarketForProduct?App.matchMarketForProduct(p,{newOnly:false}):null;
   const iph=App.availableMarketOffer(mkt?.iphoriya),bestMkt=App.availableMarketOffer(mkt?.bestMarket);
   let raw=null,note="";
@@ -786,7 +786,7 @@ function buildBulkPlan(products,cfg){
         const nc=App.kopeks(cfg.costVal)/100;
         if(nc!==App.kopeks(nextCost)/100){patch.cost=nc;nextCost=nc;}
       }else if(cfg.costMode==="from_sup"){
-        const sup=App.offersFor?App.offersFor(p).find(o=>num(o.price)>0):null;
+        const sup=App.pricingOffersFor?.(p)[0];
         if(sup&&App.kopeks(sup.price)/100!==App.kopeks(nextCost)/100){
           patch.cost=App.kopeks(sup.price)/100;nextCost=patch.cost;
         }
@@ -1081,7 +1081,7 @@ ACT.quickPrice=(id,btn)=>{
     const curPrice=num(App.val("qpPrice")||p.price);
     const curCost=canCost?num(App.val("qpCost")||p.cost):num(p.cost);
     const draft=Object.assign({},p,{price:curPrice,cost:curCost});
-    const sup=App.offersFor?App.offersFor(draft).find(o=>num(o.price)>0):null;
+    const sup=App.pricingOffersFor?.(draft)[0];
     const mkt=App.matchMarketForProduct?App.matchMarketForProduct(draft,{newOnly:false}):null;
     const ref=App.priceReference(mkt),adv=mkt?.advice;
     const effCost=curCost>0?curCost:(sup?num(sup.price):0);
@@ -1178,7 +1178,7 @@ function markupLabel(amount,base){
 function buildPriceAnalysisRows(){
   return S.products.filter(App.retailProduct).map(p=>{
     const qty=App.retailQty(p),cost=num(p.cost),price=num(p.price);
-    const supplierOffers=(App.offersFor?.(p)||[]).filter(o=>num(o.price)>0);
+    const supplierOffers=App.pricingOffersFor?.(p)||[];
     const bestSup=supplierOffers[0];
     const supName=bestSup?(App.byId("suppliers",bestSup.supplierId)?.name||"Поставщик"):"";
     const mkt=App.matchMarketForProduct?.(p,{newOnly:true,supplierOffers});
@@ -1842,7 +1842,7 @@ ACT.unitAll=()=>{App.ui.unitAll=!App.ui.unitAll;if(App.ui.prodOpen)productForm(A
 /* Интерактивный блок сверки цены с закупкой, поставщиком и iPhoriya внутри карточки товара */
 function renderProductPriceIntel(draft,showCost,canPrice){
   const curPrice=num(draft.price),curCost=num(draft.cost);
-  const supOffers=showCost&&App.offersFor?App.offersFor(draft).filter(o=>num(o.price)>0):[];
+  const supOffers=showCost?(App.pricingOffersFor?.(draft)||[]):[];
   const bestSup=supOffers[0]||null;
   const supName=bestSup?(App.byId("suppliers",bestSup.supplierId)||{}).name||"Поставщик":"";
   const effCost=curCost>0?curCost:(bestSup?num(bestSup.price):0);
