@@ -1679,8 +1679,13 @@ ACT.returnDlg=id=>{
     $("#rMethod").disabled=true;
     if(debt===remaining)$("#rMethod").closest(".fld").hidden=true;
   }
-  let busy=false;
+  let busy=false,refusal="";
   function quote(resetAmount){
+    if(refusal){
+      $("#returnProblem").textContent=refusal;
+      submit.disabled=true;
+      return null;
+    }
     let total=0,error="";
     const items=[];
     lines.forEach((line,n)=>{
@@ -1744,6 +1749,14 @@ ACT.returnDlg=id=>{
         ["returns","sales","stock","stock_movements","cash_ops","audit_log","units","debts"]);
       if(!App.posDocumentId(refund))throw new Error("Нет подтверждения возврата. Не выдавайте деньги повторно");
     }catch(e){
+      if(e.debtRefundRejected){
+        forgetRequest(key,request);
+        delete btn.pendingRequest;
+        refusal=e.message;
+        btn.textContent="Возврат отклонён";
+        if(btn.isConnected)quote(false);
+        return;
+      }
       busy=false;if(btn.isConnected)quote(false);btn.textContent="Проверить и повторить возврат";return App.toast(e.message);
     }finally{modal.inert=false;modal.removeAttribute("aria-busy")}
     await finishReturn();

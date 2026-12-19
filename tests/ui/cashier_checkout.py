@@ -734,9 +734,9 @@ def debt_documents(page):
     }""")
     submit=page.locator("[data-act=returnOk]")
     submit.click()
-    print("Refund response",submit.text_content(),unpaid_report,flush=True)
     expect(page.locator("#returnProblem")).to_contain_text("управляющему")
-    assert "Возвраты0,00" in unpaid_report,unpaid_report
+    assert "Возвраты0,00" in unpaid_report and "-0,00" not in unpaid_report,unpaid_report
+    expect(submit).to_have_text("Возврат отклонён")
     expect(submit).to_be_disabled()
     assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('icase_pending_return:'))")
 

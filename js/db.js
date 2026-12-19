@@ -69,6 +69,8 @@ function err(e,ctx){
   if(/duplicate key.*customers_phone/i.test(m))return new Error("Клиент с таким телефоном уже есть");
   if(/duplicate key.*(sku|barcode|serial)/i.test(m))return new Error("Товар с таким артикулом, штрихкодом или IMEI уже есть");
   if(/duplicate key.*one_open_shift/i.test(m))return new Error("На этой точке уже открыта смена");
+  if(ctx==="pos_return_once"&&e?.code==="23514"&&m.startsWith("Проверьте выплату по чеку с долгом"))
+    return Object.assign(new Error(m),{debtRefundRejected:true});
   if(e?.code==="23503")return Object.assign(new Error("Проверьте связанные записи: операция нарушает связь между документами"),{code:e.code});
   if(/Failed to fetch|NetworkError|network|load failed|timed? ?out/i.test(m))return Object.assign(new Error("Нет связи с базой. Проверьте интернет"),{transport:true});
   if(/numeric field overflow|out of range/i.test(m))return new Error("Слишком большое число");
