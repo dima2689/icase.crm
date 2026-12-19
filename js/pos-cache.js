@@ -28,7 +28,7 @@ async function access(action,value){
 let represented=new Set();
 function capture(applied){
   const point=App.point(),wh=App.posWarehouse(point),shift=App.openShift();
-  if(!point||!wh||!shift||!App.can("sale"))return null;
+  if(!point||!wh||!shift||!App.can("sale")||App.denied("view:pos"))return null;
   const warehouse=App.byId("warehouses",wh);
   return {version:2,operator:App.me.id,verifiedAt,at:stockReadAt,applied,data:{
     points:[pick(point,"id name active cashWh")],
@@ -132,7 +132,7 @@ async function activate(snapshot){
   App.restoredPos=true;
   App.posStartup="core";
   Object.assign(S,d,{preorders:[]});
-  Object.assign(App.me,{id:snapshot.operator,pointId:pt.id,role:"seller",name:"Кассир"});
+  Object.assign(App.me,{id:snapshot.operator,pointId:pt.id,denied:[],role:"seller",name:"Кассир"});
   App.ui.pointId=pt.id;
   App.pickWs("pos");
   await App.localPos.start();

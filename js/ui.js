@@ -2,6 +2,13 @@
 "use strict";
 (function(){
 const {S,$,esc,num,money}=App;
+const actionPermissions={
+  newClient:"clientWrite",editClient:"clientWrite",saveClient:"clientWrite",
+  newRepair:"repairCreate",repairFor:"repairCreate",saveRepair:"repairCreate",repWarranty:"repairCreate",
+  repIssue:"repairIssue",repIssueOk:"repairIssue",repCancel:"repairCancel",repCancelOk:"repairCancel",
+  finOp:"financeWrite",finOpSave:"financeWrite",finOpCancel:"financeWrite",planPay:"financeWrite",debtPay:"financeWrite",
+  pzNew:"preorderCreate",pzSave:"preorderCreate",docPost:"docPost",docCancel:"docCancel"
+};
 
 // Keep register messages in the layout and modal feedback outside the inert app.
 function placeToast(){
@@ -62,7 +69,7 @@ App.NAV = [
   ["print","Печать",'<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><path d="M17 12h.01"/>',null],
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
-App.navAllowed = (v,ws=App.ws)=>{if(v==="showcase"&&!App.singleShop?.())return false;if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
+App.navAllowed = (v,ws=App.ws)=>{if(App.denied("view:"+v))return false;if(v==="showcase"&&!App.singleShop?.())return false;if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.canViewRepair?.(r)&&App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
   const unified=App.singleShop?.()&&!App.restoredPos;
@@ -1119,6 +1126,12 @@ document.addEventListener("click",e=>{
   if(e.target.closest(".row-pick,td.tagsel")&&!e.target.closest("input"))return;
   const el=e.target.closest("[data-act]");
   if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
+  const permission=actionPermissions[el.dataset.act];
+  if(permission && App.denied(permission)){
+    e.preventDefault();
+    App.toast("Операция запрещена. Обратитесь к владельцу.");
+    return;
+  }
   const fn=App.ACT[el.dataset.act];
   if(!fn){
     if(App.posStartup==="background")App.toast("Раздел ещё загружается…");

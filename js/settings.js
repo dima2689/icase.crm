@@ -527,11 +527,11 @@ function staff(){
   const stat=s=>{const u=au[s.id]||{};return s.active===false||u.banned?'<span class="pill bad">заблокирован</span>':u.invited?'<span class="pill warn">приглашён</span>':s.mustChange?'<span class="pill warn">временный пароль</span>':'<span class="pill ok">активен</span>'};
   const seen=s=>{const u=au[s.id]||{},t=u.last_sign_in_at||s.lastSeen;return t?App.dtt(t):'<span class="muted">не входил</span>'};
   return `<section class="card"><div class="card-h"><h2>Сотрудники и доступ</h2>${App.can("staff")?'<button class="btn pri sm" data-act="staffNew">+ Сотрудник</button>':""}</div>
-  <p class="muted">Пригласите сотрудника по email или создайте вход с временным паролем — при первом входе он задаст свой. Нажмите на сотрудника, чтобы сменить роль, точку, прислать ссылку для входа, сбросить пароль или заблокировать.</p>
+  <p class="muted">Пригласите сотрудника по email или создайте вход с временным паролем — при первом входе он задаст свой. Нажмите на сотрудника, чтобы настроить разделы, операции, роль и точку, прислать ссылку для входа, сбросить пароль или заблокировать.</p>
   ${reqs.length?`<h3 class="sub-h">Заявки на доступ</h3><div class="list-mini">${reqs.map(r=>`<div class="lrow"><span><b>${esc(r.fullName||r.email)}</b><small>${esc(r.email)} · ${App.dtt(r.at)}</small></span><span class="row-f">${App.sel("rq_"+r.id,roles,"seller")}${App.sel("rqp_"+r.id,ptOpts,"")}<button class="btn sm pri" data-act="staffAdd" data-id="${esc(r.id)}">Принять</button><button class="btn sm ghost danger" data-act="staffReject" data-id="${esc(r.id)}">Отклонить</button></span></div>`).join("")}</div>`:""}
   <div class="list-mini stafflist">${S.staff.slice().sort((a,b)=>(a.role==="owner"?-1:b.role==="owner"?1:String(a.fullName).localeCompare(b.fullName))).map(s=>`<button type="button" class="lrow" data-act="staffOpen" data-id="${esc(s.id)}">
     <span><b>${esc(s.fullName)}</b><small>${esc(s.email||(au[s.id]||{}).email||"")}${s.phone?" · "+esc(s.phone):""}</small></span>
-    <span class="row-f"><span class="pill ${s.role==="owner"?"dark":""}">${esc(App.ROLES[s.role])}</span><span class="muted small">${s.pointId?esc(App.pointName(s.pointId)):"все точки"}</span>${stat(s)}<span class="muted small">вход: ${seen(s)}</span></span></button>`).join("")}</div>
+    <span class="row-f"><span class="pill ${s.role==="owner"?"dark":""}">${esc(App.ROLES[s.role])}</span><span class="muted small">${s.pointId?esc(App.pointName(s.pointId)):"все точки"}</span>${s.role!=="owner"&&s.denied?.length?'<span class="pill">Свои права</span>':""}${stat(s)}<span class="muted small">вход: ${seen(s)}</span></span></button>`).join("")}</div>
   <h3 class="sub-h">Что может каждая роль</h3>
   <p class="muted">Доступ по роли. Назначить роль можно в карточке сотрудника. Для отдельных операций может потребоваться подтверждение.</p>
   <div class="tbl-wrap permissions" tabindex="0" role="region" aria-label="Доступ по ролям">
@@ -565,10 +565,49 @@ ACT.staffCreate=(_,btn)=>run(btn,async()=>{
   if(how==="create")App.openModal(App.head("Сотрудник добавлен")+`<p>Передайте сотруднику данные для входа:</p><div class="kvcopy"><span>Адрес CRM</span><code>${esc(REDIR())}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(REDIR())}">Копировать</button></div><div class="kvcopy"><span>Email</span><code>${esc(email)}</code></div><div class="kvcopy"><span>Временный пароль</span><code>${esc(pass)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(pass)}">Копировать</button></div><p class="muted small">При первом входе CRM попросит придумать свой пароль.</p><div class="acts"><button class="btn pri" data-act="close">Готово</button></div>`);
   else{App.closeModal();App.toast("Приглашение отправлено на "+email)}
 });
+const employeeOperations=[
+  ["sale","Продажи и доступ к кассе"],["ret","Возвраты"],["shift","Смена и движение наличных"],["cashout","Изъятие наличных"],
+  ["preorderCreate","Создание предзаказов","sale"],["clientWrite","Создание и правка контактов клиентов","clients"],
+  ["repairCreate","Приём ремонта","repair"],["repairIssue","Выдача ремонта","repair"],["repairCancel","Отмена ремонта","repair"],
+  ["price","Переоценка товаров и экземпляров"],["receive","Приёмка товара"],["transfer","Проведение перемещений","docPost"],["writeoff","Проведение списаний","docPost"],["docPost","Проведение документов, включая приёмку"],["docCancel","Отмена проведения"],
+  ["financeWrite","Финансовые операции","finance"],["settings","Настройки магазина"]
+];
+function accessFields(role,denied){
+  const check=(key,label)=>`<label><input type="checkbox" data-permission="${esc(key)}" ${denied.has(key)?"":"checked"}><span>${esc(label)}</span></label>`;
+  const views=App.NAV.filter(([key,,,need])=>key!=="help"&&(key!=="showcase"||App.singleShop())&&(!need||App.roleAllows(role,need)));
+  const operations=employeeOperations.filter(([key,,need])=>App.roleAllows(role,need||key));
+  return `<p class="muted small">Галочка разрешает действие в пределах роли и точки. Для расширения доступа смените роль.</p>
+    <h3>Разрешённые операции</h3><div class="employee-options">${operations.map(([key,label])=>check(key,label)).join("")}</div>
+    <h3>Видимые разделы</h3><p class="muted small">Скрытие закрывает экран и ссылку на него. Связанные данные остаются доступны в других разделах по роли. Без права продаж недоступны и разделы продаж.</p>
+    <div class="employee-options">${views.map(([key,label])=>check("view:"+key,label)).join("")}</div>
+    <button class="btn sm" type="button" data-act="resetStaffAccess">Вернуть права роли</button>`;
+}
+function currentLimits(){
+  const box=$("#staffAccess .employee-fields");
+  const limits=new Set(JSON.parse(box.dataset.limits));
+  for(const el of box.querySelectorAll("[data-permission]")){
+    const key=el.dataset.permission;
+    if(el.checked)limits.delete(key);
+    else limits.add(key);
+  }
+  return [...limits].sort();
+}
+function refreshPermissions(reset){
+  const box=$("#staffAccess .employee-fields");
+  if(!box)return;
+  const limits=reset?[]:currentLimits();
+  box.dataset.limits=JSON.stringify(limits);
+  box.innerHTML=accessFields(App.val("soRole"),new Set(limits));
+}
+document.addEventListener("change",e=>{if(e.target.id==="soRole")refreshPermissions(false)});
+ACT.resetStaffAccess=()=>refreshPermissions(true);
 ACT.staffOpen=id=>{
+  if(!App.can("staff"))return App.toast("Только владелец может управлять сотрудниками");
   curStaff=id;App.ui.staffOut=null;
   const draw=()=>{
+    const expanded=$("#staffAccess")?.open;
     const s=App.byId("staff",id);if(!s)return App.closeModal();
+    const limits=$("#staffAccess")?currentLimits():s.denied||[];
     const own=App.can("staff"),me=id===App.me.id,isOwner=s.role==="owner",u=(App.ui.authUsers||{})[id]||{},blocked=s.active===false||u.banned;
     const roles=Object.entries(App.ROLES).filter(([k])=>k!=="owner"),pts=[["","— все / не привязан —"],...App.points().map(p=>[p.id,p.name])];
     App.redrawModal(App.head(esc(s.fullName),`<span class="pill ${isOwner?"dark":""}">${esc(App.ROLES[s.role])}</span>${blocked?' <span class="pill bad">заблокирован</span>':""}`)+`
@@ -577,7 +616,8 @@ ACT.staffOpen=id=>{
         <div class="tile"><span>Продаж</span><b>${S.sales.filter(x=>x.by===id).length}</b></div></div>
       ${isOwner?`<p class="muted">Владелец видит и меняет всё. Сменить роль или заблокировать владельца нельзя — можно только передать права другому сотруднику.</p>`
       :own?`<div class="form">${App.fld("soRole","Роль",App.sel("soRole",roles,s.role))}${App.fld("soPoint","Точка",App.sel("soPoint",pts,s.pointId||""))}</div>
-        <div class="acts"><button class="btn pri" data-act="staffSave" data-id="${esc(id)}">Сохранить роль и точку</button></div>`:""}
+        <details id="staffAccess" ${expanded?"open":""}><summary>Разделы и права сотрудника</summary><div class="employee-fields" data-limits="${esc(JSON.stringify(limits))}">${accessFields($("#soRole")?.value||s.role,new Set(limits))}</div></details>
+        <div class="acts"><button class="btn pri" data-act="staffSave" data-id="${esc(id)}">Сохранить доступ</button></div>`:""}
       ${own&&!me?`<h3 class="sub-h">Доступ</h3>
       <div class="acts" style="justify-content:flex-start;flex-wrap:wrap">
         <button class="btn" data-act="staffResetMail" data-id="${esc(id)}">Отправить ссылку смены пароля на email</button>
@@ -598,7 +638,15 @@ const out=html=>{App.ui.staffOut={id:curStaff,html};const o=document.getElementB
 ACT.staffSave=(id,btn)=>run(btn,async()=>{
   const role=App.val("soRole"),pt=App.val("soPoint")||null;
   if(["seller","master","storekeeper"].includes(role)&&!pt)return App.toast("Для этой роли выберите точку");
-  await App.api.update("staff",id,{role,point_id:pt});await App.api.audit("Изменён сотрудник",App.nameOf(id),App.ROLES[role]+" · "+(pt?App.pointName(pt):"все точки"));App.toast("Сохранено");
+  const s=App.byId("staff",id);
+  if(!App.can("staff")||!s||s.role==="owner"||id===App.me.id||!$("#staffAccess"))return App.toast("Нет доступа");
+  const denied=currentLimits();
+  const result=await App.api.update("staff",id,{role,point_id:pt,denied_access:denied});
+  if(!result||result.id!==id)throw Error("Не удалось подтвердить изменение доступа");
+  Object.assign(s,{role,pointId:pt,denied});
+  App.closeModal();App.render();
+  await App.api.audit("Изменён сотрудник",s.fullName,App.ROLES[role]+" · "+(pt?App.pointName(pt):"все точки")+" · "+(denied.join(", ")||"права роли"));
+  App.toast("Доступ сохранён");
 });
 ACT.staffResetMail=(id,btn)=>run(btn,async()=>{const r=await sa({action:"reset_email",id});out(`<div class="banner ok">Ссылка для смены пароля отправлена на ${esc(r.email)}.</div>`)});
 ACT.staffResetLink=(id,btn)=>run(btn,async()=>{const r=await sa({action:"reset_link",id});

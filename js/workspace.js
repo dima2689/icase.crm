@@ -34,7 +34,8 @@ App.wsAllowed=w=>{
   if(App.restoredPos&&w!=="pos")return false;
   const ws=App.WS[w];
   if(!Object.hasOwn(App.WS,w))return false;
-  if(ws===warehouseCRM)return App.can("receive")||App.can("stock");
+  if(w!=="crm"&&App.denied("view:"+ws.home))return false;
+  if(ws===warehouseCRM)return App.can("receive")||App.can("stock")||!["service","pos"].some(key=>App.wsAllowed(key));
   return !ws.need||App.can(ws.need);
 };
 App.wsList=()=>Object.keys(App.WS).filter(App.wsAllowed);
@@ -102,7 +103,11 @@ App.loadViewData=view=>{
   skipped=skipped.filter(col=>!required.includes(col));
   return App.reload(required).catch(e=>console.warn(e));
 };
-App.wsHome=()=>App.WS[App.ws]?.home||App.WS[defaultWs()].home;
+function allowedHome(w){
+  const ws=App.WS[w]||App.WS.crm;
+  return App.navAllowed(ws.home,w)?ws.home:ws.nav.find(v=>App.navAllowed(v,w))||"help";
+}
+App.wsHome=()=>allowedHome(App.ws);
 App.wsHas=(view,w=App.ws)=>!!App.WS[w]?.nav?.includes(view);
 // Prefer the current workspace for shared views. Stock links from checkout
 // refer to retail inventory, never to the repair parts warehouse.
@@ -202,7 +207,7 @@ ACT.navBack=()=>{
 ACT.wsGo=w=>{
   if(!App.wsAllowed(w))return;
   if(w==="service"&&App.ws!==w&&!$("#modal").hasAttribute("aria-busy"))App.startRepairList?.();
-  return App.changeWorkspace(w,App.WS[w].home);
+  return App.changeWorkspace(w,allowedHome(w));
 };
 App.wsSwitch=()=>{
   if(App.singleShop())return "";

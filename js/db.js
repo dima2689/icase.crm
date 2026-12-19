@@ -172,7 +172,7 @@ const M={
   shifts:r=>({id:r.id,num:r.num,pointId:r.point_id,status:r.status,openedAt:r.opened_at,openedBy:r.opened_by,openCash:num(r.open_cash),closedAt:r.closed_at,closedBy:r.closed_by,
     countedCash:num(r.counted_cash),expectedCash:num(r.expected_cash),diff:num(r.diff),hasCount:r.counted_cash!=null&&r.expected_cash!=null,closeNote:r.close_note||""}),
   cashops:r=>({id:r.id,shiftId:r.shift_id,pointId:r.point_id,type:r.type,method:r.method,amount:num(r.amount),ref:r.ref||"",note:r.note||"",by:r.staff_id,at:r.created_at}),
-  staff:r=>({id:r.id,fullName:r.full_name,role:r.role,pointId:r.point_id,phone:r.phone||"",active:r.is_active,email:r.email||"",mustChange:!!r.must_change_password,createdAt:r.created_at,lastSeen:r.last_seen_at||"",blockedAt:r.blocked_at||""}),
+  staff:r=>({id:r.id,denied:r.denied_access||[],fullName:r.full_name,role:r.role,pointId:r.point_id,phone:r.phone||"",active:r.is_active,email:r.email||"",mustChange:!!r.must_change_password,createdAt:r.created_at,lastSeen:r.last_seen_at||"",blockedAt:r.blocked_at||""}),
   staffreq:r=>({id:r.id,email:r.email||"",fullName:r.full_name||"",at:r.created_at}),
   siteorders:r=>({id:r.id,source:r.source||(r.woo_id?"woocommerce":"site"),extId:r.ext_id||"",wooId:r.woo_id,num:r.num,status:r.status,wooStatus:r.woo_status||"",customerId:r.customer_id||"",name:r.name||"",phone:r.phone||"",email:r.email||"",address:r.address||"",delivery:r.delivery||"",payment:r.payment||"",paid:!!r.paid,total:num(r.total),note:r.note||"",problems:r.problems||"",saleId:r.sale_id||"",tradeIn:r.trade_in||null,bonusUsed:num(r.bonus_used),promoCode:r.promo_code||"",createdAt:r.created_at,
     items:(r.items||[]).map(i=>({productId:i.product_id||"",unitId:i.unit_id||"",name:i.name||"",sku:i.sku||"",qty:num(i.qty),price:num(i.price),from:i.from||[],problem:i.problem||""}))}),
@@ -469,7 +469,7 @@ async function verifyAssignment(){
   try{
     const {session}=await q(sb.auth.getSession(),"session");
     if(session?.user?.id===user){
-      current=await q(sb.from("staff").select("role,point_id,is_active,must_change_password").eq("id",user).maybeSingle(),"staff");
+      current=await q(sb.from("staff").select("role,point_id,is_active,must_change_password,denied_access").eq("id",user).maybeSingle(),"staff");
     }
   }catch(e){
     if(!e.denied){App.banner("Не удалось сверить права сотрудника. Проверьте связь.","err");return}
@@ -478,7 +478,7 @@ async function verifyAssignment(){
   // A cross-tab event may arrive before the SDK finishes changing its session.
   if(current&&App.sessionOperator&&App.sessionOperator!==user)return false;
   if(current&&current.is_active!==false&&!current.must_change_password&&
-    current.role===App.me.role&&current.point_id===App.me.pointId)return true;
+    JSON.stringify(current.denied_access||[])===JSON.stringify(App.me.denied||[])&&current.role===App.me.role&&current.point_id===App.me.pointId)return true;
   // Discard the obsolete workspace, never the durable receipt outbox.
   signingOut=true;
   App.clearRepairDesk?.();
@@ -762,6 +762,7 @@ App.resumeRegister=()=>{
 function permittedRegister(context,operator,point,wh){
   const st=context?.employee,current=context?.points?.find(p=>p.id===point?.id);
   return !!(st&&st.id===operator&&st.is_active!==false&&!st.must_change_password&&
+    (st.role==="owner"||!st.denied_access?.some(k=>k==="sale"||k==="view:pos"))&&
     ["owner","manager","seller"].includes(st.role)&&(st.role!=="seller"||st.point_id===point?.id)&&
     current?.is_active&&current.cash_wh===wh);
 }
@@ -800,7 +801,7 @@ async function resumeRegister(){
   if(!await App.reload(cols,{render:false,authorizedCosts}))return;
   if(recovering||!App.restoredPos)return;
   S.points=context.points.map(M.points);lastGood.add('points');failedLoads.delete('points');
-  Object.assign(App.me,{role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
+  Object.assign(App.me,{denied:st.denied_access||[],role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
   App.restoredPos=false;
   // Restore the URL or the employee's saved workspace only after rechecking access.
   App.pickWs();
@@ -834,8 +835,8 @@ App.enter = async function(user){
     if(!recovering)App.showPending(!exists,st&&st.is_active===false,user.app_metadata?.icase_owner===true&&!!user.email_confirmed_at);
     return;
   }
-  App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
-  if(st.must_change_password||!App.can("sale")){
+  App.me.denied=st.denied_access||[];App.me.role=st.role;App.me.pointId=st.point_id;App.me.name=st.full_name;App.me.phone=st.phone||"";
+  if(st.must_change_password||!App.can("sale")||App.denied("view:pos")){
     await App.posCache?.forget();
     if(st.must_change_password){App.showLogin("newpass",{forced:true});return}
   }
@@ -844,7 +845,7 @@ App.enter = async function(user){
   let subscribed=false;
   const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
   // A seller may also open a saved register without a workspace in the URL.
-  const mayOpenRegister=App.posWorkspaceRequested?.(true)&&openingPos()&&App.can("sale");
+  const mayOpenRegister=App.posWorkspaceRequested?.(true)&&openingPos()&&App.can("sale")&&!App.denied("view:pos");
   let background;
   try{
     [background]=await Promise.all([readStartupData(subscribeOnce,context?.points),mayOpenRegister?null:App.loadApplication?.()]);

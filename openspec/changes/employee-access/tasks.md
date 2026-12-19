@@ -1,0 +1,3 @@
+- [x] 1.1 Test database and browser boundaries
+- [x] 1.2 Implement per-staff permissions and editor
+- [x] 1.3 Verify migration and tests, configure release through backup gate

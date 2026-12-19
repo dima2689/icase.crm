@@ -74,6 +74,14 @@ request(REST+'/points',owner,dict(id=other,name='B'))
 request(REST+'/staff',owner,dict(id=staff_id,full_name='Seller',point_id=point,role='seller'))
 assert len(request(REST+'/points',owner))==2
 assert request(REST+'/points?select=id',staff)==[{'id':point}]
+limits=['shift','view:orders']
+request(REST+'/staff?id=eq.'+staff_id,owner,dict(denied_access=limits),method='PATCH')
+assert request(REST+'/rpc/pos_startup_context',staff,{})['employee']['denied_access']==limits
+request(REST+'/shifts',staff,dict(point_id=point),expected=(403,))
+request(REST+'/staff?id=eq.'+staff_id,owner,dict(denied_access=[]),method='PATCH')
+request(REST+'/shifts',staff,dict(point_id=point))
+assert len(request(REST+'/shifts?select=id',staff))==1
+print('PASS individual restrictions and restored shift access with same employee session')
 request(REST+'/staff?id=eq.'+staff_id,owner,dict(point_id=other,role='master'),method='PATCH')
 assert request(REST+'/points?select=id',staff)==[{'id':other}]
 request(REST+'/rpc/setup_first_point',staff,dict(p_id=point,p_company='QA',p_point='A'),expected=(403,))

@@ -2224,6 +2224,7 @@ function destinations(source,lines){
     lines.every(line=>App.eligibleServicePart(App.byId("products",line.productId)))));
 }
 ACT.newDoc=(type,prefill)=>{
+  if(App.denied(type==="in"?"receive":type))return App.toast("Нет права на эту складскую операцию");
   if(!App.can("stock"))return App.toast("Нет права работать со складом");
   const {source,destination,...line}=prefill||{};
   const whs=App.whs(),fallback=App.cashWh()||App.retailWhs()[0]?.id||whs[0]?.id;
@@ -2306,7 +2307,7 @@ function docEditor(editedField){
       ${D.id&&D.status==="draft"?`<button class="btn danger" data-act="docDelete">Удалить черновик</button>`:""}
       ${D.status==="posted"&&App.can("docCancel")?`<button class="btn danger" data-act="docCancel">Отменить проведение</button>`:""}
       ${!ro&&D.type==='transfer'&&!D.id&&!serviceDocument()?'<button class="btn" data-act="shipFromDoc">Через доставку</button>':''}
-      ${!ro?`<button class="btn" data-act="stockDocSave">Сохранить черновик</button>${App.can("docPost")?`<button class="btn pri" data-act="docPost">${D.type==='transfer'&&!serviceDocument()?'Переместить сразу':'Провести'}</button>`:""}`:""}
+      ${!ro?`<button class="btn" data-act="stockDocSave">Сохранить черновик</button>${App.can("docPost")&&!App.denied(D.type==="in"?"receive":D.type)?`<button class="btn pri" data-act="docPost">${D.type==='transfer'&&!serviceDocument()?'Переместить сразу':'Провести'}</button>`:""}`:""}
     </div>`;
   if($("#scrim").hidden){App.openModal(html,{wide:true})}
   else{const m=$("#modal"),f=document.activeElement&&document.activeElement.id,sc=m.parentElement.scrollTop;m.className="modal wide";m.innerHTML=html;App.modalRefresh=null;
