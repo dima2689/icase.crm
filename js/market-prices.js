@@ -59,7 +59,7 @@ const fresh=(stamp,now)=>{
   const age=now-Date.parse(stamp);
   return age>=0&&age<=DAY;
 };
-const usable=(o,now)=>Boolean(o&&!o.sourceError&&o.inStock&&o.eligible&&fresh(o.checkedAt,now));
+const usable=(o,now)=>Boolean(o&&!o.sourceError&&o.inStock===true&&o.eligible===true&&fresh(o.checkedAt,now));
 const stamp=t=>t?App.dtt(t):"не указано";
 const normText=s=>String(s||"").toLowerCase().replace(/ё/g,"е")
   .replace(/(\d)\s*(gb|гб)(?![a-zа-я0-9])/gi,"$1gb")
@@ -140,6 +140,34 @@ App.extractPriceSpec=function(input){
   const ram=modelKey.startsWith("galaxy ")?(blob.match(/\b(\d{1,2})\s*(?:gb\s*(?:озу|ram)|\/\s*(?:64|128|256|512|1024|2048|[12]tb))/)?.[1]||""):"";
   const color=extractColor(normalizeDeviceWords(isObj&&input.color?input.color+" "+raw:raw));
   return {isAccessory,modelKey,memory,sim,ram,color,blob};
+};
+
+// Pricing needs a confirmed offer. Keep raw purchase lists available for manual review.
+// supplier_prices.updated_at and suppliers.price_updated_at record imports.
+// Old files may be reloaded. Only a source window with explicit offsets proves validity.
+function quoteTime(value){
+  return typeof value==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+    ?Date.parse(value):NaN;
+}
+function usableSupplierOffer(o,target,now,spec){
+  if(!o||!o.supplierId)return false;
+  const price=num(o.price);
+  if(!(price>0)||!App.isAmount(price)||!Number.isSafeInteger(App.kopeks(price)))return false;
+  if(!(quoteTime(o.publishedAt)<=now&&now<quoteTime(o.validUntil)))return false;
+  const stock=String(o.stock??"").trim().toLowerCase();
+  if(!/^(?:в наличии|есть|да|in stock|available|\+)$/.test(stock)){
+    const qty=stock.match(/^(\d+)(?:[.,]0+)?\s*(?:шт\.?|pcs?|\+)?$/);
+    if(!qty||Number(qty[1])<=0)return false;
+  }
+  const offer=spec||App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
+  if(!target.modelKey)return !offer.modelKey;
+  return !offer.isAccessory&&["modelKey","memory","color","sim","ram"].every(key=>target[key]===offer[key]);
+}
+
+App.pricingOffersFor=(p,offers=App.offersFor?.(p)||[],now=Date.now())=>{
+  if(!offers.length)return [];
+  const target=App.extractPriceSpec(p);
+  return offers.filter(o=>(!o.productId||o.productId===p.id)&&usableSupplierOffer(o,target,now));
 };
 
 const catalogCache={user:null,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""};
@@ -228,7 +256,7 @@ function roundStep(v,step){
 }
 
 // Display, filters and price actions must agree on the same current offer.
-App.availableMarketOffer=o=>o&&!o.sourceError&&o.inStock&&o.usable!==false&&o.isFresh!==false&&o.eligible!==false&&num(o.price)>0?o:null;
+App.availableMarketOffer=o=>usable(o,Date.now())&&o.usable!==false&&o.isFresh!==false&&num(o.price)>0&&App.isAmount(num(o.price))?o:null;
 App.priceReference=m=>App.availableMarketOffer(m?.iphoriya)||App.availableMarketOffer(m?.bestMarket);
 function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
   const refOffer=App.priceReference({iphoriya,bestMarket});
@@ -269,7 +297,17 @@ function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
     suggestAction="equal";
     headline=`Чуть дороже ${refShop} (+${rub.format(diff)})`;
   }
+  raisePrice=roundStep(raisePrice,10);
+  const allowedPrices=[lowerPrice,equalPrice,raisePrice].filter(price=>floor>0&&price>=floor);
+  if(!allowedPrices.length){
+    suggestAction="keep";
+    headline=floor>0?"Цены рынка ниже закупки":"Для рекомендации нужна подтверждённая закупка";
+  }else if(suggestAction==="lower"&&lowerPrice<floor){
+    suggestAction=equalPrice>=floor?"equal":"keep";
+    headline="Снижение ниже закупки недоступно";
+  }
   return {
+    allowedPrices,
     refShop,
     refPrice,
     diff,
@@ -279,7 +317,7 @@ function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
     headline,
     lowerPrice,
     equalPrice,
-    raisePrice:roundStep(raisePrice,10),
+    raisePrice,
     belowCostEqual:floor>0&&equalPrice<floor,
     belowCostLower:floor>0&&lowerPrice<floor,
   };
@@ -335,7 +373,8 @@ App.matchMarketForProduct=function(prod,opts){
       const key=String(rawOffer.shop||"").trim();
       if(!key)continue;
       const o=Object.assign({},rawOffer,{
-        usable:usable(rawOffer,now),
+        usable:usable(rawOffer,now)&&!isUsedProduct&&
+          ["memory","color","sim","ram"].every(key=>(spec[key]||"")===(c.entry[key]||"")),
         isFresh:fresh(rawOffer.checkedAt,now),
         variant:[c.entry.item.memory,c.entry.item.variant,c.entry.item.color].filter(Boolean).join(" · "),
       });
@@ -361,7 +400,7 @@ App.matchMarketForProduct=function(prod,opts){
 
   const chosenItem=pool[0].entry.item;
   const variantLabel=[chosenItem.model,chosenItem.memory,chosenItem.variant,chosenItem.color].filter(Boolean).join(" · ");
-  const supBest=opts?.supplierOffers?opts.supplierOffers[0]:App.offersFor?.(prod).find(o=>num(o.price)>0);
+  const supBest=App.pricingOffersFor(prod,opts?.supplierOffers)[0];
   const effCost=num(prod.cost)>0?num(prod.cost):(supBest?num(supBest.price):0);
   const advice=buildPriceAdvice(prod.price,effCost,iphoriya,bestMarket);
 
@@ -393,7 +432,7 @@ function getIndexedSupplierPrices(){
   for(const o of list){
     if(!o||!(num(o.price)>0))continue;
     const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
-    _supIndexed.push({raw:o,price:Math.round(num(o.price)),productId:o.productId||"",spec});
+    _supIndexed.push({raw:o,price:App.kopeks(o.price)/100,productId:o.productId||"",spec});
   }
   return _supIndexed;
 }
@@ -476,21 +515,13 @@ function resolveSuppliers(item,our){
   const itemSim=varLow==="sim+esim"?"sim+esim":varLow==="esim"?"esim":varLow==="2 sim"?"2 sim":itemSpec.sim;
   const pidSet=new Set((our&&our.productIds)||[]);
 
-  const matches=[];
+  const matches=[],now=Date.now();
+  itemSpec.sim=itemSim;
   if(indexed.length&&itemSpec.modelKey){
     for(const entry of indexed){
       const linked=Boolean(entry.productId&&pidSet.has(entry.productId));
-      let exactColor=true,exactSim=true;
-      if(!linked){
-        if(entry.productId)continue;
-        const os=entry.spec;
-        if(!os||os.isAccessory||os.modelKey!==itemSpec.modelKey)continue;
-        if(itemSpec.memory&&os.memory!==itemSpec.memory)continue;
-        if(itemSim&&os.sim&&os.sim!==itemSim)continue;
-        if(itemSpec.color&&os.color&&os.color!==itemSpec.color)continue;
-        exactColor=Boolean(!itemSpec.color||os.color===itemSpec.color);
-        exactSim=Boolean(!itemSim||os.sim===itemSim);
-      }
+      if(entry.productId&&!linked)continue;
+      if(!usableSupplierOffer(entry.raw,itemSpec,now,entry.spec))continue;
       const supObj=entry.raw.supplierId&&App.byId?App.byId("suppliers",entry.raw.supplierId):null;
       matches.push({
         id:entry.raw.id,
@@ -501,21 +532,12 @@ function resolveSuppliers(item,our){
         stock:entry.raw.stock||"",
         note:entry.raw.note||"",
         updatedAt:entry.raw.updatedAt||(supObj&&supObj.priceUpdatedAt)||"",
-        linked,
-        exactColor,
-        exactSim
+        linked
       });
     }
   }
 
-  // Если есть точные совпадения по цвету — приоритет им, иначе показываем общие позиции поставщика по модели/памяти
-  let pool=matches;
-  if(itemSpec.color&&matches.some(m=>m.linked||m.exactColor)){
-    pool=matches.filter(m=>m.linked||m.exactColor);
-  }
-  if(itemSim&&pool.some(m=>m.linked||m.exactSim)){
-    pool=pool.filter(m=>m.linked||m.exactSim);
-  }
+  const pool=matches;
   pool.sort((a,b)=>a.price-b.price||Number(b.linked)-Number(a.linked)||a.supplierName.localeCompare(b.supplierName,"ru"));
 
   // Оставляем лучшее предложение от каждого поставщика, чтобы список был чистым и наглядным

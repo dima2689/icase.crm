@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/workspace.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js", "js/stock.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/workspace.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js", "js/stock.js", "js/suppliers.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
@@ -77,7 +77,54 @@ def route_fixture(route):
     path = ROOT / url.path.lstrip("/")
     if path.suffix not in MIME or not path.is_file():
         return route.fulfill(status=404)
+    # Expose the actual private calculation functions only in this isolated browser fixture.
+    hooks = {"stock.js": "analysis:buildPriceAnalysisRows, preview:calcBulkRowPrice, card:renderProductPriceIntel",
+             "market-prices.js": "purchase:resolveSuppliers"}
+    if path.name in hooks:
+        source, end, tail = path.read_text().rpartition("})();")
+        assert end
+        hook = "Object.assign(window.pricingTest ||= {}, {" + hooks[path.name] + "});"
+        return route.fulfill(body=source+"\n"+hook+"\n"+end+tail, content_type=MIME[path.suffix])
     return route.fulfill(path=path, content_type=MIME[path.suffix])
+
+
+def supplier_regression(page):
+    result = page.evaluate("""() => {
+        const {analysis,preview,card,purchase}=window.pricingTest;
+        const name="iPhone 16 Pro 256GB Black SIM + eSIM";
+        const p={id:"phone",name,sku:"model",price:125000,cost:0,stock:{wh:1}};
+        const iso=delta=>new Date(Date.now()+delta).toISOString();
+        const offer={shop:"Hi Store",price:100000,eligible:true,inStock:true,checkedAt:iso(-1000)};
+        const item={model:"iPhone 16 Pro",memory:"256GB",color:"Black",variant:"sim+esim",offers:[offer]};
+        App.me.role="manager";
+        App.S.products=[p];
+        App.S.suppliers=[{id:"supplier",name:"Тест",priceUpdatedAt:iso(-100)}];
+        App.marketCatalog.indexed=[{item,idx:0,...App.extractPriceSpec(p)}];
+        const valid={id:"ok",productId:p.id,name,price:105000,supplierId:"supplier",stock:"есть",
+                     publishedAt:iso(-3600000),validUntil:iso(3600000),updatedAt:iso(-1000)};
+        const stale={...valid,id:"old",price:85000,validUntil:iso(-2000),updatedAt:iso(-100)};
+        const mismatch={...valid,id:"sim",price:86000,name:name.replace("SIM + eSIM","Dual eSIM")};
+        const snapshot=rows=>{
+            App.S.sprices=rows;
+            const row=analysis()[0], block=purchase(item,{productIds:[p.id]});
+            const html=card(p,true,true);
+            const cardCost=html.match(/data-act="pSetCost" data-id="([0-9.]+)"/);
+            const plan=preview(p,{priceMode:"sup_rub",priceVal:1000,floorCost:true});
+            return [row.bestSup?.price??null,cardCost?Number(cardCost[1]):null,
+                    plan.changed?plan.price:null,block?.bestSup?.price??null];
+        };
+        const initial=snapshot([stale,mismatch,valid]);
+        const updated=snapshot([stale,mismatch,{...valid,price:107000.49}]);
+        const missing=snapshot([stale,mismatch,{...valid,publishedAt:null,validUntil:null}]);
+        const market=()=>preview(p,{priceMode:"market_delta",priceVal:0,floorCost:true});
+        const unknown=market().changed;
+        p.cost=105000;
+        const floor=market().price;
+        offer.eligible=false;
+        return [initial,updated,missing,unknown,floor,market().changed];
+    }""")
+    assert result == [[105000,105000,106000,105000], [107000.49,107000.49,108000.49,107000.49],
+                      [None]*4, False,105000,False], result
 
 
 def main():
@@ -90,6 +137,8 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
+            supplier_regression(page)
+            page.reload()
             matches = page.evaluate("""() => {
                 const cache = App.marketCatalog, saved = cache.indexed;
                 const item = {model:"Samsung Galaxy A17",memory:"256GB",offers:[]};
@@ -115,6 +164,64 @@ def main():
                 } finally { cache.indexed=saved; }
             }""")
             assert advice == ["Hi Store",9485.25,1004.75,True], advice
+            supplier_checks = page.evaluate("""() => {
+                const cache=App.marketCatalog, saved=cache.indexed;
+                try {
+                    const name="iPhone 16 Pro 256GB Black SIM + eSIM",p={id:"p",sku:"phone",name,price:125000};
+                    const checkedAt=new Date(Date.now()-1000).toISOString();
+                    const item={model:"iPhone 16 Pro",memory:"256GB",color:"Black",variant:"sim+esim",offers:[{shop:"Hi Store",price:100000,inStock:true,eligible:true,checkedAt}]};
+                    cache.indexed=[{item,idx:0,...App.extractPriceSpec(p)}];
+                    const good={id:"ok",supplierId:"s",price:105000.49,updatedAt:checkedAt,
+                                publishedAt:checkedAt,validUntil:new Date(Date.now()+3600000).toISOString(),stock:"3 шт.",name};
+                    const cases={
+                        expiredReimport:{updatedAt:checkedAt,validUntil:checkedAt},
+                        future:{publishedAt:new Date(Date.now()+60000).toISOString()},
+                        undated:{publishedAt:""},
+                        noExpiry:{validUntil:""},
+                        importOnly:{publishedAt:null,validUntil:null},
+                        noOffset:{publishedAt:checkedAt.slice(0,-1)},
+                        zero:{stock:"0"},
+                        sold:{stock:"Нет в наличии"},
+                        unknown:{stock:""},
+                        wrongModel:{name:name.replace("16","15")},
+                        memory:{name:name.replace("256","128")},
+                        color:{name:name.replace("Black","White")},
+                        sim:{name:name.replace("SIM + eSIM","Dual eSIM")},
+                        missingSim:{name:name.replace("SIM + eSIM","")},
+                        missingColor:{name:name.replace("Black","")},
+                        noSupplier:{supplierId:""},
+                        subKopeck:{price:0.001},
+                        tooLarge:{price:1e26},
+                        onOrder:{stock:"Под заказ"},
+                        accessory:{name:"Чехол "+name},
+                        noPrice:{price:0}
+                    };
+                    const quote={...good,publishedAt:"2026-02-01T11:00:00+03:00",validUntil:"2026-02-01T18:00:00+03:00"};
+                    const boundary=Date.parse("2026-02-01T15:00:00Z");
+                    const validAt=now=>App.pricingOffersFor(p,[quote],now).length;
+                    if(validAt(boundary-1)!==1||validAt(boundary)!==0)throw Error("quote expiry");
+                    const adviceFor=cost=>App.matchMarketForProduct({...p,cost},{supplierOffers:[]}).advice;
+                    if(adviceFor(0).allowedPrices.length||adviceFor(105000).allowedPrices.length)
+                        throw Error("unverified or below-cost suggestion");
+                    if(!adviceFor(100000).allowedPrices.includes(100000)||adviceFor(100000).allowedPrices.includes(99500))
+                        throw Error("floor boundary");
+                    const offer=item.offers[0];
+                    for(const eligible of [false,undefined]){
+                        offer.eligible=eligible;
+                        if(adviceFor(90000))throw Error("conditional market price");
+                    }
+                    offer.eligible=true;
+                    return Object.entries(cases).map(([key,patch])=>{
+                        const bad={...good,id:"bad",productId:p.id,price:85000,...patch};
+                        const offers=[bad,good];
+                        const advice=App.matchMarketForProduct(p,{supplierOffers:offers}).advice;
+                        return [key,App.pricingOffersFor(p,offers).map(o=>o.id),
+                                advice.belowCostEqual,App.pricingOffersFor(p,[bad]).length];
+                    });
+                } finally { cache.indexed=saved; }
+            }""")
+            for key, ids, below_cost, invalid_count in supplier_checks:
+                assert (ids, below_cost, invalid_count) == (["ok"], True, 0), key
             ram = page.evaluate("""() => {
                 const cache=App.marketCatalog, saved=cache.indexed, checkedAt=new Date().toISOString();
                 try {
