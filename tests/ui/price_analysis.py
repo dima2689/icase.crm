@@ -21,9 +21,9 @@ def check_comparison(p):
       rows[2].price=0;
       rows[3].price=10500.01;
       App.matchMarketForProduct=product=>{
-        const iphoriya={shop:'iPhoriya',price:10000,inStock:true};
+        const iphoriya={shop:'iPhoriya',price:10000,inStock:true,eligible:true,checkedAt:new Date().toISOString()};
         if(product===rows[0])return {iphoriya:{...iphoriya,inStock:false,price:8000},
-          bestMarket:{shop:'Другой магазин',price:9485.75,inStock:true},exactColor:true};
+          bestMarket:{shop:'Другой магазин',price:9485.75,inStock:true,eligible:true,checkedAt:new Date().toISOString()},exactColor:true};
         if(product===rows[1])return {iphoriya:{...iphoriya,usable:false,isFresh:false}};
         return {iphoriya,exactColor:true}
       };
@@ -103,8 +103,8 @@ def main():
                       const s=App.S;
                       s.products=Array.from({length:4},(_,i)=>({...s.products[0],name:'Смартфон '+i+' 256 GB '+ 'AlpineBlue'.repeat(5),id:'item'+i,price:1000000,stock:{wh:20}}));
                       Object.assign(App.marketCatalog,{loaded:true,loading:false,error:'',sourceAt:'2026-12-14T20:36:00Z'});
-                      App.matchMarketForProduct=()=>({iphoriya:{price:901990,shop:'iPhoriya',inStock:true},exactColor:true,
-                        advice:{refShop:'iPhoriya',equalPrice:901990,raisePrice:902090,lowerPrice:901890,suggestAction:'equal'}});
+                      App.matchMarketForProduct=()=>({iphoriya:{price:901990,shop:'iPhoriya',inStock:true,eligible:true,checkedAt:new Date().toISOString()},exactColor:true,
+                        advice:{allowedPrices:[901990,902090,901890],refShop:'iPhoriya',equalPrice:901990,raisePrice:902090,lowerPrice:901890,suggestAction:'equal'}});
                       App.ui.paFilter='all';App.render();
                     }""")
                     if w>=970:
