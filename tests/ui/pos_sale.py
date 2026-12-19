@@ -182,9 +182,42 @@ def payment_recovery(browser,w):
     page.close()
     print(w,'payment recovery OK',flush=True)
 
+def tender_changes(browser,w):
+    errors=[]
+    p=setup(browser,w,'seller',errors,'/?ws=pos&openShift#pos')
+    p.set_default_timeout(6000)
+    p.wait_for_function('App.localPos.available()')
+    p.evaluate("App.posCart.posAdd('product'); App.ACT.posPay('exact')")
+    assert p.input_value('#payGot')=='500' and p.is_enabled('#payOk')
+    p.click('#paySplit summary')
+    p.fill('#pay_cash','100')
+    p.click('#paySplit [data-act=payAll][data-id=card]')
+    p.check('#externalPaid')
+    assert p.input_value('#pay_card')=='400'
+    assert p.input_value('#payGot')=='' and p.is_disabled('#payOk'), 'Exact cash leaked into split payment'
+    p.fill('#payGot','150')
+    assert '50' in p.inner_text('#payChange') and p.is_enabled('#payOk')
+    p.keyboard.press('Escape')
+    p.evaluate("""()=>{
+        const key='icase_pending_sale:'+App.me.id+':'+App.point().id;
+        localStorage.setItem(key,'retry:'+App.uuid());
+        App.ACT.posPay('cash')
+    }""")
+    p.fill('#payGot','500')
+    p.context.set_offline(True)
+    p.wait_for_function("App.localPos.offline()")
+    assert p.is_disabled('#payOk') and 'Сохранить на устройстве' not in p.inner_text('#payOk'), 'Offline retry suggested local capture'
+    assert 'связь' in p.inner_text('#payLeftL')
+    p.context.set_offline(False)
+    p.wait_for_function("!document.querySelector('#payOk').disabled")
+    assert not errors,errors
+    p.close()
+    print(w,'tender changes OK',flush=True)
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for w in (390,320,1440):run(b,w)
         for w in (390,1440):payment_recovery(b,w)
+        for w in (390,1440):tender_changes(b,w)
         b.close()

@@ -46,3 +46,17 @@ The register SHALL preserve receipt contents when changing catalog presentation 
 #### Scenario: Fully offset receipt
 - **WHEN** trade-in and discount cover the receipt
 - **THEN** the final action remains visible with no positive tender
+#### Scenario: Changing the cash share
+- **WHEN** a cashier changes a cash share previously filled by exact payment
+- **THEN** the calculated tender is cleared and the cashier must specify actual cash received before submitting
+#### Scenario: Online retry without connectivity
+- **WHEN** an online operation needs reconciliation and connectivity is lost
+- **THEN** the register keeps its request identifier and requires connection without suggesting a second offline receipt
+#### Scenario: Offline reload with interrupted page teardown
+- **WHEN** the current tab reloads without a final pagehide callback
+- **THEN** a valid unsent draft restores for the same cashier and shift without carrying a bank confirmation
+
+#### Scenario: Anonymous offline checkout loses session storage
+- **WHEN** an anonymous offline catalog checkout reloads without its session storage entry
+- **THEN** the same tab can restore ordinary non-serialized lines from its tab-specific copy with the same scope checks
+- **AND** opening a new tab or submitting the receipt must not restore a new sale from that entry

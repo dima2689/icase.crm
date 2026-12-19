@@ -137,6 +137,7 @@ async function activate(snapshot){
   App.pickWs("pos");
   await App.localPos.start();
   if(!App.localPos.available())throw new Error("Нет доступа к очереди чеков. Подключитесь к сети.");
+  await App.restoreTabDraft?.();
   App.showApp();
   App.posStartup=null;
   App.banner("");

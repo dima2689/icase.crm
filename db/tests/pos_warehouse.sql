@@ -142,6 +142,60 @@ begin
 end $$;
 rollback to sale_upgrade;
 
+-- Each tender is posted and refunded twice with the same request IDs.
+savepoint register_tenders;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid; payload jsonb; payments jsonb; lines jsonb;
+  refund uuid; method pay_method; scenario text; before_cash numeric;
+begin
+  insert into products(name,price,cost) values ('QA tenders',500,100) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,2);
+  set local role authenticated;
+  foreach scenario in array array['cash','card','sbp','transfer','mixed'] loop
+    before_cash:=shift_expected_cash(sh);
+    req:=gen_random_uuid();
+    payments:=case when scenario='mixed' then '[{"method":"cash","amount":500},{"method":"card","amount":500}]'::jsonb
+      else jsonb_build_array(jsonb_build_object('method',scenario,'amount',1000)) end;
+    payload:=jsonb_build_object('p_wh',wh,'p_discount',0,
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',2,'price',500,'discount',0)),
+      'p_payments',payments);
+    if scenario='transfer' then
+      receipt:=create_pos_sale_once(req,pt,sh,payload);
+      assert receipt=create_pos_sale_once(req,pt,sh,payload);
+    else
+      receipt:=sync_pos_sale(req,auth.uid(),pt,sh,now(),payload);
+      assert receipt=sync_pos_sale(req,auth.uid(),pt,sh,now(),payload);
+    end if;
+    assert (select total from sales where id=receipt)=1000;
+    assert (select sum(amount) from sale_payments where sale_id=receipt)=1000;
+    assert (select count(*) from sale_payments where sale_id=receipt)=jsonb_array_length(payments);
+    assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+    assert shift_expected_cash(sh)=before_cash+(case scenario when 'mixed' then 500 when 'cash' then 1000 else 0 end);
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),'qty',1));
+    for n in 1..2 loop
+      method:=(payments->(case when scenario='mixed' then n-1 else 0 end)->>'method')::pay_method;
+      req:=gen_random_uuid();
+      refund:=pos_return_once(req,sh,receipt,lines,500,method,'Возврат',wh,false,null);
+      assert refund=pos_return_once(req,sh,receipt,lines,500,method,'Возврат',wh,false,null);
+      assert (select sum(amount) from returns where sale_id=receipt)=500*n;
+      assert (select qty from stock where product_id=sku and warehouse_id=wh)=n;
+    end loop;
+    assert shift_expected_cash(sh)=before_cash;
+    assert (select count(*) from returns where sale_id=receipt)=2;
+    assert not exists(
+      select p.method,sum(p.amount) from sale_payments p where sale_id=receipt group by p.method
+      except select p.method,sum(p.amount) from returns p where sale_id=receipt group by p.method
+    );
+    raise notice 'PASS checkout and refund %',scenario;
+  end loop;
+end $$;
+rollback to register_tenders;
+
 -- Return amounts must match the discounted entitlement down to one kopek.
 do $$
 declare

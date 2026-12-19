@@ -1065,6 +1065,14 @@ async def check_shell_restart(playwright, origin, server):
                     print("restart", width, fault or ("offline" if offline else "online"), mode, round(asyncio.get_running_loop().time()-start, 2), flush=True)
                     if offline:
                         draft = await page.evaluate("App.pos.cart")
+                        if width == 1440:
+                            # Simulate loss of tab storage on reload, before any app code.
+                            await page.add_init_script("sessionStorage.removeItem('icase_reload_draft')")
+                            assert await page.evaluate("""async()=>{
+                                const db=await App.posCache.database();
+                                const request=db.transaction('register').objectStore('register').get(window.name);
+                                return new Promise(resolve=>request.onsuccess=()=>resolve(!!request.result));
+                            }""")
                         await page.reload(wait_until="commit")
                         await page.wait_for_function("window.App?.restoredPos && App.posStartup === null")
                         await expect(page.locator("#tPay")).to_be_visible()

@@ -791,6 +791,7 @@ def recovery(browser, width):
     page.locator('#externalPaid').check()
     draft=page.evaluate("App.pos.cart")
     assert len(draft)==1
+    assert page.evaluate("!!sessionStorage.getItem('icase_reload_draft')"), "No draft before teardown"
     page.reload()
     # The second reload interrupts startup before the shift data arrives.
     assert page.evaluate("!App.openShift()")

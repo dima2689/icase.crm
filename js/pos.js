@@ -375,11 +375,73 @@ ACT.posCheckSale=async(_,btn)=>{
 // One-use tab snapshot. A duplicated/new tab must never inherit an active sale.
 const reloadKey="icase_reload_draft";
 let reloadDraft=null,renderedScope="";
+// Keep only an opaque tab identifier in window.name across offline reloads.
+// Never claim a named window belonging to another application.
+const tabPrefix=reloadKey+":";
+const tabKey=()=>window.name.startsWith(tabPrefix)?window.name:"";
+async function tabStorage(key,snapshot){
+  const db=await App.posCache.database();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("register","readwrite",{durability:"strict"});
+    const store=tx.objectStore("register");
+    const result=snapshot?store.put(snapshot,key):store.get(key);
+    if(!snapshot)store.delete(key);
+    if(snapshot){
+      const cursor=store.openCursor(IDBKeyRange.bound(tabPrefix,tabPrefix+"~"));
+      cursor.onsuccess=()=>{
+        const row=cursor.result;
+        if(!row)return;
+        if(!freshDraft(row.value?.at))row.delete();
+        row.continue();
+      };
+    }
+    tx.oncomplete=()=>resolve(result.result);
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+function discardTab(){
+  const key=tabKey();
+  if(!key)return;
+  window.name="";
+  void tabStorage(key).catch(()=>{});
+}
+function tabDraft(snapshot){
+  if(!snapshot)return discardTab();
+  if(window.name&&!tabKey())return;
+  if(!window.name)window.name=tabPrefix+crypto.randomUUID();
+  void tabStorage(tabKey(),snapshot).catch(()=>App.toast("Резервная копия чека недоступна"));
+}
+function saveDraft(snapshot){
+  const {state}=snapshot;
+  // Do not race tab teardown with a second write of the same checkout.
+  const stored=sessionStorage.getItem(reloadKey);
+  if(stored){
+    let previous;
+    try{previous=JSON.parse(stored)}catch{}
+    if(previous?.scope===snapshot.scope&&freshDraft(previous.at)&&
+       JSON.stringify(previous.state)===JSON.stringify(state))return;
+  }
+  const anonymous=App.restoredPos&&!state.phone&&!state.name&&!state.comment&&!state.tiDev&&!state.tiImei&&!state.tiAmt&&
+    state.cart.every(i=>i.productId&&!i.unitId&&!i.serial&&!i.cost);
+  tabDraft(anonymous?snapshot:null);
+  sessionStorage.setItem(reloadKey,JSON.stringify(snapshot));
+}
+const reloading=performance.getEntriesByType("navigation")[0]?.type==="reload";
 try{
   const raw=sessionStorage.getItem(reloadKey);
   sessionStorage.removeItem(reloadKey);
-  if(raw&&performance.getEntriesByType("navigation")[0]?.type==="reload")reloadDraft=JSON.parse(raw);
+  if(reloading&&raw)reloadDraft=JSON.parse(raw);
 }catch{/* Explicit parking still reports storage errors. */}
+if(tabKey()){
+  const key=tabKey();
+  window.name="";
+  const backup=tabStorage(key).catch(()=>null);
+  if(reloading)App.restoreTabDraft=async()=>{
+    const draft=await backup;
+    if(draft&&(!reloadDraft||draft.at>reloadDraft.at))reloadDraft=draft;
+    App.restoreTabDraft=null;
+  };
+}
 function draftScope(){
   const point=App.point(),shift=App.openShift(),wh=posWh(point);
   return App.me?.id&&point?.id&&shift?.id&&wh&&App.can("sale")
@@ -402,22 +464,30 @@ function recoverDraft(){
   App.ui.posParkNotice={scope:parkKey(),text:"Чек восстановлен. Проверьте позиции и сумму перед оплатой."};
   App.ui.posStep="cart";
 }
-window.addEventListener("pagehide",event=>{
-  if(event.persisted||App.sessionOperator===null)return;
+function forgetDraft(){
+  discardTab();
+  try{sessionStorage.removeItem(reloadKey)}catch{}
+}
+function checkpointDraft(event={}){
+  // Replace atomically. Never expose a delete/write gap to the reloading tab.
+  if(event.persisted||App.sessionOperator===null)return forgetDraft();
   // A second reload can interrupt startup before a shift is available.
   // Carry only the original snapshot, with its original timestamp and scope.
   if(reloadDraft&&!renderedScope&&!P.cart.length&&freshDraft(reloadDraft.at)){
-    try{sessionStorage.setItem(reloadKey,JSON.stringify(reloadDraft))}
+    try{saveDraft(reloadDraft)}
     catch{App.toast("Не удалось сохранить чек перед обновлением")}
     return;
   }
   if(!P.cart.length||!renderedScope||renderedScope!==draftScope()||
-     inFlightSale||pendingSale(App.point())||$("#modal")?.hasAttribute("aria-busy"))return;
+     inFlightSale||pendingSale(App.point())||$("#modal")?.hasAttribute("aria-busy"))return forgetDraft();
   try{
     const {state,at}=parkSnapshot();
-    sessionStorage.setItem(reloadKey,JSON.stringify({scope:renderedScope,state,at}));
-  }catch{App.toast("Не удалось сохранить чек перед обновлением")}
-});
+    saveDraft({scope:renderedScope,state,at});
+  }catch{forgetDraft();App.toast("Не удалось сохранить чек перед обновлением")}
+}
+// Start before teardown. Some offline reloads miss the final pagehide write.
+window.addEventListener("beforeunload",checkpointDraft);
+window.addEventListener("pagehide",checkpointDraft);
 VIEWS.pos={
   ownSearch:true,
   actions(){const p=App.point();return p&&!pendingSale(p)?App.till.actions():""},
@@ -838,7 +908,7 @@ ACT.posQty=v=>{
   if(posCents(i.disc)>posCents(i.price)*q)return App.toast("Сначала уменьшите скидку позиции");
   i.qty=q;App.schedule();
 };
-ACT.posClear=()=>{App.till?.reset();App.ui.posStep="catalog";App.ui.posCustQ="";App.ui.posParkNotice=null;Object.assign(P,{cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",manualPct:false});App.schedule()};
+ACT.posClear=()=>{forgetDraft();App.till?.reset();App.ui.posStep="catalog";App.ui.posCustQ="";App.ui.posParkNotice=null;Object.assign(P,{cart:[],phone:"",name:"",discPct:0,discSum:0,tiDev:"",tiAmt:0,tiImei:"",manualPct:false});App.schedule()};
 ACT.posAskClear=()=>{
   if(!P.cart.length)return;
   App.openModal(App.head("Очистить чек?")+`
@@ -979,9 +1049,15 @@ ACT.posPay=mode=>{
   const retry=retryId(pendingKey(point));
   form.request=retry||App.uuid();
   if(retry)form.onlineOnly=true;
-  let exact=false;
+  let exact=false,autoCash=null;
   const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
-  const upd=()=>{
+  const upd=event=>{
+    const received=$("#payGot");
+    if(event?.target===received)autoCash=null;
+    if(autoCash!==null&&autoCash!==posCents($("#pay_cash").value)){
+      received.value="";
+      autoCash=null;
+    }
     const payment=posPayment(t.totalCents),{cash,got}=payment;
     if($("#payDueField"))$("#payDueField").hidden=!payment.payments.some(p=>p.method==="debt");
     $("#payLeft").textContent=payment.left&&(payment.payments.length||payment.bonus)?posMoney(Math.abs(payment.left)/100):"";
@@ -1023,7 +1099,9 @@ ACT.posPay=mode=>{
     const local=App.localPos?.offline(),external=$("#externalPaid");
     const confirm=needsConfirmation(payment.payments);
     $("#localPayment").hidden=!local&&(phone||!confirm);
+    const needsNetwork=local&&(form.onlineOnly||ok.pendingRequest);
     $("#localMode").hidden=!local;
+    $("#localMode").textContent=needsNetwork?"Для проверки и повтора нужна связь. Не принимайте оплату повторно.":"Без сети · чек останется на устройстве до отправки.";
     $("#externalLabel").hidden=!confirm;
     const key=JSON.stringify([confirm,payment.payments]);
     if(external.dataset.key!==key){
@@ -1036,7 +1114,11 @@ ACT.posPay=mode=>{
     if(reason&&!payment.error)$("#payLeftL").textContent=reason;
     if(ok.pendingRequest){
       $("#payLeftL").textContent="Статус неизвестен. Не принимайте оплату повторно. Код "+form.request;
-      ok.disabled=false;ok.textContent="Проверить и повторить оплату";return;
+      ok.disabled=!!needsNetwork;ok.textContent="Проверить и повторить оплату";return;
+    }
+    if(needsNetwork){
+      $("#payLeftL").textContent="Для повтора нужна связь с сервером";
+      ok.disabled=true;ok.textContent="Нет связи";return;
     }
     ok.disabled=Boolean(payment.error||reason);
     if(local){ok.textContent="Сохранить на устройстве · "+posMoney(t.total);return}
@@ -1071,7 +1153,11 @@ ACT.posPay=mode=>{
       $("#externalLabel").scrollIntoView({block:"nearest"});
     }
   };
-  ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
+  ACT.payGotQ=v=>{
+    $("#payGot").value=v;
+    autoCash=posCents(v)===posCents($("#pay_cash").value)?posCents(v):null;
+    upd();
+  };
   if(phone){
     const split=$("#paySplit");
     split.addEventListener("toggle",()=>{
@@ -1080,7 +1166,7 @@ ACT.posPay=mode=>{
     $("#mpExact").onclick=()=>{
       split.open=false;
       ACT.payAll("cash");
-      $("#payGot").value=$("#pay_cash").value;
+      ACT.payGotQ($("#pay_cash").value);
       exact=true;
       upd();
       $("#payOk").scrollIntoView({block:"nearest"});
@@ -1093,6 +1179,7 @@ ACT.posPay=mode=>{
   else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus({preventScroll:phone})}
   else if(mode==="split")$("#paySplit summary")?.focus({preventScroll:true});
   upd();
+  checkpointDraft();
 };
 async function reloadAfterCommit(cols,message){
   try{if(await App.reload(cols)!==false)return true}
@@ -1161,6 +1248,7 @@ ACT.posConfirm=async(_,btn)=>{
   const change=cash?Math.max(0,got-cash)/100:0,phone=P.phone,name=P.name;
   const args={p_wh:wh,p_customer:null,p_items:items,p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:P.tiImei||null};
   if(debt)args.p_due=App.val("payDue")||null;
+  forgetDraft();
   btn.disabled=true;btn.textContent="Проводим…";
   form.inert=true;
   modal.setAttribute("aria-busy","true");
