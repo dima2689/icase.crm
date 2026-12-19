@@ -254,10 +254,64 @@ ACT.pzMsg=id=>{
 };
 ACT.pzMsgCopy=()=>ACT.copyTxt?ACT.copyTxt(App.val("pzmT")):navigator.clipboard.writeText(App.val("pzmT"));
 
-ACT.pzPay=id=>{const o=App.byId("preorders",id),left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
-  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(left),"money","",`max="${left}"`))}${App.fld("ppM","Способ",App.sel("ppM",payOpts(),"cash"))}<div class="fld full">${App.shiftNote()}</div></div>
-    <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="pzPayGo" data-id="${esc(id)}">Принять доплату</button></div>`)};
-ACT.pzPayGo=(id,btn)=>run(btn,async()=>{await App.api.rpc("preorder_pay",{p_id:id,p_amount:num(App.val("ppAmt")),p_method:App.val("ppM")});await App.reload(RL);App.toast("Доплата принята");ACT.pzOpen(id)});
+const topUpKey=id=>["icase_preorder_pay",App.me.id,id].join(":");
+function pendingTopUp(id){
+  const raw=localStorage.getItem(topUpKey(id));
+  if(raw===null)return null;
+  const op=JSON.parse(raw);
+  if(!op?.p_request||op.p_id!==id||!App.isAmount(op.p_amount)||!Object.hasOwn(App.PAY,op.p_method))
+    throw Error("Проверьте историю доплат");
+  return op;
+}
+ACT.pzPay=id=>{
+  const o=App.byId("preorders",id);if(!o||!App.can("sale"))return;
+  let op;
+  try{op=pendingTopUp(id)}catch{return App.toast("Не удалось проверить доплату. Сверьте историю и проверьте память браузера")}
+  const left=Math.max(0,App.moneyDiff(o.price,App.pzPaid(o)));
+  App.openModal(App.head("Доплата · "+esc(o.num))+`<div class="form">
+    ${App.fld("ppAmt","Сумма, ₽",App.inp("ppAmt",String(op?.p_amount??left),"money","",op?"disabled":`max="${left}"`))}
+    ${App.fld("ppM","Способ",App.sel("ppM",payOpts(),op?.p_method||"cash",op?"disabled":""))}
+    <div class="fld full">${App.shiftNote()}</div></div>
+    <div id="ppStatus" role="alert">${op?"Ответ не подтверждён. Не берите деньги повторно. Продолжите ту же операцию.":""}</div>
+    <div class="acts"><button class="btn" data-act="pzOpen" data-id="${esc(id)}">Назад</button>
+    <button class="btn pri" data-act="pzPayGo" data-id="${esc(id)}" data-request="${esc(op?.p_request||"")}">${op?"Повторить тот же запрос":"Принять доплату"}</button></div>`);
+};
+ACT.pzPayGo=(id,btn)=>run(btn,async()=>{
+  const key=topUpKey(id),status=$("#ppStatus");
+  let op;
+  try{
+    op=pendingTopUp(id);
+    if((op?.p_request||"")!==btn.dataset.request)return ACT.pzPay(id);
+    if(!op){
+      const cents=App.amountCents(App.val("ppAmt"));
+      if(!(cents>0))return void(status.textContent="Укажите положительную сумму с точностью до копейки");
+      op={p_request:App.uuid(),p_id:id,p_amount:cents/100,p_method:App.val("ppM")};
+      localStorage.setItem(key,JSON.stringify(op));
+    }
+  }catch{return void(status.textContent="Проверьте память браузера и историю доплат. Запрос не отправлен.")}
+  const clear=()=>{if(pendingTopUp(id)?.p_request===op.p_request)localStorage.removeItem(key)};
+  btn.dataset.request=op.p_request;
+  $("#ppAmt").disabled=$("#ppM").disabled=true;
+  let confirmed=false;
+  try{
+    const result=await App.api.rpc("preorder_pay_once",op);
+    if(result!==op.p_request)throw Error("Нет подтверждения");
+    confirmed=true;
+    if(!await App.reload(RL))throw Error("Не удалось обновить историю");
+    clear();
+  }catch(e){
+    if(!confirmed&&e.topUpRejected){
+      clear();
+      if(btn.isConnected){ACT.pzPay(id);$("#ppStatus").textContent=e.message}
+      return;
+    }
+    status.textContent=(confirmed?"Доплата проведена. Обновите историю.":"Ответ не подтверждён.")+" Не берите деньги повторно.";
+    btn.textContent="Повторить тот же запрос";
+    return;
+  }
+  App.toast("Доплата подтверждена");
+  if(btn.isConnected)ACT.pzOpen(id);
+});
 
 ACT.pzEdit=id=>{const o=App.byId("preorders",id),mgr=App.isApprover&&App.isApprover();
   App.openModal(App.head("Изменить · "+esc(o.num))+`<div class="form">${App.fld("peP","Цена, ₽",App.inp("peP",String(num(o.price)),"money","",mgr?`min="${App.pzPaid(o)}"`:"disabled"))}${App.fld("peD","Ожидаемая дата",App.inp("peD",o.dueDate||"","date"))}

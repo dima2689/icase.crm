@@ -670,6 +670,59 @@ def parked_checkout(page, single_column):
     no_overflow(page)
 
 
+def preorder_retry(page):
+    # The mock ledger survives a page reload. Lose only the first response after posting.
+    for attempt in range(2):
+        page.add_script_tag(path=str(ROOT / "js/preorder.js"))
+        page.evaluate("""() => {
+          App.S.preorders=[{id:"pz",num:"ПЗ-1",pointId:"point",price:30000,status:"waiting",productId:"cable"}];
+          App.S.cashops=[{ref:"ПЗ-1",type:"prepay",amount:1000,method:"card"}];
+          App.api={rpc:async(name,args)=>{
+            if(name!=="preorder_pay_once")throw Error(name);
+            const calls=JSON.parse(localStorage.getItem("qaCalls")||"[]");
+            calls.push(args);
+            localStorage.setItem("qaCalls",JSON.stringify(calls));
+            if(calls.length===1)throw Error("Lost response after commit");
+            return args.p_request;
+          }};
+          App.reload=async()=>{
+            const ops=new Map(JSON.parse(localStorage.qaCalls).map(p=>[p.p_request,p]));
+            App.S.cashops.length=1;
+            for(const p of ops.values())App.S.cashops.push({ref:"ПЗ-1",type:"prepay",amount:p.p_amount,method:p.p_method});
+            return true;
+          };
+          App.ACT.pzOpen=()=>App.closeModal();
+          App.ACT.pzPay("pz");
+        }""")
+        amount=page.locator("#ppAmt")
+        method=page.locator("#ppM")
+        submit=page.locator("[data-act=pzPayGo]")
+        if not attempt:
+            amount.fill("2500")
+            method.select_option("card")
+            submit.click()
+            expect(page.locator("#ppStatus")).to_contain_text("Не берите деньги повторно")
+            page.reload()
+        else:
+            expect(amount).to_be_disabled()
+            expect(amount).to_have_value("2500")
+            expect(method).to_be_disabled()
+            expect(method).to_have_value("card")
+            submit.click()
+            expect(submit).not_to_be_visible()
+            calls=page.evaluate("JSON.parse(localStorage.qaCalls)")
+            assert len(calls)==2 and calls[0]==calls[1] and calls[0]["p_request"],calls
+            assert page.evaluate("App.pzPaid(App.S.preorders[0])")==3500
+            page.evaluate('App.ACT.pzPay("pz")')
+            expect(amount).to_have_value("26500")
+            amount.fill("2500")
+            method.select_option("card")
+            submit.click()
+            expect(submit).not_to_be_visible()
+            assert page.evaluate("App.pzPaid(App.S.preorders[0])")==6000
+            print("PASS preorder retry after reload",page.viewport_size["width"],flush=True)
+
+
 def refund_checkout(page):
     page.evaluate("""() => {
       App.S.sales=[{id:"audit",num:"T1",pointId:"point",whId:"wh",total:200.50,subtotal:200.50,
@@ -867,6 +920,8 @@ def main():
                 service_search(page)
                 page.reload()
             if width in (390,1440) and not pilot:
+                preorder_retry(page)
+                page.reload()
                 refund_checkout(page)
                 page.reload()
             if pilot:
