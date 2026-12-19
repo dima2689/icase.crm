@@ -6711,3 +6711,91 @@ body:has(.till) #modal:has(.sale-drawer) .m-h h2{color:white;font-size:15px}
 }
 body:has(.till) #scrim #modal .sale-drawer .t-location{color:white;background:#087ba9;padding:12px 16px}
 body:has(.till) #scrim #modal .sale-person strong{color:white}
+
+/* Касса. Действия чека и панель операций */
+#modal .sale-drawer .drawer-more>summary{cursor:pointer;list-style:inside;padding:16px;border-top:1px solid #ffffff44}
+#modal .sale-drawer .drawer-more .t-row{width:100%}
+#modal .sale-drawer .t-row{font-size:17px;font-weight:400;min-height:52px;justify-content:flex-start;gap:12px;padding-left:28px}
+#modal .sale-drawer .t-row>svg:last-child{display:none}
+#modal .sale-drawer>.sale-person{padding:18px 20px 24px;font-size:17px}
+#modal .sale-drawer>.sale-person small{font-size:13px}
+body:has(.till) #scrim #modal:has(.sale-drawer) .m-h{position:absolute;right:0;top:env(safe-area-inset-top);background:none;width:auto;border:0;padding:0}
+#modal:has(.sale-drawer) .m-h h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+body:has(.till) #modal:has(.sale-drawer) .m-h button{color:white;background:none}
+#modal .sale-drawer>.sale-person{padding-right:48px}
+@media(max-width:760px){
+  #view .mp .mp-bar{z-index:3;overflow:visible}
+  #view .mp .receipt-tools{position:absolute;left:50%;transform:translateX(-50%);background:transparent;border:0;margin:0;padding:0}
+  .receipt-tools summary{display:grid;place-items:center;cursor:pointer;min-height:44px;min-width:72px;font-size:17px;font-weight:600;list-style:none}
+  .receipt-tools summary::-webkit-details-marker{display:none}
+  .receipt-tools summary:after{content:'';position:absolute;right:4px;width:5px;height:5px;border-right:1px solid;border-bottom:1px solid;transform:rotate(45deg)}
+  #view .mp .receipt-tools .mp-tools{display:grid;position:absolute;top:100%;left:50%;transform:translateX(-50%);width:min(90vw,310px);max-height:65dvh;overflow:auto;background:white;box-shadow:0 6px 24px #0003;border-radius:4px;margin:0;padding:6px;gap:0}
+  #view .mp .mp-bar .mp-tools button{border:0;border-radius:0;text-align:left;width:100%;height:auto;min-height:48px;font-size:16px;padding:8px 12px;justify-content:flex-start;gap:12px}
+  #view .mp .mp-line{background:white;border:0;grid-template-columns:16px 46px minmax(0,1fr) auto;gap:3px 6px;padding:8px 0}
+  #view .mp .mp-line .sale-line-name{display:contents}
+  #view .mp .mp-line .sale-line-name small{grid-column:3;color:#757575;overflow-wrap:anywhere}
+  #view .mp .mp-line .sale-line-name .badc{grid-column:3/-1;color:var(--bad)}
+  #view .mp .mp-line b{grid-column:4;grid-row:2;font-weight:400;font-size:13px;color:#757575}
+  #view .mp #pos-panel-pay{border-top:1px solid #ddd;padding:16px 0 max(0px,env(safe-area-inset-bottom))}
+  #view .mp #tPay{margin:0 16px 16px;justify-content:center}
+  #view .mp #pos-panel-cart .mp-bar [data-act=posAskClear]{color:#111}
+  #modal #tEdit .t-stepper{grid-template-columns:1fr 2fr 1fr}
+  #modal #tEdit .t-amount{grid-template-columns:2fr 1fr 1fr}
+  #modal #tEdit .t-stepper button,#modal #tEdit .t-amount button{width:100%}
+  #modal #tEdit label{color:#70747b;text-transform:uppercase;font-size:12px}
+  #modal #tEdit .t-sums span{justify-content:center;gap:6px;font-size:16px}
+  #modal #tEdit:not(:has(.t-summary)) #tPreview{text-align:center}
+  #modal #tEdit .t-summary strong{font-weight:700;font-size:16px}
+  #modal #tEdit #tBalance{font-size:14px;color:#34383a}
+  body:has(.mp) #scrim #modal #posPayment{padding-inline:clamp(0px,3vw,16px)}
+  #modal #posPayment #paySplit:not([open])>summary{width:calc(50% - 5px);min-height:84px;text-align:center;padding:8px}
+  #modal #posPayment #paySplit:before{content:'СМЕШАННАЯ';display:block;color:#74777c;font-size:12px;padding-top:12px}
+}
+@media(min-width:761px){
+  #view .sale-desk .t-bar:has([data-act=tHeld])>strong{position:static;transform:none;margin-right:auto}
+  #view .sale-desk .t-bar{background:white}
+  #view .sale-desk .t-checkout #tPay{background:#008f9d;color:white}
+  body:has(.sale-desk) #scrim:has(#posPayment,#tEdit){padding:0;align-items:stretch;backdrop-filter:none}
+  body:has(.sale-desk) #scrim #modal:has(#posPayment,#tEdit){border-radius:0;max-height:100%;height:100%;width:min(100%,480px);margin:0 auto;padding:0 16px 20px}
+  body:has(.sale-desk) #modal:has(#posPayment,#tEdit) .m-h{display:flex;justify-content:center;position:sticky;top:0;padding:0 44px;margin:0 0 16px;min-height:54px}
+  body:has(.sale-desk) #modal:has(#posPayment,#tEdit) .m-h [data-act=close]{position:absolute;right:0}
+  body:has(.sale-desk) #modal #posPayment .paym{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  body:has(.sale-desk) #modal #posPayment .paym button,body:has(.sale-desk) #modal #paySplit summary,body:has(.sale-desk) #modal #tApply{color:#fff;background:#0786b8;border:0;border-radius:2px;min-height:44px;text-align:center;align-content:center;cursor:pointer}
+  body:has(.sale-desk) #modal #posPayment .paym button[aria-pressed=true]{background:#005676;box-shadow:inset 0 0 0 2px #003d55}
+  body:has(.sale-desk) #modal #paySplit summary{margin:10px 0;list-style:none}
+  body:has(.sale-desk) #modal #tEdit{display:flex;flex-direction:column;min-height:calc(100dvh - 100px);gap:12px}
+  body:has(.sale-desk) #modal #tEdit #tPreview{margin-top:auto;text-align:right;font-size:17px}
+  body:has(.sale-desk) #modal #tEdit .t-stepper{width:200px;align-self:center}
+}
+.mp-line .receipt-name{grid-column:3/-1;overflow-wrap:anywhere}
+body:has(.till) #scrim #modal .drawer-more>summary{color:white;font-size:17px;padding-left:28px;list-style:none}
+body:has(.till) #scrim #modal .drawer-more>summary::after{content:"＋";float:right}
+body:has(.till) #scrim #modal .drawer-more[open]>summary::after{content:"−"}
+body:has(.till) #scrim #modal .sale-drawer>.t-row{padding-left:32px;font-size:18px;min-height:54px}
+body:has(.till) #scrim #modal .sale-drawer>.t-row>.t-option-icon{display:none}
+body:has(.till) #scrim #modal .sale-drawer>.t-row:is([data-act=logout],[data-act=mpSettings]){border-top:1px solid #ffffff36}
+body:has(.till) #scrim #modal .shift-summary{background:white;gap:12px}
+body:has(.till) #scrim #modal .shift-summary .t-sums{background:white;padding:8px 0;gap:8px}
+body:has(.till) #scrim #modal .shift-summary [data-act=cashMove]{border:1px solid #1999ce;justify-content:center;min-height:46px;color:#0878a9;border-radius:3px}
+#modal .shift-summary [data-act=cashMove] svg{display:none}
+body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1999ce!important;color:white;border:0;border-radius:3px;font-size:20px;min-height:54px}
+@media(max-width:760px){
+  body:has(.mp) #scrim #modal .shift-summary [data-act=closeShift]{order:-3}
+  .mp-line .sale-line-name small.badc{color:#b11111!important}
+  #modal .shift-summary [data-act=cashMove]{order:-2;font-size:17px}
+  #modal .shift-summary .t-sums{font-size:16px}
+}
+@media(min-width:761px){
+  body:has(.sale-desk) #scrim #modal:has(#posPayment,#tEdit) .m-h h2{text-align:center;width:100%}
+  body:has(.sale-desk) #scrim #modal #tEdit :is(input,button){border-radius:2px}
+  body:has(.sale-desk) #scrim #modal #tEdit :is(#tPct,#tRub,#tPlus,#tMinus){color:#0879aa;background:white;border-color:#1d9cd3}
+  body:has(.sale-desk) #scrim #modal #tEdit :is(#tApply,[aria-pressed=true]){color:white!important;background:#159acc!important;border:0}
+  body:has(.sale-desk) #scrim #modal #tEdit .line-price{margin-top:auto;order:1}
+  body:has(.sale-desk) #modal #tEdit :is(label[for=tDiscount],.t-amount,#tPreview,#tProblem,#tFitQty,#tApply,#tRemove){order:2}
+  body:has(.sale-desk) #modal #tEdit:has(.line-price) #tPreview{margin-top:0}
+  body:has(.sale-desk) #modal #tEdit label[for=tQty]{text-align:center}
+  #view .sale-desk .t-context .t-custom{color:#111;background:white;border-radius:0}
+  #view .sale-desk .t-results .t-item .t-product{background:white}
+  #view .sale-desk .t-results .t-item .t-product:is(:hover,:focus-visible){background:#e7f6fb}
+  #view .sale-desk .t-results .t-stock{color:#68727b}
+}

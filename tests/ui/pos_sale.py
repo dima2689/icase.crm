@@ -6,6 +6,18 @@ def run(browser,w):
     p=setup(browser,w,'owner',errors,'/?ws=crm&singleShop&openShift#pos')
     p.set_default_timeout(4000)
     p.wait_for_selector('#plist')
+    p.click("[data-act=tMenu]")
+    assert "ремонт" not in p.inner_text(".t-menu").lower()
+    assert p.is_visible(".t-menu [data-act=tShift]")
+    p.click(".t-menu [data-act=tShift]")
+    p.click("[data-act=xReport]")
+    p.wait_for_selector(".srep")
+    assert p.evaluate("App.shiftTotals(App.openShift()).repairs===0.1")
+    for selector in (".srep","#copytext"):
+        report=p.text_content(selector)
+        assert "ремонт" not in report.lower()
+        assert "Оплаты и предоплаты за услуги" in report
+    p.keyboard.press("Escape")
     if w<761:
         assert p.locator('.mp-bar .sale-title').inner_text()=='Продажа'
         assert 'Итого' in p.inner_text('#pos-step-cart')
@@ -13,6 +25,9 @@ def run(browser,w):
         p.click('#plist [data-id=product]')
         p.click('.mp-basket')
         p.wait_for_selector('.mp-line .sale-avatar')
+        p.click(".receipt-tools summary")
+        assert p.is_visible(".receipt-tools [data-act=tPark]")
+        p.click(".receipt-tools summary")
     else:
         assert p.locator('#pos-panel-cart').bounding_box()['width']>p.locator('#pos-panel-catalog').bounding_box()['width']
         p.click('#plist [data-id=product]')
@@ -30,6 +45,11 @@ def run(browser,w):
     p.wait_for_selector('#posPayment')
     assert p.get_attribute('#payOk','data-total')=='100000'
     assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    p.keyboard.press("Escape")
+    p.evaluate("App.ACT.posCustPick('client');App.ACT.tSection('customer')")
+    p.wait_for_selector(".pcc-alerts [data-act=pzOpen]")
+    assert not p.locator(".posclient [data-act=openRepair]").count()
+    assert "ремонт" not in p.inner_text(".posclient").lower()
     assert not errors,errors
     p.close()
     print(w,'sale OK',flush=True)

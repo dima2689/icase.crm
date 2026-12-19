@@ -23,7 +23,16 @@ def workspace_exit(page, width):
     assert draft!='[]'
     for key,view in [('service','repairs'),('crm','dashboard')]:
         page.click('[data-act=tMenu]')
-        link=page.locator(f'.t-menu [data-act=tWorkspace][data-id={key}]')
+        assert "ремонт" not in page.inner_text('.t-menu').lower()
+        assert not page.locator('.t-menu [data-id=service]').count()
+        if key=='service':
+            page.keyboard.press('Escape')
+            if width>760:
+                page.click('[data-act=tExpand]')
+            register_rail(page)
+            link=page.locator('#who [data-act=wsGo][data-id=service]')
+        else:
+            link=page.locator('.t-menu [data-act=tWorkspace][data-id=crm]')
         assert link.is_visible() and link.bounding_box()['y']<page.viewport_size['height']
         link.click()
         page.wait_for_function('v=>App.ui.view===v',arg=view)
@@ -38,6 +47,7 @@ def workspace_exit(page, width):
         page.wait_for_selector('.mp')
     if not page.is_visible('#pos-panel-cart'):
         page.click('#pos-step-cart')
+    page.click('.receipt-tools summary')
     page.click('#pos-panel-cart [data-act=menu]')
     assert page.is_visible('#rail.open')
     page.click('#who [data-act=wsGo][data-id=crm]')

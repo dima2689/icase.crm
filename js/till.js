@@ -189,7 +189,7 @@ function mobileSale(c,screen){
   return `<div class="till mp" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
       <header class="mp-bar">${sections}
-        <button type="button" class="sale-title" data-act="tMenu" aria-label="Продажа · операции кассы">Продажа${icon('next')}</button>
+        <button type="button" class="sale-title" data-act="tMenu" aria-label="Продажа · операции кассы">Продажа</button>
         <button type="button" data-act="mpBasket" aria-label="Открыть чек" class="mp-basket">${icon("basket")}</button>
       </header>
       <button id="pos-step-cart" class="mp-total${nPos?' ready':''}" data-act="posStep" data-id="cart" aria-label="Чек, товаров: ${nPos}, сумма ${amount(t.total)} ₽">
@@ -203,10 +203,11 @@ function mobileSale(c,screen){
       ${App.restoredPos?`<footer class="t-status">${App.posCache?.status()||''}</footer>`:''}
     </section>
     <section id="pos-panel-cart" tabindex="-1" aria-label="Чек">
-      <header class="mp-bar">${ib('posStep','back','Назад в каталог','catalog')}${sections}<strong>Чек</strong>
+      <header class="mp-bar">${ib('posStep','back','Назад в каталог','catalog')}<details class="receipt-tools"><summary>Чек</summary>
+        <div class="mp-tools"><button data-act="tPark" ${nPos?'':'disabled'}>${icon('hold')}Отложить чек</button><button data-act="tDiscount" aria-label="Скидка на чек" ${nPos?'':'disabled'}>${icon('discount')}${t.disc?amount(t.disc):'Скидка'}</button><button data-act="tSection" data-id="customer">${icon('person')}<span>${esc(P.name||P.phone||'Покупатель')}</span></button>${App.restoredPos?'':row("menu","Разделы CRM")}</div></details>
         ${ib('mpComment','comment','Комментарий')}${ib('posAskClear','trash','Очистить чек','',nPos?'':'disabled')}</header>
       ${c.parkNotice?`<p class="hint warn" role="status">${esc(c.parkNotice)}</p>`:''}
-      <div class="clist">${P.cart.map((i,k)=>`<button class="mp-line" data-act="tEdit" data-id="${k}"><span class="sale-number">${k+1}.</span>${avatar(i.name)}<span class="sale-line-name">${esc(i.name)}
+      <div class="clist">${P.cart.map((i,k)=>`<button class="mp-line" data-act="tEdit" data-id="${k}"><span class="sale-number">${k+1}.</span>${avatar(i.name)}<span class="sale-line-name"><span class="receipt-name">${esc(i.name)}</span>
         <small>${i.serial?esc(i.serial)+' · ':''}${i.qty} × ${amount(i.price)}${i.disc?' − '+amount(i.disc):''}</small>
         ${issues.has(k)?`<small class="badc">${esc(issues.get(k))}</small>`:''}</span><b>${amount((cents(i.price)*i.qty-cents(i.disc))/100)}</b></button>`).join('')||'<p class="t-empty">Чек пуст</p>'}
         ${P.comment?`<button class="mp-note" data-act="mpComment">${icon('comment')}${esc(P.comment)}</button>`:''}
@@ -215,7 +216,7 @@ function mobileSale(c,screen){
       </div>
       <div id="pos-panel-pay" tabindex="-1">
         ${section?`<div class="mp-options"><button class="btn" data-act="tSection">Готово</button>${section==='customer'?c.clientPanel:c.trade}</div>`:''}
-        <div class="mp-tools">${ib('tPark','hold','Отложить чек','',nPos?'':'disabled')}<button data-act="tDiscount" ${nPos?'':'disabled'}>${icon('discount')}${t.disc?amount(t.disc):'Скидка'}</button><button data-act="tSection" data-id="customer">${icon('person')}<span>${esc(P.name||P.phone||'Покупатель')}</span></button></div>
+
         ${!wh?'<p class="hint bad" role="status">Для точки нужен действующий склад кассы.</p>':''}
         ${closed?`<p class="hint" role="status">${App.can('shift')?'Оплата после открытия смены':'Попросите ответственного открыть смену.'}</p>`:''}
         <button class="mp-total ready" id="tPay" data-act="${closed?'tShift':'tPay'}" ${(closed?!App.can('shift'):!wh||!nPos)?'disabled':''}>
@@ -269,7 +270,7 @@ function receipt({t,sh,st,wh,nPos,clientPanel,trade,parkedCount,parkNotice,issue
       <small>${i.serial?esc(i.serial)+" · ":""}${i.qty} × ${sum(i.price)}${i.disc?" − "+sum(i.disc):""}</small>
       ${issues.has(k)?`<small class="t-issue">${esc(issues.get(k))}</small>`:""}</span>
       <strong>${sum((cents(i.price)*i.qty-cents(i.disc))/100)}</strong>${icon("next")}</button>`).join("")||
-      '<div class="t-blank">'+icon("bag")+'<b>Чек пока пуст</b><span>Выберите товар в каталоге или отсканируйте штрихкод</span></div>'}</div>
+      '<div class="t-blank">'+icon("bag")+'<b>Выберите товар</b><span>Нажмите на товар, чтобы добавить его в чек</span></div>'}</div>
     <div id="pos-panel-pay" tabindex="-1">
       ${P.comment?`<button class="mp-note" data-act="mpComment">${icon("comment")}${esc(P.comment)}</button>`:""}
       <div class="t-add-line">${customButton()}</div>
@@ -316,6 +317,19 @@ function render(c){
     </div>`;
 }
 function after(){
+  const tools=$(".receipt-tools");
+  if(tools){
+    tools.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&tools.open){
+        event.stopPropagation();
+        tools.open=false;
+        tools.querySelector("summary").focus();
+      }
+    });
+    tools.closest(".mp").addEventListener("click",event=>{
+      if(!event.target.closest(".receipt-tools summary"))tools.open=false;
+    });
+  }
   const lines=$(".till .clist");
   lines.scrollTop=App.ui.tLineScroll||0;
   lines.onscroll=()=>{if(lines.isConnected)App.ui.tLineScroll=lines.scrollTop};
@@ -471,7 +485,7 @@ ACT.tMatch=()=>{
   $('#dmReset').onclick=()=>{for(const el of panel.querySelectorAll('input,select'))el.value='';limit=30;draw()};
   options();draw();
 };
-ACT.tSection=id=>{section=section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
+ACT.tSection=id=>{section=$("#posPayment")?id||"":section===id?"":id||"";App.ui.posStep="cart";App.closeModal();App.render();
   if(section)$(section==="customer"?"#posCustQ":"#posTiI")?.focus()};
 ACT.tPark=()=>{if(ACT.posPark())App.closeModal()};
 ACT.tCustom=()=>ACT.posCustom();
@@ -490,15 +504,15 @@ function edit(k){
   const discount=item?num(item.disc):P.discSum?totals.disc:num(P.discPct);
   const priceEditable=App.can("price");
   const number=(id,v,attrs="")=>`<input type="text" ${id==="tQty"||id==="tWarranty"?'inputmode="numeric"':'inputmode="decimal" data-money'} autocomplete="off" id="${id}" value="${esc(String(v).replace(".",","))}" ${attrs}>`;
-  App.openModal(App.head(item?"Позиция":"Скидка на чек")+`<form id="tEdit" class="t-dialog">
+  App.openModal(App.head(item?(mobile()?"Позиция":"Редактировать"):"Скидка на чек")+`<form id="tEdit" class="t-dialog">
     ${item?`<div class="t-summary">${mobile()?avatar(item.name):""}<strong>${esc(item.name)}</strong>
       ${item.serial?`<small>${esc(item.serial)}</small>`:""}<span id="tBalance"></span></div>
-      ${priceEditable?`<label>Цена за единицу, ₽${number("tPrice",item.price)}</label>`:`<strong>Цена: ${sum(item.price)}</strong>`}
+      ${priceEditable?`<label class="line-price">Цена за единицу, ₽${number("tPrice",item.price)}</label>`:`<strong>Цена: ${sum(item.price)}</strong>`}
       ${item.unitId?"":`<label for="tQty">Количество</label>
       <div class="t-stepper"><button type="button" id="tMinus" aria-label="Уменьшить">−</button>
       ${number("tQty",item.qty)}<button type="button" id="tPlus" aria-label="Увеличить">+</button></div>`}
       ${item.productId?(product&&context.warranty(product)?`<small>Гарантия · ${context.warranty(product)} мес.</small>`:""):`<details ${item.warranty?"open":""}><summary>Гарантия</summary><label>Срок, мес.${number("tWarranty",num(item.warranty))}</label></details>`}`:
-      `<div class="t-sums"><span>Без скидок<b>${sum((cents(totals.sub)+lineDiscounts)/100)}</b></span>
+      `<div class="t-sums"><span>Сумма без скидки<b>${sum((cents(totals.sub)+lineDiscounts)/100)}</b></span>
       <span>Скидки на позиции<b>${sum(lineDiscounts/100)}</b></span><span>Подытог<b>${sum(totals.sub)}</b></span></div>`}
     <label for="tDiscount">Скидка</label>
     <div class="t-amount">${number("tDiscount",discount||"")}<button type="button" id="tPct">%</button><button type="button" id="tRub">₽</button></div>
@@ -603,7 +617,7 @@ ACT.tShift=()=>{
       <span>Наличными<small>${sum(Math.abs(cash)/100)}</small></span>
       <span>Безналичными<small>${sum(Math.abs(total-cash)/100)}</small></span>`;
   }
-  App.openModal(App.head("Смена "+esc(sh.num))+`<div class="t-dialog shift-summary">
+  App.openModal(App.head("Смена открыта · "+esc(sh.num))+`<div class="t-dialog shift-summary">
     <small>Открыта ${esc(App.dtt(sh.openedAt))} · ${esc(App.point()?.name)}</small>
     ${App.localPos?.forShift(sh)?"<p>В итогах учтены только отправленные чеки.</p>":""}
     <div class="t-sums">${details("sale","Продажи")}${details("refund","Возвраты")}
@@ -618,32 +632,28 @@ ACT.tShift=()=>{
 };
 ACT.tMenu=()=>{
   const online=!App.restoredPos;
-  const destinations=online&&App.wsList&&!App.singleShop?.()?App.wsList().filter(w=>w!==App.ws&&App.navAllowed(App.WS[w].home,w)):[];
+  const toCRM=online&&App.wsList&&!App.singleShop?.()&&App.ws!=="crm"&&App.wsList().includes("crm")&&App.navAllowed(App.WS.crm.home,"crm");
   const held=App.posParkedCount?.()??context?.parkedCount??0;
   const today=online&&App.posSalesReady?.()&&App.posToday(App.point()?.id);
   const option=(act,label,key,id="")=>row(act,`<span class="t-option-icon">${App.ico(key)}</span><span>${label}</span>`,id);
   App.openModal(App.head("Операции кассы")+`<nav class="t-menu sale-drawer">
     <div class="sale-person">${avatar(App.me.name||"К")}<div><strong>${esc(App.me.name||"Кассир")}</strong><small>${esc(App.point()?.name||"Точка продаж")}</small></div></div>
     ${row("close","Продажа")}
-    ${destinations.length?`<div class="t-workspaces" role="group" aria-label="Перейти в раздел">
-      ${destinations.map(w=>`<button type="button" class="btn" data-act="tWorkspace" data-id="${w}">${esc(App.WS[w].title)}</button>`).join('')}
-    </div>`:''}
-    <div class="t-location">
-      <span>Склад</span><strong>${esc(App.whName(App.posWarehouse())||"Не выбран")}</strong>
-      ${today?`<span>Выручка сегодня</span><b>${sum(today.total)}</b>`:""}</div>
-    ${online?'<h3>Смена и чеки</h3>':''}
+    ${online?option("posSalesDlg",mobile()?"История / Возврат":"История и возвраты","receipt"):""}
     ${online&&App.can("shift")?option("tShift",App.openShift()?"Смена":"Открыть смену","clock"):""}
-    ${online?option("posSalesDlg","История и возвраты","receipt"):""}
     ${held?option("tHeld","Отложенные чеки · "+held,"cart"):''}
-    ${online?`<h3>Обслуживание</h3>`+option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye"):""}
-    ${online&&App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
-    ${online&&ACT.shipments&&App.posWarehouse()&&App.can('sale')?option('shipments','Между магазинами','swap'):''}
-    <h3>Управление кассой</h3>
-    ${mobile()?option('mpSettings','Показывать товары · '+modes[layout],'menu'):''}
+    ${mobile()?option('mpSettings','Настройки каталога','menu'):''}
     ${option("tSync","Синхронизация","swap")}
-    ${online&&App.can("settings")?option("posWhDlg","Склад кассы","bank"):""}
-    ${online&&ACT.helpGo?option("tHelp","Как работать","menu"):""}
-    ${App.restoredPos?option("logout","Выйти","x"):""}
+    ${toCRM?row("tWorkspace","Перейти в CRM","crm"):""}
+    ${online?`<details class="drawer-more"><summary>Другие операции</summary>
+      ${option("tSection","Trade-in","swap","trade")+option("posQuote","Узнать цену","eye")}
+      ${App.can("sale")&&ACT.pzNew?option("pzNew","Создать предзаказ","file"):""}
+      ${ACT.shipments&&App.posWarehouse()&&App.can('sale')?option('shipments','Между магазинами','swap'):''}
+      ${App.can("settings")?option("posWhDlg","Склад кассы","bank"):""}
+      <div class="t-location"><span>Склад</span><strong>${esc(App.whName(App.posWarehouse())||"Не выбран")}</strong>
+      ${today?`<span>Выручка сегодня</span><b>${sum(today.total)}</b>`:""}</div></details>`:""}
+    ${online&&ACT.helpGo?option("tHelp","Помощь","menu"):""}
+    ${ACT.logout?option("logout","Выйти","x"):""}
     </nav>`);
 };
 ACT.tHelp=()=>{App.closeModal();ACT.helpGo("pos")};

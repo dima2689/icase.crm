@@ -440,7 +440,6 @@ VIEWS.pos={
     const custSalesCnt=c&&posHistoryReady()?S.sales.filter(s=>s.customerId===c.id).length:0;
     const custBonus=c&&App.bonusOn&&App.bonusOn()?App.bonusBal(c.id):0;
     const readyPreorders=c?S.preorders.filter(o=>o.customerId===c.id&&o.status==="arrived"&&(!o.pointId||o.pointId===point.id)):[];
-    const readyRepairs=c?S.repairs.filter(r=>r.customerId===c.id&&r.status==="ready"&&r.pointId===point.id&&App.canViewRepair?.(r)):[];
 
     const clientPanel=`<div class="posclient">
           <div class="pos-customer-search">${App.posSearchIcon}${App.inp("posCustQ",App.ui.posCustQ||"","search","Имя или телефон",'aria-label="Поиск клиента по имени или телефону" autocomplete="off" data-nodirty')}${custBox()}</div>
@@ -462,9 +461,8 @@ VIEWS.pos={
               ${App.bonusOn&&App.bonusOn()?`<span class="pill info num">Бонусы: ${custBonus}</span>`:""}
               <button type="button" class="btn sm pcc-open" data-act="openClient" ${ACT.openClient?"":'disabled title="Карточка ещё загружается"'} data-id="${esc(c.id)}">Карточка клиента</button>
             </div>
-            ${readyPreorders.length||readyRepairs.length?`<div class="pcc-alerts">
+            ${readyPreorders.length?`<div class="pcc-alerts">
               ${readyPreorders.map(o=>`<button type="button" class="chip warn" data-act="pzOpen" data-id="${esc(o.id)}">Приехал предзаказ ${esc(o.num)}</button>`).join("")}
-              ${readyRepairs.map(r=>`<button type="button" class="chip ok" data-act="openRepair" data-id="${esc(r.id)}">Готов ремонт ${esc(r.num)}</button>`).join("")}
             </div>`:""}
           </div>`
           :`<details class="pos-client-more" id="posClientMore" ${P.name?"open":""}><summary>Добавить имя нового клиента <span aria-hidden="true">+</span></summary>
@@ -519,7 +517,7 @@ VIEWS.pos={
         const code=raw.trim().toUpperCase();
         if(!code||App.findByCode(code)||App.findUnit?.(code))return null;
         const here=App.point()?.id;
-        const jobs=[[S.repairs.filter(r=>r.pointId===here&&App.canViewRepair?.(r)),"openRepair"],[S.preorders.filter(o=>o.pointId===here),"pzOpen"]];
+        const jobs=[[S.preorders.filter(o=>o.pointId===here),"pzOpen"]];
         if(App.navAllowed("orders","crm"))jobs.push([S.siteorders,"openSO"],[S.siteinquiries||[],"openSI"]);
         for(const [list,action] of jobs){
           const record=list.find(x=>String(x.num||"").toUpperCase()===code);
@@ -936,7 +934,7 @@ ACT.posPay=mode=>{
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
     ${phone?`<div class="sale-extras"><button type="button" data-act="tSection" data-id="customer">${App.till.icon("person")} ${esc(P.name||P.phone||"Покупатель")}</button><button type="button" data-act="tDiscount">${App.ico("tag")} Скидка</button></div><div class="mp-due">Итого: ${posMoney(t.total)}</div>`:''}
-    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`${phone&&m==="card"?'<small class="sale-noncash">Безналичными</small>':""}<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':l}</button>`).join("")}</div>
+    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`${phone&&m==="card"?'<small class="sale-noncash">Картой и онлайн</small>':""}<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':phone&&m==='card'?'Картой':l}</button>`).join("")}</div>
     <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
       <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","money","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000)}
@@ -1246,7 +1244,7 @@ ACT.cashMoveOk=(_,btn)=>submitShift(btn,"cmSum","cmNote");
 function shiftReport(sh,title){
   const t=App.shiftTotals(sh);
   return [title,`Открыта: ${App.dtt(sh.openedAt)} · ${App.nameOf(sh.openedBy)}`,sh.closedAt?`Закрыта: ${App.dtt(sh.closedAt)} · ${App.nameOf(sh.closedBy)}`:"","",
-    `Чеков продажи: ${t.count}`,`Продажи: ${money(t.sales)}`,`Возвраты: −${money(t.refunds)}`,`Ремонт (оплаты и предоплаты): ${money(t.repairs)}`,...(t.preorders?[`Предоплаты за предзаказы: ${money(t.preorders)}`]:[]),"",
+    `Чеков продажи: ${t.count}`,`Продажи: ${money(t.sales)}`,`Возвраты: −${money(t.refunds)}`,`Оплаты и предоплаты за услуги: ${money(t.repairs)}`,...(t.preorders?[`Предоплаты за предзаказы: ${money(t.preorders)}`]:[]),"",
     "По способам оплаты:",...Object.entries(App.PAY).map(([m,l])=>`  ${l}: ${money(t.byPay[m]||0)}`),"",
     `Наличные на начало: ${money(sh.openCash)}`,`Внесения: ${money(t.cashin)}`,`Изъятия: −${money(t.cashout)}`,`Должно быть наличных: ${money(t.expectedCash)}`,
     sh.status==="closed"?`Пересчитано: ${money(sh.countedCash)} · расхождение: ${money(sh.diff)}`:""].filter(x=>x!=="" ).join("\n");
@@ -1255,7 +1253,7 @@ function shiftReport(sh,title){
 function shiftHtml(sh){const t=App.shiftTotals(sh),R=(l,v,cls="")=>`<div class="srow ${cls}"><span>${l}</span><b>${v}</b></div>`;
   const pays=Object.entries(App.PAY).filter(([m])=>num(t.byPay[m])).map(([m,l])=>R(l,money(t.byPay[m])));
   return `<div class="srep"><p class="muted">Открыта ${App.dtt(sh.openedAt)} · ${esc(App.nameOf(sh.openedBy))}${sh.closedAt?` · закрыта ${App.dtt(sh.closedAt)} · ${esc(App.nameOf(sh.closedBy))}`:""}</p>
-    <section><h3>Выручка</h3>${R("Продажи · "+App.nw(t.count,"чек","чека","чеков"),money(t.sales))}${t.refunds?R("Возвраты","−"+money(t.refunds),"badc"):""}${t.repairs?R("Ремонт: оплаты и предоплаты",money(t.repairs)):""}${t.preorders?R("Предоплаты за предзаказы",money(t.preorders)):""}</section>
+    <section><h3>Выручка</h3>${R("Продажи · "+App.nw(t.count,"чек","чека","чеков"),money(t.sales))}${t.refunds?R("Возвраты","−"+money(t.refunds),"badc"):""}${t.repairs?R("Оплаты и предоплаты за услуги",money(t.repairs)):""}${t.preorders?R("Предоплаты за предзаказы",money(t.preorders)):""}</section>
     ${pays.length?`<section><h3>Как платили клиенты</h3>${pays.join("")}</section>`:""}${t.payouts?`<section><h3>Выплаты не из кассы</h3>${R("Выкуп, комиссия и др. безналом",money(t.payouts))}</section>`:""}
     <section><h3>Наличные в кассе</h3>${R("На начало смены",money(sh.openCash))}${t.cashin?R("Внесли",money(t.cashin)):""}${t.cashout?R("Изъяли","−"+money(t.cashout)):""}${R("Должно быть в ящике",money(t.expectedCash),"tot")}
       ${sh.status==="closed"?R("Пересчитали",money(sh.countedCash))+R("Расхождение",(sh.diff>0?"+":"")+money(sh.diff),posCents(sh.diff)===0?"okc":"badc"):""}</section>

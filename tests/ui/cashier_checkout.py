@@ -136,7 +136,9 @@ def mobile(page):
     page.locator('#paySplit summary').click()
     expect(page.get_by_role("dialog").locator("#paySplit")).to_have_attribute("open", "")
     page.get_by_role("dialog").get_by_role("button", name="Отмена", exact=True).click()
-    pay.locator("[data-act=tSection][data-id=customer]").click()
+    if page.locator(".receipt-tools:not([open]) summary").is_visible():
+        page.click(".receipt-tools summary")
+    page.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
     page.keyboard.press("F2")
     expect(catalog).to_be_visible()
@@ -155,7 +157,9 @@ def mobile(page):
     else:
         expect(page.locator("#posQ")).to_be_focused()
     page.locator("#pos-step-cart").click()
-    pay.locator("[data-act=tSection][data-id=customer]").click()
+    if page.locator(".receipt-tools:not([open]) summary").is_visible():
+        page.click(".receipt-tools summary")
+    page.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("")
     expect(pay.locator("#tPay")).to_be_disabled()
 
@@ -294,7 +298,7 @@ def warehouse_checkout(page):
     assert page.evaluate("App.pos.cart[0].qty") == 1
     page.evaluate('App.S.warehouses[0].active = true; App.S.points[0].cashWh = "wh"; App.render()')
     card.click()
-    dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.get_by_role("button", name="Картой" if phone(page) else "Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     page.evaluate('App.S.points[0].cashWh = "second"; App.render()')
     dialog.get_by_role("button", name="Провести продажу").click()
@@ -306,7 +310,7 @@ def warehouse_checkout(page):
     page.evaluate('App.S.points[0].cashWh = "wh"; App.render()')
     page.evaluate('App.testStaleSale = true')
     card.click()
-    dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.get_by_role("button", name="Картой" if phone(page) else "Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden(timeout=2000)
@@ -315,7 +319,7 @@ def warehouse_checkout(page):
 
     page.evaluate('App.testStaleSale = false')
     card.click()
-    dialog.get_by_role("button", name="Карта", exact=True).click()
+    dialog.get_by_role("button", name="Картой" if phone(page) else "Карта", exact=True).click()
     dialog.locator("#externalPaid").check()
     dialog.get_by_role("button", name="Провести продажу").click()
     expect(dialog).to_be_hidden()
@@ -471,6 +475,8 @@ def debt_checkout(page):
     query = page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
+    if page.locator(".receipt-tools:not([open]) summary").is_visible():
+        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     page.locator("#posPhone").fill("89123456789")
     page.locator("#tPay").click()
@@ -584,7 +590,9 @@ def parked_checkout(page, single_column):
     query.fill("123456")
     query.press("Enter")
     show_receipt()
-    pay.locator("[data-act=tSection][data-id=customer]").click()
+    if page.locator(".receipt-tools:not([open]) summary").is_visible():
+        page.click(".receipt-tools summary")
+    page.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
     if phone(page):
         page.click('[data-act=mpComment]')
@@ -631,7 +639,9 @@ def parked_checkout(page, single_column):
     expect(cart).to_be_focused()
     expect(cart.locator(".clist")).to_contain_text("противоударный чехол")
     expect(cart.locator("[data-act=tHeld]")).to_contain_text("1")
-    pay.locator("[data-act=tSection][data-id=customer]").click()
+    if page.locator(".receipt-tools:not([open]) summary").is_visible():
+        page.click(".receipt-tools summary")
+    page.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("89123456789")
     total_is(page,'990')
     if phone(page):

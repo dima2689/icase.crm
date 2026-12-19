@@ -75,6 +75,7 @@ def exercise(p,w):
     p.evaluate("App.closeModal();App.changeWorkspace('pos','pos')")
     p.locator('[data-act=tMenu]').click()
     visible_field(p,'.t-menu [data-act=tSync]')
+    p.click('.drawer-more summary')
     visible_field(p,'.t-menu [data-act=pzNew]')
     p.keyboard.press('Escape')
     if w<=960:

@@ -499,6 +499,8 @@ async def check_restart(playwright, origin):
             await page.locator("#posPick [data-pick]").first.click()
             await page.locator("#pos-step-cart").click()
             await page.evaluate("""() => localStorage.setItem('icase_parked_'+App.point().id,JSON.stringify([{id:"foreign",name:"Other",by:"other"}]))""")
+            if await page.locator(".receipt-tools:not([open]) summary").is_visible():
+                await page.click(".receipt-tools summary")
             await page.locator("[data-act=tPark]").click()
             await page.locator("[data-act=tMenu]").click()
             await page.locator(".t-menu [data-act=tHeld]").click()
@@ -886,6 +888,8 @@ async def check_till(browser, origin):
         await page.locator("#tDiscount").fill("10")
         await page.locator("#tApply").click()
         await expect(page.locator("#posTotal")).to_contain_text("900")
+        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
+            await page.click(".receipt-tools summary")
         await page.locator("[data-act=tDiscount]").click()
         await page.locator("#tDiscount").fill("2,5")
         await expect(page.locator("#tPreview")).to_contain_text("877,5")
@@ -893,6 +897,8 @@ async def check_till(browser, origin):
         await page.locator("#tDiscount").fill("50,25")
         await page.locator("#tApply").click()
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
+        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
+            await page.click(".receipt-tools summary")
         await page.locator("[data-act=tPark]").click()
         await expect(page.locator("#plist")).to_be_visible()
         await page.locator("[data-act=tMenu]").click()
@@ -1351,6 +1357,8 @@ async def check_browser(origin, assets, directory, server):
         await page.close()
         page = await history_page("&check=client")
         await expect(page.locator("#posQ")).to_be_visible()
+        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
+            await page.click(".receipt-tools summary")
         await page.locator('[data-act=tSection][data-id=customer]').click()
         await page.locator("#posPhone").fill("9000000000")
         await page.get_by_role("button",name="Карточка клиента",exact=True).click()
