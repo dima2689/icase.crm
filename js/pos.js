@@ -935,8 +935,8 @@ ACT.posPay=mode=>{
     </div>
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
-    ${phone?`<div class="mp-due">К оплате ${posMoney(t.total)}</div>`:''}
-    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':l}</button>`).join("")}</div>
+    ${phone?`<div class="sale-extras"><button type="button" data-act="tSection" data-id="customer">${App.till.icon("person")} ${esc(P.name||P.phone||"Покупатель")}</button><button type="button" data-act="tDiscount">${App.ico("tag")} Скидка</button></div><div class="mp-due">Итого: ${posMoney(t.total)}</div>`:''}
+    <div class="paym">${phone?'<button type="button" id="mpExact">Без сдачи</button>':''}${Object.entries(App.PAY).map(([m,l])=>`${phone&&m==="card"?'<small class="sale-noncash">Безналичными</small>':""}<button type="button" class="paybtn" data-act="payOne" data-id="${m}" aria-pressed="false">${phone&&m==='cash'?'Другая сумма':l}</button>`).join("")}</div>
     <p class="muted" id="paySbpHint" hidden>Подтвердите поступление оплаты по СБП в терминале или приложении банка.</p>
     <div class="paycash" id="payCash" hidden>
       <div class="fld"><label for="payGot">Получено наличными от клиента, ₽</label>${App.inp("payGot","","money","например "+Math.ceil(Math.max(1000,t.total)/1000)*1000)}

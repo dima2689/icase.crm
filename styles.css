@@ -6222,7 +6222,7 @@ input[data-money]{font-variant-numeric:tabular-nums}
   .mp-tabs [aria-pressed=true]::after{content:'';position:absolute;bottom:-1px;left:10%;width:80%;height:4px;border-radius:4px 4px 0 0;background:var(--pri)}
   #view .mp .t-results{padding:9px 10px;min-height:120px}
   .mp-grid .t-chunk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:7px}
-  @media(max-width:459px){.mp-grid .t-chunk{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:355px){.mp-grid .t-chunk{grid-template-columns:repeat(2,minmax(0,1fr))}}
   #view .mp .mp-product{position:relative;display:grid;width:100%;font-size:15px;line-height:1.23;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;overflow-wrap:anywhere}
   #view .mp-grid .mp-product{grid-template-rows:1fr auto auto;align-items:start;gap:4px;min-height:clamp(116px,32vw,150px);padding:9px 7px 8px;border-radius:4px;border:1px solid #dedede;border-top:6px solid var(--stripe);box-shadow:0 1px 2px #0001}
   .mp-c0{--stripe:#64b6e6}.mp-c1{--stripe:#fbb333}.mp-c2{--stripe:#7dc66a}.mp-c3{--stripe:#b69ada}
@@ -6239,17 +6239,21 @@ input[data-money]{font-variant-numeric:tabular-nums}
   #view .mp .mp-find{position:relative;min-height:80px;overflow:auto}
   #view .mp .mp-find [data-act=tMatch]{position:absolute;top:0;right:0;width:48px;height:48px;justify-content:center}
   #view .mp .mp-find:has([data-act=tMatch]) #posQ{padding-right:50px}
-  #view .mp #pos-panel-catalog .mp-bar{height:auto;min-height:56px;gap:6px;padding:4px 10px 4px 2px}
-  #view .mp #pos-panel-catalog .mp-bar [data-act=tMenu]{flex:none;width:auto;height:44px;padding:0 10px;margin-right:auto;border-radius:9px;font-size:14px;font-weight:600;color:#184eb9;background:#edf3fb}
+  #view .mp .mp-bar .sale-title{position:absolute;left:50%;transform:translateX(-50%);width:auto;font-weight:600;gap:5px;font-size:17px}
+  .mp .sale-title svg{width:13px!important;transform:rotate(90deg)}
+  #view .mp .mp-bar .mp-basket,#view .mp #pos-panel-cart .mp-bar [data-act=mpComment]{margin-left:auto}
   #view .mp #pos-panel-cart .mp-bar [data-act=posStep]{margin-right:0}
-  #view .mp #pos-panel-cart .mp-bar [data-act=mpComment]{margin-left:auto}
-  #view .mp #pos-panel-catalog .mp-bar [data-act=menu]{margin:0;flex:none}
-  #view .mp #pos-step-cart{flex:0 1 auto;margin:0;width:auto;height:auto;min-height:44px;min-width:0;max-width:60%;padding:6px 10px;display:flex;flex-wrap:wrap;gap:3px 8px;align-items:center;color:#23436d;background:#edf3fb;border-radius:10px;font-size:15px;font-weight:600;line-height:1.35}
-  #view .mp #pos-step-cart.ready{color:white;background:#225ee0}
-  #view .mp #pos-step-cart b{font-size:13px;font-weight:600;background:#ffffff30;border-radius:6px;padding:1px 4px}
-  #view .mp #pos-step-cart svg{width:15px;height:15px}
-  @media(max-width:360px){#view .mp #pos-step-cart svg{display:none}}
-  #view .mp #pos-step-cart span{overflow-wrap:anywhere;min-width:0}
+  #view .mp #pos-step-cart{min-height:60px;margin:2px 11px 0;background:#303030;color:white;font-size:22px;border-radius:3px;position:relative;overflow-wrap:anywhere}
+  #view .mp #pos-step-cart.ready{background:#209bd1}
+  #view .mp #pos-step-cart b{border-radius:16px;background:#ffffff30;font-size:13px;padding:3px 7px}
+  #view .mp .mp-find{min-height:50px;flex:none}
+  #view .mp .mp-find:has(#posPick:not([hidden])){flex:1}
+  .mp-find:has(#posPick:not([hidden]))~#plist{display:none}
+  @media(max-height:500px){
+    #view .mp .mp-bar{height:44px}
+    #view .mp #pos-step-cart{min-height:44px;font-size:18px}
+    #view .mp .mp-tabs button{height:44px}
+  }
   #view .mp .mp-find .pos-search-field{width:100%;border-bottom:1px solid var(--line)}
   #view .mp .mp-find #posQ{height:49px;background:white;border:0;border-radius:0;padding-left:39px;box-shadow:none}
   #view .mp .mp-find #posPick{position:static;max-height:none;min-width:0;width:100%;border:0;box-shadow:none;border-radius:0}
@@ -6627,3 +6631,83 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   .web-actions small{flex:1 0 100%}
   .web-shop .web-actions .btn{flex:1 1 0;white-space:normal;height:auto;min-height:44px;text-align:center;padding:6px}
 }
+
+/* Экран продажи и позиции чека */
+.sale-avatar{display:inline-grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:var(--disc,#008f83);color:#fff;font-size:16px;font-weight:400}
+.mp-c0{--disc:#008d81}.mp-c1{--disc:#a127ae}.mp-c2{--disc:#40a748}.mp-c3{--disc:#009db3}
+.mp-c4{--disc:#f35625}.mp-c5{--disc:#e89000}.mp-c6{--disc:#416db1}
+.sale-modes{display:flex;align-items:center}
+.sale-current{position:relative;display:grid;place-items:center;width:44px;height:44px;color:#087ea9;background:#e6f6fc}
+.sale-current:focus-within{outline:2px solid currentColor}
+#view .sale-current #tMode{position:absolute;inset:0;opacity:0;width:44px;height:44px;min-width:0;cursor:pointer}
+#view .sale-desk .mp-note{overflow-wrap:anywhere;padding:10px}
+@media(min-width:1100px){
+  #main #view .sale-desk{grid-template-columns:clamp(390px,33%,540px) minmax(0,1fr);gap:0;--pri:#0b8dba}
+  #view .sale-desk>section{border-radius:0;box-shadow:none}
+  #view .sale-desk .t-bar{position:relative;justify-content:flex-end}
+  #view .sale-desk .t-bar>strong{position:absolute;left:50%;transform:translateX(-50%);flex:none}
+  #view .sale-desk #tPay{background:#008f9d;color:white;border:0;border-radius:0}
+  #view .sale-desk .t-checkout{padding:0;gap:0}
+  #view .sale-desk .t-quick{border-radius:0}
+  #view .sale-desk .t-context{gap:4px}
+}
+@media(max-width:760px){
+  #view .mp .mp-tabs{margin:0}
+  #view .mp .mp-tabs button[aria-pressed=true]:after{left:22%;width:56%}
+  #view .mp-grid .sale-avatar{display:none}
+  #view .mp-grid .mp-product{border:1px solid #ccc;box-shadow:none;padding:8px;align-content:start;grid-template-rows:auto 1fr auto}
+  #view .mp-grid .mp-product b{overflow-wrap:anywhere}
+  #view .mp .sale-folder{font-size:16px;gap:16px;width:100%;padding:12px 16px;min-height:64px;border-bottom:1px solid #eee;overflow-wrap:anywhere}
+  #view .mp-grid .sale-folder{display:block;align-self:stretch;text-align:left;border:1px solid #ccc;border-top:5px solid var(--stripe);border-radius:4px;padding:8px;min-height:clamp(116px,32vw,150px);align-content:start;font-size:15px}
+  .mp-grid .sale-folder svg{display:none}
+  #view .mp-list .mp-product{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;padding:9px 5px}
+  .mp-list .sale-avatar{grid-row:1/3}
+  .mp-list .mp-name{grid-column:2/-1}
+  .mp-list .mp-stock{grid-column:2}
+  #view .mp .mp-line{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:3px 6px;padding:10px 0}
+  .mp-line .sale-avatar,.mp-line .sale-number{grid-row:1/3}
+  .sale-number{font-size:13px;padding-top:9px}
+  .sale-line-name{grid-column:3;line-height:1.35}
+  .mp-line b{grid-column:3;justify-self:end}
+  #view .mp #tPay{border-radius:3px}
+  body:has(.mp) #scrim #modal .m-h #tApply{position:absolute;right:10px;top:6px;min-height:42px!important;width:42px;height:42px;border-radius:50%;padding:0;background:#1e9ed4!important}
+  #tApply svg{stroke:currentColor;fill:none;width:24px;height:24px;stroke-width:1.6}
+  #modal #tEdit .t-summary{display:grid;background:none;padding:0;gap:5px}
+  #tEdit .sale-avatar{justify-self:center;width:78px;height:78px;margin:10px 0 16px}
+  body:has(.mp) #modal #tEdit{gap:14px;padding:0 10px}
+  #modal #tEdit .t-stepper,#modal #tEdit .t-amount{gap:0}
+  #modal #tEdit :is(input,button){border-radius:2px;font-size:20px}
+  #modal #tEdit .t-stepper button,#modal #tEdit .t-amount [aria-pressed=true]{color:white;background:#209bd1}
+  #modal #tEdit #tPreview{font-size:22px;text-align:left}
+  #modal #tEdit #tRemove{font-size:16px;border-color:#ef5555}
+  .sale-extras{display:grid;gap:12px}
+  .sale-extras button{display:flex;align-items:center;gap:12px;text-align:left;background:white;color:#087eaf;border:1px solid #209bd1;border-radius:3px;padding:12px;font:inherit;min-height:52px;overflow-wrap:anywhere}
+  body:has(.mp) #scrim #modal #posPayment .paym button{min-height:76px!important;border-radius:4px;box-shadow:0 3px 5px #0002}
+  #modal #posPayment #paySplit>summary{display:flex;align-items:center;justify-content:center;min-height:64px;color:white;background:#d85080;border-radius:4px;font-weight:600;margin:12px 0}
+  #modal #posPayment #paySplit[open]>summary{min-height:44px}
+  #modal #posPayment .paym:before{content:"НАЛИЧНЫМИ";grid-column:1/-1;color:#74777c;font-size:12px}
+}
+#scrim:has(.sale-drawer){justify-content:flex-start;align-items:stretch;padding:0}
+body:has(.till) #scrim #modal:has(.sale-drawer){margin:0;width:min(78vw,334px);height:100%;max-height:100%;background:#209bd1;color:white;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);border-radius:0;border:0}
+body:has(.till) #modal:has(.sale-drawer) .m-h{background:transparent;color:white;margin:0;padding:0 15px;min-height:44px;border:0}
+body:has(.till) #modal:has(.sale-drawer) .m-h h2{color:white;font-size:15px}
+#modal .sale-drawer{gap:0}
+#modal .sale-drawer .t-row,#modal .sale-drawer .t-location,#modal .sale-drawer h3{background:transparent;color:white;border:0;border-radius:0;padding:10px 16px;margin:0}
+#modal .sale-drawer .t-row:is(:hover,:focus-visible),#modal .sale-drawer [data-act=close]{background:#0001}
+#modal .sale-drawer :is(.t-location span,.t-location strong,.t-location b,.t-option-icon){background:transparent;color:inherit}
+#modal .sale-drawer h3{font-size:13px;border-top:1px solid #ffffff50}
+#modal .sale-drawer>.sale-person{color:white;display:flex;gap:14px;align-items:center;padding:16px;overflow-wrap:anywhere}
+#modal .sale-person small{color:white;display:block;margin-top:3px}
+.sale-person .sale-avatar{background:#0002}
+.sale-extras svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;flex:none}
+.sale-noncash{grid-column:1/-1;color:#74777c;font-size:12px;text-transform:uppercase}
+@media(max-width:760px){
+  #view:has(.mp)>.pos-issue{order:2;margin:0}
+  #view:has(.mp[data-screen=cart])>.pos-issue{display:none}
+  #view .mp-grid .sale-folder{display:flex;align-items:flex-start;justify-content:flex-start}
+  #view .mp .mp-line{grid-template-rows:auto auto}
+  .mp-line .sale-avatar{grid-column:2}
+  .mp-line .sale-number{grid-column:1}
+}
+body:has(.till) #scrim #modal .sale-drawer .t-location{color:white;background:#087ba9;padding:12px 16px}
+body:has(.till) #scrim #modal .sale-person strong{color:white}

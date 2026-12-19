@@ -62,10 +62,10 @@ App.NAV = [
   ["print","Печать",'<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><path d="M17 12h.01"/>',null],
   ["settings","Настройки",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',"settings"]
 ];
-App.navAllowed = (v,ws=App.ws)=>{if(v==="showcase"&&!App.singleShop())return false;if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
+App.navAllowed = (v,ws=App.ws)=>{if(v==="showcase"&&!App.singleShop?.())return false;if(App.restoredPos&&v!=="pos")return false;const n=App.NAV.find(x=>x[0]===v);return n&&App.VIEWS[v]&&(!n[3]||App.can(n[3]))&&(!App.wsHas||App.wsHas(v,ws))};
 function drawNav(){
   const counts={tasks:App.tasksDue?App.tasksDue():0,orders:S.siteorders.filter(o=>o.status==="new").length+(S.siteinquiries||[]).filter(i=>i.status==="new").length,repairs:S.repairs.filter(r=>App.canViewRepair?.(r)&&App.ACTIVE.includes(r.status)).length,preorders:App.pzArrived?App.pzArrived().length:0,stock:S.products.filter(App.isLow).length+(App.apprCount?App.apprCount():0)};
-  const unified=App.singleShop()&&!App.restoredPos;
+  const unified=App.singleShop?.()&&!App.restoredPos;
   const items=unified?App.NAV.filter(([v])=>App.menuWorkspace(v)).map(n=>
     n[0]==="orders"?[n[0],"Заказы сайта",n[2]]:n[0]==="stock"&&App.me.role==="master"?[n[0],"Запчасти",n[2]]:n):
     App.NAV.filter(n=>App.navAllowed(n[0])).map(n=>App.ws==="service"&&n[0]==="stock"?[n[0],"Запчасти",n[2]]:n);
@@ -430,7 +430,7 @@ App.filterToggle=(id,conditions,label="Фильтры")=>{
 App.ACT.toggleFilters=(_,btn)=>btn.setAttribute("aria-expanded",String(btn.getAttribute("aria-expanded")!=="true"));
 App.area = (id,v="",ph="")=>`<textarea id="${id}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
 App.chk = (id,label,on,disabled=false)=>`<label class="chk"><input type="checkbox" id="${id}" ${on?"checked":""} ${disabled?"disabled":""}> ${label}</label>`;
-App.whOpts = ()=>App.whs().filter(w=>!App.singleShop()||!App.reserveWh(w.id)).map(w=>[w.id,w.name]);
+App.whOpts = ()=>App.whs().filter(w=>!App.singleShop?.()||!App.reserveWh(w.id)).map(w=>[w.id,w.name]);
 App.catOpts = (withEmpty=true,skip)=>{const out=withEmpty?[["","Без категории"]]:[];const walk=(pid,lvl)=>App.catChildren(pid).forEach(c=>{if(skip&&skip.has(c.id))return;out.push([c.id,"\u00a0\u00a0".repeat(lvl*2)+(lvl?"└ ":"")+c.name]);walk(c.id,lvl+1)});walk("",0);return out};
 App.statusPill = s=>{const x=App.RS[s]||{label:s,cls:"mute"};return `<span class="pill ${x.cls}">${esc(x.label)}</span>`};
 App.payLabel = m=>App.PAYALL[m]||m||"—";
@@ -514,7 +514,7 @@ App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.con
 document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
   // Keep contextual #stock links (e.g. service parts) intact outside the main menu.
   const link=e.target.closest("#navlist a.nav");
-  if(link&&App.singleShop()&&!App.restoredPos&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){
+  if(link&&App.singleShop?.()&&!App.restoredPos&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){
     const view=link.hash.slice(1),target=App.menuWorkspace(view);
     if(target&&target!==App.ws){
       e.preventDefault();
