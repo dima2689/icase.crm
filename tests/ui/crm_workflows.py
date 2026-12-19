@@ -136,11 +136,23 @@ def navigation(page, role, width, errors):
           if(App.me.role!=='owner')continue;
           const controls=[...document.querySelectorAll('[data-act$="Tab"][data-id]')]
             .filter(e=>e.getClientRects().length).map(e=>[e.dataset.act,e.dataset.id]);
+          const section=document.querySelector('#settingsSection');
+          if(view==='settings' && section?.getClientRects().length){
+            for(const option of section.options)controls.push(['settingsTab',option.value]);
+          }
           for(const [act,id] of controls){
             const label=view+'/'+act+'/'+id;
             if(tabs.has(label))continue;
             tabs.add(label);
-            try{await App.ACT[act](id);check(view,label)}catch(e){errors.push(label+' '+e.message)}
+            try{
+              const select=document.querySelector('#settingsSection');
+              if(act==='settingsTab' && select?.getClientRects().length){
+                select.value=id;
+                select.dispatchEvent(new Event('change',{bubbles:true}));
+                if(App.ui.setTab!==id)errors.push(label+' wrong section');
+              }else await App.ACT[act](id);
+              check(view,label);
+            }catch(e){errors.push(label+' '+e.message)}
           }
         }catch(e){errors.push(view+' '+e.message)}
       }
