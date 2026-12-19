@@ -23,7 +23,7 @@ const saveQueue=()=>LS(queueKey(),App.ui.tagQueue);
 const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
 const canTpl=()=>App.can("price")||App.can("settings");
 
-const TABS=()=>[["tags","Ценники",true],["tagtpl","Шаблоны ценников",canTpl()],["doctpl","Документы",canTpl()]].filter(t=>t[2]);
+const TABS=()=>[["tags","Ценники",true],["tagtpl","Шаблоны",canTpl(),"Шаблоны ценников"],["doctpl","Документы",canTpl(),"Документы для печати"]].filter(t=>t[2]);
 VIEWS.print={
   ownSearch:true,
   render(){
@@ -32,7 +32,7 @@ VIEWS.print={
     if(App.ui.printTab==="receipt")App.ui.printTab="doctpl";
     if(!TABS().some(t=>t[0]===App.ui.printTab))App.ui.printTab="tags";
     const t=App.ui.printTab;
-    return `<div class="tabs">${TABS().map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="printTab" data-id="${k}">${l}</button>`).join("")}</div>
+    return `<div class="tabs">${TABS().map(([k,l,,label=l])=>`<button class="tab ${t===k?"on":""}" data-act="printTab" aria-label="${label}" data-id="${k}">${l}</button>`).join("")}</div>
     <div data-nodirty>${{tags,tagtpl,doctpl}[t]()}</div>`;
   },
   after(){updatePreview()}
