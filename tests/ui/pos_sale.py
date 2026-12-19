@@ -8,10 +8,13 @@ def run(browser,w):
         p.set_viewport_size({"width":320,"height":568})
     p.set_default_timeout(4000)
     p.wait_for_selector('#plist')
-    p.click("[data-act=tMenu]")
-    assert "ремонт" not in p.inner_text(".t-menu").lower()
-    assert p.is_visible(".t-menu [data-act=tShift]")
-    p.click(".t-menu [data-act=tShift]")
+    assert not p.locator('[data-act=tMenu],.receipt-tools,.sale-drawer').count()
+    p.click('[data-act=menu]:visible')
+    assert p.is_visible('#rail.open') and not p.is_visible('#scrim')
+    assert p.locator('#rail [data-act=tSync]').count()==1
+    assert "ремонт" not in p.inner_text(".pos-rail").lower()
+    assert p.is_visible("#rail [data-act=tShift]")
+    p.click("#rail [data-act=tShift]")
     p.click("[data-act=xReport]")
     p.wait_for_selector(".srep")
     assert p.evaluate("App.shiftTotals(App.openShift()).repairs===0.1")
@@ -31,9 +34,7 @@ def run(browser,w):
         p.click('#plist [data-id=product]')
         p.click('.mp-basket')
         p.wait_for_selector('.mp-line .sale-avatar')
-        p.click(".receipt-tools summary")
-        assert p.is_visible(".receipt-tools [data-act=tPark]")
-        p.click(".receipt-tools summary")
+        assert p.is_visible("#pos-panel-cart [data-act=tPark]")
     else:
         assert p.locator('#pos-panel-cart').bounding_box()['width']>p.locator('#pos-panel-catalog').bounding_box()['width']
         p.click('#plist [data-id=product]')

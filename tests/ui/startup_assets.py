@@ -227,8 +227,8 @@ async def check_pin(playwright, origin):
             await wait_for_copy(page, timeout=20000)
             async def open_sync():
                 await expect(page.locator("#pos-panel-catalog [data-act=pinSetup]")).to_have_count(0)
-                await page.locator("[data-act=tMenu]").click()
-                await page.locator(".t-menu [data-act=tSync]").click()
+                await page.locator("[data-act=menu]:visible").click()
+                await page.locator("#rail [data-act=tSync]").click()
                 await expect(page.locator("#syncCache")).to_contain_text("Доступна без сети")
             await open_sync()
             await expect(page.locator("[data-act=pinSetup]")).to_be_visible()
@@ -523,11 +523,9 @@ async def check_restart(playwright, origin):
             await page.locator("#posPick [data-pick]").first.click()
             await page.locator("#pos-step-cart").click()
             await page.evaluate("""() => localStorage.setItem('icase_parked_'+App.point().id,JSON.stringify([{id:"foreign",name:"Other",by:"other"}]))""")
-            if await page.locator(".receipt-tools:not([open]) summary").is_visible():
-                await page.click(".receipt-tools summary")
             await page.locator("[data-act=tPark]").click()
-            await page.locator("[data-act=tMenu]").click()
-            await page.locator(".t-menu [data-act=tHeld]").click()
+            await page.locator("[data-act=menu]:visible").click()
+            await page.locator("#rail [data-act=tHeld]").click()
             await expect(page.locator("#modal [data-act=posAskResume]")).to_have_count(1)
             await expect(page.locator("#modal")).not_to_contain_text("Other")
             await page.locator("#modal [data-act=posAskResume]").click()
@@ -888,7 +886,7 @@ async def check_till(browser, origin):
         await page.locator(".app").evaluate("app => app.hidden = false")
         async def mode(key):
             if width < 761:
-                await page.locator('.mp [data-act=tMenu]').click()
+                await page.locator('#pos-panel-catalog [data-act=menu]').click()
                 await page.locator('[data-act=mpSettings]').click()
                 await page.locator(f'[data-act=mpMode][data-id={key}]').click()
             else:
@@ -912,8 +910,6 @@ async def check_till(browser, origin):
         await page.locator("#tDiscount").fill("10")
         await page.locator("#tApply").click()
         await expect(page.locator("#posTotal")).to_contain_text("900")
-        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
-            await page.click(".receipt-tools summary")
         await page.locator("[data-act=tDiscount]").click()
         await page.locator("#tDiscount").fill("2,5")
         await expect(page.locator("#tPreview")).to_contain_text("877,5")
@@ -921,12 +917,10 @@ async def check_till(browser, origin):
         await page.locator("#tDiscount").fill("50,25")
         await page.locator("#tApply").click()
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
-        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
-            await page.click(".receipt-tools summary")
         await page.locator("[data-act=tPark]").click()
         await expect(page.locator("#plist")).to_be_visible()
-        await page.locator("[data-act=tMenu]").click()
-        await page.locator(".t-menu [data-act=tHeld]").click()
+        await page.locator("[data-act=menu]:visible").click()
+        await page.locator("#rail [data-act=tHeld]").click()
         await page.locator("[data-act=posAskResume]").click()
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
         await page.evaluate("App.pos.phone = '900123456789'")
@@ -943,8 +937,8 @@ async def check_till(browser, origin):
         assert await page.evaluate("document.querySelector('.till').scrollWidth <= innerWidth")
         if width < 961:
             await page.locator("#pos-panel-cart [data-act=posStep]").click()
-        await page.locator("[data-act=tMenu]").click()
-        await page.locator(".t-menu [data-act=tShift]").click()
+        await page.locator("[data-act=menu]:visible").click()
+        await page.locator("#rail [data-act=tShift]").click()
         await expect(page.locator("#modal")).to_contain_text("Денег в кассе")
         await page.keyboard.press("Escape")
         await page.wait_for_function("App.posSalesReady()")
@@ -955,8 +949,8 @@ async def check_till(browser, origin):
                 items:[{name:'Товар', qty:1, line:'line'+i, productId:'product'}], payments:[]
             }));
         }""")
-        await page.locator("[data-act=tMenu]").click()
-        await page.locator(".t-menu [data-act=posSalesDlg]").click()
+        await page.locator("[data-act=menu]:visible").click()
+        await page.locator("#rail [data-act=posSalesDlg]").click()
         history = page.locator('#mpHistory' if width < 761 else '#modal tbody')
         await expect(history.locator('[data-act=openSale]')).to_have_count(2)
         await page.locator("#posSalesQ").fill("1 490,25")
@@ -964,7 +958,7 @@ async def check_till(browser, origin):
         await expect(history).to_contain_text("TEST-0")
         await expect(history).to_contain_text(re.compile('Смена №?1'))
         await page.keyboard.press("Escape")
-        await page.locator("[data-act=tMenu]").click()
+        await page.locator("[data-act=menu]:visible").click()
         await expect(page.locator("[data-act=tLayout]")).to_have_count(0)
         await page.keyboard.press("Escape")
         nav = ".top .menu-btn" if width < 761 else "#navlist"
@@ -991,7 +985,7 @@ async def check_till(browser, origin):
             await page.locator("[data-act=tExpand]").click()
             await expect(page.locator(nav)).to_be_visible()
         else:
-            await expect(page.locator('.mp [data-act=tMenu]')).to_be_visible()
+            await expect(page.locator('#pos-panel-catalog [data-act=menu]')).to_be_visible()
             await expect(page.locator('[data-act=tExpand]')).to_have_count(0)
         await expect(page.locator("#posTotal")).to_contain_text("849,75")
         assert await page.evaluate("App.pos.cart[0].qty === 2 && App.pos.discSum === 50.25")
@@ -1399,8 +1393,6 @@ async def check_browser(origin, assets, directory, server):
         await page.close()
         page = await history_page("&check=client")
         await expect(page.locator("#posQ")).to_be_visible()
-        if await page.locator(".receipt-tools:not([open]) summary").is_visible():
-            await page.click(".receipt-tools summary")
         await page.locator('[data-act=tSection][data-id=customer]').click()
         await page.locator("#posPhone").fill("9000000000")
         await page.get_by_role("button",name="Карточка клиента",exact=True).click()

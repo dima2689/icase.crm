@@ -28,9 +28,9 @@ def check(browser, width):
     assert crm.evaluate("App.ws==='service' && App.ui.repFilter==='late'")
     assert crm.locator('.od-table .rd-record').evaluate_all('rows=>rows.map(r=>r.dataset.id)')==['overdue']
     crm.evaluate("App.ACT.wsGo('crm')")
-    pos.evaluate("App.ACT.posAdd('product');App.ACT.tMenu()")
-    assert not pos.locator('#modal :is([data-act=newRepair],[data-act=quickReceive],[data-act=newProduct])').count()
-    pos.evaluate('App.closeModal()')
+    pos.evaluate("App.ACT.posAdd('product');App.menuSet(true)")
+    assert not pos.locator('#rail :is([data-act=newRepair],[data-act=quickReceive],[data-act=newProduct])').count()
+    pos.evaluate('App.menuSet(false)')
     # Simulate a committed change in another session, including the actual
     # postgres_changes callback and the app's grouped reload, without a server.
     crm.evaluate("fixture.customers[0].name='Елена Тест'")

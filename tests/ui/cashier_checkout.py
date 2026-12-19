@@ -136,8 +136,6 @@ def mobile(page):
     page.locator('#paySplit summary').click()
     expect(page.get_by_role("dialog").locator("#paySplit")).to_have_attribute("open", "")
     page.get_by_role("dialog").get_by_role("button", name="Отмена", exact=True).click()
-    if page.locator(".receipt-tools:not([open]) summary").is_visible():
-        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
     page.keyboard.press("F2")
@@ -157,8 +155,6 @@ def mobile(page):
     else:
         expect(page.locator("#posQ")).to_be_focused()
     page.locator("#pos-step-cart").click()
-    if page.locator(".receipt-tools:not([open]) summary").is_visible():
-        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("")
     expect(pay.locator("#tPay")).to_be_disabled()
@@ -475,8 +471,6 @@ def debt_checkout(page):
     query = page.locator("#posQ")
     query.fill("123456")
     query.press("Enter")
-    if page.locator(".receipt-tools:not([open]) summary").is_visible():
-        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     page.locator("#posPhone").fill("89123456789")
     page.locator("#tPay").click()
@@ -591,8 +585,6 @@ def parked_checkout(page, single_column):
     query.fill("123456")
     query.press("Enter")
     show_receipt()
-    if page.locator(".receipt-tools:not([open]) summary").is_visible():
-        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     pay.locator("#posPhone").fill("89123456789")
     if phone(page):
@@ -640,8 +632,6 @@ def parked_checkout(page, single_column):
     expect(cart).to_be_focused()
     expect(cart.locator(".clist")).to_contain_text("противоударный чехол")
     expect(cart.locator("[data-act=tHeld]")).to_contain_text("1")
-    if page.locator(".receipt-tools:not([open]) summary").is_visible():
-        page.click(".receipt-tools summary")
     page.locator("[data-act=tSection][data-id=customer]").click()
     expect(pay.locator("#posPhone")).to_have_value("89123456789")
     total_is(page,'990')

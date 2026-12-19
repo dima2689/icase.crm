@@ -13,7 +13,7 @@ def resize_viewport(page, width, height):
 def visible_field(p, selector):
     p.locator(selector).evaluate("el=>el.scrollIntoView({block:'center'})")
     assert p.locator(selector).evaluate("""el=>{
-      const modal=document.querySelector('#modal'),box=modal.getBoundingClientRect();
+      const modal=el.closest('#rail, #modal'),box=modal.getBoundingClientRect();
       const r=el.getBoundingClientRect();
       const top=Math.max(0,box.top),bottom=Math.min(innerHeight,box.bottom);
       return r.top>=top && r.bottom<=bottom && r.left>=box.left && r.right<=box.right+1 &&
@@ -73,10 +73,10 @@ def exercise(p,w):
     visible_field(p,'#reDiag')
     visible_field(p,'#rsName')
     p.evaluate("App.closeModal();App.changeWorkspace('pos','pos')")
-    p.locator('[data-act=tMenu]').click()
-    visible_field(p,'.t-menu [data-act=tSync]')
-    p.click('.drawer-more summary')
-    visible_field(p,'.t-menu [data-act=pzNew]')
+    p.locator('[data-act=menu]:visible').click()
+    p.locator('#rail').evaluate('el=>Promise.all(el.getAnimations().map(a=>a.finished))')
+    visible_field(p,'#rail [data-act=tSync]')
+    visible_field(p,'#rail [data-act=pzNew]')
     p.keyboard.press('Escape')
     if w<=960:
         p.evaluate("App.ACT.tDiscount()")

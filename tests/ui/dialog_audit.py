@@ -20,7 +20,7 @@ SCENARIOS = {
     newDoc:writeoff newDoc:inventory newProduct editClient:client openClient:client taskNew profile
     """.split(),
     'pos': """
-    tMenu posSalesDlg tShift tSync tHeld posAskParkDel:held posAskResume:held posQuote posWhDlg posCustom tEdit:0 tDiscount tPay
+    posSalesDlg tShift tSync tHeld posAskParkDel:held posAskResume:held posQuote posWhDlg posCustom tEdit:0 tDiscount tPay
     posPay:cash posPay:exact posPay:split posPay:sbp posPay:noncash posAskClear
     cashMove:in cashMove:out xReport closeShift openSale:ret returnDlg:ret localQueue pinSetup
     newProduct newRepair pzNew openShiftDlg

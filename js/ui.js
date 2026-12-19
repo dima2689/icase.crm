@@ -81,6 +81,11 @@ function drawNav(){
       return rows.length?`<section class="nav-section"><h2>${name}</h2>${links(rows)}</section>`:"";
     }).join("")+links([...remaining.values()]);
   }else list.innerHTML=links(items);
+  if(App.ui.view==="pos"&&App.till?.sidebar&&App.posOperationsReady?.()!==false&&App.point()){
+    const current=list.querySelector(':scope > a[href="#pos"]');
+    if(current)current.insertAdjacentHTML("afterend",App.till.sidebar());
+    else list.insertAdjacentHTML("afterbegin",App.till.sidebar());
+  }
   list.scrollTop=top;
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
@@ -516,8 +521,17 @@ App.menuSet = on=>{const r=$("#rail");if(!r)return;
   d.classList.toggle("on",on&&(!desk||document.documentElement.dataset.rail!=="pinned"));
   document.body.classList.toggle("menu-open",!desk&&on);
 };
-App.ACT.menu = ()=>{const r=$("#rail");if(!r)return;App.menuSet(!r.classList.contains("open"))};
+App.ACT.menu = ()=>{
+  const rail=$("#rail");if(!rail)return;
+  if($("#main").classList.contains("t-expanded")){
+    App.ACT.tExpand();
+    if(isDesktopRail()&&document.documentElement.dataset.rail==="pinned")return;
+    return App.menuSet(true);
+  }
+  App.menuSet(!rail.classList.contains("open"));
+};
 document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
+  if(App.ui.view==="pos"&&e.target.closest('#navlist a[href="#help"]'))App.ui.helpId="pos";
   // Keep contextual #stock links (e.g. service parts) intact outside the main menu.
   const link=e.target.closest("#navlist a.nav");
   if(link&&App.singleShop?.()&&!App.restoredPos&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){
@@ -535,7 +549,7 @@ document.addEventListener("click",e=>{const r=$("#rail");if(!r)return;
     $("#main").scrollTop=0;
     return;
   }
-  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#who .shift"))App.menuSet(false);
+  if((r.classList.contains("open")||r.classList.contains("rail-peek"))&&e.target.closest("#rail a[href],#who .shift,#rail .pos-rail button"))App.menuSet(false);
   else if(isDesktopRail()&&r.classList.contains("open")&&!e.target.closest("#rail,.menu-btn"))App.menuSet(false);
 });
 document.addEventListener("keydown",e=>{const r=$("#rail");if(e.key==="Escape"&&r&&(r.classList.contains("open")||r.classList.contains("rail-peek")))App.menuSet(false)});

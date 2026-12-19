@@ -74,8 +74,7 @@ def run(browser, width, role):
         return text
 
     if seller:
-        p.click('[data-act=tMenu]')
-        p.click('.t-menu .drawer-more > summary')
+        p.click('[data-act=menu]:visible')
     p.click('[data-act=shipments]')
     p.wait_for_selector('#shSearch')
     geometry()

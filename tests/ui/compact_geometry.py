@@ -146,7 +146,7 @@ CHECK = """async ws=>{
       if(r.bottom<=innerHeight&&r.top<toast.bottom&&r.bottom>toast.top&&r.right>toast.left&&r.left<toast.right)
         failures.push('toast over total');
     }
-    App.ACT.tMenu();
+    App.ACT.tSync();
     App.toast('Не все данные загрузились');
     if(document.querySelector('.app').contains(document.querySelector('#toast')))failures.push('inert toast');
     App.closeModal();

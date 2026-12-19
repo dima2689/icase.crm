@@ -66,17 +66,12 @@ def workspace_exit(page, width):
     draft=page.evaluate("JSON.stringify(App.pos.cart)")
     assert draft!='[]'
     for key,view in [('service','repairs'),('crm','dashboard')]:
-        page.click('[data-act=tMenu]')
-        assert "ремонт" not in page.inner_text('.t-menu').lower()
-        assert not page.locator('.t-menu [data-id=service]').count()
-        if key=='service':
-            page.keyboard.press('Escape')
-            if width>760:
-                page.click('[data-act=tExpand]')
-            register_rail(page)
-            link=page.locator('#who [data-act=wsGo][data-id=service]')
-        else:
-            link=page.locator('.t-menu [data-act=tWorkspace][data-id=crm]')
+        register_rail(page)
+        assert page.is_visible('#rail.open') and not page.is_visible('#main.t-expanded')
+        assert not page.locator('[data-act=tMenu],.sale-drawer').count()
+        assert "ремонт" not in page.inner_text('.pos-rail').lower()
+        assert not page.locator('.pos-rail [data-id=service]').count()
+        link=page.locator(f'#who [data-act=wsGo][data-id={key}]')
         assert link.is_visible() and link.bounding_box()['y']<page.viewport_size['height']
         link.click()
         page.wait_for_function('v=>App.ui.view===v',arg=view)
@@ -91,17 +86,16 @@ def workspace_exit(page, width):
         page.wait_for_selector('.mp')
     if not page.is_visible('#pos-panel-cart'):
         page.click('#pos-step-cart')
-    page.click('.receipt-tools summary')
     page.click('#pos-panel-cart [data-act=menu]')
     assert page.is_visible('#rail.open')
     page.click('#who [data-act=wsGo][data-id=crm]')
     page.wait_for_selector('#view[data-view=dashboard]')
     page.evaluate("App.ACT.wsGo('pos')")
     assert page.evaluate("JSON.stringify(App.pos.cart)")==draft
-    page.evaluate("App.restoredPos=true;App.render();App.ACT.tMenu()")
-    assert not page.locator('.mp [data-act=menu]').count()
-    assert not page.locator('.t-menu [data-act=tWorkspace]').count()
-    assert page.is_visible('.t-menu [data-act=tSync]')
+    page.evaluate("App.restoredPos=true;App.render();App.menuSet(true)")
+    assert page.locator('#rail.open').is_visible()
+    assert not page.locator('#rail [data-act=wsGo], #rail [data-act=posSalesDlg], #rail [data-act=tShift], #rail [data-act=pzNew]').count()
+    assert page.is_visible('#rail [data-act=tSync]')
 
 
 def register_menu(page, width, height):
@@ -122,8 +116,8 @@ def register_menu(page, width, height):
     assert page.locator('#rail [data-act=tShift]').count()==1
     page.click('#navlist a[href="#pos"]')
     page.wait_for_selector('.till')
-    page.click('[data-act=tMenu]')
-    page.click('.t-menu [data-act=tSync]')
+    page.click('[data-act=menu]:visible')
+    page.click('#rail [data-act=tSync]')
     page.wait_for_selector('#modal #syncCache')
     page.keyboard.press('Escape')
     page.wait_for_selector('#railDim',state='hidden')
@@ -152,8 +146,8 @@ def exercise(page, width, role):
     else:
         assert min(name_size,price_size)>=15
     assert page.locator('.t-tools button,.t-context button,#tMode,.mp-tabs button').evaluate_all('controls=>controls.length>=4 && controls.every(b=>b.offsetHeight>=44 && b.offsetWidth>=44)')
-    page.locator('[data-act=tMenu]').click()
-    page.locator('.t-menu [data-act=tSync]').click()
+    page.locator('[data-act=menu]:visible').click()
+    page.locator('#rail [data-act=tSync]').click()
     page.wait_for_selector('#modal #syncCache')
     if page.evaluate('!!crypto.subtle'):
         page.wait_for_selector('#modal [data-act=pinSetup]')
@@ -328,7 +322,7 @@ def exercise(page, width, role):
 def continuous_catalog(page, width):
     def change_mode(mode):
         if width<=760:
-            page.click('.mp [data-act=tMenu]')
+            page.click('#pos-panel-catalog [data-act=menu]')
             page.click('[data-act=mpSettings]')
             page.click(f'[data-act=mpMode][data-id={mode}]')
         else:

@@ -56,8 +56,8 @@ def check(browser, width, height, role, ws, route, errors):
     if ws=='pos':
         click('#plist [data-id=product]')
         p.wait_for_function('App.pos.cart.length===1')
-        for selector in ['#pos-panel-catalog [data-act=tShift]','.t-menu [data-act=tShift]']:
-            if selector.startswith('.t-menu'):click('[data-act=tMenu]')
+        for selector in ['#pos-panel-catalog [data-act=tShift]','#rail [data-act=tShift]']:
+            if selector.startswith('#rail'):click('[data-act=menu]:visible')
             click(selector)
             p.wait_for_selector('#shCash')
             click('.shift-acts [data-act=close]')
