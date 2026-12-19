@@ -59,7 +59,7 @@ const fresh=(stamp,now)=>{
   const age=now-Date.parse(stamp);
   return age>=0&&age<=DAY;
 };
-const usable=(o,now)=>Boolean(o&&!o.sourceError&&o.inStock&&o.eligible&&fresh(o.checkedAt,now));
+const usable=(o,now)=>Boolean(o&&!o.sourceError&&o.inStock===true&&o.eligible===true&&fresh(o.checkedAt,now));
 const stamp=t=>t?App.dtt(t):"не указано";
 const normText=s=>String(s||"").toLowerCase().replace(/ё/g,"е")
   .replace(/(\d)\s*(gb|гб)(?![a-zа-я0-9])/gi,"$1gb")
@@ -143,12 +143,17 @@ App.extractPriceSpec=function(input){
 };
 
 // Pricing needs a confirmed offer. Keep raw purchase lists available for manual review.
+// supplier_prices.updated_at and suppliers.price_updated_at record imports.
+// Old files may be reloaded. Only a source window with explicit offsets proves validity.
+function quoteTime(value){
+  return typeof value==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+    ?Date.parse(value):NaN;
+}
 function usableSupplierOffer(o,target,now,spec){
   if(!o||!o.supplierId)return false;
   const price=num(o.price);
   if(!(price>0)||!App.isAmount(price)||!Number.isSafeInteger(App.kopeks(price)))return false;
-  const stamp=o.updatedAt||App.byId?.("suppliers",o.supplierId)?.priceUpdatedAt;
-  if(!fresh(stamp,now))return false;
+  if(!(quoteTime(o.publishedAt)<=now&&now<quoteTime(o.validUntil)))return false;
   const stock=String(o.stock??"").trim().toLowerCase();
   if(!/^(?:в наличии|есть|да|in stock|available|\+)$/.test(stock)){
     const qty=stock.match(/^(\d+)(?:[.,]0+)?\s*(?:шт\.?|pcs?|\+)?$/);
@@ -159,9 +164,9 @@ function usableSupplierOffer(o,target,now,spec){
   return !offer.isAccessory&&["modelKey","memory","color","sim","ram"].every(key=>target[key]===offer[key]);
 }
 
-App.pricingOffersFor=(p,offers=App.offersFor?.(p)||[])=>{
+App.pricingOffersFor=(p,offers=App.offersFor?.(p)||[],now=Date.now())=>{
   if(!offers.length)return [];
-  const target=App.extractPriceSpec(p),now=Date.now();
+  const target=App.extractPriceSpec(p);
   return offers.filter(o=>(!o.productId||o.productId===p.id)&&usableSupplierOffer(o,target,now));
 };
 
@@ -251,7 +256,7 @@ function roundStep(v,step){
 }
 
 // Display, filters and price actions must agree on the same current offer.
-App.availableMarketOffer=o=>o&&!o.sourceError&&o.inStock&&o.usable!==false&&o.isFresh!==false&&o.eligible!==false&&num(o.price)>0?o:null;
+App.availableMarketOffer=o=>usable(o,Date.now())&&o.usable!==false&&o.isFresh!==false&&num(o.price)>0&&App.isAmount(num(o.price))?o:null;
 App.priceReference=m=>App.availableMarketOffer(m?.iphoriya)||App.availableMarketOffer(m?.bestMarket);
 function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
   const refOffer=App.priceReference({iphoriya,bestMarket});
@@ -292,7 +297,17 @@ function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
     suggestAction="equal";
     headline=`Чуть дороже ${refShop} (+${rub.format(diff)})`;
   }
+  raisePrice=roundStep(raisePrice,10);
+  const allowedPrices=[lowerPrice,equalPrice,raisePrice].filter(price=>floor>0&&price>=floor);
+  if(!allowedPrices.length){
+    suggestAction="keep";
+    headline=floor>0?"Цены рынка ниже закупки":"Для рекомендации нужна подтверждённая закупка";
+  }else if(suggestAction==="lower"&&lowerPrice<floor){
+    suggestAction=equalPrice>=floor?"equal":"keep";
+    headline="Снижение ниже закупки недоступно";
+  }
   return {
+    allowedPrices,
     refShop,
     refPrice,
     diff,
@@ -302,7 +317,7 @@ function buildPriceAdvice(ourPrice,effCost,iphoriya,bestMarket){
     headline,
     lowerPrice,
     equalPrice,
-    raisePrice:roundStep(raisePrice,10),
+    raisePrice,
     belowCostEqual:floor>0&&equalPrice<floor,
     belowCostLower:floor>0&&lowerPrice<floor,
   };
@@ -358,7 +373,8 @@ App.matchMarketForProduct=function(prod,opts){
       const key=String(rawOffer.shop||"").trim();
       if(!key)continue;
       const o=Object.assign({},rawOffer,{
-        usable:usable(rawOffer,now),
+        usable:usable(rawOffer,now)&&!isUsedProduct&&
+          ["memory","color","sim","ram"].every(key=>(spec[key]||"")===(c.entry[key]||"")),
         isFresh:fresh(rawOffer.checkedAt,now),
         variant:[c.entry.item.memory,c.entry.item.variant,c.entry.item.color].filter(Boolean).join(" · "),
       });
