@@ -478,38 +478,27 @@ async def check_restart(playwright, origin):
             await lookup(page, 2)
             assert not await page.evaluate("navigator.onLine")
             assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='pos'")
-            # Offline startup must not overwrite the last online choice.
-            # Establish the saved choice in another document before navigating.
-            # Chromium can replace the current renderer before its storage IPC completes.
-            observer = await context.new_page()
-            try:
-                await observer.goto(origin + "/styles.css", wait_until="domcontentloaded")
-                await observer.evaluate("""() => {
-                    window.received = new Promise(resolve => addEventListener('storage', e => {
-                        if (e.key === 'icase_ws_owner') resolve(e.newValue)
-                    }))
-                }""")
-                await page.evaluate("localStorage.setItem('icase_ws_owner','crm')")
-                assert await asyncio.wait_for(observer.evaluate("window.received"), 5) == "crm"
-                assert await observer.evaluate("localStorage.getItem('icase_ws_owner') === 'crm'")
-            finally:
-                await observer.close()
-            await page.add_init_script("""(() => {
-                const key='icase_ws_owner';
-                window.workspaceTrace=[localStorage.getItem(key),navigator.onLine];
-                const write=Storage.prototype.setItem;
-                Storage.prototype.setItem=function(k,v){
-                    if(k===key)workspaceTrace.push([v,navigator.onLine,!!window.App?.restoredPos,new Error().stack]);
-                    return write.call(this,k,v);
-                };
-                addEventListener("storage",e=>{if(e.key===key)workspaceTrace.push(["remote",e.newValue])});
-            })()""")
-            await page.goto(crm,wait_until="domcontentloaded")
+        finally:
+            await context.close()
+
+        # Persist an actual online CRM choice before the cold offline restart.
+        # Avoid injecting localStorage while navigating a page under offline emulation.
+        context, page = await boot(False, crm)
+        try:
+            await lookup(page, 2)
+            await wait_for_copy(page)
+            assert await page.evaluate("!App.restoredPos && App.ws==='crm' && localStorage.getItem('icase_ws_owner')==='crm'")
+        finally:
+            await context.close()
+
+        context, page = await boot(True, crm)
+        try:
+            assert not await page.evaluate("navigator.onLine")
             await page.wait_for_function('App.restoredPos && App.posStartup === null')
             await lookup(page, 2)
             await expect(page.locator(".till")).to_be_visible()
             await expect(page.locator("#navlist a:not([href='#pos'])")).to_have_count(0)
-            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'"), await page.evaluate("[workspaceTrace,localStorage.getItem('icase_ws_owner'),location.href]")
+            assert await page.evaluate("localStorage.getItem('icase_ws_owner')==='crm'"), await page.evaluate("[navigator.onLine,localStorage.getItem('icase_ws_owner'),location.href]")
             await expect(page.locator("#registerCache")).to_contain_text("Остатки на")
             await expect(page.locator("#registerCache")).to_be_visible()
             await expect(page.locator("#pos-panel-catalog")).not_to_contain_text("Вход по ПИН")

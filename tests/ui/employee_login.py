@@ -75,6 +75,8 @@ def exercise(browser,width):
     user.get_by_text('Пароли не совпадают',exact=True).wait_for()
     user.fill('#lgPass2',password)
     user.click('#loginForm button[type=submit]')
+    if width<500:
+        user.click('.mp-tabs [data-id=search]')
     user.wait_for_selector('#posQ')
     user.close()
     print(width,'changed password',flush=True)
@@ -85,6 +87,8 @@ def exercise(browser,width):
     assert user.evaluate("""App.can('sale') && !App.can('shift') && !App.can('ret') && !App.can('staff') &&
         !App.navAllowed('clients','crm') && !App.menuWorkspace('clients') && !App.navAllowed('settings','crm')""")
     user.goto(ORIGIN+'/?ws=pos#pos')
+    if width<500:
+        user.click('.mp-tabs [data-id=search]')
     user.wait_for_selector('#posQ')
     user.fill('#posQ','SMOKE')
     user.wait_for_function("document.querySelector('#view').innerText.includes('Товар SMOKE')")
