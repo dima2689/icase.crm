@@ -670,7 +670,106 @@ def parked_checkout(page, single_column):
     no_overflow(page)
 
 
+def debt_documents(page):
+    # No external connection or print device. Capture the real document templates.
+    page.evaluate("window.supabase={createClient:()=>({})}")
+    for script in ("brand", "db", "print", "finance", "docs"):
+        page.add_script_tag(path=str(ROOT / "js" / (script+".js")))
+    for paid in (0,300):
+        result=page.evaluate(r"""paid => {
+          const {S,mapRow:m,ACT}=App,now=new Date().toISOString(),offset=1000-paid;
+          const item={id:1,product_id:"cable",name:"Кабель",qty:1,price:1000,cost:100};
+          const tenders=[{method:"debt",amount:offset}];
+          if(paid)tenders.push({method:"card",amount:paid});
+          S.sales=[m.sales({id:"credit",num:"D1",point_id:"point",warehouse_id:"wh",total:1000,subtotal:1000,
+            status:"returned",sale_items:[item],sale_payments:tenders,created_at:now})];
+          S.returns=[m.returns({id:"refund",num:"В-1",sale_id:"credit",amount:"1000.00",debt_offset:String(offset),
+            method:"card",reason:"QA",created_at:now,return_items:[{sale_item_id:1,qty:1,sale_items:item}]})];
+          S.debts=[m.debts({id:"d",num:"Д-1",amount:offset,status:"cancelled",direction:"in",created_at:now,closed_at:now})];
+          S.shifts=[{id:"sh",num:"C1",pointId:"point",openedAt:now,status:"open",openCash:100}];
+          S.finops=[];
+          S.cashops=paid?["sale","refund"].map((type,i)=>m.cashops({id:i+1,type,ref:i?"В-1":"D1",
+            amount:i?-paid:paid,method:"card",shift_id:"sh",point_id:"point",created_at:now})):[];
+          const flow=App.finFlow(0,Infinity,"point"),shift=App.shiftTotals(S.shifts[0]);
+          const stats=App.periodStats(0,Infinity,"point"),d=S.debts[0],today=App.posToday("point");
+          ACT.openSale("credit");
+          const history=document.querySelector("#modal .hist").textContent.replace(/\s/g,"");
+          App.closeModal();
+          let html,opts;
+          App.printHtml=(body,options)=>{html=body;opts=options};
+          const text=source=>new DOMParser().parseFromString(source,"text/html").body.textContent.replace(/\s/g,"");
+          ACT.printReturn("refund");
+          const acts=[html,...["brand","classic","minimal"].map(t=>opts.renderFn(t,1))].map(text);
+          ACT.printDebt("d");
+          const debt=text(html);
+          ACT.printShift("sh");
+          const report=text(html);
+          return {acts,debt,report,history,values:[flow.received/100,flow.paid/100,flow.net,shift.sales,shift.refunds,
+            shift.expectedCash,App.finBalance({noncash:true,opening:0}),App.debtLeft(d),App.debtPaid(d),stats.retSum,
+            stats.rev,stats.profit,today.total,today.debt,...S.returns[0].payments.map(p=>p.amount)]};
+        }""",paid)
+        offset=1000-paid
+        assert result["values"]==[paid,paid,0,paid,paid,100,0,0,0,1000,0,0,0,0,offset,paid],result
+        assert f"Списандолг{offset}" in result["history"],result
+        assert ("Карта300" if paid else "безвыплаты") in result["history"],result
+        for act in result["acts"]:
+            assert f"Списандолгпочеку{offset},00" in act.replace(":","") and f"Возвращенопокупателю{paid},00" in act,act
+            assert ("Тристарублей" if paid else "Нольрублей") in act,act
+            assert ("деньгиполучил" in act)==bool(paid),act
+        assert "Отменадолга" in result["debt"] and "Итого0,00₽0,00₽0,00₽" in result["debt"],result
+        if paid:
+            assert "Возвраты-300,00" in result["report"],result
+        else:
+            unpaid_report=result["report"]
+        print("PASS debt documents",page.viewport_size["width"],paid,offset,flush=True)
+
+    page.evaluate("""() => {
+      App.S.returns=[];
+      App.S.sales[0].status="sold";
+      App.sb.rpc=async fn=>{
+        if(fn!=="pos_return_once")throw Error(fn);
+        return {error:{code:"23514",message:"Проверьте выплату по чеку с долгом. Передайте чек управляющему для сверки."}};
+      };
+      App.ACT.returnDlg("credit");
+    }""")
+    submit=page.locator("[data-act=returnOk]")
+    submit.click()
+    expect(page.locator("#returnProblem")).to_contain_text("управляющему")
+    assert "Возвраты0,00" in unpaid_report and "-0,00" not in unpaid_report,unpaid_report
+    expect(submit).to_have_text("Возврат отклонён")
+    expect(submit).to_be_disabled()
+    assert not page.evaluate("Object.keys(localStorage).some(k=>k.startsWith('icase_pending_return:'))")
+
+
 def refund_checkout(page):
+    for paid in (0,300):
+        page.evaluate("""paid => {
+          const payments=[{method:"debt",amount:1000-paid}];
+          if(paid)payments.push({method:"card",amount:paid});
+          App.S.sales=[{id:"credit",num:"D1",createdAt:new Date().toISOString(),pointId:"point",whId:"wh",total:1000,subtotal:1000,
+            items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:500,disc:0}],payments}];
+          App.ACT.returnDlg("credit");
+        }""",paid)
+        expect(page.locator("#rAmount")).to_be_disabled()
+        expect(page.locator("#rAmount")).to_have_value(str(paid))
+        expect(page.locator("#rMethod")).to_be_disabled()
+        if paid:
+            expect(page.locator("#rMethod")).to_have_value("card")
+        expect(page.locator("[data-act=returnOk]")).to_be_enabled()
+        page.locator("#rq0").fill("1")
+        expect(page.locator("[data-act=returnOk]")).to_be_disabled()
+        expect(page.locator("#returnProblem")).to_contain_text("целиком")
+        totals=page.evaluate("""paid => {
+          App.closeModal();
+          const previous=App.S.returns;
+          try{
+            App.S.returns=[{saleId:"credit",createdAt:new Date().toISOString(),method:"card",
+              amount:1000,debtOffset:1000-paid}];
+            return App.posToday("point");
+          }finally{App.S.returns=previous}
+        }""",paid)
+        assert totals["total"]==totals["non"]==totals["debt"]==0 and totals["ret"]==1000,totals
+
     page.evaluate("""() => {
       App.S.sales=[{id:"audit",num:"T1",pointId:"point",whId:"wh",total:200.50,subtotal:200.50,
         items:[{line:1,name:"Кабель",productId:"cable",qty:2,price:100.25,disc:0}],
@@ -868,6 +967,8 @@ def main():
                 page.reload()
             if width in (390,1440) and not pilot:
                 refund_checkout(page)
+                page.reload()
+                debt_documents(page)
                 page.reload()
             if pilot:
                 pilot_mobile(page)
