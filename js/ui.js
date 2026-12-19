@@ -494,12 +494,12 @@ App.ACT.railPin = ()=>{
 };
 App.menuSet = on=>{const r=$("#rail");if(!r)return;
   const desk=isDesktopRail();
-  document.querySelector(".top .menu-btn")?.setAttribute("aria-expanded",String(on));
+  document.querySelectorAll('[data-act=menu][aria-controls="rail"]').forEach(btn=>btn.setAttribute("aria-expanded",String(on)));
   r.classList.toggle("open",on);
   if(!on){
     r.classList.remove("rail-peek");
     if(r.contains(document.activeElement)&&(!desk||document.documentElement.dataset.rail!=="pinned"))
-      (document.querySelector('.mp [data-act=tMenu]')||document.querySelector('.top .menu-btn'))?.focus({preventScroll:true});
+      ([...document.querySelectorAll('[data-act=menu][aria-controls=rail]')].find(btn=>btn.getClientRects().length))?.focus({preventScroll:true});
   }
   let d=document.getElementById("railDim");
   if(!d){d=document.createElement("div");d.id="railDim";d.className="rail-dim";d.addEventListener("click",()=>App.menuSet(false));document.body.appendChild(d)}

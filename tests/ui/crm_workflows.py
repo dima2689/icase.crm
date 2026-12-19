@@ -65,10 +65,9 @@ def workspaces(page, role, width):
 
     def switch(key,view,title):
         if page.locator('.till.mp').count():
-            if not page.is_visible('.mp [data-act=tMenu]'):
+            if not page.is_visible('#pos-panel-catalog [data-act=menu]'):
                 page.click('#pos-panel-cart [data-act=posStep]')
-            page.click('.mp [data-act=tMenu]')
-            page.click('[data-act=mpCRM]')
+            page.click('#pos-panel-catalog [data-act=menu]')
         elif width < 761:
             page.locator('.top .menu-btn').click()
         else:

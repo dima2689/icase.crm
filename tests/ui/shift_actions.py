@@ -35,8 +35,7 @@ def check(browser, width, height, role, ws, route, errors):
         else:p.click(sel)
     def open_menu():
         if p.locator('.till.mp').count():
-            click('.mp [data-act=tMenu]')
-            click('[data-act=mpCRM]')
+            click('#pos-panel-catalog [data-act=menu]')
         else:click('.top .menu-btn')
     def rail():
         open_menu()

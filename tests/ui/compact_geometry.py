@@ -213,8 +213,7 @@ def exercise(page, ws):
     if width<=760:
         assert page.locator('#main').evaluate('e=>parseFloat(getComputedStyle(e).paddingBottom)<=16'),(width,ws,'reserved space')
         if handheld:
-            page.locator('.mp [data-act=tMenu]').click()
-            page.locator('[data-act=mpCRM]').click()
+            page.locator('#pos-panel-catalog [data-act=menu]').click()
         else:
             page.locator('.top .menu-btn').click(timeout=4000)
         if width==390:
@@ -227,7 +226,7 @@ def exercise(page, ws):
         page.evaluate("()=>{Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:true})}")
         page.locator('#rail.open [data-act=camScan]').click(timeout=4000)
         page.locator('.camscrim [data-cam=close]').click(timeout=4000)
-        assert page.evaluate('!document.querySelector("#rail.open,.camscrim") && document.activeElement.matches(".menu-btn,[data-act=tMenu]")'),(width,ws,'scanner')
+        assert page.evaluate('!document.querySelector("#rail.open,.camscrim") && document.activeElement.matches("[data-act=menu]")'),(width,ws,'scanner')
         page.evaluate("delete navigator.mediaDevices")
     page.evaluate("""()=>{
       const s=App.S;

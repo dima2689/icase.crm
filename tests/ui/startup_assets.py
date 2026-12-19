@@ -939,10 +939,9 @@ async def check_till(browser, origin):
         async def navigate_to(view):
             if width < 761:
                 if await page.locator('.till.mp').count():
-                    if not await page.locator('.mp [data-act=tMenu]').is_visible():
+                    if not await page.locator('#pos-panel-catalog [data-act=menu]').is_visible():
                         await page.locator('#pos-panel-cart [data-act=posStep]').click()
-                    await page.locator('.mp [data-act=tMenu]').click()
-                    await page.locator('[data-act=mpCRM]').click()
+                    await page.locator('#pos-panel-catalog [data-act=menu]').click()
                 else:
                     await page.locator(nav).click()
                 await expect(page.locator("#rail.open")).to_be_in_viewport()

@@ -4,15 +4,60 @@ from crm_workflows import os, setup, sync_playwright
 
 def register_rail(page):
     if page.locator('.till.mp').count():
-        page.click('.mp [data-act=tMenu]')
-        page.click('[data-act=mpCRM]')
+        page.click('#pos-panel-catalog [data-act=menu]')
     else:
         page.click('.menu-btn')
+
+
+def workspace_exit(page, width):
+    page.wait_for_selector('.till')
+    if width<=760:
+        page.get_by_role('button',name='Разделы',exact=True).click(timeout=1500)
+        assert page.is_visible('#rail.open')
+        page.click('#railDim',position={'x':width-4,'y':20})
+    else:
+        page.click('[data-act=tExpand]')
+        assert page.is_visible('#main.t-expanded')
+    page.evaluate("App.ACT.posAdd('product')")
+    draft=page.evaluate("JSON.stringify(App.pos.cart)")
+    assert draft!='[]'
+    for key,view in [('service','repairs'),('crm','dashboard')]:
+        page.click('[data-act=tMenu]')
+        link=page.locator(f'.t-menu [data-act=tWorkspace][data-id={key}]')
+        assert link.is_visible() and link.bounding_box()['y']<page.viewport_size['height']
+        link.click()
+        page.wait_for_function('v=>App.ui.view===v',arg=view)
+        assert not page.is_visible('#scrim') and not page.is_visible('#main.t-expanded')
+        assert page.evaluate('App.ws')==key
+        page.evaluate("App.ACT.wsGo('pos')")
+        page.wait_for_selector('.till')
+        assert page.evaluate("JSON.stringify(App.pos.cart)")==draft
+    if width>760:
+        page.click('[data-act=tExpand]')
+        page.set_viewport_size({'width':390,'height':844})
+        page.wait_for_selector('.mp')
+    if not page.is_visible('#pos-panel-cart'):
+        page.click('#pos-step-cart')
+    page.click('#pos-panel-cart [data-act=menu]')
+    assert page.is_visible('#rail.open')
+    page.click('#who [data-act=wsGo][data-id=crm]')
+    page.wait_for_selector('#view[data-view=dashboard]')
+    page.evaluate("App.ACT.wsGo('pos')")
+    assert page.evaluate("JSON.stringify(App.pos.cart)")==draft
+    page.evaluate("App.restoredPos=true;App.render();App.ACT.tMenu()")
+    assert not page.locator('.mp [data-act=menu]').count()
+    assert not page.locator('.t-menu [data-act=tWorkspace]').count()
+    assert page.is_visible('.t-menu [data-act=tSync]')
 
 
 def register_menu(page, width, height):
     page.set_viewport_size({'width':width,'height':height})
     page.click('.menu-btn')
+    if width<=760:
+        assert page.locator('#who [data-act=wsGo][data-id=pos]').evaluate('''el=>{
+            const r=el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }''')
     page.click('#who [data-act=wsGo][data-id=pos]')
     page.wait_for_selector('.till')
     register_rail(page)
@@ -404,6 +449,10 @@ def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width,role,shift in [(320,'seller',True),(1440,'owner',True),(390,'owner',False),(810,'seller',False)]:
+            page=setup(browser,width,role,errors,'/?ws=pos'+('&openShift' if shift else '')+'#pos')
+            workspace_exit(page,width)
+            page.close()
         for width in (320,1366):
             page=setup(browser,width,'seller',errors,'/?ws=pos&openShift#pos')
             match_devices(page)

@@ -95,8 +95,7 @@ def exercise(p,w):
     assert p.locator('#view').bounding_box()==before
     assert not p.locator('#banner').inner_text()
     if w<=760:
-        p.click('.mp [data-act=tMenu]')
-        p.click('[data-act=mpCRM]')
+        p.click('#pos-panel-catalog [data-act=menu]')
     else:
         p.locator('.top .menu-btn').click()
     retry=p.locator('#rail.open #who + #syncWarning button')
