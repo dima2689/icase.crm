@@ -122,7 +122,7 @@ def main():
                     const checkedAt=new Date(Date.now()-1000).toISOString();
                     const item={model:"iPhone 16 Pro",memory:"256GB",color:"Black",variant:"sim+esim",offers:[{shop:"Hi Store",price:100000,inStock:true,eligible:true,checkedAt}]};
                     cache.indexed=[{item,idx:0,...App.extractPriceSpec(p)}];
-                    const good={id:"ok",supplierId:"s",price:105000,updatedAt:checkedAt,stock:"3 шт.",name};
+                    const good={id:"ok",supplierId:"s",price:105000.49,updatedAt:checkedAt,stock:"3 шт.",name};
                     const cases={
                         stale:{updatedAt:new Date(Date.now()-172800000).toISOString()},
                         future:{updatedAt:new Date(Date.now()+3600000).toISOString()},
@@ -136,6 +136,11 @@ def main():
                         sim:{name:name.replace("SIM + eSIM","Dual eSIM")},
                         missingSim:{name:name.replace("SIM + eSIM","")},
                         missingColor:{name:name.replace("Black","")},
+                        noSupplier:{supplierId:""},
+                        subKopeck:{price:0.001},
+                        tooLarge:{price:1e26},
+                        onOrder:{stock:"Под заказ"},
+                        accessory:{name:"Чехол "+name},
                         noPrice:{price:0}
                     };
                     
