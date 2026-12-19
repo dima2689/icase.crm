@@ -15,3 +15,7 @@
 - [x] 4.2 Reproduce repair workflow failures with mobile, desktop and database tests.
 - [x] 4.3 Correct confirmed intake, editing, parts and payment defects.
 - [x] 4.4 Verify permissions, documents, full workflow, responsive layout, regression suite and review.
+
+## v213
+- [x] 213.1 Verify identity changes and pending lines on mobile and desktop.
+- [x] 213.2 Run local field, dialog and pre-release checks.

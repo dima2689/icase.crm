@@ -208,13 +208,81 @@ def verify(p):
     assert p.evaluate('writes.length===1 && writes[0].email==="user.name@example.org"')
 
 
+def contacts(p):
+    p.wait_for_selector('#sStore')
+    p.evaluate("""()=>{App.S.customers.push({id:'aa',phone:'9111111122',name:'Первый',email:'a@example.org'},{id:'bb',phone:'9222222233',name:'Второй',email:'b@example.org'});
+    App.S.deals.push({customerId:'aa',person:{doc:'1111222222',issued:'Тест',birth:'1990-01-01',issued_date:'2010-01-01',address:'Тест'}})}""")
+    for action,prefix in [('dealNew','dl'),('pzNew','pz'),('soNew','so')]:
+        p.evaluate("a=>{App.closeModal();App.ACT[a]()}",action)
+        if prefix=='dl':
+            p.evaluate("""()=>{for(const n of [1,2])App.S.products.push({
+              ...App.S.products[0],id:'dev'+n,name:'FixturePhone'+n,price:n*500,trackSerial:true
+            })}""")
+            for n in (1,2):
+                p.fill('#dlQ','FixturePhone'+str(n))
+                p.click('#dlBox [data-pick=dev'+str(n)+']',timeout=3000)
+                assert p.input_value('#dlDev')=='FixturePhone'+str(n)
+                assert p.input_value('#dlPrice')==str(n*500)
+            p.fill('#dlDev','Другая модель')
+            assert not p.input_value('#dlPrice') and 'Выбран:' not in p.inner_text('#dlPicked')
+        phone='#'+prefix+'Phone'
+        name='#'+prefix+'Name'
+        p.fill(phone,'9111111122',timeout=2500)
+        assert p.input_value(name)=='Первый',prefix
+        if prefix=='dl': assert p.input_value('#dlDoc')=='1111222222'
+        p.fill(phone,'9222222233')
+        assert p.input_value(name)=='Второй',prefix
+        if prefix=='dl':
+            for key in ('Doc','Iss','Birth','IssD','Addr'): assert not p.input_value('#dl'+key), key
+        if prefix=='so': assert p.input_value('#soEmail')=='b@example.org'
+        p.fill(phone,'9333333344')
+        assert not p.input_value(name),prefix
+        if prefix=='so': assert not p.input_value('#soEmail')
+    p.evaluate('App.ACT.soCustomToggle()')
+    p.fill('#soCName','Курьер')
+    p.fill('#soCPrice','250,50')
+    p.evaluate('App.ACT.soCustomToggle();App.ACT.soCustomToggle()')
+    assert p.input_value('#soCName')=='Курьер' and p.input_value('#soCPrice')=='250,50'
+    p.evaluate('App.ACT.soCustomAdd();App.ACT.soCustomToggle()')
+    assert not p.input_value('#soCName') and not p.input_value('#soCPrice')
+    p.fill('#soName','Покупатель')
+    p.fill('#soCName','Незавершённая позиция')
+    p.evaluate('App.ACT.soCustomToggle();window.orderCalls=[];App.api.rpc=async(...a)=>orderCalls.push(a)')
+    p.click('[data-act=soSave]')
+    assert p.evaluate("!orderCalls.some(a=>a[0]==='crm_order_save') && document.getElementById('soCName')?.value==='Незавершённая позиция'")
+
+
+def checkout_contact(p):
+    p.wait_for_selector('#posQ:visible,.mp-bar:visible')
+    p.evaluate(PREP,'pos')
+    p.evaluate("""()=>{
+      App.S.customers.push({id:'aa',phone:'9111111122',name:'Первый',discount:7});
+      App.ACT.tSection('customer');
+    }""")
+    p.wait_for_selector('#posPhone',timeout=3000)
+    assert p.evaluate("""()=>{
+      const phone=document.querySelector('#posPhone');
+      const set=v=>{phone.value=v;phone.dispatchEvent(new Event('input',{bubbles:true}))};
+      set('9111111122');
+      if(App.pos.name!=='Первый'||App.pos.discPct!==7)return false;
+      set('9333333344');
+      return !App.pos.name && App.pos.discPct===0;
+    }""")
+
+
 if __name__=='__main__':
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (320,1440):
             page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')
+            contacts(page)
+            page.close()
+            page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')
             verify(page)
+            page.close()
+            page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
+            checkout_contact(page)
             page.close()
             print(width,'invalid submissions, correction and saved values OK',flush=True)
         browser.close()

@@ -53,3 +53,16 @@ The repair workspace SHALL keep customer, device, work items, parts and payment 
 #### Scenario: Mobile and desktop access
 - **WHEN** authorized staff search, inspect, edit, check or print a repair
 - **THEN** controls remain reachable and the chosen record and documents show consistent data
+
+### Requirement: Customer identity and order drafts
+The form SHALL prevent carrying personal details to a different customer and silently losing pending manual lines.
+#### Scenario: Another phone
+- **WHEN** a matched phone is replaced
+- **THEN** the former contact details are removed
+#### Scenario: Pending line
+- **WHEN** a manual order line is collapsed
+- **THEN** the draft remains available and saving requires resolving it
+
+#### Scenario: Another device
+- **WHEN** another catalog device replaces the first in a buyout
+- **THEN** the device name and automatic sale price follow the selection

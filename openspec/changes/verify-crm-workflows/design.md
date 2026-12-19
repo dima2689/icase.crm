@@ -16,3 +16,6 @@ Use a UUID per new document in the interactive form. Preserve the receiving UUID
 Use service workspace URLs and the existing Chromium suite with synthetic customers, intercepted writes and print previews. Verify persisted transitions in a disposable database with rollback. Preserve entered data during background refreshes, recalculate derived amounts in kopeks and keep order selections consistent when inputs change. Exercise owner, master and seller paths. Do not contact customers or modify real records.
 
 Attach one request ID to each intake or advance form. Use the existing repair ID constraint for intake and an RLS-protected acknowledgement for advances. Lock the repair before recording an advance and lock the active shift before posting cash. Save model, inspection and selected services with the intake. Check the displayed price and linked part against the current catalogue before committing a model-priced work item. Upload photos separately with an explicit failure notice.
+
+## v213
+Track the last complete phone within the form. Reset linked identity on replacement. Keep pending order input in the draft through redraws and require explicit addition or clearing.

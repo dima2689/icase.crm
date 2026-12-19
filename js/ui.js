@@ -572,10 +572,26 @@ App.customerFields = function(prefix,c){
     App.fld(prefix+"Name","Имя",App.inp(prefix+"Name",c?c.name:"","text","Как обращаться"))+
     `<div class="fld full"><span class="hint" id="${prefix}Hint"></span></div>`;
 };
+// Do not carry personal data across customers. Phone formatting alone is not a switch.
+App.contactLookup = function(ph,fields){
+  let key=App.validPhone(ph.value)?App.phoneKey(ph.value):"";
+  return ()=>{
+    const next=App.validPhone(ph.value)?App.phoneKey(ph.value):"";
+    if(key&&next!==key){
+      for(const id of fields){
+        const el=document.getElementById(id);
+        if(el)el.value="";
+      }
+    }
+    key=next;
+    return App.findCustomerByPhone(ph.value);
+  };
+};
 App.bindCustomer = function(prefix,onFound){
   const ph=document.getElementById(prefix+"Phone"),nm=document.getElementById(prefix+"Name"),h=document.getElementById(prefix+"Hint");
   if(!ph)return;
-  const upd=()=>{const c=App.findCustomerByPhone(ph.value);
+  const lookup=App.contactLookup(ph,[prefix+"Name",prefix+"Email"]);
+  const upd=()=>{const c=lookup();
     if(c){const sales=S.sales.filter(s=>s.customerId===c.id).length,reps=App.ui.view==="pos"?null:S.repairs.filter(r=>App.canViewRepair?.(r)&&r.customerId===c.id).length;
       if(h){h.innerHTML=(c.blacklisted?'<span class="pill bad">Чёрный список</span> '+esc(c.blackReason||"")+" · ":"")+"В базе: <b>"+esc(c.name)+"</b> · покупок "+sales+(reps===null?"":", ремонтов "+reps)+(num(c.discount)?" · скидка "+num(c.discount)+"%":"")+((c.tags||[]).length?" · "+esc(c.tags.join(", ")):"");
         h.className="hint "+(c.blacklisted?"bad":"ok")}

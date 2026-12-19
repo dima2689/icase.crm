@@ -666,8 +666,17 @@ VIEWS.pos={
         if(e.key==="Enter"){const first=$("#posCustPick:not([hidden]) button");if(first){e.preventDefault();first.click()}}
       });
     }
-    document.querySelectorAll("[data-pos]").forEach(el=>el.addEventListener("input",()=>{const f=el.dataset.pos;P[f]=["discPct","discSum","tiAmt"].includes(f)?num(el.value):el.value;
-      if(f==="phone"){const c=App.findCustomerByPhone(P.phone);if(c){if(!P.name)P.name=c.name;if(!P.manualPct)P.discPct=num(c.discount)}}
+    document.querySelectorAll("[data-pos]").forEach(el=>el.addEventListener("input",()=>{const f=el.dataset.pos;
+      const previous=f==="phone"?App.findCustomerByPhone(P.phone):null;
+      P[f]=["discPct","discSum","tiAmt"].includes(f)?num(el.value):el.value;
+      if(f==="phone"){
+        const c=App.findCustomerByPhone(P.phone);
+        if(previous&&previous!==c){
+          P.name="";
+          if(!P.manualPct&&num(P.discPct)===num(previous.discount))P.discPct=0;
+        }
+        if(c){if(!P.name)P.name=c.name;if(!P.manualPct)P.discPct=num(c.discount)}
+      }
       if(f==="discPct")P.manualPct=true;
       if(f==="whId"){P.cart=P.cart.filter(i=>{const p=App.byId("products",i.productId);if(i.unitId){const u=App.byId("units",i.unitId);return u&&u.status==="in_stock"&&u.whId===el.value}return p&&App.qtyIn(p,el.value)>=num(i.qty)});}
       App.schedule()}));

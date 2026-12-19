@@ -54,8 +54,28 @@ ACT.dealNew=(arg)=>{const c=typeof arg==="string"&&arg?App.cust(arg):null;DL={ki
     <p class="muted" id="dlHint">Выкуп: деньги выдаются из кассы сейчас, устройство становится товаром магазина. Распечатайте договор купли-продажи — клиент подписывает.</p>
     <p class="muted small">Паспортные данные — персональные данные: храните их только на сервере в РФ и только для договора.</p>
     <div class="acts"><button class="btn pri" data-act="dealSave">Оформить и распечатать договор</button></div>`,{wide:true,drawer:true});
-  App.productPicker("dlQ","dlBox",{onPick:p=>{if(!p.trackSerial)return App.toast("Выберите товар с IMEI/серийным номером");DL.productId=p.id;$("#dlPicked").textContent="Выбран: "+p.name;if(!App.val("dlDev"))$("#dlDev").value=p.name;if(!App.val("dlPrice"))$("#dlPrice").value=num(p.price)||""}});
-  const ph=$("#dlPhone");ph.addEventListener("input",()=>{const c2=App.findCustomerByPhone(ph.value);if(c2&&!App.val("dlName"))$("#dlName").value=c2.name;
+  const device=$("#dlDev"),price=$("#dlPrice"),picked=$("#dlPicked"),emptyHint=picked.textContent;
+  let catalogPrice="";
+  price.addEventListener("input",()=>{catalogPrice=""});
+  device.addEventListener("input",()=>{
+    if(!DL.productId)return;
+    DL.productId="";
+    picked.textContent=emptyHint;
+    if(catalogPrice&&price.value===catalogPrice)price.value="";
+    catalogPrice="";
+  });
+  App.productPicker("dlQ","dlBox",{onPick:p=>{
+    if(!p.trackSerial)return App.toast("Выберите товар с IMEI/серийным номером");
+    DL.productId=p.id;
+    picked.textContent="Выбран: "+p.name;
+    device.value=p.name;
+    if(!price.value||price.value===catalogPrice){
+      price.value=num(p.price)||"";
+      catalogPrice=price.value;
+    }
+  }});
+  const ph=$("#dlPhone"),lookup=App.contactLookup(ph,["dlName","dlDoc","dlIss","dlIssD","dlBirth","dlAddr"]);
+  ph.addEventListener("input",()=>{const c2=lookup();if(c2&&!App.val("dlName"))$("#dlName").value=c2.name;
     const last=c2&&S.deals.filter(d=>d.customerId===c2.id).sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt))[0];if(last&&last.person){const p=last.person;[["dlDoc","doc"],["dlIss","issued"],["dlIssD","issued_date"],["dlBirth","birth"],["dlAddr","address"]].forEach(([i,k])=>{if(!App.val(i)&&p[k])$("#"+i).value=p[k]})}})};
 ACT.dlKind=k=>{DL.kind=k;document.querySelectorAll("#dlKind button").forEach(b=>b.classList.toggle("on",b.dataset.id===k));
   $("#dlAmtL").textContent=k==="buyout"?"Выкупаем за, ₽":"Выплатить клиенту после продажи, ₽";$("#dlPayW").hidden=k!=="buyout";$("#dlTermW").hidden=k==="buyout";

@@ -120,7 +120,7 @@ const R=App.FORM_RULES={
   dpAdd:{dpModel:"req",dpCost:"money",dpPrice:"money",dpBatt:"batt",dpu_cycles:"int"},
   ocrApplyGo:{ocrInvT:"money"},
   thermalTagPreview:{thermalCopies:"req posint"},
-  soCustomAdd:{soCName:"req",soCPrice:"money"},
+  soCustomAdd:{soCName:"req",soCPrice:"req money"},
   siSave:{siEst:"money"},siDone:{siEst:"money"},siRepair:{siEst:"money"},
   siteHookSave:{ssHook:"https",ssCmsUrl:"https"},siteKeys:{ssUrl:"https",ssCmsUrl:"https"},
   soSave:{soPhone:"req phone",soName:"req",soEmail:"email"},

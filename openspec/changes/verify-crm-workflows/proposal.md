@@ -15,3 +15,6 @@ Shared browser helpers, CRM views, PostgreSQL operations, tests and cached asset
 
 ## Repair workspace follow-up
 Check the dedicated repair workspace from intake to handover or cancellation, including employee roles, inventory, customer records, documents and responsive controls.
+
+## v213
+Audit contact changes and pending custom order lines in retail forms.

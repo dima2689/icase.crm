@@ -157,7 +157,7 @@ let SOF=null;
 function soWhList(){const rsv=App.settings().siteReserveWh;return App.whs().filter(w=>!App.isServiceWarehouse(w.id)&&w.id!==rsv&&w.kind!=="Резерв")}
 function soKeep(){
   if(!SOF||!document.getElementById("soPhone"))return;
-  [["soPhone","phone"],["soName","name"],["soEmail","email"],["soDelivery","delivery"],["soWh","whId"],["soAddr","address"],["soPayName","payment"],["soNote","note"]].forEach(([id,k])=>{
+  [["soCName","customName"],["soCPrice","customPrice"],["soPhone","phone"],["soName","name"],["soEmail","email"],["soDelivery","delivery"],["soWh","whId"],["soAddr","address"],["soPayName","payment"],["soNote","note"]].forEach(([id,k])=>{
     const el=document.getElementById(id);if(el)SOF[k]=el.value;
   });
   const pd=document.getElementById("soPaid");if(pd)SOF.paid=pd.checked;
@@ -184,7 +184,6 @@ const soLineCents=l=>App.valueError(l.qty,"req posint")||App.valueError(l.price,
 const soAmount=cents=>Number.isSafeInteger(cents)?money(cents/100):"—";
 const soTotal=()=>soAmount(SOF.items.reduce((a,l)=>a+soLineCents(l),0));
 function drawSOForm(){
-  soKeep();
   const whs=soWhList(),delivOpts=[...new Set([...SO_DELIV,...(SOF.delivery?[SOF.delivery]:[])])];
   const payOpts=[...new Set([...SO_PAY_LBL,...(SOF.payment?[SOF.payment]:[])])];
   const html=App.head(SOF.id?"Изменить заказ "+esc(SOF.num):"Новый заказ")+`
@@ -206,8 +205,8 @@ function drawSOForm(){
       <button type="button" class="btn" data-act="soCustomToggle">${SOF.customOpen?"Скрыть свою позицию":"+ Своя позиция"}</button>
     </div>
     ${SOF.customOpen?`<div class="row-f addrow fbox" style="margin-bottom:10px;align-items:flex-end">
-      <div class="fld" style="flex:2 1 180px"><label for="soCName">Название позиции / доставки</label>${App.inp("soCName","","text","Доставка курьером / аксессуар")}</div>
-      <div class="fld" style="flex:1 1 110px"><label for="soCPrice">Цена, ₽</label>${App.inp("soCPrice","","money","0",'min="0"')}</div>
+      <div class="fld" style="flex:2 1 180px"><label for="soCName">Название позиции / доставки</label>${App.inp("soCName",SOF.customName||"","text","Доставка курьером / аксессуар")}</div>
+      <div class="fld" style="flex:1 1 110px"><label for="soCPrice">Цена, ₽</label>${App.inp("soCPrice",SOF.customPrice||"","money","0",'min="0"')}</div>
       <button type="button" class="btn pri" data-act="soCustomAdd">Добавить</button>
     </div>`:""}
     <div class="tbl-wrap"><table><thead><tr><th>Позиция</th><th class="n">В наличии</th><th class="n">Кол-во</th><th class="n">Цена, ₽</th><th class="n">Сумма</th><th></th></tr></thead><tbody>
@@ -274,11 +273,16 @@ ACT.soCustomAdd=()=>{
   if(!App.isAmount(pr))return App.toast("Укажите цену до копейки");
   if(!nm)return App.toast("Укажите название позиции");
   SOF.items.push({productId:"",unitId:"",name:nm,sku:"",qty:1,price:pr});
-  SOF.customOpen=false;drawSOForm();
+  SOF.customName=SOF.customPrice="";SOF.customOpen=false;drawSOForm();
 };
 ACT.soLineDel=idx=>{if(!SOF)return;soKeep();SOF.items.splice(+idx,1);drawSOForm()};
 ACT.soSave=(_,btn)=>run(btn,async()=>{
   if(!SOF)return;soKeep();
+  if(SOF.customName?.trim()||SOF.customPrice?.trim()){
+    if(!SOF.customOpen){SOF.customOpen=true;drawSOForm()}
+    $("#soCName")?.focus();
+    throw new Error("Добавьте позицию в заказ или очистите её название и цену");
+  }
   if(!SOF.items.length)throw new Error("Добавьте хотя бы один товар в заказ");
   if(SOF.items.some(i=>!Number.isSafeInteger(soLineCents(i))))
     throw new Error("Проверьте целое количество и цену каждой позиции");
