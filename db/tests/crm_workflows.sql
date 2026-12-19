@@ -119,6 +119,13 @@ begin
     assert sqlerrm like 'Предоплата больше%';
   end;
   assert not exists(select from products where name='QA rollback');
+  -- Both sends represent a single client request. Legacy RPC has no request field.
+  pz:=preorder_create(base||jsonb_build_object('product_id',prod,'deposit',1000,'price',30000,'method','card'));
+  req:=gen_random_uuid();
+  perform preorder_pay(pz,2500,'card');
+  perform preorder_pay(pz,2500,'card');
+  raise notice 'QA same client operation % paid=%',req,preorder_paid((select num from preorders where id=pz));
+  assert preorder_paid((select num from preorders where id=pz))=3500,'Duplicate top-up after lost response';
   pz:=preorder_create(base||jsonb_build_object('product_id',prod,'deposit',0.1,'price',100.35,'method','card'));
   perform preorder_pay(pz,100.25,'card');
   perform preorder_cancel(pz,100.35,'card','QA');
