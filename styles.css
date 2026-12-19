@@ -6839,3 +6839,12 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
   body:has(.mp) #modal #posPayment #paySplit:not([open])>summary{width:100%;min-height:48px;margin:6px 0}
   body:has(.mp) #modal #posPayment #paySplit:before{display:none}
 }
+
+/* Explicit catalog creation inside incoming documents */
+#quickProduct{flex:1 0 100%;min-width:0;margin:4px 0 12px}
+#quickProduct summary{padding:10px 0;color:var(--pri,#2059bd);font-weight:600;cursor:pointer;text-decoration:none}
+#quickProduct .quick-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#quickProduct .quick-fields>small{font-size:13px;line-height:1.45}
+#quickProduct [role=alert]{color:#b42318}
+#quickProduct [role=alert]:empty{display:none}
+#siSelection .row-f b{overflow-wrap:anywhere;min-width:0}

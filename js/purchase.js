@@ -61,7 +61,7 @@ function draw(){
     <div class="acts">${F.id?`<button class="btn danger" data-act="poDelete">Удалить</button>`:""}<button class="btn" data-act="poSave" data-id="draft">Сохранить черновик</button><button class="btn pri" data-act="poSave" data-id="sent">Отправлен поставщику</button></div>`;
   if($("#modal").innerHTML&&$("#poQ"))App.redrawModal(html);else App.openModal(html,{wide:true});
   $("#poWh").onchange=()=>{keep();draw()};
-  App.productPicker("poQ","poBox",{wh:()=>F.whId,filterProduct:App.isServiceWarehouse(F.whId)?App.eligibleServicePart:App.retailProduct,showCost:cost,onPick:p=>{const ex=F.lines.find(l=>l.productId===p.id);if(ex)ex.qty=num(ex.qty)+1;else{const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];F.lines.push({productId:p.id,qty:1,cost:o?o.price:num(p.cost)})}keep();draw();setTimeout(()=>{const q=$("#poQ");if(q)q.focus()},0)}});
+  App.productPicker("poQ","poBox",{allowCreate:true,wh:()=>F.whId,filterProduct:App.isServiceWarehouse(F.whId)?App.eligibleServicePart:App.retailProduct,showCost:cost,onPick:p=>{const ex=F.lines.find(l=>l.productId===p.id);if(ex)ex.qty=num(ex.qty)+1;else{const o=(App.offersFor?App.offersFor(p):[]).filter(x=>x.price>0&&(!F.supplierId||x.supplierId===F.supplierId))[0];F.lines.push({productId:p.id,qty:1,cost:o?o.price:num(p.cost)})}keep();draw();setTimeout(()=>{const q=$("#poQ");if(q)q.focus()},0)}});
   document.querySelectorAll(".poq").forEach(el=>el.addEventListener("input",()=>{
     F.lines[+el.dataset.i][el.dataset.k]=el.dataset.k==='cost'?el.value:el.value===""?null:el.valueAsNumber;
     const row=F.lines[+el.dataset.i],sum=$('[data-po-line="'+el.dataset.i+'"]');

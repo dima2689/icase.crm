@@ -396,9 +396,24 @@ reset role;
 insert into auth.users(id) values ('ca720000-0000-4000-8000-000000000002');
 insert into staff(id,full_name,role,point_id)
   select 'ca720000-0000-4000-8000-000000000002','Продавец','seller',id from points where name='CRM QA';
+insert into site_inquiries(kind,title,point_id)
+  select 'preorder','QA device inquiry',id from points where name in ('CRM QA','Другая точка QA');
 update settings set approvals=coalesce(approvals,'{}')||'{"sellerReceive":true}' where id=1;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','ca720000-0000-4000-8000-000000000002',true);
+do $$
+declare qid uuid; oid uuid; cid uuid; args jsonb;
+begin
+  select id into strict qid from site_inquiries where title='QA device inquiry';
+  insert into customers(name,phone) values ('QA device buyer','9900000069') returning id into cid;
+  args:=jsonb_build_object('device_name','QA manual phone','price',12345,'customer_id',cid);
+  oid:=inquiry_preorder_create(qid,args);
+  assert oid=inquiry_preorder_create(qid,args);
+  assert exists(select from site_inquiries where id=qid and preorder_id=oid and status='converted');
+  assert (select count(*)=1 from preorders where customer_id=cid);
+  assert exists(select from preorders o join products d on d.id=o.product_id
+    where o.id=oid and d.name='QA manual phone' and not d.on_site and o.point_id=my_point());
+end $$;
 do $$
 declare
   wh uuid := (select id from warehouses where name='CRM QA');

@@ -238,7 +238,8 @@ ACT.waitNew=(arg)=>{
     ${App.fld("wNote","Комментарий",App.inp("wNote","","text","Позвонить после 18:00"),"full")}</div>
     <p class="muted">Как только привязанный товар поступит на склад, заявка загорится статусом «Пришло — позвонить», а в задачах создастся напоминание.</p>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="waitSave">Записать в ожидание</button></div>`);
-  App.productPicker("wQ","wBox",{onPick:p=>{WP.productId=p.id;$("#wPicked").textContent="Выбран: "+p.name;if(!App.val("wReq"))$("#wReq").value=p.name}});
+  $("#wReq").addEventListener("input",()=>{WP.productId="";$("#wPicked").textContent="Без привязки к товару"});
+  App.productPicker("wQ","wBox",{onPick:p=>{WP.productId=p.id;$("#wPicked").textContent="Выбран: "+p.name;$("#wReq").value=p.name}});
 };
 ACT.waitFromLost=key=>{
   const p=App.byId("products",key);
@@ -278,6 +279,11 @@ ACT.waitSt=(arg,btn)=>run(btn,async()=>{
 });
 
 let LP=null;
+ACT.lostToWait=()=>{
+  const request=App.val("lReq")||App.val("lQ"),qty=App.val("lQty");
+  ACT.waitNew({request,productId:LP.productId});
+  if(qty)$("#wQty").value=qty;
+};
 ACT.lostNew=()=>{
   LP={productId:""};
   App.openModal(App.head("Спрашивали, но не купили")+`<div class="form">
@@ -286,7 +292,8 @@ ACT.lostNew=()=>{
     ${App.fld("lQty","Количество, шт.",App.inp("lQty",1,"number"))}
     ${App.fld("lWhy","Причина отказа",App.sel("lWhy",["нет в наличии","нет нужного цвета/памяти","дорого","нет такой модели в ассортименте","другое"]))}</div>
     <p class="muted">Запрос попадёт в сводку спроса и подскажет, что докупить у поставщиков. Если клиент готов подождать поставку — запишите его в лист ожидания.</p>
-    <div class="acts"><button type="button" class="btn" data-act="waitNew">В лист ожидания</button><button type="button" class="btn pri" data-act="lostSave">Записать спрос</button></div>`);
+    <div class="acts"><button type="button" class="btn" data-act="lostToWait">В лист ожидания</button><button type="button" class="btn pri" data-act="lostSave">Записать спрос</button></div>`);
+  $("#lReq").addEventListener("input",()=>{LP.productId=""});
   App.productPicker("lQ","lBox",{onPick:p=>{LP.productId=p.id;$("#lReq").value=p.name}});
 };
 ACT.lostSave=(_,btn)=>run(btn,async()=>{

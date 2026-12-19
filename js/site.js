@@ -488,19 +488,14 @@ ACT.siBuyoutOk=(id,btn)=>run(btn,async()=>{
 });
 
 /* 1-клик: заявка с сайта → предзаказ ПЗ-10xx */
-let SIPZ={inqId:null,productId:""};
 ACT.siPreorder=id=>{
   const q=App.byId("siteinquiries",id);if(!q)return;
-  SIPZ={inqId:id,productId:q.productId||""};
-  const drawPz=()=>{
-    const prod=SIPZ.productId?App.byId("products",SIPZ.productId):null;
-    const price=q.finalEstimate!=null?q.finalEstimate:(q.estimate!=null?q.estimate:(prod?prod.price:0));
+  if(q.preorderId)return ACT.pzOpen(q.preorderId);
+  let prod=App.byId("products",q.productId),manual=false,device=q.title||"";
+  const price=q.finalEstimate??q.estimate??prod?.price;
     App.openModal(App.head("Оформить предзаказ · "+esc(q.num))+`
       <div class="form">
-        <div class="fld full"><label${prod?"":' for="siPzQ"'}>Товар каталога</label>
-          ${prod?`<div class="fbox" style="display:flex;justify-content:space-between;align-items:center"><b>${esc(prod.name)}</b><button class="btn sm" data-act="siPzClear">Сменить</button></div>`
-            :`<input id="siPzQ" type="search" autocomplete="off" placeholder="Товар или артикул"><div id="siPzBox" class="pick" hidden></div>`}
-        </div>
+        <div class="fld full" id="siSelection"></div>
         ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","money"))}
         ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","money"))}
         ${App.fld("siPzM","Способ предоплаты",App.sel("siPzM",Object.entries(App.PAY),"card"))}
@@ -508,9 +503,29 @@ ACT.siPreorder=id=>{
         <div class="fld full">${App.shiftNote()}</div>
       </div>
       <div class="acts"><button class="btn" data-act="openSI" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="siPreorderOk" data-id="${esc(id)}">Создать предзаказ</button></div>`,{wide:true});
-    if(!prod&&App.productPicker)App.productPicker("siPzQ","siPzBox",{inStock:false,onPick:p=>{SIPZ.productId=p.id;drawPz()}});
-  };
-  drawPz();
+  const target=$("#siSelection");
+  const amount=$("#siPzPrice");
+  let suggested=q.finalEstimate==null&&q.estimate==null;
+  amount.addEventListener("input",()=>{suggested=false});
+  function draw(){
+    target.innerHTML=prod
+      ?`<label>Товар каталога</label><div class="row-f"><b class="grow">${esc(prod.name)}</b><button type="button" class="btn sm" id="siChange">Сменить</button></div>`
+      :`<div class="seg"><button type="button" id="siCatalog" class="${manual?"":"on"}">Из базы</button><button type="button" id="siManual" class="${manual?"on":""}">Вручную</button></div>
+        ${manual?`<label for="siDevice">Название устройства</label><input id="siDevice" maxlength="180" value="${esc(device)}" placeholder="Модель, память и цвет"><small>Проверьте название. Новая карточка появится в каталоге при оформлении.</small>`
+        :'<label for="siPzQ">Товар каталога</label><input id="siPzQ" type="search" autocomplete="off" placeholder="Товар или артикул"><div id="siPzBox" class="pick" hidden></div>'}`;
+    if(prod){
+      target.dataset.product=prod.id;
+      $("#siChange").onclick=e=>{e.stopPropagation();if(suggested)amount.value="";prod=null;draw();$("#siPzQ").focus()};
+      return;
+    }
+    delete target.dataset.product;
+    $("#siManual").onclick=()=>{device=App.val("siPzQ")||device;manual=true;draw();$("#siDevice").focus()};
+    $("#siCatalog").onclick=()=>{if(manual)device=App.val("siDevice");manual=false;draw();$("#siPzQ").focus()};
+    if(!manual)App.productPicker("siPzQ","siPzBox",{inStock:false,onPick:p=>{
+      prod=p;if(!App.val("siPzPrice")){amount.value=p.price||"";suggested=true}draw()
+    }});
+  }
+  draw();
 };
 ACT.siPzDueQ=n=>{const e=$("#siPzDue");if(e)e.value=dayIso(+n)};
 ACT.soMsg=id=>{
@@ -531,24 +546,18 @@ ACT.siMsg=id=>{
       ${tel?`<a class="btn" href="https://wa.me/7${tel}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="https://t.me/+7${tel}" target="_blank" rel="noopener">Telegram</a><a class="btn pri" href="sms:+7${tel}?body=${encodeURIComponent(txt)}">SMS</a>`:""}</div>`);
 };
 ACT.siMsgCopy=()=>ACT.copyTxt(App.val("simT"));
-ACT.siPzClear=()=>{SIPZ.productId="";if(SIPZ.inqId)ACT.siPreorder(SIPZ.inqId)};
 ACT.siPreorderOk=(id,btn)=>run(btn,async()=>{
   const q=App.byId("siteinquiries",id);if(!q)return;
-  if(!SIPZ.productId)throw new Error("Выберите товар из каталога");
-  const cid=q.customerId||await App.api.customer(q.phone,q.name||"Клиент с сайта","Сайт");
-  if(!cid)throw new Error("Укажите клиента");
-  const price=num(App.val("siPzPrice"));
-  const pzId=await App.api.rpc("preorder_create",{p:{
-    customer_id:cid,
-    product_id:SIPZ.productId,
-    price,
-    deposit:num(App.val("siPzDep")),
-    method:App.val("siPzM"),
-    due_date:App.val("siPzDue")||null,
-    note:("По заявке с сайта "+q.num+(q.note?" · "+q.note:"")).trim(),
-    point_id:(App.point()||{}).id||null
-  }});
-  await App.api.rpc("site_inquiry_update",{p_id:id,p_status:"converted",p_final_estimate:price,p_manager_note:"Оформлен предзаказ",p_deal_id:null,p_preorder_id:pzId});
+  const pid=$("#siSelection").dataset.product,device=App.val("siDevice").replace(/\s+/g," ");
+  if(!pid&&!device)throw new Error("Выберите товар или введите название устройства");
+  const price=num(App.val("siPzPrice")),deposit=num(App.val("siPzDep"));
+  if(!App.isAmount(price)||price<=0||!App.isAmount(deposit)||deposit<0||deposit>price)throw new Error("Проверьте цену и предоплату");
+  const p={...(pid?{product_id:pid}:{device_name:device}),price,deposit,method:App.val("siPzM"),
+    due_date:App.val("siPzDue")||null,note:("По заявке с сайта "+q.num+(q.note?" · "+q.note:"")).trim(),
+    point_id:q.pointId||(App.point()||{}).id||null};
+  p.customer_id=q.customerId||await App.api.customer(q.phone,q.name||"Клиент с сайта","Сайт");
+  if(!p.customer_id)throw new Error("Укажите клиента");
+  const pzId=await App.api.rpc("inquiry_preorder_create",{p_id:id,p});
   await App.reload(["siteinquiries","preorders","cashops","units","products","tasks","customers"]);
   App.closeModal();
   App.toast("Предзаказ создан");

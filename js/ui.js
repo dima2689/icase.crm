@@ -661,12 +661,48 @@ App.pickerMatches=(text,wh,inStock=false,accept=null,free=false)=>{
   return App.searchProducts(text,{wh,inStock,limit:12,accept,free}).map((p,i)=>[p,i])
     .sort((a,b)=>(qty(b[0])>0)-(qty(a[0])>0)||a[1]-b[1]).slice(0,10).map(x=>x[0]);
 };
-App.productPicker = function(inputId,boxId,{wh=null,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,services,showInitial=inputId!=="posQ"}={}){
+App.productPicker = function(inputId,boxId,{wh=null,allowCreate=false,inStock=false,onPick,filterProduct=null,partsOnly=false,showCost=false,lookup,services,showInitial=inputId!=="posQ"}={}){
   const q=document.getElementById(inputId),box=document.getElementById(boxId);if(!q||!box)return;
   const warehouseId=()=>typeof wh==="function"?wh():wh;
   const free=inputId==='posQ'||inputId==='shQ'||inputId==='poQ'&&!App.isServiceWarehouse(warehouseId());
   const quantity=(p,id)=>free?App.freeQty(p,id):id?App.qtyIn(p,id):App.retailQty(p);
   const accept=partsOnly?p=>App.servicePart(p,warehouseId())&&(!filterProduct||filterProduct(p)):filterProduct||App.retailProduct;
+  if(allowCreate&&App.can("stock")&&!inStock){
+    const part=App.isServiceWarehouse(warehouseId());
+    const panel=document.createElement("details");
+    panel.id="quickProduct";
+    panel.className="full";
+    panel.innerHTML=`<summary class="linkbtn">+ ${part?"Новая запчасть":"Добавить вручную"}</summary>
+      <div class="quick-fields"><label for="quickName">${part?"Название запчасти":"Название товара"}</label>
+      <input id="quickName" maxlength="180" autocomplete="off" placeholder="${part?"Дисплей OLED":"Модель, память и цвет"}">
+      ${part?"":'<label class="chk"><input id="quickSerial" type="checkbox" checked> Поштучный учёт по IMEI или S/N</label>'}
+      <small>Карточка сохранится сразу, без публикации. Остатки изменятся после прихода.</small>
+      <button type="button" class="btn" id="quickCreate">Создать и добавить</button>
+      <small role="alert"></small></div>`;
+    q.parentElement.after(panel);
+    const field=panel.querySelector("#quickName"),btn=panel.querySelector("button"),error=panel.querySelector("[role=alert]");
+    panel.ontoggle=()=>{
+      if(panel.open){if(!field.value)field.value=q.value.trim().slice(0,180);field.focus();panel.scrollIntoView({block:"center"})}
+    };
+    btn.onclick=async()=>{
+      if(btn.disabled||!panel.isConnected||!App.can("stock"))return;
+      const name=field.value.trim().replace(/\s+/g," "),serial=!!panel.querySelector("#quickSerial")?.checked;
+      if(!name){field.focus();error.textContent="Введите название";return}
+      const matches=S.products.filter(p=>!p.archived&&(p.condition||"Новый")==="Новый"&&p.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase());
+      if(matches.length){
+        if(matches.length===1&&!!matches[0].trackSerial===serial&&accept(matches[0]))return onPick(matches[0]);
+        error.textContent="Название уже занято. Уточните модель или выберите товар в поиске.";return;
+      }
+      btn.disabled=true;field.disabled=true;error.textContent="";
+      const toggle=panel.querySelector("#quickSerial");if(toggle)toggle.disabled=true;
+      try{
+        const product=await App.api.insertAndCache("products",{name,condition:"Новый",track_serial:serial,price:0,on_site:false,on_avito:false});
+        if(!panel.isConnected)return App.toast("Карточка создана. Добавьте её из каталога");
+        onPick(product);
+      }catch(e){error.textContent=e.message||"Не удалось создать товар. Повторите попытку."}
+      finally{btn.disabled=false;field.disabled=false;if(toggle)toggle.disabled=false}
+    };
+  }
   const pos=inputId==='posQ'&&!lookup;
   const posUnits=raw=>{
     const code=raw.trim().toLowerCase();

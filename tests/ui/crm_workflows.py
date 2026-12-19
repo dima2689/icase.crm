@@ -363,12 +363,60 @@ def manual_preorder(b,width):
     p.close()
 
 
+def extra_entries(browser,width):
+    errors=[]
+    p=setup(browser,width,'owner',errors,'/?ws=crm&openShift#suppliers')
+    p.wait_for_function('!!App.ACT.poNew')
+    p.evaluate("""()=>{
+      App.S.siteinquiries=[{id:'inq',num:'З1',kind:'preorder',title:'Galaxy QA',status:'new',productId:'product',customerId:'client'}];
+      App.ACT.siPreorder('inq');
+      window.requests=[];
+      App.api.rpc=async(n,a)=>{requests.push([n,a]);return 'pre'};
+      App.api.insertAndCache=async(t,r)=>{
+        requests.push([t,r]);const item={id:'extra'+requests.length,name:r.name,trackSerial:r.track_serial,stock:{}};
+        App.S.products.push(item);return item;
+      };
+    }""")
+    p.fill('#siPzPrice','34000')
+    p.fill('#siPzDep','1200')
+    p.click('#siChange')
+    assert p.locator('#siPzQ').count() and p.input_value('#siPzDep')=='1200'
+    p.click('#siManual')
+    p.fill('#siDevice','OnePlus 13 512 ГБ')
+    p.click('[data-act=siPreorderOk]')
+    p.wait_for_function('requests.length===1')
+    assert p.evaluate("requests[0][0]==='inquiry_preorder_create'&&requests[0][1].p.device_name==='OnePlus 13 512 ГБ'&&requests[0][1].p.price===34000")
+    p.wait_for_selector('#siDevice',state='detached')
+    for action,name in [("poNew()","QA Galaxy"),("newDoc('in')","QA Pixel")]:
+        p.evaluate("App.closeModal();App.ACT."+action)
+        p.click('#quickProduct summary')
+        p.fill('#quickName',name)
+        assert p.evaluate("document.querySelector('#modal').scrollWidth<=innerWidth+1")
+        p.click('#quickCreate')
+        p.wait_for_function("name=>document.querySelector('#modal').textContent.includes(name)",arg=name)
+        assert p.evaluate("requests.at(-1)[1].track_serial===true&&!requests.at(-1)[1].on_site")
+    p.evaluate("App.closeModal();App.ACT.newDoc('writeoff')")
+    assert not p.locator('#quickProduct').count()
+    p.evaluate("App.closeModal();App.ACT.lostNew()")
+    p.fill('#lReq','OnePlus 13 512 ГБ')
+    p.fill('#lQty','3')
+    p.click('[data-act=lostToWait]')
+    assert p.input_value('#wReq')=='OnePlus 13 512 ГБ' and p.input_value('#wQty')=='3'
+    for action,field in [('dealNew()','dlDev'),('newRepair()','rDevice'),('rcvNewItem()','niName'),("posCustom();App.ACT.pcKind('goods')",'pcName')]:
+        p.evaluate("App.closeModal();App.ACT."+action)
+        p.fill('#'+field,'OnePlus 13')
+        assert p.input_value('#'+field)=='OnePlus 13'
+    assert not errors,errors
+    p.close()
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
             manual_preorder(browser,width)
+            extra_entries(browser,width)
             page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
             assert page.evaluate("App.wsSkip('porders') && App.wsSkip('docs') && !cashierReads.includes('service_part_categories')")
             page.evaluate("location.hash='receive'")

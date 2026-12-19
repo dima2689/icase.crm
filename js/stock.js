@@ -2348,7 +2348,7 @@ function bindDoc(){
   document.querySelectorAll("#modal [data-unf]").forEach(el=>el.addEventListener("change",()=>{const [k,j,f]=el.dataset.unf.split("|");const u=D.lines[+k].newUnits[+j];if(u)u[f]=el.value}));
   document.querySelectorAll("#modal [data-upick]").forEach(el=>el.addEventListener("change",()=>{const [k,id]=el.dataset.upick.split("|");const l=D.lines[+k];
     l.unitIds=el.checked?[...new Set([...(l.unitIds||[]),id])]:(l.unitIds||[]).filter(x=>x!==id);docEditor()}));
-  if(D.status==="draft")App.productPicker("dQ","dPick",{wh:docWh,inStock:false,showInitial:!(serviceDocument()&&D.type==="in"),filterProduct:serviceDocument()?serviceCandidate:D.type==="transfer"?p=>App.qtyIn(p,D.whFrom)>0:null,showCost:App.can("cost"),onPick:(p,u)=>{
+  if(D.status==="draft")App.productPicker("dQ","dPick",{allowCreate:D.type==="in",wh:docWh,inStock:false,showInitial:!(serviceDocument()&&D.type==="in"),filterProduct:serviceDocument()?serviceCandidate:D.type==="transfer"?p=>App.qtyIn(p,D.whFrom)>0:null,showCost:App.can("cost"),onPick:(p,u)=>{
     if(p.trackSerial){pickSerial(p,u);return}
     const ex=D.lines.find(l=>l.productId===p.id);
     if(ex)ex.qty=num(ex.qty)+1;else D.lines.push({productId:p.id,name:p.name,qty:1,cost:num(p.cost)});

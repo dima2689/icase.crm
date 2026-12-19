@@ -7,3 +7,5 @@ Allow explicit device entry and atomic creation of a serial product with a preor
 - preorder
 ## Impact
 Preorder dialog and one database function.
+
+Extend explicit creation to inbound documents and purchase orders, and manual conversion of web inquiries. Preserve outgoing stock checks.
