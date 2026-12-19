@@ -2,3 +2,6 @@
 - [x] 1.2 Cover warehouse search and receipt routing in browser
 - [x] 1.3 Fix search, totals and routing
 - [x] 1.4 Verify browser regressions and configure backup-gated checks
+- [x] 2.1 Reproduce mixed draft selection and barcode import
+- [x] 2.2 Restrict deletion to confirmed rows with transactional status checks
+- [x] 2.3 Validate batches before adding, add CI coverage for live paths

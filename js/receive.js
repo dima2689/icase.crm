@@ -1449,6 +1449,7 @@ ACT.rcvBulkModal=(raw='')=>{
       <textarea id="rcvBulkTxt" rows="6" class="mono" placeholder="${part?"SP-12&#10;SP-21":"353912109482716&#10;353912109482724"}"></textarea></div>
     <div class="acts">
       <button type="button" class="btn" data-act="close">Отмена</button>
+      <div id="rcvBulkError" class="hint bad" role="alert"></div>
       <button type="button" class="btn pri" data-act="rcvBulkRun">Распознать и добавить</button>
     </div>`);
   if(raw)$('#rcvBulkTxt').value=raw;
@@ -1465,17 +1466,38 @@ ACT.rcvBulkRun=()=>{
     if(phones.length===1&&codes.every(c=>/^\d{15}$/.test(c)))return scanOrderLine(phones[0].i,codes);
     return App.toast('Выберите строку заказа для IMEI или проверьте уже принятые устройства');
   }
+  const batch=receiptBatch(),catalog=new Map(),unknownImeis=[],issues=new Set();
+  for(const product of S.products){
+    if(product.archived||!receiveCandidate(product))continue;
+    for(const value of [product.barcode,product.sku]){
+      if(!value)continue;
+      const key=String(value).trim().toLowerCase();
+      catalog.set(key,catalog.has(key)&&catalog.get(key)!==product?null:product);
+    }
+  }
+  for(const raw of codes){
+    const unit=batch.stock.get(codeKey(raw)),product=catalog.get(raw.toLowerCase());
+    if(unit===null||product===null||(unit&&product&&unit.productId!==product.id))issues.add(ambiguousCode(raw));
+    else if(unit&&(!P(unit.productId)||!receiveCandidate(P(unit.productId))))issues.add(raw);
+    else if(!unit&&!product){
+      if(!serviceReceipt()&&/^\d{15}$/.test(raw))unknownImeis.push(raw);
+      else issues.add(raw);
+    }
+  }
+  if(issues.size){
+    $("#rcvBulkError").textContent="Ничего не добавлено. Проверьте коды и склад: "+[...issues].join(", ");
+    return;
+  }
   App.closeModal();
-  let added=0;const unknownImeis=[];const unknownOther=[],batch=receiptBatch();
+  let added=0;
   for(const raw of codes){
     const u=batch.stock.get(codeKey(raw));
-    if(u===null){batch.errors.push(ambiguousCode(raw));continue}
-    if(u){const p=P(u.productId);if(p&&addUnit(p,raw,{},null,batch))added++;continue}
-    const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===raw.toLowerCase()));
-    if(p&&!receiveCandidate(p)){unknownOther.push(raw);continue}
-    if(p){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++;continue}
-    if(/^\d{15}$/.test(raw))unknownImeis.push(raw);
-    else unknownOther.push(raw);
+    if(u){if(addUnit(P(u.productId),raw,{},null,batch))added++;continue}
+    const p=catalog.get(raw.toLowerCase());
+    if(!p)continue;
+    const i=ensureLine(p);
+    if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;
+    added++;
   }
   save();App.render();soldAsk();
   if(unknownImeis.length){
@@ -1488,7 +1510,7 @@ ACT.rcvBulkRun=()=>{
     App.toast(`Добавлено известных: ${added}. Выберите модель для новых IMEI (${unknownImeis.length} шт.)`+(batch.errors.length?' · '+batch.errors[0]:''));
     return;
   }
-  App.toast(`Добавлено позиций: ${added}`+(batch.errors.length?' · '+batch.errors[0]:'')+(unknownOther.length?` · не найдены в базе: ${unknownOther.slice(0,3).join(", ")}`:""));
+  App.toast(`Добавлено позиций: ${added}`+(batch.errors.length?' · '+batch.errors[0]:''));
 };
 
 /* ---------- ДОБАВЛЕНИЕ ПОЗИЦИЙ И ЭКЗЕМПЛЯРОВ ---------- */
@@ -1647,17 +1669,7 @@ function handleCode(raw){
     if(!phones.length)return App.toast('Нет открытых строк для IMEI. Проверьте уже принятые устройства');
     return ACT.rcvBulkModal(v);
   }
-  if(parts.length>1&&(!matches.length||parts.every(code=>App.findByCode(code,receiveCandidate)))){
-    let added=0;const batch=receiptBatch();
-    for(const code of parts){
-      const u=batch.stock.get(codeKey(code));
-      if(u===null){batch.errors.push(ambiguousCode(code));continue}
-      if(u){const p=P(u.productId);if(p&&addUnit(p,code,{},null,batch))added++;continue}
-      const p=S.products.find(x=>!x.archived&&[x.barcode,x.sku].some(c=>c&&String(c).toLowerCase()===code.toLowerCase()));
-      if(p&&receiveCandidate(p)){const i=ensureLine(p);if(!p.trackSerial)R.lines[i].qty=num(R.lines[i].qty)+1;added++}
-    }
-    if(added||SOLD.length||batch.errors.length){save();App.render();soldAsk();App.toast(`Добавлено кодов: ${added} из ${parts.length}`+(batch.errors.length?' · '+batch.errors[0]:''));return}
-  }
+  if(parts.length>1&&(!matches.length||parts.every(code=>App.findByCode(code,receiveCandidate))))return ACT.rcvBulkModal(v);
   const u=receiptIndex().get(codeKey(v));
   if(u===null)return App.toast(ambiguousCode(v));
   if(u){const p=P(u.productId);if(p&&addUnit(p,v)){App.render();setTimeout(()=>focus("#rcvQ"),0)}soldAsk();return}
@@ -1725,7 +1737,7 @@ function bind(){
   q.addEventListener("input",()=>{delete box.dataset.missing;query=q.value;drawPick(false)});
   q.addEventListener('paste',e=>{
     const raw=e.clipboardData?.getData('text')||'';
-    if(!serviceReceipt()&&phoneTable(raw)){
+    if((!serviceReceipt()&&phoneTable(raw))||(/[\r\n;,]/.test(raw)&&splitCodes(raw).length>1)){
       e.preventDefault();ACT.rcvBulkModal(raw);
     }
   });
@@ -2096,14 +2108,22 @@ ACT.rcvDraftOpen=(id,el)=>{
   save();App.render();App.toast("Открыт черновик "+d.num);
 };
 
+App.receiptDraftsRemoved=ids=>{
+  selectOperator();
+  drLoad=0;
+  App.ui.rcvDrafts=(App.ui.rcvDrafts||[]).filter(d=>!ids.includes(d.id));
+  if(R.draftId&&ids.includes(R.draftId)){
+    R.draftId="";R.draftNum="";delete R.requestId;
+    save();
+  }
+};
 ACT.rcvDraftDel=async(id,el)=>{
   if(el.disabled)return;
   if(!App.confirm2(el,"Удалить черновик? Нажмите ещё раз"))return;
   el.disabled=true;
   try{
     await App.api.remove("stock_docs",id);
-    if(R.draftId===id){R.draftId="";R.draftNum="";delete R.requestId}
-    save();loadDrafts(true);App.toast("Черновик удалён");
+    App.receiptDraftsRemoved([id]);loadDrafts(true);App.toast("Черновик удалён");
   }catch(e){el.disabled=false;App.toast(e.message)}
 };
 

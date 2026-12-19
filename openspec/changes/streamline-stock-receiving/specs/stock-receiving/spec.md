@@ -10,3 +10,9 @@ Warehouse search SHALL reflect visible product rows and the primary receipt acti
 #### Scenario: Draft-only receipt
 - **WHEN** an employee can receive but has an explicit posting restriction
 - **THEN** the full form allows a draft and neither quick nor full receipt offers posting
+#### Scenario: Draft deletion
+- **WHEN** a warehouse operator confirms filtered draft removal
+- **THEN** only displayed drafts are eligible and a changed status stops the entire operation
+#### Scenario: Mixed barcode list
+- **WHEN** a pasted list includes unknown non-IMEI codes or conflicting catalog matches
+- **THEN** preserve the list for correction before adding products

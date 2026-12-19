@@ -87,6 +87,44 @@ def management(browser,width):
     print(width,'management OK',flush=True)
 
 
+def batch_and_drafts(browser,width):
+    errors=[]
+    p=setup(browser,width,'owner',errors,'/?ws=crm#receive')
+    p.wait_for_selector('#rcvQ')
+    p.evaluate("""()=>{
+      const data=new DataTransfer();data.setData('text/plain','100101\\nUNKNOWN-222');
+      document.querySelector('#rcvQ').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+    }""")
+    assert p.is_visible('#rcvBulkTxt')
+    p.click('[data-act=rcvBulkRun]')
+    assert 'UNKNOWN-222' in p.inner_text('#rcvBulkError')
+    assert p.evaluate('!App.rcvState().lines.length')
+    p.fill('#rcvBulkTxt','100101\n100101')
+    p.click('[data-act=rcvBulkRun]')
+    assert p.evaluate('App.rcvState().lines[0].qty===2')
+    p.evaluate("""()=>{
+      App.rcvState().draftId='one';
+      App.S.docs=['one','two','three','four'].map((id,i)=>({id,type:'in',num:i===1?'Other':'QA-'+id,
+        status:i===3?'posted':'draft',whTo:i===2?'svc':'wh',createdAt:'2026-01-01',lines:[]}));
+      window.removed=[];App.api.rpc=async(name,args)=>{if(name==='delete_draft_docs')removed.push(args.p_doc_ids);return 1};
+      App.reload=async()=>true;
+      App.selectWarehouse('wh','docs');location.hash='docs';
+    }""")
+    p.select_option('#docStatus','draft')
+    p.fill('#docQ','QA-')
+    p.wait_for_function("document.querySelectorAll('tr[data-act=openDoc]').length===1")
+    button=p.locator('[data-act=deleteDraftDocs]')
+    button.click()
+    assert p.evaluate('!removed.length')
+    button.click()
+    p.wait_for_function('removed.length===1')
+    assert p.evaluate('removed')==[['one']]
+    assert p.evaluate('!App.rcvState().draftId && App.rcvState().lines[0].qty===2')
+    assert not errors,errors
+    p.close()
+    print(width,'batch and draft selection OK',flush=True)
+
+
 def receiving_route(browser,width):
     errors=[]
     p=setup(browser,width,'owner',errors,'/?ws=crm#docs')
@@ -357,6 +395,7 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
         for width in [390,1440,320]:
+            batch_and_drafts(b,width)
             receiving_route(b,width)
             management(b,width)
             stock_screens(b,width)
