@@ -24,4 +24,9 @@
 ## v214
 - [x] 214.1 Test stock lifecycle, limits, price edits and customer deletion.
 - [x] 214.2 Implement protections and verify PostgreSQL and browser behavior.
-- [ ] 214.3 Verify release gates, backup and public assets.
+- [x] 214.3 Verify release gates, backup and public assets.
+
+## v215
+- [x] Reproduce stale profit on full and partial refunds.
+- [x] Share receipt profit across detail and list, preserve period boundaries.
+- [ ] Verify checks and release with backup.

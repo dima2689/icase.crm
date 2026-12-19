@@ -706,6 +706,16 @@ def refund_checkout(page):
     page.evaluate("""() => {
       App.me.role="owner";
       const sale=App.S.sales[0];
+      sale.createdAt=new Date().toISOString();
+      sale.status="returned";
+      App.S.returns=[{id:"r",num:"R1",saleId:"audit",createdAt:sale.createdAt,amount:200.50,
+        items:[{line:1,qty:2,name:"Кабель",cost:0}]}];
+      App.ACT.openSale("audit");
+    }""")
+    expect(page.locator(".sumlines").get_by_text("Прибыль после возвратов",exact=True).locator("xpath=following-sibling::span[1]")).to_have_text("0 ₽")
+    page.evaluate("""() => {
+      const sale=App.S.sales[0];
+      sale.status="partial";
       sale.subtotal=3; sale.total=2;
       Object.assign(sale.items[0],{qty:3,price:1});
       App.S.returns=[{saleId:'audit',amount:0.67,items:[{line:1,qty:1}]}];

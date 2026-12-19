@@ -21,3 +21,6 @@ Audit contact changes and pending custom order lines in retail forms.
 
 ## v214
 Verify receipt, writeoff, price and card edits. Allow management to delete only clients with no history.
+
+## v215
+Correct stale receipt profit after returns without altering transactions.

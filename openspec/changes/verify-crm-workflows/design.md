@@ -23,3 +23,6 @@ Invalidate previews synchronously and check file revision before rendering async
 
 ## v214
 Use a server deletion guard for all foreign keys, including cascading links. Preserve existing price and cost when input is incomplete. Check free stock at posting and keep drafts editable.
+
+## v215
+Group returns by sale ID. Subtract refunded amounts and restore returned line costs in kopeks. Keep date-scoped reports independent.

@@ -27,7 +27,7 @@ jobs:
       - name: Проверка остановки обновления без резервной копии
         run: bash tests/required-backup.sh
       - name: Загрузка кассы и восстановление подписки
-        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs
+        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs tests/sale-profit.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh tests/pilot/check.sh tests/pilot/auth.sh
       - uses: denoland/setup-deno@v2

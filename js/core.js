@@ -342,7 +342,12 @@ App.shiftTotals = function(sh){
 /* ---------- деньги ---------- */
 App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0)/100;
 App.saleRevenue = s=>(App.kopeks(s.total)+App.kopeks(s.tradeIn?.amount))/100;
-App.saleProfit = s=>App.moneyDiff(App.saleRevenue(s),App.saleCost(s));
+// Чек учитывает все свои возвраты. В periodStats даты операций учитываются отдельно.
+App.saleProfit = s=>{
+  const original=App.kopeks(App.saleRevenue(s))-App.kopeks(App.saleCost(s));
+  return App.grpOf(S.returns,"saleId",s.id).reduce((profit,r)=>
+    profit-App.kopeks(r.amount)+App.kopeks(App.saleCost(r)),original)/100;
+};
 App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).reduce((a,r)=>a+(r.items||[]).filter(i=>i.line===line).reduce((b,i)=>b+num(i.qty),0),0);
 App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.cost)*num(p.qty),0)/100;
 App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.price)*num(p.qty),0)/100;

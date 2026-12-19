@@ -87,3 +87,9 @@ The server SHALL retain customers linked to history and allow management to dele
 #### Scenario: Insufficient stock
 - **WHEN** a user posts an excessive writeoff
 - **THEN** stock and movements stay unchanged
+
+### Requirement: Receipt profit
+The sale detail and sales list SHALL show the same profit after all linked returns.
+#### Scenario: Refund in a later period
+- **WHEN** a paid sale is fully refunded later
+- **THEN** receipt profit is zero and the original period retains its original profit
