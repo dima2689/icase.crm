@@ -6621,3 +6621,9 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
  .web-entry small,.shop-qty small{font-size:12px}
  .shop-qty{font-size:13px}
 }
+.web-shop .web-actions{margin:8px 0 14px;gap:8px}
+.web-actions small{color:#506078;font-size:14px;line-height:1.45;margin-right:auto}
+@media(max-width:680px){
+  .web-actions small{flex:1 0 100%}
+  .web-shop .web-actions .btn{flex:1 1 0;white-space:normal;height:auto;min-height:44px;text-align:center;padding:6px}
+}

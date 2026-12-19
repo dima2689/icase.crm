@@ -71,7 +71,7 @@ async function post<T>(path: string, payload: unknown): Promise<T> {
     body: JSON.stringify(payload),
   });
   const data = await r.json();
-  if (!r.ok || data?.ok === false) throw new Error(data?.error || `iCase CRM ${r.status}`);
+  if (!r.ok || data?.ok === false) throw Object.assign(new Error(data?.error || `iCase CRM ${r.status}`), { status: r.status });
   return data as T;
 }
 
@@ -114,6 +114,10 @@ export type OrderInput = {
   promo_code?: string;
   trade_in?: TradeInAttachment;
 };
+
+export type CheckoutLine = { sku?: string; product_id?: string; unit_id?: string; qty: number; price?: number };
+export const checkout = (order: Omit<OrderInput, "items"> & {cart: CheckoutLine[]}) =>
+  post<{ ok: true; num: string; status: string; total: number }>("order", order);
 
 export const createOrder = (order: OrderInput) =>
   post<{ ok: true; crm_order: string; num: string; status: string; paid: boolean }>("order", order);

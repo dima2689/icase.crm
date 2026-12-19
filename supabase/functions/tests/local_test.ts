@@ -12,7 +12,7 @@ async function sql(q: string) {
 const lit = (v: unknown, t: string) => v === null || v === undefined ? `null::${t}` :
   t.endsWith("[]") ? `'{${(v as unknown[]).join(",")}}'::${t}` : `'${(typeof v === "string" ? v : JSON.stringify(v)).replace(/'/g, "''")}'::${t}`;
 const SIG: Record<string, Record<string, string>> = {
-  site_config: {}, site_jobs_take: { p_limit: "int" }, site_jobs_finish: { p_done: "bigint[]", p_failed: "jsonb" },
+  site_config: {}, site_jobs_ack: { p_delivery: "uuid", p_done: "bigint[]", p_failed: "jsonb" }, site_jobs_take: { p_limit: "int" }, site_jobs_finish: { p_done: "bigint[]", p_failed: "jsonb" },
   site_feed: { p_ids: "uuid[]" }, site_set_woo: { p_kind: "text", p_id: "uuid", p_woo: "bigint" }, site_sync_log: { p_error: "text" },
   site_order_upsert: { p: "jsonb" }, site_check_cron: { p_token: "text" }, site_order_public: { p_num: "text", p_phone4: "text" },
 };

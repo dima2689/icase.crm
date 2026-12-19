@@ -42,6 +42,12 @@ def check(browser,width):
     p.click('#modal [data-act=close]')
     p.select_option('#webFilter','selected')
     assert p.locator('.web-entry').count()==0
+    p.click('.web-shop [href="#orders"]')
+    p.wait_for_function("App.ui.view==='orders'")
+    p.evaluate("location.hash='showcase'")
+    p.click('.web-shop [data-id=site]')
+    p.wait_for_selector('#ssOrders',state='attached',timeout=4000)
+    assert p.locator('.sswh').count()==0
     p.evaluate("location.hash='receive'")
     p.click('[data-act=receiptPurpose][data-id=svc]')
     assert p.locator('#rcvQ').get_attribute('placeholder').startswith('Деталь')

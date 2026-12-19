@@ -81,4 +81,26 @@ const wooSr: any = await syncRun(wooRpc, () => fakeWoo, () => {}, async () => ne
 ok(wooSr.failed === 0 && wooSr.updated === 1 && relinkedTo === 1205, "самовосстановление устаревшего woo_id по SKU");
 
 ok(!("cost" in normalizeInquiry({ phone: "+79001234567", payload: { cost: 100 } }, "trade_in").payload), "защита от cost");
+const invoked: string[] = [];
+const disabledRpc = async (fn: string) => {
+  invoked.push(fn);
+  if (fn === "site_config") return {sync:false,orders:false,inquiries:true,cms_url:"https://cms.invalid",api_key:T1};
+};
+await syncRun(disabledRpc,()=>null,()=>{},async()=>Response.json([{id:"a",kind:"order",phone:"9900000031",items:[{sku:"x",qty:1}]}]));
+ok(invoked.join(",")==="site_config", "выключенный обмен не захватывает очередь, заказ не превращается в заявку");
+let acknowledged=false;
+const missingId = async(fn:string) => fn==="site_config" ? {sync:false,orders:true,cms_url:"https://cms.invalid",api_key:T1} : null;
+await syncRun(missingId,()=>null,()=>{},async url=>{
+  if(String(url).endsWith("/ack"))acknowledged=true;
+  return Response.json([{id:"no-id",kind:"order",phone:"9900000031",items:[{sku:"x",qty:1}]}]);
+});
+ok(!acknowledged,"CMS не получает подтверждение без номера CRM");
+let finish:any;
+const noHook=async(fn:string,args?:any)=>{
+  if(fn==="site_config")return {sync:true,mode:"custom"};
+  if(fn==="site_jobs_take")return [{id:1,delivery:"batch",action:"sync_product",payload:{product_id:"x"}}];
+  if(fn==="site_jobs_ack")finish=args;
+};
+await syncRun(noHook,()=>null);
+ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
 if (fails) Deno.exit(1);

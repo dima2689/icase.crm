@@ -158,4 +158,58 @@ begin
   raise exception 'Seller changed publication';
 exception when insufficient_privilege then null;
 end$$;
+reset role;
+set local request.jwt.claim.sub='';
+update settings set site_sync=true,site_orders=true where id=1;
+do $$
+declare pid uuid; batch jsonb; next_batch jsonb; request jsonb; cart jsonb; res jsonb; again jsonb;
+begin
+  assert not has_function_privilege('authenticated','public.site_checkout(jsonb,jsonb)','execute');
+  select id into strict pid from products where name='Shop QA';
+  batch:=site_jobs_take(100);
+  assert jsonb_array_length(batch)>0 and site_jobs_take(100)='[]'::jsonb;
+  update products set price=501.25 where id=pid;
+  perform site_jobs_ack((batch->0->>'delivery')::uuid,array(select (j->>'id')::bigint from jsonb_array_elements(batch) j),'[]');
+  batch:=site_jobs_take(100);
+  assert batch->0->'payload'->>'product_id'=pid::text;
+  update integration_jobs set leased_until=now()-interval '1 second' where status='pending';
+  next_batch:=site_jobs_take(100);
+  assert batch->0->>'delivery'<>next_batch->0->>'delivery';
+  perform site_jobs_ack((batch->0->>'delivery')::uuid,array[(batch->0->>'id')::bigint],'[]');
+  assert (select status='pending' from integration_jobs where id=(batch->0->>'id')::bigint);
+  perform site_jobs_ack((next_batch->0->>'delivery')::uuid,array[(batch->0->>'id')::bigint],'[]');
+  request:='{"ext_id":"shop-197","source":"site","billing":{"phone":"9900000031"}}';
+  cart:=jsonb_build_array(jsonb_build_object('product_id',pid,'qty',1,'price',501.25));
+  begin
+    perform site_checkout(request,cart||cart||cart);
+    raise exception 'partial checkout';
+  exception when raise_exception then assert sqlerrm like 'Товар недоступен%'; end;
+  assert (site_feed(array[pid])->0->>'qty')::int=2;
+  res:=site_checkout(request,cart);
+  again:=site_checkout(request,cart);
+  assert res=again and (res->>'total')::numeric=501.25;
+  assert (site_feed(array[pid])->0->>'qty')::int=1;
+  assert exists(select from integration_jobs where status='pending' and payload->>'product_id'=pid::text);
+  perform site_order_cancel_ext('site','shop-197','QA');
+  assert (site_feed(array[pid])->0->>'qty')::int=2;
+  assert site_checkout(request,cart)->>'status'='cancelled';
+end $$;
+do $$
+declare pid uuid; uid uuid; wh uuid; cat uuid; request jsonb; cart jsonb; res jsonb;
+begin
+  select cash_wh into strict wh from points where single_shop;
+  insert into categories(name,is_used,is_device) values('Used QA',true,true) returning id into cat;
+  insert into products(name,category_id,track_serial,price,on_site) values('Device QA',cat,true,100,true) returning id into pid;
+  insert into stock_movements(product_id,warehouse_id,type,qty,ref) values(pid,wh,'in',1,'QA');
+  insert into units(product_id,warehouse_id,serial_no,status,on_site,price)
+    values(pid,wh,'QA197TEST','in_stock',true,105.55) returning id into uid;
+  request:='{"ext_id":"unit-197","source":"site","billing":{"phone":"9900000031"}}';
+  cart:=jsonb_build_array(jsonb_build_object('product_id',uid,'qty',1,'price',105.55));
+  res:=site_checkout(request,cart);
+  assert (res->>'total')::numeric=105.55;
+  assert (select status='reserved' and warehouse_id=(select site_reserve_wh from settings where id=1) from units where id=uid);
+  assert site_checkout(request,cart)=res;
+  perform site_order_cancel_ext('site','unit-197','QA');
+  assert (select status='in_stock' and warehouse_id=wh from units where id=uid);
+end $$;
 rollback;

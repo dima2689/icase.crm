@@ -593,8 +593,8 @@ App.siteTab=()=>{
       <div class="fld full">${App.chk("ssOrders","Принимать заказы с сайта (резерв товара и раздел «Заказы»)",s.siteOrders)}</div>
       <div class="fld full">${App.chk("ssInquiries","Принимать заявки Trade-In, ремонт, предзаказы и обратные звонки",s.siteInquiries!==false)}</div>
       ${custom?"":App.fld("ssNew","Новые товары появляются на сайте",App.sel("ssNew",[["draft","Черновиком (проверю сам)"],["publish","Сразу опубликованными"]],s.siteNewStatus))}
-      <div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>{const swh=Array.isArray(s.siteWarehouses)?s.siteWarehouses:[];return `<label class="chip ${swh.includes(w.id)?"on":""}"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${swh.includes(w.id)?"checked":""} style="display:none">${esc(w.name)}</label>`}).join("")}</div>
-        <small class="muted">На сайте наличие = сумма по отмеченным складам. Заказ с сайта резервирует товар с этих складов на склад «Резерв · сайт».</small></div>
+      ${App.singleShop()?'<div class="fld full"><b>Остатки магазина</b><small>На сайт передаётся свободное количество без запчастей и резервов. Заказ резервирует товар сразу.</small></div>':`<div class="fld full"><label>Склады, остатки которых видны на сайте</label><div class="chips">${whs.map(w=>{const swh=Array.isArray(s.siteWarehouses)?s.siteWarehouses:[];return `<label class="chip ${swh.includes(w.id)?"on":""}"><input type="checkbox" class="sswh" value="${esc(w.id)}" ${swh.includes(w.id)?"checked":""} style="display:none">${esc(w.name)}</label>`}).join("")}</div>
+        <small class="muted">На сайте наличие = сумма по отмеченным складам. Заказ с сайта резервирует товар с этих складов на склад «Резерв · сайт».</small></div>`}
     </div>
     <div class="acts">${ed?'<button class="btn pri" data-act="siteSave">Сохранить</button>':""}</div></section>
 
@@ -654,8 +654,8 @@ App.siteTab=()=>{
 };
 
 ACT.siteSave=(_,btn)=>run(btn,async()=>{
-  const wh=[...document.querySelectorAll(".sswh:checked")].map(x=>x.value);
-  if(App.checked("ssSync")&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
+  const wh=App.singleShop()?[App.cashWh()].filter(Boolean):[...document.querySelectorAll(".sswh:checked")].map(x=>x.value);
+  if((App.checked("ssSync")||App.checked("ssOrders"))&&!wh.length)return App.toast("Отметьте хотя бы один склад для сайта");
   await App.api.update("settings",1,{
     site_mode:App.val("ssMode"),
     site_sync:App.checked("ssSync"),

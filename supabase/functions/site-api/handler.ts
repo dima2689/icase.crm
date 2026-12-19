@@ -308,7 +308,26 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }
     if (!order || (!order.id && !order.number && !order.ext_id)) return json({ error: "В заказе нет id или number" }, 400);
     if (route === "order") {
+      const cart = order.cart;
       order = normalizeOrder(order);
+      if (cart !== undefined) {
+        if (!Array.isArray(cart) || !cart.length || cart.length > 100 ||
+            cart.some(i => !i || !(i.sku || i.product_id || i.unit_id) ||
+              !Number.isSafeInteger(i.qty) || i.qty < 1 ||
+              [i.product_id, i.unit_id].some(id => id != null && !UUID_RE.test(id)) ||
+              (i.price != null && (!Number.isFinite(i.price) || i.price <= 0))) ||
+            String(order.billing?.phone || "").replace(/\D/g, "").length < 10) {
+          return json({ error: "Проверьте корзину и телефон" }, 400);
+        }
+        try {
+          return json(await rpc("site_checkout", { p: order, p_cart: cart }));
+        } catch (e) {
+          const message = String((e as Error).message);
+          if (/Цена изменилась|Товар недоступен|Номер заказа уже использован|Корзина недоступна/.test(message))
+            return json({ error: message.split(": ").pop() }, 409);
+          throw e;
+        }
+      }
       if (!order.line_items.length) return json({ error: "В заказе нет товаров (items)" }, 400);
       if (String(order.billing.phone).replace(/\D/g, "").length < 10) return json({ error: "Нужен телефон покупателя (customer.phone)" }, 400);
     } else {

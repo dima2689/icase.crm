@@ -34,3 +34,12 @@ The receipt SHALL select the authorized zone from the chosen purpose.
 #### Scenario: Populated receipt
 - **WHEN** the operator has already added lines
 - **THEN** the destination cannot be switched silently
+
+### Requirement: Automatic storefront exchange
+The system SHALL synchronize published products, prices and available quantities automatically and preserve orders on retry.
+#### Scenario: Lost response
+- **WHEN** a site retries a committed checkout with the same external key
+- **THEN** it receives the existing order and no second reservation
+#### Scenario: Delivery failure
+- **WHEN** the receiver fails or the worker stops
+- **THEN** eligible updates remain recoverable without a manual refresh

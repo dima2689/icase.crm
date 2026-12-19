@@ -179,7 +179,7 @@ export async function cmsRequest(
 
   let last: Response | null = null;
   for (const att of attempts) {
-    last = await fetcher(att.url, { method, headers: att.headers, body: bodyStr });
+    last = await fetcher(att.url, { method, headers: att.headers, body: bodyStr, redirect: "error", signal: AbortSignal.timeout(10000) });
     if (last.status !== 401 && last.status !== 403) return last;
   }
   return last!;
@@ -190,7 +190,7 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
   if (!cmsRoot || (!cfg.orders && cfg.inquiries === false)) return { pulled: 0, orders: 0, inquiries: 0 };
   let r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/crm/pending", "POST", {}, cfg, fetcher);
   if (r.status === 405) r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/crm/pending", "GET", undefined, cfg, fetcher);
-  if (!r.ok) throw new Error(`CMS pending ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`CMS pending ${r.status}`);
   const raw = await r.json();
   const list: any[] = Array.isArray(raw)
     ? raw
@@ -222,10 +222,15 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
     const phoneDigits = String(customer.phone || "").replace(/\D/g, "");
     if (phoneDigits.length < 10) continue;
 
-    if ((rawKind === "order" || rawKind === "cart" || (items.length > 0 && !["trade_in", "calc", "quote", "service", "repair", "preorder"].includes(rawKind))) && cfg.orders) {
+    const isOrder = (rawKind === "order" || rawKind === "cart" || (items.length > 0 && !["trade_in", "calc", "quote", "service", "repair", "preorder"].includes(rawKind)));
+    if (isOrder && (!cfg.orders || !items.length || items.some((it: any) => {
+      const n = Number(it?.qty ?? it?.quantity ?? 1);
+      return !it || !Number.isSafeInteger(n) || n < 1;
+    }))) continue;
+    if (isOrder) {
       const [first, ...rest] = String(customer.name || "").trim().split(/\s+/);
       const lineItems = items.map((it: any, idx: number) => {
-        const qty = Math.max(1, Math.floor(Number(it.qty ?? it.quantity ?? 1) || 1));
+        const qty = Number(it.qty ?? it.quantity ?? 1);
         const price = Number(it.price || 0);
         return {
           id: idx + 1,
@@ -258,6 +263,7 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
           line_items: lineItems,
         },
       });
+      if (!crmOrderId) continue;
       acked.push({ id: item.id ?? extId, crm_id: crmOrderId, num: "С-" + String(item.number || extId), kind: "order" });
       ordersCount++;
     } else if (cfg.inquiries !== false) {
@@ -285,6 +291,7 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
           payload: typeof item.payload === "object" && item.payload ? item.payload : item,
         },
       });
+      if (!res?.id) continue;
       acked.push({ id: item.id ?? extId, crm_id: res?.id || null, num: res?.num || null, kind: mappedKind });
       inquiriesCount++;
     }
@@ -300,7 +307,7 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
       cfg,
       fetcher,
     );
-    if (!ackRes.ok) throw new Error(`CMS ack ${ackRes.status}: ${(await ackRes.text()).slice(0, 200)}`);
+    if (!ackRes.ok) throw new Error(`CMS ack ${ackRes.status}`);
   }
 
   return { pulled: acked.length, orders: ordersCount, inquiries: inquiriesCount };
@@ -309,23 +316,37 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
 export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const cfg = await rpc("site_config");
   let cmsPull = { pulled: 0, orders: 0, inquiries: 0 };
+  let cmsError = "";
   const explicitCms = Boolean(String(cfg?.cms_url || "").trim());
   if (explicitCms || ((cfg.mode || "custom") === "woocommerce" && String(cfg?.url || "").trim())) {
     try {
       cmsPull = await pullCmsPending(rpc, cfg, fetcher);
     } catch (e) {
-      const err = String((e as Error).message || e);
-      if (explicitCms && !/^CMS pending (?:401|403|404)\b/.test(err)) {
-        await rpc("site_sync_log", { p_error: err });
+      if (explicitCms) {
+        const status = /^CMS (pending|ack) (\d{3})/.exec(String((e as Error).message));
+        cmsError = status ? status[0] : "Не удалось получить или подтвердить заказы CMS";
+        await rpc("site_sync_log", { p_error: cmsError });
+        log(JSON.stringify({ cms_error: cmsError }));
       }
-      log(JSON.stringify({ cms_error: err }));
     }
   }
+  const inbound = cmsError ? { error: cmsError, cms: cmsPull } : cmsPull.pulled ? { cms: cmsPull } : {};
+  // Inbound CMS may run independently of outbound catalog delivery.
+  if (!cfg.sync) return { jobs: 0, ...inbound, skipped: true };
   const jobs: any[] = await rpc("site_jobs_take", { p_limit: 100 });
-  if (!jobs.length) return cmsPull.pulled ? { jobs: 0, cms: cmsPull } : { jobs: 0 };
+  if (!jobs.length) return { jobs: 0, ...inbound };
+  const delivery = jobs[0].delivery;
+  if (delivery || cmsError) {
+    const call = rpc;
+    rpc = (fn, args) => {
+      if (delivery && fn === "site_jobs_finish") return call("site_jobs_ack", { ...args, p_delivery: delivery });
+      if (cmsError && fn === "site_sync_log" && !args?.p_error) return call(fn, { p_error: cmsError });
+      return call(fn, args);
+    };
+  }
   if ((cfg.mode || "custom") === "custom") {
     const res = await notifySite(rpc, cfg, jobs, log, fetcher);
-    return cmsPull.pulled ? { ...res, cms: cmsPull } : res;
+    return { ...inbound, ...res };
   }
   const woo = cfg.sync ? makeWoo(cfg) : null;
   if (!woo) {
@@ -412,7 +433,7 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
   await rpc("site_jobs_finish", { p_done: done, p_failed: failed });
   await rpc("site_sync_log", { p_error: failed.length ? failed.slice(0, 3).map((f) => f.error).join(" | ") : null });
   log(JSON.stringify({ ...stat, failed: failed.length }));
-  return { jobs: jobs.length, ...stat, failed: failed.length, ...(cmsPull.pulled ? { cms: cmsPull } : {}) };
+  return { jobs: jobs.length, ...stat, failed: failed.length, ...inbound };
 }
 
 export async function sign(secret: string, body: string) {
@@ -423,9 +444,9 @@ export async function sign(secret: string, body: string) {
 }
 export async function postHook(cfg: any, payload: unknown, fetcher: typeof fetch = fetch) {
   const body = JSON.stringify(payload);
-  const r = await fetcher(cfg.hook_url, { method: "POST", body, headers: { "Content-Type": "application/json",
+  const r = await fetcher(cfg.hook_url, { method: "POST", signal: AbortSignal.timeout(15000), redirect: "error", body, headers: { "Content-Type": "application/json",
     "X-Icase-Event": String((payload as any).event || ""), "X-Icase-Signature": await sign(cfg.hook_secret || "", body) } });
-  if (!r.ok) throw new Error(`Сайт ответил ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`Сайт ответил ${r.status}`);
   return true;
 }
 export async function notifySite(rpc: Rpc, cfg: any, jobs: any[], log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
@@ -457,12 +478,8 @@ export async function notifySite(rpc: Rpc, cfg: any, jobs: any[], log: (m: strin
     waitlist_id: j.payload.waitlist_id ?? null,
   }));
   const all = jobs.map((j) => j.id);
-  if (!cfg.hook_url) {
-    await rpc("site_jobs_finish", { p_done: all, p_failed: [] });
-    await rpc("site_sync_log", { p_error: null });
-    return { jobs: jobs.length, notified: false };
-  }
   try {
+    if (!cfg.hook_url || !cfg.hook_secret) throw Error("Укажите адрес и секрет уведомлений сайта");
     const feed: any[] = ids.length ? await rpc("site_feed", { p_ids: ids }) : [];
     const products = feed.map((i) => shape(i, f));
     await postHook(cfg, {

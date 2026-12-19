@@ -1698,10 +1698,15 @@ VIEWS.showcase={
   ownSearch:true,deps:["products","units","preorders","settings","warehouses","points"],
   render(){
     if(!showcaseAllowed())return '<p>Нет доступа к витрине</p>';
-    const sync=App.settings().siteSync;
+    const st=App.settings(),sync=st.siteSync;
+    const warning=sync&&(st.siteMode!=="woocommerce"&&!st.siteHookUrl?"Укажите адрес уведомлений":st.siteLastError?"Ошибка обмена":"");
     return `<section class="card web-shop" data-nodirty>
-      <div class="row-f wrap"><h2>Товары для сайта</h2><span class="pill ${sync?"ok":"warn"}">${sync?"Синхронизация включена":"Автообмен выключен"}</span></div>
-      <p>Откройте товар, чтобы добавить его на витрину или снять с неё. Выбор в CRM не подтверждает обновление страницы сайта.</p>
+      <div class="row-f wrap"><h2>Товары для сайта</h2><span class="pill ${sync&&!warning?"ok":"warn"}">${warning||(sync?"Автообмен включён":"Автообмен выключен")}</span></div>
+      <div class="row-f wrap web-actions">
+        <small>Приём заказов ${st.siteOrders?"включён":"выключен"}${st.siteLastSync?" · Последняя попытка "+esc(App.dtt(st.siteLastSync)):""}</small>
+        ${App.navAllowed("orders","crm")?'<a class="btn sm" href="#orders">Заказы с сайта</a>':""}
+        ${App.can("settings")?'<button class="btn sm" data-act="settingsTab" data-id="site">Настроить обмен</button>':""}
+      </div>
       <div class="web-filter"><input type="search" id="webSearch" aria-label="Поиск по витрине" placeholder="Товар, артикул или код" value="${esc(storefront.query)}">
       ${App.sel("webFilter",[["all","Все товары"],["selected","Выбранные"],["hidden","Скрытые"]],storefront.filter,'aria-label="Отбор для сайта"')}</div>
       <div id="webList">${webRows()}</div></section>`;

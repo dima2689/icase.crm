@@ -107,6 +107,8 @@ jobs:
           python3 -c 'import json,os;p="/etc/docker/daemon.json";d=json.load(open(p)) if os.path.exists(p) else {};m=d.get("registry-mirrors",[]);d["registry-mirrors"]=["https://mirror.gcr.io"]+[x for x in m if x!="https://mirror.gcr.io"];open("/tmp/daemon.json","w").write(json.dumps(d))'
           sudo mv /tmp/daemon.json /etc/docker/daemon.json
           sudo systemctl reload docker || sudo systemctl restart docker
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - name: Проверить сценарии пилота в Chromium и PostgreSQL
         run: |
           python3 -m venv "$RUNNER_TEMP/cashier-qa"
