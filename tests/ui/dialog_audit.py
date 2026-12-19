@@ -42,7 +42,8 @@ PREP = """ws=>{
     S.repairs[0].approveToken='sample';
     S.waitlist=[{id:'wait',customerId:'client',productId:'product',status:'open'}];
     S.siteinquiries=[{id:'inq',num:'З1',kind:'tradein',title:'Обмен',status:'new',name:'Иван',phone:'9000000000'}];
-    S.sprices=[{id:'offer',productId:'product',supplierId:'supplier',name:'Чехол',price:250}];
+    S.sprices=[{id:'offer',productId:'product',supplierId:'supplier',name:'Чехол',price:250,
+      stock:'есть',publishedAt:new Date(Date.now()-1000).toISOString(),validUntil:new Date(Date.now()+3600000).toISOString()}];
     S.finops=[{id:'operation',num:'Ф1',kind:'in',cashOpIds:[],accountId:'account',date:new Date().toISOString().slice(0,10),amount:100}];
     S.debts=[{id:'debt',num:'Д1',direction:'in',amount:100,paid:0}];
     S.porders=[{id:'purchase',num:'З1',supplierId:'supplier',status:'sent',lines:[{productId:'product',qty:1,received:0,cost:500}]}];
