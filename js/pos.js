@@ -387,7 +387,7 @@ async function tabStorage(key,snapshot){
     const result=snapshot?store.put(snapshot,key):store.get(key);
     if(!snapshot)store.delete(key);
     if(snapshot){
-      const cursor=store.openCursor(IDBKeyRange.bound(tabPrefix,tabPrefix+"~"));
+      const cursor=store.openCursor(window.IDBKeyRange.bound(tabPrefix,tabPrefix+"~"));
       cursor.onsuccess=()=>{
         const row=cursor.result;
         if(!row)return;

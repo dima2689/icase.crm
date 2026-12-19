@@ -69,7 +69,7 @@ App.pickWs=function(preferred,{switching=false}={}){
   // Keep refreshing collections already visible to this employee until the next sign-in.
   if(!switching){initialWorkspace=w;routes.length=0;screens.clear();defaults=null}
   skipped=switching?skipped.filter(c=>App.WS[w].skip.includes(c)):App.WS[w].skip;
-  if(!App.restoredPos){
+  if(!App.restoredPos&&navigator.onLine!==false){
     try{localStorage.setItem(wsKey(),w)}catch(e){}
     // Pin the workspace in this tab even if another tab changes the preference.
     if(location.protocol!=="file:"&&params().get("ws")!==w){
