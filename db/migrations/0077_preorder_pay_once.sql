@@ -15,6 +15,9 @@ begin
   if has_role('owner','manager','seller') is not true then
     raise exception 'Нет права принимать доплату' using errcode='42501';
   end if;
+  if exists(select from staff where id=auth.uid() and role<>'owner' and 'sale'=any(denied_access)) then
+    raise exception 'Операция запрещена индивидуальными правами сотрудника. Обратитесь к владельцу.' using errcode='42501';
+  end if;
   if p_request is null or p_method is null or p_method not in ('cash','card','sbp','transfer')
      or coalesce(p_amount,0)<=0 or p_amount<>round(p_amount,2) or p_amount>=10000000000 then
     raise exception 'Проверьте код операции, сумму и способ оплаты' using errcode='23514';

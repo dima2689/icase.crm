@@ -300,9 +300,14 @@ ACT.pzPayGo=(id,btn)=>run(btn,async()=>{
     if(!await App.reload(RL))throw Error("Не удалось обновить историю");
     clear();
   }catch(e){
-    if(!confirmed&&e.topUpRejected){
+    if(!confirmed&&(e.topUpRejected||e.denied)){
       clear();
-      if(btn.isConnected){ACT.pzPay(id);$("#ppStatus").textContent=e.message}
+      if(btn.isConnected){
+        $("#ppAmt").disabled=$("#ppM").disabled=false;
+        btn.dataset.request="";
+        btn.textContent="Принять доплату";
+        status.textContent=e.message;
+      }
       return;
     }
     status.textContent=(confirmed?"Доплата проведена. Обновите историю.":"Ответ не подтверждён.")+" Не берите деньги повторно.";
