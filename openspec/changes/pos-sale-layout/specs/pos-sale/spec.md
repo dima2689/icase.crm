@@ -16,3 +16,15 @@ The register SHALL omit repair shortcuts and repair prompts without changing fin
 #### Scenario: Receipt tools
 - **WHEN** the cashier opens a phone receipt
 - **THEN** the total is prominent and the receipt title opens secondary actions
+
+### Requirement: Interrupted startup
+The register SHALL preserve an unsubmitted draft through repeated reloads while the shift is loading and consume it only once after validating its scope.
+#### Scenario: Another reload before shift readiness
+- **WHEN** a cashier reloads again before the open shift arrives
+- **THEN** the same authorized shift restores one draft and requires fresh payment confirmation
+
+### Requirement: Reachable payment
+The register SHALL keep the final sale action accessible on small screens.
+#### Scenario: A narrow phone
+- **WHEN** a cashier selects a card payment
+- **THEN** the confirmation control and sale action are visible and confirmation remains mandatory

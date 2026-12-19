@@ -557,6 +557,7 @@ def payment_checkout(page):
     expect(confirm).to_be_disabled()
     got.press("Enter")
     assert page.evaluate("App.testSales.length") == 0
+    expect(dialog.locator("#externalAmounts")).to_have_text(re.compile(r"Карта · 590,15\s*₽"))
     got.fill("501")
     expect(dialog.locator("#payChange")).to_have_text(re.compile(r"0,9\s*₽"))
     expect(confirm).to_be_disabled()
@@ -791,7 +792,11 @@ def recovery(browser, width):
     draft=page.evaluate("App.pos.cart")
     assert len(draft)==1
     page.reload()
+    # The second reload interrupts startup before the shift data arrives.
+    assert page.evaluate("!App.openShift()")
+    page.reload()
     shift()
+    assert page.evaluate("!sessionStorage.getItem('icase_reload_draft')")
     assert page.evaluate("App.pos.cart")==draft, "Reload lost draft"
     assert page.evaluate("App.pos.comment")=="Проверить"
     page.evaluate("App.ACT.posPay('noncash')")

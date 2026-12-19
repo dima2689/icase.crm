@@ -1068,7 +1068,17 @@ async def check_shell_restart(playwright, origin, server):
                         await page.reload(wait_until="commit")
                         await page.wait_for_function("window.App?.restoredPos && App.posStartup === null")
                         await expect(page.locator("#tPay")).to_be_visible()
-                        assert await page.evaluate("App.pos.cart") == draft and len(draft)==1
+                        restored = await page.evaluate("App.pos.cart")
+                        if restored != draft or len(draft) != 1:
+                            fields = sorted({key for old,new in zip(draft,restored)
+                                             for key in old.keys() | new.keys()
+                                             if key not in old or key not in new or old[key] != new[key]})
+                            state = await page.evaluate("""() => ({
+                                navigation:performance.getEntriesByType('navigation')[0]?.type,
+                                shift:!!App.openShift(), ready:App.posOperationsReady(),
+                                restored:!!App.ui.posParkNotice, pending:!!document.querySelector('[data-act=posCheckSale]')
+                            })""")
+                            raise AssertionError(f"Offline reload {width}px: {len(draft)} -> {len(restored)} lines, changed fields {fields}, {state}")
                         await page.locator("#tPay").click()
                         await page.locator("[data-act=payOne][data-id=sbp]").click()
                         await expect(page.locator("#externalPaid")).not_to_be_checked()

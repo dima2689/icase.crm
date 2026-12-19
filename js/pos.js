@@ -385,6 +385,10 @@ function draftScope(){
   return App.me?.id&&point?.id&&shift?.id&&wh&&App.can("sale")
     ?JSON.stringify([App.me.id,App.me.role,point.id,wh,shift.id]):"";
 }
+function freshDraft(at){
+  const age=Date.now()-at;
+  return Number.isFinite(at)&&age>=0&&age<12*3600000;
+}
 function recoverDraft(){
   if(App.posOperationsReady?.()===false)return;
   renderedScope=draftScope();
@@ -392,14 +396,22 @@ function recoverDraft(){
   const {scope,state,at}=reloadDraft;
   reloadDraft=null;
   if(scope!==renderedScope||P.cart.length||pendingSale(App.point())||
-     !(Date.now()>=at&&Date.now()-at<12*3600000)||!Array.isArray(state?.cart)||
+     !freshDraft(at)||!Array.isArray(state?.cart)||
      !state.cart.length||!state.cart.every(i=>i&&Number.isInteger(i.qty)&&i.qty>0&&Number.isFinite(i.price)))return;
   for(const field of draftFields)if(Object.hasOwn(state,field))P[field]=state[field];
   App.ui.posParkNotice={scope:parkKey(),text:"Чек восстановлен. Проверьте позиции и сумму перед оплатой."};
   App.ui.posStep="cart";
 }
 window.addEventListener("pagehide",event=>{
-  if(event.persisted||!P.cart.length||!renderedScope||renderedScope!==draftScope()||
+  if(event.persisted||App.sessionOperator===null)return;
+  // A second reload can interrupt startup before a shift is available.
+  // Carry only the original snapshot, with its original timestamp and scope.
+  if(reloadDraft&&!renderedScope&&!P.cart.length&&freshDraft(reloadDraft.at)){
+    try{sessionStorage.setItem(reloadKey,JSON.stringify(reloadDraft))}
+    catch{App.toast("Не удалось сохранить чек перед обновлением")}
+    return;
+  }
+  if(!P.cart.length||!renderedScope||renderedScope!==draftScope()||
      inFlightSale||pendingSale(App.point())||$("#modal")?.hasAttribute("aria-busy"))return;
   try{
     const {state,at}=parkSnapshot();
@@ -901,7 +913,8 @@ function localRestriction(payments,bonus){
   if((P.phone||P.name)&&!App.findCustomerByPhone(P.phone))return "Для нового клиента нужна сеть. Можно оформить без клиента";
   return "";
 }
-const needsConfirmation=payments=>payments.some(p=>["card","sbp","transfer"].includes(p.method)&&p.amount>0);
+const externalTender=p=>["card","sbp","transfer"].includes(p.method)&&p.amount>0;
+const needsConfirmation=payments=>payments.some(externalTender);
 function offlinePaymentError(payments,bonus){
   const limitation=localRestriction(payments,bonus);
   if(limitation&&App.localPos?.offline())return limitation;
@@ -929,7 +942,7 @@ ACT.posPay=mode=>{
   App.openModal(App.head(phone?'Оплата':"Оплата · "+posMoney(t.total),c?`<span class="pill ok">${esc(c.name)}</span>`:"")+`
     <div id="posPayment">
     <div id="localPayment" class="fbox" hidden><span id="localMode">Без сети · чек останется на устройстве до отправки.</span>
-      <label id="externalLabel" hidden><input type="checkbox" id="externalPaid"> На терминале или в банке вижу подтверждение всей безналичной суммы</label>
+      <label id="externalLabel" hidden><input type="checkbox" id="externalPaid"><span><strong id="externalAmounts"></strong>Вижу подтверждение оплаты на терминале или в банке</span></label>
     </div>
     ${bmax>0?`<div class="fbox bonusbox"><div class="fld"><label for="pay_bonus">Списать бонусы клиента <small class="muted">доступно ${bal}, можно списать до ${bmax}</small></label><div class="row-f">${App.inp("pay_bonus","","number","0",'min="0" max="'+bmax+'"')}<button type="button" class="btn sm" data-act="payBonusMax">Максимум (−${bmax} ₽)</button></div></div></div>`:""}
     ${c&&c.blacklisted?`<div class="banner err">Клиент в чёрном списке: ${esc(c.blackReason||"без причины")}</div>`:""}
@@ -949,6 +962,17 @@ ACT.posPay=mode=>{
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
+  if(phone){
+    const confirm=$("#externalLabel");
+    const split=$("#paySplit");
+    const placeConfirmation=()=>{
+      if(split.open)split.after(confirm);
+      else $("#paySbpHint").after(confirm);
+    };
+    placeConfirmation();
+    split.addEventListener("toggle",placeConfirmation);
+    confirm.classList.add("pay-confirm");
+  }
   form.receipt=JSON.stringify(P);
   form.reviewedCustomer=c?.id||null;
   const retry=retryId(pendingKey(point));
@@ -985,11 +1009,16 @@ ACT.posPay=mode=>{
     if($("#modal").hasAttribute("aria-busy"))return;
     const local=App.localPos?.offline(),external=$("#externalPaid");
     const confirm=needsConfirmation(payment.payments);
-    $("#localPayment").hidden=!local&&!confirm;
+    $("#localPayment").hidden=!local&&(phone||!confirm);
     $("#localMode").hidden=!local;
     $("#externalLabel").hidden=!confirm;
     const key=JSON.stringify([confirm,payment.payments]);
-    if(external.dataset.key!==key){external.dataset.key=key;external.checked=false}
+    if(external.dataset.key!==key){
+      external.dataset.key=key;
+      external.checked=false;
+      $("#externalAmounts").textContent=payment.payments.filter(externalTender)
+        .map(p=>App.PAY[p.method]+" · "+posMoney(p.amount)).join(" + ");
+    }
     const reason=offlinePaymentError(payment.payments,payment.bonus);
     if(reason&&!payment.error)$("#payLeftL").textContent=reason;
     if(ok.pendingRequest){
@@ -1008,14 +1037,18 @@ ACT.posPay=mode=>{
     }
   });
   ACT.payAll=m=>{PAYK().forEach(k=>{$("#pay_"+k).value=k===m?(t.totalCents-posCents(bon()))/100:""});upd()};
-  ACT.payOne=m=>{ACT.payAll(m);if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}};
+  ACT.payOne=m=>{
+    ACT.payAll(m);
+    if(m==="cash"){$("#payGot").value="";$("#payGot").focus();upd()}
+    else if(phone&&!$("#externalLabel").hidden)$("#externalLabel").scrollIntoView({block:"nearest"});
+  };
   ACT.payGotQ=v=>{$("#payGot").value=v;upd()};
   if($('#mpExact'))$('#mpExact').onclick=()=>{ACT.payAll('cash');ACT.payGotQ($('#pay_cash').value)};
   ACT.payBonusMax=()=>{$("#pay_bonus").value=bmax;const filled=PAYK().filter(k=>num(App.val("pay_"+k)));if(filled.length===1)ACT.payAll(filled[0]);else upd()};
   if(mode==="exact"&&t.total>0){ACT.payAll("cash");ACT.payGotQ($("#pay_cash").value);$("#modal .paybtn[data-id=cash]")?.focus()}
   else if(mode==="cash"&&t.total>0){ACT.payAll("cash");$("#payGot").focus({preventScroll:true})}
-  else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus()}
-  else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus()}
+  else if(mode==="noncash"&&t.total>0){ACT.payOne("card");$("#modal .paybtn[data-id=card]")?.focus({preventScroll:phone})}
+  else if(mode==="sbp"&&t.total>0){ACT.payOne("sbp");$("#modal .paybtn[data-id=sbp]")?.focus({preventScroll:phone})}
   else if(mode==="split")$("#paySplit summary")?.focus({preventScroll:true});
   upd();
 };
