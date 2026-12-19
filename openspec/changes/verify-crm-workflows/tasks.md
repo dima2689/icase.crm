@@ -19,3 +19,4 @@
 ## v213
 - [x] 213.1 Verify identity changes and pending lines on mobile and desktop.
 - [x] 213.2 Run local field, dialog and pre-release checks.
+- [x] 213.3 Verify replacement of CSV and bank files and payment selection before release.

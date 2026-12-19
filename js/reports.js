@@ -202,8 +202,8 @@ ACT.importDlg=kind=>{
   <div class="tabs"><button class="tab ${kind==="products"?"on":""}" data-act="importDlg" data-id="products">Товары</button><button class="tab ${kind==="customers"?"on":""}" data-act="importDlg" data-id="customers">Клиенты</button><button class="tab" data-act="msDlg">Из МоегоСклада</button></div>
   <input type="file" id="impFile" accept=".csv,.txt,text/csv" aria-label="Файл CSV для импорта">
   <div id="impMap"></div>`,{wide:true});
-  $("#impFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
-    let text=await f.text();if(text.includes("\uFFFD")){try{text=new TextDecoder("windows-1251").decode(await f.arrayBuffer())}catch(_){}}
+  App.impRows=[];
+  App.bindImportFile($("#impFile"),$("#impMap"),()=>{App.impRows=[]},text=>{
     const rows=App.parseCSV(text);if(rows.length<2)return App.toast("В файле нет данных");
     mapStep(kind,rows)});
 };
@@ -219,6 +219,7 @@ function mapStep(kind,rows){
   App.impRows=rows;
 }
 ACT.importGo=async(kind,btn)=>{
+  if(!App.impRows?.length)return App.toast("Выберите файл с данными");
   if(btn.disabled)return;btn.disabled=true;btn.textContent="Загружаем…";
   const rows=App.impRows.slice(1),F=kind==="products"?PFIELDS:CFIELDS;
   const col={};F.forEach(f=>col[f[0]]=+App.val("im_"+f[0]));

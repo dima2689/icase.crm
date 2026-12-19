@@ -186,6 +186,11 @@ def verify(p):
         p.evaluate('kind=>{writes.length=0;App.ACT.importDlg(kind)}',kind)
         p.set_input_files('#impFile',{'name':'fields.csv','mimeType':'text/csv','buffer':csv.encode()})
         p.wait_for_selector('[data-act=importGo]')
+        p.set_input_files('#impFile',{'name':'empty.csv','mimeType':'text/csv','buffer':b'Name'})
+        p.wait_for_function("document.querySelector('#toast').textContent.includes('нет данных')")
+        assert not p.locator('[data-act=importGo]').count() and p.evaluate('!App.impRows.length')
+        p.set_input_files('#impFile',{'name':'fields.csv','mimeType':'text/csv','buffer':csv.encode()})
+        p.wait_for_selector('[data-act=importGo]')
         p.evaluate('submit("importGo")')
         assert p.evaluate('writes.length===1 && writes[0][1].length===1 && writes[0][1][0].name==="Тест"'),p.evaluate('writes')
         assert p.evaluate('writes[0][1][0].discount===5.05' if kind=='customers' else 'writes[0][1][0].price===15.1')
@@ -207,6 +212,20 @@ def verify(p):
     p.press('#lgEmail','Enter')
     assert p.evaluate('writes.length===1 && writes[0].email==="user.name@example.org"')
 
+
+def bank_preview(p):
+    p.wait_for_selector('#sStore')
+    p.evaluate(PREP,'crm')
+    p.evaluate('App.ACT.bankImport()')
+    def load(text):
+        p.set_input_files('#bkFile',{'name':'preview.txt','mimeType':'text/plain','buffer':text.encode()})
+    load('1CClientBankExchange\nСекцияДокумент=Поручение\nНомер=17\nДата=01.01.2026\nСумма=1250.50\nКонецДокумента\nКонецФайла')
+    p.wait_for_selector('[data-bk]',timeout=3000)
+    p.uncheck('[data-bk]')
+    summary=p.inner_text('#bkPrev p')
+    load('Некорректный файл')
+    p.wait_for_function("document.querySelector('#toast').textContent.includes('формате 1С')")
+    assert 'пропускаем 1' in summary and not p.locator('[data-act=bankGo]').count(),(summary,p.locator('[data-act=bankGo]').count())
 
 def contacts(p):
     p.wait_for_selector('#sStore')
@@ -276,6 +295,8 @@ if __name__=='__main__':
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (320,1440):
             page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')
+            bank_preview(page)
+            page.evaluate("App.closeModal()")
             contacts(page)
             page.close()
             page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')

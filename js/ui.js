@@ -1238,3 +1238,27 @@ function decorateCatSelect(sel){
 let catPend=0;const scanCats=()=>{catPend=0;CAT_PICK_IDS.forEach(id=>{const s=document.getElementById(id);if(s&&s.tagName==="SELECT"&&s.options.length>8)decorateCatSelect(s)})};
 new MutationObserver(()=>{if(!catPend)catPend=requestAnimationFrame(scanCats)}).observe(document.documentElement,{childList:true,subtree:true});
 })();
+
+// Invalidate the previous preview before reading. Ignore late reads from replaced files or closed dialogs.
+App.bindImportFile=function(input,preview,reset,show){
+  let revision=0;
+  input.addEventListener("change",async()=>{
+    const current=++revision,file=input.files[0];
+    reset();
+    preview.replaceChildren();
+    if(!file)return;
+    const active=()=>current===revision&&input.isConnected&&preview.isConnected;
+    try{
+      const data=await file.arrayBuffer();
+      if(!active())return;
+      let text=new TextDecoder().decode(data);
+      if(text.includes("\uFFFD"))text=new TextDecoder("windows-1251").decode(data);
+      show(text);
+    }catch(error){
+      if(!active())return;
+      reset();
+      preview.replaceChildren();
+      App.toast("Не удалось прочитать файл. Проверьте формат и выберите файл ещё раз");
+    }
+  });
+};

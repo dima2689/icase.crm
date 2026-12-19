@@ -66,3 +66,12 @@ The form SHALL prevent carrying personal details to a different customer and sil
 #### Scenario: Another device
 - **WHEN** another catalog device replaces the first in a buyout
 - **THEN** the device name and automatic sale price follow the selection
+
+### Requirement: Current import preview
+An import SHALL invalidate old rows before reading another file.
+#### Scenario: Invalid replacement
+- **WHEN** a bank statement or CSV is replaced with invalid input
+- **THEN** the former rows and their import action disappear
+#### Scenario: Toggle payment
+- **WHEN** a payment is unchecked
+- **THEN** the proposed import totals exclude it

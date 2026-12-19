@@ -178,20 +178,35 @@ ACT.bankImport=()=>{const accs=S.finaccounts.filter(a=>a.active&&a.kind!=="drawe
     <div class="fld"><label for="bkFile">Файл выписки (формат 1С, .txt)</label><input id="bkFile" type="file" accept=".txt,text/plain"></div></div>
     <p class="muted">В интернет-банке: «Выписка» → «Экспорт в 1С» (файл kl_to_1c.txt). CRM сама разнесёт платежи по статьям, найдёт оплаты поставщикам и долгам и пропустит поступления от эквайринга — они уже учтены как безнал с касс. Повторная загрузка той же выписки дублей не создаёт.</p>
     <div id="bkPrev"></div>`,{wide:true});
-  $("#bkFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;const buf=await f.arrayBuffer();let txt=new TextDecoder("utf-8").decode(buf);if(!/1CClientBankExchange/.test(txt)||/\uFFFD/.test(txt))txt=new TextDecoder("windows-1251").decode(buf);
-    if(!/1CClientBankExchange/.test(txt))return App.toast("Это не выписка в формате 1С");const r=App.parse1C(txt);BK2={rows:r.rows.map(x=>Object.assign(x,classify(x)))};drawBank()})};
+  BK2=null;
+  App.bindImportFile($("#bkFile"),$("#bkPrev"),()=>{BK2=null},txt=>{
+    if(!/^1CClientBankExchange\s*$/m.test(txt))return App.toast("Это не выписка в формате 1С");
+    const r=App.parse1C(txt);
+    if(!r.rows.length)return App.toast("В выписке нет платежей для загрузки");
+    BK2={rows:r.rows.map(x=>Object.assign(x,classify(x)))};
+    drawBank();
+  })};
+function bankSummary(){
+  const rows=BK2.rows,selected=rows.filter(r=>!r.skip);
+  const sum=out=>selected.reduce((total,row)=>total+(row.out===out?App.amountCents(row.amount):0),0)/100;
+  $("#bkSummary").textContent="Платежей: "+rows.length+" · к загрузке поступлений "+money(sum(false))+", списаний "+money(sum(true))+" · пропускаем "+(rows.length-selected.length);
+  $("#bkPrev [data-act=bankGo]").disabled=!selected.length;
+}
 function drawBank(){const cats=k=>S.fincats.filter(c=>c.active&&c.kind===k);const rows=BK2.rows;
-  const ins=rows.filter(r=>!r.out&&!r.skip).reduce((a,r)=>a+r.amount,0),outs=rows.filter(r=>r.out&&!r.skip).reduce((a,r)=>a+r.amount,0);
-  $("#bkPrev").innerHTML=`<p><b>${rows.length}</b> платежей · к загрузке поступлений ${money(ins)}, списаний ${money(outs)} · пропускаем ${rows.filter(r=>r.skip).length}</p>
+  $("#bkPrev").innerHTML=`<p id="bkSummary" aria-live="polite"></p>
     <div class="tbl-wrap"><table><thead><tr><th></th><th>Дата</th><th>Контрагент и назначение</th><th class="n">Сумма</th><th>Статья</th></tr></thead><tbody>
     ${rows.map((r,i)=>`<tr class="${r.skip?"muted":""}"><td><input type="checkbox" data-bk="${i}" ${r.skip?"":"checked"} aria-label="Загрузить"></td><td>${App.dt(r.date)}</td>
       <td><b>${esc(r.party)}</b><small class="muted" style="display:block">${esc(r.purpose.slice(0,140))}</small>${r.why?`<small class="${r.debtId?"okc":""}">${esc(r.why)}</small>`:""}</td>
       <td class="n ${r.out?"badc":"okc"}">${r.out?"−":"+"}${money(r.amount)}</td>
       <td>${App.sel("bkc"+i,[["","— без статьи —"],...cats(r.out?"out":"in").map(c=>[c.id,c.name])],r.catId||"",'data-bkc="'+i+'"')}</td></tr>`).join("")}</tbody></table></div>
     <div class="acts"><button class="btn pri" data-act="bankGo">Загрузить отмеченные</button></div>`;
-  document.querySelectorAll("[data-bk]").forEach(el=>el.addEventListener("change",()=>{BK2.rows[+el.dataset.bk].skip=!el.checked}));
+  bankSummary();
+  document.querySelectorAll("[data-bk]").forEach(el=>el.addEventListener("change",()=>{BK2.rows[+el.dataset.bk].skip=!el.checked;el.closest("tr").classList.toggle("muted",!el.checked);bankSummary()}));
   document.querySelectorAll("[data-bkc]").forEach(el=>el.addEventListener("change",()=>{BK2.rows[+el.dataset.bkc].catId=el.value}))}
-ACT.bankGo=(_,btn)=>run(btn,async()=>{const acc=App.val("bkAcc"),list=BK2.rows.filter(r=>!r.skip);let ok=0,dup=0;
+ACT.bankGo=(_,btn)=>run(btn,async()=>{const acc=App.val("bkAcc"),list=BK2?.rows.filter(r=>!r.skip);
+  if(!list?.length)throw new Error("Выберите платежи для загрузки");
+  if(!acc)throw new Error("Выберите счёт для загрузки");
+  let ok=0,dup=0;
   for(const r of list){const id=await App.api.rpc("fin_op_import",{p:{kind:r.out?"out":"in",account_id:acc,amount:r.amount,op_date:r.date||today(),category_id:r.catId||null,debt_id:r.debtId||null,
       counterparty:r.party.slice(0,200),note:r.purpose.slice(0,500),ext_id:[r.date,r.num,r.out?"o":"i",r.amount,r.inn].join("|")}});if(id)ok++;else dup++}
   await App.reload(["finops","debts","finaccounts"]);App.closeModal();App.render();App.toast(`Загружено ${ok}${dup?", уже были: "+dup:""}`)});

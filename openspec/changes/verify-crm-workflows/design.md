@@ -19,3 +19,4 @@ Attach one request ID to each intake or advance form. Use the existing repair ID
 
 ## v213
 Track the last complete phone within the form. Reset linked identity on replacement. Keep pending order input in the draft through redraws and require explicit addition or clearing.
+Invalidate previews synchronously and check file revision before rendering asynchronous results.
