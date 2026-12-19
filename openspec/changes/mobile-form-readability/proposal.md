@@ -10,3 +10,5 @@ Keep mobile dialogs opaque and scrollable, group product fields, provide clear c
 
 ## Impact
 Shared modal styles, product form, till, browser regression checks and release cache. Accounting and permissions stay unchanged.
+
+Align paired controls and scanner actions across CRM, till and service dialogs.

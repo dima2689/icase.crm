@@ -17,3 +17,12 @@ The till SHALL separate inventory information from prices and group operations w
 #### Scenario: Realtime interruption
 - **WHEN** automatic updates stop
 - **THEN** a compact warning offers manual refresh and stays until automatic updates resume unless a higher priority error takes its place
+
+### Requirement: Aligned form controls
+Paired controls SHALL have aligned top and bottom edges and maintain readable labels.
+#### Scenario: Ordering or receiving on desktop
+- **WHEN** date shortcuts or barcode actions accompany a field
+- **THEN** the input aligns with its neighbour regardless of shortcut height
+#### Scenario: Phone
+- **WHEN** fields stack
+- **THEN** inputs share page gutters and scanner actions remain reachable

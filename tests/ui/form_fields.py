@@ -14,6 +14,30 @@ def labelled(page, selector, empty=False):
     }''',empty),selector
 
 
+def alignment(page,width):
+    cases=[
+        ('pzNew',[('pzPhone','pzName'),('pzPrice','pzDue'),('pzDep','pzMethod')]),
+        ('rcvNewItem',[('niBar','niSku'),('niCost','niPrice'),('niQty','niCond')]),
+        ('newDoc',[('dTo','dSup'),('dInvNo','dNote')]),
+        ('poNew',[('poSup','poWh'),('poDate','poNote')]),
+        ('newClient',[('cName','cPhone'),('cBirth','cSource')]),
+        ('newRepair',[('rImei','rKind'),('rProblem','rPass')]),
+        ('posCustom',[('pcPrice','pcQty')])]
+    for act,pairs in cases:
+        page.evaluate("act=>{App.closeModal();App.ACT[act](act==='newDoc'?'in':undefined)}",act)
+        page.wait_for_selector('#'+pairs[0][0])
+        for a,b in pairs:
+            boxes=page.evaluate("""ids=>ids.map(id=>{
+                const r=document.getElementById(id).getBoundingClientRect();
+                return [r.left,r.right,r.top,r.bottom]})""",[a,b])
+            x,y=boxes
+            if x[1]<=y[0]:
+                assert abs(x[2]-y[2])<1 and abs(x[3]-y[3])<1,(width,act,a,b,boxes)
+            else:
+                assert x[3]<=y[2] and abs(x[0]-y[0])<1,(width,act,a,b,boxes)
+        assert page.evaluate('document.querySelector("#modal").scrollWidth<=document.querySelector("#modal").clientWidth+1'),(width,act)
+    page.evaluate('App.closeModal()')
+
 def exercise(p):
     p.wait_for_selector('#sStore')
     p.fill('#sStore','30')
@@ -55,6 +79,7 @@ if __name__=='__main__':
         for width in (320,390,768,1440):
             p=setup(b,width,'owner',errors,'/?ws=crm&openShift#settings')
             exercise(p)
+            alignment(p,width)
             p.close()
             print(width,'field labels, validation and input modes OK',flush=True)
         b.close()

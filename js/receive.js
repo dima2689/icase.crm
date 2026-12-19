@@ -2193,7 +2193,7 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="")=>{
     ${part?'<p class="muted full">Категорию запчасти можно выбрать после проведения приёмки.</p>':App.fld("niCat","Категория",App.sel("niCat",cats,""))}
     ${App.fld("niBrand","Бренд",App.inp("niBrand","","text","Apple, Baseus…"))}
     ${App.can("settings")?`<div id="niCatNewField" class="full" hidden>${App.fld("niCatNew","Название новой категории",App.inp("niCatNew"))}</div>`:""}
-    ${App.fld("niBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("niBar",barcode,"text","Штрихкод")}<button type="button" class="btn sm" data-act="genBarcode" data-id="niBar" title="Сгенерировать внутренний EAN-13">EAN-13</button>${scanButton("niBar","Сканировать штрихкод")}</div>`)}
+    <div class="row-f nowrap scan-entry">${App.fld("niBar","Штрихкод",App.inp("niBar",barcode,"text","Штрихкод"))}<button type="button" class="btn sm" data-act="genBarcode" data-id="niBar" title="Сгенерировать внутренний EAN-13">EAN-13</button>${scanButton("niBar","Сканировать штрихкод")}</div>
     ${App.fld("niSku","Артикул (SKU)",App.inp("niSku",initSku||""))}
     ${App.can("cost")?App.fld("niCost","Закупка за шт., ₽",App.inp("niCost",initCost||"","money","0",'min="0"')):""}
     ${App.can("price")||App.can("receive")?App.fld("niPrice","Цена продажи, ₽",App.inp("niPrice","","money","0",'min="0"')):""}

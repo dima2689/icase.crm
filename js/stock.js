@@ -1934,7 +1934,7 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     <span class="hint" id="pMk" hidden></span>
     <details class="more full price-reference"><summary>Маржа и сравнение цен</summary><div id="pPriceIntel"></div></details>
     <h3 class="full product-section">Склад и учёт</h3>
-    ${App.fld("pBar","Штрихкод",`<div class="row-f nowrap scan-entry">${App.inp("pBar",p.barcode,"text","Код товара",edit?"":"disabled")}${edit?'<button type="button" class="btn sm" data-act="genBarcode" data-id="pBar" title="Сгенерировать внутренний EAN-13">Создать</button>':""}</div>`,"full")}
+    <div class="row-f nowrap scan-entry full">${App.fld("pBar","Штрихкод",App.inp("pBar",p.barcode,"text","Код товара",edit?"":"disabled"))}${edit?'<button type="button" class="btn sm" data-act="genBarcode" data-id="pBar" title="Сгенерировать внутренний EAN-13">Создать</button>':""}</div>
     <div class="fld full"><label class="serial-check"><input type="checkbox" id="pTrack" ${edit?"":"disabled"} ${p.trackSerial?"checked":""}><span><strong>Поштучный учёт</strong><small>У каждого устройства свой IMEI или серийный номер</small></span></label></div>
     <div id="pSerialWrap" class="fld full" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
     ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
@@ -2296,7 +2296,7 @@ function docEditor(editedField){
   }
   const thead=`<th>Товар</th>${D.type!=="in"?'<th class="n">Есть</th>':""}<th class="n">Кол-во</th>${cost?`<th class="n">${D.type==="in"?"Закупка":"Себест."}</th><th class="n">Сумма</th>`:""}<th></th>`;
   const html=App.head(T.one+" "+esc(D.num),statusDoc(D))+`
-    <div class="form">${headF}${App.fld("dNote","Комментарий",App.inp("dNote",D.note||"","text","",(ro?"disabled ":"")+'data-d="note"'),"full")}</div>
+    <div class="form">${headF}${App.fld("dNote","Комментарий",App.inp("dNote",D.note||"","text","",(ro?"disabled ":"")+'data-d="note"'),D.type==="in"?"":"full")}</div>
     ${!ro?`<div class="row-f">${D.type==="transfer"&&!serviceDocument()?`<button type="button" class="btn" data-act="trFill">Заполнить остатками склада</button>`:""}<div class="fld grow"><label for="dQ">${serviceDocument()?"Добавить запчасть по названию или коду":"Добавить товар (кликните для списка, введите название, ШК или IMEI)"}</label><input id="dQ" type="search" autocomplete="off" data-live="1" placeholder="${serviceDocument()?"Запчасть, код":"Товар, ШК, IMEI"}"><div class="pick" id="dPick" hidden></div></div></div>`:""}
     <div class="tbl-wrap"><table class="cart"><thead><tr>${thead}</tr></thead><tbody>${rows.join("")||`<tr><td colspan="6" class="empty">Добавьте строки</td></tr>`}</tbody></table></div>
     <div class="sumlines" id="docTotals">${totals}</div>

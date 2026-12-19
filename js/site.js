@@ -499,7 +499,7 @@ ACT.siPreorder=id=>{
         ${App.fld("siPzPrice","Зафиксированная цена, ₽",App.inp("siPzPrice",price||"","money"))}
         ${App.fld("siPzDep","Предоплата сейчас, ₽ (0 — без предоплаты)",App.inp("siPzDep","0","money"))}
         ${App.fld("siPzM","Способ предоплаты",App.sel("siPzM",Object.entries(App.PAY),"card"))}
-        <div class="fld"><label for="siPzDue">Ожидаемая дата</label>${App.inp("siPzDue",dayIso(7),"date")}<div class="qk"><button type="button" class="chip" data-act="siPzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="siPzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="siPzDueQ" data-id="14">2 недели</button></div></div>
+        <div class="fld field-entry"><label for="siPzDue">Ожидаемая дата</label>${App.inp("siPzDue",dayIso(7),"date")}<div class="qk"><button type="button" class="chip" data-act="siPzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="siPzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="siPzDueQ" data-id="14">2 недели</button></div></div>
         <div class="fld full">${App.shiftNote()}</div>
       </div>
       <div class="acts"><button class="btn" data-act="openSI" data-id="${esc(id)}">Назад</button><button class="btn pri" data-act="siPreorderOk" data-id="${esc(id)}">Создать предзаказ</button></div>`,{wide:true});
