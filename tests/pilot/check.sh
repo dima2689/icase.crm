@@ -52,6 +52,26 @@ echo "PASS pre-upgrade dump/restore and schema fingerprint"
   done
 } | sql restored -f - > "$scratch/upgraded"
 test "$(sql restored -c "select count(*) from customers where name='QA before migration'")" = 1
+# A previous release ran a now-removed block of 0043. Simulate its signature
+# and failing INSERT only in a disposable copy. Compare body and grants.
+sql postgres -c "create database drift0043 template restored"
+sql postgres -c "alter database drift0043 set search_path=public,extensions"
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/expected-sale"
+sql drift0043 -f - <<'SQL'
+drop function public.create_sale(uuid,uuid,jsonb,jsonb,numeric,text,numeric,text,sale_channel);
+create function public.create_sale(p_wh uuid,p_customer uuid,p_items jsonb,p_payments jsonb,
+  p_total numeric,p_imei text,p_repair numeric,p_note text,p_channel sale_channel)
+returns uuid language plpgsql set search_path = public, pg_temp as $$
+begin
+  insert into sales(repair_charge) values (p_repair);
+  return null;
+end $$;
+SQL
+sql drift0043 -1 -f - < db/migrations/0066_restore_sale.sql
+sql drift0043 -f - < db/tests/fingerprint.sql > "$scratch/repaired-sale"
+cmp "$scratch/expected-sale" "$scratch/repaired-sale"
+sql drift0043 -f - < db/tests/pos_warehouse.sql > "$scratch/sale-after-upgrade"
+echo "PASS repair installed 0043, matching schema and checkout"
 for suite in point_with_warehouse pos_warehouse retail_availability crm_workflows inventory shipments unit_identity market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"

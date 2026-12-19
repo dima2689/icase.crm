@@ -1,3 +1,4 @@
 - [x] 1. Confirm production assets and baseline checkout
 - [x] 2. Reproduce and correct payment failures
 - [x] 3. Verify browser, database and bundle
+- [x] 4. Replay 0043 drift and verify upgrade, permissions and checkout

@@ -10,3 +10,6 @@ The POS SHALL recover a closed receipt store before dispatch and preserve an unr
 #### Scenario: No sale ID
 - **WHEN** an online sale returns no identifier
 - **THEN** preserve the request and verify its status before retry
+#### Scenario: Previously installed incompatible checkout routine
+- **WHEN** a tracked installation still has the old create_sale writing repair_charge
+- **THEN** restore the supported sale routine and permissions without rewriting sales or duplicating stock or cash entries
