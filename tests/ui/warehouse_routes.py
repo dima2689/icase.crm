@@ -348,7 +348,7 @@ def stock_screens(browser,width):
       s.products=Array.from({length:265},(_,i)=>({...s.products[0],id:'p'+i,
         name:(i===0?'iPad':i===1?'iPhone':'Модель')+' '+i,price:i<2?10000:9000,cost:7800,stock:{wh:i?1:0}}));
       Object.assign(App.marketCatalog,{loaded:true,loading:false});
-      App.matchMarketForProduct=()=>({iphoriya:{price:9000,inStock:true,shop:'iPhoriya'},exactColor:true});
+      App.matchMarketForProduct=()=>({iphoriya:{price:9000,inStock:true,shop:'iPhoriya',eligible:true,checkedAt:new Date().toISOString()},exactColor:true});
       App.ACT.sfMode('pricing');
     }""")
     items=p.locator('.pa-mcard,.pa-table tbody tr')
