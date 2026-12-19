@@ -139,6 +139,7 @@ def main():
             expect(quick.get_by_role("button", name=re.compile("Перенос данных"))).to_have_count(1)
             expect(quick.locator('[data-id="blank-quick"]')).to_have_count(0)
             page.locator("[data-act=tMenu]").click()
+            page.locator(".t-menu .drawer-more > summary").click()
             page.locator("[data-act=posQuote]").click()
             quote = page.get_by_role("searchbox", name="Модель, артикул или IMEI")
             result = page.locator("#posQuoteResults")

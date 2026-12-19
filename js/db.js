@@ -2,7 +2,6 @@
 "use strict";
 (function(){
 const {S,num}=App;
-App.singleShop=()=>!!S.points?.some(pt=>pt.singleShop&&pt.active!==false);
 const cfg=window.ICASE_CONFIG||{};
 // Persist SDK sessions independently from the catalog, PIN and receipt queue.
 function sessionStorageAdapter(){

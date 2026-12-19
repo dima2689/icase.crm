@@ -155,6 +155,7 @@ App.days = (a,b=new Date())=>Math.floor((new Date(b)-new Date(a))/864e5);
 App.sameDay = (a,b)=>{a=new Date(a);b=new Date(b);return a.toDateString()===b.toDateString()};
 App.ensureLocal = (col,obj)=>{if(!App.byId(col,obj.id))S[col].push(Object.assign({},obj))};
 
+App.singleShop=()=>!!S.points?.some(pt=>pt.singleShop&&pt.active!==false);
 App.settings = ()=>Object.assign({},App.DEFAULTS,S.settings[0]||{});
 const LDEF={on:false,earn_pct:3,max_pay_pct:30,welcome:0};
 App.loyalty=()=>({...LDEF,...(App.settings().loyalty||{})});

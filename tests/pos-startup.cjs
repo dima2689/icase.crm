@@ -4,6 +4,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const vm = require("node:vm");
 
+const core = readFileSync(join(__dirname, "../js/core.js"), "utf8");
 const source = readFileSync(join(__dirname, "../js/db.js"), "utf8");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -52,16 +53,18 @@ function fixture(role, held = [], hash = null) {
     channel:() => ({on(){return this;},subscribe(){}})
   };
   const rendered = [];
-  const App = {
-    S:{movements:[],docs:[]},me:{},ui:{},num:x=>Number(x)||0,
+  const window = {supabase:{createClient:()=>sb}};
+  vm.runInNewContext(core,{window});
+  const App = Object.assign(window.App,{
+    me:{},ui:{},num:x=>Number(x)||0,
     showApp(){},banner(){},schedule(){},
     can:permission=>permission==="sale"||(permission==="cost"&&role==="owner"),
     pickWs(){if(hash!==null)App.ws="pos"},
     byId:(key,id)=>App.S[key]?.find(row=>row.id===id),
     route(){rendered.push(App.S.products?.[0]?.cost);}
-  };
+  });
   const context = {
-    App,location:{hash},window:{supabase:{createClient:()=>sb}},document:{querySelector:()=>null,getElementById:()=>({})},
+    App,location:{hash},window,document:{querySelector:()=>null,getElementById:()=>({})},
     console:{warn:(...args)=>warnings.push(args)}
   };
   vm.runInNewContext(source, context);
