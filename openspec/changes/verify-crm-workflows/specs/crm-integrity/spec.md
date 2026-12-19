@@ -75,3 +75,15 @@ An import SHALL invalidate old rows before reading another file.
 #### Scenario: Toggle payment
 - **WHEN** a payment is unchecked
 - **THEN** the proposed import totals exclude it
+
+### Requirement: Safe customer and stock changes
+The server SHALL retain customers linked to history and allow management to delete unused cards.
+#### Scenario: History exists
+- **WHEN** a linked customer is deleted
+- **THEN** the customer and related rows remain
+#### Scenario: Blank financial field
+- **WHEN** a user clears a positive price or cost during edits
+- **THEN** accidental replacement by zero is prevented
+#### Scenario: Insufficient stock
+- **WHEN** a user posts an excessive writeoff
+- **THEN** stock and movements stay unchanged

@@ -72,7 +72,7 @@ sql drift0043 -f - < db/tests/fingerprint.sql > "$scratch/repaired-sale"
 cmp "$scratch/expected-sale" "$scratch/repaired-sale"
 sql drift0043 -f - < db/tests/pos_warehouse.sql > "$scratch/sale-after-upgrade"
 echo "PASS repair installed 0043, matching schema and checkout"
-for suite in point_with_warehouse pos_warehouse retail_availability single_shop crm_workflows inventory shipments unit_identity market_prices market_collector pilot_integrity; do
+for suite in point_with_warehouse pos_warehouse retail_availability single_shop crm_workflows store_cards inventory shipments unit_identity market_prices market_collector pilot_integrity; do
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done

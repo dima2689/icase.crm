@@ -2451,18 +2451,18 @@ function docCheck(post=false){
   if(!D.lines.length)return "Добавьте хотя бы одну строку";
   if(D.type==="transfer"&&(!D.whFrom||!D.whTo))return "Выберите оба склада";
   if(!App.whs().some(w=>w.id===docWh())||D.type==="transfer"&&!App.whs().some(w=>w.id===D.whTo))return "Выберите действующий склад";
-  if(serviceDocument()||D.type==="transfer"){
-    for(const line of D.lines){
-      const p=App.byId("products",line.productId);
-      if(serviceDocument()&&!App.eligibleServicePart(p))return "Уберите из документа сервиса «"+line.name+"»";
-      if(!p)return "Товар недоступен";
-      if(post&&!p.trackSerial&&App.singleShop()&&["transfer","writeoff","supret"].includes(D.type)){
-        const free=App.saleWh(D.whFrom)?App.freeQty(p,D.whFrom):App.partFree(p,D.whFrom);
-        if(free<num(line.qty))throw Error(p.name+": свободно "+free+" шт. Проверьте резервы.");
-      }
-      if(post&&!p.trackSerial&&["transfer","writeoff","supret"].includes(D.type)&&App.qtyIn(p,D.whFrom)<num(line.qty))
-        return "Недостаточно «"+p.name+"» на складе «"+App.whName(D.whFrom)+"»";
-    }
+  const requested=new Map();
+  for(const line of D.lines){
+    const p=App.byId("products",line.productId);
+    if(!p)return "Товар недоступен";
+    if(serviceDocument()&&!App.eligibleServicePart(p))return "Уберите из документа сервиса «"+line.name+"»";
+    if(!post||p.trackSerial||!["transfer","writeoff","supret"].includes(D.type))continue;
+    const qty=(requested.get(p.id)||0)+num(line.qty);
+    requested.set(p.id,qty);
+    const free=App.singleShop()
+      ?(App.saleWh(D.whFrom)?App.freeQty(p,D.whFrom):App.partFree(p,D.whFrom))
+      :App.qtyIn(p,D.whFrom);
+    if(qty>free)return p.name+": доступно "+free+" шт. на складе «"+App.whName(D.whFrom)+"». Проверьте остаток и резервы.";
   }
   if(D.type==="transfer"&&D.whFrom===D.whTo)return "Склады отправления и назначения совпадают";
   if(D.type==="in"&&D.lines.some(l=>App.valueError(l.cost??0,"req money")||(l.newUnits||[]).some(u=>App.valueError(u.price,"money"))))return "Проверьте закупку и цену экземпляра до копейки";

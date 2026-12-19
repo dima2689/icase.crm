@@ -199,6 +199,8 @@ App.valueError=(value,spec)=>{
 function check(el,spec){
   if(el.validity?.badInput)return el.type==="date"?"Проверьте дату":"Введите число";
   const v=el.type==="checkbox"?(el.checked?"1":""):String(el.value||"").trim();
+  if(!v&&["pPrice","pCost","qpCost"].includes(el.id)&&num(el.defaultValue)>0)
+    return "Введите сумму или укажите 0 явно";
   const error=App.valueError(v,spec);
   if(!v||error)return error&&el.tagName==="SELECT"?"Выберите значение":error;
   if(el.validity?.rangeOverflow)return "Не больше "+el.max;

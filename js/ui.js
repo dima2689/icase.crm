@@ -450,7 +450,13 @@ App.confirm2 = function(el,text,until=performance.now()+4000){
     const timer=setTimeout(el.resetConfirmation,Math.max(0,until-performance.now()));
     return false;
   }
-  setTimeout(()=>{if(document.body.contains(el)){delete el.dataset.sure;el.textContent=original}},4000);
+  el.resetConfirmation=()=>{
+    clearTimeout(timer);
+    delete el.dataset.sure;
+    delete el.resetConfirmation;
+    el.textContent=original;
+  };
+  const timer=setTimeout(el.resetConfirmation,Math.max(0,until-performance.now()));
   return false;
 };
 

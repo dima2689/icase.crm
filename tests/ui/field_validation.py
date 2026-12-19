@@ -227,6 +227,51 @@ def bank_preview(p):
     p.wait_for_function("document.querySelector('#toast').textContent.includes('формате 1С')")
     assert 'пропускаем 1' in summary and not p.locator('[data-act=bankGo]').count(),(summary,p.locator('[data-act=bankGo]').count())
 
+def store_cards(p):
+    p.wait_for_selector('#sStore')
+    p.evaluate("""()=>{
+      const prod=App.byId('products','product');
+      Object.assign(prod,{price:500,cost:120,stock:{wh:2}});
+      window.calls=[];
+      App.api.doc=async(...a)=>{calls.push(a);return {id:'doc',num:'1'}};
+      App.api.update=async(...a)=>{calls.push(a)};
+      App.api.remove=async(...a)=>{calls.push(a);throw Object.assign(Error('linked'),{code:'23503'})};
+      App.reload=async()=>false;
+      App.ACT.quickDoc('writeoff|product');
+    }""")
+    p.fill('#lq0','3',timeout=4000)
+    p.click('#modal [data-act=docPost]')
+    assert not p.evaluate('calls.length'),'excessive writeoff submitted'
+    p.fill('#lq0','2')
+    p.click('#modal [data-act=docPost]')
+    assert p.evaluate("calls.length===1 && calls[0][1][0].qty===2 && calls[0][2]")
+    p.evaluate("calls.length=0;App.ACT.quickPrice('product')")
+    p.fill('#qpCost','')
+    p.click('#modal [data-act=quickPriceSave]')
+    assert not p.evaluate('calls.length'),'blank cost overwrote purchase price'
+    p.fill('#qpCost','120')
+    p.fill('#qpPrice','1 250,50')
+    p.click('#modal [data-act=quickPriceSave]')
+    assert p.evaluate('calls.length===1 && calls[0][2].price===1250.50 && calls[0][2].cost===120')
+    p.evaluate("calls.length=0;App.ACT.shopProductDetails('product')")
+    p.fill('#pPrice','')
+    p.click('#modal [data-act=saveProduct]')
+    assert not p.evaluate('calls.length'),'blank price overwrote sale price'
+    p.evaluate("App.closeModal();App.ACT.editClient('client')")
+    delete=p.locator('#modal [data-act=deleteClient]')
+    delete.click(timeout=3000)
+    assert not p.evaluate('calls.length')
+    delete.click()
+    assert p.evaluate("calls.length===1 && calls[0][0]==='customers' && calls[0][1]==='client'")
+    assert p.is_visible('#cName') and 'Есть история' in p.inner_text('#toast')
+    p.evaluate("()=>{App.api.remove=async(...a)=>{calls.push(a)}}")
+    delete.click()
+    assert p.evaluate('calls.length===1')
+    delete.click()
+    assert p.evaluate('calls.length===2')
+    p.wait_for_selector('#scrim',state='hidden')
+
+
 def contacts(p):
     p.wait_for_selector('#sStore')
     p.evaluate("""()=>{App.S.customers.push({id:'aa',phone:'9111111122',name:'Первый',email:'a@example.org'},{id:'bb',phone:'9222222233',name:'Второй',email:'b@example.org'});
@@ -294,6 +339,9 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (320,1440):
+            page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')
+            store_cards(page)
+            page.close()
             page=setup(browser,width,'owner',errors,'/?ws=crm&openShift#settings')
             bank_preview(page)
             page.evaluate("App.closeModal()")

@@ -20,3 +20,8 @@
 - [x] 213.1 Verify identity changes and pending lines on mobile and desktop.
 - [x] 213.2 Run local field, dialog and pre-release checks.
 - [x] 213.3 Verify replacement of CSV and bank files and payment selection before release.
+
+## v214
+- [x] 214.1 Test stock lifecycle, limits, price edits and customer deletion.
+- [x] 214.2 Implement protections and verify PostgreSQL and browser behavior.
+- [ ] 214.3 Verify release gates, backup and public assets.

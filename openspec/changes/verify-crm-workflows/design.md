@@ -20,3 +20,6 @@ Attach one request ID to each intake or advance form. Use the existing repair ID
 ## v213
 Track the last complete phone within the form. Reset linked identity on replacement. Keep pending order input in the draft through redraws and require explicit addition or clearing.
 Invalidate previews synchronously and check file revision before rendering asynchronous results.
+
+## v214
+Use a server deletion guard for all foreign keys, including cascading links. Preserve existing price and cost when input is incomplete. Check free stock at posting and keep drafts editable.

@@ -48,7 +48,9 @@ function clientForm(id){
     ${App.fld("cNote","Заметка",App.area("cNote",c.note||"","Устройства, предпочтения, договорённости"),"full")}
     <div class="fld full">${App.chk("cBlack","Чёрный список (предупреждать на кассе и при приёме)",c.blacklisted)}</div>
     ${App.fld("cBlackR","Причина",App.inp("cBlackR",c.blackReason),"full")}
-  </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveClient" data-id="${esc(id||"")}">Сохранить</button></div>`);
+  </div>
+  ${id&&App.can("del")?`<div class="fld full"><button type="button" class="btn danger" data-act="deleteClient" data-id="${esc(id)}">Удалить клиента</button><small>Только для карточек без истории и связанных записей.</small></div>`:""}
+  <div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="saveClient" data-id="${esc(id||"")}">Сохранить</button></div>`);
   const inp=$("#cPhone"),warn=$("#cPhoneWarn");
   if(inp&&warn){
     inp.addEventListener("input",()=>{
@@ -60,6 +62,22 @@ function clientForm(id){
     });
   }
 }
+ACT.deleteClient=async(id,btn)=>{
+  if(!App.can("del")||!id||!btn?.isConnected||btn.disabled||btn.dataset.id!==id)return;
+  if(!App.confirm2(btn,"Подтвердить удаление"))return;
+  const save=$("#modal [data-act=saveClient]");
+  if(!save||save.disabled||save.dataset.id!==id)return;
+  btn.disabled=save.disabled=true;
+  try{
+    await App.api.remove("customers",id);
+    S.customers=S.customers.filter(c=>c.id!==id);
+    if(btn.isConnected)App.closeModal();
+    App.render();
+    App.toast("Клиент удалён");
+  }catch(e){
+    App.toast(e.code==="23503"?"Удаление невозможно. Есть история или связанные записи клиента.":e.message);
+  }finally{btn.disabled=save.disabled=false}
+};
 ACT.saveClient=async(id,btn)=>{
   const V=App.val,k=App.phoneKey(V("cPhone"));
   if(!App.validPhone(V("cPhone")))return App.toast("Нужен телефон: 10 цифр после +7");

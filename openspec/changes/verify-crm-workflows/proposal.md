@@ -18,3 +18,6 @@ Check the dedicated repair workspace from intake to handover or cancellation, in
 
 ## v213
 Audit contact changes and pending custom order lines in retail forms.
+
+## v214
+Verify receipt, writeoff, price and card edits. Allow management to delete only clients with no history.
