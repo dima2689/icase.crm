@@ -196,6 +196,58 @@ begin
 end $$;
 rollback to register_tenders;
 
+-- A debt tender is not money received. Try the old full-price payout first.
+savepoint debt_refunds;
+reset role;
+do $
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid; refund uuid; payments jsonb; lines jsonb;
+  paid numeric; payout numeric; balance numeric; failures int:=0;
+begin
+  insert into products(name,price,cost) values ('QA debt refund',1000,100) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,1);
+  set local role authenticated;
+  foreach paid in array array[0,300] loop
+    payments:=jsonb_build_array(jsonb_build_object('method','debt','amount',1000-paid));
+    if paid>0 then payments:=payments||jsonb_build_array(jsonb_build_object('method','card','amount',paid)); end if;
+    receipt:=create_pos_sale_once(gen_random_uuid(),pt,sh,jsonb_build_object('p_wh',wh,
+      'p_customer','b1070000-0000-4000-8000-000000000030',
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',1,'price',1000,'discount',0)),
+      'p_payments',payments));
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),'qty',1));
+    assert (select sum(amount) from debts where sale_id=receipt and status='open')=1000-paid;
+    assert coalesce((select sum(amount) from cash_ops where ref=(select num from sales where id=receipt)),0)=paid;
+    req:=gen_random_uuid();
+    begin
+      refund:=pos_return_once(req,sh,receipt,lines,1000,'card','QA',wh,false,null);
+      select -sum(amount) into payout from cash_ops where ref=(select num from returns where id=refund);
+      select coalesce(sum(amount),0) into balance from debts where sale_id=receipt and status='open';
+      raise notice 'UNSAFE paid=% refunded=% outstanding=%',paid,payout,balance;
+      failures:=failures+1;
+      continue;
+    exception when check_violation then
+      if sqlerrm not like 'Проверьте выплату по чеку с долгом%' then raise; end if;
+    end;
+    assert not exists(select from returns where sale_id=receipt);
+    assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+    assert (select amount from debts where sale_id=receipt and status='open')=1000-paid;
+    refund:=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    assert refund=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    assert (select count(*)=1 and sum(amount)=1000 from returns where sale_id=receipt);
+    assert (select count(*)=1 and bool_and(status='cancelled') from debts where sale_id=receipt);
+    assert (select count(*)=case when paid=0 then 0 else 1 end and coalesce(sum(amount),0)=-paid
+            from cash_ops where ref=(select num from returns where id=refund));
+    assert (select qty from stock where product_id=sku and warehouse_id=wh)=1;
+    raise notice 'PASS debt return: paid=% cancelled=% stock=1 retry=unchanged',paid,1000-paid;
+  end loop;
+  if failures>0 then raise exception 'Debt overpayment in % cases',failures; end if;
+end $;
+rollback to debt_refunds;
+
+
 -- Return amounts must match the discounted entitlement down to one kopek.
 do $$
 declare
