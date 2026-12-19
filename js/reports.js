@@ -73,7 +73,6 @@ App.receiptLines=(sale,refund=null)=>{
 };
 function bars(rows,fmt=money){const max=Math.max(1,...rows.map(r=>Math.abs(r[1])));
   return `<div class="hbars">${rows.map(([l,v,sub])=>`<div class="hb"><span class="hb-l">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="hb-t"><i style="width:${Math.max(1,Math.abs(v)/max*100)}%"></i></span><b class="num">${fmt(v)}</b></div>`).join("")||'<div class="empty sm">Нет данных</div>'}</div>`}
-ACT.repPerSet=k=>{App.ui.repPeriod=k;App.render()};
 VIEWS.reports={
   actions(){
     const disabled=App.periodError(...reportRange())?" disabled":"";
@@ -82,9 +81,7 @@ VIEWS.reports={
   render(){
     const u=App.ui,pt=u.repPoint||"",[from,to]=reportRange(),error=App.periodError(from,to);
     const invalid=error?' aria-invalid="true" aria-describedby="repPeriodError"':"";
-    const qPers=[["today","Сегодня"],["week","Неделя"],["month","Этот месяц"],["prev_month","Прошлый месяц"]];
     const filters=`<div class="anbar">${App.sel("repPoint",[["","Все точки"],...App.points(true).map(p=>[p.id,p.name])],pt,'data-filter-sel="repPoint" aria-label="Точка"')}${App.sel("repPeriod",[...App.PERIODS,["custom","Свой период"]],u.repPeriod,'data-filter-sel="repPeriod" aria-label="Период"')}
-      <div class="chips an-qper">${qPers.filter(([k])=>App.PERIODS.some(x=>x[0]===k)).map(([k,l])=>`<button type="button" class="chip ${u.repPeriod===k?"on":""}" data-act="repPerSet" data-id="${k}">${l}</button>`).join("")}</div>
       ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"'+invalid)+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'+invalid):""}
       ${error?`<span class="hint bad" id="repPeriodError" role="alert">${error}</span>`:`<span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span>`}</div>`;
     if(error)return filters;
@@ -139,6 +136,7 @@ VIEWS.reports={
       ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b class="num">${money(woSum)}</b><small>по закупке</small></div>`:""}
     </div>
     ${!pt&&byPoint.length>1?`<section class="card"><div class="card-h"><h2>Выручка по точкам</h2></div>${bars(byPoint.sort((a,b)=>b[1]-a[1]))}</section>`:""}
+    ${top.length||[byCat,byPay,bySeller].some(group=>Object.keys(group).length)?`
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Продажи по категориям</h2></div>${bars(rubles(byCat).sort((a,b)=>b[1]-a[1]))}</section>
       <section class="card"><div class="card-h"><h2>По способам оплаты</h2><span class="pill">продажи</span></div>${bars(rubles(byPay).map(([m,v])=>[App.payLabel(m),v]).sort((a,b)=>b[1]-a[1]))}</section>
@@ -148,6 +146,7 @@ VIEWS.reports={
       ${top.map(([n,x])=>`<tr><td>${esc(n)}</td><td class="n num">${x.q}</td><td class="n num">${money(x.v/100)}</td>${cost?`<td class="n num">${x.unknown?'Нет данных':money(x.pr/100)}</td>`:""}</tr>`).join("")||'<tr><td colspan="4" class="empty">Нет продаж</td></tr>'}</tbody></table></div></section>
       <section class="card"><div class="card-h"><h2>Продавцы</h2></div>${bars(rubles(bySeller).map(([id,v])=>[App.nameOf(id),v]).sort((a,b)=>b[1]-a[1]))}</section>
     </div>
+    `:'<p class="card empty sm">За этот период нет продаж и возвратов. Выберите другой период для разбивки.</p>'}
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>Ремонт по мастерам</h2></div><div class="tbl-wrap"><table><thead><tr><th>Мастер</th><th class="n">Закрыто</th><th class="n">Выручка</th><th class="n">Средний срок</th></tr></thead><tbody>
       ${Object.entries(repByMaster).map(([m,x])=>`<tr><td>${esc(m)}</td><td class="n num">${x.n}</td><td class="n num">${money(x.v)}</td><td class="n num">${Math.round(x.d/x.n*10)/10} дн.</td></tr>`).join("")||'<tr><td colspan="4" class="empty">Нет закрытых ремонтов</td></tr>'}</tbody></table></div></section>

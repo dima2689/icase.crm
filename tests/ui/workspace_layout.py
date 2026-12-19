@@ -74,6 +74,26 @@ def inspect(page):
     return page.evaluate(script.replace('__CHECK__',CHECK.replace('__TEXT__',TEXT)))
 
 
+def order_filters(page):
+    page.evaluate("""()=>{
+      const rows=App.S.siteorders, original=rows[0];
+      rows.push({...original,id:'paidTest',status:'confirmed',paid:true},
+                {...original,id:'closedTest',status:'done',paid:true},
+                {...original,id:'unpaidTest',status:'new',paid:false});
+      history.replaceState(null,'','#orders');App.route();
+    }""")
+    try:
+        assert page.locator('[data-act=soMode][data-id=trade_in]').count()==1
+        if page.locator('#soStSelect').is_visible():
+            page.select_option('#soStSelect','paid')
+        else:
+            page.click('[data-act=soSt][data-id=paid]')
+        assert page.locator('[data-act=openSO][data-id=paidTest]').is_visible()
+        assert not page.locator('[data-act=openSO][data-id="closedTest"],[data-act=openSO][data-id="unpaidTest"]').count()
+    finally:
+        page.evaluate("App.S.siteorders.splice(-3);App.ACT.soSt('open')")
+
+
 def repair(page, width):
     page.evaluate("""()=>{
       const r=App.S.repairs[0];
@@ -91,6 +111,14 @@ def repair(page, width):
     page.wait_for_selector('.rboard')
     page.evaluate("App.ACT.repView('home')")
     assert '1заказ' == ''.join(page.locator('.rd-ring').inner_text().split())
+    for target in ['.rd-bar', '.rd-fin']:
+        panel = page.locator(f'.rd-detail:has({target})')
+        content = panel.locator(target).first
+        assert content.is_hidden()
+        panel.locator('summary').click()
+        assert content.is_visible()
+        panel.locator('summary').click()
+        assert content.is_hidden()
     page.evaluate("App.ACT.newRepair()")
     page.locator('.od-quick summary').first.click()
     for group in ['#modal .rin','#modal .rsec .form']:
@@ -145,6 +173,7 @@ if __name__=='__main__':
                 assert count==(18 if ws=='crm' else 6)
                 if ws=='crm':
                     assert tabs>=45
+                    order_filters(p)
                     for action,arg,selectors in [
                         ('rqNew','repair',['#rqName']),('pzCancel','pre',['#pcW']),
                         ('debtNew','',['#dnCp','#dnNote']),('soEdit','web',['#soAddr','#soNote','#soItemQ'])

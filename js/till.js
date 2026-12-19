@@ -168,12 +168,13 @@ function mobileSale(c,screen){
   const {nPos,t,wh,sh,st,issues}=c,closed=!sh&&st.requireShift;
   const tabs=[['catalog','list','Каталог'],['scan','barcode','Сканер'],['search','search','Поиск']];
   const cart=screen==='cart',inList=tab==='catalog';
-  const total=`Итого: ${amount(t.total)}`;
   return `<div class="till mp" data-screen="${screen}">
     <section id="pos-panel-catalog" tabindex="-1" aria-label="Каталог">
       <header class="mp-bar">${ib('tMenu','menu','Меню кассы')}<strong>Продажа</strong>
-        <button id="pos-step-cart" data-act="posStep" data-id="cart" aria-label="Чек, товаров: ${nPos}">${icon('basket')}${nPos?`<b>${nPos}</b>`:''}</button></header>
-      <button class="mp-total${nPos?' ready':''}" data-act="posStep" data-id="cart">${total}</button>
+        <button id="pos-step-cart" class="mp-total${nPos?' ready':''}" data-act="posStep" data-id="cart" aria-label="Чек, товаров: ${nPos}, сумма ${amount(t.total)} ₽">
+          <span>Чек${nPos?` <b>${nPos}</b>`:''}</span><span>${amount(t.total)} ₽</span>${icon('next')}
+        </button>
+      </header>
       ${!wh?row('posWhDlg','Выбрать склад кассы','',App.can('settings')?'':'disabled'):closed?row('tShift',App.can('shift')?'Открыть смену':'Смена закрыта','',App.can('shift')?'':'disabled'):''}
       <nav class="mp-tabs" aria-label="Добавить в чек">${tabs.map(([id,k,label])=>ib('mpTab',k,label,id,`aria-pressed="${tab===id}"`)).join('')}${ib('tCustom','plus','Добавить вне каталога')}</nav>
       <div class="mp-find" ${inList?'hidden':''}>${App.posSearchField(false,tab==='scan'?'Штрихкод или IMEI':'Наименование, код, артикул или штрихкод')}

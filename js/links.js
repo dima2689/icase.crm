@@ -611,10 +611,10 @@ function renderTaskCard(t,t0,t1,boardCol=""){
     </div>
     <div class="tk-main">
       <div class="tk-meta-top">
-        <span class="pill ${src.cls} sm">${esc(src.badge)}</span>
+        ${src.badge==="Задача"?"":`<span class="pill ${src.cls} sm">${esc(src.badge)}</span>`}
         <span class="pill ${due.cls} sm num">${esc(due.label)}</span>
         ${whoName?`<span class="tk-who">${esc(whoName)}</span>`:""}
-        ${t.autoKey?`<span class="tk-auto" title="Автонапоминание">авто</span>`:""}
+        ${t.autoKey&&src.badge!=="Авто"?`<span class="tk-auto" title="Автонапоминание">авто</span>`:""}
       </div>
       <button type="button" class="tk-title-btn" data-act="taskEdit" data-id="${esc(t.id)}">
         <span class="tk-title-txt">${esc(cleanText(t.title))}</span>

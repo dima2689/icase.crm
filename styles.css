@@ -2492,9 +2492,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 /* ===== v47: Ремонты и предзаказы (Этап 3) ===== */
 .num{font-variant-numeric:tabular-nums}
-.pz-kpi{margin-bottom:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
-@media (max-width:960px){.pz-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:380px){.pz-kpi{grid-template-columns:minmax(0,1fr)}}
 .tile.tlink{text-align:left;cursor:pointer;font:inherit;color:inherit;transition:border-color .15s,background-color .15s,box-shadow .15s}
 .tile.tlink:hover{border-color:#94a3b8}
 .tile.tlink.on{border-color:#2563eb !important;background-color:#eff6ff !important;box-shadow:0 0 0 1px rgba(37,99,235,.18)}
@@ -2572,9 +2569,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .pz-mc-foot{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between;font-size:12.5px}
 
 /* ===== v48: Заказы/заявки с сайта, Финансы, Отчёты и Аналитика (Этап 4) ===== */
-.so-kpi{margin-bottom:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
-@media (max-width:960px){.so-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:380px){.so-kpi{grid-template-columns:minmax(0,1fr)}}
 
 @media (min-width:381px) and (max-width:1100px){
   .fin-kpi:has(>:nth-child(5):last-child)>:nth-child(5){grid-column:1/-1}
@@ -2585,10 +2579,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 
 .anbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
 .anbar>select{width:auto;min-width:154px}
-.an-qper{display:inline-flex;flex-wrap:wrap;gap:6px;margin:0}
-@media (max-width:760px){
-  .an-qper{flex-wrap:nowrap;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
-}
 @media (min-width:761px){
   .tabs.an-tabs{
     gap:var(--option-gap);border-bottom:0;padding:4px;border-radius:12px;
@@ -2608,7 +2598,6 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .sorow .csum{flex:0 0 auto;white-space:nowrap;margin-left:8px}
 .anbar{min-width:0;max-width:100%}
 @media (max-width:760px){
-  .an-qper{flex:1 1 100%;width:100%;min-width:0}
 }
 
 /* ===== v49: Цены конкурентов (#market) — KPI, быстрые чипы, панель источников и сверка с CRM ===== */
@@ -4683,8 +4672,6 @@ body.modal-open #toast:has(.rd-alert){display:none}
   #main:has(>#view:not([data-view=pos])) #top-acts .ma-pop .btn{white-space:normal}
   #view:not([data-view=pos]) .tiles .tile{padding:7px 8px;gap:1px;min-width:0;overflow-wrap:anywhere}
   #view .tiles .tile>b:not(.mid){font-size:clamp(16px,4.4vw,18px)}
-  #view .tiles.pz-kpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:0}
-  #view .tiles.pz-kpi .tile>small{font-size:12px}
   #view :is(.rd-home,.rd-panels,.rd-hero,.rd-side){gap:7px}
   #view .rd-home .rd-card{padding:8px}
   #view .rd-home .rd-card header{margin-bottom:5px}
@@ -4927,10 +4914,10 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
     content:"";position:fixed;inset:0;z-index:42;background:rgba(15,23,42,.36);pointer-events:none
   }
 }
-#view .tab-strip{display:flex;gap:4px;align-items:center;min-width:0;max-width:100%;margin-bottom:12px}
+#view .tab-strip{display:flex;gap:4px;align-items:center;min-width:0;max-width:100%;margin-bottom:0}
 #view .tab-strip>.tabs-scroll{display:flex;flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0;gap:var(--option-gap);overscroll-behavior-x:contain}
 #view .tab-strip .tabs-scroll>.tab{flex:none;width:auto;white-space:nowrap;max-width:none}
-#view .tab-strip>button{flex:none;width:36px;height:36px;border-radius:10px;background:var(--surface);border:1px solid var(--line);color:var(--ink);display:grid;place-items:center;cursor:pointer}
+#view .tab-strip>button{flex:none;width:36px;height:36px;border-radius:10px;background:transparent;border:1px solid transparent;color:var(--pri);display:grid;place-items:center;cursor:pointer}
 #view .tab-strip>button:disabled{color:var(--muted);opacity:.55;cursor:default}
 #view .tab-strip.fits>button{display:none}
 #view .dash-hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
@@ -5209,8 +5196,6 @@ kbd {
 .ctree .ctl { border-radius:8px; }
 .ctree .ctn.on .ctl { background:#eff6ff; color:#1d4ed8; font-weight:600; }
 
-/* --- Аналитика: активный чип периода --- */
-.an-qper .chip.on { background-color:#eff6ff; color:#1d4ed8; border-color:#93c5fd; }
 
 /* ── mobile layout polish v115 ── */
 @media (max-width:760px) {
@@ -5580,7 +5565,7 @@ kbd {
 }
 
 /* На телефоне сначала поиск и записи. Дополнительные условия открываются рядом с поиском. */
-#view .quick-filters>.filter-toggle,#view .mobile-totals,#view #helpTopic,#view .site-status>select{display:none}
+#view .quick-filters>.filter-toggle,#view #helpTopic,#view .site-status>select{display:none}
 @media screen and (max-width:760px){
   #view .quick-filters:has(.filter-toggle){
     display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--action-gap)
@@ -5601,19 +5586,15 @@ kbd {
   #view .anbar{margin-block:0}
   #view .anbar>select{flex:1 1 138px;min-width:0}
   #view .anbar>.muted{flex-basis:100%}
-  #view .anbar>.an-qper,#view .market-actions>a[href="#pricing"],
+  #view .market-actions>a[href="#pricing"],
   #view[data-view=finance] .card-h>[data-act=finOp][data-id=transfer],
-  #view .hnav nav,#view .tiles:is(.so-kpi,.pz-kpi){display:none}
+  #view .hnav nav{display:none}
   #view #helpTopic,#view .site-status>select{display:block;width:100%;min-width:0}
   #view .site-status>.chips{display:none}
   #view .site-disabled{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;font-size:13px}
   #view .site-disabled>.btn{margin:0;white-space:nowrap;flex:none}
   #view .market-search-panel{order:-1;gap:8px}
   #view .market-search-panel :is(#marketToolbar,.market-status):empty{display:none}
-  #view .mobile-totals{
-    display:flex;flex-wrap:wrap;gap:4px 14px;padding:2px 4px;color:var(--muted);font-size:13px;line-height:1.5
-  }
-  #view .mobile-totals b{color:var(--ink);font-weight:600;white-space:nowrap}
   #view .rd-fast>.rd-chip.is-empty,#view .rd-fast:not(:has(.rd-chip:not(.is-empty))){display:none}
   #view .rd-panels>.rd-card:has([data-act=rdGroup][data-id=recent]){order:-1}
   #view .tk-quick-card,#view .tk-buckets small,#view .wl-summary,#view .tk-foot>:is([data-act=taskEdit],.tk-client-list){display:none}
@@ -5687,7 +5668,7 @@ kbd {
   }
   #view:not([data-view=pos]) :is(.list-mini button,.cnm>b,.tk-title-txt,.pz-mcard b,.rd-record>b){font-size:16px;line-height:1.4}
   #view:not([data-view=pos]) :is(.list-mini small,.cnm small,.cnm .tech,.tk-meta,.rd-record small,.tiles .tile small){font-size:13px;line-height:1.45}
-  #view:not([data-view=pos]) :is(.tile>span,.crow .csum,.mobile-totals,.empty){font-size:14px;line-height:1.45}
+  #view:not([data-view=pos]) :is(.tile>span,.crow .csum,.empty){font-size:14px;line-height:1.45}
   #view:not([data-view=pos]) .crow{padding-block:14px}
   #view:not([data-view=pos]) :is(.crow,.tile,.pcard,.whr,.sale-open,#saleTotals){font-variant-numeric:tabular-nums}
   #view:not([data-view=pos]) :is(.crow,.sale-open,.product-name,.whr-main):active{background:#edf4ff}
@@ -6230,8 +6211,6 @@ input[data-money]{font-variant-numeric:tabular-nums}
   .mp-bar strong{position:absolute;left:50%;transform:translateX(-50%);font-size:18px;font-weight:600;pointer-events:none}
   #view .mp .mp-bar button{width:48px;height:48px;position:relative;justify-content:center;padding:0;border-radius:50%;color:#202124}
   .mp-bar button:first-child{margin-right:auto}
-  #view .mp #pos-step-cart svg{width:27px;height:27px}
-  #pos-step-cart b{position:absolute;top:19px;right:21px;background:#de341b;color:white;min-width:21px;line-height:21px;padding:0 4px;border-radius:20px;font-size:13px;text-align:center}
   #view .mp .mp-total{margin:6px 24px 20px;min-height:60px;flex:none;justify-content:center;background:#e7e7e7;border-radius:7px;color:#888;font-size:clamp(20px,6vw,24px);font-weight:700;gap:5px;text-align:center}
   #view .mp .mp-total.ready{background:#1e9ed4;color:#fff}
   #view .mp .mp-total.ready:active{background:#0b82b3}
@@ -6258,7 +6237,14 @@ input[data-money]{font-variant-numeric:tabular-nums}
   #view .mp .mp-find{position:relative;min-height:80px;overflow:auto}
   #view .mp .mp-find [data-act=tMatch]{position:absolute;top:0;right:0;width:48px;height:48px;justify-content:center}
   #view .mp .mp-find:has([data-act=tMatch]) #posQ{padding-right:50px}
-  #view .mp #pos-panel-catalog:has(.mp-find:not([hidden]))>.mp-total{display:none}
+  #view .mp #pos-panel-catalog .mp-bar{height:auto;min-height:56px;gap:6px;padding:4px 10px 4px 2px}
+  #view .mp #pos-panel-catalog .mp-bar strong{position:static;transform:none;font-size:16px;margin-right:auto}
+  #view .mp #pos-panel-catalog .mp-bar button:first-child{margin:0;flex:none}
+  #view .mp #pos-step-cart{margin:0;width:auto;height:auto;min-height:44px;min-width:0;max-width:60%;padding:6px 10px;display:flex;flex-wrap:wrap;gap:3px 8px;align-items:center;color:#23436d;background:#edf3fb;border-radius:10px;font-size:15px;font-weight:600;line-height:1.35}
+  #view .mp #pos-step-cart.ready{color:white;background:#225ee0}
+  #view .mp #pos-step-cart b{font-size:13px;font-weight:600;background:#ffffff30;border-radius:6px;padding:1px 4px}
+  #view .mp #pos-step-cart svg{width:15px;height:15px}
+  #view .mp #pos-step-cart span{overflow-wrap:anywhere;min-width:0}
   #view .mp .mp-find .pos-search-field{width:100%;border-bottom:1px solid var(--line)}
   #view .mp .mp-find #posQ{height:49px;background:white;border:0;border-radius:0;padding-left:39px;box-shadow:none}
   #view .mp .mp-find #posPick{position:static;max-height:none;min-width:0;width:100%;border:0;box-shadow:none;border-radius:0}
@@ -6552,4 +6538,26 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   #view .market-card summary::before{grid-column:2;grid-row:1;margin-inline:4px}
   #view .market-card summary>*{grid-column:1}
   #view .market-card summary .market-best{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;text-align:left;margin:0}
+}
+
+/* Сводки относятся ко всем открытым документам, фильтры — к списку. */
+.workflow-totals{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;font-size:14px;line-height:1.45;color:var(--muted);padding:3px 0}
+.workflow-totals b{font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+#view .rd-panels{align-items:start}
+#view .rd-home .rd-detail{padding-block:3px}
+#view .rd-detail[open]{padding-bottom:10px}
+#view .rd-detail summary{cursor:pointer;min-height:44px;padding:11px 0;font-weight:600;line-height:1.4;color:var(--ink)}
+#view .tab-strip .tabs-scroll{scroll-padding-inline:6px}
+#view .tab-strip>button:hover:not(:disabled){background:var(--pri-soft)}
+#view .tabs:has([data-act=supTab]),#view .tabs:has([data-act=printTab]){flex-wrap:wrap;overflow:visible}
+#view .tabs:has([data-act=supTab]) a{margin-left:auto;color:var(--pri);text-decoration:none}
+@media(max-width:760px){
+  #view .workflow-totals{gap:4px 12px}
+  #view .tabs:has([data-act=supTab]),#view .tabs:has([data-act=printTab]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+  #view .tabs:has([data-act=supTab]):has(a){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view .tabs:is(:has([data-act=supTab]),:has([data-act=printTab])) .tab{margin:0;padding:5px 3px;white-space:normal;line-height:1.3;min-height:44px;min-width:0;max-width:none;justify-content:center;text-align:center;overflow-wrap:anywhere}
+  #view .rd-tabs{background:none;border-bottom:1px solid var(--line);border-radius:0;padding:0;gap:0}
+  #view .rd-home .rd-short button{font-size:13px}
+  #view .rd-tabs button{border-radius:0;box-shadow:none}
+  #view .rd-tabs button.selected{background:var(--pri-soft);color:var(--pri);border-bottom:3px solid currentColor}
 }

@@ -52,8 +52,8 @@ VIEWS.dashboard={
       ${App.tasksDue?`<a class="tile click" href="#tasks"><span>Задачи на сегодня</span><b>${App.tasksDue()}</b><small>${S.waitlist.filter(w=>w.status==="ready").length?"звонков "+S.waitlist.filter(w=>w.status==="ready").length:"напоминания и звонки"}</small></a>`:""}
       ${App.apprTile?App.apprTile():""}<button class="tile click ${low.length?"warn":""}" data-act="lowStock"><span>Заканчиваются товары</span><b>${low.length}</b><small>ниже минимума</small></button>
     </div>
-    <div class="grid ${!hasRep||ready.length?'g2':''}">
-      <section class="card"><div class="card-h"><h2>Выручка за 14 дней</h2></div>${App.barChart(days,vals)}</section>
+    <div class="grid ${vals.some(Boolean)&&(!hasRep||ready.length)?'g2':''}">
+      ${vals.some(Boolean)?`<section class="card"><div class="card-h"><h2>Выручка за 14 дней</h2></div>${App.barChart(days,vals)}</section>`:""}
       ${ready.length?`<section class="card"><div class="card-h"><h2>Готовы к выдаче</h2><button class="btn sm" data-act="repFilter" data-id="ready">Все · ${readyCount}</button></div>
         <div class="list-mini">${ready.slice(0,5).map(App.repMini).join("")}</div>
       </section>`:''}

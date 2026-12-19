@@ -253,7 +253,9 @@ def continuous_catalog(page, width):
     feed=page.locator('#plist')
     assert not page.locator('#pos-panel-catalog :is(.t-pages,.t-bar,.t-state,.t-code,[data-act=tStar],[data-id=favorites])').count()
     assert 'TESTSKU' not in feed.inner_text()
-    assert page.locator('#pos-panel-catalog [data-act=posStep][data-id=cart]').count()==(2 if width<=760 else 1)
+    assert page.locator('#pos-panel-catalog [data-act=posStep][data-id=cart]').count()==1
+    if width<=760:
+        assert page.locator('#pos-step-cart.mp-total').is_visible()
     def load_all(count):
         start=feed.locator('button').count()
         assert 0 < start < count

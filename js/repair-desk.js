@@ -204,6 +204,7 @@ function metrics(rows){
   return {days,received,refunded};
 }
 function graph(days,variant="revenue"){
+  if(!days.some(Boolean))return "";
   const min=Math.min(0,...days),span=Math.max(0,...days)-min||1;
   const path=days.map((v,i)=>`${i?"L":"M"}${i*30} ${43-Math.round((v-min)*39/span)}`).join(" ");
   return `<svg class="rd-chart" viewBox="0 0 390 51" preserveAspectRatio="none" aria-label="${variant==="orders"?"Принятые заказы":"Поступления за вычетом возвратов"} за 14 дней">
@@ -251,7 +252,7 @@ function home(){
       <section class="rd-card rd-revenue">
         ${finance?`<button type="button" data-act="rdMask" class="rd-eye" aria-label="${concealed?"Показать":"Скрыть"} выручку">${ico("eye")}</button>`:""}
         ${groupBtn(finance?"day":"today",`<span>${finance?"Выручка сегодня":"Принято сегодня"} ${arrow}</span><strong>${finance?concealed?"•••• ₽":money(totals.days.at(-1)/100):group("today",rows).length}</strong>`,"rd-number")}
-        ${finance?graph(totals.days):graph(Array.from({length:14},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-13);return rows.filter(r=>App.sameDay(r.createdAt,d)).length}),"orders")}
+        ${finance?(concealed?"":graph(totals.days)):graph(Array.from({length:14},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-13);return rows.filter(r=>App.sameDay(r.createdAt,d)).length}),"orders")}
         <div class="rd-short">${shortcuts.map(([a,i,t,id])=>button(a,id||"",ico(i)+"<span>"+t+"</span>")).join("")}</div>
       </section>
       ${groupBtn("active",`<span>В работе ${arrow}</span><div class="rd-ring" style="background:conic-gradient(${open?stops:"#e6ecf6"})"><span><b>${open}</b>${App.plural(open,"заказ","заказа","заказов")}</span></div>
@@ -263,18 +264,19 @@ function home(){
       return groupBtn(k,`${l} <b>${n}</b>`,`rd-chip rd-${k}${n?"":" is-empty"}`);
     }).join("")}</div>
     <div class="rd-panels">
-      <section class="rd-card"><header><h3>Заказы по статусам</h3></header>
+      <section class="rd-card">${title("Последние заказы","rdGroup","recent","Все")}
+        ${rows.slice(0,5).map(r=>row(r)).join("")||'<p class="rd-muted">Пока нет заказов</p>'}
+      </section>
+
+      <details class="rd-card rd-detail"><summary>Заказы по статусам</summary>
         ${statuses.map(k=>{
           const line=`<span>${App.RS[k].label}</span><i><i style="width:${(counts[k]||0)*100/Math.max(1,...Object.values(counts))}%;background:${colors[k]}"></i></i><b>${counts[k]||0}</b>`;
           return ["ready","parts","approve"].includes(k)||(!finance&&k==="new")?`<div class="rd-bar">${line}</div>`:groupBtn(k,line,"rd-bar");
         }).join("")}
-      </section>
-      ${finance?`<section class="rd-card"><header><h3>Финансы за месяц</h3></header>
+      </details>
+      ${finance?`<details class="rd-card rd-detail"><summary>Финансы за месяц</summary>
         <div class="rd-fin">${[["payments","Приход",totals.received],["refunds","Возвраты",totals.refunded],["net","Итого",totals.received-totals.refunded]].map(([k,l,v])=>groupBtn(k,`<span>${l}</span><b>${concealed?"•••• ₽":money(v/100)}</b>`)).join("")}</div>
-      </section>`:""}
-      <section class="rd-card">${title("Последние заказы","rdGroup","recent","Все")}
-        ${rows.slice(0,5).map(r=>row(r)).join("")||'<p class="rd-muted">Пока нет заказов</p>'}
-      </section>
+      </details>`:""}
       <section class="rd-card">${title("Мастера за месяц","rdGroup","completed","Выдано "+finished.length)}
         ${[...staff].sort((a,b)=>b[1]-a[1]).map(([id,n])=>groupBtn("master:"+id,`<span class="rd-avatar">${esc(App.nameOf(id).slice(0,1))}</span><span>${esc(App.nameOf(id))}<small>${App.nw(n,"заказ","заказа","заказов")}</small></span>${arrow}`,"rd-person")).join("")||'<p class="rd-muted">В этом месяце ещё нет выданных заказов с мастером.</p>'}
       </section>

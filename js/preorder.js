@@ -53,24 +53,18 @@ function actions(o,paid){
 }
 
 /* ---------- раздел и KPI ---------- */
-function pzKpiHtml(base,curTab){
+function pzKpiHtml(base){
   const open=base.filter(o=>["waiting","arrived"].includes(o.status));
-  const arrived=open.filter(o=>o.status==="arrived");
   const waiting=open.filter(o=>o.status==="waiting");
   const late=waiting.filter(isLate).length;
   const openSum=open.reduce((a,o)=>a+App.kopeks(o.price),0)/100;
   const paidOpen=open.reduce((a,o)=>a+App.kopeks(App.pzPaid(o)),0)/100;
   const leftOpen=open.reduce((a,o)=>a+Math.max(0,App.kopeks(o.price)-App.kopeks(App.pzPaid(o))),0)/100;
-  return `<div class="mobile-totals">
+  return `<div class="workflow-totals">
     ${late?`<strong class="badc">Просрочено: ${late}</strong>`:""}
     <span>Открытые на <b class="num">${money(openSum)}</b></span>
     <span>Внесено <b class="num">${money(paidOpen)}</b></span>
     <span>К доплате <b class="num">${money(leftOpen)}</b></span>
-  </div><div class="tiles pz-kpi">
-    <button type="button" class="tile tlink ${curTab==="open"?"on":""}" data-act="pzTab" data-id="open"><span>Открытые</span><b class="num">${open.length}</b><small class="num">${open.length?"на "+money(openSum):"нет активных"}</small></button>
-    <button type="button" class="tile tlink ${curTab==="arrived"?"on":""}" data-act="pzTab" data-id="arrived"><span>Пришли — к выдаче</span><b class="num ${arrived.length?"okc":""}">${arrived.length}</b><small>${arrived.length?"в резерве по IMEI":"ожидают поставки"}</small></button>
-    <button type="button" class="tile tlink ${curTab==="waiting"?"on":""}" data-act="pzTab" data-id="waiting"><span>Ждём поставку</span><b class="num ${late?"badc":""}">${waiting.length}</b><small>${late?"просрочено: "+late:"контроль сроков"}</small></button>
-    <div class="tile"><span>Внесено предоплат</span><b class="num">${money(paidOpen)}</b><small class="num">к доплате ${money(leftOpen)}</small></div>
   </div>`;
 }
 VIEWS.preorders={
@@ -92,7 +86,7 @@ VIEWS.preorders={
     shown=list;
     const visible=new Set(list.map(o=>o.id));
     for(const id of picked)if(!visible.has(id))picked.delete(id);
-    return `${pzKpiHtml(base,u.pzTab)}
+    return `${pzKpiHtml(base)}
     <div class="tabs pz-tabs">${tabs.map(([k,l])=>`<button class="tab ${u.pzTab===k?"on":""}" aria-pressed="${u.pzTab===k}" data-act="pzTab" data-id="${k}">${l} <b class="num">${cnt(k)}</b></button>`).join("")}</div>
     <section class="card"><div class="card-h pzh">
       <input type="search" id="pzQ" placeholder="№, IMEI, клиент" value="${esc(u.pzQ)}" data-filter="pzQ" aria-label="Поиск предзаказов">

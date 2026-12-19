@@ -58,34 +58,27 @@ VIEWS.orders={
   render(){
     const u=App.ui,st=App.settings();
     const inqs=S.siteinquiries||[];
-    const ordOpenList=S.siteorders.filter(o=>["new","confirmed"].includes(o.status));
+    const isOpen=o=>["new","confirmed"].includes(o.status);
+    const ordOpenList=S.siteorders.filter(isOpen);
     const ordOpen=ordOpenList.length;
     const ordOpenSum=ordOpenList.reduce((a,o)=>a+num(o.total),0);
     const ordProbs=ordOpenList.filter(o=>o.problems).length;
-    const paidOpen=ordOpenList.filter(o=>o.paid).length;
     const tiList=inqs.filter(i=>i.kind==="trade_in"&&["new","in_progress"].includes(i.status));
     const tiOpen=tiList.length;
     const tiSum=tiList.reduce((a,i)=>a+num(i.finalEstimate!=null?i.finalEstimate:i.estimate),0);
     const reqOpen=inqs.filter(i=>i.kind!=="trade_in"&&["new","in_progress"].includes(i.status)).length;
     const mode=u.soMode||"orders";
 
-    const kpiStrip=`<div class="tiles so-kpi">
-      <button type="button" class="tile tlink ${mode==="orders"&&u.soSt==="open"?"on":""}" data-act="soKpi" data-id="orders"><span>Заказы в работе</span><b class="num">${ordOpen}</b><small>${ordProbs?`<span class="badc">внимание: ${ordProbs}</span>`:ordOpenSum?"на "+money(ordOpenSum):"очередь пуста"}</small></button>
-      <button type="button" class="tile tlink" data-act="soKpi" data-id="paid"><span>Оплачены / к выдаче</span><b class="num ${paidOpen?"okc":""}">${paidOpen}</b><small>${paidOpen?"готовы к проведению":"ожидают оплаты"}</small></button>
-      <button type="button" class="tile tlink ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in"><span>Трейд-ин с сайта</span><b class="num">${tiOpen}</b><small>${tiSum?"оценки на "+money(tiSum):"заявки на выкуп"}</small></button>
-      <button type="button" class="tile tlink ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests"><span>Сервис и предзаказы</span><b class="num">${reqOpen}</b><small>${inqs.length?"всего заявок: "+inqs.length:"обращения с сайта"}</small></button>
-    </div>`;
-
-    const modeTabs=kpiStrip+`<div class="tabs">
+    const modeTabs=`<div class="tabs">
       <button type="button" class="tab ${mode==="orders"?"on":""}" data-act="soMode" data-id="orders">Заказы${ordOpen?` <b class="num">${ordOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="trade_in"?"on":""}" data-act="soMode" data-id="trade_in">Трейд-ин${tiOpen?` <b class="num">${tiOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="requests"?"on":""}" data-act="soMode" data-id="requests">Сервис и предзаказы${reqOpen?` <b class="num">${reqOpen}</b>`:""}</button>
       <button type="button" class="tab ${mode==="all_inquiries"?"on":""}" data-act="soMode" data-id="all_inquiries">Все заявки${inqs.length?` (${inqs.length})`:""}</button>
-    </div>${mode==="orders"&&ordOpen?`<div class="mobile-totals">
+    </div>${mode==="orders"&&ordOpen?`<div class="workflow-totals">
       ${ordProbs?`<strong class="badc">Требуют внимания: ${ordProbs}</strong>`:""}
       <span>В работе на <b class="num">${money(ordOpenSum)}</b></span>
-      <span>Оплачено: <b class="num">${paidOpen}</b></span>
-    </div>`:mode==="trade_in"&&tiSum?`<div class="mobile-totals"><span>Оценки на <b class="num">${money(tiSum)}</b></span></div>`:""}`;
+
+    </div>`:mode==="trade_in"&&tiSum?`<div class="workflow-totals"><span>Оценки на <b class="num">${money(tiSum)}</b></span></div>`:""}`;
 
     if(mode!=="orders"){
       const base=inquiriesOfMode(mode);
@@ -114,12 +107,13 @@ VIEWS.orders={
     }
 
     const q=u.soQ.toLowerCase();
-    const list=App.sortDesc(S.siteorders).filter(o=>(u.soSt==="all"||(u.soSt==="open"?["new","confirmed"].includes(o.status):o.status===u.soSt))
+    const matchesStatus=(o,key)=>key==="all"||(key==="paid"?o.paid&&isOpen(o):key==="open"?isOpen(o):o.status===key);
+    const list=App.sortDesc(S.siteorders).filter(o=>matchesStatus(o,u.soSt)
       &&(!q||[o.num,o.extId,o.name,o.phone,o.email,(o.items||[]).map(i=>i.name).join(" ")].join(" ").toLowerCase().includes(q)));
-    const cnt=k=>S.siteorders.filter(o=>k==="open"?["new","confirmed"].includes(o.status):k==="all"||o.status===k).length;
+    const cnt=k=>S.siteorders.filter(o=>matchesStatus(o,k)).length;
     return `${modeTabs}
     ${!st.siteOrders?`<div class="banner info site-disabled">Заказы с сайта отключены.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
-    ${statusFilter("soSt",[["open","В работе"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
+    ${statusFilter("soSt",[["open","В работе"],["paid","Оплачены"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
     <div class="row-f"><input id="soQ" type="search" placeholder="Заказ, клиент, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
     <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
         <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
@@ -129,7 +123,6 @@ VIEWS.orders={
 };
 
 ACT.soMode=k=>{App.ui.soMode=k;App.render()};
-ACT.soKpi=k=>{App.ui.soMode="orders";App.ui.soSt="open";App.render()};
 ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */

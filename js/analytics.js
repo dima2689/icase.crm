@@ -176,9 +176,8 @@ VIEWS.analytics={
     const per=hasPeriod(t)?App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"'):"";
     const pt=pts.length>1?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
     const TB=[...TABS,...(App.AN_TABS||[]).map(x=>[x[0],x[1]])];
-    const qPers=[["7","7 дн."],["30","30 дн."],["month","Этот месяц"],["prev","Прошлый месяц"],["90","90 дн."]];
     const controls=`<div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
-      ${per||pt?`<div class="anbar">${per}${per?`<div class="chips an-qper">${qPers.map(([k,l])=>`<button type="button" class="chip ${u.anPer===k?"on":""}" data-act="anPerSet" data-id="${k}">${l}</button>`).join("")}</div>`:""}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
+      ${per||pt?`<div class="anbar">${per}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
     if(error)return controls;
     if(!App.reportReady(['sales','returns'])||(['prod','stock'].includes(t)&&!inventoryReady())||
       (t==='team'&&!App.reportReady(['points','staff'])))return controls+`<p class="hint bad" role="alert">${incomplete}</p>`;
@@ -186,7 +185,6 @@ VIEWS.analytics={
   }
 };
 ACT.anTab=k=>{App.ui.anTab=k;App.render()};
-ACT.anPerSet=k=>{App.ui.anPer=k;App.render()};
 function perText([f,t]){return `${f.toLocaleDateString("ru-RU")} — ${new Date(+t-1).toLocaleDateString("ru-RU")}, сравнение с таким же периодом до него`}
 const prevRange=(f,t)=>[shift(f,-span(f,t)),f];
 
