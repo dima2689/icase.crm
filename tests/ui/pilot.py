@@ -256,7 +256,7 @@ def sale(p):
     p.evaluate("""id=>{
       window.checks=[];
       App.api.rpc=async(name,args)=>{
-        checks.push([name,args.p_request]);return args.p_request===id?'qa-sale':null
+        checks.push([name,args.p_request]);return args.p_request===id?'bad60000-0000-4000-8000-000000000201':null
       }
     }""",req['p_request'])
     assert not p.locator('[data-act=tMenu]').count()

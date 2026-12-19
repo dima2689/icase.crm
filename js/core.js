@@ -91,6 +91,8 @@ const _nf=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:2});
 const _currency=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
 const money = App.money = n=>{const cents=App.kopeks(n)||0;return (cents%100?_currency:_nf).format(cents/100)+" ₽"};
 App.uid = p=>p+"_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+// Both checkout RPCs return sales.id (uuid). A generic success body is ambiguous.
+App.hasSaleId = value=>typeof value==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 App.uuid = ()=>typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(+c^(typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(1))[0]:Math.random()*256)&15>>(+c/4)).toString(16));
 App.nowISO = ()=>new Date().toISOString();
 /* даты: форматтеры создаются один раз, разбор ISO-строк кэшируется */

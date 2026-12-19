@@ -259,7 +259,7 @@ def warehouse_checkout(page):
         App.api = {rpc: async (name, args) => {
             App.testSales.push({name, args});
             if (App.testStaleSale) throw new Error("Для точки нужен действующий склад кассы");
-            return "sale";
+            return "bad60000-0000-4000-8000-000000000201";
         }};
         App.reload = async cols => { App.testReloads.push(cols); };
         App.render();
@@ -463,7 +463,7 @@ def debt_checkout(page):
         App.testSales = [];
         App.api = {
             customer: () => new Promise(resolve => { App.testCustomer = resolve; }),
-            rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }
+            rpc: async (name, args) => { App.testSales.push({name,args}); return "bad60000-0000-4000-8000-000000000201"; }
         };
         App.reload = async () => {};
         App.render();
@@ -497,7 +497,7 @@ def payment_checkout(page):
         App.S.products[0].warrantyMonths = 6;
         App.S.shifts.push({id:"shift", pointId:"point", status:"open"});
         App.testSales = [];
-        App.api = {rpc: async (name, args) => { App.testSales.push({name,args}); return "sale"; }};
+        App.api = {rpc: async (name, args) => { App.testSales.push({name,args}); return "bad60000-0000-4000-8000-000000000201"; }};
         App.reload = async () => {};
         App.render();
     }""")

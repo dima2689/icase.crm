@@ -359,7 +359,7 @@ ACT.posCheckSale=async(_,btn)=>{
   try{
     const sale=await App.api.rpc("pos_register_result",{p_request:id});
     if(point.id!==App.point()?.id||key!==pendingKey(point)||pendingSale(point)!==id)return;
-    if(sale!=null&&typeof sale!=="string")throw new Error("Unexpected pos_register_result type");
+    if(sale!==null&&!App.hasSaleId(sale))throw new Error("Unexpected pos_register_result type");
     if(sale&&unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
     if(sale)forgetRequest(key,id);
     else if(!markRetry(key,id))throw new Error("Too many retries — check sale manually");
@@ -912,6 +912,7 @@ ACT.posPay=mode=>{
     <div class="paygrid">${Object.entries(App.PAY).map(([m,l])=>`<div class="fld"><label for="pay_${m}">${l}</label><div class="row-f">${App.inp("pay_"+m,"","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="${m}">Всё</button></div></div>`).join("")}</div>
     ${App.phoneKey(P.phone).length===10?`<div class="paydebt"><div class="fld"><label for="pay_debt">В долг</label><div class="row-f">${App.inp("pay_debt","","money","0")}<button type="button" class="btn sm" data-act="payAll" data-id="debt">Всё</button></div></div>
       <div id="payDueField" hidden>${App.fld("payDue","Вернуть до",App.inp("payDue","","date"))}</div></div>`:`<p class="muted paydebt-hint">Для продажи в долг укажите телефон покупателя в чеке.</p>`}</details>
+    <p id="payFailure" class="warn" role="alert" hidden></p>
     <div class="total pos-modal-total" role="status"><span id="payLeftL"></span><b id="payLeft" class="num"></b></div>
     <div class="acts"><button type="button" class="btn" data-act="close">Отмена</button><button type="button" class="btn pri" data-act="posConfirm" id="payOk" data-shift="${esc(sh?.id||"")}" data-point="${esc(point.id)}" data-warehouse="${esc(wh)}" data-total="${t.totalCents}" disabled>Провести продажу</button></div></div>`);
   const form=$("#posPayment");
@@ -998,6 +999,7 @@ async function reconcile(btn){
   let result;
   try{
     result=await App.api.rpc("pos_register_result",{p_request:pending.id});
+    if(pending.sale&&result!==null&&!App.hasSaleId(result))throw Error("Invalid response");
   }catch(e){
     App.toast("Не удалось проверить операцию. Повторите проверку после подключения");
     return true;
@@ -1079,19 +1081,28 @@ ACT.posConfirm=async(_,btn)=>{
       const key=pendingKey(point);
       if(pendingSale(point))throw Error("Сначала проверьте предыдущую продажу");
       try{localStorage.setItem(key,form.request)}catch{throw Error("Браузер не сохранил код операции. Продажа не отправлена")}
-      btn.pendingRequest={id:form.request,done:finish,key};
+      btn.pendingRequest={id:form.request,done:finish,key,sale:true};
       inFlightSale=form.request;
       unconfirmedCart={key,id:form.request,receipt:form.receipt};
       id=await App.api.rpc("create_pos_sale_once",{p_request:form.request,p_point:point.id,p_shift:btn.dataset.shift||null,p:args,p_bonus:bonus},refresh);
+      if(!App.hasSaleId(id))throw Error("Сервер не подтвердил номер продажи");
       inFlightSale=null;forgetRequest(key,form.request);
     }
   }catch(e){
     if(inFlightSale===form.request)inFlightSale=null;
+    const shiftRejected=e.message==="Смена изменилась. Проверьте чек"||
+      e.message==="Исходная смена закрыта или изменилась. Нужна сверка"||e.message==="Откройте кассовую смену";
     if(btn.pendingRequest?.key){
-      if(e.message===POS_WAREHOUSE_ERROR)forgetRequest(btn.pendingRequest.key,form.request);
+      if(shiftRejected||e.message===POS_WAREHOUSE_ERROR)forgetRequest(btn.pendingRequest.key,form.request);
       else App.render();
     }
     modal.removeAttribute("aria-busy");
+    if(shiftRejected){
+      if(btn.isConnected)App.closeModal();
+      const message="Продажа отклонена. Проверьте смену и чек. Не принимайте деньги повторно";
+      await reloadAfterCommit(["shifts","settings","points","warehouses"],message);
+      return App.toast(message);
+    }
     if(e.message===POS_WAREHOUSE_ERROR){
       if(btn.isConnected)App.closeModal();
       await App.reload(["points","warehouses"]);
@@ -1099,6 +1110,10 @@ ACT.posConfirm=async(_,btn)=>{
     }
     form.inert=false;
     form.dispatchEvent(new Event("input"));
+    const failure=form.querySelector("#payFailure");
+    failure.textContent=(e.message||"Ошибка продажи")+(needsConfirmation(payments)?" Не принимайте деньги повторно.":"");
+    failure.hidden=false;
+    failure.scrollIntoView({block:"nearest"});
     return App.toast(e.message||"Ошибка продажи");
   }
   modal.removeAttribute("aria-busy");

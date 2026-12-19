@@ -1,0 +1,3 @@
+- [x] 1. Confirm production assets and baseline checkout
+- [x] 2. Reproduce and correct payment failures
+- [x] 3. Verify browser, database and bundle

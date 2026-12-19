@@ -78,7 +78,7 @@ window.supabase={createClient(){
         if(params.has("restart")&&args.p_request!==window.alreadySold)data.stock[0].qty-=args.p.p_items[0].qty;
         if(window.syncCalls.length===2&&!window.allowSync)
           return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
-        return Promise.resolve({data:"confirmed-sale"}).then(resolve);
+        return Promise.resolve({data:"bad60000-0000-4000-8000-000000000201"}).then(resolve);
       }
       if(name==="api_cols"&&params.has("holdColumnMap")){
         return new Promise(release=>window.releaseColumnMap=()=>release({data:{}})).then(resolve);
