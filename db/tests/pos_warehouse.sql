@@ -199,7 +199,7 @@ rollback to register_tenders;
 -- A debt tender is not money received. Try the old full-price payout first.
 savepoint debt_refunds;
 reset role;
-do $
+do $$
 declare
   pt uuid := 'b1070000-0000-4000-8000-000000000010';
   wh uuid := 'b1070000-0000-4000-8000-000000000020';
@@ -244,7 +244,7 @@ begin
     raise notice 'PASS debt return: paid=% cancelled=% stock=1 retry=unchanged',paid,1000-paid;
   end loop;
   if failures>0 then raise exception 'Debt overpayment in % cases',failures; end if;
-end $;
+end $$;
 rollback to debt_refunds;
 
 
