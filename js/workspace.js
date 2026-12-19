@@ -193,8 +193,9 @@ ACT.navBack=()=>{
   return App.changeWorkspace(to.ws,to.view,{replace:true});
 };
 ACT.wsGo=w=>{
-  if(w==="service")App.ui.rdMode="list";
-  if(App.wsAllowed(w))return App.changeWorkspace(w,App.WS[w].home);
+  if(!App.wsAllowed(w))return;
+  if(w==="service"&&App.ws!==w&&!$("#modal").hasAttribute("aria-busy"))App.startRepairList?.();
+  return App.changeWorkspace(w,App.WS[w].home);
 };
 App.wsSwitch=()=>{
   const l=App.wsList();

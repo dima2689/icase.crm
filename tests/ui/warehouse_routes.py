@@ -91,17 +91,24 @@ def check(browser, width):
         p.evaluate("App.ACT.wsGo('service')")
         p.wait_for_selector('.od-list')
         assert not p.is_visible('#navBack')
-        p.evaluate("App.ACT.repView('home')")
+        assert p.locator('.rd-tabs .selected').inner_text()=='Заказы'
+        p.locator('.rd-tabs [data-id=home]').click()
+        p.locator('.rd-detail summary').first.click()
+        p.evaluate("App.render()")
+        assert p.locator('.rd-detail[open]').count()==1
         assert p.locator('.rd-tabs button').all_text_contents()==['Главная','Заказы','Доска'],p.url
         assert p.evaluate("App.ws==='service'")
         p.locator('.rd-tabs [data-id=list]').click()
         p.wait_for_selector('.od-list')
+        p.evaluate("App.ACT.repFilter('late')")
         p.go_back(wait_until='commit')
         p.wait_for_function('w=>App.ws===w',arg=ws)
         assert p.evaluate('[App.ws,App.ui.view]')==[ws,home]
         assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         p.evaluate("App.ACT.wsGo('service')")
-        p.evaluate("App.ACT.repView('home')")
+        assert p.evaluate("App.ui.repFilter")=='all'
+        assert p.locator('.od-list .rd-record[data-id=repair]').is_visible()
+        p.locator('.rd-tabs [data-id=home]').click()
         p.wait_for_selector('.rd-ring')
         p.locator('.rd-tabs [data-id=board]').click()
         visit(p,width,'clients')

@@ -47,18 +47,8 @@ Object.assign(App.ICO,{
   odTime:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   odUser:'<circle cx="12" cy="7" r="4"/><path d="M4 20v-2c0-6 16-6 16 0v2Z"/>',
   odFire:'<path d="M10 3c1 5-5 7-5 12a7 7 0 0 0 14 0c0-3-1-5-3-7l-1 4c0-5-2-8-5-9Z"/>',
-  odExport:'<path d="M12 16V3m-5 8 5 5 5-5M4 16v5h16v-5"/>',
-  odChart:'<path d="M10 3a9 9 0 1 0 11 11H10Z M14 2v8h8a9 9 0 0 0-8-8Z"/>',
-  odBoard:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>'
+  odExport:'<path d="M12 16V3m-5 8 5 5 5-5M4 16v5h16v-5"/>'
 });
-App.orderNav=list=>{
-  if(ui.rdMode!=='list')return;
-  const link=list.querySelector('[href="#repairs"]');if(!link)return;
-  link.querySelector('span').textContent="Заказы";
-  const nav=(id,icon,label)=>button('repView',id,ico(icon)+`<span>${label}</span>`,"nav");
-  link.insertAdjacentHTML('beforebegin',nav('home','odChart','Главная'));
-  link.insertAdjacentHTML('afterend',nav('board','odBoard','Доска'));
-};
 const oldActions=view.actions;
 view.actions=()=>service()&&ui.rdMode==='list'?`<div class="od-actions">${button('rdSearch','',ico('rdFind')+'<span>Поиск по базе</span>')}${App.can('reports')?button('odExport','',ico('odExport')+' Экспорт'):''}</div>`:oldActions();
 const stage={new:'Новый',diag:'Диагностика',approve:'Согласование',work:'На ремонте',parts:'Ждёт запчасть',ready:'Готов',done:'Выдан',cancel:'Отказ'};
@@ -91,12 +81,21 @@ function selected(base){return base.filter(r=>{
 const iconButton=(action,icon,label,cls='')=>`<button type="button" class="${cls}" data-act="${action}" aria-label="${label}" title="${label}">${ico(icon)}</button>`;
 function table(list,cols){
   const grid=cols.map(k=>`minmax(${columns[k][1]}px,${columns[k][1]}fr)`).join(' ');
-  const header=cols.map(k=>button(k==='by'?'odManager':'odSort',k,(k==='mark'?ico('odTime'):columns[k][0])+((sort===k||k==='by'&&sort==='created')?` <i>${dir>0?'↑':'↓'}</i>`:'')+(k==='by'?ico('odFilter'):''),'od-'+k)).join('');
+  const sortLabel=sort==='created'?'Дата создания':columns[sort][0];
+  const direction=dir>0?'↑':'↓';
+  const header=(cols.includes('by')?cols:[...cols,'by']).map(k=>{
+    const current=sort===k||k==='by'&&sort==='created';
+    const title=(k==='mark'?ico('odTime'):columns[k][0])+(current?' <i>'+direction+'</i>':'');
+    if(k!=='by')return button('odSort',k,title,'od-'+k);
+    const phone='Сортировка · '+sortLabel+' '+direction;
+    return button('odManager',k,`<span class="od-column-title">${title}</span><span class="od-sort-title">${phone}</span>${ico('odFilter')}`,
+      cols.includes('by')?'od-by':'od-by od-phone-only');
+  }).join('');
   const rows=list.map(x=>{
     const r=x.r,d=extra(r),late=App.isLate(r);
     const cells={mark:x.mark?`<span aria-label="${x.mark}" title="${x.mark}">${ico(d.urgent?'odFire':late?'odTime':'odUser')}</span>`:'',status:App.orderStage(r.status)+(late?'<small class="od-late">Просрочен</small>':''),
       due:x.due?App.dt(x.due):'',by:esc(x.by)+`<small>${App.dtt(x.created)}</small>`,kind:esc(x.kind)+`<small>${esc(d.color||'')}</small>`,device:esc(x.device)+`<small>${esc(r.imei)}</small>`,client:esc(x.client)+`<small>${esc(x.phone)}</small>`,total:money(x.total)};
-    return button('openRepair',r.id,cols.map(k=>{const tag=k==='total'?'b':'span';return `<${tag} class="od-${k}" title="${esc(x[k]??'')}">${cells[k]??esc(x[k]||'')}</${tag}>`}).join(''),'rd-record');
+    return button('openRepair',r.id,cols.map(k=>{const tag=k==='total'?'b':'span';return `<${tag} class="od-${k}" data-label="${columns[k][0]}" title="${esc(x[k]??'')}">${cells[k]??esc(x[k]||'')}</${tag}>`}).join(''),'rd-record');
   }).join('');
   return `<div class="od-table rlist" style="--cols:${grid};--min:${cols.reduce((s,k)=>s+columns[k][1],0)}px"><div class="od-head">${header}${iconButton('odColumns','odGear','Настройка столбцов','od-gear')}</div>${rows||'<div class="empty">Заказов не найдено. Измените поиск или фильтры.</div>'}</div>`;
 }
@@ -165,7 +164,13 @@ App.boardFilters=rows=>{
 ACT.odManager=(_,btn)=>{
   const p=document.createElement('div');p.className='od-pop';p.popover='auto';
   const radio=(k,d,label)=>`<label><input type="radio" name="orderSort" value="${k}:${d}" ${sort===k&&dir===d?'checked':''}>${label}</label>`;
+  if(btn.querySelector('.od-sort-title').getClientRects().length)p.classList.add('od-mobile-pop');
   p.innerHTML=App.sel('odBy',[["","Все менеджеры"],...people('by')],filter.by,'aria-label="Менеджер"')+radio('by',1,'По возрастанию (А-Я)')+radio('by',-1,'По убыванию (Я-А)')+'<b>Дата создания</b>'+radio('created',-1,'Сначала новые')+radio('created',1,'Сначала старые');
+  if(p.classList.contains('od-mobile-pop')){
+    const fields=visibleCols().filter(k=>k!=='by').flatMap(k=>[1,-1].map(d=>[k+':'+d,columns[k][0]+(d===1?' ↑':' ↓')]));
+    p.innerHTML+=App.sel('odSortField',[['','Сортировать по полю'],...fields],sort+':'+dir,'aria-label="Сортировать по полю"');
+    p.querySelector('#odSortField option').disabled=true;
+  }
   btn.after(p);p.showPopover();const rect=btn.getBoundingClientRect();
   p.style.left=Math.max(4,Math.min(rect.right-12,innerWidth-p.offsetWidth-6))+'px';p.style.top=Math.max(4,Math.min(rect.top,innerHeight-p.offsetHeight-6))+'px';
   p.onchange=e=>{if(e.target.id==='odBy')filter.by=e.target.value;else{const [k,d]=e.target.value.split(':');sort=k;dir=Number(d)}p.hidePopover();App.render()};
@@ -268,13 +273,13 @@ function home(){
         ${rows.slice(0,5).map(r=>row(r)).join("")||'<p class="rd-muted">Пока нет заказов</p>'}
       </section>
 
-      <details class="rd-card rd-detail"><summary>Заказы по статусам</summary>
+      <details id="rdStatusSummary" class="rd-card rd-detail"><summary>Заказы по статусам</summary>
         ${statuses.map(k=>{
           const line=`<span>${App.RS[k].label}</span><i><i style="width:${(counts[k]||0)*100/Math.max(1,...Object.values(counts))}%;background:${colors[k]}"></i></i><b>${counts[k]||0}</b>`;
           return ["ready","parts","approve"].includes(k)||(!finance&&k==="new")?`<div class="rd-bar">${line}</div>`:groupBtn(k,line,"rd-bar");
         }).join("")}
       </details>
-      ${finance?`<details class="rd-card rd-detail"><summary>Финансы за месяц</summary>
+      ${finance?`<details id="rdFinanceSummary" class="rd-card rd-detail"><summary>Финансы за месяц</summary>
         <div class="rd-fin">${[["payments","Приход",totals.received],["refunds","Возвраты",totals.refunded],["net","Итого",totals.received-totals.refunded]].map(([k,l,v])=>groupBtn(k,`<span>${l}</span><b>${concealed?"•••• ₽":money(v/100)}</b>`)).join("")}</div>
       </details>`:""}
       <section class="rd-card">${title("Мастера за месяц","rdGroup","completed","Выдано "+finished.length)}
@@ -283,21 +288,24 @@ function home(){
     </div></div>`;
 }
 const toolBar=()=>`<div class="rd-toolbar">
-  ${ui.rdMode==='board'?iconButton('rdSearch','rdFind','Поиск по базе (Ctrl K)','btn rd-global'):button('rdSearch','',ico('rdFind')+' Заказы, клиенты и запчасти <kbd>Ctrl K</kbd>','rd-search')}
+  ${ui.rdMode==='list'?'':ui.rdMode==='board'?iconButton('rdSearch','rdFind','Поиск по базе (Ctrl K)','btn rd-global'):button('rdSearch','',ico('rdFind')+' Заказы, клиенты и запчасти <kbd>Ctrl K</kbd>','rd-search')}
   <div class="rd-tabs">${[["home","Главная"],["list","Заказы"],["board","Доска"]].map(([key,label])=>button("repView",key,label,(ui.rdMode||"home")===key?"selected":"")).join("")}</div></div>`;
 view.render=function(){
   if(!service())return "";
   if(ui.rdMode==='list'){
     $('#title').innerHTML=`Заказы <button type="button" data-act="odFilters">${esc(App.byId('points',filter.point)?.name||(App.can('allPoints')&&App.myPoints().length>1?'Все точки':App.point()?.name)||'Локация')}</button>`;
-    return register();
+    return toolBar()+register();
   }
   return toolBar()+(ui.rdMode==="home"?home():register());
 };
+function resetOrders(){
+  filter={...initialFilters};
+  ui.repMaster='';ui.repQ='';ui.repFilter='all';
+}
+App.startRepairList=()=>{resetOrders();ui.rdMode='list'};
 ACT.repFilter=k=>{
   if(!App.wsAllowed('service'))return;
-  if(ui.view!=='repairs'){
-    filter={...initialFilters};ui.repQ='';ui.repMaster='';
-  }
+  if(ui.view!=='repairs')resetOrders();
   if(k!=='active'||ui.view!=='repairs')ui.rdMode='list';
   ui.repFilter=k;
   if(ui.view!=='repairs')return App.changeWorkspace('service','repairs');
@@ -306,7 +314,7 @@ ACT.repFilter=k=>{
 ACT.repView=k=>{
   if(!service()||!['home','list','board'].includes(k))return;
   App.menuSet(false);
-  if(ui.rdMode==='home'){ui.repQ='';ui.repMaster='';ui.repFilter='all'}
+  if(ui.rdMode==='home')resetOrders();
   if(k==='board')ui.repFilter='active';
   ui.rdMode=k;
   App.render();
@@ -406,7 +414,7 @@ document.addEventListener("keydown",e=>{
 
 // Keep the results and any unsaved order fields mounted underneath the top dialog.
 App.clearRepairDesk=()=>{
-  filter={...initialFilters};ui.repMaster='';ui.repQ='';
+  App.startRepairList();
   App.repairInbox?.reset();
   recent=[];concealed=true;
   for(const d of document.querySelectorAll(".rd-dialog")){d.close();d.remove()}

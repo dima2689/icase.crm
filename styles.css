@@ -6301,23 +6301,7 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
 #main:has(>#view .od-list)>.top>#top-acts{margin:0;width:auto;flex:0 0 auto}
 #main:has(.od-list) #title button{font:inherit;font-weight:400;color:#2464f2;background:#e3eafb;border:none;border-radius:4px;padding:0 4px;cursor:pointer}
 #view:has(.od-list){display:flex;flex-direction:column;flex:1;min-height:0;padding:0;gap:0;max-width:none;width:100%}
-@media(min-width:1001px){
-  html[data-ws=service] .app:has(.od-list){grid-template-columns:clamp(158px,12vw,200px) minmax(0,1fr)!important}
-  html[data-ws=service] .app:has(.od-list) #rail.rail{position:static;transform:none;width:auto;background:#f4f5f7!important;border-right:1px solid var(--od-line)!important;padding:15px 10px!important;box-shadow:none!important;overflow:auto}
-  html[data-ws=service] .app:has(.od-list) #rail.rail>*{opacity:1!important;margin-inline:0}
-  .app:has(.od-list) #rail.rail::after,.app:has(.od-list) :is(#railPinBtn,.rail-scan,.brand span,.nav .cnt),#main:has(.od-list) .top .menu-btn{display:none!important}
-  .app:has(.od-list) #rail .brand{padding:4px 10px 14px}
-  .app:has(.od-list) #rail #navlist{display:flex;flex-direction:column;gap:2px;padding:0;min-height:240px}
-  .app:has(.od-list) #rail #navlist .nav{display:flex;align-items:center;gap:10px;font:500 13px/1.3 Arial,sans-serif;margin:0;border:1px solid transparent;border-radius:5px;padding:9px 10px;width:100%;min-height:36px;background:none;color:var(--od-ink);cursor:pointer}
-  .app:has(.od-list) #rail #navlist .nav svg{height:17px;width:17px}
-  .app:has(.od-list) #rail #navlist .nav.on svg{color:inherit!important}
-  .app:has(.od-list) #rail #navlist .nav:is(.on,:hover){border-color:#a9c5ff!important;background:#ecf2ff!important;color:#2669f7!important}
-  .app:has(.od-list) #rail #who{font-size:12px;padding:0}
-  .app:has(.od-list) #rail #who .whocard{padding:6px;border:0;background:none;box-shadow:none}
-  .app:has(.od-list) #rail #who :is(.whorow,.whonm b,.wsswitch button){font-size:11px;padding-inline:2px}
-  .app:has(.od-list) #rail #who .wsswitch{display:grid;grid-template-columns:1fr;gap:2px}
-  .app:has(.od-list) #rail #who :is(.ava,.shift small){display:none}
-}
+#view:has(.od-list) .rd-toolbar{flex:none;margin-bottom:8px}
 .od-list,.od-pane,.od-intake,.od-pop,.od-actions{font:13px/1.4 Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--od-ink);min-width:0}
 .od-list{display:flex;flex-direction:column;flex:1;min-height:0}
 .od-list button,.od-actions button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;min-width:0;text-align:left;box-shadow:none;letter-spacing:normal}
@@ -6355,6 +6339,7 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
 .od-head button{padding:0 7px;height:36px;font-weight:600;gap:3px;font-size:11px}
 .od-head button i{font-style:normal;font-size:15px}
 .od-head .od-gear{position:sticky;right:0;background:#f1f3f6;justify-content:center;color:var(--od-blue)}
+.od-head .od-phone-only,.od-head .od-sort-title{display:none}
 .od-head .od-by svg{width:12px;color:#8b94a6}
 .od-stage{display:inline-block;padding:3px 8px;font-size:11px;line-height:1.25;border-radius:4px;color:white;white-space:nowrap;background:#3378ff}
 .od-new{background:#3378ff}.od-diag{background:#1495c1}.od-work{background:#7458d4}.od-approve{background:#d19210}.od-parts{background:#f07e32}.od-ready{background:#0cbb43}.od-done{background:#808792}.od-cancel{background:#da4b57}
@@ -6451,11 +6436,29 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   .od-actions span,.od-actions [data-act=odExport],.od-stats,.od-list footer div{display:none}
   .od-bar{margin-bottom:8px}.od-search{flex:1;width:auto;min-width:108px}
   .od-bar .od-create{padding:0 8px}
-  .od-tabs{order:5;width:100%;gap:14px}
+  .od-tabs{order:5;width:100%;gap:4px;justify-content:space-between;flex-wrap:wrap}
+  #view .od-tabs button{flex-direction:column;justify-content:center;gap:2px;flex:1}
+  #view .od-tabs button:first-child{white-space:normal;text-align:center;line-height:1.2}
   #view .od-bar button,#view .od-search #repQ,#view .od-head button{min-height:44px}
   #view .od-search #repQ{font-size:16px}
-  #view .od-table :is(.od-head,.rd-record){font-size:13px;grid-template-columns:var(--cols) 44px;min-width:calc(var(--min) + 44px)}
-  #view .od-table .rd-record>.od-num,.od-head .od-num{position:sticky;left:0;background:inherit;z-index:1}
+  #view .od-table :is(.od-head,.rd-record){display:flex;min-width:0;font-size:14px}
+  #view .od-head button:not(.od-by,.od-gear),#view .od-head .od-column-title{display:none}
+  #view .od-head .od-sort-title{display:inline}
+  #view .od-head .od-by{display:flex;flex:1;font-size:13px;white-space:normal}
+  #view .od-head .od-gear{width:44px}
+  .od-mobile-pop select,.od-mobile-pop label{min-height:44px}
+  #view .od-table .rd-record{flex-wrap:wrap;gap:4px 10px;padding:8px 10px;font-family:inherit;font-size:14px;line-height:1.4}
+  #view .od-table .rd-record>:is(span,b):nth-child(n){padding:0;white-space:normal;overflow-wrap:anywhere;flex:1 1 100%}
+  #view .od-table .rd-record>:is(.od-num,.od-mark,.od-status,.od-total):nth-child(n){flex:0 1 auto}
+  #view .od-table .rd-record>:empty{display:none}
+  #view .od-table .rd-record .od-status{margin-left:auto}
+  #view .od-table .rd-record .od-problem:not(:empty)::before{content:"Проблема · "}
+  #view .od-table .rd-record .od-device{font-weight:600;order:1}
+  #view .od-table .rd-record .od-client{order:2}
+  #view .od-table .rd-record>:is(.od-problem,.od-due,.od-kind,.od-type,.od-by,.od-master,.od-source,.od-point):nth-child(n){order:3;flex:1 1 110px;color:#42536a;font-size:13px}
+  #view .od-table .rd-record>:is(.od-due,.od-by,.od-master,.od-source,.od-point)::before{content:attr(data-label) " · ";color:#59667d}
+  #view .od-table .rd-record .od-total{order:0;margin-left:4px;font-weight:600;font-variant-numeric:tabular-nums}
+  #view .od-table .rd-record small{display:block;white-space:normal;overflow-wrap:anywhere;font-size:13px}
   #modal:has(.od-intake,.od-pane) :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea){font-size:16px;min-height:44px}
   #modal:has(.od-intake,.od-pane) :is(.btn,.chip){min-height:44px}
   #modal .od-intake{padding:10px 14px 22px}

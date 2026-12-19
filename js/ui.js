@@ -77,7 +77,6 @@ function drawNav(){
       return rows.length?`<section class="nav-section"><h2>${name}</h2>${links(rows)}</section>`:"";
     }).join("")+links([...remaining.values()]);
   }else list.innerHTML=links(items);
-  if(App.ws==="service"&&App.ui.view==="repairs")App.orderNav?.(list);
   list.scrollTop=top;
   const sh=App.openShift(),pts=App.myPoints(),cur=App.point();
   const ini=String(App.me.name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";

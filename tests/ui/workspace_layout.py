@@ -107,6 +107,11 @@ def repair(page, width):
     assert page.locator('.rd-record').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     if width<=760:
         assert page.locator('.od-bar').bounding_box()['height']<160
+        for selector in ['.od-tabs', '.od-table', '.rd-record .od-device']:
+            assert page.locator(selector).first.evaluate('e=>e.scrollWidth<=e.clientWidth+1'),selector
+        page.locator('.od-head .od-by').click()
+        page.select_option('#odSortField','device:1')
+        assert 'Устройство ↑' in page.locator('.od-head .od-by').inner_text()
     page.evaluate("App.ACT.repView('board')")
     page.wait_for_selector('.rboard')
     page.evaluate("App.ACT.repView('home')")
