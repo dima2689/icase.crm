@@ -124,11 +124,11 @@ ACT.pzGoReceive=()=>{App.closeModal();location.hash="receive"};
 /* ---------- новый предзаказ ---------- */
 let PZ=null;
 ACT.pzNew=(cid)=>{const c=typeof cid==="string"?App.cust(cid):null;
-  PZ={phone:c?fmtPh(c.phone):"",name:c?c.name:"",mode:"apple",productId:"",family:"iPhone",modelId:"",mem:"",color:"",opts:{},price:"",deposit:"",method:"cash",due:dayIso(7),note:""};
+  PZ={phone:c?fmtPh(c.phone):"",name:c?c.name:"",mode:"apple",device:"",productId:"",family:"iPhone",modelId:"",mem:"",color:"",opts:{},price:"",deposit:"",method:"cash",due:dayIso(7),note:""};
   drawNew()};
 function pzModel(){return App.byId("models",PZ.modelId)}
 function pzName(){if(PZ.mode==="search"){const p=App.byId("products",PZ.productId);return p?p.name:""}const m=pzModel();return m?App.catalogName(m,PZ.mem,PZ.color,PZ.opts):""}
-function keep(){[["pzPhone","phone"],["pzName","name"],["pzPrice","price"],["pzDep","deposit"],["pzMethod","method"],["pzDue","due"],["pzNote","note"]].forEach(([id,k])=>{const el=document.getElementById(id);if(el)PZ[k]=el.value})}
+function keep(){[["pzDevice","device"],["pzPhone","phone"],["pzName","name"],["pzPrice","price"],["pzDep","deposit"],["pzMethod","method"],["pzDue","due"],["pzNote","note"]].forEach(([id,k])=>{const el=document.getElementById(id);if(el)PZ[k]=el.value})}
 ACT.pzDueQ=n=>{const e=$("#pzDue");if(e){e.value=dayIso(+n);PZ.due=e.value;e.dispatchEvent(new Event("input",{bubbles:true}))}};
 ACT.pzDepQ=v=>{const e=$("#pzDep");if(!e)return;const pr=Math.max(0,num(App.val("pzPrice")));
   const next=v.endsWith("%")?(pr>0?Math.round(App.kopeks(pr)*num(v.slice(0,-1))/100)/100:0):num(v);
@@ -141,14 +141,17 @@ function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.
   const html=App.head("Новый предзаказ")+`<div class="form">
     ${App.fld("pzPhone","Телефон клиента",App.inp("pzPhone",PZ.phone,"tel","+7 900 000-00-00",'autocomplete="off"'))}${App.fld("pzName","Имя",App.inp("pzName",PZ.name,"text","Как обращаться"))}
     <div class="fld full"><span class="hint" id="pzPhoneHint"></span></div>
-    <div class="fld full"><label>Устройство</label><div class="seg"><button type="button" class="${PZ.mode==="apple"?"on":""}" data-act="pzMode" data-id="apple">Apple по модели</button><button type="button" class="${PZ.mode==="search"?"on":""}" data-act="pzMode" data-id="search">Найти товар из базы</button></div></div>
+    <div class="fld full"><label>Устройство</label><div class="seg"><button type="button" class="${PZ.mode==="apple"?"on":""}" data-act="pzMode" data-id="apple">Apple</button><button type="button" class="${PZ.mode==="search"?"on":""}" data-act="pzMode" data-id="search">Из базы</button><button type="button" class="${PZ.mode==="manual"?"on":""}" data-act="pzMode" data-id="manual">Вручную</button></div></div>
     ${PZ.mode==="apple"?`<div class="fld full"><div class="chips">${App.FAMILIES.filter(f=>App.models(f).length).map(f=>`<button type="button" class="chip ${PZ.family===f?"on":""}" data-act="pzFamily" data-id="${esc(f)}">${esc(f)}</button>`).join("")}</div></div>
       ${App.fld("pzModel","Модель",App.sel("pzModel",[["","Выберите модель…"],...App.models(PZ.family).map(x=>[x.id,x.name])],PZ.modelId),"full")}
       ${m&&m.memories.length?`<div class="fld full"><label>Память</label><div class="chips">${chips("mem",m.memories,PZ.mem)}</div></div>`:""}
       ${m&&m.colors.length?`<div class="fld full"><label>Цвет</label><div class="chips">${chips("color",m.colors,PZ.color)}</div></div>`:""}
       ${m?Object.entries(m.options||{}).map(([k,vals])=>`<div class="fld full"><label>${esc(k)}</label><div class="chips">${chips("opt:"+k,vals,PZ.opts[k]||"")}</div></div>`).join(""):""}`
+    :PZ.mode==="manual"?`<div class="fld full"><label for="pzDevice">Название устройства</label>
+      <input id="pzDevice" maxlength="180" required autocomplete="off" placeholder="Samsung Galaxy S25 256 ГБ, синий" value="${esc(PZ.device)}">
+      <span class="hint">Укажите модель, память и цвет. Если такого устройства нет в базе, создадим карточку с поштучным учётом.</span></div>`
     :`<div class="fld full"><label for="pzQ2">Товар каталога</label><input id="pzQ2" type="search" autocomplete="off" placeholder="Название, артикул"><div id="pzBox" class="pick" hidden></div></div>`}
-    <div class="full dpname">${name?`<b>${esc(name)}</b> ${ex?(stock?`<span class="pill ok">в наличии ${stock} — сразу забронируем</span>`:'<span class="pill warn">нет в наличии — ждём поставку</span>'):'<span class="pill info">карточка будет создана</span>'}`:'<span class="muted">Выберите устройство</span>'}</div>
+    ${PZ.mode==="manual"?"":`<div class="full dpname">${name?`<b>${esc(name)}</b> ${ex?(stock?`<span class="pill ok">в наличии ${stock} — сразу забронируем</span>`:'<span class="pill warn">нет в наличии — ждём поставку</span>'):'<span class="pill info">карточка будет создана</span>'}`:'<span class="muted">Выберите устройство</span>'}</div>`}
     ${App.fld("pzPrice","Цена для клиента, ₽",App.inp("pzPrice",PZ.price,"money","0"))}
     <div class="fld"><label for="pzDue">Ожидаемая дата поставки</label>${App.inp("pzDue",PZ.due,"date")}<div class="qk"><button type="button" class="chip" data-act="pzDueQ" data-id="3">3 дня</button><button type="button" class="chip" data-act="pzDueQ" data-id="7">Неделя</button><button type="button" class="chip" data-act="pzDueQ" data-id="14">2 недели</button><button type="button" class="chip" data-act="pzDueQ" data-id="30">Месяц</button></div></div>
     <div class="fld"><label for="pzDep">Предоплата, ₽</label>${App.inp("pzDep",PZ.deposit,"money","0")}<div class="qk"><button type="button" class="chip" data-act="pzDepQ" data-id="0">0 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="5000">5 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="10000">10 000 ₽</button><button type="button" class="chip" data-act="pzDepQ" data-id="20%">20%</button><button type="button" class="chip" data-act="pzDepQ" data-id="100%">100%</button></div>${App.shiftNote()}</div>
@@ -163,7 +166,7 @@ function drawNew(){const m=pzModel(),name=pzName(),ex=PZ.mode==="apple"&&name?S.
 }
 ACT.pzMode=k=>{
   if(PZ.mode!==k){keep();PZ.mode=k;PZ.price="";drawNew()}
-  $(k==="search"?"#pzQ2":"#pzModel").focus();
+  $(k==="manual"?"#pzDevice":k==="search"?"#pzQ2":"#pzModel").focus();
 };
 ACT.pzFamily=f=>{keep();PZ.family=f;PZ.modelId=(App.models(f)[0]||{}).id||"";PZ.mem="";PZ.color="";PZ.opts={};PZ.price="";drawNew();$("#pzModel").focus()};
 ACT.pzSet=v=>{keep();const [k,val]=v.split(/\|(.*)/s);if(k.startsWith("opt:")){const o=k.slice(4);PZ.opts[o]=PZ.opts[o]===val?"":val}else PZ[k]=PZ[k]===val?"":val;PZ.price="";drawNew();
@@ -176,12 +179,14 @@ ACT.pzSave=(_,btn)=>run(btn,async()=>{keep();
   if(!(price>0))bad("pzPrice","Укажите цену больше нуля");
   if(deposit<0)bad("pzDep","Предоплата не может быть меньше нуля");
   if(deposit>price)bad("pzDep","Предоплата не может быть больше цены");
+  const manual=PZ.mode==="manual",device=PZ.device.trim().replace(/\s+/g," ");
+  if(manual&&!device)bad("pzDevice","Укажите название устройства");
   let pid=PZ.productId;
   if(PZ.mode==="apple"){const m=pzModel();if(!m)throw new Error("Выберите модель");
     pid=await App.api.rpc("preorder_catalog_product",{p:{model_id:m.id,memory:PZ.mem||null,color:PZ.color||null,attrs:Object.fromEntries(Object.entries(PZ.opts).filter(([k,v])=>v)),name:pzName(),price:num(PZ.price)}})}
-  if(!pid)throw new Error("Выберите устройство");
+  if(!manual&&!pid)throw new Error("Выберите устройство");
   const cid=await App.api.customer(PZ.phone,PZ.name.trim(),"Магазин");
-  const id=await App.api.rpc("preorder_create",{p:{customer_id:cid,product_id:pid,price:num(PZ.price),deposit:num(PZ.deposit),method:PZ.method,due_date:PZ.due||null,note:PZ.note,point_id:(App.point()||{}).id||null}});
+  const id=await App.api.rpc(manual?"preorder_manual_create":"preorder_create",{p:{customer_id:cid,...(manual?{device_name:device}:{product_id:pid}),price:num(PZ.price),deposit:num(PZ.deposit),method:PZ.method,due_date:PZ.due||null,note:PZ.note,point_id:(App.point()||{}).id||null}});
   await App.reload(RL);App.closeModal();const o=App.byId("preorders",id);
   App.toast(o&&o.status==="arrived"?"Предзаказ принят, устройство забронировано":"Предзаказ принят — сообщим клиенту о поступлении");ACT.pzOpen(id)});
 

@@ -107,6 +107,18 @@ begin
   perform fin_op_cancel(op);
   assert (select status='open' from debts where id=dbt);
   base:=jsonb_build_object('point_id',pt,'customer_id',cid);
+  pz:=preorder_manual_create(base||jsonb_build_object('device_name',' QA  Galaxy 256 ','price',100.35));
+  assert exists(select from products d join preorders o on o.product_id=d.id
+    where o.id=pz and d.track_serial and not d.on_site and d.name='QA Galaxy 256' and o.status='waiting');
+  perform preorder_manual_create(base||jsonb_build_object('device_name','qa Galaxy 256','price',200));
+  assert (select count(*)=1 and min(price)=100.35 from products where lower(name)='qa galaxy 256');
+  begin
+    perform preorder_manual_create(base||jsonb_build_object('device_name','QA rollback','price',100,'deposit',101));
+    assert false;
+  exception when raise_exception then
+    assert sqlerrm like 'Предоплата больше%';
+  end;
+  assert not exists(select from products where name='QA rollback');
   pz:=preorder_create(base||jsonb_build_object('product_id',prod,'deposit',0.1,'price',100.35,'method','card'));
   perform preorder_pay(pz,100.25,'card');
   perform preorder_cancel(pz,100.35,'card','QA');

@@ -341,11 +341,34 @@ def payments(page, errors):
     errors.extend(failures)
 
 
+def manual_preorder(b,width):
+    errors=[]
+    p=setup(b,width,'seller',errors,'/?ws=crm&openShift#preorders')
+    p.wait_for_selector('[data-act=pzNew]')
+    p.evaluate("App.ACT.pzNew('client')")
+    assert p.locator('[data-id=manual][data-act=pzMode]').count()
+    p.click('[data-id=manual][data-act=pzMode]')
+    p.fill('#pzDevice','  Samsung  Galaxy S25 256 ГБ  ')
+    p.click('[data-id=search][data-act=pzMode]')
+    p.click('[data-id=manual][data-act=pzMode]')
+    assert 'Galaxy' in p.input_value('#pzDevice')
+    p.fill('#pzPhone','79001234567')
+    p.fill('#pzPrice','22900')
+    p.evaluate("""()=>{window.calls=[];App.api.customer=async()=>'client';App.api.rpc=async(n,a)=>{calls.push([n,a.p]);return 'pre'}}""")
+    assert p.evaluate("document.querySelector('#modal').scrollWidth<=innerWidth+1")
+    p.click('[data-act=pzSave]')
+    p.wait_for_function('calls.length>0',timeout=3500)
+    assert p.evaluate("calls[0][0]==='preorder_manual_create'&&calls[0][1].device_name==='Samsung Galaxy S25 256 ГБ'&&calls[0][1].price===22900")
+    assert not errors,errors
+    p.close()
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            manual_preorder(browser,width)
             page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
             assert page.evaluate("App.wsSkip('porders') && App.wsSkip('docs') && !cashierReads.includes('service_part_categories')")
             page.evaluate("location.hash='receive'")
