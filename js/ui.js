@@ -1004,10 +1004,10 @@ App.ACT.profOutAll=(_,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз 
 function gsearch(){
   const q=App.val("gsearch").toLowerCase(),box=$("#gresults");if(q.length<2){box.hidden=true;return}
   const k=App.phoneKey(q),out=[];
-  S.repairs.forEach(r=>{if(App.canViewRepair?.(r)&&[r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
-  S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
+  if(App.menuWorkspace("repairs"))S.repairs.forEach(r=>{if(App.canViewRepair?.(r)&&[r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
+  if(App.menuWorkspace("clients"))S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
   const service=App.ws==="service",wh=App.serviceWh();
-  if(q.length>=4&&App.canViewUnit){
+  if(App.menuWorkspace("stock")&&q.length>=4&&App.canViewUnit){
     let shown=0;
     for(const u of App.passportUnits()){
       const code=[u.imei,u.imei2,u.serialNo].find(x=>x&&x.toLowerCase().includes(q));
@@ -1017,12 +1017,12 @@ function gsearch(){
       if(++shown===6)break;
     }
   }
-  App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.freeQty(p)} шт · ${money(p.price)}</small></button>`));
-  S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
-  (S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});
-  (S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});
-  (S.siteinquiries||[]).forEach(i=>{if([i.num,i.extId,i.title,i.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(i.phone).includes(k)))out.push(`<button data-act="openSI" data-id="${esc(i.id)}"><b>Заявка ${esc(i.num)}</b> <small>${esc(i.title||"")} · ${esc(i.name||"")}</small></button>`)});
-  S.docs.forEach(d=>{if(String(d.num).toLowerCase().includes(q))out.push(`<button data-act="openDoc" data-id="${esc(d.id)}"><b>${esc(App.DOCT[d.type].one)} ${esc(d.num)}</b> <small>${App.dt(d.createdAt)}</small></button>`)});
+  if(App.menuWorkspace("stock"))App.searchProducts(q,{limit:8,wh:service?wh:null,accept:service?p=>App.servicePart(p,wh):App.retailProduct}).forEach(p=>out.push(`<button data-act="${service?"rdStock":"openProduct"}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> <small>${service?App.qtyIn(p,wh):App.freeQty(p)} шт · ${money(p.price)}</small></button>`));
+  if(App.menuWorkspace("sales"))S.sales.forEach(s=>{if(String(s.num).toLowerCase().includes(q))out.push(`<button data-act="openSale" data-id="${esc(s.id)}"><b>Продажа ${esc(s.num)}</b> <small>${App.dtt(s.createdAt)} · ${money(s.total)}</small></button>`)});
+  if(App.menuWorkspace("preorders"))(S.preorders||[]).forEach(o=>{if(String(o.num).toLowerCase().includes(q)){const c=App.cust(o.customerId)||{};out.push(`<button data-act="pzOpen" data-id="${esc(o.id)}"><b>Предзаказ ${esc(o.num)}</b> <small>${esc(c.name||"")} · ${esc((App.byId("products",o.productId)||{}).name||"")}</small></button>`)}});
+  if(App.menuWorkspace("orders"))(S.siteorders||[]).forEach(o=>{if([o.num,o.extId,o.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(o.phone).includes(k)))out.push(`<button data-act="openSO" data-id="${esc(o.id)}"><b>Заказ ${esc(o.num)}</b> <small>${esc(o.name||"")} · ${money(o.total)}</small></button>`)});
+  if(App.menuWorkspace("orders"))(S.siteinquiries||[]).forEach(i=>{if([i.num,i.extId,i.title,i.name].join(" ").toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(i.phone).includes(k)))out.push(`<button data-act="openSI" data-id="${esc(i.id)}"><b>Заявка ${esc(i.num)}</b> <small>${esc(i.title||"")} · ${esc(i.name||"")}</small></button>`)});
+  if(App.menuWorkspace("docs"))S.docs.forEach(d=>{if(String(d.num).toLowerCase().includes(q))out.push(`<button data-act="openDoc" data-id="${esc(d.id)}"><b>${esc(App.DOCT[d.type].one)} ${esc(d.num)}</b> <small>${App.dt(d.createdAt)}</small></button>`)});
   box.innerHTML=out.slice(0,14).join("")||'<div class="empty">Ничего не найдено</div>';box.hidden=false;
 }
 

@@ -34,7 +34,7 @@ const tr = (e: any) => {
 
 export async function run(callerId: string, body: any, admin: Admin, db: Db): Promise<{ status: number; body: any }> {
   const me = await db.staff(callerId);
-  if (!me || !me.is_active || me.role !== "owner") return fail("Управлять сотрудниками может только владелец", 403);
+  if (!me || !me.is_active || me.must_change_password || me.role !== "owner") return fail("Управлять сотрудниками может только владелец", 403);
   const a = String(body?.action || "");
   const redirect = String(body?.redirect || "");
   if (["invite", "reset_email", "reset_link"].includes(a) && !okRedirect(redirect)) return fail("Некорректный адрес возврата");
@@ -57,6 +57,11 @@ export async function run(callerId: string, body: any, admin: Admin, db: Db): Pr
     if (!name) return fail("Укажите имя сотрудника");
     if (!ROLES.includes(role)) return fail("Выберите роль");
     if (NEED_POINT.includes(role) && !point) return fail("Для этой роли выберите точку");
+    const limits = body.denied_access ?? [];
+    if (!Array.isArray(limits) || limits.length > 80 ||
+        limits.some(k => typeof k !== "string" || !/^(view:)?[a-zA-Z]{1,40}$/.test(k))) {
+      return fail("Проверьте ограничения сотрудника");
+    }
     let user: any;
     if (a === "invite") {
       const r = await admin.inviteUserByEmail(email, { data: { full_name: name }, redirectTo: redirect });
@@ -70,7 +75,7 @@ export async function run(callerId: string, body: any, admin: Admin, db: Db): Pr
       user = r.data?.user;
     }
     if (!user?.id) return fail("Не удалось создать пользователя");
-    await db.insertStaff({ id: user.id, full_name: name, role, point_id: point, phone, email, must_change_password: a === "create" });
+    await db.insertStaff({ id: user.id, full_name: name, role, point_id: point, phone, email, denied_access: [...new Set(limits)], must_change_password: a === "create" });
     await db.removeRequest(user.id);
     await db.audit(callerId, a === "invite" ? "Приглашён сотрудник" : "Создан сотрудник", name, `${RU[role]} · ${email}`);
     return done({ ok: true, id: user.id });

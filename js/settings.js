@@ -555,13 +555,14 @@ ACT.staffNew=()=>{
     ${App.fld("snPhone","Телефон",App.inp("snPhone","","tel","+7"))}
     ${App.fld("snHow","Как выдать доступ",App.sel("snHow",[["invite","Приглашение на email"],["create","Временный пароль сейчас"]],"invite"),"full")}
     <div class="fld full" id="snPassBox" hidden><label for="snPass">Временный пароль</label><div class="row-f">${App.inp("snPass",genPass(),"text","",'autocomplete="off"')}<button class="btn sm" type="button" data-act="snGen">Другой</button></div><small class="muted">Передайте его сотруднику лично. При первом входе CRM попросит сменить.</small></div>
-  </div><div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="staffCreate">Добавить</button></div>`);
+  </div>${accessPanel("seller",[])}<div class="acts"><button class="btn" data-act="close">Отмена</button><button class="btn pri" data-act="staffCreate">Добавить</button></div>`);
   const how=document.getElementById("snHow");how.onchange=()=>{document.getElementById("snPassBox").hidden=how.value!=="create"};
 };
 ACT.snGen=()=>{const i=document.getElementById("snPass");if(i)i.value=genPass()};
 ACT.staffCreate=(_,btn)=>run(btn,async()=>{
   const how=App.val("snHow"),email=App.val("snEmail"),pass=App.val("snPass");
-  await sa({action:how,email,full_name:App.val("snName"),role:App.val("snRole"),point_id:App.val("snPoint")||null,phone:App.val("snPhone"),password:how==="create"?pass:undefined});
+  if(!App.can("staff")||!$("#staffAccess"))return App.toast("Нет доступа");
+  await sa({action:how,email,denied_access:currentLimits(),full_name:App.val("snName"),role:App.val("snRole"),point_id:App.val("snPoint")||null,phone:App.val("snPhone"),password:how==="create"?pass:undefined});
   if(how==="create")App.openModal(App.head("Сотрудник добавлен")+`<p>Передайте сотруднику данные для входа:</p><div class="kvcopy"><span>Адрес CRM</span><code>${esc(REDIR())}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(REDIR())}">Копировать</button></div><div class="kvcopy"><span>Email</span><code>${esc(email)}</code></div><div class="kvcopy"><span>Временный пароль</span><code>${esc(pass)}</code><button class="btn sm" data-act="copyTxt" data-id="${esc(pass)}">Копировать</button></div><p class="muted small">При первом входе CRM попросит придумать свой пароль.</p><div class="acts"><button class="btn pri" data-act="close">Готово</button></div>`);
   else{App.closeModal();App.toast("Приглашение отправлено на "+email)}
 });
@@ -582,6 +583,9 @@ function accessFields(role,denied){
     <div class="employee-options">${views.map(([key,label])=>check("view:"+key,label)).join("")}</div>
     <button class="btn sm" type="button" data-act="resetStaffAccess">Вернуть права роли</button>`;
 }
+function accessPanel(role,limits,expanded=false){
+  return `<details id="staffAccess" ${expanded?"open":""}><summary>Разделы и права сотрудника</summary><div class="employee-fields" data-limits="${esc(JSON.stringify(limits))}">${accessFields(role,new Set(limits))}</div></details>`;
+}
 function currentLimits(){
   const box=$("#staffAccess .employee-fields");
   const limits=new Set(JSON.parse(box.dataset.limits));
@@ -597,9 +601,9 @@ function refreshPermissions(reset){
   if(!box)return;
   const limits=reset?[]:currentLimits();
   box.dataset.limits=JSON.stringify(limits);
-  box.innerHTML=accessFields(App.val("soRole"),new Set(limits));
+  box.innerHTML=accessFields(App.val($("#snRole")?"snRole":"soRole"),new Set(limits));
 }
-document.addEventListener("change",e=>{if(e.target.id==="soRole")refreshPermissions(false)});
+document.addEventListener("change",e=>{if(e.target.id==="soRole"||e.target.id==="snRole")refreshPermissions(false)});
 ACT.resetStaffAccess=()=>refreshPermissions(true);
 ACT.staffOpen=id=>{
   if(!App.can("staff"))return App.toast("Только владелец может управлять сотрудниками");
@@ -616,7 +620,7 @@ ACT.staffOpen=id=>{
         <div class="tile"><span>Продаж</span><b>${S.sales.filter(x=>x.by===id).length}</b></div></div>
       ${isOwner?`<p class="muted">Владелец видит и меняет всё. Сменить роль или заблокировать владельца нельзя — можно только передать права другому сотруднику.</p>`
       :own?`<div class="form">${App.fld("soRole","Роль",App.sel("soRole",roles,s.role))}${App.fld("soPoint","Точка",App.sel("soPoint",pts,s.pointId||""))}</div>
-        <details id="staffAccess" ${expanded?"open":""}><summary>Разделы и права сотрудника</summary><div class="employee-fields" data-limits="${esc(JSON.stringify(limits))}">${accessFields($("#soRole")?.value||s.role,new Set(limits))}</div></details>
+        ${accessPanel($("#soRole")?.value||s.role,limits,expanded)}
         <div class="acts"><button class="btn pri" data-act="staffSave" data-id="${esc(id)}">Сохранить доступ</button></div>`:""}
       ${own&&!me?`<h3 class="sub-h">Доступ</h3>
       <div class="acts" style="justify-content:flex-start;flex-wrap:wrap">

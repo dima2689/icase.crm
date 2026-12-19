@@ -12,6 +12,19 @@ def verify(browser,width):
       App.api.update=async(t,id,patch)=>{window.saved={t,id,patch}; return {id,...patch}};
     }""")
     choose(p,'staff')
+    p.evaluate("""()=>{App.api.invoke=async(fn,body)=>{window.created=body;return {ok:true}};App.reload=async()=>true}""")
+    p.click('[data-act=staffNew]')
+    p.fill('#snName','Тестовый мастер')
+    p.fill('#snEmail','master@shop.test')
+    p.select_option('#snRole','master')
+    p.click('#staffAccess summary')
+    assert not p.locator('[data-permission=ret]').count()
+    p.uncheck('[data-permission=repairIssue]')
+    p.uncheck('[data-permission="view:clients"]')
+    p.click('[data-act=staffCreate]')
+    p.wait_for_function('window.created')
+    assert p.evaluate('window.created.denied_access')==['repairIssue','view:clients']
+    assert p.evaluate('window.created.action')=='invite'
     p.click('[data-act=staffOpen][data-id=subject]')
     p.click('#staffAccess summary')
     assert not p.is_checked('[data-permission=shift]')

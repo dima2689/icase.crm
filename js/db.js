@@ -62,6 +62,7 @@ const sb=App.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey,{
 /* ---------- ошибки ---------- */
 function err(e,ctx){
   const m=(e&&(e.message||e.error_description||e.details))||String(e||"Ошибка");
+  if(e?.code==="42501"&&m.startsWith("Операция запрещена"))return Object.assign(new Error(m),{denied:true});
   if(/JWT|session|not authenticated/i.test(m)||[401,403].includes(e?.status)||e?.code==="42501")
     return Object.assign(new Error("Проверьте доступ и войдите снова"),{denied:true});
   if(/row-level security|permission denied/i.test(m))return new Error("Нет прав на это действие"+(ctx?" ("+ctx+")":""));

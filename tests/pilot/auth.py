@@ -75,6 +75,14 @@ request(REST+'/staff',owner,dict(id=staff_id,full_name='Seller',point_id=point,r
 assert len(request(REST+'/points',owner))==2
 assert request(REST+'/points?select=id',staff)==[{'id':point}]
 limits=['shift','view:orders']
+request(REST+'/staff?id=eq.'+staff_id,owner,dict(must_change_password=True,denied_access=limits),method='PATCH')
+assert request(REST+'/rpc/pos_startup_context',staff,{})['employee']['must_change_password']
+assert request(REST+'/points?select=id',staff)==[]
+request(REST+'/rpc/staff_password_changed',staff,{},expected=(403,))
+request(AUTH+'/user',staff,dict(password='New!5'+secrets.token_urlsafe(16)),method='PUT')
+request(REST+'/rpc/staff_password_changed',staff,{})
+assert not request(REST+'/rpc/pos_startup_context',staff,{})['employee']['must_change_password']
+print('PASS first-login role withheld until Auth password change')
 request(REST+'/staff?id=eq.'+staff_id,owner,dict(denied_access=limits),method='PATCH')
 assert request(REST+'/rpc/pos_startup_context',staff,{})['employee']['denied_access']==limits
 request(REST+'/shifts',staff,dict(point_id=point),expected=(403,))
