@@ -2185,14 +2185,14 @@ VIEWS.docs={
     if(tab==="balance")return header+tabs+`<section class="card wh-balance">${whBody(cw.id,{noActs:true})}</section>`;
     if(tab==="moves")return header+tabs+warehouseMovements(cw.id);
     const docs=S.docs.filter(d=>App.docWarehouse(d)===cw.id||d.type==="transfer"&&d.whTo===cw.id);
-    const list=docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
+    const list=docs.filter(d=>(!u.docType||d.type===u.docType)&&(!u.docStatus||d.status===u.docStatus)&&(!q||[d.num,d.invoice,d.note,(App.byId("suppliers",d.supplierId)||{}).name,(d.lines||[]).map(l=>l.name).join(" ")].join(" ").toLowerCase().includes(q))).sort((a,b)=>{if(docSort==="num")return dirMul*String(a.num||"").localeCompare(String(b.num||""),"ru",{numeric:true});if(docSort==="qty")return dirMul*(docQty(a)-docQty(b));if(docSort==="sum")return dirMul*(docSum(a)-docSum(b));if(docSort==="status")return dirMul*String(a.status||"").localeCompare(String(b.status||""),"ru");return dirMul*((a.createdAt>b.createdAt)-(a.createdAt<b.createdAt))});
     const docsBlock=`<div class="card stock-tools-card">
       <div class="stock-tools">
         <div class="row-f wrap">
-          <input id="docQ" type="search" placeholder="№, поставщик, товар" value="${esc(u.docQ)}" data-filter="docQ" aria-label="Поиск документа" style="flex:1 1 260px">
+          <input id="docQ" type="search" placeholder="№ документа, накладная, товар или поставщик" value="${esc(u.docQ)}" data-filter="docQ" aria-label="Поиск документа" style="flex:1 1 260px">
           ${App.sel("docStatus",[["","Любой статус"],["draft","Черновики"],["posted","Проведённые"],["cancelled","Отменённые"]],u.docStatus,'data-filter-sel="docStatus" aria-label="Статус"')}
           ${(u.docType||u.docStatus||u.docQ)?'<button type="button" class="btn sm ghost" data-act="docFilterReset">Сбросить ×</button>':""}
-          ${u.docStatus==="draft"&&list.length>0?'<button type="button" class="btn sm warn" data-act="deleteDraftDocs">Удалить все черновики</button>':""}
+          ${u.docStatus==="draft"&&list.length&&App.can("stock")?`<button type="button" class="btn sm warn" data-act="deleteDraftDocs" data-documents="${esc(JSON.stringify(list.map(d=>d.id)))}">Удалить показанные черновики (${list.length})</button>`:""}
         </div>
         <div class="stock-qchips">
           <button class="chip ${!u.docType?"on":""}" data-act="docType" data-id="">Все <b>${docs.length}</b></button>
@@ -2529,15 +2529,17 @@ ACT.docCancel=(_,el)=>{
 };
 ACT.docDelete=async(_,el)=>{if(!App.confirm2(el,"Удалить черновик? Нажмите ещё раз"))return;try{await App.api.remove("stock_docs",D.id);App.closeModal();App.toast("Черновик удалён")}catch(x){App.toast(x.message)}};
 ACT.deleteDraftDocs=async(_,btn)=>{
-  const drafts=S.stockDocs.filter(d=>d.status==="draft");
-  if(!drafts.length)return App.toast("Нет черновиков");
-  if(!App.confirm2(btn,`Удалить все ${drafts.length} черновиков? Нажмите ещё раз`))return;
-  if(btn.disabled)return;btn.disabled=true;
+  if(btn.disabled||!btn.isConnected||!App.can("stock")||App.ui.docStatus!=="draft")return;
+  const ids=JSON.parse(btn.dataset.documents);
+  if(!ids.length||$("#docQ")?.value!==App.ui.docQ)return App.toast("Дождитесь обновления списка");
+  if(!App.confirm2(btn,`Удалить показанные черновики (${ids.length})? Нажмите ещё раз`))return;
+  btn.disabled=true;
   try{
-    const result=await App.api.rpc("delete_draft_docs",{p_doc_ids:drafts.map(d=>d.id)});
-    await App.reload(["stock_docs","audit_log"]);
-    App.toast(`Удалено черновиков: ${result}`);
-  }catch(x){App.toast(x.message)}
-  finally{btn.disabled=false}
+    const result=await App.api.rpc("delete_draft_docs",{p_doc_ids:ids});
+    let fresh=false;
+    try{fresh=await App.reload(["docs"])!==false}catch{ /* deletion already committed */ }
+    App.receiptDraftsRemoved(ids);
+    App.toast(`Удалено черновиков: ${result}`+(fresh?"":". Обновите список документов"));
+  }catch(x){btn.disabled=false;App.toast(x.message)}
 };
 })();
