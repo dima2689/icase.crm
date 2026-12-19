@@ -15,7 +15,7 @@ MIME = {".css": "text/css", ".js": "application/javascript", ".svg": "image/svg+
 def html_fixture():
     html = (ROOT / "index.html").read_text()
     html = re.sub(r'<link[^>]*https://fonts\.[^>]*>', "", html)
-    scripts = {"js/core.js", "js/ui.js", "js/workspace.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js"}
+    scripts = {"js/core.js", "js/ui.js", "js/workspace.js", "js/pos-cart.js", "js/pos.js", "js/till.js", "js/market-prices.js", "js/serial.js", "js/stock.js"}
     html = re.sub(r'<script (?:data-)?src="([^"]+)"></script>',
                   lambda m: f'<script src="{m[1]}"></script>' if m[1].split("?")[0] in scripts else "", html)
     return html.replace("</body>", """
@@ -201,6 +201,11 @@ def main():
             expect(summary).not_to_contain_text(re.compile(r"50\s000"))
             expect(summary).to_contain_text("<Магазин>")
             expect(summary).to_contain_text("в наличии у 1 маг.")
+            page.locator("#marketSources summary").click()
+            assert summary.bounding_box()["y"] < 550
+            page.locator("#marketFilters summary").click()
+            expect(page.locator("#marketSort")).to_be_visible()
+            page.locator("#marketFilters summary").click()
             summary.click()
             expect(page.locator(".market-offers .pill.warn").first).to_be_visible()
             expect(page.locator(".market-ours")).to_contain_text(re.compile(r"10\s000.*дороже"))
@@ -210,6 +215,7 @@ def main():
             if width == 1440:
                 page.evaluate("App.me.role='manager'; App.render()")
                 page.evaluate("App.changeWorkspace('crm','market')")
+                expect(page.locator('#top-acts a[href$="#pricing"], .market-page a[href$="#pricing"]')).to_have_count(1)
                 if not page.locator("#marketRefresh").is_visible():
                     page.get_by_text("Источники цен", exact=True).click()
                 page.get_by_role("button", name="Обновить цены").click()

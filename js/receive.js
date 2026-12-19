@@ -800,30 +800,12 @@ function renderWorkTab(){
             </div>
           </div>
         </div>
-        <div class="rcv-fold-row">
-          <details class="rdef rcv-fold" id="receiptDetails" ${hasExtra?"open":""}>
-            <summary>${cost?"Сверка и доставка":"Комментарий"}</summary>
-            <div class="form" style="margin-top:10px">
-              ${cost?App.fld("rcvInvT","Сумма накладной, ₽",App.inp("rcvInvT",R.invTotal,"money","0",'data-rh="invTotal" min="0"')):""}
-              ${cost?App.fld("rcvExtra","Доставка (в закупку), ₽",App.inp("rcvExtra",R.extra,"money","0",'data-rh="extra" min="0"')):""}
-              ${App.fld("rcvNote","Комментарий к документу",App.inp("rcvNote",R.note,"text","Примечание",'data-rh="note"'),"full")}
-            </div>
-          </details>
-          ${part?"":defHtml()}
-        </div>
         ${!App.can("stock")?'<p class="muted rcv-seller-note">Режим точки: закупочные цены подставятся автоматически и уйдут на проверку управляющему.</p>':""}
       </section>
 
       <section class="card rcv-step-card">
         <div class="rcv-item-head">
           <h2>${part?"Запчасти":"Товары"}</h2>
-          ${R.lines.length?`<button class="btn sm ghost rcv-jump" data-act="rcvReview">К итогам ↓</button>`:""}
-        </div>
-        <div class="scanbar rcv-scanbar">
-          ${scanButton("rcvQ","Сканировать камерой")}
-          <input id="rcvQ" value="${esc(query)}" class="combo-inp" type="search" autocomplete="off" placeholder="${part?"Деталь или код":"Товар или код"}" aria-label="Поиск по названию, коду или IMEI">
-          <div class="pick" id="rcvPick" data-selected="${esc(selected||"")}" hidden></div>
-        </div>
         <div class="rcv-quick-btns">
           <details class="rcv-add-menu">
             <summary class="btn sm">${part?"Добавить":"Добавить товар"} ▾</summary>
@@ -834,6 +816,24 @@ function renderWorkTab(){
               ${supPricesCnt?`<button type="button" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
             </div>
           </details>
+        </div>
+          ${R.lines.length?`<button class="btn sm ghost rcv-jump" data-act="rcvReview">К итогам ↓</button>`:""}
+        </div>
+        <div class="scanbar rcv-scanbar">
+          ${scanButton("rcvQ","Сканировать камерой")}
+          <input id="rcvQ" value="${esc(query)}" class="combo-inp" type="search" autocomplete="off" placeholder="${part?"Деталь или код":"Товар или код"}" aria-label="Поиск по названию, коду или IMEI">
+          <div class="pick" id="rcvPick" data-selected="${esc(selected||"")}" hidden></div>
+        </div>
+        <div class="rcv-fold-row">
+          <details class="rdef rcv-fold" id="receiptDetails" ${hasExtra?"open":""}>
+            <summary>${cost?"Сверка и доставка":"Комментарий"}</summary>
+            <div class="form" style="margin-top:10px">
+              ${cost?App.fld("rcvInvT","Сумма накладной, ₽",App.inp("rcvInvT",R.invTotal,"money","0",'data-rh="invTotal" min="0"')):""}
+              ${cost?App.fld("rcvExtra","Доставка (в закупку), ₽",App.inp("rcvExtra",R.extra,"money","0",'data-rh="extra" min="0"')):""}
+              ${App.fld("rcvNote","Комментарий к документу",App.inp("rcvNote",R.note,"text","Примечание",'data-rh="note"'),"full")}
+            </div>
+          </details>
+          ${part?"":defHtml()}
         </div>
         ${App.ui.rcvSupPickOpen&&R.supplierId?renderSupPriceQuickDrawer():""}
 

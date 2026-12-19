@@ -6501,3 +6501,55 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
   #modal .od-pane .radd .row-f.addrow .fld:first-of-type{grid-column:1/-1}
   #modal .od-pane .radd .row-f.addrow .btn{font-size:16px}
 }
+
+/* Склад и цены — одна рабочая область, раскрываемые вторичные действия */
+#view .category-tools .stock-mode{display:flex;width:100%;flex-wrap:wrap}
+#view .category-tools .stock-mode button{flex:1 0 auto;padding-inline:5px;min-height:44px}
+#view .stock-folder-grid{gap:0 20px}
+#view .stock-folder{min-height:50px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 4px;box-shadow:none;text-align:left;font-size:15px}
+#view .stock-folder small{margin-left:auto;font-size:13px}
+#view .stock-folder span[aria-hidden]{font-size:20px;color:var(--muted)}
+#view .wh-select [title]{min-width:44px;padding:4px}
+#view .wh-label .sh-launch{padding-inline:3px;flex-shrink:0}
+#view .wh-balance .stock-summary-line{background:transparent;padding:0 3px;color:var(--muted);min-height:40px}
+#view .wh-balance .whQ{margin-top:0!important}
+#view .rcv-item-head{flex-wrap:wrap}
+#view .rcv-item-head .rcv-quick-btns{margin:0 0 0 auto}
+#view .rcv-item-head .rcv-add-dropdown{right:0;left:auto}
+#view .rcv-fold-row summary{background:transparent;border:0;min-height:44px;cursor:pointer}
+#view .rcv-fold-row .rcv-fold[open]{grid-column:1/-1}
+#view .pa-pair{margin:6px 0 0;padding:6px 10px}
+#view .pa-edit{font:inherit;color:#174eb8;text-align:left;cursor:pointer;border:none;background:none;padding:0;width:100%;min-height:44px}
+#view .pa-edit svg{vertical-align:middle}
+#view .pa-breakdown{border:none}
+#view .pa-breakdown summary{display:flex;align-items:center;gap:6px;min-height:44px;flex-wrap:wrap}
+#view .pa-breakdown .pa-compare{margin-right:auto;min-width:0}
+#marketFilters summary,#marketSources summary{min-height:44px;cursor:pointer;line-height:1.4;padding-block:11px;font-weight:600;color:var(--ink)}
+#marketFilters summary{color:#174eb8}
+#marketFilters .market-chips,#marketFilters .market-filter-pills{display:flex;flex-wrap:wrap;overflow:visible}
+#marketFilters .chip{min-height:44px;max-width:100%;white-space:normal}
+#marketFilters .market-toolbar{margin-top:10px;padding-top:10px}
+#marketSources{padding-block:0}
+#marketSources[open]{padding-bottom:12px}
+#marketKpis{margin:6px 0 12px}
+#view .market-status{font-size:13px;line-height:1.45}
+#view .market-search-panel{gap:4px}
+#view .market-actions .btn{border:none;box-shadow:none;background:none;color:#174eb8;padding-inline:6px}
+@media(max-width:600px){
+  #view .category-tools .seg.stock-mode:has(>button:nth-child(4)){display:grid;grid-template-columns:1fr 1.35fr 1fr 1.35fr}
+  #view .category-actions .pri{flex:1}
+  #view .stock-folders{padding-block:2px}
+  #view .wh-select .btn{padding-inline:6px}
+  #view .rcv-fold-row summary{padding-inline:2px}
+}
+.stock-folders .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#view .wh-balance .stock-summary{background:none}
+#marketPriceQuery::-webkit-search-cancel-button{appearance:none}
+#view .market-card summary strong{font-size:15px;line-height:1.35}
+#view .market-card summary small{font-size:13px;line-height:1.4}
+@media(max-width:600px){
+  #view .market-card summary{display:grid;grid-template-columns:1fr auto;gap:6px;padding:12px}
+  #view .market-card summary::before{grid-column:2;grid-row:1;margin-inline:4px}
+  #view .market-card summary>*{grid-column:1}
+  #view .market-card summary .market-best{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;text-align:left;margin:0}
+}

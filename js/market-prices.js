@@ -757,6 +757,10 @@ function renderKpis(state,now,enriched,filtered){
   </div>`;
 }
 
+function activeMarketOptions(state){
+  const n=Number(Boolean(state.filter&&state.filter!=="all"))+Number(Boolean(state.sort&&state.sort!=="default"));
+  return n?` · ${n}`:"";
+}
 function renderToolbar(state,enriched){
   if(!enriched.length)return "";
   const canCost=App.can&&App.can("cost");
@@ -806,7 +810,7 @@ function results(state,now){
   if(!isFresh)parts.push("данные устарели");
   if(res.failedSources)parts.push(`источников с ошибками — ${res.failedSources}`);
   if(state.query)parts.push(rawItems.length?`вариантов ${rawItems.length}${res.more?"+ (уточни поиск)":""}`:"ничего не найдено");
-  else parts.push(rawItems.length?`показано ${filtered.length}${res.totalVariants?` из ${res.totalVariants}`:""} · выбери линейку или введи модель`:"введи модель для поиска");
+  else parts.push(rawItems.length?`показано ${filtered.length}${res.totalVariants?` из ${res.totalVariants}`:""}`:"введи модель для поиска");
   const emptyFiltered=rawItems.length&&!filtered.length
     ?`<div class="card empty">В выбранном фильтре нет позиций. <button type="button" class="btn sm" data-mfilter="all">Показать все (${rawItems.length})</button></div>`
     :"";
@@ -845,6 +849,8 @@ function repaint(){
   if(kpiBox)kpiBox.innerHTML=view.kpis;
   const tbBox=document.getElementById("marketToolbar");
   if(tbBox)tbBox.innerHTML=view.toolbar;
+  const active=document.getElementById("marketActive");
+  if(active)active.textContent=activeMarketOptions(state);
   const chipBox=document.getElementById("marketChips");
   if(chipBox)chipBox.innerHTML=renderChips(state.draft);
   const clearBtn=document.getElementById("marketClear");
@@ -915,10 +921,10 @@ VIEWS[VIEW]={
     const state=data(),view=results(state,Date.now());
     const canRefresh=App.can("reports");
     const canCost=App.can("cost");
-    const canAnalyze=canCost&&Boolean(VIEWS.pricing);
+
     const hasSuppliersView=canCost&&Boolean(VIEWS.suppliers);
     return `<section class="market-page" aria-label="Розничные цены конкурентов">
-      <div id="marketKpis">${view.kpis}</div>
+
       <div class="card market-search-panel">
         <div class="market-search-row">
           <form class="market-search" id="marketPriceForm">
@@ -931,17 +937,20 @@ VIEWS[VIEW]={
           </form>
           <div class="market-actions">
             ${hasSuppliersView?`<a class="btn sm" href="#suppliers">Прайсы${Array.isArray(S?.sprices)&&S.sprices.length?` (${S.sprices.length})`:""}</a>`:""}
-            ${canAnalyze?'<a class="btn sm" href="#pricing">Наши цены</a>':""}
             ${canRefresh?`<button id="marketRefresh" class="btn sm" type="button" ${state.refreshing?"disabled":""}>${state.refreshing?"Собираем цены…":"Обновить цены"}</button>`:""}
           </div>
         </div>
         ${canRefresh?`<p id="marketRefreshStatus" class="market-status muted" role="status">${esc(state.refreshMessage)}</p>`:""}
+        <details id="marketFilters">
+          <summary>Модели и фильтры<span id="marketActive">${activeMarketOptions(state)}</span></summary>
         <div class="market-chips" id="marketChips" role="group" aria-label="Быстрый выбор модели">${renderChips(state.draft)}</div>
         <div id="marketToolbar">${view.toolbar}</div>
+        </details>
         <p class="market-status muted" id="marketPriceStatus" role="status">${esc(view.status)}</p>
       </div>
       <details class="card market-sources-panel" id="marketSources">
         <summary>Источники цен</summary>
+        <div id="marketKpis">${view.kpis}</div>
         <div id="marketSourcesBody">${sourceList(state.sources)}</div>
       </details>
       <div class="market-results" id="marketPriceResults" aria-busy="${state.loading}">${view.html}</div>
@@ -981,6 +990,7 @@ VIEWS[VIEW]={
       if(chip){
         if(debounceTimer){clearTimeout(debounceTimer);debounceTimer=null;}
         const q=chip.getAttribute("data-mchip")||"";
+        document.getElementById("marketFilters").open=false;
         input.value=q;state.draft=q;
         search(q);
         return;
