@@ -732,9 +732,31 @@ ACT.sitePreview=(id,btn)=>run(btn,async()=>{
     const plan=!enabled?"Передача фото отключена.":!data.images?.length?"Фото в CRM нет. Галерея на сайте не изменится.":failed?"Фото в CRM — "+data.images.length+".":"К отправке фото — "+data.images.length+".";
     return (failed?'<p role="status"><b>В истории обмена — «Фото не подтверждено».</b> Сверьте артикул и галерею в WooCommerce перед повтором.</p>':!st?'<p role="status">Не удалось проверить ошибки обмена.</p>':"")+'<p class="muted">'+plan+'</p>';
   };
+  const pilot=r.one?`<section class="pvbox" id="oneWoo">
+    <h3 class="sub-h">Отправить только этот товар</h3>
+    <p style="overflow-wrap:anywhere"><b>${esc(r.one.sku)}</b> · ${esc(r.one.host)}</p>
+    <p>Склад — <b>${esc(r.one.warehouse)}</b> · ${num(r.one.qty)} шт.</p>
+    <p class="muted">Остальные задания останутся в очереди.</p>
+    <button type="button" class="btn pri" data-act="siteOne" data-id="${esc(id)}" data-stamp="${esc(r.one.stamp)}">Подтвердить отправку 1 товара</button>
+    <p role="status" tabindex="-1"></p></section>`:'<p class="muted">Для отдельной отправки нужен включённый обмен Woo, один склад, одна карточка товара и одно ожидающее задание.</p>';
   App.openModal(App.head("Предпросмотр выгрузки — "+esc(p.name||""))+((r.items||[]).map(it=>`<section class="pvbox"><h3 class="sub-h">${it.kind==="unit"?"Экземпляр ":"Товар "}${esc(it.sku)}${it.woo_id?' <span class="pill info">Woo #'+esc(String(it.woo_id))+"</span>":""}</h3>
-    ${photoNote(it)}<p class="muted">${it.woo_id?"Поля для обновления":"Поля для создания карточки"}</p>${tbl(it.woo_id?it.update:it.create)}</section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>'),{wide:true});
+    ${photoNote(it)}<p class="muted">${it.woo_id?"Поля для обновления":"Поля для создания карточки"}</p>${tbl(it.woo_id?it.update:it.create)}</section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>')+pilot,{wide:true});
 });
+ACT.siteOne=async(id,btn)=>{
+  if(!btn||btn.disabled)return;
+  const status=btn.closest("#oneWoo").querySelector('[role="status"]');
+  btn.disabled=true;
+  status.textContent="Проверяем задание и отправляем один товар…";
+  try{
+    // Older workers recognise preview and cannot fall through to a batch.
+    const result=await App.api.invoke("site-sync",{preview:id,one:btn.dataset.stamp});
+    status.textContent=result?.message||"Нет подтверждения. Сверьте версию обработчика и очередь.";
+  }catch{
+    status.textContent="Ответ не получен. Проверьте запись в Woo и очередь перед повтором.";
+  }
+  btn.remove();
+  status.focus();
+};
 ACT.siteHookSave=(_,btn)=>run(btn,async()=>{
   const u=App.val("ssHook").trim(),cms=(App.val("ssCmsUrl")||"").trim();
   if(u&&!String(u).startsWith("https:"+"//"))return App.toast("Адрес вебхука должен начинаться с протокола https");

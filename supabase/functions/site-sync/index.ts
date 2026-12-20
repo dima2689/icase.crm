@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { cmsRequest, linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
+import { cmsRequest, linkExisting, postHook, preview, sendOne, syncRun, testConnection, wooClient } from "./sync.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -26,7 +26,19 @@ Deno.serve(async (req) => {
   }
   if (!allowed) return json({ error: "Нет доступа" }, 401);
   let body: any = {};
-  try { body = await req.json(); } catch { body = {}; }
+  try { body = await req.json(); } catch {
+    if (!token) return json({error:"Проверьте параметры обмена"},400);
+  }
+  if (body && Object.hasOwn(body,"one")) {
+    if (token || !body.preview || typeof body.preview !== "string") return json({error:"Нужен ручной предпросмотр"},400);
+    try {
+      const signal = AbortSignal.timeout(240000);
+      return json(await sendOne(rpc, cfg => wooClient(cfg.url,cfg.woo_key,cfg.woo_secret,
+        (url,init) => fetch(url,{...init,signal})),body.preview,body.one));
+    } catch {
+      return json({ok:false,message:"Нет подтверждения. Сверьте карточку и очередь перед повтором."});
+    }
+  }
   try {
     if (body && body.preview) return json(await preview(rpc, String(body.preview)));
     if (body && body.link) {

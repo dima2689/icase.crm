@@ -385,6 +385,13 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
     await rpc("site_jobs_finish", { p_done: [], p_failed: jobs.map((j) => ({ id: j.id, error: cfg.sync ? "Нет адреса сайта или ключей WooCommerce" : "Выгрузка на сайт выключена" })) });
     return { jobs: jobs.length, skipped: true };
   }
+  const {errors, ...result} = await sendWoo(rpc,woo,jobs,cfg);
+  await rpc("site_sync_log", { p_error: errors.length ? errors.slice(0,3).map(x=>x.error).join(" | ") : null });
+  log(JSON.stringify(result));
+  return {...result,...inbound};
+}
+
+async function sendWoo(rpc: Rpc, woo: Woo, jobs: any[], cfg: any) {
   const done: number[] = []; const failed: { id: number; error: string }[] = [];
   const f = fieldsOf(cfg);
   const stat = { created: 0, updated: 0, linked: 0, orders: 0 };
@@ -473,9 +480,56 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
   for (const j of jobs) if (!["order_status", "sync_product"].includes(j.action)) done.push(j.id);
 
   await rpc("site_jobs_finish", { p_done: done, p_failed: failed });
-  await rpc("site_sync_log", { p_error: failed.length ? failed.slice(0, 3).map((f) => f.error).join(" | ") : null });
-  log(JSON.stringify({ ...stat, failed: failed.length }));
-  return { jobs: jobs.length, ...stat, failed: failed.length, ...inbound };
+  return {jobs:jobs.length,...stat,failed:failed.length,errors:failed};
+}
+
+// The single-product path never calls syncRun, polls CMS or leases a batch.
+export async function sendOne(rpc: Rpc, makeWoo: (cfg: any) => Woo, product: string, stamp: string) {
+  const review = { ok: false, message: "Данные изменились или очередь занята. Откройте предпросмотр заново." };
+  if (!product || typeof stamp !== "string" || !/^[a-f0-9]{64}$/.test(stamp)) return review;
+  const cfg = await rpc("site_config");
+  if (!cfg.sync || cfg.mode !== "woocommerce" || !cfg.url || !cfg.woo_key || !cfg.woo_secret) return review;
+  const view = await rpc("site_one_product", {p_product:product});
+  if (!view || view.stamp !== stamp || view.url !== cfg.url || view.item.product_id !== product) return review;
+  const one = await rpc("site_one_product", {p_product:product,p_confirm:stamp});
+  if (!one?.delivery || one.job !== view.job || one.item.product_id !== product) return review;
+  const target = makeWoo({...cfg, fields:one.fields, new_status:one.new_status});
+  const job = {id:one.job,action:"sync_product",payload:{product_id:product}};
+  let reason = "";
+  // A prior create may have returned attachment IDs before the gallery
+  // became readable. Only that recorded product may resume this delivery.
+  let verifiedId = one.item.woo_id;
+  const scoped: Rpc = async (fn, args) => {
+    if (fn === "site_feed") return [one.item];
+    if (fn === "site_jobs_finish") {
+      const failure = (args?.p_failed as {error:string}[])?.[0];
+      if (failure) reason = failure.error;
+      return rpc("site_jobs_ack", {...args,p_delivery:one.delivery});
+    }
+    if (fn === "site_photo_state") {
+      const state = await rpc(fn,args);
+      if (!verifiedId && state?.woo && state.media?.length) verifiedId = state.woo;
+      return state;
+    }
+    if (fn === "site_set_woo") return rpc(fn,args);
+    throw Error("Операция вне выбранной карточки");
+  };
+  const start = performance.now();
+  const woo: Woo = async (method,path,body) => {
+    if (performance.now()-start >= 240000) throw Error("Истекло время проверки Woo");
+    if (method !== "GET" && path !== "products" && path !== "products/batch" && path !== "products/"+verifiedId)
+      throw Error("Сначала сверьте категорию WooCommerce");
+    const r = await target(method,path,body);
+    if (performance.now()-start >= 240000) throw Error("Сверьте результат в Woo перед повтором");
+    if (path.startsWith("products?sku=") && (one.item.woo_id || (r?.length && r[0].id !== verifiedId)))
+      throw Error("Проверьте привязку SKU в WooCommerce");
+    return r;
+  };
+  const result = await sendWoo(scoped,woo,[job],{...cfg,fields:one.fields,new_status:one.new_status});
+  const ok = !result.failed && result.created + result.updated === 1;
+  return {ok, message: ok ? "Woo подтвердил запись карточки. Проверьте её на витрине." :
+    /фото/i.test(reason) ? "Фото не подтверждено. Сверьте галерею Woo по артикулу." :
+    "Отправка не подтверждена. Проверьте очередь и привязку товара в Woo."};
 }
 
 export async function sign(secret: string, body: string) {
@@ -545,14 +599,24 @@ export async function notifySite(rpc: Rpc, cfg: any, jobs: any[], log: (m: strin
 }
 
 export async function preview(rpc: Rpc, productId: string) {
-  const cfg = await rpc("site_config"); const f = fieldsOf(cfg);
+  const cfg = await rpc("site_config");
   const ctx: Ctx = { categories: async (path) => path.length ? [{ id: 0, name: path.join(" / ") } as any] : [] };
   const feed: FeedItem[] = await rpc("site_feed", { p_ids: [productId] });
-  if ((cfg.mode || "custom") === "custom") return { mode: "custom", fields: f, items: feed.map((it) => ({ kind: it.kind, sku: it.sku, visible: it.visible, api: shape(it, f) })) };
+  if ((cfg.mode || "custom") === "custom") {
+    const f = fieldsOf(cfg);
+    return { mode: "custom", fields: f, items: feed.map(it => ({ kind: it.kind, sku: it.sku, visible: it.visible, api: shape(it, f) })) };
+  }
+  const snapshot = cfg.sync && cfg.woo_key && cfg.woo_secret && cfg.url
+    ? await rpc("site_one_product",{p_product:productId}) : null;
+  const one = snapshot && snapshot.url === cfg.url ? {
+    stamp:snapshot.stamp, warehouse:snapshot.warehouse.name, sku:snapshot.item.sku,
+    qty:snapshot.item.qty, host:new URL(cfg.url).host,
+  } : null;
+  const f = fieldsOf(one ? snapshot : cfg);
   const out = [];
-  for (const it of feed) out.push({ kind: it.kind, sku: it.sku, woo_id: it.woo_id, visible: it.visible,
-    create: await createPayload(it, cfg.new_status || "draft", f, ctx), update: await updatePayload(it, f, ctx) });
-  return { fields: f, items: out };
+  for (const it of (one ? [snapshot.item] : feed)) out.push({ kind: it.kind, sku: it.sku, woo_id: it.woo_id, visible: it.visible,
+    create: await createPayload(it, (one ? snapshot : cfg).new_status || "draft", f, ctx), update: await updatePayload(it, f, ctx) });
+  return { fields: f, items: out, one };
 }
 export async function testConnection(woo: Woo) {
   const products: any[] = await woo("GET", "products?per_page=1");
