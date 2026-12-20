@@ -151,7 +151,11 @@ def audit(browser, root, errors):
                     if view=="settings":
                         assert p.locator("#settingsSection").is_visible() != p.locator(".settings-nav").is_visible()
                         assert not p.locator(".tabs-scroll").count()
-                    if view in ("analytics","finance"):
+                    if view=="analytics" and width<=1280:
+                        assert p.locator("#anReport").is_visible()
+                        assert p.locator("#anReport option").count()==13
+                        assert not p.locator(".tabs-scroll").first.is_visible()
+                    elif view in ("analytics","finance"):
                         assert p.locator(".tabs-scroll").first.evaluate(
                             "el=>getComputedStyle(el).flexWrap==='nowrap' && el.scrollHeight<=el.clientHeight+1")
                     if view=="pos" and width==820:

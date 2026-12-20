@@ -161,6 +161,13 @@ function forecast(pt){
 /* ---------- экран ---------- */
 const TABS=[["over","Обзор"],["fc","Прогноз"],["prod","Товары"],["cat","Категории"],["cust","Клиенты"],["time","Время"],["team","Сотрудники и точки"],["stock","Склад"]];
 const hasPeriod=tab=>!["fc","stock","ext_noper"].includes(tab);
+// Do not publish an empty summary when an input failed or hit the read limit.
+const reportInputs={
+  over:['repairs','products','categories'],cat:['products','categories'],cust:['customers'],
+  team:['points','staff'],svc:['repairs','staff','products','unitcosts','warehouses','points'],
+  sup:['docs','suppliers','repairs','products','units'],ads:['finops','customers','repairs'],
+  dem:['lostdemand','waitlist','preorders','products']
+};
 VIEWS.analytics={
   ownSearch:true,
   actions(){
@@ -176,11 +183,12 @@ VIEWS.analytics={
     const per=hasPeriod(t)?App.sel("anPer",PERS,u.anPer,'data-filter-sel="anPer" aria-label="Период"'):"";
     const pt=pts.length>1?App.sel("anPoint",[["","Все точки"],...pts.map(p=>[p.id,p.name])],u.anPoint,'data-filter-sel="anPoint" aria-label="Точка"'):"";
     const TB=[...TABS,...(App.AN_TABS||[]).map(x=>[x[0],x[1]])];
-    const controls=`<div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
+    const controls=`<div class="an-picker"><label for="anReport">Отчёт</label>${App.sel("anReport",TB,t,'data-filter-sel="anTab"')}</div>
+      <div class="tabs an-tabs">${TB.map(([k,l])=>`<button class="tab ${t===k?"on":""}" data-act="anTab" data-id="${k}">${l}</button>`).join("")}</div>
       ${per||pt?`<div class="anbar">${per}${per&&u.anPer==="custom"?App.inp("anFrom",u.anFrom,"date","",'data-filter-sel="anFrom" aria-label="С"'+invalid)+App.inp("anTo",u.anTo,"date","",'data-filter-sel="anTo" aria-label="По"'+invalid):""}${pt}${error?`<span class="hint bad" id="anPeriodError" role="alert">${error}</span>`:per?`<span class="muted">${perText(bounds)}</span>`:""}</div>`:""}`;
     if(error)return controls;
-    if(!App.reportReady(['sales','returns'])||(['prod','stock'].includes(t)&&!inventoryReady())||
-      (t==='team'&&!App.reportReady(['points','staff'])))return controls+`<p class="hint bad" role="alert">${incomplete}</p>`;
+    if(!App.reportReady(['sales','returns',...(reportInputs[t]||[])])||
+      (['prod','stock'].includes(t)&&!inventoryReady())||(t==='svc'&&S.products.stockIncomplete))return controls+`<p class="hint bad" role="alert">${incomplete}</p>`;
     return controls+`<div class="an" data-nodirty>${['prod','stock'].includes(t)||S.sales.length||S.returns.length||(App.AN_TABS||[]).some(x=>x[0]===t)?({over,fc,prod,cat,cust,time,team,stock,...Object.fromEntries((App.AN_TABS||[]).map(x=>[x[0],x[2]]))}[t]||over)():`<section class="card"><div class="empty">Продаж пока нет — аналитика появится после первых продаж</div></section>`}</div>`;
   }
 };

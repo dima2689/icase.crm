@@ -1,9 +1,62 @@
 """Synthetic payroll, report and cash-flow regressions. External requests blocked."""
-from crm_workflows import os, setup, sync_playwright
+from crm_workflows import os, setup, sync_playwright, select_analysis
+
+
+def manager_navigation(browser,width):
+    errors=[]
+    page=setup(browser,width,'manager',errors,'/?ws=crm#analytics')
+    page.wait_for_selector('#anPer')
+    assert page.locator('#anReport').is_visible()
+    assert page.locator('#anReport option').count()==13
+    assert not page.locator('.an-tabs').is_visible()
+    assert page.locator('#anPer').bounding_box()['y']<300
+    assert 'Продаж пока нет' in page.inner_text('#view')
+    page.select_option('#anPer','7')
+    page.focus('#anReport')
+    page.keyboard.press('End')
+    page.wait_for_function("App.ui.anTab==='dem'")
+    assert page.evaluate("document.activeElement.id==='anReport'")
+    for report in page.locator('#anReport option').evaluate_all('rows=>rows.map(r=>r.value)'):
+        page.select_option('#anReport',report)
+        assert page.evaluate("App.ui.anTab") == report
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),report
+        assert not page.locator('#view .hint.bad[role=alert]').count(),report
+    page.select_option('#anReport','over')
+    assert page.input_value('#anPer')=='7'
+    page.evaluate("location.hash='reports'")
+    page.wait_for_selector('#repPeriod')
+    page.select_option('#repPeriod','prev')
+    page.go_back()
+    page.wait_for_selector('#anPer')
+    assert page.input_value('#anPer')=='7'
+    page.evaluate("""async()=>{
+        const original=App.sb.from;
+        App.sb.from=function(name){
+            const q=original.call(this,name);
+            if(name==='repairs')q.then=resolve=>resolve({error:{message:'Failed to fetch'}});
+            return q;
+        };
+        await App.reload(['repairs']);App.sb.from=original;
+    }""")
+    for report in ['over','svc']:
+        page.select_option('#anReport',report)
+        assert 'не полностью' in page.inner_text('#view [role=alert]')
+        assert not page.locator('#view .tile').count()
+    page.evaluate("location.hash='reports'")
+    page.wait_for_selector('#repPeriod')
+    assert page.input_value('#repPeriod')=='prev'
+    assert 'не полностью' in page.inner_text('#view [role=alert]')
+    page.click('#banner button')
+    page.wait_for_selector('#view .tile')
+    page.evaluate("App.S.movements=Array(1000).fill({at:new Date().toISOString()});App.render()")
+    assert 'Нет данных' in page.locator('.tile').filter(has_text='Списано').inner_text()
+    assert not errors,errors
+    page.close()
+    print(width,'manager reports OK',flush=True)
 
 
 def analytics(page):
-    page.wait_for_selector('[data-act=anTab]')
+    page.wait_for_selector('#anReport',state='attached')
     page.evaluate('''()=>{
       const S=App.S;
       S.staff=[{id:'a',fullName:'Алла'},{id:'b',fullName:'Борис'}];
@@ -32,7 +85,7 @@ def analytics(page):
     assert page.locator('.antbl tbody tr').count()==1 and 'Кабель' in page.inner_text('.antbl')
     page.evaluate('App.ACT.anExport()')
     assert page.evaluate("csv.includes('4;39.99;35.99;90;A;A;X')&&!csv.includes('Чехол')"),page.evaluate('csv')
-    page.click('[data-act=anTab][data-id=team]')
+    select_analysis(page,'team')
     page.select_option('#anPoint','')
     page.select_option('#anRank','ret')
     assert 'Борис' in page.locator('.an-team').nth(1).locator('tbody tr').first.inner_text()
@@ -53,7 +106,7 @@ def analytics(page):
       S.movements=[{productId:'product',whId:'wh',qty:2,at:at(9)},{productId:'case',whId:'wh',qty:1,at:at(89)}];
       App.ui.anPoint='east';App.render();
     }''')
-    page.click('[data-act=anTab][data-id=stock]')
+    select_analysis(page,'stock')
     assert page.inner_text('#anTurn')=='200 дн.' and page.inner_text('#anFrozen').startswith('2')
     page.evaluate('''()=>{
       const S=App.S,moves=S.movements;S.movements=Array(1000).fill(moves[0]);App.render();
@@ -295,6 +348,7 @@ def reconciliation(page):
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        for width in (360,390):manager_navigation(browser,width)
         for width,role,zone in [(320,'owner','Europe/Moscow'),(1440,'manager','America/New_York')]:
             errors=[]
             page=setup(browser,width,role,errors,'/?ws=crm#analytics')

@@ -85,7 +85,7 @@ VIEWS.reports={
       ${u.repPeriod==="custom"?App.inp("repFrom",u.repFrom,"date","",'data-filter-sel="repFrom" aria-label="С"'+invalid)+App.inp("repTo",u.repTo,"date","",'data-filter-sel="repTo" aria-label="По"'+invalid):""}
       ${error?`<span class="hint bad" id="repPeriodError" role="alert">${error}</span>`:`<span class="muted">${from.getFullYear()>2000?from.toLocaleDateString("ru-RU"):"начало"} — ${new Date(+to-1).toLocaleDateString("ru-RU")}</span>`}</div>`;
     if(error)return filters;
-    if(!App.reportReady(['cashops','shifts','sales','returns','repairs']))return filters+'<p class="hint bad" role="alert">История загружена не полностью. Обновите данные для сверки.</p>';
+    if(!App.reportReady(['cashops','shifts','sales','returns','repairs','points','staff','categories','products','warehouses','docs'])||S.products.stockIncomplete)return filters+'<p class="hint bad" role="alert">История загружена не полностью. Обновите данные для сверки.</p>';
     const st=App.periodStats(from,to,pt||null),cost=App.can("cost");
     const byPoint=App.points(true).map(p=>[p.name,App.periodStats(from,to,p.id).rev]);
     const byCat=Object.create(null),byProd=Object.create(null),bySeller=Object.create(null),byPay=Object.create(null);
@@ -123,6 +123,7 @@ VIEWS.reports={
     const accepted=S.repairs.filter(r=>inP(r.createdAt)&&(!pt||r.pointId===pt)).length;
     const whVal=App.whs().filter(w=>!pt||w.pointId===pt).map(w=>{let c=0,p=0;S.products.forEach(x=>{const q=App.qtyIn(x,w.id);if(q>0){c+=q*num(x.cost);p+=q*num(x.price)}});return[w.name,c,p]});
     const check=App.shiftCheck(from,to,pt),shifts=check.rows.filter(r=>!r.open);
+    const movementsKnown=App.dataReady('movements')&&(S.movements.length<1000||App.ts(S.movements.at(-1).at)<+from);
     const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at)&&whOnPt(m.whId));
     const woSum=wo.reduce((a,m)=>{const p=App.byId("products",m.productId);return a+(p?-num(m.qty)*num(p.cost):0)},0);
     const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt)&&whOnPt(d.whTo));
@@ -133,7 +134,7 @@ VIEWS.reports={
       <div class="tile"><span>Чеков</span><b class="num">${st.count}</b><small>средний ${money(st.avg)}</small></div>
       <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b class="num">${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
       <div class="tile"><span>Ремонт</span><b class="num">${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>
-      ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b class="num">${money(woSum)}</b><small>по закупке</small></div>`:""}
+      ${cost?`<div class="tile ${woSum?"alert":""}"><span>Списано</span><b class="num">${movementsKnown?money(woSum):'Нет данных'}</b><small>${movementsKnown?'по закупке':'История движений неполная'}</small></div>`:""}
     </div>
     ${!pt&&byPoint.length>1?`<section class="card"><div class="card-h"><h2>Выручка по точкам</h2></div>${bars(byPoint.sort((a,b)=>b[1]-a[1]))}</section>`:""}
     ${top.length||[byCat,byPay,bySeller].some(group=>Object.keys(group).length)?`

@@ -1,5 +1,5 @@
 """Trace a serial through receipt, return and resale using the actual CRM views."""
-from crm_workflows import os, setup, sync_playwright
+from crm_workflows import os, setup, sync_playwright, select_analysis
 
 SEED = '''()=>{
   const {S}=App,pointId=App.me.pointId;
@@ -41,7 +41,7 @@ def used_report(browser,width):
       S.sales=[...S.sales,{id:'intake',num:'Ч-100',pointId:App.me.pointId,createdAt:'2026-11-01',
         total:20000,items:[],payments:[],tradeIn:{device:'iPhone',amount:79000,imei:S.units[0].imei2}}];
     }''')
-    page.click('[data-act=anTab][data-id=used]')
+    select_analysis(page,'used')
     tiles=page.locator('.an .tile')
     def text(el):return el.inner_text().replace('\xa0',' ')
     assert text(tiles.nth(0))=='Продано б/у\n1\n90 000 ₽',text(tiles.nth(0))

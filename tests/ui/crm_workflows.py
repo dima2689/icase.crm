@@ -47,6 +47,15 @@ def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard
     return page
 
 
+def select_analysis(page,key):
+    page.wait_for_selector('#anReport',state='attached')
+    if page.is_visible('#anReport'):
+        page.select_option('#anReport',key)
+    else:
+        page.click(f'[data-act=anTab][data-id={key}]')
+    assert page.evaluate('App.ui.anTab')==key
+
+
 def workspaces(page, role, width):
     buttons=page.locator('#who .wsswitch [data-act=wsGo]')
     labels=['Ремонт','Касса','CRM']
@@ -136,20 +145,22 @@ def navigation(page, role, width, errors):
           if(App.me.role!=='owner')continue;
           const controls=[...document.querySelectorAll('[data-act$="Tab"][data-id]')]
             .filter(e=>e.getClientRects().length).map(e=>[e.dataset.act,e.dataset.id]);
-          const section=document.querySelector('#settingsSection');
-          if(view==='settings' && section?.getClientRects().length){
-            for(const option of section.options)controls.push(['settingsTab',option.value]);
+          const picker=view==='analytics'?['#anReport','anTab','anTab']:
+            view==='settings'?['#settingsSection','settingsTab','setTab']:null;
+          const section=picker&&document.querySelector(picker[0]);
+          if(section?.getClientRects().length){
+            for(const option of section.options)controls.push([picker[1],option.value]);
           }
           for(const [act,id] of controls){
             const label=view+'/'+act+'/'+id;
             if(tabs.has(label))continue;
             tabs.add(label);
             try{
-              const select=document.querySelector('#settingsSection');
-              if(act==='settingsTab' && select?.getClientRects().length){
+              const select=picker&&act===picker[1]&&document.querySelector(picker[0]);
+              if(select&&select.getClientRects().length){
                 select.value=id;
                 select.dispatchEvent(new Event('change',{bubbles:true}));
-                if(App.ui.setTab!==id)errors.push(label+' wrong section');
+                if(App.ui[picker[2]]!==id)errors.push(label+' wrong section');
               }else await App.ACT[act](id);
               check(view,label);
             }catch(e){errors.push(label+' '+e.message)}

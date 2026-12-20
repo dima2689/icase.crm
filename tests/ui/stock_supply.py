@@ -1,5 +1,5 @@
 """Exercise retail availability, purchase planning and draft writes against local fixtures."""
-from crm_workflows import os, setup, sync_playwright
+from crm_workflows import os, setup, sync_playwright, select_analysis
 
 SEED = '''()=>{
   const {S}=App,pt=App.point().id,p=S.products[0];
@@ -120,7 +120,7 @@ def check(browser, width, role):
         hit('.stock-detail [data-act=poOpen][data-id=po0]')
         page.wait_for_selector('[data-act=poReceive]')
         page.evaluate("App.closeModal();location.hash='analytics'")
-        hit('[data-act=anTab][data-id=stock]')
+        select_analysis(page,'stock')
         hit('[data-act=anBuy]')
         hit('.buy-list details:first-of-type summary')
         fit(); capture('plan')

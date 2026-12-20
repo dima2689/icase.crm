@@ -61,19 +61,21 @@ def inspect(page):
         issues.push(...check(key));
         const controls=[...document.querySelectorAll('#view [data-act$="Tab"][data-id]')]
           .filter(el=>el.getClientRects().length).map(el=>[el.dataset.act,el.dataset.id]);
-        const section=document.querySelector('#settingsSection');
-        if(key==='settings' && section?.getClientRects().length){
-          for(const option of section.options)controls.push(['settingsTab',option.value]);
+        const picker=key==='analytics'?['#anReport','anTab','anTab']:
+          key==='settings'?['#settingsSection','settingsTab','setTab']:null;
+        const section=picker&&document.querySelector(picker[0]);
+        if(section?.getClientRects().length){
+          for(const option of section.options)controls.push([picker[1],option.value]);
         }
         for(const [act,id] of controls){
           const label=[key,act,id].join('/');
           if(tabs.has(label))continue;
           tabs.add(label);
-          const select=document.querySelector('#settingsSection');
-          if(act==='settingsTab' && select?.getClientRects().length){
+          const select=picker&&act===picker[1]&&document.querySelector(picker[0]);
+          if(select&&select.getClientRects().length){
             select.value=id;
             select.dispatchEvent(new Event('change',{bubbles:true}));
-            if(App.ui.setTab!==id)issues.push(label+' wrong section');
+            if(App.ui[picker[2]]!==id)issues.push(label+' wrong section');
           }else await App.ACT[act](id);
           issues.push(...check(label));
         }
