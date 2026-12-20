@@ -79,6 +79,8 @@ insert into products(id,name,price,track_serial) values ('bad55000-0000-4000-800
 insert into suppliers(id,name) values ('bad55000-0000-4000-8000-000000000050','QA supplier');
 insert into site_orders(id,num,status,items) values ('bad55000-0000-4000-8000-000000000060','QA web','confirmed',
   '[{"product_id":"bad55000-0000-4000-8000-000000000030","qty":1,"price":100,"from":[{"wh":"bad55000-0000-4000-8000-000000000020","qty":1}]}]');
+insert into site_orders(id,num,source,paid,payment_review,status,total,items) values
+  ('bad55000-0000-4000-8000-000000000062','QA unclear web','site',false,true,'confirmed',100,'[]');
 -- An external paid flag does not prove the settled amount or register a payment.
 insert into site_orders(id,num,source,paid,status,total,items) values
   ('bad55000-0000-4000-8000-000000000061','QA paid web','site',true,'confirmed',100,
@@ -92,6 +94,10 @@ declare
   moves bigint:=(select count(*) from stock_movements);
   receipts bigint:=(select count(*) from sales);
 begin
+  begin
+    perform site_order_complete('bad55000-0000-4000-8000-000000000062','[{"method":"cash","amount":100}]');
+    raise exception 'Ambiguous payment accepted';
+  exception when check_violation then assert sqlerrm like '%Не принимайте оплату повторно%'; end;
   for tender in select value from jsonb_array_elements('[[{"method":"transfer","amount":100}],[{"method":"cash","amount":100}],[]]') loop
     begin
       perform site_order_complete(web,tender);

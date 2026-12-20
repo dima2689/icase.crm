@@ -30,6 +30,15 @@ const rpc = async (fn: string, a: Record<string, unknown> = {}) => {
 const H = (path: string, init: RequestInit = {}) => handle(new Request(("http:" + "//localhost/functions/v1/site-api/") + path, { ...init, headers: { "x-api-key": T1, ...(init.headers || {}) } }), rpc);
 const normOrd = normalizeOrder({ id: "ord_01JXYZ", source: "store", customer: { name: "Иван Петров", phone: "+7 (900) 123-45-67" }, items: [{ product_id: "22222222-3333-4444-8555-666666666666", sku: "IP16", qty: 1, priceMinor: 8999000 }], trade_in: { model: "iPhone 13", estimate: 28000 } });
 ok(normOrd.source === "store" && normOrd.ext_id === "ord_01JXYZ" && normOrd.line_items[0].total === "89990" && normOrd.trade_in?.estimate === 28000, "нормализация заказа и Trade-In");
+const cod = normalizeOrder({id:"qa",paid:false,status:"processing",items:[]});
+ok(cod.paid===false && cod.status==="processing","processing сохраняет явное отсутствие оплаты");
+ok(normalizeOrder({id:"qa",paid:"false",items:[]}).paid!==true,"строка false не означает оплату");
+const marks=calls.filter(([name])=>name==="site_order_set_paid").length;
+for(const paid of [undefined,"false",null]){
+  const bad=await H("order-payment",{method:"POST",body:JSON.stringify({id:"qa",paid})});
+  ok(bad.status===400,"неоднозначная отметка отклонена");
+}
+ok(calls.filter(([name])=>name==="site_order_set_paid").length===marks,"нет записи без явного флага");
 let res = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_01JXYZ", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, items: [{ sku: "IP16", qty: 1, price: 89990 }] }) });
 ok(res.status === 200 && (await res.json()).num === "С-ord_01JXYZ", "POST /order со строковым ID");
 res = await H("order-payment", { method: "POST", body: JSON.stringify({ id: "ord_01JXYZ", source: "store", paid: true, payment: "СБП" }) });
@@ -54,12 +63,13 @@ const hooks: any[] = []; let ack: any = null; let pendingMethod = "";
 const ff: typeof fetch = async (input: string | URL | Request, init?: RequestInit) => {
   const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (u === ("https:" + "//localhost:9443/api/icase")) { const b = String(init?.body || ""); hooks.push({ ok: new Headers(init?.headers).get("x-icase-signature") === await sign(T2, b), body: JSON.parse(b) }); return new Response("ok"); }
-  if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/pending")) { pendingMethod = String(init?.method || "GET"); return new Response(JSON.stringify({ items: [{ id: "wp-1", _icase_kind: "trade_in", name: "Дмитрий", phone: "+79007776655", title: "iPhone 15", quote: 48000 }, { id: "wp-2", _icase_kind: "cart", name: "Елена", phone: "+79001112233", items: [{ sku: "CASE1", qty: 2, price: 990 }] }] })); }
+  if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/pending")) { pendingMethod = String(init?.method || "GET"); return new Response(JSON.stringify({ items: [{ id: "wp-1", _icase_kind: "trade_in", name: "Дмитрий", phone: "+79007776655", title: "iPhone 15", quote: 48000 }, { id: "wp-2", paid:"false", _icase_kind: "cart", name: "Елена", phone: "+79001112233", items: [{ sku: "CASE1", qty: 2, price: 990 }] }] })); }
   if (u === ("https:" + "//localhost:9444/wp-json/icase/v1/crm/ack")) { ack = JSON.parse(String(init?.body || "{}")); return new Response("ok"); }
   return new Response("no", { status: 404 });
 };
 const sr: any = await syncRun(rpc, () => null, () => {}, ff);
 ok(sr.notified && hooks[0]?.ok && hooks[0].body.orders?.[0]?.id === "ord_01JXYZ" && hooks[0].body.inquiries?.[0]?.final_estimate === 37000, "вебхук заказов и заявок");
+ok(calls.some(([fn,a])=>fn==="site_order_upsert" && a.p.source==="cms" && a.p.paid!==true && a.p.status!=="processing"),"CMS не преобразует строку false в оплату");
 ok(pendingMethod === "POST" && sr.cms?.pulled === 2 && ack?.ids?.length === 2 && ack?.lead_ids?.length === 2, "мост CMS POST pending -> ack");
 
 // Самовосстановление устаревшего woo_id при ошибке прав редактирования в WooCommerce batch
