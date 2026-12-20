@@ -83,6 +83,9 @@ def route_fixture(route):
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
+        for width in (360,390,1440):
+            for role in ("seller","manager"):
+                quick_prices(browser,width,role)
         for width in (320, 390, 1440):
             context = browser.new_context(viewport={"width": width, "height": 850}, service_workers="block")
             context.route("**/*", route_fixture)
@@ -224,6 +227,80 @@ def main():
             context.close()
             print(f"{width}px: prices, stale offers, exact currency and intact checkout OK", flush=True)
         browser.close()
+
+
+def quick_prices(browser,width,role):
+    c=browser.new_context(viewport={'width':width,'height':850},service_workers='block')
+    c.route('**/*',route_fixture)
+    p=c.new_page()
+    errors=[]
+    p.on('pageerror',lambda e:errors.append(str(e)))
+    p.goto(ORIGIN+'/?ws=pos#pos')
+    p.evaluate("""role=>{
+     App.me.role=role;
+     const now=Date.now(),iso=d=>new Date(now+d).toISOString();
+     const offer={shop:"Обычная розница",price:130000,inStock:true,eligible:true,checkedAt:iso(0)};
+     const one={model:"iPhone 16 Pro",memory:"256GB",color:"Black",variant:"sim+esim",ourPrice:140000,offers:[{...offer,price:85000,eligible:false,shop:"Только с комплектом"},offer]};
+     const two={...one,ourPrice:null,variant:"esim",offers:[{...offer,price:85000,eligible:false,shop:"Только с комплектом"}]};
+     App.S.suppliers=[{id:'s',name:'Тест'}];
+     App.S.sprices=[{id:'a',supplierId:'s',name:'iPhone 16 Pro 256GB Black SIM + eSIM',price:105000,stock:'есть',publishedAt:iso(-3600000),validUntil:iso(3600000),updatedAt:iso(0)}];
+     window.queries=[];
+     App.api.rpc=async(name,{p_query:q})=>{
+      if(name==='market_collect_status')return {sources:[]};
+      if(name!=='market_prices_search')throw Error(name);
+      queries.push(q);
+      if(q==='fault')throw Error('fixture');
+      if(!q)return {sourceAt:iso(0),items:[]};
+      await new Promise(r=>window.finish=r);
+      return {sourceAt:iso(0),items:[one,two],totalVariants:2}
+     };
+     App.changeWorkspace('crm','market');
+    }""",role)
+    q=p.locator('#marketPriceQuery')
+    q.wait_for()
+    p.wait_for_selector('#marketPriceResults[aria-busy=false]',state='attached')
+    q.fill('16 Pro')
+    q.press('Enter')
+    p.wait_for_function('!!window.finish')
+    p.locator('#marketSources summary').click()
+    expect(p.locator('#marketKpis .tile')).to_have_count(0)
+    p.locator('#marketSources summary').click()
+    p.evaluate("finish()")
+    rows=p.locator('.market-card summary')
+    expect(rows).to_have_count(2)
+    first=rows.first.inner_text().replace('\xa0',' ')
+    assert all(x in first for x in ['256GB','SIM + eSIM','Black','140 000','130 000','Обычная розница']),first
+    assert '85 000' not in first and 'комплект' not in first
+    assert 'Цена iCase не указана' in rows.last.inner_text()
+    assert 'Нет подтверждённой цены' in rows.last.inner_text()
+    if role=='seller':
+        assert not p.locator('.market-buy-summary,.market-intel-grid').count()
+        assert '105 000' not in p.locator('#marketPriceResults').text_content().replace('\xa0',' ')
+    else:
+        assert 'Закупка не подтверждена' in rows.last.inner_text()
+        if p.evaluate("typeof App.quoteTime==='function'"):
+            assert '105 000' in first and 'до ' in first and 'МСК' in first,first
+        else:
+            assert 'Закупка не подтверждена' in first and '105 000' not in first,first
+    assert p.evaluate("queries.filter(q=>q==='16 Pro').length===1")
+    assert p.locator('#main').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    p.locator('#marketFilters summary').click()
+    p.locator('[data-mfilter=confirmed]').click()
+    expect(rows).to_have_count(1)
+    q.fill('16 Pro 256')
+    q.press('Enter')
+    p.wait_for_function("queries.includes('16 Pro 256')")
+    p.evaluate("finish()")
+    expect(rows).to_have_count(1)
+    expect(p.locator('[data-mfilter=confirmed]')).to_have_class(re.compile(r'\bon\b'))
+    q.fill('fault')
+    q.press('Enter')
+    expect(p.locator('#marketPriceStatus')).to_contain_text('Не удалось загрузить цены')
+    expect(p.locator('#marketKpis .tile')).to_have_count(0)
+    expect(rows).to_have_count(0)
+    assert not errors,errors
+    c.close()
+    print(width,role,'PASS short search, variant, price visibility, loading and filter',flush=True)
 
 
 if __name__ == "__main__":
