@@ -96,7 +96,7 @@ begin
   assert (select qty=2 from stock where product_id=pid and warehouse_id=pt.service_wh);
 end $$;
 reset role;
-update settings set site_warehouses=array[(select cash_wh from points where single_shop)] where id=1;
+update settings set site_orders=true,site_warehouses=array[(select cash_wh from points where single_shop)] where id=1;
 do $$
 declare pt points; pid uuid; message jsonb; web uuid; row_data jsonb; cust uuid; hold uuid;
 begin
