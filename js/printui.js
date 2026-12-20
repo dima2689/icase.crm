@@ -125,10 +125,12 @@ function found(){
   return S.products.filter(p=>printable(p)&&!p.archived&&w.every(x=>[p.name,p.sku,p.barcode,p.serial,p.model,printCategory(p),App.unitCodes(p.id)].join(" ").toLowerCase().includes(x)));
 }
 const plural=(n,f=["ценник","ценника","ценников"])=>{const a=n%10,b=n%100;return a===1&&b!==11?f[0]:a>=2&&a<=4&&(b<12||b>14)?f[1]:f[2]};
+const tagCount=n=>n+" "+plural(n);
+const tagSummary=n=>n?tagCount(n)+" · "+App.tagTemplate(App.ui.tagTpl).name:"Укажите количество копий";
 function tags(){
   const items=queueItems(),total=printList().reduce((a,x)=>a+num(x.copies),0),res=found();
   return `<div class="pgrid pset">
-  <section class="card"><div class="card-h"><h2>Что печатаем</h2>${items.length?`<span class="pill">${items.length} ${plural(items.length,["товар","товара","товаров"])} · ${total} ${plural(total)}</span>`:""}</div>
+  <section class="card"><div class="card-h"><h2>Что печатаем</h2>${items.length?`<span class="pill">${items.length} ${plural(items.length,["товар","товара","товаров"])} · <span id="tagCount">${tagCount(total)}</span></span>`:""}</div>
     ${queueWh?`<p>${esc(App.whName(queueWh))} ${App.ws!=="service"?'<button class="btn sm" data-act="shopLabels">К ценникам магазина</button>':""}</p>`:""}
     <div class="tsec"><input type="search" id="tagQ" class="wide" placeholder="Название, штрихкод, IMEI" value="${esc(App.ui.tagQ)}" data-filter="tagQ" aria-label="Поиск товара">
     ${res.length?`<div class="list-mini tgap">${res.slice(0,8).map(p=>`<button data-act="tagAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${esc(printCategory(p))} · остаток ${queueWh?qtyHere(p):App.retailQty(p)}</small></span><b>${money(p.price)}</b></button>`).join("")}</div>
@@ -136,7 +138,7 @@ function tags(){
     </div>
     ${items.length?`<div class="tsec"><div class="tbl-wrap"><table class="tagtbl"><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Остаток</th><th class="n">Копий</th><th></th></tr></thead><tbody>
       ${items.map(({q,p,i})=>`<tr><td><b>${esc(p.name)}</b><span class="sub">${esc([p.memory,p.color,p.condition].filter(Boolean).join(" · "))}</span>${p.trackSerial?`<label class="unitmode"><input type="checkbox" data-act="tagUnitMode" data-id="${i}" ${q.perUnit!==false?"checked":""}> ${q.unitIds&&q.unitIds.length?"принятые":"по экземплярам"}: ${unitsForTags(p,q).length} шт.<small>свои IMEI, АКБ и цена</small></label>`:""}</td><td class="n">${money(p.price)}</td><td class="n">${App.ws==="service"?qtyHere(p):qtyHere(p)||App.retailQty(p)}</td>
-        <td class="n"><input type="number" min="0" max="200" value="${num(q.copies)}" data-tagcopy="${i}" aria-label="Копий" style="width:70px"></td><td class="n"><button class="btn sm ghost" data-act="tagDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}
+        <td class="n"><input type="number" min="0" max="200" value="${num(q.copies)}" id="tagCopies${i}" data-tagcopy="${i}" aria-label="Копий" style="width:70px"></td><td class="n"><button class="btn sm ghost" data-act="tagDel" data-id="${i}" aria-label="Убрать">${App.ico("x","sm")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <div class="chips tgap"><button class="btn sm" data-act="tagByStock">Копий по остатку на точке</button><button class="btn sm" data-act="tagOnes">По одному</button><button class="btn sm danger" data-act="tagClear">Очистить</button></div></div>`
       :'<div class="tsec"><div class="empty"><a class="btn" href="#stock">Выбрать товары со склада</a></div></div>'}
@@ -144,10 +146,10 @@ function tags(){
   <section class="card"><div class="card-h"><h2>Шаблон</h2></div>
     <div class="tsec">${App.sel("tagTplSel",App.tagTemplates().map(t=>[t.id,t.name+(t.builtin?"":" · свой")]),App.ui.tagTpl,'data-filter-sel="tagTpl" aria-label="Шаблон ценника"')}
     <div class="prevbox tgap"><iframe id="tagPrev" title="Предпросмотр ценников"></iframe></div>
-    <div class="printbar"><span class="muted">${total?`${total} ${plural(total)} · ${esc(App.tagTemplate(App.ui.tagTpl).name)}`:"Добавьте товары слева"}</span>
+    <div class="printbar"><span class="muted" id="tagSummary" aria-live="polite">${items.length?esc(tagSummary(total)):"Добавьте товары"}</span>
       <button class="btn pri" data-act="tagPrint" id="tagPrintBtn" ${total?"":"disabled"}>Печать${total?" · "+total+" шт.":""}</button></div></div>
   </section></div>
-  ${total?`<div class="printfab"><button class="btn pri" data-act="tagPrint">Печать · ${total} шт.</button></div>`:""}`;
+  ${items.length?`<div class="printfab"><button class="btn pri" data-act="tagPrint" ${total?"":"disabled"}>Печать${total?" · "+total+" шт.":""}</button></div>`:""}`;
 }
 
 /* ---------- конструктор ценников: холст с блоками ---------- */
@@ -541,8 +543,18 @@ document.addEventListener("focusin",e=>{
 
 /* ---------- живые изменения без перерисовки ---------- */
 document.addEventListener("input",e=>{const t=e.target;
-  if(t.dataset.tagcopy!=null){if(!t.validity.valid||!Number.isInteger(t.valueAsNumber))return;const q=App.ui.tagQueue[+t.dataset.tagcopy];if(q){q.copies=t.valueAsNumber;saveQueue();
-    const total=printList().reduce((a,x)=>a+num(x.copies),0);document.querySelectorAll('[data-act="tagPrint"]').forEach(b=>{b.textContent="Печать"+(total?" · "+total+" шт.":"");b.disabled=!total})}return}
+  if(t.dataset.tagcopy!=null){
+    const q=App.ui.tagQueue[+t.dataset.tagcopy];if(!q)return;
+    if(t.validity.valid&&Number.isInteger(t.valueAsNumber)){q.copies=t.valueAsNumber;saveQueue()}
+    const valid=[...document.querySelectorAll("[data-tagcopy]")].every(el=>el.validity.valid&&Number.isInteger(el.valueAsNumber));
+    const total=valid?printList().reduce((a,x)=>a+num(x.copies),0):0;
+    $("#tagCount").textContent=valid?tagCount(total):"Проверьте тираж";
+    $("#tagSummary").textContent=valid?tagSummary(total):"Укажите целое число от 0 до 200";
+    document.querySelectorAll('[data-act="tagPrint"]').forEach(b=>{
+      b.textContent="Печать"+(total?" · "+total+" шт.":"");b.disabled=!total;
+    });
+    previewSoon();return;
+  }
   if(t.dataset.tcfg){const d=tagDraft(),k=t.dataset.tcfg,v=t.type==="checkbox"?t.checked:(t.type==="number"?num(t.value):t.value);
     const okSize=x=>num(x)>=LIM.min&&num(x)<=LIM.max;
     if((k==="w"||k==="h")&&okSize(v)){const last=okSize(d["_"+k])?num(d["_"+k]):okSize(d[k])?num(d[k]):num(v),r=num(v)/last;d["_"+k]=num(v);

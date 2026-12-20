@@ -235,6 +235,48 @@ def audit(page,ws,width):
     return issues
 
 
+def product_labels(browser, width, errors):
+    page=setup(browser,width,'manager',errors,'/?ws=crm#stock')
+    page.wait_for_selector('#view[data-view=stock]')
+    page.evaluate("""()=>{
+      const p=App.byId('products','product');
+      Object.assign(p,{name:'Смартфон с расширенным комплектом и защитным стеклом серебристый титан',
+        price:119990,barcode:'4601234567893',trackSerial:true});
+      App.S.units=[{id:'test',productId:p.id,whId:'wh',status:'in_stock',imei:'990000000000014',price:105990}];
+      App.ACT.openProduct(p.id);
+    }""")
+    page.click('#modal [data-act=tagOne]')
+    copies=page.locator('[data-tagcopy]')
+    copies.fill('0')
+    page.select_option('#tagTplSel','acc58')
+    page.wait_for_function("App.ui.tagTpl==='acc58'")
+    assert not page.locator('[data-act=tagPrint]:visible:enabled').count()
+    for invalid in ('','1.5','201'):
+        copies.fill(invalid)
+        assert not page.locator('[data-act=tagPrint]:visible:enabled').count()
+    copies.fill('3')
+    button=page.locator('[data-act=tagPrint]:visible:enabled')
+    assert button.count()==1, 'Missing print action after restoring copies'
+    assert '3 ценника' in page.inner_text('.printbar')
+    assert '3 ценника' in page.inner_text('#view .card-h .pill')
+    page.frame_locator('#tagPrev').locator('.tag').first.wait_for()
+    assert copies.evaluate('e=>document.activeElement===e')
+    for _ in range(2):
+        button.click()
+        tags=page.frame_locator('#prv iframe').locator('.tag')
+        tags.first.wait_for()
+        assert tags.count()==3
+        for text in tags.all_inner_texts():
+            assert '990000000000014' in text and '105990₽' in ''.join(text.split())
+        page.click('[data-prv=close]')
+        assert copies.input_value()=='3'
+    copies.fill('0')
+    assert not page.locator('[data-act=tagPrint]:visible:enabled').count()
+    page.frame_locator('#tagPrev').get_by_text('положительным тиражом',exact=False).wait_for()
+    page.close()
+    print(width,'product labels OK',flush=True)
+
+
 if __name__=='__main__':
     errors=[]
     with sync_playwright() as pw:
@@ -251,5 +293,6 @@ if __name__=='__main__':
                     layers(page)
                     login(page)
                 page.close()
+        for width in (390,1440):product_labels(b,width,errors)
         b.close()
     assert not errors,errors[:5]
