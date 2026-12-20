@@ -425,7 +425,7 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
         }
         for (let k = 0; k < u.length; k++) {
           const { it, body } = u[k], r = res?.update?.[k];
-          if (r?.error || r?.id !== body.id) {
+          if (r?.error || r?.id !== body.id || (r.sku !== undefined && r.sku !== it.sku && !/^msi-woo:[^:]+:product:\d+$/.test(it.sku))) {
             errByProduct.set(it.product_id, `${it.sku}: ${r?.error?.message || r?.error?.code || "WooCommerce не подтвердил обновление"}`);
             continue;
           }

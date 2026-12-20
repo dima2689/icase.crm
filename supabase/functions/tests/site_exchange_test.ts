@@ -124,5 +124,25 @@ ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.
   console.log("QA Woo linked variant",JSON.stringify({writes,links,updated:result.updated,failed:result.failed,done:ack?.p_done}));
   ok(!writes&&!links&&result.failed===1&&!result.updated&&ack.p_done.length===0&&ack.p_failed[0].id===90&&
     ack.p_failed[0].error.includes("SKU"),"не записываем цену и остаток по ID чужого варианта");
+  let deniedWrites=0;
+  const deniedResult:any=await syncRun(rpc,()=>async(method,path)=>{
+    if(method==="GET"&&path.startsWith("products?include="))return [{id:51,sku:item.sku}];
+    if(method==="POST")deniedWrites++;
+    if(path==="products/batch")return {update:[{error:{code:"woocommerce_rest_cannot_edit"}}]};
+    return [];
+  });
+  ok(deniedResult.failed===1&&deniedWrites===1&&!links&&!ack.p_done.length,"отказ Woo не удаляет привязку и не создаёт дубль");
+  // Only an exact create acknowledgement can establish a new CRM binding.
+  for (const reply of [[], [{id:51,sku:"QA-128-BLUE-SIM"}], [{id:51,sku:item.sku}]]) {
+    const createRpc=async(fn:string,a?:any)=>fn==="site_feed"?[{...item,woo_id:null}]:rpc(fn,a);
+    const result:any=await syncRun(createRpc,()=>async(method,path)=>{
+      if(method==="GET"&&path.startsWith("products?sku="))return [];
+      if(method==="POST"&&path==="products/batch")return {create:reply};
+      throw Error("Unexpected Woo request "+path);
+    });
+    const valid=reply[0]?.sku===item.sku;
+    ok(result.failed===Number(!valid)&&links===Number(valid)&&ack.p_done.length===Number(valid),
+      "связь с новой карточкой только после подтверждения SKU");
+  }
 }
 if (fails) Deno.exit(1);
