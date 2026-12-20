@@ -67,6 +67,12 @@ def verify(browser, width, role):
         p.evaluate("App.ui.setTab='staff'; App.render()")
         assert not p.locator('.stafflist').count()
         assert p.evaluate('App.ui.setTab')=='shop'
+    if role=='owner':
+        choose(p,'log')
+        p.evaluate("App.api.rpc=async()=>[]")
+        p.click('#view [data-act=cashierHistory]')
+        p.wait_for_selector('#chStatus:has-text("Действий не найдено")')
+        assert not p.is_visible('#chMore'), 'Empty history must not offer another page'
     assert p.evaluate('window.patches.length')==1
     assert not errors,errors
     p.close()

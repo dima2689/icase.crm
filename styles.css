@@ -6065,6 +6065,7 @@ input[data-money]{font-variant-numeric:tabular-nums}
 #chList time{white-space:nowrap;color:var(--muted);font-size:13px}
 #chList .muted,#chStatus{font-size:14px}
 #chMore{margin-top:10px;width:100%}
+#chMore[hidden]{display:none}
 @media(max-width:600px){
   #cashFilters :is(input,select,button),#chMore{min-height:44px}
   #cashFilters :is(input,select){font-size:16px;padding-inline:8px}
