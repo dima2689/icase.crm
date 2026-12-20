@@ -2,6 +2,67 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def check_queue_entry(browser,width,role,errors):
+    page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
+    create=page.locator('.od-bar [data-act=newRepair]')
+    search=page.locator('#repQ')
+    menu=page.locator('[data-act=menu]:visible').first
+    search.fill('9000000000')
+    page.wait_for_function("App.ui.repQ==='9000000000'")
+    assert create.count()==1
+    compact=width<=760
+    if not compact:
+        page.mouse.move(width//2,350)
+        page.wait_for_selector('#rail.rail-peek',state='hidden')
+    start=create.bounding_box()
+    for mode in (('touch','keyboard') if compact else ('hover','open','keyboard')):
+        if mode=='hover':
+            page.mouse.move(1,250)
+            page.wait_for_selector('#rail.rail-peek')
+        else:
+            if mode=='touch':
+                menu.tap()
+            elif mode=='keyboard':
+                menu.focus()
+                page.keyboard.press('Enter')
+            else:
+                menu.click()
+            page.wait_for_selector('#rail.open')
+        if compact:
+            # Phone navigation is modal. Dismiss it before operating the queue.
+            if mode=='touch':
+                page.touchscreen.tap(width-12,300)
+            else:
+                page.keyboard.press('Escape')
+            page.wait_for_selector('#rail.open',state='hidden')
+        else:
+            page.wait_for_function("document.querySelector('#rail').getBoundingClientRect().right>=235")
+            assert abs(create.bounding_box()['x']-start['x'])<1
+            assert create.evaluate("""e=>{
+              const r=e.getBoundingClientRect();
+              return r.left>=document.querySelector('#rail').getBoundingClientRect().right &&
+                e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }""")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if mode=='keyboard':
+            search.focus()
+            page.keyboard.press('Tab')
+            assert create.evaluate("e=>document.activeElement===e")
+            page.keyboard.press('Enter')
+        elif mode=='touch':
+            create.tap()
+        else:
+            create.click()
+        page.wait_for_selector('#rPhone')
+        assert page.locator('#rPhone').count()==1
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#rPhone',state='detached')
+        assert search.input_value()=='9000000000'
+        assert create.is_visible() and not page.locator('#rail.open').count()
+        print(width,role,mode,'queue return OK',flush=True)
+    page.close()
+
+
 def check_mentions(page,role):
     page.wait_for_selector('.od-list')
     assert page.locator('#rdBell').is_visible()
@@ -592,6 +653,9 @@ def main():
                 print(width,role,issues,flush=True)
                 errors.extend(issues)
                 page.close()
+        for width in (360,390,768,1440):
+            for role in ('master','manager'):
+                check_queue_entry(browser,width,role,errors)
         browser.close()
     assert not errors,errors
 
