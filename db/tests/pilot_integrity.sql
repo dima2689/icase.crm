@@ -46,6 +46,18 @@ begin
   sale:=create_pos_sale_once(req,pt,sh,payload);
   assert sale=create_pos_sale_once(req,pt,sh,payload);
   assert pos_register_result(req)=sale::text;
+  assert pos_resolve_sale(req,pt)=sale::text;
+  declare late uuid:=gen_random_uuid();
+  begin
+    assert pos_register_result(late) is null;
+    assert pos_resolve_sale(late,pt)='closed';
+    assert pos_resolve_sale(late,pt)='closed';
+    assert pos_register_result(late)='closed';
+    begin
+      perform create_pos_sale_once(late,pt,sh,payload);
+      raise exception 'Late sale recorded after resolution';
+    exception when unique_violation then null; end;
+  end;
   select num into strict refno from sales where id=sale and total=123.45;
   assert (select count(*)=2 and sum(amount)=123.45 from sale_payments where sale_id=sale);
   assert (select count(*)=2 and sum(amount)=123.45 from cash_ops where ref=refno);

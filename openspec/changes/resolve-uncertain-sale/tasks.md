@@ -1,0 +1,3 @@
+- [x] 1.1 Reproduce across shifts
+- [x] 1.2 Guard late requests and client recovery
+- [x] 1.3 Verify roles, shifts, money and stock

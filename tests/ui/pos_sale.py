@@ -204,13 +204,14 @@ def tender_changes(browser,w):
         localStorage.setItem(key,'retry:'+App.uuid());
         App.ACT.posPay('cash')
     }""")
-    p.fill('#payGot','500')
+    assert not p.locator('#payOk').count()
     p.context.set_offline(True)
     p.wait_for_function("App.localPos.offline()")
-    assert p.is_disabled('#payOk') and 'Сохранить на устройстве' not in p.inner_text('#payOk'), 'Offline retry suggested local capture'
-    assert 'связь' in p.inner_text('#payLeftL')
+    p.click('[data-act=posCheckSale]')
+    assert not p.locator('.till, #payOk, [data-act=posResolveSale]').count()
     p.context.set_offline(False)
-    p.wait_for_function("!document.querySelector('#payOk').disabled")
+    p.wait_for_function("!App.localPos.offline()")
+    assert p.locator('[data-act=posCheckSale]').is_visible()
     assert not errors,errors
     p.close()
     print(w,'tender changes OK',flush=True)

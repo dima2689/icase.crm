@@ -319,7 +319,7 @@ ACT.posQuote=()=>{
 TITLES.pos="Касса";
 // Pending payments are tracked by request ID, never as new drafts.
 const pendingKey=point=>"icase_pending_sale:"+App.me.id+":"+point.id;
-let inFlightSale=null,unconfirmedCart=null;
+let inFlightSale=null,unconfirmedCart=null,missingSale=null;
 // An absent result can precede a slow original POST. Reuse its ID on retry.
 function retryId(key){
   try{
@@ -338,19 +338,23 @@ function markRetry(key,id){
 function pendingSale(point){
   const key=pendingKey(point);
   if(unconfirmedCart?.key===key)return unconfirmedCart.id;
-  try{const id=localStorage.getItem(key);return id?.startsWith("retry:")?null:id}catch{return null}
+  try{const id=localStorage.getItem(key);return id?.startsWith("retry:")?id.slice(6):id}catch{return null}
 }
 function forgetRequest(key,id){
-  try{if(localStorage.getItem(key)===id)localStorage.removeItem(key)}catch{}
+  try{const saved=localStorage.getItem(key);if(saved===id||saved==="retry:"+id)localStorage.removeItem(key)}catch{}
   if(unconfirmedCart?.id===id)unconfirmedCart=null;
 }
 function checkSaleView(id){
   return `<section class="card pilot-setup" role="status"><h2>Проверьте последнюю продажу</h2>
     <p>Ответ от сервера не получен. Не принимайте деньги повторно. Проверка не создаёт новую продажу.</p>
     <small>Код операции <code>${esc(id)}</code></small>
-    <button class="btn pri" data-act="posCheckSale">Проверить продажу</button></section>`;
+    <button class="btn pri" data-act="posCheckSale">Проверить продажу</button>
+    ${missingSale===id?`<p>Запись пока не найдена. Сверьте историю кассы и факт оплаты. Если деньги получены или есть сомнения, обратитесь к управляющему.</p>
+    <button class="btn" data-act="posResolveSale" data-id="${esc(id)}">Сверено, деньги не получены — закрыть попытку</button>`:""}</section>`;
 }
-ACT.posCheckSale=async(_,btn)=>{
+ACT.posCheckSale=(_,btn)=>checkOnlineSale(btn);
+ACT.posResolveSale=(id,btn)=>checkOnlineSale(btn,id);
+async function checkOnlineSale(btn,resolveId){
   const point=App.point(),id=point&&pendingSale(point);
   if(!id)return App.render();
   if(inFlightSale||btn.disabled||!App.can("sale"))return;
@@ -358,14 +362,25 @@ ACT.posCheckSale=async(_,btn)=>{
   const key=pendingKey(point);
   btn.disabled=true;
   try{
-    const sale=await App.api.rpc("pos_register_result",{p_request:id});
+    if(resolveId && (resolveId!==id||missingSale!==id))return;
+    const sale=resolveId
+      ?await App.api.rpc("pos_resolve_sale",{p_request:id,p_point:point.id})
+      :await App.api.rpc("pos_register_result",{p_request:id});
     if(point.id!==App.point()?.id||key!==pendingKey(point)||pendingSale(point)!==id)return;
-    if(sale!==null&&!App.posDocumentId(sale))throw new Error("Unexpected pos_register_result type");
-    if(sale&&unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
-    if(sale)forgetRequest(key,id);
-    else if(!markRetry(key,id))throw new Error("Too many retries — check sale manually");
+    if(sale===null&&!resolveId){
+      missingSale=id;
+      App.render();
+      return;
+    }
+    if(sale!=="closed"&&!App.posDocumentId(sale))throw new Error("Unexpected sale result");
+    if(unconfirmedCart?.id===id&&unconfirmedCart.receipt===JSON.stringify(P))ACT.posClear();
+    forgetRequest(key,id);
+    missingSale=null;
     App.render();
-    if(!sale)return App.toast("Продажа на сервере не найдена. Сверьте историю и оплату перед повтором");
+    if(sale==="closed"){
+      await reloadAfterCommit(["shifts","sales","cashops","products","units"],"Попытка закрыта");
+      return App.toast("Попытка закрыта. Продажа не проведена");
+    }
     App.toast("Продажа подтверждена");
     const ok=await reloadAfterCommit(["sales","products","cashops","units","debts","bonusops","deals"],"Продажа подтверждена");
     if(ok&&App.byId("sales",sale)&&App.ui.view==="pos"&&$("#scrim").hidden)ACT.openSale(sale);
@@ -1055,9 +1070,7 @@ ACT.posPay=mode=>{
   }
   form.receipt=JSON.stringify(P);
   form.reviewedCustomer=c?.id||null;
-  const retry=retryId(pendingKey(point));
-  form.request=retry||App.uuid();
-  if(retry)form.onlineOnly=true;
+  form.request=App.uuid();
   let exact=false,autoCash=null;
   const bon=()=>Math.max(0,Math.min(bmax,num(App.val("pay_bonus"))));
   const upd=event=>{
@@ -1123,7 +1136,7 @@ ACT.posPay=mode=>{
     if(reason&&!payment.error)$("#payLeftL").textContent=reason;
     if(ok.pendingRequest){
       $("#payLeftL").textContent="Статус неизвестен. Не принимайте оплату повторно. Код "+form.request;
-      ok.disabled=!!needsNetwork;ok.textContent="Проверить и повторить оплату";return;
+      ok.disabled=!!needsNetwork;ok.textContent="Проверить продажу";return;
     }
     if(needsNetwork){
       $("#payLeftL").textContent="Для повтора нужна связь с сервером";
@@ -1203,11 +1216,19 @@ async function reconcile(btn){
   let result;
   try{
     result=await App.api.rpc("pos_register_result",{p_request:pending.id});
-    if(pending.key&&result!==null&&!App.posDocumentId(result))throw new Error("Неизвестный результат операции");
+    if(pending.key&&result!==null&&!(pending.sale&&result==="closed")&&!App.posDocumentId(result))throw new Error("Неизвестный результат операции");
   }catch(e){
     App.toast("Не удалось проверить операцию. Повторите проверку после подключения");
     return true;
   }finally{btn.disabled=false;modal.inert=false;modal.removeAttribute("aria-busy")}
+  if(pending.sale && (result===null||result==="closed")){
+    // closeModal ignores requests while the payment dialog is busy.
+    App.closeModal();
+    if(result===null)missingSale=pending.id;
+    App.render();
+    if(result==="closed")App.toast("Попытка уже закрыта. Проверьте статус продажи");
+    return true;
+  }
   if(pending.key){
     if(result!=null)forgetRequest(pending.key,pending.id);
     else if(!markRetry(pending.key,pending.id)){
@@ -1286,7 +1307,7 @@ ACT.posConfirm=async(_,btn)=>{
       const key=pendingKey(point);
       if(pendingSale(point))throw Error("Сначала проверьте предыдущую продажу");
       try{localStorage.setItem(key,form.request)}catch{throw Error("Браузер не сохранил код операции. Продажа не отправлена")}
-      btn.pendingRequest={id:form.request,done:finish,key};
+      btn.pendingRequest={id:form.request,done:finish,key,sale:true};
       inFlightSale=form.request;
       unconfirmedCart={key,id:form.request,receipt:form.receipt};
       id=await App.api.rpc("create_pos_sale_once",{p_request:form.request,p_point:point.id,p_shift:btn.dataset.shift||null,p:args,p_bonus:bonus},refresh);

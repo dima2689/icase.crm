@@ -266,13 +266,17 @@ def sale(p):
     assert p.evaluate('checks')==[['pos_register_result',req['p_request']]]
     p.evaluate("""id=>{
       const key='icase_pending_sale:'+App.me.id+':'+App.point().id;
-      localStorage.setItem(key,id);App.render();window.replayed=[];
+      localStorage.setItem(key,id);App.render();window.replayed=[];App.localPos.available=()=>false;
       App.api.rpc=async(name,args)=>{
         if(name==='pos_register_result')return null;
+        if(name==='pos_resolve_sale')return 'closed';
         replayed.push([name,args.p_request]);throw Error('Delayed')
       };
     }""",req['p_request'])
     p.click('[data-act=posCheckSale]')
+    p.wait_for_selector('[data-act=posResolveSale]')
+    assert not p.locator('.till').count() and not p.evaluate('replayed.length')
+    p.click('[data-act=posResolveSale]')
     p.wait_for_selector('.till')
     if p.locator('.till.mp').count():p.click('.mp-tabs [data-id=search]')
     p.fill('#posQ','100101')
@@ -284,7 +288,13 @@ def sale(p):
     p.fill('#payGot','500')
     p.click('#payOk')
     p.wait_for_function('replayed.length===1')
-    assert p.evaluate('replayed')==[['create_pos_sale_once',req['p_request']]]
+    sent=p.evaluate('replayed')
+    assert len(sent)==1 and sent[0][0]=='create_pos_sale_once' and sent[0][1]!=req['p_request']
+    p.click('#payOk')
+    p.wait_for_selector('[data-act=posResolveSale]')
+    assert not p.locator('#payOk').count()
+    assert p.evaluate('replayed')==sent
+
 
 
 def repairs(p):
