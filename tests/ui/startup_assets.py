@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("lateReply"))data.services=[{id:"qa",name:"Наклейка стекла",price:990}];
   if(params.has('shopPart')){
     data.warehouses.push({id:'web',name:'Резерв',kind:'Резерв',is_active:true,point_id:point});
     data.products.push({id:'part',name:'Дисплей',price:1200,barcode:'56781234'});
@@ -80,6 +81,12 @@ window.supabase={createClient(){
         return Promise.resolve({error:{message:"Failed to fetch"},status:0}).then(resolve);
       if(name==="sync_pos_sale"){
         (window.syncCalls??=[]).push(args);
+        if(params.has("lateReply")){
+          if(window.syncCalls.length===1)
+            return new Promise(done=>{window.failOldRequest=()=>done({error:{message:"Failed to fetch"},status:0})}).then(resolve);
+          data.stock[0].qty=1;
+          return Promise.resolve({data:"a1234567-abcd-4123-a234-123456789abc"}).then(resolve);
+        }
         if(params.has("restart")&&args.p_request!==window.alreadySold)data.stock[0].qty-=args.p.p_items[0].qty;
         if(window.syncCalls.length===2&&!window.allowSync)
           return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
@@ -585,6 +592,51 @@ async def check_restart(playwright, origin):
             await expect(page.locator("#pos-panel-cart")).to_have_count(0)
         finally:
             await context.close()
+
+
+async def check_reconnect_during_sync(browser, origin):
+    # The original RPC may fail AFTER the browser has reported recovery.
+    context = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 850}, has_touch=True)
+    url = origin + "/?ws=pos&seller&openShift&lateReply#pos"
+    try:
+        page = await context.new_page()
+        await page.goto(url, wait_until="commit")
+        await page.wait_for_function("window.App?.posStartup === null")
+        await context.set_offline(True)
+        for query, selector in (("100101", "[data-pick]"), ("наклей", "[data-pick-service]")):
+            if not await page.locator("#posQ").is_visible():
+                await mobile_search(page)
+            await page.locator("#posQ").fill(query)
+            await page.locator("#posPick " + selector).first.tap()
+        await page.keyboard.press("F8")
+        await page.locator("#payGot").fill("1490")
+        await page.locator("#payOk").tap()
+        copy = page.locator("#localReceipt")
+        await expect(copy).to_contain_text("Ожидает синхронизации")
+        await expect(copy).to_contain_text("Наклейка стекла")
+        await expect(copy).not_to_contain_text("Оплачено")
+        assert not await page.evaluate("window.syncCalls?.length")
+        await page.close()
+        await context.set_offline(False)
+        page = await context.new_page()
+        await page.goto(url, wait_until="commit")
+        await page.wait_for_function("!!window.failOldRequest", timeout=10000)
+        await page.evaluate("addEventListener('online', () => { window.backOnline = true }, {once:true})")
+        await context.set_offline(True)
+        await page.wait_for_function("!navigator.onLine", timeout=2000)
+        await context.set_offline(False)
+        await page.wait_for_function("window.backOnline === true", timeout=2000)
+        assert await page.evaluate("navigator.onLine && App.localPos.reserved('wh','product') === 1")
+        await page.evaluate("window.failOldRequest()")
+        await page.wait_for_function("window.syncCalls.length === 2", timeout=10000)
+        await page.wait_for_function("!App.localPos.reserved('wh','product')", timeout=10000)
+        calls = await page.evaluate("window.syncCalls")
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert len(calls[0]["p"]["p_items"]) == 2
+        assert calls[0]["p"]["p_payments"] == [{"method": "cash", "amount": 1490}]
+        assert not await page.evaluate("App.localPos.offline()")
+    finally:
+        await context.close()
 
 
 async def check_offline_checkout(browser, origin):
@@ -1124,6 +1176,7 @@ async def check_browser(origin, assets, directory, server):
         await check_restart(playwright, origin)
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
+        await check_reconnect_during_sync(browser, origin)
         await check_till(browser, origin)
         await check_early_cart(browser, origin, assets)
         await check_cold_start(browser, origin, assets)
