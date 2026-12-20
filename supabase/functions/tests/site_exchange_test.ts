@@ -103,4 +103,26 @@ const noHook=async(fn:string,args?:any)=>{
 };
 await syncRun(noHook,()=>null);
 ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
+// A valid Woo ID can be recycled or point at a different variant after an import.
+{
+  const item = {kind:"product",crm_id:"qa",product_id:"qa",woo_id:51,sku:"QA-256-BLUE-ESIM",
+    name:"QA Blue 256",price:79990,qty:1,visible:true,categories:[]};
+  let writes=0, links=0, ack:any;
+  const rpc=async (fn:string,a?:any)=>{
+    if(fn==="site_config")return {mode:"woocommerce",sync:true,fields:{global_attrs:false}};
+    if(fn==="site_jobs_take")return [{id:90,action:"sync_product",payload:{product_id:item.product_id},delivery:"qa"}];
+    if(fn==="site_feed")return [item];
+    if(fn==="site_set_woo")links++;
+    if(fn==="site_jobs_ack")ack=a;
+  };
+  const recipient=async(method:string,path:string)=>{
+    if(method==="GET"&&path.startsWith("products?include="))return [{id:51,sku:"QA-128-BLUE-SIM"}];
+    if(method==="POST"&&path==="products/batch"){writes++;return {update:[{id:51,sku:"QA-128-BLUE-SIM"}]}}
+    throw Error("Unexpected Woo request "+path);
+  };
+  const result:any=await syncRun(rpc,()=>recipient);
+  console.log("QA Woo linked variant",JSON.stringify({writes,links,updated:result.updated,failed:result.failed,done:ack?.p_done}));
+  ok(!writes&&!links&&result.failed===1&&!result.updated&&ack.p_done.length===0&&ack.p_failed[0].id===90&&
+    ack.p_failed[0].error.includes("SKU"),"не записываем цену и остаток по ID чужого варианта");
+}
 if (fails) Deno.exit(1);
