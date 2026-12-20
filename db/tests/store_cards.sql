@@ -70,3 +70,23 @@ begin
   assert exists(select from bonus_ops where customer_id=c and amount=1.25);
 end $$;
 rollback;
+
+-- Woo photo claims survive worker retries, without exposing the ledger to staff.
+begin;
+do $$begin
+  assert not has_function_privilege('authenticated','public.site_photo_state(text,boolean,bigint,bigint[])','execute');
+  assert not has_table_privilege('anon','public.site_photo_deliveries','select');
+end$$;
+set local role service_role;
+do $$declare k text:=repeat('a',64);begin
+  assert site_photo_state(k)='{}'::jsonb;
+  assert site_photo_state(k,true)->>'first'='true';
+  assert site_photo_state(k,true)->>'pending'='true';
+  perform site_photo_state(k,false,42,array[81]::bigint[]);
+  assert site_photo_state(k,true) @> '{"woo":42,"media":[81],"pending":false}'::jsonb;
+  begin
+    perform site_photo_state(k,false,43,array[81]::bigint[]);
+    assert false,'attachment reassigned';
+  exception when raise_exception then assert sqlerrm='Сверьте привязку фото'; end;
+end$$;
+rollback;

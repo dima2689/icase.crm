@@ -9,10 +9,10 @@ const cid=process.argv[2];
 assert.match(cid,/^[a-f0-9]{64}$/);
 assert.equal(execFileSync("docker",["inspect","-f",'{{index .Config.Labels "icase"}}:{{.HostConfig.NetworkMode}}',cid]).toString().trim(),"pilot-fixture:none");
 const sql=async q=>(await promisify(execFile)("docker",["exec",cid,"psql","-XqAt","-v","ON_ERROR_STOP=1","-U","postgres","-d","exchangeqa","-c",q])).stdout.trim();
-const types={site_config:[],site_feed:["uuid[]"],site_jobs_take:["int"],site_jobs_ack:["bigint[]","jsonb","uuid"],site_sync_log:["text"],site_checkout:["jsonb","jsonb"],site_order_cancel_ext:["text","text","text"]};
+const types={site_set_woo:["text","uuid","bigint"],site_config:[],site_feed:["uuid[]"],site_jobs_take:["int"],site_jobs_ack:["bigint[]","jsonb","uuid"],site_sync_log:["text"],site_checkout:["jsonb","jsonb"],site_order_cancel_ext:["text","text","text"]};
 const rpc=async(fn,args={})=>{
   const params=Object.entries(args).map(([k,v],i)=>{
-    const t=types[fn][i];
+    const t=fn==="site_photo_state"?({p_key:"text",p_claim:"boolean",p_woo:"bigint",p_media:"bigint[]"})[k]:types[fn][i];
     const raw=t.endsWith("[]")?"{"+v.join(",")+"}":t==="jsonb"?JSON.stringify(v):String(v);
     return k+"=>"+(v===null?"null":"'"+raw.replaceAll("'","''")+"'")+"::"+t;
   });
@@ -87,3 +87,78 @@ await tick();
 assert.ok(delivered.at(-1).removed.some(p=>p.id===product.id));
 assert.equal((await tick()).jobs,0);
 console.log("PASS signed delivery, retry, checkout race, price, reserve, cancel, removal");
+
+// Use the real feed, delivery leases and CRM link with an in-memory Woo recipient.
+const sku="QA-256-BLUE-ESIM";
+await sql(`do $$
+declare pt points; family uuid; leaf uuid; pid uuid;
+begin
+  select * into strict pt from points where single_shop;
+  update warehouses set name='Союз' where id=pt.cash_wh;
+  insert into categories(name) values ('QA Смартфоны') returning id into family;
+  insert into categories(name,parent_id) values ('QA Модель',family) returning id into leaf;
+  insert into products(name,sku,category_id,brand,model,memory,color,attrs,photos,price,on_site)
+    values ('QA Blue 256','QA-256-BLUE-ESIM',leaf,'QA Mobile','M1','256 ГБ','Синий','{"SIM":"eSIM"}',
+      array['https://media.invalid/blue.jpg'],79990,false) returning id into pid;
+  insert into stock_movements(product_id,warehouse_id,type,qty,ref) values
+    (pid,pt.cash_wh,'in',1,'QA'),(pid,pt.service_wh,'in',7,'QA');
+  update products set on_site=true where id=pid;
+end $$`);
+const cards=[], categories=[{id:11,parent:0,name:"QA Смартфоны"},{id:12,parent:11,name:"QA Модель"}];
+let writes=0,uploads=0;
+const recipient=async(method,path,body)=>{
+  if(method==="GET"&&path.startsWith("products/categories?"))return categories;
+  if(method==="GET"&&path.startsWith("products?sku="))return cards.filter(c=>c.sku===sku);
+  if(method==="GET"&&path.startsWith("products?include="))return cards;
+  if(method==="GET"&&path==="products/51")return cards[0];
+  if(method==="GET"&&path.startsWith("products/attributes?"))return [{id:71,name:"Бренд"}];
+  writes++;
+  if(method==="POST"&&path==="products"){
+    uploads+=body.images.length;
+    cards.push({...body,id:51,images:body.images.map(x=>({...x,id:81}))});
+    throw Error("QA reply lost after Woo create");
+  }
+  if(method==="PUT"&&path==="products/51"){
+    assert.ok(!("images" in body));
+    return Object.assign(cards[0],body);
+  }
+  assert.equal(method,"POST");assert.equal(path,"products/batch");
+  assert.equal(body.create.length,0);
+  for(const entry of body.update){
+    assert.ok(!("images" in entry));
+    Object.assign(cards.find(c=>c.id===entry.id),entry);
+  }
+  return {create:[],update:body.update.map(({id})=>({id}))};
+};
+const wooTick=()=>syncRun((fn,args)=>fn==="site_config"
+  ?Promise.resolve({mode:"woocommerce",sync:true,new_status:"publish",fields:{global_attrs:true}})
+  :rpc(fn,args),()=>recipient,()=>{},async()=>{throw Error("External requests disabled")});
+const queue=()=>sql("select status from integration_jobs where target='woocommerce' and payload->>'product_id'=(select id::text from products where sku='QA-256-BLUE-ESIM') order by id desc limit 1");
+const first=await wooTick();
+assert.equal(first.failed,1);assert.equal(await queue(),"pending");
+assert.equal(cards.length,1);
+const card=cards[0];
+assert.equal(card.sku,sku);assert.equal(card.regular_price,"79990");
+assert.equal(card.status,"publish");assert.equal(card.stock_quantity,1);assert.equal(card.stock_status,"instock");
+assert.deepEqual(card.categories,[{id:12}]);assert.deepEqual(card.images,[{id:81,src:"https://media.invalid/blue.jpg"}]);
+for(const [name,value] of Object.entries({"Бренд":"QA Mobile","Модель":"M1","Цвет":"Синий","Память":"256 ГБ",SIM:"eSIM"}))
+  assert.deepEqual(card.attributes.find(a=>name==="Бренд"?a.id===71:a.name===name)?.options,[value]);
+const original=card.images;
+card.images=[];
+assert.equal((await wooTick()).failed,1);
+assert.equal(await queue(),"pending");assert.equal(writes,1);
+card.images=original;
+const retry=await wooTick();
+assert.equal(retry.linked,1);assert.equal(retry.updated,1);assert.equal(cards.length,1);
+assert.equal(await sql("select woo_id from products where sku='QA-256-BLUE-ESIM'"),"51");
+await sql("update products set price=80990 where sku='QA-256-BLUE-ESIM'");
+assert.equal((await wooTick()).updated,1);assert.equal(card.regular_price,"80990");
+assert.equal(uploads,1);assert.deepEqual(card.images,original);
+assert.equal(cards.length,1);assert.equal(await queue(),"done");
+card.sku="QA-128-BLUE-SIM";
+await sql("update products set price=81990 where sku='QA-256-BLUE-ESIM'");
+const before=writes;
+assert.equal((await wooTick()).failed,1);assert.equal(writes,before);assert.equal(card.regular_price,"80990");
+assert.equal(await queue(),"pending");
+assert.match(await sql("select site_last_error from settings where id=1"),/SKU/);
+console.log("PASS Woo Soyuz stock 1, service 7 excluded, variant, category, photo, price, retry one card, wrong SKU blocked");
