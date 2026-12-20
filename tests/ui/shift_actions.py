@@ -148,6 +148,16 @@ def check(browser, width, height, role, ws, route, errors):
     p.wait_for_selector('#scrim',state='hidden')
     assert p.evaluate('writes.map(x=>[x.p_kind,x.p_amount])')==[['open',12345.67],['in',4.33],['close',12350]]
     assert p.evaluate('!App.openShift()')
+    # A successful close precedes the server snapshot. Never print a synthetic zero.
+    p.evaluate("App.ACT.openShift('new')")
+    assert not p.locator('#modal .srep').count()
+    assert 'Обновите данные' in p.inner_text('#modal')
+    click('#modal [data-act=close]')
+    p.evaluate('''()=>{App.S.shifts=[{id:'new',num:'42',status:'closed',pointId:App.point().id,openCash:12345.67,closedAt:new Date().toISOString(),
+      countedCash:12350,expectedCash:12350,diff:0,hasCount:true}];App.ACT.openShift('new')}''')
+    assert 'Z-отчёт' in p.inner_text('#modal') and '12350' in ''.join(p.inner_text('#modal').split())
+    assert p.evaluate('writes.length')==3
+    click('#modal .acts [data-act=close]')
     if role=='owner' and ws=='crm':
         p.evaluate("location.hash='settings'")
         p.wait_for_selector('.settings-grid')
