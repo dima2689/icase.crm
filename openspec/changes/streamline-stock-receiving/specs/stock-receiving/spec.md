@@ -16,3 +16,12 @@ Warehouse search SHALL reflect visible product rows and the primary receipt acti
 #### Scenario: Mixed barcode list
 - **WHEN** a pasted list includes unknown non-IMEI codes or conflicting catalog matches
 - **THEN** preserve the list for correction before adding products
+
+### Requirement: Return valuation
+A restocked non-serialized product SHALL combine its historical receipt cost with current stock at weighted average cost without changing last purchase price.
+#### Scenario: Another purchase between sale and return
+- **WHEN** two items sold at cost 70.25 return after receiving two at 130.25
+- **THEN** cost becomes 100.25 and the original receipt stays unchanged
+#### Scenario: Defective unit
+- **WHEN** a refund writes off a defective item
+- **THEN** available stock and average are unchanged and the loss uses sale cost once

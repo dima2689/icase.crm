@@ -342,6 +342,14 @@ App.shiftTotals = function(sh){
 
 /* ---------- деньги ---------- */
 App.saleCost = s=>(s.items||[]).reduce((a,i)=>a+Math.round(App.kopeks(i.cost)*num(i.qty)),0)/100;
+// A defect is both a refund and a separate loss at the original receipt cost.
+App.writeoffCost = (movements,returns,currentCost)=>{
+  const defects=returns.filter(r=>r.defect);
+  const refs=new Set(defects.map(r=>r.num));
+  const loss=defects.reduce((sum,r)=>sum+App.kopeks(App.saleCost(r)),0);
+  return movements.reduce((sum,m)=>refs.has(m.ref)?sum:
+    sum-Math.round(num(m.qty)*App.kopeks(currentCost(m.productId))),loss)/100;
+};
 App.saleRevenue = s=>(App.kopeks(s.total)+App.kopeks(s.tradeIn?.amount))/100;
 // Чек учитывает все свои возвраты. В periodStats даты операций учитываются отдельно.
 App.saleProfit = s=>{

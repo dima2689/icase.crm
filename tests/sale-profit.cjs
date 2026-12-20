@@ -25,3 +25,10 @@ test('partial returns restore line costs, ignore unrelated returns and preserve 
   app.S.returns.push({...refund,amount:15.11});
   assert.equal(app.saleProfit(s),0);
 });
+test('defect writeoff uses receipt cost once even after repricing or movement truncation',()=>{
+  const returns=[{defect:true,num:'R1',items:[{qty:2,cost:70.25}]}];
+  const movements=[{ref:'R1',qty:-2},{ref:'W1',qty:-1}];
+  assert.equal(app.writeoffCost(movements,returns,()=>130.25),270.75);
+  assert.equal(app.writeoffCost([],returns,()=>130.25),140.50);
+  assert.equal(app.writeoffCost([],[{...returns[0],defect:false}],()=>130.25),0);
+});

@@ -268,6 +268,8 @@ set local request.jwt.claim.sub='bad50000-0000-4000-8000-000000000004';
 do $$ begin assert (select count(*)=2 from storage.objects); end $$;
 rollback;
 SQL
+sql tenant_a -f - < db/tests/receipt_return.sql
+echo "PASS receipt, repurchase, partial and full returns, resale and defect"
 sql tenant_a -f - < db/tests/pilot_serial.sql
 echo "PASS IMEI seller sale and return, both foreign paths denied, serial cost"
 sql tenant_a -f - < db/tests/pilot_returns.sql

@@ -7,3 +7,4 @@ Filter summaries and unify inbound navigation while preserving existing document
 - stock-receiving
 ## Impact
 Warehouse and receiving UI only.
+Include valuation through resale after refunds and defect reporting.

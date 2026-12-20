@@ -5,3 +5,5 @@
 - [x] 2.1 Reproduce mixed draft selection and barcode import
 - [x] 2.2 Restrict deletion to confirmed rows with transactional status checks
 - [x] 2.3 Validate batches before adding, add CI coverage for live paths
+- [x] 3.1 Verify receipt, sale, repurchase, partial and final refund, resale and defect cost
+- [x] 3.2 Preserve weighted stock cost and check gross profit across reports

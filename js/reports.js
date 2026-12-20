@@ -124,7 +124,7 @@ VIEWS.reports={
     const whVal=App.whs().filter(w=>!pt||w.pointId===pt).map(w=>{let c=0,p=0;S.products.forEach(x=>{const q=App.qtyIn(x,w.id);if(q>0){c+=q*num(x.cost);p+=q*num(x.price)}});return[w.name,c,p]});
     const check=App.shiftCheck(from,to,pt),shifts=check.rows.filter(r=>!r.open);
     const wo=S.movements.filter(m=>m.type==="writeoff"&&inP(m.at)&&whOnPt(m.whId));
-    const woSum=wo.reduce((a,m)=>{const p=App.byId("products",m.productId);return a+(p?-num(m.qty)*num(p.cost):0)},0);
+    const woSum=App.writeoffCost(wo,S.returns.filter(r=>inP(r.createdAt)&&whOnPt(r.whId)),id=>App.byId("products",id)?.cost||0);
     const inv=S.docs.filter(d=>d.type==="inventory"&&d.status==="posted"&&inP(d.postedAt)&&whOnPt(d.whTo));
     return `${filters}
     <div class="tiles">
