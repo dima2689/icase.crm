@@ -7,7 +7,7 @@ insert into staff(id,full_name,role,point_id) values
   ('bad55000-0000-4000-8000-000000000002','QA seller','seller','bad55000-0000-4000-8000-000000000010');
 insert into warehouses(id,name,point_id) values
   ('bad55000-0000-4000-8000-000000000020','QA cash','bad55000-0000-4000-8000-000000000010'),
-  ('bad55000-0000-4000-8000-000000000021','QA web',null);
+  ('bad55000-0000-4000-8000-000000000021','QA web','bad55000-0000-4000-8000-000000000010');
 update points set cash_wh='bad55000-0000-4000-8000-000000000020' where id='bad55000-0000-4000-8000-000000000010';
 update settings set site_reserve_wh='bad55000-0000-4000-8000-000000000021' where id=1;
 insert into shifts(point_id,num,open_cash) values ('bad55000-0000-4000-8000-000000000010','QA reserve',0);
@@ -77,7 +77,7 @@ end $$;
 reset role;
 insert into products(id,name,price,track_serial) values ('bad55000-0000-4000-8000-000000000031','QAserial',100,true);
 insert into suppliers(id,name) values ('bad55000-0000-4000-8000-000000000050','QA supplier');
-insert into site_orders(id,num,status,items) values ('bad55000-0000-4000-8000-000000000060','QA web','confirmed',
+insert into site_orders(id,num,status,point_id,reserve_point_at_import,reserve_wh_at_import,items) values ('bad55000-0000-4000-8000-000000000060','QA web','confirmed','bad55000-0000-4000-8000-000000000010','bad55000-0000-4000-8000-000000000010','bad55000-0000-4000-8000-000000000021',
   '[{"product_id":"bad55000-0000-4000-8000-000000000030","qty":1,"price":100,"from":[{"wh":"bad55000-0000-4000-8000-000000000020","qty":1}]}]');
 insert into site_orders(id,num,source,paid,payment_review,status,total,items) values
   ('bad55000-0000-4000-8000-000000000062','QA unclear web','site',false,true,'confirmed',100,'[]');
@@ -342,5 +342,101 @@ do $$declare blocked uuid;begin
    perform crm_order_save(jsonb_build_object('id',blocked,'items','[{"qty":1}]'::jsonb));
    raise exception 'Unassigned order edited';
  exception when check_violation then assert sqlerrm like '%точк%'; end;
+end$$;
+reset role;
+-- A shared reserve cannot be sold even by a manager.
+do $$declare shared uuid:=(select id from site_orders where woo_id=9999110001);
+begin
+ begin
+  perform site_order_complete(shared,'[{"method":"card","amount":500}]');
+  raise exception 'Shared reserve accepted';
+ exception when check_violation then assert sqlerrm like '%Управляющ%'; end;
+end$$;
+set local request.jwt.claim.sub='';
+insert into warehouses(id,name,point_id) values
+ ('bad58000-0000-4000-8000-000000000026','QA local reserve','bad58000-0000-4000-8000-000000000011');
+update settings set site_reserve_wh='bad58000-0000-4000-8000-000000000026' where id=1;
+insert into shifts(point_id,num,open_cash) values ('bad58000-0000-4000-8000-000000000011','QA local',0);
+insert into products(id,name,price,on_site,track_serial)
+ values('bad58000-0000-4000-8000-000000000031','QA serial',500,true,true);
+insert into stock_movements(product_id,warehouse_id,type,qty,ref)
+ values('bad58000-0000-4000-8000-000000000031','bad58000-0000-4000-8000-000000000021','in',2,'QA');
+insert into units(product_id,warehouse_id,serial_no,status,on_site,price)
+ select 'bad58000-0000-4000-8000-000000000031','bad58000-0000-4000-8000-000000000021','QA-RES-'||n,'in_stock',true,500 from generate_series(1,2) n;
+do $$declare msg jsonb:=current_setting('qa.msg')::jsonb; u uuid;
+begin
+ perform site_order_upsert(msg||'{"id":9999110020}');
+ perform site_order_upsert(msg||'{"id":9999110021}');
+ msg:=jsonb_set(msg,'{line_items,0,crm_product_id}','"bad58000-0000-4000-8000-000000000031"');
+ for i in 1..2 loop
+  select id into strict u from units where serial_no='QA-RES-'||i;
+  perform site_order_upsert(jsonb_set(msg,'{line_items,0,crm_unit_id}',to_jsonb(u))||jsonb_build_object('id',9999110021+i));
+ end loop;
+end$$;
+select set_config('qa.order',(select id::text from site_orders where woo_id=9999110020),true);
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000003';
+do $$declare ordinary uuid:=current_setting('qa.order')::uuid;
+begin
+ begin
+  update site_orders set reserve_point_at_import=null,reserve_wh_at_import=null where id=ordinary;
+  perform site_order_complete(ordinary,'[{"method":"card","amount":500}]');
+  raise exception 'Legacy hold accepted';
+ exception when check_violation then assert sqlerrm like '%Управляющ%'; end;
+ begin
+  update site_orders set items=jsonb_set(items,'{0,from,0,wh}','"bad58000-0000-4000-8000-000000000022"') where id=ordinary;
+  perform site_order_complete(ordinary,'[{"method":"card","amount":500}]');
+  raise exception 'Foreign source accepted';
+ exception when check_violation then assert sqlerrm like '%Управляющ%'; end;
+ begin
+  update settings set site_reserve_wh='bad58000-0000-4000-8000-000000000024' where id=1;
+  perform site_order_cancel(ordinary,'QA');
+  raise exception 'Released from wrong warehouse';
+ exception when check_violation then assert sqlerrm like '%Управляющ%'; end;
+end$$;
+set local role authenticated;
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000002';
+do $$begin
+ begin
+  perform site_order_complete(current_setting('qa.order')::uuid,'[{"method":"card","amount":500}]');
+  raise exception 'Other seller accepted';
+ exception when insufficient_privilege then null; end;
+end$$;
+reset role;
+set local request.jwt.claim.sub='';
+update units set last_ref='QA OTHER' where serial_no='QA-RES-1';
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000003';
+do $$begin
+ begin
+  perform site_order_complete((select id from site_orders where woo_id=9999110022),'[{"method":"card","amount":500}]');
+  raise exception 'Wrong serial accepted';
+ exception when check_violation then assert sqlerrm like '%Управляющ%'; end;
+end$$;
+update units set last_ref=(select num from site_orders where woo_id=9999110022) where serial_no='QA-RES-1';
+set local role authenticated;
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000001';
+do $$declare row_data site_orders; receipt uuid;
+begin
+ for row_data in select * from site_orders where woo_id between 9999110020 and 9999110023 order by woo_id loop
+  if row_data.woo_id in (9999110021,9999110023) then
+   perform site_order_cancel(row_data.id,'QA');
+   assert (select status='cancelled' and sale_id is null from site_orders where id=row_data.id);
+  else
+   receipt:=site_order_complete(row_data.id,'[{"method":"card","amount":500}]');
+   begin
+    perform site_order_complete(row_data.id,'[{"method":"card","amount":500}]');
+    raise exception 'Duplicate issue';
+   exception when raise_exception then assert sqlerrm like '%уже проведён%'; end;
+   assert (select count(*)=1 and sum(amount)=500 from sale_payments where sale_id=receipt);
+   assert (select point_id=row_data.point_id and channel='site' from sales where id=receipt);
+  end if;
+ end loop;
+end$$;
+reset role;
+do $$begin
+ assert (select count(*)=2 and sum(amount)=1000 from cash_ops where type='sale' and ref in
+   (select s.num from sales s join site_orders o on s.id=o.sale_id where o.woo_id between 9999110020 and 9999110023));
+ assert (select status='sold' from units where serial_no='QA-RES-1');
+ assert (select status='in_stock' and warehouse_id='bad58000-0000-4000-8000-000000000021' from units where serial_no='QA-RES-2');
+ assert (select qty=3 from stock where warehouse_id='bad58000-0000-4000-8000-000000000021' and product_id='bad58000-0000-4000-8000-000000000030');
 end$$;
 rollback;
