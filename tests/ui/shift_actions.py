@@ -115,21 +115,24 @@ def check(browser, width, height, role, ws, route, errors):
         click('#modal [data-act=cashierHistory]')
         p.wait_for_selector('#chList li')
         assert p.evaluate("historyReads[0].p_shift==='new' && !historyReads[0].p_from")
-        assert p.locator('#chList li').count()==50
+        assert p.locator('#chList li').count()==50 and p.is_visible('#chMore')
         click('#chMore')
         assert 'Повторить' in p.inner_text('#chMore')
         click('#chMore')
         assert p.locator('#chList li').count()==51 and not p.locator('#unsafe').count()
+        assert not p.is_visible('#chMore'), 'Unexpected pagination on last page'
         assert p.evaluate("historyReads.slice(1).every(r=>r.p_before_id==='9007199254741043' && r.p_before_at.endsWith('.123456Z'))")
         assert p.evaluate("[...document.querySelectorAll('#modal,.cash-history,#chList')].every(e=>e.scrollWidth<=e.clientWidth+1)")
         p.select_option('#chStaff','anna')
         p.select_option('#chAction','Касса: изменена цена')
         p.fill('#chQuery','позже')
         click('#cashFilters button')
+        assert not p.is_visible('#chMore'), 'Unexpected pagination on request pending'
         p.fill('#chQuery','нет')
         click('#cashFilters button')
         p.evaluate('finishRead()')
         assert 'не найдено' in p.inner_text('#chStatus') and not p.locator('#chList li').count()
+        assert not p.is_visible('#chMore'), 'Unexpected pagination on empty result'
         assert p.evaluate("historyReads.at(-1).p_staff==='anna' && !historyReads.at(-1).p_before_id && historyReads.at(-1).p_action==='Касса: изменена цена'")
         for action in ['чек отложен','возвращён в кассу отложенный чек','удалён отложенный чек']:
             p.select_option('#chAction','Касса: '+action)
