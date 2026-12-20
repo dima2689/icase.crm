@@ -5,7 +5,7 @@ const {ACT,$,esc}=App;
 const dbName="icase-pos-"+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
 const money=n=>Number(n).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 const disconnected=()=>navigator.onLine===false;
-let unreachable=false;
+let unreachable=false,reconnects=0;
 const offline=()=>App.restoredPos||unreachable||disconnected();
 // Keep reservations after an acknowledgement until this tab receives fresh stock.
 const stale=new Map();
@@ -142,7 +142,12 @@ async function drain(manual){
     for(const row of pending()){
       if(busy||disconnected())break;
       if(row.error&&!manual)continue;
-      const result=await send(row);
+      // An online event during send joins this drain. If the old request then
+      // loses its response, retry the same immutable receipt once on recovery.
+      const before=reconnects;
+      let result=await send(row);
+      if(!result.id&&!result.error&&before!==reconnects&&!busy&&!App.restoredPos&&!disconnected())
+        result=await send(row);
       if(!result.id&&!result.error)break;
       if(result.id){acknowledge(row);sent++}
       else await finish(row,result.error);
@@ -183,7 +188,8 @@ function interrupted(){
   unreachable=true;
   $("#posPayment")?.dispatchEvent(new Event("input"));
 }
-function network(){
+function network(event){
+  if(event?.type==="online")reconnects++;
   if(App.restoredPos){if(!disconnected())App.resumeRegister();return}
   if(!disconnected())unreachable=false;
   $("#posPayment")?.dispatchEvent(new Event("input"));
