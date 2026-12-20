@@ -1397,7 +1397,8 @@ async function submitShift(btn,field,note){
   async function finishShift(number){
     App.closeModal();
     if(kind==="close"&&App.openShift()?.id===op.p_shift){
-      App.openShift().status="closed";
+      // Stop new sales immediately. Counted cash arrives with the fresh shift row.
+      Object.assign(App.openShift(),{status:"closed",reportPending:true,hasCount:false});
       App.schedule();
       try{await App.posCache?.invalidate()}catch(e){console.warn("Не удалось обновить сохранённую смену",e)}
     }
@@ -1472,7 +1473,14 @@ ACT.closeShift=()=>{
   });
 };
 ACT.closeShiftOk=(_,btn)=>submitShift(btn,"csCash","csNote");
-ACT.openShift=id=>{const sh=App.byId("shifts",id);if(sh)App.shiftModal(sh,(sh.status==="open"?"X-отчёт":"Z-отчёт")+" · смена "+sh.num)};
+ACT.openShift=id=>{
+  const sh=App.byId("shifts",id);
+  if(!sh)return;
+  if(sh.reportPending)return App.openModal(App.head("Смена закрыта")+
+    '<p role="status">Итоги смены ещё не загружены. Обновите данные и снова откройте Z-отчёт.</p>'+
+    '<div class="acts"><button class="btn pri" data-act="close">Закрыть</button></div>');
+  App.shiftModal(sh,(sh.status==="open"?"X-отчёт":"Z-отчёт")+" · смена "+sh.num);
+};
 
 /* ======================= ПРОДАЖИ ======================= */
 TITLES.sales="Продажи";
@@ -1548,7 +1556,7 @@ VIEWS.sales={
     }else if(u.salesTab==="shifts"){
       const list=App.sortDesc(S.shifts.filter(s=>inP(s.openedAt,s)),"openedAt");
       body=`<section class="card"><div class="tbl-wrap"><table><thead><tr><th>Смена</th><th>Открыта</th><th>Закрыта</th><th class="n">Продажи</th><th class="n">Наличные ожид.</th><th class="n">Пересчитано</th><th class="n">Расхождение</th></tr></thead><tbody>
-      ${list.map(s=>{const t=App.shiftTotals(s);const exp=s.status==="open"?App.shiftTotals(s).expectedCash:s.expectedCash;return `<tr class="rowlink" data-act="openShift" data-id="${esc(s.id)}"><td><b>${esc(s.num)}</b> ${s.status==="open"?'<span class="pill ok">открыта</span>':""}<span class="sub">${esc(App.pointName(s.pointId))}</span></td><td>${App.dtt(s.openedAt)}<span class="sub">${esc(App.nameOf(s.openedBy))}</span></td><td>${App.dtt(s.closedAt)}<span class="sub">${s.closedBy?esc(App.nameOf(s.closedBy)):""}</span></td><td class="n">${money(t.sales)}</td><td class="n">${money(exp)}</td><td class="n">${s.status==="closed"?money(s.countedCash):"—"}</td><td class="n">${s.status==="closed"?`<span class="pill ${posCents(s.diff)===0?"ok":"bad"}">${money(s.diff)}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="7" class="empty">Смен нет</td></tr>'}
+      ${list.map(s=>{const t=App.shiftTotals(s);const exp=s.status==="open"?App.shiftTotals(s).expectedCash:s.expectedCash;return `<tr class="rowlink" data-act="openShift" data-id="${esc(s.id)}"><td><b>${esc(s.num)}</b> ${s.status==="open"?'<span class="pill ok">открыта</span>':""}<span class="sub">${esc(App.pointName(s.pointId))}</span></td><td>${App.dtt(s.openedAt)}<span class="sub">${esc(App.nameOf(s.openedBy))}</span></td><td>${s.reportPending?"Итоги загружаются":App.dtt(s.closedAt)}<span class="sub">${s.closedBy?esc(App.nameOf(s.closedBy)):""}</span></td><td class="n">${money(t.sales)}</td><td class="n">${s.reportPending?"—":money(exp)}</td><td class="n">${s.reportPending?"—":s.status==="closed"?money(s.countedCash):"—"}</td><td class="n">${s.reportPending?"—":s.status==="closed"?`<span class="pill ${posCents(s.diff)===0?"ok":"bad"}">${money(s.diff)}</span>`:"—"}</td></tr>`}).join("")||'<tr><td colspan="7" class="empty">Смен нет</td></tr>'}
       </tbody></table></div></section>`;
     }else{
       const list=App.sortDesc(S.cashops.filter(o=>inP(o.at,o)&&(!q||[o.ref,o.note].join(" ").toLowerCase().includes(q))),"at");

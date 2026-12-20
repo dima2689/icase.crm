@@ -116,6 +116,40 @@ begin
   end if;
 end $$;
 
+-- Same mixed receipt after the register reopens and loses a committed response.
+savepoint offline_mixed;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  cashier uuid := 'b1070000-0000-4000-8000-000000000002';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid := gen_random_uuid(); payload jsonb;
+begin
+  update staff set point_id=pt where id=cashier;
+  insert into products(name,price,cost) values ('QA mixed',500,100) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,2);
+  payload:=jsonb_build_object('p_wh',wh,'p_items',jsonb_build_array(
+      jsonb_build_object('product_id',sku,'qty',1,'price',500,'discount',0),
+      jsonb_build_object('name','Наклейка стекла','kind','service','qty',1,'price',990,'discount',0)),
+    'p_payments',jsonb_build_array(jsonb_build_object('method','cash','amount',1490)));
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub',cashier::text,true);
+  receipt:=sync_pos_sale(req,cashier,pt,sh,now(),payload);
+  assert receipt=sync_pos_sale(req,cashier,pt,sh,now(),payload);
+  reset role;
+  assert (select count(*)=1 from pos_receipt_requests where request_id=req and sale_id=receipt);
+  assert (select total=1490 from sales where id=receipt);
+  assert (select count(*)=2 and count(*) filter(where kind='service' and price=990)=1 from sale_items where sale_id=receipt);
+  assert (select count(*)=1 and sum(amount)=1490 from sale_payments where sale_id=receipt);
+  assert (select count(*)=1 and sum(amount)=1490 from cash_ops where shift_id=sh and ref=(select num from sales where id=receipt));
+  assert (select count(*)=1 from stock_movements where product_id=sku and qty=-1);
+  assert (select qty=1 from stock where product_id=sku and warehouse_id=wh);
+  assert (select count(*)=1 from audit_log where action='Продажа' and ref=(select num from sales where id=receipt));
+end $$;
+rollback to offline_mixed;
+
 -- Cash checkout on a register upgraded from the removed 0043 body.
 savepoint sale_upgrade;
 reset role;
