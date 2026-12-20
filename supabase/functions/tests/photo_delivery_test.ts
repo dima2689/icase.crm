@@ -95,3 +95,8 @@ function fixture(create=false){
  k.images=[{id:82,src:scaled}];
  check(!await k.run()&&k.media===1,"different attachment id after delay is not proof");
 }
+
+{
+ const f=fixture(true);f.enabled=false;f.exists=true;f.images=undefined;
+ check(await f.run()&&f.link===42&&!f.media&&!f.payload.images&&f.payload.stock_quantity===2,"link an existing SKU with stock only, no gallery required");
+}

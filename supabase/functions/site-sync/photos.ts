@@ -54,12 +54,12 @@ export async function deliverPhotos(
   const body = await payload(existing);
   const state = await rpc("site_photo_state", { p_key: key });
   const requested = existing ? update : create;
-  const gallery = existing ? await read(id!) : [];
+  const verify = requested || state.pending || state.media;
+  const gallery = existing && verify ? await read(id!) : [];
   const matches = (images: Image[], media?: number[]) =>
     images.length === sources.length && sources.every(({src}, i) =>
       images[i].src === src || (media?.length === sources.length && images[i].id === media[i]));
   if (state.woo && state.woo !== id) throw Error(mismatch);
-  const verify = requested || state.pending || state.media;
   let upload = false;
   delete body.images;
   if (verify && (!existing || !matches(gallery, state.media))) {

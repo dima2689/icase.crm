@@ -729,8 +729,8 @@ ACT.sitePreview=(id,btn)=>run(btn,async()=>{
     const failed=st?.last_errors?.some(e=>e.action==="sync_product"&&e.payload?.product_id===id&&e.last_error?.startsWith(it.sku+": ")&&/фото/i.test(e.last_error));
     const data=it.woo_id?it.update:it.create;
     const enabled=(it.woo_id?r.fields.update:r.fields.create).photos;
-    const plan=!enabled?"Передача фото отключена.":!data.images?.length?"Фото в CRM нет. Галерея на сайте не изменится.":"К отправке фото — "+data.images.length+".";
-    return (failed?'<p role="status"><b>Фото не подтверждено.</b> Сверьте артикул и галерею в WooCommerce перед повтором обмена.</p>':!st?'<p role="status">Не удалось проверить ошибки обмена.</p>':"")+'<p class="muted">'+plan+'</p>';
+    const plan=!enabled?"Передача фото отключена.":!data.images?.length?"Фото в CRM нет. Галерея на сайте не изменится.":failed?"Фото в CRM — "+data.images.length+".":"К отправке фото — "+data.images.length+".";
+    return (failed?'<p role="status"><b>В истории обмена — «Фото не подтверждено».</b> Сверьте артикул и галерею в WooCommerce перед повтором.</p>':!st?'<p role="status">Не удалось проверить ошибки обмена.</p>':"")+'<p class="muted">'+plan+'</p>';
   };
   App.openModal(App.head("Предпросмотр выгрузки — "+esc(p.name||""))+((r.items||[]).map(it=>`<section class="pvbox"><h3 class="sub-h">${it.kind==="unit"?"Экземпляр ":"Товар "}${esc(it.sku)}${it.woo_id?' <span class="pill info">Woo #'+esc(String(it.woo_id))+"</span>":""}</h3>
     ${photoNote(it)}<p class="muted">${it.woo_id?"Поля для обновления":"Поля для создания карточки"}</p>${tbl(it.woo_id?it.update:it.create)}</section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>'),{wide:true});
