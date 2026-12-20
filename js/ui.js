@@ -302,7 +302,7 @@ document.addEventListener("touchend",e=>{
   const start=drawerStart;drawerStart=null;
   if(!start||!matchMedia("(max-width:767px)").matches)return;
   const end=e.changedTouches[0];
-  if(end.clientY-start.clientY>90&&Math.abs(end.clientX-start.clientX)<50)App.closeModal();
+  if(end.clientY-start.clientY>90&&Math.abs(end.clientX-start.clientX)<50)App.ACT.close();
 },{passive:true});
 // Let a tall heading scroll away instead of covering the fields below it.
 function fitHeading(head){
@@ -476,7 +476,7 @@ App.textModal = function(title,text,hint,pr){
   App.openModal(App.head(esc(title))+(hint?`<p class="muted">${esc(hint)}</p>`:"")+`<pre class="receipt" id="copytext">${esc(text)}</pre><div class="acts">${pr?`<button class="btn" data-act="${esc(pr[0])}" data-id="${esc(pr[1])}">Печать A4</button>`:""}<button class="btn pri" data-act="copy">Скопировать</button></div>`);
 };
 App.ACT.copy = async ()=>{const t=$("#copytext").textContent;try{await navigator.clipboard.writeText(t);App.toast("Скопировано")}catch(e){const r=document.createRange();r.selectNodeContents($("#copytext"));const s=getSelection();s.removeAllRanges();s.addRange(r);App.toast("Текст выделен: нажмите Ctrl+C")}};
-App.ACT.close = App.closeModal;
+App.ACT.close = ()=>{if(App.allowWorkDismiss?.()!==false)App.closeModal()};
 // Mobile keyboards can shrink the visual viewport without changing 100dvh.
 if(window.visualViewport){
   const viewport=window.visualViewport;
@@ -1125,7 +1125,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest(".row-tools,td.row-ops")&&!e.target.closest(".row-command"))return;
   if(e.target.closest(".row-pick,td.tagsel")&&!e.target.closest("input"))return;
   const el=e.target.closest("[data-act]");
-  if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.closeModal();return}
+  if(!el){if(!e.target.closest(".search"))$("#gresults").hidden=true;if(e.target===$("#scrim"))App.ACT.close();return}
   const permission=actionPermissions[el.dataset.act];
   if(permission && App.denied(permission)){
     e.preventDefault();
@@ -1166,7 +1166,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target&&e.target.matches&&e.target.matches("textarea.namearea")){e.preventDefault();return}
   if(!$("#scrim").hidden){
     if($("#prv")||$(".camscrim"))return;
-    if(e.key==="Escape"){e.preventDefault();App.closeModal()}
+    if(e.key==="Escape"){e.preventDefault();App.ACT.close()}
     if(e.key==="Tab"&&!e.defaultPrevented){
       const m=$("#modal"),stops=modalStops(m),first=stops[0],last=stops[stops.length-1],active=document.activeElement;
       if(!stops.includes(active)||active===(e.shiftKey?first:last)){

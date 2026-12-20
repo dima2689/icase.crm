@@ -2,6 +2,95 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def check_comment_draft(browser,width,role,errors):
+    page=setup(browser,width,role,errors,'/?ws=service&openShift#repairs')
+    page.wait_for_selector('.od-list')
+    prompts=[]
+    def prompt(dialog):
+        prompts.append(dialog.message)
+        if len(prompts)==3:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+    page.on('dialog',prompt)
+    page.evaluate("""async()=>{
+      history.replaceState({ws:'crm'},'','/?ws=crm&openShift#dashboard');
+      history.pushState({ws:'service'},'','/?ws=service&openShift#repairs');
+      fixture.repairs.push({...fixture.repairs[0],id:'second',num:'Р-2'});
+      await App.reload(['repairs']);
+      window.writes=[];
+      window.pending=[];
+      const rpc=App.api.rpc;
+      App.api.rpc=async(fn,...args)=>{
+        if(fn==='repair_private_list')return new Promise(resolve=>pending.push(resolve));
+        if(fn==='repair_update')writes.push(fn);
+        return rpc(fn,...args);
+      };
+      App.api.insert=async(t,row)=>{
+        writes.push([t,row]);
+        if(t!=='repair_services')throw Error(t);
+        const saved={...row,id:'saved'};
+        fixture.repairs.find(r=>r.id===row.repair_id).repair_services=[saved];
+        return saved;
+      };
+    }""")
+    page.locator('.rd-record[data-id=repair]').first.click()
+    name=page.locator('#rsName')
+    price=page.locator('#rsPrice')
+    name.fill('Чистка разъёма')
+    price.fill('1290')
+    assert name.input_value()=='Чистка разъёма' and price.input_value()=='1290'
+    for i,mode in enumerate(('cross','Escape','Back')):
+        page.locator('[data-act=rdComments]').first.click()
+        page.wait_for_function('n=>pending.length===n',arg=i+1)
+        page.fill('#rdNote','Без отправки')
+        if i:
+            page.evaluate("i=>pending[i-1]([{body:'Прошлый ответ'}])",i)
+            assert 'Прошлый ответ' not in page.locator('dialog[open] .rd-thread').inner_text()
+        if mode=='cross':
+            page.locator('dialog[open] [data-rd=close]').click()
+        elif mode=='Escape':
+            page.keyboard.press('Escape')
+        else:
+            page.go_back()
+        page.wait_for_selector('dialog[open]',state='detached')
+        assert page.url.endswith('#repairs') and name.is_visible(),mode
+        assert name.input_value()=='Чистка разъёма' and price.input_value()=='1290',mode
+        assert not prompts and page.evaluate('writes')==[]
+    page.evaluate("pending.at(-1)([])")
+    page.go_back()
+    page.wait_for_function("history.state?.workBack")
+    assert len(prompts)==1 and page.url.endswith('#repairs') and price.input_value()=='1290'
+    page.keyboard.press('Escape')
+    assert len(prompts)==2 and name.input_value()=='Чистка разъёма'
+    name.press('End')
+    page.keyboard.insert_text(' и проверка')
+    price.fill('1590')
+    page.locator('[data-act=repSvcAdd]').click()
+    page.wait_for_function("document.querySelector('#rsName').value===''")
+    [write]=page.evaluate('writes')
+    t,row=write
+    assert t=='repair_services' and row['repair_id']=='repair'
+    assert row['name']=='Чистка разъёма и проверка' and row['price']==1590
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#rsName',state='detached')
+    assert len(prompts)==2
+    page.locator('.rd-record[data-id=second]').first.click()
+    assert name.input_value()=='' and price.input_value()==''
+    name.fill('Другая работа')
+    page.locator('#modal [data-act=close]').first.click()
+    page.wait_for_selector('#rsName',state='detached')
+    assert len(prompts)==3 and page.evaluate('writes.length')==1
+    page.locator('.rd-record[data-id=repair]').first.click()
+    assert name.input_value()=='' and price.input_value()==''
+    page.keyboard.press('Escape')
+    page.go_back()
+    assert page.url.endswith('#dashboard') and len(prompts)==3
+    page.close()
+    print(width,role,'comment draft OK',flush=True)
+
+
+
 def check_mentions(page,role):
     page.wait_for_selector('.od-list')
     assert page.locator('#rdBell').is_visible()
@@ -112,6 +201,7 @@ def check_desk(page,role):
     page.locator('#rdNote').fill('Не отправлено')
     page.keyboard.press('Escape')
     assert page.locator('#rsName').input_value()=='Черновик'
+    page.once('dialog',lambda dialog:dialog.accept())
     page.keyboard.press('Escape')
     if role=='owner':
         page.evaluate("""() => {
@@ -592,6 +682,9 @@ def main():
                 print(width,role,issues,flush=True)
                 errors.extend(issues)
                 page.close()
+        for width in (360,390,1440):
+            for role in ('master','manager'):
+                check_comment_draft(browser,width,role,errors)
         browser.close()
     assert not errors,errors
 

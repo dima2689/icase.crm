@@ -471,6 +471,45 @@ App.repairDeskHeader=r=>{
   return `<div class="rd-identity">${badge(r)}<div><b>${esc(r.device)}</b><small>${esc(r.problem)}</small></div>
     ${button("rdComments",r.id,ico("rdNote")+" Комментарии","btn")}</div>`;
 };
+// One same-URL history entry for the live order, never the draft or the customer.
+const hasWorkDraft=()=>!!($("#modal #rsName")?.value.trim()||$("#modal #rsPrice")?.value||$("#modal #rsSvc")?.value);
+App.allowWorkDismiss=()=>!hasWorkDraft()||window.confirm("Выйти из карточки без добавления работы? Название и цена не сохранятся.");
+let workBack;
+function guardWorkBack(){
+  const history=window.history;
+  const order=App.modalRefresh;
+  if(!order||!$("#modal #rsName")||workBack===order)return;
+  workBack=order;
+  const url=location.href,key=App.uuid();
+  const arm=()=>history.pushState({...history.state,workBack:key},"",url);
+  function stop(){
+    observer.disconnect();
+    window.removeEventListener("popstate",back);
+    if(workBack===order)workBack=null;
+    if(location.href===url&&history.state?.workBack===key)history.back();
+  }
+  function back(){
+    if(location.href!==url||App.modalRefresh!==order){stop();return}
+    const notes=$("dialog[open] .rd-notes")?.closest("dialog");
+    if(notes){
+      arm();
+      if(!notes.hasAttribute("aria-busy"))notes.close();
+      return;
+    }
+    if(!App.allowWorkDismiss()){arm();return}
+    stop();
+    App.closeModal();
+  }
+  const observer=new MutationObserver(()=>{
+    if(App.modalRefresh!==order||!$("#modal #rsName"))stop();
+  });
+  observer.observe($("#modal"),{childList:true});
+  window.addEventListener("popstate",back);
+  arm();
+}
+document.addEventListener("input",e=>{
+  if(e.target.matches("#modal #rsName,#modal #rsPrice,#modal #rsSvc"))guardWorkBack();
+});
 ACT.rdComments=id=>{
   const operator=App.me.id;
   const authorized=()=>operator&&operator===App.me.id&&operator===App.sessionOperator&&service();
@@ -487,6 +526,7 @@ ACT.rdComments=id=>{
       <button class="btn pri" id="rdSend" type="submit" disabled>Отправить</button></footer>
       <small id="rdPrivacy" hidden>Доступен только вам и владельцу</small>
       <div id="rdError" role="alert"></div></form>`:""}</div>`);
+  guardWorkBack();
   const feed=d.querySelector(".rd-thread");
   let sequence=0;
   async function read(){
