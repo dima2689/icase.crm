@@ -214,8 +214,32 @@ ACT.localQueue=()=>{
     ${list.map(row=>`<section class="fbox"><b>${esc(row.point)} · ${money(row.total)}</b>
       <p>${esc(App.dtt(row.args.p_confirmed))} · № ${esc(row.id.slice(0,8))}</p>
       <p>${row.error?esc(row.error):"Ожидает синхронизации"}</p>
+      ${row.error?`<button class="btn" data-act="localReview" data-id="${esc(row.id)}">Сверка</button>`:""}
       <button class="btn sm" data-act="localCopy" data-id="${esc(row.id)}">Копия</button></section>`).join("")}
     </div><div class="acts">${list.length?'<button class="btn pri" data-act="localRetry">Повторить отправку</button>':""}<button class="btn" data-act="close">Закрыть</button></div>`);
+};
+// The operator can show this local record to a manager. No lookup or write.
+ACT.localReview=id=>{
+  const row=pending().find(r=>r.id===id&&r.error);
+  if(!row)return ACT.localQueue();
+  const {p,p_shift,p_confirmed}=row.args;
+  const shift=App.byId("shifts",p_shift);
+  const methods=p.p_payments.map(x=>esc(App.PAY[x.method]||x.method)+" · "+money(x.amount)).join("<br>");
+  App.openModal(App.head("Сверка чека")+`<div id="localReview" style="overflow-wrap:anywhere">
+    <div class="fbox"><b>Расчёт не подтверждён</b><p>${esc(row.error)}</p>
+      Не принимайте оплату повторно. Покажите эти данные управляющему.</div>
+    <div class="kv">
+      <div><span>Точка и время на кассе</span><b>${esc(row.point)} · ${esc(App.dtt(p_confirmed))}</b></div>
+      <div><span>Сумма и способ по чеку</span><b>${money(row.total)}</b>${methods}</div>
+      <div><span>Исходная смена${shift?.num?" · № "+esc(shift.num):""}</span><b>${esc(p_shift)}</b></div>
+      <div><span>Номер запроса</span><b>${esc(row.id)}</b></div>
+    </div>
+    <h3>Что сверить</h3>
+    <p>Сравните журнал продаж с отчётом исходной смены. Совпадения суммы и времени недостаточно.</p>
+    <p>${p.p_payments.some(x=>x.method==="cash")?"Для наличных проверьте пересчёт и расхождение. ":""}${p.p_payments.some(x=>x.method!=="cash")?"Для безналичной оплаты сверьте операцию с подтверждением банка.":""}</p>
+    <p>Если продажа подтверждена, не оформляйте её заново. Если расчёта не было, зафиксируйте это при сверке. При сомнениях считайте оплату возможной.</p>
+    <p>Резерв сохранён. Не очищайте данные кассы.</p>
+  </div><div class="acts"><button type="button" class="btn pri" data-act="localQueue">К очереди чеков</button></div>`);
 };
 ACT.localRetry=async(_,btn)=>{
   if(disconnected())return App.toast("Дождитесь подключения к интернету");
