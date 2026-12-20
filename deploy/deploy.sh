@@ -14,6 +14,10 @@ if [ $CI_MODE = 0 ]; then
   backup_args=(--local --tag "pre-$VER")
   if [ -e /opt/icase/CURRENT ] || [ -e "$CRM_DIR/index.html" ]; then backup_args+=(--required); fi
   "$HERE/backup.sh" "${backup_args[@]}"
+  # One-off ledger verification on the v223 production schema.
+  if grep -q '853fce3' /opt/icase/CURRENT; then
+    psql_db -XqAt -f - < "$HERE/reconcile.sql"
+  fi
 fi
 
 log "конфигурация Supabase"

@@ -1,3 +1,4 @@
+-- snapshot
 begin isolation level repeatable read read only;
 set local statement_timeout='30s';
 with
@@ -43,4 +44,29 @@ union all select 'positive_goods_cost',not exists(select from sale_items where p
 union all select 'restock_zero',not exists(select from costs where coalesce(prior,0)=0 and later=0 and current_cost<>sold)
 union all select 'restock_review',not exists(select from costs where current_cost<>sold)
 union all select 'defect',not exists(select from returns where is_defect);
+
+-- Only a positive-cost purchase at zero stock gives a known opening value.
+with recursive events as (
+ select m.product_id,m.type,m.id,m.qty,m.ref,
+ row_number() over w seq, sum(m.qty) over w remaining,
+ case when m.type='in' then (select case when min(l.cost)=max(l.cost) then min(l.cost) end from stock_doc_lines l join stock_docs d on d.id=l.doc_id where d.num=m.ref and l.product_id=m.product_id and d.status='posted')
+ when m.type='return' then (select case when min(i.cost)=max(i.cost) then min(i.cost) end from returns r join return_items t on t.return_id=r.id join sale_items i on i.id=t.sale_item_id where r.num=m.ref and i.product_id=m.product_id and not r.is_defect) end incoming
+ from stock_movements m join products p on p.id=m.product_id where not p.track_serial
+ window w as(partition by m.product_id order by m.id)
+), replay as (
+ select e.*,case when type='in' and incoming>0 then incoming::numeric end basis from events e where seq=1
+ union all
+ select e.*,case
+ when e.type='in' and e.incoming>0 and e.remaining=e.qty then e.incoming
+ when e.type in ('in','return') and e.incoming>0 and e.remaining>0 then round(((e.remaining-e.qty)*r.basis+e.qty*e.incoming)/e.remaining,2)
+ when e.type in ('cancel','import') then null else r.basis end
+ from replay r join events e on e.product_id=r.product_id and e.seq=r.seq+1
+), sold as (
+ select i.cost,r.basis from sale_items i join sales s on s.id=i.sale_id join replay r on r.ref=s.num and r.product_id=i.product_id and r.type='sale'
+), latest as (select distinct on(product_id) * from replay order by product_id,id desc)
+select 'receipt_basis_matches', not exists(select from sold where cost<>basis)
+union all select 'receipt_basis_complete',not exists(select from sold where basis is null)
+union all select 'remaining_cost',not exists(select from latest l join products p on p.id=l.product_id where l.remaining>0 and p.cost<>l.basis)
+union all select 'zero_goods_covered',not exists(select from sold where cost=0 and basis>0)
+union all select 'negative_history',not exists(select from replay where remaining<0);
 rollback;
