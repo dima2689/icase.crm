@@ -1,3 +1,4 @@
+import { deliverPhotos, imageSources } from "./photos.ts";
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
 export type Woo = (method: string, path: string, body?: unknown) => Promise<any>;
 
@@ -103,12 +104,10 @@ export async function updatePayload(it: FeedItem, f: Fields = DEFAULT_FIELDS, ct
   if (U.categories && ctx) p.categories = await ctx.categories(it.categories || []);
   if (U.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
   if (U.description) p.description = descriptionOf(it);
-  if (U.photos) p.images = imagesOf(it);
+  if (U.photos && it.photos?.length) p.images = imageSources(it);
   return p;
 }
 const descriptionOf = (it: FeedItem) => it.kind === "unit" ? unitDescription(it) : (it.description ? `<p>${esc(it.description)}</p>` : "");
-const imagesOf = (it: FeedItem) => (it.photos || []).filter((u) => /^https?:\/\//.test(u)).map((src) => ({ src }));
-
 export async function createPayload(it: FeedItem, newStatus: string, f: Fields = DEFAULT_FIELDS, ctx?: Ctx) {
   const qty = Math.max(0, Math.floor(it.qty || 0)), C = f.create;
   const p: Record<string, unknown> = {
@@ -119,7 +118,7 @@ export async function createPayload(it: FeedItem, newStatus: string, f: Fields =
   if (C.categories && ctx) p.categories = await ctx.categories(it.categories || []);
   if (C.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
   if (C.description) p.description = descriptionOf(it);
-  if (C.photos) p.images = imagesOf(it);
+  if (C.photos && it.photos?.length) p.images = imageSources(it);
   return p;
 }
 
@@ -373,6 +372,21 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
       const creates: { it: FeedItem; body: any }[] = []; const updates: { it: FeedItem; body: any }[] = [];
       for (const it of feed) {
         try {
+          if (it.photos?.length && (f.update.photos || (!it.woo_id && f.create.photos))) {
+            try {
+              const action = await deliverPhotos(rpc, woo, cfg.url || "", it, f.create.photos, f.update.photos,
+                existing => existing ? updatePayload(it, f, ctx) : createPayload(it, cfg.new_status || "draft", f, ctx));
+              if (action) {
+                stat[action]++;
+                if (!it.woo_id && action === "updated") stat.linked++;
+              }
+            } catch (err) {
+              const message = err instanceof Error && /^(Фото не подтверждено|Проверьте артикул|Проверьте ссылки)/.test(err.message)
+                ? err.message : "Не удалось подтвердить фото. Сверьте карточку Woo перед повтором.";
+              errByProduct.set(it.product_id, it.sku + ": " + message);
+            }
+            continue;
+          }
           let wooId = it.woo_id;
           if (!wooId) {
             const found: any[] = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}`);
@@ -412,6 +426,10 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
                 continue;
               }
               if (!found || !found.length) {
+                if (it.photos?.length && f.create.photos) {
+                  errByProduct.set(it.product_id, it.sku + ": Сверьте карточку Woo перед созданием товара с фото");
+                  continue;
+                }
                 await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: null });
                 if (it.visible && (it.kind === "product" || it.qty > 0)) {
                   const cr = await woo("POST", "products", await createPayload(it, cfg.new_status || "draft", f, ctx));
