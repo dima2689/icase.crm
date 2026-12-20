@@ -704,15 +704,19 @@ async def check_offline_checkout(browser, origin):
 
 async def check_early_cart(browser, origin, assets):
     checkout = next(src for src in assets if src.startswith("js/runtime-pos-"))
-    for width, serial, implicit, pilot in (
-        (390, False, False, False), (1440, True, False, False),
-        (390, True, True, False), (1440, False, False, True),
+    for width, serial, implicit, pilot, keyboard in (
+        (390, False, False, False, False), (1440, True, False, False, False),
+        (390, True, True, False, False), (1440, False, False, True, False),
+        (1440, True, False, False, True), (390, True, True, False, True),
     ):
         page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         release = asyncio.Event()
         requested = asyncio.Event()
+
+        loads = []
+        page.on("request", lambda req: loads.append(req.url) if checkout in req.url else None)
 
         async def hold_checkout(route):
             requested.set()
@@ -767,13 +771,42 @@ async def check_early_cart(browser, origin, assets):
             if implicit:
                 assert not await page.evaluate("cashierReads.some(n=>n.startsWith('costs_'))")
                 await page.evaluate("window.releaseColumnMap()")
+            if serial:
+                await query.fill("QA-123")
+                cart = await page.evaluate("App.pos.cart")
+                if width == 1440:
+                    await page.mouse.move(4, 390)
+                    if keyboard:
+                        await page.evaluate("App.menuSet(true)")
+                    await expect(page.locator("#rail.open" if keyboard else "#rail.rail-peek")).to_be_visible()
             release.set()
             if serial:
                 retry = page.get_by_role("button", name="Повторить загрузку оплаты")
                 await expect(retry).to_be_visible()
                 assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
-                await retry.click()
+                assert len(loads) == 2
+                await expect(query).to_have_value("QA-123")
+                assert await retry.evaluate("""button => {
+                    const r = button.getBoundingClientRect();
+                    return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+                }"""), "Retry covered by navigation"
+                if keyboard:
+                    await query.focus()
+                    await page.keyboard.press("Tab")
+                    await expect(retry).to_be_focused()
+                    await page.keyboard.press("Enter")
+                else:
+                    await retry.click()
             await expect(page.locator(".till")).to_be_visible()
+            if serial:
+                assert len(loads) == 3
+                assert await page.evaluate("App.pos.cart") == cart
+                await expect(query).to_have_value("QA-123")
+                assert not await page.evaluate("window.syncCalls?.length")
+                await expect(page.locator("#payOk")).to_have_count(0)
+                if keyboard:
+                    assert not errors, errors
+                    continue
             if width < 961:
                 await page.locator("#pos-step-cart").click()
             await expect(page.locator(".clist [data-act=tEdit]")).to_have_count(1)

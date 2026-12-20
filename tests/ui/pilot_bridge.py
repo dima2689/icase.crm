@@ -132,6 +132,30 @@ def exercise(context,host,width):
     assert sql(db,"select count(*) from sale_payments where amount=123.45")=='1'
     assert sql(db,"select count(*) from stock_movements where type='sale'")=='1'
     assert sql(db,"select qty from stock join products on products.id=product_id where price=500")=='1'
+    # Each sql() runs psql in a fresh transaction and returns only after COMMIT.
+    order=sql(db,"""do $$
+      declare cid uuid; sku uuid;
+      begin
+        insert into customers(name,phone) values('QA retry','9900000077') returning id into cid;
+        insert into products(name,price,cost) values('QA top-up',30000,20000) returning id into sku;
+        perform preorder_create(jsonb_build_object('point_id',(select id from points),'customer_id',cid,
+          'product_id',sku,'price',30000,'deposit',1000,'method','card'));
+      end $$;
+      select id from preorders where price=30000""")
+    key=sql(db,"select gen_random_uuid()")
+    pay="select preorder_pay_once(:'key',:'order_id',2500,'card')"
+    ledger="""select json_build_array(count(*),sum(c.amount),max(o.price)-sum(c.amount),
+              count(*) filter(where c.amount=2500),bool_and(c.shift_id=current_shift(o.point_id)))
+              from cash_ops c join preorders o on o.num=c.ref
+              where o.id=:'order_id' and c.type='prepay' and c.method='card'"""
+    sql(db,pay,key=key,order_id=order)  # discard response
+    assert json.loads(sql(db,ledger,order_id=order))==[2,3500,26500,1,True]
+    assert sql(db,pay,key=key,order_id=order)==key
+    assert json.loads(sql(db,ledger,order_id=order))==[2,3500,26500,1,True]
+    next_key=sql(db,"select gen_random_uuid()")
+    assert sql(db,pay,key=next_key,order_id=order)==next_key
+    assert json.loads(sql(db,ledger,order_id=order))==[3,6000,24000,2,True]
+    print('PASS',host,'committed preorder top-up: 3500 after retry, 6000 only with new key',flush=True)
     assert not errors,errors
     print('PASS',host,width,'setup, SQL intake, UI 123.45, lost reply, reload, cash/stock/receipt once',flush=True)
     p.close()

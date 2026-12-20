@@ -98,9 +98,14 @@ function canOperatePos(){
 }
 App.canOperatePos=canOperatePos;
 /* выручка точки за сегодня: продажи минус возвраты, по способам оплаты */
+function refundDetail(r){
+  if(!r.debtOffset)return esc(App.payLabel(r.method));
+  const paid=App.moneyDiff(r.amount,r.debtOffset);
+  return "Списан долг "+money(r.debtOffset)+" · "+(paid?esc(App.payLabel(r.method))+" "+money(paid):"без выплаты");
+}
 App.posToday=pid=>{const now=new Date(),r={cash:0,non:0,n:0,ret:0,debt:0};
   S.sales.filter(x=>x.pointId===pid&&App.sameDay(x.createdAt,now)).forEach(x=>{r.n++;(x.payments||[]).forEach(p=>{if(p.method==="cash")r.cash+=posCents(p.amount);else if(p.method==="debt")r.debt+=posCents(p.amount);else r.non+=posCents(p.amount)})});
-  S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{r.ret+=posCents(x.amount);if(x.method==="cash")r.cash-=posCents(x.amount);else r.non-=posCents(x.amount)});
+  S.returns.filter(x=>App.sameDay(x.createdAt,now)&&((App.byId("sales",x.saleId)||{}).pointId===pid)).forEach(x=>{const gross=posCents(x.amount),offset=posCents(x.debtOffset);r.ret+=gross;r.debt-=offset;if(x.method==="cash")r.cash-=gross-offset;else r.non-=gross-offset});
   r.total=r.cash+r.non;for(const k of ["total","cash","non","ret","debt"])r[k]/=100;return r};
 const posHistoryReady=()=>App.posSalesReady?.()!==false;
 const posHistoryNotice=()=>App.restoredPos?"История доступна после подключения":App.posHistoryPending?.()?"Загружаем историю продаж…":"История продаж недоступна. Повторите запрос.";
@@ -1534,7 +1539,7 @@ VIEWS.sales={
     }else if(u.salesTab==="returns"){
       const list=App.sortDesc(S.returns.filter(r=>inP(r.createdAt,r)&&(!q||[r.num,r.saleNum,r.reason].join(" ").toLowerCase().includes(q))));
       body=`<section class="card"><div class="tbl-wrap"><table><thead><tr><th>№</th><th>Дата</th><th>Продажа</th><th>Товары</th><th>Причина</th><th>Куда</th><th>Возврат денег</th><th class="n">Сумма</th><th class="n row-ops">Действия</th></tr></thead><tbody>
-      ${list.map(r=>`<tr class="rowlink" data-act="openSale" data-id="${esc(r.saleId)}"><td><b>${esc(r.num)}</b></td><td>${App.dtt(r.createdAt)}</td><td>${esc(r.saleNum)}</td><td>${esc((r.items||[]).map(i=>i.name+" ×"+i.qty).join(", "))}</td><td>${esc(r.reason)}</td><td>${r.defect?'<span class="pill bad">списан как брак</span>':esc(App.whName(r.whId))}</td><td>${esc(App.payLabel(r.method))}</td><td class="n"><b>${money(r.amount)}</b></td>
+      ${list.map(r=>`<tr class="rowlink" data-act="openSale" data-id="${esc(r.saleId)}"><td><b>${esc(r.num)}</b></td><td>${App.dtt(r.createdAt)}</td><td>${esc(r.saleNum)}</td><td>${esc((r.items||[]).map(i=>i.name+" ×"+i.qty).join(", "))}</td><td>${esc(r.reason)}</td><td>${r.defect?'<span class="pill bad">списан как брак</span>':esc(App.whName(r.whId))}</td><td>${refundDetail(r)}</td><td class="n"><b>${money(r.amount)}</b></td>
         <td class="n row-ops">${App.rowActions(r.num,[
           App.byId("sales",r.saleId)&&["openSale",r.saleId,"eye","Открыть чек продажи","Чек"],
           ["printReturn",r.id,"printer","Печать акта возврата","Печать акта"]
@@ -1575,7 +1580,7 @@ ACT.openSale=id=>{
       ${i.unitId&&App.canViewUnit?.(App.passportUnit(i.unitId))?`<button type="button" class="linkbtn device-link" data-act="unitHist" data-id="${esc(i.unitId)}">Паспорт устройства</button>`:''}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${num(i.disc)?money(i.disc):"—"}</td><td class="n">${money(i.qty*i.price-num(i.disc))}</td><td class="n">${App.returnedQty(id,i.productId,i.line)||"—"}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="sumlines"><span>Скидка на чек</span><span>${money(s.discount)}</span><span><b>Итого</b></span><span><b>${money(s.total)}</b></span>${App.can("cost")?`<span>Прибыль${rets.length?" после возвратов":""}</span><span>${money(App.saleProfit(s))}</span>`:""}</div>
-    ${rets.length?`<h3 class="sub-h">Возвраты</h3><div class="hist">${rets.map(r=>`<span>${esc(r.num)} · ${App.dtt(r.createdAt)} · ${esc((r.items||[]).map(i=>i.name+" ×"+i.qty).join(", "))} · ${money(r.amount)} · ${esc(r.reason)}${r.note&&s.tradeIn?` · Решение по зачёту — ${esc(r.note)}`:""} <button class="btn sm ghost" data-act="printReturn" data-id="${esc(r.id)}">Печать акта</button></span>`).join("")}</div>`:""}
+    ${rets.length?`<h3 class="sub-h">Возвраты</h3><div class="hist">${rets.map(r=>`<span>${esc(r.num)} · ${App.dtt(r.createdAt)} · ${esc((r.items||[]).map(i=>i.name+" ×"+i.qty).join(", "))} · ${money(r.amount)} · ${r.debtOffset?refundDetail(r)+" · ":""}${esc(r.reason)}${r.note&&s.tradeIn?` · Решение по зачёту — ${esc(r.note)}`:""} <button class="btn sm ghost" data-act="printReturn" data-id="${esc(r.id)}">Печать акта</button></span>`).join("")}</div>`:""}
     <div class="acts"><button class="btn pri" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button><button class="btn" data-act="saleReceipt" data-id="${esc(id)}">Текст</button>${canRet?`<button class="btn danger" data-act="returnDlg" data-id="${esc(id)}">${uncertain?"Проверить возврат":"Возврат"}</button>`:""}</div>`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
@@ -1633,7 +1638,7 @@ ACT.returnDlg=id=>{
         const result=await App.api.rpc("pos_register_result",{p_request:pending});
         if(result!==null&&!App.posDocumentId(result))throw new Error("Unexpected pos_register_result type");
         if(localStorage.getItem(key)!==pending)return App.closeModal();
-        if(!await App.reload(["returns","sales","products","cashops","units"],{render:false}))throw new Error("Reload failed after refund check");
+        if(!await App.reload(["returns","sales","products","cashops","units","debts"],{render:false}))throw new Error("Reload failed after refund check");
         if(result)forgetRequest(key,pending);
         else if(!markRetry(key,pending))throw new Error("Too many retries — check return manually");
         App.closeModal();
@@ -1647,7 +1652,11 @@ ACT.returnDlg=id=>{
   }
   const {lines,remaining}=returnQuote(s);
   if(!lines.length)return App.toast("По продаже "+s.num+" всё уже возвращено");
-  const firstPay=((s.payments||[])[0]||{}).method||"cash";
+  const payments=s.payments||[],debt=payments.reduce((v,p)=>v+(p.method==="debt"?posCents(p.amount):0),0);
+  const paid=payments.filter(p=>p.method!=="debt");
+  const firstPay=paid[0]?.method||(debt?"card":"cash");
+  if(debt&&(s.tradeIn||remaining!==posCents(s.total)||paid.some(p=>p.method!==firstPay||p.method==="prepaid")))
+    return App.toast("Передайте чек с долгом управляющему для сверки выплат");
   App.openModal(App.head("Возврат по продаже "+esc(s.num),lines.length>1?'<button type="button" class="btn sm" data-act="retAllLines">Вернуть весь чек</button>':"")+`
     <div class="tbl-wrap"><table><thead><tr><th>Товар</th><th class="n">Куплено</th><th class="n">Вернуть</th><th class="n">Сумма</th></tr></thead><tbody>
     ${lines.map((i,n)=>`<tr><td><b>${esc(i.name)}</b>${i.serial?`<span class="sub">${esc(i.serial)}</span>`:""}</td><td class="n">${i.left} шт.</td><td class="n"><div class="cl-q" style="justify-content:flex-end"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|-1" aria-label="Меньше">−</button><input type="number" min="0" max="${i.left}" value="${i.left}" id="rq${n}" step="1" inputmode="numeric" aria-label="Количество к возврату" style="width:54px;text-align:center"><button type="button" class="btn sm" data-act="retStep" data-id="${n}|1" aria-label="Больше">+</button></div></td><td class="n"><b id="rs${n}">—</b></td></tr>`).join("")}
@@ -1656,16 +1665,27 @@ ACT.returnDlg=id=>{
     <div class="form">
       ${App.fld("rReason","Причина",App.sel("rReason",App.RETURN_REASONS))}
       ${App.fld("rWh","Куда вернуть товар",App.sel("rWh",[...App.whs().filter(w=>!App.isServiceWarehouse(w.id)).map(w=>[w.id,w.name]),["__defect","Не на склад: списать как брак"]],s.whId))}
+      ${debt?`<div class="full hint">Только весь чек. Списать долг ${money(debt/100)}. К выплате ${money((remaining-debt)/100)}. Дождитесь подтверждения.</div>`:""}
       ${App.fld("rMethod","Как вернуть деньги",App.sel("rMethod",Object.entries(App.PAY),firstPay))}
-      ${App.fld("rAmount","Сумма возврата, ₽",App.inp("rAmount","","money","",App.can("price")?"":"disabled"))}
+      ${App.fld("rAmount",debt?"Выплата покупателю, ₽":"Сумма возврата, ₽",App.inp("rAmount","","money","",App.can("price")?"":"disabled"))}
       ${s.tradeIn?App.fld("rNote","Решение по зачёту",App.inp("rNote","","text","Как учтён зачёт при возврате"),"full"):`<details class="full"><summary>Добавить комментарий</summary>${App.fld("rNote","Комментарий",App.inp("rNote","","text"))}</details>`}
     </div>
 
     <div id="returnProblem" role="alert" class="badc"></div>
     <div class="acts"><button class="btn" data-act="openSale" data-id="${esc(id)}">Назад к чеку</button><button class="btn pri danger-bg" data-act="returnOk" data-id="${esc(id)}">Оформить возврат</button></div>`,{wide:true});
   const field=$("#rAmount"),submit=$('#modal [data-act="returnOk"]');
-  let busy=false;
+  if(debt){
+    field.disabled=true;
+    $("#rMethod").disabled=true;
+    if(debt===remaining)$("#rMethod").closest(".fld").hidden=true;
+  }
+  let busy=false,refusal="";
   function quote(resetAmount){
+    if(refusal){
+      $("#returnProblem").textContent=refusal;
+      submit.disabled=true;
+      return null;
+    }
     let total=0,error="";
     const items=[];
     lines.forEach((line,n)=>{
@@ -1673,12 +1693,13 @@ ACT.returnDlg=id=>{
       const valid=Number.isInteger(qty)&&qty>=0&&qty<=line.left;
       input.setAttribute("aria-invalid",String(!valid));
       if(!valid)error="Укажите целое количество в пределах остатка по чеку";
+      else if(debt&&qty!==line.left)error="Чек с долгом можно вернуть только целиком";
       const cents=valid?line.refund(qty):0;
       $("#rs"+n).textContent=valid?money(cents/100):"—";
       if(valid&&qty>0)items.push({sale_item_id:line.line,qty});
       total+=cents;
     });
-    const limit=Math.min(total,remaining);
+    const limit=Math.max(0,Math.min(total,remaining)-debt);
     if(resetAmount)field.value=error||s.tradeIn?"":String(limit/100);
     const value=field.value.trim()?num(field.value):NaN;
     if(!error&&!items.length)error="Укажите количество к возврату";
@@ -1725,16 +1746,24 @@ ACT.returnDlg=id=>{
     btn.pendingRequest={id:request,key,done:finishReturn};
     try{
       const refund=await App.api.rpc("pos_return_once",{p_request:request,p_shift:shiftId,p_sale:s.id,p_items:items,p_amount:amount,p_method:method,p_reason:App.val("rReason"),p_wh:defect?null:wh,p_defect:defect,p_note:App.val("rNote")||null},
-        ["returns","sales","stock","stock_movements","cash_ops","audit_log","units"]);
+        ["returns","sales","stock","stock_movements","cash_ops","audit_log","units","debts"]);
       if(!App.posDocumentId(refund))throw new Error("Нет подтверждения возврата. Не выдавайте деньги повторно");
     }catch(e){
+      if(e.debtRefundRejected){
+        forgetRequest(key,request);
+        delete btn.pendingRequest;
+        refusal=e.message;
+        btn.textContent="Возврат отклонён";
+        if(btn.isConnected)quote(false);
+        return;
+      }
       busy=false;if(btn.isConnected)quote(false);btn.textContent="Проверить и повторить возврат";return App.toast(e.message);
     }finally{modal.inert=false;modal.removeAttribute("aria-busy")}
     await finishReturn();
     async function finishReturn(){
       forgetRequest(key,request);
       App.closeModal();
-      if(!await reloadAfterCommit(["returns","sales","products","cashops","units"],"Возврат оформлен"))return;
+      if(!await reloadAfterCommit(["returns","sales","products","cashops","units","debts"],"Возврат оформлен"))return;
       App.toast(defect?"Возврат оформлен · списание брака":"Возврат оформлен");
       if(App.ui.view==="pos"&&$("#scrim").hidden&&App.byId("sales",s.id))ACT.openSale(s.id);
     }
