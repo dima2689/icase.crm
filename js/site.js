@@ -113,11 +113,11 @@ VIEWS.orders={
     const cnt=k=>S.siteorders.filter(o=>matchesStatus(o,k)).length;
     return `${modeTabs}
     ${!st.siteOrders?`<div class="banner info site-disabled">Заказы с сайта отключены.${App.can("settings")?' <button class="btn sm" data-act="settingsTab" data-id="site">Настройки сайта</button>':""}</div>`:""}
-    ${statusFilter("soSt",[["open","В работе"],["paid","Оплачены"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
+    ${statusFilter("soSt",[["open","В работе"],["paid","С отметкой оплаты"],["done","Проведённые"],["cancelled","Отменённые"],["all","Все"]],cnt)}
     <div class="row-f"><input id="soQ" type="search" placeholder="Заказ, клиент, товар" value="${esc(u.soQ)}" data-filter="soQ" aria-label="Поиск заказа" style="flex:1 1 260px"></div>
     <section class="card crow-list">${list.map(o=>`<button type="button" class="crow sorow" data-act="openSO" data-id="${esc(o.id)}">
         <span class="cav ${o.status==="new"?"":"mute"}">${o.problems?App.ico("alert"):App.ico("cart")}</span>
-        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${o.paid?' <span class="pill ok">оплачен</span>':""}${o.tradeIn?' <span class="pill info">Trade-In</span>':""}${srcPill(o.source)}</span><small>${App.dtt(o.createdAt)}${o.phone?" · "+esc(fmtPh(o.phone)):""}${o.delivery?" · "+esc(o.delivery):""}</small><small>${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
+        <span class="cnm"><b>${esc(o.num)} · ${esc(o.name||"Без имени")}</b><span class="cpills">${soSt(o)}${paymentPill(o)}${o.tradeIn?' <span class="pill info">Trade-In</span>':""}${srcPill(o.source)}</span>${App.sitePaymentReview(o)?`<small>Сумма оплаты не подтверждена. ${reviewStep()}</small>`:""}<small>${App.dtt(o.createdAt)}${o.phone?" · "+esc(fmtPh(o.phone)):""}${o.delivery?" · "+esc(o.delivery):""}</small><small>${esc((o.items||[]).map(i=>i.name+(i.qty>1?" ×"+i.qty:"")).join(", "))}</small>${o.problems?`<small class="bad">${esc(o.problems)}</small>`:""}</span>
         <span class="csum">${money(o.total)}</span></button>`).join("")||`<div class="empty">${S.siteorders.length||q?"Нет заказов по выбранным условиям.":"Заказов пока нет. Нажмите «+ Оформить заказ» или дождитесь заказа с сайта."}</div>`}</section>`;
   }
 };
@@ -127,7 +127,14 @@ ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
 const paidOnSite=o=>o.source!=="store"&&o.paid;
-const paidNotice="Сайт отметил заказ оплаченным. Не принимайте оплату повторно. Зачёт аванса недоступен. Передайте заказ управляющему для сверки.";
+App.sitePaymentReview=o=>paidOnSite(o)&&["new","confirmed"].includes(o.status);
+const reviewStep=()=>App.can("finance")?"Сверьте заказ и сумму у платёжного провайдера.":"Передайте номер заказа управляющему.";
+const paidNotice=()=>`Сумма оплаты не подтверждена. Не принимайте оплату повторно. ${reviewStep()} Выдача без зачёта аванса заблокирована.`;
+const paymentPill=o=>{
+  if(App.sitePaymentReview(o))return ' <span class="pill warn">Сверить оплату</span>';
+  if(o.status==="cancelled"&&paidOnSite(o))return ' <span class="pill warn">Проверить возврат</span>';
+  return o.paid&&o.source==="store"?' <span class="pill ok">оплачен</span>':"";
+};
 ACT.openSO=id=>{
   if(App.ws!=="crm"&&!App.enterWorkspace("crm","orders"))return;
   const draw=()=>{
@@ -136,8 +143,8 @@ ACT.openSO=id=>{
     const c=o.customerId?App.cust(o.customerId):null,sale=o.saleId?App.byId("sales",o.saleId):null;
     const linkedInq=(S.siteinquiries||[]).find(i=>i.orderId===o.id);
     const ti=o.tradeIn;
-    App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">оплачен на сайте</span>':"")+srcPill(o.source))+`
-      ${open&&paidOnSite(o)?`<p role="alert" class="hint warn">${paidNotice}</p>`:""}
+    App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+paymentPill(o)+srcPill(o.source))+`
+      ${open&&paidOnSite(o)?`<p role="alert" class="hint warn">${paidNotice()}</p>`:""}
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
       <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?`<a class="num" href="tel:+7${App.phoneKey(o.phone)}">${esc(fmtPh(o.phone))}</a>`:""}${o.email?" · "+esc(o.email):""}</small></div>
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}${o.promoCode?" · промокод "+esc(o.promoCode):""}${o.bonusUsed?" · бонусы "+money(o.bonusUsed):""}</small></div>
@@ -324,7 +331,7 @@ async function checkOrderResult(id,btn,error){
   }
   if(current&&paidOnSite(current)&&btn.dataset.act==="soPayOk"){
     if(btn.isConnected)App.closeModal();
-    return App.toast(paidNotice);
+    return App.toast(paidNotice());
   }
   if(!current||error.transport){
     if(btn.isConnected)App.closeModal();
@@ -345,7 +352,7 @@ ACT.soCancel=(id,btn)=>{
 };
 ACT.soPay=id=>{
   const o=App.byId("siteorders",id);if(!o)return;
-  if(paidOnSite(o))return App.toast(paidNotice);
+  if(paidOnSite(o))return App.toast(paidNotice());
   if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   const defM=o.paid?"transfer":/карт/i.test(o.payment||"")?"card":/сбп|qr/i.test(o.payment||"")?"sbp":/перевод|онлайн/i.test(o.payment||"")?"transfer":"cash";
   App.openModal(App.head("Провести заказ "+esc(o.num)+" · "+money(o.total))+`
@@ -369,7 +376,7 @@ ACT.soPay=id=>{
 };
 ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const o=App.byId("siteorders",id);if(!o)return;
-  if(paidOnSite(o)){App.closeModal();return App.toast(paidNotice)}
+  if(paidOnSite(o)){App.closeModal();return App.toast(paidNotice())}
   const {payments:pays,valid,rest,got:sum}=App.splitPayment("sop_",o.total);
   if(!valid)return App.toast("Проверьте суммы до копейки");
   if(rest!==0)return App.toast("Сумма оплаты ("+money(sum)+") должна совпадать с суммой заказа ("+money(o.total)+")");

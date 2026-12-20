@@ -479,11 +479,57 @@ def lost_order_response(browser, width):
         p.close()
 
 
+def payment_review_queue(browser,width,role):
+    errors=[]
+    pilot='' if role=='seller' else '&pilot=1'
+    p=setup(browser,width,role,errors,'/?ws=crm&openShift'+pilot+'#orders')
+    p.wait_for_selector('#soQ')
+    p.evaluate("""async()=>{
+        const o=fixture.site_orders[0];
+        Object.assign(o,{paid:true,source:'woocommerce',num:'С-101',
+            items:[{name:'Товар',qty:1,price:500,from:[{wh:'wh',qty:1}]}],total:500});
+        fixture.site_orders.push({...o,paid:false,id:'second',num:'С-102'},
+            {...o,status:'done',id:'completed',num:'С-103'},
+            {...o,source:'store',id:'manual',num:'С-104',items:[]});
+        fixture.settings[0].site_orders=true;
+        await App.reload(['settings','siteorders']);App.render();
+        window.writes=[];App.api.rpc=async name=>writes.push(name);
+        App.printHtml=html=>window.preview=html;
+    }""")
+    row=p.locator('[data-act=openSO][data-id=web]')
+    assert 'Сверить оплату' in row.inner_text() and not row.locator('.pill.ok').count()
+    for key in ['second','manual']:
+        assert 'Сверить оплату' not in p.inner_text(f'[data-act=openSO][data-id={key}]')
+    row.click()
+    assert p.is_disabled('[data-act=soPay]')
+    assert ('Передайте' if role=='seller' else 'Сверьте') in p.inner_text('#modal')
+    p.click('#modal [data-act=printSO]')
+    assert 'Сверить оплату' in p.evaluate('preview')
+    p.keyboard.press('Escape')
+    p.evaluate("App.ACT.soSt('done')")
+    assert 'Сверить оплату' not in p.inner_text('[data-act=openSO][data-id=completed]')
+    if pilot:
+        p.evaluate("App.changeWorkspace('pos','pos')")
+        q=p.locator('.pos-issue')
+        q.wait_for()
+        assert 'Ждут выдачи' not in q.inner_text()
+        assert 'Сверить оплату' in q.locator('[data-id=web]').inner_text()
+        assert 'Сверить оплату' not in q.locator('[data-id=second]').inner_text()
+        assert not q.locator('[data-id=completed]').count()
+        assert q.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        q.locator('[data-id=web]').click()
+        assert p.is_disabled('[data-act=soPay]')
+    assert p.evaluate('writes')==[] and not errors,errors
+    p.close()
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            for role in ("owner","manager","seller"):
+                payment_review_queue(browser,width,role)
             paid_site_order(browser,width)
             lost_order_response(browser,width)
             manual_preorder(browser,width)
