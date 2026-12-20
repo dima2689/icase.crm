@@ -266,13 +266,13 @@ function stockQuickChips(narrow){
   return `<div class="stock-qchips">
     ${narrow&&App.retailWhs().length>1?App.sel("stockQuickWhMob",[["","Все склады"],...App.retailWhs().map(w=>[w.id,w.name])],stockWh,'data-stock-quick="wh" aria-label="Склад" class="stock-wh-mob"'):""}
     ${App.sel("stockAvailability",AVAIL,f.avail,'data-stock-quick="avail" aria-label="Наличие"')}
-    ${hasAny?'<button type="button" class="chip ghost" data-act="sfQuickReset">Сбросить ×</button>':""}
+    ${hasAny?'<button type="button" class="chip ghost" data-act="sfQuickReset" aria-label="Сбросить фильтры">Сбросить ×</button>':""}
   </div>`;
 }
 ACT.sfQuickReset=()=>{
   const keepView=App.ui.sf.view;
   App.ui.sf=Object.assign(SF0(),{view:keepView});
-  App.ui.stockWh="";App.ui.stockQ="";App.ui.stockLimit=0;
+  App.ui.stockWh="";App.ui.stockLimit=0;
   sfSave();App.render();
 };
 function stockToolbar(narrow){
@@ -333,8 +333,8 @@ ACT.sfFilters=(_,btn)=>{
       ${number("batt","АКБ от, %",f.ub.batt,'max="100"')}${select("repair","Ремонт",[["","Любой"],["Не было","Без ремонта"],["Был","Был ремонт"]],f.ub.repair)}
       <div class="chips full">${check("box","С коробкой",f.ub.box)}${check("never","Neverlock",f.ub.never)}${check("icloud","iCloud отвязан",f.ub.icloud)}</div>
     </div></details>
-    <div class="acts"><button type="button" class="btn" data-act="sfFilterReset">Сбросить</button><button type="submit" class="btn pri">Применить</button></div>
-  </form>`,{opener:btn});
+  </form>
+  <div class="acts"><button type="button" class="btn" data-act="sfFilterReset">Сбросить</button><button type="submit" form="stockFilters" class="btn pri">Применить</button></div>`,{opener:btn});
   $("#stockFilters").addEventListener("keydown",e=>{if((e.target.name==="pmin"||e.target.name==="pmax")&&e.key==="-")e.preventDefault()});
   $("#stockFilters").addEventListener("submit",e=>{
     e.preventDefault();

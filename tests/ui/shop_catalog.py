@@ -68,9 +68,57 @@ def check(browser,width):
     print(width,'purpose OK',flush=True)
 
 
+def check_catalog(browser,width):
+    errors=[]
+    p=setup(browser,width,'owner',errors,'/?ws=crm&singleShop&openShift#stock')
+    p.wait_for_selector('#stockQ')
+    p.evaluate("""()=>{
+      const base=App.byId('products','product');
+      App.S.categories.push({id:'acc',name:'Аксессуары'},
+        {id:'leaf',parentId:'acc',name:'Защитные чехлы и аксессуары для смартфонов с дополнительной защитой углов'});
+      for(let i=0;i<36;i++)App.S.products.push({...base,id:'qa'+i,sku:'SKU-'+i,
+        name:'Кожаный чехол '+String(i).padStart(2,'0')+' для смартфона '+('ДлиннаяМодификация'.repeat(3)),
+        categoryId:i<28?'leaf':'acc',photos:[],stock:{...base.stock}});
+      App.render();
+    }""")
+    p.fill('#stockQ','Кожаный')
+    p.wait_for_function('App.ui.stockFilteredIds.length===36')
+    p.click('#stockFilterButton')
+    p.select_option('#sf_cat','leaf')
+    assert p.evaluate("!App.ui.sf.cat && App.ui.stockFilteredIds.length===36")
+    apply=p.get_by_role('button',name='Применить',exact=True)
+    assert apply.evaluate("""b=>{
+      const r=b.getBoundingClientRect();
+      return r.bottom<=innerHeight && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;
+    }"""),(width,apply.bounding_box())
+    apply.click()
+    p.wait_for_function('App.ui.stockFilteredIds.length===28')
+    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+    row=p.locator('.rowlink[data-act=openProduct][data-id=qa17]').first
+    row.evaluate("el=>el.scrollIntoView({block:'center'})")
+    top=row.bounding_box()['y']
+    row.click()
+    p.wait_for_selector('#modal:visible')
+    p.keyboard.press('Escape')
+    p.wait_for_selector('#scrim',state='hidden')
+    assert abs(row.bounding_box()['y']-top)<2
+    p.click('#stockFilterButton')
+    p.select_option('#sf_cat','acc')
+    p.keyboard.press('Escape')
+    assert p.evaluate("App.ui.sf.cat==='leaf' && App.ui.stockFilteredIds.length===28")
+    p.click('[data-act=sfQuickReset]')
+    assert p.input_value('#stockQ')=='Кожаный'
+    assert p.evaluate("!App.ui.sf.cat && App.ui.stockFilteredIds.length===36")
+    p.close()
+    assert not errors,errors
+    print('PASS catalog filters, search and return',width,flush=True)
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        for w in [360,390,1440]:
+            check_catalog(b,w)
         for w in [390,1440,320]:
             check(b,w)
         for role in ['seller','master']:
