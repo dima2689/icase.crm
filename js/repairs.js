@@ -524,30 +524,31 @@ ACT.repPayOk=(id,btn)=>run(btn,async()=>{
   if(App.repairTotal(r)>0&&amount>App.repDue(r))throw new Error("Предоплата превышает остаток по ремонту");
   await App.api.rpc("repair_pay_once",{p_request:$("#rpAmt").dataset.requestId,p_id:id,p_amount:amount,p_method:App.val("rpM")});await App.reload(RL);App.toast("Оплата принята");ACT.openRepair(id)});
 // An interrupted POST can already have committed. Only read again until the outcome is known.
-const issuing=new Set(),unverified=new Set();
+const issuing=new Set(),unverified=new Set(),issueDrafts=new Map();
 function checkIssueDialog(id){
   const order=App.byId("repairs",id);
   App.toast("Статус выдачи не подтверждён");
-  App.openModal(App.head("Проверка выдачи"+(order?" · "+esc(order.num):""))+`<p role="status">Пока не удалось проверить статус заказа. Не принимайте оплату повторно. Когда связь появится, проверьте выдачу.</p>
+  App.openModal(App.head("Проверка выдачи"+(order?" · "+esc(order.num):""))+`<p role="status">Не удалось сверить заказ и оплаты. Не принимайте оплату повторно. Когда связь появится, проверьте выдачу.</p>
     <div class="acts"><button class="btn pri" data-act="repIssueCheck" data-id="${esc(id)}">Проверить статус</button></div>`);
 }
 async function readIssue(id){
   const operator=App.me.id;
   const [order,payment]=await Promise.allSettled([
     !App.wsSkip?.("repairs")&&App.reload(["repairs"]),
-    App.reload(["cashops"])
+    !App.wsSkip?.("cashops")&&App.reload(["cashops"])
   ]);
   if(!operator||operator!==App.me.id)return;
   const fresh=order.status==="fulfilled"&&order.value;
   const current=fresh&&App.byId("repairs",id);
-  if(!current)return checkIssueDialog(id);
-  unverified.delete(id);
-  // The order and its payments are separate reads. Never replay issue if a secondary read fails.
+  // A ready order alone cannot establish how much the customer still owes.
   const paidFresh=payment.status==="fulfilled"&&payment.value;
+  if(!current||(!paidFresh&&current.status!=="done"))return checkIssueDialog(id);
+  unverified.delete(id);
+  if(current.status==="done"||current.status==="cancel")issueDrafts.delete(id);
   App.refresh(...RL.filter(key=>key!=="repairs"&&key!=="cashops"));
   ACT.openRepair(id);
   if(current.status==="done"){
-    App.toast(paidFresh===false?"Ремонт выдан. Не удалось обновить список оплат.":"Выдан клиенту");
+    App.toast(!paidFresh?"Ремонт выдан. Не удалось обновить список оплат.":"Выдан клиенту");
     ACT.repAct(id);
   }else App.toast("Выдача не подтверждена. Проверьте статус заказа и оплату перед повторной выдачей.");
 }
@@ -589,6 +590,18 @@ ACT.repIssue=id=>{
     el.className=!valid?"bad":rest===0||due<0?"ok":got?"bad":"";
     document.querySelectorAll("#modal .paybtn").forEach(b=>b.classList.toggle("on",num(App.val("ri_"+b.dataset.id))>0))};
   document.querySelectorAll("#modal input").forEach(e=>e.addEventListener("input",upd));
+  const draft=issueDrafts.get(id);
+  issueDrafts.delete(id);
+  if(draft&&draft.operator===App.me.id&&draft.role===App.me.role&&draft.point===r.pointId&&
+     draft.status===r.status&&draft.total===tot&&draft.paid===paid){
+    if($("#riFinal").type!=="hidden")$("#riFinal").value=draft.fin;
+    for(const p of draft.pays){
+      if(p.amount<0)$("#riRefund").value=p.method;
+      else $("#ri_"+p.method).value=p.amount;
+    }
+    $("#riMethods details").open=draft.pays.length>1;
+    $("#riDue").closest(".total").insertAdjacentHTML("beforebegin",'<p role="status">Суммы восстановлены. Сверьте оплату с клиентом перед выдачей.</p>');
+  }
   ACT.riAll=m=>{const due=Math.max(0,App.moneyDiff(App.val("riFinal"),paid));Object.keys(App.PAY).forEach(k=>{document.getElementById("ri_"+k).value=k===m?due:""});upd()};
   upd();
 };
@@ -602,6 +615,7 @@ ACT.repIssueOk=(id,btn)=>run(btn,async()=>{
   if(due>=0&&split.rest!==0)throw new Error("Сумма оплаты не сходится с остатком "+money(due));
   if(due<0&&!App.val("riRefund"))throw new Error("Выберите способ возврата переплаты");
   const pays=due<0?[{method:App.val("riRefund"),amount:due}]:split.payments;
+  const draft={operator:App.me.id,role:App.me.role,point:r.pointId,status:r.status,total:App.repairTotal(r),paid,fin,pays};
   issuing.add(id);
   try{
     if(App.repIssueCheckSave)await App.repIssueCheckSave(id);
@@ -610,6 +624,7 @@ ACT.repIssueOk=(id,btn)=>run(btn,async()=>{
     }catch(e){
       if(e.denied||!(e.transport||/уже закрыт|fetch|network|timeout|gateway|обрыв|нет связи/i.test(e.message)))throw e;
     }
+    issueDrafts.set(id,draft);
     unverified.add(id);
     await readIssue(id);
   }finally{issuing.delete(id)}
