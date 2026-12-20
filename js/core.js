@@ -407,3 +407,21 @@ App.download = function(filename,text){
   a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);App.toast("Файл "+filename+" сохранён");
 };
+
+// Samsung box codes identify models, never a serial prefix or an inferred configuration.
+App.samsungLabel = raw=>{
+  const text=String(raw||"").trim().toUpperCase();
+  const unique=re=>[...new Set(Array.from(text.matchAll(re),m=>m[1]))];
+  const codes=unique(/\b(SM-[A-Z0-9]{4,16})(?:\/DS)?\b/g);
+  const serials=unique(/\b(?:S\/?N|SERIAL(?: NUMBER)?)\s*[:#-]?\s*([A-Z0-9]{8,14})\b/g);
+  const first=unique(/\bIMEI\s*1?\s*[:#-]?\s*(\d{15})\b/g);
+  const second=unique(/\bIMEI\s*2\s*[:#-]?\s*(\d{15})\b/g);
+  const memory=unique(/\b(64|128|256|512|1024)\s*(?:GB|ГБ)(?![A-ZА-Я0-9])/g);
+  const code=codes[0]||"";
+  const names={S948B:"S26 Ultra",S947B:"S26+",S942B:"S26",S938B:"S25 Ultra",S936B:"S25+",S931B:"S25",S928B:"S24 Ultra",S926B:"S24+",S921B:"S24"};
+  const model=names[code.slice(3,8)];
+  return {code,model:model?"Galaxy "+model:"",memory:memory.length===1?memory[0]+" ГБ":"",
+    serial:serials[0]||(/^[A-Z0-9]{8,14}$/.test(text)&&/[A-Z]/.test(text)?text:""),
+    imei:first[0]||(/^\d{15}$/.test(text)?text:""),imei2:second[0]||"",
+    conflict:[codes,serials,first,second,memory].some(a=>a.length>1)};
+};

@@ -31,3 +31,9 @@ Cost readers SHALL be able to isolate sales containing goods with no positive co
 #### Scenario: Partial return
 - **WHEN** a zero-cost product has one of two units returned
 - **THEN** its receipt remains in review until the second unit is returned
+
+### Requirement: Samsung receiving
+The receiver SHALL use a known device or review an editable suggested model without publishing device identifiers.
+#### Scenario: Unknown serial
+- **WHEN** a new Samsung serial has no match
+- **THEN** keep the serial and accept an IMEI, box code or manual model without guessing memory or color

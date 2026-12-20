@@ -9,3 +9,4 @@
 - [x] 3.2 Preserve weighted stock cost and check gross profit across reports
 - [x] 4.1 Run protected full ledger reconciliation with verified backup. No unsupported changes to historical cost.
 - [x] 4.2 Flag open goods at zero cost and add a cost-restricted receipt filter.
+- [x] 5.1 Samsung intake, duplicate guard, mobile and desktop tests

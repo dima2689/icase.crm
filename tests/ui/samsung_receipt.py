@@ -1,0 +1,82 @@
+"""Isolated receiving UI. No external lookup or write."""
+from crm_workflows import os, setup, sync_playwright
+
+
+def run(browser, width):
+    errors=[]
+    p=setup(browser,width,'owner',errors,'/?ws=crm#receive')
+    p.set_default_timeout(4500)
+    p.wait_for_selector('#rcvQ')
+    p.evaluate("""()=>{
+      App.rcvLoad({wh:'wh',lines:[]});App.render();
+      window.created=[];
+      App.api.insertAndCache=async(table,data)=>{
+        if(table!=='products')throw Error(table);
+        created.push(data);
+        const product={...data,id:'sg',trackSerial:data.track_serial,stock:{}};
+        App.S.products=[...App.S.products,product];return product;
+      };
+    }""")
+    p.fill('#rcvQ','RF8X1234567')
+    p.press('#rcvQ','Enter')
+    assert p.input_value('#sgSerial')=='RF8X1234567'
+    assert not p.input_value('#sgModel')
+    assert p.input_value('#niBrand')=='Samsung'
+    p.fill('#sgCode','SM-S948B/DS')
+    p.fill('#sgMemory','256 ГБ')
+    p.fill('#sgColor','Чёрный')
+    assert p.input_value('#niName')=='Samsung Galaxy S26 Ultra 256 ГБ Чёрный'
+    assert p.locator('#modal').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    p.fill('#sgImei','490154203237519')
+    p.click('[data-act=rcvNewItemSave]')
+    assert not p.evaluate('created.length')
+    p.fill('#sgImei','490154203237518')
+    p.fill('#niPrice','100')
+    p.click('[data-act=rcvNewItemSave]')
+    p.wait_for_function('App.rcvState().lines.some(l=>l.productId==="sg"&&l.units.length===1)')
+    u=p.evaluate('App.rcvState().lines.find(l=>l.productId==="sg").units[0]')
+    assert u['serial_no']=='RF8X1234567' and u['imei']=='490154203237518'
+    assert p.evaluate('created[0].model')=='Galaxy S26 Ultra'
+    p.evaluate("App.ACT.rcvSamsung('RF8X1234567')")
+    assert 'уже есть' in p.inner_text('#sgHint')
+    p.evaluate("""()=>{
+      App.closeModal();
+      App.S.units=[{id:'exists',productId:'sg',status:'in_stock',serialNo:'R58X7654321',imei:'356938035643809'}];
+      App.ACT.rcvSamsung('R58X7654321');
+    }""")
+    assert p.input_value('#sgModel')=='Galaxy S26 Ultra'
+    assert not p.is_visible('[data-act=rcvNewItemSave]')
+    p.fill('#sgImei','490154203237518')
+    assert 'уже есть' in p.inner_text('#sgHint')
+    p.evaluate("""()=>{
+      App.closeModal();App.S.units=[];
+      App.deviceLookup=async code=>({ref:{brand:'Samsung',model:'Galaxy S25 Ultra',model_no:'SM-S938B'}});
+      App.ACT.rcvSamsung('356938035643809');
+    }""")
+    p.wait_for_function('document.querySelector("#sgModel").value==="Galaxy S25 Ultra"')
+    p.fill('#niName','Ручное название')
+    p.fill('#sgColor','Синий')
+    assert p.input_value('#niName')=='Ручное название'
+    p.fill('#sgCode','SM-S948B')
+    p.wait_for_function('document.querySelector("#sgCode").validity.customError')
+    p.click('[data-act=rcvNewItemSave]')
+    assert p.evaluate('created.length')==1
+    p.evaluate("""()=>{
+      App.closeModal();
+      App.ACT.rcvSamsung('S/N: R58X4321657 SM-S921B 128 GB');
+    }""")
+    assert p.input_value('#sgModel')=='Galaxy S24'
+    assert p.input_value('#sgMemory')=='128 ГБ'
+    assert p.input_value('#sgSerial')=='R58X4321657'
+    assert not p.is_visible('#sgExisting')
+    assert not errors,errors
+    p.close()
+    print('Samsung OK',width,flush=True)
+
+
+if __name__=='__main__':
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'))
+        for width in [320,390,1366]:
+            run(browser,width)
+        browser.close()

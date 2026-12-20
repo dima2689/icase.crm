@@ -6874,3 +6874,6 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
 #staffAccess .employee-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:0 12px;margin:6px 0 12px}
 #staffAccess .employee-options label{display:flex;align-items:center;gap:10px;min-height:44px;line-height:1.35;cursor:pointer;padding:5px 0;overflow-wrap:anywhere}
 #staffAccess input[type=checkbox]{width:19px;height:19px;flex:none;margin:0}
+
+/* Only the matching receipt action may be shown for a known device. */
+#modal #sgExisting[hidden],#modal [data-act="rcvNewItemSave"][hidden]{display:none!important}

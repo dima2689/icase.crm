@@ -27,7 +27,7 @@ jobs:
       - name: Проверка остановки обновления без резервной копии
         run: bash tests/required-backup.sh
       - name: Загрузка кассы и восстановление подписки
-        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs tests/sale-profit.cjs
+        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs tests/sale-profit.cjs tests/samsung.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh tests/pilot/check.sh tests/pilot/auth.sh
       - uses: denoland/setup-deno@v2
@@ -124,7 +124,7 @@ jobs:
           export PILOT_OUTPUT="$RUNNER_TEMP/pilot"
           export PILOT_PYTHON="$RUNNER_TEMP/cashier-qa/bin/python"
           export APPEARANCE_OUTPUT="$PILOT_OUTPUT/appearance"
-          for test in shift_actions payment_methods receiving stock_supply device_passport warehouse_routes single_shop shop_catalog inventory shipments price_analysis row_actions row_selection save_outcomes payroll_reports appearance store_workflows compact_geometry pilot pilot_map pilot_session; do
+          for test in shift_actions payment_methods receiving samsung_receipt stock_supply device_passport warehouse_routes single_shop shop_catalog inventory shipments price_analysis row_actions row_selection save_outcomes payroll_reports appearance store_workflows compact_geometry pilot pilot_map pilot_session; do
             "$PILOT_PYTHON" "tests/ui/$test.py"
           done
           docker pull postgres:18-alpine
