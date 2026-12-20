@@ -6859,7 +6859,13 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
 .settings-body [data-unsaved]{color:#894700;font-size:13px;margin-right:auto}
 .settings-body .settings-save:has([data-unsaved]:not([hidden])){position:sticky;bottom:0}
 .settings-body .settings-save{z-index:3;background:var(--surface);padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);margin:0;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.shop-settings :is(input,select){scroll-margin-bottom:104px}
+.shop-settings :is(input,select){scroll-margin-bottom:140px}
+.shop-settings .settings-save [data-unsaved]{min-width:0;overflow-wrap:anywhere;max-height:20vh;overflow:auto}
+.shop-settings .settings-save .btn[hidden]{display:none}
+@media(max-width:760px){
+  .shop-settings .settings-save [data-unsaved]{flex-basis:100%}
+  .shop-settings .settings-save .btn{min-width:0;white-space:normal;min-height:44px}
+}
 .settings-body .linkbtn{white-space:normal;text-align:left;min-height:44px}
 @media(min-width:1051px) and (min-height:820px){.settings-nav.card{position:sticky;top:54px}}
 @media(max-width:1050px){

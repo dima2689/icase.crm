@@ -21,7 +21,7 @@ const allowedSections=()=>sections.map(([title,items])=>[title,items.filter(([,,
 
 // Only non-secret business inputs in explicitly marked forms live across section changes.
 const drafts=new Map(),saving=new Set();
-let draftOwner;
+let draftOwner,shopError='';
 function formKey(el){return el.id||el.dataset.sitef||(el.classList.contains("sswh")?"warehouse:"+el.value:"")}
 function rememberSetting(e){
   const el=e.target,scope=el.closest?.("[data-settings-form]")?.dataset.settingsForm;
@@ -35,6 +35,13 @@ function indicateDrafts(){
   for(const form of document.querySelectorAll("[data-settings-form]")){
     const note=form.querySelector("[data-unsaved]");
     if(note)note.hidden=!drafts.has(form.dataset.settingsForm);
+    if(form.dataset.settingsForm==="shop"){
+      note.textContent=saving.has("shop")?"Сохраняем…":shopError||"Не сохранено";
+      const reset=form.querySelector('[data-act="resetShop"]');
+      reset.hidden=note.hidden;
+      reset.disabled=saving.has("shop");
+      form.querySelector('[data-act="saveSettings"]').disabled=saving.has("shop");
+    }
   }
 }
 document.addEventListener("input",rememberSetting);
@@ -64,7 +71,7 @@ const run=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;t
 VIEWS.settings={
   ownSearch:true,
   render(){
-    if(draftOwner!==App.me.id){draftOwner=App.me.id;drafts.clear()}
+    if(draftOwner!==App.me.id){draftOwner=App.me.id;drafts.clear();shopError=''}
     const groups=allowedSections(),items=groups.flatMap(([,rows])=>rows);
     if(!items.length)return '<p class="card empty">Нет доступа к настройкам.</p>';
     const [active,,render]=items.find(([k])=>k===App.ui.setTab)||items[0];
@@ -131,23 +138,54 @@ function shop(){
       ${App.chk("sApR","Продавцы принимают товар на склады своей точки (без закупочных цен — их проверит управляющий)",(s.approvals||{}).sellerReceive!==false)}
       <small class="muted">Создание, удаление, архив и переименование товаров всегда записываются в журнал.</small></div>
     `)}
-    <div class="acts settings-save"><button class="btn pri" data-act="saveSettings">Сохранить настройки</button></div>
+    <div class="acts settings-save">
+      <button type="button" class="btn" data-act="resetShop" aria-label="Сбросить изменения" hidden>Сбросить</button>
+      <button type="button" class="btn pri" data-act="saveSettings">Сохранить</button>
+    </div>
   </div>${App.appearanceControls()}`;
 }
+ACT.resetShop=()=>{
+  if(!$("#sName")||!App.can("settings")||saving.has("shop"))return;
+  drafts.delete("shop");shopError="";
+  App.render();
+  $("#sName")?.focus();
+};
+function shopPatch(){
+  const draft=drafts.get("shop"),s=App.settings(),patch={};
+  const put=(id,key,value)=>{if(draft?.has(id))patch[key]=value};
+  put("sName","shop_name",App.val("sName"));
+  put("sCity","city",App.val("sCity"));
+  for(const [id,key] of Object.entries({sAddr:"address",sPhone:"phone",sInn:"inn",sLegal:"legal_name",
+    sOgrn:"ogrnip",sSite:"site_url",sRev:"review_url"}))put(id,key,App.val(id)||null);
+  put("sWarr","device_warranty_months",num(App.val("sWarr")));
+  put("sRw","repair_warranty_days",num(App.val("sRw")));
+  put("sStore","storage_days",num(App.val("sStore")||30));
+  put("sDead","dead_days",num(App.val("sDead"))||60);
+  put("sShift","require_shift",App.checked("sShift"));
+  // JSON columns are replaced as a whole. Preserve sibling keys from the confirmed row.
+  if(draft?.has("sRcvM"))patch.receive={...s.receive,markup:num(App.val("sRcvM"))};
+  if(draft?.has("sRcvR"))patch.receive={...(patch.receive||s.receive),round:num(App.val("sRcvR"))||10};
+  for(const [id,key] of Object.entries({sApC:"productCreate",sApD:"productDelete",sApR:"sellerReceive"})){
+    if(draft?.has(id))patch.approvals={...(patch.approvals||s.approvals),[key]:App.checked(id)};
+  }
+  return patch;
+}
 ACT.saveSettings=(_,btn)=>run(btn,async()=>{
-  if(!$("#sName")||!App.can("settings"))return;
-  const V=App.val,s=App.settings();
-  await App.saveSettingsGroup("shop",{
-    shop_name:V("sName"),city:V("sCity"),address:V("sAddr")||null,phone:V("sPhone")||null,
-    inn:V("sInn")||null,legal_name:V("sLegal")||null,ogrnip:V("sOgrn")||null,
-    site_url:V("sSite")||null,review_url:V("sRev")||null,
-    device_warranty_months:num(V("sWarr")),repair_warranty_days:num(V("sRw")),
-    storage_days:num(V("sStore")||30),dead_days:num(V("sDead"))||60,
-    receive:{...s.receive,markup:num(V("sRcvM")),round:num(V("sRcvR"))||10},
-    require_shift:App.checked("sShift"),
-    approvals:{...s.approvals,productCreate:App.checked("sApC"),productDelete:App.checked("sApD"),sellerReceive:App.checked("sApR")}
-  });
-  await App.api.audit("Настройки изменены","","");App.toast("Настройки сохранены");
+  if(!$("#sName")||!App.can("settings")||saving.has("shop"))return;
+  const patch=shopPatch(),owner=App.me.id;
+  if(!Object.keys(patch).length)return App.toast("Нет изменений");
+  shopError="";
+  try{
+    const request=App.saveSettingsGroup("shop",patch);
+    indicateDrafts();
+    await request;
+  }catch(e){
+    if(App.me.id===owner)shopError="Не сохранено. "+e.message;
+    return;
+  }finally{indicateDrafts()}
+  if(App.me.id!==owner)return;
+  await App.api.audit("Настройки изменены","","");
+  if(!drafts.has("shop"))App.toast("Настройки сохранены");
 });
 
 /* ---------- точки и склады ---------- */
