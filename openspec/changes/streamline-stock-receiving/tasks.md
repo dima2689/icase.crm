@@ -7,3 +7,4 @@
 - [x] 2.3 Validate batches before adding, add CI coverage for live paths
 - [x] 3.1 Verify receipt, sale, repurchase, partial and final refund, resale and defect cost
 - [x] 3.2 Preserve weighted stock cost and check gross profit across reports
+- [ ] 4.1 Reconcile full ledger at one snapshot, back up before correction, verify again. Never infer historical cost from current price.
