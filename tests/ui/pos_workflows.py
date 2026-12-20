@@ -165,6 +165,10 @@ def exercise(page, width, role):
         window.writes=[];
         App.localPos.available=()=>false;
         App.api.rpc=async (name,args)=>{
+            if(name==='pos_resolve_sale'){
+                writes.push({name,args});
+                return 'closed';
+            }
             if(name==='pos_register_result'){
                 if(args.p_request!==writes[0].args.p_request)throw Error('Другая операция');
                 return window.committed||null;
@@ -211,8 +215,15 @@ def exercise(page, width, role):
     submit.click()
     submit.click()
     calls=page.evaluate('writes')
-    assert len(calls)==2 and calls[0]==calls[1]
-    assert calls[0]['args']['p_request'] and calls[0]['args']['p_shift']=='shift'
+    assert len(calls)==1 and calls[0]['name']=='create_pos_sale_once'
+    original=calls[0]['args']
+    assert original['p_request'] and original['p_shift']=='shift'
+    assert not submit.count() and not page.locator('.till').count()
+    page.click('[data-act=posResolveSale]')
+    page.wait_for_selector('.till')
+    assert page.evaluate('writes')==calls+[{'name':'pos_resolve_sale','args':{
+        'p_request':original['p_request'],'p_point':original['p_point']}}]
+    assert not page.evaluate('App.pos.cart.length')
     page.evaluate("""() => {
         writes=[];
         App.posCart.posAdd('product');
@@ -220,6 +231,7 @@ def exercise(page, width, role):
     }""")
     page.locator('#payGot').fill('500')
     submit.click()
+    assert page.evaluate('writes[0].args.p_request')!=original['p_request']
     page.evaluate("window.committed='a1234567-abcd-4123-a234-123456789abc';App.S.products[0].stock.wh=0")
     submit.click()
     assert page.evaluate('writes.length===1 && !App.pos.cart.length')
