@@ -394,7 +394,30 @@ ACT.openRepair=id=>{
     if(document.getElementById("rpQ"))App.productPicker("rpQ","rpBox",{partsOnly:true,filterProduct:p=>App.serviceStock.matches(p,category?.value),wh:()=>App.serviceWhOf(r),inStock:false,showCost:false,onPick:p=>partAdd(r,p)});
     if(App.fillPhotos)App.fillPhotos();
   };
-  App.openModal("",{wide:true,drawer:true,refresh:draw});draw();
+  // Rebuilding the drawer detaches the keyboard target and selects the entire amount.
+  // Never defer a loss of access or a closed order.
+  const refresh=()=>{
+    const field=document.activeElement,r=App.byId("repairs",id);
+    if(field?.matches("#modal #rsName,#modal #rsPrice")&&App.ws==="service"&&App.canViewRepair(r)&&App.ACTIVE.includes(r.status)){
+      field.addEventListener("blur",resume,{once:true});
+      return;
+    }
+    draw();
+  };
+  function resume(){
+    if(App.modalRefresh!==refresh)return;
+    // A press blurs the input before the click. Keep its target mounted through release.
+    if($("#modal :active")){
+      const release=()=>{
+        document.removeEventListener("pointerup",release,true);
+        document.removeEventListener("pointercancel",release,true);
+        if(App.modalRefresh===refresh)App.schedule(["repairs"]);
+      };
+      document.addEventListener("pointerup",release,true);
+      document.addEventListener("pointercancel",release,true);
+    }else App.schedule(["repairs"]);
+  }
+  App.openModal("",{wide:true,drawer:true,refresh});draw();
 };
 
 /* поля карточки сохраняются сразу */
@@ -458,13 +481,42 @@ ACT.repResume=(id,btn)=>run(btn,async()=>{await setSt(id,{status:"work"},"Рем
 ACT.repNote=(id,btn)=>run(btn,async()=>{const v=App.val("reNote").trim();if(!v)throw new Error("Напишите заметку");await setSt(id,{note:v},"Заметка добавлена");if($('#reNote')?.value.trim()===v&&$('#modal [data-act=repNote]')?.dataset.id===id)$('#reNote').value=''});
 ACT.repStatus=(arg,btn)=>run(btn,async()=>{const [id,s]=ref(arg);await setSt(id,{status:s})});
 ACT.repSave=(id,btn)=>run(btn,async()=>{App.toast("Изменения сохраняются сразу")});
+const pendingWork=new Map();
 ACT.repSvcAdd=(id,btn)=>run(btn,async()=>{const sid=App.val("rsSvc"),s=sid?App.byId("services",sid):null,name=(App.val("rsName")||"").trim()||(s&&s.name),price=App.val("rsPrice")!==""?num(App.val("rsPrice")):s?num(s.price):0;
   if(!name)throw new Error("Выберите работу из прайса или впишите свою");
   if(!App.isAmount(price)||$("#rsPrice").validity.badInput)throw new Error("Проверьте стоимость работы до копейки");
   const fields=["rsSvc","rsName","rsPrice"].map(k=>document.getElementById(k)),values=fields.map(e=>e.value);
-  await App.api.insert("repair_services",{repair_id:id,service_id:s?s.id:null,name,price:App.kopeks(price)/100,qty:1});
-  if(fields.every((e,i)=>e.value===values[i]))fields.forEach(e=>e.value="");
-  await App.reload(["repairs"]);App.toast("Работа добавлена: "+name)});
+  const row={repair_id:id,service_id:s?s.id:null,name,price:App.kopeks(price)/100,qty:1};
+  const key=JSON.stringify([App.me.id,row]),refresh=App.modalRefresh;
+  let op=pendingWork.get(key);
+  if(op?.busy)return;
+  if(!op){op={id:App.uuid()};pendingWork.set(key,op)}
+  op.busy=true;
+  try{
+    let confirmed=false;
+    try{
+      await App.api.insert("repair_services",{...row,request_id:op.id});
+      confirmed=true;
+    }catch(e){
+      // A lost response and a rejected replay both require checking the saved row.
+      if(e.denied){pendingWork.delete(key);throw e}
+      if(await App.reload(["repairs"])===false)
+        throw new Error("Не удалось проверить добавление. Повторите с теми же названием и ценой.");
+      const saved=App.byId("repairs",id)?.services?.find(x=>x.requestId===op.id);
+      if(!saved||saved.name!==name||(saved.serviceId||null)!==row.service_id||saved.qty!==1||saved.price!==row.price)throw e;
+    }
+    pendingWork.delete(key);
+    if(refresh===App.modalRefresh){
+      const current=fields.map(el=>document.getElementById(el.id));
+      if(current.every((e,i)=>e?.value===values[i])){
+        current.forEach(e=>e.value="");
+        if(current.includes(document.activeElement))document.activeElement.blur();
+      }
+    }
+    if(confirmed&&await App.reload(["repairs"])===false)return App.toast("Работа добавлена. Обновите заказ");
+    App.toast("Работа добавлена: "+name);
+  }finally{op.busy=false}
+});
 ACT.repSvcDel=(arg,btn)=>run(btn,async()=>{const [id,sid]=ref(arg);await App.api.remove("repair_services",sid);await App.reload(["repairs"])});
 // Keep the key for a retry if the response was lost. A confirmed next scan is a new unit.
 const pendingParts=new Map();

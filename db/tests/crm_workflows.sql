@@ -133,6 +133,15 @@ begin
   assert (select qty=10 from stock where product_id=prod and warehouse_id=wh);
   rp:=repair_create(base||'{"estimate":100.35,"device":"Телефон","problem":"Экран","prepay":0.10,"prepay_method":"card"}');
   assert (select sum(amount)=0.10 from cash_ops where ref=(select num from repairs where id=rp));
+  declare work_key uuid:=gen_random_uuid();
+  begin
+    insert into repair_services(repair_id,request_id,name,price) values(rp,work_key,'Диагностика',100.35);
+    begin
+      insert into repair_services(repair_id,request_id,name,price) values(rp,work_key,'Диагностика',100.35);
+      raise exception 'duplicate work accepted';
+    exception when unique_violation then null; end;
+    assert (select count(*)=1 and sum(price*qty)=100.35 from repair_services where repair_id=rp);
+  end;
   foreach bad in array array[100.24,100.26,100.249] loop
     begin
       perform repair_issue(rp,100.35,jsonb_build_array(jsonb_build_object('amount',bad,'method','card')));
