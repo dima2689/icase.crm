@@ -101,7 +101,7 @@ export async function updatePayload(it: FeedItem, f: Fields = DEFAULT_FIELDS, ct
   }
   if (U.name) p.name = it.name;
   if (U.categories && ctx) p.categories = await ctx.categories(it.categories || []);
-  if (U.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
+  if (U.attributes) p.attributes = wooAttributes(it, f, ctx);
   if (U.description) p.description = descriptionOf(it);
   if (U.photos) p.images = imagesOf(it);
   return p;
@@ -117,19 +117,30 @@ export async function createPayload(it: FeedItem, newStatus: string, f: Fields =
     status: it.kind === "unit" ? "publish" : newStatus,
   };
   if (C.categories && ctx) p.categories = await ctx.categories(it.categories || []);
-  if (C.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
+  if (C.attributes) p.attributes = wooAttributes(it, f, ctx);
   if (C.description) p.description = descriptionOf(it);
   if (C.photos) p.images = imagesOf(it);
   return p;
 }
 
-export type Ctx = { categories: (path: string[]) => Promise<{ id: number }[]>; globals?: Map<string, number> };
+export type Ctx = { categories: (path: string[]) => Promise<{ id: number }[]>; globals?: Map<string, number> | null };
+function wooAttributes(it: FeedItem, f: Fields, ctx?: Ctx) {
+  const values = attributes(it, f, ctx?.globals ?? undefined);
+  // Local text cannot replace a global Woo filter. Keep price-only jobs independent.
+  if (values.length && ctx?.globals === null) throw new Error("Не удалось загрузить атрибуты WooCommerce для фильтров каталога");
+  return values;
+}
+
 export async function makeCtx(woo: Woo, f: Fields): Promise<Ctx> {
   const cache = new Map<string, number>();
-  let globals: Map<string, number> | undefined;
-  if (f.global_attrs) {
-    try { const list: any[] = await woo("GET", "products/attributes?per_page=100"); globals = new Map((list || []).map((x) => [String(x.name).toLowerCase(), x.id])); }
-    catch { globals = undefined; }
+  let globals: Ctx["globals"];
+  if (f.global_attrs && (f.create.attributes || f.update.attributes)) {
+    try {
+      const list = await woo("GET", "products/attributes?per_page=100");
+      if (!Array.isArray(list) || list.some((x) => !x?.name || !Number.isSafeInteger(x.id) || x.id <= 0))
+        throw new Error("Некорректный справочник атрибутов WooCommerce");
+      globals = new Map(list.map((x) => [String(x.name).toLowerCase(), x.id]));
+    } catch { globals = null; }
   }
   return { categories: (path) => categoryIds(woo, path, cache), globals };
 }
