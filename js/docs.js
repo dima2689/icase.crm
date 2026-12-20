@@ -1540,7 +1540,7 @@ ACT.printDebt=id=>{const d=S.debts.find(x=>x.id===id);if(!d)return;const ops=S.f
 /* ---------- заказ с сайта ---------- */
 ACT.printSO=id=>{const o=S.siteorders.find(x=>x.id===id);if(!o)return;
   print("Заказ "+o.num,head("Заказ с сайта",o.num,D(o.createdAt))
-    +meta([["Покупатель",o.name],["Телефон",o.phone],["Email",o.email],["Доставка",o.delivery],["Адрес",o.address],["Оплата",(o.payment||"")+(o.paid?" · оплачен":" · не оплачен")],["Комментарий",o.note]])
+    +meta([["Покупатель",o.name],["Телефон",o.phone],["Email",o.email],["Доставка",o.delivery],["Адрес",o.address],["Оплата",[o.payment,App.sitePaymentReview(o)?"Сверить оплату. Не выдавать и не принимать деньги повторно":o.status==="cancelled"&&o.paid?"Проверить возврат":o.paid?"Оплачен":"Не оплачен"].filter(Boolean).join(" · ")],["Комментарий",o.note]])
     +table([["№"],["Товар"],["Артикул"],["Откуда взять"],["Кол-во","n"],["Цена","n"],["Сумма","n"]],(o.items||[]).map((i,k)=>[k+1,i.name,i.sku,(i.from||[]).map(f=>f.unit?(()=>{const u=App.byId("units",f.unit);return u?App.documentCodes(u):""})():App.whName(f.wh)+(f.qty>1?" ×"+f.qty:"")).filter(Boolean).join(", ")||App.documentCodes(i)||"—",qn(i.qty),rub2(i.price),rub2(num(i.qty)*num(i.price))]),["","Итого","","","","",rub2(o.total)])
     +words(o.total)+signs(["Собрал: подпись / ФИО","Заказ получил, претензий нет: подпись покупателя"]))};
 
