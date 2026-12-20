@@ -496,6 +496,9 @@ export async function sendOne(rpc: Rpc, makeWoo: (cfg: any) => Woo, product: str
   const target = makeWoo({...cfg, fields:one.fields, new_status:one.new_status});
   const job = {id:one.job,action:"sync_product",payload:{product_id:product}};
   let reason = "";
+  // A prior create may have returned attachment IDs before the gallery
+  // became readable. Only that recorded product may resume this delivery.
+  let verifiedId = one.item.woo_id;
   const scoped: Rpc = async (fn, args) => {
     if (fn === "site_feed") return [one.item];
     if (fn === "site_jobs_finish") {
@@ -503,17 +506,22 @@ export async function sendOne(rpc: Rpc, makeWoo: (cfg: any) => Woo, product: str
       if (failure) reason = failure.error;
       return rpc("site_jobs_ack", {...args,p_delivery:one.delivery});
     }
-    if (fn === "site_set_woo" || fn === "site_photo_state") return rpc(fn,args);
+    if (fn === "site_photo_state") {
+      const state = await rpc(fn,args);
+      if (!verifiedId && state?.woo && state.media?.length) verifiedId = state.woo;
+      return state;
+    }
+    if (fn === "site_set_woo") return rpc(fn,args);
     throw Error("Операция вне выбранной карточки");
   };
   const start = performance.now();
   const woo: Woo = async (method,path,body) => {
     if (performance.now()-start >= 240000) throw Error("Истекло время проверки Woo");
-    if (method !== "GET" && path !== "products" && path !== "products/batch" && path !== "products/"+one.item.woo_id)
+    if (method !== "GET" && path !== "products" && path !== "products/batch" && path !== "products/"+verifiedId)
       throw Error("Сначала сверьте категорию WooCommerce");
     const r = await target(method,path,body);
     if (performance.now()-start >= 240000) throw Error("Сверьте результат в Woo перед повтором");
-    if (path.startsWith("products?sku=") && (one.item.woo_id || r?.length))
+    if (path.startsWith("products?sku=") && (one.item.woo_id || (r?.length && r[0].id !== verifiedId)))
       throw Error("Проверьте привязку SKU в WooCommerce");
     return r;
   };

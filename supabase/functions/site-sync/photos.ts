@@ -43,6 +43,7 @@ export async function deliverPhotos(
     return p.images;
   };
   if (!it.sku?.trim()) throw Error(mismatch);
+  const state = await rpc("site_photo_state", { p_key: key });
   let id = it.woo_id;
   if (id == null) {
     const rows = await woo("GET", "products?sku=" + encodeURIComponent(it.sku) + "&status=any");
@@ -52,7 +53,6 @@ export async function deliverPhotos(
   if (id == null && (!it.visible || (it.kind === "unit" && it.qty <= 0))) return null;
   const existing = id != null;
   const body = await payload(existing);
-  const state = await rpc("site_photo_state", { p_key: key });
   const requested = existing ? update : create;
   const verify = requested || state.pending || state.media;
   const gallery = existing && verify ? await read(id!) : [];

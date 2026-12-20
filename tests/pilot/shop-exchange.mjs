@@ -216,3 +216,53 @@ assert.equal(sent,1);assert.equal(await other(),others);
 assert.equal(await sql("select string_agg(coalesce(woo_id::text,'-'),',' order by sku) from products where sku like 'QA-PILOT-%'"),"-,902,-");
 assert.equal(await sql(`select status from integration_jobs where payload->>'product_id'='${targetId}' order by id desc limit 1`),"done");
 console.log("PASS one SKU",plan.sku,plan.warehouse,"qty",plan.qty,"dry run, stale price, concurrent submit, replay, other jobs unchanged");
+
+// Isolated photo retry
+{
+  const pilotPhotoId=await sql("select id from products where sku='QA-PILOT-1'");
+  const config=(fn,a)=>fn==='site_photo_state'?rpc(fn,a):oneRpc(fn,a);
+  const show=async()=>(await preview(config,pilotPhotoId)).one;
+  const other=()=>sql("select jsonb_agg(to_jsonb(j) order by j.id) from integration_jobs j where payload->>'product_id' is distinct from '"+pilotPhotoId+"'");
+  const orig=await other();
+  const first=await show();
+
+  await sql("update warehouses set name='Союз QA' where id=(select site_warehouses[1] from settings where id=1)");
+  assert.equal((await sendOne(config,()=>{throw Error('unexpected')},pilotPhotoId,first.stamp)).ok,false);
+  console.log("warehouse renamed: stale preview refused");
+  await sql("update products set photos=array['https://media.invalid/pilot.webp'],brand='Test' where id='"+pilotPhotoId+"'");
+  const view=await show();
+  assert.equal(view.warehouse,"Союз QA");
+  let posted=0,media=0,card=null;
+  const woo=()=>async(method,path,b)=>{
+   if(path.startsWith("products/categories?"))return [{name:"QA Cases",id:22,parent:0}];
+   if(path.startsWith("products/attributes?"))return [{name:"Бренд",id:7}];
+   if(path.startsWith("products?sku="))return card?[card]:[];
+   if(path==="products"&&method==="POST"){
+    posted++;media+=b.images.length;
+    card={...b,id:1301,images:[]};
+    return {...card,images:[{id:91,src:"https://cdn.invalid/converted.webp"}]};
+   }
+   if(path==="products/1301"&&method==="GET")return card;
+   if(path==="products/1301"&&method==="PUT"){
+    assert.ok(!b.images);return Object.assign(card,b);
+   }
+   throw Error(method+" "+path);
+  };
+  const firstSend=await sendOne(config,woo,pilotPhotoId,view.stamp);
+  assert.equal(firstSend.ok,false);
+  assert.match(firstSend.message,/Фото/);
+  console.log("empty gallery kept for review",firstSend.message);
+  assert.equal((await sendOne(config,woo,pilotPhotoId,view.stamp)).ok,false);
+  card.images=[{id:92,src:"https://cdn.invalid/converted.webp"}];
+  assert.equal((await sendOne(config,woo,pilotPhotoId,(await show()).stamp)).ok,false);
+  assert.equal(posted,1);
+  const second=await show();
+  assert.notEqual(second.stamp,view.stamp);
+  card.images=[{id:91,src:"https://cdn.invalid/converted.webp"}];
+  const result=await sendOne(config,woo,pilotPhotoId,second.stamp);
+  assert.equal(card.sku,"QA-PILOT-1");
+  assert.equal(result.ok,true);
+  assert.equal(posted,1);assert.equal(media,1);
+  assert.equal(await other(),orig);
+  console.log("PASS single SKU late gallery, wrong attachment refused, one product and one uploaded image");
+}
