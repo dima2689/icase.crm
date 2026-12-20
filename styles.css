@@ -3968,6 +3968,11 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 #main #view:has(.till){padding:0;max-width:none;width:100%;margin:0;display:flex;flex-direction:column;flex:1;min-height:0;gap:0}
 @media (min-width:761px){
   html:not([data-rail="pinned"])[data-ws] .app:has(.till) #rail.rail{transition:none}
+  /* Keep the retry target stationary while the pointer leaves the rail. */
+  html:not([data-rail="pinned"]) #main:has([data-act="retryCheckout"]){
+    margin-inline-start:236px;
+  }
+  body:has([data-act="retryCheckout"]) #railDim.on{display:none}
   /* Keep the checkout beside the transient rail just as when it is pinned. */
   html:not([data-rail="pinned"]) .app:has(#rail:is(:has(:focus-visible),:has(select:focus),.open,.rail-peek)) #main:not(.t-expanded):has(.till){
     margin-inline-start:236px;
@@ -4919,7 +4924,7 @@ table :is(td,th).n{text-align:right;font-variant-numeric:tabular-nums}
 #rail #syncWarning .btn{padding-inline:6px;font-size:11px;min-width:0}
 @media(min-width:761px){
   .rail-dim.on{display:block;position:fixed;inset:0;z-index:43;background:rgba(15,23,42,.36);backdrop-filter:blur(2px)}
-  html:not([data-rail=pinned]) .app:not(:has(.till)):has(#rail.rail-peek:not(.open)) #main:before{
+  html:not([data-rail=pinned]) .app:not(:has(.till,[data-act="retryCheckout"])):has(#rail.rail-peek:not(.open)) #main:before{
     content:"";position:fixed;inset:0;z-index:42;background:rgba(15,23,42,.36);pointer-events:none
   }
 }
