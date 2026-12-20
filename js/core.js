@@ -427,7 +427,7 @@ App.samsungLabel = raw=>{
 };
 
 // Parse only labelled identifiers. A barcode, EID or arbitrary digit run is not an IMEI.
-App.samsungPhotoLabel=raw=>{
+function readBoxIdentifiers(raw){
   const text=String(raw||"").normalize("NFKC").replace(/[–—‐‑]/g,"-")
     .replace(/[ \t]+/g," ").replace(/\bSM\s*-\s*/gi,"SM-")
     .replace(/\b(?:[I1l]ME[I1l]|IМЕI)\s*[\[(]?([12])?[\])]?\s*[:#-]?\s*((?:\d[ -]?){14}\d)(?!\d)/gi,
@@ -437,6 +437,16 @@ App.samsungPhotoLabel=raw=>{
   if(!/\b(?:S\/?N|SERIAL)\b/i.test(text))x.serial="";
   if(!/\bIMEI/i.test(text))x.imei="";
   const unique=re=>[...new Set(Array.from(text.matchAll(re),m=>m[1].trim().toLowerCase()))];
+  const tb=unique(/\b([12])\s*(?:TB|ТБ)(?![a-zа-я0-9])/gi);
+  if(tb.length===1&&!x.memory)x.memory=tb[0]+" ТБ";
+  else if(tb.length)x.conflict=true;
+  if(x.imei&&x.imei===x.imei2)x.conflict=true;
+  return {x,text,unique};
+}
+
+App.samsungPhotoLabel=raw=>{
+  const {x,text,unique}=readBoxIdentifiers(raw);
+  if(/\bi\s*phone\b/i.test(text))x.conflict=true;
   const models=unique(/\bGalaxy\s+((?:[SAMF]\d{2}(?:\s*(?:Ultra|Plus|FE)|\+)?|Z\s*(?:Fold|Flip)\s*\d+)(?:\s+5G)?)(?![a-z0-9])/gi);
   const pretty=s=>s.replace(/(^|[ -])([a-zа-яё])/g,(_,a,b)=>a+b.toUpperCase());
   const model=models.length?"Galaxy "+pretty(models[0]).replace(/5g$/,"5G").replace(/ Fe\b/," FE").replace(/ Plus/,"+"):"";
@@ -446,9 +456,24 @@ App.samsungPhotoLabel=raw=>{
   const colors=unique(/(?:\bcolou?r|цвет)\s*[:#-]?\s*([a-zа-яё-]+(?: [a-zа-яё-]+){0,2})(?=\s*(?:$|[,;/]|\d))/gim);
   if(!colors.length)colors.push(...unique(/\b((?:(?:titanium|phantom|awesome|light|dark|navy|cobalt|sky|silver|pink|jet|blue|ice) )?(?:black|white|blue|navy|gray|grey|silver|violet|purple|red|green|mint|yellow|orange|pink|gold|graphite|cream|beige|lavender|peach|coral|rose|teal|burgundy|jetblack|icyblue|silverblue|whitesilver))\b/gi));
   x.color=colors.length===1?pretty(colors[0]):"";
-  const tb=unique(/\b([12])\s*(?:TB|ТБ)(?![a-zа-я0-9])/gi);
-  if(tb.length===1&&!x.memory)x.memory=tb[0]+" ТБ";
-  else if(tb.length)x.conflict=true;
-  if(x.imei&&x.imei===x.imei2)x.conflict=true;
+  return x;
+};
+
+App.iphonePhotoLabel=raw=>{
+  const text=String(raw||"").normalize("NFKC").replace(/[ \t]+/g," ")
+    .replace(/\bIMEI\s*\/\s*MEID/gi,"IMEI")
+    .replace(/\bSerial\s*(?:No\.?|Number)\s*[:#-]?/gi,"S/N: ")
+    .replace(/\(S\)\s*(?=[A-Z0-9]{10,12}\b)/gi,"S/N: ");
+  const {x}=readBoxIdentifiers(text);
+  if(x.code||x.model||/\b(?:Samsung|Galaxy)\b/i.test(text))x.conflict=true;
+  const values=re=>[...new Set(Array.from(text.matchAll(re),m=>m[1].trim().toLowerCase()))];
+  const models=values(/\bi\s*phone\s*((?:\d{1,2}e?|xs?|xr|se)(?:\s+(?:pro(?:\s+max)?|plus|mini|max|air))?|air)\b/gi);
+  const colors=values(/\b((?:natural|blue|white|black|desert) titanium|(?:sierra|pacific|alpine|deep|cosmic|sky|mist|light|midnight|space|rose|jet|product|starlight) (?:blue|green|purple|orange|gray|grey|black|gold|red)|black|white|red|pink|blue|green|purple|yellow|orange|gold|silver|teal|ultramarine|midnight|starlight|lavender|sage|coral|graphite|indigo|mist blue|soft pink|soft yellow|cloud white)\b/gi);
+  const parts=values(/\b([MNFPA][A-Z0-9]{4,10}\/A)\b/gi);
+  if([models,colors,parts].some(a=>a.length>1))x.conflict=true;
+  const title=s=>s.replace(/\b[a-z]/g,c=>c.toUpperCase());
+  x.model=models.length?"iPhone "+title(models[0]).replace(/^X[rs]$|^Se$|^Xs /,s=>s.toUpperCase()).replace(/ Mini$/," mini"):"";
+  x.color=colors.length?title(colors[0]):"";
+  x.code=(parts[0]||"").toUpperCase();
   return x;
 };

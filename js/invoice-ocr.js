@@ -1032,7 +1032,7 @@ async function recognizePdfFile(file,onProgress,isCancelled){
   return {parsed:App.parseInvoiceText(allLines.join("\n")),previewUrl};
 }
 
-App.readSamsungPhoto=async(file,progress,active)=>{
+App.readDevicePhoto=async(file,progress,active,apple)=>{
   if(!file.size||file.size>25*1024*1024)throw Error("Выберите фото размером до 25 МБ.");
   const img=await loadImageElement(file,file.name).catch(()=>{throw Error("Фото не открылось. Попробуйте JPG или PNG.")});
   if(!active())return;
@@ -1048,7 +1048,7 @@ App.readSamsungPhoto=async(file,progress,active)=>{
     const worker=await getOcrWorker(notify);
     if(!active())return;
     const {data}=await worker.recognize(canvas,{rotateAuto:true},{text:true});
-    if(active())return App.samsungPhotoLabel(data.text);
+    if(active())return (apple?App.iphonePhotoLabel:App.samsungPhotoLabel)(data.text);
   }finally{
     canvas.width=canvas.height=1;
     if(ocrProgressCb===notify)ocrProgressCb=null;

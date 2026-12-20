@@ -11,3 +11,4 @@
 - [x] 4.2 Flag open goods at zero cost and add a cost-restricted receipt filter.
 - [x] 5.1 Samsung intake, duplicate guard, mobile and desktop tests
 - [x] 6.1 Parse Samsung photos and verify real OCR in mobile and desktop fixtures before backup-gated release
+- [x] 7.1 Parse iPhone photos and test both brands with real OCR on mobile and desktop.

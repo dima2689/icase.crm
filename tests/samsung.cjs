@@ -39,3 +39,17 @@ test('photo rejects conflicting models and duplicate IMEIs, no guessed color',()
  assert.equal(parse('Galaxy A56 5G\n1 TB\nЦвет: Синий').color,'Синий');
  assert.equal(parse('Galaxy A56 5G\n1 TB').memory,'1 ТБ');
 });
+test('iPhone packaging separates EID and barcodes from device identifiers',()=>{
+ const parse=ctx.window.App.iphonePhotoLabel;
+ const x=parse('MYTEST/A iPhone 16 Pro Max, Natural Titanium, 256GB\n(S) Serial No. F2X9876543\nEID 12345678901234567890123456789012\nIMEI/MEID 490154203237518\nIMEI2 356938035643809');
+ assert.deepEqual([x.model,x.memory,x.color,x.serial,x.imei,x.imei2],['iPhone 16 Pro Max','256 ГБ','Natural Titanium','F2X9876543','490154203237518','356938035643809']);
+ assert.ok(parse('iPhone 15 Pro\niPhone 16').conflict);
+ assert.equal(parse('iPhone 15 Plus 128 GB\nEID 490154203237518').imei,'');
+ assert.equal(parse('iPhone 17 Pro 1TB').memory,'1 ТБ');
+ assert.equal(parse('iPhone 16e 128GB').model,'iPhone 16e');
+ assert.equal(parse('iPhone 16 Pro Max').color,'');
+});
+test('wrong brand label cannot supply identifiers in another form',()=>{
+ assert.ok(ctx.window.App.samsungPhotoLabel('iPhone 16 Pro 256GB IMEI: 490154203237518').conflict);
+ assert.ok(ctx.window.App.iphonePhotoLabel('Samsung Galaxy S25 256GB IMEI: 490154203237518').conflict);
+});

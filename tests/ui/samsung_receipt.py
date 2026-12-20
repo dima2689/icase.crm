@@ -11,8 +11,47 @@ def run(browser, width):
     p=setup(browser,width,'owner',errors,'/?ws=crm#receive')
     p.set_default_timeout(4500)
     p.wait_for_selector('#rcvQ')
-    p.evaluate("App.ACT.rcvSamsung()")
+    p.click('.rcv-add-menu summary')
+    p.click('[data-act=rcvIphone]')
     assert p.get_attribute('#sgCamera','capture')=='environment'
+    image=p.evaluate("""()=>{
+      const c=document.createElement('canvas'),ctx=c.getContext('2d');
+      c.width=960;c.height=550;ctx.fillStyle='white';ctx.fillRect(0,0,960,550);
+      ctx.fillStyle='black';ctx.font='44px Arial';
+      ['iPhone 16 Pro Max','MY123LL/A','256 GB','Natural Titanium',
+       'IMEI/MEID: 490154203237518','IMEI2: 356938035643809','(S) Serial No. RF8X1234567']
+        .forEach((line,i)=>ctx.fillText(line,40,65+i*70));
+      return c.toDataURL().split(',')[1];
+    }""")
+    p.locator('#sgFile').set_input_files({'name':'box.png','mimeType':'image/png','buffer':b64decode(image)})
+    p.wait_for_function('document.querySelector("#sgPhotoStatus").textContent.match(/Сверьте|Не удалось|расходится|противоречивые|истекло/)',timeout=50000)
+    values=[p.input_value('#sg'+key) for key in ['Model','Memory','Color','Imei','Second','Serial']]
+    assert values==['iPhone 16 Pro Max','256 ГБ','Natural Titanium','490154203237518','356938035643809','RF8X1234567'],(values,p.inner_text('#sgPhotoStatus'))
+    assert p.input_value('#niBrand')=='Apple'
+    assert p.input_value('#niName')=='iPhone 16 Pro Max 256 ГБ Natural Titanium'
+    assert p.locator('#modal').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    p.evaluate("""()=>{
+      window.iphoneWrites=[];
+      App.api.insertAndCache=async(table,data)=>{
+        if(table!=='products')throw Error(table);
+        iphoneWrites.push(data);
+        const product={...data,id:'apple-test',trackSerial:data.track_serial,stock:{}};
+        App.S.products=[...App.S.products,product];return product;
+      };
+    }""")
+    p.fill('#niPrice','100')
+    p.click('[data-act=rcvNewItemSave]')
+    p.wait_for_function('App.rcvState().lines.some(l=>l.productId==="apple-test"&&l.units.length===1)')
+    unit=p.evaluate('App.rcvState().lines.find(l=>l.productId==="apple-test").units[0]')
+    assert [unit['imei'],unit['imei2'],unit['serial_no']]==values[3:]
+    assert p.evaluate('iphoneWrites.map(x=>[x.brand,x.model,x.memory,x.color])')==[['Apple',*values[:3]]]
+    assert not errors,errors
+    p.close()
+    print('iPhone OCR and draft OK',width,flush=True)
+    p=setup(browser,width,'owner',errors,'/?ws=crm#receive')
+    p.set_default_timeout(4500)
+    p.wait_for_selector('#rcvQ')
+    p.evaluate("App.ACT.rcvSamsung()")
     image=p.evaluate("""()=>{
       const c=document.createElement('canvas'),ctx=c.getContext('2d');
       c.width=960;c.height=550;ctx.fillStyle='white';ctx.fillRect(0,0,960,550);

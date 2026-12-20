@@ -46,3 +46,9 @@ Receiving SHALL offer camera and file input with local recognition of model, sto
 #### Scenario: Uncertain input
 - **WHEN** results conflict or identifiers are invalid
 - **THEN** protect existing edits and indicate that the operator must check the label
+
+### Requirement: iPhone box intake
+The receiving form SHALL offer local photo recognition for iPhone model, capacity, color, IMEI, IMEI2 and serial.
+#### Scenario: Operator review
+- **WHEN** the operator selects an iPhone label
+- **THEN** show unambiguous fields for review, preserve manual input and require confirmation before creating a product

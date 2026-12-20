@@ -841,7 +841,7 @@ function renderWorkTab(){
             <div class="rcv-add-dropdown">
               <button type="button" data-act="rcvNewItem">${part?"Новая запчасть":"Новый товар"}</button>
               <button type="button" data-act="rcvBulkModal">Список кодов</button>
-              ${!part&&!R.poId?'<button type="button" data-act="rcvSamsung">Samsung</button>':""}
+              ${!part&&!R.poId?'<button type="button" data-act="rcvIphone">iPhone · фото</button><button type="button" data-act="rcvSamsung">Samsung</button>':""}
               ${!part?'<button type="button" data-act="rcvDevice">Каталог Apple</button>':""}
               ${supPricesCnt?`<button type="button" data-act="rcvSupCatalog">Из прайса (${supPricesCnt})</button>`:""}
             </div>
@@ -2211,13 +2211,17 @@ ACT.rcvSupSave=async(_,btn)=>{
 };
 
 /* ---------- НОВЫЙ ТОВАР (АКСЕССУАР / ТЕХНИКА) ---------- */
+ACT.rcvIphone=()=>{
+  if(serviceReceipt()||R.poId)return App.toast("Для заказа выберите строку нужного устройства");
+  ACT.rcvNewItem("","","","",{...App.iphonePhotoLabel(""),apple:true});
+};
 ACT.rcvSamsung=(raw="")=>{
   if(serviceReceipt()||R.poId)return App.toast("Для заказа выберите строку нужного устройства");
   const label=App.samsungLabel(typeof raw==="string"?raw:"");
   if(label.conflict)return App.toast("На этикетке разные коды. Введите одно устройство.");
   ACT.rcvNewItem("","","","",label);
 };
-function samsungFields(x){
+function deviceFields(x){
   return `<div class="full">
     <div class="row-f">
       <button type="button" class="btn pri" id="sgCameraBtn">Снять наклейку</button>
@@ -2229,15 +2233,15 @@ function samsungFields(x){
     <img hidden id="sgPreview" alt="Наклейка для сверки" style="max-width:100%;max-height:220px;object-fit:contain">
   </div>`+'<p class="full muted" id="sgHint" role="status">Введите S/N. Для нового устройства добавьте IMEI или код модели с коробки.</p>'+
     [["sgSerial","Серийный номер",x.serial,"S/N"],["sgImei","IMEI",x.imei,"15 цифр"],
-     ["sgSecond","IMEI 2",x.imei2,"Если есть"],["sgCode","Код модели",x.code,"SM-S948B"],
-     ["sgModel","Модель",x.model,"Galaxy"],["sgMemory","Память",x.memory,"256 ГБ"],["sgColor","Цвет","",""]]
+     ["sgSecond","IMEI 2",x.imei2,"Если есть"],["sgCode",x.apple?"Артикул Apple":"Код модели",x.code,x.apple?"Part No.":"SM-S948B"],
+     ["sgModel","Модель",x.model,x.apple?"iPhone":"Galaxy"],["sgMemory","Память",x.memory,"256 ГБ"],["sgColor","Цвет","",""]]
     .map(([id,label,value,ph],index)=>{
       const field=App.fld(id,label,App.inp(id,value,"text",ph));
       return index<4?`<div class="row-f nowrap scan-entry">${field}${scanButton(id,"Сканировать "+label)}</div>`:field;
     }).join("")+
     '<button type="button" class="btn full" id="sgExisting" hidden>Открыть найденное устройство</button>';
 }
-function samsungIdentity(){
+function deviceIdentity(){
   const serial_no=codeKey(App.val("sgSerial")),imei=App.val("sgImei"),imei2=App.val("sgSecond");
   const codes=[serial_no,imei,imei2].filter(Boolean);
   if(serial_no&&!/^[A-Z0-9]{8,14}$/.test(serial_no))return {error:"S/N — от 8 до 14 букв и цифр"};
@@ -2260,7 +2264,8 @@ function samsungIdentity(){
   }
   return {serial_no,imei,imei2};
 }
-function bindSamsung(x){
+function bindDeviceFields(x){
+  const apple=x.apple,brand=apple?"Apple":"Samsung";
   const hint=$("#sgHint"),existing=$("#sgExisting"),submit=$('[data-act="rcvNewItemSave"]');
   const generated=new Map();
   function fill(id,value){
@@ -2268,7 +2273,7 @@ function bindSamsung(x){
     if(!el.value||el.value===generated.get(id)){el.value=value;generated.set(id,value)}
   }
   function title(){
-    fill("niName",[$("#sgModel").value.trim()? "Samsung":"",App.val("sgModel"),App.val("sgMemory"),App.val("sgColor")].filter(Boolean).join(" "));
+    fill("niName",[$("#sgModel").value.trim()&&!apple? "Samsung":"",App.val("sgModel"),App.val("sgMemory"),App.val("sgColor")].filter(Boolean).join(" "));
   }
   function preset(p){
     fill("sgModel",p?.model||"");fill("sgMemory",p?.memory||x.memory);
@@ -2276,11 +2281,11 @@ function bindSamsung(x){
   }
   let revision=0;
   async function identify(){
-    const seq=++revision,identity=samsungIdentity(),label=App.samsungLabel(App.val("sgCode"));
+    const seq=++revision,identity=deviceIdentity(),label=(apple?App.iphonePhotoLabel:App.samsungLabel)(App.val("sgCode"));
     existing.hidden=true;submit.hidden=false;
     $("#sgCode").setCustomValidity("");
     const exact=label.code.length>8?S.products.filter(p=>p.trackSerial&&!p.archived&&receiveCandidate(p)&&
-      codeKey(p.sku)===label.code&&/samsung/i.test(p.brand||p.name)):[];
+      codeKey(p.sku)===label.code&&(apple?/apple|iphone/i:/samsung/i).test(p.brand||p.name)):[];
     preset(identity.known?P(identity.known.productId):exact.length===1?exact[0]:null);
     if(identity.known){
       const p=P(identity.known.productId);
@@ -2289,7 +2294,7 @@ function bindSamsung(x){
       if(p&&p.trackSerial&&receiveCandidate(p)&&!p.archived){
         existing.hidden=false;existing.textContent="Использовать существующую карточку";
         existing.onclick=()=>{
-          const current=samsungIdentity();
+          const current=deviceIdentity();
           if(current.known?.id!==identity.known.id)return identify();
           if(addUnit(p,current.code)){App.closeModal();App.render()}else soldAsk();
         };
@@ -2302,12 +2307,16 @@ function bindSamsung(x){
       existing.hidden=false;submit.hidden=true;
       existing.textContent="Добавить в приёмку";
       existing.onclick=()=>{
-        const current=samsungIdentity();
+        const current=deviceIdentity();
         if(current.error||current.known)return identify();
         if(addUnit(p,current.imei||current.serial_no,{...current,part_no:label.code})){
           App.closeModal();App.render();
         }
       };
+      return;
+    }
+    if(apple){
+      hint.textContent=identity.error||"Сверьте модель, память, цвет и номера с коробкой.";
       return;
     }
     fill("sgModel",label.model);title();
@@ -2325,7 +2334,7 @@ function bindSamsung(x){
     if(!label.model)fill("sgModel",tac.model||String(ref.model).replace(/^Samsung\s+/i,""));
     title();hint.textContent="По IMEI: "+ref.model+". Сверьте модель, память и цвет.";
   }
-  $("#niBrand").value="Samsung";$("#niBrand").readOnly=true;
+  $("#niBrand").value=brand;$("#niBrand").readOnly=true;
   $("#niSer").checked=true;$("#niSer").disabled=true;
   $("#niQty").closest(".fld").hidden=true;
   const status=$("#sgPhotoStatus"),preview=$("#sgPreview");
@@ -2342,7 +2351,7 @@ function bindSamsung(x){
     let timer;
     try{
       const data=await Promise.race([
-        App.readSamsungPhoto(file,text=>{status.textContent=text},active),
+        App.readDevicePhoto(file,text=>{status.textContent=text},active,apple),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Время распознавания истекло. Снимите наклейку крупнее.")),45000)})
       ]);
       if(!active()||!data)return;
@@ -2391,8 +2400,8 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="",sg=null)=>{
   const cats=part?[]:App.catOpts();
   if(!part&&App.can("settings"))cats.push(["__new","+ Новая категория…"]);
   if(!sg||typeof sg!=="object"||part)sg=null;
-  App.openModal(App.head(sg?"Приёмка Samsung":part?"Новая запчасть":"Новый товар в каталог и приёмку")+`<div class="form">
-    ${sg?samsungFields(sg):""}
+  App.openModal(App.head(sg?(sg.apple?"Приёмка iPhone":"Приёмка Samsung"):part?"Новая запчасть":"Новый товар в каталог и приёмку")+`<div class="form">
+    ${sg?deviceFields(sg):""}
     ${App.fld("niName",part?"Название запчасти":"Название товара",App.inp("niName",name,"text",part?"Дисплей iPhone 16":"Чехол MagSafe iPhone 16"),"full")}
     ${part?'<p class="muted full">Категорию запчасти можно выбрать после проведения приёмки.</p>':App.fld("niCat","Категория",App.sel("niCat",cats,""))}
     ${App.fld("niBrand","Бренд",App.inp("niBrand","","text","Apple, Baseus…"))}
@@ -2419,7 +2428,7 @@ ACT.rcvNewItem=(barcode="",name="",initCost="",initSku="",sg=null)=>{
     np.addEventListener("input",()=>{manual=!!np.value});
     nc.addEventListener("input",()=>{if(!manual){const s=sugg(num(nc.value));if(s)np.value=String(s)}});
   }
-  if(sg){bindSamsung(sg);return setTimeout(()=>focus(sg.serial?"#sgImei":"#sgSerial"),0)}
+  if(sg){bindDeviceFields(sg);return setTimeout(()=>focus(sg.serial?"#sgImei":"#sgSerial"),0)}
   setTimeout(()=>focus(name&&$("#niCost")?"#niCost":"#niName"),0);
 };
 
@@ -2427,16 +2436,16 @@ ACT.rcvNewItemSave=async(_,btn)=>{
   if(btn.disabled||btn.hidden||!App.can("receive"))return;
   const V=App.val;if(!V("niName"))return App.toast("Укажите название товара");
   if(V("niBar")&&S.products.some(p=>p.barcode===V("niBar")))return App.toast("Такой штрихкод уже используется у другого товара");
-  const samsung=$("#sgSerial")?samsungIdentity():null;
-  if(samsung){
-    if(samsung.error||samsung.known)return App.toast(samsung.error||"Используйте существующую карточку");
+  const device=$("#sgSerial")?deviceIdentity():null;
+  if(device){
+    if(device.error||device.known)return App.toast(device.error||"Используйте существующую карточку");
     if($("#sgCode").validationMessage)return App.toast($("#sgCode").validationMessage);
-    if(!V("sgModel"))return App.toast("Укажите модель Samsung");
+    if(!V("sgModel"))return App.toast("Укажите модель устройства");
   }
   const select=$("#niCat"),categoryName=V("niCatNew");
   const data={
     name:V("niName"),category_id:select?.value||null,brand:V("niBrand")||null,barcode:V("niBar")||null,sku:V("niSku")||null,
-    ...(samsung?{brand:"Samsung",model:V("sgModel"),memory:V("sgMemory"),color:V("sgColor")} : {}),
+    ...(device?{model:V("sgModel"),memory:V("sgMemory"),color:V("sgColor")} : {}),
     condition:V("niCond"),price:num(V("niPrice")),track_serial:App.checked("niSer"),
     on_site:App.singleShop()?false:document.getElementById("niSite")?App.checked("niSite"):!serviceReceipt()
   };
@@ -2452,13 +2461,13 @@ ACT.rcvNewItemSave=async(_,btn)=>{
       data.category_id=c.id;
       if(select.isConnected){select.add(new Option(c.name,c.id));select.value=c.id;$("#niCatNewField").hidden=true}
     }
-    const modelCode=samsung?V("sgCode"):"";
+    const modelCode=device?V("sgCode"):"";
     const prod=await App.api.insertAndCache("products",data);
     App.ui.rcvTab="work";
     const i=ensureLine(prod);
     if(cost)R.lines[i].cost=String(cost);
     if(num(V("niPrice")))R.lines[i].price=String(num(V("niPrice")));
-    if(samsung&&prod.trackSerial)R.lines[i].units.push(newReceiptUnit(prod,samsung,{condition:data.condition,part_no:modelCode}));
+    if(device&&prod.trackSerial)R.lines[i].units.push(newReceiptUnit(prod,device,{condition:data.condition,part_no:modelCode}));
     if(!prod.trackSerial)R.lines[i].qty=qty;
     if(btn.isConnected)App.closeModal();
     save();App.render();
