@@ -978,7 +978,7 @@ App.ACT.logout=()=>App.auth.signOut();
 App.ACT.profile=()=>{
   App.openModal(App.head("Мой профиль",`<span class="pill info">${esc(App.ROLES[App.me.role]||"")}</span>`)+`
     <div class="form">${App.fld("prName","Имя",App.inp("prName",App.me.name))}${App.fld("prPhone","Телефон",App.inp("prPhone",App.me.phone||"","tel","+7"))}</div>
-    <div class="acts"><button class="btn pri" data-act="profSave">Сохранить</button></div>
+    <div class="acts"><small id="prStatus" class="muted" role="status" hidden></small><button class="btn pri" data-act="profSave">Сохранить</button></div>
     ${App.appearanceControls()}
     ${App.myPayHtml?App.myPayHtml():""}
     <h3 class="sub-h">Пароль</h3>
@@ -991,9 +991,30 @@ App.ACT.profile=()=>{
     <h3 class="sub-h">Безопасность</h3>
     <p class="muted small">Если вы входили с чужого устройства или потеряли телефон — завершите все сеансы. Войти заново нужно будет везде.</p>
     <div class="acts"><button class="btn danger" data-act="profOutAll">Выйти на всех устройствах</button><button class="btn" data-act="logout">Выйти</button></div>`);
+  for(const field of [$("#prName"),$("#prPhone")])field.addEventListener("input",profileDraft);
 };
 const prun=async(btn,fn)=>{if(btn&&btn.disabled)return;if(btn)btn.disabled=true;try{await fn()}catch(e){App.toast(e.message)}finally{if(btn&&document.body.contains(btn))btn.disabled=false}};
-App.ACT.profSave=(_,btn)=>prun(btn,async()=>{await App.api.rpc("staff_me_update",{p_name:App.val("prName"),p_phone:App.val("prPhone")},["staff"]);App.me.name=App.val("prName")||App.me.name;App.me.phone=App.val("prPhone");App.toast("Сохранено");App.render()});
+function profileDraft(){
+  const note=$("#prStatus");if(!note)return;
+  const changed=App.val("prName")!==App.me.name||App.val("prPhone")!==(App.me.phone||"");
+  note.hidden=!changed;
+  note.textContent=changed?"Изменения не сохранены":"";
+}
+let profileSaving=null;
+App.ACT.profSave=(_,btn)=>prun(btn,async()=>{
+  const id=App.me.id,name=App.val("prName"),phone=App.val("prPhone");
+  if(profileSaving===id)return App.toast("Сохранение уже выполняется");
+  profileSaving=id;
+  try{
+    await App.api.rpc("staff_me_update",{p_name:name,p_phone:phone},["staff"]);
+  }finally{if(profileSaving===id)profileSaving=null}
+  if(App.me.id!==id)return;
+  // Only the submitted fields were confirmed. The form may have changed or closed.
+  App.me.name=name;App.me.phone=phone;
+  profileDraft();
+  App.render();
+  if(btn?.isConnected)App.toast($("#prStatus")?.hidden?"Сохранено":"Предыдущая версия сохранена. Сохраните новые изменения");
+});
 App.ACT.profPass=(_,btn)=>prun(btn,async()=>{const a=App.val("prNew");if(a.length<8)throw new Error("Новый пароль — минимум 8 символов");if(a!==App.val("prNew2"))throw new Error("Пароли не совпадают");
   await App.auth.checkPassword(App.val("prOld"));await App.auth.setPassword(a);["prOld","prNew","prNew2"].forEach(i=>{const el=document.getElementById(i);if(el)el.value=""});App.toast("Пароль изменён")});
 App.ACT.profEmail=(_,btn)=>prun(btn,async()=>{const em=App.val("prEmail").trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))throw new Error("Укажите правильный email");if(em===App.me.email)throw new Error("Это ваш текущий email");

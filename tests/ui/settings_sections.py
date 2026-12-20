@@ -73,9 +73,80 @@ def verify(browser, width, role):
     print(width,role,'settings OK',flush=True)
 
 
+def profile(browser,width,role):
+    errors=[]
+    page=setup(browser,width,role,errors)
+    page.click('.menu-btn')
+    page.wait_for_selector('#who .whobtn')
+    assert page.locator('#navlist a[href="#settings"]').count()==int(role in ('owner','manager'))
+    assert page.inner_text('#who .whorow').strip()
+    page.click('#who [data-act=profile]')
+    page.wait_for_selector('#prName')
+    page.evaluate("""()=>{
+      window.sent=[];
+      App.api.rpc=async(name,args)=>{
+        if(name!=='staff_me_update')throw Error('Unexpected request');
+        sent.push(args);
+        if(window.failWrite)throw Error('Нет связи. Повторите попытку');
+        await new Promise(done=>window.finishWrite=done);
+      };
+    }""")
+    original=page.input_value('#prName')
+    page.fill('#prName','Отменённое имя')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#prName',state='detached')
+    page.click('.menu-btn')
+    page.click('#who [data-act=profile]')
+    assert page.input_value('#prName')==original
+    page.fill('#prName','')
+    page.focus('[data-act=profSave]')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#prName_err')
+    assert not page.evaluate('sent.length')
+    page.fill('#prName','Первое имя')
+    page.evaluate('window.failWrite=true')
+    page.click('[data-act=profSave]')
+    page.wait_for_selector('#toast:visible')
+    assert 'Нет связи' in page.inner_text('#toast')
+    assert page.input_value('#prName')=='Первое имя'
+    assert page.locator('#toast').evaluate('el=>el.getBoundingClientRect().bottom<=innerHeight')
+    page.evaluate('window.failWrite=false')
+    page.click('[data-act=profSave]')
+    page.wait_for_function("!!window.finishWrite")
+    page.fill('#prName','Второе имя')
+    page.evaluate('finishWrite()')
+    page.wait_for_selector('[data-act=profSave]:enabled')
+    assert page.evaluate("App.me.name===sent.at(-1).p_name && App.me.name==='Первое имя'"), 'unsubmitted name shown as saved'
+    assert page.input_value('#prName')=='Второе имя'
+    assert 'не сохранены' in page.inner_text('#prStatus')
+    page.click('[data-act=profSave]')
+    page.wait_for_function("sent.length===3")
+    page.evaluate('finishWrite()')
+    page.wait_for_selector('[data-act=profSave]:enabled')
+    assert page.evaluate("App.me.name==='Второе имя'")
+    assert not page.is_visible('#prStatus')
+    # Closing a submitted form must not replace the confirmed phone with an empty value.
+    page.fill('#prPhone','+70000000000')
+    page.click('[data-act=profSave]')
+    page.wait_for_function("sent.length===4")
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#prPhone',state='detached')
+    page.evaluate('finishWrite()')
+    page.wait_for_function('App.me.phone && App.me.phone===sent.at(-1).p_phone')
+    page.click('.menu-btn')
+    page.click('#who [data-act=profile]')
+    assert page.input_value('#prPhone')==page.evaluate('sent.at(-1).p_phone')
+    assert not errors,errors
+    print(width,role,'profile OK',flush=True)
+    page.close()
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ['CHROMIUM_BIN'])
         for width,role in [(390,'owner'),(1440,'owner'),(320,'manager'),(1024,'manager')]:
             verify(browser,width,role)
+        for width in (390,1440):
+            for role in ('owner','manager','seller','master'):
+                profile(browser,width,role)
         browser.close()
