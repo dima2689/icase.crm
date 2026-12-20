@@ -444,7 +444,8 @@ function getIndexedSupplierPrices(){
   _supCacheLen=list.length;
   _supIndexed=[];
   for(const o of list){
-    if(!o||!(num(o.price)>0))continue;
+    // Keep withdrawals until the current revision has been chosen.
+    if(!o)continue;
     const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
     _supIndexed.push({raw:o,price:App.kopeks(o.price)/100,productId:o.productId||"",spec});
   }
@@ -547,6 +548,7 @@ function resolveSuppliers(item,our){
         stock:entry.raw.stock||"",
         note:entry.raw.note||"",
         publishedAt:entry.raw.publishedAt,validUntil:entry.raw.validUntil,
+        exactColor:Boolean(itemSpec.color&&entry.spec.color===itemSpec.color),
         linked
       });
     }
@@ -652,8 +654,8 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
   const summaryGrid=`<div class="market-intel-grid" aria-label="Сверка закупки, нашей цены и рынка">
     <div class="market-intel-box is-buy">
       <span>Закупка у поставщика</span>
-      <strong>${bestSup?esc(rub.format(bestSup.price)):"Нет в прайсах"}</strong>
-      <small>${bestSup?`${esc(bestSup.supplierName)}${sup.supOffers.length>1?` · ещё ${sup.supOffers.length-1} пост.`:""}`:(crmCost>0?`На складе CRM: ${esc(rub.format(crmCost))}`:"Не найдено в прайсах")}</small>
+      <strong>${bestSup?esc(rub.format(bestSup.price)) :"Нет подтверждённой цены"}</strong>
+      <small>${bestSup?`${esc(bestSup.supplierName)}${sup.supOffers.length>1?` · ещё ${sup.supOffers.length-1} пост.`:""}`:(crmCost>0?`На складе CRM: ${esc(rub.format(crmCost))}` :"Проверьте наличие и срок прайса")}</small>
     </div>
     <div class="market-intel-box">
       <span>Себестоимость в CRM</span>

@@ -107,6 +107,7 @@ def supplier_regression(page):
         const snapshot=rows=>{
             App.S.sprices=rows;
             const row=analysis()[0], block=purchase(item,{productIds:[p.id]});
+            if(block?.bestSup&&!block.bestSup.exactColor)throw Error("incorrect supplier color label");
             const html=card(p,true,true);
             const cardCost=html.match(/data-act="pSetCost" data-id="([0-9.]+)"/);
             const plan=preview(p,{priceMode:"sup_rub",priceVal:1000,floorCost:true});
@@ -117,6 +118,7 @@ def supplier_regression(page):
         const revised={...valid,sku:"qa"};
         const appended=snapshot([earlier,revised,{...mismatch,sku:"qa",publishedAt:iso(-1000)}]);
         const sold=snapshot([earlier,{...revised,stock:"0"}]);
+        const withdrawn=snapshot([earlier,{...revised,price:0,stock:"0"}]);
         const initial=snapshot([stale,mismatch,valid]);
         const updated=snapshot([stale,mismatch,{...valid,price:107000.49}]);
         const missing=snapshot([stale,mismatch,{...valid,publishedAt:null,validUntil:null}]);
@@ -125,10 +127,10 @@ def supplier_regression(page):
         p.cost=105000;
         const floor=market().price;
         offer.eligible=false;
-        return [initial,updated,missing,unknown,floor,market().changed,appended,sold];
+        return [initial,updated,missing,unknown,floor,market().changed,appended,sold,withdrawn];
     }""")
     assert result == [[105000,105000,106000,105000], [107000.49,107000.49,108000.49,107000.49],
-                      [None]*4, False,105000,False,[105000,105000,106000,105000],[None]*4], result
+                      [None]*4, False,105000,False,[105000,105000,106000,105000],[None]*4,[None]*4], result
 
 
 def import_window(page):
