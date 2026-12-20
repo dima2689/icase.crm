@@ -103,4 +103,45 @@ const noHook=async(fn:string,args?:any)=>{
 };
 await syncRun(noHook,()=>null);
 ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
+// Global attributes power Woo filters. A failed lookup must not silently turn them into local text.
+{
+  const item = { kind: "product", crm_id: "qa", product_id: "qa", woo_id: null as number | null,
+    sku: "QA-FILTER-18", name: "Тест 18", brand: "OrionQA", price: 30000, qty: 2, visible: true, categories: [] };
+  let available = false, updateAttrs = false, global = true, ack: any;
+  const batches: any[] = [];
+  const run = () => syncRun(async (fn, args) => {
+    if (fn === "site_config") return { mode: "woocommerce", sync: true, fields: { global_attrs: global, update: { attributes: updateAttrs } } };
+    if (fn === "site_jobs_take") return [{ id: 78, action: "sync_product", payload: { product_id: "qa" } }];
+    if (fn === "site_feed") return [item];
+    if (fn === "site_jobs_finish") ack = args;
+  }, () => async (_, path, body) => {
+    if (path.startsWith("products/attributes")) {
+      if (!available) throw new Error("503");
+      return [{ id: 7, name: "Бренд" }];
+    }
+    if (path.startsWith("products?include=")) return [{ id: 42, sku: item.sku }];
+    if (path === "products/batch") {
+      batches.push(body);
+      const row = { id: 42, sku: item.sku };
+      return item.woo_id ? { update: [row] } : { create: [row] };
+    }
+    return [];
+  });
+  await run();
+  ok(!batches.length && ack.p_failed.length === 1 && !ack.p_done.length, "недоступный справочник фильтров блокирует создание без привязки бренда");
+  available = true;
+  await run();
+  ok(batches.at(-1)?.create[0]?.attributes[0]?.id === 7 && ack.p_done.length === 1, "повтор использует глобальный бренд");
+  available = false;
+  item.woo_id = 42;
+  await run();
+  ok(batches.at(-1)?.update[0]?.stock_quantity === 2 && ack.p_done.length === 1, "цена и остаток без атрибутов проходят при сбое справочника");
+  updateAttrs = true;
+  const before = batches.length;
+  await run();
+  ok(batches.length === before && ack.p_failed.length === 1, "ошибка справочника не снимает товар с фильтра при обновлении");
+  global = false;
+  await run();
+  ok(batches.at(-1)?.update[0]?.attributes[0]?.name === "Бренд" && ack.p_done.length === 1, "локальные атрибуты разрешены настройкой");
+}
 if (fails) Deno.exit(1);
