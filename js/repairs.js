@@ -398,24 +398,27 @@ ACT.openRepair=id=>{
   // Never defer a loss of access or a closed order.
   const refresh=()=>{
     const field=document.activeElement,r=App.byId("repairs",id);
-    if(field?.matches("#modal #rsName,#modal #rsPrice")&&App.ws==="service"&&App.canViewRepair(r)&&App.ACTIVE.includes(r.status)){
-      field.addEventListener("blur",resume,{once:true});
-      return;
+    if(App.ws==="service"&&App.canViewRepair(r)&&App.ACTIVE.includes(r.status)){
+      if(field?.matches("#modal #rsName,#modal #rsPrice")){
+        field.addEventListener("blur",resume,{once:true});
+        return;
+      }
+      // A press blurs the input before the click. Keep the target through release,
+      // including when a second refresh arrives while the button is held.
+      if($("#modal :active")){
+        for(const event of releases)document.addEventListener(event,release,true);
+        return;
+      }
     }
     draw();
   };
+  const releases=["pointerup","pointercancel","keyup"];
+  function release(){
+    for(const event of releases)document.removeEventListener(event,release,true);
+    resume();
+  }
   function resume(){
-    if(App.modalRefresh!==refresh)return;
-    // A press blurs the input before the click. Keep its target mounted through release.
-    if($("#modal :active")){
-      const release=()=>{
-        document.removeEventListener("pointerup",release,true);
-        document.removeEventListener("pointercancel",release,true);
-        if(App.modalRefresh===refresh)App.schedule(["repairs"]);
-      };
-      document.addEventListener("pointerup",release,true);
-      document.addEventListener("pointercancel",release,true);
-    }else App.schedule(["repairs"]);
+    if(App.modalRefresh===refresh)App.schedule(["repairs"]);
   }
   App.openModal("",{wide:true,drawer:true,refresh});draw();
 };

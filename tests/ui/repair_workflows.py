@@ -14,8 +14,10 @@ def work_entry(browser,width,errors):
         App.api.insert=async(table,row)=>{
             if(table!=='repair_services')throw Error(table);
             workCalls.push(row);
-            if(savedWork.some(s=>s.request_id && s.request_id===row.request_id))
+            if(savedWork.some(s=>s.request_id && s.request_id===row.request_id)){
+                await new Promise(resolve=>window.finishReplay=resolve);
                 throw Error('duplicate');
+            }
             savedWork.push({...row,id:savedWork.length+1});
             throw Error('Failed to fetch');
         };
@@ -45,11 +47,14 @@ def work_entry(browser,width,errors):
     assert price.input_value()=='1590,50'
     assert page.locator('#reDiag').input_value()=='Проверить микрофон'
     button=page.locator('#modal [data-act=repSvcAdd]')
+    page.evaluate("""()=>document.addEventListener('pointerdown',()=>App.schedule(['repairs']),{once:true})""")
     button.click(delay=100)
     page.wait_for_function("workCalls.length && !document.querySelector('#modal [data-act=repSvcAdd]').disabled")
     assert page.evaluate("workCalls.length===1") and field.input_value()==name
     assert price.input_value()=='1590,50'
-    button.evaluate("b=>{b.click();b.click()}")
+    button.dblclick(delay=60)
+    page.wait_for_function("typeof window.finishReplay==='function'")
+    page.evaluate("finishReplay()")
     page.wait_for_function("workCalls.length===2 && !document.getElementById('rsName').value")
     result=page.evaluate("""()=>{
         const r=App.byId('repairs','repair');
