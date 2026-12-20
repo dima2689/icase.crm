@@ -652,6 +652,24 @@ async def check_offline_checkout(browser, origin):
     await page.wait_for_function("window.syncCalls?.length === 2", timeout=10000)
     await page.locator("[data-act=localQueue]").click()
     await expect(page.get_by_role("dialog")).to_contain_text("Смена уже закрыта")
+    # Review must be local and must not retry a rejected sale or free stock.
+    review = page.locator('[data-act=localReview]')
+    await expect(review).to_have_count(1)
+    request = await page.evaluate("window.syncCalls[1]")
+    reserved = await page.evaluate("App.localPos.reserved('wh','product')")
+    assert reserved == 1
+    for _ in range(2):
+        await review.press("Enter")
+        panel = page.locator("#localReview")
+        await expect(panel).to_contain_text(request["p_request"])
+        await expect(panel).to_contain_text(request["p_shift"])
+        await expect(panel).to_contain_text("Смена уже закрыта")
+        await expect(panel).to_contain_text("СБП")
+        await expect(panel).to_contain_text("Не принимайте оплату повторно")
+        assert await panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        await page.locator('#modal [data-act=localQueue]').click()
+        assert await page.evaluate("App.localPos.reserved('wh','product')") == reserved
+        assert await page.evaluate("window.syncCalls.length") == 2
     await page.locator('[data-act=localCopy]').click()
     rejected = page.locator('#localReceipt')
     await expect(rejected).to_contain_text("Нужна сверка")
