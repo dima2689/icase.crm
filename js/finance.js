@@ -35,7 +35,7 @@ App.finBalance=a=>{
   return b/100;
 };
 App.debtPaid=d=>S.finops.filter(o=>live(o)&&o.debtId===d.id).reduce((s,o)=>s+App.kopeks(o.amount),0)/100;
-App.debtLeft=d=>Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
+App.debtLeft=d=>d.status==="cancelled"?0:Math.max(0,App.moneyDiff(d.amount,App.debtPaid(d)));
 const overdue=d=>d.status==="open"&&d.dueDate&&d.dueDate<today();
 const openDebts=dir=>S.debts.filter(d=>d.direction===dir&&d.status==="open");
 const sumLeft=list=>list.reduce((s,d)=>s+App.kopeks(App.debtLeft(d)),0)/100;
@@ -226,7 +226,7 @@ ACT.debtOpen=id=>{
     const sale=d.saleId?App.byId("sales",d.saleId):null,doc=d.docId?App.byId("docs",d.docId):null;
     const cust=d.customerId?App.cust(d.customerId):null;
     App.redrawModal(App.head(`${d.direction==="in"?"Нам должен":"Мы должны"}: ${esc(d.counterparty)}`,`<span class="pill ${d.status==="open"?(overdue(d)?"bad":"warn"):d.status==="closed"?"ok":"mute"}">${d.status==="open"?(overdue(d)?"просрочен":"не погашен"):d.status==="closed"?"погашен":"отменён"}</span>`)+`
-      <div class="tiles"><div class="tile"><span>Сумма долга</span><b class="num">${money(d.amount)}</b></div><div class="tile"><span>Оплачено</span><b class="num">${money(d.amount-left)}</b></div><div class="tile"><span>Осталось</span><b class="num ${left&&d.status==="open"?(d.direction==="in"?"okc":"badc"):""}">${money(d.status==="cancelled"?0:left)}</b></div></div>
+      <div class="tiles"><div class="tile"><span>Сумма долга</span><b class="num">${money(d.amount)}</b></div><div class="tile"><span>Оплачено</span><b class="num">${money(App.debtPaid(d))}</b></div><div class="tile"><span>Осталось</span><b class="num ${left&&d.status==="open"?(d.direction==="in"?"okc":"badc"):""}">${money(d.status==="cancelled"?0:left)}</b></div></div>
       <div class="kv">
         <div><span>Номер</span><b>${esc(d.num)} · ${DKIND[d.kind]}</b></div><div><span>Записан</span><b class="num">${App.dtt(d.createdAt)}</b></div>
         ${sale?`<div><span>Продажа</span><b><a href="#" data-act="openSale" data-id="${sale.id}">${esc(sale.num)} · ${money(sale.total)}</a></b></div>`:""}

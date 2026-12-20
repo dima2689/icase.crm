@@ -1465,7 +1465,7 @@ const words=v=>App.rubWords?`<div class="words">Сумма прописью: ${e
 ACT.printReturn=id=>{
   const r=App.byId("returns",id);if(!r)return;
   const s=App.byId("sales",r.saleId)||{},c=App.cust(r.customerId)||{};
-  const ctx=shopContext(s.pointId);
+  const ctx=shopContext(s.pointId),payout=App.moneyDiff(r.amount,r.debtOffset||0);
   const renderFn=(v,cp)=>renderStructuredDoc({
     ctx,
     title:"Акт о возврате товара покупателем",
@@ -1474,9 +1474,9 @@ ACT.printReturn=id=>{
     cards:[
       {label:"Магазин",title:ctx.legal,sub:ctx.address},
       {label:"Покупатель",title:c.name||"—",sub:c.phone||""},
-      {label:"Основание возврата",title:s.num?`Чек № ${s.num} от ${D(s.createdAt)}`:"—",sub:`Способ возврата: ${App.payLabel(r.method)}`}
+      {label:"Основание возврата",title:s.num?`Чек № ${s.num} от ${D(s.createdAt)}`:"—",sub:!payout?"Без выплаты":`Способ возврата: ${App.payLabel(r.method)}`}
     ],
-    kvRows:[["Причина возврата",r.reason||"—"],["Наличие дефекта / брака",r.defect?"Да":"Нет"],...(r.note?[["Комментарий",r.note,true]]:[])],
+    kvRows:[...(r.debtOffset?[["Списан долг по чеку",rub2(r.debtOffset)]]:[]),["Причина возврата",r.reason||"—"],["Наличие дефекта / брака",r.defect?"Да":"Нет"],...(r.note?[["Комментарий",r.note,true]]:[])],
     sections:[{
       cols:[["№","c"],["Возвращаемый товар"],["Кол-во","n"],["Цена","n"]],
       rows:(r.items||[]).map((i,k)=>{
@@ -1484,11 +1484,11 @@ ACT.printReturn=id=>{
         const codes=App.documentCodes(original||i);
         return [k+1,{html:esc(i.name)+(codes?"<small>"+esc(codes)+"</small>":"")},qn(i.qty),rub2(i.price)];
       }),
-      foot:["","Возвращено покупателю","",rub2(r.amount)]
+      foot:["","Возвращено покупателю","",rub2(payout)]
     }],
-    wordsSum:r.amount,
-    ackText:`Покупатель передал товар, а Продавец возвратил денежные средства в сумме ${rub2(r.amount)}. Стороны взаимных претензий не имеют.`,
-    signatures:[["Покупатель (деньги получил)",c.name||""],["Принял возврат",who(r.by)]]
+    wordsSum:payout,
+    ackText:!payout?"Покупатель передал товар без денежной выплаты.":`Покупатель передал товар, а Продавец возвратил денежные средства в сумме ${rub2(payout)}. Стороны взаимных претензий не имеют.`,
+    signatures:[[payout?"Покупатель (деньги получил)":"Покупатель",c.name||""],["Принял возврат",who(r.by)]]
   },{template:v,copies:cp,scale:100});
   const defT=App.docCfg().template||"brand";
   App.printHtml(renderFn(defT,1),{renderFn,initVariant:defT,initCopies:1});
@@ -1512,8 +1512,8 @@ ACT.printShift=id=>{const sh=id?App.byId("shifts",id):App.openShift();if(!sh)ret
   const z=sh.status==="closed";
   print((z?"Z-отчёт ":"X-отчёт ")+sh.num,head(z?"Z-отчёт · закрытие смены":"X-отчёт · без закрытия смены",sh.num,D(sh.openedAt),sh.pointId)
     +meta([["Точка",pt.name||""],["Открыта",App.dtt(sh.openedAt)+" · "+who(sh.openedBy)],["Закрыта",z?App.dtt(sh.closedAt)+" · "+who(sh.closedBy):"смена открыта"],["Чеков продажи",t.count]])
-    +table([["Показатель"],["Сумма","n"]],[["Продажи",rub2(t.sales)],["Возвраты",rub2(-t.refunds)],["Ремонт (оплаты и предоплаты)",rub2(t.repairs)],...(t.preorders?[["Предоплаты за предзаказы",rub2(t.preorders)]]:[]),...Object.entries(App.PAY).map(([m,l])=>["  в т.ч. "+l,rub2(t.byPay[m]||0)])])
-    +`<h3>Наличные</h3>`+table([["Показатель"],["Сумма","n"]],[["На начало смены",rub2(sh.openCash)],["Внесения",rub2(t.cashin)],["Изъятия",rub2(-t.cashout)],["Должно быть в кассе",rub2(t.expectedCash)],
+    +table([["Показатель"],["Сумма","n"]],[["Продажи",rub2(t.sales)],["Возвраты",rub2(-t.refunds||0)],["Ремонт (оплаты и предоплаты)",rub2(t.repairs)],...(t.preorders?[["Предоплаты за предзаказы",rub2(t.preorders)]]:[]),...Object.entries(App.PAY).map(([m,l])=>["  в т.ч. "+l,rub2(t.byPay[m]||0)])])
+    +`<h3>Наличные</h3>`+table([["Показатель"],["Сумма","n"]],[["На начало смены",rub2(sh.openCash)],["Внесения",rub2(t.cashin)],["Изъятия",rub2(-t.cashout||0)],["Должно быть в кассе",rub2(t.expectedCash)],
       ...(z?[["Пересчитано",rub2(sh.countedCash)],["Расхождение",rub2(sh.diff)]]:[])])
     +(sh.closeNote?`<p class="note">Комментарий: ${esc(sh.closeNote)}</p>`:"")+signs(["Кассир: подпись / ФИО","Проверил: подпись / ФИО"]))};
 
@@ -1531,9 +1531,10 @@ ACT.printDebt=id=>{const d=S.debts.find(x=>x.id===id);if(!d)return;const ops=S.f
   const left=App.debtLeft(d),inc=d.direction==="in";
   let bal=num(d.amount);const rows=[[D(d.createdAt),"Долг "+(d.note?"· "+d.note:""),rub2(d.amount),"",rub2(bal)]];
   ops.forEach(o=>{bal-=num(o.amount);rows.push([D(o.date),"Оплата "+o.num+(o.note?" · "+o.note:""),"",rub2(o.amount),rub2(bal)])});
+  if(d.status==="cancelled")rows.push([d.closedAt?D(d.closedAt):"—","Отмена долга",rub2(-bal),"",rub2(0)]);
   print("Акт сверки "+d.num,head("Акт сверки взаиморасчётов",d.num,App.dt(new Date().toISOString()))
     +meta([["Контрагент",d.counterparty],["Кто должен",inc?"контрагент — нам":"мы — контрагенту"],["Срок оплаты",d.dueDate?D(d.dueDate):"не указан"],["Статус",d.status==="closed"?"погашен":d.status==="cancelled"?"отменён":"не погашен"]])
-    +table([["Дата"],["Операция"],["Начислено","n"],["Оплачено","n"],["Остаток","n"]],rows,["","Итого",rub2(d.amount),rub2(num(d.amount)-left),rub2(left)])
+    +table([["Дата"],["Операция"],["Начислено","n"],["Оплачено","n"],["Остаток","n"]],rows,["","Итого",rub2(d.status==="cancelled"?App.debtPaid(d):d.amount),rub2(App.debtPaid(d)),rub2(left)])
     +`<p class="note">По состоянию на ${esc(App.dt(new Date().toISOString()))} задолженность ${inc?esc(d.counterparty)+" перед "+esc(App.settings().shopName||"нами"):esc(App.settings().shopName||"нашей")+" перед "+esc(d.counterparty)} составляет <b>${esc(rub2(left))}</b>.</p>`+words(left)
     +signs(["От "+(App.settings().shopName||"магазина")+": подпись / ФИО","От контрагента: подпись / ФИО"]))};
 
