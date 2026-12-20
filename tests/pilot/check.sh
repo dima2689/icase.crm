@@ -15,6 +15,16 @@ sql() {
   shift
   docker exec -i "$cid" psql -U postgres -d "$db" -XqAt -v ON_ERROR_STOP=1 "$@"
 }
+# Probe the actual case mapping, including an incompatible empty database.
+sql postgres -c "create database locale_c template template0 locale_provider libc locale 'C' encoding 'UTF8'"
+if sql locale_c -f - < deploy/check-cyrillic.sql > "$scratch/locale-c" 2>&1; then
+  echo "C locale unexpectedly passed Cyrillic search" >&2
+  exit 1
+fi
+grep -q 'ICASE_CYRILLIC_SEARCH' "$scratch/locale-c"
+sql postgres -f - < deploy/check-cyrillic.sql
+echo "PASS Cyrillic search check and rejection of C locale"
+
 sql postgres -c 'create database baseline'
 sql postgres -c 'alter database baseline set search_path=public,extensions'
 sql baseline -f - < tests/pilot/prelude.sql
