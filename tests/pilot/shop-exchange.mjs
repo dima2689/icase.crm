@@ -3,13 +3,13 @@ import {execFile,execFileSync} from "node:child_process";
 import {promisify} from "node:util";
 import assert from "node:assert/strict";
 import {handle,hmacBase64} from "../../supabase/functions/site-api/handler.ts";
-import {syncRun} from "../../supabase/functions/site-sync/sync.ts";
+import {syncRun,preview,sendOne} from "../../supabase/functions/site-sync/sync.ts";
 
 const cid=process.argv[2];
 assert.match(cid,/^[a-f0-9]{64}$/);
 assert.equal(execFileSync("docker",["inspect","-f",'{{index .Config.Labels "icase"}}:{{.HostConfig.NetworkMode}}',cid]).toString().trim(),"pilot-fixture:none");
 const sql=async q=>(await promisify(execFile)("docker",["exec",cid,"psql","-XqAt","-v","ON_ERROR_STOP=1","-U","postgres","-d","exchangeqa","-c",q])).stdout.trim();
-const types={site_set_woo:["text","uuid","bigint"],site_config:[],site_feed:["uuid[]"],site_jobs_take:["int"],site_jobs_ack:["bigint[]","jsonb","uuid"],site_sync_log:["text"],site_checkout:["jsonb","jsonb"],site_order_cancel_ext:["text","text","text"]};
+const types={site_one_product:["uuid","text"],site_set_woo:["text","uuid","bigint"],site_config:[],site_feed:["uuid[]"],site_jobs_take:["int"],site_jobs_ack:["bigint[]","jsonb","uuid"],site_sync_log:["text"],site_checkout:["jsonb","jsonb"],site_order_cancel_ext:["text","text","text"]};
 const rpc=async(fn,args={})=>{
   const params=Object.entries(args).map(([k,v],i)=>{
     const t=fn==="site_photo_state"?({p_key:"text",p_claim:"boolean",p_woo:"bigint",p_media:"bigint[]"})[k]:types[fn][i];
@@ -162,3 +162,57 @@ assert.equal((await wooTick()).failed,1);assert.equal(writes,before);assert.equa
 assert.equal(await queue(),"pending");
 assert.match(await sql("select site_last_error from settings where id=1"),/SKU/);
 console.log("PASS Woo Soyuz stock 1, service 7 excluded, variant, category, photo, price, retry one card, wrong SKU blocked");
+
+// The pilot must never pull inbound events or even acquire another product's lease.
+await sql(`update settings set site_mode='woocommerce',site_sync=true,site_url='https://qa.invalid' where id=1;
+  do $$declare i int; pid uuid; leaf uuid;
+  begin
+    insert into categories(name) values('QA Cases') returning id into leaf;
+    for i in 1..3 loop
+      insert into products(name,sku,category_id,price,on_site)
+        values ('QA Pilot '||i,'QA-PILOT-'||i,leaf,990+i,false) returning id into pid;
+      insert into stock_movements(product_id,warehouse_id,type,qty,ref)
+        select pid,site_warehouses[1],'in',i,'QA' from settings where id=1;
+      update products set on_site=true where id=pid;
+    end loop;
+    assert not has_function_privilege('authenticated','public.site_one_product(uuid,text)','execute');
+  end $$`);
+const targetId=await sql("select id from products where sku='QA-PILOT-2'");
+const snapshot=()=>sql(`select jsonb_agg(to_jsonb(j) order by j.id) from integration_jobs j`);
+const other=()=>sql(`select jsonb_agg(to_jsonb(j) order by j.id) from integration_jobs j
+  where payload->>'product_id' is distinct from '${targetId}'`);
+const oneRpc=async(fn,args)=>{
+  if(fn==="site_config")return {...await rpc(fn,args),woo_key:"fixture",woo_secret:"fixture"};
+  assert.ok(["site_one_product","site_feed","site_jobs_ack","site_set_woo"].includes(fn),fn);
+  return rpc(fn,args);
+};
+let sent=0;
+const oneWoo=()=>async(method,path,body)=>{
+  if(method==="GET"&&path==="products?sku=QA-PILOT-2&status=any")return [];
+  if(method==="GET"&&path.startsWith("products/categories?"))return [{name:"QA Cases",id:22,parent:0}];
+  if(method==="GET"&&path.startsWith("products/attributes?"))return [];
+  assert.equal(path,"products/batch");assert.equal(method,"POST");
+  assert.equal(body.create.length,1);assert.equal(body.update.length,0);
+  assert.equal(body.create[0].sku,"QA-PILOT-2");assert.equal(body.create[0].stock_quantity,2);
+  sent++;
+  return {create:[{id:902,sku:"QA-PILOT-2"}]};
+};
+const initial=await snapshot();
+const plan=(await preview(oneRpc,targetId)).one;
+assert.equal(plan.sku,"QA-PILOT-2");assert.equal(plan.qty,2);
+assert.equal(plan.warehouse,await sql("select name from warehouses where id=(select site_warehouses[1] from settings where id=1)"));
+assert.equal(await snapshot(),initial);
+assert.equal((await sendOne(oneRpc,oneWoo,targetId,"bad")).ok,false);
+assert.equal(await snapshot(),initial);
+await sql(`update products set price=1992 where id='${targetId}'`);
+assert.equal((await sendOne(oneRpc,oneWoo,targetId,plan.stamp)).ok,false);
+assert.equal(sent,0);
+const current=(await preview(oneRpc,targetId)).one;
+const others=await other();
+const pair=await Promise.all([1,2].map(()=>sendOne(oneRpc,oneWoo,targetId,current.stamp)));
+assert.equal(pair.filter(x=>x.ok).length,1);
+assert.equal((await sendOne(oneRpc,oneWoo,targetId,current.stamp)).ok,false);
+assert.equal(sent,1);assert.equal(await other(),others);
+assert.equal(await sql("select string_agg(coalesce(woo_id::text,'-'),',' order by sku) from products where sku like 'QA-PILOT-%'"),"-,902,-");
+assert.equal(await sql(`select status from integration_jobs where payload->>'product_id'='${targetId}' order by id desc limit 1`),"done");
+console.log("PASS one SKU",plan.sku,plan.warehouse,"qty",plan.qty,"dry run, stale price, concurrent submit, replay, other jobs unchanged");
