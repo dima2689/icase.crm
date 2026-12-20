@@ -212,4 +212,42 @@ begin
   perform site_order_cancel_ext('site','unit-197','QA');
   assert (select status='in_stock' and warehouse_id=wh from units where id=uid);
 end $$;
+-- An order total and a fulfillment status are not a payment.
+do $$
+declare
+  prod uuid; wh uuid; reserve uuid; msg jsonb; id1 uuid; id2 uuid;
+  before_ops bigint:=(select count(*) from cash_ops);
+  before_pays bigint:=(select count(*) from sale_payments);
+begin
+  select site_warehouses[1],site_reserve_wh into strict wh,reserve from settings where id=1;
+  insert into products(name,price,on_site) values ('QA COD',500,true) returning id into prod;
+  insert into stock_movements(product_id,warehouse_id,type,qty,ref) values (prod,wh,'in',3,'QA COD');
+  msg:=jsonb_build_object('source','woocommerce','id',9999100701,'status','processing',
+    'payment_method','cod','payment_method_title','COD','paid',false,'total',500,'billing','{"phone":"9900000031"}'::jsonb,
+    'line_items',jsonb_build_array(jsonb_build_object('crm_product_id',prod,'quantity',1,'name','QA COD','total',500)));
+  id1:=site_order_upsert(msg);
+  assert (select not paid from site_orders where id=id1),'processing overrode paid=false';
+  assert site_order_upsert(msg)=id1;
+  assert site_order_upsert(msg||'{"status":"completed"}')=id1;
+  assert (select not paid and not payment_review from site_orders where id=id1);
+  assert (select qty=1 from stock where warehouse_id=reserve and product_id=prod);
+  assert (select qty=2 from stock where warehouse_id=wh and product_id=prod);
+  perform site_order_set_paid('woocommerce','9999100701',true,'QA');
+  assert site_order_upsert(msg)=id1;
+  perform site_order_set_paid('woocommerce','9999100701',false,'late');
+  assert (select paid and payment='QA' from site_orders where id=id1);
+  id2:=site_order_upsert((msg-'paid')||'{"id":9999100702}');
+  assert (select not paid and payment_review from site_orders where id=id2);
+  assert site_order_upsert(msg||'{"id":9999100702}')=id2;
+  assert (select not paid and payment_review from site_orders where id=id2);
+  id2:=site_order_upsert(msg||'{"id":9999100703,"date_paid_gmt":"2026-01-01T11:00:00"}');
+  assert (select not paid and payment_review from site_orders where id=id2);
+  assert site_order_upsert(msg||'{"id":9999100703,"paid":"false"}')=id2;
+  assert (select not paid and payment_review from site_orders where id=id2);
+  assert site_order_upsert(msg||'{"id":9999100703,"paid":true}')=id2;
+  assert (select paid and payment_review from site_orders where id=id2);
+  assert (select count(*)=before_ops from cash_ops);
+  assert (select count(*)=before_pays from sale_payments);
+  assert (select count(*)=3 and bool_and(sale_id is null) from site_orders where woo_id between 9999100701 and 9999100703);
+end $$;
 rollback;

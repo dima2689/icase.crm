@@ -9,13 +9,16 @@ const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point()
   const pz=canS&&App.pzArrived?App.pzArrived(pt):[];
   const first=x=>esc((x||"").split(" ")[0]||"");
   const wait=pz.map(o=>`<button class="wchip pz" data-act="pzOpen" data-id="${esc(o.id)}"><i>предзаказ</i>${esc(o.num)} · ${first((App.cust(o.customerId)||{}).name)}</button>`);
-  if(App.workflowPilot()&&canS&&App.navAllowed("orders","crm")){
+  let review=false;
+  if(App.workflowPilot()&&canS&&App.navAllowed("orders","crm")&&App.dataReady("siteorders")){
     const atPoint=f=>App.byId("warehouses",f.wh)?.pointId===pt;
     for(const order of S.siteorders.filter(o=>o.status==="confirmed"&&o.items?.some(i=>i.from?.some(atPoint)))){
-      wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">Заказ сайта ${esc(order.num)}</button>`);
+      const check=App.sitePaymentReview(order);
+      if(check)review=true;
+      wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">${check?"Сверить оплату ·":"Заказ сайта"} ${esc(order.num)}</button>`);
     }
   }
-  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">Ждут выдачи:</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${pz.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
+  const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">${review?"Заказы":"Ждут выдачи:"}</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${pz.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
   return (!App.workflowPilot()&&App.ws!=="crm"&&App.installCard?App.installCard():"")+bar+html}}
 const managementTabs=[["dashboard","","Пульс дня"],["finance","report","P&L"],["analytics","prod","Товары и склад"],["analytics","team","Персонал и клиенты"]];
 for(const view of new Set(managementTabs.map(t=>t[0]))){

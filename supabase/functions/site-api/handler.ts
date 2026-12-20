@@ -63,8 +63,9 @@ export function normalizeOrder(o: any) {
     ext_id: extId,
     id: extId,
     number: numLabel,
-    paid: Boolean(o?.paid),
-    status: o?.paid ? "processing" : (o?.status || "pending"),
+    paid: o?.paid,
+    payment_hint: [o?.transaction_id, o?.date_paid, o?.date_paid_gmt].some(v => String(v ?? "").trim() !== ""),
+    status: o?.paid === true ? "processing" : (o?.status || "pending"),
     billing: {
       first_name: first || "",
       last_name: rest.join(" "),
@@ -235,10 +236,11 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     let b: any; try { b = await req.json(); } catch { return json({ error: "Ожидается JSON" }, 400); }
     const extId = String(b?.ext_id ?? b?.id ?? b?.num ?? "").trim();
     if (!extId) return json({ error: "Укажите id или num заказа" }, 400);
+    if (typeof b?.paid !== "boolean") return json({ error: "Укажите paid как true или false" }, 400);
     const r = await rpc("site_order_set_paid", {
       p_source: String(b?.source || "site"),
       p_ext_id: extId,
-      p_paid: b?.paid !== false,
+      p_paid: b.paid,
       p_payment: b?.payment ? String(b.payment).slice(0, 120) : null,
     });
     return r ? json({ ok: true, ...r }) : json({ error: "Заказ не найден" }, 404);
@@ -335,7 +337,7 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     }
     const id = await rpc("site_order_upsert", { p: order });
     const st = id ? await rpc("site_order_public", { p_num: "С-" + order.number, p_phone4: String(order.billing?.phone || "") }) : null;
-    return json({ ok: true, crm_order: id, num: st ? st.num : ("С-" + order.number), status: st ? st.status : "new", paid: st ? st.paid : Boolean(order.paid) });
+    return json({ ok: true, crm_order: id, num: st ? st.num : ("С-" + order.number), status: st ? st.status : "new", paid: st ? st.paid : order.paid === true });
   }
 
   return json({
