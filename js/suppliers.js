@@ -86,7 +86,7 @@ VIEWS.suppliers={
       ${App.filterToggle("spFilters",[u.spSup,u.spSort!=="price"],"Фильтры и сортировка")}
       ${App.sel("spSup",[["","Все ("+S.sprices.length+")"],...sups.map(s=>[s.id,s.name+" ("+cnt(s.id)+")"])],u.spSup,'data-filter-sel="spSup" aria-label="Поставщик"')}
       ${App.sel("spSort",[["price","Дешевле"],["name","По названию"],["supplier","По поставщику"]],u.spSort,'data-filter-sel="spSort" aria-label="Сортировка"')}</div>
-    ${cur?`<div class="supbar"><span><b>${esc(cur.name)}</b>${[cur.contact,cur.phone].filter(Boolean).length?" · "+esc([cur.contact,cur.phone].filter(Boolean).join(" · ")):""} · ${cnt(cur.id)} позиций${cur.priceUpdatedAt?" · прайс от "+App.dt(cur.priceUpdatedAt):" · прайса нет"}${cur.note?" · "+esc(cur.note):""}</span>
+    ${cur?`<div class="supbar"><span><b>${esc(cur.name)}</b>${[cur.contact,cur.phone].filter(Boolean).length?" · "+esc([cur.contact,cur.phone].filter(Boolean).join(" · ")):""} · ${cnt(cur.id)} позиций${cur.priceUpdatedAt?" · загружено "+App.dt(cur.priceUpdatedAt):" · прайса нет"}${cur.note?" · "+esc(cur.note):""}</span>
       ${App.can("stock")?`<span class="row-f"><button class="btn sm" data-act="spImport" data-id="${esc(cur.id)}">Загрузить прайс</button><button class="btn sm ghost" data-act="supForm" data-id="${esc(cur.id)}">Изменить</button></span>`:""}</div>`:""}
     <section class="card crow-list">${shown.length?`<div class="sphead"><span>Товар · поставщик</span><span>Закупка</span></div>`:""}${shown.map(o=>{const k=offerKey(o),p=o.productId?App.byId("products",o.productId):null,isBest=multi[k]>1&&o.price>0&&o.price===best[k];
         return `<button type="button" class="crow sprow" data-act="spOpen" data-id="${o.id}">
@@ -123,7 +123,9 @@ ACT.spIn=id=>{const o=S.sprices.find(x=>String(x.id)===String(id));const p=o&&Ap
 
 const SPF=[["name","Название",["наименование","название","товар","модель","name","title","номенклатура"]],["sku","Артикул / код",["артикул","код","sku","штрихкод","part","арт"]],
   ["brand","Бренд",["бренд","производитель","brand","марка"]],["price","Цена",["цена","опт","price","стоимость","руб"]],["stock","Наличие",["наличие","остаток","кол-во","количество","stock","склад"]],
-  ["note","Примечание",["примечание","комментарий","описание","цвет","note"]]];
+  ["note","Примечание",["примечание","комментарий","описание","цвет","note"]],
+  ["published_at","Опубликовано",["опубликовано","дата публикации","published_at"]],
+  ["valid_until","Действует до",["действует до","valid_until"]]];
 let IMP=null;
 function loadXLSX(){return new Promise((ok,bad)=>{if(window.XLSX)return ok(window.XLSX);const s=document.createElement("script");s.src="js/vendor/xlsx.full.min.js";s.onload=()=>ok(window.XLSX);s.onerror=()=>bad(new Error("Не удалось загрузить модуль Excel"));document.head.appendChild(s)})}
 ACT.spImport=sid=>{
@@ -149,11 +151,12 @@ function spMap(rows){
   let hi=rows.findIndex(r=>r.filter(c=>String(c).trim()).length>=2&&r.some(c=>SPF.some(f=>f[2].some(a=>String(c).toLowerCase().includes(a)))));
   if(hi<0)hi=0;
   const head=rows[hi]||[],H=head.map(h=>String(h).toLowerCase().trim());
-  const guess=f=>{for(const a of f[2]){const i=H.indexOf(a);if(i>=0)return i}for(const a of f[2]){const i=H.findIndex(h=>h.includes(a)&&!(f[0]==="name"&&/код|артикул/.test(h)));if(i>=0)return i}return -1};
+  const guess=f=>{for(const a of f[2]){const i=H.indexOf(a);if(i>=0)return i}if(f[0]==="published_at"||f[0]==="valid_until")return -1;for(const a of f[2]){const i=H.findIndex(h=>h.includes(a)&&!(f[0]==="name"&&/код|артикул/.test(h)));if(i>=0)return i}return -1};
   IMP.rows=rows.slice(hi+1);IMP.head=head;
   if(!IMP.rows.length){$("#spMap").innerHTML='<p class="bad">В файле нет строк с данными</p>';return}
   $("#spMap").innerHTML=`<h3 class="sub-h">Колонки · строк: ${IMP.rows.length}</h3><div class="form">${SPF.map(f=>App.fld("sp_"+f[0],f[1],App.sel("sp_"+f[0],[["-1","— нет —"],...head.map((h,i)=>[String(i),String(h||"Колонка "+(i+1))])],String(guess(f))))).join("")}
     ${App.fld("spMode","Как загрузить",App.sel("spMode",[["replace","Заменить весь прайс этого поставщика"],["append","Добавить к текущему прайсу"]],"replace"))}</div>
+    <p class="muted">Для расчёта цены нужны даты поставщика «Опубликовано» и «Действует до» с часовым поясом, например 2026-02-01T11:00:00+03:00. Без этих дат цена не попадёт в рекомендации. Повторная загрузка не продлевает срок.</p>
     <div class="tbl-wrap"><table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${IMP.rows.slice(0,5).map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     <div class="acts"><button class="btn pri" data-act="spLoad">Загрузить ${IMP.rows.length} строк</button></div>`;
 }
@@ -163,8 +166,12 @@ ACT.spLoad=async(_,btn)=>{
   if(col.name<0||col.price<0)return App.toast("Укажите колонки «Название» и «Цена»");
   const sid=App.val("spS"),mode=App.val("spMode");
   const g=(r,k)=>col[k]>=0?String(r[col[k]]??"").trim():"";
-  const rows=IMP.rows.map(r=>({name:g(r,"name"),sku:g(r,"sku"),brand:g(r,"brand"),price:g(r,"price"),stock:g(r,"stock"),note:g(r,"note")})).filter(r=>r.name&&/\d/.test(r.price));
+  const rows=IMP.rows.map(r=>({name:g(r,"name"),sku:g(r,"sku"),brand:g(r,"brand"),price:g(r,"price"),stock:g(r,"stock"),note:g(r,"note"),
+    published_at:g(r,"published_at")||null,valid_until:g(r,"valid_until")||null})).filter(r=>r.name&&/\d/.test(r.price));
   if(!rows.length)return App.toast("Не нашлось строк с названием и ценой");
+  if(rows.some(r=>[r.published_at,r.valid_until].some(v=>v&&!Number.isFinite(App.quoteTime(v)))||
+    (r.published_at&&r.valid_until&&Date.parse(r.published_at)>=Date.parse(r.valid_until))))
+    return App.toast("Проверьте даты и часовой пояс. Срок должен заканчиваться после публикации.");
   btn.disabled=true;btn.textContent="Загружаем…";
   try{let n=0;for(let i=0;i<rows.length;i+=2000){n+=await App.api.rpc("supplier_price_load",{p_supplier:sid,p_rows:rows.slice(i,i+2000),p_mode:i===0?mode:"append"})}
     await App.reload(["sprices","suppliers"]);App.closeModal();App.ui.spSup=sid;App.ui.spQ="";App.render();

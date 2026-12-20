@@ -107,12 +107,18 @@ def supplier_regression(page):
         const snapshot=rows=>{
             App.S.sprices=rows;
             const row=analysis()[0], block=purchase(item,{productIds:[p.id]});
+            if(block?.bestSup&&!block.bestSup.exactColor)throw Error("incorrect supplier color label");
             const html=card(p,true,true);
             const cardCost=html.match(/data-act="pSetCost" data-id="([0-9.]+)"/);
             const plan=preview(p,{priceMode:"sup_rub",priceVal:1000,floorCost:true});
             return [row.bestSup?.price??null,cardCost?Number(cardCost[1]):null,
                     plan.changed?plan.price:null,block?.bestSup?.price??null];
         };
+        const earlier={...valid,sku:"qa",price:85000,publishedAt:iso(-7200000),updatedAt:iso(-1)};
+        const revised={...valid,sku:"qa"};
+        const appended=snapshot([earlier,revised,{...mismatch,sku:"qa",publishedAt:iso(-1000)}]);
+        const sold=snapshot([earlier,{...revised,stock:"0"}]);
+        const withdrawn=snapshot([earlier,{...revised,price:0,stock:"0"}]);
         const initial=snapshot([stale,mismatch,valid]);
         const updated=snapshot([stale,mismatch,{...valid,price:107000.49}]);
         const missing=snapshot([stale,mismatch,{...valid,publishedAt:null,validUntil:null}]);
@@ -121,10 +127,43 @@ def supplier_regression(page):
         p.cost=105000;
         const floor=market().price;
         offer.eligible=false;
-        return [initial,updated,missing,unknown,floor,market().changed];
+        return [initial,updated,missing,unknown,floor,market().changed,appended,sold,withdrawn];
     }""")
     assert result == [[105000,105000,106000,105000], [107000.49,107000.49,108000.49,107000.49],
-                      [None]*4, False,105000,False], result
+                      [None]*4, False,105000,False,[105000,105000,106000,105000],[None]*4,[None]*4], result
+
+
+def import_window(page):
+    # Exercise the real DB row mapper without connecting to Supabase.
+    mapper = (ROOT / "js/db.js").read_text().split("const M={", 1)[1].split("\n};", 1)[0]
+    page.evaluate("() => {const num=App.num; window.mapQuote=({" + mapper + "}).sprices}")
+    page.evaluate("""() => {
+      App.me.role="manager";
+      App.S.suppliers=[{id:"qa",name:"QA"}];
+      App.api.rpc=async(_,args)=>{window.imported=args.p_rows;return 1};
+      App.api.audit=App.reload=App.render=()=>{};
+      App.ACT.spImport("qa");
+    }""")
+    page.locator("#spPaste").fill("Название;Цена;Наличие;Опубликовано;Действует до\n"
+                                  "iPhone 16 Pro 256GB Black SIM + eSIM;105000;есть;2026-02-01T11:00:00+03:00;2026-02-01T18:00:00+03:00")
+    page.evaluate("window.messages=[];App.toast=msg=>messages.push(msg)")
+    paste = page.locator("#spPaste")
+    correct = paste.input_value()
+    for invalid in (correct.replace("+03:00", ""), correct.replace("02-01", "02-30"),
+                    correct.replace("18:00", "10:00")):
+        paste.fill(invalid)
+        page.locator('[data-act="spLoad"]').click(timeout=3000)
+        assert page.evaluate("!window.imported && messages.pop().includes('часовой пояс')")
+    paste.fill(correct)
+    page.locator('[data-act="spLoad"]').click(timeout=3000)
+    row = page.evaluate("window.imported[0]")
+    assert row.get("published_at") == "2026-02-01T11:00:00+03:00" and row.get("valid_until") == "2026-02-01T18:00:00+03:00", row
+
+    assert page.evaluate("""row=>{
+      const mapped=mapQuote({...row,id:1,supplier_id:"qa",updated_at:"2026-02-01T18:30:00+03:00"});
+      const at=time=>App.pricingOffersFor({name:row.name},[mapped],Date.parse(time)).length;
+      return [at("2026-02-01T07:59:59Z"),at("2026-02-01T08:00:00Z"),at("2026-02-01T14:59:59Z"),at("2026-02-01T15:00:00Z")];
+    }""",row) == [0,1,1,0]
 
 
 def main():
@@ -138,6 +177,7 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(ORIGIN + "/?ws=pos#pos")
             supplier_regression(page)
+            import_window(page)
             page.reload()
             matches = page.evaluate("""() => {
                 const cache = App.marketCatalog, saved = cache.indexed;
@@ -179,6 +219,7 @@ def main():
                         undated:{publishedAt:""},
                         noExpiry:{validUntil:""},
                         importOnly:{publishedAt:null,validUntil:null},
+                        invalidDay:{publishedAt:"2026-02-30T11:00:00+03:00"},
                         noOffset:{publishedAt:checkedAt.slice(0,-1)},
                         zero:{stock:"0"},
                         sold:{stock:"Нет в наличии"},

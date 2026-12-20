@@ -145,15 +145,12 @@ App.extractPriceSpec=function(input){
 // Pricing needs a confirmed offer. Keep raw purchase lists available for manual review.
 // supplier_prices.updated_at and suppliers.price_updated_at record imports.
 // Old files may be reloaded. Only a source window with explicit offsets proves validity.
-function quoteTime(value){
-  return typeof value==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
-    ?Date.parse(value):NaN;
-}
+const sourceDate=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
 function usableSupplierOffer(o,target,now,spec){
   if(!o||!o.supplierId)return false;
   const price=num(o.price);
   if(!(price>0)||!App.isAmount(price)||!Number.isSafeInteger(App.kopeks(price)))return false;
-  if(!(quoteTime(o.publishedAt)<=now&&now<quoteTime(o.validUntil)))return false;
+  if(!(App.quoteTime(o.publishedAt)<=now&&now<App.quoteTime(o.validUntil)))return false;
   const stock=String(o.stock??"").trim().toLowerCase();
   if(!/^(?:в наличии|есть|да|in stock|available|\+)$/.test(stock)){
     const qty=stock.match(/^(\d+)(?:[.,]0+)?\s*(?:шт\.?|pcs?|\+)?$/);
@@ -164,10 +161,27 @@ function usableSupplierOffer(o,target,now,spec){
   return !offer.isAccessory&&["modelKey","memory","color","sim","ram"].every(key=>target[key]===offer[key]);
 }
 
+// Append can leave several revisions of one supplier SKU. A later publication
+// supersedes the old one even when the new price expires or sells out.
+function latestQuotes(rows,now){
+  const latest=new Map();
+  const editions=rows.map(row=>{
+    const o=row?.raw||row;
+    if(!o?.sku||!o.supplierId)return null;
+    const stamp=App.quoteTime(o.publishedAt);
+    if(!(stamp<=now))return null;
+    const spec=row.spec||App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
+    const key=JSON.stringify([o.supplierId,o.sku,spec.modelKey,spec.memory,spec.color,spec.sim,spec.ram]);
+    if(!latest.has(key)||stamp>latest.get(key))latest.set(key,stamp);
+    return {key,stamp};
+  });
+  return rows.filter((_,i)=>!editions[i]||editions[i].stamp===latest.get(editions[i].key));
+}
+
 App.pricingOffersFor=(p,offers=App.offersFor?.(p)||[],now=Date.now())=>{
   if(!offers.length)return [];
   const target=App.extractPriceSpec(p);
-  return offers.filter(o=>(!o.productId||o.productId===p.id)&&usableSupplierOffer(o,target,now));
+  return latestQuotes(offers,now).filter(o=>o&&(!o.productId||o.productId===p.id)&&usableSupplierOffer(o,target,now));
 };
 
 const catalogCache={user:null,loading:false,loaded:false,promise:null,sourceAt:null,failedSources:0,totalVariants:0,items:[],indexed:[],error:""};
@@ -430,7 +444,8 @@ function getIndexedSupplierPrices(){
   _supCacheLen=list.length;
   _supIndexed=[];
   for(const o of list){
-    if(!o||!(num(o.price)>0))continue;
+    // Keep withdrawals until the current revision has been chosen.
+    if(!o)continue;
     const spec=App.extractPriceSpec([o.name,o.brand,o.note].filter(Boolean).join(" "));
     _supIndexed.push({raw:o,price:App.kopeks(o.price)/100,productId:o.productId||"",spec});
   }
@@ -518,7 +533,8 @@ function resolveSuppliers(item,our){
   const matches=[],now=Date.now();
   itemSpec.sim=itemSim;
   if(indexed.length&&itemSpec.modelKey){
-    for(const entry of indexed){
+    const candidates=indexed.filter(e=>e.spec.modelKey===itemSpec.modelKey);
+    for(const entry of latestQuotes(candidates,now)){
       const linked=Boolean(entry.productId&&pidSet.has(entry.productId));
       if(entry.productId&&!linked)continue;
       if(!usableSupplierOffer(entry.raw,itemSpec,now,entry.spec))continue;
@@ -531,7 +547,8 @@ function resolveSuppliers(item,our){
         name:entry.raw.name||"",
         stock:entry.raw.stock||"",
         note:entry.raw.note||"",
-        updatedAt:entry.raw.updatedAt||(supObj&&supObj.priceUpdatedAt)||"",
+        publishedAt:entry.raw.publishedAt,validUntil:entry.raw.validUntil,
+        exactColor:Boolean(itemSpec.color&&entry.spec.color===itemSpec.color),
         linked
       });
     }
@@ -637,8 +654,8 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
   const summaryGrid=`<div class="market-intel-grid" aria-label="Сверка закупки, нашей цены и рынка">
     <div class="market-intel-box is-buy">
       <span>Закупка у поставщика</span>
-      <strong>${bestSup?esc(rub.format(bestSup.price)):"Нет в прайсах"}</strong>
-      <small>${bestSup?`${esc(bestSup.supplierName)}${sup.supOffers.length>1?` · ещё ${sup.supOffers.length-1} пост.`:""}`:(crmCost>0?`На складе CRM: ${esc(rub.format(crmCost))}`:"Не найдено в прайсах")}</small>
+      <strong>${bestSup?esc(rub.format(bestSup.price)) :"Нет подтверждённой цены"}</strong>
+      <small>${bestSup?`${esc(bestSup.supplierName)}${sup.supOffers.length>1?` · ещё ${sup.supOffers.length-1} пост.`:""}`:(crmCost>0?`На складе CRM: ${esc(rub.format(crmCost))}` :"Проверьте наличие и срок прайса")}</small>
     </div>
     <div class="market-intel-box">
       <span>Себестоимость в CRM</span>
@@ -676,7 +693,7 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
             return `<li>
               <div class="market-sup-info">
                 <div><strong>${esc(s.supplierName)}</strong> ${i===0?'<span class="pill ok sm">лучшая закупка</span>':`<span class="pill mute sm">+${esc(rub.format(delta))}</span>`}${!s.exactColor?' <span class="pill mute sm">общий цвет</span>':""}</div>
-                <small>${esc(s.name)}${s.stock?` · наличие: ${esc(s.stock)}`:""}${s.updatedAt?` · прайс ${esc(App.dt(s.updatedAt))}`:""}</small>
+                <small>${esc(s.name)}${s.stock?` · наличие: ${esc(s.stock)}`:""} · опубликовано ${sourceDate.format(Date.parse(s.publishedAt))} · действует до ${sourceDate.format(Date.parse(s.validUntil))} МСК</small>
               </div>
               <div class="market-sup-right">
                 <strong>${esc(rub.format(s.price))}</strong>
@@ -688,7 +705,7 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
         </ul>
       </div>`
     :(ourFull&&ourFull.primaryId
-      ?`<div class="market-sup-empty"><span class="muted">В загруженных прайсах поставщиков эта конфигурация не найдена (учётная закупка CRM: ${crmCost>0?esc(rub.format(crmCost)):"не задана"}).</span><button type="button" class="btn sm ghost" data-act="openProduct" data-id="${esc(ourFull.primaryId)}">К товару →</button></div>`
+      ?`<div class="market-sup-empty"><span class="muted">Нет подтверждённой цены для этой конфигурации. Проверьте вариант, наличие и срок прайса (учётная закупка CRM: ${crmCost>0?esc(rub.format(crmCost)):"не задана"}).</span><button type="button" class="btn sm ghost" data-act="openProduct" data-id="${esc(ourFull.primaryId)}">К товару →</button></div>`
       :"");
 
   return summaryGrid+supList;

@@ -147,6 +147,7 @@ const M={
   categories:r=>({id:r.id,name:["акссесуары","акcсесуары","аксcесуары","акccесуары"].includes(String(r.name||"").trim().toLowerCase())?"Аксессуары":r.name,parentId:r.parent_id||"",isDevice:r.is_device,isUsed:!!r.is_used}),
   suppliers:r=>({id:r.id,name:r.name,inn:r.inn||"",contact:r.contact||"",phone:r.phone||"",note:r.note||"",priceUpdatedAt:r.price_updated_at||""}),
   sprices:r=>({id:r.id,supplierId:r.supplier_id,name:r.name,sku:r.sku||"",brand:r.brand||"",price:num(r.price),stock:r.stock||"",note:r.note||"",productId:r.product_id||"",updatedAt:r.updated_at,
+    publishedAt:r.published_at||null,validUntil:r.valid_until||null,
     _s:[r.name,r.sku,r.brand,r.note].join(" ").toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-я0-9]+/g," ")}),
   services:r=>({id:r.id,name:r.name,group:r.grp||"",price:num(r.price)}),
   customers:r=>({id:r.id,name:r.name,phone:App.fmtPhone(r.phone),phone2:r.phone2?App.fmtPhone(r.phone2):"",email:r.email||"",birthday:r.birthday||"",source:r.source||"",

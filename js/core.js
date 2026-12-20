@@ -100,6 +100,12 @@ const _df=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",month:"2-digit",year:"2
 const _tsC=new Map();
 App.ts = v=>{if(v==null||v==="")return NaN;if(typeof v==="number")return v;if(v instanceof Date)return +v;let t=_tsC.get(v);if(t===undefined){t=Date.parse(v);if(_tsC.size>200000)_tsC.clear();_tsC.set(v,t)}return t};
 const _fmt=(f,iso)=>{if(!iso)return "—";const t=App.ts(iso);return isNaN(t)?"—":f.format(t)};
+// A supplier timestamp must carry its own UTC offset. Reject normalized dates like 30 February.
+App.quoteTime=value=>{
+  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)$/.test(value))return NaN;
+  const day=value.slice(0,10),utc=new Date(day+"T00:00:00Z");
+  return Number.isFinite(+utc)&&utc.toISOString().startsWith(day)?Date.parse(value):NaN;
+};
 App.dt = iso=>_fmt(_df,iso);
 App.dtt = iso=>_fmt(_dtf,iso).replace(", ",",\u00a0");
 App.shiftCalendarDays = (date,days)=>{const d=new Date(date);d.setDate(d.getDate()+days);return d};

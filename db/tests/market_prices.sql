@@ -66,4 +66,27 @@ begin
 exception when insufficient_privilege then
   null;
 end $$;
+-- Replacing the same file must not shift the supplier's validity interval.
+reset role;
+insert into auth.users(id) values ('b1020000-0000-4000-8000-000000000003');
+insert into public.staff(id,full_name,role) values ('b1020000-0000-4000-8000-000000000003','QA прайс','manager');
+insert into public.suppliers(id,name) values ('b1020000-0000-4000-8000-000000000004','QA прайс');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b1020000-0000-4000-8000-000000000003',true);
+set local timezone='America/Los_Angeles';
+do $$
+declare sid uuid:='b1020000-0000-4000-8000-000000000004';
+  rows_in jsonb:='[{"name":"QA","price":"105000","stock":"есть","published_at":"2026-02-01T11:00:00+03:00","valid_until":"2026-02-01T18:00:00+03:00"}]';
+begin
+  for i in 1..2 loop
+    perform public.supplier_price_load(sid,rows_in);
+    if (select count(*) from public.supplier_prices where supplier_id=sid)<>1 or not exists(
+      select from public.supplier_prices where supplier_id=sid and published_at=rows_in->0->>'published_at'
+        and valid_until=rows_in->0->>'valid_until' and valid_until::timestamptz='2026-02-01 15:00Z'::timestamptz
+    ) then raise exception 'Срок прайса изменился при импорте'; end if;
+  end loop;
+  perform public.supplier_price_load(sid,'[{"name":"Старый файл","price":85000}]','append');
+  if not exists(select from public.supplier_prices where supplier_id=sid and price=85000
+    and published_at is null and valid_until is null) then raise exception 'Импорт подменил дату источника'; end if;
+end $$;
 rollback;
