@@ -115,7 +115,7 @@ VIEWS.orders={
     const q=u.soQ.toLowerCase();
     const matchesStatus=(o,key)=>{
       if(key==="open")return isOpen(o);
-      if(key==="paid"||key==="unpaid")return isOpen(o)&&(key==="paid"?o.paid:!o.paid&&!o.paymentReview&&!o.routeBlocked);
+      if(key==="paid"||key==="unpaid")return isOpen(o)&&(key==="paid"?o.paid:!o.paid&&!o.paymentReview&&!o.routeBlocked&&!App.siteReserveReview(o));
       return key==="all"||o.status===key;
     };
     const list=App.sortDesc(S.siteorders).filter(o=>matchesStatus(o,u.soSt)
@@ -138,9 +138,16 @@ ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
 const paidOnSite=o=>o.paymentReview||(o.source!=="store"&&o.paid);
 App.sitePaymentReview=o=>paidOnSite(o)&&["new","confirmed"].includes(o.status);
+App.siteReserveReview=o=>!o.routeBlocked&&!paidOnSite(o)&&!o.paid&&(o.source!=="store"||o.extId)&&
+  ["new","confirmed"].includes(o.status)&&(!o.reserveWh||!o.pointId||o.pointId!==o.reservePoint||
+  (App.settings().siteReserveWh&&App.settings().siteReserveWh!==o.reserveWh));
+const reserveNotice=()=>App.can("finance")
+  ?"Не принимайте оплату. Сверьте точку заказа, склад резерва и серийный номер с движениями товара. Выдача заблокирована."
+  :"Не принимайте оплату. Передайте номер заказа управляющему для сверки склада и резерва.";
 const reviewStep=()=>App.can("finance")?"Сверьте заказ и сумму у платёжного провайдера.":"Передайте номер заказа управляющему.";
 const paidNotice=()=>`Сумма оплаты не подтверждена. Не принимайте оплату повторно. ${reviewStep()} Выдача без зачёта аванса заблокирована.`;
 const paymentPill=o=>{
+  if(App.siteReserveReview(o))return ' <span class="pill warn">Сверить резерв</span>';
   if(App.sitePaymentReview(o))return ' <span class="pill warn">Сверить оплату</span>';
   if(o.status==="cancelled"&&paidOnSite(o))return ' <span class="pill warn">Проверить возврат</span>';
   return o.paid&&o.source==="store"?' <span class="pill ok">оплачен</span>':"";
@@ -154,6 +161,7 @@ ACT.openSO=id=>{
     const linkedInq=(S.siteinquiries||[]).find(i=>i.orderId===o.id);
     const ti=o.tradeIn;
     App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+paymentPill(o)+srcPill(o.source))+`
+      ${App.siteReserveReview(o)?`<p role="alert" class="hint warn">${reserveNotice()}</p>`:""}
       ${open&&paidOnSite(o)?`<p role="alert" class="hint warn">${paidNotice()}</p>`:""}
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open&&!o.routeBlocked?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
       <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?`<a class="num" href="tel:+7${App.phoneKey(o.phone)}">${esc(fmtPh(o.phone))}</a>`:""}${o.email?" · "+esc(o.email):""}</small></div>
@@ -165,7 +173,7 @@ ACT.openSO=id=>{
         return `<div class="whr"><span class="whr-main" style="cursor:default"><b>${esc(i.name)}</b><small>${p?esc(App.catName(p)):"нет в CRM"}${i.sku?" · "+esc(i.sku):""}${(i.from||[]).length?" · резерв: "+(i.from||[]).map(f=>esc(App.whName(f.wh))+(f.qty>1?" ×"+f.qty:"")).join(", "):""}</small>${i.problem?`<small class="bad">${esc(i.problem)}</small>`:""}</span>
           <span class="whr-q ${reserved<i.qty&&open?"bad":""}">${i.qty} шт</span><span class="whr-p">${money(i.price*i.qty)}</span></div>`}).join("")}</div>
       <div class="row-f wrap" style="margin-top:10px">${o.phone?`<button class="btn sm" data-act="soMsg" data-id="${esc(o.id)}">Написать покупателю</button>`:""}${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`:""}${sale?`<button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">Продажа ${esc(sale.num)}</button>`:""}${o.extId?`<small class="muted">ID на сайте: ${esc(o.extId)}</small>`:""}</div>
-      ${open&&can&&!o.routeBlocked?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="soEdit" data-id="${esc(id)}">Изменить</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}" ${paidOnSite(o)?"disabled":""}>${paidOnSite(o)?"Нужна сверка":"Провести продажу"}</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
+      ${open&&can&&!o.routeBlocked?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="soEdit" data-id="${esc(id)}" ${App.siteReserveReview(o)?"disabled":""}>Изменить</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}" ${paidOnSite(o)||App.siteReserveReview(o)?"disabled":""}>${paidOnSite(o)||App.siteReserveReview(o)?"Нужна сверка":"Провести продажу"}</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
 };
@@ -362,6 +370,7 @@ ACT.soCancel=(id,btn)=>{
 };
 ACT.soPay=id=>{
   const o=App.byId("siteorders",id);if(!o)return;
+  if(App.siteReserveReview(o))return App.toast(reserveNotice());
   if(o.routeBlocked)return App.toast(o.problems);
   if(paidOnSite(o))return App.toast(paidNotice());
   if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
@@ -387,6 +396,7 @@ ACT.soPay=id=>{
 };
 ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const o=App.byId("siteorders",id);if(!o)return;
+  if(App.siteReserveReview(o)){App.closeModal();return App.toast(reserveNotice())}
   if(o.routeBlocked){App.closeModal();return App.toast(o.problems)}
   if(paidOnSite(o)){App.closeModal();return App.toast(paidNotice())}
   const {payments:pays,valid,rest,got:sum}=App.splitPayment("sop_",o.total);

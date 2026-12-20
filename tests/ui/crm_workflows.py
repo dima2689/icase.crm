@@ -15,7 +15,7 @@ SAMPLE = """
       estimate:100.35,created_at:new Date().toISOString(),problem:'Экран',status:'ready'}],
     preorders:[{id:'pre',num:'ПЗ-1',point_id:point,product_id:'product',customer_id:'client',
       price:100.35,created_at:new Date().toISOString(),status:'arrived'}],
-    site_orders:[{id:'web',num:'З-1',total:100.25,status:'confirmed',payment:'Карта',
+    site_orders:[{id:'web',point_id:point,reserve_point_at_import:point,reserve_wh_at_import:'wh',num:'З-1',total:100.25,status:'confirmed',payment:'Карта',
       items:[{name:'Кабель',product_id:'product',price:100.25,qty:1}],created_at:new Date().toISOString()}],
     cash_ops:['Р-1','ПЗ-1'].map((ref,i)=>({id:i+1,ref,type:'prepay',amount:0.10,method:'card',
       point_id:point,created_at:new Date().toISOString(),shift_id:'shift'})),
@@ -497,6 +497,16 @@ def payment_review_queue(browser,width,role):
         window.writes=[];App.api.rpc=async name=>writes.push(name);
         App.printHtml=html=>window.preview=html;
     }""")
+    p.evaluate('''async()=>{
+        fixture.site_orders.push({...fixture.site_orders[1],id:'shared',num:'С-110',reserve_point_at_import:null});
+        await App.reload(['siteorders']);App.render();
+    }''')
+    shared=p.locator('[data-act=openSO][data-id=shared]')
+    assert 'Сверить резерв' in shared.inner_text()
+    shared.click()
+    assert p.is_disabled('[data-act=soPay]') and p.is_disabled('[data-act=soEdit]')
+    assert 'Не принимайте оплату' in p.inner_text('#modal')
+    p.keyboard.press('Escape')
     row=p.locator('[data-act=openSO][data-id=web]')
     assert 'Сверить оплату' in row.inner_text() and not row.locator('.pill.ok').count()
     for key in ['second','manual']:
@@ -538,7 +548,7 @@ def incoming_orders(browser, width, role):
         fixture.settings[0].site_orders=true;
         fixture.site_orders=rows;
         await App.reload(['settings','siteorders']);App.render();
-    }""",[dict(id=key,num=key,status='new',source='site',payment_review=key=='unclear',paid=paid,total=500,
+    }""",[dict(id=key,num=key,status='new',source='site',point_id='A',reserve_point_at_import='A',reserve_wh_at_import='wh',payment_review=key=='unclear',paid=paid,total=500,
                       created_at='2026-01-01',items=[]) for key,paid in [('paid',True),('waiting',False),('unclear',False)]])
     def select(key,expected):
         if p.is_visible('#soStSelect'):

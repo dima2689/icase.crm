@@ -14,8 +14,9 @@ const r0=pv.render.bind(pv);pv.render=function(){const html=r0();if(!App.point()
     const atPoint=f=>App.byId("warehouses",f.wh)?.pointId===pt;
     for(const order of S.siteorders.filter(o=>o.status==="confirmed"&&o.items?.some(i=>i.from?.some(atPoint)))){
       const check=App.sitePaymentReview(order);
-      if(check)review=true;
-      wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">${check?"Сверить оплату ·":"Заказ сайта"} ${esc(order.num)}</button>`);
+      const hold=App.siteReserveReview(order);
+      if(check||hold)review=true;
+      wait.push(`<button class="wchip" data-act="openSO" data-id="${esc(order.id)}">${check?"Сверить оплату ·":hold?"Сверить резерв ·":"Заказ сайта"} ${esc(order.num)}</button>`);
     }
   }
   const bar=wait.length?`<div class="posquick pos-issue"><div class="pq-w"><span class="muted">${review?"Заказы":"Ждут выдачи:"}</span>${(App.workflowPilot()?wait:wait.slice(0,6)).join("")}${pz.length>6?'<a class="btn sm ghost" href="#preorders">Все предзаказы</a>':""}</div></div>`:"";
