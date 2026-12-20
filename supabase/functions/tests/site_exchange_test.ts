@@ -103,4 +103,5 @@ const noHook=async(fn:string,args?:any)=>{
 };
 await syncRun(noHook,()=>null);
 ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
+await import("./photo_delivery_test.ts");
 if (fails) Deno.exit(1);
