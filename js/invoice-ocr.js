@@ -1032,6 +1032,29 @@ async function recognizePdfFile(file,onProgress,isCancelled){
   return {parsed:App.parseInvoiceText(allLines.join("\n")),previewUrl};
 }
 
+App.readSamsungPhoto=async(file,progress,active)=>{
+  if(!file.size||file.size>25*1024*1024)throw Error("Выберите фото размером до 25 МБ.");
+  const img=await loadImageElement(file,file.name).catch(()=>{throw Error("Фото не открылось. Попробуйте JPG или PNG.")});
+  if(!active())return;
+  const canvas=document.createElement("canvas");
+  const scale=Math.min(2,2400/Math.max(img.naturalWidth,img.naturalHeight));
+  canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+  canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  const notify=(_,pct)=>{if(active())progress("Читаю наклейку… "+pct+"%")};
+  try{
+    const worker=await getOcrWorker(notify);
+    if(!active())return;
+    const {data}=await worker.recognize(canvas,{rotateAuto:true},{text:true});
+    if(active())return App.samsungPhotoLabel(data.text);
+  }finally{
+    canvas.width=canvas.height=1;
+    if(ocrProgressCb===notify)ocrProgressCb=null;
+  }
+};
+
 async function recognizeImageFile(file,onProgress,isCancelled){
   onProgress("Подготовка и улучшение чёткости фото…",12);
   const previewUrl=await new Promise((ok,bad)=>{

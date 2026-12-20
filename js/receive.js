@@ -2218,7 +2218,16 @@ ACT.rcvSamsung=(raw="")=>{
   ACT.rcvNewItem("","","","",label);
 };
 function samsungFields(x){
-  return '<p class="full muted" id="sgHint" role="status">Введите S/N. Для нового устройства добавьте IMEI или код модели с коробки.</p>'+
+  return `<div class="full">
+    <div class="row-f">
+      <button type="button" class="btn pri" id="sgCameraBtn">Снять наклейку</button>
+      <button type="button" class="btn" id="sgFileBtn">Выбрать фото</button>
+    </div>
+    <input hidden type="file" id="sgCamera" accept="image/*" capture="environment">
+    <input hidden type="file" id="sgFile" accept="image/*">
+    <p class="muted" id="sgPhotoStatus" role="status">Поместите в кадр одну наклейку целиком. Фото обрабатывается на устройстве.</p>
+    <img hidden id="sgPreview" alt="Наклейка для сверки" style="max-width:100%;max-height:220px;object-fit:contain">
+  </div>`+'<p class="full muted" id="sgHint" role="status">Введите S/N. Для нового устройства добавьте IMEI или код модели с коробки.</p>'+
     [["sgSerial","Серийный номер",x.serial,"S/N"],["sgImei","IMEI",x.imei,"15 цифр"],
      ["sgSecond","IMEI 2",x.imei2,"Если есть"],["sgCode","Код модели",x.code,"SM-S948B"],
      ["sgModel","Модель",x.model,"Galaxy"],["sgMemory","Память",x.memory,"256 ГБ"],["sgColor","Цвет","",""]]
@@ -2319,6 +2328,51 @@ function bindSamsung(x){
   $("#niBrand").value="Samsung";$("#niBrand").readOnly=true;
   $("#niSer").checked=true;$("#niSer").disabled=true;
   $("#niQty").closest(".fld").hidden=true;
+  const status=$("#sgPhotoStatus"),preview=$("#sgPreview");
+  const fields={sgSerial:"serial",sgImei:"imei",sgSecond:"imei2",sgCode:"code",sgMemory:"memory",sgColor:"color",sgModel:"model"};
+  let run=0;
+  async function photo(input){
+    const file=input.files?.[0];if(!file)return;
+    input.value="";
+    const ticket=++run,active=()=>ticket===run&&status.isConnected&&!$("#scrim").hidden;
+    const before=Object.keys(fields).map(App.val);
+    const url=URL.createObjectURL(file);
+    preview.hidden=false;preview.onload=preview.onerror=()=>URL.revokeObjectURL(url);preview.src=url;
+    status.textContent="Подготавливаю фото…";
+    let timer;
+    try{
+      const data=await Promise.race([
+        App.readSamsungPhoto(file,text=>{status.textContent=text},active),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Время распознавания истекло. Снимите наклейку крупнее.")),45000)})
+      ]);
+      if(!active()||!data)return;
+      if(data.conflict){status.textContent="На снимке противоречивые данные. Снимите одну наклейку крупнее.";return}
+      if(Object.keys(fields).some((id,i)=>before[i]!==App.val(id))){
+        status.textContent="Поля изменились. Ввод сохранён, повторите распознавание.";return;
+      }
+      const invalid=[];
+      for(const [key,name] of [["imei","IMEI"],["imei2","IMEI 2"]]){
+        if(data[key]&&!App.luhnOk(data[key])){invalid.push(name);data[key]=""}
+      }
+      const differs=Object.entries(fields).some(([id,key])=>data[key]&&App.val(id)&&codeKey(data[key])!==codeKey(App.val(id)));
+      if(differs){status.textContent="Фото расходится с введёнными данными. Поля оставлены без изменений.";return}
+      if(!data.serial&&!data.imei&&!data.imei2&&!data.model&&!data.code){
+        status.textContent="Не удалось прочитать наклейку. Снимите её крупнее, без бликов.";return;
+      }
+      for(const [id,key] of Object.entries(fields))if(data[key]&&!App.val(id))$("#"+id).value=data[key];
+      title();identify();
+      const missing=[["sgModel","модель"],["sgMemory","память"],["sgColor","цвет"],["sgImei","IMEI"],["sgSecond","IMEI 2"],["sgSerial","S/N"]].filter(([id])=>!App.val(id)).map(([,name])=>name);
+      status.textContent=(invalid.length?"Не прошли проверку "+invalid.join(", ")+". ":"")+
+        (missing.length?"Уточните "+missing.join(", ")+". ":"")+"Сверьте поля с наклейкой перед добавлением.";
+    }catch(e){
+      if(active())status.textContent=/^(Фото |Выберите фото|Время распознавания)/.test(e.message)?e.message:"Не удалось распознать фото. Проверьте соединение или заполните поля вручную.";
+    }finally{clearTimeout(timer);if(ticket===run)run++}
+  }
+  for(const id of ["sgCamera","sgFile"]){
+    const input=$("#"+id);
+    input.onchange=()=>photo(input);
+    $("#"+id+"Btn").onclick=()=>input.click();
+  }
   generated.set("sgModel",x.model);
   for(const id of ["sgModel","sgMemory","sgColor"])$("#"+id).oninput=title;
   for(const id of ["sgSerial","sgImei","sgSecond","sgCode"]){

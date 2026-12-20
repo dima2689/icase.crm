@@ -10,3 +10,4 @@ Warehouse and receiving UI only.
 Include valuation through resale after refunds and defect reporting.
 Surface incomplete cost evidence without rewriting receipts or wages.
 Support Samsung label intake without third-party serial disclosure.
+Read a Samsung box photo in the browser to prefill the editable receiving form.

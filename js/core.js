@@ -425,3 +425,30 @@ App.samsungLabel = raw=>{
     imei:first[0]||(/^\d{15}$/.test(text)?text:""),imei2:second[0]||"",
     conflict:[codes,serials,first,second,memory].some(a=>a.length>1)};
 };
+
+// Parse only labelled identifiers. A barcode, EID or arbitrary digit run is not an IMEI.
+App.samsungPhotoLabel=raw=>{
+  const text=String(raw||"").normalize("NFKC").replace(/[–—‐‑]/g,"-")
+    .replace(/[ \t]+/g," ").replace(/\bSM\s*-\s*/gi,"SM-")
+    .replace(/\b(?:[I1l]ME[I1l]|IМЕI)\s*[\[(]?([12])?[\])]?\s*[:#-]?\s*((?:\d[ -]?){14}\d)(?!\d)/gi,
+      (_,n,d)=>"IMEI"+(n||"1")+": "+d.replace(/\D/g,""))
+    .replace(/\bS\s*\/\s*N\b/gi,"S/N");
+  const x=App.samsungLabel(text);
+  if(!/\b(?:S\/?N|SERIAL)\b/i.test(text))x.serial="";
+  if(!/\bIMEI/i.test(text))x.imei="";
+  const unique=re=>[...new Set(Array.from(text.matchAll(re),m=>m[1].trim().toLowerCase()))];
+  const models=unique(/\bGalaxy\s+((?:[SAMF]\d{2}(?:\s*(?:Ultra|Plus|FE)|\+)?|Z\s*(?:Fold|Flip)\s*\d+)(?:\s+5G)?)(?![a-z0-9])/gi);
+  const pretty=s=>s.replace(/(^|[ -])([a-zа-яё])/g,(_,a,b)=>a+b.toUpperCase());
+  const model=models.length?"Galaxy "+pretty(models[0]).replace(/5g$/,"5G").replace(/ Fe\b/," FE").replace(/ Plus/,"+"):"";
+  const norm=s=>s.toLowerCase().replace(/5g$|\s/g,"");
+  if(models.length>1||model&&x.model&&norm(model)!==norm(x.model))x.conflict=true;
+  x.model=x.model||model;
+  const colors=unique(/(?:\bcolou?r|цвет)\s*[:#-]?\s*([a-zа-яё-]+(?: [a-zа-яё-]+){0,2})(?=\s*(?:$|[,;/]|\d))/gim);
+  if(!colors.length)colors.push(...unique(/\b((?:(?:titanium|phantom|awesome|light|dark|navy|cobalt|sky|silver|pink|jet|blue|ice) )?(?:black|white|blue|navy|gray|grey|silver|violet|purple|red|green|mint|yellow|orange|pink|gold|graphite|cream|beige|lavender|peach|coral|rose|teal|burgundy|jetblack|icyblue|silverblue|whitesilver))\b/gi));
+  x.color=colors.length===1?pretty(colors[0]):"";
+  const tb=unique(/\b([12])\s*(?:TB|ТБ)(?![a-zа-я0-9])/gi);
+  if(tb.length===1&&!x.memory)x.memory=tb[0]+" ТБ";
+  else if(tb.length)x.conflict=true;
+  if(x.imei&&x.imei===x.imei2)x.conflict=true;
+  return x;
+};

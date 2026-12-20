@@ -3,3 +3,4 @@ Use invoker RLS and conditional delete with rollback on count mismatch. Reuse th
 Use the locked product and sale line before the return movement. Keep IMEI valuation by unit. Count defective returns separately from gross margin. No retrospective ledger rewrites.
 Only cost readers see review controls. Exclude fully reversed lines from the outstanding review queue. Period totals remain estimates when zero-cost goods appear.
 Resolve exact local device identities before TAC or model hints. Never infer configuration from a serial prefix.
+Reuse local OCR assets. Validate IMEIs, reject conflicting identifiers and discard stale results. Never save from OCR alone.

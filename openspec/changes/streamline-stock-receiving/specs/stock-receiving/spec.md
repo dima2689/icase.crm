@@ -37,3 +37,12 @@ The receiver SHALL use a known device or review an editable suggested model with
 #### Scenario: Unknown serial
 - **WHEN** a new Samsung serial has no match
 - **THEN** keep the serial and accept an IMEI, box code or manual model without guessing memory or color
+
+### Requirement: Photo of Samsung label
+Receiving SHALL offer camera and file input with local recognition of model, storage, color, IMEI1, IMEI2 and S/N.
+#### Scenario: Label review
+- **WHEN** a single label is legible
+- **THEN** populate empty fields for review without creating a product
+#### Scenario: Uncertain input
+- **WHEN** results conflict or identifiers are invalid
+- **THEN** protect existing edits and indicate that the operator must check the label

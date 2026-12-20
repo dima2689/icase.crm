@@ -1,12 +1,32 @@
 """Isolated receiving UI. No external lookup or write."""
+from base64 import b64decode
+from cashier_checkout import TYPES
 from crm_workflows import os, setup, sync_playwright
 
+
+TYPES['.gz']='application/gzip'
 
 def run(browser, width):
     errors=[]
     p=setup(browser,width,'owner',errors,'/?ws=crm#receive')
     p.set_default_timeout(4500)
     p.wait_for_selector('#rcvQ')
+    p.evaluate("App.ACT.rcvSamsung()")
+    assert p.get_attribute('#sgCamera','capture')=='environment'
+    image=p.evaluate("""()=>{
+      const c=document.createElement('canvas'),ctx=c.getContext('2d');
+      c.width=960;c.height=550;ctx.fillStyle='white';ctx.fillRect(0,0,960,550);
+      ctx.fillStyle='black';ctx.font='44px Arial';
+      ['Samsung Galaxy S26 Ultra','SM-S948B/DS','256 GB','Color: Black',
+       'IMEI1: 490154203237518','IMEI2: 356938035643809','S/N: RF8X1234567']
+        .forEach((line,i)=>ctx.fillText(line,40,65+i*70));
+      return c.toDataURL().split(',')[1];
+    }""")
+    p.locator('#sgFile').set_input_files({'name':'box.png','mimeType':'image/png','buffer':b64decode(image)})
+    p.wait_for_function('document.querySelector("#sgPhotoStatus").textContent.match(/Сверьте|Не удалось|расходится|противоречивые|истекло/)',timeout=50000)
+    values=[p.input_value('#sg'+key) for key in ['Model','Memory','Color','Imei','Second','Serial']]
+    assert values==['Galaxy S26 Ultra','256 ГБ','Black','490154203237518','356938035643809','RF8X1234567'],(values,p.inner_text('#sgPhotoStatus'))
+    p.evaluate("App.closeModal()")
     p.evaluate("""()=>{
       App.rcvLoad({wh:'wh',lines:[]});App.render();
       window.created=[];
