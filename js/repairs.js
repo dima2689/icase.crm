@@ -164,6 +164,7 @@ function prevHtml(imei,cust,dev){
     const st=App.ACTIVE.includes(r.status)?`<b class="badc">сейчас в ремонте</b> · ${esc(App.RS[r.status].label)}`:r.status==="cancel"?"отказ":`выдан ${App.dt(r.closedAt)}${we?ok?` · <b class="okc">гарантия до ${App.dt(we.toISOString())}</b>`:" · гарантия истекла":""}`;
     return `<div class="rprev-r ${App.ACTIVE.includes(r.status)?"bad":ok?"ok":""}"><span><b>${esc(r.num)}</b> · ${esc(r.device)} · ${esc(r.diagnosis||r.problem||"")}<small>${st}</small></span>${ok?`<button type="button" class="btn sm" data-act="inWarranty" data-id="${esc(r.id)}">Оформить как гарантийный</button>`:""}</div>`}).join("")}</div>`}
 ACT.inWarranty=id=>{const p=App.val("rProblem");ACT.repWarranty(id);const e=$("#rProblem");if(e&&p)e.value+=p};
+const pendingIntakes=new WeakMap();
 ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
   const V=App.val,bad=(id,m)=>{const e=document.getElementById(id);if(e){e.focus();e.classList.add("err");setTimeout(()=>e.classList.remove("err"),2500)}throw new Error(m)};
   if(!App.validPhone(V("rPhone")))bad("rPhone","Укажите телефон клиента — по нему он узнает статус и получит уведомление");
@@ -181,9 +182,36 @@ ACT.saveRepair=(warrantyOf,btn)=>run(btn,async()=>{
     device_pass:V("rPass"),master_id:V("rMaster"),estimate:V("rEst")?String(est):"",due_date:V("rDue"),warranty_days:V("rWar"),source:V("rSrc"),warranty_of:warrantyOf||null,prepay:V("rPre")?String(pre):"",prepay_method:V("rPreM")};
   const print=!$('#rPrint')||$('#rPrint').checked;
   if($('#rKind'))payload.checklist.order=orderDetails();
-  payload.customer_id=await App.api.customer(phone.value,V("rName"),V("rSrc")||"Магазин");
-  if(!phone.isConnected)return;
-  const id=await App.api.rpc("repair_create",{p:payload});
+  const previous=pendingIntakes.get(phone),user=App.me.id;
+  const draft=JSON.stringify([phone.value,V("rName"),payload]);
+  let id;
+  if(previous){
+    if(!await App.reload(["customers","repairs"],{render:false}))
+      throw new Error("Не удалось сверить приём. Проверьте связь и повторите.");
+    if(!phone.isConnected)return;
+    if(previous.user!==App.me.id||previous.point!==App.point()?.id||previous.point!==pt.id)
+      throw new Error("Сменился сотрудник или точка. Проверьте очередь ремонтов.");
+    const saved=App.byId("repairs",payload.request_id);
+    if(saved){
+      if(!App.canViewRepair(saved)||saved.by!==user||saved.pointId!==pt.id||saved.customerId!==previous.customer)
+        throw new Error("Не удалось подтвердить заказ. Проверьте очередь ремонтов.");
+      if(previous.draft!==draft||previous.photos.length!==intake.photos.length||
+        previous.photos.some((file,i)=>file!==intake.photos[i]))
+        throw new Error("Заказ уже принят. Изменения не сохранены. Проверьте карточку ремонта.");
+      id=saved.id;
+    }
+  }
+  if(!id)try{
+    payload.customer_id=await App.api.customer(phone.value,V("rName"),V("rSrc")||"Магазин");
+    if(!phone.isConnected)return;
+    id=await App.api.rpc("repair_create",{p:payload});
+  }catch(e){
+    // Only reconcile this open form. A lost response can follow either committed write.
+    pendingIntakes.set(phone,{user,point:pt.id,customer:payload.customer_id,draft,photos:intake.photos});
+    if(btn)btn.textContent="Сверить и повторить";
+    throw e;
+  }
+  pendingIntakes.delete(phone);
   let warning="";
   if(intake.photos.length)try{await App.repUploadPhotos({id},intake.photos,"intake")}
   catch(e){warning="Не все фото загружены. Проверьте карточку ремонта и добавьте недостающие фото."}

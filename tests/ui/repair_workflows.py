@@ -568,10 +568,102 @@ def stock_flow(page,width,role):
 
 
 
+def verify_intake(browser,width,mode):
+    errors=[]
+    p=setup(browser,width,'seller',errors,'/?ws=service&openShift#repairs')
+    p.wait_for_selector('.od-list')
+    p.evaluate("""mode=>{
+      const api=App.api, old=api.rpc;
+      window.qa={mode,customers:0,repairs:0,calls:0,warnings:[],print:0};
+      App.toast=msg=>qa.warnings.push(msg);
+      App.ACT.repReceipt=()=>qa.print++;
+      api.insert=async(table,row)=>{
+        if(table!=='customers')throw Error(table);
+        qa.customers++;
+        if(fixture.customers.some(x=>x.phone===row.phone))throw Error('duplicate customer');
+        const data={...row,id:'new-client'};
+        fixture.customers.push(data);
+        if(mode==='customer')throw Error('lost customer response');
+        return data;
+      };
+      api.rpc=async(fn,args,...rest)=>{
+        if(fn!=='repair_create')return old(fn,args,...rest);
+        const x=args.p;
+        qa.calls++;
+        if(mode==='error'&&qa.calls===1)throw Error('offline');
+        if(fixture.repairs.some(r=>r.id===x.request_id))throw Error('duplicate repair');
+        qa.repairs++;
+        const row={...x,id:x.request_id,num:'QA-100',status:'new',created_by:App.me.id,created_at:new Date().toISOString()};
+        fixture.repairs.push(row);
+        qa.id=row.id;
+        if(mode==='repair')throw Error('lost repair response');
+        return row.id;
+      };
+    }""",mode)
+    if width==1440:
+        p.mouse.move(width//2,300)  # Leave the hover rail before opening the form.
+        p.wait_for_selector("#rail.rail-peek",state="hidden")
+    p.locator('[data-act=newRepair]:visible').first.click()
+    p.fill('#rPhone','9000000000' if mode=='existing' else '9000000017')
+    if mode=='existing':
+        p.wait_for_function("document.querySelector('#rCust').innerText.includes('Клиент найден')")
+    else:
+        p.fill('#rName','Тестовый клиент')
+    p.fill('#rDevice','Телефон QA')
+    p.fill('#rKit','Чехол, без SIM')
+    p.fill('#rProblem','Не включается после зарядки')
+    p.uncheck('#rPrint')
+    save=p.locator('[data-act=saveRepair]')
+    save.click()
+    p.wait_for_function("qa.warnings.length>0")
+    if mode!='existing':
+        assert p.input_value('#rProblem')=='Не включается после зарядки'
+        assert p.input_value('#rKit')=='Чехол, без SIM'
+        assert p.input_value('#rDevice')=='Телефон QA'
+        assert p.input_value('#rName')=='Тестовый клиент'
+        assert save.inner_text()=='Сверить и повторить'
+        assert save.bounding_box()['x']+save.bounding_box()['width']<=width
+        if mode=='repair':
+            p.evaluate("()=>{window.reloadBeforeFailure=App.reload;App.reload=async()=>false}")
+            save.click()
+            p.wait_for_function("qa.warnings.at(-1).includes('Не удалось сверить')")
+            p.evaluate("()=>{App.reload=reloadBeforeFailure}")
+            p.fill('#rKit','Изменено')
+            save.click()
+            p.wait_for_function("qa.warnings.at(-1).includes('Изменения не сохранены')")
+            assert p.input_value('#rKit')=='Изменено'
+            p.fill('#rKit','Чехол, без SIM')
+        save.click()
+        p.wait_for_function('qa.warnings.length>=2')
+    p.wait_for_selector('#rPhone',state='detached',timeout=3000)
+    q=p.evaluate('qa')
+    assert q['customers']==int(mode!='existing') and q['print']==0 and q['repairs']==1,q
+    assert q['calls']==(2 if mode=='error' else 1) and q['warnings'][-1].startswith('Принят в ремонт'),q
+    row=p.evaluate("fixture.repairs.find(x=>x.id===qa.id)")
+    assert row['kit']=='Чехол, без SIM' and row['problem']=='Не включается после зарядки'
+    p.close()
+    if mode=='repair':
+        master=setup(browser,width,'master',errors,'/?ws=service&openShift#repairs')
+        master.wait_for_selector('.od-list')
+        master.evaluate("""async r=>{
+          fixture.repairs.push(r,{...r,id:'other-branch',point_id:'foreign'});
+          await App.reload(['repairs']);
+          App.render();
+        }""",row)
+        master.wait_for_selector(f'.od-list .rd-record[data-id="{row["id"]}"]',timeout=3000)
+        assert not master.locator('.od-list .rd-record[data-id="other-branch"]').count()
+        master.close()
+    assert not errors,errors
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in (360,390,1440):
+            for mode in ('existing','error','repair','customer'):
+                verify_intake(browser,width,mode)
+            print(width,'repair intake OK',flush=True)
         for width in (390,1440,320):
             if width!=320:
                 page=setup(browser,width,'manager',errors,'/?ws=service&openShift#repairs')
