@@ -261,3 +261,86 @@ begin
   assert (select qty=3 from stock where product_id=pid and warehouse_id=other_wh);
 end $$;
 rollback;
+-- New external orders follow the configured stock sources, never a payload point.
+begin;
+insert into auth.users(id) select ('bad58000-0000-4000-8000-00000000000'||n)::uuid from generate_series(1,3) n;
+insert into points(id,name) values ('bad58000-0000-4000-8000-000000000011','QA A'),('bad58000-0000-4000-8000-000000000012','QA B');
+insert into staff(id,full_name,role,point_id) values
+ ('bad58000-0000-4000-8000-000000000001','A','seller','bad58000-0000-4000-8000-000000000011'),
+ ('bad58000-0000-4000-8000-000000000002','B','seller','bad58000-0000-4000-8000-000000000012'),
+ ('bad58000-0000-4000-8000-000000000003','M','manager',null);
+insert into warehouses(id,name,point_id) values
+ ('bad58000-0000-4000-8000-000000000021','QA stock A','bad58000-0000-4000-8000-000000000011'),
+ ('bad58000-0000-4000-8000-000000000022','QA stock B','bad58000-0000-4000-8000-000000000012'),
+ ('bad58000-0000-4000-8000-000000000023','QA no point',null),
+ ('bad58000-0000-4000-8000-000000000024','QA web',null);
+insert into products(id,name,price,on_site) values ('bad58000-0000-4000-8000-000000000030','QA route',500,true);
+insert into stock_movements(product_id,warehouse_id,type,qty,ref)
+ select 'bad58000-0000-4000-8000-000000000030',id,'in',5,'QA route' from warehouses
+ where id::text like 'bad58000-%' and name<>'QA web';
+update settings set site_orders=true,site_reserve_wh='bad58000-0000-4000-8000-000000000024',
+ site_warehouses=array['bad58000-0000-4000-8000-000000000021'::uuid] where id=1;
+set local request.jwt.claim.sub='';
+set local qa.msg='{"source":"woocommerce","status":"processing","paid":false,"point_id":"bad58000-0000-4000-8000-000000000012","total":500,"line_items":[{"name":"QA route","crm_product_id":"bad58000-0000-4000-8000-000000000030","quantity":1,"total":500}]}';
+set local role service_role;
+select site_order_upsert(current_setting('qa.msg')::jsonb||'{"id":9999110001}');
+reset role;
+do $$begin
+ assert exists(select from site_orders where woo_id=9999110001 and point_id='bad58000-0000-4000-8000-000000000011'),'order not assigned to A';
+end$$;
+do $$
+declare
+ a uuid:='bad58000-0000-4000-8000-000000000021';
+ b uuid:='bad58000-0000-4000-8000-000000000022';
+ msg jsonb:=current_setting('qa.msg')::jsonb;
+ original uuid:=(select id from site_orders where woo_id=9999110001);
+begin
+ update settings set site_warehouses=array[b] where id=1;
+ assert site_order_upsert(msg||'{"id":9999110001}')=original;
+ perform site_order_upsert(msg||'{"id":9999110002}');
+ update settings set site_warehouses=array[a,b] where id=1;
+ perform site_order_upsert(msg||'{"id":9999110003}');
+ update settings set site_warehouses='{}' where id=1;
+ perform site_order_upsert(msg||'{"id":9999110004}');
+ update settings set site_warehouses=array[a],site_orders=false where id=1;
+ perform site_order_upsert(msg||'{"id":9999110005}');
+ update settings set site_orders=true,site_warehouses=array['bad58000-0000-4000-8000-000000000023'::uuid] where id=1;
+ perform site_order_upsert(msg||'{"id":9999110006}');
+ insert into warehouses(id,name,point_id,is_active)
+ values ('bad58000-0000-4000-8000-000000000025','QA inactive','bad58000-0000-4000-8000-000000000011',false);
+ update settings set site_warehouses=array[a,'bad58000-0000-4000-8000-000000000025'::uuid] where id=1;
+ perform site_order_upsert(msg||'{"id":9999110007}');
+ update settings set site_warehouses=array[a] where id=1;
+ perform site_order_upsert(msg||'{"id":9999110003}');
+ assert (select count(*)=5 and bool_and(point_id is null and route_blocked and problems is not null and items->0->'from'='[]'::jsonb)
+         from site_orders where woo_id between 9999110003 and 9999110007);
+ assert (select count(*)=2 and bool_and(qty=4) from stock where product_id='bad58000-0000-4000-8000-000000000030' and warehouse_id in(a,b));
+ assert (select qty=2 from stock where product_id='bad58000-0000-4000-8000-000000000030' and warehouse_id='bad58000-0000-4000-8000-000000000024');
+end$$;
+set local role authenticated;
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000001';
+do $$begin
+ assert (select count(*)=1 and min(woo_id)=9999110001 from site_orders where woo_id between 9999110001 and 9999110007);
+end$$;
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000002';
+do $$begin
+ assert (select count(*)=1 and min(woo_id)=9999110002 from site_orders where woo_id between 9999110001 and 9999110007);
+end$$;
+set local request.jwt.claim.sub='bad58000-0000-4000-8000-000000000003';
+do $$declare blocked uuid;begin
+ assert (select count(*)=7 from site_orders where woo_id between 9999110001 and 9999110007);
+ select id into strict blocked from site_orders where woo_id=9999110003;
+ begin
+   perform site_order_confirm(blocked);
+   raise exception 'Missing point accepted';
+ exception when check_violation then assert sqlerrm like '%точк%'; end;
+ begin
+   perform site_order_complete(blocked,'[{"method":"card","amount":500}]');
+   raise exception 'Unassigned order sold';
+ exception when check_violation then assert sqlerrm like '%точк%'; end;
+ begin
+   perform crm_order_save(jsonb_build_object('id',blocked,'items','[{"qty":1}]'::jsonb));
+   raise exception 'Unassigned order edited';
+ exception when check_violation then assert sqlerrm like '%точк%'; end;
+end$$;
+rollback;

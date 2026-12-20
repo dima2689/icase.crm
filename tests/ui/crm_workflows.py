@@ -560,6 +560,18 @@ def incoming_orders(browser, width, role):
             assert p.is_visible(f'#modal [data-act={action}]')
         p.keyboard.press('Escape')
     select('open',3)
+    if role in ('owner','manager'):
+        p.evaluate("""async()=>{
+            fixture.site_orders.push({...fixture.site_orders[1],id:'blocked',num:'QA',
+                route_blocked:true,problems:'Склады сайта не относятся к одной активной точке. Резерв не создан.'});
+            await App.reload(['siteorders']);App.render();
+        }""")
+        select('unpaid',1)
+        select('open',4)
+        p.click('[data-act=openSO][data-id=blocked]')
+        assert 'Резерв не создан' in p.inner_text('#modal')
+        assert not p.locator('#modal [data-act=soConfirm],#modal [data-act=soEdit],#modal [data-act=soPay]').count()
+        p.keyboard.press('Escape')
     p.evaluate("async()=>{fixture.site_orders=[];await App.reload(['siteorders']);App.render()}")
     assert 'дождитесь заказа с сайта' in p.inner_text('#view')
     p.evaluate("async()=>{fixture.settings[0].site_orders=false;await App.reload(['settings']);App.render()}")
