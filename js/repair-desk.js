@@ -110,8 +110,9 @@ App.orderList=base=>{
   const place=App.byId('points',filter.point)||App.point();
   const employee=ui.repMaster==='__none'?'Без мастера':ui.repMaster==='__minefree'?'Мои и без мастера':ui.repMaster&&App.nameOf(ui.repMaster);
   return `<section class="od-list">
-    <header class="od-bar">${button('newRepair','',ico('rdPlus')+' Создать','od-create')}
+    <header class="od-bar">
       <label class="od-search">${ico('rdFind')}<input id="repQ" type="search" data-filter="repQ" value="${esc(ui.repQ)}" placeholder="Поиск..." aria-label="Поиск по заказам"></label>
+      ${button('newRepair','',ico('rdPlus')+' Создать','od-create')}
       <div class="od-tabs">${tabs.map(([k,l])=>button('repFilter',k,l+(k==='all'?'':` <b>${count(k)}</b>`),ui.repFilter===k?'selected':'')).join('')}</div>
       ${button('odFilters','',ico('odFilter')+' Фильтры','od-filters'+(applied?' selected':''))}
       <div class="od-stats">${stats.map(([k,i,t])=>`<button type="button" data-act="repFilter" data-id="${k}" aria-label="${t}: ${count(k)}" title="${t}" class="${ui.repFilter===k?'selected':''}">${count(k)}${ico(i)}</button>`).join('')}</div>

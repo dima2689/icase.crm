@@ -6335,6 +6335,16 @@ html[data-ws=service]{--od-blue:#3378ff;--od-line:#e5e8ee;--od-ink:#19233a}
 .od-bar .od-create{color:white;background:var(--od-blue);border-radius:4px;padding:0 15px;font-weight:600}
 .od-bar .od-create:hover{background:#155deb}
 .od-search{position:relative;width:clamp(150px,13vw,235px);color:#7d879c}
+@media(min-width:761px){
+  /* Dock the queue beside the rail. Search absorbs its width so Create stays put. */
+  html:not([data-rail=pinned]) .app:has(#rail:is(.open,.rail-peek,:has(:focus-visible),:has(select:focus))) #main:has(.od-list){
+    --queue-rail:236px;
+    margin-inline-start:var(--queue-rail);
+  }
+  html:not([data-rail=pinned]) .od-search{width:calc(386px - var(--queue-rail,0px))}
+  body:has(#main .od-list) #railDim.on,
+  .app:has(#rail.rail-peek) #main:has(.od-list)::before{display:none}
+}
 .od-search svg{position:absolute;left:8px}
 #view .od-search #repQ{background:white;border:1px solid #cad4ea;border-radius:4px;box-shadow:none;font:inherit;padding:4px 8px 4px 30px;min-height:30px;height:30px;width:100%;min-width:0}
 .od-tabs{gap:18px;overflow:auto;scrollbar-width:thin}
