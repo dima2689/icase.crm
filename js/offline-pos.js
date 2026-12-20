@@ -225,15 +225,16 @@ ACT.localRetry=async(_,btn)=>{
 };
 function showCopy(row){
   const {p,p_confirmed}=row.args;
+  const review=!!row.error;
   const lines=["Копия для покупателя · не фискальный чек",row.point,App.dtt(p_confirmed),"№ "+row.id,"",
     ...p.p_items.map((i,n)=>row.names[n]+" × "+i.qty+"   "+money((Math.round(i.price*100)*i.qty-Math.round(i.discount*100))/100)),
     p.p_discount?"Скидка "+money(p.p_discount):"","Итого "+money(row.total),
     ...p.p_payments.map(x=>App.PAY[x.method]+" "+money(x.amount)),
-    row.change?"Сдача "+money(row.change):"","","Ожидает синхронизации"];
-  App.openModal(App.head("Чек сохранён на устройстве")+`<pre class="receipt" id="localReceipt">${esc(lines.join("\n"))}</pre>
-    <p>Не принимайте оплату повторно. После подключения проверьте отправку в CRM.</p>
+    row.change?"Сдача "+money(row.change):"","",review?"Нужна сверка · продажа не подтверждена в CRM":"Ожидает синхронизации"];
+  App.openModal(App.head(review?"Нужна сверка":"Чек сохранён на устройстве")+`<pre class="receipt" id="localReceipt">${esc(lines.join("\n"))}</pre>
+    <p>Не принимайте оплату повторно. ${review?"Сохраните данные на устройстве и передайте номер чека управляющему для сверки.":"После подключения проверьте отправку в CRM."}</p>
     <div class="acts"><button class="btn" data-act="localPrint">Печать копии</button>
-    <button class="btn pri" data-act="localNext">Следующий покупатель</button></div>`);
+    ${review?'<button class="btn pri" data-act="localQueue">К очереди чеков</button>':'<button class="btn pri" data-act="localNext">Следующий покупатель</button>'}</div>`);
 }
 ACT.localCopy=id=>{const row=pending().find(r=>r.id===id);if(row)showCopy(row)};
 ACT.localNext=()=>{App.closeModal();$("#posQ")?.focus()};
