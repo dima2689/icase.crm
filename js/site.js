@@ -126,6 +126,8 @@ ACT.soMode=k=>{App.ui.soMode=k;App.render()};
 ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
+const paidOnSite=o=>o.source!=="store"&&o.paid;
+const paidNotice="Сайт отметил заказ оплаченным. Не принимайте оплату повторно. Зачёт аванса недоступен. Передайте заказ управляющему для сверки.";
 ACT.openSO=id=>{
   if(App.ws!=="crm"&&!App.enterWorkspace("crm","orders"))return;
   const draw=()=>{
@@ -135,6 +137,7 @@ ACT.openSO=id=>{
     const linkedInq=(S.siteinquiries||[]).find(i=>i.orderId===o.id);
     const ti=o.tradeIn;
     App.redrawModal(App.head("Заказ "+esc(o.num),soSt(o)+(o.paid?' <span class="pill ok">оплачен на сайте</span>':"")+srcPill(o.source))+`
+      ${open&&paidOnSite(o)?`<p role="alert" class="hint warn">${paidNotice}</p>`:""}
       ${o.problems?`<div class="banner err">${esc(o.problems)}${open?"<br><small>Позиции, которых нет в каталоге CRM, при проведении попадут в чек как «товар вне каталога» без списания со склада.</small>":""}</div>`:""}
       <div class="tiles"><div class="tile"><span>Покупатель</span><b class="mid">${esc(o.name||"—")}</b><small>${o.phone?`<a class="num" href="tel:+7${App.phoneKey(o.phone)}">${esc(fmtPh(o.phone))}</a>`:""}${o.email?" · "+esc(o.email):""}</small></div>
         <div class="tile"><span>Сумма</span><b>${money(o.total)}</b><small>${esc(o.payment||"")}${o.promoCode?" · промокод "+esc(o.promoCode):""}${o.bonusUsed?" · бонусы "+money(o.bonusUsed):""}</small></div>
@@ -145,7 +148,7 @@ ACT.openSO=id=>{
         return `<div class="whr"><span class="whr-main" style="cursor:default"><b>${esc(i.name)}</b><small>${p?esc(App.catName(p)):"нет в CRM"}${i.sku?" · "+esc(i.sku):""}${(i.from||[]).length?" · резерв: "+(i.from||[]).map(f=>esc(App.whName(f.wh))+(f.qty>1?" ×"+f.qty:"")).join(", "):""}</small>${i.problem?`<small class="bad">${esc(i.problem)}</small>`:""}</span>
           <span class="whr-q ${reserved<i.qty&&open?"bad":""}">${i.qty} шт</span><span class="whr-p">${money(i.price*i.qty)}</span></div>`}).join("")}</div>
       <div class="row-f wrap" style="margin-top:10px">${o.phone?`<button class="btn sm" data-act="soMsg" data-id="${esc(o.id)}">Написать покупателю</button>`:""}${c?`<button class="btn sm" data-act="openClient" data-id="${esc(c.id)}">Карточка клиента</button>`:""}${sale?`<button class="btn sm" data-act="openSale" data-id="${esc(sale.id)}">Продажа ${esc(sale.num)}</button>`:""}${o.extId?`<small class="muted">ID на сайте: ${esc(o.extId)}</small>`:""}</div>
-      ${open&&can?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="soEdit" data-id="${esc(id)}">Изменить</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}">Провести продажу</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
+      ${open&&can?`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="soEdit" data-id="${esc(id)}">Изменить</button><button class="btn danger" data-act="soCancel" data-id="${esc(id)}">Отменить заказ</button>${o.status==="new"?`<button class="btn" data-act="soConfirm" data-id="${esc(id)}">Подтвердить</button>`:""}<button class="btn pri" data-act="soPay" data-id="${esc(id)}" ${paidOnSite(o)?"disabled":""}>${paidOnSite(o)?"Нужна сверка":"Провести продажу"}</button></div>`:`<div class="acts"><button class="btn" data-act="printSO" data-id="${esc(id)}">Печать</button><button class="btn" data-act="close">Закрыть</button></div>`}`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
 };
@@ -176,7 +179,7 @@ ACT.soEdit=id=>{
   const defWh=(firstFrom&&whs.some(w=>w.id===firstFrom)?firstFrom:(pt&&pt.cashWh&&whs.some(w=>w.id===pt.cashWh)?pt.cashWh:(whs[0]&&whs[0].id)))||"";
   SOF={id:o.id,num:o.num,phone:o.phone?App.fmtPhone(o.phone):"",name:o.name||"",email:o.email||"",
     delivery:o.delivery||"Самовывоз в магазине",whId:defWh,address:o.address||"",payment:o.payment||"При получении",
-    paid:!!o.paid,note:o.note||"",customOpen:false,
+    paid:!!o.paid,paidOnSite:paidOnSite(o),note:o.note||"",customOpen:false,
     items:(o.items||[]).map(i=>({productId:i.productId||"",unitId:i.unitId||(((i.from||[])[0]||{}).unit||""),name:i.name||"",sku:i.sku||"",qty:Math.max(1,num(i.qty)||1),price:Math.max(0,num(i.price))}))};
   drawSOForm();
 };
@@ -196,7 +199,7 @@ function drawSOForm(){
       ${App.fld("soAddr","Адрес доставки / пункт выдачи",App.inp("soAddr",SOF.address,"text","Адрес доставки"),"full")}
       ${App.fld("soPayName","Способ оплаты",App.sel("soPayName",payOpts,SOF.payment))}
       ${App.fld("soEmail","Email (необязательно)",App.inp("soEmail",SOF.email,"email","client@mail.ru"))}
-      <div class="fld full">${App.chk("soPaid","Заказ уже оплачен покупателем",SOF.paid)}</div>
+      <div class="fld full">${SOF.paidOnSite?"Оплата отмечена на сайте":App.chk("soPaid","Заказ уже оплачен покупателем",SOF.paid)}</div>
       ${App.fld("soNote","Комментарий к заказу",App.inp("soNote",SOF.note,"text","Время, домофон"),"full")}
     </div>
     <h3 class="sub-h">Состав заказа</h3>
@@ -308,11 +311,42 @@ ACT.soSave=(_,btn)=>run(btn,async()=>{
 });
 
 ACT.soConfirm=(id,btn)=>run(btn,async()=>{await App.api.rpc("site_order_confirm",{p_id:id},["site_orders"]);await App.reload(["siteorders"]);App.toast("Заказ подтверждён, статус отправлен на сайт")});
-ACT.soCancel=(id,btn)=>{if(!App.confirm2(btn,"Нажмите ещё раз: резерв снимется, на сайте заказ станет «Отменён»"))return;
-  run(btn,async()=>{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","stock_movements","tasks"]);await App.reload(["siteorders","products","units","movements","tasks"]);App.toast("Заказ отменён, резерв снят")})};
+const orderResultCols=["siteorders","sales","products","units","cashops","movements","tasks"];
+async function checkOrderResult(id,btn,error){
+  // A failed response can follow a commit. Never submit a second write here.
+  const loaded=await App.reload(orderResultCols).catch(()=>false);
+  const current=App.dataReady("siteorders")&&App.byId("siteorders",id);
+  const done=current?.status==="done"&&current.saleId;
+  if(done||current?.status==="cancelled"){
+    if(btn.isConnected)App.closeModal();
+    const message=done?"Заказ уже проведён. Не принимайте оплату повторно.":"Заказ уже отменён.";
+    return App.toast(message+(loaded?"":" Обновите остатки и журнал."));
+  }
+  if(current&&paidOnSite(current)&&btn.dataset.act==="soPayOk"){
+    if(btn.isConnected)App.closeModal();
+    return App.toast(paidNotice);
+  }
+  if(!current||error.transport){
+    if(btn.isConnected)App.closeModal();
+    return App.toast("Результат не подтверждён. Обновите заказ. Не принимайте оплату повторно.");
+  }
+  throw error;
+}
+ACT.soCancel=(id,btn)=>{
+  const order=App.byId("siteorders",id);
+  const warning=order&&paidOnSite(order)?"Снять резерв? Возврат оплаты нужно проверить отдельно.":"Нажмите ещё раз: резерв снимется, на сайте заказ станет «Отменён»";
+  if(!App.confirm2(btn,warning))return;
+  run(btn,async()=>{
+    try{await App.api.rpc("site_order_cancel",{p_id:id,p_reason:null},["site_orders","products","units","stock_movements","tasks"])}
+    catch(e){return checkOrderResult(id,btn,e)}
+    await App.reload(["siteorders","products","units","movements","tasks"]);
+    App.toast("Заказ отменён, резерв снят")
+  })
+};
 ACT.soPay=id=>{
-  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   const o=App.byId("siteorders",id);if(!o)return;
+  if(paidOnSite(o))return App.toast(paidNotice);
+  if(App.ws!=="pos"&&!App.enterWorkspace("pos"))return;
   const defM=o.paid?"transfer":/карт/i.test(o.payment||"")?"card":/сбп|qr/i.test(o.payment||"")?"sbp":/перевод|онлайн/i.test(o.payment||"")?"transfer":"cash";
   App.openModal(App.head("Провести заказ "+esc(o.num)+" · "+money(o.total))+`
     <p class="muted">Товар спишется из резерва, продажа попадёт в выручку и кассовую смену точки, статус заказа станет «Проведён».</p>
@@ -335,12 +369,15 @@ ACT.soPay=id=>{
 };
 ACT.soPayOk=(id,btn)=>run(btn,async()=>{
   const o=App.byId("siteorders",id);if(!o)return;
+  if(paidOnSite(o)){App.closeModal();return App.toast(paidNotice)}
   const {payments:pays,valid,rest,got:sum}=App.splitPayment("sop_",o.total);
   if(!valid)return App.toast("Проверьте суммы до копейки");
   if(rest!==0)return App.toast("Сумма оплаты ("+money(sum)+") должна совпадать с суммой заказа ("+money(o.total)+")");
   if(pays.some(p=>p.method==="cash")&&App.settings().requireShift&&!App.openShift())return App.toast("Для наличной оплаты сначала откройте кассовую смену");
-  const sid=await App.api.rpc("site_order_complete",{p_id:id,p_payments:pays},["site_orders","sales","products","units","cash_ops","stock_movements","tasks"]);
-  await App.reload(["siteorders","sales","products","units","cashops","movements","tasks"]);
+  let sid;
+  try{sid=await App.api.rpc("site_order_complete",{p_id:id,p_payments:pays},["site_orders","sales","products","units","cash_ops","stock_movements","tasks"]);
+  }catch(e){return checkOrderResult(id,btn,e)}
+  await App.reload(orderResultCols);
   App.closeModal();App.toast("Заказ проведён");
   if(sid&&ACT.openSale)ACT.openSale(sid);
 });

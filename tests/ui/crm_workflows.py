@@ -422,11 +422,70 @@ def extra_entries(browser,width):
     p.close()
 
 
+def paid_site_order(browser, width):
+    errors=[]
+    p=setup(browser,width,'seller',errors,'/?ws=crm&openShift#orders')
+    p.wait_for_selector('[data-act=openSO]')
+    p.evaluate("""()=>{
+        window.attempts=[];
+        App.api.rpc=async name=>attempts.push(name);
+        App.S.siteorders[0].paid=true;
+        App.render();
+    }""")
+    p.click('[data-act=openSO]')
+    assert 'Не принимайте оплату повторно' in p.inner_text('#modal')
+    assert p.is_disabled('[data-act=soPay]')
+    assert p.is_enabled('[data-act=soCancel]')
+    p.click('[data-act=soEdit]')
+    assert not p.locator('#soPaid').count()
+    p.keyboard.press('Escape')
+    p.evaluate("App.ACT.soPay('web')")
+    assert not p.locator('[data-act=soPayOk]').count()
+    p.evaluate("App.S.siteorders[0].paid=false;App.ACT.soPay('web')")
+    p.wait_for_selector('[data-act=soPayOk]')
+    p.evaluate("App.S.siteorders[0].paid=true")
+    p.click('[data-act=soPayOk]')
+    assert not p.evaluate('attempts.length') and not errors,errors
+    p.close()
+
+
+def lost_order_response(browser, width):
+    errors=[]
+    for cancel in [False,True]:
+        p=setup(browser,width,'manager',errors,'/?ws=crm&openShift#orders')
+        p.wait_for_selector('[data-act=openSO]')
+        p.evaluate("""()=>{
+            window.calls=[];
+            App.api.rpc=async name=>{
+                calls.push(name);
+                const row=fixture.site_orders[0];
+                if(name==='site_order_complete'){row.status='done';row.sale_id='sale';row.paid=true}
+                if(name==='site_order_cancel')row.status='cancelled';
+                throw Object.assign(Error('Нет связи'),{transport:true});
+            };
+        }""")
+        p.click('[data-act=openSO]')
+        if cancel:
+            p.click('[data-act=soCancel]')
+            p.click('[data-act=soCancel]')
+        else:
+            p.click('[data-act=soPay]')
+            p.click('[data-act=soPayOk]')
+        status='cancelled' if cancel else 'done'
+        p.wait_for_function('s=>App.S.siteorders[0].status===s',arg=status)
+        p.wait_for_selector('[data-act=soPayOk],[data-act=soCancel]',state='hidden')
+        assert p.evaluate('calls')==['site_order_cancel' if cancel else 'site_order_complete']
+        assert not errors,errors
+        p.close()
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            paid_site_order(browser,width)
+            lost_order_response(browser,width)
             manual_preorder(browser,width)
             extra_entries(browser,width)
             page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
