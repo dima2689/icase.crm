@@ -2,6 +2,70 @@
 from crm_workflows import os, setup, sync_playwright
 
 
+def work_entry(browser,width,errors):
+    page=setup(browser,width,'master',errors,'/?ws=service&openShift#repairs')
+    page.wait_for_selector('.od-list')
+    page.evaluate("""()=>{
+        App.schedule(['repairs']);
+        App.ACT.openRepair('repair');
+        window.original=document.querySelector('#rsName');
+        window.workCalls=[];
+        window.savedWork=[];
+        App.api.insert=async(table,row)=>{
+            if(table!=='repair_services')throw Error(table);
+            workCalls.push(row);
+            if(savedWork.some(s=>s.request_id && s.request_id===row.request_id)){
+                await new Promise(resolve=>window.finishReplay=resolve);
+                throw Error('duplicate');
+            }
+            savedWork.push({...row,id:savedWork.length+1});
+            throw Error('Failed to fetch');
+        };
+        const reload=App.reload;
+        App.reload=async cols=>{
+            if(workCalls.length===1)return false;
+            fixture.repairs[0].repair_services=savedWork;
+            return reload(cols);
+        };
+    }""")
+    page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>resolve()))")
+    assert page.evaluate("original.isConnected"), "a scheduled render replaced the newly opened order"
+    name='Замена нижнего шлейфа и проверка разъёма зарядки после попадания влаги'
+    page.locator('#reDiag').evaluate("el=>el.value='Проверить микрофон'")
+    field=page.locator('#rsName')
+    field.click()
+    page.keyboard.insert_text(name[:17])
+    page.evaluate("App.modalRefresh()")
+    assert page.evaluate("document.activeElement===original && original.selectionStart===17")
+    page.keyboard.insert_text(name[17:])
+    assert field.input_value()==name
+    price=page.locator('#rsPrice')
+    price.fill('1290,50')
+    price.evaluate("n=>{n.setSelectionRange(1,2);App.modalRefresh()}")
+    assert price.evaluate("n=>document.activeElement===n && n.selectionStart===1 && n.selectionEnd===2")
+    page.keyboard.insert_text('5')
+    assert price.input_value()=='1590,50'
+    assert page.locator('#reDiag').input_value()=='Проверить микрофон'
+    button=page.locator('#modal [data-act=repSvcAdd]')
+    page.evaluate("""()=>document.addEventListener('pointerdown',()=>App.schedule(['repairs']),{once:true})""")
+    button.click(delay=100)
+    page.wait_for_function("workCalls.length && !document.querySelector('#modal [data-act=repSvcAdd]').disabled")
+    assert page.evaluate("workCalls.length===1") and field.input_value()==name
+    assert price.input_value()=='1590,50'
+    button.dblclick(delay=60)
+    page.wait_for_function("typeof window.finishReplay==='function'")
+    page.evaluate("finishReplay()")
+    page.wait_for_function("workCalls.length===2 && !document.getElementById('rsName').value")
+    result=page.evaluate("""()=>{
+        const r=App.byId('repairs','repair');
+        return [savedWork.length,!!workCalls[0].request_id && workCalls[0].request_id===workCalls[1].request_id,
+          r.services.length,r.services[0].name,r.services[0].price,App.repairTotal(r),document.getElementById('reDiag').value];
+    }""")
+    assert result==[1,True,1,name,1590.50,1590.50,'Проверить микрофон'],result
+    print(width,'master work entry, caret, one service after lost response OK',flush=True)
+    page.close()
+
+
 def check_mentions(page,role):
     page.wait_for_selector('.od-list')
     assert page.locator('#rdBell').is_visible()
@@ -592,6 +656,8 @@ def main():
                 print(width,role,issues,flush=True)
                 errors.extend(issues)
                 page.close()
+        for width in (360,390,1440):
+            work_entry(browser,width,errors)
         browser.close()
     assert not errors,errors
 

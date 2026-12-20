@@ -113,13 +113,15 @@ function drawNav(){
 }
 
 /* ---------- отрисовка ---------- */
-let rq=0,rFull=false,rCols=new Set(),lastView=null,filtT=0;
+let queuedModal=null,rq=0,rFull=false,rCols=new Set(),lastView=null,filtT=0;
 App.schedule = cols=>{
+  queuedModal=App.modalRefresh;
   if(Array.isArray(cols)&&cols.length)cols.forEach(c=>rCols.add(c));
   else rFull=true;
   if(rq)return;
   rq=requestAnimationFrame(()=>{
-    const full=rFull,changed=new Set(rCols);
+    const full=rFull,changed=new Set(rCols),refresh=queuedModal;
+    queuedModal=null;
     rq=0;rFull=false;rCols.clear();
     const V=!App.posStartup&&lastView===App.ui.view&&App.VIEWS[App.ui.view];
     if(!full&&V?.deps&&!V.deps.some(d=>changed.has(d))){
@@ -148,7 +150,8 @@ App.schedule = cols=>{
         }
       }
     }
-    if(App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh();
+    // A dialog opened after this render was queued already has current data.
+    if(refresh&&refresh===App.modalRefresh&&!$("#scrim").hidden)App.modalRefresh();
   });
 };
 App.render = function(){
