@@ -602,6 +602,9 @@ def master_issue_retry(page,width):
     print('QA master',width,page.evaluate("""()=>({posts:posts.length,prints:prints.length,
       check:!!document.querySelector('[data-act=repIssueCheck]'),cash:App.val('ri_cash'),card:App.val('ri_card')})"""),flush=True)
     assert check.count()==1 and submit.count()==0 and issue.count()==0
+    check.tap()
+    page.wait_for_function('checks===2')
+    assert check.count()==1 and page.evaluate("!document.querySelector('#modal [data-act=repIssueOk]')")
     assert page.evaluate('posts.length===1 && !prints.length')
     page.evaluate('window.ledgerOnline=true')
     check.tap()
@@ -613,6 +616,23 @@ def master_issue_retry(page,width):
     page.wait_for_function('prints.length===1')
     assert page.evaluate("posts.length===2 && JSON.stringify(posts[0])===JSON.stringify(posts[1]) && prints[0][1]==='done'")
     assert not submit.count() and not issue.count()
+    # A later receipt on the same order invalidates the saved amounts.
+    page.evaluate("""()=>{
+      Object.assign(App.byId('repairs','repair'),{status:'ready',finalPrice:0,closedAt:null});
+      ledgerOnline=false;
+      App.ACT.repIssue('repair');
+    }""")
+    page.click('#riMethods .paybtn[data-id=card]')
+    submit.tap()
+    page.wait_for_selector('[data-act=repIssueCheck]')
+    page.evaluate("""()=>{
+      App.S.cashops.push({ref:'Р-1',amount:10,type:'prepay',method:'card'});
+      ledgerOnline=true;
+    }""")
+    check.tap()
+    issue.tap()
+    assert not page.input_value('#ri_card') and not page.input_value('#ri_cash')
+    assert page.evaluate('posts.length===3 && prints.length===1')
     print('PASS master issue',width,'payment read failed, split restored, one confirmed handover',flush=True)
 
 
