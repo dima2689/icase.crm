@@ -116,6 +116,40 @@ begin
   end if;
 end $$;
 
+-- Same mixed receipt after the register reopens and loses a committed response.
+savepoint offline_mixed;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  cashier uuid := 'b1070000-0000-4000-8000-000000000002';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid := gen_random_uuid(); payload jsonb;
+begin
+  update staff set point_id=pt where id=cashier;
+  insert into products(name,price,cost) values ('QA mixed',500,100) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,2);
+  payload:=jsonb_build_object('p_wh',wh,'p_items',jsonb_build_array(
+      jsonb_build_object('product_id',sku,'qty',1,'price',500,'discount',0),
+      jsonb_build_object('name','Наклейка стекла','kind','service','qty',1,'price',990,'discount',0)),
+    'p_payments',jsonb_build_array(jsonb_build_object('method','cash','amount',1490)));
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub',cashier::text,true);
+  receipt:=sync_pos_sale(req,cashier,pt,sh,now(),payload);
+  assert receipt=sync_pos_sale(req,cashier,pt,sh,now(),payload);
+  reset role;
+  assert (select count(*)=1 from pos_receipt_requests where request_id=req and sale_id=receipt);
+  assert (select total=1490 from sales where id=receipt);
+  assert (select count(*)=2 and count(*) filter(where kind='service' and price=990)=1 from sale_items where sale_id=receipt);
+  assert (select count(*)=1 and sum(amount)=1490 from sale_payments where sale_id=receipt);
+  assert (select count(*)=1 and sum(amount)=1490 from cash_ops where shift_id=sh and ref=(select num from sales where id=receipt));
+  assert (select count(*)=1 from stock_movements where product_id=sku and qty=-1);
+  assert (select qty=1 from stock where product_id=sku and warehouse_id=wh);
+  assert (select count(*)=1 from audit_log where action='Продажа' and ref=(select num from sales where id=receipt));
+end $$;
+rollback to offline_mixed;
+
 -- Cash checkout on a register upgraded from the removed 0043 body.
 savepoint sale_upgrade;
 reset role;
@@ -195,6 +229,171 @@ begin
   end loop;
 end $$;
 rollback to register_tenders;
+
+-- A later receipt must not replace the historical cost of the item being returned.
+savepoint weighted_refunds;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  v_sku uuid; receipt uuid; req uuid; refund uuid; payments jsonb; lines jsonb;
+  paid numeric; actual numeric;
+begin
+  foreach paid in array array[1000,0,300] loop
+    insert into products(name,price,cost) values ('QA weighted refund',1000,70.25) returning id into v_sku;
+    insert into stock(product_id,warehouse_id,qty) values (v_sku,wh,1);
+    payments:='[]'::jsonb;
+    if paid>0 then payments:=payments||jsonb_build_array(jsonb_build_object('method','card','amount',paid)); end if;
+    if paid<1000 then payments:=payments||jsonb_build_array(jsonb_build_object('method','debt','amount',1000-paid)); end if;
+    set local role authenticated;
+    receipt:=create_pos_sale_once(gen_random_uuid(),pt,sh,jsonb_build_object('p_wh',wh,
+      'p_customer','b1070000-0000-4000-8000-000000000030',
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',v_sku,'qty',1,'price',1000)),
+      'p_payments',payments));
+    perform save_stock_document(null,jsonb_build_object('type','in','wh_to',wh),
+      jsonb_build_array(jsonb_build_object('product_id',v_sku,'qty',2,'cost',130.25)),true);
+    reset role;
+    assert (select cost=70.25 from sale_items where sale_id=receipt);
+    assert (select cost=130.25 from products where id=v_sku);
+    assert (select qty=2 from stock where product_id=v_sku and warehouse_id=wh);
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),'qty',1));
+    req:=gen_random_uuid();
+    set local role authenticated;
+    refund:=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    assert refund=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    reset role;
+    select cost into strict actual from products where id=v_sku;
+    assert actual=110.25,format('weighted cost %s expected 110.25, paid %s',actual,paid);
+    assert (select last_cost=130.25 from products where id=v_sku);
+    assert (select cost=70.25 from sale_items where sale_id=receipt);
+    assert (select qty=3 from stock where product_id=v_sku and warehouse_id=wh);
+    assert (select count(*)=1 and sum(qty)=1 from stock_movements where product_id=v_sku and type='return');
+    assert (select count(*)=1 and sum(amount)=1000 and sum(debt_offset)=1000-paid from returns where sale_id=receipt);
+    assert (select coalesce(sum(amount),0)=1000-paid from debts where sale_id=receipt and status='cancelled');
+    assert not exists(select from debts where sale_id=receipt and status='open');
+    assert (select count(*)=case when paid=0 then 0 else 1 end and coalesce(sum(amount),0)=-paid
+            from cash_ops where ref=(select num from returns where id=refund));
+    raise notice 'PASS weighted full refund: paid=% cancelled=% cost=% qty=3 retry=unchanged',paid,1000-paid,actual;
+  end loop;
+end $$;
+rollback to weighted_refunds;
+
+-- A debt tender is not money received. Try the old full-price payout first.
+savepoint debt_refunds;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; receipt uuid; req uuid; refund uuid; payments jsonb; lines jsonb;
+  paid numeric; payout numeric; balance numeric; failures int:=0;
+begin
+  insert into products(name,price,cost) values ('QA debt refund',1000,100) returning id into sku;
+  insert into stock(product_id,warehouse_id,qty) values (sku,wh,1);
+  set local role authenticated;
+  foreach paid in array array[0,300] loop
+    payments:=jsonb_build_array(jsonb_build_object('method','debt','amount',1000-paid));
+    if paid>0 then payments:=payments||jsonb_build_array(jsonb_build_object('method','card','amount',paid)); end if;
+    receipt:=create_pos_sale_once(gen_random_uuid(),pt,sh,jsonb_build_object('p_wh',wh,
+      'p_customer','b1070000-0000-4000-8000-000000000030',
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',1,'price',1000,'discount',0)),
+      'p_payments',payments));
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),'qty',1));
+    assert (select sum(amount) from debts where sale_id=receipt and status='open')=1000-paid;
+    assert coalesce((select sum(amount) from cash_ops where ref=(select num from sales where id=receipt)),0)=paid;
+    req:=gen_random_uuid();
+    begin
+      refund:=pos_return_once(req,sh,receipt,lines,1000,'card','QA',wh,false,null);
+      select -sum(amount) into payout from cash_ops where ref=(select num from returns where id=refund);
+      select coalesce(sum(amount),0) into balance from debts where sale_id=receipt and status='open';
+      raise notice 'UNSAFE paid=% refunded=% outstanding=%',paid,payout,balance;
+      failures:=failures+1;
+      continue;
+    exception when check_violation then
+      if sqlerrm not like 'Проверьте выплату по чеку с долгом%' then raise; end if;
+    end;
+    assert not exists(select from returns where sale_id=receipt);
+    assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+    assert (select amount from debts where sale_id=receipt and status='open')=1000-paid;
+    if paid>0 then
+      begin
+        perform pos_return_once(req,sh,receipt,lines,paid,'cash','QA',wh,false,null);
+        raise exception 'Wrong refund tender accepted';
+      exception when check_violation then
+        if sqlerrm not like 'Проверьте выплату по чеку с долгом%' then raise; end if;
+      end;
+    end if;
+    refund:=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    assert refund=pos_return_once(req,sh,receipt,lines,paid,'card','QA',wh,false,null);
+    assert (select count(*)=1 and sum(amount)=1000 and sum(debt_offset)=1000-paid from returns where sale_id=receipt);
+    assert (select count(*)=1 and bool_and(status='cancelled') from debts where sale_id=receipt);
+    assert (select count(*)=case when paid=0 then 0 else 1 end and coalesce(sum(amount),0)=-paid
+            from cash_ops where ref=(select num from returns where id=refund));
+    assert (select qty from stock where product_id=sku and warehouse_id=wh)=1;
+    raise notice 'PASS debt return: paid=% cancelled=% stock=1 retry=unchanged',paid,1000-paid;
+  end loop;
+  if failures>0 then raise exception 'Debt overpayment in % cases',failures; end if;
+end $$;
+rollback to debt_refunds;
+
+-- Exercise the legacy RPC payload and cases that require manual reconciliation.
+savepoint debt_refusal;
+reset role;
+do $$
+declare
+  pt uuid := 'b1070000-0000-4000-8000-000000000010';
+  wh uuid := 'b1070000-0000-4000-8000-000000000020';
+  sh uuid := current_shift(pt);
+  sku uuid; account uuid; receipt uuid; obligation uuid; req uuid; lines jsonb;
+  scenario text; payments jsonb; before_debt jsonb; before_sale jsonb; counters bigint[];
+begin
+  insert into fin_accounts(name,kind) values ('QA only','bank') returning id into account;
+  foreach scenario in array array['legacy','partial','repayment','settled','split'] loop
+    reset role;
+    insert into products(name,price,cost) values ('QA refusal '||scenario,500,100) returning id into sku;
+    insert into stock(product_id,warehouse_id,qty) values (sku,wh,2);
+    set local role authenticated;
+    payments:=case when scenario='split'
+      then '[{"method":"card","amount":200},{"method":"cash","amount":100},{"method":"debt","amount":700}]'::jsonb
+      else '[{"method":"card","amount":300},{"method":"debt","amount":700}]'::jsonb end;
+    receipt:=create_pos_sale_once(gen_random_uuid(),pt,sh,jsonb_build_object('p_wh',wh,
+      'p_customer','b1070000-0000-4000-8000-000000000030',
+      'p_items',jsonb_build_array(jsonb_build_object('product_id',sku,'qty',2,'price',500,'discount',0)),
+      'p_payments',payments));
+    select id into strict obligation from debts where sale_id=receipt;
+    if scenario in ('repayment','settled') then
+      perform fin_op_create(jsonb_build_object('account_id',account,'kind','in','debt_id',obligation,
+        'amount',case when scenario='settled' then 700 else 100 end));
+    end if;
+    lines:=jsonb_build_array(jsonb_build_object('sale_item_id',(select id from sale_items where sale_id=receipt),
+      'qty',case when scenario='partial' then 1 else 2 end));
+    req:=gen_random_uuid();
+    select to_jsonb(d) into before_debt from debts d where id=obligation;
+    select to_jsonb(s) into before_sale from sales s where id=receipt;
+    counters:=array[(select count(*) from cash_ops),(select count(*) from fin_ops),(select count(*) from stock_movements)];
+    begin
+      perform pos_return_once(req,sh,receipt,lines,case when scenario='legacy' then 1000 else 300 end,'card','QA',wh,false,null);
+      raise exception 'Unsafe debt refund accepted for %',scenario;
+    exception when check_violation then
+      if sqlerrm not like 'Проверьте выплату по чеку с долгом%' or
+         (scenario='legacy' and sqlerrm not like '%К выплате 300%') or
+         (scenario<>'legacy' and sqlerrm not like '%управляющему%') then raise; end if;
+    end;
+    assert before_debt=(select to_jsonb(d) from debts d where id=obligation);
+    assert before_sale=(select to_jsonb(s) from sales s where id=receipt);
+    assert counters=array[(select count(*) from cash_ops),(select count(*) from fin_ops),(select count(*) from stock_movements)];
+    assert not exists(select from returns where sale_id=receipt);
+    assert coalesce((select qty from stock where product_id=sku and warehouse_id=wh),0)=0;
+    assert pos_register_result(req) is null;
+    raise notice 'PASS debt refusal % unchanged',scenario;
+  end loop;
+end $$;
+rollback to debt_refusal;
+
+
 
 -- Return amounts must match the discounted entitlement down to one kopek.
 do $$

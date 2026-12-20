@@ -40,6 +40,7 @@ window.supabase={createClient(){
     customers:[{id:'client',name:'Клиент для теста',phone:'9000000000'}],
     tasks:[{id:'task',title:'Контрольный звонок',status:'open',customer_id:'client'}]
   };
+  if(params.has("lateReply"))data.services=[{id:"qa",name:"Наклейка стекла",price:990}];
   if(params.has('shopPart')){
     data.warehouses.push({id:'web',name:'Резерв',kind:'Резерв',is_active:true,point_id:point});
     data.products.push({id:'part',name:'Дисплей',price:1200,barcode:'56781234'});
@@ -80,6 +81,12 @@ window.supabase={createClient(){
         return Promise.resolve({error:{message:"Failed to fetch"},status:0}).then(resolve);
       if(name==="sync_pos_sale"){
         (window.syncCalls??=[]).push(args);
+        if(params.has("lateReply")){
+          if(window.syncCalls.length===1)
+            return new Promise(done=>{window.failOldRequest=()=>done({error:{message:"Failed to fetch"},status:0})}).then(resolve);
+          data.stock[0].qty=1;
+          return Promise.resolve({data:"a1234567-abcd-4123-a234-123456789abc"}).then(resolve);
+        }
         if(params.has("restart")&&args.p_request!==window.alreadySold)data.stock[0].qty-=args.p.p_items[0].qty;
         if(window.syncCalls.length===2&&!window.allowSync)
           return Promise.resolve({error:{code:"23514",message:"Смена уже закрыта"},status:400}).then(resolve);
@@ -587,6 +594,51 @@ async def check_restart(playwright, origin):
             await context.close()
 
 
+async def check_reconnect_during_sync(browser, origin):
+    # The original RPC may fail AFTER the browser has reported recovery.
+    context = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 850}, has_touch=True)
+    url = origin + "/?ws=pos&seller&openShift&lateReply#pos"
+    try:
+        page = await context.new_page()
+        await page.goto(url, wait_until="commit")
+        await page.wait_for_function("window.App?.posStartup === null")
+        await context.set_offline(True)
+        for query, selector in (("100101", "[data-pick]"), ("наклей", "[data-pick-service]")):
+            if not await page.locator("#posQ").is_visible():
+                await mobile_search(page)
+            await page.locator("#posQ").fill(query)
+            await page.locator("#posPick " + selector).first.tap()
+        await page.keyboard.press("F8")
+        await page.locator("#payGot").fill("1490")
+        await page.locator("#payOk").tap()
+        copy = page.locator("#localReceipt")
+        await expect(copy).to_contain_text("Ожидает синхронизации")
+        await expect(copy).to_contain_text("Наклейка стекла")
+        await expect(copy).not_to_contain_text("Оплачено")
+        assert not await page.evaluate("window.syncCalls?.length")
+        await page.close()
+        await context.set_offline(False)
+        page = await context.new_page()
+        await page.goto(url, wait_until="commit")
+        await page.wait_for_function("!!window.failOldRequest", timeout=10000)
+        await page.evaluate("addEventListener('online', () => { window.backOnline = true }, {once:true})")
+        await context.set_offline(True)
+        await page.wait_for_function("!navigator.onLine", timeout=2000)
+        await context.set_offline(False)
+        await page.wait_for_function("window.backOnline === true", timeout=2000)
+        assert await page.evaluate("navigator.onLine && App.localPos.reserved('wh','product') === 1")
+        await page.evaluate("window.failOldRequest()")
+        await page.wait_for_function("window.syncCalls.length === 2", timeout=10000)
+        await page.wait_for_function("!App.localPos.reserved('wh','product')", timeout=10000)
+        calls = await page.evaluate("window.syncCalls")
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert len(calls[0]["p"]["p_items"]) == 2
+        assert calls[0]["p"]["p_payments"] == [{"method": "cash", "amount": 1490}]
+        assert not await page.evaluate("App.localPos.offline()")
+    finally:
+        await context.close()
+
+
 async def check_offline_checkout(browser, origin):
     context = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 850})
     page = await context.new_page()
@@ -652,6 +704,32 @@ async def check_offline_checkout(browser, origin):
     await page.wait_for_function("window.syncCalls?.length === 2", timeout=10000)
     await page.locator("[data-act=localQueue]").click()
     await expect(page.get_by_role("dialog")).to_contain_text("Смена уже закрыта")
+    # Review must be local and must not retry a rejected sale or free stock.
+    review = page.locator('[data-act=localReview]')
+    await expect(review).to_have_count(1)
+    request = await page.evaluate("window.syncCalls[1]")
+    reserved = await page.evaluate("App.localPos.reserved('wh','product')")
+    assert reserved == 1
+    for _ in range(2):
+        await review.press("Enter")
+        panel = page.locator("#localReview")
+        await expect(panel).to_contain_text(request["p_request"])
+        await expect(panel).to_contain_text(request["p_shift"])
+        await expect(panel).to_contain_text("Смена уже закрыта")
+        await expect(panel).to_contain_text("СБП")
+        await expect(panel).to_contain_text("Не принимайте оплату повторно")
+        assert await panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        await page.locator('#modal [data-act=localQueue]').click()
+        assert await page.evaluate("App.localPos.reserved('wh','product')") == reserved
+        assert await page.evaluate("window.syncCalls.length") == 2
+    await page.locator('[data-act=localCopy]').click()
+    rejected = page.locator('#localReceipt')
+    await expect(rejected).to_contain_text("Нужна сверка")
+    await expect(rejected).not_to_contain_text("Ожидает синхронизации")
+    await expect(page.get_by_role("dialog")).to_contain_text("Не принимайте оплату повторно")
+    await page.locator('#modal [data-act=localQueue]').click()
+    await expect(page.locator("#localList")).to_contain_text("Смена уже закрыта")
+    assert await page.evaluate("window.syncCalls.length === 2")
     await page.evaluate("window.allowSync=true")
     await page.locator("[data-act=localRetry]").click()
     await expect(page.locator("[data-act=localQueue]")).to_have_count(0)
@@ -704,15 +782,19 @@ async def check_offline_checkout(browser, origin):
 
 async def check_early_cart(browser, origin, assets):
     checkout = next(src for src in assets if src.startswith("js/runtime-pos-"))
-    for width, serial, implicit, pilot in (
-        (390, False, False, False), (1440, True, False, False),
-        (390, True, True, False), (1440, False, False, True),
+    for width, serial, implicit, pilot, keyboard in (
+        (390, False, False, False, False), (1440, True, False, False, False),
+        (390, True, True, False, False), (1440, False, False, True, False),
+        (1440, True, False, False, True), (390, True, True, False, True),
     ):
         page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         release = asyncio.Event()
         requested = asyncio.Event()
+
+        loads = []
+        page.on("request", lambda req: loads.append(req.url) if checkout in req.url else None)
 
         async def hold_checkout(route):
             requested.set()
@@ -767,13 +849,42 @@ async def check_early_cart(browser, origin, assets):
             if implicit:
                 assert not await page.evaluate("cashierReads.some(n=>n.startsWith('costs_'))")
                 await page.evaluate("window.releaseColumnMap()")
+            if serial:
+                await query.fill("QA-123")
+                cart = await page.evaluate("App.pos.cart")
+                if width == 1440:
+                    await page.mouse.move(4, 390)
+                    if keyboard:
+                        await page.evaluate("App.menuSet(true)")
+                    await expect(page.locator("#rail.open" if keyboard else "#rail.rail-peek")).to_be_visible()
             release.set()
             if serial:
                 retry = page.get_by_role("button", name="Повторить загрузку оплаты")
                 await expect(retry).to_be_visible()
                 assert await page.evaluate("App.pos.cart[0].unitId") == "unit"
-                await retry.click()
+                assert len(loads) == 2
+                await expect(query).to_have_value("QA-123")
+                assert await retry.evaluate("""button => {
+                    const r = button.getBoundingClientRect();
+                    return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+                }"""), "Retry covered by navigation"
+                if keyboard:
+                    await query.focus()
+                    await page.keyboard.press("Tab")
+                    await expect(retry).to_be_focused()
+                    await page.keyboard.press("Enter")
+                else:
+                    await retry.click()
             await expect(page.locator(".till")).to_be_visible()
+            if serial:
+                assert len(loads) == 3
+                assert await page.evaluate("App.pos.cart") == cart
+                await expect(query).to_have_value("QA-123")
+                assert not await page.evaluate("window.syncCalls?.length")
+                await expect(page.locator("#payOk")).to_have_count(0)
+                if keyboard:
+                    assert not errors, errors
+                    continue
             if width < 961:
                 await page.locator("#pos-step-cart").click()
             await expect(page.locator(".clist [data-act=tEdit]")).to_have_count(1)
@@ -1124,6 +1235,7 @@ async def check_browser(origin, assets, directory, server):
         await check_restart(playwright, origin)
         browser = await playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"))
         await check_offline_checkout(browser, origin)
+        await check_reconnect_during_sync(browser, origin)
         await check_till(browser, origin)
         await check_early_cart(browser, origin, assets)
         await check_cold_start(browser, origin, assets)

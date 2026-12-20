@@ -76,13 +76,14 @@ for suite in point_with_warehouse pos_warehouse retail_availability single_shop 
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
-for db in tenant_a tenant_b raceqa exchangeqa; do
+for db in tenant_a tenant_b raceqa exchangeqa inquiryqa; do
   sql postgres -c "create database $db template restored"
   sql postgres -c "alter database $db set search_path=public,extensions"
 done
 
 sed 's/^rollback;$/commit;/' db/tests/single_shop.sql | sql exchangeqa -f - > "$scratch/checkout"
 node tests/pilot/shop-exchange.mjs "$cid"
+sql inquiryqa -f - < tests/pilot/inquiry-retry.sql
 
 # Competing first logins. Await a real in-flight transaction instead of relying on sleep order.
 sql raceqa -c "insert into auth.users(id) values ('bad50000-0000-4000-8000-000000000001'),('bad50000-0000-4000-8000-000000000002')"

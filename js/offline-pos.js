@@ -5,7 +5,7 @@ const {ACT,$,esc}=App;
 const dbName="icase-pos-"+(window.ICASE_CONFIG?.supabaseUrl||location.origin);
 const money=n=>Number(n).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
 const disconnected=()=>navigator.onLine===false;
-let unreachable=false;
+let unreachable=false,reconnects=0;
 const offline=()=>App.restoredPos||unreachable||disconnected();
 // Keep reservations after an acknowledgement until this tab receives fresh stock.
 const stale=new Map();
@@ -142,7 +142,12 @@ async function drain(manual){
     for(const row of pending()){
       if(busy||disconnected())break;
       if(row.error&&!manual)continue;
-      const result=await send(row);
+      // An online event during send joins this drain. If the old request then
+      // loses its response, retry the same immutable receipt once on recovery.
+      const before=reconnects;
+      let result=await send(row);
+      if(!result.id&&!result.error&&before!==reconnects&&!busy&&!App.restoredPos&&!disconnected())
+        result=await send(row);
       if(!result.id&&!result.error)break;
       if(result.id){acknowledge(row);sent++}
       else await finish(row,result.error);
@@ -183,7 +188,8 @@ function interrupted(){
   unreachable=true;
   $("#posPayment")?.dispatchEvent(new Event("input"));
 }
-function network(){
+function network(event){
+  if(event?.type==="online")reconnects++;
   if(App.restoredPos){if(!disconnected())App.resumeRegister();return}
   if(!disconnected())unreachable=false;
   $("#posPayment")?.dispatchEvent(new Event("input"));
@@ -214,8 +220,32 @@ ACT.localQueue=()=>{
     ${list.map(row=>`<section class="fbox"><b>${esc(row.point)} · ${money(row.total)}</b>
       <p>${esc(App.dtt(row.args.p_confirmed))} · № ${esc(row.id.slice(0,8))}</p>
       <p>${row.error?esc(row.error):"Ожидает синхронизации"}</p>
+      ${row.error?`<button class="btn" data-act="localReview" data-id="${esc(row.id)}">Сверка</button>`:""}
       <button class="btn sm" data-act="localCopy" data-id="${esc(row.id)}">Копия</button></section>`).join("")}
     </div><div class="acts">${list.length?'<button class="btn pri" data-act="localRetry">Повторить отправку</button>':""}<button class="btn" data-act="close">Закрыть</button></div>`);
+};
+// The operator can show this local record to a manager. No lookup or write.
+ACT.localReview=id=>{
+  const row=pending().find(r=>r.id===id&&r.error);
+  if(!row)return ACT.localQueue();
+  const {p,p_shift,p_confirmed}=row.args;
+  const shift=App.byId("shifts",p_shift);
+  const methods=p.p_payments.map(x=>esc(App.PAY[x.method]||x.method)+" · "+money(x.amount)).join("<br>");
+  App.openModal(App.head("Сверка чека")+`<div id="localReview" style="overflow-wrap:anywhere">
+    <div class="fbox"><b>Расчёт не подтверждён</b><p>${esc(row.error)}</p>
+      Не принимайте оплату повторно. Покажите эти данные управляющему.</div>
+    <div class="kv">
+      <div><span>Точка и время на кассе</span><b>${esc(row.point)} · ${esc(App.dtt(p_confirmed))}</b></div>
+      <div><span>Сумма и способ по чеку</span><b>${money(row.total)}</b>${methods}</div>
+      <div><span>Исходная смена${shift?.num?" · № "+esc(shift.num):""}</span><b>${esc(p_shift)}</b></div>
+      <div><span>Номер запроса</span><b>${esc(row.id)}</b></div>
+    </div>
+    <h3>Что сверить</h3>
+    <p>Сравните журнал продаж с отчётом исходной смены. Совпадения суммы и времени недостаточно.</p>
+    <p>${p.p_payments.some(x=>x.method==="cash")?"Для наличных проверьте пересчёт и расхождение. ":""}${p.p_payments.some(x=>x.method!=="cash")?"Для безналичной оплаты сверьте операцию с подтверждением банка.":""}</p>
+    <p>Если продажа подтверждена, не оформляйте её заново. Если расчёта не было, зафиксируйте это при сверке. При сомнениях считайте оплату возможной.</p>
+    <p>Резерв сохранён. Не очищайте данные кассы.</p>
+  </div><div class="acts"><button type="button" class="btn pri" data-act="localQueue">К очереди чеков</button></div>`);
 };
 ACT.localRetry=async(_,btn)=>{
   if(disconnected())return App.toast("Дождитесь подключения к интернету");
@@ -225,15 +255,16 @@ ACT.localRetry=async(_,btn)=>{
 };
 function showCopy(row){
   const {p,p_confirmed}=row.args;
+  const review=!!row.error;
   const lines=["Копия для покупателя · не фискальный чек",row.point,App.dtt(p_confirmed),"№ "+row.id,"",
     ...p.p_items.map((i,n)=>row.names[n]+" × "+i.qty+"   "+money((Math.round(i.price*100)*i.qty-Math.round(i.discount*100))/100)),
     p.p_discount?"Скидка "+money(p.p_discount):"","Итого "+money(row.total),
     ...p.p_payments.map(x=>App.PAY[x.method]+" "+money(x.amount)),
-    row.change?"Сдача "+money(row.change):"","","Ожидает синхронизации"];
-  App.openModal(App.head("Чек сохранён на устройстве")+`<pre class="receipt" id="localReceipt">${esc(lines.join("\n"))}</pre>
-    <p>Не принимайте оплату повторно. После подключения проверьте отправку в CRM.</p>
+    row.change?"Сдача "+money(row.change):"","",review?"Нужна сверка · продажа не подтверждена в CRM":"Ожидает синхронизации"];
+  App.openModal(App.head(review?"Нужна сверка":"Чек сохранён на устройстве")+`<pre class="receipt" id="localReceipt">${esc(lines.join("\n"))}</pre>
+    <p>Не принимайте оплату повторно. ${review?"Сохраните данные на устройстве и передайте номер чека управляющему для сверки.":"После подключения проверьте отправку в CRM."}</p>
     <div class="acts"><button class="btn" data-act="localPrint">Печать копии</button>
-    <button class="btn pri" data-act="localNext">Следующий покупатель</button></div>`);
+    ${review?'<button class="btn pri" data-act="localQueue">К очереди чеков</button>':'<button class="btn pri" data-act="localNext">Следующий покупатель</button>'}</div>`);
 }
 ACT.localCopy=id=>{const row=pending().find(r=>r.id===id);if(row)showCopy(row)};
 ACT.localNext=()=>{App.closeModal();$("#posQ")?.focus()};
