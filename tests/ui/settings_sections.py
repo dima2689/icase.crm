@@ -50,9 +50,17 @@ def verify(browser, width, role):
     for key in keys:
         choose(p,key)
         assert p.evaluate('App.ui.setTab') == key
-        if width <= 390: assert p.locator(".settings-grid").bounding_box()["width"] >= width - 40, (key,width)
-        p.wait_for_selector('.settings-body .card')
-        assert p.evaluate('document.querySelector("#main").scrollWidth<=innerWidth+1'),(key,width)
+        # The catalog stats response replaces the grid on the next frame.
+        p.wait_for_selector('.settings-body .imeicard .kpis' if key=='catalog' else '.settings-body .card')
+        # Read the current grid and viewport together, without retaining an old element handle.
+        selected, grid_width, fits = p.evaluate("""()=>{
+            const grid=document.querySelector('.settings-grid');
+            return [grid.querySelector('#settingsSection').value, grid.getBoundingClientRect().width,
+                    document.querySelector('#main').scrollWidth<=innerWidth+1];
+        }""")
+        assert selected == key, (key,selected)
+        if width <= 390: assert grid_width >= width - 40, (key,width,grid_width)
+        assert fits, (key,width)
     choose(p,'loyalty')
     p.fill('#lyEarn','17')
     choose(p,'site')
