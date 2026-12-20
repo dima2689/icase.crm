@@ -1932,19 +1932,24 @@ ACT.pSetCost=val=>{
 };
 ACT.pOpenPricing=()=>{App.closeModal();location.hash="pricing";};
 
+function openingWarehouses(){
+  return App.whOpts().filter(([key])=>!App.isServiceWarehouse(key)&&!App.reserveWh(key)&&visibleWarehouse(App.byId("warehouses",key)));
+}
 function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
-  const p=id?App.byId("products",id):{condition:"Новый",onSite:!App.singleShop(),onAvito:false,minQty:0,categoryId:(App.catChildren("")[0]||{}).id||""};
+  const p=id?App.byId("products",id):{condition:"Новый",onSite:!App.singleShop(),onAvito:false,minQty:0,categoryId:App.ui.view==="stock"&&App.cat(App.ui.sf.cat)?.id||""};
   if(!p)return;
   App.ui.prodOpen=id||"";
   App.ui.productWarehouse=warehouse;
   const edit=App.can("stock"),price=App.can("price"),cost=App.can("cost");
-  if(id&&!edit)return productView(p);
+  if(!edit)return id?productView(p):App.toast("Нет права создавать товары");
+  const stock=id?visibleBalance(p,""):null;
+  const opening=!id&&App.can("receive")&&!App.denied("docPost");
   ensureMarketLoaded(false);
   const moves=id?App.sortDesc(S.movements.filter(m=>m.productId===id),"at").slice(0,15):[];
   const units=id&&p.trackSerial?App.sortDesc(S.units.filter(u=>u.productId===id&&(App.ui.unitAll||u.status==="in_stock")),"createdAt"):[];
   const attrs=Object.entries(p.attrs||{}).filter(([,v])=>v);
   App.openModal(App.head(id?esc(p.name):"Новый товар",(id&&p.archived?'<span class="pill mute">архив</span>':"")+(id&&App.apprPill?App.apprPill(p):""))+(id&&App.apprPanel?App.apprPanel(p):"")+`
-  ${id?`<div class="pstock"><b>Остаток: ${App.retailQty(p)} шт</b>${App.retailWhs().map(w=>{const q=App.qtyIn(p,w.id);return `<button type="button" class="chip ${q?"":"off"}" data-act="whOpen" data-id="${esc(w.id)}" title="Открыть склад">${esc(w.name)} <b>${q}</b></button>`}).join("")}</div>`:""}
+  ${id?`<div class="pstock"><b>Всего ${stock.total} шт.</b><span>Свободно ${stock.free}</span><span>Резерв ${reservedQty(stock)}</span></div><div class="pstock">${visibleStockWhs().map(w=>{const q=App.qtyIn(p,w.id);return `<button type="button" class="chip ${q?"":"off"}" data-act="whOpen" data-id="${esc(w.id)}" title="Открыть склад">${esc(w.name)} <b>${q}</b></button>`}).join("")}</div>`:""}
   ${id&&p.onSite&&App.can("settings")?`<div class="row-f" style="margin:8px 0 0"><button type="button" class="btn sm" data-act="sitePreview" data-id="${esc(id)}">Как уйдёт на сайт</button></div>`:""}
   ${id&&cost&&App.offersFor?(()=>{const of=App.offersFor(p).filter(o=>o.price>0).slice(0,5);return of.length?`<div class="offers"><span class="muted">Прайсы поставщиков:</span> ${of.map((o,i)=>`<button type="button" class="pill ${i?"":"ok"}" data-act="spOpen" data-id="${o.id}">${esc((App.byId("suppliers",o.supplierId)||{}).name||"")} — ${money(o.price)}</button>`).join(" ")}</div>`:""})():""}
   <div class="form product-fields">
@@ -1957,23 +1962,23 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     ${App.fld("pMem","Память",App.inp("pMem",p.memory,"text","256 ГБ",edit?"":"disabled"))}
     ${App.fld("pColor","Цвет",App.inp("pColor",p.color,"text","натуральный титан",edit?"":"disabled"))}
     <h3 class="full product-section">Цены</h3>
-    ${cost?App.fld("pCost","Закупка, ₽",App.inp("pCost",p.cost||"","money","",price?"":"disabled")):""}
-    ${App.fld("pPrice","Цена продажи, ₽",App.inp("pPrice",p.price||"","money","",price?"":"disabled"))}
+    ${cost?App.fld("pCost","Закупка, ₽",App.inp("pCost",p.costKnown===false?"":p.cost??"","money","",price?"":"disabled")):""}
+    ${App.fld("pPrice","Цена продажи, ₽",App.inp("pPrice",p.price??"","money","",price?"":"disabled"))}
     <span class="hint" id="pMk" hidden></span>
     <details class="more full price-reference"><summary>Маржа и сравнение цен</summary><div id="pPriceIntel"></div></details>
     <h3 class="full product-section">Склад и учёт</h3>
+    ${App.fld("pSku","Артикул",App.inp("pSku",p.sku,"text","Артикул поставщика",edit?"":"disabled"),"full")}
     <div class="row-f nowrap scan-entry full">${App.fld("pBar","Штрихкод",App.inp("pBar",p.barcode,"text","Код товара",edit?"":"disabled"))}${edit?'<button type="button" class="btn sm" data-act="genBarcode" data-id="pBar" title="Сгенерировать внутренний EAN-13">Создать</button>':""}</div>
     <div class="fld full"><label class="serial-check"><input type="checkbox" id="pTrack" ${edit?"":"disabled"} ${p.trackSerial?"checked":""}><span><strong>Поштучный учёт</strong><small>У каждого устройства свой IMEI или серийный номер</small></span></label></div>
     <div id="pSerialWrap" class="fld full" ${p.trackSerial?"hidden":""}><label for="pSerial">${(App.isPhone(p)?"IMEI":"Серийный номер")+" (если товар один)"}</label>${App.inp("pSerial",p.serial,"text","",edit?"":"disabled")}</div>
     ${attrs.length?`<div class="fld full"><label>Параметры</label><div class="chips">${attrs.map(([k,v])=>`<span class="pill">${esc(k)}: ${esc(v)}</span>`).join("")}</div></div>`:""}
-    ${!id&&edit?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",App.whOpts().filter(([id])=>!App.isServiceWarehouse(id)),App.ui.view==="stock"&&App.ui.stockWh||App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
+    ${opening?`<div id="pInitStockWrap" class="form full" style="margin:0" ${p.trackSerial?"hidden":""}>${App.fld("pQty","Остаток на старте, шт.",App.inp("pQty","","number","0"))}${App.fld("pWh","Склад",App.sel("pWh",openingWarehouses(),App.ui.view==="stock"&&App.ui.stockWh||App.cashWh()))}</div><p id="pTrackHint" class="muted full" style="margin:0" ${p.trackSerial?"":"hidden"}>Экземпляры с IMEI / серийным номером добавляются с проверкой кодов в разделе «Приёмка».</p>`:""}
     <div class="fld full"><label>Где продаём</label><div class="chips">${App.singleShop()?"":App.chk("pSite","Сайт",p.onSite)}${App.chk("pOnAvito","Авито",p.onAvito)}</div></div>
   </div>
-  <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Дополнительно</summary><div class="form">
-    ${App.fld("pSku","Артикул",App.inp("pSku",p.sku,"text","",edit?"":"disabled"))}
+  <details class="more pmore" ${p.diagnostics||p.kit||p.note||num(p.oldPrice)||(p.batteryHealth!=null&&p.batteryHealth!=="")||num(p.avitoPrice)?"open":""}><summary>Гарантия, состояние и дополнительные цены</summary><div class="form">
     ${App.fld("pOld","Старая цена, ₽ (для ценника со скидкой)",App.inp("pOld",p.oldPrice||"","money","пусто — без скидки",price?"":"disabled"))}
     ${App.fld("pMin","Минимальный остаток (всего)",App.inp("pMin",p.minQty||0,"number","",edit?"":"disabled"))}
-    ${App.fld("pWarr","Гарантия, мес. (0 = по умолчанию)",App.inp("pWarr",p.warrantyMonths||"","number","",edit?"":"disabled"))}
+    ${App.fld("pWarr","Гарантия, мес. (0 = по умолчанию)",App.inp("pWarr",p.warrantyMonths??"","number","",edit?"":"disabled"))}
     ${App.fld("pBatt","Ёмкость АКБ, %",App.inp("pBatt",p.batteryHealth==null?"":p.batteryHealth,"number","для б/у устройств",edit?"":"disabled"))}
     ${App.fld("pAvito","Цена на Авито, ₽",App.inp("pAvito",p.avitoPrice,"money","как розничная",price?"":"disabled"))}
     ${App.fld("pDiag","Результат диагностики",App.inp("pDiag",p.diagnostics,"text","Всё исправно, замен не было",edit?"":"disabled"),"full")}
@@ -1987,14 +1992,16 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
     </tbody></table></div></section>`:""}
   ${id?`<section><h3 class="sub-h">Движение</h3><div class="tbl-wrap"><table><tbody>${moves.map(m=>`<tr><td>${App.dtt(m.at)}</td><td><span class="pill ${m.type==="writeoff"?"bad":String(m.type).startsWith("transfer_")?"info":num(m.qty)>0?"ok":"mute"}">${esc(App.MOVE[m.type]||m.type)}</span></td><td>${esc(App.whName(m.whId))}</td><td class="n"><span class="pill ${num(m.qty)>0?"ok":"mute"}">${num(m.qty)>0?"+":""}${num(m.qty)}</span></td><td class="tech">${esc(m.ref)}${m.note?'<span class="sub">'+esc(m.note)+"</span>":""}</td></tr>`).join("")||'<tr><td class="empty">Движений нет</td></tr>'}</tbody></table></div></section>`:""}
   ${id&&App.prodHist?App.prodHist(p):""}
-  <div class="acts">
+  <div class="product-secondary">
     ${id&&App.prodDelBtn?App.prodDelBtn(p,moves):id&&App.can("del")?`<button class="btn danger" data-act="delProduct" data-id="${esc(id)}">${moves.length?(p.archived?"Вернуть из архива":"В архив"):"Удалить"}</button>`:""}
     ${id?`<button class="btn" data-act="tagOne" data-id="${esc(id)}">Ценник</button><button class="btn" data-act="thermalTag" data-id="${esc(id)}">Термоэтикетка</button>`:""}
     ${id&&App.can("stock")?`<button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="in|${esc(id)}">Приход</button><button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="transfer|${esc(id)}">Переместить</button><button class="btn" data-act="quickDoc" data-warehouse="${esc(warehouse)}" data-id="writeoff|${esc(id)}">Списать</button>`:""}
-    ${edit||price?`<button class="btn pri" data-act="saveProduct" data-id="${esc(id||"")}">Сохранить</button>`:""}
+  </div>
+  <div class="acts product-save">
+    <span id="productSaveStatus" role="status" hidden></span>
+    <button class="btn pri" data-act="saveProduct" data-id="${esc(id||"")}">${id?"Сохранить изменения":"Создать товар"}</button>
   </div>`,{wide:true,opener});
 
-  App.ui._createdProdId="";
   if(edit&&App.comboPicker){
     App.comboPicker("pBrand",()=>[...new Set(["Apple","Samsung","Dyson","Xiaomi","Sony","JBL","Baseus","Anker","Pitaka","Remax","Hoco",...S.products.map(x=>x.brand).filter(Boolean)])].sort());
     App.comboPicker("pModel",()=>[...new Set([...(S.models||[]).map(m=>m.name),...S.products.map(x=>x.model).filter(Boolean)])].sort());
@@ -2048,6 +2055,7 @@ function productForm(id,opener,warehouse=opener?.dataset?.warehouse||""){
 }
 
 ACT.saveProduct=async(id,btn)=>{
+  if(!App.can("stock"))return App.toast("Нет права изменять товары");
   const V=App.val;if(!V("pName"))return App.toast("Укажите название");
   const old=id?App.byId("products",id):null;
   const n=v=>v===""?null:num(v);
@@ -2056,32 +2064,81 @@ ACT.saveProduct=async(id,btn)=>{
     avito_price:n(V("pAvito")),old_price:n(V("pOld")),on_site:App.checked("pSite"),on_avito:App.checked("pOnAvito"),description:V("pNote")||null};
   if(App.singleShop()&&id)delete data.on_site;
   if(data.battery_health!=null&&(data.battery_health<0||data.battery_health>100))return App.toast("Ёмкость АКБ — от 0 до 100%");
-  if(App.can("cost")&&document.getElementById("pCost"))data.cost=num(V("pCost"));
+  if(App.can("price")&&App.can("cost")&&$("#pCost")&&(V("pCost")||!old||old.costKnown!==false))data.cost=num(V("pCost"));
   if(old&&old.trackSerial&&!data.track_serial&&S.units.some(u=>u.productId===id))return App.toast("У товара есть экземпляры с IMEI — учёт по серийным номерам отключить нельзя");
   if(old&&!old.trackSerial&&data.track_serial&&App.qtyTotal(old)>0)return App.toast("Сначала спишите или продайте остаток без IMEI, потом включите учёт по серийным номерам");
   if(!document.getElementById("pSerial")||data.track_serial)delete data.serial;
   if(!App.can("price")){delete data.price;delete data.avito_price;delete data.old_price}
   if(data.old_price!=null&&data.old_price<=num(data.price))data.old_price=null;
-  if(btn.disabled)return;btn.disabled=true;
-  try{
-    const targetId=id||App.ui._createdProdId||"";
-    if(targetId){
-      await App.api.update("products",targetId,data);
-      await App.reload(["products"]);
-      App.ui._priceIntelUpdate=null;
-      App.closeModal();App.toast("Сохранено");
-    }else{
-      const p=await App.api.insert("products",data);
-      App.ui._createdProdId=p.id;
-      const q=!data.track_serial?num(V("pQty")):0;
-      if(q>0&&V("pWh"))await App.api.doc({type:"in",wh_to:V("pWh"),note:"Начальный остаток"},[{product_id:p.id,qty:q,cost:num(data.cost),new_units:[],unit_ids:[],found_codes:[]}],true);
+  if(btn.disabled)return;
+  const q=!id&&!data.track_serial?num(V("pQty")):0,wh=V("pWh");
+  if(q>0&&(!App.can("receive")||App.denied("docPost")||!openingWarehouses().some(([key])=>key===wh)))
+    return App.toast("Выберите доступный склад для начального остатка");
+  const status=$("#productSaveStatus"),modal=btn.closest("#modal");
+  const attempt=btn.productAttempt??={key:App.uuid(),productId:id,posted:false};
+  const signature=JSON.stringify([data,q,wh]);
+  if(attempt.signature&&attempt.signature!==signature){
+    status.hidden=false;status.textContent="Карточка уже создана. Верните исходные поля для проверки прихода или откройте товар в списке.";
+    return;
+  }
+  status.hidden=true;
+  const write=async()=>{
+    if(id)await App.api.update("products",id,data);
+    else{
+      const retry=!!attempt.productId;
+      if(attempt.unconfirmed){
+        const {data:known,error}=await App.sb.from("products").select("id").eq("id",attempt.newId).maybeSingle();
+        if(error)throw error;
+        if(known?.id===attempt.newId)attempt.productId=known.id;
+        attempt.unconfirmed=false;
+      }
+      if(!attempt.productId){
+        attempt.newId??=App.uuid();
+        try{
+          const created=await App.api.insert("products",{...data,id:attempt.newId});
+          attempt.productId=created.id;
+        }catch(e){
+          attempt.unconfirmed=!!e.transport;
+          attempt.signature=attempt.unconfirmed?signature:null;
+          throw e;
+        }
+      }
+      attempt.signature=signature;
+      if(q>0&&!attempt.posted){
+        if(retry){
+          const result=await App.sb.from("stock_docs").select("id,status").eq("id",attempt.key).eq("type","in").maybeSingle();
+          if(result.error)throw result.error;
+          if(result.data&&result.data.status!=="posted")throw Error("Проверьте статус документа на складе");
+          attempt.posted=result.data?.id===attempt.key;
+        }
+        if(!attempt.posted){
+          await App.api.doc({type:"in",wh_to:wh,note:"Начальный остаток",request_id:attempt.key},
+            [{product_id:attempt.productId,qty:q,cost:num(data.cost),new_units:[],unit_ids:[],found_codes:[]}],true);
+          attempt.posted=true;
+        }
+      }
       await App.api.audit("Новый товар",data.name,"");
-      await App.reload(q>0?["products","docs","movements"]:["products"]);
-      App.ui._createdProdId="";
-      App.ui._priceIntelUpdate=null;
-      App.closeModal();App.toast(q>0?"Товар добавлен и оприходован ("+q+" шт.)":"Товар добавлен");
     }
-  }catch(e){btn.disabled=false;App.toast(e.message)}
+  };
+  try{
+    await App.saveModal(btn,write,q>0?["products","docs","movements"]:["products"],
+      id?"Изменения сохранены":q>0?"Товар добавлен и оприходован ("+q+" шт.)":"Товар добавлен",
+      ()=>{App.ui._priceIntelUpdate=null});
+  }catch(e){
+    const pending=!id&&(attempt.productId||attempt.unconfirmed);
+    if(pending)modal.querySelectorAll(".product-fields,.pmore").forEach(el=>el.inert=true);
+    let msg=e.message||"Не удалось сохранить товар";
+    if(attempt.unconfirmed){
+      msg="Нет ответа о создании товара. Проверьте запись перед повтором.";
+      btn.textContent="Проверить создание";
+    }else if(pending){
+      const missing=q&&!attempt.posted;
+      msg=missing?"Товар создан. Приход не подтверждён. "+msg:"Товар сохранён. Не удалось завершить обновление.";
+      btn.textContent=missing?"Проверить приход":"Повторить обновление";
+    }
+    status.hidden=false;status.textContent=msg;
+    App.toast(msg);
+  }
 };
 ACT.delProduct=async(id,el)=>{
   const p=App.byId("products",id),hasMoves=S.movements.some(m=>m.productId===id)||App.qtyTotal(p)>0;

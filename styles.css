@@ -6882,3 +6882,14 @@ body:has(.till) #scrim #modal .shift-summary [data-act=closeShift]{background:#1
 
 /* Only the matching receipt action may be shown for a known device. */
 #modal #sgExisting[hidden],#modal [data-act="rcvNewItemSave"][hidden]{display:none!important}
+
+/* Product editor: one persistent save action, secondary actions in document flow. */
+#modal .product-secondary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#modal .product-secondary:empty{display:none}
+#modal .product-secondary .btn{flex:1 1 124px;white-space:normal;min-height:44px}
+#modal>.acts.product-save{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;background:var(--surface,#fff);padding:10px 0 max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+#modal .product-save [role=status]{flex-basis:100%;font-size:14px;line-height:1.4;color:#904100;overflow-wrap:anywhere}
+#modal .product-save .btn{min-height:44px;margin-left:auto}
+#modal:has(.product-fields){scroll-padding-bottom:90px}
+#modal .product-fields .product-section{grid-column:1/-1;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:16px}
+@media(max-width:760px){#modal>.acts.product-save{padding-inline:16px}#modal>.product-save .btn{width:100%}}
