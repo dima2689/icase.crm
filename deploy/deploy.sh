@@ -15,7 +15,7 @@ if [ $CI_MODE = 0 ]; then
   if [ -e /opt/icase/CURRENT ] || [ -e "$CRM_DIR/index.html" ]; then backup_args+=(--required); fi
   "$HERE/backup.sh" "${backup_args[@]}"
   # One-off ledger verification on the v223 production schema.
-  if grep -q '853fce3' /opt/icase/CURRENT; then
+  if grep -q 'cd8582b' /opt/icase/CURRENT; then
     psql_db -XqAt -f - < "$HERE/reconcile.sql"
   fi
 fi

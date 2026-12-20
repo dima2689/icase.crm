@@ -69,4 +69,32 @@ union all select 'receipt_basis_complete',not exists(select from sold where basi
 union all select 'remaining_cost',not exists(select from latest l join products p on p.id=l.product_id where l.remaining>0 and p.cost<>l.basis)
 union all select 'zero_goods_covered',not exists(select from sold where cost=0 and basis>0)
 union all select 'negative_history',not exists(select from replay where remaining<0);
+with z as (
+ select s.num,s.status,s.total,s.id,i.qty,i.cost,i.unit_id,i.product_id,
+ coalesce((select sum(amount) from returns where sale_id=s.id),0) refunded,
+ exists(select from stock_doc_lines l join stock_docs d on d.id=l.doc_id where l.product_id=i.product_id and d.type='in' and d.status='posted' and d.posted_at<=s.created_at and l.cost>0) invoice,
+ exists(select from stock_movements m where m.product_id=i.product_id and m.created_at<=s.created_at and m.qty>0) history,
+ coalesce((select sum(qty) from return_items where sale_item_id=i.id),0) back
+ from sale_items i join sales s on s.id=i.sale_id where i.cost<=0 and (i.product_id is not null or i.kind='goods')
+), pay as (
+ select s.num,p.method,sum(p.amount) v from sale_payments p join sales s on s.id=p.sale_id group by 1,2
+), cash as (
+ select ref num,method,sum(amount) v from cash_ops where type='sale' group by 1,2
+)
+select 'qa_only',not exists(select from z where num<>'П-5017')
+union all select 'zero_fully_reversed',not exists(select from z where status<>'returned' or total<>refunded)
+union all select 'zero_no_outstanding',not exists(select from z where qty<>back)
+union all select 'zero_no_serial',not exists(select from z where unit_id is not null)
+union all select 'zero_no_positive_receipt',not exists(select from z where invoice)
+union all select 'zero_no_manual_goods',not exists(select from z where product_id is null)
+union all select 'zero_no_nonqa_catalog',not exists(select from z where product_id is not null and num<>'П-5017')
+union all select 'zero_no_nonqa_open',not exists(select from z where num<>'П-5017' and qty>back and product_id is not null)
+union all select 'zero_no_stock_path',not exists(select from z where history and num<>'П-5017')
+union all select 'payment_methods',not exists(select from pay full join cash using(num,method) where coalesce(pay.v,0)<>coalesce(cash.v,0))
+union all select 'refund_methods',not exists(select from returns r where amount<>-coalesce((select sum(amount) from cash_ops c where ref=r.num and type='refund' and c.method=r.method),0))
+union all select 'missing_units',not exists(select from sale_items i where unit_id is not null and not exists(select from units where id=i.unit_id))
+union all select 'zero_no_purchase_ever',not exists(select from z join stock_doc_lines l on l.product_id=z.product_id join stock_docs d on d.id=l.doc_id where d.type='in' and l.cost>0 and z.num<>'П-5017')
+union all select 'zero_no_other_cost_evidence',not exists(select from z join products p on p.id=z.product_id where z.num<>'П-5017' and (p.cost>0 or p.last_cost>0 or exists(select from sale_items x where x.product_id=p.id and x.cost>0)))
+union all select 'zero_net_profit_neutral',not exists(select from z where qty<>back or total<>refunded or exists(select from sales s where s.id=z.id and s.tradein_amount>0))union all select 'negative_cost_free',not exists(select from sale_items where cost<0)
+union all select 'sale_items_linked',not exists(select from sale_items i join sales s on s.id=i.sale_id where product_id is not null and not exists(select from stock_movements where ref=s.num and type='sale' and product_id=i.product_id));
 rollback;
