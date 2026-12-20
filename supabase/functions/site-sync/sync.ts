@@ -313,6 +313,23 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
   return { pulled: acked.length, orders: ordersCount, inquiries: inquiriesCount };
 }
 
+// Check the saved Woo IDs before any price, stock or visibility write.
+// A restored store may reuse an ID for another variant.
+async function linkedSkus(woo: Woo, feed: FeedItem[]) {
+  const ids = [...new Set(feed.map(it => it.woo_id).filter((id): id is number => id !== null && Number.isSafeInteger(id) && id > 0))];
+  const skus = new Map<number, unknown>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    const rows = await woo("GET", `products?include=${part.join(",")}&per_page=100&status=any&_fields=id,sku`);
+    if (!Array.isArray(rows)) throw new Error("WooCommerce не подтвердил SKU карточек");
+    for (const row of rows) {
+      if (!part.includes(row?.id) || skus.has(row.id)) throw new Error("Неоднозначный ответ WooCommerce при сверке SKU");
+      skus.set(row.id, row.sku);
+    }
+  }
+  return skus;
+}
+
 export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const cfg = await rpc("site_config");
   let cmsPull = { pulled: 0, orders: 0, inquiries: 0 };
@@ -370,13 +387,24 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
     try {
       const ctx = await makeCtx(woo, f);
       const feed: FeedItem[] = await rpc("site_feed", { p_ids: ids });
+      const linked = await linkedSkus(woo, feed);
       const creates: { it: FeedItem; body: any }[] = []; const updates: { it: FeedItem; body: any }[] = [];
       for (const it of feed) {
         try {
           let wooId = it.woo_id;
-          if (!wooId) {
-            const found: any[] = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}`);
-            if (found && found.length) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
+          if (!it.sku?.trim()) throw new Error("Не указан SKU товара");
+          // Imported MoySklad references encode the Woo ID instead of the public SKU.
+          const imported = /^msi-woo:[^:]+:product:(\d+)$/.exec(it.sku);
+          if (wooId && linked.has(wooId)) {
+            if (imported ? Number(imported[1]) !== wooId : linked.get(wooId) !== it.sku)
+              throw new Error(`${it.sku}: SKU карточки WooCommerce №${wooId} не совпадает. Проверьте привязку`);
+          } else {
+            const found = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}&status=any`);
+            if (!Array.isArray(found) || found.length > 1 || (found.length && (found[0]?.sku !== it.sku ||
+              !Number.isSafeInteger(found[0]?.id) || found[0].id <= 0)))
+              throw new Error(`${it.sku}: не удалось подтвердить точный SKU в WooCommerce`);
+            if (wooId && !found.length) throw new Error(`${it.sku}: карточка WooCommerce №${wooId} не найдена. Проверьте привязку`);
+            wooId = found[0]?.id ?? null;
           }
           if (wooId) updates.push({ it, body: { id: wooId, ...(await updatePayload(it, f, ctx)) } });
           else if (it.visible && (it.kind === "product" || it.qty > 0)) creates.push({ it, body: await createPayload(it, cfg.new_status || "draft", f, ctx) });
@@ -386,43 +414,26 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
         const c = creates.slice(i, i + 50), u = updates.slice(i, i + 50);
         if (!c.length && !u.length) continue;
         const res = await woo("POST", "products/batch", { create: c.map((x) => x.body), update: u.map((x) => x.body) });
-        for (let k = 0; k < (res.create || []).length; k++) {
-          const r = res.create[k], it = c[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`);
-          else if (r.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id }); stat.created++; }
-        }
-        for (let k = 0; k < (res.update || []).length; k++) {
-          const r: any = res.update[k];
-          const it = u[k].it;
-          if (!r.error) { stat.updated++; continue; }
-          const errMsg = String(r.error.message || r.error.code || "");
-          const errCode = String(r.error.code || "");
-          if (
-            errCode === "woocommerce_rest_cannot_edit" ||
-            errCode === "woocommerce_rest_product_invalid_id" ||
-            /недостаточно прав|invalid_id|неверный id|не существует/i.test(errMsg)
-          ) {
-            try {
-              const found: any[] = it.sku ? await woo("GET", `products?sku=${encodeURIComponent(it.sku)}&status=any`) : [];
-              if (found && found.length && Number(found[0].id) !== Number(it.woo_id)) {
-                const newId = Number(found[0].id);
-                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: newId });
-                await woo("PUT", `products/${newId}`, await updatePayload(it, f, ctx));
-                stat.linked++; stat.updated++;
-                continue;
-              }
-              if (!found || !found.length) {
-                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: null });
-                if (it.visible && (it.kind === "product" || it.qty > 0)) {
-                  const cr = await woo("POST", "products", await createPayload(it, cfg.new_status || "draft", f, ctx));
-                  if (cr && cr.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: cr.id }); stat.created++; continue; }
-                } else {
-                  continue;
-                }
-              }
-            } catch { /* оставляем исходную ошибку */ }
+        for (let k = 0; k < c.length; k++) {
+          const r = res?.create?.[k], it = c[k].it;
+          if (r?.error || !Number.isSafeInteger(r?.id) || r.id <= 0 || r.sku !== it.sku) {
+            errByProduct.set(it.product_id, `${it.sku}: ${r?.error?.message || r?.error?.code || "WooCommerce не подтвердил SKU новой карточки"}`);
+            continue;
           }
-          errByProduct.set(it.product_id, `${it.sku}: ${errMsg}`);
+          await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id });
+          stat.created++;
+        }
+        for (let k = 0; k < u.length; k++) {
+          const { it, body } = u[k], r = res?.update?.[k];
+          if (r?.error || r?.id !== body.id || (r.sku !== undefined && r.sku !== it.sku && !/^msi-woo:[^:]+:product:\d+$/.test(it.sku))) {
+            errByProduct.set(it.product_id, `${it.sku}: ${r?.error?.message || r?.error?.code || "WooCommerce не подтвердил обновление"}`);
+            continue;
+          }
+          if (it.woo_id !== body.id) {
+            await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: body.id });
+            stat.linked++;
+          }
+          stat.updated++;
         }
       }
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }

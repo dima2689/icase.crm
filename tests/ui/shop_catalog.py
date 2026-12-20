@@ -17,7 +17,7 @@ def check(browser,width):
           item.on_site=args.p_enabled;
           if(window.lost){window.lost=false;throw Error('offline')}
         }
-        return {eligible:item.id!=='part',selected:!!item.on_site,visible:!!item.on_site,qty:item.on_site?1:0,queue:'pending'};
+        return {eligible:item.id!=='part',selected:!!item.on_site,visible:!!item.on_site,qty:item.on_site?1:0,queue:window.qaQueue||'pending'};
       };
       await App.reload(['products']);
     }""")
@@ -32,6 +32,15 @@ def check(browser,width):
     p.click('[data-act=publishItem]')
     p.wait_for_selector('[data-act=publishItem][data-enable=false]')
     assert p.evaluate("writes") == [True]
+    assert 'В очереди на отправку' in p.inner_text('.web-choice')
+    p.click('#modal [data-act=close]')
+    p.evaluate("window.qaQueue='error'")
+    p.click('.web-entry[data-id=product]')
+    p.wait_for_selector('[data-act=publishItem][data-enable=false]')
+    assert 'Ошибка отправки' in p.inner_text('.web-choice')
+    assert 'опубликован' not in p.inner_text('#modal').lower()
+    print('PASS Woo queue error without publication claim',width,flush=True)
+    p.evaluate("window.qaQueue='pending'")
     p.click('[data-act=publishItem]')
     p.wait_for_selector('[data-act=publishItem][data-enable=true]')
     assert p.evaluate("writes") == [True,False]

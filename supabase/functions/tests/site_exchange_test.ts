@@ -62,7 +62,7 @@ const sr: any = await syncRun(rpc, () => null, () => {}, ff);
 ok(sr.notified && hooks[0]?.ok && hooks[0].body.orders?.[0]?.id === "ord_01JXYZ" && hooks[0].body.inquiries?.[0]?.final_estimate === 37000, "вебхук заказов и заявок");
 ok(pendingMethod === "POST" && sr.cms?.pulled === 2 && ack?.ids?.length === 2 && ack?.lead_ids?.length === 2, "мост CMS POST pending -> ack");
 
-// Самовосстановление устаревшего woo_id при ошибке прав редактирования в WooCommerce batch
+// Восстановление отсутствующего woo_id по точному SKU до обновления
 let relinkedTo: number | null = null;
 const wooRpc = async (fn: string, a: Record<string, unknown> = {}) => {
   if (fn === "site_config") return { mode: "woocommerce", url: ("https:" + "//localhost:9445"), sync: true, orders: true, inquiries: true, woo_key: "ck_1", woo_secret: "cs_1", api_key: T1 };
@@ -71,10 +71,10 @@ const wooRpc = async (fn: string, a: Record<string, unknown> = {}) => {
   if (fn === "site_set_woo") { relinkedTo = a.p_woo as number | null; return null; }
   return null;
 };
-const fakeWoo = async (m: string, path: string) => {
-  if (m === "POST" && path === "products/batch") return { update: [{ id: 999, error: { code: "woocommerce_rest_cannot_edit", message: "У вас недостаточно прав для редактирования этого ресурса." } }] };
+const fakeWoo = async (m: string, path: string, body?: any) => {
+  if (m === "POST" && path === "products/batch") return {update: [{id: body.update[0].id, sku: "4549995734653"}]};
   if (m === "GET" && path.startsWith("products?sku=4549995734653")) return [{ id: 1205, sku: "4549995734653" }];
-  if (m === "PUT" && path === "products/1205") return { id: 1205 };
+
   return [];
 };
 const wooSr: any = await syncRun(wooRpc, () => fakeWoo, () => {}, async () => new Response("[]"));
@@ -103,4 +103,46 @@ const noHook=async(fn:string,args?:any)=>{
 };
 await syncRun(noHook,()=>null);
 ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
+// A valid Woo ID can be recycled or point at a different variant after an import.
+{
+  const item = {kind:"product",crm_id:"qa",product_id:"qa",woo_id:51,sku:"QA-256-BLUE-ESIM",
+    name:"QA Blue 256",price:79990,qty:1,visible:true,categories:[]};
+  let writes=0, links=0, ack:any;
+  const rpc=async (fn:string,a?:any)=>{
+    if(fn==="site_config")return {mode:"woocommerce",sync:true,fields:{global_attrs:false}};
+    if(fn==="site_jobs_take")return [{id:90,action:"sync_product",payload:{product_id:item.product_id},delivery:"qa"}];
+    if(fn==="site_feed")return [item];
+    if(fn==="site_set_woo")links++;
+    if(fn==="site_jobs_ack")ack=a;
+  };
+  const recipient=async(method:string,path:string)=>{
+    if(method==="GET"&&path.startsWith("products?include="))return [{id:51,sku:"QA-128-BLUE-SIM"}];
+    if(method==="POST"&&path==="products/batch"){writes++;return {update:[{id:51,sku:"QA-128-BLUE-SIM"}]}}
+    throw Error("Unexpected Woo request "+path);
+  };
+  const result:any=await syncRun(rpc,()=>recipient);
+  console.log("QA Woo linked variant",JSON.stringify({writes,links,updated:result.updated,failed:result.failed,done:ack?.p_done}));
+  ok(!writes&&!links&&result.failed===1&&!result.updated&&ack.p_done.length===0&&ack.p_failed[0].id===90&&
+    ack.p_failed[0].error.includes("SKU"),"не записываем цену и остаток по ID чужого варианта");
+  let deniedWrites=0;
+  const deniedResult:any=await syncRun(rpc,()=>async(method,path)=>{
+    if(method==="GET"&&path.startsWith("products?include="))return [{id:51,sku:item.sku}];
+    if(method==="POST")deniedWrites++;
+    if(path==="products/batch")return {update:[{error:{code:"woocommerce_rest_cannot_edit"}}]};
+    return [];
+  });
+  ok(deniedResult.failed===1&&deniedWrites===1&&!links&&!ack.p_done.length,"отказ Woo не удаляет привязку и не создаёт дубль");
+  // Only an exact create acknowledgement can establish a new CRM binding.
+  for (const reply of [[], [{id:51,sku:"QA-128-BLUE-SIM"}], [{id:51,sku:item.sku}]]) {
+    const createRpc=async(fn:string,a?:any)=>fn==="site_feed"?[{...item,woo_id:null}]:rpc(fn,a);
+    const result:any=await syncRun(createRpc,()=>async(method,path)=>{
+      if(method==="GET"&&path.startsWith("products?sku="))return [];
+      if(method==="POST"&&path==="products/batch")return {create:reply};
+      throw Error("Unexpected Woo request "+path);
+    });
+    const valid=reply[0]?.sku===item.sku;
+    ok(result.failed===Number(!valid)&&links===Number(valid)&&ack.p_done.length===Number(valid),
+      "связь с новой карточкой только после подтверждения SKU");
+  }
+}
 if (fails) Deno.exit(1);
