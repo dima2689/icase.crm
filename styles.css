@@ -5956,8 +5956,13 @@ kbd {
 
 /* Быстрая приёмка в кассе и каталоге */
 #view .pcard .stock-receive,#view .stock-qacts .stock-receive{min-height:44px;gap:5px;font-size:13px;color:#164da8}
-#view .pcard .stock-receive{justify-self:end;background:#edf4ff;padding:0 9px;grid-column:2}
-#view .stock-table .stock-col-qty{width:180px}
+#view .pcard .stock-receive{justify-self:end;background:#edf4ff;padding:0 9px;grid-column:2;grid-row:1}
+#view .pcard .stock-qty-wrap{grid-column:1/-1;justify-content:start}
+#view .pcard .stock-balance-btn{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:44px}
+#view .stock-balance-btn .product-held{display:block;color:#80500d;font:500 13px/1.45 var(--font-sans)}
+#view .pcard .pci .sub:empty{display:none}
+#view .stock-table .stock-col-qty{width:210px}
+#view .stock-table .stock-qty-wrap{align-items:center}
 .stock-inline-cat{display:none}
 @media (min-width:961px) and (max-width:1119px){
   #view .stock-table :is(.stock-cat-col,.stock-cat-cell){display:none}

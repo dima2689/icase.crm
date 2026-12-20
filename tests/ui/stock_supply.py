@@ -46,6 +46,9 @@ def check(browser, width, role):
       return b.free===3&&b.total===7&&b.reserved===4&&s.total===4&&s.free===2&&s.reserved===2&&
         free.join()==='2,1'&&!App.whereElse(p,'wh')&&App.qtyIn(p,'wh')===4;
     }''')
+    badge=page.locator('.stock-balance-btn[data-id=product]').first
+    assert 'Резерв 4' in badge.inner_text(),badge.inner_text()
+    assert 'Свободно' in page.inner_text('.stock-summary-line')
     hit('.stock-balance-btn[data-id=product]')
     page.wait_for_selector('.stock-detail')
     fit(); capture('balance')
