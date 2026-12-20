@@ -2610,6 +2610,14 @@ tr.rowlink:hover .stock-qacts,.pcard:hover .stock-qacts{opacity:1}
 .sorow .cnm small{white-space:normal !important;overflow-wrap:anywhere}
 .sorow .csum{flex:0 0 auto;white-space:nowrap;margin-left:8px}
 .anbar{min-width:0;max-width:100%}
+.an-picker{display:none}
+@media screen and (max-width:1280px){
+  #view[data-view="analytics"] .tab-strip{display:none}
+  .an-picker{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center}
+  .an-picker label{font-size:14px;font-weight:600}
+  #anReport,#anPer,#anPoint,#repPoint,#repPeriod{font-size:16px;min-height:44px;max-width:100%;min-width:0}
+  #anReport{width:100%}
+}
 @media (max-width:760px){
 }
 

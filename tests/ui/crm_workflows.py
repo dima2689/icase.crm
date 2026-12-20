@@ -47,6 +47,15 @@ def setup(browser, width, role, errors, route_path='/?ws=crm&openShift#dashboard
     return page
 
 
+def select_analysis(page,key):
+    page.wait_for_selector('#anReport',state='attached')
+    if page.is_visible('#anReport'):
+        page.select_option('#anReport',key)
+    else:
+        page.click(f'[data-act=anTab][data-id={key}]')
+    assert page.evaluate('App.ui.anTab')==key
+
+
 def workspaces(page, role, width):
     buttons=page.locator('#who .wsswitch [data-act=wsGo]')
     labels=['Ремонт','Касса','CRM']
