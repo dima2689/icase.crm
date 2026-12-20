@@ -672,35 +672,39 @@ function renderExpandedCostIntel(entry,now,snapshotFresh){
   return summaryGrid+supList;
 }
 
+// The verified supplier resolver supplies both source timestamps.
+// Legacy feeds only carry the import date. Never present it as a quote window.
+const quoteClock=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+function purchaseSummary(sup){
+  const quote=sup?.bestSup;
+  if(!quote?.publishedAt||!quote.validUntil)return '<small class="market-buy-summary">Закупка не подтверждена</small>';
+  return `<span class="market-buy-summary">
+    <span class="market-buy-line">Закупка <strong>${esc(rub.format(quote.price))}</strong></span>
+    <small>${esc(quote.supplierName)} · ${quoteClock.format(Date.parse(quote.publishedAt))} — до ${quoteClock.format(Date.parse(quote.validUntil))} МСК</small>
+  </span>`;
+}
+
 function cards(enrichedList,now,snapshotFresh){
   if(!enrichedList.length)return "";
   const canCost=App.can&&App.can("cost");
   return enrichedList.map(entry=>{
-    const {item,offers,best,our,sup,spread,spreadPct}=entry;
-    const specs=[item.memory,item.variant,item.color].filter(Boolean).join(" · ");
+    const {item,offers,best,our,sup}=entry;
+    const sim=String(item.variant||"").toLowerCase();
+    const variant=sim==="sim+esim"?"SIM + eSIM":sim==="esim"?"eSIM":item.variant;
+    const specs=[item.memory,variant,item.color].filter(Boolean).join(" · ");
     const inStockCount=offers.filter(o=>usable(o,now)).length;
     const diff=our&&best?our.price-best.price:null;
     const diffPill=our&&best&&snapshotFresh
       ?(diff===0?'<span class="pill ok">В рынке</span>':diff<0?'<span class="pill ok">Мы дешевле</span>':'<span class="pill warn">Мы дороже</span>')
       :"";
 
-    const summarySupBadge=(canCost&&sup&&sup.effCost>0)
-      ?`<span class="market-buy-summary">
-          <span class="market-buy-line">Закупка <strong>${esc(rub.format(sup.effCost))}</strong></span>
-          <small>${esc(sup.sourceLabel)}${sup.supOffers.length>1?` +${sup.supOffers.length-1}`:""}${
-            spread!=null&&snapshotFresh
-              ?` · <b class="${spread<0?"badc":"okc"}">${spread>=0?"маржа +"+esc(rub.format(spread)):"ниже зак. "+esc(fmtSignedRub(spread))}${spreadPct!=null?` (${spreadPct}%)`:""}</b>`
-              :""
-          }</small>
-        </span>`
-      :"";
-
     return `<details class="market-card ${canCost&&sup?"has-sup":""}">
       <summary><span class="market-name"><strong>${esc(item.model)}</strong>${specs?`<small>${esc(specs)}${inStockCount?` · в наличии у ${inStockCount} маг.`:""}</small>`:""}</span>
-        ${summarySupBadge}
-        <span class="market-best">${best?`<strong>${esc(rub.format(best.price))}</strong><small>рынок от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
+        <span class="market-name">${our?`<span>iCase <strong>${esc(rub.format(our.price))}</strong></span>`:'<small>Цена iCase не указана</small>'}</span>
+        ${canCost?purchaseSummary(sup):""}
+        <span class="market-best">${best&&snapshotFresh?`<strong>${esc(rub.format(best.price))}</strong><small>рынок от ${esc(best.shop)}</small>`:'<small>Нет подтверждённой цены</small>'}</span>
       </summary>
-      ${our?`<p class="market-ours"><span>Цена iCase в срезе <strong>${esc(rub.format(our.price))}</strong>${our.stock!=null&&our.stock>0?` <span class="pill ok">у нас ${our.stock} шт.</span>`:""} ${diffPill}</span>${
+      ${our&&(our.stock>0||diffPill)?`<p class="market-ours"><span>${our.stock!=null&&our.stock>0?` <span class="pill ok">у нас ${our.stock} шт.</span>`:""} ${diffPill}</span>${
         best&&snapshotFresh?`<small>${diff===0?"Совпадает с ценой конкурента":`На ${esc(rub.format(Math.abs(diff)))} ${diff>0?"дороже":"дешевле"} минимума`}</small>`:""
       }</p>`:""}
       ${renderExpandedCostIntel(entry,now,snapshotFresh)}
@@ -731,6 +735,7 @@ function data(){
 }
 
 function renderKpis(state,now,enriched,filtered){
+  if(state.loading||state.error||!state.response?.sourceAt)return "";
   const res=state.response;
   const srcs=state.sources||[];
   const okSrc=srcs.filter(s=>s.status==="ok").length;
@@ -822,7 +827,10 @@ function results(state,now){
   };
 }
 
-function sourceList(sources){
+function sourceList(state){
+  if(state.loading)return '<p class="muted">Загружаем данные источников…</p>';
+  if(state.error)return '<p class="muted">Данные источников недоступны.</p>';
+  const sources=state.sources;
   if(!sources?.length)return `<ul class="market-sources">${["iPhoriya","Апгрейд Дзержинск","Hi Store (Самара)","GStore52"].map(n=>`<li><strong>${esc(n)}</strong><span class="pill">Ожидает первого сбора</span><small>Источник подключён</small></li>`).join("")}</ul>`;
   return `<ul class="market-sources">${sources.map(s=>`<li><strong>${esc(s.name)}</strong>
     <span class="pill ${s.status==="ok"?"ok":"warn"}">${s.status==="ok"?"Сбор выполнен":"Ошибка источника"}</span>
@@ -856,7 +864,7 @@ function repaint(){
   const clearBtn=document.getElementById("marketClear");
   if(clearBtn)clearBtn.hidden=!state.draft.trim();
   const srcBody=document.getElementById("marketSourcesBody");
-  if(srcBody)srcBody.innerHTML=sourceList(state.sources);
+  if(srcBody)srcBody.innerHTML=sourceList(state);
   const button=document.getElementById("marketRefresh");
   if(button){button.disabled=state.refreshing;button.textContent=state.refreshing?"Собираем цены…":"Обновить цены";}
   const refSt=document.getElementById("marketRefreshStatus");
@@ -951,7 +959,7 @@ VIEWS[VIEW]={
       <details class="card market-sources-panel" id="marketSources">
         <summary>Источники цен</summary>
         <div id="marketKpis">${view.kpis}</div>
-        <div id="marketSourcesBody">${sourceList(state.sources)}</div>
+        <div id="marketSourcesBody">${sourceList(state)}</div>
       </details>
       <div class="market-results" id="marketPriceResults" aria-busy="${state.loading}">${view.html}</div>
     </section>`;
