@@ -422,11 +422,67 @@ def extra_entries(browser,width):
     p.close()
 
 
+def incoming_orders(browser, width, role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm#orders')
+    p.wait_for_selector('#soQ')
+    p.evaluate("""async rows=>{
+        fixture.settings[0].site_orders=true;
+        fixture.site_orders=rows;
+        await App.reload(['settings','siteorders']);App.render();
+    }""",[dict(id=key,num=key,status='new',source='site',paid=paid,total=500,
+                      created_at='2026-01-01',items=[]) for key,paid in [('paid',True),('waiting',False)]])
+    def select(key,expected):
+        if p.is_visible('#soStSelect'):
+            p.select_option('#soStSelect',key)
+        else:
+            p.click(f'[data-act=soSt][data-id={key}]')
+        assert p.input_value('#soStSelect')==key
+        assert p.locator('.site-status .chip.on').get_attribute('data-id')==key
+        assert p.locator('[data-act=openSO]').count()==expected
+    select('open',2)
+    for key,paid in [('paid',True),('unpaid',False)]:
+        assert p.locator(f'[data-act=soSt][data-id={key}] b').all_text_contents()==['1'],key
+        select(key,1)
+        row=p.locator('[data-act=openSO]')
+        assert p.evaluate("id=>App.byId('siteorders',id).paid",row.get_attribute('data-id'))==paid
+        row.click()
+        for action in ['soConfirm','soPay','soCancel']:
+            assert p.is_visible(f'#modal [data-act={action}]')
+        p.keyboard.press('Escape')
+    select('open',2)
+    p.evaluate("async()=>{fixture.site_orders=[];await App.reload(['siteorders']);App.render()}")
+    assert 'дождитесь заказа с сайта' in p.inner_text('#view')
+    p.evaluate("async()=>{fixture.settings[0].site_orders=false;await App.reload(['settings']);App.render()}")
+    assert 'отключены' in p.inner_text('#view') and 'дождитесь' not in p.inner_text('#view')
+    assert p.is_visible('[data-act=settingsTab][data-id=site]')==p.evaluate("App.can('settings')")
+    p.evaluate("""async()=>{
+        const original=App.sb.from;
+        App.sb.from=function(name){
+            const q=original.call(this,name);
+            if(name==='site_orders')q.then=resolve=>resolve({error:{message:'Failed to fetch'}});
+            return q;
+        };
+        await App.reload(['siteorders']);App.render();
+        App.sb.from=original;
+    }""")
+    assert 'Не удалось загрузить заказы' in p.inner_text('#view')
+    assert 'Заказов пока нет' not in p.inner_text('#view') and not p.locator('#soStSelect').count()
+    p.click('#banner button')
+    p.wait_for_selector('#soQ')
+    assert 'отключены' in p.inner_text('#view')
+    assert not errors,errors
+    p.close()
+    print(width,role,'incoming orders OK',flush=True)
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            for role in ("owner","manager","seller"):
+                incoming_orders(browser,width,role)
             manual_preorder(browser,width)
             extra_entries(browser,width)
             page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')
