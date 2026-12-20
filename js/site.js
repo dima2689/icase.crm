@@ -126,7 +126,7 @@ ACT.soMode=k=>{App.ui.soMode=k;App.render()};
 ACT.soSt=k=>{App.ui.soSt=k;App.render()};
 ACT.siSt=k=>{App.ui.siSt=k;App.render()};
 /* ---------- карточка заказа с сайта ---------- */
-const paidOnSite=o=>o.source!=="store"&&o.paid;
+const paidOnSite=o=>o.paymentReview||(o.source!=="store"&&o.paid);
 App.sitePaymentReview=o=>paidOnSite(o)&&["new","confirmed"].includes(o.status);
 const reviewStep=()=>App.can("finance")?"Сверьте заказ и сумму у платёжного провайдера.":"Передайте номер заказа управляющему.";
 const paidNotice=()=>`Сумма оплаты не подтверждена. Не принимайте оплату повторно. ${reviewStep()} Выдача без зачёта аванса заблокирована.`;
@@ -206,7 +206,7 @@ function drawSOForm(){
       ${App.fld("soAddr","Адрес доставки / пункт выдачи",App.inp("soAddr",SOF.address,"text","Адрес доставки"),"full")}
       ${App.fld("soPayName","Способ оплаты",App.sel("soPayName",payOpts,SOF.payment))}
       ${App.fld("soEmail","Email (необязательно)",App.inp("soEmail",SOF.email,"email","client@mail.ru"))}
-      <div class="fld full">${SOF.paidOnSite?"Оплата отмечена на сайте":App.chk("soPaid","Заказ уже оплачен покупателем",SOF.paid)}</div>
+      <div class="fld full">${SOF.paidOnSite?"Требуется сверка оплаты":App.chk("soPaid","Заказ уже оплачен покупателем",SOF.paid)}</div>
       ${App.fld("soNote","Комментарий к заказу",App.inp("soNote",SOF.note,"text","Время, домофон"),"full")}
     </div>
     <h3 class="sub-h">Состав заказа</h3>

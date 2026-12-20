@@ -489,6 +489,7 @@ def payment_review_queue(browser,width,role):
         Object.assign(o,{paid:true,source:'woocommerce',num:'С-101',
             items:[{name:'Товар',qty:1,price:500,from:[{wh:'wh',qty:1}]}],total:500});
         fixture.site_orders.push({...o,paid:false,id:'second',num:'С-102'},
+            {...o,paid:false,payment_review:true,id:'unclear',num:'С-105'},
             {...o,status:'done',id:'completed',num:'С-103'},
             {...o,source:'store',id:'manual',num:'С-104',items:[]});
         fixture.settings[0].site_orders=true;
@@ -500,6 +501,12 @@ def payment_review_queue(browser,width,role):
     assert 'Сверить оплату' in row.inner_text() and not row.locator('.pill.ok').count()
     for key in ['second','manual']:
         assert 'Сверить оплату' not in p.inner_text(f'[data-act=openSO][data-id={key}]')
+    unclear=p.locator('[data-act=openSO][data-id=unclear]')
+    assert 'Сверить оплату' in unclear.inner_text()
+    unclear.click()
+    assert p.is_disabled('[data-act=soPay]')
+    assert 'Не принимайте оплату повторно' in p.inner_text('#modal')
+    p.keyboard.press('Escape')
     row.click()
     assert p.is_disabled('[data-act=soPay]')
     assert ('Передайте' if role=='seller' else 'Сверьте') in p.inner_text('#modal')
