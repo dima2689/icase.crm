@@ -372,9 +372,51 @@ def opening_stock(browser,width):
     print(width,'opening stock retry OK')
 
 
+def unit_search(browser,width,role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm&openShift#stock')
+    p.wait_for_selector('.stock-balance-btn')
+    p.evaluate("""()=>{
+      const s=App.S,pt=App.point().id,base=s.products[0];
+      s.warehouses.push({id:'b',name:'Б',pointId:pt},{id:'outside',name:'Другая точка',pointId:'other'});
+      s.products=[{...base,id:'held',name:'Резервный телефон',trackSerial:true,stock:{wh:4}},
+        {...base,id:'both',name:'Два склада',trackSerial:true,stock:{wh:1,b:1,outside:1}}];
+      s.units=['wh','wh','wh','wh','wh','b','outside','wh'].map((whId,i)=>({
+        whId,id:'u'+i,productId:i<4?'held':'both',status:i<4?'reserved':i===7?'sold':'in_stock',
+        imei:'49015420323751'+i,imei2:'35693803564380'+i,serialNo:'TESTSN000'+i}));
+      App.render();
+    }""")
+    def matches(wh,i,expected,avail='all'):
+        for field in ['imei','imei2','serialNo']:
+            actual=p.evaluate("""([wh,i,field,avail])=>{
+              App.ui.stockWh=wh;App.ui.sf.avail=avail;App.ui.stockQ=App.S.units[i][field];App.render();
+              return [...document.querySelectorAll('#view .stock-balance-btn')].map(e=>e.dataset.id);
+            }""",[wh,i,field,avail])
+            assert actual==expected,(role,width,wh,i,field,actual,expected)
+    p.select_option('#stockAvailability','out')
+    p.fill('#stockQ','TESTSN0007')
+    p.wait_for_selector('#view .stock-balance-btn',state='detached')
+    p.fill('#stockQ','490154203237510')
+    p.wait_for_selector('#view .stock-balance-btn[data-id=held]')
+    matches('',0,['held'],'out')
+    p.click('.stock-balance-btn[data-id=held]')
+    assert p.locator('.stock-detail dd').all_text_contents()[:3]==['4','4','0']
+    p.evaluate('App.closeModal()')
+    for wh,own,other in [('wh',4,5),('b',5,4)]:
+        matches(wh,own,['both'])
+        matches(wh,other,[])
+    matches('',6,['both'] if role=='owner' else [])
+    matches('',7,[])
+    assert not errors,errors
+    p.close()
+    print(width,role,'unit search OK',flush=True)
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+        for width in [360,390,1440]:
+            for role in ('owner','seller'):unit_search(browser,width,role)
         for width in [390,320,810,1024,1440]:
             if width in (320,1440):purchase_selection(browser,width)
             opening_stock(browser,width)

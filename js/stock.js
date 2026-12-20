@@ -164,10 +164,19 @@ function stockBase(skip,qty=p=>App.freeQty(p,App.ui.stockWh),audit){
     &&(!f.chan||(f.chan==="site"?p.onSite:f.chan==="avito"?p.onAvito:!p.onSite&&!p.onAvito))
     &&(f.pmin===""||num(p.price)>=num(f.pmin))&&(f.pmax===""||num(p.price)<=num(f.pmax))
     &&(audit||f.avail==="all"||f.avail==="in"&&qty(p)>0||f.avail==="out"&&qty(p)<=0||f.avail==="low"&&App.isLow(p)||idle&&idle(p))
-    &&words.every(w=>[p.name,p.sku,p.barcode,p.serial,p.brand,p.model,p.memory,p.color,App.catName(p),audit?auditCodes(p,u.stockWh):App.unitCodes(p.id)].join(" ").toLowerCase().includes(w)));
+    &&words.every(w=>[p.name,p.sku,p.barcode,p.trackSerial?"":p.serial,p.brand,p.model,p.memory,p.color,App.catName(p),stockUnitCodes(p,u.stockWh)].join(" ").toLowerCase().includes(w)));
 }
-function auditCodes(p,wh){
-  return App.grpOf(S.units,'productId',p.id).filter(u=>(!wh||u.whId===wh)&&['in_stock','reserved'].includes(u.status)&&App.canViewUnit(u)).map(u=>[u.imei,u.imei2,u.serialNo].join(' ')).join(' ');
+function visibleStockUnits(p,wh){
+  if(!p.trackSerial)return [];
+  return App.grpOf(S.units,'productId',p.id).filter(unit=>{
+    if(wh&&unit.whId!==wh||!['in_stock','reserved'].includes(unit.status))return false;
+    const warehouse=App.byId('warehouses',unit.whId);
+    return warehouse&&warehouse.active!==false&&!App.isServiceWarehouse(unit.whId)&&
+      visibleWarehouse(warehouse)&&App.canViewUnit?.(unit)&&!App.localPos?.held(unit.id);
+  });
+}
+function stockUnitCodes(p,wh){
+  return visibleStockUnits(p,wh).map(u=>[u.imei,u.imei2,u.serialNo].join(' ')).join(' ');
 }
 const ubOn=f=>{const b=f.ub||{};return !!(b.batt!==""&&b.batt!=null||b.repair||b.box||b.never||b.icloud)};
 function usedMatch(p,f,wh){const b=f.ub;return App.unitsOf(p.id,{wh}).some(u=>{const a=u.attrs||{};
@@ -1582,7 +1591,7 @@ ACT.stockBalance=id=>{
   const stats=[['Всего',b.total],['Резерв',reservedQty(b)],['Свободно',b.free]];
   const diff=p.trackSerial&&serialReady()?serialAudit(wh).get(id):null;
   if(canOrder)stats.push(['В пути',incoming?.qty||0]);
-  const units=p.trackSerial?App.grpOf(S.units,'productId',id).filter(u=>(!wh||u.whId===wh)&&['in_stock','reserved'].includes(u.status)&&App.canViewUnit?.(u)&&!App.localPos?.held(u.id)&&App.byId('warehouses',u.whId)?.active!==false&&!App.isServiceWarehouse(u.whId)):[];
+  const units=visibleStockUnits(p,wh);
   const whs=visibleStockWhs().filter(w=>w.id!==wh&&(!App.reserveWh(w.id)||num(p.stock?.[w.id])));
   App.openModal(App.head('Остатки и резервы')+`<section class="stock-detail">
     <strong>${esc(p.name)}</strong>
