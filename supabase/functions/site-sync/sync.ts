@@ -1,3 +1,4 @@
+import { deliverPhotos, imageSources } from "./photos.ts";
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
 export type Woo = (method: string, path: string, body?: unknown) => Promise<any>;
 
@@ -81,8 +82,13 @@ async function categoryIds(woo: Woo, path: string[], cache: Map<string, number>)
     let id = cache.get(key);
     if (id === undefined) {
       const found: any[] = await woo("GET", `products/categories?per_page=100&search=${encodeURIComponent(name)}`);
-      const hit = (found || []).find((c) => String(c.name).toLowerCase() === name.toLowerCase() && (c.parent || 0) === parent);
+      const problem = "Проверьте категорию WooCommerce и её родительский раздел";
+      if (!Array.isArray(found)) throw Error(problem);
+      const hits = found.filter(c => String(c?.name).toLowerCase() === name.toLowerCase() && (c.parent ?? 0) === parent);
+      if (hits.length > 1) throw Error(problem);
+      const hit = hits[0];
       id = hit ? hit.id : (await woo("POST", "products/categories", { name, parent })).id;
+      if (!Number.isSafeInteger(id) || id! <= 0) throw Error(problem);
       cache.set(key, id!);
     }
     ids.push(id!); parent = id!;
@@ -101,14 +107,12 @@ export async function updatePayload(it: FeedItem, f: Fields = DEFAULT_FIELDS, ct
   }
   if (U.name) p.name = it.name;
   if (U.categories && ctx) p.categories = await ctx.categories(it.categories || []);
-  if (U.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
+  if (U.attributes) p.attributes = wooAttributes(it, f, ctx);
   if (U.description) p.description = descriptionOf(it);
-  if (U.photos) p.images = imagesOf(it);
+  if (U.photos && it.photos?.length) p.images = imageSources(it);
   return p;
 }
 const descriptionOf = (it: FeedItem) => it.kind === "unit" ? unitDescription(it) : (it.description ? `<p>${esc(it.description)}</p>` : "");
-const imagesOf = (it: FeedItem) => (it.photos || []).filter((u) => /^https?:\/\//.test(u)).map((src) => ({ src }));
-
 export async function createPayload(it: FeedItem, newStatus: string, f: Fields = DEFAULT_FIELDS, ctx?: Ctx) {
   const qty = Math.max(0, Math.floor(it.qty || 0)), C = f.create;
   const p: Record<string, unknown> = {
@@ -117,19 +121,30 @@ export async function createPayload(it: FeedItem, newStatus: string, f: Fields =
     status: it.kind === "unit" ? "publish" : newStatus,
   };
   if (C.categories && ctx) p.categories = await ctx.categories(it.categories || []);
-  if (C.attributes) p.attributes = attributes(it, f, ctx && ctx.globals);
+  if (C.attributes) p.attributes = wooAttributes(it, f, ctx);
   if (C.description) p.description = descriptionOf(it);
-  if (C.photos) p.images = imagesOf(it);
+  if (C.photos && it.photos?.length) p.images = imageSources(it);
   return p;
 }
 
-export type Ctx = { categories: (path: string[]) => Promise<{ id: number }[]>; globals?: Map<string, number> };
+export type Ctx = { categories: (path: string[]) => Promise<{ id: number }[]>; globals?: Map<string, number> | null };
+function wooAttributes(it: FeedItem, f: Fields, ctx?: Ctx) {
+  const values = attributes(it, f, ctx?.globals ?? undefined);
+  // Local text cannot replace a global Woo filter. Keep price-only jobs independent.
+  if (values.length && ctx?.globals === null) throw new Error("Не удалось загрузить атрибуты WooCommerce для фильтров каталога");
+  return values;
+}
+
 export async function makeCtx(woo: Woo, f: Fields): Promise<Ctx> {
   const cache = new Map<string, number>();
-  let globals: Map<string, number> | undefined;
-  if (f.global_attrs) {
-    try { const list: any[] = await woo("GET", "products/attributes?per_page=100"); globals = new Map((list || []).map((x) => [String(x.name).toLowerCase(), x.id])); }
-    catch { globals = undefined; }
+  let globals: Ctx["globals"];
+  if (f.global_attrs && (f.create.attributes || f.update.attributes)) {
+    try {
+      const list = await woo("GET", "products/attributes?per_page=100");
+      if (!Array.isArray(list) || list.some((x) => !x?.name || !Number.isSafeInteger(x.id) || x.id <= 0))
+        throw new Error("Некорректный справочник атрибутов WooCommerce");
+      globals = new Map(list.map((x) => [String(x.name).toLowerCase(), x.id]));
+    } catch { globals = null; }
   }
   return { categories: (path) => categoryIds(woo, path, cache), globals };
 }
@@ -313,6 +328,23 @@ export async function pullCmsPending(rpc: Rpc, cfg: any, fetcher: typeof fetch =
   return { pulled: acked.length, orders: ordersCount, inquiries: inquiriesCount };
 }
 
+// Check the saved Woo IDs before any price, stock or visibility write.
+// A restored store may reuse an ID for another variant.
+async function linkedSkus(woo: Woo, feed: FeedItem[]) {
+  const ids = [...new Set(feed.map(it => it.woo_id).filter((id): id is number => id !== null && Number.isSafeInteger(id) && id > 0))];
+  const skus = new Map<number, unknown>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    const rows = await woo("GET", `products?include=${part.join(",")}&per_page=100&status=any&_fields=id,sku`);
+    if (!Array.isArray(rows)) throw new Error("WooCommerce не подтвердил SKU карточек");
+    for (const row of rows) {
+      if (!part.includes(row?.id) || skus.has(row.id)) throw new Error("Неоднозначный ответ WooCommerce при сверке SKU");
+      skus.set(row.id, row.sku);
+    }
+  }
+  return skus;
+}
+
 export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: (m: string) => void = () => {}, fetcher: typeof fetch = fetch) {
   const cfg = await rpc("site_config");
   let cmsPull = { pulled: 0, orders: 0, inquiries: 0 };
@@ -370,13 +402,40 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
     try {
       const ctx = await makeCtx(woo, f);
       const feed: FeedItem[] = await rpc("site_feed", { p_ids: ids });
+      const withPhoto = (it: FeedItem) => it.photos?.length && (f.update.photos || (!it.woo_id && f.create.photos));
+      const linked = await linkedSkus(woo, feed.filter(it => !withPhoto(it)));
       const creates: { it: FeedItem; body: any }[] = []; const updates: { it: FeedItem; body: any }[] = [];
       for (const it of feed) {
         try {
+          if (withPhoto(it)) {
+            try {
+              const action = await deliverPhotos(rpc, woo, cfg.url || "", it, f.create.photos, f.update.photos,
+                existing => existing ? updatePayload(it, f, ctx) : createPayload(it, cfg.new_status || "draft", f, ctx));
+              if (action) {
+                stat[action]++;
+                if (!it.woo_id && action === "updated") stat.linked++;
+              }
+            } catch (err) {
+              const message = err instanceof Error && /^(Фото не подтверждено|Проверьте артикул|Проверьте ссылки|Проверьте категорию|Не удалось загрузить атрибуты)/.test(err.message)
+                ? err.message : "Не удалось подтвердить фото. Сверьте карточку Woo перед повтором.";
+              errByProduct.set(it.product_id, it.sku + ": " + message);
+            }
+            continue;
+          }
           let wooId = it.woo_id;
-          if (!wooId) {
-            const found: any[] = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}`);
-            if (found && found.length) { wooId = found[0].id; await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: wooId }); stat.linked++; }
+          if (!it.sku?.trim()) throw new Error("Не указан SKU товара");
+          // Imported MoySklad references encode the Woo ID instead of the public SKU.
+          const imported = /^msi-woo:[^:]+:product:(\d+)$/.exec(it.sku);
+          if (wooId && linked.has(wooId)) {
+            if (imported ? Number(imported[1]) !== wooId : linked.get(wooId) !== it.sku)
+              throw new Error(`${it.sku}: SKU карточки WooCommerce №${wooId} не совпадает. Проверьте привязку`);
+          } else {
+            const found = await woo("GET", `products?sku=${encodeURIComponent(it.sku)}&status=any`);
+            if (!Array.isArray(found) || found.length > 1 || (found.length && (found[0]?.sku !== it.sku ||
+              !Number.isSafeInteger(found[0]?.id) || found[0].id <= 0)))
+              throw new Error(`${it.sku}: не удалось подтвердить точный SKU в WooCommerce`);
+            if (wooId && !found.length) throw new Error(`${it.sku}: карточка WooCommerce №${wooId} не найдена. Проверьте привязку`);
+            wooId = found[0]?.id ?? null;
           }
           if (wooId) updates.push({ it, body: { id: wooId, ...(await updatePayload(it, f, ctx)) } });
           else if (it.visible && (it.kind === "product" || it.qty > 0)) creates.push({ it, body: await createPayload(it, cfg.new_status || "draft", f, ctx) });
@@ -386,43 +445,26 @@ export async function syncRun(rpc: Rpc, makeWoo: (cfg: any) => Woo | null, log: 
         const c = creates.slice(i, i + 50), u = updates.slice(i, i + 50);
         if (!c.length && !u.length) continue;
         const res = await woo("POST", "products/batch", { create: c.map((x) => x.body), update: u.map((x) => x.body) });
-        for (let k = 0; k < (res.create || []).length; k++) {
-          const r = res.create[k], it = c[k].it;
-          if (r.error) errByProduct.set(it.product_id, `${it.sku}: ${r.error.message || r.error.code}`);
-          else if (r.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id }); stat.created++; }
-        }
-        for (let k = 0; k < (res.update || []).length; k++) {
-          const r: any = res.update[k];
-          const it = u[k].it;
-          if (!r.error) { stat.updated++; continue; }
-          const errMsg = String(r.error.message || r.error.code || "");
-          const errCode = String(r.error.code || "");
-          if (
-            errCode === "woocommerce_rest_cannot_edit" ||
-            errCode === "woocommerce_rest_product_invalid_id" ||
-            /недостаточно прав|invalid_id|неверный id|не существует/i.test(errMsg)
-          ) {
-            try {
-              const found: any[] = it.sku ? await woo("GET", `products?sku=${encodeURIComponent(it.sku)}&status=any`) : [];
-              if (found && found.length && Number(found[0].id) !== Number(it.woo_id)) {
-                const newId = Number(found[0].id);
-                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: newId });
-                await woo("PUT", `products/${newId}`, await updatePayload(it, f, ctx));
-                stat.linked++; stat.updated++;
-                continue;
-              }
-              if (!found || !found.length) {
-                await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: null });
-                if (it.visible && (it.kind === "product" || it.qty > 0)) {
-                  const cr = await woo("POST", "products", await createPayload(it, cfg.new_status || "draft", f, ctx));
-                  if (cr && cr.id) { await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: cr.id }); stat.created++; continue; }
-                } else {
-                  continue;
-                }
-              }
-            } catch { /* оставляем исходную ошибку */ }
+        for (let k = 0; k < c.length; k++) {
+          const r = res?.create?.[k], it = c[k].it;
+          if (r?.error || !Number.isSafeInteger(r?.id) || r.id <= 0 || r.sku !== it.sku) {
+            errByProduct.set(it.product_id, `${it.sku}: ${r?.error?.message || r?.error?.code || "WooCommerce не подтвердил SKU новой карточки"}`);
+            continue;
           }
-          errByProduct.set(it.product_id, `${it.sku}: ${errMsg}`);
+          await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: r.id });
+          stat.created++;
+        }
+        for (let k = 0; k < u.length; k++) {
+          const { it, body } = u[k], r = res?.update?.[k];
+          if (r?.error || r?.id !== body.id || (r.sku !== undefined && r.sku !== it.sku && !/^msi-woo:[^:]+:product:\d+$/.test(it.sku))) {
+            errByProduct.set(it.product_id, `${it.sku}: ${r?.error?.message || r?.error?.code || "WooCommerce не подтвердил обновление"}`);
+            continue;
+          }
+          if (it.woo_id !== body.id) {
+            await rpc("site_set_woo", { p_kind: it.kind, p_id: it.crm_id, p_woo: body.id });
+            stat.linked++;
+          }
+          stat.updated++;
         }
       }
     } catch (e) { for (const id of ids) errByProduct.set(id, String((e as Error).message || e)); }

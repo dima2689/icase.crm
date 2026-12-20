@@ -716,7 +716,7 @@ ACT.sitePreview=(id,btn)=>run(btn,async()=>{
   const show=v=>Array.isArray(v)?(v.length&&v[0]&&v[0].options?v.map(a=>`${esc(a.name||("атрибут сайта #"+a.id))}: <b>${esc(a.options.join(", "))}</b>`).join("<br>"):v.map(x=>esc(x.name||x.src||JSON.stringify(x))).join("<br>")):typeof v==="string"&&v.startsWith("<")?`<div class="pvdesc">${v}</div>`:esc(String(v));
   const HV={manage_stock:{true:"да",false:"нет"},stock_status:{instock:"в наличии",outofstock:"нет в наличии"},status:{draft:"черновик (не виден покупателям)",publish:"опубликован",private:"скрыт"}};
   const L={name:"Название",sku:"Артикул",regular_price:"Цена",manage_stock:"Учёт остатка",stock_quantity:"Остаток",stock_status:"Наличие",status:"Статус",categories:"Категория",attributes:"Характеристики",description:"Описание",images:"Фото"};
-  const tbl=o=>{const ks=Object.keys(o).filter(k=>k!=="type");return ks.length?`<dl class="kv pv">${ks.map(k=>`<dt>${L[k]||k}</dt><dd>${HV[k]&&HV[k][String(o[k])]?HV[k][String(o[k])]:o[k]===""||(Array.isArray(o[k])&&!o[k].length)?'<span class="muted">—</span>':show(o[k])}</dd>`).join("")}</dl>`:'<p class="muted">Ничего не меняется</p>'};
+  const tbl=o=>{const ks=Object.keys(o).filter(k=>k!=="type"&&k!=="images");return ks.length?`<dl class="kv pv">${ks.map(k=>`<dt>${L[k]||k}</dt><dd>${HV[k]&&HV[k][String(o[k])]?HV[k][String(o[k])]:o[k]===""||(Array.isArray(o[k])&&!o[k].length)?'<span class="muted">—</span>':show(o[k])}</dd>`).join("")}</dl>`:'<p class="muted">Ничего не меняется</p>'};
   if(r.mode==="custom"){
     const SL={id:"ID в CRM",product_id:"ID товара",unit_id:"ID экземпляра",woo_id:"ID WooCommerce",sku:"Артикул",barcode:"Штрихкод",slug:"Адрес (slug)",type:"Тип",name:"Название",price:"Цена",old_price:"Старая цена",in_stock:"В наличии",qty:"Количество",visible:"Показывать",warehouses:"По складам",category:"Категория",specs:"Характеристики",brand:"Бренд",model:"Модель",memory:"Память",color:"Цвет",condition:"Состояние",kit:"Комплект",diagnostics:"Диагностика",warranty_months:"Гарантия, мес.",battery:"АКБ, %",description:"Описание",photos:"Фото"};
     const val=(k,v)=>v===null||v===undefined||v===""||(Array.isArray(v)&&!v.length)?'<span class="muted">—</span>':k==="specs"?v.map(x=>`${esc(x.name)}: <b>${esc(x.value)}</b>`).join("<br>"):k==="warehouses"?v.map(x=>`${esc(x.name)}: <b>${num(x.qty)} шт</b>`).join("<br>"):k==="type"?(v==="used_unit"?"б/у экземпляр":"товар"):typeof v==="boolean"?(v?"да":"нет"):Array.isArray(v)?v.map(x=>esc(x)).join(k==="category"?" / ":"<br>"):esc(String(v));
@@ -724,8 +724,16 @@ ACT.sitePreview=(id,btn)=>run(btn,async()=>{
       <dl class="kv pv">${Object.entries(it.api).map(([k,v])=>`<dt>${SL[k]||k}</dt><dd>${val(k,v)}</dd>`).join("")}</dl>
       <details class="more"><summary>JSON</summary><pre class="pvjson">${esc(JSON.stringify(it.api,null,2))}</pre></details></section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>'),{wide:true});
   }
-  App.openModal(App.head("Как уйдёт на сайт: "+esc(p.name||""))+((r.items||[]).map(it=>`<section class="pvbox"><h3 class="sub-h">${it.kind==="unit"?"Экземпляр "+esc(it.sku):"Товар "+esc(it.sku)} ${it.visible?'<span class="pill ok">на сайте</span>':'<span class="pill mute">скрыт</span>'}${it.woo_id?' <span class="pill info">связан, #'+it.woo_id+"</span>":""}</h3>
-    ${it.woo_id?`<p class="muted">Карточка уже есть на сайте — при изменениях уйдёт:</p>${tbl(it.update)}`:`<p class="muted">Карточки на сайте ещё нет — будет создана:</p>${tbl(it.create)}`}</section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>'),{wide:true});
+  const st=await App.api.rpc("site_status",{}).catch(()=>null);
+  const photoNote=it=>{
+    const failed=st?.last_errors?.some(e=>e.action==="sync_product"&&e.payload?.product_id===id&&e.last_error?.startsWith(it.sku+": ")&&/фото/i.test(e.last_error));
+    const data=it.woo_id?it.update:it.create;
+    const enabled=(it.woo_id?r.fields.update:r.fields.create).photos;
+    const plan=!enabled?"Передача фото отключена.":!data.images?.length?"Фото в CRM нет. Галерея на сайте не изменится.":failed?"Фото в CRM — "+data.images.length+".":"К отправке фото — "+data.images.length+".";
+    return (failed?'<p role="status"><b>В истории обмена — «Фото не подтверждено».</b> Сверьте артикул и галерею в WooCommerce перед повтором.</p>':!st?'<p role="status">Не удалось проверить ошибки обмена.</p>':"")+'<p class="muted">'+plan+'</p>';
+  };
+  App.openModal(App.head("Предпросмотр выгрузки — "+esc(p.name||""))+((r.items||[]).map(it=>`<section class="pvbox"><h3 class="sub-h">${it.kind==="unit"?"Экземпляр ":"Товар "}${esc(it.sku)}${it.woo_id?' <span class="pill info">Woo #'+esc(String(it.woo_id))+"</span>":""}</h3>
+    ${photoNote(it)}<p class="muted">${it.woo_id?"Поля для обновления":"Поля для создания карточки"}</p>${tbl(it.woo_id?it.update:it.create)}</section>`).join("")||'<p class="muted">Товар не отмечен «На сайте» или нет на складах сайта.</p>'),{wide:true});
 });
 ACT.siteHookSave=(_,btn)=>run(btn,async()=>{
   const u=App.val("ssHook").trim(),cms=(App.val("ssCmsUrl")||"").trim();
