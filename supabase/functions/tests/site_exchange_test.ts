@@ -62,7 +62,7 @@ const sr: any = await syncRun(rpc, () => null, () => {}, ff);
 ok(sr.notified && hooks[0]?.ok && hooks[0].body.orders?.[0]?.id === "ord_01JXYZ" && hooks[0].body.inquiries?.[0]?.final_estimate === 37000, "вебхук заказов и заявок");
 ok(pendingMethod === "POST" && sr.cms?.pulled === 2 && ack?.ids?.length === 2 && ack?.lead_ids?.length === 2, "мост CMS POST pending -> ack");
 
-// Самовосстановление устаревшего woo_id при ошибке прав редактирования в WooCommerce batch
+// Восстановление отсутствующего woo_id по точному SKU до обновления
 let relinkedTo: number | null = null;
 const wooRpc = async (fn: string, a: Record<string, unknown> = {}) => {
   if (fn === "site_config") return { mode: "woocommerce", url: ("https:" + "//localhost:9445"), sync: true, orders: true, inquiries: true, woo_key: "ck_1", woo_secret: "cs_1", api_key: T1 };
@@ -71,10 +71,10 @@ const wooRpc = async (fn: string, a: Record<string, unknown> = {}) => {
   if (fn === "site_set_woo") { relinkedTo = a.p_woo as number | null; return null; }
   return null;
 };
-const fakeWoo = async (m: string, path: string) => {
-  if (m === "POST" && path === "products/batch") return { update: [{ id: 999, error: { code: "woocommerce_rest_cannot_edit", message: "У вас недостаточно прав для редактирования этого ресурса." } }] };
+const fakeWoo = async (m: string, path: string, body?: any) => {
+  if (m === "POST" && path === "products/batch") return {update: [{id: body.update[0].id, sku: "4549995734653"}]};
   if (m === "GET" && path.startsWith("products?sku=4549995734653")) return [{ id: 1205, sku: "4549995734653" }];
-  if (m === "PUT" && path === "products/1205") return { id: 1205 };
+
   return [];
 };
 const wooSr: any = await syncRun(wooRpc, () => fakeWoo, () => {}, async () => new Response("[]"));
