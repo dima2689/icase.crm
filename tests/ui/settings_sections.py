@@ -50,8 +50,11 @@ def verify(browser, width, role):
     for key in keys:
         choose(p,key)
         assert p.evaluate('App.ui.setTab') == key
-        if width <= 390: assert p.locator(".settings-grid").bounding_box()["width"] >= width - 40, (key,width)
         p.wait_for_selector('.settings-body .card')
+        if width <= 390:
+            grid=p.locator(".settings-grid")
+            grid.wait_for(state="visible")
+            assert grid.bounding_box()["width"] >= width - 40, (key,width)
         assert p.evaluate('document.querySelector("#main").scrollWidth<=innerWidth+1'),(key,width)
     choose(p,'loyalty')
     p.fill('#lyEarn','17')
