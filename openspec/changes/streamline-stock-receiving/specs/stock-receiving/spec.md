@@ -25,3 +25,9 @@ A restocked non-serialized product SHALL combine its historical receipt cost wit
 #### Scenario: Defective unit
 - **WHEN** a refund writes off a defective item
 - **THEN** available stock and average are unchanged and the loss uses sale cost once
+
+### Requirement: Historical cost review
+Cost readers SHALL be able to isolate sales containing goods with no positive cost and remaining sold quantity.
+#### Scenario: Partial return
+- **WHEN** a zero-cost product has one of two units returned
+- **THEN** its receipt remains in review until the second unit is returned

@@ -50,7 +50,7 @@ CHECK = """async ws=>{
     check('.wh-tabs button');
     check('.wh-balance summary');
     if(innerWidth<=760){
-      for(const [view,field] of [['clients','clientSort'],['sales','salesPay'],['suppliers','spSort'],['tasks','tkWhoSel']]){
+      for(const [view,field] of [['clients','clientSort'],['sales','salesPay'],['sales','salesCost'],['suppliers','spSort'],['tasks','tkWhoSel']]){
         route(view);
         const search=document.querySelector('.quick-filters input[type=search]');
         const toggle=()=>document.querySelector('.filter-toggle');

@@ -43,7 +43,7 @@ const wsKey=()=>(App.workflowPilot()?"icase_workflows_":"icase_ws_")+App.me.id;
 let skipped=WS.crm.skip, initialWorkspace;
 // Shared screens have separate filters and tabs. Records, the current point and
 // the checkout draft belong to the session and must never be copied here.
-const localKeys=["clientQ","clientTag","clientSort","tkTab","tkWho","tkBucket","tkCat","tkMode","tkColAdd","tkQ","printTab","tagQ","salesTab","salesPeriod","salesQ","salesPay","salesBy","pzTab","pzQ","pzPt","helpId"];
+const localKeys=["clientQ","clientTag","clientSort","tkTab","tkWho","tkBucket","tkCat","tkMode","tkColAdd","tkQ","printTab","tagQ","salesTab","salesPeriod","salesQ","salesPay","salesCost","salesBy","pzTab","pzQ","pzPt","helpId"];
 const screens=new Map();
 const screenState=()=>Object.fromEntries(localKeys.map(k=>[k,App.ui[k]]));
 let defaults;

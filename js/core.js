@@ -358,6 +358,9 @@ App.saleProfit = s=>{
     profit-App.kopeks(r.amount)+App.kopeks(App.saleCost(r)),original)/100;
 };
 App.returnedQty = (saleId,productId,line)=>App.grpOf(S.returns,"saleId",saleId).reduce((a,r)=>a+(r.items||[]).filter(i=>i.line===line).reduce((b,i)=>b+num(i.qty),0),0);
+App.zeroGoodsCost = i=>!!(i.productId||i.kind==="goods")&&(i.costKnown===false||i.cost==null||App.kopeks(i.cost)<=0);
+App.openCostLine = (s,i)=>App.zeroGoodsCost(i)&&num(i.qty)>App.returnedQty(s.id,i.productId,i.line);
+App.needsCostReview = s=>(s.items||[]).some(i=>App.openCostLine(s,i));
 App.repairPartsCost = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.cost)*num(p.qty),0)/100;
 App.repairPartsSum = r=>(r.parts||[]).filter(p=>!p.returned).reduce((a,p)=>a+App.kopeks(p.price)*num(p.qty),0)/100;
 App.repairWorksSum = r=>(r.services||[]).reduce((a,s)=>a+App.kopeks(s.price)*num(s.qty||1),0)/100;

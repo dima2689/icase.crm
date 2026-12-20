@@ -129,7 +129,7 @@ VIEWS.reports={
     return `${filters}
     <div class="tiles">
       <div class="tile"><span>Выручка</span><b class="num">${money(st.rev)}</b><small>продажи ${money(st.saleRev)} · ремонт ${money(st.repRev)}</small></div>
-      ${cost?`<div class="tile"><span>Валовая прибыль</span>${App.missingCosts(st)?'<b>Нет данных</b><small>Не хватает себестоимости</small>':`<b class="num">${money(st.profit)}</b><small>маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small>`}</div>`:""}
+      ${cost?`<div class="tile"><span>Валовая прибыль</span>${App.missingCosts(st)?'<b>Нет данных</b><small>Не хватает себестоимости</small>':`<b class="num">${money(st.profit)}</b><small>${st.sales.some(s=>s.items?.some(App.zeroGoodsCost))||st.rets.some(r=>r.items?.some(App.zeroGoodsCost))?"Оценка · проверьте себестоимость. ":""}маржа ${st.rev?Math.round(st.profit/st.rev*100):0}%</small>`}</div>`:""}
       <div class="tile"><span>Чеков</span><b class="num">${st.count}</b><small>средний ${money(st.avg)}</small></div>
       <div class="tile ${st.retSum?"alert":""}"><span>Возвраты</span><b class="num">${money(st.retSum)}</b><small>${st.rets.length} шт</small></div>
       <div class="tile"><span>Ремонт</span><b class="num">${st.reps.length}</b><small>${st.reps.length} закрыто · принято ${accepted}</small></div>

@@ -8,3 +8,4 @@ Filter summaries and unify inbound navigation while preserving existing document
 ## Impact
 Warehouse and receiving UI only.
 Include valuation through resale after refunds and defect reporting.
+Surface incomplete cost evidence without rewriting receipts or wages.

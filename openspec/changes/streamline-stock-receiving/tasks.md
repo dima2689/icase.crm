@@ -7,3 +7,5 @@
 - [x] 2.3 Validate batches before adding, add CI coverage for live paths
 - [x] 3.1 Verify receipt, sale, repurchase, partial and final refund, resale and defect cost
 - [x] 3.2 Preserve weighted stock cost and check gross profit across reports
+- [x] 4.1 Run protected full ledger reconciliation with verified backup. No unsupported changes to historical cost.
+- [x] 4.2 Flag open goods at zero cost and add a cost-restricted receipt filter.

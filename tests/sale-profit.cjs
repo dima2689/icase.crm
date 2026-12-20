@@ -32,3 +32,16 @@ test('defect writeoff uses receipt cost once even after repricing or movement tr
   assert.equal(app.writeoffCost([],returns,()=>130.25),140.50);
   assert.equal(app.writeoffCost([],[{...returns[0],defect:false}],()=>130.25),0);
 });
+test('cost review covers goods with open quantity, excludes services and reversed lines',()=>{
+  const item={line:12,productId:'X',qty:2,cost:0};
+  const s={id:'review',items:[item]};
+  app.S.returns=[];
+  assert.equal(app.needsCostReview(s),true);
+  assert.equal(app.needsCostReview({items:[{kind:'service',qty:1,cost:0}]}),false);
+  assert.equal(app.needsCostReview({items:[{kind:'goods',qty:1,cost:0}]}),true);
+  assert.equal(app.needsCostReview({items:[{...item,cost:0.01}]}),false);
+  app.S.returns=[{saleId:s.id,items:[{line:12,qty:1}]}];
+  assert.equal(app.needsCostReview(s),true);
+  app.S.returns=[{saleId:s.id,items:[{line:12,qty:2}]}];
+  assert.equal(app.needsCostReview(s),false);
+});
