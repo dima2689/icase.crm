@@ -119,8 +119,74 @@ begin
     assert sqlerrm like 'Предоплата больше%';
   end;
   assert not exists(select from products where name='QA rollback');
+  -- Simulate a committed payment whose first response was lost.
+  declare
+    cashier uuid:=gen_random_uuid(); tech uuid:=gen_random_uuid(); remote_user uuid:=gen_random_uuid(); restricted_id uuid:=gen_random_uuid();
+    operator uuid:=auth.uid(); other_order uuid:=pz; order_num text; second_key uuid:=gen_random_uuid(); blocked uuid;
+  begin
+    reset role;
+    insert into auth.users(id) values(cashier),(tech),(remote_user),(restricted_id);
+    insert into staff(id,full_name,role,point_id) values
+      (restricted_id,'QA blocked','seller',pt),
+      (cashier,'QA local','seller',pt),(tech,'QA tech','master',pt),
+      (remote_user,'QA remote','seller',(select point_id from warehouses where id=other_sw));
+    update staff set denied_access=array['sale'] where id=restricted_id;
+    set local role authenticated;
+    pz:=preorder_create(base||jsonb_build_object('product_id',prod,'deposit',1000,'price',30000,'method','card'));
+    select num into strict order_num from preorders where id=pz;
+    req:=gen_random_uuid();
+    begin
+      perform preorder_pay(pz,2500,'card');
+      raise exception 'Unkeyed payment accepted';
+    exception when check_violation then
+      assert sqlerrm like 'Обновите CRM%';
+    end;
+    foreach blocked in array array[tech,remote_user,restricted_id] loop
+      perform set_config('request.jwt.claim.sub',blocked::text,true);
+      begin
+        perform preorder_pay_once(req,pz,2500,'card');
+        raise exception 'Role or point bypass';
+      exception when insufficient_privilege then null; end;
+    end loop;
+    perform set_config('request.jwt.claim.sub',cashier::text,true);
+    perform preorder_pay_once(req,pz,2500,'card');
+    assert pos_register_result(req)=req::text;
+    assert preorder_pay_once(req,pz,2500,'card')=req;
+    begin
+      perform preorder_pay_once(req,pz,2501,'card');
+      raise exception 'Changed amount accepted';
+    exception when unique_violation then null; end;
+    begin
+      perform preorder_pay_once(req,pz,2500,'cash');
+      raise exception 'Changed method accepted';
+    exception when unique_violation then null; end;
+    begin
+      perform preorder_pay_once(req,other_order,2500,'card');
+      raise exception 'Changed preorder accepted';
+    exception when unique_violation then null; end;
+    perform set_config('request.jwt.claim.sub',operator::text,true);
+    begin
+      perform preorder_pay_once(req,pz,2500,'card');
+      raise exception 'Different operator accepted';
+    exception when unique_violation then null; end;
+    assert (select count(*)=2 and sum(amount)=3500 and count(*) filter(where amount=2500)=1
+      from cash_ops where ref=order_num and method='card' and shift_id=current_shift(pt) and type='prepay');
+    assert (select price-preorder_paid(num)=26500 from preorders where id=pz);
+    assert (select count(*)=1 from audit_log where ref=order_num and action='Доплата по предзаказу');
+    raise notice 'PASS preorder retry paid=3500 due=26500, legacy and conflicts rejected';
+    assert preorder_pay_once(second_key,pz,2500,'card')=second_key;
+    assert (select count(*)=3 and sum(amount)=6000 from cash_ops where ref=order_num);
+    assert (select price-preorder_paid(num)=24000 from preorders where id=pz);
+    reset role;
+    assert (select count(*)=2 and count(distinct request_id)=2 from pos_register_requests
+            where kind='preorder_pay' and request_id in (req,second_key));
+    set local role authenticated;
+    raise notice 'PASS intentional second payment paid=6000 due=24000';
+    raise exception using errcode='P7777',message='rollback synthetic order';
+  exception when sqlstate 'P7777' then null;
+  end;
   pz:=preorder_create(base||jsonb_build_object('product_id',prod,'deposit',0.1,'price',100.35,'method','card'));
-  perform preorder_pay(pz,100.25,'card');
+  perform preorder_pay_once(gen_random_uuid(),pz,100.25,'card');
   perform preorder_cancel(pz,100.35,'card','QA');
   assert (select sum(amount)=0 from cash_ops where ref=(select num from preorders where id=pz));
   item:=jsonb_build_object('product_id',prod,'qty',1,'price',100.25,'name','Кабель');

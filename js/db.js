@@ -69,6 +69,10 @@ function err(e,ctx){
   if(/duplicate key.*customers_phone/i.test(m))return new Error("Клиент с таким телефоном уже есть");
   if(/duplicate key.*(sku|barcode|serial)/i.test(m))return new Error("Товар с таким артикулом, штрихкодом или IMEI уже есть");
   if(/duplicate key.*one_open_shift/i.test(m))return new Error("На этой точке уже открыта смена");
+  if(ctx==="pos_return_once"&&e?.code==="23514"&&m.startsWith("Проверьте выплату по чеку с долгом"))
+    return Object.assign(new Error(m),{debtRefundRejected:true});
+  if(ctx==="preorder_pay_once"&&["23514","42501","P0001","PGRST202"].includes(e?.code))
+    return Object.assign(new Error(e.code==="PGRST202"?"Обновите сервер перед приёмом доплат":m),{topUpRejected:true});
   if(e?.code==="23503")return Object.assign(new Error("Проверьте связанные записи: операция нарушает связь между документами"),{code:e.code});
   if(/Failed to fetch|NetworkError|network|load failed|timed? ?out/i.test(m))return Object.assign(new Error("Нет связи с базой. Проверьте интернет"),{transport:true});
   if(/numeric field overflow|out of range/i.test(m))return new Error("Слишком большое число");
@@ -159,7 +163,9 @@ const M={
     tradeIn:r.tradein_device||num(r.tradein_amount)>0?{device:r.tradein_device,amount:num(r.tradein_amount),imei:r.tradein_imei||""}:null,total:num(r.total),status:r.status,by:r.staff_id,createdAt:r.created_at,
     items:(r.sale_items||[]).sort((a,b)=>a.id-b.id).map(i=>({line:i.id,productId:i.product_id,name:i.name,kind:i.kind||"",serial:i.serial||"",qty:i.qty,price:num(i.price),disc:num(i.line_discount),cost:num(i.cost),costKnown:i.cost!=null,warranty:i.warranty_months,model:i.model||"",memory:i.memory||"",color:i.color||"",condition:i.condition||"",battery:i.battery_health,kit:i.kit||"",unitId:i.unit_id||""})),
     payments:(r.sale_payments||[]).map(p=>({method:p.method,amount:num(p.amount)}))}),
-  returns:r=>({id:r.id,num:r.num,saleId:r.sale_id,customerId:r.customer_id,amount:num(r.amount),method:r.method,reason:r.reason,note:r.note||"",whId:r.warehouse_id,defect:r.is_defect,
+  returns:r=>({id:r.id,num:r.num,saleId:r.sale_id,customerId:r.customer_id,amount:num(r.amount),method:r.method,
+    debtOffset:num(r.debt_offset),payments:num(r.debt_offset)?[{method:"debt",amount:num(r.debt_offset)},{method:r.method,amount:App.moneyDiff(r.amount,r.debt_offset)}]:undefined,
+    reason:r.reason,note:r.note||"",whId:r.warehouse_id,defect:r.is_defect,
     shiftId:r.shift_id,by:r.staff_id,createdAt:r.created_at,
     items:(r.return_items||[]).map(i=>({line:i.sale_item_id,qty:i.qty,productId:i.sale_items&&i.sale_items.product_id,name:i.sale_items&&i.sale_items.name,price:num(i.sale_items&&i.sale_items.price),cost:num(i.sale_items&&i.sale_items.cost),costKnown:i.sale_items?.cost!=null}))}),
   docs:r=>({id:r.id,num:r.num,type:r.type,poId:r.po_id||"",status:r.status,whFrom:r.wh_from||"",whTo:r.wh_to||"",supplierId:r.supplier_id||"",invoice:r.invoice||"",reason:r.reason||"",catId:r.category_id||"",note:r.note||"",payments:Array.isArray(r.payments)?r.payments:[],extraCost:num(r.extra_cost),payAccount:r.pay_account||"",
