@@ -422,11 +422,179 @@ def extra_entries(browser,width):
     p.close()
 
 
+def paid_site_order(browser, width):
+    errors=[]
+    p=setup(browser,width,'seller',errors,'/?ws=crm&openShift#orders')
+    p.wait_for_selector('[data-act=openSO]')
+    p.evaluate("""()=>{
+        window.attempts=[];
+        App.api.rpc=async name=>attempts.push(name);
+        App.S.siteorders[0].paid=true;
+        App.render();
+    }""")
+    p.click('[data-act=openSO]')
+    assert 'Не принимайте оплату повторно' in p.inner_text('#modal')
+    assert p.is_disabled('[data-act=soPay]')
+    assert p.is_enabled('[data-act=soCancel]')
+    p.click('[data-act=soEdit]')
+    assert not p.locator('#soPaid').count()
+    p.keyboard.press('Escape')
+    p.evaluate("App.ACT.soPay('web')")
+    assert not p.locator('[data-act=soPayOk]').count()
+    p.evaluate("App.S.siteorders[0].paid=false;App.ACT.soPay('web')")
+    p.wait_for_selector('[data-act=soPayOk]')
+    p.evaluate("App.S.siteorders[0].paid=true")
+    p.click('[data-act=soPayOk]')
+    assert not p.evaluate('attempts.length') and not errors,errors
+    p.close()
+
+
+def lost_order_response(browser, width):
+    errors=[]
+    for cancel in [False,True]:
+        p=setup(browser,width,'manager',errors,'/?ws=crm&openShift#orders')
+        p.wait_for_selector('[data-act=openSO]')
+        p.evaluate("""()=>{
+            window.calls=[];
+            App.api.rpc=async name=>{
+                calls.push(name);
+                const row=fixture.site_orders[0];
+                if(name==='site_order_complete'){row.status='done';row.sale_id='sale';row.paid=true}
+                if(name==='site_order_cancel')row.status='cancelled';
+                throw Object.assign(Error('Нет связи'),{transport:true});
+            };
+        }""")
+        p.click('[data-act=openSO]')
+        if cancel:
+            p.click('[data-act=soCancel]')
+            p.click('[data-act=soCancel]')
+        else:
+            p.click('[data-act=soPay]')
+            p.click('[data-act=soPayOk]')
+        status='cancelled' if cancel else 'done'
+        p.wait_for_function('s=>App.S.siteorders[0].status===s',arg=status)
+        p.wait_for_selector('[data-act=soPayOk],[data-act=soCancel]',state='hidden')
+        assert p.evaluate('calls')==['site_order_cancel' if cancel else 'site_order_complete']
+        assert not errors,errors
+        p.close()
+
+
+def payment_review_queue(browser,width,role):
+    errors=[]
+    pilot='' if role=='seller' else '&pilot=1'
+    p=setup(browser,width,role,errors,'/?ws=crm&openShift'+pilot+'#orders')
+    p.wait_for_selector('#soQ')
+    p.evaluate("""async()=>{
+        const o=fixture.site_orders[0];
+        Object.assign(o,{paid:true,source:'woocommerce',num:'С-101',
+            items:[{name:'Товар',qty:1,price:500,from:[{wh:'wh',qty:1}]}],total:500});
+        fixture.site_orders.push({...o,paid:false,id:'second',num:'С-102'},
+            {...o,paid:false,payment_review:true,id:'unclear',num:'С-105'},
+            {...o,status:'done',id:'completed',num:'С-103'},
+            {...o,source:'store',id:'manual',num:'С-104',items:[]});
+        fixture.settings[0].site_orders=true;
+        await App.reload(['settings','siteorders']);App.render();
+        window.writes=[];App.api.rpc=async name=>writes.push(name);
+        App.printHtml=html=>window.preview=html;
+    }""")
+    row=p.locator('[data-act=openSO][data-id=web]')
+    assert 'Сверить оплату' in row.inner_text() and not row.locator('.pill.ok').count()
+    for key in ['second','manual']:
+        assert 'Сверить оплату' not in p.inner_text(f'[data-act=openSO][data-id={key}]')
+    unclear=p.locator('[data-act=openSO][data-id=unclear]')
+    assert 'Сверить оплату' in unclear.inner_text()
+    unclear.click()
+    assert p.is_disabled('[data-act=soPay]')
+    assert 'Не принимайте оплату повторно' in p.inner_text('#modal')
+    p.keyboard.press('Escape')
+    row.click()
+    assert p.is_disabled('[data-act=soPay]')
+    assert ('Передайте' if role=='seller' else 'Сверьте') in p.inner_text('#modal')
+    p.click('#modal [data-act=printSO]')
+    assert 'Сверить оплату' in p.evaluate('preview')
+    p.keyboard.press('Escape')
+    p.evaluate("App.ACT.soSt('done')")
+    assert 'Сверить оплату' not in p.inner_text('[data-act=openSO][data-id=completed]')
+    if pilot:
+        p.evaluate("App.changeWorkspace('pos','pos')")
+        q=p.locator('.pos-issue')
+        q.wait_for()
+        assert 'Ждут выдачи' not in q.inner_text()
+        assert 'Сверить оплату' in q.locator('[data-id=web]').inner_text()
+        assert 'Сверить оплату' not in q.locator('[data-id=second]').inner_text()
+        assert not q.locator('[data-id=completed]').count()
+        assert q.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        q.locator('[data-id=web]').click()
+        assert p.is_disabled('[data-act=soPay]')
+    assert p.evaluate('writes')==[] and not errors,errors
+    p.close()
+
+
+def incoming_orders(browser, width, role):
+    errors=[]
+    p=setup(browser,width,role,errors,'/?ws=crm#orders')
+    p.wait_for_selector('#soQ')
+    p.evaluate("""async rows=>{
+        fixture.settings[0].site_orders=true;
+        fixture.site_orders=rows;
+        await App.reload(['settings','siteorders']);App.render();
+    }""",[dict(id=key,num=key,status='new',source='site',payment_review=key=='unclear',paid=paid,total=500,
+                      created_at='2026-01-01',items=[]) for key,paid in [('paid',True),('waiting',False),('unclear',False)]])
+    def select(key,expected):
+        if p.is_visible('#soStSelect'):
+            p.select_option('#soStSelect',key)
+        else:
+            p.click(f'[data-act=soSt][data-id={key}]')
+        assert p.input_value('#soStSelect')==key
+        assert p.locator('.site-status .chip.on').get_attribute('data-id')==key
+        assert p.locator('[data-act=openSO]').count()==expected
+    select('open',3)
+    for key,paid in [('paid',True),('unpaid',False)]:
+        assert p.locator(f'[data-act=soSt][data-id={key}] b').all_text_contents()==['1'],key
+        select(key,1)
+        row=p.locator('[data-act=openSO]')
+        assert row.get_attribute('data-id')==('paid' if paid else 'waiting')
+        row.click()
+        assert p.is_disabled('#modal [data-act=soPay]')==paid
+        for action in ['soConfirm','soPay','soCancel']:
+            assert p.is_visible(f'#modal [data-act={action}]')
+        p.keyboard.press('Escape')
+    select('open',3)
+    p.evaluate("async()=>{fixture.site_orders=[];await App.reload(['siteorders']);App.render()}")
+    assert 'дождитесь заказа с сайта' in p.inner_text('#view')
+    p.evaluate("async()=>{fixture.settings[0].site_orders=false;await App.reload(['settings']);App.render()}")
+    assert 'отключены' in p.inner_text('#view') and 'дождитесь' not in p.inner_text('#view')
+    assert p.is_visible('[data-act=settingsTab][data-id=site]')==p.evaluate("App.can('settings')")
+    p.evaluate("""async()=>{
+        const original=App.sb.from;
+        App.sb.from=function(name){
+            const q=original.call(this,name);
+            if(name==='site_orders')q.then=resolve=>resolve({error:{message:'Failed to fetch'}});
+            return q;
+        };
+        await App.reload(['siteorders']);App.render();
+        App.sb.from=original;
+    }""")
+    assert 'Не удалось загрузить заказы' in p.inner_text('#view')
+    assert 'Заказов пока нет' not in p.inner_text('#view') and not p.locator('#soStSelect').count()
+    p.click('#banner button')
+    p.wait_for_selector('#soQ')
+    assert 'отключены' in p.inner_text('#view')
+    assert not errors,errors
+    p.close()
+    print(width,role,'incoming orders OK',flush=True)
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         for width in (390,1440):
+            for role in ("owner","manager","seller"):
+                incoming_orders(browser,width,role)
+                payment_review_queue(browser,width,role)
+            paid_site_order(browser,width)
+            lost_order_response(browser,width)
             manual_preorder(browser,width)
             extra_entries(browser,width)
             page=setup(browser,width,'owner',errors,'/?ws=pos&openShift#pos')

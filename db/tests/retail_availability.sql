@@ -79,6 +79,45 @@ insert into products(id,name,price,track_serial) values ('bad55000-0000-4000-800
 insert into suppliers(id,name) values ('bad55000-0000-4000-8000-000000000050','QA supplier');
 insert into site_orders(id,num,status,items) values ('bad55000-0000-4000-8000-000000000060','QA web','confirmed',
   '[{"product_id":"bad55000-0000-4000-8000-000000000030","qty":1,"price":100,"from":[{"wh":"bad55000-0000-4000-8000-000000000020","qty":1}]}]');
+insert into site_orders(id,num,source,paid,payment_review,status,total,items) values
+  ('bad55000-0000-4000-8000-000000000062','QA unclear web','site',false,true,'confirmed',100,'[]');
+-- An external paid flag does not prove the settled amount or register a payment.
+insert into site_orders(id,num,source,paid,status,total,items) values
+  ('bad55000-0000-4000-8000-000000000061','QA paid web','site',true,'confirmed',100,
+   '[{"product_id":"bad55000-0000-4000-8000-000000000030","qty":1,"price":100,"from":[{"wh":"bad55000-0000-4000-8000-000000000020","qty":1}]}]');
+set local role authenticated;
+do $$
+declare
+  web uuid:='bad55000-0000-4000-8000-000000000061';
+  tender jsonb;
+  ops bigint:=(select count(*) from cash_ops);
+  moves bigint:=(select count(*) from stock_movements);
+  receipts bigint:=(select count(*) from sales);
+begin
+  for attempt in 1..2 loop
+    begin
+      perform site_order_complete('bad55000-0000-4000-8000-000000000062','[{"method":"cash","amount":100}]');
+      raise exception 'Ambiguous payment accepted';
+    exception when check_violation then assert sqlerrm like '%Не принимайте оплату повторно%'; end;
+  end loop;
+  assert (select payment_review and not paid and status='confirmed' and sale_id is null
+          from site_orders where id='bad55000-0000-4000-8000-000000000062');
+  for tender in select value from jsonb_array_elements('[[{"method":"transfer","amount":100}],[{"method":"cash","amount":100}],[]]') loop
+    begin
+      perform site_order_complete(web,tender);
+      raise exception 'Paid web order recorded a second payment';
+    exception when check_violation then assert sqlerrm like '%Не принимайте оплату повторно%'; end;
+  end loop;
+  begin
+    perform crm_order_save(jsonb_build_object('id',web,'paid',false,'items','[{"qty":1}]'::jsonb));
+    raise exception 'Stale form cleared payment flag';
+  exception when check_violation then assert sqlerrm like '%отметку об оплате%'; end;
+  assert (select paid and status='confirmed' and sale_id is null from site_orders where id=web);
+  assert (select count(*)=ops from cash_ops);
+  assert (select count(*)=moves from stock_movements);
+  assert (select count(*)=receipts from sales);
+end $$;
+reset role;
 set local role authenticated;
 do $$
 declare wh uuid:='bad55000-0000-4000-8000-000000000020'; web uuid:='bad55000-0000-4000-8000-000000000021';
@@ -93,6 +132,14 @@ begin
     if sqlerrm not like '%склад магазина%' then raise; end if;
   end;
   perform site_order_complete('bad55000-0000-4000-8000-000000000060','[{"method":"card","amount":100}]');
+  begin
+    perform site_order_complete('bad55000-0000-4000-8000-000000000060','[{"method":"card","amount":100}]');
+    raise exception 'Repeated collection succeeded';
+  exception when raise_exception then assert sqlerrm like '%уже проведён%'; end;
+  assert (select o.status='done' and o.paid and s.channel='site' and s.total=100
+                 and (select count(*)=1 and sum(amount)=100 from sale_payments where sale_id=s.id and method='card')
+                 and (select count(*)=1 and sum(amount)=100 from cash_ops where ref=s.num and type='sale' and method='card')
+          from site_orders o join sales s on s.id=o.sale_id where o.id='bad55000-0000-4000-8000-000000000060');
   -- A second call in the very same transaction must no longer be trusted.
   begin
     perform create_sale(web,null,jsonb_build_array(jsonb_build_object('product_id',pid,'price',100,'qty',1)),
