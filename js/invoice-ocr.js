@@ -1542,15 +1542,16 @@ function rematchRowByName(row,idxStr){
 
 function bindModalEvents(){
   const fi=$("#ocrFileInput"),ci=$("#ocrCamInput"),dz=$("#ocrDropZone");
-  if(fi)fi.onchange=e=>{if(e.target.files[0])processSelectedFile(e.target.files[0])};
-  if(ci)ci.onchange=e=>{if(e.target.files[0])processSelectedFile(e.target.files[0])};
+  const handleOcrFile=async raw=>{if(!raw)return;const f=App.compressImage?await App.compressImage(raw):raw;processSelectedFile(f)};
+  if(fi)fi.onchange=e=>{if(e.target.files[0])handleOcrFile(e.target.files[0])};
+  if(ci)ci.onchange=e=>{if(e.target.files[0])handleOcrFile(e.target.files[0])};
   if(dz){
     dz.addEventListener("dragover",e=>{e.preventDefault();dz.classList.add("drag")});
     dz.addEventListener("dragleave",()=>dz.classList.remove("drag"));
     dz.addEventListener("drop",e=>{
       e.preventDefault();dz.classList.remove("drag");
       const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
-      if(f)processSelectedFile(f);
+      if(f)handleOcrFile(f);
     });
   }
   const sup=$("#ocrSup");

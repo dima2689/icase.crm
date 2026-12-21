@@ -83,7 +83,7 @@ ACT.dlKind=k=>{DL.kind=k;document.querySelectorAll("#dlKind button").forEach(b=>
 ACT.dealSave=(_,btn)=>run(btn,async()=>{const V=App.val;
   if(App.phoneKey(V("dlPhone")).length!==10)throw new Error("Укажите телефон клиента");if(V("dlName").split(/\s+/).length<2)throw new Error("Укажите ФИО полностью — оно нужно в договоре");
   if(!V("dlDoc"))throw new Error("Укажите серию и номер паспорта");if(!V("dlDev"))throw new Error("Укажите устройство");if(!V("dlCode"))throw new Error("Укажите IMEI или серийный номер");
-  const code=V("dlCode").replace(/\s+/g,"");if(/^\d+$/.test(code)&&!/^\d{15}$/.test(code))throw new Error("IMEI — это 15 цифр");
+  const code=App.masks?App.masks.unmaskImei(V("dlCode")):V("dlCode").replace(/\s+/g,"");if(/^\d+$/.test(code)&&!/^\d{15}$/.test(code))throw new Error("IMEI — это 15 цифр");
   if(!App.battOk(V("dlBatt")))throw new Error("Ёмкость АКБ — число от 0 до 100 %");
   if(DL.kind==="buyout"&&V("dlPay")==="cash"){const m=App.drawerShort(num(V("dlAmt")));if(m)throw new Error(m)}
   const cid=await App.api.customer(V("dlPhone"),V("dlName"),"Магазин");
@@ -107,7 +107,7 @@ ACT.dealOpen=id=>{const d=S.deals.find(x=>x.id===id);if(!d)return;const c=App.cu
       ${sale?`<div><span>Продан</span><b><a href="#" data-act="openSale" data-id="${sale.id}">${esc(sale.num)}</a> за ${money(sold)}${App.can("cost")?" · магазину "+money(sold-d.amount):""}</b></div>`:""}
       ${debt?`<div><span>Выплата клиенту</span><b><a href="#" data-act="debtOpen" data-id="${debt.id}">${esc(debt.num)}</a> · ${debt.status==="closed"?"выплачено":"осталось "+money(App.debtLeft?App.debtLeft(debt):debt.amount)}</b></div>`:""}
       ${d.note?`<div><span>Комментарий</span><b>${esc(d.note)}</b></div>`:""}<div><span>Оформил</span><b>${esc(App.nameOf(d.by))} · ${App.dtt(d.createdAt)}</b></div></div>
-    <div class="acts"><button class="btn pri" data-act="dealPrint" data-id="${d.id}">${d.kind==="commission"?"Договор комиссии":"Договор выкупа"}</button>${d.status==="sold"||d.status==="paid"||d.kind==="commission"?`<button class="btn" data-act="dealReport" data-id="${d.id}">Отчёт комиссионера</button>`:""}${App.can("settings")?`<button class="btn ghost" data-act="openDocTpl" data-id="${d.kind==="commission"?"commission":"buyout"}">⚙ Шаблон</button>`:""}
+    <div class="acts"><button class="btn pri" data-act="dealPrint" data-id="${d.id}">${d.kind==="commission"?"Договор комиссии":"Договор выкупа"}</button>${d.kind==="buyout"?`<button class="btn" data-act="pdfBuyout" data-id="${d.id}">Печать PDF</button>`:""}${d.status==="sold"||d.status==="paid"||d.kind==="commission"?`<button class="btn" data-act="dealReport" data-id="${d.id}">Отчёт комиссионера</button>`:""}${App.can("settings")?`<button class="btn ghost" data-act="openDocTpl" data-id="${d.kind==="commission"?"commission":"buyout"}">⚙ Шаблон</button>`:""}
       ${u?`<button class="btn" data-act="unitHist" data-id="${u.id}">История экземпляра</button>`:""}
       ${d.kind==="commission"&&d.status==="open"?`<button class="btn danger" data-act="dealReturn" data-id="${d.id}">Клиент забрал устройство</button>`:""}
       ${debt&&debt.status==="open"&&App.can("finance")?`<button class="btn pri" data-act="debtPay" data-id="${debt.id}">Выплатить клиенту</button>`:""}</div>`,{wide:true})};

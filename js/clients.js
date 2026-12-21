@@ -14,11 +14,21 @@ VIEWS.clients={
   ownSearch:true,
   actions:()=>(App.ws==="crm"&&App.can("io")?'<button class="btn" data-act="exportDlg" data-id="customers">Экспорт</button><button class="btn" data-act="importDlg" data-id="customers">Импорт</button>':"")+'<button class="btn pri" data-act="newClient">+ Клиент</button>',
   render(){
-    const u=App.ui,q=u.clientQ.toLowerCase(),qk=App.phoneKey(u.clientQ);
+    const u=App.ui,rawQ=u.clientQ.trim(),q=rawQ.toLowerCase(),qk=App.phoneKey(rawQ);
     const tags=[...new Set(S.customers.flatMap(c=>c.tags||[]))].sort();
-    let rows=S.customers.filter(c=>!c.mergedInto&&(!q||String(c.name).toLowerCase().includes(q)||(qk.length>=3&&App.phoneKey(c.phone).includes(qk))||String(c.email||"").toLowerCase().includes(q))&&(!u.clientTag||(u.clientTag==="__black"?c.blacklisted:(c.tags||[]).includes(u.clientTag))))
-      .map(c=>Object.assign({c},stat(c)));
-    rows.sort((a,b)=>u.clientSort==="spent"?b.spent-a.spent:u.clientSort==="name"?String(a.c.name).localeCompare(b.c.name):String(b.last).localeCompare(String(a.last)));
+    const tagOk=c=>!u.clientTag||(u.clientTag==="__black"?c.blacklisted:(c.tags||[]).includes(u.clientTag));
+    let baseList;
+    if(!q){
+      baseList=S.customers.filter(c=>!c.mergedInto&&tagOk(c));
+    }else if(App.fuzzySearch?.searchCustomers&&(q.length>=2||qk.length>=3)){
+      baseList=App.fuzzySearch.searchCustomers(S.customers,rawQ,{limit:500}).filter(tagOk);
+    }else{
+      baseList=S.customers.filter(c=>!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(qk.length>=3&&App.phoneKey(c.phone).includes(qk))||String(c.email||"").toLowerCase().includes(q))&&tagOk(c));
+    }
+    let rows=baseList.map(c=>Object.assign({c},stat(c)));
+    if(!q||u.clientSort==="spent"||u.clientSort==="name"){
+      rows.sort((a,b)=>u.clientSort==="spent"?b.spent-a.spent:u.clientSort==="name"?String(a.c.name).localeCompare(b.c.name):String(b.last).localeCompare(String(a.last)));
+    }
     const dup=App.ws==="crm"&&App.can("del")?dupGroups().length:0;
     return `<div class="cfilt quick-filters"><input id="clientQ" type="search" placeholder="Имя, телефон, email" value="${esc(u.clientQ)}" data-filter="clientQ" aria-label="Поиск клиента">
       ${App.filterToggle("clientFilters",[u.clientTag,u.clientSort!=="last"],"Фильтры и сортировка")}
@@ -79,10 +89,10 @@ ACT.deleteClient=async(id,btn)=>{
   }finally{btn.disabled=save.disabled=false}
 };
 ACT.saveClient=async(id,btn)=>{
-  const V=App.val,k=App.phoneKey(V("cPhone"));
+  const V=App.val,k=App.masks?App.masks.unmaskPhone(V("cPhone")):App.phoneKey(V("cPhone"));
   if(!App.validPhone(V("cPhone")))return App.toast("Нужен телефон: 10 цифр после +7");
   const dup=S.customers.find(x=>!x.mergedInto&&App.phoneKey(x.phone)===k&&x.id!==id);if(dup)return App.toast("Этот телефон уже у клиента «"+dup.name+"»");
-  const p2=App.phoneKey(V("cPhone2"));
+  const p2=App.masks?App.masks.unmaskPhone(V("cPhone2")):App.phoneKey(V("cPhone2"));
   const data={name:V("cName")||"Без имени",phone:k,phone2:p2.length===10?p2:null,email:V("cEmail")||null,birthday:V("cBirth")||null,source:V("cSource"),
     tags:V("cTags").split(",").map(s=>s.trim()).filter(Boolean),note:V("cNote")||null,blacklisted:App.checked("cBlack"),black_reason:V("cBlackR")||null};
   if(App.can("price"))data.discount=Math.min(100,num(V("cDisc")));

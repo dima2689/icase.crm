@@ -369,7 +369,7 @@ ACT.openRepair=id=>{
         ${canEdit?`<div class="row-f addrow"><input id="reNote" placeholder="Комментарий…" aria-label="Заметка в историю"><button class="btn sm" data-act="repNote" aria-label="Добавить заметку" data-id="${r.id}">${App.ico('rdNote')}</button></div>`:""}
       </aside>
       <div class="acts racts">
-        ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${r.status!=="done"?nb(r.id,"repAct","Акт работ"):""}${nb(r.id,"repLabel","Наклейка")}
+        ${nb(r.id,"repReceipt","Договор ремонта")}${nb(r.id,"repIntakeAct","Акт приёма")}${nb(r.id,"pdfRepairAct","Печать PDF")}${r.status!=="done"?nb(r.id,"repAct","Акт работ"):""}${nb(r.id,"repLabel","Наклейка")}
         ${open&&r.status!=="approve"?nb(r.id,"repCancel","Отказ от ремонта","ghost danger"):""}
         ${open&&App.can("allPoints")?`<label class="rst-man">Статус вручную ${App.sel("reStatus",App.RSTAT.filter(s=>App.ACTIVE.includes(s[0])).map(s=>[s[0],s[1]]),r.status,'data-rid="'+r.id+'" aria-label="Статус вручную"')}</label>`:""}
       </div>`);

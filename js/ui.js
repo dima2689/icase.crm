@@ -176,7 +176,7 @@ App.render = function(){
   const ctreeSc=sameView?($("#view .ctree")?.scrollTop||0):0;
   const whSc=sameView?($("#view .whlist")?.scrollTop||0):0;
   const tblLeft=sameView?($("#view .tbl-wrap")?.scrollLeft||0):0;
-  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null,rawVal=fid&&a.value!==undefined?a.value:null;
+  const a=document.activeElement,fid=a&&a.id&&$("#view").contains(a)?a.id:null,rawVal=fid&&a.value!==undefined?a.value:null,maskKind=fid?a._imaskKind||null:null;
   let pos0=null,pos1=null;try{if(fid){pos0=a.selectionStart;pos1=a.selectionEnd}}catch(e){}
   const reopenPosPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posQ"&&$("#posPick")?.hidden===false;
   const reopenCustPick=!waiting&&App.ui.view==="pos"&&sameView&&fid==="posCustQ"&&$("#posCustPick")?.hidden===false;
@@ -238,8 +238,9 @@ App.render = function(){
     const n=document.getElementById(fid);
     if(n){
       if(rawVal===null){}else if(n.type==="number"&&rawVal===""&&!n.dataset.cart)n.value="";
+      else if(maskKind&&App.masks?.attachByKind){n.value=rawVal;App.masks.attachByKind(n,maskKind)}
       n.focus({preventScroll:true});
-      try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0)}catch(e){}
+      try{if(pos0!=null)n.setSelectionRange(pos0,pos1??pos0);n._imask?._saveSelection?.()}catch(e){}
     }
   }
   if(V&&V.after)V.after();
@@ -1005,7 +1006,10 @@ function gsearch(){
   const q=App.val("gsearch").toLowerCase(),box=$("#gresults");if(q.length<2){box.hidden=true;return}
   const k=App.phoneKey(q),out=[];
   if(App.menuWorkspace("repairs"))S.repairs.forEach(r=>{if(App.canViewRepair?.(r)&&[r.num,r.device,r.imei].join(" ").toLowerCase().includes(q))out.push(`<button data-act="openRepair" data-id="${esc(r.id)}"><b>Ремонт ${esc(r.num)}</b> · ${esc(r.device)} <small>${esc((App.RS[r.status]||{}).label)}</small></button>`)});
-  if(App.menuWorkspace("clients"))S.customers.forEach(c=>{if(!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))))out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`)});
+  if(App.menuWorkspace("clients")){
+    const custHits=App.fuzzySearch?.searchCustomers?App.fuzzySearch.searchCustomers(S.customers,q,{limit:8}):S.customers.filter(c=>!c.mergedInto&&(String(c.name).toLowerCase().includes(q)||(k.length>=4&&App.phoneKey(c.phone).includes(k))));
+    custHits.forEach(c=>out.push(`<button data-act="openClient" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <small>${esc(c.phone)}</small></button>`));
+  }
   const service=App.ws==="service",wh=App.serviceWh();
   if(App.menuWorkspace("stock")&&q.length>=4&&App.canViewUnit){
     let shown=0;
@@ -1166,7 +1170,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target&&e.target.matches&&e.target.matches("textarea.namearea")){e.preventDefault();return}
   if(!$("#scrim").hidden){
     if($("#prv")||$(".camscrim"))return;
-    if(e.key==="Escape"){e.preventDefault();App.closeModal()}
+    if(e.key==="Escape"&&!App.hotkeys?.active){e.preventDefault();App.closeModal()}
     if(e.key==="Tab"&&!e.defaultPrevented){
       const m=$("#modal"),stops=modalStops(m),first=stops[0],last=stops[stops.length-1],active=document.activeElement;
       if(!stops.includes(active)||active===(e.shiftKey?first:last)){
@@ -1175,7 +1179,7 @@ document.addEventListener("keydown",e=>{
     }
     return;
   }
-  if(e.key==="F2"&&App.posStartup==="search"&&$("#posQ")){e.preventDefault();$("#posQ").focus()}
+  if(e.key==="F2"&&!App.hotkeys?.active&&App.posStartup==="search"&&$("#posQ")){e.preventDefault();$("#posQ").focus()}
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();const own=$("#view input[type=search]");(own&&own.offsetParent?own:$("#gsearch")).focus()}
 });
 window.addEventListener("hashchange",()=>{if(App.me.role)App.route()});

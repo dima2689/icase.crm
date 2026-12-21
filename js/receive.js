@@ -2341,8 +2341,9 @@ function bindDeviceFields(x){
   const fields={sgSerial:"serial",sgImei:"imei",sgSecond:"imei2",sgCode:"code",sgMemory:"memory",sgColor:"color",sgModel:"model"};
   let run=0;
   async function photo(input){
-    const file=input.files?.[0];if(!file)return;
+    const rawFile=input.files?.[0];if(!rawFile)return;
     input.value="";
+    const file=App.compressImage?await App.compressImage(rawFile):rawFile;
     const ticket=++run,active=()=>ticket===run&&status.isConnected&&!$("#scrim").hidden;
     const before=Object.keys(fields).map(App.val);
     const url=URL.createObjectURL(file);
@@ -2720,7 +2721,7 @@ document.addEventListener("change",async e=>{
     App.toast("Загружаем фото…");
     let n=0;
     for(const f of t.files){
-      const blob=await shrinkDocPh(f);
+      const blob=App.compressImage?await App.compressImage(f):await shrinkDocPh(f);
       const path=`${docId}/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
       const {error}=await App.sb.storage.from(DOC_PHB).upload(path,blob,{contentType:"image/jpeg",upsert:false});
       if(error)throw new Error("Фото не загрузилось: "+error.message);

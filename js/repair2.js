@@ -49,7 +49,7 @@ async function shrink(file){if(!/^image\//.test(file.type))throw new Error("Эт
   const img=await new Promise((ok,no)=>{const i=new Image();const url=URL.createObjectURL(file);i.onload=()=>ok(i);i.onerror=()=>{URL.revokeObjectURL(url);no(new Error("Не удалось прочитать фото"))};i.src=url});
   const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
   c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);return await new Promise(ok=>c.toBlob(ok,"image/jpeg",.82))}
-App.repUploadPhotos=async(r,files,kind="intake")=>{let n=0;for(const f of files){const blob=await shrink(f),path=`${r.id}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
+App.repUploadPhotos=async(r,files,kind="intake")=>{let n=0;for(const f of files){const blob=App.compressImage?await App.compressImage(f):await shrink(f),path=`${r.id}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
   const {error}=await App.sb.storage.from(BUCKET).upload(path,blob,{contentType:"image/jpeg",upsert:false});if(error)throw new Error("Фото не загрузилось: "+error.message);
   await App.api.insert("repair_photos",{repair_id:r.id,path,kind,created_by:App.me.id});n++}return n};
 const URLS=new Map();
@@ -90,7 +90,7 @@ App.repIntakeBind=()=>{
     }
     delete estimate.dataset.modelPrice;
     INMODEL=m;SEL=new Map();drawInModel()}};dev.addEventListener("input",upd);dev.addEventListener("change",upd);upd()}
-  const fi=$("#rPhIn");if(fi)fi.addEventListener("change",()=>{NEWPH.push(...fi.files);const pv=$("#rPhPrev");[...fi.files].forEach(f=>{const u=URL.createObjectURL(f);pv.insertAdjacentHTML("afterbegin",`<span class="ph"><img src="${u}" alt="Новое фото"></span>`)});fi.value=""});
+  const fi=$("#rPhIn");if(fi)fi.addEventListener("change",()=>{const picked=[...fi.files],ref=NEWPH,pv=$("#rPhPrev");fi.value="";picked.forEach(raw=>{const idx=ref.push(raw)-1,u=URL.createObjectURL(raw);pv.insertAdjacentHTML("afterbegin",`<span class="ph"><img src="${u}" alt="Новое фото"></span>`);if(App.compressImage)App.compressImage(raw).then(c=>{if(NEWPH===ref&&ref[idx]===raw)ref[idx]=c})})});
 };
 ACT.inDev=i=>{const box=$("#rCust");const d=box&&box._ds&&box._ds[+i];if(!d)return;const dv=$("#rDevice"),im=$("#rImei");if(dv){dv.value=d.name;dv.dispatchEvent(new Event("input",{bubbles:true}))}if(im){im.value=d.code||"";im.dispatchEvent(new Event("input",{bubbles:true}))}};
 App.repIntakeData=()=>{

@@ -239,8 +239,9 @@ ACT.posConfirmParkDel=(id,button)=>{
   App.closeModal();App.schedule();
   requestAnimationFrame(()=>{if(App.ui.view==="pos")($("#pos-panel-cart [data-act=posAskResume]")||$("#pos-panel-cart"))?.focus({preventScroll:true})});
 };
-/* F2 — поиск, F4 — отложить чек, F8 — наличные, F9 — карта / СБП */
+/* В основном приложении хоткеи обслуживает tinykeys (js/utils/hotkeys.js); локальный слушатель оставлен для изолированных стендов */
 document.addEventListener("keydown",e=>{
+  if(App.hotkeys?.active)return;
   if(App.ui.view!=="pos"||!["F2","F4","F8","F9"].includes(e.key)||!$("#scrim").hidden||document.querySelector(".camscrim"))return;
   if(e.key!=="F2"&&App.posOperationsReady?.()===false)return;
   e.preventDefault();
@@ -257,8 +258,11 @@ document.addEventListener("keydown",e=>{
 
 
 /* подсказка клиента по имени или телефону */
-function custMatches(q){q=String(q||"").trim().toLowerCase();const d=q.replace(/\D/g,"");if(q.length<2&&d.length<3)return [];
-  return S.customers.filter(c=>!c.mergedInto&&((d.length>=3&&App.phoneKey(c.phone).includes(d))||(q.length>=2&&/[a-zа-яё]/i.test(q)&&String(c.name||"").toLowerCase().includes(q)))).slice(0,6)}
+function custMatches(q){
+  if(App.fuzzySearch?.searchCustomers)return App.fuzzySearch.searchCustomers(S.customers,q,{limit:6});
+  q=String(q||"").trim().toLowerCase();const d=q.replace(/\D/g,"");if(q.length<2&&d.length<3)return [];
+  return S.customers.filter(c=>!c.mergedInto&&((d.length>=3&&App.phoneKey(c.phone).includes(d))||(q.length>=2&&/[a-zа-яё]/i.test(q)&&String(c.name||"").toLowerCase().includes(q)))).slice(0,6);
+}
 function custPhoneQuery(){
   const d=String(P.phone||"").replace(/\D/g,"");
   return d.length>=3&&!App.findCustomerByPhone(P.phone)?d.slice(-10):"";
@@ -579,7 +583,7 @@ VIEWS.pos={
                 </div>
                 <div class="pos-two-cols">
                   ${App.fld("posTi","Устройство",App.inp("posTi",P.tiDev,"text","iPhone 14 128…",'data-pos="tiDev"'))}
-                  ${App.fld("posTiA","Зачёт, ₽",App.inp("posTiA",P.tiAmt||"","number","0",'data-pos="tiAmt" min="0"'))}
+                  ${App.fld("posTiA","Зачёт, ₽",App.inp("posTiA",P.tiAmt||"","money","0",'data-pos="tiAmt" min="0"'))}
                 </div>
               </div>`;
     return (App.localPos?.notice()||"")+App.till.render({
@@ -596,6 +600,7 @@ VIEWS.pos={
     const mainSearch=$("#posQ");
     App.bindPosSearch((product,unit)=>posAdd(product.id,unit),{
       matches(raw){
+        if(App.fuzzySearch?.searchServices)return App.fuzzySearch.searchServices(S.services||[],raw,{limit:12,accept:saleService});
         const text=raw.trim().toLowerCase();
         if(!text||/^\d+$/.test(text))return [];
         const words=text.split(/\s+/),hits=[];
@@ -799,6 +804,7 @@ function saleRowActions(s,compact=false){
   return App.rowActions(s.num,compact?[]:[["openSale",s.id,"eye","Открыть чек","Чек"],...quick],[
     ["printReceipt",s.id+"|a4","receipt","Товарный чек A4"],
     ["printWarranty",s.id,"file","Гарантийный талон"],
+    ["pdfWarranty",s.id,"file","Гарантийный талон PDF"],
     ["saleReceipt",s.id,"copy","Текст чека"],
     ...(compact?quick:[])
   ]);
@@ -1305,8 +1311,9 @@ ACT.posConfirm=async(_,btn)=>{
       _meta:{itemName:i.name||""}
     };
   });
-  const change=cash?Math.max(0,got-cash)/100:0,phone=P.phone,name=P.name;
-  let args={p_wh:wh,p_customer:null,p_items:rawItems.map(it=>{const c=Object.assign({},it);delete c._meta;return c}),p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:P.tiImei||null};
+  const change=cash?Math.max(0,got-cash)/100:0,phone=App.masks&&P.phone?App.masks.unmaskPhone(P.phone)||P.phone:P.phone,name=P.name;
+  const cleanTiImei=App.masks?App.masks.unmaskImei(P.tiImei):String(P.tiImei||"").trim();
+  let args={p_wh:wh,p_customer:null,p_items:rawItems.map(it=>{const c=Object.assign({},it);delete c._meta;return c}),p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:cleanTiImei||null};
   if(debt)args.p_due=App.val("payDue")||null;
   if(App.SaleSchema){
     const parsedSale=App.SaleSchema.safeParse({
@@ -1409,7 +1416,7 @@ App.saleDone=function(id,change){
   App.openModal(`<div class="sdone"><div class="sd-ok" aria-hidden="true">${App.ico("check")}</div><h2 id="modalTitle">Продано · ${esc(s.num)}</h2>
     <div class="sd-sum num">${posMoney(s.total)}</div><div class="muted">${esc(App.paysText(s.payments))}</div>
     ${change?`<div class="sd-change">Сдача <b class="num">${posMoney(change)}</b></div>`:""}
-    <div class="sd-print"><span class="muted">Печать:</span>${(s.items||[]).length||dev?`<button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button>`:""}<button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button></div>
+    <div class="sd-print"><span class="muted">Печать:</span>${(s.items||[]).length||dev?`<button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button><button class="btn" data-act="pdfWarranty" data-id="${esc(id)}">Печать PDF</button>`:""}<button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button></div>
     <div class="acts"><button class="btn ghost" data-act="openSale" data-id="${esc(id)}">Чек / Возврат</button><button class="btn pri big" data-act="saleNext" id="sdNext">Следующий покупатель</button></div></div>`);
   setTimeout(()=>{const b=document.getElementById("sdNext");if(b)b.focus()},50);
 };
@@ -1648,7 +1655,7 @@ ACT.openSale=id=>{
     </tbody></table></div>
     <div class="sumlines"><span>Скидка на чек</span><span>${money(s.discount)}</span><span><b>Итого</b></span><span><b>${money(s.total)}</b></span>${App.can("cost")?`<span>Прибыль${rets.length?" после возвратов":""}</span><span>${money(App.saleProfit(s))}${App.needsCostReview(s)?" (оценка)":""}</span>`:""}</div>
     ${rets.length?`<h3 class="sub-h">Возвраты</h3><div class="hist">${rets.map(r=>`<span>${esc(r.num)} · ${App.dtt(r.createdAt)} · ${esc((r.items||[]).map(i=>i.name+" ×"+i.qty).join(", "))} · ${money(r.amount)} · ${esc(r.reason)}${r.note&&s.tradeIn?` · Решение по зачёту — ${esc(r.note)}`:""} <button class="btn sm ghost" data-act="printReturn" data-id="${esc(r.id)}">Печать акта</button></span>`).join("")}</div>`:""}
-    <div class="acts"><button class="btn pri" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button><button class="btn" data-act="saleReceipt" data-id="${esc(id)}">Текст</button>${canRet?`<button class="btn danger" data-act="returnDlg" data-id="${esc(id)}">${uncertain?"Проверить возврат":"Возврат"}</button>`:""}</div>`);
+    <div class="acts"><button class="btn pri" data-act="printReceipt" data-id="${esc(id)}|a4">Товарный чек A4</button><button class="btn" data-act="printReceipt" data-id="${esc(id)}|80">Чек 80 мм</button><button class="btn" data-act="printWarranty" data-id="${esc(id)}">Гарантийный талон</button><button class="btn" data-act="pdfWarranty" data-id="${esc(id)}">Печать PDF</button><button class="btn" data-act="saleReceipt" data-id="${esc(id)}">Текст</button>${canRet?`<button class="btn danger" data-act="returnDlg" data-id="${esc(id)}">${uncertain?"Проверить возврат":"Возврат"}</button>`:""}</div>`);
   };
   App.openModal("",{wide:true,refresh:draw});draw();
 };
