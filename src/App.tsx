@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, Package, Settings, ShoppingCart, Users, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Package, Settings, Users, Wrench } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -9,12 +9,14 @@ import {
   supabase,
   useStores,
   type AppSectionKey,
+  type PendingPosCartItem,
   type StaffProfile,
   type StorePoint,
 } from './api';
 import { CrmAppShell } from './components/CrmAppShell';
 import { LoginScreen } from './components/LoginScreen';
 import { PlaceholderScreen } from './components/PlaceholderScreen';
+import { PosScreen } from './components/pos/PosScreen';
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -42,6 +44,7 @@ export function App() {
   const [initialStores, setInitialStores] = useState<StorePoint[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => readPersistedStoreId());
   const [activeSection, setActiveSection] = useState<AppSectionKey>('pos');
+  const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
 
   const resolveInitialSelection = useCallback((profile: StaffProfile, points: StorePoint[]) => {
     const saved = readPersistedStoreId();
@@ -151,22 +154,16 @@ export function App() {
       onSelectSection={setActiveSection}
       onSignOut={handleSignOut}
     >
-      {({ currentStore }) => {
-        if (activeSection === 'pos') {
+      {({ currentStore, currentShift, onRequestOpenShift }) => {
+        if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
           return (
-            <PlaceholderScreen
-              title="Касса (POS)"
-              subtitle="Каркас приложения и API-слой инициализированы. Экран кассы подключается на Фазе 2."
-              icon={<ShoppingCart size={24} />}
-              features={[
-                'Подбор товаров по модели, штрихкоду и IMEI (Fuse.js + EN ↔ RU)',
-                'Корзина на React Hook Form + Zod со скидками и Trade-In',
-                'Наличные со сдачей, Карта, СБП и Сплит-оплата',
-                'Горячие клавиши F2 / F4 / Escape и печать чека',
-              ]}
+            <PosScreen
+              staff={staff}
               currentStore={currentStore}
-              onNavigatePrimary={() => setActiveSection('stock')}
-              primaryActionLabel="Открыть раздел Склад"
+              currentShift={currentShift}
+              onRequestOpenShift={onRequestOpenShift}
+              pendingPosItem={pendingPosItem}
+              onConsumePendingPosItem={() => setPendingPosItem(null)}
             />
           );
         }
@@ -175,7 +172,7 @@ export function App() {
           return (
             <PlaceholderScreen
               title="Склад и серийный учёт IMEI"
-              subtitle="Каркас приложения и API-слой инициализированы. Таблица склада подключается на Фазе 3."
+              subtitle="Экран таблицы склада, массовой приёмки и истории IMEI подключается на Фазе 3."
               icon={<Package size={24} />}
               features={[
                 'Таблица остатков на mantine-react-table с фильтрами и экспортом CSV',
