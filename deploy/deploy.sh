@@ -56,7 +56,8 @@ window.ICASE_CONFIG = {
   supabaseKey: "$ANON",
   allowSignup: $ALLOW_SIGNUP,
   emailRecovery: $EMAIL_RECOVERY,
-  version: "$VER"
+  version: "$VER",
+  glitchtipDsn: "${GLITCHTIP_DSN:-}"
 };
 CFG
 python3 "$HERE/bundle-web.py" "$STAGE" "$VER" "$OUT"

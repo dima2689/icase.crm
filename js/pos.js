@@ -1372,6 +1372,7 @@ ACT.posConfirm=async(_,btn)=>{
       inFlightSale=null;forgetRequest(key,form.request);
     }
   }catch(e){
+    App.captureError?.(e,{flow:"pos_checkout",pointId:point?.id,requestId:form.request,offline:!!App.localPos?.offline()});
     if(inFlightSale===form.request)inFlightSale=null;
     const shiftRejected=e.message==="Смена изменилась. Проверьте чек"||
       e.message==="Исходная смена закрыта или изменилась. Нужна сверка"||e.message==="Откройте кассовую смену";

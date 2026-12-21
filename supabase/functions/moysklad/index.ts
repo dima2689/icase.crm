@@ -4,6 +4,9 @@
 // Токен МоегоСклада приходит в запросе и нигде не сохраняется. Доступ: владелец и управляющий.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { check, page } from "./ms.ts";
+import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+
+initBackendTracker();
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -24,6 +27,7 @@ Deno.serve(async (req) => {
     if (body.action === "page") return json(await page(fetch, token, String(body.kind || ""), body.offset));
     return json({ error: "Неизвестное действие" }, 400);
   } catch (e) {
+    await captureBackendError(e, { fn: "moysklad", req });
     return json({ error: String((e as Error).message || e) }, 502);
   }
 });

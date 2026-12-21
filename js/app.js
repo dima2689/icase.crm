@@ -1,6 +1,7 @@
 /* iCase CRM v3 · запуск */
 "use strict";
 (function(){
+App.initErrorTracker?.();
 let application,checkout,cart;
 const scripts=()=>Array.from(document.querySelectorAll("script[data-src]"),entry=>entry.dataset.src);
 const isCart=src=>src.startsWith("js/runtime-cart-");

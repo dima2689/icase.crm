@@ -1,5 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { refresh } from "./handler.ts";
+import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+
+initBackendTracker();
 
 const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{auth:{persistSession:false}});
 async function rpc(name:string,args:Record<string,unknown>={}){
@@ -10,7 +13,7 @@ async function rpc(name:string,args:Record<string,unknown>={}){
   }
   return data;
 }
-Deno.serve(req=>refresh(req,{
+Deno.serve(async req=>{try{return await refresh(req,{
   rpc,log:console.warn,
   allowed:async request=>{
     const token=request.headers.get("x-cron-token");
@@ -22,4 +25,4 @@ Deno.serve(req=>refresh(req,{
     const {data:staff}=await db.from("staff").select("role,is_active").eq("id",user.id).maybeSingle();
     return !!staff?.is_active&&["owner","manager"].includes(staff.role);
   },
-}));
+});}catch(e){console.error(e);await captureBackendError(e,{fn:"market-refresh",req});return new Response(JSON.stringify({error:"Внутренняя ошибка обновления цен"}),{status:500,headers:{"Content-Type":"application/json"}});}});

@@ -1,1 +1,7 @@
 js/config.js
+.env
+.env.*
+!.env.example
+ops/.env
+ops/*.env
+!ops/.env.example

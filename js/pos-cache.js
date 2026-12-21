@@ -134,6 +134,7 @@ async function activate(snapshot){
   Object.assign(S,d,{preorders:[]});
   Object.assign(App.me,{id:snapshot.operator,pointId:pt.id,denied:Array.isArray(snapshot.denied)?snapshot.denied:[],role:"seller",name:"Кассир"});
   App.ui.pointId=pt.id;
+  App.setTrackerContext?.({userId:App.me.id,role:App.me.role,storeId:pt.id});
   App.pickWs("pos");
   await App.localPos.start();
   if(!App.localPos.available())throw new Error("Нет доступа к очереди чеков. Подключитесь к сети.");

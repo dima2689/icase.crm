@@ -708,7 +708,7 @@ async function clearRegister(){
 App.start = async function(){
   sb.auth.onAuthStateChange((ev,session)=>{
     if(session?.access_token)sb.realtime?.setAuth?.(session.access_token);
-    if(ev==="SIGNED_OUT"){App.sessionOperator=null;App.clearRepairDesk?.();void clearRegister();return}
+    if(ev==="SIGNED_OUT"){App.sessionOperator=null;App.setTrackerContext?.({userId:null,role:null,storeId:null});App.clearRepairDesk?.();void clearRegister();return}
     observeSession(session);
     if(ev==="TOKEN_REFRESHED")setTimeout(()=>verifyAssignment(),0);
     if(ev==="PASSWORD_RECOVERY"){recovering=true;App.showLogin("newpass")}
@@ -803,6 +803,7 @@ async function resumeRegister(){
   if(recovering||!App.restoredPos)return;
   S.points=context.points.map(M.points);lastGood.add('points');failedLoads.delete('points');
   Object.assign(App.me,{denied:st.denied_access||[],role:st.role,pointId:st.point_id,name:st.full_name,phone:st.phone||"",email:user.email});
+  App.setTrackerContext?.({userId:App.me.id,role:App.me.role,storeId:App.point?.()?.id||App.ui?.pointId||App.me.pointId});
   App.restoredPos=false;
   // Restore the URL or the employee's saved workspace only after rechecking access.
   App.pickWs();
@@ -843,6 +844,7 @@ App.enter = async function(user){
   }
   sb.rpc("staff_touch").then(()=>{},()=>{});
   try{const saved=localStorage.getItem("icase_point");if(saved)App.ui.pointId=saved}catch(e){}
+  App.setTrackerContext?.({userId:App.me.id,role:App.me.role,storeId:App.ui?.pointId||App.me.pointId});
   let subscribed=false;
   const subscribeOnce=()=>{if(!subscribed){subscribe();subscribed=true}};
   // A seller may also open a saved register without a workspace in the URL.
@@ -863,6 +865,7 @@ App.enter = async function(user){
   const deferApplication=mayOpenRegister&&openingRegister();
   App.posStartup=background.length||deferApplication?"background":null;
   if(!failedLoads.size)App.banner("");
+  App.setTrackerContext?.({userId:App.me.id,role:App.me.role,storeId:App.point?.()?.id||App.ui?.pointId||App.me.pointId});
   subscribeOnce();App.route();App.posCache?.start();App.localPos?.resume();
   if(!deferApplication)App.registerWorker?.();
   if(App.posStartup==="background"){

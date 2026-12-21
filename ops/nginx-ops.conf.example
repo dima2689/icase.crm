@@ -1,0 +1,121 @@
+# Шаблон Reverse-Proxy конфигурации Nginx для сервисов Ops-стека:
+#   - bi.icase-dzr.ru     → Metabase  (127.0.0.1:3005)
+#   - n8n.icase-dzr.ru    → n8n       (127.0.0.1:5678, WebSockets + SSE)
+#   - errors.icase-dzr.ru → GlitchTip (127.0.0.1:8000, Sentry SDK envelopes)
+#
+# Установка (для Nginx + Certbot):
+#   sudo cp ops/nginx-ops.conf.example /etc/nginx/sites-available/icase-ops.conf
+#   # Замените icase-dzr.ru на ваш базовый домен и пути к TLS-сертификатам Let's Encrypt
+#   sudo ln -s /etc/nginx/sites-available/icase-ops.conf /etc/nginx/sites-enabled/icase-ops.conf
+#   sudo nginx -t && sudo systemctl reload nginx
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# ── 1. Metabase (BI-аналитика и дашборды) ───────────────────────────────────
+server {
+    listen 80;
+    server_name bi.icase-dzr.ru;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name bi.icase-dzr.ru;
+
+    ssl_certificate     /etc/letsencrypt/live/bi.icase-dzr.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/bi.icase-dzr.ru/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3005;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}
+
+# ── 2. n8n (Автоматизации, парсеры, синхронизация, Telegram) ────────────────
+server {
+    listen 80;
+    server_name n8n.icase-dzr.ru;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name n8n.icase-dzr.ru;
+
+    ssl_certificate     /etc/letsencrypt/live/n8n.icase-dzr.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/n8n.icase-dzr.ru/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    client_max_body_size 50m;
+
+    location / {
+        proxy_pass http://127.0.0.1:5678;
+        proxy_http_version 1.1;
+
+        # Обязательная поддержка WebSockets и Server-Sent Events для редактора n8n
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+
+# ── 3. GlitchTip (Отлов ошибок JS/API через Sentry SDK) ─────────────────────
+server {
+    listen 80;
+    server_name errors.icase-dzr.ru;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name errors.icase-dzr.ru;
+
+    ssl_certificate     /etc/letsencrypt/live/errors.icase-dzr.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/errors.icase-dzr.ru/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+
+    # Запас под Sentry envelopes и загрузку sourcemaps
+    client_max_body_size 40m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+}

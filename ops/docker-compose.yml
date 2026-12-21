@@ -1,0 +1,177 @@
+# Изолированный служебный Ops-стек iCase: Metabase (BI) + n8n (Automation) + GlitchTip (Error Tracking)
+# Запуск из корня репозитория:
+#   docker compose -f ops/docker-compose.yml --env-file ops/.env up -d
+
+x-glitchtip-env: &glitchtip-env
+  DATABASE_URL: postgres://${OPS_POSTGRES_USER}:${OPS_POSTGRES_PASSWORD}@ops-postgres:5432/glitchtip
+  REDIS_URL: redis://ops-redis:6379/0
+  CELERY_BROKER_URL: redis://ops-redis:6379/0
+  SECRET_KEY: ${GLITCHTIP_SECRET_KEY}
+  PORT: "8000"
+  GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN}
+  DEFAULT_FROM_EMAIL: ${GLITCHTIP_FROM_EMAIL:-noreply@icase-dzr.ru}
+  EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-consolemail://}
+  ENABLE_USER_REGISTRATION: ${ENABLE_USER_REGISTRATION:-False}
+  ENABLE_ORGANIZATION_CREATION: ${ENABLE_ORGANIZATION_CREATION:-True}
+  GLITCHTIP_MAX_EVENT_LIFE_DAYS: ${GLITCHTIP_MAX_EVENT_LIFE_DAYS:-30}
+  TZ: Europe/Moscow
+
+services:
+  ops-postgres:
+    image: postgres:16-alpine
+    container_name: ops-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${OPS_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${OPS_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${OPS_POSTGRES_DB:-postgres}
+      TZ: Europe/Moscow
+    volumes:
+      - ops_postgres_data:/var/lib/postgresql/data
+      - ./init-dbs.sql:/docker-entrypoint-initdb.d/01-init-dbs.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ops-net
+
+  ops-redis:
+    image: redis:7-alpine
+    container_name: ops-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ops_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ops-net
+
+  metabase:
+    image: metabase/metabase:latest
+    container_name: ops-metabase
+    restart: unless-stopped
+    depends_on:
+      ops-postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3005:3000"
+    environment:
+      TZ: Europe/Moscow
+      JAVA_TIMEZONE: Europe/Moscow
+      JAVA_TOOL_OPTIONS: ${MB_JAVA_OPTS:--Xmx1g}
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: "5432"
+      MB_DB_USER: ${OPS_POSTGRES_USER}
+      MB_DB_PASS: ${OPS_POSTGRES_PASSWORD}
+      MB_DB_HOST: ops-postgres
+      MB_ENCRYPTION_SECRET_KEY: ${MB_ENCRYPTION_SECRET_KEY}
+      MB_SITE_URL: ${MB_SITE_URL:-https://bi.icase-dzr.ru}
+    volumes:
+      - ops_metabase_data:/metabase-data
+    networks:
+      - ops-net
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: ops-n8n
+    restart: unless-stopped
+    depends_on:
+      ops-postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: ops-postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${OPS_POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${OPS_POSTGRES_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_HOST: ${N8N_HOST}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-https}
+      WEBHOOK_URL: ${N8N_PROTOCOL:-https}://${N8N_HOST}/
+      N8N_PROXY_HOPS: "1"
+      GENERIC_TIMEZONE: Europe/Moscow
+      TZ: Europe/Moscow
+    volumes:
+      - ops_n8n_data:/home/node/.n8n
+    networks:
+      - ops-net
+
+  glitchtip-migrate:
+    image: glitchtip/glitchtip:latest
+    container_name: ops-glitchtip-migrate
+    restart: "no"
+    command: ./manage.py migrate
+    depends_on:
+      ops-postgres:
+        condition: service_healthy
+      ops-redis:
+        condition: service_healthy
+    environment:
+      <<: *glitchtip-env
+    volumes:
+      - ops_glitchtip_uploads:/code/uploads
+    networks:
+      - ops-net
+
+  glitchtip-web:
+    image: glitchtip/glitchtip:latest
+    container_name: ops-glitchtip-web
+    restart: unless-stopped
+    depends_on:
+      ops-postgres:
+        condition: service_healthy
+      ops-redis:
+        condition: service_healthy
+      glitchtip-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      <<: *glitchtip-env
+    volumes:
+      - ops_glitchtip_uploads:/code/uploads
+    networks:
+      - ops-net
+
+  glitchtip-worker:
+    image: glitchtip/glitchtip:latest
+    container_name: ops-glitchtip-worker
+    restart: unless-stopped
+    command: ./bin/run-celery-with-beat.sh
+    depends_on:
+      ops-postgres:
+        condition: service_healthy
+      ops-redis:
+        condition: service_healthy
+      glitchtip-migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *glitchtip-env
+    volumes:
+      - ops_glitchtip_uploads:/code/uploads
+    networks:
+      - ops-net
+
+volumes:
+  ops_postgres_data:
+  ops_redis_data:
+  ops_metabase_data:
+  ops_n8n_data:
+  ops_glitchtip_uploads:
+
+networks:
+  ops-net:
+    name: ops-net
+    driver: bridge

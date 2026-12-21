@@ -1,6 +1,9 @@
 // Edge-функция staff-admin: управление сотрудниками (только владелец). Сервисный ключ — только внутри функции.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { run } from "./handler.ts";
+import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+
+initBackendTracker();
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -26,6 +29,7 @@ Deno.serve(async (req) => {
     });
     return json(r.body, r.status);
   } catch (e) {
+    await captureBackendError(e, { fn: "staff-admin", req, userId: who?.user?.id, extra: { action: body?.action } });
     return json({ error: String((e as Error).message || e) }, 500);
   }
 });

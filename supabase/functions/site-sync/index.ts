@@ -1,5 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { cmsRequest, linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
+import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+
+initBackendTracker();
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -85,6 +88,7 @@ Deno.serve(async (req) => {
     }
     return json(total);
   } catch (e) {
+    await captureBackendError(e, { fn: "site-sync", req });
     await rpc("site_sync_log", { p_error: String((e as Error).message || e) }).catch(() => {});
     return json({ error: String((e as Error).message || e) }, 500);
   }

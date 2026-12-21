@@ -468,19 +468,19 @@ if(g.App){
   g.App.ACT.pdfWarranty=async(id,btn)=>{
     if(btn?.disabled)return;
     if(btn)btn.disabled=true;
-    try{await generateWarrantyPdf(id)}catch(e){g.App.toast?.(e.message||"Ошибка генерации PDF")}
+    try{await generateWarrantyPdf(id)}catch(e){g.App.captureError?.(e,{flow:"pdf_warranty",saleId:id});g.App.toast?.(e.message||"Ошибка генерации PDF")}
     finally{if(btn)btn.disabled=false}
   };
   g.App.ACT.pdfRepairAct=async(id,btn)=>{
     if(btn?.disabled)return;
     if(btn)btn.disabled=true;
-    try{await generateRepairActPdf(id)}catch(e){g.App.toast?.(e.message||"Ошибка генерации PDF")}
+    try{await generateRepairActPdf(id)}catch(e){g.App.captureError?.(e,{flow:"pdf_repair_act",repairId:id});g.App.toast?.(e.message||"Ошибка генерации PDF")}
     finally{if(btn)btn.disabled=false}
   };
   g.App.ACT.pdfBuyout=async(id,btn)=>{
     if(btn?.disabled)return;
     if(btn)btn.disabled=true;
-    try{await generateBuyoutPdf(id)}catch(e){g.App.toast?.(e.message||"Ошибка генерации PDF")}
+    try{await generateBuyoutPdf(id)}catch(e){g.App.captureError?.(e,{flow:"pdf_buyout",dealId:id});g.App.toast?.(e.message||"Ошибка генерации PDF")}
     finally{if(btn)btn.disabled=false}
   };
 }

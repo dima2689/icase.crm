@@ -531,7 +531,7 @@ App.printHtml=function(html,opts={}){
     if(k==="close")close();
     else if(k==="cfg"){close();if(App.ACT.openDocTpl)App.ACT.openDocTpl(docType);}
     else if(k==="print"){
-      try{f.contentWindow.focus();f.contentWindow.print()}catch(err){}
+      try{f.contentWindow.focus();f.contentWindow.print()}catch(err){App.captureError?.(err,{flow:"browser_print",docType:docType||""})}
       a.focus();
       setTimeout(()=>{if(box.open)box.querySelector(".prv-hint").hidden=false},1200);
     }
