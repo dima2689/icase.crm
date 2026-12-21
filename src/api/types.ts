@@ -1,0 +1,381 @@
+export type StaffRole = 'owner' | 'manager' | 'seller' | 'master' | 'storekeeper';
+
+export const ROLE_LABELS: Record<StaffRole, string> = {
+  owner: 'Владелец',
+  manager: 'Управляющий',
+  seller: 'Продавец',
+  master: 'Мастер',
+  storekeeper: 'Кладовщик',
+};
+
+export type AppSectionKey = 'pos' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'settings';
+
+export interface StaffProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: StaffRole;
+  pointId: string | null;
+  phone: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  deniedAccess: string[];
+}
+
+export interface StorePoint {
+  id: string;
+  name: string;
+  address: string;
+  phone: string;
+  cashWh: string | null;
+  serviceWh: string | null;
+  singleShop: boolean;
+  sort: number;
+  isActive: boolean;
+}
+
+export interface WarehouseRecord {
+  id: string;
+  name: string;
+  kind: string;
+  address: string;
+  pointId: string | null;
+  pointName: string;
+  isActive: boolean;
+}
+
+export interface CategoryRecord {
+  id: string;
+  name: string;
+  parentId: string | null;
+  isDevice: boolean;
+  isUsed: boolean;
+}
+
+export interface SupplierRecord {
+  id: string;
+  name: string;
+  phone: string;
+  contact: string;
+}
+
+export interface ShopSettings {
+  shopName: string;
+  city: string;
+  address: string;
+  phone: string;
+  inn: string;
+  requireShift: boolean;
+  receiptFooter: string;
+  deviceWarrantyMonths: number;
+}
+
+export interface ShiftRecord {
+  id: string;
+  num: string;
+  pointId: string;
+  status: 'open' | 'closed';
+  openedAt: string;
+  openedBy: string | null;
+  openCash: number;
+}
+
+export interface ProductUnit {
+  id: string;
+  productId: string;
+  imei: string;
+  imei2: string;
+  serialNo: string;
+  warehouseId: string;
+  status: StockStatusKey;
+  condition: string;
+  batteryHealth: number | null;
+  kit: string;
+  diagnostics: string;
+  note: string;
+  cost: number | null;
+  price: number | null;
+  photoPaths: string[];
+  originRef: string;
+  lastRef: string;
+  createdAt: string;
+}
+
+export type CatalogFilterGroup = 'new' | 'used' | 'accessories' | 'services';
+
+export interface CatalogItem {
+  key: string;
+  kind: 'product' | 'service';
+  filterGroup: CatalogFilterGroup;
+  productId: string | null;
+  serviceId: string | null;
+  name: string;
+  brand: string;
+  model: string;
+  memory: string;
+  color: string;
+  sku: string;
+  barcode: string;
+  categoryName: string;
+  conditionLabel: 'Новый' | 'Б/У' | 'Услуга';
+  rawCondition: string;
+  batteryHealth: number | null;
+  trackSerial: boolean;
+  availableQty: number;
+  price: number;
+  units: ProductUnit[];
+  imeis: string[];
+  imeisText: string;
+}
+
+export type StockStatusKey = 'in_stock' | 'reserved' | 'in_repair' | 'sold' | 'in_transit';
+
+export const STOCK_STATUS_LABELS: Record<StockStatusKey, { label: string; color: string }> = {
+  in_stock: { label: 'В наличии', color: 'teal' },
+  reserved: { label: 'В резерве', color: 'blue' },
+  in_repair: { label: 'В ремонте', color: 'orange' },
+  in_transit: { label: 'В пути', color: 'yellow' },
+  sold: { label: 'Продано', color: 'gray' },
+};
+
+export interface StockRow {
+  rowId: string;
+  isSerialized: boolean;
+  unitId: string | null;
+  productId: string;
+  model: string;
+  sku: string;
+  barcode: string;
+  imei: string;
+  serialNo: string;
+  codeDisplay: string;
+  conditionKind: 'new' | 'used';
+  conditionLabel: 'Новый' | 'Б/У';
+  rawCondition: string;
+  batteryHealth: number | null;
+  status: StockStatusKey;
+  warehouseId: string;
+  warehouseName: string;
+  pointId: string | null;
+  pointName: string;
+  categoryId: string;
+  categoryName: string;
+  cost: number | null;
+  price: number;
+  qty: number;
+  note: string;
+  kit: string;
+  diagnostics: string;
+  photoPaths: string[];
+  originRef: string;
+  lastRef: string;
+  createdAt: string;
+}
+
+export interface StockListResponse {
+  rows: StockRow[];
+  warehouses: WarehouseRecord[];
+  categories: CategoryRecord[];
+  suppliers: SupplierRecord[];
+  products: Array<{
+    id: string;
+    name: string;
+    categoryId: string;
+    trackSerial: boolean;
+    condition: string;
+    price: number;
+    cost: number | null;
+  }>;
+  activeImeis: string[];
+}
+
+export interface ImeiTimelineEvent {
+  id: string;
+  kind: 'receive' | 'transfer' | 'repair' | 'sale' | 'status';
+  title: string;
+  subtitle: string;
+  timestamp: string;
+  ref: string;
+  badge?: string;
+}
+
+export interface ImeiHistoryDetails {
+  events: ImeiTimelineEvent[];
+  photoUrls: string[];
+  saleInfo: {
+    saleId: string;
+    saleNum: string;
+    soldAt: string;
+    price: number;
+    warrantyMonths: number;
+    warrantyUntil: string | null;
+  } | null;
+}
+
+export interface CustomerRecord {
+  id: string;
+  name: string;
+  phone: string;
+  discount: number;
+}
+
+export interface SalePaymentPayload {
+  method: 'cash' | 'card' | 'sbp' | 'transfer';
+  amount: number;
+}
+
+export interface CreateSaleInput {
+  requestId: string;
+  point: StorePoint;
+  shiftId: string | null;
+  requireShift: boolean;
+  customerPhone: string;
+  customerName: string;
+  items: Array<{
+    kind: 'product' | 'service';
+    productId: string | null;
+    unitId: string | null;
+    name: string;
+    imei: string;
+    qty: number;
+    price: number;
+    discount: number;
+  }>;
+  payments: SalePaymentPayload[];
+  tradeIn: {
+    enabled: boolean;
+    device: string;
+    imei: string;
+    amount: number;
+  };
+  total: number;
+  subtotal: number;
+  lineDiscountTotal: number;
+  cashReceived: number | null;
+  changeAmount: number;
+}
+
+export interface CreatedSaleReceipt {
+  saleId: string;
+  saleNum: string;
+  createdAt: string;
+  storeName: string;
+  storeAddress: string;
+  cashierName: string;
+  customerName: string;
+  customerPhone: string;
+  items: CreateSaleInput['items'];
+  payments: SalePaymentPayload[];
+  tradeIn: CreateSaleInput['tradeIn'] | null;
+  subtotal: number;
+  lineDiscountTotal: number;
+  total: number;
+  cashReceived: number | null;
+  changeAmount: number;
+}
+
+export interface UploadedDevicePhoto {
+  id: string;
+  storagePath: string;
+  previewUrl: string;
+  name: string;
+  sizeBytes: number;
+}
+
+export interface ReceiveStockLineInput {
+  modelName: string;
+  productId?: string | null;
+  categoryId?: string | null;
+  imei: string;
+  condition: 'new' | 'used';
+  batteryHealth?: number | null;
+  note?: string;
+  purchasePrice: number;
+  retailPrice: number;
+  photoPaths?: string[];
+}
+
+export interface ReceiveStockInput {
+  requestId: string;
+  warehouseId: string;
+  sourceKind: 'purchase' | 'buyout';
+  supplierId?: string | null;
+  comment?: string;
+  uploadedPhotoPaths?: string[];
+  lines: ReceiveStockLineInput[];
+}
+
+export interface TransferStockItemInput {
+  rowId: string;
+  productId: string;
+  unitId: string | null;
+  model: string;
+  imei: string;
+  qty: number;
+}
+
+export interface TransferStockInput {
+  requestId: string;
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  comment?: string;
+  items: TransferStockItemInput[];
+}
+
+export interface PendingPosCartItem {
+  productId: string;
+  unitId: string | null;
+  name: string;
+  imei: string;
+  serialNo: string;
+  trackSerial: boolean;
+  price: number;
+  maxQty: number;
+}
+
+const SECTION_ROLES: Record<AppSectionKey, StaffRole[]> = {
+  pos: ['owner', 'manager', 'seller'],
+  stock: ['owner', 'manager', 'storekeeper', 'seller'],
+  repairs: ['owner', 'manager', 'seller', 'master'],
+  shifts: ['owner', 'manager', 'seller'],
+  clients: ['owner', 'manager', 'seller', 'master'],
+  settings: ['owner', 'manager'],
+};
+
+const SECTION_PERM_KEYS: Record<AppSectionKey, string[]> = {
+  pos: ['sale', 'view:pos'],
+  stock: ['stock', 'view:stock'],
+  repairs: ['repair', 'view:repairs'],
+  shifts: ['shift', 'view:shifts'],
+  clients: ['clients', 'view:clients'],
+  settings: ['settings', 'view:settings'],
+};
+
+export function canAccessSection(staff: StaffProfile, section: AppSectionKey): boolean {
+  if (!SECTION_ROLES[section].includes(staff.role)) return false;
+  if (staff.role === 'owner') return true;
+  const denied = new Set(staff.deniedAccess);
+  return !SECTION_PERM_KEYS[section].some((perm) => denied.has(perm));
+}
+
+/** Себестоимость строго закрыта для продавца (seller) и мастера (master) */
+export function canViewCost(staff: StaffProfile): boolean {
+  if (staff.role === 'seller' || staff.role === 'master') return false;
+  if (!['owner', 'manager', 'storekeeper'].includes(staff.role)) return false;
+  if (staff.role === 'owner') return true;
+  return !staff.deniedAccess.includes('cost');
+}
+
+export function canReceiveStock(staff: StaffProfile): boolean {
+  if (['owner', 'manager', 'storekeeper'].includes(staff.role)) {
+    return staff.role === 'owner' || !staff.deniedAccess.includes('stock');
+  }
+  return staff.role === 'seller' && !staff.deniedAccess.includes('receive');
+}
+
+export function canTransferStock(staff: StaffProfile): boolean {
+  return (
+    ['owner', 'manager', 'storekeeper'].includes(staff.role) &&
+    (staff.role === 'owner' || !staff.deniedAccess.includes('docPost'))
+  );
+}

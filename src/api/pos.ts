@@ -1,0 +1,564 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { cleanImeiDigits, extractPhone10, formatPhoneDisplay, generateUuid, toKopeks } from '../utils/format';
+import { mapPointRow, type RawPointRow } from './auth';
+import {
+  mapBackendError,
+  resolveAllowedColumns,
+  SAFE_PRODUCT_COLUMNS,
+  SAFE_UNIT_COLUMNS,
+  supabase,
+} from './client';
+import type {
+  CatalogFilterGroup,
+  CatalogItem,
+  CreatedSaleReceipt,
+  CreateSaleInput,
+  CustomerRecord,
+  ProductUnit,
+  ShiftRecord,
+  ShopSettings,
+  StaffProfile,
+  StockStatusKey,
+  StorePoint,
+} from './types';
+
+export async function fetchStores(): Promise<StorePoint[]> {
+  const { data, error } = await supabase
+    .from('points')
+    .select('*')
+    .eq('is_active', true)
+    .order('sort', { ascending: true })
+    .order('id', { ascending: true });
+  if (error) throw mapBackendError(error, 'points');
+  return ((data as RawPointRow[]) ?? []).map(mapPointRow);
+}
+
+export async function fetchShopSettings(): Promise<ShopSettings> {
+  const { data, error } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+  if (error) throw mapBackendError(error, 'settings');
+  const row = (data ?? {}) as Record<string, unknown>;
+  return {
+    shopName: String(row.shop_name ?? 'iCase'),
+    city: String(row.city ?? ''),
+    address: String(row.address ?? ''),
+    phone: String(row.phone ?? ''),
+    inn: String(row.inn ?? ''),
+    requireShift: row.require_shift !== false,
+    receiptFooter: String(row.receipt_footer ?? 'Спасибо за покупку!'),
+    deviceWarrantyMonths: Number(row.device_warranty_months ?? 0),
+  };
+}
+
+export async function fetchCurrentShift(pointId: string): Promise<ShiftRecord | null> {
+  const { data, error } = await supabase
+    .from('shifts')
+    .select('id,num,point_id,status,opened_at,opened_by,open_cash')
+    .eq('point_id', pointId)
+    .eq('status', 'open')
+    .order('opened_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw mapBackendError(error, 'shifts');
+  if (!data) return null;
+  const row = data as Record<string, unknown>;
+  return {
+    id: String(row.id),
+    num: String(row.num ?? ''),
+    pointId: String(row.point_id),
+    status: 'open',
+    openedAt: String(row.opened_at ?? ''),
+    openedBy: row.opened_by ? String(row.opened_by) : null,
+    openCash: Number(row.open_cash ?? 0),
+  };
+}
+
+export async function openStoreShift(pointId: string, openCash: number): Promise<string> {
+  const amount = Math.max(0, toKopeks(openCash)) / 100;
+  const { data, error } = await supabase.rpc('pos_shift_operation', {
+    p_request: generateUuid(),
+    p_point: pointId,
+    p_shift: null,
+    p_kind: 'open',
+    p_amount: amount,
+    p_note: '',
+    p_expected: null,
+  });
+  if (error) throw mapBackendError(error, 'pos_shift_operation');
+  return String(data ?? '');
+}
+
+function classifyProductGroup(
+  condition: string,
+  category?: { name: string; is_device: boolean; is_used: boolean },
+  units: ProductUnit[] = [],
+  trackSerial = false,
+): { filterGroup: CatalogFilterGroup; conditionLabel: 'Новый' | 'Б/У' } {
+  const condLower = condition.trim().toLowerCase();
+  const unitUsed =
+    units.length > 0 &&
+    units.every((u) => {
+      const uc = u.condition.trim().toLowerCase();
+      return uc.startsWith('б/у') || uc.includes('восстанов') || uc.includes('запчаст');
+    });
+
+  const isUsed =
+    Boolean(category?.is_used) ||
+    condLower.startsWith('б/у') ||
+    condLower.includes('бу') ||
+    condLower.includes('восстанов') ||
+    condLower.includes('запчаст') ||
+    unitUsed;
+
+  if (isUsed) {
+    return { filterGroup: 'used', conditionLabel: 'Б/У' };
+  }
+
+  const catName = (category?.name ?? '').toLowerCase();
+  const isAccessoryCategory =
+    catName.includes('аксессуар') ||
+    catName.includes('чехл') ||
+    catName.includes('чехол') ||
+    catName.includes('стекл') ||
+    catName.includes('кабел') ||
+    catName.includes('заряд') ||
+    catName.includes('адаптер') ||
+    catName.includes('пленк') ||
+    catName.includes('плёнк') ||
+    catName.includes('ремеш');
+
+  if (isAccessoryCategory || (!category?.is_device && !trackSerial && units.length === 0)) {
+    return { filterGroup: 'accessories', conditionLabel: 'Новый' };
+  }
+
+  return { filterGroup: 'new', conditionLabel: 'Новый' };
+}
+
+export async function fetchPointCatalogAndStock(
+  pointId: string,
+  cashWhId: string | null,
+): Promise<CatalogItem[]> {
+  if (!pointId || !cashWhId) return [];
+
+  const cols = await resolveAllowedColumns();
+  const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
+  const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
+
+  const [catRes, prodRes, stockRes, unitRes, svcRes, holdsRes] = await Promise.all([
+    supabase.from('categories').select('id,name,parent_id,is_device,is_used').order('id', { ascending: true }),
+    supabase
+      .from('products')
+      .select(productSelect)
+      .eq('is_archived', false)
+      .order('name', { ascending: true })
+      .limit(10000),
+    supabase
+      .from('stock')
+      .select('product_id,warehouse_id,qty')
+      .eq('warehouse_id', cashWhId)
+      .gt('qty', 0)
+      .limit(10000),
+    supabase
+      .from('units')
+      .select(unitSelect)
+      .eq('warehouse_id', cashWhId)
+      .eq('status', 'in_stock')
+      .order('id', { ascending: true })
+      .limit(10000),
+    supabase.from('services').select('id,name,grp,price').order('name', { ascending: true }),
+    supabase.rpc('retail_holds').then(
+      (res) => (Array.isArray(res.data) ? (res.data as Array<{ product_id: string; qty: number }>) : []),
+      () => [] as Array<{ product_id: string; qty: number }>,
+    ),
+  ]);
+
+  if (catRes.error) throw mapBackendError(catRes.error, 'categories');
+  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
+  if (stockRes.error) throw mapBackendError(stockRes.error, 'stock');
+  if (unitRes.error) throw mapBackendError(unitRes.error, 'units');
+  if (svcRes.error) throw mapBackendError(svcRes.error, 'services');
+
+  const categoryMap = new Map<string, { id: string; name: string; is_device: boolean; is_used: boolean }>();
+  for (const raw of (catRes.data ?? []) as Array<Record<string, unknown>>) {
+    categoryMap.set(String(raw.id), {
+      id: String(raw.id),
+      name: String(raw.name ?? ''),
+      is_device: Boolean(raw.is_device),
+      is_used: Boolean(raw.is_used),
+    });
+  }
+
+  const stockMap = new Map<string, number>();
+  for (const row of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+    stockMap.set(String(row.product_id), Number(row.qty ?? 0));
+  }
+
+  const holdsMap = new Map<string, number>();
+  for (const h of holdsRes) {
+    holdsMap.set(String(h.product_id), Number(h.qty ?? 0));
+  }
+
+  const unitsByProduct = new Map<string, ProductUnit[]>();
+  for (const raw of (unitRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    const pid = String(raw.product_id ?? '');
+    if (!pid) continue;
+    const attrs = (raw.attrs && typeof raw.attrs === 'object' ? raw.attrs : {}) as { photos?: string[] };
+    const unit: ProductUnit = {
+      id: String(raw.id),
+      productId: pid,
+      imei: String(raw.imei ?? ''),
+      imei2: String(raw.imei2 ?? ''),
+      serialNo: String(raw.serial_no ?? ''),
+      warehouseId: String(raw.warehouse_id ?? ''),
+      status: (String(raw.status ?? 'in_stock') as StockStatusKey),
+      condition: String(raw.condition ?? ''),
+      batteryHealth: raw.battery_health != null ? Number(raw.battery_health) : null,
+      kit: String(raw.kit ?? ''),
+      diagnostics: String(raw.diagnostics ?? ''),
+      note: String(raw.note ?? ''),
+      cost: null,
+      price: raw.price != null && raw.price !== '' ? Number(raw.price) : null,
+      photoPaths: Array.isArray(attrs.photos) ? attrs.photos.map(String) : [],
+      originRef: String(raw.origin_ref ?? ''),
+      lastRef: String(raw.last_ref ?? ''),
+      createdAt: String(raw.created_at ?? ''),
+    };
+    const arr = unitsByProduct.get(pid) ?? [];
+    arr.push(unit);
+    unitsByProduct.set(pid, arr);
+  }
+
+  const catalog: CatalogItem[] = [];
+
+  for (const raw of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    const pid = String(raw.id);
+    const trackSerial = Boolean(raw.track_serial);
+    const units = unitsByProduct.get(pid) ?? [];
+    const rawStockQty = stockMap.get(pid) ?? 0;
+    const holdQty = holdsMap.get(pid) ?? 0;
+
+    const availableQty = trackSerial
+      ? Math.min(units.length, Math.max(0, rawStockQty - holdQty) || units.length)
+      : Math.max(0, rawStockQty - holdQty);
+
+    if (availableQty <= 0) continue;
+
+    const categoryId = String(raw.category_id ?? '');
+    const cat = categoryMap.get(categoryId);
+    const rawCondition = String(raw.condition ?? (units[0]?.condition || 'Новый'));
+    const { filterGroup, conditionLabel } = classifyProductGroup(rawCondition, cat, units, trackSerial);
+
+    const productPrice = Number(raw.price ?? 0);
+    const effectivePrice =
+      productPrice > 0
+        ? productPrice
+        : units.find((u) => u.price != null && u.price > 0)?.price ?? 0;
+
+    const batteryHealth =
+      raw.battery_health != null
+        ? Number(raw.battery_health)
+        : units.length === 1 && units[0].batteryHealth != null
+          ? units[0].batteryHealth
+          : null;
+
+    const imeis = Array.from(
+      new Set(
+        [
+          String(raw.serial ?? ''),
+          ...units.flatMap((u) => [u.imei, u.imei2, u.serialNo]),
+        ].filter(Boolean),
+      ),
+    );
+
+    catalog.push({
+      key: `product:${pid}`,
+      kind: 'product',
+      filterGroup,
+      productId: pid,
+      serviceId: null,
+      name: String(raw.name ?? 'Товар'),
+      brand: String(raw.brand ?? ''),
+      model: String(raw.model ?? ''),
+      memory: String(raw.memory ?? ''),
+      color: String(raw.color ?? ''),
+      sku: String(raw.sku ?? ''),
+      barcode: String(raw.barcode ?? ''),
+      categoryName: cat?.name || 'Товары',
+      conditionLabel,
+      rawCondition,
+      batteryHealth,
+      trackSerial,
+      availableQty,
+      price: effectivePrice,
+      units,
+      imeis,
+      imeisText: imeis.join(' '),
+    });
+  }
+
+  for (const svc of (svcRes.data ?? []) as Array<Record<string, unknown>>) {
+    const sid = String(svc.id);
+    const price = Number(svc.price ?? 0);
+    if (price <= 0) continue;
+    catalog.push({
+      key: `service:${sid}`,
+      kind: 'service',
+      filterGroup: 'services',
+      productId: null,
+      serviceId: sid,
+      name: String(svc.name ?? 'Услуга'),
+      brand: '',
+      model: '',
+      memory: '',
+      color: '',
+      sku: '',
+      barcode: '',
+      categoryName: String(svc.grp || 'Услуги'),
+      conditionLabel: 'Услуга',
+      rawCondition: 'Услуга',
+      batteryHealth: null,
+      trackSerial: false,
+      availableQty: 999,
+      price,
+      units: [],
+      imeis: [],
+      imeisText: '',
+    });
+  }
+
+  return catalog;
+}
+
+export async function lookupCustomerByPhone(phoneInput: string): Promise<CustomerRecord | null> {
+  const key = extractPhone10(phoneInput);
+  if (key.length !== 10) return null;
+
+  const { data, error } = await supabase
+    .from('customers')
+    .select('id,name,phone,discount')
+    .is('merged_into', null)
+    .eq('phone', key)
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const row = data as Record<string, unknown>;
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    phone: formatPhoneDisplay(String(row.phone ?? key)),
+    discount: Number(row.discount ?? 0),
+  };
+}
+
+async function resolveOrCreateCustomer(phoneInput: string, nameInput: string): Promise<string | null> {
+  const key = extractPhone10(phoneInput);
+  const trimmedName = nameInput.trim();
+  if (!key && !trimmedName) return null;
+
+  if (key.length === 10) {
+    const existing = await lookupCustomerByPhone(key);
+    if (existing) {
+      if (trimmedName && (!existing.name || existing.name === 'Без имени')) {
+        await supabase.from('customers').update({ name: trimmedName }).eq('id', existing.id);
+      }
+      return existing.id;
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('customers')
+    .insert({
+      name: trimmedName || 'Без имени',
+      phone: key.length === 10 ? key : null,
+      source: 'Магазин',
+    })
+    .select('id')
+    .single();
+
+  if (error) throw mapBackendError(error, 'customers');
+  return String((data as { id: string }).id);
+}
+
+export async function createPosSale(
+  input: CreateSaleInput,
+  staff: StaffProfile,
+): Promise<CreatedSaleReceipt> {
+  if (!input.point.cashWh) {
+    throw new Error('Для выбранной торговой точки не назначен склад кассы');
+  }
+  if (input.requireShift && !input.shiftId) {
+    throw new Error('Откройте кассовую смену перед оформлением продажи');
+  }
+
+  const customerId = await resolveOrCreateCustomer(input.customerPhone, input.customerName);
+
+  const pItems = input.items.map((item) => {
+    if (item.kind === 'product' && item.productId) {
+      return {
+        product_id: item.productId,
+        unit_id: item.unitId || null,
+        qty: item.qty,
+        price: toKopeks(item.price) / 100,
+        discount: toKopeks(item.discount) / 100,
+      };
+    }
+    return {
+      product_id: null,
+      name: item.name,
+      kind: 'service',
+      serial: null,
+      qty: item.qty,
+      price: toKopeks(item.price) / 100,
+      discount: toKopeks(item.discount) / 100,
+      cost: 0,
+      warranty: 0,
+    };
+  });
+
+  const pPayments = input.payments
+    .filter((p) => toKopeks(p.amount) > 0)
+    .map((p) => ({
+      method: p.method,
+      amount: toKopeks(p.amount) / 100,
+    }));
+
+  const cleanTiImei = input.tradeIn.enabled ? cleanImeiDigits(input.tradeIn.imei) : '';
+  const payload = {
+    p_wh: input.point.cashWh,
+    p_customer: customerId,
+    p_items: pItems,
+    p_payments: pPayments,
+    p_discount: 0,
+    p_tradein_device: input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+    p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
+    p_tradein_imei: cleanTiImei || null,
+  };
+
+  const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
+    p_request: input.requestId,
+    p_point: input.point.id,
+    p_shift: input.shiftId,
+    p: payload,
+    p_bonus: 0,
+  });
+
+  if (error) throw mapBackendError(error, 'create_pos_sale_once');
+
+  const saleId = String(saleUuid ?? '');
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(saleId)) {
+    throw new Error('Сервер не вернул подтверждение проведения чека. Проверьте историю продаж');
+  }
+
+  let saleNum = saleId.slice(0, 8).toUpperCase();
+  let createdAt = new Date().toISOString();
+  const { data: saleMeta } = await supabase
+    .from('sales')
+    .select('num,created_at')
+    .eq('id', saleId)
+    .maybeSingle();
+  if (saleMeta) {
+    const row = saleMeta as { num?: string; created_at?: string };
+    if (row.num) saleNum = row.num;
+    if (row.created_at) createdAt = row.created_at;
+  }
+
+  return {
+    saleId,
+    saleNum,
+    createdAt,
+    storeName: input.point.name,
+    storeAddress: input.point.address,
+    cashierName: staff.fullName,
+    customerName: input.customerName.trim(),
+    customerPhone: extractPhone10(input.customerPhone) ? formatPhoneDisplay(input.customerPhone) : '',
+    items: input.items,
+    payments: pPayments,
+    tradeIn:
+      input.tradeIn.enabled && toKopeks(input.tradeIn.amount) > 0
+        ? {
+            enabled: true,
+            device: input.tradeIn.device.trim(),
+            imei: cleanTiImei,
+            amount: toKopeks(input.tradeIn.amount) / 100,
+          }
+        : null,
+    subtotal: input.subtotal,
+    lineDiscountTotal: input.lineDiscountTotal,
+    total: input.total,
+    cashReceived: input.cashReceived,
+    changeAmount: input.changeAmount,
+  };
+}
+
+export function useStores(initialStores?: StorePoint[]) {
+  return useQuery({
+    queryKey: ['stores'],
+    queryFn: fetchStores,
+    initialData: initialStores && initialStores.length > 0 ? initialStores : undefined,
+    staleTime: 60_000,
+  });
+}
+
+export function useShopSettings() {
+  return useQuery({
+    queryKey: ['shopSettings'],
+    queryFn: fetchShopSettings,
+    staleTime: 120_000,
+  });
+}
+
+export function useCurrentShift(pointId: string | null) {
+  return useQuery({
+    queryKey: ['currentShift', pointId],
+    queryFn: () => fetchCurrentShift(pointId!),
+    enabled: Boolean(pointId),
+    refetchInterval: 45_000,
+  });
+}
+
+export function useOpenShift() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pointId, openCash }: { pointId: string; openCash: number }) =>
+      openStoreShift(pointId, openCash),
+    onSuccess: (_num, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['currentShift', variables.pointId] });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+    },
+  });
+}
+
+export function usePosCatalog(pointId: string | null, cashWhId: string | null) {
+  return useQuery({
+    queryKey: ['posCatalog', pointId, cashWhId],
+    queryFn: () => fetchPointCatalogAndStock(pointId!, cashWhId),
+    enabled: Boolean(pointId && cashWhId),
+    staleTime: 20_000,
+  });
+}
+
+export function useCustomerLookup(phone: string) {
+  const phoneKey = extractPhone10(phone);
+  return useQuery({
+    queryKey: ['customerLookup', phoneKey],
+    queryFn: () => lookupCustomerByPhone(phoneKey),
+    enabled: phoneKey.length === 10,
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateSale(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateSaleInput) => createPosSale(input, staff),
+    onSuccess: (_receipt, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog', variables.point.id] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift', variables.point.id] });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}

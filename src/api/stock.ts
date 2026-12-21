@@ -1,0 +1,807 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { compressImage } from '../utils/compressImage';
+import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
+import {
+  mapBackendError,
+  resolveAllowedColumns,
+  SAFE_PRODUCT_COLUMNS,
+  SAFE_UNIT_COLUMNS,
+  supabase,
+} from './client';
+import {
+  canViewCost,
+  type CategoryRecord,
+  type ImeiHistoryDetails,
+  type ImeiTimelineEvent,
+  type ReceiveStockInput,
+  type StaffProfile,
+  type StockListResponse,
+  type StockRow,
+  type StockStatusKey,
+  type SupplierRecord,
+  type TransferStockInput,
+  type UploadedDevicePhoto,
+  type WarehouseRecord,
+} from './types';
+
+const DOC_PHOTOS_BUCKET = 'doc-photos';
+const VALID_STATUSES = new Set<StockStatusKey>(['in_stock', 'reserved', 'in_repair', 'sold', 'in_transit']);
+
+function normalizeUnitStatus(raw: string): StockStatusKey {
+  if (VALID_STATUSES.has(raw as StockStatusKey)) {
+    return raw as StockStatusKey;
+  }
+  return 'sold';
+}
+
+function isUsedConditionText(cond: string, catIsUsed = false): boolean {
+  if (catIsUsed) return true;
+  const lower = cond.trim().toLowerCase();
+  return lower.startsWith('б/у') || lower.includes('бу') || lower.includes('восстанов') || lower.includes('запчаст');
+}
+
+async function readProtectedCostMap(fnName: 'costs_products' | 'costs_units'): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  try {
+    const { data, error } = await supabase.rpc(fnName);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as Array<{ id?: string; cost?: number | null }>) {
+        if (row.id && row.cost != null) {
+          map.set(String(row.id), Number(row.cost));
+        }
+      }
+    }
+  } catch {
+    // Безопасный fallback, если у роли нет доступа к функции себестоимости
+  }
+  return map;
+}
+
+export async function fetchStockList(staff: StaffProfile): Promise<StockListResponse> {
+  const cols = await resolveAllowedColumns();
+  const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
+  const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
+  const allowCost = canViewCost(staff);
+
+  const [pointsRes, whRes, catRes, supRes, prodRes, stockRes, unitRes, prodCosts, unitCosts] =
+    await Promise.all([
+      supabase.from('points').select('id,name,is_active').order('sort', { ascending: true }),
+      supabase.from('warehouses').select('id,name,kind,address,point_id,is_active').order('sort', { ascending: true }),
+      supabase.from('categories').select('id,name,parent_id,is_device,is_used').order('id', { ascending: true }),
+      supabase
+        .from('suppliers')
+        .select('id,name,phone,contact')
+        .order('name', { ascending: true })
+        .then(
+          (r) => (Array.isArray(r.data) ? r.data : []),
+          () => [],
+        ),
+      supabase.from('products').select(productSelect).eq('is_archived', false).order('name', { ascending: true }).limit(10000),
+      supabase.from('stock').select('product_id,warehouse_id,qty').limit(20000),
+      supabase.from('units').select(unitSelect).order('created_at', { ascending: false }).limit(20000),
+      allowCost ? readProtectedCostMap('costs_products') : Promise.resolve(new Map<string, number>()),
+      allowCost ? readProtectedCostMap('costs_units') : Promise.resolve(new Map<string, number>()),
+    ]);
+
+  if (pointsRes.error) throw mapBackendError(pointsRes.error, 'points');
+  if (whRes.error) throw mapBackendError(whRes.error, 'warehouses');
+  if (catRes.error) throw mapBackendError(catRes.error, 'categories');
+  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
+  if (stockRes.error) throw mapBackendError(stockRes.error, 'stock');
+  if (unitRes.error) throw mapBackendError(unitRes.error, 'units');
+
+  const pointNameById = new Map<string, string>();
+  for (const pt of (pointsRes.data ?? []) as Array<Record<string, unknown>>) {
+    pointNameById.set(String(pt.id), String(pt.name ?? 'Точка'));
+  }
+
+  const warehouses: WarehouseRecord[] = ((whRes.data ?? []) as Array<Record<string, unknown>>)
+    .filter((w) => w.is_active !== false)
+    .map((w) => {
+      const pointId = w.point_id ? String(w.point_id) : null;
+      return {
+        id: String(w.id),
+        name: String(w.name ?? 'Склад'),
+        kind: String(w.kind ?? ''),
+        address: String(w.address ?? ''),
+        pointId,
+        pointName: (pointId && pointNameById.get(pointId)) || String(w.name ?? 'Склад'),
+        isActive: true,
+      };
+    });
+
+  const warehouseById = new Map<string, WarehouseRecord>(warehouses.map((w) => [w.id, w]));
+
+  const categories: CategoryRecord[] = ((catRes.data ?? []) as Array<Record<string, unknown>>).map((c) => ({
+    id: String(c.id),
+    name: String(c.name ?? 'Категория'),
+    parentId: c.parent_id ? String(c.parent_id) : null,
+    isDevice: Boolean(c.is_device),
+    isUsed: Boolean(c.is_used),
+  }));
+  const categoryById = new Map<string, CategoryRecord>(categories.map((c) => [c.id, c]));
+
+  const suppliers: SupplierRecord[] = (supRes as Array<Record<string, unknown>>).map((s) => ({
+    id: String(s.id),
+    name: String(s.name ?? ''),
+    phone: String(s.phone ?? ''),
+    contact: String(s.contact ?? ''),
+  }));
+
+  const rawProducts = (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+  const productById = new Map<string, Record<string, unknown>>();
+  for (const p of rawProducts) {
+    productById.set(String(p.id), p);
+  }
+
+  const rows: StockRow[] = [];
+  const serializedProductIdsWithUnits = new Set<string>();
+  const activeImeisSet = new Set<string>();
+
+  for (const rawUnit of (unitRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    const rawStatus = String(rawUnit.status ?? 'in_stock');
+    if (rawStatus === 'written_off' || rawStatus === 'returned_supplier') continue;
+
+    const pid = String(rawUnit.product_id ?? '');
+    const prod = productById.get(pid);
+    if (!prod) continue;
+
+    serializedProductIdsWithUnits.add(pid);
+
+    const uid = String(rawUnit.id);
+    const imei = String(rawUnit.imei ?? '').trim();
+    const serialNo = String(rawUnit.serial_no ?? '').trim();
+    const status = normalizeUnitStatus(rawStatus);
+
+    if (imei && status !== 'sold') {
+      activeImeisSet.add(imei);
+    }
+
+    const whId = String(rawUnit.warehouse_id ?? '');
+    const wh = warehouseById.get(whId);
+    const catId = String(prod.category_id ?? '');
+    const cat = categoryById.get(catId);
+    const rawCond = String(rawUnit.condition || prod.condition || 'Новый');
+    const isUsed = isUsedConditionText(rawCond, cat?.isUsed);
+    const attrs = (rawUnit.attrs && typeof rawUnit.attrs === 'object' ? rawUnit.attrs : {}) as {
+      photos?: string[];
+    };
+
+    const unitPrice =
+      rawUnit.price != null && rawUnit.price !== ''
+        ? Number(rawUnit.price)
+        : Number(prod.price ?? 0);
+
+    const unitCost = allowCost
+      ? (unitCosts.get(uid) ?? prodCosts.get(pid) ?? (rawUnit.cost != null ? Number(rawUnit.cost) : null))
+      : null;
+
+    rows.push({
+      rowId: `unit:${uid}`,
+      isSerialized: true,
+      unitId: uid,
+      productId: pid,
+      model: String(prod.name ?? 'Устройство'),
+      sku: String(prod.sku ?? ''),
+      barcode: String(prod.barcode ?? ''),
+      imei,
+      serialNo,
+      codeDisplay: imei || serialNo || '—',
+      conditionKind: isUsed ? 'used' : 'new',
+      conditionLabel: isUsed ? 'Б/У' : 'Новый',
+      rawCondition: rawCond,
+      batteryHealth: rawUnit.battery_health != null ? Number(rawUnit.battery_health) : null,
+      status,
+      warehouseId: whId,
+      warehouseName: wh?.name || '—',
+      pointId: wh?.pointId ?? null,
+      pointName: wh ? `${wh.pointName} (${wh.name})` : 'Вне склада',
+      categoryId: catId,
+      categoryName: cat?.name || 'Устройства',
+      cost: unitCost,
+      price: unitPrice,
+      qty: status === 'in_stock' ? 1 : 0,
+      note: String(rawUnit.note ?? ''),
+      kit: String(rawUnit.kit || prod.kit || ''),
+      diagnostics: String(rawUnit.diagnostics || prod.diagnostics || ''),
+      photoPaths: Array.isArray(attrs.photos) ? attrs.photos.map(String) : [],
+      originRef: String(rawUnit.origin_ref ?? ''),
+      lastRef: String(rawUnit.last_ref ?? ''),
+      createdAt: String(rawUnit.created_at ?? prod.created_at ?? ''),
+    });
+  }
+
+  // Несерийные товары по складам (аксессуары, кабели, чехлы и товары без поштучных IMEI)
+  for (const st of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+    const pid = String(st.product_id ?? '');
+    const qty = Number(st.qty ?? 0);
+    if (qty <= 0) continue;
+
+    const prod = productById.get(pid);
+    if (!prod) continue;
+    if (Boolean(prod.track_serial) || serializedProductIdsWithUnits.has(pid)) continue;
+
+    const whId = String(st.warehouse_id ?? '');
+    const wh = warehouseById.get(whId);
+    if (!wh) continue;
+
+    const catId = String(prod.category_id ?? '');
+    const cat = categoryById.get(catId);
+    const rawCond = String(prod.condition || 'Новый');
+    const isUsed = isUsedConditionText(rawCond, cat?.isUsed);
+    const prodCost = allowCost
+      ? (prodCosts.get(pid) ?? (prod.cost != null ? Number(prod.cost) : null))
+      : null;
+
+    rows.push({
+      rowId: `stock:${pid}:${whId}`,
+      isSerialized: false,
+      unitId: null,
+      productId: pid,
+      model: String(prod.name ?? 'Товар'),
+      sku: String(prod.sku ?? ''),
+      barcode: String(prod.barcode ?? ''),
+      imei: '',
+      serialNo: String(prod.barcode || prod.sku || ''),
+      codeDisplay: String(prod.barcode || prod.sku || 'Без IMEI'),
+      conditionKind: isUsed ? 'used' : 'new',
+      conditionLabel: isUsed ? 'Б/У' : 'Новый',
+      rawCondition: rawCond,
+      batteryHealth: prod.battery_health != null ? Number(prod.battery_health) : null,
+      status: 'in_stock',
+      warehouseId: whId,
+      warehouseName: wh.name,
+      pointId: wh.pointId,
+      pointName: `${wh.pointName} (${wh.name})`,
+      categoryId: catId,
+      categoryName: cat?.name || 'Аксессуары',
+      cost: prodCost,
+      price: Number(prod.price ?? 0),
+      qty,
+      note: String(prod.description ?? ''),
+      kit: String(prod.kit ?? ''),
+      diagnostics: '',
+      photoPaths: [],
+      originRef: '',
+      lastRef: '',
+      createdAt: String(prod.created_at ?? ''),
+    });
+  }
+
+  const productSummaries = rawProducts.map((p) => {
+    const pid = String(p.id);
+    return {
+      id: pid,
+      name: String(p.name ?? ''),
+      categoryId: String(p.category_id ?? ''),
+      trackSerial: Boolean(p.track_serial),
+      condition: String(p.condition ?? 'Новый'),
+      price: Number(p.price ?? 0),
+      cost: allowCost ? (prodCosts.get(pid) ?? null) : null,
+    };
+  });
+
+  return {
+    rows,
+    warehouses,
+    categories,
+    suppliers,
+    products: productSummaries,
+    activeImeis: Array.from(activeImeisSet),
+  };
+}
+
+export async function fetchImeiHistory(row: StockRow): Promise<ImeiHistoryDetails> {
+  const events: ImeiTimelineEvent[] = [];
+  const storagePaths = new Set<string>(row.photoPaths.filter((p) => !p.startsWith('blob:') && !p.startsWith('data:')));
+  const directUrls = row.photoPaths.filter((p) => p.startsWith('blob:') || p.startsWith('data:') || p.startsWith('http'));
+  let saleInfo: ImeiHistoryDetails['saleInfo'] = null;
+
+  const whLookup = new Map<string, string>();
+  const whRes = await supabase.from('warehouses').select('id,name').then(
+    (r) => (Array.isArray(r.data) ? r.data : []),
+    () => [],
+  );
+  for (const w of whRes as Array<{ id: string; name: string }>) {
+    whLookup.set(String(w.id), String(w.name));
+  }
+
+  // 1. Документы приёмки и перемещений (stock_docs + stock_doc_lines + stock_doc_photos)
+  if (row.unitId || row.imei) {
+    const docsSettled = await supabase
+      .from('stock_docs')
+      .select('id,num,type,status,wh_from,wh_to,note,created_at,posted_at,stock_doc_lines(product_id,unit_ids,new_units),stock_doc_photos(path)')
+      .eq('status', 'posted')
+      .order('created_at', { ascending: true })
+      .limit(400);
+
+    if (!docsSettled.error && Array.isArray(docsSettled.data)) {
+      for (const doc of docsSettled.data as Array<Record<string, unknown>>) {
+        const lines = (doc.stock_doc_lines as Array<Record<string, unknown>> | null) ?? [];
+        const matched = lines.some((line) => {
+          if (String(line.product_id ?? '') !== row.productId) return false;
+          const unitIds = Array.isArray(line.unit_ids) ? line.unit_ids.map(String) : [];
+          if (row.unitId && unitIds.includes(row.unitId)) return true;
+          const newUnits = Array.isArray(line.new_units)
+            ? (line.new_units as Array<{ imei?: string; serial_no?: string }>)
+            : [];
+          if (row.imei && newUnits.some((u) => u.imei === row.imei)) return true;
+          return false;
+        });
+
+        const docNum = String(doc.num ?? '');
+        const refMatched = Boolean(docNum && (docNum === row.originRef || docNum === row.lastRef));
+
+        if (matched || refMatched) {
+          const docType = String(doc.type ?? '');
+          const ts = String(doc.posted_at || doc.created_at || row.createdAt);
+          const fromName = doc.wh_from ? whLookup.get(String(doc.wh_from)) || 'Склад' : '';
+          const toName = doc.wh_to ? whLookup.get(String(doc.wh_to)) || 'Склад' : '';
+
+          if (docType === 'in') {
+            events.push({
+              id: `doc-in-${String(doc.id)}`,
+              kind: 'receive',
+              title: `Приёмка на склад (${docNum || 'Приход'})`,
+              subtitle: [toName && `Склад: ${toName}`, String(doc.note ?? '').trim()]
+                .filter(Boolean)
+                .join(' · '),
+              timestamp: ts,
+              ref: docNum,
+              badge: 'Приход',
+            });
+            const docPhotos = (doc.stock_doc_photos as Array<{ path?: string }> | null) ?? [];
+            for (const ph of docPhotos) {
+              if (ph.path) storagePaths.add(String(ph.path));
+            }
+          } else if (docType === 'transfer') {
+            events.push({
+              id: `doc-tr-${String(doc.id)}`,
+              kind: 'transfer',
+              title: `Перемещение ${docNum}`,
+              subtitle: `${fromName || 'Отправитель'} → ${toName || 'Получатель'}`,
+              timestamp: ts,
+              ref: docNum,
+              badge: 'Перемещение',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Сервисные обращения / ремонты по unit_id или IMEI (с безопасным fallback)
+  if (row.unitId || row.imei) {
+    const filters = [
+      row.unitId ? `unit_id.eq.${row.unitId}` : '',
+      row.imei ? `imei.eq.${row.imei}` : '',
+    ].filter(Boolean);
+
+    if (filters.length > 0) {
+      const repRes = await supabase
+        .from('repairs')
+        .select('id,num,device,problem,diagnosis,status,created_at,closed_at')
+        .or(filters.join(','))
+        .order('created_at', { ascending: true })
+        .limit(20);
+
+      if (!repRes.error && Array.isArray(repRes.data)) {
+        for (const rep of repRes.data as Array<Record<string, unknown>>) {
+          events.push({
+            id: `repair-${String(rep.id)}`,
+            kind: 'repair',
+            title: `Сервис / Ремонт №${String(rep.num ?? '')}`,
+            subtitle: [String(rep.problem ?? ''), String(rep.diagnosis ?? '')]
+              .filter(Boolean)
+              .join(' · ') || 'Диагностика и обслуживание',
+            timestamp: String(rep.created_at ?? ''),
+            ref: String(rep.num ?? ''),
+            badge: String(rep.status ?? 'Ремонт'),
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Продажа и гарантия (sale_items + sales)
+  if (row.unitId || row.imei) {
+    const saleFilters = [
+      row.unitId ? `unit_id.eq.${row.unitId}` : '',
+      row.imei ? `serial.eq.${row.imei}` : '',
+    ].filter(Boolean);
+
+    if (saleFilters.length > 0) {
+      const saleItemRes = await supabase
+        .from('sale_items')
+        .select('id,sale_id,price,line_discount,warranty_months')
+        .or(saleFilters.join(','))
+        .order('id', { ascending: false })
+        .limit(5);
+
+      if (!saleItemRes.error && Array.isArray(saleItemRes.data) && saleItemRes.data.length > 0) {
+        const latestLine = saleItemRes.data[0] as Record<string, unknown>;
+        const saleId = String(latestLine.sale_id ?? '');
+        if (saleId) {
+          const saleRes = await supabase
+            .from('sales')
+            .select('id,num,total,status,created_at')
+            .eq('id', saleId)
+            .maybeSingle();
+
+          if (!saleRes.error && saleRes.data) {
+            const s = saleRes.data as Record<string, unknown>;
+            const soldAt = String(s.created_at ?? '');
+            const warrantyMonths = Number(latestLine.warranty_months ?? 0);
+            let warrantyUntil: string | null = null;
+            if (warrantyMonths > 0 && soldAt && !Number.isNaN(Date.parse(soldAt))) {
+              const dt = new Date(soldAt);
+              dt.setMonth(dt.getMonth() + warrantyMonths);
+              warrantyUntil = dt.toISOString();
+            }
+
+            const lineNet =
+              Number(latestLine.price ?? row.price) - Number(latestLine.line_discount ?? 0);
+
+            saleInfo = {
+              saleId,
+              saleNum: String(s.num ?? ''),
+              soldAt,
+              price: lineNet,
+              warrantyMonths,
+              warrantyUntil,
+            };
+
+            events.push({
+              id: `sale-${saleId}`,
+              kind: 'sale',
+              title: `Продажа по чеку №${String(s.num ?? '')}`,
+              subtitle:
+                warrantyMonths > 0
+                  ? `Гарантия: ${warrantyMonths} мес.`
+                  : 'Розничная продажа через кассу',
+              timestamp: soldAt,
+              ref: String(s.num ?? ''),
+              badge: 'Продано',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback-событие приёмки, если история документов скрыта правами роли (например, у продавца)
+  if (!events.some((e) => e.kind === 'receive')) {
+    events.unshift({
+      id: `origin-${row.rowId}`,
+      kind: 'receive',
+      title: row.originRef ? `Поступление (${row.originRef})` : 'Поступление на склад',
+      subtitle: `${row.pointName} · ${row.rawCondition}`,
+      timestamp: row.createdAt,
+      ref: row.originRef,
+      badge: 'Учёт',
+    });
+  }
+
+  events.sort((a, b) => {
+    const ta = Date.parse(a.timestamp) || 0;
+    const tb = Date.parse(b.timestamp) || 0;
+    return ta - tb;
+  });
+
+  // Подписанные URL для фотографий из бакета doc-photos (с fallback, если бакет пуст/недоступен)
+  const photoUrls = [...directUrls];
+  const pathsList = Array.from(storagePaths);
+  if (pathsList.length > 0) {
+    try {
+      const { data } = await supabase.storage.from(DOC_PHOTOS_BUCKET).createSignedUrls(pathsList, 3600);
+      if (Array.isArray(data)) {
+        for (const entry of data) {
+          if (entry.signedUrl) {
+            photoUrls.push(entry.signedUrl);
+          }
+        }
+      }
+    } catch {
+      // ignore storage error
+    }
+  }
+
+  return {
+    events,
+    photoUrls,
+    saleInfo,
+  };
+}
+
+export async function uploadCompressedDevicePhoto(file: File): Promise<UploadedDevicePhoto> {
+  const compressed = await compressImage(file);
+  const previewUrl = URL.createObjectURL(compressed);
+  const storagePath = `intake/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+
+  try {
+    const { error } = await supabase.storage
+      .from(DOC_PHOTOS_BUCKET)
+      .upload(storagePath, compressed, { contentType: 'image/jpeg', upsert: false });
+
+    if (error) {
+      // Безопасный fallback: если бакет закрыт для текущей роли или стенд локальный — сохраняем локальное превью
+      return {
+        id: generateUuid(),
+        storagePath: previewUrl,
+        previewUrl,
+        name: compressed.name,
+        sizeBytes: compressed.size,
+      };
+    }
+  } catch {
+    return {
+      id: generateUuid(),
+      storagePath: previewUrl,
+      previewUrl,
+      name: compressed.name,
+      sizeBytes: compressed.size,
+    };
+  }
+
+  return {
+    id: generateUuid(),
+    storagePath,
+    previewUrl,
+    name: compressed.name,
+    sizeBytes: compressed.size,
+  };
+}
+
+async function resolveOrCreateSerializedProduct(line: {
+  modelName: string;
+  productId?: string | null;
+  categoryId?: string | null;
+  condition: 'new' | 'used';
+  retailPrice: number;
+}): Promise<string> {
+  if (line.productId) return line.productId;
+
+  const cleanName = line.modelName.trim();
+  const condDb = line.condition === 'used' ? 'Б/у отличное' : 'Новый';
+
+  // Ищем существующую серийную номенклатуру с таким же названием
+  const { data: found } = await supabase
+    .from('products')
+    .select('id,track_serial')
+    .eq('is_archived', false)
+    .ilike('name', cleanName)
+    .limit(5);
+
+  if (Array.isArray(found)) {
+    const serialMatch = found.find((p) => Boolean((p as { track_serial?: boolean }).track_serial));
+    if (serialMatch) {
+      return String((serialMatch as { id: string }).id);
+    }
+  }
+
+  const { data: created, error } = await supabase
+    .from('products')
+    .insert({
+      name: cleanName,
+      category_id: line.categoryId || null,
+      condition: condDb,
+      track_serial: true,
+      price: toKopeks(line.retailPrice) / 100,
+    })
+    .select('id')
+    .single();
+
+  if (error) throw mapBackendError(error, 'products');
+  return String((created as { id: string }).id);
+}
+
+export async function receiveStockByImei(
+  input: ReceiveStockInput,
+  staff: StaffProfile,
+): Promise<{ docId: string; docNum: string }> {
+  const allowCost = canViewCost(staff);
+  const grouped = new Map<
+    string,
+    {
+      productId: string;
+      retailPrice: number;
+      totalCostKopeks: number;
+      units: Array<Record<string, unknown>>;
+    }
+  >();
+
+  const sharedPhotos = (input.uploadedPhotoPaths ?? []).filter(
+    (p) => !p.startsWith('blob:'),
+  );
+
+  for (const line of input.lines) {
+    const productId = await resolveOrCreateSerializedProduct(line);
+    const cleanImei = cleanImeiDigits(line.imei);
+    const costRub = allowCost ? toKopeks(line.purchasePrice) / 100 : 0;
+    const retailRub = toKopeks(line.retailPrice) / 100;
+    const linePhotos = (line.photoPaths ?? sharedPhotos).filter((p) => !p.startsWith('blob:'));
+
+    const unitPayload: Record<string, unknown> = {
+      imei: cleanImei,
+      condition: line.condition === 'used' ? 'Б/у отличное' : 'Новый',
+      battery_health:
+        line.condition === 'used' && line.batteryHealth != null ? Number(line.batteryHealth) : null,
+      note: line.note?.trim() || null,
+      cost: costRub,
+      price: retailRub,
+    };
+
+    if (line.condition === 'used' && linePhotos.length > 0) {
+      unitPayload.attrs = { photos: linePhotos };
+    }
+
+    const bucket = grouped.get(productId) ?? {
+      productId,
+      retailPrice: retailRub,
+      totalCostKopeks: 0,
+      units: [],
+    };
+    bucket.totalCostKopeks += toKopeks(costRub);
+    bucket.retailPrice = retailRub;
+    bucket.units.push(unitPayload);
+    grouped.set(productId, bucket);
+  }
+
+  const pLines = Array.from(grouped.values()).map((g) => ({
+    product_id: g.productId,
+    qty: g.units.length,
+    cost: g.units.length > 0 ? Math.round(g.totalCostKopeks / g.units.length) / 100 : 0,
+    sale_price: g.retailPrice,
+    new_units: g.units,
+    unit_ids: [],
+    found_codes: [],
+  }));
+
+  const sourcePrefix = input.sourceKind === 'buyout' ? 'Выкуп Б/У' : 'Приёмка';
+  const noteText = [sourcePrefix, input.comment?.trim()].filter(Boolean).join(' · ');
+
+  const pHead = {
+    request_id: input.requestId,
+    type: 'in',
+    wh_to: input.warehouseId,
+    supplier_id: input.sourceKind === 'purchase' && input.supplierId ? input.supplierId : null,
+    note: noteText,
+    extra_cost: 0,
+    payments: [],
+  };
+
+  const { data, error } = await supabase.rpc('save_stock_document', {
+    p_id: null,
+    p_head: pHead,
+    p_lines: pLines,
+    p_post: true,
+  });
+
+  if (error) throw mapBackendError(error, 'save_stock_document');
+  const docObj = (data ?? {}) as { id?: string; num?: string };
+  const docId = String(docObj.id ?? '');
+  const docNum = String(docObj.num ?? 'ПН');
+
+  // Привязываем загруженные фото к документу приёмки в stock_doc_photos (с тихим fallback)
+  if (docId && sharedPhotos.length > 0) {
+    for (const storagePath of sharedPhotos) {
+      await supabase
+        .from('stock_doc_photos')
+        .insert({ doc_id: docId, path: storagePath, created_by: staff.id })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }
+  }
+
+  return { docId, docNum };
+}
+
+export async function transferStockBetweenWarehouses(
+  input: TransferStockInput,
+): Promise<{ docId: string; docNum: string }> {
+  if (input.fromWarehouseId === input.toWarehouseId) {
+    throw new Error('Склад-отправитель и склад-получатель должны различаться');
+  }
+
+  const grouped = new Map<string, { productId: string; qty: number; unitIds: string[] }>();
+
+  for (const item of input.items) {
+    const entry = grouped.get(item.productId) ?? {
+      productId: item.productId,
+      qty: 0,
+      unitIds: [],
+    };
+    if (item.unitId) {
+      if (!entry.unitIds.includes(item.unitId)) {
+        entry.unitIds.push(item.unitId);
+        entry.qty += 1;
+      }
+    } else {
+      entry.qty += Math.max(1, Math.trunc(item.qty));
+    }
+    grouped.set(item.productId, entry);
+  }
+
+  const pLines = Array.from(grouped.values()).map((g) => ({
+    product_id: g.productId,
+    qty: g.qty,
+    cost: 0,
+    sale_price: null,
+    new_units: [],
+    unit_ids: g.unitIds,
+    found_codes: [],
+  }));
+
+  const { data, error } = await supabase.rpc('save_stock_document', {
+    p_id: null,
+    p_head: {
+      request_id: input.requestId,
+      type: 'transfer',
+      wh_from: input.fromWarehouseId,
+      wh_to: input.toWarehouseId,
+      note: input.comment?.trim() || 'Перемещение между точками',
+    },
+    p_lines: pLines,
+    p_post: true,
+  });
+
+  if (error) throw mapBackendError(error, 'transfer');
+  const docObj = (data ?? {}) as { id?: string; num?: string };
+  return {
+    docId: String(docObj.id ?? ''),
+    docNum: String(docObj.num ?? 'ПМ'),
+  };
+}
+
+/* ── Хуки TanStack Query для экрана Склада ───────────────────────────────── */
+
+export function useStockList(staff: StaffProfile) {
+  return useQuery({
+    queryKey: ['stockList', staff.id, staff.role],
+    queryFn: () => fetchStockList(staff),
+    staleTime: 20_000,
+  });
+}
+
+export function useImeiHistory(row: StockRow | null) {
+  return useQuery({
+    queryKey: ['imeiHistory', row?.rowId, row?.status, row?.warehouseId],
+    queryFn: () => fetchImeiHistory(row!),
+    enabled: Boolean(row),
+    staleTime: 15_000,
+  });
+}
+
+export function useUploadDevicePhoto() {
+  return useMutation({
+    mutationFn: (file: File) => uploadCompressedDevicePhoto(file),
+  });
+}
+
+export function useReceiveStock(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ReceiveStockInput) => receiveStockByImei(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}
+
+export function useTransferStock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TransferStockInput) => transferStockBetweenWarehouses(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}

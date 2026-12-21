@@ -1,0 +1,44 @@
+{
+  "name": "icase-crm",
+  "private": true,
+  "version": "4.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@hookform/resolvers": "3.9.1",
+    "@mantine/core": "7.15.2",
+    "@mantine/dates": "7.15.2",
+    "@mantine/dropzone": "7.15.2",
+    "@mantine/hooks": "7.15.2",
+    "@mantine/notifications": "7.15.2",
+    "@supabase/supabase-js": "2.47.10",
+    "@tabler/icons-react": "^3.26.0",
+    "@tanstack/react-query": "5.62.8",
+    "clsx": "^2.1.1",
+    "compressorjs": "^1.2.1",
+    "dayjs": "^1.11.13",
+    "fuse.js": "7.0.0",
+    "imask": "7.6.1",
+    "lucide-react": "0.468.0",
+    "mantine-react-table": "2.0.0-beta.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-hook-form": "7.54.2",
+    "zod": "3.24.2"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "@vitejs/plugin-react": "4.3.4",
+    "postcss": "8.4.49",
+    "postcss-preset-mantine": "1.15.0",
+    "postcss-simple-vars": "7.0.1",
+    "typescript": "5.6.3",
+    "vite": "5.4.11"
+  }
+}

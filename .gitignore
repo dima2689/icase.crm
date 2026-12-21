@@ -1,4 +1,9 @@
 js/config.js
+public/js/config.js
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
 .env
 .env.*
 !.env.example
