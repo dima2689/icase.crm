@@ -1,4 +1,5 @@
 import { fieldsOf, shape, slugOf } from "./shape.ts";
+import { SiteSaleOrderSchema } from "../_shared/sale.schema.ts";
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
 
 export const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, x-api-key, x-wc-webhook-signature, x-wc-webhook-topic" };
@@ -308,6 +309,17 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }
     if (!order || (!order.id && !order.number && !order.ext_id)) return json({ error: "В заказе нет id или number" }, 400);
     if (route === "order") {
+      const parsedOrder = SiteSaleOrderSchema.safeParse(order);
+      if (!parsedOrder.success) {
+        const firstMsg = parsedOrder.error.issues[0]?.message || "Проверьте данные заказа";
+        return json({
+          error: firstMsg,
+          issues: parsedOrder.error.issues.map((iss: { path: (string | number)[]; message: string }) => ({
+            path: iss.path.join("."),
+            message: iss.message,
+          })),
+        }, 400);
+      }
       const cart = order.cart;
       order = normalizeOrder(order);
       if (cart !== undefined) {

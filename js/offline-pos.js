@@ -240,6 +240,22 @@ ACT.localNext=()=>{App.closeModal();$("#posQ")?.focus()};
 ACT.localPrint=()=>window.print();
 async function checkout(args,point,shift,total,change,cart){
   const id=App.uuid();
+  if(App.SaleSchema){
+    const check=App.SaleSchema.safeParse({
+      p_request:id,
+      p_point:point?.id||"",
+      p_operator:App.me?.id||"",
+      p_shift:shift?.id||null,
+      require_shift:Boolean(App.settings?.()?.requireShift),
+      p_bonus:0,
+      p:args
+    });
+    if(!check.success){
+      const msg=check.error.issues[0]?.message||"Ошибка проверки данных чека";
+      App.toast(msg);
+      throw new Error(msg);
+    }
+  }
   const row={id,point:point.name,total,change,names:cart.map(i=>i.name+(i.serial?" "+i.serial:"")),
     args:{p_request:id,p_operator:App.me.id,p_point:point.id,p_shift:shift.id,p_confirmed:new Date().toISOString(),p:args}};
   busy=true;

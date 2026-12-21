@@ -103,4 +103,21 @@ const noHook=async(fn:string,args?:any)=>{
 };
 await syncRun(noHook,()=>null);
 ok(finish?.p_delivery==="batch" && finish.p_failed.length===1 && !finish.p_done.length,"нет адреса — задание не отмечается выполненным");
-if (fails) Deno.exit(1);
+// Zod 400 валидация на POST /order (цена <= 0, скидка > цены, некорректный IMEI, недопустимый способ оплаты)
+let badOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_bad_price", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, items: [{ sku: "IP16", qty: "1", price: "0" }] }) });
+let badJson = await badOrder.json();
+ok(badOrder.status === 400 && Array.isArray(badJson.issues) && badJson.issues.length > 0, "Zod 400: цена <= 0 отклоняется с JSON issues");
+
+badOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_bad_disc", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, items: [{ sku: "IP16", qty: "1", price: "10000", discount: "15000" }] }) });
+ok(badOrder.status === 400, "Zod 400: скидка больше цены отклоняется");
+
+badOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_bad_imei", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, items: [{ sku: "IP16", qty: 1, price: 89990, imei: "12345" }] }) });
+ok(badOrder.status === 400, "Zod 400: неверный формат IMEI отклоняется");
+
+badOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_bad_pay", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, payment_method: "bitcoin", items: [{ sku: "IP16", qty: 1, price: 89990 }] }) });
+ok(badOrder.status === 400, "Zod 400: недопустимый способ оплаты отклоняется");
+
+let coercedOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_01JXYZ", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, payment_method: "sbp", items: [{ sku: "IP16", qty: "1", price: "89990", discount: "500" }] }) });
+ok(coercedOrder.status === 200, "Zod 200: корректный заказ со строковыми числами проходит валидацию");
+
+if (fails) (globalThis as any).Deno ? Deno.exit(1) : process.exit(1);

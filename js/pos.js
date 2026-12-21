@@ -1273,11 +1273,61 @@ ACT.posConfirm=async(_,btn)=>{
   const debt=payments.some(p=>p.method==="debt");
   if(debt&&App.phoneKey(P.phone).length!==10)return App.toast("Для продажи в долг укажите телефон покупателя");
   if(!App.openShift()&&App.settings().requireShift)return App.toast("Для этой оплаты нужна открытая смена");
-  const items=P.cart.map(i=>i.productId?{product_id:i.productId,unit_id:i.unitId||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100}
-    :{product_id:null,name:i.name,kind:i.kind,serial:i.serial||null,qty:num(i.qty),price:posCents(i.price)/100,discount:posCents(i.disc)/100,cost:num(i.cost),warranty:num(i.warranty)});
+  const rawItems=P.cart.map(i=>{
+    if(i.productId){
+      const prod=App.byId("products",i.productId);
+      const unit=i.unitId?App.byId("units",i.unitId):null;
+      return {
+        product_id:i.productId,
+        unit_id:i.unitId||null,
+        qty:i.qty,
+        price:posCents(i.price)/100,
+        discount:posCents(i.disc)/100,
+        _meta:{
+          trackSerial:Boolean(prod?.trackSerial),
+          imeiRequired:Boolean(prod?.trackSerial&&App.isPhone?.(prod)),
+          imei:unit?.imei||null,
+          serialNo:unit?.serialNo||null,
+          itemName:i.name||prod?.name||""
+        }
+      };
+    }
+    return {
+      product_id:null,
+      name:i.name,
+      kind:i.kind,
+      serial:i.serial||null,
+      qty:i.qty,
+      price:posCents(i.price)/100,
+      discount:posCents(i.disc)/100,
+      cost:i.cost??0,
+      warranty:i.warranty??0,
+      _meta:{itemName:i.name||""}
+    };
+  });
   const change=cash?Math.max(0,got-cash)/100:0,phone=P.phone,name=P.name;
-  const args={p_wh:wh,p_customer:null,p_items:items,p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:P.tiImei||null};
+  let args={p_wh:wh,p_customer:null,p_items:rawItems.map(it=>{const c=Object.assign({},it);delete c._meta;return c}),p_payments:payments,p_discount:t.disc,p_tradein_device:P.tiDev||null,p_tradein_amount:posCents(P.tiAmt)/100,p_tradein_imei:P.tiImei||null};
   if(debt)args.p_due=App.val("payDue")||null;
+  if(App.SaleSchema){
+    const parsedSale=App.SaleSchema.safeParse({
+      p_request:form.request,
+      p_point:point.id,
+      p_operator:App.me?.id||"",
+      p_shift:btn.dataset.shift||null,
+      require_shift:Boolean(App.settings().requireShift),
+      p_bonus:bonus,
+      p:Object.assign({},args,{p_items:rawItems})
+    });
+    if(!parsedSale.success){
+      const msg=parsedSale.error.issues[0]?.message||"Проверьте корректность данных чека";
+      const failure=form.querySelector("#payFailure");
+      if(failure){failure.textContent=msg;failure.hidden=false;failure.scrollIntoView({block:"nearest"})}
+      return App.toast(msg);
+    }
+    const cleanItems=parsedSale.data.p.p_items.map(it=>{const copy=Object.assign({},it);delete copy._meta;return copy});
+    args=Object.assign({},parsedSale.data.p,{p_items:cleanItems});
+    if(!debt&&args.p_due===undefined)delete args.p_due;
+  }
   forgetDraft();
   btn.disabled=true;btn.textContent="Проводим…";
   form.inert=true;

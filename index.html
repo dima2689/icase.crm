@@ -46,7 +46,8 @@ try{if(localStorage.getItem("icase_rail_pin")==="1")document.documentElement.dat
 <title>iCase CRM</title>
 <meta name="robots" content="noindex, nofollow">
 <link id="appFont" data-href="js/vendor/fonts/type.css?v=103" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="styles.css?v=229">
+<link rel="stylesheet" href="js/vendor/tabulator.min.css?v=6.3.1">
+<link rel="stylesheet" href="styles.css?v=230">
 </head>
 <body>
 <div id="login" class="login"><div class="login-card"><div class="brand"><img class="logo-svg" src="icons/logo.svg" alt="iCase" width="96" height="19"><span>CRM</span></div><p class="muted">Загрузка…</p></div></div>
@@ -104,7 +105,9 @@ window.addEventListener("error",function(event){
 </script>
 <script src="js/vendor/supabase.js"></script>
 <script src="js/config.js"></script>
+<script src="js/lib/zod.min.js"></script>
 <script src="js/core.js?v=227"></script>
+<script src="js/validators/sale.schema.js?v=1"></script>
 <script src="js/brand.js?v=60"></script>
 <script src="js/db.js?v=220"></script>
 <script src="js/ui.js?v=220"></script>
@@ -112,16 +115,17 @@ window.addEventListener("error",function(event){
 <script src="js/pos-cache.js?v=220"></script>
 <script src="js/app.js?v=148"></script>
 <script data-src="js/serial.js?v=179"></script>
-<script data-src="js/offline-pos.js?v=202"></script>
+<script data-src="js/offline-pos.js?v=203"></script>
 <script data-src="js/pos-cart.js?v=174"></script>
 <script data-src="js/vendor/qrcode.js"></script>
 <script data-src="js/vendor/jsbarcode.min.js"></script>
+<script data-src="js/lib/tabulator.min.js"></script>
 <script data-src="js/print.js?v=217"></script>
 <script data-src="js/pos-pin.js?v=84"></script>
-<script data-src="js/pos.js?v=231"></script>
+<script data-src="js/pos.js?v=232"></script>
 <script data-src="js/till.js?v=216"></script>
 <script data-src="js/service-stock.js?v=196"></script>
-<script data-src="js/stock.js?v=230"></script>
+<script data-src="js/stock.js?v=231"></script>
 <script data-src="js/inventory.js?v=169"></script>
 <script data-src="js/shipments.js?v=175"></script>
 <script data-src="js/market-prices.js?v=189"></script>
