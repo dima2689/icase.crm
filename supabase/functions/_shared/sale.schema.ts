@@ -1,4 +1,4 @@
-import { z } from "./zod/lib/index.mjs";
+import { z } from "./zod/index.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IMEI_RE = /^\d{15}$/;

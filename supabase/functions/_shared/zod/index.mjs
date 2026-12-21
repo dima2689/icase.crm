@@ -1,4 +1,4 @@
-/* @ts-self-types="./index.d.ts" */
+/* @ts-self-types="./zod.d.ts" */
 var util;
 (function (util) {
     util.assertEqual = (val) => val;

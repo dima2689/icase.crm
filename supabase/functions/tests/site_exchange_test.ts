@@ -120,4 +120,4 @@ ok(badOrder.status === 400, "Zod 400: недопустимый способ оп
 let coercedOrder = await H("order", { method: "POST", body: JSON.stringify({ id: "ord_01JXYZ", source: "store", customer: { name: "Иван", phone: "+7 900 123-45-67" }, payment_method: "sbp", items: [{ sku: "IP16", qty: "1", price: "89990", discount: "500" }] }) });
 ok(coercedOrder.status === 200, "Zod 200: корректный заказ со строковыми числами проходит валидацию");
 
-if (fails) (globalThis as any).Deno ? Deno.exit(1) : process.exit(1);
+if (fails) Deno.exit(1);
