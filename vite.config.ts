@@ -1,5 +1,24 @@
-import { defineConfig, loadEnv } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+function ensureRuntimeConfigStub(): Plugin {
+  return {
+    name: 'icase-runtime-config-stub',
+    closeBundle() {
+      const target = path.resolve(process.cwd(), 'dist/js/config.js');
+      if (!fs.existsSync(target)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(
+          target,
+          '/* Заглушка сборки; на сервере перезаписывается deploy/deploy.sh */\nwindow.ICASE_CONFIG = window.ICASE_CONFIG || {};\n',
+          'utf8',
+        );
+      }
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -8,7 +27,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: env.VITE_BASE_PATH || './',
     publicDir: 'public',
-    plugins: [react()],
+    plugins: [react(), ensureRuntimeConfigStub()],
     server: {
       host: '127.0.0.1',
       port: 5173,
@@ -16,7 +35,7 @@ export default defineConfig(({ mode }) => {
         '/supabase-local': {
           target: apiTarget,
           changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/supabase-local/, ''),
+          rewrite: (p) => p.replace(/^\/supabase-local/, ''),
         },
       },
     },

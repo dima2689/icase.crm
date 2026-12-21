@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Выкладка версии iCase на сервер. Запускается из корня распакованной версии (её кладёт GitHub Actions):
+# Выкладка версии iCase на сервер. Запускается из корня распакованной версии (её кладёт GitHub Actions или deploy-mac.sh):
 #   sudo deploy/deploy.sh            — бэкап → миграции → функции → CRM → прокси → проверка
 #   deploy/deploy.sh --ci            — то же без бэкапа и прокси (проверка в GitHub Actions)
 set -euo pipefail
@@ -43,8 +43,15 @@ API_URL="${API_URL:-https://${API_DOMAIN:-localhost:8000}}"
 [ $CI_MODE = 1 ] && API_URL="${API_URL_CI:-http://localhost:8000}"
 OUT="${CRM_DIR}"; mkdir -p "$(dirname "$OUT")"
 STAGE="$OUT.new"; rm -rf "$STAGE"; mkdir -p "$STAGE"
-cp -a "$ROOT"/index.html "$ROOT"/styles.css "$ROOT"/sw.js "$ROOT"/manifest*.webmanifest "$STAGE/"
-cp -a "$ROOT"/icons "$ROOT"/js "$STAGE/"
+
+if [ -f "$ROOT/dist/index.html" ]; then
+  cp -a "$ROOT"/dist/. "$STAGE/"
+  mkdir -p "$STAGE/js"
+else
+  cp -a "$ROOT"/index.html "$ROOT"/styles.css "$ROOT"/sw.js "$ROOT"/manifest*.webmanifest "$STAGE/"
+  cp -a "$ROOT"/icons "$ROOT"/js "$STAGE/"
+fi
+
 ALLOW_SIGNUP=false
 EMAIL_RECOVERY=false
 if [ "$(sb_get DISABLE_SIGNUP)" = false ]; then ALLOW_SIGNUP=true; fi
@@ -60,7 +67,39 @@ window.ICASE_CONFIG = {
   glitchtipDsn: "${GLITCHTIP_DSN:-}"
 };
 CFG
-python3 "$HERE/bundle-web.py" "$STAGE" "$VER" "$OUT"
+
+if [ -f "$ROOT/dist/index.html" ]; then
+  python3 - "$STAGE" "$VER" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+stage = Path(sys.argv[1])
+ver = sys.argv[2]
+
+index_path = stage / "index.html"
+html = index_path.read_text(encoding="utf-8")
+html = re.sub(
+    r'src="\./js/config\.js(?:\?[^"]*)?"',
+    f'src="./js/config.js?v={ver}"',
+    html,
+)
+index_path.write_text(html, encoding="utf-8")
+
+sw_path = stage / "sw.js"
+if sw_path.is_file():
+    sw = sw_path.read_text(encoding="utf-8")
+    sw = re.sub(
+        r"const CACHE_VER\s*=\s*'[^']+';",
+        f"const CACHE_VER = 'icase-{ver}';",
+        sw,
+    )
+    sw_path.write_text(sw, encoding="utf-8")
+PY
+else
+  python3 "$HERE/bundle-web.py" "$STAGE" "$VER" "$OUT"
+fi
+
 if [ -d "$OUT" ]; then rm -rf "$OUT.old"; mv "$OUT" "$OUT.old"; fi
 mv "$STAGE" "$OUT"
 

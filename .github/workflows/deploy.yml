@@ -29,11 +29,22 @@ jobs:
         if: steps.chk.outputs.go == '1'
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
-      - name: Пакет версии
+      - uses: actions/setup-node@v4
+        if: steps.chk.outputs.go == '1'
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Сборка и пакет версии
         if: steps.chk.outputs.go == '1'
         run: |
           V="$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short=7 HEAD)"; echo "V=$V" >> "$GITHUB_ENV"
-          git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
+          if [ -f package.json ]; then
+            npm ci
+            npm run build
+            tar -czf "/tmp/$V.tar.gz" dist sw.js db deploy supabase ops
+          else
+            git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
+          fi
           ls -la "/tmp/$V.tar.gz"
       - name: SSH
         if: steps.chk.outputs.go == '1'

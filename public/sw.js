@@ -1,5 +1,6 @@
 /* iCase CRM · Service Worker под Vite-сборку (Mantine UI)
  * - Хэшированные бандлы Vite (/js/*.js, /js/*.css, /assets/*) и иконки: Cache-First
+ * - Runtime-конфиг сервера (/js/config.js): строго Network-Only
  * - HTML-навигация и манифесты: Network-First с офлайн-откатом на кэшированный index.html
  * - Запросы к Supabase API (/auth/v1, /rest/v1, /storage/v1, /functions/v1) и GlitchTip: строго Network-Only
  */
@@ -16,6 +17,7 @@ const APP_SHELL = [
 ];
 
 const isApiOrTrackerUrl = (url) =>
+  url.pathname.endsWith('/js/config.js') ||
   /\/(?:auth|rest|storage|functions|realtime|graphql)\/v1\//i.test(url.pathname) ||
   /\/api\/(?:\d+|0)\/(?:envelope|store|security)\/?$/i.test(url.pathname) ||
   url.searchParams.has('sentry_key') ||
