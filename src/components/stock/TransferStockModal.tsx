@@ -1,0 +1,358 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  ActionIcon,
+  Badge,
+  Box,
+  Button,
+  Divider,
+  Group,
+  Modal,
+  NumberInput,
+  Paper,
+  ScrollArea,
+  Select,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+} from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
+import { useTransferStock } from '../../api/stock';
+import type { StockRow, WarehouseRecord } from '../../api/types';
+import { generateUuid } from '../../utils/format';
+import { TransferStockSchema, type TransferFormValues } from '../../validators/transfer.schema';
+
+interface TransferStockModalProps {
+  opened: boolean;
+  onClose: () => void;
+  initialRows: StockRow[];
+  allInStockRows: StockRow[];
+  warehouses: WarehouseRecord[];
+  defaultFromWarehouseId: string | null;
+  onTransferred?: () => void;
+}
+
+export function TransferStockModal({
+  opened,
+  onClose,
+  initialRows,
+  allInStockRows,
+  warehouses,
+  defaultFromWarehouseId,
+  onTransferred,
+}: TransferStockModalProps) {
+  const requestIdRef = useRef<string>(generateUuid());
+  const [scanInput, setScanInput] = useState('');
+
+  const transferMutation = useTransferStock();
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    watch,
+    reset,
+    formState: { errors },
+  } = useForm<TransferFormValues>({
+    resolver: zodResolver(TransferStockSchema),
+    defaultValues: {
+      fromWarehouseId: '',
+      toWarehouseId: '',
+      comment: '',
+      items: [],
+    },
+    mode: 'onChange',
+  });
+
+  const { fields, append, remove } = useFieldArray({
+    control,
+    name: 'items',
+  });
+
+  useEffect(() => {
+    if (!opened) return;
+    const eligible = initialRows.filter((r) => r.status === 'in_stock');
+    const inferredFrom =
+      eligible[0]?.warehouseId || defaultFromWarehouseId || warehouses[0]?.id || '';
+    const sameWhRows = eligible.filter((r) => r.warehouseId === inferredFrom);
+    const defaultTo = warehouses.find((w) => w.id !== inferredFrom)?.id || '';
+
+    reset({
+      fromWarehouseId: inferredFrom,
+      toWarehouseId: defaultTo,
+      comment: '',
+      items: sameWhRows.map((row) => ({
+        rowId: row.rowId,
+        productId: row.productId,
+        unitId: row.unitId,
+        model: row.model,
+        imei: row.imei || row.serialNo,
+        maxQty: row.isSerialized ? 1 : Math.max(1, row.qty),
+        qty: 1,
+      })),
+    });
+    requestIdRef.current = generateUuid();
+    setScanInput('');
+  }, [opened, initialRows, defaultFromWarehouseId, warehouses, reset]);
+
+  const fromWarehouseId = watch('fromWarehouseId');
+  const watchedItems = watch('items');
+
+  const sourceCandidates = useMemo(
+    () => allInStockRows.filter((r) => r.status === 'in_stock' && r.warehouseId === fromWarehouseId),
+    [allInStockRows, fromWarehouseId],
+  );
+
+  const handleScanAdd = () => {
+    const code = scanInput.trim().toLowerCase();
+    if (!code) return;
+
+    const found = sourceCandidates.find(
+      (r) =>
+        (r.imei && r.imei.toLowerCase() === code) ||
+        (r.serialNo && r.serialNo.toLowerCase() === code) ||
+        (r.barcode && r.barcode.toLowerCase() === code),
+    );
+
+    if (!found) {
+      notifications.show({
+        color: 'orange',
+        title: 'Позиция не найдена на складе-отправителе',
+        message: `Код «${scanInput.trim()}» отсутствует в наличии на выбранном складе`,
+      });
+      return;
+    }
+
+    if (watchedItems.some((it) => it.rowId === found.rowId)) {
+      notifications.show({
+        color: 'orange',
+        title: 'Уже в списке',
+        message: `${found.model} (${found.codeDisplay}) уже добавлен в перемещение`,
+      });
+      setScanInput('');
+      return;
+    }
+
+    append({
+      rowId: found.rowId,
+      productId: found.productId,
+      unitId: found.unitId,
+      model: found.model,
+      imei: found.imei || found.serialNo,
+      maxQty: found.isSerialized ? 1 : Math.max(1, found.qty),
+      qty: 1,
+    });
+    setScanInput('');
+  };
+
+  const handleScanKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleScanAdd();
+    }
+  };
+
+  const onSubmitValid = async (values: TransferFormValues) => {
+    if (transferMutation.isPending) return;
+    try {
+      const res = await transferMutation.mutateAsync({
+        requestId: requestIdRef.current,
+        fromWarehouseId: values.fromWarehouseId,
+        toWarehouseId: values.toWarehouseId,
+        comment: values.comment,
+        items: values.items,
+      });
+
+      notifications.show({
+        color: 'teal',
+        title: `Перемещение №${res.docNum} проведено`,
+        message: `Перемещено позиций: ${values.items.reduce((a, b) => a + b.qty, 0)} шт.`,
+      });
+
+      onTransferred?.();
+      onClose();
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка перемещения',
+        message: err instanceof Error ? err.message : 'Не удалось провести документ перемещения',
+      });
+    }
+  };
+
+  const warehouseOptions = warehouses.map((w) => ({
+    value: w.id,
+    label: `${w.pointName} — ${w.name}`,
+  }));
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={
+        <Group gap="xs">
+          <ArrowLeftRight size={19} color="#2563EB" />
+          <Text fw={700} size="lg">
+            Перемещение между точками и складами
+          </Text>
+        </Group>
+      }
+      size="lg"
+      centered
+    >
+      <form onSubmit={handleSubmit(onSubmitValid)}>
+        <Stack gap="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <Controller
+              control={control}
+              name="fromWarehouseId"
+              render={({ field }) => (
+                <Select
+                  label="Откуда (склад-отправитель)"
+                  placeholder="Выберите склад"
+                  required
+                  value={field.value}
+                  onChange={(val) => field.onChange(val ?? '')}
+                  data={warehouseOptions}
+                  error={errors.fromWarehouseId?.message}
+                />
+              )}
+            />
+
+            <Controller
+              control={control}
+              name="toWarehouseId"
+              render={({ field }) => (
+                <Select
+                  label="Куда (склад-получатель)"
+                  placeholder="Выберите склад назначения"
+                  required
+                  value={field.value}
+                  onChange={(val) => field.onChange(val ?? '')}
+                  data={warehouseOptions}
+                  error={errors.toWarehouseId?.message}
+                />
+              )}
+            />
+          </SimpleGrid>
+
+          <TextInput
+            label="Комментарий к перемещению"
+            placeholder="Например: Подкрепление витрины ТЦ Союз"
+            {...register('comment')}
+          />
+
+          <Group gap="xs" align="flex-end" wrap="nowrap">
+            <TextInput
+              style={{ flex: 1 }}
+              label="Добавить по сканеру (IMEI / S/N / штрихкод + Enter)"
+              placeholder="Отсканируйте IMEI со склада-отправителя…"
+              leftSection={<Barcode size={16} />}
+              className="mono-imei"
+              value={scanInput}
+              onChange={(e) => setScanInput(e.currentTarget.value)}
+              onKeyDown={handleScanKeyDown}
+            />
+            <Button type="button" variant="light" onClick={handleScanAdd}>
+              Добавить
+            </Button>
+          </Group>
+
+          <ScrollArea.Autosize mah={280} offsetScrollbars>
+            {fields.length === 0 ? (
+              <Paper p="md" style={{ backgroundColor: '#F8FAFC' }}>
+                <Text size="sm" c="dimmed" ta="center">
+                  Отметьте позиции галочками в таблице склада или отсканируйте IMEI выше
+                </Text>
+              </Paper>
+            ) : (
+              <Stack gap={6}>
+                {fields.map((field, idx) => {
+                  const row = watchedItems[idx] ?? field;
+                  return (
+                    <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                      <Group justify="space-between" wrap="nowrap" gap="sm">
+                        <Box style={{ minWidth: 0, flex: 1 }}>
+                          <Text size="xs" fw={600} lineClamp={1}>
+                            {row.model}
+                          </Text>
+                          {row.imei && (
+                            <Text size="11px" c="dimmed" className="mono-imei">
+                              {row.imei}
+                            </Text>
+                          )}
+                        </Box>
+
+                        {row.unitId ? (
+                          <Badge size="sm" variant="light" color="blue">
+                            1 экз.
+                          </Badge>
+                        ) : (
+                          <Controller
+                            control={control}
+                            name={`items.${idx}.qty`}
+                            render={({ field: qtyField }) => (
+                              <NumberInput
+                                size="xs"
+                                w={86}
+                                min={1}
+                                max={row.maxQty}
+                                allowNegative={false}
+                                value={qtyField.value}
+                                onChange={(v) => qtyField.onChange(Number(v) || 1)}
+                                error={Boolean(errors.items?.[idx]?.qty)}
+                              />
+                            )}
+                          />
+                        )}
+
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          onClick={() => remove(idx)}
+                          aria-label="Убрать из перемещения"
+                        >
+                          <Trash2 size={15} />
+                        </ActionIcon>
+                      </Group>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            )}
+          </ScrollArea.Autosize>
+
+          {errors.items?.message && (
+            <Text size="xs" c="red">
+              {errors.items.message}
+            </Text>
+          )}
+
+          <Divider color="#E2E8F0" />
+
+          <Group justify="space-between">
+            <Text size="sm" className="tabular-nums">
+              К перемещению: <b>{watchedItems.reduce((a, b) => a + (Number(b.qty) || 0), 0)} шт.</b>
+            </Text>
+            <Group gap="xs">
+              <Button variant="default" onClick={onClose}>
+                Отмена
+              </Button>
+              <Button
+                type="submit"
+                color="blue"
+                loading={transferMutation.isPending}
+                disabled={fields.length === 0 || fromWarehouseId === watch('toWarehouseId')}
+              >
+                Переместить
+              </Button>
+            </Group>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  );
+}

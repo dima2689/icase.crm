@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, Package, Settings, Users, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Settings, Users, Wrench } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -11,12 +12,14 @@ import {
   type AppSectionKey,
   type PendingPosCartItem,
   type StaffProfile,
+  type StockRow,
   type StorePoint,
 } from './api';
 import { CrmAppShell } from './components/CrmAppShell';
 import { LoginScreen } from './components/LoginScreen';
 import { PlaceholderScreen } from './components/PlaceholderScreen';
 import { PosScreen } from './components/pos/PosScreen';
+import { StockScreen } from './components/stock/StockScreen';
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -144,6 +147,62 @@ export function App() {
     return <LoginScreen authError={authError} onSuccess={() => void hydrateSession()} />;
   }
 
+  const handleSendStockRowToPos = (row: StockRow, currentStore: StorePoint | null) => {
+    if (!canAccessSection(staff, 'pos')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к кассе',
+        message: 'Ваша роль не предусматривает работу в разделе POS-кассы',
+      });
+      return;
+    }
+
+    // Проверяем соответствие склада позиции и кассового склада выбранной точки
+    const matchingStore =
+      stores.find((s) => s.cashWh === row.warehouseId) ||
+      (row.pointId ? stores.find((s) => s.id === row.pointId) : undefined);
+
+    if (matchingStore && currentStore?.id !== matchingStore.id) {
+      const sellerLocked = Boolean(staff.role === 'seller' && staff.pointId);
+      if (sellerLocked && staff.pointId !== matchingStore.id) {
+        notifications.show({
+          color: 'orange',
+          title: 'Товар находится на другой точке',
+          message: `Позиция числится на складе «${row.pointName}». Оформите перемещение перед продажей.`,
+        });
+        return;
+      }
+      if (matchingStore.cashWh && matchingStore.cashWh !== row.warehouseId) {
+        notifications.show({
+          color: 'orange',
+          title: 'Товар на сервисном складе',
+          message: `Сначала переместите позицию со склада «${row.warehouseName}» на кассовый склад точки.`,
+        });
+        return;
+      }
+      handleSelectStore(matchingStore.id);
+    } else if (currentStore?.cashWh && row.warehouseId !== currentStore.cashWh) {
+      notifications.show({
+        color: 'orange',
+        title: 'Позиция не на кассовом складе точки',
+        message: `Товар числится на складе «${row.pointName}». Для продажи переместите его на кассовый склад текущей точки.`,
+      });
+      return;
+    }
+
+    setPendingPosItem({
+      productId: row.productId,
+      unitId: row.unitId,
+      name: row.model,
+      imei: row.imei,
+      serialNo: row.serialNo,
+      trackSerial: row.isSerialized,
+      price: row.price,
+      maxQty: row.isSerialized ? 1 : Math.max(1, row.qty),
+    });
+    setActiveSection('pos');
+  };
+
   return (
     <CrmAppShell
       staff={staff}
@@ -168,20 +227,12 @@ export function App() {
           );
         }
 
-        if (activeSection === 'stock') {
+        if (activeSection === 'stock' && canAccessSection(staff, 'stock')) {
           return (
-            <PlaceholderScreen
-              title="Склад и серийный учёт IMEI"
-              subtitle="Экран таблицы склада, массовой приёмки и истории IMEI подключается на Фазе 3."
-              icon={<Package size={24} />}
-              features={[
-                'Таблица остатков на mantine-react-table с фильтрами и экспортом CSV',
-                'Массовая приёмка по IMEI со сканером и сжатием фото Б/У',
-                'Перемещения между точками с проверкой складов',
-                'Правая шторка истории и таймлайна IMEI',
-              ]}
+            <StockScreen
+              staff={staff}
               currentStore={currentStore}
-              onNavigatePrimary={() => setActiveSection('pos')}
+              onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
             />
           );
         }

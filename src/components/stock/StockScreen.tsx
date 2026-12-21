@@ -1,0 +1,923 @@
+import { useMemo, useState } from 'react';
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Box,
+  Button,
+  CopyButton,
+  Group,
+  Paper,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+  Tooltip,
+} from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
+import {
+  MantineReactTable,
+  useMantineReactTable,
+  type MRT_ColumnDef,
+  type MRT_Localization,
+  type MRT_RowSelectionState,
+} from 'mantine-react-table';
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  BatteryCharging,
+  Check,
+  Copy,
+  Download,
+  History,
+  PackagePlus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShoppingCart,
+  X,
+} from 'lucide-react';
+import { useStockList } from '../../api/stock';
+import {
+  canAccessSection,
+  canReceiveStock,
+  canTransferStock,
+  canViewCost,
+  STOCK_STATUS_LABELS,
+  type StaffProfile,
+  type StockRow,
+  type StorePoint,
+} from '../../api/types';
+import { formatMoney, toKopeks } from '../../utils/format';
+import { buildLayoutVariants } from '../../utils/search';
+import { BulkReceivingModal } from './BulkReceivingModal';
+import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
+import { TransferStockModal } from './TransferStockModal';
+
+interface StockScreenProps {
+  staff: StaffProfile;
+  currentStore: StorePoint | null;
+  onSendToPos: (row: StockRow) => void;
+}
+
+const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
+  actions: 'Действия',
+  and: 'и',
+  cancel: 'Отменить',
+  clearFilter: 'Очистить фильтр',
+  clearSearch: 'Очистить поиск',
+  clearSelection: 'Снять выделение',
+  clearSort: 'Сбросить сортировку',
+  clickToCopy: 'Нажмите, чтобы скопировать',
+  columnActions: 'Действия колонки',
+  copiedToClipboard: 'Скопировано в буфер обмена',
+  copy: 'Копировать',
+  goToFirstPage: 'Первая страница',
+  goToLastPage: 'Последняя страница',
+  goToNextPage: 'Следующая страница',
+  goToPreviousPage: 'Предыдущая страница',
+  hideAll: 'Скрыть все',
+  hideColumn: 'Скрыть колонку {column}',
+  noRecordsToDisplay: 'По выбранным фильтрам остатки не найдены',
+  noResultsFound: 'Ничего не найдено',
+  of: 'из',
+  or: 'или',
+  rowActions: 'Действия',
+  rowsPerPage: 'Строк на странице',
+  search: 'Поиск',
+  select: 'Выбрать',
+  selectedCountOfRowCountRowsSelected: 'Выбрано позиций: {selectedCount} из {rowCount}',
+  showAll: 'Показать все',
+  showAllColumns: 'Показать все колонки',
+  showHideColumns: 'Колонки',
+  showHideFilters: 'Фильтры колонок',
+  sortByColumnAsc: 'Сортировать {column} по возрастанию',
+  sortByColumnDesc: 'Сортировать {column} по убыванию',
+  sortedByColumnAsc: 'По возрастанию ({column})',
+  sortedByColumnDesc: 'По убыванию ({column})',
+  toggleDensity: 'Плотность строк',
+  toggleFullScreen: 'Во весь экран',
+  toggleSelectAll: 'Выбрать все доступные строки',
+  toggleSelectRow: 'Выбрать позицию',
+  toggleVisibility: 'Видимость колонок',
+};
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
+  if (str.includes(';') || str.includes('"')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenProps) {
+  const stockQuery = useStockList(staff);
+
+  const [search, setSearch] = useState('');
+  const [debouncedSearch] = useDebouncedValue(search, 220);
+  const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [conditionFilter, setConditionFilter] = useState<'all' | 'new' | 'used'>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('in_stock');
+
+  const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});
+  const [receivingOpened, setReceivingOpened] = useState(false);
+  const [transferModalState, setTransferModalState] = useState<{
+    opened: boolean;
+    seedRows: StockRow[];
+  }>({ opened: false, seedRows: [] });
+  const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+
+  const showCost = canViewCost(staff);
+  const allowReceive = canReceiveStock(staff);
+  const allowTransfer = canTransferStock(staff);
+  const allowPos = canAccessSection(staff, 'pos');
+
+  const rows = stockQuery.data?.rows ?? [];
+  const warehouses = stockQuery.data?.warehouses ?? [];
+  const categories = stockQuery.data?.categories ?? [];
+  const suppliers = stockQuery.data?.suppliers ?? [];
+  const products = stockQuery.data?.products ?? [];
+  const activeImeis = stockQuery.data?.activeImeis ?? [];
+
+  const defaultWarehouseId = useMemo(() => {
+    if (warehouseFilter !== 'all' && warehouses.some((w) => w.id === warehouseFilter)) {
+      return warehouseFilter;
+    }
+    if (currentStore?.cashWh && warehouses.some((w) => w.id === currentStore.cashWh)) {
+      return currentStore.cashWh;
+    }
+    return warehouses[0]?.id ?? null;
+  }, [warehouseFilter, currentStore, warehouses]);
+
+  const warehouseSelectData = useMemo(
+    () => [
+      { value: 'all', label: 'Все точки и склады' },
+      ...warehouses.map((w) => ({
+        value: w.id,
+        label: `${w.pointName} — ${w.name}`,
+      })),
+    ],
+    [warehouses],
+  );
+
+  const categorySelectData = useMemo(
+    () => [
+      { value: 'all', label: 'Все категории' },
+      ...categories.map((c) => ({
+        value: c.id,
+        label: c.name,
+      })),
+    ],
+    [categories],
+  );
+
+  const statusSelectData = useMemo(
+    () => [
+      { value: 'all', label: 'Все статусы' },
+      { value: 'in_stock', label: 'В наличии' },
+      { value: 'reserved', label: 'В резерве' },
+      { value: 'in_repair', label: 'В ремонте' },
+      { value: 'in_transit', label: 'В пути' },
+      { value: 'sold', label: 'Продано' },
+    ],
+    [],
+  );
+
+  const filteredRows = useMemo(() => {
+    const queryVariants = buildLayoutVariants(debouncedSearch).map((v) => v.toLowerCase());
+    const digitsQuery = debouncedSearch.replace(/\D+/g, '');
+
+    return rows.filter((row) => {
+      if (warehouseFilter !== 'all' && row.warehouseId !== warehouseFilter) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && row.categoryId !== categoryFilter) {
+        return false;
+      }
+      if (conditionFilter !== 'all' && row.conditionKind !== conditionFilter) {
+        return false;
+      }
+      if (statusFilter !== 'all' && row.status !== statusFilter) {
+        return false;
+      }
+
+      if (queryVariants.length > 0) {
+        const haystack = [
+          row.model,
+          row.sku,
+          row.barcode,
+          row.imei,
+          row.serialNo,
+          row.categoryName,
+          row.pointName,
+          row.note,
+        ]
+          .join(' ')
+          .toLowerCase();
+
+        const textMatched = queryVariants.some((variant) => haystack.includes(variant));
+        const digitMatched =
+          digitsQuery.length >= 4 &&
+          ((row.imei && row.imei.includes(digitsQuery)) ||
+            (row.barcode && row.barcode.includes(digitsQuery)) ||
+            (row.serialNo && row.serialNo.includes(digitsQuery)));
+
+        if (!textMatched && !digitMatched) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, debouncedSearch]);
+
+  const rowById = useMemo(() => new Map(rows.map((r) => [r.rowId, r])), [rows]);
+
+  const selectedRows = useMemo(() => {
+    const list: StockRow[] = [];
+    for (const [id, checked] of Object.entries(rowSelection)) {
+      if (!checked) continue;
+      const found = rowById.get(id);
+      if (found && found.status === 'in_stock' && found.qty > 0) {
+        list.push(found);
+      }
+    }
+    return list;
+  }, [rowSelection, rowById]);
+
+  const allInStockRows = useMemo(
+    () => rows.filter((r) => r.status === 'in_stock' && r.qty > 0),
+    [rows],
+  );
+
+  const summaryMetrics = useMemo(() => {
+    let totalUnits = 0;
+    let imeiCount = 0;
+    let retailKopeks = 0;
+    let costKopeks = 0;
+
+    for (const r of filteredRows) {
+      const effectiveQty = r.status === 'in_stock' ? r.qty : 0;
+      totalUnits += effectiveQty;
+      if (r.isSerialized && r.status === 'in_stock') {
+        imeiCount += 1;
+      }
+      retailKopeks += toKopeks(r.price) * effectiveQty;
+      if (showCost && r.cost != null) {
+        costKopeks += toKopeks(r.cost) * effectiveQty;
+      }
+    }
+
+    return {
+      totalUnits,
+      imeiCount,
+      retailRub: retailKopeks / 100,
+      costRub: costKopeks / 100,
+    };
+  }, [filteredRows, showCost]);
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    warehouseFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    conditionFilter !== 'all' ||
+    statusFilter !== 'in_stock';
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setWarehouseFilter('all');
+    setCategoryFilter('all');
+    setConditionFilter('all');
+    setStatusFilter('in_stock');
+  };
+
+  const handleExportCsv = () => {
+    if (filteredRows.length === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Нет данных для экспорта',
+        message: 'По текущим фильтрам список остатков пуст',
+      });
+      return;
+    }
+
+    const headers = [
+      'Модель',
+      'Категория',
+      'IMEI / Серийный номер',
+      'Состояние',
+      'АКБ (%)',
+      'Точка / Склад',
+      'Статус',
+      ...(showCost ? ['Себестоимость (₽)'] : []),
+      'Цена продажи (₽)',
+      'Остаток (шт.)',
+    ];
+
+    const csvLines = [
+      headers.map(escapeCsvCell).join(';'),
+      ...filteredRows.map((r) => {
+        const statusLabel = STOCK_STATUS_LABELS[r.status]?.label ?? r.status;
+        const cells: Array<string | number> = [
+          r.model,
+          r.categoryName,
+          r.imei || r.serialNo || '—',
+          r.conditionLabel,
+          r.batteryHealth != null ? `${r.batteryHealth}%` : '',
+          r.pointName,
+          statusLabel,
+          ...(showCost ? [r.cost != null ? r.cost : ''] : []),
+          r.price,
+          r.qty,
+        ];
+        return cells.map(escapeCsvCell).join(';');
+      }),
+    ];
+
+    const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `icase-stock-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    notifications.show({
+      color: 'teal',
+      title: 'CSV выгружен',
+      message: `Экспортировано позиций: ${filteredRows.length}`,
+    });
+  };
+
+  const columns = useMemo<MRT_ColumnDef<StockRow>[]>(() => {
+    const list: MRT_ColumnDef<StockRow>[] = [
+      {
+        accessorKey: 'model',
+        header: 'Модель',
+        size: 250,
+        Cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <Box>
+              <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
+                {item.model}
+              </Text>
+              <Group gap={6} mt={2} wrap="wrap">
+                <Text size="xs" c="dimmed">
+                  {item.categoryName}
+                </Text>
+                {item.sku && (
+                  <Text size="xs" c="dimmed" className="mono-imei">
+                    · {item.sku}
+                  </Text>
+                )}
+              </Group>
+            </Box>
+          );
+        },
+      },
+      {
+        accessorKey: 'codeDisplay',
+        header: 'IMEI / S/N',
+        size: 195,
+        Cell: ({ row }) => {
+          const item = row.original;
+          const copyValue = item.imei || item.serialNo;
+          if (!copyValue) {
+            return (
+              <Text size="xs" c="dimmed">
+                Без серийного учёта
+              </Text>
+            );
+          }
+          return (
+            <Group
+              gap={6}
+              wrap="nowrap"
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+            >
+              <Text size="xs" fw={600} className="mono-imei">
+                {copyValue}
+              </Text>
+              <CopyButton value={copyValue} timeout={1500}>
+                {({ copied, copy }) => (
+                  <Tooltip label={copied ? 'Скопировано' : 'Копировать IMEI'} withArrow>
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color={copied ? 'teal' : 'gray'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        copy();
+                      }}
+                      aria-label="Скопировать IMEI или серийный номер"
+                    >
+                      {copied ? <Check size={14} /> : <Copy size={14} />}
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+              </CopyButton>
+            </Group>
+          );
+        },
+      },
+      {
+        accessorKey: 'conditionLabel',
+        header: 'Состояние',
+        size: 150,
+        Cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <Group gap={6} wrap="wrap">
+              <Badge
+                size="sm"
+                variant="light"
+                color={item.conditionKind === 'used' ? 'blue' : 'teal'}
+              >
+                {item.conditionLabel}
+              </Badge>
+              {item.batteryHealth != null && (
+                <Badge
+                  size="sm"
+                  variant="outline"
+                  color={item.batteryHealth >= 85 ? 'teal' : 'orange'}
+                  leftSection={<BatteryCharging size={11} />}
+                  className="tabular-nums"
+                >
+                  {item.batteryHealth}%
+                </Badge>
+              )}
+            </Group>
+          );
+        },
+      },
+      {
+        accessorKey: 'pointName',
+        header: 'Точка',
+        size: 200,
+        Cell: ({ row }) => {
+          const item = row.original;
+          const st = STOCK_STATUS_LABELS[item.status];
+          return (
+            <Stack gap={4}>
+              <Text size="xs" fw={500} lineClamp={1}>
+                {item.pointName}
+              </Text>
+              <Box>
+                <Badge size="xs" variant="light" color={st.color}>
+                  {st.label}
+                </Badge>
+              </Box>
+            </Stack>
+          );
+        },
+      },
+    ];
+
+    // Себестоимость строго скрыта для продавца (seller) и мастера (master)
+    if (showCost) {
+      list.push({
+        accessorKey: 'cost',
+        header: 'Себестоимость',
+        size: 135,
+        Cell: ({ row }) => (
+          <Text size="sm" c="dimmed" fw={500} className="tabular-nums">
+            {row.original.cost != null ? formatMoney(row.original.cost) : '—'}
+          </Text>
+        ),
+      });
+    }
+
+    list.push(
+      {
+        accessorKey: 'price',
+        header: 'Цена продажи',
+        size: 140,
+        Cell: ({ row }) => (
+          <Text size="sm" fw={700} className="tabular-nums">
+            {formatMoney(row.original.price)}
+          </Text>
+        ),
+      },
+      {
+        accessorKey: 'qty',
+        header: 'Остаток',
+        size: 105,
+        Cell: ({ row }) => {
+          const qty = row.original.qty;
+          return (
+            <Badge
+              size="md"
+              variant="light"
+              color={qty > 0 ? 'teal' : 'gray'}
+              className="tabular-nums"
+            >
+              {qty} шт.
+            </Badge>
+          );
+        },
+      },
+      {
+        id: 'rowActions',
+        header: 'Действия',
+        size: 135,
+        enableSorting: false,
+        enableColumnFilter: false,
+        Cell: ({ row }) => {
+          const item = row.original;
+          const inStock = item.status === 'in_stock' && item.qty > 0;
+          return (
+            <Group
+              gap={4}
+              wrap="nowrap"
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+            >
+              {allowPos && inStock && (
+                <Tooltip label="Отправить в POS-кассу" withArrow>
+                  <ActionIcon
+                    variant="light"
+                    color="blue"
+                    size="md"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSendToPos(item);
+                    }}
+                    aria-label="Отправить в кассу"
+                  >
+                    <ShoppingCart size={15} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+
+              {allowTransfer && inStock && (
+                <Tooltip label="Переместить между точками" withArrow>
+                  <ActionIcon
+                    variant="light"
+                    color="indigo"
+                    size="md"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTransferModalState({ opened: true, seedRows: [item] });
+                    }}
+                    aria-label="Переместить устройство"
+                  >
+                    <ArrowLeftRight size={15} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+
+              <Tooltip label="История и карточка IMEI" withArrow>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHistoryRow(item);
+                  }}
+                  aria-label="Открыть историю IMEI"
+                >
+                  <History size={15} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          );
+        },
+      },
+    );
+
+    return list;
+  }, [showCost, allowPos, allowTransfer, onSendToPos]);
+
+  const table = useMantineReactTable({
+    columns,
+    data: filteredRows,
+    localization: MRT_RU_LOCALIZATION,
+    getRowId: (row) => row.rowId,
+    enableRowSelection: (row) => row.original.status === 'in_stock' && row.original.qty > 0,
+    onRowSelectionChange: setRowSelection,
+    enableGlobalFilter: false,
+    enableColumnFilters: false,
+    enableDensityToggle: true,
+    enableFullScreenToggle: false,
+    enableHiding: true,
+    enableStickyHeader: true,
+    positionToolbarAlertBanner: 'top',
+    initialState: {
+      density: 'xs',
+      pagination: { pageIndex: 0, pageSize: 25 },
+      sorting: [{ id: 'model', desc: false }],
+    },
+    state: {
+      rowSelection,
+      isLoading: stockQuery.isLoading,
+      showProgressBars: stockQuery.isFetching,
+    },
+    mantinePaperProps: {
+      shadow: 'none',
+      radius: 'md',
+      withBorder: true,
+      style: {
+        borderColor: '#E2E8F0',
+        backgroundColor: '#FFFFFF',
+      },
+    },
+    mantineTableContainerProps: {
+      style: {
+        maxHeight: 'calc(100vh - 320px)',
+      },
+    },
+    mantineTableProps: {
+      highlightOnHover: true,
+      striped: false,
+      withColumnBorders: false,
+    },
+    mantineTableBodyRowProps: ({ row }) => ({
+      onClick: (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('button, input, a, [role="checkbox"]')) {
+          return;
+        }
+        setHistoryRow(row.original);
+      },
+      style: {
+        cursor: 'pointer',
+      },
+    }),
+    renderTopToolbarCustomActions: () => (
+      <Group gap="xs" wrap="wrap" align="center">
+        <Badge variant="light" color="blue" size="lg" className="tabular-nums">
+          Позиций: {filteredRows.length}
+        </Badge>
+        <Badge variant="light" color="teal" size="lg" className="tabular-nums">
+          IMEI в наличии: {summaryMetrics.imeiCount}
+        </Badge>
+        {selectedRows.length > 0 && (
+          <Group gap={6}>
+            <Badge variant="filled" color="indigo" size="lg" className="tabular-nums">
+              Выбрано: {selectedRows.length}
+            </Badge>
+            {allowTransfer && (
+              <Button
+                size="xs"
+                color="indigo"
+                variant="light"
+                leftSection={<ArrowLeftRight size={14} />}
+                onClick={() => setTransferModalState({ opened: true, seedRows: selectedRows })}
+              >
+                Переместить выбранные
+              </Button>
+            )}
+            <Button
+              size="xs"
+              color="gray"
+              variant="subtle"
+              onClick={() => setRowSelection({})}
+            >
+              Сбросить выбор
+            </Button>
+          </Group>
+        )}
+      </Group>
+    ),
+  });
+
+  return (
+    <Stack gap="md">
+      {/* Шапка экрана Склада + сводные показатели + главные кнопки действий */}
+      <Paper p="md">
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box>
+            <Group gap="xs" align="center">
+              <Title order={3}>Склад и серийный учёт IMEI</Title>
+              <Badge variant="light" color="gray" className="tabular-nums">
+                {summaryMetrics.totalUnits} шт. в наличии
+              </Badge>
+            </Group>
+            <Group gap="md" mt={4} wrap="wrap">
+              <Text size="xs" c="dimmed" className="tabular-nums">
+                Розничная оценка выборки:{' '}
+                <Text span fw={700} c="dark">
+                  {formatMoney(summaryMetrics.retailRub)}
+                </Text>
+              </Text>
+              {showCost && (
+                <Text size="xs" c="dimmed" className="tabular-nums">
+                  Закупочная себестоимость:{' '}
+                  <Text span fw={700} c="dark">
+                    {formatMoney(summaryMetrics.costRub)}
+                  </Text>
+                </Text>
+              )}
+            </Group>
+          </Box>
+
+          <Group gap="xs" wrap="wrap">
+            <Tooltip label="Обновить остатки со склада" withArrow>
+              <ActionIcon
+                variant="default"
+                size="lg"
+                onClick={() => void stockQuery.refetch()}
+                loading={stockQuery.isFetching}
+                aria-label="Обновить данные склада"
+              >
+                <RefreshCw size={16} />
+              </ActionIcon>
+            </Tooltip>
+
+            <Button
+              variant="default"
+              leftSection={<Download size={16} />}
+              onClick={handleExportCsv}
+            >
+              Экспорт CSV
+            </Button>
+
+            {allowTransfer && (
+              <Button
+                variant="light"
+                color="blue"
+                leftSection={<ArrowLeftRight size={16} />}
+                onClick={() =>
+                  setTransferModalState({
+                    opened: true,
+                    seedRows: selectedRows,
+                  })
+                }
+              >
+                Перемещение{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
+              </Button>
+            )}
+
+            {allowReceive && (
+              <Button
+                color="teal"
+                leftSection={<PackagePlus size={16} />}
+                onClick={() => setReceivingOpened(true)}
+              >
+                + Приёмка товара
+              </Button>
+            )}
+          </Group>
+        </Group>
+      </Paper>
+
+      {/* Ошибка загрузки с кнопкой повтора */}
+      {stockQuery.isError && (
+        <Alert
+          color="red"
+          variant="light"
+          icon={<AlertCircle size={18} />}
+          title="Не удалось загрузить складские остатки"
+        >
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Text size="sm">
+              {stockQuery.error instanceof Error
+                ? stockQuery.error.message
+                : 'Проверьте соединение с сервером и попробуйте ещё раз.'}
+            </Text>
+            <Button
+              size="xs"
+              color="red"
+              variant="light"
+              leftSection={<RefreshCw size={14} />}
+              onClick={() => void stockQuery.refetch()}
+            >
+              Повторить
+            </Button>
+          </Group>
+        </Alert>
+      )}
+
+      {/* Фильтры в одну строку */}
+      <Paper p="sm">
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs">
+          <TextInput
+            placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
+            leftSection={<Search size={16} />}
+            value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)}
+            rightSection={
+              search ? (
+                <ActionIcon
+                  size="sm"
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => setSearch('')}
+                  aria-label="Очистить поиск"
+                >
+                  <X size={14} />
+                </ActionIcon>
+              ) : null
+            }
+          />
+
+          <Select
+            data={warehouseSelectData}
+            value={warehouseFilter}
+            onChange={(val) => setWarehouseFilter(val || 'all')}
+            searchable
+            aria-label="Фильтр по точке или складу"
+          />
+
+          <Select
+            data={categorySelectData}
+            value={categoryFilter}
+            onChange={(val) => setCategoryFilter(val || 'all')}
+            searchable
+            aria-label="Фильтр по категории"
+          />
+
+          <SegmentedControl
+            fullWidth
+            value={conditionFilter}
+            onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+            data={[
+              { value: 'all', label: 'Все' },
+              { value: 'new', label: 'Новые' },
+              { value: 'used', label: 'Б/У' },
+            ]}
+          />
+
+          <Group gap={6} wrap="nowrap">
+            <Select
+              style={{ flex: 1 }}
+              data={statusSelectData}
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val || 'all')}
+              aria-label="Фильтр по статусу устройства"
+            />
+            {hasActiveFilters && (
+              <Tooltip label="Сбросить все фильтры" withArrow>
+                <ActionIcon
+                  variant="light"
+                  color="gray"
+                  size="lg"
+                  onClick={handleResetFilters}
+                  aria-label="Сбросить фильтры"
+                >
+                  <RotateCcw size={16} />
+                </ActionIcon>
+              </Tooltip>
+            )}
+          </Group>
+        </SimpleGrid>
+      </Paper>
+
+      {/* Таблица остатков и IMEI на базе mantine-react-table */}
+      <MantineReactTable table={table} />
+
+      {/* Модалка массовой приёмки по IMEI + фото Б/У */}
+      <BulkReceivingModal
+        opened={receivingOpened}
+        onClose={() => setReceivingOpened(false)}
+        staff={staff}
+        defaultWarehouseId={defaultWarehouseId}
+        warehouses={warehouses}
+        suppliers={suppliers}
+        existingProducts={products}
+        activeImeis={activeImeis}
+      />
+
+      {/* Модалка перемещения между точками */}
+      <TransferStockModal
+        opened={transferModalState.opened}
+        onClose={() => setTransferModalState({ opened: false, seedRows: [] })}
+        initialRows={transferModalState.seedRows}
+        allInStockRows={allInStockRows}
+        warehouses={warehouses}
+        defaultFromWarehouseId={defaultWarehouseId}
+        onTransferred={() => setRowSelection({})}
+      />
+
+      {/* Правая шторка истории и таймлайна IMEI */}
+      <ImeiHistoryDrawer
+        row={historyRow}
+        staff={staff}
+        onClose={() => setHistoryRow(null)}
+        onSendToPos={(targetRow) => {
+          setHistoryRow(null);
+          onSendToPos(targetRow);
+        }}
+        onOpenTransfer={(targetRow) => {
+          setHistoryRow(null);
+          setTransferModalState({ opened: true, seedRows: [targetRow] });
+        }}
+      />
+    </Stack>
+  );
+}

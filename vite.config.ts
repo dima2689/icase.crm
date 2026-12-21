@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       target: 'es2022',
       sourcemap: false,
+      chunkSizeWarningLimit: 700,
       rollupOptions: {
         output: {
           manualChunks: {

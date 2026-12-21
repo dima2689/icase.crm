@@ -1,0 +1,355 @@
+import { useState } from 'react';
+import {
+  ActionIcon,
+  Badge,
+  Box,
+  Button,
+  CopyButton,
+  Divider,
+  Drawer,
+  Group,
+  Image,
+  Modal,
+  Paper,
+  SimpleGrid,
+  Skeleton,
+  Stack,
+  Text,
+  Timeline,
+  Title,
+  Tooltip,
+} from '@mantine/core';
+import {
+  ArrowLeftRight,
+  BatteryCharging,
+  Check,
+  Copy,
+  PackagePlus,
+  ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
+  Wrench,
+  ZoomIn,
+} from 'lucide-react';
+import { useImeiHistory } from '../../api/stock';
+import {
+  canTransferStock,
+  canViewCost,
+  STOCK_STATUS_LABELS,
+  type ImeiTimelineEvent,
+  type StaffProfile,
+  type StockRow,
+} from '../../api/types';
+import { formatDateTime, formatMoney } from '../../utils/format';
+
+interface ImeiHistoryDrawerProps {
+  row: StockRow | null;
+  staff: StaffProfile;
+  onClose: () => void;
+  onSendToPos: (row: StockRow) => void;
+  onOpenTransfer: (row: StockRow) => void;
+}
+
+function timelineIcon(kind: ImeiTimelineEvent['kind']) {
+  if (kind === 'receive') return <PackagePlus size={14} />;
+  if (kind === 'transfer') return <ArrowLeftRight size={14} />;
+  if (kind === 'repair') return <Wrench size={14} />;
+  return <ShoppingBag size={14} />;
+}
+
+function timelineColor(kind: ImeiTimelineEvent['kind']): string {
+  if (kind === 'receive') return 'teal';
+  if (kind === 'transfer') return 'blue';
+  if (kind === 'repair') return 'orange';
+  return 'grape';
+}
+
+export function ImeiHistoryDrawer({
+  row,
+  staff,
+  onClose,
+  onSendToPos,
+  onOpenTransfer,
+}: ImeiHistoryDrawerProps) {
+  const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
+  const historyQuery = useImeiHistory(row);
+
+  const showCost = canViewCost(staff);
+  const allowTransfer = canTransferStock(staff);
+  const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
+  const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
+
+  return (
+    <>
+      <Drawer
+        opened={Boolean(row)}
+        onClose={onClose}
+        position="right"
+        size="lg"
+        title={
+          <Text fw={700} size="lg">
+            Карточка и история устройства
+          </Text>
+        }
+      >
+        {row && (
+          <Stack gap="md">
+            {/* Шапка устройства */}
+            <Paper p="md" style={{ backgroundColor: '#F8FAFC' }}>
+              <Stack gap="xs">
+                <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+                  <Box style={{ flex: 1, minWidth: 200 }}>
+                    <Title order={4} lh={1.25}>
+                      {row.model}
+                    </Title>
+                    <Text size="xs" c="dimmed" mt={2}>
+                      {row.categoryName} · {row.pointName}
+                    </Text>
+                  </Box>
+
+                  {statusInfo && (
+                    <Badge color={statusInfo.color} variant="light" size="lg">
+                      {statusInfo.label}
+                    </Badge>
+                  )}
+                </Group>
+
+                <Group gap="xs" wrap="wrap">
+                  <Paper px="xs" py={4}>
+                    <Group gap={6} wrap="nowrap">
+                      <Text size="xs" c="dimmed">
+                        {row.imei ? 'IMEI:' : 'Код:'}
+                      </Text>
+                      <Text size="xs" fw={700} className="mono-imei">
+                        {row.codeDisplay}
+                      </Text>
+                      {row.codeDisplay !== '—' && row.codeDisplay !== 'Без IMEI' && (
+                        <CopyButton value={row.codeDisplay} timeout={1500}>
+                          {({ copied, copy }) => (
+                            <Tooltip label={copied ? 'Скопировано' : 'Копировать IMEI'}>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color={copied ? 'teal' : 'blue'}
+                                onClick={copy}
+                              >
+                                {copied ? <Check size={13} /> : <Copy size={13} />}
+                              </ActionIcon>
+                            </Tooltip>
+                          )}
+                        </CopyButton>
+                      )}
+                    </Group>
+                  </Paper>
+
+                  <Badge
+                    color={row.conditionKind === 'used' ? 'orange' : 'blue'}
+                    variant="light"
+                  >
+                    {row.rawCondition || row.conditionLabel}
+                  </Badge>
+
+                  {row.batteryHealth != null && (
+                    <Badge
+                      color={row.batteryHealth >= 85 ? 'teal' : 'yellow'}
+                      variant="light"
+                      leftSection={<BatteryCharging size={12} />}
+                      className="tabular-nums"
+                    >
+                      {row.batteryHealth}% АКБ
+                    </Badge>
+                  )}
+                </Group>
+
+                <SimpleGrid cols={showCost ? 2 : 1} spacing="xs" mt={4}>
+                  {showCost && (
+                    <Paper p="xs">
+                      <Text size="11px" c="dimmed">
+                        Себестоимость (закупка)
+                      </Text>
+                      <Text fw={700} size="md" className="tabular-nums">
+                        {row.cost != null ? formatMoney(row.cost) : '—'}
+                      </Text>
+                    </Paper>
+                  )}
+                  <Paper p="xs">
+                    <Text size="11px" c="dimmed">
+                      Розничная цена продажи
+                    </Text>
+                    <Text fw={700} size="md" c="blue.7" className="tabular-nums">
+                      {formatMoney(row.price)}
+                    </Text>
+                  </Paper>
+                </SimpleGrid>
+
+                {(row.kit || row.diagnostics || row.note) && (
+                  <Text size="xs" c="dimmed">
+                    {[
+                      row.kit && `Комплект: ${row.kit}`,
+                      row.diagnostics && `Диагностика: ${row.diagnostics}`,
+                      row.note && `Заметка: ${row.note}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                )}
+              </Stack>
+            </Paper>
+
+            {/* Информация о гарантии, если устройство продано */}
+            {historyQuery.data?.saleInfo && (
+              <Paper p="sm" style={{ backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }}>
+                <Group gap="xs">
+                  <ShieldCheck size={18} color="#059669" />
+                  <Box>
+                    <Text size="xs" fw={700} c="teal.9">
+                      Чек №{historyQuery.data.saleInfo.saleNum} от{' '}
+                      {formatDateTime(historyQuery.data.saleInfo.soldAt)}
+                    </Text>
+                    <Text size="xs" c="teal.8">
+                      {historyQuery.data.saleInfo.warrantyUntil
+                        ? `Гарантия до ${formatDateTime(historyQuery.data.saleInfo.warrantyUntil)} (${historyQuery.data.saleInfo.warrantyMonths} мес.)`
+                        : 'Продано через POS-кассу'}
+                    </Text>
+                  </Box>
+                </Group>
+              </Paper>
+            )}
+
+            {/* Галерея фото Б/У с увеличением по клику */}
+            {historyQuery.data && historyQuery.data.photoUrls.length > 0 && (
+              <Stack gap="xs">
+                <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                  Фотографии устройства ({historyQuery.data.photoUrls.length})
+                </Text>
+                <SimpleGrid cols={3} spacing="xs">
+                  {historyQuery.data.photoUrls.map((url, idx) => (
+                    <Paper
+                      key={`${url}-${idx}`}
+                      p={4}
+                      pos="relative"
+                      style={{ cursor: 'zoom-in' }}
+                      onClick={() => setZoomedPhotoUrl(url)}
+                    >
+                      <Image
+                        src={url}
+                        alt={`${row.model} фото ${idx + 1}`}
+                        h={88}
+                        radius="sm"
+                        fit="cover"
+                      />
+                      <ActionIcon
+                        size="xs"
+                        variant="light"
+                        color="dark"
+                        pos="absolute"
+                        bottom={8}
+                        right={8}
+                        aria-label="Увеличить фото"
+                      >
+                        <ZoomIn size={12} />
+                      </ActionIcon>
+                    </Paper>
+                  ))}
+                </SimpleGrid>
+              </Stack>
+            )}
+
+            <Divider color="#E2E8F0" />
+
+            {/* Mantine Timeline истории жизненного цикла IMEI */}
+            <Box>
+              <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb="sm">
+                Жизненный цикл IMEI (Приёмка → Перемещения → Ремонты → Продажа)
+              </Text>
+
+              {historyQuery.isLoading ? (
+                <Stack gap="sm">
+                  <Skeleton height={48} radius="md" />
+                  <Skeleton height={48} radius="md" />
+                  <Skeleton height={48} radius="md" />
+                </Stack>
+              ) : (
+                <Timeline
+                  active={(historyQuery.data?.events.length ?? 1) - 1}
+                  bulletSize={28}
+                  lineWidth={2}
+                >
+                  {(historyQuery.data?.events ?? []).map((ev) => (
+                    <Timeline.Item
+                      key={ev.id}
+                      bullet={timelineIcon(ev.kind)}
+                      color={timelineColor(ev.kind)}
+                      title={
+                        <Group gap="xs">
+                          <Text size="sm" fw={600}>
+                            {ev.title}
+                          </Text>
+                          {ev.badge && (
+                            <Badge size="xs" variant="light" color={timelineColor(ev.kind)}>
+                              {ev.badge}
+                            </Badge>
+                          )}
+                        </Group>
+                      }
+                    >
+                      {ev.subtitle && (
+                        <Text size="xs" c="dimmed" mt={2}>
+                          {ev.subtitle}
+                        </Text>
+                      )}
+                      <Text size="11px" c="dimmed" mt={4} className="tabular-nums">
+                        {formatDateTime(ev.timestamp)}
+                      </Text>
+                    </Timeline.Item>
+                  ))}
+                </Timeline>
+              )}
+            </Box>
+
+            <Divider color="#E2E8F0" mt="sm" />
+
+            <Group grow>
+              {allowTransfer && (
+                <Button
+                  variant="default"
+                  leftSection={<ArrowLeftRight size={16} />}
+                  disabled={!isAvailableForAction}
+                  onClick={() => {
+                    onOpenTransfer(row);
+                    onClose();
+                  }}
+                >
+                  Переместить
+                </Button>
+              )}
+              <Button
+                color="blue"
+                leftSection={<ShoppingCart size={16} />}
+                disabled={!isAvailableForAction}
+                onClick={() => {
+                  onSendToPos(row);
+                  onClose();
+                }}
+              >
+                В кассу
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Drawer>
+
+      <Modal
+        opened={Boolean(zoomedPhotoUrl)}
+        onClose={() => setZoomedPhotoUrl(null)}
+        title="Фотография устройства"
+        size="xl"
+        centered
+      >
+        {zoomedPhotoUrl && (
+          <Image src={zoomedPhotoUrl} alt="Увеличенное фото устройства" radius="md" fit="contain" mah="75vh" />
+        )}
+      </Modal>
+    </>
+  );
+}
