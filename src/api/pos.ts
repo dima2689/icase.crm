@@ -511,26 +511,7 @@ export function useShopSettings() {
   });
 }
 
-export function useCurrentShift(pointId: string | null) {
-  return useQuery({
-    queryKey: ['currentShift', pointId],
-    queryFn: () => fetchCurrentShift(pointId!),
-    enabled: Boolean(pointId),
-    refetchInterval: 45_000,
-  });
-}
-
-export function useOpenShift() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ pointId, openCash }: { pointId: string; openCash: number }) =>
-      openStoreShift(pointId, openCash),
-    onSuccess: (_num, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ['currentShift', variables.pointId] });
-      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-    },
-  });
-}
+export { useCurrentShift, useOpenShift } from './shifts';
 
 export function usePosCatalog(pointId: string | null, cashWhId: string | null) {
   return useQuery({
@@ -558,9 +539,12 @@ export function useCreateSale(staff: StaffProfile) {
     onSuccess: (_receipt, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['posCatalog', variables.point.id] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-      void queryClient.invalidateQueries({ queryKey: ['currentShift', variables.point.id] });
+      void queryClient.invalidateQueries({ queryKey: ['shift'] });
+      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['receipts'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
     },
   });

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, Settings, Users, Wrench } from 'lucide-react';
+import { Settings, Users, Wrench } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -19,6 +19,7 @@ import { CrmAppShell } from './components/CrmAppShell';
 import { LoginScreen } from './components/LoginScreen';
 import { PlaceholderScreen } from './components/PlaceholderScreen';
 import { PosScreen } from './components/pos/PosScreen';
+import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { PrintingPage } from './pages/printing/PrintingPage';
 
@@ -256,22 +257,8 @@ export function App() {
           );
         }
 
-        if (activeSection === 'shifts') {
-          return (
-            <PlaceholderScreen
-              title="Смены и кассовые операции"
-              subtitle="Контроль наличности в денежном ящике, внесения, изъятия и Z-сверка при закрытии смены."
-              icon={<ArrowLeftRight size={24} />}
-              features={[
-                'Открытие и закрытие смен с пересчётом фактической наличности',
-                'Внесения размена и инкассация выручки',
-                'История чеков и оформление возвратов по смене',
-                'Сверка безналичных оплат (Карта / СБП)',
-              ]}
-              currentStore={currentStore}
-              onNavigatePrimary={() => setActiveSection('pos')}
-            />
-          );
+        if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
+          return <ShiftsScreen staff={staff} currentStore={currentStore} />;
         }
 
         if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {

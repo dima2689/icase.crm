@@ -857,6 +857,7 @@ export function useReceiveStock(staff: StaffProfile) {
   return useMutation({
     mutationFn: (input: ReceiveStockInput) => receiveStockByImei(input, staff),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
@@ -870,6 +871,7 @@ export function useTransferStock() {
   return useMutation({
     mutationFn: (input: TransferStockInput) => transferStockBetweenWarehouses(input),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
@@ -883,6 +885,7 @@ export function useCreateProduct(staff: StaffProfile) {
   return useMutation({
     mutationFn: (input: CreateProductInput) => createProductInCatalog(input, staff),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
     },

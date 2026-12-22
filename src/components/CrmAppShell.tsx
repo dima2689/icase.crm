@@ -9,9 +9,7 @@ import {
   Button,
   Divider,
   Group,
-  Modal,
   NavLink,
-  NumberInput,
   Select,
   Stack,
   Text,
@@ -19,7 +17,6 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import {
   ArrowLeftRight,
   LogOut,
@@ -33,7 +30,8 @@ import {
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import { useCurrentShift, useOpenShift } from '../api/pos';
+import { useCurrentShift } from '../api/shifts';
+import { OpenShiftModal } from './shifts/ShiftModals';
 import {
   canAccessSection,
   ROLE_LABELS,
@@ -123,7 +121,6 @@ export function CrmAppShell({
 }: CrmAppShellProps) {
   const [mobileNavOpened, { toggle: toggleMobileNav, close: closeMobileNav }] = useDisclosure(false);
   const [openShiftModal, { open: showOpenShiftModal, close: hideOpenShiftModal }] = useDisclosure(false);
-  const [openCashAmount, setOpenCashAmount] = useState<number | string>(0);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -141,35 +138,12 @@ export function CrmAppShell({
   }, []);
 
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
-  const shiftQuery = useCurrentShift(currentStore?.id ?? null);
-  const openShiftMutation = useOpenShift();
+  const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
 
   const visibleSections = NAV_SECTIONS.filter((sec) => canAccessSection(staff, sec.key));
   const canSwitchStore =
     staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || stores.length > 1;
   const canManageShift = canAccessSection(staff, 'shifts');
-
-  const handleOpenShiftSubmit = async () => {
-    if (!currentStore) return;
-    try {
-      const shiftNum = await openShiftMutation.mutateAsync({
-        pointId: currentStore.id,
-        openCash: Number(openCashAmount) || 0,
-      });
-      notifications.show({
-        color: 'teal',
-        title: 'Смена открыта',
-        message: `Кассовая смена ${shiftNum ? `№${shiftNum}` : ''} открыта на точке «${currentStore.name}»`,
-      });
-      hideOpenShiftModal();
-    } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось открыть смену',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
-    }
-  };
 
   const handleLogout = async () => {
     setSigningOut(true);
@@ -413,40 +387,11 @@ export function CrmAppShell({
         </AppShell.Main>
       </AppShell>
 
-      <Modal
+      <OpenShiftModal
         opened={openShiftModal}
         onClose={hideOpenShiftModal}
-        title="Открытие кассовой смены"
-        centered
-        size="sm"
-      >
-        <Stack gap="md">
-          <Text size="sm" c="dimmed">
-            Точка: <b>{currentStore?.name}</b>. Укажите входящий остаток наличных в денежном ящике.
-          </Text>
-          <NumberInput
-            label="Наличные в кассе на начало смены (₽)"
-            thousandSeparator=" "
-            min={0}
-            allowNegative={false}
-            decimalScale={2}
-            value={openCashAmount}
-            onChange={setOpenCashAmount}
-          />
-          <Group justify="flex-end">
-            <Button variant="default" onClick={hideOpenShiftModal}>
-              Отмена
-            </Button>
-            <Button
-              color="teal"
-              loading={openShiftMutation.isPending}
-              onClick={handleOpenShiftSubmit}
-            >
-              Открыть смену
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+        store={currentStore}
+      />
     </>
   );
 }

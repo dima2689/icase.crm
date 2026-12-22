@@ -70,14 +70,117 @@ export interface ShopSettings {
   deviceWarrantyMonths: number;
 }
 
+export interface CashOperationRecord {
+  id: string;
+  shiftId: string | null;
+  pointId: string | null;
+  type: 'sale' | 'refund' | 'cashin' | 'cashout' | 'prepay' | 'repair' | string;
+  method: string;
+  amount: number;
+  ref: string;
+  note: string;
+  staffId: string | null;
+  staffName: string;
+  createdAt: string;
+}
+
+export interface ShiftKpiMetrics {
+  receiptsCount: number;
+  revenueTotal: number;
+  averageCheck: number;
+  cashSales: number;
+  cardSales: number;
+  sbpSales: number;
+  cashInTotal: number;
+  cashOutTotal: number;
+  refundsTotal: number;
+  cashRefundsTotal: number;
+  tradeInTotal: number;
+  expectedCashInDrawer: number;
+}
+
 export interface ShiftRecord {
   id: string;
   num: string;
   pointId: string;
+  pointName?: string;
   status: 'open' | 'closed';
   openedAt: string;
   openedBy: string | null;
+  openedByName?: string;
   openCash: number;
+  closedAt?: string | null;
+  closedBy?: string | null;
+  closedByName?: string;
+  countedCash?: number | null;
+  expectedCash?: number | null;
+  diff?: number | null;
+  closeNote?: string;
+  metrics?: ShiftKpiMetrics;
+  manualOps?: CashOperationRecord[];
+}
+
+export type ReceiptPeriodFilter = 'today' | 'shift' | '7d' | 'all';
+export type ReceiptPaymentFilter = 'all' | 'cash' | 'card' | 'sbp' | 'split';
+export type ReceiptStatusFilter = 'all' | 'paid' | 'refunded';
+
+export interface ReceiptLineItem {
+  id: number;
+  saleId: string;
+  productId: string | null;
+  unitId: string | null;
+  name: string;
+  kind: 'goods' | 'service' | null;
+  serial: string;
+  qty: number;
+  returnedQty: number;
+  remainingQty: number;
+  price: number;
+  lineDiscount: number;
+  netTotal: number;
+  warrantyMonths: number;
+  condition: string;
+  batteryHealth: number | null;
+}
+
+export interface ReceiptReturnSummary {
+  id: string;
+  num: string;
+  amount: number;
+  method: string;
+  reason: string;
+  note: string;
+  isDefect: boolean;
+  createdAt: string;
+}
+
+export interface ReceiptRecord {
+  id: string;
+  num: string;
+  createdAt: string;
+  pointId: string | null;
+  pointName: string;
+  warehouseId: string;
+  shiftId: string | null;
+  status: 'done' | 'partial' | 'returned';
+  subtotal: number;
+  discount: number;
+  total: number;
+  returnedAmountTotal: number;
+  tradeInDevice: string;
+  tradeInImei: string;
+  tradeInAmount: number;
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string;
+  cashierId: string | null;
+  cashierName: string;
+  paymentSummaryMode: 'cash' | 'card' | 'sbp' | 'split';
+  payments: Array<{ method: string; amount: number }>;
+  items: ReceiptLineItem[];
+  itemsSummary: string;
+  allImeisText: string;
+  returns: ReceiptReturnSummary[];
 }
 
 export interface ProductUnit {
@@ -396,4 +499,17 @@ export function canTransferStock(staff: StaffProfile): boolean {
     ['owner', 'manager', 'storekeeper'].includes(staff.role) &&
     (staff.role === 'owner' || !staff.deniedAccess.includes('docPost'))
   );
+}
+
+export function canPerformCashOut(staff: StaffProfile): boolean {
+  if (!['owner', 'manager'].includes(staff.role)) return false;
+  if (staff.role === 'owner') return true;
+  return !staff.deniedAccess.includes('cashout') && !staff.deniedAccess.includes('shift');
+}
+
+export function canRefundReceipt(staff: StaffProfile, hasTradeIn = false): boolean {
+  if (hasTradeIn && !['owner', 'manager'].includes(staff.role)) return false;
+  if (!['owner', 'manager', 'seller'].includes(staff.role)) return false;
+  if (staff.role === 'owner') return true;
+  return !staff.deniedAccess.includes('ret');
 }
