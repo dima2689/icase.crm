@@ -233,6 +233,8 @@ export interface CreateSaleInput {
   customerName: string;
   items: Array<{
     kind: 'product' | 'service';
+    isCustom?: boolean;
+    customKind?: 'service' | 'goods';
     productId: string | null;
     unitId: string | null;
     name: string;

@@ -394,7 +394,7 @@ export async function createPosSale(
   const customerId = await resolveOrCreateCustomer(input.customerPhone, input.customerName);
 
   const pItems = input.items.map((item) => {
-    if (item.kind === 'product' && item.productId) {
+    if (!item.isCustom && item.kind === 'product' && item.productId) {
       return {
         product_id: item.productId,
         unit_id: item.unitId || null,
@@ -405,8 +405,11 @@ export async function createPosSale(
     }
     return {
       product_id: null,
-      name: item.name,
-      kind: 'service',
+      name: item.name.trim(),
+      kind:
+        item.customKind === 'goods' || (!item.customKind && item.kind === 'product')
+          ? 'goods'
+          : 'service',
       serial: null,
       qty: item.qty,
       price: toKopeks(item.price) / 100,

@@ -4,10 +4,34 @@ import { cleanImeiDigits, extractPhone10, toKopeks } from '../utils/format';
 export const PAYMENT_MODES = ['cash', 'card', 'sbp', 'split'] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
+export const CUSTOM_ITEM_KINDS = ['service', 'goods'] as const;
+export type CustomItemKind = (typeof CUSTOM_ITEM_KINDS)[number];
+
+export const CustomItemSchema = z.object({
+  customKind: z.enum(CUSTOM_ITEM_KINDS).default('service'),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Укажите название услуги или товара')
+    .max(160, 'Название слишком длинное (макс. 160 символов)'),
+  price: z.coerce
+    .number({ invalid_type_error: 'Укажите цену' })
+    .gt(0, 'Цена должна быть больше 0 ₽'),
+  qty: z.coerce
+    .number({ invalid_type_error: 'Укажите количество' })
+    .int('Количество должно быть целым числом')
+    .min(1, 'Количество должно быть не меньше 1')
+    .max(999, 'Максимальное количество за раз — 999'),
+});
+
+export type CustomItemFormValues = z.infer<typeof CustomItemSchema>;
+
 export const SaleLineItemSchema = z
   .object({
     lineId: z.string().min(1),
     kind: z.enum(['product', 'service']),
+    isCustom: z.boolean().optional().default(false),
+    customKind: z.enum(CUSTOM_ITEM_KINDS).optional(),
     productId: z.string().nullable(),
     unitId: z.string().nullable(),
     name: z.string().trim().min(1, 'Укажите название позиции'),
@@ -39,7 +63,7 @@ export const SaleLineItemSchema = z
       });
     }
 
-    if (item.qty > item.maxQty) {
+    if (!item.isCustom && item.qty > item.maxQty) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['qty'],
@@ -48,7 +72,7 @@ export const SaleLineItemSchema = z
     }
 
     const rawImei = item.imei.trim();
-    if (rawImei) {
+    if (!item.isCustom && rawImei) {
       const imeiDigits = cleanImeiDigits(rawImei);
       if (imeiDigits.length !== 15 || !/^\d{15}$/.test(rawImei)) {
         ctx.addIssue({

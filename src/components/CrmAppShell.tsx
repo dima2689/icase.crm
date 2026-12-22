@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  ActionIcon,
   AppShell,
   Avatar,
   Badge,
@@ -195,16 +196,16 @@ export function CrmAppShell({
           breakpoint: 'md',
           collapsed: { mobile: !mobileNavOpened },
         }}
-        padding="md"
+        padding={{ base: 'xs', sm: 'md' }}
         styles={{
-          main: { backgroundColor: '#F8FAFC' },
+          main: { backgroundColor: '#F8FAFC', overflowX: 'hidden' },
           header: { backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' },
           navbar: { backgroundColor: '#FFFFFF', borderRight: '1px solid #E2E8F0' },
         }}
       >
-        <AppShell.Header px="md">
-          <Group h="100%" justify="space-between" wrap="nowrap" gap="sm">
-            <Group gap="sm" wrap="nowrap">
+        <AppShell.Header px={{ base: 'xs', sm: 'md' }}>
+          <Group h="100%" justify="space-between" wrap="nowrap" gap={6}>
+            <Group gap={6} wrap="nowrap" style={{ minWidth: 0, flex: '1 1 auto' }}>
               <Burger
                 opened={mobileNavOpened}
                 onClick={toggleMobileNav}
@@ -212,11 +213,11 @@ export function CrmAppShell({
                 size="sm"
                 aria-label="Открыть меню разделов"
               />
-              <Group gap="xs" wrap="nowrap">
+              <Group gap="xs" wrap="nowrap" visibleFrom="sm">
                 <ThemeIcon size={34} radius="md" color="blue" variant="filled">
                   <Store size={18} />
                 </ThemeIcon>
-                <Box visibleFrom="xs">
+                <Box visibleFrom="md">
                   <Text fw={700} size="sm" lh={1.15}>
                     iCase CRM
                   </Text>
@@ -230,9 +231,9 @@ export function CrmAppShell({
 
               <Select
                 aria-label="Текущая торговая точка"
-                placeholder="Выберите точку"
+                placeholder="Точка"
                 size="xs"
-                w={{ base: 165, sm: 230 }}
+                style={{ minWidth: 0, flex: '1 1 auto', maxWidth: 220 }}
                 allowDeselect={false}
                 disabled={!canSwitchStore || stores.length <= 1}
                 value={currentStore?.id ?? null}
@@ -246,11 +247,30 @@ export function CrmAppShell({
               />
             </Group>
 
-            <Group gap="xs" wrap="nowrap">
+            <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
               {shiftQuery.data ? (
-                <Badge color="teal" variant="light" size="lg" radius="md" className="tabular-nums">
-                  Смена открыта{shiftQuery.data.num ? ` · №${shiftQuery.data.num}` : ''}
-                </Badge>
+                <>
+                  <Badge
+                    visibleFrom="sm"
+                    color="teal"
+                    variant="light"
+                    size="lg"
+                    radius="md"
+                    className="tabular-nums"
+                  >
+                    Смена открыта{shiftQuery.data.num ? ` · №${shiftQuery.data.num}` : ''}
+                  </Badge>
+                  <Badge
+                    hiddenFrom="sm"
+                    color="teal"
+                    variant="light"
+                    size="sm"
+                    radius="md"
+                    className="tabular-nums"
+                  >
+                    {shiftQuery.data.num ? `№${shiftQuery.data.num}` : 'Открыта'}
+                  </Badge>
+                </>
               ) : (
                 <Tooltip
                   label={
@@ -259,16 +279,30 @@ export function CrmAppShell({
                       : 'Кассовая смена на точке закрыта'
                   }
                 >
-                  <Badge
-                    color="red"
-                    variant="light"
-                    size="lg"
-                    radius="md"
-                    style={{ cursor: canManageShift ? 'pointer' : 'default' }}
-                    onClick={canManageShift ? showOpenShiftModal : undefined}
-                  >
-                    Смена закрыта
-                  </Badge>
+                  <Box component="span" style={{ display: 'inline-flex' }}>
+                    <Badge
+                      visibleFrom="sm"
+                      color="red"
+                      variant="light"
+                      size="lg"
+                      radius="md"
+                      style={{ cursor: canManageShift ? 'pointer' : 'default' }}
+                      onClick={canManageShift ? showOpenShiftModal : undefined}
+                    >
+                      Смена закрыта
+                    </Badge>
+                    <Badge
+                      hiddenFrom="sm"
+                      color="red"
+                      variant="light"
+                      size="sm"
+                      radius="md"
+                      style={{ cursor: canManageShift ? 'pointer' : 'default' }}
+                      onClick={canManageShift ? showOpenShiftModal : undefined}
+                    >
+                      Закрыта
+                    </Badge>
+                  </Box>
                 </Tooltip>
               )}
 
@@ -300,6 +334,7 @@ export function CrmAppShell({
 
               <Tooltip label="Выйти из учётной записи">
                 <Button
+                  visibleFrom="sm"
                   variant="subtle"
                   color="gray"
                   size="xs"
@@ -310,6 +345,19 @@ export function CrmAppShell({
                 >
                   Выход
                 </Button>
+              </Tooltip>
+              <Tooltip label="Выйти из учётной записи">
+                <ActionIcon
+                  hiddenFrom="sm"
+                  variant="subtle"
+                  color="gray"
+                  size="md"
+                  loading={signingOut}
+                  onClick={handleLogout}
+                  aria-label="Выйти из учётной записи"
+                >
+                  <LogOut size={16} />
+                </ActionIcon>
               </Tooltip>
             </Group>
           </Group>

@@ -7,6 +7,7 @@ import {
   Button,
   Collapse,
   Divider,
+  Drawer,
   Group,
   Kbd,
   NumberInput,
@@ -64,10 +65,12 @@ import { createCatalogFuse, searchCatalogEntries } from '../../utils/search';
 import {
   calculateReceiptTotals,
   SaleFormSchema,
+  type CustomItemFormValues,
   type PaymentMode,
   type SaleFormValues,
 } from '../../validators/sale.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
+import { CustomItemModal } from './CustomItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
 import { SaleSuccessModal } from './SaleSuccessModal';
 
@@ -111,6 +114,8 @@ export function PosScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
+  const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
   const requestIdRef = useRef<string>(generateUuid());
@@ -153,7 +158,7 @@ export function PosScreen({
 
   const draftSignature = JSON.stringify({
     storeId: currentStore?.id,
-    items: watchedItems.map((i) => [i.productId, i.unitId, i.name, i.qty, i.price, i.discount]),
+    items: watchedItems.map((i) => [i.isCustom, i.customKind, i.productId, i.unitId, i.name, i.qty, i.price, i.discount]),
     tradeIn: watchedTradeIn,
     paymentMode: watchedPaymentMode,
     split: [watchedSplitCash, watchedSplitCard, watchedSplitSbp],
@@ -192,6 +197,7 @@ export function PosScreen({
     append({
       lineId: generateUuid(),
       kind: 'product',
+      isCustom: false,
       productId: pendingPosItem.productId,
       unitId: pendingPosItem.unitId,
       name: pendingPosItem.name,
@@ -274,6 +280,7 @@ export function PosScreen({
     append({
       lineId: generateUuid(),
       kind: 'product',
+      isCustom: false,
       productId: item.productId,
       unitId: unit.id,
       name: item.name,
@@ -331,7 +338,7 @@ export function PosScreen({
     const existingIdx = currentItems.findIndex((line) =>
       item.kind === 'product'
         ? line.kind === 'product' && line.productId === item.productId && !line.unitId
-        : line.kind === 'service' && line.name === item.name,
+        : !line.isCustom && line.kind === 'service' && line.name === item.name,
     );
 
     if (existingIdx >= 0) {
@@ -355,6 +362,7 @@ export function PosScreen({
     append({
       lineId: generateUuid(),
       kind: item.kind,
+      isCustom: false,
       productId: item.productId,
       unitId: null,
       name: item.name,
@@ -365,6 +373,30 @@ export function PosScreen({
       qty: 1,
       price: item.price,
       discount: 0,
+    });
+  };
+
+  const handleAddCustomItem = (values: CustomItemFormValues) => {
+    append({
+      lineId: generateUuid(),
+      kind: values.customKind === 'goods' ? 'product' : 'service',
+      isCustom: true,
+      customKind: values.customKind,
+      productId: null,
+      unitId: null,
+      name: values.name.trim(),
+      imei: '',
+      serialNo: '',
+      trackSerial: false,
+      maxQty: 9999,
+      qty: values.qty,
+      price: values.price,
+      discount: 0,
+    });
+    notifications.show({
+      color: values.customKind === 'goods' ? 'indigo' : 'grape',
+      title: values.customKind === 'goods' ? 'Свой товар добавлен' : 'Услуга добавлена',
+      message: `${values.name.trim()} × ${values.qty} — ${formatMoney(values.price * values.qty)}`,
     });
   };
 
@@ -454,8 +486,10 @@ export function PosScreen({
         customerName: values.customerName,
         items: values.items.map((it) => ({
           kind: it.kind,
-          productId: it.productId,
-          unitId: it.unitId,
+          isCustom: Boolean(it.isCustom),
+          customKind: it.customKind,
+          productId: it.isCustom ? null : it.productId,
+          unitId: it.isCustom ? null : it.unitId,
           name: it.name,
           imei: it.imei || it.serialNo,
           qty: it.qty,
@@ -485,6 +519,7 @@ export function PosScreen({
         message: `Сумма продажи: ${formatMoney(receipt.total)}. Остатки склада обновлены.`,
       });
 
+      setMobileCartOpen(false);
       setCompletedReceipt(receipt);
     } catch (err) {
       notifications.show({
@@ -548,8 +583,12 @@ export function PosScreen({
       [
         'Escape',
         () => {
-          if (imeiPickerItem) {
+          if (customItemModalOpen) {
+            setCustomItemModalOpen(false);
+          } else if (imeiPickerItem) {
             setImeiPickerItem(null);
+          } else if (mobileCartOpen) {
+            setMobileCartOpen(false);
           } else if (completedReceipt) {
             handleStartNewReceipt();
           }
@@ -566,6 +605,539 @@ export function PosScreen({
     !currentStore ||
     !currentStore.cashWh ||
     (requireShift && !currentShift);
+
+  const totalItemCount = fields.reduce(
+    (acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0),
+    0,
+  );
+
+  const renderReceiptContent = (inDrawer: boolean) => (
+    <form
+      onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        flex: 1,
+        height: inDrawer ? '100%' : undefined,
+      }}
+    >
+      <Group justify="space-between" align="center" mb="xs" wrap="nowrap" gap="xs">
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+          <ShoppingBag size={18} color="#2563EB" />
+          <Text fw={700} size="md" lineClamp={1}>
+            Текущий чек
+          </Text>
+          <Badge size="sm" variant="light" color="blue" className="tabular-nums">
+            {totalItemCount} поз.
+          </Badge>
+        </Group>
+
+        <Group gap={4} wrap="nowrap">
+          <Tooltip label="Добавить услугу или товар без склада">
+            <ActionIcon
+              variant="light"
+              color="grape"
+              size="sm"
+              aria-label="Добавить произвольную позицию"
+              onClick={() => setCustomItemModalOpen(true)}
+            >
+              <Plus size={14} />
+            </ActionIcon>
+          </Tooltip>
+          {fields.length > 0 && (
+            <Button
+              variant="subtle"
+              color="red"
+              size="compact-xs"
+              disabled={createSaleMutation.isPending}
+              onClick={() => {
+                reset(INITIAL_FORM_VALUES);
+                requestIdRef.current = generateUuid();
+              }}
+            >
+              Очистить
+            </Button>
+          )}
+        </Group>
+      </Group>
+
+      <Divider color="#E2E8F0" mb="xs" />
+
+      <ScrollArea.Autosize
+        mah={inDrawer ? undefined : 'calc(100vh - 300px)'}
+        style={inDrawer ? { flex: 1, minHeight: 0 } : undefined}
+        offsetScrollbars
+        pr={2}
+      >
+        <Stack gap="sm" pb={inDrawer ? 'xs' : 0}>
+          {fields.length === 0 ? (
+            <Box py="lg" ta="center">
+              <Text size="sm" c="dimmed">
+                Чек пуст — выберите товар или услугу
+              </Text>
+              <Text size="xs" c="dimmed" mt={4}>
+                Быстрый фокус в поиск: <Kbd size="xs">F2</Kbd>
+              </Text>
+            </Box>
+          ) : (
+            <Stack gap={8}>
+              {fields.map((field, index) => {
+                const liveItem = watchedItems[index] ?? field;
+                const lineGross = toKopeks(liveItem.price) * (Number(liveItem.qty) || 1);
+                const lineNet = Math.max(0, lineGross - toKopeks(liveItem.discount));
+                const itemErrors = errors.items?.[index];
+
+                return (
+                  <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                    <Stack gap={6}>
+                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+                        <Box style={{ minWidth: 0, flex: 1 }}>
+                          <Group gap={6} wrap="wrap" align="center">
+                            <Text size="xs" fw={600} lineClamp={2} lh={1.25}>
+                              {liveItem.name}
+                            </Text>
+                            {liveItem.isCustom && (
+                              <Badge
+                                size="xs"
+                                radius="sm"
+                                variant="light"
+                                color={liveItem.customKind === 'goods' ? 'indigo' : 'grape'}
+                              >
+                                {liveItem.customKind === 'goods' ? 'Свой товар' : 'Услуга'}
+                              </Badge>
+                            )}
+                          </Group>
+                          {(liveItem.imei || liveItem.serialNo) && (
+                            <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
+                              {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
+                            </Text>
+                          )}
+                        </Box>
+
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          size="sm"
+                          aria-label="Удалить позицию"
+                          onClick={() => remove(index)}
+                        >
+                          <Trash2 size={14} />
+                        </ActionIcon>
+                      </Group>
+
+                      <Group justify="space-between" align="flex-end" wrap="nowrap" gap="xs">
+                        <Group gap={4} wrap="nowrap">
+                          <ActionIcon
+                            variant="default"
+                            size={inDrawer ? 34 : 28}
+                            radius="sm"
+                            disabled={liveItem.trackSerial}
+                            onClick={() => adjustItemQty(index, -1)}
+                            aria-label="Уменьшить количество"
+                          >
+                            <Minus size={13} />
+                          </ActionIcon>
+                          <Text size="xs" fw={700} w={26} ta="center" className="tabular-nums">
+                            {liveItem.qty}
+                          </Text>
+                          <ActionIcon
+                            variant="default"
+                            size={inDrawer ? 34 : 28}
+                            radius="sm"
+                            disabled={liveItem.trackSerial || liveItem.qty >= liveItem.maxQty}
+                            onClick={() => adjustItemQty(index, 1)}
+                            aria-label="Увеличить количество"
+                          >
+                            <Plus size={13} />
+                          </ActionIcon>
+                        </Group>
+
+                        <Controller
+                          control={control}
+                          name={`items.${index}.discount`}
+                          render={({ field: discField }) => (
+                            <NumberInput
+                              size="xs"
+                              w={108}
+                              placeholder="Скидка ₽"
+                              aria-label="Скидка на позицию"
+                              thousandSeparator=" "
+                              allowNegative={false}
+                              min={0}
+                              max={fromKopeks(lineGross)}
+                              decimalScale={2}
+                              hideControls
+                              rightSection={
+                                <Text size="10px" c="dimmed">
+                                  −₽
+                                </Text>
+                              }
+                              value={discField.value ?? 0}
+                              onChange={(val) => discField.onChange(Number(val) || 0)}
+                              error={Boolean(itemErrors?.discount)}
+                            />
+                          )}
+                        />
+
+                        <Box ta="right" miw={72}>
+                          <Text size="xs" fw={700} className="tabular-nums">
+                            {formatMoney(fromKopeks(lineNet))}
+                          </Text>
+                          {liveItem.qty > 1 && (
+                            <Text size="10px" c="dimmed" className="tabular-nums">
+                              по {formatMoney(liveItem.price)}
+                            </Text>
+                          )}
+                        </Box>
+                      </Group>
+
+                      {(itemErrors?.discount?.message ||
+                        itemErrors?.price?.message ||
+                        itemErrors?.imei?.message ||
+                        itemErrors?.qty?.message) && (
+                        <Text size="11px" c="red">
+                          {itemErrors?.discount?.message ||
+                            itemErrors?.price?.message ||
+                            itemErrors?.imei?.message ||
+                            itemErrors?.qty?.message}
+                        </Text>
+                      )}
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </Stack>
+          )}
+
+          <Divider color="#E2E8F0" />
+
+          {/* Клиент */}
+          <Stack gap={6}>
+            <Group justify="space-between" align="center">
+              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                Клиент
+              </Text>
+              {customerLookupQuery.data && (
+                <Badge size="xs" color="teal" variant="light" leftSection={<UserCheck size={11} />}>
+                  Найден в базе
+                </Badge>
+              )}
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+              <Controller
+                control={control}
+                name="customerPhone"
+                render={({ field }) => (
+                  <MaskedTextInput
+                    size="xs"
+                    placeholder="+7 (000) 000-00-00"
+                    maskPattern="+{7} (000) 000-00-00"
+                    normalizeLeadingEight
+                    value={field.value}
+                    onChange={(masked) => field.onChange(masked)}
+                    error={errors.customerPhone?.message}
+                  />
+                )}
+              />
+              <TextInput
+                size="xs"
+                placeholder="Имя покупателя"
+                {...register('customerName')}
+              />
+            </SimpleGrid>
+          </Stack>
+
+          {/* Сворачиваемый блок Trade-In / Зачёт */}
+          <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+            <Group
+              justify="space-between"
+              style={{ cursor: 'pointer' }}
+              onClick={() =>
+                setValue('tradeIn.enabled', !watchedTradeIn.enabled, { shouldValidate: true })
+              }
+            >
+              <Group gap={6}>
+                <ArrowRightLeft size={15} color="#2563EB" />
+                <Text size="xs" fw={600}>
+                  Trade-In / Зачёт устройства
+                </Text>
+                {totals.tradeInKopeks > 0 && (
+                  <Badge size="xs" color="teal" variant="light" className="tabular-nums">
+                    −{formatMoney(fromKopeks(totals.tradeInKopeks))}
+                  </Badge>
+                )}
+              </Group>
+              {watchedTradeIn.enabled ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </Group>
+
+            <Collapse in={watchedTradeIn.enabled}>
+              <Stack gap="xs" mt="xs">
+                <TextInput
+                  size="xs"
+                  label="Модель сдаваемого устройства"
+                  placeholder="Например: iPhone 13 128GB"
+                  {...register('tradeIn.device')}
+                  error={errors.tradeIn?.device?.message}
+                />
+                <SimpleGrid cols={2} spacing="xs">
+                  <Controller
+                    control={control}
+                    name="tradeIn.imei"
+                    render={({ field }) => (
+                      <MaskedTextInput
+                        size="xs"
+                        label="IMEI (15 цифр)"
+                        placeholder="000000000000000"
+                        maskPattern="000000000000000"
+                        className="mono-imei"
+                        value={field.value}
+                        onChange={(masked) => field.onChange(masked)}
+                        error={errors.tradeIn?.imei?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    control={control}
+                    name="tradeIn.amount"
+                    render={({ field }) => (
+                      <NumberInput
+                        size="xs"
+                        label="Сумма оценки (₽)"
+                        placeholder="0"
+                        thousandSeparator=" "
+                        allowNegative={false}
+                        min={0}
+                        decimalScale={2}
+                        hideControls
+                        value={field.value ?? 0}
+                        onChange={(val) => field.onChange(Number(val) || 0)}
+                        error={errors.tradeIn?.amount?.message}
+                      />
+                    )}
+                  />
+                </SimpleGrid>
+              </Stack>
+            </Collapse>
+          </Paper>
+
+          {/* Оплата */}
+          <Stack gap="xs">
+            <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+              Способ оплаты
+            </Text>
+
+            <SegmentedControl
+              fullWidth
+              size="xs"
+              radius="md"
+              color="blue"
+              value={watchedPaymentMode}
+              onChange={handlePaymentModeChange}
+              data={[
+                {
+                  value: 'cash',
+                  label: <CenterLabel icon={<Wallet size={13} />} text="Нал" />,
+                },
+                {
+                  value: 'card',
+                  label: <CenterLabel icon={<CreditCard size={13} />} text="Карта" />,
+                },
+                {
+                  value: 'sbp',
+                  label: <CenterLabel icon={<QrCode size={13} />} text="СБП" />,
+                },
+                { value: 'split', label: 'Сплит' },
+              ]}
+            />
+
+            {watchedPaymentMode === 'cash' && totals.totalKopeks > 0 && (
+              <Group grow align="flex-start" gap="xs">
+                <Controller
+                  control={control}
+                  name="cashReceived"
+                  render={({ field }) => (
+                    <NumberInput
+                      size="xs"
+                      label="Получено наличными (₽)"
+                      placeholder={String(fromKopeks(totals.totalKopeks))}
+                      thousandSeparator=" "
+                      allowNegative={false}
+                      min={0}
+                      decimalScale={2}
+                      hideControls
+                      value={field.value}
+                      onChange={(val) => field.onChange(val)}
+                      error={errors.cashReceived?.message}
+                    />
+                  )}
+                />
+                <Box pt={20}>
+                  <Paper
+                    p={7}
+                    style={{
+                      backgroundColor: totals.changeKopeks > 0 ? '#ECFDF5' : '#F8FAFC',
+                    }}
+                  >
+                    <Text size="10px" c="dimmed" lh={1.1}>
+                      Сдача клиенту
+                    </Text>
+                    <Text
+                      size="sm"
+                      fw={700}
+                      c={totals.changeKopeks > 0 ? 'teal.7' : 'dark'}
+                      className="tabular-nums"
+                    >
+                      {formatMoney(fromKopeks(totals.changeKopeks))}
+                    </Text>
+                  </Paper>
+                </Box>
+              </Group>
+            )}
+
+            {watchedPaymentMode === 'split' && (
+              <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                <Stack gap={6}>
+                  <SimpleGrid cols={3} spacing={6}>
+                    <Controller
+                      control={control}
+                      name="splitCash"
+                      render={({ field }) => (
+                        <NumberInput
+                          size="xs"
+                          label="Наличные"
+                          thousandSeparator=" "
+                          allowNegative={false}
+                          min={0}
+                          decimalScale={2}
+                          hideControls
+                          value={field.value}
+                          onChange={(v) => field.onChange(Number(v) || 0)}
+                        />
+                      )}
+                    />
+                    <Controller
+                      control={control}
+                      name="splitCard"
+                      render={({ field }) => (
+                        <NumberInput
+                          size="xs"
+                          label="Карта"
+                          thousandSeparator=" "
+                          allowNegative={false}
+                          min={0}
+                          decimalScale={2}
+                          hideControls
+                          value={field.value}
+                          onChange={(v) => field.onChange(Number(v) || 0)}
+                        />
+                      )}
+                    />
+                    <Controller
+                      control={control}
+                      name="splitSbp"
+                      render={({ field }) => (
+                        <NumberInput
+                          size="xs"
+                          label="СБП"
+                          thousandSeparator=" "
+                          allowNegative={false}
+                          min={0}
+                          decimalScale={2}
+                          hideControls
+                          value={field.value}
+                          onChange={(v) => field.onChange(Number(v) || 0)}
+                        />
+                      )}
+                    />
+                  </SimpleGrid>
+
+                  <Group justify="space-between">
+                    <Text size="11px" c="dimmed">
+                      Распределено: {formatMoney(fromKopeks(totals.splitSumKopeks))}
+                    </Text>
+                    {totals.isSplitBalanced ? (
+                      <Badge size="xs" color="teal" variant="light">
+                        Сумма совпадает
+                      </Badge>
+                    ) : (
+                      <Text size="11px" fw={600} c="red" className="tabular-nums">
+                        {totals.splitDiffKopeks > 0
+                          ? `Осталось: ${formatMoney(fromKopeks(totals.splitDiffKopeks))}`
+                          : `Переплата: ${formatMoney(fromKopeks(Math.abs(totals.splitDiffKopeks)))}`}
+                      </Text>
+                    )}
+                  </Group>
+                </Stack>
+              </Paper>
+            )}
+          </Stack>
+        </Stack>
+      </ScrollArea.Autosize>
+
+      {/* Фиксированный футер чека */}
+      <Box
+        mt="sm"
+        pt="xs"
+        pb={inDrawer ? 'xs' : 0}
+        style={{ borderTop: '1px solid #E2E8F0', backgroundColor: '#FFFFFF', flexShrink: 0 }}
+      >
+        <Stack gap={4} mb="sm">
+          {(totals.lineDiscountKopeks > 0 || totals.tradeInKopeks > 0) && (
+            <Group justify="space-between">
+              <Text size="xs" c="dimmed">
+                Сумма без вычетов
+              </Text>
+              <Text size="xs" c="dimmed" className="tabular-nums">
+                {formatMoney(fromKopeks(totals.grossKopeks))}
+              </Text>
+            </Group>
+          )}
+          {totals.lineDiscountKopeks > 0 && (
+            <Group justify="space-between">
+              <Text size="xs" c="dimmed">
+                Скидки по позициям
+              </Text>
+              <Text size="xs" c="red" fw={600} className="tabular-nums">
+                −{formatMoney(fromKopeks(totals.lineDiscountKopeks))}
+              </Text>
+            </Group>
+          )}
+          {totals.tradeInKopeks > 0 && (
+            <Group justify="space-between">
+              <Text size="xs" c="dimmed">
+                Зачёт Trade-In
+              </Text>
+              <Text size="xs" c="teal" fw={600} className="tabular-nums">
+                −{formatMoney(fromKopeks(totals.tradeInKopeks))}
+              </Text>
+            </Group>
+          )}
+          <Group justify="space-between" align="baseline">
+            <Text size="sm" fw={700}>
+              Итого к оплате
+            </Text>
+            <Text size="xl" fw={700} c="blue.7" className="tabular-nums">
+              {formatMoney(fromKopeks(totals.totalKopeks))}
+            </Text>
+          </Group>
+        </Stack>
+
+        <Button
+          type="submit"
+          fullWidth
+          size="md"
+          mih={46}
+          color="teal"
+          loading={createSaleMutation.isPending}
+          disabled={isCheckoutDisabled}
+        >
+          {inDrawer ? 'Пробить чек' : 'Пробить чек (F4)'}
+        </Button>
+      </Box>
+    </form>
+  );
 
   return (
     <>
@@ -602,18 +1174,18 @@ export function PosScreen({
       )}
 
       <div className="pos-grid">
-        {/* ── ЛЕВАЯ КОЛОНКА (65%): Подбор товара ── */}
-        <Stack gap="sm">
-          <Paper p="md">
-            <Stack gap="sm">
+        {/* ── ЛЕВАЯ КОЛОНКА (65% на десктопе, 100% на мобильных): Подбор товара ── */}
+        <Stack gap="sm" pb={{ base: 88, md: 0 }}>
+          <Paper p={{ base: 'xs', sm: 'md' }}>
+            <Stack gap="xs">
               <Group gap="xs" wrap="nowrap">
                 <TextInput
                   ref={searchInputRef}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   size="md"
-                  placeholder="Поиск по модели, штрихкоду или 15-значному IMEI (авто-раскладка EN ↔ RU)…"
+                  placeholder="Модель, штрихкод или IMEI…"
                   leftSection={<Search size={18} color="#2563EB" />}
-                  rightSectionWidth={searchQuery ? 84 : 52}
+                  rightSectionWidth={searchQuery ? 78 : 44}
                   rightSection={
                     <Group gap={4} wrap="nowrap">
                       {searchQuery && (
@@ -630,12 +1202,32 @@ export function PosScreen({
                           <X size={14} />
                         </ActionIcon>
                       )}
-                      <Kbd size="xs">F2</Kbd>
+                      <Box visibleFrom="md">
+                        <Kbd size="xs">F2</Kbd>
+                      </Box>
                     </Group>
                   }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.currentTarget.value)}
                 />
+
+                <Button
+                  variant="light"
+                  color="grape"
+                  size="md"
+                  h={42}
+                  px={{ base: 10, sm: 14 }}
+                  style={{ flexShrink: 0 }}
+                  leftSection={<Plus size={16} />}
+                  onClick={() => setCustomItemModalOpen(true)}
+                >
+                  <Box component="span" visibleFrom="sm">
+                    Произвольная позиция
+                  </Box>
+                  <Box component="span" hiddenFrom="sm">
+                    Услуга
+                  </Box>
+                </Button>
 
                 <Tooltip label="Обновить остатки точки">
                   <ActionIcon
@@ -651,24 +1243,26 @@ export function PosScreen({
                 </Tooltip>
               </Group>
 
-              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                <SegmentedControl
-                  size="xs"
-                  radius="md"
-                  color="blue"
-                  value={quickFilter}
-                  onChange={(val) => setQuickFilter(val as QuickFilterValue)}
-                  data={[
-                    { label: 'Все', value: 'all' },
-                    { label: 'Новые', value: 'new' },
-                    { label: 'Б/У', value: 'used' },
-                    { label: 'Аксессуары', value: 'accessories' },
-                    { label: 'Услуги', value: 'services' },
-                  ]}
-                />
+              <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                <Box className="pos-filter-scroll" style={{ flex: 1, minWidth: 0 }}>
+                  <SegmentedControl
+                    size="xs"
+                    radius="md"
+                    color="blue"
+                    value={quickFilter}
+                    onChange={(val) => setQuickFilter(val as QuickFilterValue)}
+                    data={[
+                      { label: 'Все', value: 'all' },
+                      { label: 'Новые', value: 'new' },
+                      { label: 'Б/У', value: 'used' },
+                      { label: 'Аксессуары', value: 'accessories' },
+                      { label: 'Услуги', value: 'services' },
+                    ]}
+                  />
+                </Box>
 
-                <Text size="xs" c="dimmed" className="tabular-nums">
-                  Доступно позиций: <b>{visibleCatalog.length}</b>
+                <Text size="xs" c="dimmed" className="tabular-nums" visibleFrom="sm" style={{ flexShrink: 0 }}>
+                  Позиций: <b>{visibleCatalog.length}</b>
                 </Text>
               </Group>
             </Stack>
@@ -699,28 +1293,39 @@ export function PosScreen({
             <Paper p="xl">
               <Stack align="center" gap="xs" py="md">
                 <PackageOpen size={36} color="#94A3B8" />
-                <Text fw={600} size="sm">
+                <Text fw={600} size="sm" ta="center">
                   {searchQuery
                     ? `По запросу «${searchQuery}» ничего не найдено`
                     : 'В выбранной категории нет товаров в наличии на текущей точке'}
                 </Text>
-                {(searchQuery || quickFilter !== 'all') && (
+                <Group gap="xs" wrap="wrap" justify="center">
+                  {(searchQuery || quickFilter !== 'all') && (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setQuickFilter('all');
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      Сбросить фильтры
+                    </Button>
+                  )}
                   <Button
                     size="xs"
                     variant="light"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setQuickFilter('all');
-                      searchInputRef.current?.focus();
-                    }}
+                    color="grape"
+                    leftSection={<Plus size={14} />}
+                    onClick={() => setCustomItemModalOpen(true)}
                   >
-                    Сбросить фильтры
+                    Добавить произвольную позицию
                   </Button>
-                )}
+                </Group>
               </Stack>
             </Paper>
           ) : (
-            <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="sm">
+            <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
               {visibleCatalog.map((item) => {
                 const freeUnitsCount =
                   item.units.length > 0
@@ -735,10 +1340,10 @@ export function PosScreen({
                     data-disabled={freeUnitsCount <= 0 ? 'true' : 'false'}
                     onClick={() => handleCatalogItemClick(item)}
                   >
-                    <Stack gap={8} justify="space-between" h="100%">
+                    <Stack gap={6} justify="space-between" h="100%">
                       <Box>
-                        <Group justify="space-between" align="flex-start" gap={6} mb={4}>
-                          <Group gap={5} wrap="wrap">
+                        <Group justify="space-between" align="flex-start" gap={6} mb={3} wrap="nowrap">
+                          <Group gap={5} wrap="wrap" style={{ minWidth: 0 }}>
                             <Badge
                               size="xs"
                               radius="sm"
@@ -768,7 +1373,7 @@ export function PosScreen({
                           </Group>
 
                           {item.kind === 'product' && (
-                            <Text size="11px" c="dimmed" fw={600} className="tabular-nums">
+                            <Text size="11px" c="dimmed" fw={600} className="tabular-nums" style={{ flexShrink: 0 }}>
                               {freeUnitsCount} шт.
                             </Text>
                           )}
@@ -779,22 +1384,22 @@ export function PosScreen({
                         </Text>
 
                         {item.units.length === 1 && item.units[0].imei && (
-                          <Text size="11px" c="dimmed" className="mono-imei" mt={3}>
+                          <Text size="11px" c="dimmed" className="mono-imei" mt={2} visibleFrom="sm">
                             IMEI: {item.units[0].imei}
                           </Text>
                         )}
                         {item.units.length > 1 && (
-                          <Text size="11px" c="blue" fw={500} mt={3}>
+                          <Text size="11px" c="blue" fw={500} mt={2}>
                             Выбрать из {item.units.length} IMEI →
                           </Text>
                         )}
                       </Box>
 
-                      <Group justify="space-between" align="center" pt={4}>
-                        <Text size="11px" c="dimmed" lineClamp={1} maw="52%">
+                      <Group justify="space-between" align="center" pt={2} wrap="nowrap">
+                        <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
                           {item.categoryName}
                         </Text>
-                        <Text fw={700} size="md" c="blue.7" className="tabular-nums">
+                        <Text fw={700} size="md" c="blue.7" className="tabular-nums" style={{ flexShrink: 0 }}>
                           {formatMoney(item.price)}
                         </Text>
                       </Group>
@@ -806,504 +1411,71 @@ export function PosScreen({
           )}
         </Stack>
 
-        {/* ── ПРАВАЯ КОЛОНКА (35%): Закреплённый чек на React Hook Form + Zod ── */}
-        <Paper p="md" className="pos-receipt-sticky">
-          <form
-            onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
-            style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
-          >
-            <Group justify="space-between" align="center" mb="xs">
-              <Group gap="xs">
-                <ShoppingBag size={18} color="#2563EB" />
-                <Text fw={700} size="md">
-                  Текущий чек
-                </Text>
-                <Badge size="sm" variant="light" color="blue" className="tabular-nums">
-                  {fields.reduce((acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0), 0)} поз.
-                </Badge>
-              </Group>
-
-              {fields.length > 0 && (
-                <Button
-                  variant="subtle"
-                  color="red"
-                  size="compact-xs"
-                  disabled={createSaleMutation.isPending}
-                  onClick={() => {
-                    reset(INITIAL_FORM_VALUES);
-                    requestIdRef.current = generateUuid();
-                  }}
-                >
-                  Очистить
-                </Button>
-              )}
-            </Group>
-
-            <Divider color="#E2E8F0" mb="xs" />
-
-            <ScrollArea.Autosize mah="calc(100vh - 300px)" offsetScrollbars pr={2}>
-              <Stack gap="sm">
-                {fields.length === 0 ? (
-                  <Box py="lg" ta="center">
-                    <Text size="sm" c="dimmed">
-                      Чек пуст — выберите товар или услугу слева
-                    </Text>
-                    <Text size="xs" c="dimmed" mt={4}>
-                      Быстрый фокус в поиск: <Kbd size="xs">F2</Kbd>
-                    </Text>
-                  </Box>
-                ) : (
-                  <Stack gap={8}>
-                    {fields.map((field, index) => {
-                      const liveItem = watchedItems[index] ?? field;
-                      const lineGross = toKopeks(liveItem.price) * (Number(liveItem.qty) || 1);
-                      const lineNet = Math.max(0, lineGross - toKopeks(liveItem.discount));
-                      const itemErrors = errors.items?.[index];
-
-                      return (
-                        <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                          <Stack gap={6}>
-                            <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
-                              <Box style={{ minWidth: 0, flex: 1 }}>
-                                <Text size="xs" fw={600} lineClamp={2} lh={1.25}>
-                                  {liveItem.name}
-                                </Text>
-                                {(liveItem.imei || liveItem.serialNo) && (
-                                  <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
-                                    {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
-                                  </Text>
-                                )}
-                              </Box>
-
-                              <ActionIcon
-                                variant="subtle"
-                                color="red"
-                                size="sm"
-                                aria-label="Удалить позицию"
-                                onClick={() => remove(index)}
-                              >
-                                <Trash2 size={14} />
-                              </ActionIcon>
-                            </Group>
-
-                            <Group justify="space-between" align="flex-end" wrap="nowrap" gap="xs">
-                              <Group gap={4} wrap="nowrap">
-                                <ActionIcon
-                                  variant="default"
-                                  size={28}
-                                  radius="sm"
-                                  disabled={liveItem.trackSerial}
-                                  onClick={() => adjustItemQty(index, -1)}
-                                  aria-label="Уменьшить количество"
-                                >
-                                  <Minus size={13} />
-                                </ActionIcon>
-                                <Text
-                                  size="xs"
-                                  fw={700}
-                                  w={26}
-                                  ta="center"
-                                  className="tabular-nums"
-                                >
-                                  {liveItem.qty}
-                                </Text>
-                                <ActionIcon
-                                  variant="default"
-                                  size={28}
-                                  radius="sm"
-                                  disabled={liveItem.trackSerial || liveItem.qty >= liveItem.maxQty}
-                                  onClick={() => adjustItemQty(index, 1)}
-                                  aria-label="Увеличить количество"
-                                >
-                                  <Plus size={13} />
-                                </ActionIcon>
-                              </Group>
-
-                              <Controller
-                                control={control}
-                                name={`items.${index}.discount`}
-                                render={({ field: discField }) => (
-                                  <NumberInput
-                                    size="xs"
-                                    w={118}
-                                    placeholder="Скидка ₽"
-                                    aria-label="Скидка на позицию"
-                                    thousandSeparator=" "
-                                    allowNegative={false}
-                                    min={0}
-                                    max={fromKopeks(lineGross)}
-                                    decimalScale={2}
-                                    hideControls
-                                    rightSection={
-                                      <Text size="10px" c="dimmed">
-                                        −₽
-                                      </Text>
-                                    }
-                                    value={discField.value ?? 0}
-                                    onChange={(val) => discField.onChange(Number(val) || 0)}
-                                    error={Boolean(itemErrors?.discount)}
-                                  />
-                                )}
-                              />
-
-                              <Box ta="right" miw={78}>
-                                <Text size="xs" fw={700} className="tabular-nums">
-                                  {formatMoney(fromKopeks(lineNet))}
-                                </Text>
-                                {liveItem.qty > 1 && (
-                                  <Text size="10px" c="dimmed" className="tabular-nums">
-                                    по {formatMoney(liveItem.price)}
-                                  </Text>
-                                )}
-                              </Box>
-                            </Group>
-
-                            {(itemErrors?.discount?.message ||
-                              itemErrors?.price?.message ||
-                              itemErrors?.imei?.message ||
-                              itemErrors?.qty?.message) && (
-                              <Text size="11px" c="red">
-                                {itemErrors?.discount?.message ||
-                                  itemErrors?.price?.message ||
-                                  itemErrors?.imei?.message ||
-                                  itemErrors?.qty?.message}
-                              </Text>
-                            )}
-                          </Stack>
-                        </Paper>
-                      );
-                    })}
-                  </Stack>
-                )}
-
-                <Divider color="#E2E8F0" />
-
-                {/* Клиент */}
-                <Stack gap={6}>
-                  <Group justify="space-between" align="center">
-                    <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                      Клиент
-                    </Text>
-                    {customerLookupQuery.data && (
-                      <Badge
-                        size="xs"
-                        color="teal"
-                        variant="light"
-                        leftSection={<UserCheck size={11} />}
-                      >
-                        Найден в базе
-                      </Badge>
-                    )}
-                  </Group>
-
-                  <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
-                    <Controller
-                      control={control}
-                      name="customerPhone"
-                      render={({ field }) => (
-                        <MaskedTextInput
-                          size="xs"
-                          placeholder="+7 (000) 000-00-00"
-                          maskPattern="+{7} (000) 000-00-00"
-                          normalizeLeadingEight
-                          value={field.value}
-                          onChange={(masked) => field.onChange(masked)}
-                          error={errors.customerPhone?.message}
-                        />
-                      )}
-                    />
-                    <TextInput
-                      size="xs"
-                      placeholder="Имя покупателя"
-                      {...register('customerName')}
-                    />
-                  </SimpleGrid>
-                </Stack>
-
-                {/* Сворачиваемый блок Trade-In / Зачёт */}
-                <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                  <Group
-                    justify="space-between"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() =>
-                      setValue('tradeIn.enabled', !watchedTradeIn.enabled, { shouldValidate: true })
-                    }
-                  >
-                    <Group gap={6}>
-                      <ArrowRightLeft size={15} color="#2563EB" />
-                      <Text size="xs" fw={600}>
-                        Trade-In / Зачёт устройства
-                      </Text>
-                      {totals.tradeInKopeks > 0 && (
-                        <Badge size="xs" color="teal" variant="light" className="tabular-nums">
-                          −{formatMoney(fromKopeks(totals.tradeInKopeks))}
-                        </Badge>
-                      )}
-                    </Group>
-                    {watchedTradeIn.enabled ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                  </Group>
-
-                  <Collapse in={watchedTradeIn.enabled}>
-                    <Stack gap="xs" mt="xs">
-                      <TextInput
-                        size="xs"
-                        label="Модель сдаваемого устройства"
-                        placeholder="Например: iPhone 13 128GB"
-                        {...register('tradeIn.device')}
-                        error={errors.tradeIn?.device?.message}
-                      />
-                      <SimpleGrid cols={2} spacing="xs">
-                        <Controller
-                          control={control}
-                          name="tradeIn.imei"
-                          render={({ field }) => (
-                            <MaskedTextInput
-                              size="xs"
-                              label="IMEI (15 цифр)"
-                              placeholder="000000000000000"
-                              maskPattern="000000000000000"
-                              className="mono-imei"
-                              value={field.value}
-                              onChange={(masked) => field.onChange(masked)}
-                              error={errors.tradeIn?.imei?.message}
-                            />
-                          )}
-                        />
-                        <Controller
-                          control={control}
-                          name="tradeIn.amount"
-                          render={({ field }) => (
-                            <NumberInput
-                              size="xs"
-                              label="Сумма оценки (₽)"
-                              placeholder="0"
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
-                              hideControls
-                              value={field.value ?? 0}
-                              onChange={(val) => field.onChange(Number(val) || 0)}
-                              error={errors.tradeIn?.amount?.message}
-                            />
-                          )}
-                        />
-                      </SimpleGrid>
-                    </Stack>
-                  </Collapse>
-                </Paper>
-
-                {/* Оплата */}
-                <Stack gap="xs">
-                  <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                    Способ оплаты
-                  </Text>
-
-                  <SegmentedControl
-                    fullWidth
-                    size="xs"
-                    radius="md"
-                    color="blue"
-                    value={watchedPaymentMode}
-                    onChange={handlePaymentModeChange}
-                    data={[
-                      {
-                        value: 'cash',
-                        label: <CenterLabel icon={<Wallet size={13} />} text="Наличные" />,
-                      },
-                      {
-                        value: 'card',
-                        label: <CenterLabel icon={<CreditCard size={13} />} text="Карта" />,
-                      },
-                      {
-                        value: 'sbp',
-                        label: <CenterLabel icon={<QrCode size={13} />} text="СБП" />,
-                      },
-                      { value: 'split', label: 'Сплит' },
-                    ]}
-                  />
-
-                  {watchedPaymentMode === 'cash' && totals.totalKopeks > 0 && (
-                    <Group grow align="flex-start" gap="xs">
-                      <Controller
-                        control={control}
-                        name="cashReceived"
-                        render={({ field }) => (
-                          <NumberInput
-                            size="xs"
-                            label="Получено наличными (₽)"
-                            placeholder={String(fromKopeks(totals.totalKopeks))}
-                            thousandSeparator=" "
-                            allowNegative={false}
-                            min={0}
-                            decimalScale={2}
-                            hideControls
-                            value={field.value}
-                            onChange={(val) => field.onChange(val)}
-                            error={errors.cashReceived?.message}
-                          />
-                        )}
-                      />
-                      <Box pt={20}>
-                        <Paper
-                          p={7}
-                          style={{
-                            backgroundColor: totals.changeKopeks > 0 ? '#ECFDF5' : '#F8FAFC',
-                          }}
-                        >
-                          <Text size="10px" c="dimmed" lh={1.1}>
-                            Сдача клиенту
-                          </Text>
-                          <Text
-                            size="sm"
-                            fw={700}
-                            c={totals.changeKopeks > 0 ? 'teal.7' : 'dark'}
-                            className="tabular-nums"
-                          >
-                            {formatMoney(fromKopeks(totals.changeKopeks))}
-                          </Text>
-                        </Paper>
-                      </Box>
-                    </Group>
-                  )}
-
-                  {watchedPaymentMode === 'split' && (
-                    <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                      <Stack gap={6}>
-                        <SimpleGrid cols={3} spacing={6}>
-                          <Controller
-                            control={control}
-                            name="splitCash"
-                            render={({ field }) => (
-                              <NumberInput
-                                size="xs"
-                                label="Наличные"
-                                thousandSeparator=" "
-                                allowNegative={false}
-                                min={0}
-                                decimalScale={2}
-                                hideControls
-                                value={field.value}
-                                onChange={(v) => field.onChange(Number(v) || 0)}
-                              />
-                            )}
-                          />
-                          <Controller
-                            control={control}
-                            name="splitCard"
-                            render={({ field }) => (
-                              <NumberInput
-                                size="xs"
-                                label="Карта"
-                                thousandSeparator=" "
-                                allowNegative={false}
-                                min={0}
-                                decimalScale={2}
-                                hideControls
-                                value={field.value}
-                                onChange={(v) => field.onChange(Number(v) || 0)}
-                              />
-                            )}
-                          />
-                          <Controller
-                            control={control}
-                            name="splitSbp"
-                            render={({ field }) => (
-                              <NumberInput
-                                size="xs"
-                                label="СБП"
-                                thousandSeparator=" "
-                                allowNegative={false}
-                                min={0}
-                                decimalScale={2}
-                                hideControls
-                                value={field.value}
-                                onChange={(v) => field.onChange(Number(v) || 0)}
-                              />
-                            )}
-                          />
-                        </SimpleGrid>
-
-                        <Group justify="space-between">
-                          <Text size="11px" c="dimmed">
-                            Распределено: {formatMoney(fromKopeks(totals.splitSumKopeks))}
-                          </Text>
-                          {totals.isSplitBalanced ? (
-                            <Badge size="xs" color="teal" variant="light">
-                              Сумма совпадает
-                            </Badge>
-                          ) : (
-                            <Text size="11px" fw={600} c="red" className="tabular-nums">
-                              {totals.splitDiffKopeks > 0
-                                ? `Осталось: ${formatMoney(fromKopeks(totals.splitDiffKopeks))}`
-                                : `Переплата: ${formatMoney(fromKopeks(Math.abs(totals.splitDiffKopeks)))}`}
-                            </Text>
-                          )}
-                        </Group>
-                      </Stack>
-                    </Paper>
-                  )}
-                </Stack>
-              </Stack>
-            </ScrollArea.Autosize>
-
-            {/* Фиксированный футер чека */}
-            <Box mt="sm" pt="xs" style={{ borderTop: '1px solid #E2E8F0' }}>
-              <Stack gap={4} mb="sm">
-                {(totals.lineDiscountKopeks > 0 || totals.tradeInKopeks > 0) && (
-                  <Group justify="space-between">
-                    <Text size="xs" c="dimmed">
-                      Сумма без вычетов
-                    </Text>
-                    <Text size="xs" c="dimmed" className="tabular-nums">
-                      {formatMoney(fromKopeks(totals.grossKopeks))}
-                    </Text>
-                  </Group>
-                )}
-                {totals.lineDiscountKopeks > 0 && (
-                  <Group justify="space-between">
-                    <Text size="xs" c="dimmed">
-                      Скидки по позициям
-                    </Text>
-                    <Text size="xs" c="red" fw={600} className="tabular-nums">
-                      −{formatMoney(fromKopeks(totals.lineDiscountKopeks))}
-                    </Text>
-                  </Group>
-                )}
-                {totals.tradeInKopeks > 0 && (
-                  <Group justify="space-between">
-                    <Text size="xs" c="dimmed">
-                      Зачёт Trade-In
-                    </Text>
-                    <Text size="xs" c="teal" fw={600} className="tabular-nums">
-                      −{formatMoney(fromKopeks(totals.tradeInKopeks))}
-                    </Text>
-                  </Group>
-                )}
-                <Group justify="space-between" align="baseline">
-                  <Text size="sm" fw={700}>
-                    Итого к оплате
-                  </Text>
-                  <Text size="xl" fw={700} c="blue.7" className="tabular-nums">
-                    {formatMoney(fromKopeks(totals.totalKopeks))}
-                  </Text>
-                </Group>
-              </Stack>
-
-              <Button
-                type="submit"
-                fullWidth
-                size="md"
-                color="teal"
-                loading={createSaleMutation.isPending}
-                disabled={isCheckoutDisabled}
-              >
-                Пробить чек (F4)
-              </Button>
-            </Box>
-          </form>
-        </Paper>
+        {/* ── ПРАВАЯ КОЛОНКА (35% на десктопе >= md): Закреплённый чек ── */}
+        <Box visibleFrom="md">
+          <Paper p="md" className="pos-receipt-sticky">
+            {renderReceiptContent(false)}
+          </Paper>
+        </Box>
       </div>
+
+      {/* ── МОБИЛЬНАЯ ПЛАВАЮЩАЯ ПАНЕЛЬ (< md) ── */}
+      <Box hiddenFrom="md" className="pos-mobile-bar">
+        <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+          <Box style={{ minWidth: 0 }}>
+            <Text size="11px" c="dimmed" lh={1.15}>
+              В чеке: {totalItemCount} поз.
+            </Text>
+            <Text size="md" fw={700} c="blue.7" className="tabular-nums" lh={1.2}>
+              {formatMoney(fromKopeks(totals.totalKopeks))}
+            </Text>
+          </Box>
+          <Button
+            color="teal"
+            size="md"
+            mih={44}
+            px="md"
+            leftSection={<ShoppingBag size={16} />}
+            className="tabular-nums"
+            onClick={() => setMobileCartOpen(true)}
+          >
+            Открыть чек ({totalItemCount}) • {formatMoney(fromKopeks(totals.totalKopeks))}
+          </Button>
+        </Group>
+      </Box>
+
+      {/* ── МОБИЛЬНАЯ ШТОРКА ЧЕКА (< md, тот же самый контент и состояние) ── */}
+      <Drawer
+        opened={mobileCartOpen}
+        onClose={() => setMobileCartOpen(false)}
+        position="bottom"
+        size="90%"
+        hiddenFrom="md"
+        withCloseButton
+        title="Оформление чека"
+        styles={{
+          body: {
+            display: 'flex',
+            flexDirection: 'column',
+            height: 'calc(100% - 56px)',
+            padding: '0 16px 12px',
+            overflow: 'hidden',
+          },
+          header: {
+            padding: '12px 16px',
+            borderBottom: '1px solid #E2E8F0',
+            marginBottom: 8,
+          },
+        }}
+      >
+        {renderReceiptContent(true)}
+      </Drawer>
+
+      <CustomItemModal
+        opened={customItemModalOpen}
+        onClose={() => setCustomItemModalOpen(false)}
+        onAdd={handleAddCustomItem}
+      />
 
       <ImeiPickerModal
         item={imeiPickerItem}

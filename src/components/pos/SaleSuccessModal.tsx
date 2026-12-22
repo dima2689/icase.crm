@@ -12,6 +12,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useState } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
 import { CheckCircle2, FileText, Plus, Printer } from 'lucide-react';
 import type { CreatedSaleReceipt } from '../../api/types';
 import { receiptToWarrantyPrintData } from '../../features/printing/presets';
@@ -36,6 +37,7 @@ export function SaleSuccessModal({
   receiptFooter = 'Спасибо за покупку!',
   onNewSale,
 }: SaleSuccessModalProps) {
+  const isMobile = useMediaQuery('(max-width: 48em)');
   const [printingWarranty, setPrintingWarranty] = useState(false);
   const formattedDate = receipt ? formatDateTime(receipt.createdAt) : '';
 
@@ -66,6 +68,7 @@ export function SaleSuccessModal({
         }
         centered
         size="md"
+        fullScreen={Boolean(isMobile)}
       >
         {receipt && (
           <Stack gap="md">
@@ -95,9 +98,21 @@ export function SaleSuccessModal({
                   return (
                     <Group key={`${item.name}-${idx}`} justify="space-between" align="flex-start" wrap="nowrap">
                       <Box style={{ minWidth: 0, flex: 1 }}>
-                        <Text size="xs" fw={600} lineClamp={1}>
-                          {item.name} {item.qty > 1 ? `× ${item.qty}` : ''}
-                        </Text>
+                        <Group gap={6} wrap="nowrap">
+                          <Text size="xs" fw={600} lineClamp={1}>
+                            {item.name} {item.qty > 1 ? `× ${item.qty}` : ''}
+                          </Text>
+                          {item.isCustom && (
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              color={item.customKind === 'goods' ? 'indigo' : 'grape'}
+                              style={{ flexShrink: 0 }}
+                            >
+                              {item.customKind === 'goods' ? 'Свой товар' : 'Услуга'}
+                            </Badge>
+                          )}
+                        </Group>
                         {item.imei && (
                           <Text size="11px" c="dimmed" className="mono-imei">
                             IMEI: {item.imei}

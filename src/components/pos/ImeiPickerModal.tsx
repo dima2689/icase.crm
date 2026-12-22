@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { BatteryCharging, Check, Search, Smartphone } from 'lucide-react';
 import type { CatalogItem, ProductUnit } from '../../api/types';
 import { formatMoney } from '../../utils/format';
@@ -28,6 +29,7 @@ export function ImeiPickerModal({
   onSelectUnit,
   onClose,
 }: ImeiPickerModalProps) {
+  const isMobile = useMediaQuery('(max-width: 48em)');
   const [filterQuery, setFilterQuery] = useState('');
 
   const filteredUnits = useMemo(() => {
@@ -61,6 +63,7 @@ export function ImeiPickerModal({
         </Group>
       }
       size="lg"
+      fullScreen={Boolean(isMobile)}
       centered
     >
       {item && (
