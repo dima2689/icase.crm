@@ -1,3 +1,4 @@
+import { checkPermissionForStaff, checkSectionAccessForStaff, evaluatePermissions } from '../auth/permissions';
 export type StaffRole = 'owner' | 'manager' | 'seller' | 'master' | 'storekeeper';
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
@@ -452,66 +453,29 @@ export interface PendingPosCartItem {
   maxQty: number;
 }
 
-const SECTION_ROLES: Record<AppSectionKey, StaffRole[]> = {
-  pos: ['owner', 'manager', 'seller'],
-  stock: ['owner', 'manager', 'storekeeper', 'seller'],
-  repairs: ['owner', 'manager', 'seller', 'master'],
-  shifts: ['owner', 'manager', 'seller'],
-  clients: ['owner', 'manager', 'seller', 'master'],
-  printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
-  settings: ['owner', 'manager'],
-};
-
-const SECTION_PERM_KEYS: Record<AppSectionKey, string[]> = {
-  pos: ['sale', 'view:pos'],
-  stock: ['stock', 'view:stock'],
-  repairs: ['repair', 'view:repairs'],
-  shifts: ['shift', 'view:shifts'],
-  clients: ['clients', 'view:clients'],
-  printing: ['print', 'view:printing'],
-  settings: ['settings', 'view:settings'],
-};
-
 export function canAccessSection(staff: StaffProfile, section: AppSectionKey): boolean {
-  if (!SECTION_ROLES[section].includes(staff.role)) return false;
-  if (staff.role === 'owner') return true;
-  const denied = new Set(staff.deniedAccess);
-  return !SECTION_PERM_KEYS[section].some((perm) => denied.has(perm));
+  return checkSectionAccessForStaff(staff, section);
 }
 
 /** Себестоимость строго закрыта для продавца (seller) и мастера (master) */
 export function canViewCost(staff: StaffProfile): boolean {
-  if (staff.role === 'seller' || staff.role === 'master') return false;
-  if (!['owner', 'manager', 'storekeeper'].includes(staff.role)) return false;
-  if (staff.role === 'owner') return true;
-  return !staff.deniedAccess.includes('cost');
+  return checkPermissionForStaff(staff, 'canViewCostPrice');
 }
 
 export function canReceiveStock(staff: StaffProfile): boolean {
-  if (['owner', 'manager', 'storekeeper'].includes(staff.role)) {
-    return staff.role === 'owner' || !staff.deniedAccess.includes('stock');
-  }
-  return staff.role === 'seller' && !staff.deniedAccess.includes('receive');
+  return checkPermissionForStaff(staff, 'canManageStock');
 }
 
 export function canTransferStock(staff: StaffProfile): boolean {
-  return (
-    ['owner', 'manager', 'storekeeper'].includes(staff.role) &&
-    (staff.role === 'owner' || !staff.deniedAccess.includes('docPost'))
-  );
+  return checkPermissionForStaff(staff, 'canTransferStock');
 }
 
 export function canPerformCashOut(staff: StaffProfile): boolean {
-  if (!['owner', 'manager'].includes(staff.role)) return false;
-  if (staff.role === 'owner') return true;
-  return !staff.deniedAccess.includes('cashout') && !staff.deniedAccess.includes('shift');
+  return checkPermissionForStaff(staff, 'canPerformCashOut');
 }
 
 export function canRefundReceipt(staff: StaffProfile, hasTradeIn = false): boolean {
-  if (hasTradeIn && !['owner', 'manager'].includes(staff.role)) return false;
-  if (!['owner', 'manager', 'seller'].includes(staff.role)) return false;
-  if (staff.role === 'owner') return true;
-  return !staff.deniedAccess.includes('ret');
+  return evaluatePermissions(staff).canRefundSpecificReceipt(hasTradeIn);
 }
 
 export type RepairStatusKey =
@@ -751,4 +715,62 @@ export interface UpsertClientInput {
   note?: string;
   blacklisted?: boolean;
   blackReason?: string;
+}
+
+export interface SettingsPointRecord extends StorePoint {
+  patentNo: string;
+  evotorStoreId: string;
+  cashWhName: string;
+  serviceWhName: string;
+  staffCount: number;
+  createdAt: string;
+}
+
+export interface UpsertPointInput {
+  name: string;
+  address?: string;
+  phone?: string;
+  patentNo?: string;
+  evotorStoreId?: string;
+  cashWh?: string | null;
+  serviceWh?: string | null;
+  isActive: boolean;
+}
+
+export interface SettingsStaffRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: StaffRole;
+  pointId: string | null;
+  pointName: string;
+  isActive: boolean;
+  banned: boolean;
+  invited: boolean;
+  mustChangePassword: boolean;
+  deniedAccess: string[];
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateStaffInput {
+  fullName: string;
+  email: string;
+  role: Exclude<StaffRole, 'owner'>;
+  pointId: string | null;
+  phone?: string;
+  mode: 'create' | 'invite';
+  password?: string;
+  deniedAccess?: string[];
+}
+
+export interface UpdateStaffInput {
+  id: string;
+  fullName: string;
+  phone?: string;
+  role: StaffRole;
+  pointId: string | null;
+  isActive: boolean;
+  deniedAccess: string[];
 }

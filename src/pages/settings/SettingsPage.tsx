@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
+import { Building2, Printer, Settings, ShieldCheck } from 'lucide-react';
+import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
+import { PointsSettingsTab } from './PointsSettingsTab';
+import { StaffSettingsTab } from './StaffSettingsTab';
+import { WorkstationSettingsTab } from './WorkstationSettingsTab';
+
+export interface SettingsPageProps {
+  staff: StaffProfile;
+  stores: StorePoint[];
+  selectedStoreId: string | null;
+  onSelectStore: (storeId: string) => void;
+}
+
+export function SettingsPage({
+  staff,
+  stores,
+  selectedStoreId,
+  onSelectStore,
+}: SettingsPageProps) {
+  const [activeTab, setActiveTab] = useState<string>('points');
+
+  return (
+    <Stack gap="md" className="crm-page-shell">
+      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box style={{ minWidth: 0 }}>
+            <Group gap="xs" align="center" wrap="wrap">
+              <Settings size={22} color="#2563EB" />
+              <Title order={3}>Настройки системы и права доступа</Title>
+              <Badge variant="light" color="blue">
+                {ROLE_LABELS[staff.role] ?? staff.role}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" mt={4}>
+              Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), принтеры
+              QZ Tray и параметры рабочего места.
+            </Text>
+          </Box>
+        </Group>
+      </Paper>
+
+      <Tabs
+        value={activeTab}
+        onChange={(v) => setActiveTab(v || 'points')}
+        variant="outline"
+        radius="md"
+        keepMounted={false}
+      >
+        <Box className="crm-scroll-strip" mb="md">
+          <Tabs.List style={{ flexWrap: 'nowrap' }}>
+            <Tabs.Tab value="points" leftSection={<Building2 size={15} />}>
+              Торговые точки
+            </Tabs.Tab>
+            <Tabs.Tab value="staff" leftSection={<ShieldCheck size={15} />}>
+              Сотрудники и роли
+            </Tabs.Tab>
+            <Tabs.Tab value="workstation" leftSection={<Printer size={15} />}>
+              Принтеры и рабочее место
+            </Tabs.Tab>
+          </Tabs.List>
+        </Box>
+
+        <Tabs.Panel value="points">
+          <PointsSettingsTab
+            staff={staff}
+            selectedStoreId={selectedStoreId}
+            onSelectStore={onSelectStore}
+          />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="staff">
+          <StaffSettingsTab staff={staff} stores={stores} />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="workstation">
+          <WorkstationSettingsTab
+            staff={staff}
+            stores={stores}
+            selectedStoreId={selectedStoreId}
+            onSelectStore={onSelectStore}
+          />
+        </Tabs.Panel>
+      </Tabs>
+    </Stack>
+  );
+}

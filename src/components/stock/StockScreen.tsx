@@ -46,16 +46,13 @@ import {
 import { stockRowToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useStockList } from '../../api/stock';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
 import {
-  canAccessSection,
-  canReceiveStock,
-  canTransferStock,
-  canViewCost,
   STOCK_STATUS_LABELS,
   type StaffProfile,
   type StockRow,
@@ -159,10 +156,11 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
     }
   };
 
-  const showCost = canViewCost(staff);
-  const allowReceive = canReceiveStock(staff);
-  const allowTransfer = canTransferStock(staff);
-  const allowPos = canAccessSection(staff, 'pos');
+  const perms = usePermissions(staff);
+  const showCost = perms.canViewCostPrice;
+  const allowReceive = perms.canManageStock;
+  const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowPos = perms.canAccessSection('pos');
 
   const rows = stockQuery.data?.rows ?? [];
   const warehouses = stockQuery.data?.warehouses ?? [];
@@ -801,29 +799,31 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
                   {formatMoney(summaryMetrics.retailRub)}
                 </Text>
               </Text>
-              {showCost && (
+              <RequirePermission permission="canViewCostPrice">
                 <Text size="xs" c="dimmed" className="tabular-nums">
                   Закупочная себестоимость:{' '}
                   <Text span fw={700} c="dark">
                     {formatMoney(summaryMetrics.costRub)}
                   </Text>
                 </Text>
-              )}
+              </RequirePermission>
             </Group>
           </Box>
 
           <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
-            {allowReceive && (
-              <Button
-                color="teal"
-                className="crm-touch-btn"
-                style={{ flex: isMobile ? '1 1 100%' : undefined }}
-                leftSection={<PackagePlus size={16} />}
-                onClick={() => setReceivingOpened(true)}
-              >
-                + Приёмка товара
-              </Button>
-            )}
+            <RequirePermission permission="canManageStock">
+              {allowReceive && (
+                <Button
+                  color="teal"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 100%' : undefined }}
+                  leftSection={<PackagePlus size={16} />}
+                  onClick={() => setReceivingOpened(true)}
+                >
+                  + Приёмка товара
+                </Button>
+              )}
+            </RequirePermission>
 
             {allowTransfer && (
               <Button

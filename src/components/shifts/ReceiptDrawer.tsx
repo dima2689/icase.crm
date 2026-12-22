@@ -34,8 +34,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { computeExactRefundAmount, useRefundReceipt } from '../../api/shifts';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
-  canRefundReceipt,
   type CreatedSaleReceipt,
   type ReceiptRecord,
   type ShiftRecord,
@@ -138,7 +138,8 @@ export function ReceiptDrawer({
   );
   const hasRemainingItems = Boolean(receipt?.items.some((it) => it.remainingQty > 0));
   const isRefundable = Boolean(receipt && receipt.status !== 'returned' && hasRemainingItems);
-  const roleAllowsRefund = canRefundReceipt(staff, hasTradeIn);
+  const perms = usePermissions(staff);
+  const roleAllowsRefund = perms.canRefundSpecificReceipt(hasTradeIn);
 
   const handleReprintDocument = async () => {
     if (!receipt) return;
@@ -384,27 +385,26 @@ export function ReceiptDrawer({
                   </Button>
                 </Group>
 
-                {isRefundable && (
-                  <Tooltip
-                    disabled={roleAllowsRefund}
-                    label={
-                      hasTradeIn
-                        ? 'Возврат чека с Trade-In оформляет управляющий или владелец'
-                        : 'У вашей роли отключено право оформления возвратов'
-                    }
-                  >
-                    <Button
-                      color="red"
-                      variant="outline"
-                      fullWidth
-                      disabled={!roleAllowsRefund}
-                      leftSection={<RotateCcw size={15} />}
-                      onClick={() => setRefundOpen(true)}
+                <RequirePermission permission="canRefundReceipt">
+                  {isRefundable && (
+                    <Tooltip
+                      disabled={roleAllowsRefund}
+                      label="Возврат чека с зачётом Trade-In оформляет управляющий или владелец"
                     >
-                      Оформить возврат
-                    </Button>
-                  </Tooltip>
-                )}
+                      <Button
+                        color="red"
+                        variant="outline"
+                        fullWidth
+                        className="crm-touch-btn"
+                        disabled={!roleAllowsRefund}
+                        leftSection={<RotateCcw size={15} />}
+                        onClick={() => setRefundOpen(true)}
+                      >
+                        Оформить возврат
+                      </Button>
+                    </Tooltip>
+                  )}
+                </RequirePermission>
               </Stack>
             </Box>
           </>

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { Settings } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -16,17 +15,90 @@ import {
   type StockRow,
   type StorePoint,
 } from './api';
+import {
+  checkSectionAccessForStaff,
+  PermissionsProvider,
+  RequirePermission,
+} from './auth/permissions';
 import { CrmAppShell } from './components/CrmAppShell';
 import { LoginScreen } from './components/LoginScreen';
-import { PlaceholderScreen } from './components/PlaceholderScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { ClientsPage } from './pages/clients/ClientsPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
 
 const STORE_STORAGE_KEY = 'icase_point';
+
+const ALL_SECTIONS: readonly AppSectionKey[] = [
+  'pos',
+  'stock',
+  'repairs',
+  'shifts',
+  'clients',
+  'printing',
+  'settings',
+];
+
+const SECTION_LABELS: Record<AppSectionKey, string> = {
+  pos: 'Касса (POS)',
+  stock: 'Склад',
+  repairs: 'Ремонты',
+  shifts: 'Смены и касса',
+  clients: 'Клиенты',
+  printing: 'Печать и шаблоны',
+  settings: 'Настройки',
+};
+
+function isValidSection(raw: string): raw is AppSectionKey {
+  return (ALL_SECTIONS as readonly string[]).includes(raw);
+}
+
+function readSectionFromUrl(): AppSectionKey | null {
+  if (typeof window === 'undefined') return null;
+  const hashClean = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+  if (isValidSection(hashClean)) return hashClean;
+
+  const pathSeg = window.location.pathname
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')[0]
+    ?.trim()
+    .toLowerCase();
+  if (pathSeg && isValidSection(pathSeg)) return pathSeg;
+
+  return null;
+}
+
+function syncUrlWithSection(section: AppSectionKey): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cleanPath =
+      window.location.pathname && window.location.pathname !== '/'
+        ? '/'
+        : window.location.pathname || '/';
+    const targetUrl = `${cleanPath}#${section}`;
+    if (`${window.location.pathname}${window.location.hash}` !== targetUrl) {
+      window.history.replaceState(null, '', targetUrl);
+    }
+  } catch {
+    // ignore history API errors in restricted environments
+  }
+}
+
+function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
+  const fallbackOrder: AppSectionKey[] = [
+    'pos',
+    'stock',
+    'repairs',
+    'shifts',
+    'clients',
+    'printing',
+    'settings',
+  ];
+  return fallbackOrder.find((key) => checkSectionAccessForStaff(profile, key)) ?? 'printing';
+}
 
 function readPersistedStoreId(): string | null {
   try {
@@ -50,8 +122,12 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [initialStores, setInitialStores] = useState<StorePoint[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => readPersistedStoreId());
-  const [activeSection, setActiveSection] = useState<AppSectionKey>('pos');
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() =>
+    readPersistedStoreId(),
+  );
+  const [activeSection, setActiveSection] = useState<AppSectionKey>(
+    () => readSectionFromUrl() ?? 'pos',
+  );
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
   const [pendingPosCustomer, setPendingPosCustomer] = useState<PendingClientContext | null>(null);
   const [pendingRepairCustomer, setPendingRepairCustomer] = useState<PendingClientContext | null>(
@@ -59,30 +135,56 @@ export function App() {
   );
   const [pendingOpenRepairId, setPendingOpenRepairId] = useState<string | null>(null);
 
-  const resolveInitialSelection = useCallback((profile: StaffProfile, points: StorePoint[]) => {
-    const saved = readPersistedStoreId();
-    const assigned = profile.pointId;
-    const preferred =
-      profile.role === 'seller' && assigned
-        ? assigned
-        : (saved && points.some((p) => p.id === saved) ? saved : null) ||
-          (assigned && points.some((p) => p.id === assigned) ? assigned : null) ||
-          points[0]?.id ||
-          null;
+  const applyGuardedSection = useCallback(
+    (profile: StaffProfile, requested: AppSectionKey | null, notifyOnDeny: boolean) => {
+      const defaultAllowed = resolveDefaultSectionForProfile(profile);
+      if (!requested) {
+        setActiveSection(defaultAllowed);
+        syncUrlWithSection(defaultAllowed);
+        return;
+      }
 
-    if (preferred) {
-      setSelectedStoreId(preferred);
-      persistStoreId(preferred);
-    }
+      if (checkSectionAccessForStaff(profile, requested)) {
+        setActiveSection(requested);
+        syncUrlWithSection(requested);
+        return;
+      }
 
-    if (!canAccessSection(profile, 'pos')) {
-      const fallbackOrder: AppSectionKey[] = ['stock', 'repairs', 'shifts', 'clients', 'settings'];
-      const firstAllowed = fallbackOrder.find((key) => canAccessSection(profile, key));
-      if (firstAllowed) setActiveSection(firstAllowed);
-    } else {
-      setActiveSection('pos');
-    }
-  }, []);
+      setActiveSection(defaultAllowed);
+      syncUrlWithSection(defaultAllowed);
+      if (notifyOnDeny) {
+        notifications.show({
+          color: 'orange',
+          title: 'Доступ ограничен',
+          message: `У вашей роли нет прав для открытия раздела «${SECTION_LABELS[requested]}»`,
+        });
+      }
+    },
+    [],
+  );
+
+  const resolveInitialSelection = useCallback(
+    (profile: StaffProfile, points: StorePoint[]) => {
+      const saved = readPersistedStoreId();
+      const assigned = profile.pointId;
+      const preferred =
+        profile.role === 'seller' && assigned
+          ? assigned
+          : (saved && points.some((p) => p.id === saved) ? saved : null) ||
+            (assigned && points.some((p) => p.id === assigned) ? assigned : null) ||
+            points[0]?.id ||
+            null;
+
+      if (preferred) {
+        setSelectedStoreId(preferred);
+        persistStoreId(preferred);
+      }
+
+      const urlRequested = readSectionFromUrl();
+      applyGuardedSection(profile, urlRequested, Boolean(urlRequested));
+    },
+    [applyGuardedSection],
+  );
 
   const hydrateSession = useCallback(async () => {
     setBootstrapping(true);
@@ -126,12 +228,34 @@ export function App() {
     };
   }, [hydrateSession, queryClient]);
 
+  // Защита от прямого перехода по URL (#settings, /settings и др.) в активной сессии
+  useEffect(() => {
+    if (!staff) return;
+    const handleLocationChange = () => {
+      const requested = readSectionFromUrl();
+      if (requested) {
+        applyGuardedSection(staff, requested, true);
+      }
+    };
+    window.addEventListener('hashchange', handleLocationChange);
+    window.addEventListener('popstate', handleLocationChange);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationChange);
+      window.removeEventListener('popstate', handleLocationChange);
+    };
+  }, [staff, applyGuardedSection]);
+
   const storesQuery = useStores(initialStores);
   const stores = staff ? (storesQuery.data ?? initialStores) : [];
 
   const handleSelectStore = (storeId: string) => {
     setSelectedStoreId(storeId);
     persistStoreId(storeId);
+  };
+
+  const handleSelectSection = (nextSection: AppSectionKey) => {
+    if (!staff) return;
+    applyGuardedSection(staff, nextSection, true);
   };
 
   const handleSignOut = async () => {
@@ -210,7 +334,7 @@ export function App() {
       price: row.price,
       maxQty: row.isSerialized ? 1 : Math.max(1, row.qty),
     });
-    setActiveSection('pos');
+    handleSelectSection('pos');
   };
 
   const handleStartPosSaleForClient = (client: PendingClientContext) => {
@@ -223,7 +347,7 @@ export function App() {
       return;
     }
     setPendingPosCustomer(client);
-    setActiveSection('pos');
+    handleSelectSection('pos');
   };
 
   const handleStartRepairForClient = (client: PendingClientContext) => {
@@ -236,103 +360,104 @@ export function App() {
       return;
     }
     setPendingRepairCustomer(client);
-    setActiveSection('repairs');
+    handleSelectSection('repairs');
   };
 
   const handleOpenRepairOrder = (repairId: string) => {
     if (!canAccessSection(staff, 'repairs')) return;
     setPendingOpenRepairId(repairId);
-    setActiveSection('repairs');
+    handleSelectSection('repairs');
   };
 
   return (
-    <CrmAppShell
-      staff={staff}
-      stores={stores}
-      selectedStoreId={selectedStoreId}
-      onSelectStore={handleSelectStore}
-      activeSection={activeSection}
-      onSelectSection={setActiveSection}
-      onSignOut={handleSignOut}
-    >
-      {({ currentStore, currentShift, onRequestOpenShift }) => {
-        if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
-          return (
-            <PosScreen
-              staff={staff}
-              currentStore={currentStore}
-              currentShift={currentShift}
-              onRequestOpenShift={onRequestOpenShift}
-              pendingPosItem={pendingPosItem}
-              onConsumePendingPosItem={() => setPendingPosItem(null)}
-              pendingCustomer={pendingPosCustomer}
-              onConsumePendingCustomer={() => setPendingPosCustomer(null)}
-            />
-          );
-        }
+    <PermissionsProvider staff={staff}>
+      <CrmAppShell
+        staff={staff}
+        stores={stores}
+        selectedStoreId={selectedStoreId}
+        onSelectStore={handleSelectStore}
+        activeSection={activeSection}
+        onSelectSection={handleSelectSection}
+        onSignOut={handleSignOut}
+      >
+        {({ currentStore, currentShift, onRequestOpenShift }) => {
+          if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
+            return (
+              <PosScreen
+                staff={staff}
+                currentStore={currentStore}
+                currentShift={currentShift}
+                onRequestOpenShift={onRequestOpenShift}
+                pendingPosItem={pendingPosItem}
+                onConsumePendingPosItem={() => setPendingPosItem(null)}
+                pendingCustomer={pendingPosCustomer}
+                onConsumePendingCustomer={() => setPendingPosCustomer(null)}
+              />
+            );
+          }
 
-        if (activeSection === 'stock' && canAccessSection(staff, 'stock')) {
-          return (
-            <StockScreen
-              staff={staff}
-              currentStore={currentStore}
-              onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
-            />
-          );
-        }
+          if (activeSection === 'stock' && canAccessSection(staff, 'stock')) {
+            return (
+              <StockScreen
+                staff={staff}
+                currentStore={currentStore}
+                onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
+              />
+            );
+          }
 
-        if (activeSection === 'repairs' && canAccessSection(staff, 'repairs')) {
-          return (
-            <RepairsPage
-              staff={staff}
-              stores={stores}
-              currentStore={currentStore}
-              currentShift={currentShift}
-              onRequestOpenShift={onRequestOpenShift}
-              pendingCustomer={pendingRepairCustomer}
-              onConsumePendingCustomer={() => setPendingRepairCustomer(null)}
-              pendingOpenRepairId={pendingOpenRepairId}
-              onConsumePendingOpenRepairId={() => setPendingOpenRepairId(null)}
-            />
-          );
-        }
+          if (activeSection === 'repairs' && canAccessSection(staff, 'repairs')) {
+            return (
+              <RepairsPage
+                staff={staff}
+                stores={stores}
+                currentStore={currentStore}
+                currentShift={currentShift}
+                onRequestOpenShift={onRequestOpenShift}
+                pendingCustomer={pendingRepairCustomer}
+                onConsumePendingCustomer={() => setPendingRepairCustomer(null)}
+                pendingOpenRepairId={pendingOpenRepairId}
+                onConsumePendingOpenRepairId={() => setPendingOpenRepairId(null)}
+              />
+            );
+          }
 
-        if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
-          return <ShiftsScreen staff={staff} currentStore={currentStore} />;
-        }
+          if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
+            return <ShiftsScreen staff={staff} currentStore={currentStore} />;
+          }
 
-        if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
+          if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
+            return <PrintingPage />;
+          }
+
+          if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
+            return (
+              <ClientsPage
+                staff={staff}
+                currentStore={currentStore}
+                onStartPosSaleForClient={handleStartPosSaleForClient}
+                onStartRepairForClient={handleStartRepairForClient}
+                onOpenRepairOrder={handleOpenRepairOrder}
+              />
+            );
+          }
+
+          if (activeSection === 'settings') {
+            return (
+              <RequirePermission permission="canManageSettings">
+                <SettingsPage
+                  staff={staff}
+                  stores={stores}
+                  selectedStoreId={selectedStoreId}
+                  onSelectStore={handleSelectStore}
+                />
+              </RequirePermission>
+            );
+          }
+
           return <PrintingPage />;
-        }
-
-        if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
-          return (
-            <ClientsPage
-              staff={staff}
-              currentStore={currentStore}
-              onStartPosSaleForClient={handleStartPosSaleForClient}
-              onStartRepairForClient={handleStartRepairForClient}
-              onOpenRepairOrder={handleOpenRepairOrder}
-            />
-          );
-        }
-
-        return (
-          <PlaceholderScreen
-            title="Настройки системы"
-            subtitle="Управление торговыми точками, складами, правами сотрудников и внешними интеграциями."
-            icon={<Settings size={24} />}
-            features={[
-              'Торговые точки, склады кассы и сервисные склады',
-              'Роли сотрудников и точечные ограничения доступа',
-              'Синхронизация каталога и заказов с витриной Next.js / CMS',
-              'Шаблоны печатных документов и кассовых чеков',
-            ]}
-            currentStore={currentStore}
-            onNavigatePrimary={() => setActiveSection('pos')}
-          />
-        );
-      }}
-    </CrmAppShell>
+        }}
+      </CrmAppShell>
+    </PermissionsProvider>
   );
 }

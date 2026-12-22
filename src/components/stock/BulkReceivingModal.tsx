@@ -36,9 +36,9 @@ import {
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
+import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
-  canViewCost,
   type CategoryRecord,
   type ReceivingTrackingType,
   type StaffProfile,
@@ -143,7 +143,8 @@ export function BulkReceivingModal({
   } | null>(null);
   const [printingLabels, setPrintingLabels] = useState(false);
 
-  const showCost = canViewCost(staff);
+  const perms = usePermissions(staff);
+  const showCost = perms.canViewCostPrice;
   const activeCodeSet = useMemo(() => new Set(activeImeis), [activeImeis]);
   const schema = useMemo(() => createReceivingSchema(activeCodeSet), [activeCodeSet]);
 

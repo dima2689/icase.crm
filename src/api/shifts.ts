@@ -956,11 +956,12 @@ export function useShiftsHistory(
   pointId: string | null,
   staff: StaffProfile,
   pointName?: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ['shifts', 'history', pointId],
     queryFn: () => fetchShiftsHistory(pointId!, staff, pointName),
-    enabled: Boolean(pointId),
+    enabled: Boolean(pointId && enabled),
     staleTime: 20_000,
   });
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -61,6 +61,7 @@ import {
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
 import {
@@ -105,6 +106,7 @@ interface ShiftsScreenProps {
 
 export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
   const { isMobile } = useResponsive();
+  const perms = usePermissions(staff);
   const [activeTab, setActiveTab] = useState<string | null>('receipts');
   const [openShiftModal, setOpenShiftModal] = useState(false);
   const [cashOpModal, setCashOpModal] = useState(false);
@@ -136,7 +138,14 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
     currentStore?.id ?? null,
     staff,
     currentStore?.name,
+    perms.canManageShifts,
   );
+
+  useEffect(() => {
+    if (!perms.canManageShifts && activeTab === 'shifts') {
+      setActiveTab('receipts');
+    }
+  }, [perms.canManageShifts, activeTab]);
 
   const allReceipts = receiptsQuery.data ?? [];
 
@@ -736,9 +745,11 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
             <Tabs.Tab value="receipts" leftSection={<Receipt size={15} />}>
               История чеков
             </Tabs.Tab>
-            <Tabs.Tab value="shifts" leftSection={<History size={15} />}>
-              История смен и операций
-            </Tabs.Tab>
+            <RequirePermission permission="canManageShifts">
+              <Tabs.Tab value="shifts" leftSection={<History size={15} />}>
+                История смен и операций
+              </Tabs.Tab>
+            </RequirePermission>
           </Tabs.List>
         </Box>
 
@@ -819,9 +830,11 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
           </Stack>
         </Tabs.Panel>
 
-        <Tabs.Panel value="shifts">
-          <MantineReactTable table={shiftsTable} />
-        </Tabs.Panel>
+        <RequirePermission permission="canManageShifts">
+          <Tabs.Panel value="shifts">
+            <MantineReactTable table={shiftsTable} />
+          </Tabs.Panel>
+        </RequirePermission>
       </Tabs>
 
       {/* Модалки и правая шторка чека */}

@@ -6,3 +6,4 @@ export * from './pos';
 export * from './stock';
 export * from './repairs';
 export * from './clients';
+export * from './settings';

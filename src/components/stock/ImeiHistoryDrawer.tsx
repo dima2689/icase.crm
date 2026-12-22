@@ -36,10 +36,9 @@ import {
 import { stockRowToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useImeiHistory } from '../../api/stock';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
-  canTransferStock,
-  canViewCost,
   STOCK_STATUS_LABELS,
   type ImeiTimelineEvent,
   type StaffProfile,
@@ -93,8 +92,9 @@ export function ImeiHistoryDrawer({
   };
   const historyQuery = useImeiHistory(row);
 
-  const showCost = canViewCost(staff);
-  const allowTransfer = canTransferStock(staff);
+  const perms = usePermissions(staff);
+  const showCost = perms.canViewCostPrice;
+  const allowTransfer = perms.canManageStock && perms.canTransferStock;
   const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
   const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
 
@@ -181,7 +181,7 @@ export function ImeiHistoryDrawer({
                 </Group>
 
                 <SimpleGrid cols={showCost ? 2 : 1} spacing="xs" mt={4}>
-                  {showCost && (
+                  <RequirePermission permission="canViewCostPrice">
                     <Paper p="xs">
                       <Text size="11px" c="dimmed">
                         Себестоимость (закупка)
@@ -190,7 +190,7 @@ export function ImeiHistoryDrawer({
                         {row.cost != null ? formatMoney(row.cost) : '—'}
                       </Text>
                     </Paper>
-                  )}
+                  </RequirePermission>
                   <Paper p="xs">
                     <Text size="11px" c="dimmed">
                       Розничная цена продажи

@@ -45,6 +45,7 @@ import {
   type PrintTemplateRecord,
   type PrintTemplateType,
 } from '../../features/printing/types';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, generateUuid } from '../../utils/format';
 
@@ -57,6 +58,7 @@ const PRESET_OPTIONS = getPresetSizeOptions();
 
 export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibraryTabProps) {
   const { isMobile } = useResponsive();
+  const { canEditPrintTemplates } = usePermissions();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [createOpened, setCreateOpened] = useState(false);
   const [newName, setNewName] = useState('');
@@ -180,15 +182,17 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
             style={{ display: 'none' }}
             onChange={(e) => void handleImportFile(e.currentTarget.files?.[0])}
           />
-          <Button
-            variant="default"
-            size="sm"
-            leftSection={<Upload size={15} />}
-            loading={importMutation.isPending}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Импорт JSON
-          </Button>
+          <RequirePermission permission="canEditPrintTemplates">
+            <Button
+              variant="default"
+              size="sm"
+              leftSection={<Upload size={15} />}
+              loading={importMutation.isPending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Импорт JSON
+            </Button>
+          </RequirePermission>
           <Button
             variant="default"
             size="sm"
@@ -197,14 +201,16 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
           >
             Экспорт JSON
           </Button>
-          <Button
-            color="blue"
-            size="sm"
-            leftSection={<Plus size={16} />}
-            onClick={() => setCreateOpened(true)}
-          >
-            + Создать шаблон
-          </Button>
+          <RequirePermission permission="canEditPrintTemplates">
+            <Button
+              color="blue"
+              size="sm"
+              leftSection={<Plus size={16} />}
+              onClick={() => setCreateOpened(true)}
+            >
+              + Создать шаблон
+            </Button>
+          </RequirePermission>
         </Group>
       </Group>
 
@@ -258,7 +264,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
               </Stack>
 
               <Stack gap="xs">
-                {!tpl.isDefault && (
+                {canEditPrintTemplates && !tpl.isDefault && (
                   <Button
                     variant="subtle"
                     color="teal"
@@ -279,16 +285,18 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                 )}
 
                 <Group justify="space-between" wrap="nowrap" gap={6}>
-                  <Button
-                    size="xs"
-                    color="blue"
-                    variant="light"
-                    leftSection={<Edit3 size={14} />}
-                    style={{ flex: 1 }}
-                    onClick={() => onEditTemplate(tpl)}
-                  >
-                    Редактировать
-                  </Button>
+                  {canEditPrintTemplates && (
+                    <Button
+                      size="xs"
+                      color="blue"
+                      variant="light"
+                      leftSection={<Edit3 size={14} />}
+                      style={{ flex: 1 }}
+                      onClick={() => onEditTemplate(tpl)}
+                    >
+                      Редактировать
+                    </Button>
+                  )}
 
                   <Tooltip label="Тестовая печать" withArrow>
                     <ActionIcon
@@ -302,7 +310,9 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                     </ActionIcon>
                   </Tooltip>
 
-                  <Tooltip label="Дублировать" withArrow>
+                  {canEditPrintTemplates && (
+                    <>
+                      <Tooltip label="Дублировать" withArrow>
                     <ActionIcon
                       variant="default"
                       size="md"
@@ -338,7 +348,9 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                     >
                       <Trash2 size={15} />
                     </ActionIcon>
-                  </Tooltip>
+                      </Tooltip>
+                    </>
+                  )}
                 </Group>
               </Stack>
             </Paper>

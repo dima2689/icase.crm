@@ -31,9 +31,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useCurrentShift } from '../api/shifts';
+import { usePermissions } from '../auth/permissions';
 import { OpenShiftModal } from './shifts/ShiftModals';
 import {
-  canAccessSection,
   ROLE_LABELS,
   type AppSectionKey,
   type ShiftRecord,
@@ -140,10 +140,11 @@ export function CrmAppShell({
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
 
-  const visibleSections = NAV_SECTIONS.filter((sec) => canAccessSection(staff, sec.key));
+  const perms = usePermissions(staff);
+  const visibleSections = NAV_SECTIONS.filter((sec) => perms.canAccessSection(sec.key));
   const canSwitchStore =
     staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || stores.length > 1;
-  const canManageShift = canAccessSection(staff, 'shifts');
+  const canManageShift = perms.canAccessSection('shifts');
 
   const handleLogout = async () => {
     setSigningOut(true);

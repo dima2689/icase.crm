@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
 import { LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
 import { TemplateDesignerTab } from './TemplateDesignerTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
 
 export function PrintingPage() {
+  const { canEditPrintTemplates } = usePermissions();
   const templatesQuery = usePrintTemplates();
   const templates = templatesQuery.data ?? [];
 
@@ -20,7 +22,14 @@ export function PrintingPage() {
     }
   }, [templates, editingTemplate]);
 
+  useEffect(() => {
+    if (!canEditPrintTemplates && activeTab === 'designer') {
+      setActiveTab('library');
+    }
+  }, [canEditPrintTemplates, activeTab]);
+
   const handleOpenEditor = (tpl: PrintTemplateRecord) => {
+    if (!canEditPrintTemplates) return;
     setEditingTemplate(tpl);
     setActiveTab('designer');
   };
@@ -57,9 +66,11 @@ export function PrintingPage() {
             <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
               Библиотека шаблонов
             </Tabs.Tab>
-            <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
-              Визуальный конструктор
-            </Tabs.Tab>
+            <RequirePermission permission="canEditPrintTemplates">
+              <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
+                Визуальный конструктор
+              </Tabs.Tab>
+            </RequirePermission>
             <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
               Настройки принтеров (QZ Tray)
             </Tabs.Tab>
@@ -70,7 +81,8 @@ export function PrintingPage() {
           <TemplateLibraryTab templates={templates} onEditTemplate={handleOpenEditor} />
         </Tabs.Panel>
 
-        <Tabs.Panel value="designer">
+        <RequirePermission permission="canEditPrintTemplates">
+          <Tabs.Panel value="designer">
           {editingTemplate ? (
             <TemplateDesignerTab
               templateRecord={editingTemplate}
@@ -84,7 +96,8 @@ export function PrintingPage() {
               </Text>
             </Paper>
           )}
-        </Tabs.Panel>
+          </Tabs.Panel>
+        </RequirePermission>
 
         <Tabs.Panel value="qz">
           <QzSettingsTab />
