@@ -45,6 +45,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useShopSettings } from '../../api/pos';
+import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import {
   useAddRepairPart,
   useAddRepairWork,
@@ -109,6 +110,7 @@ export function RepairDetailsDrawer({
   onRequestOpenShift,
 }: RepairDetailsDrawerProps) {
   const { isMobile } = useResponsive();
+  const shopSettingsQuery = useShopSettings();
 
   const detailsQuery = useRepairDetails(repairId, points);
   const repair = detailsQuery.data ?? fallbackRepair;
@@ -387,7 +389,7 @@ export function RepairDetailsDrawer({
                           </Group>
                         )}
 
-                        <Group gap="xs" mt={4} wrap="wrap">
+                        <Group gap="xs" mt={4} wrap="wrap" align="center">
                           <Text size="xs">
                             Клиент: <b>{repair.customerName}</b>
                           </Text>
@@ -403,6 +405,27 @@ export function RepairDetailsDrawer({
                               {repair.customerPhone}
                             </Anchor>
                           )}
+                          <MessengerActionMenu
+                            phone={repair.customerPhone}
+                            context="repair"
+                            defaultTemplateId={
+                              repair.status === 'diag' || repair.status === 'approve'
+                                ? 'repair_diag_approval'
+                                : 'repair_ready'
+                            }
+                            variables={{
+                              clientName: repair.customerName,
+                              model: repair.device,
+                              orderNumber: repair.num,
+                              sum:
+                                repair.finalPrice && repair.finalPrice > 0
+                                  ? repair.finalPrice
+                                  : baseTotalRub,
+                              storeName: repair.pointName
+                                ? `${shopSettingsQuery.data?.shopName || 'iCase'} (${repair.pointName})`
+                                : shopSettingsQuery.data?.shopName || 'iCase',
+                            }}
+                          />
                         </Group>
                       </Box>
 

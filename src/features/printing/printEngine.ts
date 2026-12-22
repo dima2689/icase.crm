@@ -275,3 +275,13 @@ export async function printRepairActA4(
     getPrintTemplateByIdSync('preset-repair-act-a4') ?? getDefaultPrintTemplateSync('document');
   return printDocuments(tpl, itemsData, options);
 }
+
+export async function printTradeInContractA4(
+  itemsData: PrintDataMap[],
+  options?: { silentNotifications?: boolean },
+): Promise<PrintDocumentsResult> {
+  const tpl =
+    getPrintTemplateByIdSync('preset-tradein-contract-a4') ??
+    getDefaultPrintTemplateSync('document');
+  return printDocuments(tpl, itemsData, options);
+}

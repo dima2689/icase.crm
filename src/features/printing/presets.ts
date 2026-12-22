@@ -39,6 +39,12 @@ export const PRINT_VARIABLES: PrintVariableDef[] = [
   { key: 'doc_number', group: 'document', label: '№ документа / заказа', sample: 'ЧС-2026-0412' },
   { key: 'client_name', group: 'document', label: 'Имя клиента', sample: 'Алексей Смирнов' },
   { key: 'client_phone', group: 'document', label: 'Телефон клиента', sample: '+7 (900) 123-45-67' },
+  {
+    key: 'client_passport',
+    group: 'document',
+    label: 'Паспорт продавца (Trade-In)',
+    sample: '22 18 № 654321, выдан ГУ МВД России по Нижегородской обл., 14.05.2020',
+  },
   { key: 'warranty_period', group: 'document', label: 'Срок гарантии', sample: '1 год' },
   { key: 'defect', group: 'document', label: 'Неисправность', sample: 'Замена дисплея, не работает True Tone' },
   { key: 'completeness', group: 'document', label: 'Комплектность', sample: 'Устройство, коробка, кабель USB-C' },
@@ -610,7 +616,205 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       createdAt: now,
       updatedAt: now,
     },
+    {
+      id: 'preset-tradein-contract-a4',
+      name: 'Договор выкупа Trade-In (А4)',
+      type: 'document',
+      widthMm: 210,
+      heightMm: 297,
+      isDefault: false,
+      schema: buildTradeInContractA4Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
   ];
+}
+
+function buildTradeInContractA4Template(): Template {
+  return {
+    basePdf: { width: 210, height: 297, padding: [12, 14, 12, 14] },
+    schemas: [
+      [
+        textSchema('store_name', 16, 13, 115, 8, {
+          fontSize: 15,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F172A',
+        }),
+        textSchema('ti_doc_title', 16, 22, 125, 11, {
+          fontSize: 12.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#2563EB',
+          lineHeight: 1.2,
+          content: 'ДОГОВОР КУПЛИ-ПРОДАЖИ (ВЫКУПА) УСТРОЙСТВА',
+          readOnly: true,
+        }),
+        textSchema('doc_number', 134, 14, 60, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('date', 134, 22, 60, 6, {
+          fontSize: 9.5,
+          alignment: 'right',
+          fontColor: '#475569',
+        }),
+        lineSchema('ti_hdr_line', 16, 35, 178, '#0F172A', 0.6),
+
+        // Раздел 1: Сведения о Продавце
+        rectSchema('ti_seller_box', 16, 40, 178, 34, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('ti_seller_sec', 20, 43, 170, 5.5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: '1. СВЕДЕНИЯ О ПРОДАВЦЕ (СОБСТВЕННИКЕ УСТРОЙСТВА)',
+          readOnly: true,
+        }),
+        textSchema('ti_lbl_fio', 20, 50, 38, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'ФИО Продавца:',
+          readOnly: true,
+        }),
+        textSchema('client_name', 58, 50, 82, 6, {
+          fontSize: 9.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('client_phone', 142, 50, 48, 6, {
+          fontSize: 9.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('ti_lbl_pass', 20, 58, 38, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Паспорт РФ:',
+          readOnly: true,
+        }),
+        textSchema('client_passport', 58, 58, 132, 13, {
+          fontSize: 9,
+          lineHeight: 1.28,
+        }),
+
+        // Раздел 2: Предмет договора
+        rectSchema('ti_device_box', 16, 79, 178, 65, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('ti_dev_sec', 20, 82, 170, 5.5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: '2. ПРЕДМЕТ ДОГОВОРА И РЕЗУЛЬТАТЫ ПРОВЕРКИ СОСТОЯНИЯ',
+          readOnly: true,
+        }),
+        textSchema('ti_lbl_model', 20, 89, 40, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Устройство:',
+          readOnly: true,
+        }),
+        textSchema('model', 62, 89, 128, 6.5, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('ti_lbl_imei', 20, 97, 40, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'IMEI / S/N:',
+          readOnly: true,
+        }),
+        textSchema('imei', 62, 97, 74, 6, {
+          fontSize: 9.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('battery', 138, 97, 52, 6, {
+          fontSize: 9,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('ti_lbl_kit', 20, 105, 40, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Комплектность:',
+          readOnly: true,
+        }),
+        textSchema('completeness', 62, 105, 128, 6, {
+          fontSize: 9,
+        }),
+        textSchema('ti_lbl_defects', 20, 113, 40, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Состояние / вычеты:',
+          readOnly: true,
+        }),
+        textSchema('defect', 62, 113, 128, 28, {
+          fontSize: 8.8,
+          lineHeight: 1.3,
+        }),
+
+        // Раздел 3: Согласованная сумма выкупа + штрихкод IMEI
+        rectSchema('ti_sum_box', 16, 149, 178, 18, {
+          borderColor: '#93C5FD',
+          borderWidth: 0.5,
+          color: '#F8FAFC',
+        }),
+        textSchema('ti_lbl_sum', 20, 154, 102, 8, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+          content: '3. СОГЛАСОВАННАЯ СУММА ВЫКУПА (ЗАЧЁТА):',
+          readOnly: true,
+        }),
+        textSchema('total_sum', 124, 153, 66, 9, {
+          fontSize: 14,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          fontColor: '#0F172A',
+        }),
+
+        barcodeCode128Schema('barcode_imei', 16, 171, 68, 11),
+
+        // Раздел 4: Юридические заверения и гарантии Продавца
+        textSchema('ti_terms_title', 16, 186, 178, 6, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+          content: '4. ГАРАНТИИ СОБСТВЕННОСТИ И УСЛОВИЯ ВЫКУПА',
+          readOnly: true,
+        }),
+        textSchema('ti_terms_body', 16, 193, 178, 56, {
+          fontSize: 8.5,
+          lineHeight: 1.4,
+          fontColor: '#334155',
+          readOnly: true,
+          content: [
+            '1. Продавец передаёт в собственность Покупателя (Магазина), а Покупатель принимает и оплачивает бывшее в употреблении устройство, указанное в разделе 2 настоящего Договора, по согласованной сторонами цене.',
+            '2. Продавец гарантирует и подтверждает, что является единственным законным собственником передаваемого устройства; на момент подписания настоящего Договора устройство никому не продано, не подарено, не заложено, не обременено кредитными или лизинговыми обязательствами, в споре, под арестом и в розыске не состоит.',
+            '3. Устройство полностью отвязано Продавцом от личных учётных записей Apple ID (iCloud / функция «Найти iPhone»), Google-аккаунта (FRP), Mi Account и сброшено до заводских настроек.',
+            '4. Денежные средства (либо зачёт стоимости устройства по программе Trade-In в счёт новой покупки) получены Продавцом в полном объёме при подписании настоящего Договора. Финансовых и имущественных претензий стороны друг к другу не имеют.',
+          ].join('\n\n'),
+        }),
+
+        // Подписи сторон
+        lineSchema('ti_sig_seller_line', 16, 262, 76, '#0F172A', 0.4),
+        textSchema('ti_sig_seller_lbl', 16, 264, 76, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Продавец (подпись / расшифровка ФИО)',
+          readOnly: true,
+        }),
+        lineSchema('ti_sig_store_line', 118, 262, 76, '#0F172A', 0.4),
+        textSchema('ti_sig_store_lbl', 118, 264, 76, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Представитель магазина (подпись / ФИО)',
+          readOnly: true,
+        }),
+        textSchema('ti_footer', 16, 276, 178, 7, {
+          fontSize: 7.5,
+          alignment: 'center',
+          fontColor: '#64748B',
+          content: 'Договор составлен в двух экземплярах, имеющих равную юридическую силу, по одному для каждой из Сторон.',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
 }
 
 export function getPresetSizeOptions(): Array<{
@@ -807,5 +1011,59 @@ export function repairToWarrantyPrintData(
     price: formatMoney(finalPrice),
     total_sum: formatMoney(finalPrice),
     warranty_period: warrantyDays > 0 ? `${warrantyDays} дн.` : 'Без гарантии',
+  };
+}
+
+export interface TradeInContractPrintInput {
+  docNumber: string;
+  storeName: string;
+  model: string;
+  memoryColor?: string;
+  imeiOrSerial?: string;
+  batteryPercent?: number | null;
+  completeness?: string;
+  checkedDefectsSummary: string;
+  basePriceRub: number;
+  finalPriceRub: number;
+  sellerName?: string;
+  sellerPhone?: string;
+  passportSeriesNumber?: string;
+  passportIssuedBy?: string;
+}
+
+export function tradeInToContractPrintData(input: TradeInContractPrintInput): PrintDataMap {
+  const fullModel = [input.model.trim(), (input.memoryColor ?? '').trim()]
+    .filter(Boolean)
+    .join(' ');
+  const code = (input.imeiOrSerial ?? '').trim() || '—';
+  const barcodeSafe = code.replace(/[^0-9A-Za-z-]/g, '') || '000000000000000';
+  const passportFull = [
+    (input.passportSeriesNumber ?? '').trim(),
+    (input.passportIssuedBy ?? '').trim() ? `выдан: ${(input.passportIssuedBy ?? '').trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    store_name: input.storeName.trim() || 'iCase',
+    doc_number: `Договор №${input.docNumber}`,
+    date: formatDateTime(new Date().toISOString()),
+    client_name: (input.sellerName ?? '').trim() || '___________________________',
+    client_phone: (input.sellerPhone ?? '').trim() || '—',
+    client_passport:
+      passportFull || 'Серия ______ № __________, выдан ____________________________________',
+    model: fullModel || 'Устройство',
+    imei: code,
+    barcode_imei: barcodeSafe,
+    condition: 'Б/У (выкуп Trade-In)',
+    battery:
+      input.batteryPercent != null && Number.isFinite(input.batteryPercent)
+        ? `АКБ: ${Math.round(input.batteryPercent)}%`
+        : 'АКБ: проверена',
+    completeness: (input.completeness ?? '').trim() || 'Только устройство',
+    defect: input.checkedDefectsSummary.trim() || 'Дефектов по чек-листу не выявлено',
+    price: formatMoney(input.basePriceRub),
+    total_sum: formatMoney(input.finalPriceRub),
   };
 }

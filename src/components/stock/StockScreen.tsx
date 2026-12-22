@@ -30,6 +30,7 @@ import {
   AlertCircle,
   ArrowLeftRight,
   BatteryCharging,
+  Calculator,
   Check,
   ClipboardCheck,
   Copy,
@@ -63,6 +64,7 @@ import { formatMoney, toKopeks } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
 import { BulkReceivingModal } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
+import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { TransferStockModal } from './TransferStockModal';
 
 interface StockScreenProps {
@@ -135,6 +137,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
 
   const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});
   const [receivingOpened, setReceivingOpened] = useState(false);
+  const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
     opened: boolean;
     seedRows: StockRow[];
@@ -872,6 +875,17 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
             )}
 
             <Button
+              variant="light"
+              color="cyan"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? '1 1 auto' : undefined }}
+              leftSection={<Calculator size={16} />}
+              onClick={() => setTradeInCalcOpened(true)}
+            >
+              Калькулятор Trade-In
+            </Button>
+
+            <Button
               variant="default"
               className="crm-touch-btn"
               style={{ flex: isMobile ? '1 1 auto' : undefined }}
@@ -1041,6 +1055,12 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
           setHistoryRow(null);
           setTransferModalState({ opened: true, seedRows: [targetRow] });
         }}
+      />
+
+      <TradeInCalculatorModal
+        opened={tradeInCalcOpened}
+        onClose={() => setTradeInCalcOpened(false)}
+        storeName={currentStore?.name || 'iCase'}
       />
     </Stack>
   );

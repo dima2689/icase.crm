@@ -10,23 +10,58 @@ import type {
 import { generateUuid } from '../utils/format';
 
 const STORAGE_KEY = 'icase_print_templates_v1';
+const SEEDED_PRESETS_KEY = 'icase_print_templates_seeded_ids_v1';
 const QUERY_KEY = ['printTemplates'] as const;
 
 function readFromStorage(): PrintTemplateRecord[] {
   try {
+    const defaults = buildDefaultPrintTemplates();
+    const defaultIds = defaults.map((d) => d.id);
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const defaults = buildDefaultPrintTemplates();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(defaultIds));
       return defaults;
     }
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      const defaults = buildDefaultPrintTemplates();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(defaultIds));
       return defaults;
     }
-    return parsed as PrintTemplateRecord[];
+
+    const stored = parsed as PrintTemplateRecord[];
+    const storedIds = new Set(stored.map((t) => t.id));
+    let seededIds: Set<string>;
+    try {
+      const rawSeeded = localStorage.getItem(SEEDED_PRESETS_KEY);
+      seededIds = rawSeeded
+        ? new Set(JSON.parse(rawSeeded) as string[])
+        : new Set(
+            defaultIds.filter((id) => id !== 'preset-tradein-contract-a4' || storedIds.has(id)),
+          );
+    } catch {
+      seededIds = new Set();
+    }
+
+    let changed = false;
+    const merged = [...stored];
+    for (const def of defaults) {
+      if (!storedIds.has(def.id) && !seededIds.has(def.id)) {
+        merged.push(def);
+        seededIds.add(def.id);
+        changed = true;
+      } else if (!seededIds.has(def.id)) {
+        seededIds.add(def.id);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(Array.from(seededIds)));
+    }
+    return merged;
   } catch {
     return buildDefaultPrintTemplates();
   }

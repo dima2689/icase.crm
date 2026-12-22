@@ -28,6 +28,7 @@ import {
   ArrowRight,
   ArrowRightLeft,
   BatteryCharging,
+  Calculator,
   ChevronDown,
   ChevronUp,
   CreditCard,
@@ -82,6 +83,7 @@ import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
+import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { SaleSuccessModal } from './SaleSuccessModal';
 
 type QuickFilterValue = 'all' | 'new' | 'used' | 'accessories' | 'services';
@@ -135,6 +137,7 @@ export function PosScreen({
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [clientOpen, setClientOpen] = useState(false);
   const [tradeInOpen, setTradeInOpen] = useState(false);
+  const [tradeInCalcOpen, setTradeInCalcOpen] = useState(false);
   const [isCartBumping, setIsCartBumping] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
@@ -322,6 +325,10 @@ export function PosScreen({
     [
       watchedItems,
       watchedTradeIn,
+      watchedTradeIn.enabled,
+      watchedTradeIn.amount,
+      watchedTradeIn.device,
+      watchedTradeIn.imei,
       watchedPaymentMode,
       watchedCashReceived,
       watchedSplitCash,
@@ -839,6 +846,7 @@ export function PosScreen({
   const hasBlockingModalOpen = () =>
     editingItemIndex !== null ||
     customItemModalOpen ||
+    tradeInCalcOpen ||
     imeiPickerItem !== null ||
     completedReceipt !== null ||
     Boolean(typeof document !== 'undefined' && document.querySelector('.mantine-Modal-content'));
@@ -895,6 +903,11 @@ export function PosScreen({
           if (customItemModalOpen) {
             event.preventDefault();
             setCustomItemModalOpen(false);
+            return;
+          }
+          if (tradeInCalcOpen) {
+            event.preventDefault();
+            setTradeInCalcOpen(false);
             return;
           }
           if (imeiPickerItem) {
@@ -1367,36 +1380,50 @@ export function PosScreen({
                   </Text>
                 </Button>
 
-                <Button
-                  type="button"
-                  size="compact-sm"
-                  variant={watchedTradeIn.enabled ? 'light' : 'default'}
-                  color={totals.tradeInKopeks > 0 ? 'teal' : 'blue'}
-                  justify="space-between"
-                  fullWidth
-                  leftSection={<ArrowRightLeft size={14} />}
-                  rightSection={
-                    watchedTradeIn.enabled && tradeInOpen ? (
-                      <ChevronUp size={13} />
-                    ) : (
-                      <ChevronDown size={13} />
-                    )
-                  }
-                  onClick={() => {
-                    if (!watchedTradeIn.enabled) {
-                      setValue('tradeIn.enabled', true, { shouldValidate: true });
-                      setTradeInOpen(true);
-                    } else {
-                      setTradeInOpen((prev) => !prev);
+                <Group gap={4} wrap="nowrap">
+                  <Button
+                    type="button"
+                    size="compact-sm"
+                    variant={watchedTradeIn.enabled ? 'light' : 'default'}
+                    color={totals.tradeInKopeks > 0 ? 'teal' : 'blue'}
+                    justify="space-between"
+                    style={{ flex: 1, minWidth: 0 }}
+                    leftSection={<ArrowRightLeft size={14} />}
+                    rightSection={
+                      watchedTradeIn.enabled && tradeInOpen ? (
+                        <ChevronUp size={13} />
+                      ) : (
+                        <ChevronDown size={13} />
+                      )
                     }
-                  }}
-                >
-                  <Text size="xs" fw={600} lineClamp={1} className="tabular-nums">
-                    {totals.tradeInKopeks > 0
-                      ? `−${formatMoney(fromKopeks(totals.tradeInKopeks))}`
-                      : 'Trade-In'}
-                  </Text>
-                </Button>
+                    onClick={() => {
+                      if (!watchedTradeIn.enabled) {
+                        setValue('tradeIn.enabled', true, { shouldValidate: true });
+                        setTradeInOpen(true);
+                      } else {
+                        setTradeInOpen((prev) => !prev);
+                      }
+                    }}
+                  >
+                    <Text size="xs" fw={600} lineClamp={1} className="tabular-nums">
+                      {totals.tradeInKopeks > 0
+                        ? `−${formatMoney(fromKopeks(totals.tradeInKopeks))}`
+                        : 'Trade-In'}
+                    </Text>
+                  </Button>
+                  <Tooltip label="Калькулятор выкупа Trade-In и договор А4">
+                    <ActionIcon
+                      type="button"
+                      size={28}
+                      variant="light"
+                      color="blue"
+                      aria-label="Открыть калькулятор Trade-In"
+                      onClick={() => setTradeInCalcOpen(true)}
+                    >
+                      <Calculator size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
               </SimpleGrid>
 
               {/* Сворачиваемый блок Клиента */}
@@ -1445,25 +1472,37 @@ export function PosScreen({
               <Collapse in={watchedTradeIn.enabled && tradeInOpen}>
                 <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                   <Stack gap="xs">
-                    <Group justify="space-between" align="center">
+                    <Group justify="space-between" align="center" wrap="wrap" gap={4}>
                       <Text size="xs" fw={600}>
                         Зачёт устройства по Trade-In
                       </Text>
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        color="red"
-                        size="compact-xs"
-                        onClick={() => {
-                          setValue('tradeIn.enabled', false, { shouldValidate: true });
-                          setValue('tradeIn.device', '');
-                          setValue('tradeIn.imei', '');
-                          setValue('tradeIn.amount', 0);
-                          setTradeInOpen(false);
-                        }}
-                      >
-                        Убрать зачёт
-                      </Button>
+                      <Group gap={4} wrap="nowrap">
+                        <Button
+                          type="button"
+                          variant="light"
+                          color="blue"
+                          size="compact-xs"
+                          leftSection={<Calculator size={12} />}
+                          onClick={() => setTradeInCalcOpen(true)}
+                        >
+                          Калькулятор Trade-In
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="subtle"
+                          color="red"
+                          size="compact-xs"
+                          onClick={() => {
+                            setValue('tradeIn.enabled', false, { shouldValidate: true });
+                            setValue('tradeIn.device', '');
+                            setValue('tradeIn.imei', '');
+                            setValue('tradeIn.amount', 0);
+                            setTradeInOpen(false);
+                          }}
+                        >
+                          Убрать зачёт
+                        </Button>
+                      </Group>
                     </Group>
 
                     <TextInput
@@ -2192,6 +2231,44 @@ export function PosScreen({
         selectedUnitIds={selectedUnitIds}
         onSelectUnit={addUnitToReceipt}
         onClose={() => setImeiPickerItem(null)}
+      />
+
+      <TradeInCalculatorModal
+        opened={tradeInCalcOpen}
+        onClose={() => setTradeInCalcOpen(false)}
+        storeName={currentStore?.name || settingsQuery.data?.shopName || 'iCase'}
+        initialDevice={watchedTradeIn.device}
+        initialImei={watchedTradeIn.imei}
+        initialAmount={watchedTradeIn.amount}
+        initialSellerName={watchedCustomerName}
+        initialSellerPhone={watchedPhone}
+        onApplyToPos={(applied) => {
+          setValue(
+            'tradeIn',
+            {
+              enabled: true,
+              device: applied.device,
+              imei: applied.imei,
+              amount: applied.amount,
+            },
+            { shouldDirty: true, shouldValidate: true },
+          );
+          setTradeInOpen(true);
+
+          if (applied.sellerName && !getValues('customerName').trim()) {
+            setValue('customerName', applied.sellerName, { shouldDirty: true });
+          }
+          if (applied.sellerPhone && !extractPhone10(getValues('customerPhone'))) {
+            setValue('customerPhone', applied.sellerPhone, {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
+          }
+
+          window.setTimeout(() => {
+            void trigger();
+          }, 0);
+        }}
       />
 
       <SaleSuccessModal

@@ -41,6 +41,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useClientHistory } from '../../api/clients';
+import { useShopSettings } from '../../api/pos';
+import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import {
   canAccessSection,
   canManageClient,
@@ -149,6 +151,7 @@ export function ClientDetailsDrawer({
   onOpenRepairOrder,
 }: ClientDetailsDrawerProps) {
   const { isMobile } = useResponsive();
+  const shopSettingsQuery = useShopSettings();
   const [activeTab, setActiveTab] = useState<string>('purchases');
 
   useEffect(() => {
@@ -318,6 +321,19 @@ export function ClientDetailsDrawer({
                           Доп.: {client.phone2Display}
                         </Text>
                       )}
+
+                      <MessengerActionMenu
+                        phone={client.phone || client.phoneDisplay}
+                        context="client"
+                        defaultTemplateId="general_client"
+                        variables={{
+                          clientName: client.name,
+                          model: repairsList[0]?.device,
+                          orderNumber: repairsList[0]?.num,
+                          sum: repairsList[0]?.displayAmount,
+                          storeName: shopSettingsQuery.data?.shopName || 'iCase',
+                        }}
+                      />
                     </Group>
                   </Box>
                 </Group>
