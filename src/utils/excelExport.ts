@@ -1049,3 +1049,414 @@ export async function exportInventoryToExcel(
     `icase-inventory${docSuffix}-${buildDateStamp()}.xlsx`,
   );
 }
+
+/* ============================================================================
+ * 4. Экспорт управленческой сводки Аналитики (KPI + Динамика + Продавцы + Dead Stock)
+ * ========================================================================== */
+
+export interface ExportAnalyticsSummaryInput {
+  periodLabel: string;
+  locationLabel: string;
+  canViewCostPrice: boolean;
+  kpis: {
+    revenue: number;
+    refundsTotal: number;
+    receiptsCount: number;
+    averageCheck: number;
+    marginRub: number | null;
+    marginPct: number | null;
+    deadStock30Count: number;
+    deadStock30RetailRub: number;
+    deadStock60Count: number;
+    deadStock60RetailRub: number;
+  };
+  dailySeries: Array<{
+    date: string;
+    isoDate: string;
+    revenue: number;
+    margin: number;
+  }>;
+  categoriesBreakdown: Array<{
+    name: string;
+    value: number;
+    sharePct: number;
+  }>;
+  paymentsBreakdown: Array<{
+    method: string;
+    amount: number;
+    sharePct: number;
+  }>;
+  sellersLeaderboard: Array<{
+    name: string;
+    receiptsCount: number;
+    revenue: number;
+    averageCheck: number;
+    margin: number | null;
+    sharePct: number;
+  }>;
+  topDeadStock: Array<{
+    model: string;
+    codeDisplay: string;
+    pointName: string;
+    days: number;
+    price: number;
+    cost: number | null;
+    qty: number;
+  }>;
+}
+
+export async function exportAnalyticsToExcel(
+  input: ExportAnalyticsSummaryInput,
+): Promise<void> {
+  const Excel = await loadExcelJs();
+  const workbook = new Excel.Workbook();
+  workbook.creator = 'iCase CRM';
+  workbook.created = new Date();
+
+  const showCost = Boolean(input.canViewCostPrice);
+  const subtitle = [
+    `Сформировано: ${formatDateTime(new Date().toISOString())}`,
+    `Период: ${input.periodLabel}`,
+    `Точка: ${input.locationLabel}`,
+  ].join(' · ');
+
+  // ── Лист 1: «Сводка и динамика» ────────────────────────────────────────────
+  const sheetMain = workbook.addWorksheet('Сводка и динамика', {
+    views: [{ state: 'frozen', ySplit: 3 }],
+  });
+  const mainCols = showCost ? 4 : 3;
+
+  styleTitleBanner(
+    sheetMain,
+    'iCase CRM — Управленческая сводка и динамика продаж',
+    subtitle,
+    mainCols,
+  );
+
+  const kpiHeader = sheetMain.addRow(['Ключевой показатель (KPI)', 'Значение', 'Примечание']);
+  styleHeaderRow(kpiHeader, 3);
+
+  const kpiRowsData: Array<[string, number | string, string, 'currency' | 'int' | 'text']> = [
+    ['Чистая выручка за период', input.kpis.revenue, 'За вычетом возвратов', 'currency'],
+    ['Возвраты за период', input.kpis.refundsTotal, 'Сумма проведённых возвратов', 'currency'],
+    ...(showCost && input.kpis.marginRub != null
+      ? ([
+          [
+            'Валовая маржа',
+            input.kpis.marginRub,
+            `Рентабельность: ${(input.kpis.marginPct ?? 0).toFixed(1)}%`,
+            'currency',
+          ],
+        ] as Array<[string, number | string, string, 'currency' | 'int' | 'text']>)
+      : []),
+    ['Количество чеков', input.kpis.receiptsCount, 'Проведённые продажи POS', 'int'],
+    ['Средний чек', input.kpis.averageCheck, 'Чистая выручка / кол-во чеков', 'currency'],
+    [
+      'Залежавшийся товар (30+ дн.)',
+      input.kpis.deadStock30RetailRub,
+      `Позиций: ${input.kpis.deadStock30Count} (из них 60+ дн.: ${input.kpis.deadStock60Count})`,
+      'currency',
+    ],
+  ];
+
+  for (const [label, val, note, fmtKind] of kpiRowsData) {
+    const r = sheetMain.addRow([label, val, note]);
+    styleDataRow(r, 3);
+    if (fmtKind === 'currency') {
+      r.getCell(2).numFmt = CURRENCY_FMT;
+      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+    } else if (fmtKind === 'int') {
+      r.getCell(2).numFmt = INTEGER_FMT;
+      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+
+  sheetMain.addRow([]);
+  const dailyTitle = sheetMain.addRow(['Динамика выручки по дням выбранного периода']);
+  dailyTitle.getCell(1).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+
+  const dailyHeaders = [
+    'Дата (ISO)',
+    'День',
+    'Чистая выручка',
+    ...(showCost ? ['Валовая маржа'] : []),
+  ];
+  const dailyHeaderRow = sheetMain.addRow(dailyHeaders);
+  styleHeaderRow(dailyHeaderRow, dailyHeaders.length);
+  const dailyFirstRow = dailyHeaderRow.number + 1;
+
+  let sumDailyRev = 0;
+  let sumDailyMargin = 0;
+
+  for (const pt of input.dailySeries) {
+    sumDailyRev += pt.revenue;
+    if (showCost) sumDailyMargin += pt.margin;
+
+    const r = sheetMain.addRow([
+      pt.isoDate,
+      pt.date,
+      pt.revenue,
+      ...(showCost ? [pt.margin] : []),
+    ]);
+    styleDataRow(r, dailyHeaders.length);
+    setExplicitTextCell(r.getCell(1), pt.isoDate);
+    setExplicitTextCell(r.getCell(2), pt.date);
+    r.getCell(3).numFmt = CURRENCY_FMT;
+    r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+    if (showCost) {
+      r.getCell(4).numFmt = CURRENCY_FMT;
+      r.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+
+  const dailyLastRow = Math.max(dailyFirstRow, sheetMain.rowCount);
+  const dailyTotalRow = sheetMain.addRow(new Array(dailyHeaders.length).fill(''));
+  dailyTotalRow.getCell(1).value = 'ИТОГО';
+  if (input.dailySeries.length > 0) {
+    dailyTotalRow.getCell(3).value = {
+      formula: `SUM(C${dailyFirstRow}:C${dailyLastRow})`,
+      result: sumDailyRev,
+    };
+    dailyTotalRow.getCell(3).numFmt = CURRENCY_FMT;
+    dailyTotalRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    if (showCost) {
+      dailyTotalRow.getCell(4).value = {
+        formula: `SUM(D${dailyFirstRow}:D${dailyLastRow})`,
+        result: sumDailyMargin,
+      };
+      dailyTotalRow.getCell(4).numFmt = CURRENCY_FMT;
+      dailyTotalRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+  styleTotalsRow(dailyTotalRow, dailyHeaders.length);
+  autoFitColumns(sheetMain, kpiHeader.number, Math.max(3, dailyHeaders.length), {
+    1: { min: 26, max: 40 },
+    3: { min: 20, max: 38 },
+  });
+
+  // ── Лист 2: «Рейтинг продавцов и структура» ────────────────────────────────
+  const sheetSellers = workbook.addWorksheet('Рейтинг продавцов', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  const sellerHeaders = [
+    'Сотрудник',
+    'Чеков (шт.)',
+    'Чистая выручка',
+    'Средний чек',
+    'Доля выручки (%)',
+    ...(showCost ? ['Валовая маржа'] : []),
+  ];
+  const sellerCols = sellerHeaders.length;
+
+  styleTitleBanner(
+    sheetSellers,
+    'iCase CRM — Рейтинг продавцов и вклад в выручку',
+    subtitle,
+    sellerCols,
+  );
+
+  const sellerHeaderRow = sheetSellers.addRow(sellerHeaders);
+  styleHeaderRow(sellerHeaderRow, sellerCols);
+  const sellerFirstRow = sellerHeaderRow.number + 1;
+
+  let sumSellerReceipts = 0;
+  let sumSellerRev = 0;
+  let sumSellerMargin = 0;
+
+  for (const s of input.sellersLeaderboard) {
+    sumSellerReceipts += s.receiptsCount;
+    sumSellerRev += s.revenue;
+    if (showCost && s.margin != null) sumSellerMargin += s.margin;
+
+    const r = sheetSellers.addRow([
+      s.name,
+      s.receiptsCount,
+      s.revenue,
+      s.averageCheck,
+      `${s.sharePct.toFixed(1)}%`,
+      ...(showCost ? [s.margin ?? 0] : []),
+    ]);
+    styleDataRow(r, sellerCols);
+    r.getCell(2).numFmt = INTEGER_FMT;
+    r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(3).numFmt = CURRENCY_FMT;
+    r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(4).numFmt = CURRENCY_FMT;
+    r.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+    if (showCost) {
+      r.getCell(6).numFmt = CURRENCY_FMT;
+      r.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+
+  const sellerLastRow = Math.max(sellerFirstRow, sheetSellers.rowCount);
+  const sellerTotalRow = sheetSellers.addRow(new Array(sellerCols).fill(''));
+  sellerTotalRow.getCell(1).value = 'ИТОГО';
+
+  if (input.sellersLeaderboard.length > 0) {
+    sellerTotalRow.getCell(2).value = {
+      formula: `SUM(B${sellerFirstRow}:B${sellerLastRow})`,
+      result: sumSellerReceipts,
+    };
+    sellerTotalRow.getCell(2).numFmt = INTEGER_FMT;
+    sellerTotalRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    sellerTotalRow.getCell(3).value = {
+      formula: `SUM(C${sellerFirstRow}:C${sellerLastRow})`,
+      result: sumSellerRev,
+    };
+    sellerTotalRow.getCell(3).numFmt = CURRENCY_FMT;
+    sellerTotalRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    if (showCost) {
+      sellerTotalRow.getCell(6).value = {
+        formula: `SUM(F${sellerFirstRow}:F${sellerLastRow})`,
+        result: sumSellerMargin,
+      };
+      sellerTotalRow.getCell(6).numFmt = CURRENCY_FMT;
+      sellerTotalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+  styleTotalsRow(sellerTotalRow, sellerCols);
+
+  // Добавим ниже компактные блоки категорий и способов оплаты
+  sheetSellers.addRow([]);
+  const catSub = sheetSellers.addRow(['Выручка по товарным группам']);
+  catSub.getCell(1).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+  const catHdr = sheetSellers.addRow(['Категория', 'Сумма выручки', 'Доля (%)']);
+  styleHeaderRow(catHdr, 3);
+  for (const c of input.categoriesBreakdown) {
+    const r = sheetSellers.addRow([c.name, c.value, `${c.sharePct.toFixed(1)}%`]);
+    styleDataRow(r, 3);
+    r.getCell(2).numFmt = CURRENCY_FMT;
+    r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+  }
+
+  sheetSellers.addRow([]);
+  const paySub = sheetSellers.addRow(['Распределение по способам оплаты']);
+  paySub.getCell(1).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+  const payHdr = sheetSellers.addRow(['Способ оплаты', 'Сумма', 'Доля (%)']);
+  styleHeaderRow(payHdr, 3);
+  for (const p of input.paymentsBreakdown) {
+    const r = sheetSellers.addRow([p.method, p.amount, `${p.sharePct.toFixed(1)}%`]);
+    styleDataRow(r, 3);
+    r.getCell(2).numFmt = CURRENCY_FMT;
+    r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+  }
+
+  autoFitColumns(sheetSellers, sellerHeaderRow.number, sellerCols, {
+    1: { min: 24, max: 40 },
+  });
+
+  // ── Лист 3: «Топ неликвида (Dead Stock)» ───────────────────────────────────
+  const sheetDead = workbook.addWorksheet('Топ неликвида (Dead Stock)', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  const deadHeaders = [
+    'Модель',
+    'IMEI / S/N',
+    'Точка',
+    'Дней на складе',
+    'Кол-во',
+    'Розничная цена',
+    ...(showCost ? ['Себестоимость'] : []),
+  ];
+  const deadCols = deadHeaders.length;
+
+  styleTitleBanner(
+    sheetDead,
+    'iCase CRM — Топ-10 залежавшихся остатков (Dead Stock 30+ дн.)',
+    subtitle,
+    deadCols,
+  );
+
+  const deadHeaderRow = sheetDead.addRow(deadHeaders);
+  styleHeaderRow(deadHeaderRow, deadCols);
+  const deadFirstRow = deadHeaderRow.number + 1;
+
+  let sumDeadQty = 0;
+  let sumDeadRetail = 0;
+  let sumDeadCost = 0;
+
+  for (const item of input.topDeadStock) {
+    const qty = Math.max(1, item.qty);
+    const lineRetail = item.price * qty;
+    const lineCost = showCost && item.cost != null ? item.cost * qty : 0;
+
+    sumDeadQty += qty;
+    sumDeadRetail += lineRetail;
+    if (showCost) sumDeadCost += lineCost;
+
+    const r = sheetDead.addRow([
+      item.model,
+      item.codeDisplay,
+      item.pointName,
+      item.days,
+      qty,
+      lineRetail,
+      ...(showCost ? [lineCost] : []),
+    ]);
+    styleDataRow(r, deadCols);
+    setExplicitTextCell(r.getCell(2), item.codeDisplay);
+
+    const daysCell = r.getCell(4);
+    daysCell.numFmt = INTEGER_FMT;
+    daysCell.alignment = { vertical: 'middle', horizontal: 'right' };
+    if (item.days >= 60) {
+      daysCell.fill = STATUS_STYLES.dead.fill;
+      daysCell.font = STATUS_STYLES.dead.font;
+    } else if (item.days >= 30) {
+      daysCell.fill = STATUS_STYLES.aging.fill;
+      daysCell.font = STATUS_STYLES.aging.font;
+    }
+
+    r.getCell(5).numFmt = INTEGER_FMT;
+    r.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(6).numFmt = CURRENCY_FMT;
+    r.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+    if (showCost) {
+      r.getCell(7).numFmt = CURRENCY_FMT;
+      r.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+
+  const deadLastRow = Math.max(deadFirstRow, sheetDead.rowCount);
+  const deadTotalRow = sheetDead.addRow(new Array(deadCols).fill(''));
+  deadTotalRow.getCell(1).value = 'ИТОГО';
+  if (input.topDeadStock.length > 0) {
+    deadTotalRow.getCell(5).value = {
+      formula: `SUM(E${deadFirstRow}:E${deadLastRow})`,
+      result: sumDeadQty,
+    };
+    deadTotalRow.getCell(5).numFmt = INTEGER_FMT;
+    deadTotalRow.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    deadTotalRow.getCell(6).value = {
+      formula: `SUM(F${deadFirstRow}:F${deadLastRow})`,
+      result: sumDeadRetail,
+    };
+    deadTotalRow.getCell(6).numFmt = CURRENCY_FMT;
+    deadTotalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    if (showCost) {
+      deadTotalRow.getCell(7).value = {
+        formula: `SUM(G${deadFirstRow}:G${deadLastRow})`,
+        result: sumDeadCost,
+      };
+      deadTotalRow.getCell(7).numFmt = CURRENCY_FMT;
+      deadTotalRow.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  }
+  styleTotalsRow(deadTotalRow, deadCols);
+  autoFitColumns(sheetDead, deadHeaderRow.number, deadCols, {
+    1: { min: 24, max: 44 },
+    2: { min: 19, max: 26 },
+  });
+
+  await downloadWorkbook(workbook, `icase-analytics-${buildDateStamp()}.xlsx`);
+}

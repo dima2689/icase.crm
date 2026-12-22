@@ -19,6 +19,7 @@ import {
 import { useDisclosure } from '@mantine/hooks';
 import {
   ArrowLeftRight,
+  BarChart3,
   LogOut,
   Package,
   Printer,
@@ -78,6 +79,12 @@ const NAV_SECTIONS: NavSectionConfig[] = [
     label: 'Клиенты',
     description: 'База покупателей и скидки',
     icon: <Users size={18} />,
+  },
+  {
+    key: 'analytics',
+    label: 'Аналитика',
+    description: 'Выручка, маржа и дашборд',
+    icon: <BarChart3 size={18} />,
   },
   {
     key: 'printing',
@@ -141,7 +148,9 @@ export function CrmAppShell({
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
 
   const perms = usePermissions(staff);
-  const visibleSections = NAV_SECTIONS.filter((sec) => perms.canAccessSection(sec.key));
+  const visibleSections = NAV_SECTIONS.filter((sec) =>
+    sec.key === 'analytics' ? perms.canViewAnalytics : perms.canAccessSection(sec.key),
+  );
   const canSwitchStore =
     staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || stores.length > 1;
   const canManageShift = perms.canAccessSection('shifts');

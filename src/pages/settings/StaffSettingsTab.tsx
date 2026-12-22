@@ -100,6 +100,7 @@ const ROLE_BADGE_COLORS: Record<StaffRole, string> = {
 
 const MATRIX_ROLES: StaffRole[] = ['owner', 'manager', 'storekeeper', 'seller', 'master'];
 const MATRIX_KEYS: PermissionKey[] = [
+  'canViewAnalytics',
   'canViewCostPrice',
   'canManageStock',
   'canReceiveStock',

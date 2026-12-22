@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -76,14 +76,16 @@ import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { TransferStockModal } from './TransferStockModal';
 
-interface StockScreenProps {
+export interface StockScreenProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
   onSendToPos: (row: StockRow) => void;
   onOpenInventory?: () => void;
+  pendingAgeFilter?: DeadStockAgeFilter | null;
+  onConsumePendingAgeFilter?: () => void;
 }
 
-type DeadStockAgeFilter = 'all' | 'aging_30' | 'dead_60';
+export type DeadStockAgeFilter = 'all' | 'aging_30' | 'dead_60';
 
 const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
   actions: 'Действия',
@@ -135,7 +137,14 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return str;
 }
 
-export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory }: StockScreenProps) {
+export function StockScreen({
+  staff,
+  currentStore,
+  onSendToPos,
+  onOpenInventory,
+  pendingAgeFilter,
+  onConsumePendingAgeFilter,
+}: StockScreenProps) {
   const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
 
@@ -145,7 +154,17 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [conditionFilter, setConditionFilter] = useState<'all' | 'new' | 'used'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('in_stock');
-  const [ageFilter, setAgeFilter] = useState<DeadStockAgeFilter>('all');
+  const [ageFilter, setAgeFilter] = useState<DeadStockAgeFilter>(
+    () => pendingAgeFilter ?? 'all',
+  );
+
+  useEffect(() => {
+    if (pendingAgeFilter) {
+      setAgeFilter(pendingAgeFilter);
+      setStatusFilter('in_stock');
+      onConsumePendingAgeFilter?.();
+    }
+  }, [pendingAgeFilter, onConsumePendingAgeFilter]);
   const [exportingExcel, setExportingExcel] = useState(false);
 
   const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});

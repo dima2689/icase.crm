@@ -31,6 +31,7 @@ export function normalizeStaffRole(rawRole: string | null | undefined): StaffRol
 }
 
 export type PermissionKey =
+  | 'canViewAnalytics'
   | 'canViewCostPrice'
   | 'canManageStock'
   | 'canRefundReceipt'
@@ -55,6 +56,11 @@ export interface PermissionRule {
  * Единая декларативная матрица прав доступа CRM (синхронизирована с PostgreSQL RLS и `0072_employee_access.sql`).
  */
 export const PERMISSIONS: Record<PermissionKey, PermissionRule> = {
+  canViewAnalytics: {
+    allowedRoles: ['owner', 'manager'],
+    deniedByTokens: ['reports', 'analytics', 'view:analytics'],
+    label: 'Доступ к разделу «Аналитика и дашборд руководителя»',
+  },
   canViewCostPrice: {
     allowedRoles: ['owner', 'manager', 'storekeeper'],
     deniedByTokens: ['cost'],
@@ -124,6 +130,7 @@ const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
   repairs: ['owner', 'manager', 'seller', 'master'],
   shifts: ['owner', 'manager', 'seller'],
   clients: ['owner', 'manager', 'seller', 'master'],
+  analytics: ['owner', 'manager'],
   printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
   settings: ['owner', 'manager'],
 };
@@ -134,6 +141,7 @@ const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   repairs: ['repair', 'view:repairs'],
   shifts: ['shift', 'view:shifts'],
   clients: ['clients', 'view:clients'],
+  analytics: ['reports', 'analytics', 'view:analytics'],
   printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
 };
@@ -170,6 +178,9 @@ export function checkSectionAccessForStaff(
   const role = normalizeStaffRole(staff.role);
   if (!role) return false;
 
+  if (section === 'analytics') {
+    return checkPermissionForStaff(staff, 'canViewAnalytics');
+  }
   if (section === 'settings') {
     return checkPermissionForStaff(staff, 'canManageSettings');
   }
@@ -187,6 +198,7 @@ export function evaluatePermissions(
   const role = staff?.isActive ? normalizeStaffRole(staff.role) : null;
 
   const flags: Record<PermissionKey, boolean> = {
+    canViewAnalytics: checkPermissionForStaff(staff, 'canViewAnalytics'),
     canViewCostPrice: checkPermissionForStaff(staff, 'canViewCostPrice'),
     canManageStock: checkPermissionForStaff(staff, 'canManageStock'),
     canReceiveStock: checkPermissionForStaff(staff, 'canReceiveStock'),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,12 +25,14 @@ import { CrmAppShell } from './components/CrmAppShell';
 import { LoginScreen } from './components/LoginScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
-import { StockScreen } from './components/stock/StockScreen';
+import { StockScreen, type DeadStockAgeFilter } from './components/stock/StockScreen';
 import { ClientsPage } from './pages/clients/ClientsPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { InventoryPage } from './pages/stock/InventoryPage';
+
+const LazyAnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -40,6 +42,7 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
   'repairs',
   'shifts',
   'clients',
+  'analytics',
   'printing',
   'settings',
 ];
@@ -50,6 +53,7 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   repairs: 'Ремонты',
   shifts: 'Смены и касса',
   clients: 'Клиенты',
+  analytics: 'Аналитика',
   printing: 'Печать и шаблоны',
   settings: 'Настройки',
 };
@@ -118,6 +122,7 @@ function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
     'repairs',
     'shifts',
     'clients',
+    'analytics',
     'printing',
     'settings',
   ];
@@ -140,6 +145,17 @@ function persistStoreId(storeId: string): void {
   }
 }
 
+function RedirectToDefaultSection({
+  onRedirect,
+}: {
+  onRedirect: () => void;
+}) {
+  useEffect(() => {
+    onRedirect();
+  }, [onRedirect]);
+  return null;
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -155,6 +171,8 @@ export function App() {
   const [stockSubView, setStockSubView] = useState<'list' | 'inventory'>(
     () => readRouteFromUrl()?.stockSubView ?? 'list',
   );
+  const [pendingStockAgeFilter, setPendingStockAgeFilter] =
+    useState<DeadStockAgeFilter | null>(null);
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
   const [pendingPosCustomer, setPendingPosCustomer] = useState<PendingClientContext | null>(null);
   const [pendingRepairCustomer, setPendingRepairCustomer] = useState<PendingClientContext | null>(
@@ -283,7 +301,7 @@ export function App() {
     };
   }, [hydrateSession, queryClient]);
 
-  // Защита от прямого перехода по URL (#settings, #stock/inventory и др.) в активной сессии
+  // Защита от прямого перехода по URL (#analytics, /analytics, #settings, #stock/inventory и др.)
   useEffect(() => {
     if (!staff) return;
     const handleLocationChange = () => {
@@ -316,6 +334,15 @@ export function App() {
   const handleOpenInventory = () => {
     if (!staff) return;
     applyGuardedRoute(staff, { section: 'stock', stockSubView: 'inventory' }, true);
+  };
+
+  const handleNavigateToDeadStock = (locationId?: string) => {
+    if (!staff) return;
+    if (locationId && locationId !== 'all' && stores.some((s) => s.id === locationId)) {
+      handleSelectStore(locationId);
+    }
+    setPendingStockAgeFilter('aging_30');
+    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true);
   };
 
   const handleSignOut = async () => {
@@ -476,6 +503,8 @@ export function App() {
                 currentStore={currentStore}
                 onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
                 onOpenInventory={handleOpenInventory}
+                pendingAgeFilter={pendingStockAgeFilter}
+                onConsumePendingAgeFilter={() => setPendingStockAgeFilter(null)}
               />
             );
           }
@@ -498,6 +527,41 @@ export function App() {
 
           if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
             return <ShiftsScreen staff={staff} currentStore={currentStore} />;
+          }
+
+          if (activeSection === 'analytics') {
+            return (
+              <RequirePermission
+                permission="canViewAnalytics"
+                fallback={
+                  <RedirectToDefaultSection
+                    onRedirect={() => {
+                      const target = resolveDefaultSectionForProfile(staff);
+                      applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                    }}
+                  />
+                }
+              >
+                <Suspense
+                  fallback={
+                    <Center mih={360}>
+                      <Stack align="center" gap="xs">
+                        <Loader color="blue" size="md" />
+                        <Text size="sm" c="dimmed">
+                          Загружаем аналитику и графики…
+                        </Text>
+                      </Stack>
+                    </Center>
+                  }
+                >
+                  <LazyAnalyticsPage
+                    staff={staff}
+                    stores={stores}
+                    onNavigateToDeadStock={handleNavigateToDeadStock}
+                  />
+                </Suspense>
+              </RequirePermission>
+            );
           }
 
           if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
