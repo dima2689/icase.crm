@@ -20,17 +20,21 @@ import {
   Copy,
   Download,
   Edit3,
+  Grid,
   Plus,
   Printer,
+  RotateCcw,
   Star,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
   exportPrintTemplatesJson,
+  isBuiltinPresetTemplateId,
   useDeletePrintTemplate,
   useDuplicatePrintTemplate,
   useImportPrintTemplates,
+  useResetSinglePresetTemplate,
   useSavePrintTemplate,
   useSetDefaultPrintTemplate,
 } from '../../api/printTemplates';
@@ -39,9 +43,11 @@ import {
   DEFAULT_SAMPLE_DATA,
   getPresetSizeOptions,
 } from '../../features/printing/presets';
-import { printDocuments } from '../../features/printing/printEngine';
+import { computeA4GridLayout, printDocuments } from '../../features/printing/printEngine';
 import {
+  PRINT_TEMPLATE_PURPOSE_LABELS,
   PRINT_TEMPLATE_TYPE_LABELS,
+  type PrintTemplatePurpose,
   type PrintTemplateRecord,
   type PrintTemplateType,
 } from '../../features/printing/types';
@@ -54,7 +60,28 @@ interface TemplateLibraryTabProps {
   onEditTemplate: (template: PrintTemplateRecord) => void;
 }
 
-const PRESET_OPTIONS = getPresetSizeOptions();
+const PRESET_OPTIONS = [
+  ...getPresetSizeOptions(),
+  {
+    value: 'custom',
+    label: 'Свой размер (мм)',
+    type: 'price_tag' as PrintTemplateType,
+    widthMm: 58,
+    heightMm: 40,
+  },
+];
+
+const PURPOSE_SELECT_DATA: Array<{ value: PrintTemplatePurpose; label: string }> = [
+  { value: 'price_new', label: 'Ценник новый' },
+  { value: 'price_used', label: 'Ценник Б/У' },
+  { value: 'imei_label', label: 'Этикетка IMEI' },
+  { value: 'warranty_card', label: 'Гарантийный талон' },
+  { value: 'tradein_contract', label: 'Договор Trade-In' },
+  { value: 'preorder_receipt', label: 'Бланк предзаказа' },
+  { value: 'sales_receipt', label: 'Товарный чек' },
+  { value: 'repair_act', label: 'Акт приёма в ремонт' },
+  { value: 'custom', label: 'Универсальный шаблон' },
+];
 
 export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibraryTabProps) {
   const { isMobile } = useResponsive();
@@ -63,20 +90,24 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
   const [createOpened, setCreateOpened] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPreset, setNewPreset] = useState<string>('label-58x40');
-  const [newType, setNewType] = useState<PrintTemplateType>('label');
+  const [newType, setNewType] = useState<PrintTemplateType>('price_tag');
+  const [newPurpose, setNewPurpose] = useState<PrintTemplatePurpose>('price_new');
   const [newWidth, setNewWidth] = useState<number>(58);
   const [newHeight, setNewHeight] = useState<number>(40);
   const [printingId, setPrintingId] = useState<string | null>(null);
+  const [resetConfirmTpl, setResetConfirmTpl] = useState<PrintTemplateRecord | null>(null);
 
   const saveMutation = useSavePrintTemplate();
   const setDefaultMutation = useSetDefaultPrintTemplate();
   const duplicateMutation = useDuplicatePrintTemplate();
   const deleteMutation = useDeletePrintTemplate();
   const importMutation = useImportPrintTemplates();
+  const resetPresetMutation = useResetSinglePresetTemplate();
 
   const handlePresetChange = (val: string | null) => {
     const key = val || 'label-58x40';
     setNewPreset(key);
+    if (key === 'custom') return;
     const matched = PRESET_OPTIONS.find((p) => p.value === key);
     if (matched) {
       setNewType(matched.type);
@@ -86,16 +117,20 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
   };
 
   const handleCreate = async () => {
-    const trimmed = newName.trim() || `Новый шаблон (${newWidth}×${newHeight} мм)`;
+    const safeW = Math.max(20, Math.min(400, Number(newWidth) || 58));
+    const safeH = Math.max(20, Math.min(400, Number(newHeight) || 40));
+    const trimmed = newName.trim() || `${PRINT_TEMPLATE_PURPOSE_LABELS[newPurpose]} (${safeW}×${safeH} мм)`;
     try {
       const created = await saveMutation.mutateAsync({
         id: generateUuid(),
         name: trimmed,
         type: newType,
-        widthMm: newWidth,
-        heightMm: newHeight,
+        purpose: newPurpose,
+        widthMm: safeW,
+        heightMm: safeH,
+        paddingMm: safeW >= 140 ? 12 : 2,
         isDefault: false,
-        schema: createEmptyTemplate(newWidth, newHeight, trimmed),
+        schema: createEmptyTemplate(safeW, safeH, trimmed),
       });
       setCreateOpened(false);
       setNewName('');
@@ -131,15 +166,15 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `icase-print-templates-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `shablony-pechati-icase-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
     notifications.show({
       color: 'teal',
-      title: 'Экспорт выполнен',
-      message: `Выгружено шаблонов: ${templates.length}`,
+      title: 'Резервная копия выгружена',
+      message: `Сохранено шаблонов в файл: ${templates.length}`,
     });
   };
 
@@ -150,13 +185,13 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
       const count = await importMutation.mutateAsync(raw);
       notifications.show({
         color: 'teal',
-        title: 'Импорт завершён',
-        message: `Добавлено шаблонов: ${count}`,
+        title: 'Шаблоны загружены',
+        message: `Добавлено шаблонов из файла: ${count}`,
       });
     } catch (err) {
       notifications.show({
         color: 'red',
-        title: 'Ошибка импорта JSON',
+        title: 'Ошибка загрузки файла шаблонов',
         message: err instanceof Error ? err.message : 'Проверьте формат файла шаблонов',
       });
     } finally {
@@ -166,12 +201,32 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
     }
   };
 
+  const handleConfirmResetPreset = async () => {
+    if (!resetConfirmTpl) return;
+    try {
+      const restored = await resetPresetMutation.mutateAsync(resetConfirmTpl.id);
+      notifications.show({
+        color: 'teal',
+        title: 'Шаблон восстановлен к стандарту',
+        message: restored.name,
+      });
+      setResetConfirmTpl(null);
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось сбросить шаблон',
+        message: err instanceof Error ? err.message : 'Ошибка сброса шаблона',
+      });
+    }
+  };
+
   return (
     <Stack gap="md">
       <Group justify="space-between" align="center" wrap="wrap" gap="xs">
         <Text size="sm" c="dimmed">
-          Всего шаблонов: <b className="tabular-nums">{templates.length}</b>. Активный шаблон по
-          умолчанию для каждого типа используется при печати в 1 клик из Склада, Приёмки и Кассы.
+          Всего шаблонов: <b className="tabular-nums">{templates.length}</b>. Шаблон со статусом
+          «По умолчанию» используется при быстрой печати в 1 клик из Склада, Приёмки, Предзаказов и
+          Кассы.
         </Text>
 
         <Group gap="xs" wrap="wrap">
@@ -208,7 +263,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
               leftSection={<Plus size={16} />}
               onClick={() => setCreateOpened(true)}
             >
-              + Создать шаблон
+              + Новый шаблон
             </Button>
           </RequirePermission>
         </Group>
@@ -216,7 +271,14 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
 
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
         {templates.map((tpl) => {
-          const typeInfo = PRINT_TEMPLATE_TYPE_LABELS[tpl.type];
+          const typeInfo = PRINT_TEMPLATE_TYPE_LABELS[tpl.type] ?? PRINT_TEMPLATE_TYPE_LABELS.label;
+          const purposeLabel = tpl.purpose ? PRINT_TEMPLATE_PURPOSE_LABELS[tpl.purpose] : null;
+          const isBuiltin = isBuiltinPresetTemplateId(tpl.id);
+          const gridInfo =
+            tpl.a4Grid?.enabled && tpl.widthMm < 200 && tpl.heightMm < 280
+              ? computeA4GridLayout(tpl.widthMm, tpl.heightMm, tpl.a4Grid)
+              : null;
+
           return (
             <Paper
               key={tpl.id}
@@ -236,6 +298,11 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                     <Badge color={typeInfo.color} variant="light" size="sm">
                       {typeInfo.shortLabel}
                     </Badge>
+                    {purposeLabel && (
+                      <Badge color="gray" variant="light" size="sm">
+                        {purposeLabel}
+                      </Badge>
+                    )}
                     {tpl.isDefault && (
                       <Badge
                         color="teal"
@@ -244,6 +311,17 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                         leftSection={<Star size={11} />}
                       >
                         По умолчанию
+                      </Badge>
+                    )}
+                    {gridInfo && (
+                      <Badge
+                        color="indigo"
+                        variant="light"
+                        size="sm"
+                        leftSection={<Grid size={10} />}
+                        className="tabular-nums"
+                      >
+                        А4: {gridInfo.cols}×{gridInfo.rows}
                       </Badge>
                     )}
                   </Group>
@@ -257,7 +335,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                     {tpl.name}
                   </Text>
                   <Text size="xs" c="dimmed" mt={4} className="tabular-nums">
-                    Обновлён: {formatDateTime(tpl.updatedAt)} · Полей:{' '}
+                    Обновлён: {formatDateTime(tpl.updatedAt)} · Элементов:{' '}
                     {tpl.schema.schemas.flat().length}
                   </Text>
                 </Box>
@@ -294,7 +372,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                       style={{ flex: 1 }}
                       onClick={() => onEditTemplate(tpl)}
                     >
-                      Редактировать
+                      Открыть в редакторе
                     </Button>
                   )}
 
@@ -312,43 +390,57 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
 
                   {canEditPrintTemplates && (
                     <>
-                      <Tooltip label="Дублировать" withArrow>
-                    <ActionIcon
-                      variant="default"
-                      size="md"
-                      onClick={async () => {
-                        const copy = await duplicateMutation.mutateAsync(tpl.id);
-                        notifications.show({
-                          color: 'blue',
-                          title: 'Шаблон продублирован',
-                          message: copy.name,
-                        });
-                      }}
-                      aria-label="Дублировать шаблон"
-                    >
-                      <Copy size={15} />
-                    </ActionIcon>
-                  </Tooltip>
-
-                  <Tooltip label="Удалить шаблон" withArrow>
-                    <ActionIcon
-                      variant="subtle"
-                      color="red"
-                      size="md"
-                      disabled={templates.length <= 1}
-                      onClick={async () => {
-                        await deleteMutation.mutateAsync(tpl.id);
-                        notifications.show({
-                          color: 'gray',
-                          title: 'Шаблон удалён',
-                          message: tpl.name,
-                        });
-                      }}
-                      aria-label="Удалить шаблон"
-                    >
-                      <Trash2 size={15} />
-                    </ActionIcon>
+                      <Tooltip label="Дублировать шаблон" withArrow>
+                        <ActionIcon
+                          variant="default"
+                          size="md"
+                          onClick={async () => {
+                            const copy = await duplicateMutation.mutateAsync(tpl.id);
+                            notifications.show({
+                              color: 'blue',
+                              title: 'Создана копия шаблона',
+                              message: copy.name,
+                            });
+                          }}
+                          aria-label="Дублировать шаблон"
+                        >
+                          <Copy size={15} />
+                        </ActionIcon>
                       </Tooltip>
+
+                      {isBuiltin ? (
+                        <Tooltip label="Сбросить к стандарту" withArrow>
+                          <ActionIcon
+                            variant="subtle"
+                            color="orange"
+                            size="md"
+                            onClick={() => setResetConfirmTpl(tpl)}
+                            aria-label="Сбросить шаблон к стандарту"
+                          >
+                            <RotateCcw size={15} />
+                          </ActionIcon>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip label="Удалить шаблон" withArrow>
+                          <ActionIcon
+                            variant="subtle"
+                            color="red"
+                            size="md"
+                            disabled={templates.length <= 1}
+                            onClick={async () => {
+                              await deleteMutation.mutateAsync(tpl.id);
+                              notifications.show({
+                                color: 'gray',
+                                title: 'Шаблон удалён',
+                                message: tpl.name,
+                              });
+                            }}
+                            aria-label="Удалить шаблон"
+                          >
+                            <Trash2 size={15} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
                     </>
                   )}
                 </Group>
@@ -358,6 +450,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
         })}
       </SimpleGrid>
 
+      {/* Модалка создания нового шаблона */}
       <Modal
         opened={createOpened}
         onClose={() => setCreateOpened(false)}
@@ -368,49 +461,64 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
       >
         <Box className="crm-modal-form">
           <Stack gap="sm" className="crm-modal-body">
-          <TextInput
-            label="Название шаблона"
-            placeholder="Например: Термоэтикетка акция 58×40"
-            value={newName}
-            onChange={(e) => setNewName(e.currentTarget.value)}
-            data-autofocus
-          />
-
-          <Select
-            label="Пресет размера"
-            data={PRESET_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
-            value={newPreset}
-            onChange={handlePresetChange}
-          />
-
-          <Select
-            label="Тип шаблона"
-            value={newType}
-            onChange={(v) => setNewType((v as PrintTemplateType) || 'label')}
-            data={[
-              { value: 'label', label: 'Термоэтикетка (IMEI / штрихкод)' },
-              { value: 'price_tag', label: 'Ценник на витрину' },
-              { value: 'document', label: 'Документ А4 (гарантия / акт)' },
-            ]}
-          />
-
-          <Group grow>
-            <NumberInput
-              label="Ширина (мм)"
-              min={15}
-              max={420}
-              value={newWidth}
-              onChange={(v) => setNewWidth(Number(v) || 58)}
+            <TextInput
+              label="Название шаблона"
+              placeholder="Например: Акционный ценник Б/У 58×40"
+              value={newName}
+              onChange={(e) => setNewName(e.currentTarget.value)}
+              data-autofocus
             />
-            <NumberInput
-              label="Высота (мм)"
-              min={15}
-              max={594}
-              value={newHeight}
-              onChange={(v) => setNewHeight(Number(v) || 40)}
-            />
-          </Group>
 
+            <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+              <Select
+                label="Тип шаблона"
+                value={newType}
+                onChange={(v) => setNewType((v as PrintTemplateType) || 'price_tag')}
+                data={[
+                  { value: 'price_tag', label: 'Ценник' },
+                  { value: 'label', label: 'Этикетка' },
+                  { value: 'document', label: 'Документ А4 / А5' },
+                  { value: 'receipt', label: 'Чек / лента' },
+                ]}
+              />
+
+              <Select
+                label="Назначение"
+                value={newPurpose}
+                onChange={(v) => setNewPurpose((v as PrintTemplatePurpose) || 'price_new')}
+                data={PURPOSE_SELECT_DATA}
+              />
+            </SimpleGrid>
+
+            <Select
+              label="Формат листа / этикетки"
+              data={PRESET_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
+              value={newPreset}
+              onChange={handlePresetChange}
+            />
+
+            <Group grow>
+              <NumberInput
+                label="Ширина (мм)"
+                min={20}
+                max={400}
+                value={newWidth}
+                onChange={(v) => {
+                  setNewPreset('custom');
+                  setNewWidth(Number(v) || 58);
+                }}
+              />
+              <NumberInput
+                label="Высота (мм)"
+                min={20}
+                max={400}
+                value={newHeight}
+                onChange={(v) => {
+                  setNewPreset('custom');
+                  setNewHeight(Number(v) || 40);
+                }}
+              />
+            </Group>
           </Stack>
           <Box className="crm-sticky-modal-footer">
             <Group justify="flex-end" grow={isMobile} gap="xs">
@@ -432,6 +540,35 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
             </Group>
           </Box>
         </Box>
+      </Modal>
+
+      {/* Модалка подтверждения сброса встроенного пресета */}
+      <Modal
+        opened={Boolean(resetConfirmTpl)}
+        onClose={() => setResetConfirmTpl(null)}
+        title="Сбросить шаблон к стандарту"
+        fullScreen={isMobile}
+        centered
+        size="sm"
+      >
+        <Stack gap="sm">
+          <Text size="sm">
+            Восстановить заводской макет для шаблона <b>«{resetConfirmTpl?.name}»</b>? Все ручные
+            изменения в этом шаблоне будут заменены стандартной разметкой.
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={() => setResetConfirmTpl(null)}>
+              Отмена
+            </Button>
+            <Button
+              color="orange"
+              loading={resetPresetMutation.isPending}
+              onClick={() => void handleConfirmResetPreset()}
+            >
+              Сбросить к стандарту
+            </Button>
+          </Group>
+        </Stack>
       </Modal>
     </Stack>
   );

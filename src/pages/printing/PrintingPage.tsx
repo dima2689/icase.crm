@@ -2,13 +2,19 @@ import { useEffect, useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
 import { LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
+import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
 import { TemplateDesignerTab } from './TemplateDesignerTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
 
-export function PrintingPage() {
+export interface PrintingPageProps {
+  staff?: StaffProfile | null;
+  currentStore?: StorePoint | null;
+}
+
+export function PrintingPage({ staff = null, currentStore = null }: PrintingPageProps) {
   const { canEditPrintTemplates } = usePermissions();
   const templatesQuery = usePrintTemplates();
   const templates = templatesQuery.data ?? [];
@@ -19,6 +25,13 @@ export function PrintingPage() {
   useEffect(() => {
     if (!editingTemplate && templates.length > 0) {
       setEditingTemplate(templates[0]);
+      return;
+    }
+    if (editingTemplate && templates.length > 0) {
+      const refreshed = templates.find((t) => t.id === editingTemplate.id);
+      if (!refreshed) {
+        setEditingTemplate(templates[0]);
+      }
     }
   }, [templates, editingTemplate]);
 
@@ -43,12 +56,12 @@ export function PrintingPage() {
               <Printer size={22} color="#2563EB" />
               <Title order={3}>Печать, ценники и шаблоны документов</Title>
               <Badge variant="light" color="blue" className="tabular-nums">
-                pdfme + QZ Tray
+                Конструктор макетов
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
-              Кириллический генератор термоэтикеток IMEI, ценников, гарантийных талонов и актов
-              приёма в ремонт с прямой маршрутизацией на принтеры.
+              Визуальный редактор ценников, термоэтикеток IMEI, товарных чеков, бланков предзаказа,
+              гарантийных талонов и договоров с печатью на термопринтер или сеткой на А4.
             </Text>
           </Box>
         </Group>
@@ -72,7 +85,7 @@ export function PrintingPage() {
               </Tabs.Tab>
             </RequirePermission>
             <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
-              Настройки принтеров (QZ Tray)
+              Подключение принтеров
             </Tabs.Tab>
           </Tabs.List>
         </Box>
@@ -83,19 +96,23 @@ export function PrintingPage() {
 
         <RequirePermission permission="canEditPrintTemplates">
           <Tabs.Panel value="designer">
-          {editingTemplate ? (
-            <TemplateDesignerTab
-              templateRecord={editingTemplate}
-              isActive={activeTab === 'designer'}
-              onSaved={(updated) => setEditingTemplate(updated)}
-            />
-          ) : (
-            <Paper p="lg" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
-              <Text size="sm" c="dimmed">
-                Выберите шаблон в библиотеке, чтобы открыть его в визуальном конструкторе.
-              </Text>
-            </Paper>
-          )}
+            {editingTemplate ? (
+              <TemplateDesignerTab
+                templateRecord={editingTemplate}
+                templates={templates}
+                staff={staff}
+                currentStore={currentStore}
+                isActive={activeTab === 'designer'}
+                onSelectTemplate={(tpl) => setEditingTemplate(tpl)}
+                onSaved={(updated) => setEditingTemplate(updated)}
+              />
+            ) : (
+              <Paper p="lg" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+                <Text size="sm" c="dimmed">
+                  Выберите шаблон в библиотеке, чтобы открыть его в визуальном конструкторе.
+                </Text>
+              </Paper>
+            )}
           </Tabs.Panel>
         </RequirePermission>
 

@@ -1,8 +1,10 @@
 import { notifications } from '@mantine/notifications';
 import type { Font, Plugin, Schema, Template } from '@pdfme/common';
 import { generate } from '@pdfme/generator';
+import { PDFDocument, rgb } from '@pdfme/pdf-lib';
 import {
   barcodes,
+  ellipse,
   image,
   line,
   multiVariableText,
@@ -11,24 +13,110 @@ import {
   text,
 } from '@pdfme/schemas';
 import { getDefaultPrintTemplateSync, getPrintTemplateByIdSync } from '../../api/printTemplates';
+import { PDFME_RU_PLUGIN_NAMES } from './pdfmeRuLocale';
 import { connectQz, loadQzSettings, printPdfViaQz } from './qzService';
 import type {
+  PrintA4GridConfig,
   PrintDataMap,
   PrintTemplateRecord,
   PrintTemplateType,
 } from './types';
 
+function withLocalizedDefaultSchema<T extends Record<string, unknown>>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  plugin: Plugin<any>,
+  patch: T,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Plugin<any> {
+  if (!plugin || !plugin.propPanel) return plugin;
+  return {
+    ...plugin,
+    propPanel: {
+      ...plugin.propPanel,
+      defaultSchema: {
+        ...plugin.propPanel.defaultSchema,
+        ...patch,
+      },
+    },
+  };
+}
+
+const DEFAULT_TABLE_HEAD = ['Наименование', 'Кол-во', 'Цена', 'Сумма'];
+const DEFAULT_TABLE_CONTENT = JSON.stringify([
+  ['iPhone 16 Pro 256GB Natural Titanium', '1 шт.', '119 990 ₽', '119 990 ₽'],
+  ['Защитное стекло 3D', '1 шт.', '1 500 ₽', '1 500 ₽'],
+]);
+
+const localizedTextPlugin = withLocalizedDefaultSchema(text, {
+  fontName: 'Montserrat',
+  content: 'Текст надписи',
+});
+
+const localizedMvtPlugin = withLocalizedDefaultSchema(multiVariableText, {
+  fontName: 'Montserrat',
+  text: '{model} • {storage}',
+  variables: ['model', 'storage'],
+  content: JSON.stringify({ model: 'iPhone 16 Pro', storage: '256 GB' }),
+});
+
+const baseTableDefault = (table.propPanel?.defaultSchema ?? {}) as Record<string, unknown>;
+const baseHeadStyles =
+  baseTableDefault.headStyles && typeof baseTableDefault.headStyles === 'object'
+    ? (baseTableDefault.headStyles as Record<string, unknown>)
+    : {};
+const baseBodyStyles =
+  baseTableDefault.bodyStyles && typeof baseTableDefault.bodyStyles === 'object'
+    ? (baseTableDefault.bodyStyles as Record<string, unknown>)
+    : {};
+
+const localizedTablePlugin = withLocalizedDefaultSchema(table, {
+  head: DEFAULT_TABLE_HEAD,
+  headWidthPercentages: [46, 14, 20, 20],
+  content: DEFAULT_TABLE_CONTENT,
+  headStyles: {
+    ...baseHeadStyles,
+    fontName: 'Montserrat-Bold',
+    fontSize: 8.5,
+    backgroundColor: '#1E3A8A',
+    fontColor: '#FFFFFF',
+  },
+  bodyStyles: {
+    ...baseBodyStyles,
+    fontName: 'Montserrat',
+    fontSize: 8.5,
+    alternateBackgroundColor: '#F8FAFC',
+  },
+});
+
+const localizedCode128Plugin = withLocalizedDefaultSchema(barcodes.code128, {
+  content: '356789012345678',
+});
+
+const localizedEan13Plugin = withLocalizedDefaultSchema(barcodes.ean13, {
+  content: '4607001234562',
+});
+
+const localizedQrPlugin = withLocalizedDefaultSchema(barcodes.qrcode, {
+  content: 'https://icase52.ru',
+});
+
+/**
+ * Полный русифицированный реестр плагинов @pdfme/schemas.
+ * Ключи объекта отображаются в левой панели инструментов и в поле «Тип элемента» инспектора Designer,
+ * а сопоставление со схемами шаблона выполняется @pdfme/common по propPanel.defaultSchema.type.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const PDFME_PLUGINS: Record<string, Plugin<any>> = {
-  text,
-  multiVariableText,
-  code128: barcodes.code128,
-  ean13: barcodes.ean13,
-  qrcode: barcodes.qrcode,
-  image,
-  line,
-  rectangle,
-  table,
+  [PDFME_RU_PLUGIN_NAMES.text]: localizedTextPlugin,
+  [PDFME_RU_PLUGIN_NAMES.multiVariableText]: localizedMvtPlugin,
+  [PDFME_RU_PLUGIN_NAMES.table]: localizedTablePlugin,
+  [PDFME_RU_PLUGIN_NAMES.code128]: localizedCode128Plugin,
+  [PDFME_RU_PLUGIN_NAMES.ean13]: localizedEan13Plugin,
+  [PDFME_RU_PLUGIN_NAMES.qrcode]: localizedQrPlugin,
+  [PDFME_RU_PLUGIN_NAMES.image]: image,
+  [PDFME_RU_PLUGIN_NAMES.line]: line,
+  [PDFME_RU_PLUGIN_NAMES.rectangle]: rectangle,
+  [PDFME_RU_PLUGIN_NAMES.ellipse]: ellipse,
 };
 
 let cachedFontPromise: Promise<Font> | null = null;
@@ -46,17 +134,27 @@ export async function getPdfmeFonts(): Promise<Font> {
     cachedFontPromise = Promise.all([
       fetchFontBuffer('/fonts/Montserrat-Regular.ttf'),
       fetchFontBuffer('/fonts/Montserrat-Bold.ttf'),
+      fetchFontBuffer('/fonts/Montserrat-Italic.ttf').catch(() => null),
     ])
-      .then(([regular, bold]) => ({
-        Montserrat: {
-          data: regular,
-          fallback: true,
-        },
-        'Montserrat-Bold': {
-          data: bold,
-          fallback: false,
-        },
-      }))
+      .then(([regular, bold, italic]) => {
+        const fonts: Font = {
+          Montserrat: {
+            data: regular,
+            fallback: true,
+          },
+          'Montserrat-Bold': {
+            data: bold,
+            fallback: false,
+          },
+        };
+        if (italic) {
+          fonts['Montserrat-Italic'] = {
+            data: italic,
+            fallback: false,
+          };
+        }
+        return fonts;
+      })
       .catch((err) => {
         cachedFontPromise = null;
         throw err;
@@ -65,12 +163,83 @@ export async function getPdfmeFonts(): Promise<Font> {
   return cachedFontPromise;
 }
 
-/** Собирает словарь входных полей strictly по именам схем шаблона */
-function normalizeInputsForTemplate(
-  schema: Template,
+/**
+ * Очищает динамическое значение от артефактов undefined / null / NaN и пустых символов валюты или процента.
+ */
+export function sanitizeDynamicFieldValue(rawValue: unknown): string {
+  if (rawValue === undefined || rawValue === null) return '';
+  const str = String(rawValue).trim();
+  if (!str) return '';
+  const lower = str.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'nan') return '';
+  if (/^(?:undefined|null|nan)\s*[%₽]$/i.test(str)) return '';
+  if (/^АКБ\s*(?:undefined|null|nan)?\s*%?$/i.test(str)) return '';
+  if (str === '%' || str === '₽' || str === '- ₽' || str === '— ₽') return '';
+  return str;
+}
+
+function withVariableAliases(raw: PrintDataMap): PrintDataMap {
+  const out: PrintDataMap = {};
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = sanitizeDynamicFieldValue(v);
+  }
+  if (!out.storage && out.memory) out.storage = out.memory;
+  if (!out.memory && out.storage) out.memory = out.storage;
+  if (!out.warranty && out.warranty_period) out.warranty = out.warranty_period;
+  if (!out.warranty_period && out.warranty) out.warranty_period = out.warranty;
+  if (!out.prepayment && out.deposit_sum) out.prepayment = out.deposit_sum;
+  if (!out.deposit_sum && out.prepayment) out.deposit_sum = out.prepayment;
+  if (!out.comment && out.preorder_note && out.preorder_note !== '—') {
+    out.comment = out.preorder_note;
+  }
+  return out;
+}
+
+function stripBaseKeySuffix(fieldName: string): string {
+  return fieldName.replace(/_\d+$/, '');
+}
+
+function ensureValidEan13(candidate: string): string {
+  const digits = candidate.replace(/\D+/g, '');
+  if (digits.length === 12 || digits.length === 13) {
+    // Вычисляем контрольную 13-ю цифру EAN-13, чтобы bwip-js никогда не падал на произвольном артикуле
+    const d12 = digits.slice(0, 12);
+    let sum = 0;
+    for (let i = 0; i < 12; i += 1) {
+      sum += Number(d12[i]) * (i % 2 === 0 ? 1 : 3);
+    }
+    const check = (10 - (sum % 10)) % 10;
+    return `${d12}${check}`;
+  }
+  return '4607001234562';
+}
+
+/**
+ * Подготавливает шаблон и входные данные с поддержкой всех плагинов (text, multiVariableText, table, barcodes, image).
+ */
+function prepareTemplateAndInputs(
+  rawTemplate: Template,
   itemsData: PrintDataMap[],
-): Array<Record<string, string>> {
-  const schemaFields: Schema[] = schema.schemas.flat();
+): { template: Template; inputs: Array<Record<string, string>> } {
+  const template = JSON.parse(JSON.stringify(rawTemplate)) as Template;
+
+  // Для multiVariableText нормализуем двойные скобки {{var}} -> {var}
+  for (const page of template.schemas) {
+    for (const field of page) {
+      if (field.type === 'multiVariableText') {
+        const mvt = field as Schema & { text?: string; variables?: string[] };
+        if (typeof mvt.text === 'string' && mvt.text.includes('{{')) {
+          mvt.text = mvt.text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, '{$1}');
+        }
+        if (typeof mvt.text === 'string') {
+          const vars = Array.from(mvt.text.matchAll(/\{([^{}]+)\}/g)).map((m) => m[1]);
+          mvt.variables = Array.from(new Set(vars));
+        }
+      }
+    }
+  }
+
+  const schemaFields: Schema[] = template.schemas.flat();
   const fieldByName = new Map<string, Schema>();
   for (const field of schemaFields) {
     if (field.name) {
@@ -78,42 +247,265 @@ function normalizeInputsForTemplate(
     }
   }
 
-  return itemsData.map((raw) => {
+  const inputs = itemsData.map((rawItem) => {
+    const aliased = withVariableAliases(rawItem);
     const row: Record<string, string> = {};
+
     for (const [name, field] of fieldByName.entries()) {
       if (field.readOnly) {
         row[name] = typeof field.content === 'string' ? field.content : '';
         continue;
       }
-      const supplied = raw[name];
-      if (supplied !== undefined) {
-        row[name] = String(supplied);
+
+      const baseKey = stripBaseKeySuffix(name);
+      const hasDirectKey = Object.prototype.hasOwnProperty.call(aliased, name);
+      const hasBaseKey = Object.prototype.hasOwnProperty.call(aliased, baseKey);
+      const suppliedRaw = hasDirectKey
+        ? aliased[name]
+        : hasBaseKey
+          ? aliased[baseKey]
+          : undefined;
+
+      if (field.type === 'table') {
+        if (suppliedRaw && suppliedRaw.trim().startsWith('[')) {
+          row[name] = suppliedRaw;
+        } else if (aliased.items_table && aliased.items_table.trim().startsWith('[')) {
+          row[name] = aliased.items_table;
+        } else if (typeof field.content === 'string' && field.content.trim().startsWith('[')) {
+          row[name] = field.content;
+        } else {
+          row[name] = DEFAULT_TABLE_CONTENT;
+        }
+        continue;
+      }
+
+      if (field.type === 'multiVariableText') {
+        const mvt = field as Schema & { text?: string; variables?: string[] };
+        const vars = Array.isArray(mvt.variables) ? mvt.variables : [];
+        let sampleObj: Record<string, string> = {};
+        if (typeof field.content === 'string' && field.content.trim().startsWith('{')) {
+          try {
+            sampleObj = JSON.parse(field.content) as Record<string, string>;
+          } catch {
+            sampleObj = {};
+          }
+        }
+        const resolvedMap: Record<string, string> = {};
+        for (const vKey of vars) {
+          const cleanVal =
+            vKey in aliased
+              ? sanitizeDynamicFieldValue(aliased[vKey])
+              : sanitizeDynamicFieldValue(sampleObj[vKey]);
+          // Чтобы validateVariables в @pdfme/schemas не скрыл всю строку из-за одного пустого поля (например, battery у нового телефона),
+          // передаём пробел и аккуратно убираем висячие знаки % / ₽, если переменная пустая.
+          resolvedMap[vKey] = cleanVal || ' ';
+        }
+        if (typeof mvt.text === 'string') {
+          let cleanedText = mvt.text;
+          for (const vKey of vars) {
+            if (resolvedMap[vKey] === ' ') {
+              const esc = vKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              cleanedText = cleanedText
+                .replace(new RegExp(`\\s*[•·|,-]?\\s*(?:АКБ\\s*)?\\{${esc}\\}\\s*%?`, 'gi'), '')
+                .replace(new RegExp(`\\{${esc}\\}\\s*[₽%]?`, 'gi'), '');
+            }
+          }
+          mvt.text = cleanedText.replace(/^[•·|,\s-]+|[•·|,\s-]+$/g, '').trim() || ' ';
+          const activeVars = Array.from(mvt.text.matchAll(/\{([^{}]+)\}/g)).map((m) => m[1]);
+          mvt.variables = Array.from(new Set(activeVars));
+        }
+        row[name] = JSON.stringify(resolvedMap);
+        continue;
+      }
+
+      if (field.type === 'image') {
+        const imgVal = suppliedRaw || (typeof field.content === 'string' ? field.content : '');
+        row[name] = imgVal.startsWith('data:image/') ? imgVal : typeof field.content === 'string' ? field.content : '';
+        continue;
+      }
+
+      if (field.type === 'ean13') {
+        const candidate =
+          suppliedRaw ||
+          aliased.sku ||
+          aliased.barcode_imei ||
+          (typeof field.content === 'string' ? field.content : '');
+        row[name] = ensureValidEan13(candidate);
+        continue;
+      }
+
+      if (field.type === 'code128') {
+        const candidate =
+          (suppliedRaw || aliased.barcode_imei || aliased.sku || '').replace(/[^\x20-\x7E]/g, '').trim() ||
+          (typeof field.content === 'string' && field.content.trim() ? field.content.trim() : '000000000000000');
+        row[name] = candidate;
+        continue;
+      }
+
+      if (field.type === 'qrcode') {
+        const candidate =
+          suppliedRaw ||
+          aliased.qr_code ||
+          (typeof field.content === 'string' && field.content.trim() ? field.content.trim() : 'https://icase52.ru');
+        row[name] = candidate;
+        continue;
+      }
+
+      if (suppliedRaw !== undefined) {
+        row[name] = sanitizeDynamicFieldValue(suppliedRaw);
       } else if (typeof field.content === 'string') {
-        row[name] = field.content;
+        row[name] = sanitizeDynamicFieldValue(field.content);
       } else {
         row[name] = '';
       }
     }
+
     return row;
   });
+
+  return { template, inputs };
 }
 
-/** Генерирует единый PDF Blob (1 элемент массива itemsData = 1 страница) */
+export interface A4GridLayoutMetrics {
+  cols: number;
+  rows: number;
+  perPage: number;
+  marginMm: number;
+  gapMm: number;
+  itemWidthMm: number;
+  itemHeightMm: number;
+}
+
+const MM_TO_PT = 72 / 25.4;
+const A4_WIDTH_MM = 210;
+const A4_HEIGHT_MM = 297;
+
+/**
+ * Вычисляет автоматическую сетку раскладки ценников / этикеток на листе А4 (210×297 мм).
+ */
+export function computeA4GridLayout(
+  itemWidthMm: number,
+  itemHeightMm: number,
+  grid?: Partial<PrintA4GridConfig>,
+): A4GridLayoutMetrics {
+  const safeW = Math.max(15, Math.min(200, Number(itemWidthMm) || 58));
+  const safeH = Math.max(15, Math.min(285, Number(itemHeightMm) || 40));
+  const marginMm = Math.max(0, Math.min(25, Number(grid?.marginMm ?? 6)));
+  const gapMm = Math.max(0, Math.min(20, Number(grid?.gapMm ?? 2)));
+
+  const usableW = Math.max(safeW, A4_WIDTH_MM - 2 * marginMm);
+  const usableH = Math.max(safeH, A4_HEIGHT_MM - 2 * marginMm);
+
+  const cols = Math.max(1, Math.floor((usableW + gapMm) / (safeW + gapMm)));
+  const rows = Math.max(1, Math.floor((usableH + gapMm) / (safeH + gapMm)));
+
+  return {
+    cols,
+    rows,
+    perPage: cols * rows,
+    marginMm,
+    gapMm,
+    itemWidthMm: safeW,
+    itemHeightMm: safeH,
+  };
+}
+
+/**
+ * Раскладывает сгенерированный PDF ценников/этикеток сеткой на листе А4 (210×297 мм) для печати на обычном принтере.
+ * Если передана 1 позиция и fillSingleSheet = true — заполняет весь лист А4 копиями этого ценника.
+ */
+export async function imposePdfOnA4Grid(
+  singlePdfBytes: Uint8Array,
+  metrics: A4GridLayoutMetrics,
+  options?: { cutMarks?: boolean; fillSingleSheet?: boolean },
+): Promise<Uint8Array> {
+  const srcDoc = await PDFDocument.load(singlePdfBytes);
+  const srcPageCount = srcDoc.getPageCount();
+  if (srcPageCount === 0) return singlePdfBytes;
+
+  const outDoc = await PDFDocument.create();
+  const pageIndices = Array.from({ length: srcPageCount }, (_, i) => i);
+  const embeddedPages = await outDoc.embedPdf(srcDoc, pageIndices);
+
+  const fillSheet = options?.fillSingleSheet !== false && embeddedPages.length === 1;
+  const cellsToPlace = fillSheet
+    ? Array.from({ length: metrics.perPage }, () => embeddedPages[0])
+    : embeddedPages;
+
+  const a4W = A4_WIDTH_MM * MM_TO_PT;
+  const a4H = A4_HEIGHT_MM * MM_TO_PT;
+  const cellW = metrics.itemWidthMm * MM_TO_PT;
+  const cellH = metrics.itemHeightMm * MM_TO_PT;
+  const gapPt = metrics.gapMm * MM_TO_PT;
+
+  // Центрируем сетку по листу А4 с учётом заданных полей
+  const totalGridW = metrics.cols * cellW + Math.max(0, metrics.cols - 1) * gapPt;
+  const totalGridH = metrics.rows * cellH + Math.max(0, metrics.rows - 1) * gapPt;
+  const startX = Math.max(metrics.marginMm * MM_TO_PT, (a4W - totalGridW) / 2);
+  const topOffset = Math.max(metrics.marginMm * MM_TO_PT, (a4H - totalGridH) / 2);
+
+  const drawCutBorder = options?.cutMarks !== false;
+
+  for (let offset = 0; offset < cellsToPlace.length; offset += metrics.perPage) {
+    const sheet = outDoc.addPage([a4W, a4H]);
+    const chunk = cellsToPlace.slice(offset, offset + metrics.perPage);
+
+    chunk.forEach((embedded, idx) => {
+      const col = idx % metrics.cols;
+      const row = Math.floor(idx / metrics.cols);
+      const x = startX + col * (cellW + gapPt);
+      const y = a4H - topOffset - (row + 1) * cellH - row * gapPt;
+
+      sheet.drawPage(embedded, {
+        x,
+        y,
+        width: cellW,
+        height: cellH,
+      });
+
+      if (drawCutBorder) {
+        sheet.drawRectangle({
+          x,
+          y,
+          width: cellW,
+          height: cellH,
+          borderColor: rgb(0.8, 0.84, 0.88),
+          borderWidth: 0.4,
+        });
+      }
+    });
+  }
+
+  return outDoc.save();
+}
+
+function uint8ToPdfBlob(pdfBytes: Uint8Array): Blob {
+  const copy = new Uint8Array(pdfBytes.byteLength);
+  copy.set(pdfBytes);
+  return new Blob([copy.buffer], { type: 'application/pdf' });
+}
+
+/** Генерирует единый PDF Blob (с автоматической раскладкой сеткой на А4, если она включена в шаблоне или опциях) */
 export async function generatePdfBlob(
   templateOrRecord: Template | PrintTemplateRecord,
   itemsData: PrintDataMap[],
+  options?: { forceA4Grid?: boolean; fillA4Sheet?: boolean },
 ): Promise<Blob> {
   if (itemsData.length === 0) {
     throw new Error('Нет данных для формирования документа');
   }
 
-  const template: Template =
-    'schema' in templateOrRecord && templateOrRecord.schema && typeof templateOrRecord.schema === 'object'
-      ? (templateOrRecord as PrintTemplateRecord).schema
-      : (templateOrRecord as Template);
+  const isRecord =
+    'schema' in templateOrRecord &&
+    templateOrRecord.schema &&
+    typeof templateOrRecord.schema === 'object';
+
+  const rawTemplate: Template = isRecord
+    ? (templateOrRecord as PrintTemplateRecord).schema
+    : (templateOrRecord as Template);
 
   const font = await getPdfmeFonts();
-  const inputs = normalizeInputsForTemplate(template, itemsData);
+  const { template, inputs } = prepareTemplateAndInputs(rawTemplate, itemsData);
 
   const pdfBytes = await generate({
     template,
@@ -122,17 +514,44 @@ export async function generatePdfBlob(
     options: { font },
   });
 
-  // Копируем в ArrayBuffer, чтобы избежать несовместимости SharedArrayBuffer / ArrayBufferLike в TS 5.6
-  const copy = new Uint8Array(pdfBytes.byteLength);
-  copy.set(pdfBytes);
-  return new Blob([copy.buffer], { type: 'application/pdf' });
+  const record = isRecord ? (templateOrRecord as PrintTemplateRecord) : null;
+  const useA4Grid =
+    options?.forceA4Grid !== undefined
+      ? options.forceA4Grid
+      : Boolean(record?.a4Grid?.enabled && record.widthMm < 200 && record.heightMm < 280);
+
+  if (useA4Grid) {
+    const wMm =
+      record?.widthMm ??
+      (typeof rawTemplate.basePdf === 'object' &&
+      rawTemplate.basePdf !== null &&
+      'width' in rawTemplate.basePdf
+        ? Number(rawTemplate.basePdf.width)
+        : 58);
+    const hMm =
+      record?.heightMm ??
+      (typeof rawTemplate.basePdf === 'object' &&
+      rawTemplate.basePdf !== null &&
+      'height' in rawTemplate.basePdf
+        ? Number(rawTemplate.basePdf.height)
+        : 40);
+    const metrics = computeA4GridLayout(wMm, hMm, record?.a4Grid);
+    const imposedBytes = await imposePdfOnA4Grid(pdfBytes, metrics, {
+      cutMarks: record?.a4Grid?.cutMarks ?? true,
+      fillSingleSheet: options?.fillA4Sheet ?? true,
+    });
+    return uint8ToPdfBlob(imposedBytes);
+  }
+
+  return uint8ToPdfBlob(pdfBytes);
 }
 
 export async function openPdfPreview(
   templateOrRecord: Template | PrintTemplateRecord,
   itemsData: PrintDataMap[],
+  options?: { forceA4Grid?: boolean; fillA4Sheet?: boolean },
 ): Promise<void> {
-  const blob = await generatePdfBlob(templateOrRecord, itemsData);
+  const blob = await generatePdfBlob(templateOrRecord, itemsData, options);
   const url = URL.createObjectURL(blob);
   const opened = window.open(url, '_blank', 'noopener,noreferrer');
   if (!opened) {
@@ -178,7 +597,6 @@ export function printPdfViaIframe(pdfBlob: Blob): Promise<void> {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
-        // Если браузер заблокировал печать внутри iframe — открываем вкладку
         window.open(url, '_blank', 'noopener,noreferrer');
       }
       window.setTimeout(() => {
@@ -193,7 +611,6 @@ export function printPdfViaIframe(pdfBlob: Blob): Promise<void> {
     };
 
     document.body.appendChild(iframe);
-    // Страховочная очистка на случай, если iframe не вызвал onload
     window.setTimeout(() => {
       cleanup();
       resolve();
@@ -210,27 +627,39 @@ export interface PrintDocumentsResult {
 export async function printDocuments(
   templateRecord: PrintTemplateRecord,
   itemsData: PrintDataMap[],
-  options?: { silentNotifications?: boolean },
+  options?: { silentNotifications?: boolean; forceA4Grid?: boolean; fillA4Sheet?: boolean },
 ): Promise<PrintDocumentsResult> {
   const silent = Boolean(options?.silentNotifications);
+  const useA4Grid =
+    options?.forceA4Grid !== undefined
+      ? options.forceA4Grid
+      : Boolean(
+          templateRecord.a4Grid?.enabled &&
+            templateRecord.widthMm < 200 &&
+            templateRecord.heightMm < 280,
+        );
 
   try {
-    const pdfBlob = await generatePdfBlob(templateRecord, itemsData);
+    const pdfBlob = await generatePdfBlob(templateRecord, itemsData, {
+      forceA4Grid: useA4Grid,
+      fillA4Sheet: options?.fillA4Sheet ?? itemsData.length === 1,
+    });
     const qzSettings = loadQzSettings();
-    const targetPrinter = qzSettings.printers[templateRecord.type];
+    const effectiveRouteType: PrintTemplateType = useA4Grid ? 'document' : templateRecord.type;
+    const targetPrinter = qzSettings.printers[effectiveRouteType] || qzSettings.printers.document;
 
     if (qzSettings.enabled && targetPrinter) {
       const qzReady = await connectQz();
       if (qzReady) {
         await printPdfViaQz(targetPrinter, pdfBlob, {
-          widthMm: templateRecord.widthMm,
-          heightMm: templateRecord.heightMm,
+          widthMm: useA4Grid ? A4_WIDTH_MM : templateRecord.widthMm,
+          heightMm: useA4Grid ? A4_HEIGHT_MM : templateRecord.heightMm,
         });
         if (!silent) {
           notifications.show({
             color: 'teal',
             title: 'Отправлено на принтер (QZ Tray)',
-            message: `${templateRecord.name} · ${itemsData.length} стр. → ${targetPrinter}`,
+            message: `${templateRecord.name}${useA4Grid ? ' (сетка А4)' : ''} → ${targetPrinter}`,
           });
         }
         return { channel: 'qz', pages: itemsData.length, printerName: targetPrinter };
@@ -242,7 +671,7 @@ export async function printDocuments(
       notifications.show({
         color: 'blue',
         title: 'Документ отправлен на печать',
-        message: `${templateRecord.name} · ${itemsData.length} стр. (браузер)`,
+        message: `${templateRecord.name}${useA4Grid ? ' · сетка ценников на А4' : ''} (диалог печати)`,
       });
     }
     return { channel: 'iframe', pages: itemsData.length };

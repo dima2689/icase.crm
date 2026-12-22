@@ -631,7 +631,7 @@ export function App() {
           }
 
           if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
-            return <PrintingPage />;
+            return <PrintingPage staff={staff} currentStore={currentStore} />;
           }
 
           if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
@@ -659,7 +659,7 @@ export function App() {
             );
           }
 
-          return <PrintingPage />;
+          return <PrintingPage staff={staff} currentStore={currentStore} />;
         }}
       </CrmAppShell>
     </PermissionsProvider>

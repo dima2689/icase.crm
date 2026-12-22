@@ -38,7 +38,7 @@ function readFromStorage(): PrintTemplateRecord[] {
       seededIds = rawSeeded
         ? new Set(JSON.parse(rawSeeded) as string[])
         : new Set(
-            defaultIds.filter((id) => (id !== 'preset-tradein-contract-a4' && id !== 'preset-preorder-receipt-a4') || storedIds.has(id)),
+            defaultIds.filter((id) => (id !== 'preset-tradein-contract-a4' && id !== 'preset-preorder-receipt-a4' && id !== 'preset-sales-receipt-80x150') || storedIds.has(id)),
           );
     } catch {
       seededIds = new Set();
@@ -212,7 +212,7 @@ export async function importPrintTemplatesJson(rawJson: string): Promise<number>
     if (!item || typeof item !== 'object') continue;
     const obj = item as Partial<PrintTemplateRecord>;
     const type: PrintTemplateType =
-      obj.type === 'label' || obj.type === 'price_tag' || obj.type === 'document'
+      obj.type === 'label' || obj.type === 'price_tag' || obj.type === 'document' || obj.type === 'receipt'
         ? obj.type
         : 'label';
     const widthMm = Number(obj.widthMm) || (type === 'document' ? 210 : type === 'price_tag' ? 70 : 58);
@@ -222,8 +222,11 @@ export async function importPrintTemplatesJson(rawJson: string): Promise<number>
       id: generateUuid(),
       name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : 'Импортированный шаблон',
       type,
+      purpose: obj.purpose,
       widthMm,
       heightMm,
+      paddingMm: typeof obj.paddingMm === 'number' ? obj.paddingMm : undefined,
+      a4Grid: obj.a4Grid,
       isDefault: false,
       schema:
         obj.schema && typeof obj.schema === 'object' && 'schemas' in obj.schema
@@ -289,6 +292,40 @@ export function useImportPrintTemplates() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: importPrintTemplatesJson,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+export function isBuiltinPresetTemplateId(templateId: string): boolean {
+  return buildDefaultPrintTemplates().some((t) => t.id === templateId);
+}
+
+export async function resetSinglePresetTemplate(templateId: string): Promise<PrintTemplateRecord> {
+  const factory = buildDefaultPrintTemplates().find((t) => t.id === templateId);
+  if (!factory) {
+    throw new Error('Стандартный шаблон для сброса не найден');
+  }
+  const all = readFromStorage();
+  const idx = all.findIndex((t) => t.id === templateId);
+  const restored: PrintTemplateRecord = {
+    ...factory,
+    isDefault: idx >= 0 ? all[idx].isDefault : factory.isDefault,
+    updatedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) {
+    const next = [...all];
+    next[idx] = restored;
+    writeToStorage(next);
+  } else {
+    writeToStorage([restored, ...all]);
+  }
+  return restored;
+}
+
+export function useResetSinglePresetTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: resetSinglePresetTemplate,
     onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });
 }

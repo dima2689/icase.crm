@@ -8,6 +8,7 @@ const DEFAULT_QZ_SETTINGS: QzRoutingSettings = {
   printers: {
     label: '',
     price_tag: '',
+    receipt: '',
     document: '',
   },
 };
@@ -42,6 +43,7 @@ export function loadQzSettings(): QzRoutingSettings {
       printers: {
         label: String(parsed.printers?.label ?? ''),
         price_tag: String(parsed.printers?.price_tag ?? ''),
+        receipt: String(parsed.printers?.receipt ?? ''),
         document: String(parsed.printers?.document ?? ''),
       },
     };

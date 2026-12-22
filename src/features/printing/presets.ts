@@ -16,56 +16,234 @@ import type {
 } from './types';
 
 export const PRINT_VARIABLES: PrintVariableDef[] = [
-  // Товар / IMEI
-  { key: 'model', group: 'product', label: 'Модель устройства', sample: 'iPhone 15 Pro Max' },
-  { key: 'memory', group: 'product', label: 'Память', sample: '256 GB' },
-  { key: 'color', group: 'product', label: 'Цвет', sample: 'Natural Titanium' },
-  { key: 'condition', group: 'product', label: 'Состояние', sample: 'Б/У отличное' },
-  { key: 'battery', group: 'product', label: 'Состояние АКБ', sample: '94%' },
-  { key: 'imei', group: 'product', label: 'IMEI (текст)', sample: '356789012345678' },
+  // 1. Товар и ценник
+  {
+    key: 'model',
+    group: 'product',
+    label: 'Модель',
+    sample: 'iPhone 16 Pro 256GB',
+    fieldKind: 'bold_text',
+  },
+  {
+    key: 'category',
+    group: 'product',
+    label: 'Категория',
+    sample: 'Смартфоны Apple',
+  },
+  {
+    key: 'price',
+    group: 'product',
+    label: 'Цена',
+    sample: '119 990 ₽',
+    fieldKind: 'bold_text',
+    defaultFontSize: 12,
+  },
+  {
+    key: 'old_price',
+    group: 'product',
+    label: 'Старая цена',
+    sample: '129 990 ₽',
+    fieldKind: 'strike_text',
+  },
+  {
+    key: 'discount',
+    group: 'product',
+    label: 'Скидка',
+    sample: '−10 000 ₽',
+  },
+  {
+    key: 'imei',
+    group: 'product',
+    label: 'IMEI / S/N',
+    sample: '356789012345678',
+  },
   {
     key: 'barcode_imei',
     group: 'product',
     label: 'Штрихкод IMEI (Code128)',
     sample: '356789012345678',
+    fieldKind: 'code128',
     isBarcode: true,
-    defaultWidth: 46,
-    defaultHeight: 12,
+    defaultWidth: 48,
+    defaultHeight: 11,
   },
-  { key: 'price', group: 'product', label: 'Цена продажи', sample: '89 990 ₽' },
-  { key: 'old_price', group: 'product', label: 'Старая цена', sample: '94 990 ₽' },
-  { key: 'store_name', group: 'product', label: 'Магазин / точка', sample: 'iCase · ТЦ Дзержинец' },
-  { key: 'date', group: 'product', label: 'Дата', sample: '21.12.2026' },
+  {
+    key: 'storage',
+    group: 'product',
+    label: 'Память',
+    sample: '256 GB',
+  },
+  {
+    key: 'color',
+    group: 'product',
+    label: 'Цвет',
+    sample: 'Natural Titanium',
+  },
+  {
+    key: 'condition',
+    group: 'product',
+    label: 'Состояние (Новый/Б/У)',
+    sample: 'Новый',
+  },
+  {
+    key: 'battery',
+    group: 'product',
+    label: 'АКБ %',
+    sample: 'АКБ 96%',
+  },
+  {
+    key: 'sku',
+    group: 'product',
+    label: 'Штрихкод / SKU',
+    sample: 'IP16P-256-NAT',
+  },
+  {
+    key: 'barcode_ean13',
+    group: 'product',
+    label: 'Штрихкод товара (EAN-13)',
+    sample: '4607001234562',
+    fieldKind: 'ean13',
+    isBarcode: true,
+    defaultWidth: 40,
+    defaultHeight: 14,
+  },
+  {
+    key: 'qr_code',
+    group: 'product',
+    label: 'QR-код товара / проверки',
+    sample: 'https://icase52.ru',
+    fieldKind: 'qrcode',
+    isBarcode: true,
+    defaultWidth: 22,
+    defaultHeight: 22,
+  },
+  {
+    key: 'warranty',
+    group: 'product',
+    label: 'Гарантия',
+    sample: 'Гарантия 1 год',
+  },
+  {
+    key: 'comment',
+    group: 'product',
+    label: 'Комментарий',
+    sample: 'Ростест / Оригинал',
+  },
 
-  // Документ / Клиент / Ремонт
-  { key: 'doc_number', group: 'document', label: '№ документа / заказа', sample: 'ЧС-2026-0412' },
-  { key: 'client_name', group: 'document', label: 'Имя клиента', sample: 'Алексей Смирнов' },
-  { key: 'client_phone', group: 'document', label: 'Телефон клиента', sample: '+7 (900) 123-45-67' },
+  // 2. Магазин
+  {
+    key: 'store_name',
+    group: 'store',
+    label: 'Название магазина',
+    sample: 'iCase · ТЦ Союз',
+    fieldKind: 'bold_text',
+  },
+  {
+    key: 'store_address',
+    group: 'store',
+    label: 'Адрес точки',
+    sample: 'г. Дзержинск, пр. Циолковского, 76А',
+  },
+  {
+    key: 'store_phone',
+    group: 'store',
+    label: 'Телефон магазина',
+    sample: '+7 (986) 152-52-52',
+  },
+  {
+    key: 'date',
+    group: 'store',
+    label: 'Дата и время',
+    sample: '22.12.2026 14:30',
+  },
+
+  // 3. Клиент и документ
+  {
+    key: 'client_name',
+    group: 'document',
+    label: 'ФИО клиента',
+    sample: 'Алексей Смирнов',
+  },
+  {
+    key: 'client_phone',
+    group: 'document',
+    label: 'Телефон клиента',
+    sample: '+7 (900) 123-45-67',
+  },
   {
     key: 'client_passport',
     group: 'document',
-    label: 'Паспорт продавца (Trade-In)',
-    sample: '22 18 № 654321, выдан ГУ МВД России по Нижегородской обл., 14.05.2020',
+    label: 'Паспорт',
+    sample: '22 18 № 654321, выдан ГУ МВД России по Нижегородской обл.',
   },
-  { key: 'warranty_period', group: 'document', label: 'Срок гарантии', sample: '1 год' },
-  { key: 'defect', group: 'document', label: 'Неисправность', sample: 'Замена дисплея, не работает True Tone' },
-  { key: 'completeness', group: 'document', label: 'Комплектность', sample: 'Устройство, коробка, кабель USB-C' },
-  { key: 'total_sum', group: 'document', label: 'Итоговая сумма', sample: '89 990 ₽' },
-  { key: 'deposit_sum', group: 'document', label: 'Внесённая предоплата', sample: '10 000 ₽' },
-  { key: 'deposit_method', group: 'document', label: 'Способ оплаты предоплаты', sample: 'СБП' },
-  { key: 'remaining_sum', group: 'document', label: 'Остаток к доплате', sample: '79 990 ₽' },
-  { key: 'eta_date', group: 'document', label: 'Ориентировочный срок поставки', sample: '25.12.2026' },
-  { key: 'preorder_specs', group: 'document', label: 'Характеристики предзаказа', sample: '256GB · Natural Titanium · Новый' },
-  { key: 'preorder_note', group: 'document', label: 'Комментарий к предзаказу', sample: 'Позвонить по приходу' },
+  {
+    key: 'doc_number',
+    group: 'document',
+    label: '№ документа / чека',
+    sample: 'ЧС-2026-0412',
+    fieldKind: 'bold_text',
+  },
+  {
+    key: 'total_sum',
+    group: 'document',
+    label: 'Итоговая сумма',
+    sample: '119 990 ₽',
+    fieldKind: 'bold_text',
+  },
+  {
+    key: 'prepayment',
+    group: 'document',
+    label: 'Предоплата',
+    sample: '10 000 ₽',
+  },
+  {
+    key: 'remaining_sum',
+    group: 'document',
+    label: 'Остаток',
+    sample: '109 990 ₽',
+    fieldKind: 'bold_text',
+  },
+  {
+    key: 'items_table',
+    group: 'document',
+    label: 'Таблица позиций',
+    sample: JSON.stringify([
+      ['iPhone 16 Pro 256GB Natural Titanium', '1 шт.', '119 990 ₽', '119 990 ₽'],
+      ['Защитное стекло 3D', '1 шт.', '1 500 ₽', '1 500 ₽'],
+    ]),
+    fieldKind: 'table',
+    defaultWidth: 174,
+    defaultHeight: 28,
+  },
+  {
+    key: 'defect',
+    group: 'document',
+    label: 'Неисправность / состояние',
+    sample: 'Замена дисплея, проверка Face ID',
+  },
+  {
+    key: 'completeness',
+    group: 'document',
+    label: 'Комплектность',
+    sample: 'Устройство, коробка, кабель USB-C',
+  },
 ];
 
-export const DEFAULT_SAMPLE_DATA: PrintDataMap = PRINT_VARIABLES.reduce<PrintDataMap>(
-  (acc, v) => {
+export const DEFAULT_SAMPLE_DATA: PrintDataMap = (() => {
+  const map = PRINT_VARIABLES.reduce<PrintDataMap>((acc, v) => {
     acc[v.key] = v.sample;
     return acc;
-  },
-  {},
-);
+  }, {});
+  // Обратная совместимость со старыми ключами пресетов
+  map.memory = map.storage;
+  map.warranty_period = map.warranty;
+  map.deposit_sum = map.prepayment;
+  map.deposit_method = '(СБП)';
+  map.eta_date = '25.12.2026';
+  map.preorder_specs = '256 GB · Natural Titanium · Новый';
+  map.preorder_note = 'Позвонить по приходу';
+  return map;
+})();
 
 function textSchema(
   name: string,
@@ -584,8 +762,10 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-label-imei-58x40',
       name: 'Термоэтикетка IMEI (58×40 мм)',
       type: 'label',
+      purpose: 'imei_label',
       widthMm: 58,
       heightMm: 40,
+      paddingMm: 1.5,
       isDefault: true,
       schema: labelTemplate,
       createdAt: now,
@@ -595,10 +775,25 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-price-tag-70x40',
       name: 'Ценник на витрину (70×40 мм)',
       type: 'price_tag',
+      purpose: 'price_new',
       widthMm: 70,
       heightMm: 40,
+      paddingMm: 1.5,
       isDefault: true,
       schema: priceTagTemplate,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'preset-sales-receipt-80x150',
+      name: 'Товарный чек (80×150 мм)',
+      type: 'receipt',
+      purpose: 'sales_receipt',
+      widthMm: 80,
+      heightMm: 150,
+      paddingMm: 3,
+      isDefault: true,
+      schema: buildSalesReceipt80x150Template(),
       createdAt: now,
       updatedAt: now,
     },
@@ -606,8 +801,10 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-warranty-a4',
       name: 'Гарантийный талон (А4)',
       type: 'document',
+      purpose: 'warranty_card',
       widthMm: 210,
       heightMm: 297,
+      paddingMm: 12,
       isDefault: true,
       schema: warrantyTemplate,
       createdAt: now,
@@ -617,8 +814,10 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-repair-act-a4',
       name: 'Акт приёма в ремонт (А4)',
       type: 'document',
+      purpose: 'repair_act',
       widthMm: 210,
       heightMm: 297,
+      paddingMm: 12,
       isDefault: false,
       schema: repairActTemplate,
       createdAt: now,
@@ -628,8 +827,10 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-tradein-contract-a4',
       name: 'Договор выкупа Trade-In (А4)',
       type: 'document',
+      purpose: 'tradein_contract',
       widthMm: 210,
       heightMm: 297,
+      paddingMm: 12,
       isDefault: false,
       schema: buildTradeInContractA4Template(),
       createdAt: now,
@@ -639,8 +840,10 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       id: 'preset-preorder-receipt-a4',
       name: 'Бланк предзаказа (А4)',
       type: 'document',
+      purpose: 'preorder_receipt',
       widthMm: 210,
       heightMm: 297,
+      paddingMm: 12,
       isDefault: false,
       schema: buildPreorderReceiptA4Template(),
       createdAt: now,
@@ -836,6 +1039,102 @@ function buildTradeInContractA4Template(): Template {
   };
 }
 
+function buildSalesReceipt80x150Template(): Template {
+  return {
+    basePdf: { width: 80, height: 150, padding: [3, 3, 3, 3] },
+    schemas: [
+      [
+        textSchema('store_name', 4, 4, 72, 6, {
+          fontSize: 11,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+        }),
+        textSchema('store_address', 4, 10.5, 72, 4.5, {
+          fontSize: 7,
+          alignment: 'center',
+          fontColor: '#475569',
+        }),
+        textSchema('doc_number', 4, 16, 44, 5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('date', 48, 16, 28, 5, {
+          fontSize: 7.5,
+          alignment: 'right',
+          fontColor: '#475569',
+        }),
+        lineSchema('rcpt_sep_top', 4, 22, 72, '#0F172A', 0.35),
+        {
+          name: 'items_table',
+          type: 'table',
+          position: { x: 4, y: 24 },
+          width: 72,
+          height: 46,
+          content: JSON.stringify([
+            ['iPhone 16 Pro 256GB', '1', '119 990 ₽'],
+            ['Защитное стекло 3D', '1', '1 500 ₽'],
+          ]),
+          showHead: true,
+          repeatHead: false,
+          head: ['Товар / услуга', 'Шт', 'Сумма'],
+          headWidthPercentages: [56, 14, 30],
+          tableStyles: { borderColor: '#CBD5E1', borderWidth: 0.25 },
+          headStyles: {
+            fontName: 'Montserrat-Bold',
+            fontSize: 7,
+            characterSpacing: 0,
+            alignment: 'left',
+            verticalAlignment: 'middle',
+            lineHeight: 1.15,
+            fontColor: '#0F172A',
+            borderColor: '#CBD5E1',
+            backgroundColor: '#F1F5F9',
+            borderWidth: { top: 0, right: 0, bottom: 0.25, left: 0 },
+            padding: { top: 1.2, right: 1.2, bottom: 1.2, left: 1.2 },
+          },
+          bodyStyles: {
+            fontName: 'Montserrat',
+            fontSize: 7,
+            characterSpacing: 0,
+            alignment: 'left',
+            verticalAlignment: 'middle',
+            lineHeight: 1.15,
+            fontColor: '#0F172A',
+            borderColor: '#E2E8F0',
+            backgroundColor: '#FFFFFF',
+            alternateBackgroundColor: '#F8FAFC',
+            borderWidth: { top: 0, right: 0, bottom: 0.2, left: 0 },
+            padding: { top: 1.2, right: 1.2, bottom: 1.2, left: 1.2 },
+          },
+          columnStyles: {
+            alignment: { 0: 'left', 1: 'center', 2: 'right' },
+          },
+        } as unknown as Schema,
+        lineSchema('rcpt_sep_btm', 4, 114, 72, '#0F172A', 0.35),
+        textSchema('rcpt_total_lbl', 4, 116, 30, 6, {
+          fontSize: 9,
+          fontName: 'Montserrat-Bold',
+          content: 'ИТОГО:',
+          readOnly: true,
+        }),
+        textSchema('total_sum', 34, 115.5, 42, 7, {
+          fontSize: 11,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        barcodeCode128Schema('barcode_imei', 10, 126, 60, 10),
+        textSchema('rcpt_thanks', 4, 139, 72, 5, {
+          fontSize: 7.5,
+          alignment: 'center',
+          fontColor: '#64748B',
+          content: 'Спасибо за покупку в iCase!',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
+}
+
 export function getPresetSizeOptions(): Array<{
   value: string;
   label: string;
@@ -844,34 +1143,106 @@ export function getPresetSizeOptions(): Array<{
   heightMm: number;
 }> {
   return [
-    { value: 'label-58x40', label: 'Термоэтикетка 58×40 мм', type: 'label', widthMm: 58, heightMm: 40 },
-    { value: 'label-40x30', label: 'Термоэтикетка 40×30 мм', type: 'label', widthMm: 40, heightMm: 30 },
-    { value: 'tag-70x40', label: 'Ценник на витрину 70×40 мм', type: 'price_tag', widthMm: 70, heightMm: 40 },
+    { value: 'label-58x40', label: 'Ценник / этикетка 58×40 мм', type: 'label', widthMm: 58, heightMm: 40 },
+    { value: 'tag-58x30', label: 'Малый ценник 58×30 мм', type: 'price_tag', widthMm: 58, heightMm: 30 },
+    { value: 'label-43x25', label: 'Мини-этикетка 43×25 мм', type: 'label', widthMm: 43, heightMm: 25 },
+    { value: 'tag-70x40', label: 'Витринный ценник 70×40 мм', type: 'price_tag', widthMm: 70, heightMm: 40 },
+    { value: 'tag-75x120', label: 'Крупный ценник 75×120 мм', type: 'price_tag', widthMm: 75, heightMm: 120 },
+    { value: 'receipt-80x150', label: 'Чековая лента 80×150 мм', type: 'receipt', widthMm: 80, heightMm: 150 },
     { value: 'doc-a4', label: 'Документ А4 (210×297 мм)', type: 'document', widthMm: 210, heightMm: 297 },
+    { value: 'doc-a5', label: 'Документ А5 (148×210 мм)', type: 'document', widthMm: 148, heightMm: 210 },
   ];
 }
 
 /* ── Мапперы доменных сущностей CRM в переменные pdfme ────────────────────── */
 
-export function stockRowToPrintData(row: StockRow, fallbackStoreName = 'iCase'): PrintDataMap {
-  const code = row.imei || row.serialNo || row.barcode || row.sku || '000000000000000';
-  const today = new Date().toLocaleDateString('ru-RU');
+export interface StockPrintStoreContext {
+  storeName?: string;
+  storeAddress?: string;
+  storePhone?: string;
+}
+
+export function stockRowToPrintData(
+  row: StockRow,
+  fallbackStoreOrCtx: string | StockPrintStoreContext = 'iCase',
+): PrintDataMap {
+  const ctx: StockPrintStoreContext =
+    typeof fallbackStoreOrCtx === 'string'
+      ? { storeName: fallbackStoreOrCtx }
+      : fallbackStoreOrCtx;
+
+  const cleanText = (v: unknown): string => {
+    if (v === undefined || v === null) return '';
+    const s = String(v).trim();
+    if (!s || s === 'undefined' || s === 'null' || s === 'NaN') return '';
+    return s;
+  };
+
+  const rawImei = cleanText(row.imei) || cleanText(row.serialNo);
+  const rawSku = cleanText(row.sku) || cleanText(row.barcode);
+  const barcodeCode = (rawImei || rawSku || '000000000000000').replace(/\s+/g, '');
+  const nowStr = new Date().toLocaleDateString('ru-RU');
+
+  const validBattery =
+    row.batteryHealth != null &&
+    Number.isFinite(Number(row.batteryHealth)) &&
+    Number(row.batteryHealth) > 0
+      ? `АКБ ${Math.round(Number(row.batteryHealth))}%`
+      : '';
+
+  const storageVal = cleanText(row.memory);
+  const colorVal = cleanText(row.color);
+  const priceText = row.price > 0 ? formatMoney(row.price) : '';
+  const warrantyText = row.conditionKind === 'used' ? 'Гарантия 90 дней' : 'Гарантия 1 год';
+  const resolvedStoreName = cleanText(row.pointName) || cleanText(ctx.storeName) || 'iCase';
+
+  const singleItemTable = JSON.stringify([
+    [
+      cleanText(row.model) || 'Товар',
+      `${Math.max(1, Number(row.qty) || 1)} шт.`,
+      priceText || '0 ₽',
+      priceText || '0 ₽',
+    ],
+  ]);
+
   return {
-    ...DEFAULT_SAMPLE_DATA,
-    model: row.model,
-    memory: '',
-    color: '',
-    condition: row.conditionKind === 'used' ? row.rawCondition || 'Б/У' : 'Новый',
-    battery: row.batteryHealth != null ? `АКБ ${row.batteryHealth}%` : '',
-    imei: code,
-    barcode_imei: code.replace(/\s+/g, '') || '000000000000000',
-    price: formatMoney(row.price),
+    model: cleanText(row.model),
+    category: cleanText(row.categoryName),
+    price: priceText,
     old_price: '',
-    store_name: row.pointName || fallbackStoreName,
-    date: today,
-    doc_number: row.originRef || row.sku || '—',
-    warranty_period: '1 год',
-    total_sum: formatMoney(row.price),
+    discount: '',
+    imei: rawImei,
+    barcode_imei: barcodeCode || '000000000000000',
+    barcode_ean13: cleanText(row.barcode) || rawSku,
+    qr_code: 'https://icase52.ru',
+    storage: storageVal,
+    memory: storageVal,
+    color: colorVal,
+    condition: row.conditionKind === 'used' ? cleanText(row.rawCondition) || 'Б/У' : 'Новый',
+    battery: validBattery,
+    sku: rawSku,
+    warranty: warrantyText,
+    warranty_period: warrantyText,
+    comment: cleanText(row.note),
+    store_name: resolvedStoreName,
+    store_address: cleanText(ctx.storeAddress),
+    store_phone: cleanText(ctx.storePhone),
+    date: nowStr,
+    client_name: '',
+    client_phone: '',
+    client_passport: '',
+    doc_number: cleanText(row.originRef) || rawSku,
+    total_sum: priceText,
+    prepayment: '',
+    deposit_sum: '',
+    deposit_method: '',
+    remaining_sum: priceText,
+    items_table: singleItemTable,
+    defect: cleanText(row.diagnostics),
+    completeness: cleanText(row.kit),
+    eta_date: '',
+    preorder_specs: [storageVal, colorVal].filter(Boolean).join(' · '),
+    preorder_note: cleanText(row.note),
   };
 }
 
