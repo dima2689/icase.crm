@@ -1,0 +1,635 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActionIcon,
+  Autocomplete,
+  Badge,
+  Box,
+  Button,
+  Chip,
+  Divider,
+  Group,
+  Image,
+  Modal,
+  NumberInput,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  ThemeIcon,
+} from '@mantine/core';
+import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
+import { useMediaQuery } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Controller, useForm } from 'react-hook-form';
+import {
+  CheckCircle2,
+  FileText,
+  ImagePlus,
+  Upload,
+  UserCheck,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { useCustomerLookup } from '../../api/pos';
+import { useCreateRepair, useUploadRepairPhoto } from '../../api/repairs';
+import type {
+  RepairRecord,
+  StaffProfile,
+  StorePoint,
+  UploadedDevicePhoto,
+} from '../../api/types';
+import { MaskedTextInput } from '../../components/MaskedTextInput';
+import { repairToIntakeActPrintData } from '../../features/printing/presets';
+import { printRepairActA4 } from '../../features/printing/printEngine';
+import { formatMoney, generateUuid } from '../../utils/format';
+import {
+  CreateRepairSchema,
+  type CreateRepairFormValues,
+} from '../../validators/repair.schema';
+
+const MAX_REPAIR_PHOTOS = 5;
+
+const POPULAR_DEVICE_SUGGESTIONS = [
+  'Apple iPhone 16 Pro Max',
+  'Apple iPhone 16 Pro',
+  'Apple iPhone 15 Pro Max',
+  'Apple iPhone 15 Pro',
+  'Apple iPhone 15',
+  'Apple iPhone 14 Pro Max',
+  'Apple iPhone 14 Pro',
+  'Apple iPhone 13 Pro',
+  'Apple iPhone 13',
+  'Apple iPhone 12',
+  'Apple iPhone 11',
+  'Apple iPad Pro 11"',
+  'Apple MacBook Air M2',
+  'Apple MacBook Pro 14"',
+  'Apple Watch Series 9',
+  'Dyson Airwrap HS05',
+  'Dyson Supersonic HD07',
+];
+
+const KIT_PRESETS = [
+  'Только устройство',
+  'Чехол',
+  'SIM-лоток',
+  'Коробка',
+  'Зарядка',
+] as const;
+
+const PROBLEM_PRESETS = [
+  'Разбит дисплей / стекло',
+  'Быстро разряжается АКБ',
+  'Не заряжается (разъём)',
+  'Не включается',
+  'Попадание влаги',
+] as const;
+
+const DEFAULT_VALUES: CreateRepairFormValues = {
+  customerPhone: '',
+  customerName: '',
+  device: '',
+  imei: '',
+  devicePass: '',
+  kit: 'Только устройство',
+  problem: '',
+  appearance: '',
+  estimate: 0,
+  dueDate: '',
+};
+
+interface CreateRepairModalProps {
+  opened: boolean;
+  onClose: () => void;
+  staff: StaffProfile;
+  currentStore: StorePoint | null;
+}
+
+export function CreateRepairModal({
+  opened,
+  onClose,
+  staff,
+  currentStore,
+}: CreateRepairModalProps) {
+  const isMobile = useMediaQuery('(max-width: 48em)');
+  const requestIdRef = useRef<string>(generateUuid());
+
+  const [photos, setPhotos] = useState<UploadedDevicePhoto[]>([]);
+  const [selectedKitChips, setSelectedKitChips] = useState<string[]>(['Только устройство']);
+  const [createdOrder, setCreatedOrder] = useState<RepairRecord | null>(null);
+  const [printingAct, setPrintingAct] = useState(false);
+
+  const createRepairMutation = useCreateRepair(staff);
+  const uploadPhotoMutation = useUploadRepairPhoto();
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    getValues,
+    reset,
+    formState: { errors },
+  } = useForm<CreateRepairFormValues>({
+    resolver: zodResolver(CreateRepairSchema),
+    defaultValues: DEFAULT_VALUES,
+  });
+
+  const watchedPhone = watch('customerPhone');
+  const watchedProblem = watch('problem');
+
+  const customerLookupQuery = useCustomerLookup(watchedPhone);
+  useEffect(() => {
+    const found = customerLookupQuery.data;
+    if (found?.name && !getValues('customerName').trim()) {
+      setValue('customerName', found.name, { shouldValidate: true });
+    }
+  }, [customerLookupQuery.data, getValues, setValue]);
+
+  useEffect(() => {
+    if (opened) {
+      requestIdRef.current = generateUuid();
+      reset(DEFAULT_VALUES);
+      setSelectedKitChips(['Только устройство']);
+      setPhotos([]);
+      setCreatedOrder(null);
+    }
+  }, [opened, reset]);
+
+  const handleKitChipsChange = (nextChips: string[]) => {
+    let cleaned = nextChips;
+    if (nextChips.includes('Только устройство') && !selectedKitChips.includes('Только устройство')) {
+      cleaned = ['Только устройство'];
+    } else if (nextChips.length > 1 && nextChips.includes('Только устройство')) {
+      cleaned = nextChips.filter((c) => c !== 'Только устройство');
+    }
+    setSelectedKitChips(cleaned);
+    if (cleaned.length > 0) {
+      setValue('kit', cleaned.join(', '), { shouldDirty: true });
+    }
+  };
+
+  const handleDropPhotos = async (files: File[]) => {
+    const remainingSlots = MAX_REPAIR_PHOTOS - photos.length;
+    if (remainingSlots <= 0) {
+      notifications.show({
+        color: 'orange',
+        title: 'Лимит фотографий',
+        message: `Можно прикрепить не более ${MAX_REPAIR_PHOTOS} фото состояния до ремонта`,
+      });
+      return;
+    }
+
+    const slice = files.slice(0, remainingSlots);
+    for (const file of slice) {
+      try {
+        const uploaded = await uploadPhotoMutation.mutateAsync(file);
+        setPhotos((prev) => [...prev, uploaded]);
+      } catch (err) {
+        notifications.show({
+          color: 'red',
+          title: 'Ошибка сжатия / загрузки фото',
+          message: err instanceof Error ? err.message : 'Проверьте формат изображения',
+        });
+      }
+    }
+  };
+
+  const handleRemovePhoto = (id: string) => {
+    setPhotos((prev) => {
+      const found = prev.find((p) => p.id === id);
+      if (found?.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(found.previewUrl);
+      }
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
+  const handleCloseAll = () => {
+    setCreatedOrder(null);
+    onClose();
+  };
+
+  const onValid = async (values: CreateRepairFormValues) => {
+    if (createRepairMutation.isPending) return;
+    if (!currentStore) {
+      notifications.show({
+        color: 'red',
+        title: 'Точка не выбрана',
+        message: 'Выберите торговую точку перед приёмкой устройства в ремонт',
+      });
+      return;
+    }
+
+    try {
+      const created = await createRepairMutation.mutateAsync({
+        requestId: requestIdRef.current,
+        point: currentStore,
+        customerPhone: values.customerPhone,
+        customerName: values.customerName,
+        device: values.device,
+        imei: values.imei,
+        devicePass: values.devicePass,
+        kit: values.kit,
+        problem: values.problem,
+        appearance: values.appearance,
+        estimate: values.estimate,
+        dueDate: values.dueDate,
+        uploadedPhotos: photos,
+      });
+
+      notifications.show({
+        color: 'teal',
+        title: `Заказ №${created.num} создан`,
+        message: `${created.device} принят в сервисный центр «${currentStore.name}»`,
+      });
+      setCreatedOrder(created);
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось создать заказ на ремонт',
+        message: err instanceof Error ? err.message : 'Проверьте заполнение полей',
+      });
+    }
+  };
+
+  const handlePrintAct = async () => {
+    if (!createdOrder) return;
+    setPrintingAct(true);
+    try {
+      await printRepairActA4([
+        repairToIntakeActPrintData(createdOrder, currentStore?.name || 'iCase'),
+      ]);
+    } catch {
+      // уведомление уже показано printEngine
+    } finally {
+      setPrintingAct(false);
+    }
+  };
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={handleCloseAll}
+      fullScreen={Boolean(isMobile)}
+      centered
+      size={createdOrder ? 'md' : 'lg'}
+      title={
+        createdOrder ? (
+          <Group gap="xs">
+            <ThemeIcon size={28} radius="xl" color="teal" variant="light">
+              <CheckCircle2 size={18} />
+            </ThemeIcon>
+            <Text fw={700} size="md">
+              Устройство принято в ремонт
+            </Text>
+          </Group>
+        ) : (
+          <Group gap="xs">
+            <Wrench size={18} color="#2563EB" />
+            <Text fw={700} size="md">
+              Принять устройство в ремонт
+            </Text>
+          </Group>
+        )
+      }
+    >
+      {createdOrder ? (
+        <Stack gap="md">
+          <Paper p="md" style={{ backgroundColor: '#F8FAFC' }}>
+            <Group justify="space-between" align="flex-start">
+              <Box>
+                <Text size="xs" c="dimmed">
+                  Номер заказа
+                </Text>
+                <Text size="lg" fw={800} className="tabular-nums">
+                  №{createdOrder.num}
+                </Text>
+                <Text size="xs" c="dimmed" mt={2}>
+                  {createdOrder.customerName} ({createdOrder.customerPhone})
+                </Text>
+              </Box>
+              <Badge size="lg" color="blue" variant="light" className="tabular-nums">
+                {createdOrder.estimate > 0
+                  ? `~ ${formatMoney(createdOrder.estimate)}`
+                  : 'По диагностике'}
+              </Badge>
+            </Group>
+
+            <Divider my="xs" color="#E2E8F0" />
+
+            <Stack gap={4}>
+              <Text size="xs">
+                Устройство: <b>{createdOrder.device}</b>
+                {createdOrder.imei ? ` (${createdOrder.imei})` : ''}
+              </Text>
+              <Text size="xs">
+                Неисправность: <b>{createdOrder.problem}</b>
+              </Text>
+              <Text size="xs" c="dimmed">
+                Комплектность: {createdOrder.kit || 'Только устройство'}
+              </Text>
+            </Stack>
+          </Paper>
+
+          <Stack gap="xs">
+            <Button
+              color="blue"
+              fullWidth
+              size="md"
+              leftSection={<FileText size={16} />}
+              loading={printingAct}
+              onClick={() => void handlePrintAct()}
+              data-autofocus
+            >
+              Печать акта приёма (А4)
+            </Button>
+            <Button variant="default" fullWidth onClick={handleCloseAll}>
+              Готово
+            </Button>
+          </Stack>
+        </Stack>
+      ) : (
+        <form onSubmit={handleSubmit(onValid)}>
+          <Stack gap="md">
+            {/* 1. Клиент */}
+            <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+              <Stack gap="xs">
+                <Group justify="space-between" align="center">
+                  <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                    1. Клиент
+                  </Text>
+                  {customerLookupQuery.data && (
+                    <Badge
+                      size="xs"
+                      color="teal"
+                      variant="light"
+                      leftSection={<UserCheck size={11} />}
+                    >
+                      Найден в базе клиентов
+                    </Badge>
+                  )}
+                </Group>
+
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                  <Controller
+                    control={control}
+                    name="customerPhone"
+                    render={({ field }) => (
+                      <MaskedTextInput
+                        label="Телефон клиента"
+                        placeholder="+7 (000) 000-00-00"
+                        maskPattern="+{7} (000) 000-00-00"
+                        normalizeLeadingEight
+                        withAsterisk
+                        data-autofocus
+                        value={field.value}
+                        onChange={(masked) => field.onChange(masked)}
+                        error={errors.customerPhone?.message}
+                      />
+                    )}
+                  />
+
+                  <TextInput
+                    label="Имя клиента"
+                    placeholder="Например: Алексей Смирнов"
+                    withAsterisk
+                    {...register('customerName')}
+                    error={errors.customerName?.message}
+                  />
+                </SimpleGrid>
+              </Stack>
+            </Paper>
+
+            {/* 2. Устройство и комплектность */}
+            <Stack gap="xs">
+              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                2. Устройство и комплектность
+              </Text>
+
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                <Controller
+                  control={control}
+                  name="device"
+                  render={({ field }) => (
+                    <Autocomplete
+                      label="Модель устройства"
+                      placeholder="iPhone 15 Pro, Dyson…"
+                      withAsterisk
+                      data={POPULAR_DEVICE_SUGGESTIONS}
+                      value={field.value}
+                      onChange={field.onChange}
+                      error={errors.device?.message}
+                    />
+                  )}
+                />
+
+                <TextInput
+                  label="IMEI / Серийный номер"
+                  placeholder="351234567890123 или S/N"
+                  className="mono-imei"
+                  {...register('imei')}
+                  error={errors.imei?.message}
+                />
+
+                <TextInput
+                  label="Пароль / ПИН экрана"
+                  placeholder="Например: 123456 (опционально)"
+                  {...register('devicePass')}
+                  error={errors.devicePass?.message}
+                />
+              </SimpleGrid>
+
+              <Stack gap={6}>
+                <Text size="xs" fw={600} c="dimmed">
+                  Быстрый выбор комплектности
+                </Text>
+                <Chip.Group multiple value={selectedKitChips} onChange={handleKitChipsChange}>
+                  <Group gap={6} wrap="wrap">
+                    {KIT_PRESETS.map((preset) => (
+                      <Chip key={preset} value={preset} size="xs" variant="light" color="blue">
+                        {preset}
+                      </Chip>
+                    ))}
+                  </Group>
+                </Chip.Group>
+
+                <TextInput
+                  size="xs"
+                  placeholder="Комплектность при приёме"
+                  {...register('kit')}
+                  error={errors.kit?.message}
+                />
+              </Stack>
+            </Stack>
+
+            {/* 3. Неисправность и предварительная оценка */}
+            <Stack gap="xs">
+              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                3. Неисправность и оценка
+              </Text>
+
+              <Group gap={6} wrap="wrap">
+                {PROBLEM_PRESETS.map((preset) => (
+                  <Chip
+                    key={preset}
+                    size="xs"
+                    variant="light"
+                    color="indigo"
+                    checked={watchedProblem.toLowerCase().includes(preset.toLowerCase())}
+                    onChange={() => {
+                      const cur = getValues('problem').trim();
+                      const next = cur ? `${cur}; ${preset}` : preset;
+                      setValue('problem', next, { shouldValidate: true });
+                    }}
+                  >
+                    {preset}
+                  </Chip>
+                ))}
+              </Group>
+
+              <Textarea
+                label="Описание неисправности (со слов клиента)"
+                placeholder="Подробно опишите дефект и симптомы…"
+                withAsterisk
+                minRows={2}
+                autosize
+                {...register('problem')}
+                error={errors.problem?.message}
+              />
+
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                <Controller
+                  control={control}
+                  name="estimate"
+                  render={({ field }) => (
+                    <NumberInput
+                      label="Ориентировочная стоимость (₽)"
+                      placeholder="0 (по диагностике)"
+                      thousandSeparator=" "
+                      allowNegative={false}
+                      min={0}
+                      decimalScale={2}
+                      hideControls
+                      value={field.value}
+                      onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                      error={errors.estimate?.message}
+                    />
+                  )}
+                />
+
+                <TextInput
+                  label="Плановый срок готовности"
+                  type="date"
+                  {...register('dueDate')}
+                />
+
+                <TextInput
+                  label="Внешнее состояние / царапины"
+                  placeholder="Потёртости на рамке, скол угла"
+                  {...register('appearance')}
+                  error={errors.appearance?.message}
+                />
+              </SimpleGrid>
+            </Stack>
+
+            {/* 4. Фото состояния до ремонта (до 5 фото с авто-сжатием compressorjs) */}
+            <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+              <Stack gap="xs">
+                <Group justify="space-between" align="center">
+                  <Group gap={6}>
+                    <ImagePlus size={16} color="#2563EB" />
+                    <Text size="xs" fw={700}>
+                      Фото состояния до ремонта (до {MAX_REPAIR_PHOTOS} фото, авто-сжатие JPEG)
+                    </Text>
+                  </Group>
+                  <Badge size="xs" variant="light" color={photos.length > 0 ? 'teal' : 'gray'}>
+                    {photos.length} / {MAX_REPAIR_PHOTOS}
+                  </Badge>
+                </Group>
+
+                {photos.length < MAX_REPAIR_PHOTOS && (
+                  <Dropzone
+                    onDrop={(files) => void handleDropPhotos(files)}
+                    accept={IMAGE_MIME_TYPE}
+                    maxSize={15 * 1024 * 1024}
+                    loading={uploadPhotoMutation.isPending}
+                    radius="md"
+                    p="sm"
+                    style={{ backgroundColor: '#FFFFFF', border: '1px dashed #CBD5E1' }}
+                  >
+                    <Group justify="center" gap="xs" mih={40} style={{ pointerEvents: 'none' }}>
+                      <Dropzone.Accept>
+                        <Upload size={18} color="#2563EB" />
+                      </Dropzone.Accept>
+                      <Dropzone.Reject>
+                        <X size={18} color="#EF4444" />
+                      </Dropzone.Reject>
+                      <Dropzone.Idle>
+                        <ImagePlus size={18} color="#64748B" />
+                      </Dropzone.Idle>
+                      <Text size="xs" c="dimmed">
+                        Загрузите фото сколов, трещин или следов вскрытия до начала работ
+                      </Text>
+                    </Group>
+                  </Dropzone>
+                )}
+
+                {photos.length > 0 && (
+                  <Group gap="xs" wrap="wrap">
+                    {photos.map((ph) => (
+                      <Paper key={ph.id} p={4} pos="relative" w={86}>
+                        <Image
+                          src={ph.previewUrl}
+                          alt={ph.name}
+                          h={60}
+                          w={76}
+                          radius="sm"
+                          fit="cover"
+                        />
+                        <Text size="9px" c="dimmed" ta="center" mt={2} className="tabular-nums">
+                          {Math.max(1, Math.round(ph.sizeBytes / 1024))} КБ
+                        </Text>
+                        <ActionIcon
+                          size="xs"
+                          color="red"
+                          variant="filled"
+                          radius="xl"
+                          pos="absolute"
+                          top={2}
+                          right={2}
+                          onClick={() => handleRemovePhoto(ph.id)}
+                          aria-label="Удалить фото"
+                        >
+                          <X size={10} />
+                        </ActionIcon>
+                      </Paper>
+                    ))}
+                  </Group>
+                )}
+              </Stack>
+            </Paper>
+
+            <Group justify="flex-end" grow={Boolean(isMobile)} mt="xs">
+              <Button variant="default" onClick={handleCloseAll}>
+                Отмена
+              </Button>
+              <Button
+                type="submit"
+                color="blue"
+                loading={createRepairMutation.isPending}
+                disabled={!currentStore || uploadPhotoMutation.isPending}
+              >
+                Создать заказ
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      )}
+    </Modal>
+  );
+}

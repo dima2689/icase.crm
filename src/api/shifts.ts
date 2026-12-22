@@ -139,6 +139,18 @@ function computeShiftMetricsFromRows(params: {
       else if (op.method === 'sbp' || op.method === 'transfer') {
         cashOpsSaleSbpKopeks += Math.max(0, amtK);
       }
+    } else if ((op.type === 'repair' || op.type === 'prepay') && amtK > 0) {
+      revenueKopeks += amtK;
+      if (op.method === 'cash') {
+        cashSalesKopeks += amtK;
+        cashOpsSaleCashKopeks += amtK;
+      } else if (op.method === 'card') {
+        cardSalesKopeks += amtK;
+        cashOpsSaleCardKopeks += amtK;
+      } else if (op.method === 'sbp' || op.method === 'transfer') {
+        sbpSalesKopeks += amtK;
+        cashOpsSaleSbpKopeks += amtK;
+      }
     } else if (op.type === 'refund') {
       cashOpsRefundKopeks += Math.abs(amtK);
       if (op.method === 'cash') cashOpsCashRefundKopeks += Math.abs(amtK);

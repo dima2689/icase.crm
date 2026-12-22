@@ -44,6 +44,16 @@ export async function listPrintTemplates(): Promise<PrintTemplateRecord[]> {
   return readFromStorage();
 }
 
+
+export function getPrintTemplateByIdSync(templateId: string): PrintTemplateRecord | null {
+  const all = readFromStorage();
+  return (
+    all.find((t) => t.id === templateId) ??
+    buildDefaultPrintTemplates().find((t) => t.id === templateId) ??
+    null
+  );
+}
+
 export function getDefaultPrintTemplateSync(type: PrintTemplateType): PrintTemplateRecord {
   const all = readFromStorage();
   const matched =

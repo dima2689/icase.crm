@@ -10,7 +10,7 @@ import {
   table,
   text,
 } from '@pdfme/schemas';
-import { getDefaultPrintTemplateSync } from '../../api/printTemplates';
+import { getDefaultPrintTemplateSync, getPrintTemplateByIdSync } from '../../api/printTemplates';
 import { connectQz, loadQzSettings, printPdfViaQz } from './qzService';
 import type {
   PrintDataMap,
@@ -264,5 +264,14 @@ export async function printByTemplateType(
   options?: { silentNotifications?: boolean },
 ): Promise<PrintDocumentsResult> {
   const tpl = getDefaultPrintTemplateSync(type);
+  return printDocuments(tpl, itemsData, options);
+}
+
+export async function printRepairActA4(
+  itemsData: PrintDataMap[],
+  options?: { silentNotifications?: boolean },
+): Promise<PrintDocumentsResult> {
+  const tpl =
+    getPrintTemplateByIdSync('preset-repair-act-a4') ?? getDefaultPrintTemplateSync('document');
   return printDocuments(tpl, itemsData, options);
 }

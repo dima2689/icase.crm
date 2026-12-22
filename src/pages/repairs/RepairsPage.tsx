@@ -1,0 +1,522 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Box,
+  Button,
+  CopyButton,
+  Group,
+  Paper,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+  Tooltip,
+} from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
+import {
+  MantineReactTable,
+  useMantineReactTable,
+  type MRT_ColumnDef,
+  type MRT_Localization,
+} from 'mantine-react-table';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
+import { useRepairsList } from '../../api/repairs';
+import {
+  REPAIR_STATUS_META,
+  type RepairRecord,
+  type RepairStatusKey,
+  type ShiftRecord,
+  type StaffProfile,
+  type StorePoint,
+} from '../../api/types';
+import { formatDateTime, formatMoney } from '../../utils/format';
+import { CreateRepairModal } from './CreateRepairModal';
+import { RepairDetailsDrawer } from './RepairDetailsDrawer';
+
+const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
+  noRecordsToDisplay: 'Заказы на ремонт по выбранным фильтрам не найдены',
+  rowsPerPage: 'Строк на странице',
+  of: 'из',
+  search: 'Поиск',
+  showHideColumns: 'Колонки',
+  toggleDensity: 'Плотность строк',
+  sortByColumnAsc: 'Сортировать по возрастанию',
+  sortByColumnDesc: 'Сортировать по убыванию',
+  clearSort: 'Сбросить сортировку',
+};
+
+type StatusTabKey = 'all' | RepairStatusKey;
+
+const PRIMARY_STATUS_TABS: Array<{ key: StatusTabKey; label: string }> = [
+  { key: 'all', label: 'Все' },
+  { key: 'new', label: 'Принят' },
+  { key: 'diag', label: 'Диагностика' },
+  { key: 'work', label: 'В работе' },
+  { key: 'parts', label: 'Ждёт запчасть' },
+  { key: 'ready', label: 'Готов' },
+  { key: 'done', label: 'Выдан' },
+];
+
+interface RepairsPageProps {
+  staff: StaffProfile;
+  stores: StorePoint[];
+  currentStore: StorePoint | null;
+  currentShift: ShiftRecord | null;
+  onRequestOpenShift: () => void;
+}
+
+export function RepairsPage({
+  staff,
+  stores,
+  currentStore,
+  currentShift,
+  onRequestOpenShift,
+}: RepairsPageProps) {
+  const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
+
+  const [pointFilter, setPointFilter] = useState<string>(
+    () => currentStore?.id || stores[0]?.id || 'all',
+  );
+  const [statusTab, setStatusTab] = useState<StatusTabKey>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch] = useDebouncedValue(searchQuery, 200);
+  const [intakeOpened, setIntakeOpened] = useState(false);
+  const [selectedRepairId, setSelectedRepairId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentStore?.id && pointFilter !== 'all') {
+      setPointFilter(currentStore.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStore?.id]);
+
+  const repairsQuery = useRepairsList(pointFilter, stores);
+  const allRepairs = repairsQuery.data ?? [];
+
+  const searchedRepairs = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    if (!q) return allRepairs;
+    const qDigits = q.replace(/\D+/g, '');
+    return allRepairs.filter((rep) => {
+      const phoneDigits = rep.customerPhone.replace(/\D+/g, '');
+      if (qDigits.length >= 4 && phoneDigits.includes(qDigits)) return true;
+      const haystack = [
+        rep.num,
+        rep.customerName,
+        rep.customerPhone,
+        rep.device,
+        rep.imei,
+        rep.problem,
+        rep.masterName,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [allRepairs, debouncedSearch]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: searchedRepairs.length };
+    for (const r of searchedRepairs) {
+      counts[r.status] = (counts[r.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [searchedRepairs]);
+
+  const visibleTabs = useMemo(() => {
+    const tabs = [...PRIMARY_STATUS_TABS];
+    if ((statusCounts.approve ?? 0) > 0 || statusTab === 'approve') {
+      tabs.splice(3, 0, { key: 'approve', label: 'Согласование' });
+    }
+    if ((statusCounts.cancel ?? 0) > 0 || statusTab === 'cancel') {
+      tabs.push({ key: 'cancel', label: 'Отменён' });
+    }
+    return tabs;
+  }, [statusCounts.approve, statusCounts.cancel, statusTab]);
+
+  const filteredRows = useMemo(() => {
+    if (statusTab === 'all') return searchedRepairs;
+    return searchedRepairs.filter((r) => r.status === statusTab);
+  }, [searchedRepairs, statusTab]);
+
+  const selectedFallbackRepair = useMemo(
+    () => allRepairs.find((r) => r.id === selectedRepairId) ?? null,
+    [allRepairs, selectedRepairId],
+  );
+
+  const activeIntakeStore = useMemo(
+    () =>
+      (pointFilter !== 'all' ? stores.find((s) => s.id === pointFilter) : null) ??
+      currentStore ??
+      stores[0] ??
+      null,
+    [pointFilter, stores, currentStore],
+  );
+
+  const columns = useMemo<MRT_ColumnDef<RepairRecord>[]>(
+    () => [
+      {
+        accessorKey: 'num',
+        header: '№ заказа и дата',
+        size: 155,
+        Cell: ({ row }) => (
+          <Box>
+            <Text size="xs" fw={700} className="tabular-nums">
+              №{row.original.num}
+            </Text>
+            <Text size="11px" c="dimmed" className="tabular-nums">
+              {formatDateTime(row.original.createdAt)}
+            </Text>
+          </Box>
+        ),
+      },
+      {
+        accessorKey: 'customerName',
+        header: 'Клиент и телефон',
+        size: 175,
+        Cell: ({ row }) => (
+          <Box>
+            <Text size="xs" fw={600} lineClamp={1}>
+              {row.original.customerName}
+            </Text>
+            {row.original.customerPhone ? (
+              <Text size="11px" c="dimmed" className="tabular-nums">
+                {row.original.customerPhone}
+              </Text>
+            ) : (
+              <Text size="11px" c="dimmed">
+                Без телефона
+              </Text>
+            )}
+          </Box>
+        ),
+      },
+      {
+        accessorKey: 'device',
+        header: 'Устройство (IMEI / S/N)',
+        size: 215,
+        Cell: ({ row }) => (
+          <Box>
+            <Text size="xs" fw={600} lineClamp={1}>
+              {row.original.device}
+            </Text>
+            {row.original.imei ? (
+              <Group gap={4} wrap="nowrap" align="center">
+                <Text size="11px" c="dimmed" lineClamp={1} className="mono-imei">
+                  {row.original.imei}
+                </Text>
+                <CopyButton value={row.original.imei} timeout={1500}>
+                  {({ copied, copy }) => (
+                    <Tooltip label={copied ? 'Скопировано' : 'Копировать IMEI / S/N'}>
+                      <ActionIcon
+                        size="xs"
+                        variant="subtle"
+                        color={copied ? 'teal' : 'gray'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copy();
+                        }}
+                        aria-label="Скопировать IMEI"
+                      >
+                        {copied ? <Check size={11} /> : <Copy size={11} />}
+                      </ActionIcon>
+                    </Tooltip>
+                  )}
+                </CopyButton>
+              </Group>
+            ) : (
+              <Text size="11px" c="dimmed">
+                Без серийника
+              </Text>
+            )}
+          </Box>
+        ),
+      },
+      {
+        accessorKey: 'problem',
+        header: 'Неисправность',
+        size: 230,
+        Cell: ({ row }) => (
+          <Text size="xs" lineClamp={2} lh={1.3}>
+            {row.original.problem}
+          </Text>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'Статус',
+        size: 135,
+        Cell: ({ row }) => {
+          const meta = REPAIR_STATUS_META[row.original.status];
+          return (
+            <Badge size="xs" variant="light" color={meta.color}>
+              {meta.label}
+            </Badge>
+          );
+        },
+      },
+      {
+        accessorKey: 'computedTotal',
+        header: 'Сумма',
+        size: 135,
+        Cell: ({ row }) => {
+          const r = row.original;
+          const isEstimated =
+            r.status !== 'done' &&
+            (r.services?.length ?? 0) === 0 &&
+            (r.parts?.filter((p) => !p.returned).length ?? 0) === 0;
+
+          if (r.computedTotal <= 0 && r.status !== 'done') {
+            return (
+              <Text size="xs" c="dimmed">
+                По диагностике
+              </Text>
+            );
+          }
+
+          return (
+            <Box>
+              <Text size="xs" fw={700} className="tabular-nums">
+                {isEstimated ? `~ ${formatMoney(r.computedTotal)}` : formatMoney(r.computedTotal)}
+              </Text>
+              {isEstimated && (
+                <Text size="10px" c="dimmed">
+                  ориентировочно
+                </Text>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
+        accessorKey: 'masterName',
+        header: 'Мастер',
+        size: 140,
+        Cell: ({ row }) => (
+          <Text size="xs" c={row.original.masterName === 'Не назначен' ? 'dimmed' : undefined} lineClamp={1}>
+            {row.original.masterName}
+          </Text>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const table = useMantineReactTable({
+    columns,
+    data: filteredRows,
+    localization: MRT_RU_LOCALIZATION,
+    enableGlobalFilter: false,
+    enableColumnFilters: false,
+    enableDensityToggle: false,
+    enableFullScreenToggle: false,
+    initialState: {
+      density: 'xs',
+      pagination: { pageIndex: 0, pageSize: 25 },
+    },
+    state: {
+      isLoading: repairsQuery.isLoading,
+      showProgressBars: repairsQuery.isFetching,
+    },
+    mantinePaperProps: {
+      shadow: 'none',
+      radius: 'md',
+      withBorder: true,
+      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+    },
+    mantineTableProps: {
+      highlightOnHover: true,
+      withColumnBorders: false,
+    },
+    mantineTableBodyRowProps: ({ row }) => ({
+      onClick: (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('button, a, input')) return;
+        setSelectedRepairId(row.original.id);
+      },
+      style: { cursor: 'pointer' },
+    }),
+    renderTopToolbarCustomActions: () => (
+      <Group gap="xs" align="center">
+        <Badge variant="light" color="blue" size="md" className="tabular-nums">
+          Заказов: {filteredRows.length}
+        </Badge>
+        <Text size="xs" c="dimmed">
+          Нажмите на заказ для смены статуса, добавления работ/запчастей и выдачи
+        </Text>
+      </Group>
+    ),
+  });
+
+  const pointSelectOptions = useMemo(() => {
+    const opts = stores.map((s) => ({
+      value: s.id,
+      label: s.serviceWh ? `${s.name} (Сервис)` : s.name,
+    }));
+    if (canViewAllPoints && stores.length > 1) {
+      opts.unshift({ value: 'all', label: 'Все точки сети' });
+    }
+    return opts;
+  }, [stores, canViewAllPoints]);
+
+  return (
+    <Stack gap="md">
+      {/* 1. Верхняя панель управления сервисным центром */}
+      <Paper p="md">
+        <Stack gap="sm">
+          <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+            <Box>
+              <Title order={3}>Ремонты и сервисный центр</Title>
+              <Text size="xs" c="dimmed" mt={2}>
+                Приёмка с фотофиксацией, учёт работ и запчастей со склада сервиса, печать акта А4 и
+                выдача с оплатой
+              </Text>
+            </Box>
+
+            <Group gap="xs" wrap="nowrap">
+              <Tooltip label="Обновить список ремонтов">
+                <ActionIcon
+                  variant="default"
+                  size="lg"
+                  onClick={() => void repairsQuery.refetch()}
+                  loading={repairsQuery.isFetching}
+                  aria-label="Обновить список заказов"
+                >
+                  <RefreshCw size={16} />
+                </ActionIcon>
+              </Tooltip>
+
+              <Button
+                color="blue"
+                leftSection={<Plus size={16} />}
+                onClick={() => setIntakeOpened(true)}
+              >
+                + Принять в ремонт
+              </Button>
+            </Group>
+          </Group>
+
+          <Group gap="xs" wrap="wrap">
+            <TextInput
+              size="sm"
+              style={{ flex: '1 1 260px' }}
+              placeholder="Поиск по № заказа, телефону, имени клиента, модели или IMEI / S/N…"
+              leftSection={<Search size={16} color="#2563EB" />}
+              rightSection={
+                searchQuery ? (
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Очистить поиск"
+                  >
+                    <X size={14} />
+                  </ActionIcon>
+                ) : null
+              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.currentTarget.value)}
+            />
+
+            <Select
+              size="sm"
+              w={{ base: '100%', xs: 230 }}
+              allowDeselect={false}
+              disabled={!canViewAllPoints && stores.length <= 1}
+              aria-label="Фильтр точки сервиса"
+              value={pointFilter}
+              onChange={(val) => {
+                if (val) setPointFilter(val);
+              }}
+              data={pointSelectOptions}
+            />
+          </Group>
+
+          {/* 2. Горизонтально прокручиваемые вкладки статусов со счётчиками */}
+          <Box className="pos-filter-scroll">
+            <Group gap={6} wrap="nowrap">
+              {visibleTabs.map((tab) => {
+                const active = statusTab === tab.key;
+                const count = statusCounts[tab.key] ?? 0;
+                const badgeColor =
+                  tab.key === 'all' ? 'blue' : REPAIR_STATUS_META[tab.key].color;
+
+                return (
+                  <Button
+                    key={tab.key}
+                    size="xs"
+                    radius="md"
+                    variant={active ? 'filled' : 'default'}
+                    color={active ? 'blue' : 'gray'}
+                    style={{ flexShrink: 0 }}
+                    onClick={() => setStatusTab(tab.key)}
+                    rightSection={
+                      <Badge
+                        size="xs"
+                        radius="xl"
+                        variant={active ? 'white' : 'light'}
+                        color={active ? 'blue' : badgeColor}
+                        className="tabular-nums"
+                      >
+                        {count}
+                      </Badge>
+                    }
+                  >
+                    {tab.label}
+                  </Button>
+                );
+              })}
+            </Group>
+          </Box>
+        </Stack>
+      </Paper>
+
+      {repairsQuery.isError && (
+        <Alert
+          color="red"
+          variant="light"
+          icon={<AlertCircle size={18} />}
+          title="Не удалось загрузить заказы сервиса"
+        >
+          {repairsQuery.error instanceof Error
+            ? repairsQuery.error.message
+            : 'Проверьте соединение с сервером'}
+        </Alert>
+      )}
+
+      {/* 3. Таблица заказов на ремонт */}
+      <MantineReactTable table={table} />
+
+      {/* Модалка приёмки в ремонт + печать Акта приёма А4 */}
+      <CreateRepairModal
+        opened={intakeOpened}
+        onClose={() => setIntakeOpened(false)}
+        staff={staff}
+        currentStore={activeIntakeStore}
+      />
+
+      {/* Правая шторка карточки ремонта */}
+      <RepairDetailsDrawer
+        repairId={selectedRepairId}
+        fallbackRepair={selectedFallbackRepair}
+        onClose={() => setSelectedRepairId(null)}
+        staff={staff}
+        points={stores}
+        currentShift={currentShift}
+        onRequestOpenShift={onRequestOpenShift}
+      />
+    </Stack>
+  );
+}

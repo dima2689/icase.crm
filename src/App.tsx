@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { Settings, Users, Wrench } from 'lucide-react';
+import { Settings, Users } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -22,6 +22,7 @@ import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { PrintingPage } from './pages/printing/PrintingPage';
+import { RepairsPage } from './pages/repairs/RepairsPage';
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -239,20 +240,14 @@ export function App() {
           );
         }
 
-        if (activeSection === 'repairs') {
+        if (activeSection === 'repairs' && canAccessSection(staff, 'repairs')) {
           return (
-            <PlaceholderScreen
-              title="Ремонты и сервисный центр"
-              subtitle="Канбан-доска заказ-нарядов, согласование стоимости с клиентом и учёт запчастей."
-              icon={<Wrench size={24} />}
-              features={[
-                'Приёмка устройств в ремонт с фотофиксацией и чек-листом',
-                'Статусы диагностики, ожидания запчастей и готовности',
-                'Онлайн-согласование сметы клиентом по ссылке',
-                'Печать акта приёма и гарантийного талона',
-              ]}
+            <RepairsPage
+              staff={staff}
+              stores={stores}
               currentStore={currentStore}
-              onNavigatePrimary={() => setActiveSection('pos')}
+              currentShift={currentShift}
+              onRequestOpenShift={onRequestOpenShift}
             />
           );
         }

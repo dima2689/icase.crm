@@ -513,3 +513,100 @@ export function canRefundReceipt(staff: StaffProfile, hasTradeIn = false): boole
   if (staff.role === 'owner') return true;
   return !staff.deniedAccess.includes('ret');
 }
+
+export type RepairStatusKey =
+  | 'new'
+  | 'diag'
+  | 'approve'
+  | 'work'
+  | 'parts'
+  | 'ready'
+  | 'done'
+  | 'cancel';
+
+export const REPAIR_STATUS_META: Record<
+  RepairStatusKey,
+  { label: string; color: string }
+> = {
+  new: { label: 'Принят', color: 'blue' },
+  diag: { label: 'Диагностика', color: 'cyan' },
+  approve: { label: 'Согласование', color: 'grape' },
+  work: { label: 'В работе', color: 'indigo' },
+  parts: { label: 'Ждёт запчасть', color: 'orange' },
+  ready: { label: 'Готов', color: 'teal' },
+  done: { label: 'Выдан', color: 'green' },
+  cancel: { label: 'Отменён', color: 'gray' },
+};
+
+export interface RepairServiceLine {
+  id: number;
+  repairId: string;
+  serviceId: string | null;
+  name: string;
+  price: number;
+  qty: number;
+}
+
+export interface RepairPartLine {
+  id: number;
+  repairId: string;
+  productId: string;
+  warehouseId: string;
+  name: string;
+  qty: number;
+  price: number;
+  returned: boolean;
+}
+
+export interface RepairPhotoItem {
+  id: string;
+  path: string;
+  url: string;
+  kind: 'intake' | 'work' | 'issue' | string;
+  createdAt: string;
+}
+
+export interface RepairRecord {
+  id: string;
+  num: string;
+  pointId: string | null;
+  pointName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  device: string;
+  imei: string;
+  problem: string;
+  kit: string;
+  appearance: string;
+  devicePass: string;
+  status: RepairStatusKey;
+  masterId: string | null;
+  masterName: string;
+  diagnosis: string;
+  estimate: number;
+  approved: boolean | null;
+  approvedSum: number | null;
+  finalPrice: number;
+  computedTotal: number;
+  paidAmount: number;
+  dueDate: string | null;
+  readyAt: string | null;
+  closedAt: string | null;
+  warrantyDays: number;
+  cancelReason: string;
+  createdAt: string;
+  services?: RepairServiceLine[];
+  parts?: RepairPartLine[];
+  photos?: RepairPhotoItem[];
+}
+
+export interface AvailableServicePart {
+  productId: string;
+  warehouseId: string;
+  warehouseName: string;
+  name: string;
+  sku: string;
+  qty: number;
+  price: number;
+}

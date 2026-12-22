@@ -2,6 +2,7 @@ import type { Schema, Template } from '@pdfme/common';
 import type {
   CreatedSaleReceipt,
   ReceiveStockLineInput,
+  RepairRecord,
   StockRow,
 } from '../../api/types';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
@@ -717,5 +718,84 @@ export function receiptToWarrantyPrintData(
     defect: '—',
     completeness: 'Стандартная комплектация',
     total_sum: formatMoney(receipt.total),
+  };
+}
+
+export function repairToIntakeActPrintData(
+  repair: Pick<
+    RepairRecord,
+    | 'num'
+    | 'createdAt'
+    | 'pointName'
+    | 'customerName'
+    | 'customerPhone'
+    | 'device'
+    | 'imei'
+    | 'problem'
+    | 'kit'
+    | 'appearance'
+    | 'estimate'
+    | 'computedTotal'
+  >,
+  fallbackStoreName = 'iCase',
+): PrintDataMap {
+  const code = (repair.imei || repair.num || '000000000000000').trim();
+  const displaySum =
+    repair.computedTotal > 0
+      ? formatMoney(repair.computedTotal)
+      : repair.estimate > 0
+        ? formatMoney(repair.estimate)
+        : 'По диагностике';
+  const defectFull = [
+    repair.problem,
+    repair.appearance ? `Внешний вид: ${repair.appearance}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    store_name: `iCase · ${repair.pointName || fallbackStoreName}`,
+    doc_number: `Заказ №${repair.num}`,
+    date: formatDateTime(repair.createdAt),
+    client_name: repair.customerName || 'Клиент',
+    client_phone: repair.customerPhone || '—',
+    model: repair.device,
+    imei: repair.imei || '—',
+    barcode_imei: code.replace(/\s+/g, '') || '000000000000000',
+    defect: defectFull || 'Диагностика',
+    completeness: repair.kit || 'Только устройство',
+    total_sum: displaySum,
+    price: displaySum,
+    warranty_period: '90 дней',
+  };
+}
+
+export function repairToWarrantyPrintData(
+  repair: RepairRecord,
+  finalPrice: number,
+  warrantyDays = 90,
+): PrintDataMap {
+  const code = (repair.imei || repair.num || '000000000000000').trim();
+  const worksSummary = [
+    ...(repair.services ?? []).map((s) => s.name),
+    ...(repair.parts ?? []).filter((p) => !p.returned).map((p) => p.name),
+  ].join(', ');
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    store_name: `iCase · ${repair.pointName || 'Сервис'}`,
+    doc_number: `Ремонт №${repair.num}`,
+    date: formatDateTime(repair.closedAt || new Date().toISOString()),
+    client_name: repair.customerName || 'Клиент',
+    client_phone: repair.customerPhone || '—',
+    model: worksSummary ? `${repair.device} (${worksSummary})` : repair.device,
+    imei: repair.imei || '—',
+    barcode_imei: code.replace(/\s+/g, '') || '000000000000000',
+    condition: 'Выдан после ремонта',
+    battery: '',
+    price: formatMoney(finalPrice),
+    total_sum: formatMoney(finalPrice),
+    warranty_period: warrantyDays > 0 ? `${warrantyDays} дн.` : 'Без гарантии',
   };
 }
