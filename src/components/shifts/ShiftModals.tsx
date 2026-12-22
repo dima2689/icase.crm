@@ -31,6 +31,10 @@ import {
 } from 'lucide-react';
 import { EMPTY_SHIFT_METRICS, useCashOperation, useCloseShift, useOpenShift } from '../../api/shifts';
 import {
+  notifyTelegramShiftClose,
+  notifyTelegramShiftOpen,
+} from '../../features/notifications/telegramBotService';
+import {
   canPerformCashOut,
   type ShiftRecord,
   type StaffProfile,
@@ -56,9 +60,10 @@ interface OpenShiftModalProps {
   opened: boolean;
   onClose: () => void;
   store: StorePoint | null;
+  staff?: StaffProfile | null;
 }
 
-export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) {
+export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShiftModalProps) {
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const openShiftMutation = useOpenShift();
@@ -94,6 +99,13 @@ export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) 
         color: 'teal',
         title: 'Смена открыта',
         message: `Кассовая смена ${shiftNum ? `№${shiftNum} ` : ''}открыта на точке «${store.name}»`,
+      });
+      notifyTelegramShiftOpen({
+        storeName: store.name,
+        cashierName: staff?.fullName || 'Сотрудник',
+        shiftNum: shiftNum || undefined,
+        openCash: values.openCash,
+        note: values.note,
       });
       onClose();
     } catch (err) {
@@ -440,9 +452,10 @@ interface CloseShiftModalProps {
   onClose: () => void;
   store: StorePoint | null;
   shift: ShiftRecord | null;
+  staff?: StaffProfile | null;
 }
 
-export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftModalProps) {
+export function CloseShiftModal({ opened, onClose, store, shift, staff = null }: CloseShiftModalProps) {
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const closeShiftMutation = useCloseShift();
@@ -500,6 +513,21 @@ export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftMod
         message: `Факт в кассе: ${formatMoney(values.countedCash)} (расхождение: ${
           diffKopeks > 0 ? `+${formatMoney(diffRub)}` : formatMoney(diffRub)
         })`,
+      });
+      notifyTelegramShiftClose({
+        storeName: store.name,
+        cashierName: staff?.fullName || shift.openedByName || 'Сотрудник',
+        shiftNum: closedNum || shift.num || undefined,
+        revenueTotal: metrics.revenueTotal,
+        cashSales: metrics.cashSales,
+        cardSales: metrics.cardSales,
+        sbpSales: metrics.sbpSales,
+        tradeInTotal: metrics.tradeInTotal,
+        receiptsCount: metrics.receiptsCount,
+        refundsTotal: metrics.refundsTotal,
+        countedCash: values.countedCash,
+        expectedCash,
+        note: values.note,
       });
       onClose();
     } catch (err) {

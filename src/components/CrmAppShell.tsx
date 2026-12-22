@@ -429,6 +429,7 @@ export function CrmAppShell({
         opened={openShiftModal}
         onClose={hideOpenShiftModal}
         store={currentStore}
+        staff={staff}
       />
     </>
   );

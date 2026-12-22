@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
-import { Building2, Globe, Printer, Settings, ShieldCheck } from 'lucide-react';
+import { BellRing, Building2, Globe, Printer, Settings, ShieldCheck } from 'lucide-react';
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { PointsSettingsTab } from './PointsSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
+import { TelegramAlertsSettingsTab } from './TelegramAlertsSettingsTab';
 import { WooCommerceSettingsTab } from './WooCommerceSettingsTab';
 import { WorkstationSettingsTab } from './WorkstationSettingsTab';
 
@@ -37,8 +38,9 @@ export function SettingsPage({
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
-              Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция
-              с магазином WooCommerce, принтеры QZ Tray и параметры рабочего места.
+              {perms.canManageSettings
+                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, принтеры QZ Tray и параметры рабочего места.'
+                : 'Параметры текущей торговой точки, принтеры QZ Tray и настройки рабочего места.'}
             </Text>
           </Box>
         </Group>
@@ -65,6 +67,11 @@ export function SettingsPage({
             {perms.canManageSettings && (
               <Tabs.Tab value="woocommerce" leftSection={<Globe size={15} />}>
                 Сайт (WooCommerce)
+              </Tabs.Tab>
+            )}
+            {perms.canManageSettings && (
+              <Tabs.Tab value="telegram" leftSection={<BellRing size={15} />}>
+                Telegram-уведомления
               </Tabs.Tab>
             )}
           </Tabs.List>
@@ -94,6 +101,16 @@ export function SettingsPage({
         {perms.canManageSettings && (
           <Tabs.Panel value="woocommerce">
             <WooCommerceSettingsTab staff={staff} />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="telegram">
+            <TelegramAlertsSettingsTab
+              staff={staff}
+              stores={stores}
+              selectedStoreId={selectedStoreId}
+            />
           </Tabs.Panel>
         )}
       </Tabs>

@@ -95,6 +95,10 @@ import {
 } from '../../features/preorders/QuickPreorderModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { usePendingSiteOrders } from '../../api/woo';
+import {
+  notifyTelegramHighDiscount,
+  notifyTelegramTradeIn,
+} from '../../features/notifications/telegramBotService';
 import { SaleSuccessModal } from './SaleSuccessModal';
 import { SiteOrdersDrawer } from './SiteOrdersDrawer';
 
@@ -916,6 +920,55 @@ export function PosScreen({
         title: `Чек №${receipt.saleNum} проведён`,
         message: `Сумма продажи: ${formatMoney(receipt.total)}. Остатки склада обновлены.`,
       });
+
+      // Асинхронные антифрод-уведомления владельцу в Telegram (fire-and-forget)
+      if (computed.totalMarkdownKopeks > 0) {
+        const receiptPct =
+          computed.baseGrossKopeks > 0
+            ? (computed.totalMarkdownKopeks / computed.baseGrossKopeks) * 100
+            : 0;
+        let maxLinePct = 0;
+        const alertItems = values.items.map((it) => {
+          const qty = Math.max(1, Number(it.qty) || 1);
+          const unitBaseK = toKopeks(it.basePrice != null ? it.basePrice : it.price);
+          const unitPriceK = toKopeks(it.price);
+          const lineBaseK = unitBaseK * qty;
+          const lineDiscK = Math.max(
+            toKopeks(it.discount),
+            Math.max(0, lineBaseK - (unitPriceK * qty - toKopeks(it.discount))),
+          );
+          const linePct = lineBaseK > 0 ? (lineDiscK / lineBaseK) * 100 : 0;
+          if (linePct > maxLinePct) maxLinePct = linePct;
+          const finalLineK = Math.max(0, unitPriceK * qty - toKopeks(it.discount));
+          return {
+            name: it.name,
+            qty,
+            finalLineRub: fromKopeks(finalLineK),
+            lineDiscountRub: fromKopeks(lineDiscK),
+          };
+        });
+        const effectivePct = Math.round(Math.max(receiptPct, maxLinePct) * 10) / 10;
+        notifyTelegramHighDiscount({
+          storeName: currentStore.name,
+          cashierName: staff.fullName,
+          receiptNum: receipt.saleNum,
+          discountPercent: effectivePct,
+          discountAmountRub: fromKopeks(computed.totalMarkdownKopeks),
+          finalTotalRub: receipt.total,
+          items: alertItems,
+        });
+      }
+
+      if (values.tradeIn.enabled && computed.tradeInKopeks > 0) {
+        notifyTelegramTradeIn({
+          storeName: currentStore.name,
+          cashierName: staff.fullName,
+          receiptNum: receipt.saleNum,
+          deviceModel: values.tradeIn.device.trim(),
+          imei: values.tradeIn.imei.trim(),
+          tradeInAmountRub: fromKopeks(computed.tradeInKopeks),
+        });
+      }
 
       setMobileCartOpen(false);
       setCompletedReceipt(receipt);

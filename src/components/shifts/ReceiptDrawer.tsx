@@ -34,6 +34,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { computeExactRefundAmount, useRefundReceipt } from '../../api/shifts';
+import { notifyTelegramRefund } from '../../features/notifications/telegramBotService';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   type CreatedSaleReceipt,
@@ -453,6 +454,7 @@ export function ReceiptDrawer({
           }}
           receipt={receipt}
           currentShift={currentShift}
+          staff={staff}
         />
       )}
     </>
@@ -467,6 +469,7 @@ interface RefundReceiptModalProps {
   onRefundSuccess: () => void;
   receipt: ReceiptRecord;
   currentShift: ShiftRecord | null;
+  staff?: StaffProfile | null;
 }
 
 export function RefundReceiptModal({
@@ -475,6 +478,7 @@ export function RefundReceiptModal({
   onRefundSuccess,
   receipt,
   currentShift,
+  staff = null,
 }: RefundReceiptModalProps) {
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
@@ -587,6 +591,32 @@ export function RefundReceiptModal({
         title: `Возврат по чеку №${receipt.num} оформлен`,
         message: `Сумма возврата: ${formatMoney(exactAmount)}. Остатки склада и кассы обновлены.`,
       });
+
+      const methodLabels: Record<string, string> = {
+        cash: 'Наличные',
+        card: 'Карта',
+        sbp: 'СБП',
+        transfer: 'Перевод',
+      };
+      const returnedItems = itemsPayload.map((entry) => {
+        const matched = receipt.items.find((ri) => ri.id === entry.sale_item_id);
+        return {
+          name: matched?.name || `Позиция #${entry.sale_item_id}`,
+          qty: entry.qty,
+          serial: matched?.serial || undefined,
+        };
+      });
+      notifyTelegramRefund({
+        storeName: receipt.pointName,
+        cashierName: staff?.fullName || receipt.cashierName || 'Сотрудник',
+        receiptNum: receipt.num,
+        refundAmount: exactAmount,
+        refundMethodLabel: methodLabels[values.method] || values.method,
+        reason: [values.reason.trim(), values.note.trim()].filter(Boolean).join(' · '),
+        isDefect: values.isDefect,
+        items: returnedItems,
+      });
+
       onRefundSuccess();
     } catch (err) {
       notifications.show({

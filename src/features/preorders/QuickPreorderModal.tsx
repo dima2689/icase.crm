@@ -47,6 +47,7 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import { notifyTelegramPreorder } from '../notifications/telegramBotService';
 import { preorderToReceiptPrintData } from '../printing/presets';
 import { printPreorderReceiptA4 } from '../printing/printEngine';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -404,6 +405,16 @@ export function QuickPreorderModal({
           created.depositPaid > 0
             ? `${created.displayModelName} · предоплата ${formatMoney(created.depositPaid)} внесена в смену`
             : `${created.displayModelName} · бронь без предоплаты`,
+      });
+
+      notifyTelegramPreorder({
+        storeName: created.pointName || currentStore?.name || 'iCase',
+        preorderNum: created.num,
+        modelName: created.displayModelName,
+        customerName: created.customerName,
+        customerPhone: created.customerPhoneDisplay,
+        priceRub: created.price,
+        depositRub: created.depositPaid,
       });
 
       if (values.printImmediately) {

@@ -940,6 +940,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
         opened={openShiftModal}
         onClose={() => setOpenShiftModal(false)}
         store={currentStore}
+        staff={staff}
       />
 
       <CashOperationModal
@@ -955,6 +956,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
         onClose={() => setCloseShiftModal(false)}
         store={currentStore}
         shift={currentShift}
+        staff={staff}
       />
 
       <ShiftOperationsModal
