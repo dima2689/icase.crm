@@ -305,3 +305,53 @@ body,
     font-size: 12px;
   }
 }
+
+/* ── Полоса отложенных чеков и блок быстрых допродаж (flex-shrink: 0, без поломки 100dvh) ── */
+.pos-parked-strip {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  background-color: #F8FAFC;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.pos-parked-scroll,
+.pos-cross-sell-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.pos-parked-scroll::-webkit-scrollbar,
+.pos-cross-sell-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.pos-parked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid #CBD5E1;
+  background-color: #FFFFFF;
+  color: #0F172A;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.pos-parked-chip:hover {
+  border-color: #60A5FA;
+  background-color: #EFF6FF;
+}
+
+.pos-cross-sell-bar {
+  flex-shrink: 0;
+  padding: 7px 14px 8px;
+  background-color: #F8FAFC;
+  border-top: 1px solid #E2E8F0;
+}

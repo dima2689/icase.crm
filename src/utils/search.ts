@@ -1,40 +1,11 @@
 import Fuse from 'fuse.js';
+import {
+  buildLayoutVariants,
+  convertKeyboardLayout,
+  swapKeyboardLayout,
+} from './keyboardLayout';
 
-const EN_CHARS = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
-const RU_CHARS = 'ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,';
-
-const EN_TO_RU = new Map<string, string>();
-const RU_TO_EN = new Map<string, string>();
-
-for (let i = 0; i < EN_CHARS.length; i += 1) {
-  EN_TO_RU.set(EN_CHARS[i], RU_CHARS[i]);
-  RU_TO_EN.set(RU_CHARS[i], EN_CHARS[i]);
-}
-
-export function swapKeyboardLayout(input: string, direction: 'enToRu' | 'ruToEn'): string {
-  const table = direction === 'enToRu' ? EN_TO_RU : RU_TO_EN;
-  let changed = false;
-  let out = '';
-  for (const ch of input) {
-    const mapped = table.get(ch);
-    if (mapped !== undefined) {
-      out += mapped;
-      if (mapped !== ch) changed = true;
-    } else {
-      out += ch;
-    }
-  }
-  return changed ? out : input;
-}
-
-export function buildLayoutVariants(query: string): string[] {
-  const trimmed = query.trim();
-  if (!trimmed) return [];
-  const variants = new Set<string>([trimmed]);
-  variants.add(swapKeyboardLayout(trimmed, 'enToRu'));
-  variants.add(swapKeyboardLayout(trimmed, 'ruToEn'));
-  return Array.from(variants).filter(Boolean);
-}
+export { buildLayoutVariants, convertKeyboardLayout, swapKeyboardLayout };
 
 export interface SearchableCatalogEntry {
   key: string;
@@ -46,9 +17,15 @@ export interface SearchableCatalogEntry {
   imeis: string[];
 }
 
+export interface CatalogSearchOutcome<T> {
+  items: T[];
+  /** Сконвертированный запрос, если результаты найдены благодаря исправлению раскладки */
+  correctedQuery: string | null;
+}
+
 export function createCatalogFuse<T extends SearchableCatalogEntry>(items: T[]): Fuse<T> {
   return new Fuse(items, {
-    threshold: 0.35,
+    threshold: 0.32,
     ignoreLocation: true,
     includeScore: true,
     minMatchCharLength: 2,
@@ -62,20 +39,77 @@ export function createCatalogFuse<T extends SearchableCatalogEntry>(items: T[]):
   });
 }
 
-export function searchCatalogEntries<T extends SearchableCatalogEntry>(
+function scoreSingleQuery<T extends SearchableCatalogEntry>(
+  items: T[],
+  fuse: Fuse<T>,
+  query: string,
+): { scores: Map<string, { item: T; score: number }>; directHits: number } {
+  const scores = new Map<string, { item: T; score: number }>();
+  const trimmed = query.trim();
+  if (!trimmed) return { scores, directHits: 0 };
+
+  const lower = trimmed.toLowerCase();
+  const wordTokens = lower.split(/\s+/).filter((t) => t.length >= 2);
+  let directHits = 0;
+
+  for (const item of items) {
+    const haystack = `${item.name} ${item.model} ${item.sku} ${item.barcode}`.toLowerCase();
+    const fullSubstring = haystack.includes(lower);
+    const allTokensMatch =
+      wordTokens.length > 0 && wordTokens.every((tok) => haystack.includes(tok));
+
+    if (fullSubstring || allTokensMatch) {
+      directHits += 1;
+      const hitScore = fullSubstring ? 0.03 : 0.06;
+      scores.set(item.key, { item, score: hitScore });
+    }
+  }
+
+  // Если в запросе есть буквенные слова (например, "шзрщту 15"), не даём Fuse.js цепляться только за цифры "15"
+  const alphaTokens = wordTokens.filter((t) => /[a-zа-яё]/i.test(t));
+
+  for (const hit of fuse.search(trimmed)) {
+    const score = hit.score ?? 0.32;
+    if (alphaTokens.length > 0) {
+      const textOnly = `${hit.item.name} ${hit.item.model} ${hit.item.sku}`.toLowerCase();
+      const scriptMatches = alphaTokens.some((tok) =>
+        /[а-яё]/i.test(tok) ? /[а-яё]/i.test(textOnly) : /[a-z]/i.test(textOnly),
+      );
+      if (!scriptMatches) continue;
+    }
+
+    const prev = scores.get(hit.item.key);
+    if (!prev || score < prev.score) {
+      scores.set(hit.item.key, { item: hit.item, score });
+    }
+  }
+
+  return { scores, directHits };
+}
+
+export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
   items: T[],
   fuse: Fuse<T>,
   rawQuery: string,
-): T[] {
+): CatalogSearchOutcome<T> {
   const q = rawQuery.trim();
-  if (!q) return items;
+  if (!q) return { items, correctedQuery: null };
 
   const digitsOnly = q.replace(/\D+/g, '');
+  const hasLetters = /[a-zа-яё[\];'`,.~{}:"<>]/i.test(q);
   const bestScores = new Map<string, { item: T; score: number }>();
 
-  if (digitsOnly.length >= 4) {
+  if (digitsOnly.length >= 4 && !hasLetters) {
     for (const item of items) {
-      const barcodeMatch = item.barcode && item.barcode.includes(digitsOnly);
+      const barcodeMatch = Boolean(item.barcode && item.barcode.includes(digitsOnly));
+      const imeiMatch = item.imeis.some((im) => im.includes(digitsOnly));
+      if (barcodeMatch || imeiMatch) {
+        bestScores.set(item.key, { item, score: 0 });
+      }
+    }
+  } else if (digitsOnly.length >= 6) {
+    for (const item of items) {
+      const barcodeMatch = Boolean(item.barcode && item.barcode.includes(digitsOnly));
       const imeiMatch = item.imeis.some((im) => im.includes(digitsOnly));
       if (barcodeMatch || imeiMatch) {
         bestScores.set(item.key, { item, score: 0 });
@@ -83,32 +117,62 @@ export function searchCatalogEntries<T extends SearchableCatalogEntry>(
     }
   }
 
-  for (const variant of buildLayoutVariants(q)) {
-    const lower = variant.toLowerCase();
-    for (const item of items) {
-      if (
-        item.name.toLowerCase().includes(lower) ||
-        item.sku.toLowerCase().includes(lower) ||
-        item.barcode.toLowerCase().includes(lower)
-      ) {
-        const prev = bestScores.get(item.key);
-        if (!prev || prev.score > 0.05) {
-          bestScores.set(item.key, { item, score: 0.05 });
-        }
-      }
+  const rawEval = scoreSingleQuery(items, fuse, q);
+  for (const [key, entry] of rawEval.scores) {
+    const prev = bestScores.get(key);
+    if (!prev || entry.score < prev.score) {
+      bestScores.set(key, entry);
     }
+  }
 
-    const hits = fuse.search(variant);
-    for (const hit of hits) {
-      const score = hit.score ?? 0.35;
-      const prev = bestScores.get(hit.item.key);
-      if (!prev || score < prev.score) {
-        bestScores.set(hit.item.key, { item: hit.item, score });
+  const converted = convertKeyboardLayout(q).trim();
+  const isDifferentLayout = Boolean(converted && converted.toLowerCase() !== q.toLowerCase());
+  let convDirectHits = 0;
+  let convTotalHits = 0;
+
+  if (isDifferentLayout) {
+    const convEval = scoreSingleQuery(items, fuse, converted);
+    convDirectHits = convEval.directHits;
+    convTotalHits = convEval.scores.size;
+    for (const [key, entry] of convEval.scores) {
+      const prev = bestScores.get(key);
+      if (!prev || entry.score < prev.score) {
+        bestScores.set(key, entry);
       }
     }
   }
 
-  return Array.from(bestScores.values())
+  for (const variant of buildLayoutVariants(q)) {
+    if (variant === q || variant === converted) continue;
+    const varEval = scoreSingleQuery(items, fuse, variant);
+    for (const [key, entry] of varEval.scores) {
+      const prev = bestScores.get(key);
+      if (!prev || entry.score < prev.score) {
+        bestScores.set(key, entry);
+      }
+    }
+  }
+
+  const sortedItems = Array.from(bestScores.values())
     .sort((a, b) => a.score - b.score)
     .map((entry) => entry.item);
+
+  const usedLayoutCorrection =
+    isDifferentLayout &&
+    sortedItems.length > 0 &&
+    ((rawEval.scores.size === 0 && convTotalHits > 0) ||
+      (rawEval.directHits === 0 && convDirectHits > 0));
+
+  return {
+    items: sortedItems,
+    correctedQuery: usedLayoutCorrection ? converted : null,
+  };
+}
+
+export function searchCatalogEntries<T extends SearchableCatalogEntry>(
+  items: T[],
+  fuse: Fuse<T>,
+  rawQuery: string,
+): T[] {
+  return searchCatalogEntriesWithHint(items, fuse, rawQuery).items;
 }

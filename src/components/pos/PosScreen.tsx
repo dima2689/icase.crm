@@ -31,8 +31,10 @@ import {
   ChevronDown,
   ChevronUp,
   CreditCard,
+  Clock,
   Minus,
   PackageOpen,
+  PauseCircle,
   Pencil,
   Plus,
   QrCode,
@@ -64,7 +66,8 @@ import type {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
-import { createCatalogFuse, searchCatalogEntries } from '../../utils/search';
+import { parkedCartToFormValues, useParkedCarts } from '../../features/pos/useParkedCarts';
+import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
 import {
   calculateReceiptTotals,
   computeDiscountRubles,
@@ -75,6 +78,7 @@ import {
   type SaleLineItemForm,
 } from '../../validators/sale.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
+import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
@@ -140,6 +144,9 @@ export function PosScreen({
   const settingsQuery = useShopSettings();
   const stockQuery = usePosCatalog(currentStore?.id ?? null, currentStore?.cashWh ?? null, canViewCostPrice);
   const createSaleMutation = useCreateSale(staff);
+  const { parkedCarts, parkCart, restoreParkedCart, removeParkedCart } = useParkedCarts(
+    currentStore?.id ?? null,
+  );
 
   const requireShift = settingsQuery.data?.requireShift ?? true;
 
@@ -369,11 +376,20 @@ export function PosScreen({
   const catalogItems = stockQuery.data ?? [];
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
-  const visibleCatalog = useMemo(() => {
-    const searched = searchCatalogEntries(catalogItems, catalogFuse, searchQuery);
-    if (quickFilter === 'all') return searched;
-    return searched.filter((item) => item.filterGroup === quickFilter);
+  const catalogSearchOutcome = useMemo(() => {
+    const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, searchQuery);
+    const filtered =
+      quickFilter === 'all'
+        ? outcome.items
+        : outcome.items.filter((item) => item.filterGroup === quickFilter);
+    return {
+      items: filtered,
+      correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
+    };
   }, [catalogItems, catalogFuse, searchQuery, quickFilter]);
+
+  const visibleCatalog = catalogSearchOutcome.items;
+  const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
 
   const addUnitToReceipt = (item: CatalogItem, unit: ProductUnit) => {
     if (selectedUnitIds.has(unit.id)) {
@@ -532,6 +548,52 @@ export function PosScreen({
         message: `${values.name.trim()} × ${values.qty} — ${formatMoney(values.price * values.qty)}`,
       });
     }
+  };
+
+  const handleAddQuickCrossSellService = (service: QuickServicePreset) => {
+    const cleanName = service.name.trim();
+    const lowerName = cleanName.toLowerCase();
+    const currentItems = getValues('items');
+    const existingIdx = currentItems.findIndex(
+      (line) => line.kind === 'service' && line.name.trim().toLowerCase() === lowerName,
+    );
+
+    if (existingIdx >= 0) {
+      const existing = currentItems[existingIdx];
+      const nextQty = existing.qty + 1;
+      const nextDisc =
+        existing.discountMode === 'percent' && (existing.discountInput ?? 0) > 0
+          ? computeDiscountRubles(existing.price, nextQty, 'percent', existing.discountInput ?? 0)
+          : existing.discount;
+      update(existingIdx, {
+        ...existing,
+        qty: nextQty,
+        discount: nextDisc,
+      });
+      return;
+    }
+
+    append({
+      lineId: generateUuid(),
+      kind: 'service',
+      isCustom: true,
+      customKind: 'service',
+      productId: null,
+      unitId: null,
+      name: cleanName,
+      imei: '',
+      serialNo: '',
+      trackSerial: false,
+      maxQty: 9999,
+      qty: 1,
+      basePrice: service.price,
+      price: service.price,
+      discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: null,
+    });
   };
 
   const adjustItemQty = (index: number, delta: number) => {
@@ -722,11 +784,71 @@ export function PosScreen({
     void handleSubmit(onValidSubmit, onInvalidSubmit)();
   };
 
+  const handleParkCurrentCart = () => {
+    if (createSaleMutation.isPending || completedReceipt) return;
+    const currentValues = getValues();
+    if (currentValues.items.length === 0) return;
+
+    const parked = parkCart(currentValues);
+    if (!parked) return;
+
+    handleClearReceipt();
+    notifications.show({
+      color: 'blue',
+      title: 'Чек отложен',
+      message: `${parked.label} • ${formatMoney(parked.totalSum)}`,
+    });
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 25);
+  };
+
+  const handleRestoreParkedCart = (cartId: string, openMobileDrawer = false) => {
+    if (createSaleMutation.isPending) return;
+    const currentValues = getValues();
+    const { restored, autoParked } = restoreParkedCart(
+      cartId,
+      currentValues.items.length > 0 ? currentValues : null,
+    );
+    if (!restored) return;
+
+    const restoredForm = parkedCartToFormValues(restored);
+    reset(restoredForm);
+    setEditingItemIndex(null);
+    setClientOpen(
+      Boolean(
+        restoredForm.customerName.trim() || extractPhone10(restoredForm.customerPhone).length > 0,
+      ),
+    );
+    setTradeInOpen(Boolean(restoredForm.tradeIn.enabled && restoredForm.tradeIn.amount > 0));
+    requestIdRef.current = generateUuid();
+
+    if (openMobileDrawer && isBelowDesktop) {
+      setMobileCartOpen(true);
+    }
+
+    notifications.show({
+      color: 'teal',
+      title: autoParked ? 'Чек переключён' : 'Отложенный чек восстановлен',
+      message: autoParked
+        ? `Открыт «${restored.label}» • предыдущий чек отложен как «${autoParked.label}»`
+        : `${restored.label} • ${formatMoney(restored.totalSum)}`,
+    });
+  };
+
+  const hasBlockingModalOpen = () =>
+    editingItemIndex !== null ||
+    customItemModalOpen ||
+    imeiPickerItem !== null ||
+    completedReceipt !== null ||
+    Boolean(typeof document !== 'undefined' && document.querySelector('.mantine-Modal-content'));
+
   useHotkeys(
     [
       [
         'F2',
         (event) => {
+          if (hasBlockingModalOpen()) return;
           event.preventDefault();
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -735,23 +857,76 @@ export function PosScreen({
       [
         'F4',
         (event) => {
+          if (hasBlockingModalOpen()) return;
           event.preventDefault();
+          if (
+            getValues('items').length === 0 ||
+            createSaleMutation.isPending ||
+            !currentStore?.cashWh ||
+            (requireShift && !currentShift)
+          ) {
+            return;
+          }
+          const liveTotals = calculateReceiptTotals(getValues());
+          if (getValues('paymentMode') === 'split' && !liveTotals.isSplitBalanced) {
+            return;
+          }
           submitForm();
         },
       ],
       [
+        'F8',
+        (event) => {
+          if (hasBlockingModalOpen()) return;
+          event.preventDefault();
+          if (getValues('items').length > 0) {
+            handleParkCurrentCart();
+          }
+        },
+      ],
+      [
         'Escape',
-        () => {
+        (event) => {
           if (editingItemIndex !== null) {
+            event.preventDefault();
             setEditingItemIndex(null);
-          } else if (customItemModalOpen) {
+            return;
+          }
+          if (customItemModalOpen) {
+            event.preventDefault();
             setCustomItemModalOpen(false);
-          } else if (imeiPickerItem) {
+            return;
+          }
+          if (imeiPickerItem) {
+            event.preventDefault();
             setImeiPickerItem(null);
-          } else if (mobileCartOpen) {
-            setMobileCartOpen(false);
-          } else if (completedReceipt) {
+            return;
+          }
+          if (completedReceipt) {
+            event.preventDefault();
             handleStartNewReceipt();
+            return;
+          }
+          if (hasBlockingModalOpen()) {
+            return;
+          }
+          if (mobileCartOpen) {
+            event.preventDefault();
+            setMobileCartOpen(false);
+            return;
+          }
+          if (
+            typeof document !== 'undefined' &&
+            document.activeElement === searchInputRef.current &&
+            searchQuery.length > 0
+          ) {
+            event.preventDefault();
+            setSearchQuery('');
+            return;
+          }
+          if (searchQuery.length > 0) {
+            event.preventDefault();
+            setSearchQuery('');
           }
         },
       ],
@@ -795,15 +970,76 @@ export function PosScreen({
   const hasCustomerFilled =
     extractPhone10(watchedPhone).length > 0 || watchedCustomerName.trim().length > 0;
 
+  const renderParkedCartsStrip = (openDrawerOnRestore = false) => {
+    if (parkedCarts.length === 0) return null;
+    return (
+      <Box className="pos-parked-strip">
+        <div className="pos-parked-scroll">
+          <Group gap={6} wrap="nowrap" align="center">
+            <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+              <Clock size={12} color="#64748B" />
+              <Text size="11px" fw={600} c="dimmed">
+                Отложены:
+              </Text>
+            </Group>
+            {parkedCarts.map((cart) => (
+              <div
+                key={cart.id}
+                role="button"
+                tabIndex={0}
+                className="pos-parked-chip"
+                title={`Восстановить «${cart.label}» (${cart.items.length} поз.)`}
+                onClick={() => handleRestoreParkedCart(cart.id, openDrawerOnRestore)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleRestoreParkedCart(cart.id, openDrawerOnRestore);
+                  }
+                }}
+              >
+                <Text component="span" size="11px" fw={600}>
+                  {cart.label}
+                </Text>
+                <Text component="span" size="11px" c="dimmed">
+                  •
+                </Text>
+                <Text component="span" size="11px" fw={700} c="blue.7" className="tabular-nums">
+                  {formatMoney(cart.totalSum)}
+                </Text>
+                <ActionIcon
+                  type="button"
+                  size={18}
+                  radius="xl"
+                  variant="subtle"
+                  color="gray"
+                  aria-label={`Удалить отложенный чек ${cart.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeParkedCart(cart.id);
+                  }}
+                >
+                  <X size={11} />
+                </ActionIcon>
+              </div>
+            ))}
+          </Group>
+        </div>
+      </Box>
+    );
+  };
+
   const renderReceiptContent = (inDrawer: boolean) => (
     <form
       onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
       className="pos-receipt-form"
     >
+      {/* 0. Горизонтальная панель отложенных чеков над шапкой чека */}
+      {renderParkedCartsStrip(false)}
+
       {/* 1. Шапка чека (flex-shrink: 0) */}
       <Box className="pos-receipt-header">
         <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
             <ShoppingBag size={18} color="#2563EB" />
             <Text fw={700} size="md" lineClamp={1}>
               Чек
@@ -816,6 +1052,7 @@ export function PosScreen({
           <Group gap={4} wrap="nowrap">
             <Tooltip label="Добавить услугу или товар без склада">
               <ActionIcon
+                type="button"
                 variant="light"
                 color="grape"
                 size="sm"
@@ -825,8 +1062,30 @@ export function PosScreen({
                 <Plus size={14} />
               </ActionIcon>
             </Tooltip>
+
+            <Button
+              type="button"
+              variant="light"
+              color="blue"
+              size="compact-xs"
+              disabled={fields.length === 0 || createSaleMutation.isPending}
+              leftSection={<PauseCircle size={13} />}
+              aria-label="Отложить чек"
+              onClick={handleParkCurrentCart}
+            >
+              <Group gap={4} wrap="nowrap">
+                <span>Отложить</span>
+                {!inDrawer && (
+                  <Box component="span" visibleFrom="md">
+                    <Kbd size="xs">F8</Kbd>
+                  </Box>
+                )}
+              </Group>
+            </Button>
+
             {fields.length > 0 && (
               <Button
+                type="button"
                 variant="subtle"
                 color="red"
                 size="compact-xs"
@@ -838,6 +1097,7 @@ export function PosScreen({
             )}
             {inDrawer && (
               <ActionIcon
+                type="button"
                 variant="subtle"
                 color="gray"
                 size="md"
@@ -1071,6 +1331,14 @@ export function PosScreen({
           </Stack>
         )}
       </div>
+
+      {/* 2.5. Компактная полоса быстрых допродаж над подвалом оплаты (flex-shrink: 0) */}
+      <CartCrossSellBar
+        cartItems={watchedItems}
+        catalogItems={catalogItems}
+        onAddCatalogAccessory={handleCatalogItemClick}
+        onAddQuickService={handleAddQuickCrossSellService}
+      />
 
       {/* 3. Намертво закреплённый подвал чека (flex-shrink: 0, border-top: 1px solid #E2E8F0) */}
       <div className="pos-receipt-footer">
@@ -1434,7 +1702,23 @@ export function PosScreen({
             loading={createSaleMutation.isPending}
             disabled={isCheckoutDisabled}
           >
-            {inDrawer ? 'Пробить чек' : 'Пробить чек (F4)'}
+            <Group gap={6} justify="center" wrap="nowrap">
+              <span>Пробить чек</span>
+              {!inDrawer && (
+                <Box component="span" visibleFrom="md">
+                  <Kbd
+                    size="xs"
+                    style={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                      color: '#0F172A',
+                      borderColor: 'rgba(15, 23, 42, 0.2)',
+                    }}
+                  >
+                    F4
+                  </Kbd>
+                </Box>
+              )}
+            </Group>
           </Button>
         </Stack>
       </div>
@@ -1553,6 +1837,18 @@ export function PosScreen({
                   </ActionIcon>
                 </Tooltip>
               </Group>
+
+              {correctedSearchQuery && (
+                <Text size="xs" c="dimmed" lh={1.2}>
+                  Показаны результаты для «{correctedSearchQuery}»
+                </Text>
+              )}
+
+              {parkedCarts.length > 0 && (
+                <Box hiddenFrom="md" mx={-12}>
+                  {renderParkedCartsStrip(true)}
+                </Box>
+              )}
 
               <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
                 <Box className="pos-filter-scroll" style={{ flex: 1, minWidth: 0 }}>
