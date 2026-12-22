@@ -33,6 +33,7 @@ import {
   BatteryCharging,
   Calculator,
   Check,
+  CheckSquare,
   ClipboardCheck,
   Clock,
   Copy,
@@ -49,6 +50,7 @@ import {
   X,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
+import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
 import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useStockList } from '../../api/stock';
@@ -75,6 +77,7 @@ import {
 import { BulkReceivingModal } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
+import { StockMobileCardList } from './StockMobileCardList';
 import { TransferStockModal } from './TransferStockModal';
 
 export interface StockScreenProps {
@@ -177,6 +180,7 @@ export function StockScreen({
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [priceTagRows, setPriceTagRows] = useState<StockRow[]>([]);
+  const [batchPriceModalOpened, setBatchPriceModalOpened] = useState(false);
   const [printingBatch, setPrintingBatch] = useState(false);
   const hasInventoryDraft = useMemo(() => {
     try {
@@ -346,12 +350,51 @@ export function StockScreen({
     for (const [id, checked] of Object.entries(rowSelection)) {
       if (!checked) continue;
       const found = rowById.get(id);
-      if (found && found.status === 'in_stock' && found.qty > 0) {
+      if (found) {
         list.push(found);
       }
     }
     return list;
   }, [rowSelection, rowById]);
+
+  const selectedTransferableRows = useMemo(
+    () => selectedRows.filter((r) => r.status === 'in_stock' && r.qty > 0),
+    [selectedRows],
+  );
+
+  const handleToggleSingleRow = (rowId: string, checked: boolean) => {
+    setRowSelection((prev) => {
+      const next = { ...prev };
+      if (checked) {
+        next[rowId] = true;
+      } else {
+        delete next[rowId];
+      }
+      return next;
+    });
+  };
+
+  const handleToggleManyRows = (rowIds: string[], checked: boolean) => {
+    setRowSelection((prev) => {
+      const next = { ...prev };
+      for (const id of rowIds) {
+        if (checked) {
+          next[id] = true;
+        } else {
+          delete next[id];
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    const next: MRT_RowSelectionState = {};
+    for (const r of filteredRows) {
+      next[r.rowId] = true;
+    }
+    setRowSelection(next);
+  };
 
   const allInStockRows = useMemo(
     () => rows.filter((r) => r.status === 'in_stock' && r.qty > 0),
@@ -853,7 +896,8 @@ export function StockScreen({
     data: filteredRows,
     localization: MRT_RU_LOCALIZATION,
     getRowId: (row) => row.rowId,
-    enableRowSelection: (row) => row.original.status === 'in_stock' && row.original.qty > 0,
+    enableRowSelection: true,
+    selectAllMode: 'page',
     onRowSelectionChange: setRowSelection,
     onDensityChange: mrtState.onDensityChange,
     onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
@@ -918,57 +962,24 @@ export function StockScreen({
         <Badge variant="light" color="teal" size="lg" className="tabular-nums">
           IMEI в наличии: {summaryMetrics.imeiCount}
         </Badge>
-        {selectedRows.length > 0 && (
-          <Group gap={6}>
-            <Badge variant="filled" color="indigo" size="lg" className="tabular-nums">
-              Выбрано: {selectedRows.length}
-            </Badge>
-            <Button
-              size="xs"
-              color="blue"
-              variant="light"
-              loading={printingBatch}
-              leftSection={<Printer size={14} />}
-              onClick={() => void handlePrintRows(selectedRows, 'label')}
-            >
-              Печать этикеток ({selectedRows.length})
-            </Button>
-            <Button
-              size="xs"
-              color="teal"
-              variant="light"
-              leftSection={<Tag size={14} />}
-              onClick={() => void handlePrintRows(selectedRows, 'price_tag')}
-            >
-              Печать ценников ({selectedRows.length})
-            </Button>
-            {allowTransfer && (
-              <Button
-                size="xs"
-                color="indigo"
-                variant="light"
-                leftSection={<ArrowLeftRight size={14} />}
-                onClick={() => setTransferModalState({ opened: true, seedRows: selectedRows })}
-              >
-                Переместить выбранные
-              </Button>
-            )}
-            <Button
-              size="xs"
-              color="gray"
-              variant="subtle"
-              onClick={() => setRowSelection({})}
-            >
-              Сбросить выбор
-            </Button>
-          </Group>
+        {filteredRows.length > 0 && selectedRows.length < filteredRows.length && (
+          <Button
+            size="xs"
+            variant="subtle"
+            color="teal"
+            leftSection={<CheckSquare size={14} />}
+            onClick={handleSelectAllFiltered}
+            className="tabular-nums"
+          >
+            Выбрать все ({filteredRows.length})
+          </Button>
         )}
       </Group>
     ),
   });
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" pb={isMobile && selectedRows.length > 0 ? 88 : 0}>
       {/* Шапка экрана Склада + сводные показатели + главные кнопки действий */}
       <Paper p="md">
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -1041,11 +1052,14 @@ export function StockScreen({
                 onClick={() =>
                   setTransferModalState({
                     opened: true,
-                    seedRows: selectedRows,
+                    seedRows: selectedTransferableRows,
                   })
                 }
               >
-                Перемещение{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
+                Перемещение
+                {selectedTransferableRows.length > 0
+                  ? ` (${selectedTransferableRows.length})`
+                  : ''}
               </Button>
             )}
 
@@ -1269,8 +1283,142 @@ export function StockScreen({
         </Stack>
       </Paper>
 
-      {/* Таблица остатков и IMEI на базе mantine-react-table */}
-      <MantineReactTable table={table} />
+      {/* Панель массовых действий над таблицей (десктоп) */}
+      {!isMobile && selectedRows.length > 0 && (
+        <Paper
+          px="md"
+          py="xs"
+          radius="md"
+          style={{
+            position: 'sticky',
+            top: 8,
+            zIndex: 40,
+            border: '1.5px solid #0D9488',
+            backgroundColor: '#F0FDFA',
+            boxShadow: '0 6px 18px rgba(15, 23, 42, 0.08)',
+          }}
+        >
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Group gap="xs" align="center" wrap="wrap">
+              <Badge variant="filled" color="teal" size="lg" className="tabular-nums">
+                Выбрано: {selectedRows.length}
+              </Badge>
+              <Button
+                size="xs"
+                color="teal"
+                leftSection={<Printer size={15} />}
+                onClick={() => setBatchPriceModalOpened(true)}
+                className="tabular-nums"
+              >
+                Печать ценников ({selectedRows.length})
+              </Button>
+              <Button
+                size="xs"
+                color="blue"
+                variant="light"
+                loading={printingBatch}
+                leftSection={<Tag size={14} />}
+                onClick={() => void handlePrintRows(selectedRows, 'label')}
+                className="tabular-nums"
+              >
+                Печать этикеток ({selectedRows.length})
+              </Button>
+              {allowTransfer && selectedTransferableRows.length > 0 && (
+                <Button
+                  size="xs"
+                  color="indigo"
+                  variant="light"
+                  leftSection={<ArrowLeftRight size={14} />}
+                  onClick={() =>
+                    setTransferModalState({ opened: true, seedRows: selectedTransferableRows })
+                  }
+                  className="tabular-nums"
+                >
+                  Переместить ({selectedTransferableRows.length})
+                </Button>
+              )}
+            </Group>
+
+            <Button
+              size="xs"
+              color="gray"
+              variant="subtle"
+              leftSection={<X size={14} />}
+              onClick={() => setRowSelection({})}
+            >
+              Снять выделение
+            </Button>
+          </Group>
+        </Paper>
+      )}
+
+      {/* Десктопная таблица mantine-react-table / мобильные карточки склада с чекбоксами */}
+      {isMobile ? (
+        <StockMobileCardList
+          rows={filteredRows}
+          isLoading={stockQuery.isLoading}
+          showCost={showCost}
+          allowPos={allowPos}
+          allowTransfer={allowTransfer}
+          rowSelection={rowSelection}
+          onToggleRow={handleToggleSingleRow}
+          onTogglePageRows={handleToggleManyRows}
+          onSelectAllFiltered={handleSelectAllFiltered}
+          onOpenHistory={(targetRow) => setHistoryRow(targetRow)}
+          onPrintPriceTag={(targetRow) => setPriceTagRows([targetRow])}
+          onSendToPos={(targetRow) => onSendToPos(targetRow)}
+          onTransferRow={(targetRow) =>
+            setTransferModalState({ opened: true, seedRows: [targetRow] })
+          }
+        />
+      ) : (
+        <MantineReactTable table={table} />
+      )}
+
+      {/* Закреплённая снизу панель массовых действий (мобильная версия) */}
+      {isMobile && selectedRows.length > 0 && (
+        <Paper
+          p="xs"
+          radius="md"
+          style={{
+            position: 'fixed',
+            left: 12,
+            right: 12,
+            bottom: 12,
+            zIndex: 150,
+            border: '1.5px solid #0D9488',
+            backgroundColor: '#FFFFFF',
+            boxShadow: '0 10px 28px rgba(15, 23, 42, 0.18)',
+          }}
+        >
+          <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+            <Badge variant="filled" color="teal" size="lg" className="tabular-nums">
+              Выбрано: {selectedRows.length}
+            </Badge>
+
+            <Group gap={6} wrap="nowrap" style={{ flex: 1, justifyContent: 'flex-end' }}>
+              <Button
+                size="xs"
+                color="teal"
+                className="crm-touch-btn tabular-nums"
+                leftSection={<Printer size={15} />}
+                onClick={() => setBatchPriceModalOpened(true)}
+              >
+                Печать ценников ({selectedRows.length})
+              </Button>
+              <Button
+                size="xs"
+                variant="subtle"
+                color="gray"
+                className="crm-touch-btn"
+                onClick={() => setRowSelection({})}
+              >
+                Снять выделение
+              </Button>
+            </Group>
+          </Group>
+        </Paper>
+      )}
 
       {/* Модалка массовой приёмки по IMEI + фото Б/У */}
       <BulkReceivingModal
@@ -1324,6 +1472,14 @@ export function StockScreen({
         rows={priceTagRows}
         currentStore={currentStore}
         onClose={() => setPriceTagRows([])}
+      />
+
+      <BatchPriceTagModal
+        opened={batchPriceModalOpened}
+        initialRows={selectedRows}
+        currentStore={currentStore}
+        onClose={() => setBatchPriceModalOpened(false)}
+        onClearSelection={() => setRowSelection({})}
       />
     </Stack>
   );

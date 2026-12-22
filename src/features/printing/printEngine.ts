@@ -610,11 +610,114 @@ export async function imposePdfOnA4Grid(
   return outDoc.save();
 }
 
-function uint8ToPdfBlob(pdfBytes: Uint8Array): Blob {
+export function uint8ToPdfBlob(pdfBytes: Uint8Array): Blob {
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   return new Blob([copy.buffer], { type: 'application/pdf' });
 }
+
+/**
+ * Генерирует «сырой» векторный PDF-буфер (Uint8Array) по шаблону без вторичной раскладки на А4.
+ * Используется пакетным движком BatchPriceTagModal для быстрой сборки смешанных очередей (Новый + Б/У).
+ */
+export async function generateRawPdfBytes(
+  templateOrRecord: Template | PrintTemplateRecord,
+  itemsData: PrintDataMap[],
+): Promise<Uint8Array> {
+  if (itemsData.length === 0) {
+    throw new Error('Нет данных для формирования ценника');
+  }
+  const isRecord =
+    'schema' in templateOrRecord &&
+    templateOrRecord.schema &&
+    typeof templateOrRecord.schema === 'object';
+
+  const rawTemplate: Template = isRecord
+    ? (templateOrRecord as PrintTemplateRecord).schema
+    : (templateOrRecord as Template);
+
+  const font = await getPdfmeFonts();
+  const { template, inputs } = prepareTemplateAndInputs(rawTemplate, itemsData);
+
+  return generate({
+    template,
+    inputs,
+    plugins: PDFME_PLUGINS,
+    options: { font },
+  });
+}
+
+export function openPdfBytesPreview(
+  pdfBytes: Uint8Array,
+  downloadName = 'icase-price-tags.pdf',
+): void {
+  const blob = uint8ToPdfBlob(pdfBytes);
+  const url = URL.createObjectURL(blob);
+  const opened = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!opened) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function dispatchPdfBytesToPrinter(
+  pdfBytes: Uint8Array,
+  options: {
+    routeType: PrintTemplateType;
+    widthMm: number;
+    heightMm: number;
+    jobTitle: string;
+    pagesCount: number;
+    silentNotifications?: boolean;
+  },
+): Promise<PrintDocumentsResult> {
+  const silent = Boolean(options.silentNotifications);
+  const pdfBlob = uint8ToPdfBlob(pdfBytes);
+  const qzSettings = loadQzSettings();
+  const targetPrinter =
+    qzSettings.printers[options.routeType] || qzSettings.printers.document;
+
+  if (qzSettings.enabled && targetPrinter) {
+    const qzReady = await connectQz();
+    if (qzReady) {
+      await printPdfViaQz(targetPrinter, pdfBlob, {
+        widthMm: options.widthMm,
+        heightMm: options.heightMm,
+      });
+      if (!silent) {
+        notifications.show({
+          color: 'teal',
+          title: 'Отправлено на принтер (QZ Tray)',
+          message: `${options.jobTitle} → ${targetPrinter}`,
+        });
+      }
+      return {
+        channel: 'qz',
+        pages: options.pagesCount,
+        printerName: targetPrinter,
+      };
+    }
+  }
+
+  await printPdfViaIframe(pdfBlob);
+  if (!silent) {
+    notifications.show({
+      color: 'blue',
+      title: 'Ценники отправлены на печать',
+      message: `${options.jobTitle} (диалог печати)`,
+    });
+  }
+  return {
+    channel: 'iframe',
+    pages: options.pagesCount,
+  };
+}
+
 
 /** Генерирует единый PDF Blob (с автоматической раскладкой сеткой на А4, если она включена в шаблоне или опциях) */
 export async function generatePdfBlob(
