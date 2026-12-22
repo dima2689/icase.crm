@@ -1019,3 +1019,13 @@ export async function printPreorderReceiptA4(
     getDefaultPrintTemplateSync('document');
   return printDocuments(tpl, itemsData, options);
 }
+
+export async function printWarrantyCardA4(
+  itemsData: PrintDataMap[],
+  options?: { silentNotifications?: boolean },
+): Promise<PrintDocumentsResult> {
+  const tpl =
+    getPrintTemplateByIdSync('preset-warranty-a4') ??
+    getDefaultPrintTemplateSync('document');
+  return printDocuments(tpl, itemsData, options);
+}

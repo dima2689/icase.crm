@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
+import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -27,6 +28,11 @@ import { LoginScreen } from './components/LoginScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen, type DeadStockAgeFilter } from './components/stock/StockScreen';
+import {
+  WarrantyCheckerModal,
+  type OpenWarrantyReceiptTarget,
+} from './features/warranty/WarrantyCheckerModal';
+import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 import { ClientsPage } from './pages/clients/ClientsPage';
 import { PreordersPage } from './pages/preorders/PreordersPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
@@ -203,6 +209,26 @@ export function App() {
     null,
   );
   const [pendingOpenRepairId, setPendingOpenRepairId] = useState<string | null>(null);
+  const [warrantyCheckerOpened, setWarrantyCheckerOpened] = useState(false);
+  const [pendingWarrantyRepair, setPendingWarrantyRepair] =
+    useState<PendingWarrantyRepairDraft | null>(null);
+  const [pendingOpenReceipt, setPendingOpenReceipt] =
+    useState<OpenWarrantyReceiptTarget | null>(null);
+
+  // Глобальный хоткей F9 — открывает/закрывает Гарантийный чекер с любого экрана (в т.ч. из полей ввода)
+  useHotkeys(
+    [
+      [
+        'F9',
+        () => {
+          if (staff && !isCustomerDisplayRoute()) {
+            setWarrantyCheckerOpened((prev) => !prev);
+          }
+        },
+      ],
+    ],
+    [],
+  );
 
   const applyGuardedRoute = useCallback(
     (
@@ -312,6 +338,7 @@ export function App() {
       if (event === 'SIGNED_OUT' || !session?.user) {
         setStaff(null);
         setInitialStores([]);
+        setWarrantyCheckerOpened(false);
         queryClient.clear();
         return;
       }
@@ -372,6 +399,7 @@ export function App() {
   const handleSignOut = async () => {
     await signOutStaff();
     setStaff(null);
+    setWarrantyCheckerOpened(false);
     queryClient.clear();
   };
 
@@ -405,6 +433,9 @@ export function App() {
   if (!staff) {
     return <LoginScreen authError={authError} onSuccess={() => void hydrateSession()} />;
   }
+
+  const resolvedCurrentStore =
+    stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
 
   const handleSendStockRowToPos = (row: StockRow, currentStore: StorePoint | null) => {
     if (!canAccessSection(staff, 'pos')) {
@@ -487,6 +518,39 @@ export function App() {
     handleSelectSection('repairs');
   };
 
+  const handleStartWarrantyRepair = (draft: PendingWarrantyRepairDraft) => {
+    if (!canAccessSection(staff, 'repairs')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к сервису',
+        message: 'Ваша роль не предусматривает работу в разделе Ремонты',
+      });
+      return;
+    }
+    setPendingWarrantyRepair(draft);
+    handleSelectSection('repairs');
+  };
+
+  const handleOpenWarrantySaleReceipt = (target: OpenWarrantyReceiptTarget) => {
+    if (!canAccessSection(staff, 'shifts')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к истории чеков',
+        message: 'Ваша роль не предусматривает просмотр раздела «Смены и касса»',
+      });
+      return;
+    }
+    if (
+      target.pointId &&
+      stores.some((s) => s.id === target.pointId) &&
+      (staff.role !== 'seller' || !staff.pointId || staff.pointId === target.pointId)
+    ) {
+      handleSelectStore(target.pointId);
+    }
+    setPendingOpenReceipt(target);
+    handleSelectSection('shifts');
+  };
+
   const handleOpenRepairOrder = (repairId: string) => {
     if (!canAccessSection(staff, 'repairs')) return;
     setPendingOpenRepairId(repairId);
@@ -516,6 +580,7 @@ export function App() {
         activeSection={activeSection}
         onSelectSection={handleSelectSection}
         onSignOut={handleSignOut}
+        onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
           if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
@@ -587,12 +652,22 @@ export function App() {
                 onConsumePendingCustomer={() => setPendingRepairCustomer(null)}
                 pendingOpenRepairId={pendingOpenRepairId}
                 onConsumePendingOpenRepairId={() => setPendingOpenRepairId(null)}
+                pendingWarrantyRepair={pendingWarrantyRepair}
+                onConsumePendingWarrantyRepair={() => setPendingWarrantyRepair(null)}
+                onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
               />
             );
           }
 
           if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
-            return <ShiftsScreen staff={staff} currentStore={currentStore} />;
+            return (
+              <ShiftsScreen
+                staff={staff}
+                currentStore={currentStore}
+                pendingOpenReceipt={pendingOpenReceipt}
+                onConsumePendingOpenReceipt={() => setPendingOpenReceipt(null)}
+              />
+            );
           }
 
           if (activeSection === 'analytics') {
@@ -662,6 +737,18 @@ export function App() {
           return <PrintingPage staff={staff} currentStore={currentStore} />;
         }}
       </CrmAppShell>
+
+      <WarrantyCheckerModal
+        opened={warrantyCheckerOpened}
+        onClose={() => setWarrantyCheckerOpened(false)}
+        staff={staff}
+        stores={stores}
+        currentStore={resolvedCurrentStore}
+        canAccessRepairs={canAccessSection(staff, 'repairs')}
+        canAccessShifts={canAccessSection(staff, 'shifts')}
+        onStartWarrantyRepair={handleStartWarrantyRepair}
+        onOpenSaleReceipt={handleOpenWarrantySaleReceipt}
+      />
     </PermissionsProvider>
   );
 }

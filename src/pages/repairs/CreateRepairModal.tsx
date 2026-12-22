@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActionIcon,
+  Alert,
   Autocomplete,
   Badge,
   Box,
@@ -28,6 +29,7 @@ import {
   CheckCircle2,
   FileText,
   ImagePlus,
+  ShieldCheck,
   Upload,
   UserCheck,
   Wrench,
@@ -45,6 +47,7 @@ import type {
 import { MaskedTextInput } from '../../components/MaskedTextInput';
 import { repairToIntakeActPrintData } from '../../features/printing/presets';
 import { printRepairActA4 } from '../../features/printing/printEngine';
+import type { PendingWarrantyRepairDraft } from '../../features/warranty/useWarrantyLookup';
 import { formatMoney, formatPhoneDisplay, generateUuid } from '../../utils/format';
 import {
   CreateRepairSchema,
@@ -108,6 +111,7 @@ interface CreateRepairModalProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
   initialCustomer?: PendingClientContext | null;
+  initialWarrantyDraft?: PendingWarrantyRepairDraft | null;
 }
 
 export function CreateRepairModal({
@@ -116,6 +120,7 @@ export function CreateRepairModal({
   staff,
   currentStore,
   initialCustomer,
+  initialWarrantyDraft,
 }: CreateRepairModalProps) {
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
@@ -156,21 +161,47 @@ export function CreateRepairModal({
   useEffect(() => {
     if (opened) {
       requestIdRef.current = generateUuid();
-      reset({
-        ...DEFAULT_VALUES,
-        customerPhone: initialCustomer?.phone
-          ? formatPhoneDisplay(initialCustomer.phone)
-          : '',
-        customerName:
-          initialCustomer?.name && initialCustomer.name !== 'Без имени'
-            ? initialCustomer.name
+      if (initialWarrantyDraft) {
+        const kitStr = initialWarrantyDraft.kit?.trim() || 'Только устройство';
+        const matchedPresets = KIT_PRESETS.filter((preset) =>
+          kitStr.toLowerCase().includes(preset.toLowerCase()),
+        );
+        reset({
+          ...DEFAULT_VALUES,
+          customerPhone: initialWarrantyDraft.customerPhone
+            ? formatPhoneDisplay(initialWarrantyDraft.customerPhone)
             : '',
-      });
-      setSelectedKitChips(['Только устройство']);
+          customerName:
+            initialWarrantyDraft.customerName &&
+            initialWarrantyDraft.customerName !== 'Без имени'
+              ? initialWarrantyDraft.customerName
+              : '',
+          device: initialWarrantyDraft.device || '',
+          imei: initialWarrantyDraft.imei || '',
+          kit: kitStr,
+          problem: initialWarrantyDraft.warrantyNote || '',
+          estimate: 0,
+        });
+        setSelectedKitChips(
+          matchedPresets.length > 0 ? [...matchedPresets] : ['Только устройство'],
+        );
+      } else {
+        reset({
+          ...DEFAULT_VALUES,
+          customerPhone: initialCustomer?.phone
+            ? formatPhoneDisplay(initialCustomer.phone)
+            : '',
+          customerName:
+            initialCustomer?.name && initialCustomer.name !== 'Без имени'
+              ? initialCustomer.name
+              : '',
+        });
+        setSelectedKitChips(['Только устройство']);
+      }
       setPhotos([]);
       setCreatedOrder(null);
     }
-  }, [opened, initialCustomer, reset]);
+  }, [opened, initialCustomer, initialWarrantyDraft, reset]);
 
   const handleKitChipsChange = (nextChips: string[]) => {
     let cleaned = nextChips;
@@ -302,9 +333,15 @@ export function CreateRepairModal({
           </Group>
         ) : (
           <Group gap="xs">
-            <Wrench size={18} color="#2563EB" />
+            {initialWarrantyDraft ? (
+              <ShieldCheck size={18} color="#0D9488" />
+            ) : (
+              <Wrench size={18} color="#2563EB" />
+            )}
             <Text fw={700} size="md">
-              Принять устройство в ремонт
+              {initialWarrantyDraft
+                ? 'Принять устройство в гарантийный ремонт'
+                : 'Принять устройство в ремонт'}
             </Text>
           </Group>
         )
@@ -368,6 +405,18 @@ export function CreateRepairModal({
       ) : (
         <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
           <Stack gap="md" className="crm-modal-body">
+            {initialWarrantyDraft && (
+              <Alert
+                variant="light"
+                color="teal"
+                icon={<ShieldCheck size={16} />}
+                title="Гарантийное обращение из чекера IMEI"
+              >
+                Данные устройства, IMEI, клиента и пометка «{initialWarrantyDraft.warrantyNote}»
+                подставлены автоматически. Дополните описание дефекта со слов клиента.
+              </Alert>
+            )}
+
             {/* 1. Клиент */}
             <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
               <Stack gap="xs">
@@ -625,7 +674,6 @@ export function CreateRepairModal({
                 )}
               </Stack>
             </Paper>
-
           </Stack>
 
           <Box className="crm-sticky-modal-footer">

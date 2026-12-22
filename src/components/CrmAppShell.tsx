@@ -9,6 +9,7 @@ import {
   Button,
   Divider,
   Group,
+  Kbd,
   NavLink,
   Select,
   Stack,
@@ -25,6 +26,7 @@ import {
   Package,
   Printer,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Store,
   Users,
@@ -116,6 +118,7 @@ interface CrmAppShellProps {
   activeSection: AppSectionKey;
   onSelectSection: (section: AppSectionKey) => void;
   onSignOut: () => Promise<void>;
+  onOpenWarrantyChecker?: () => void;
   children: (ctx: {
     currentStore: StorePoint | null;
     currentShift: ShiftRecord | null;
@@ -132,6 +135,7 @@ export function CrmAppShell({
   activeSection,
   onSelectStore,
   onSignOut,
+  onOpenWarrantyChecker,
   children,
 }: CrmAppShellProps) {
   const [mobileNavOpened, { toggle: toggleMobileNav, close: closeMobileNav }] = useDisclosure(false);
@@ -253,6 +257,37 @@ export function CrmAppShell({
             </Group>
 
             <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+              {onOpenWarrantyChecker && (
+                <>
+                  <Tooltip label="Гарантийный чекер по IMEI / S/N (горячая клавиша F9)">
+                    <Button
+                      visibleFrom="sm"
+                      variant="light"
+                      color="teal"
+                      size="xs"
+                      px="xs"
+                      leftSection={<ShieldCheck size={15} />}
+                      rightSection={<Kbd size="xs">F9</Kbd>}
+                      onClick={onOpenWarrantyChecker}
+                    >
+                      Проверка гарантии
+                    </Button>
+                  </Tooltip>
+                  <Tooltip label="Проверка гарантии по IMEI / S/N">
+                    <ActionIcon
+                      hiddenFrom="sm"
+                      variant="light"
+                      color="teal"
+                      size="md"
+                      onClick={onOpenWarrantyChecker}
+                      aria-label="Проверка гарантии"
+                    >
+                      <ShieldCheck size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                </>
+              )}
+
               {shiftQuery.data ? (
                 <>
                   <Badge

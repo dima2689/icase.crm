@@ -29,9 +29,11 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useRepairsList } from '../../api/repairs';
+import type { PendingWarrantyRepairDraft } from '../../features/warranty/useWarrantyLookup';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -84,6 +86,9 @@ interface RepairsPageProps {
   onConsumePendingCustomer?: () => void;
   pendingOpenRepairId?: string | null;
   onConsumePendingOpenRepairId?: () => void;
+  pendingWarrantyRepair?: PendingWarrantyRepairDraft | null;
+  onConsumePendingWarrantyRepair?: () => void;
+  onOpenWarrantyChecker?: () => void;
 }
 
 export function RepairsPage({
@@ -96,6 +101,9 @@ export function RepairsPage({
   onConsumePendingCustomer,
   pendingOpenRepairId,
   onConsumePendingOpenRepairId,
+  pendingWarrantyRepair,
+  onConsumePendingWarrantyRepair,
+  onOpenWarrantyChecker,
 }: RepairsPageProps) {
   const { isMobile } = useResponsive();
   const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
@@ -109,14 +117,25 @@ export function RepairsPage({
   const [intakeOpened, setIntakeOpened] = useState(false);
   const [intakePrefillCustomer, setIntakePrefillCustomer] =
     useState<PendingClientContext | null>(null);
+  const [intakeWarrantyDraft, setIntakeWarrantyDraft] =
+    useState<PendingWarrantyRepairDraft | null>(null);
   const [selectedRepairId, setSelectedRepairId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!pendingCustomer) return;
+    setIntakeWarrantyDraft(null);
     setIntakePrefillCustomer(pendingCustomer);
     setIntakeOpened(true);
     onConsumePendingCustomer?.();
   }, [pendingCustomer, onConsumePendingCustomer]);
+
+  useEffect(() => {
+    if (!pendingWarrantyRepair) return;
+    setIntakePrefillCustomer(null);
+    setIntakeWarrantyDraft(pendingWarrantyRepair);
+    setIntakeOpened(true);
+    onConsumePendingWarrantyRepair?.();
+  }, [pendingWarrantyRepair, onConsumePendingWarrantyRepair]);
 
   useEffect(() => {
     if (!pendingOpenRepairId) return;
@@ -429,7 +448,7 @@ export function RepairsPage({
               </Text>
             </Box>
 
-            <Group gap="xs" wrap="nowrap" style={{ width: isMobile ? '100%' : 'auto' }}>
+            <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
               <Tooltip label="Обновить список ремонтов">
                 <ActionIcon
                   variant="default"
@@ -443,12 +462,29 @@ export function RepairsPage({
                 </ActionIcon>
               </Tooltip>
 
+              {onOpenWarrantyChecker && (
+                <Button
+                  variant="light"
+                  color="teal"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                  leftSection={<ShieldCheck size={16} />}
+                  onClick={onOpenWarrantyChecker}
+                >
+                  Проверка гарантии
+                </Button>
+              )}
+
               <Button
                 color="blue"
                 className="crm-touch-btn"
-                style={{ flex: isMobile ? 1 : undefined }}
+                style={{ flex: isMobile ? '1 1 100%' : undefined }}
                 leftSection={<Plus size={16} />}
-                onClick={() => setIntakeOpened(true)}
+                onClick={() => {
+                  setIntakeWarrantyDraft(null);
+                  setIntakePrefillCustomer(null);
+                  setIntakeOpened(true);
+                }}
               >
                 + Принять в ремонт
               </Button>
@@ -553,10 +589,12 @@ export function RepairsPage({
         onClose={() => {
           setIntakeOpened(false);
           setIntakePrefillCustomer(null);
+          setIntakeWarrantyDraft(null);
         }}
         staff={staff}
         currentStore={activeIntakeStore}
         initialCustomer={intakePrefillCustomer}
+        initialWarrantyDraft={intakeWarrantyDraft}
       />
 
       {/* Правая шторка карточки ремонта */}

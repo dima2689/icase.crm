@@ -58,12 +58,13 @@ import type {
   StaffProfile,
   StorePoint,
 } from '../../api/types';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
+import type { OpenWarrantyReceiptTarget } from '../../features/warranty/WarrantyCheckerModal';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
-import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
@@ -112,9 +113,16 @@ const PERIOD_LABELS: Record<ReceiptPeriodFilter, string> = {
 interface ShiftsScreenProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
+  pendingOpenReceipt?: OpenWarrantyReceiptTarget | null;
+  onConsumePendingOpenReceipt?: () => void;
 }
 
-export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
+export function ShiftsScreen({
+  staff,
+  currentStore,
+  pendingOpenReceipt,
+  onConsumePendingOpenReceipt,
+}: ShiftsScreenProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const [activeTab, setActiveTab] = useState<string | null>('receipts');
@@ -123,6 +131,8 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
   const [closeShiftModal, setCloseShiftModal] = useState(false);
   const [inspectOpsShift, setInspectOpsShift] = useState<ShiftRecord | null>(null);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [pendingReceiptLookup, setPendingReceiptLookup] =
+    useState<OpenWarrantyReceiptTarget | null>(null);
   const [exportingReceiptsExcel, setExportingReceiptsExcel] = useState(false);
   const [exportingShiftsExcel, setExportingShiftsExcel] = useState(false);
 
@@ -132,6 +142,17 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
   const [periodFilter, setPeriodFilter] = useState<ReceiptPeriodFilter>('today');
   const [paymentFilter, setPaymentFilter] = useState<ReceiptPaymentFilter>('all');
   const [statusFilter, setStatusFilter] = useState<ReceiptStatusFilter>('all');
+
+  useEffect(() => {
+    if (!pendingOpenReceipt) return;
+    setActiveTab('receipts');
+    setPeriodFilter('all');
+    setPaymentFilter('all');
+    setStatusFilter('all');
+    setReceiptSearch(pendingOpenReceipt.saleNum || '');
+    setPendingReceiptLookup(pendingOpenReceipt);
+    onConsumePendingOpenReceipt?.();
+  }, [pendingOpenReceipt, onConsumePendingOpenReceipt]);
 
   const currentShiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
   const currentShift = currentShiftQuery.data ?? null;
@@ -160,6 +181,19 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
   }, [perms.canManageShifts, activeTab]);
 
   const allReceipts = receiptsQuery.data ?? [];
+
+  useEffect(() => {
+    if (!pendingReceiptLookup) return;
+    const found = allReceipts.find(
+      (r) =>
+        r.id === pendingReceiptLookup.saleId ||
+        (Boolean(pendingReceiptLookup.saleNum) && r.num === pendingReceiptLookup.saleNum),
+    );
+    if (found) {
+      setSelectedReceiptId(found.id);
+      setPendingReceiptLookup(null);
+    }
+  }, [pendingReceiptLookup, allReceipts]);
 
   const selectedReceipt = useMemo(
     () => allReceipts.find((r) => r.id === selectedReceiptId) ?? null,
