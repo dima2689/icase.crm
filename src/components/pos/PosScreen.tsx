@@ -34,6 +34,7 @@ import {
   CreditCard,
   Clock,
   Minus,
+  Monitor,
   PackageOpen,
   PauseCircle,
   Pencil,
@@ -68,6 +69,7 @@ import type {
 import { usePermissions } from '../../auth/permissions';
 import { extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { parkedCartToFormValues, useParkedCarts } from '../../features/pos/useParkedCarts';
+import { publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
 import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
 import {
   calculateReceiptTotals,
@@ -341,6 +343,47 @@ export function PosScreen({
     (acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0),
     0,
   );
+
+  // Синхронизация корзины с экраном покупателя (/customer-display)
+  useEffect(() => {
+    const items = watchedItems.map((line) => {
+      const qty = Math.max(1, Number(line.qty) || 1);
+      const unitPriceKopeks = toKopeks(line.price);
+      const discountKopeks = Math.max(0, toKopeks(line.discount));
+      return {
+        id: line.lineId,
+        name: line.name,
+        qty,
+        unitPriceKopeks,
+        discountKopeks,
+        lineTotalKopeks: Math.max(0, unitPriceKopeks * qty - discountKopeks),
+        isService: line.kind === 'service',
+      };
+    });
+    publishCustomerDisplayState({
+      storeName: currentStore?.name || 'iCase',
+      updatedAt: Date.now(),
+      status: items.length > 0 ? 'active' : 'idle',
+      items,
+      grossKopeks: totals.grossKopeks,
+      discountKopeks: totals.lineDiscountKopeks,
+      tradeInEnabled: Boolean(watchedTradeIn.enabled && totals.tradeInKopeks > 0),
+      tradeInDevice: watchedTradeIn.device || '',
+      tradeInKopeks: totals.tradeInKopeks,
+      totalKopeks: totals.totalKopeks,
+      paymentMode: watchedPaymentMode,
+    });
+  }, [
+    currentStore?.name,
+    watchedItems,
+    watchedTradeIn.enabled,
+    watchedTradeIn.device,
+    watchedPaymentMode,
+    totals.grossKopeks,
+    totals.lineDiscountKopeks,
+    totals.tradeInKopeks,
+    totals.totalKopeks,
+  ]);
 
   // Лёгкий визуальный отклик на нижней плашке при увеличении числа позиций в чеке
   const prevItemCountRef = useRef(totalItemCount);
@@ -1075,6 +1118,23 @@ export function PosScreen({
                 <Plus size={14} />
               </ActionIcon>
             </Tooltip>
+
+            {!inDrawer && (
+              <Tooltip label="Открыть экран покупателя (/customer-display)">
+                <ActionIcon
+                  type="button"
+                  variant="light"
+                  color="gray"
+                  size="sm"
+                  aria-label="Открыть экран покупателя"
+                  onClick={() => {
+                    window.open('/customer-display', 'icase-customer-display', 'noopener,noreferrer');
+                  }}
+                >
+                  <Monitor size={14} />
+                </ActionIcon>
+              </Tooltip>
+            )}
 
             <Button
               type="button"

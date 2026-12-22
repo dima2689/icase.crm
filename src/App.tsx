@@ -33,6 +33,7 @@ import { SettingsPage } from './pages/settings/SettingsPage';
 import { InventoryPage } from './pages/stock/InventoryPage';
 
 const LazyAnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
+const LazyCustomerDisplayPage = lazy(() => import('./pages/pos/CustomerDisplayPage'));
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -67,12 +68,25 @@ function isValidSection(raw: string): raw is AppSectionKey {
   return (ALL_SECTIONS as readonly string[]).includes(raw);
 }
 
+function normalizeSectionAlias(raw: string): string {
+  return raw === 'print' ? 'printing' : raw;
+}
+
+function isCustomerDisplayRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hashSeg = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+  if (hashSeg === 'customer-display') return true;
+  const pathSeg = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]?.trim().toLowerCase();
+  return pathSeg === 'customer-display';
+}
+
 function readRouteFromUrl(): ParsedUrlRoute | null {
   if (typeof window === 'undefined') return null;
 
   const hashRaw = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
   if (hashRaw) {
-    const [seg0, seg1] = hashRaw.split('/').filter(Boolean);
+    const [rawSeg0, seg1] = hashRaw.split('/').filter(Boolean);
+    const seg0 = rawSeg0 ? normalizeSectionAlias(rawSeg0) : '';
     if (seg0 && isValidSection(seg0)) {
       return {
         section: seg0,
@@ -86,12 +100,15 @@ function readRouteFromUrl(): ParsedUrlRoute | null {
     .split('/')
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean);
-  if (pathParts.length > 0 && isValidSection(pathParts[0])) {
-    return {
-      section: pathParts[0],
-      stockSubView:
-        pathParts[0] === 'stock' && pathParts[1] === 'inventory' ? 'inventory' : 'list',
-    };
+  if (pathParts.length > 0) {
+    const seg0 = normalizeSectionAlias(pathParts[0]);
+    if (isValidSection(seg0)) {
+      return {
+        section: seg0,
+        stockSubView:
+          seg0 === 'stock' && pathParts[1] === 'inventory' ? 'inventory' : 'list',
+      };
+    }
   }
 
   return null;
@@ -350,6 +367,20 @@ export function App() {
     setStaff(null);
     queryClient.clear();
   };
+
+  if (isCustomerDisplayRoute()) {
+    return (
+      <Suspense
+        fallback={
+          <Center mih="100dvh" style={{ backgroundColor: '#F8FAFC' }}>
+            <Loader color="blue" size="md" />
+          </Center>
+        }
+      >
+        <LazyCustomerDisplayPage />
+      </Suspense>
+    );
+  }
 
   if (bootstrapping) {
     return (
