@@ -11,6 +11,7 @@ import {
   type AppSectionKey,
   type PendingClientContext,
   type PendingPosCartItem,
+  type PendingPreorderCheckoutContext,
   type StaffProfile,
   type StockRow,
   type StorePoint,
@@ -27,6 +28,7 @@ import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen, type DeadStockAgeFilter } from './components/stock/StockScreen';
 import { ClientsPage } from './pages/clients/ClientsPage';
+import { PreordersPage } from './pages/preorders/PreordersPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -39,6 +41,7 @@ const STORE_STORAGE_KEY = 'icase_point';
 
 const ALL_SECTIONS: readonly AppSectionKey[] = [
   'pos',
+  'preorders',
   'stock',
   'repairs',
   'shifts',
@@ -50,6 +53,7 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
 
 const SECTION_LABELS: Record<AppSectionKey, string> = {
   pos: 'Касса (POS)',
+  preorders: 'Предзаказы',
   stock: 'Склад',
   repairs: 'Ремонты',
   shifts: 'Смены и касса',
@@ -135,6 +139,7 @@ function syncUrlWithRoute(section: AppSectionKey, stockSubView: 'list' | 'invent
 function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
   const fallbackOrder: AppSectionKey[] = [
     'pos',
+    'preorders',
     'stock',
     'repairs',
     'shifts',
@@ -192,6 +197,8 @@ export function App() {
     useState<DeadStockAgeFilter | null>(null);
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
   const [pendingPosCustomer, setPendingPosCustomer] = useState<PendingClientContext | null>(null);
+  const [pendingPreorderCheckout, setPendingPreorderCheckout] =
+    useState<PendingPreorderCheckoutContext | null>(null);
   const [pendingRepairCustomer, setPendingRepairCustomer] = useState<PendingClientContext | null>(
     null,
   );
@@ -486,6 +493,19 @@ export function App() {
     handleSelectSection('repairs');
   };
 
+  const handleIssuePreorderInPos = (ctx: PendingPreorderCheckoutContext) => {
+    if (!canAccessSection(staff, 'pos')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к кассе',
+        message: 'Ваша роль не предусматривает работу в разделе POS-кассы',
+      });
+      return;
+    }
+    setPendingPreorderCheckout(ctx);
+    handleSelectSection('pos');
+  };
+
   return (
     <PermissionsProvider staff={staff}>
       <CrmAppShell
@@ -509,6 +529,21 @@ export function App() {
                 onConsumePendingPosItem={() => setPendingPosItem(null)}
                 pendingCustomer={pendingPosCustomer}
                 onConsumePendingCustomer={() => setPendingPosCustomer(null)}
+                pendingPreorderCheckout={pendingPreorderCheckout}
+                onConsumePendingPreorderCheckout={() => setPendingPreorderCheckout(null)}
+                onNavigateToPreorders={() => handleSelectSection('preorders')}
+              />
+            );
+          }
+
+          if (activeSection === 'preorders' && canAccessSection(staff, 'preorders')) {
+            return (
+              <PreordersPage
+                staff={staff}
+                currentStore={currentStore}
+                currentShift={currentShift}
+                onRequestOpenShift={onRequestOpenShift}
+                onIssueInPos={handleIssuePreorderInPos}
               />
             );
           }

@@ -1,10 +1,12 @@
 import type { Schema, Template } from '@pdfme/common';
 import type {
   CreatedSaleReceipt,
+  PreorderRecord,
   ReceiveStockLineInput,
   RepairRecord,
   StockRow,
 } from '../../api/types';
+import { PREORDER_PAYMENT_METHOD_LABELS } from '../../api/types';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import type {
   PrintDataMap,
@@ -49,6 +51,12 @@ export const PRINT_VARIABLES: PrintVariableDef[] = [
   { key: 'defect', group: 'document', label: 'Неисправность', sample: 'Замена дисплея, не работает True Tone' },
   { key: 'completeness', group: 'document', label: 'Комплектность', sample: 'Устройство, коробка, кабель USB-C' },
   { key: 'total_sum', group: 'document', label: 'Итоговая сумма', sample: '89 990 ₽' },
+  { key: 'deposit_sum', group: 'document', label: 'Внесённая предоплата', sample: '10 000 ₽' },
+  { key: 'deposit_method', group: 'document', label: 'Способ оплаты предоплаты', sample: 'СБП' },
+  { key: 'remaining_sum', group: 'document', label: 'Остаток к доплате', sample: '79 990 ₽' },
+  { key: 'eta_date', group: 'document', label: 'Ориентировочный срок поставки', sample: '25.12.2026' },
+  { key: 'preorder_specs', group: 'document', label: 'Характеристики предзаказа', sample: '256GB · Natural Titanium · Новый' },
+  { key: 'preorder_note', group: 'document', label: 'Комментарий к предзаказу', sample: 'Позвонить по приходу' },
 ];
 
 export const DEFAULT_SAMPLE_DATA: PrintDataMap = PRINT_VARIABLES.reduce<PrintDataMap>(
@@ -627,6 +635,17 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       createdAt: now,
       updatedAt: now,
     },
+    {
+      id: 'preset-preorder-receipt-a4',
+      name: 'Бланк предзаказа (А4)',
+      type: 'document',
+      widthMm: 210,
+      heightMm: 297,
+      isDefault: false,
+      schema: buildPreorderReceiptA4Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
   ];
 }
 
@@ -1065,5 +1084,284 @@ export function tradeInToContractPrintData(input: TradeInContractPrintInput): Pr
     defect: input.checkedDefectsSummary.trim() || 'Дефектов по чек-листу не выявлено',
     price: formatMoney(input.basePriceRub),
     total_sum: formatMoney(input.finalPriceRub),
+  };
+}
+
+function buildPreorderReceiptA4Template(): Template {
+  return {
+    basePdf: { width: 210, height: 297, padding: [12, 14, 12, 14] },
+    schemas: [
+      [
+        textSchema('store_name', 16, 13, 115, 8, {
+          fontSize: 15,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F172A',
+        }),
+        textSchema('po_doc_title', 16, 22, 128, 11, {
+          fontSize: 12,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#2563EB',
+          lineHeight: 1.2,
+          content: 'БЛАНК ПРЕДЗАКАЗА И РАСПИСКА О ПРЕДОПЛАТЕ',
+          readOnly: true,
+        }),
+        textSchema('doc_number', 136, 14, 58, 7, {
+          fontSize: 11,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('date', 136, 22, 58, 6, {
+          fontSize: 9.5,
+          alignment: 'right',
+          fontColor: '#475569',
+        }),
+        lineSchema('po_hdr_line', 16, 35, 178, '#0F172A', 0.6),
+
+        // Раздел 1: Сведения о Покупателе
+        rectSchema('po_client_box', 16, 40, 178, 25, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('po_client_sec', 20, 43, 170, 5.5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: '1. СВЕДЕНИЯ О ПОКУПАТЕЛЕ (ЗАКАЗЧИКЕ)',
+          readOnly: true,
+        }),
+        textSchema('po_lbl_fio', 20, 51, 36, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'ФИО клиента:',
+          readOnly: true,
+        }),
+        textSchema('client_name', 56, 51, 74, 6, {
+          fontSize: 9.8,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('po_lbl_phone', 132, 51, 20, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Тел.:',
+          readOnly: true,
+        }),
+        textSchema('client_phone', 148, 51, 42, 6, {
+          fontSize: 9.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+
+        // Раздел 2: Заказанный товар и срок поставки
+        rectSchema('po_item_box', 16, 70, 178, 56, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('po_item_sec', 20, 73, 170, 5.5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: '2. ПАРАМЕТРЫ ТОВАРА И ОРИЕНТИРОВОЧНЫЙ СРОК ПОСТАВКИ',
+          readOnly: true,
+        }),
+        textSchema('po_lbl_model', 20, 81, 44, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Модель / товар:',
+          readOnly: true,
+        }),
+        textSchema('model', 66, 81, 124, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('po_lbl_specs', 20, 90, 44, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Характеристики:',
+          readOnly: true,
+        }),
+        textSchema('preorder_specs', 66, 90, 124, 6, {
+          fontSize: 9.5,
+        }),
+        textSchema('po_lbl_eta', 20, 99, 44, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Срок поставки:',
+          readOnly: true,
+        }),
+        textSchema('eta_date', 66, 99, 124, 6, {
+          fontSize: 9.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F766E',
+        }),
+        textSchema('po_lbl_note', 20, 108, 44, 6, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Комментарий:',
+          readOnly: true,
+        }),
+        textSchema('preorder_note', 66, 108, 124, 14, {
+          fontSize: 8.8,
+          lineHeight: 1.28,
+        }),
+
+        // Раздел 3: Финансовый расчёт (цена, предоплата, способ оплаты, остаток)
+        rectSchema('po_fin_box', 16, 131, 178, 44, {
+          borderColor: '#93C5FD',
+          borderWidth: 0.5,
+          color: '#F8FAFC',
+        }),
+        textSchema('po_fin_sec', 20, 134, 170, 5.5, {
+          fontSize: 8.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#1E40AF',
+          content: '3. СОГЛАСОВАННАЯ СТОИМОСТЬ И РАСЧЁТ ПРЕДОПЛАТЫ',
+          readOnly: true,
+        }),
+        textSchema('po_lbl_price', 20, 142, 95, 6, {
+          fontSize: 9.5,
+          fontColor: '#334155',
+          content: 'Согласованная стоимость товара:',
+          readOnly: true,
+        }),
+        textSchema('price', 120, 142, 70, 6, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('po_lbl_deposit', 20, 150, 68, 6, {
+          fontSize: 9.5,
+          fontColor: '#334155',
+          content: 'Внесённая предоплата:',
+          readOnly: true,
+        }),
+        textSchema('deposit_method', 89, 150, 46, 6, {
+          fontSize: 8.8,
+          fontColor: '#475569',
+          alignment: 'right',
+        }),
+        textSchema('deposit_sum', 137, 150, 53, 6, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F766E',
+          alignment: 'right',
+        }),
+        lineSchema('po_fin_sep', 20, 159, 170, '#CBD5E1', 0.35),
+        textSchema('po_lbl_rem', 20, 162, 108, 8, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F172A',
+          content: 'ОСТАТОК К ДОПЛАТЕ ПРИ ПОЛУЧЕНИИ:',
+          readOnly: true,
+        }),
+        textSchema('remaining_sum', 128, 161, 62, 9, {
+          fontSize: 14,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          fontColor: '#2563EB',
+        }),
+
+        barcodeCode128Schema('barcode_imei', 16, 180, 66, 11),
+
+        // Раздел 4: Условия бронирования и получения
+        textSchema('po_terms_title', 16, 196, 178, 6, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+          content: '4. УСЛОВИЯ ПРЕДЗАКАЗА И ПОРЯДОК ВЫДАЧИ ТОВАРА',
+          readOnly: true,
+        }),
+        textSchema('po_terms_body', 16, 203, 178, 44, {
+          fontSize: 8.5,
+          lineHeight: 1.4,
+          fontColor: '#334155',
+          readOnly: true,
+          content: [
+            '1. Настоящий бланк подтверждает бронирование указанного в разделе 2 товара за Покупателем и приём Магазином суммы предоплаты, отражённой в разделе 3.',
+            '2. По поступлении товара на склад торговой точки Магазин уведомляет Покупателя по указанному номеру телефона (звонком либо сообщением в WhatsApp / Telegram). Резерв сохраняется за Покупателем в течение 5 (пяти) календарных дней с момента уведомления о готовности к выдаче.',
+            '3. При получении товара Покупатель проверяет внешний вид, комплектацию и работоспособность устройства и оплачивает остаток стоимости. Внесённая предоплата засчитывается в счёт полной оплаты товара.',
+          ].join('\n\n'),
+        }),
+
+        // Подписи сторон
+        lineSchema('po_sig_client_line', 16, 262, 76, '#0F172A', 0.4),
+        textSchema('po_sig_client_lbl', 16, 264, 76, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Покупатель (подпись / расшифровка ФИО)',
+          readOnly: true,
+        }),
+        lineSchema('po_sig_store_line', 118, 262, 76, '#0F172A', 0.4),
+        textSchema('po_sig_store_lbl', 118, 264, 76, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Представитель магазина (подпись / ФИО)',
+          readOnly: true,
+        }),
+        textSchema('po_footer', 16, 276, 178, 7, {
+          fontSize: 7.5,
+          alignment: 'center',
+          fontColor: '#64748B',
+          content: 'Пожалуйста, сохраняйте бланк предзаказа до момента получения устройства на кассе магазина.',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
+}
+
+export function preorderToReceiptPrintData(
+  preorder: Pick<
+    PreorderRecord,
+    | 'num'
+    | 'createdAt'
+    | 'pointName'
+    | 'customerName'
+    | 'customerPhoneDisplay'
+    | 'displayModelName'
+    | 'memory'
+    | 'color'
+    | 'specsSummary'
+    | 'price'
+    | 'depositPaid'
+    | 'depositMethod'
+    | 'remainingAmount'
+    | 'dueDate'
+    | 'comment'
+  >,
+  fallbackStoreName = 'iCase',
+): PrintDataMap {
+  const digitsOnly = preorder.num.replace(/[^0-9A-Za-z-]/g, '');
+  const barcodeSafe = digitsOnly.length >= 3 ? digitsOnly : `PO-${preorder.num.replace(/[^0-9]/g, '') || '1001'}`;
+  const formattedEta = preorder.dueDate
+    ? new Date(`${preorder.dueDate}T00:00:00`).toLocaleDateString('ru-RU')
+    : 'По поступлении (уточняется)';
+  const methodLabel =
+    preorder.depositPaid > 0 && preorder.depositMethod
+      ? `(${PREORDER_PAYMENT_METHOD_LABELS[preorder.depositMethod]})`
+      : preorder.depositPaid > 0
+        ? '(в кассу)'
+        : '(без предоплаты)';
+
+  const specs =
+    preorder.specsSummary ||
+    [preorder.memory, preorder.color, 'Новый'].filter(Boolean).join(' · ') ||
+    'Стандартная комплектация · Новый';
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    store_name: preorder.pointName
+      ? preorder.pointName.toLowerCase().includes('icase')
+        ? preorder.pointName
+        : `iCase · ${preorder.pointName}`
+      : fallbackStoreName,
+    doc_number: `Предзаказ №${preorder.num}`,
+    date: formatDateTime(preorder.createdAt),
+    client_name: preorder.customerName || 'Покупатель',
+    client_phone: preorder.customerPhoneDisplay || '—',
+    model: preorder.displayModelName,
+    memory: preorder.memory || '',
+    color: preorder.color || '',
+    preorder_specs: specs,
+    eta_date: formattedEta,
+    preorder_note: preorder.comment || '—',
+    price: formatMoney(preorder.price),
+    deposit_sum: formatMoney(preorder.depositPaid),
+    deposit_method: methodLabel,
+    remaining_sum: formatMoney(preorder.remainingAmount),
+    total_sum: formatMoney(preorder.remainingAmount),
+    barcode_imei: barcodeSafe,
   };
 }

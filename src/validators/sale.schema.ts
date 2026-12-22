@@ -208,6 +208,7 @@ export const SaleFormSchema = z
     customerPhone: z.string().default(''),
     customerName: z.string().default(''),
     tradeIn: TradeInFormSchema,
+    prepaidDeposit: z.coerce.number().min(0).default(0),
     paymentMode: z.enum(PAYMENT_MODES),
     cashReceived: z.union([z.number(), z.string()]).optional().default(''),
     splitCash: z.coerce.number().min(0, 'Сумма не может быть отрицательной').default(0),
@@ -267,7 +268,8 @@ export const SaleFormSchema = z
       }
     }
 
-    const totalKopeks = Math.max(0, subtotalKopeks - tiAmountKopeks);
+    const prepaidKopeks = Math.max(0, toKopeks(data.prepaidDeposit ?? 0));
+    const totalKopeks = Math.max(0, subtotalKopeks - tiAmountKopeks - prepaidKopeks);
 
     if (data.paymentMode === 'split') {
       const splitSumKopeks =
@@ -302,7 +304,7 @@ export function calculateReceiptTotals(
   values: Pick<
     SaleFormValues,
     'items' | 'tradeIn' | 'paymentMode' | 'cashReceived' | 'splitCash' | 'splitCard' | 'splitSbp'
-  >,
+  > & { prepaidDeposit?: number },
 ) {
   const baseGrossKopeks = values.items.reduce((sum, item) => {
     const base = item.basePrice != null ? item.basePrice : item.price;
@@ -316,7 +318,8 @@ export function calculateReceiptTotals(
   const subtotalKopeks = Math.max(0, grossKopeks - lineDiscountKopeks);
   const totalMarkdownKopeks = Math.max(lineDiscountKopeks, baseGrossKopeks - subtotalKopeks);
   const tradeInKopeks = values.tradeIn.enabled ? Math.max(0, toKopeks(values.tradeIn.amount)) : 0;
-  const totalKopeks = Math.max(0, subtotalKopeks - tradeInKopeks);
+  const prepaidDepositKopeks = Math.max(0, toKopeks(values.prepaidDeposit ?? 0));
+  const totalKopeks = Math.max(0, subtotalKopeks - tradeInKopeks - prepaidDepositKopeks);
 
   const splitSumKopeks =
     toKopeks(values.splitCash) + toKopeks(values.splitCard) + toKopeks(values.splitSbp);
@@ -336,6 +339,7 @@ export function calculateReceiptTotals(
     totalMarkdownKopeks,
     subtotalKopeks,
     tradeInKopeks,
+    prepaidDepositKopeks,
     totalKopeks,
     splitSumKopeks,
     splitDiffKopeks,

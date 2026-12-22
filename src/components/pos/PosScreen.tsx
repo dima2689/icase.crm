@@ -29,6 +29,7 @@ import {
   ArrowRightLeft,
   BatteryCharging,
   Calculator,
+  CalendarCheck,
   ChevronDown,
   ChevronUp,
   CreditCard,
@@ -61,6 +62,7 @@ import type {
   CreatedSaleReceipt,
   PendingClientContext,
   PendingPosCartItem,
+  PendingPreorderCheckoutContext,
   ProductUnit,
   SalePaymentPayload,
   ShiftRecord,
@@ -86,6 +88,11 @@ import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
+import { usePreorders } from '../../api/preorders';
+import {
+  QuickPreorderModal,
+  type QuickPreorderInitialModel,
+} from '../../features/preorders/QuickPreorderModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { usePendingSiteOrders } from '../../api/woo';
 import { SaleSuccessModal } from './SaleSuccessModal';
@@ -103,6 +110,7 @@ const INITIAL_FORM_VALUES: SaleFormValues = {
     imei: '',
     amount: 0,
   },
+  prepaidDeposit: 0,
   paymentMode: 'cash',
   cashReceived: '',
   splitCash: 0,
@@ -119,6 +127,9 @@ interface PosScreenProps {
   onConsumePendingPosItem?: () => void;
   pendingCustomer?: PendingClientContext | null;
   onConsumePendingCustomer?: () => void;
+  pendingPreorderCheckout?: PendingPreorderCheckoutContext | null;
+  onConsumePendingPreorderCheckout?: () => void;
+  onNavigateToPreorders?: () => void;
 }
 
 export function PosScreen({
@@ -130,6 +141,9 @@ export function PosScreen({
   onConsumePendingPosItem,
   pendingCustomer,
   onConsumePendingCustomer,
+  pendingPreorderCheckout,
+  onConsumePendingPreorderCheckout,
+  onNavigateToPreorders,
 }: PosScreenProps) {
   const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -141,6 +155,29 @@ export function PosScreen({
   const [siteOrdersOpen, setSiteOrdersOpen] = useState(false);
   const pendingSiteOrdersQuery = usePendingSiteOrders(true);
   const pendingSiteOrders = pendingSiteOrdersQuery.data ?? [];
+  const [quickPreorderOpen, setQuickPreorderOpen] = useState(false);
+  const [preorderSeedModel, setPreorderSeedModel] = useState<QuickPreorderInitialModel | null>(null);
+  const [preorderSeedQuery, setPreorderSeedQuery] = useState('');
+  const [preorderSeedPrice, setPreorderSeedPrice] = useState<number | undefined>(undefined);
+  const [activePreorderCheckout, setActivePreorderCheckout] =
+    useState<PendingPreorderCheckoutContext | null>(null);
+
+  const preordersPosQuery = usePreorders(currentStore?.id ?? null, currentStore?.cashWh ?? null);
+  const readyPreordersCount = useMemo(
+    () => (preordersPosQuery.data ?? []).filter((o) => o.status === 'arrived').length,
+    [preordersPosQuery.data],
+  );
+
+  const openQuickPreorderModal = (opts?: {
+    model?: QuickPreorderInitialModel | null;
+    query?: string;
+    price?: number;
+  }) => {
+    setPreorderSeedModel(opts?.model ?? null);
+    setPreorderSeedQuery(opts?.query ?? '');
+    setPreorderSeedPrice(opts?.price);
+    setQuickPreorderOpen(true);
+  };
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [clientOpen, setClientOpen] = useState(false);
@@ -186,6 +223,7 @@ export function PosScreen({
   const watchedPhone = watch('customerPhone');
   const watchedCustomerName = watch('customerName');
   const watchedTradeIn = watch('tradeIn');
+  const watchedPrepaidDeposit = watch('prepaidDeposit');
   const watchedPaymentMode = watch('paymentMode');
   const watchedCashReceived = watch('cashReceived');
   const watchedSplitCash = watch('splitCash');
@@ -209,6 +247,8 @@ export function PosScreen({
       i.serialNo,
     ]),
     tradeIn: watchedTradeIn,
+    prepaidDeposit: watchedPrepaidDeposit,
+    preorderId: activePreorderCheckout?.preorderId ?? null,
     paymentMode: watchedPaymentMode,
     split: [watchedSplitCash, watchedSplitCard, watchedSplitSbp],
   });
@@ -229,6 +269,7 @@ export function PosScreen({
   useEffect(() => {
     if (prevStoreIdRef.current && currentStore?.id && prevStoreIdRef.current !== currentStore.id) {
       reset(INITIAL_FORM_VALUES);
+      setActivePreorderCheckout(null);
       setClientOpen(false);
       setTradeInOpen(false);
       requestIdRef.current = generateUuid();
@@ -287,6 +328,68 @@ export function PosScreen({
     onConsumePendingPosItem?.();
   }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop, canViewCostPrice]);
 
+  // Перенос предзаказа в корзину POS («Выдать в POS») с автоматическим зачётом предоплаты
+  useEffect(() => {
+    if (!pendingPreorderCheckout) return;
+
+    const po = pendingPreorderCheckout;
+    const cleanImei = /^\d{15}$/.test(po.imei) ? po.imei : '';
+    const canSellFromStock =
+      po.dbStatus === 'arrived' || (Boolean(po.productId) && po.availableStockQty > 0);
+    const useCustomFallback = !canSellFromStock || (po.trackSerial && !po.unitId && po.dbStatus !== 'arrived');
+
+    const poLine: SaleLineItemForm = {
+      lineId: generateUuid(),
+      kind: 'product',
+      isCustom: useCustomFallback,
+      customKind: useCustomFallback ? 'goods' : undefined,
+      productId: useCustomFallback ? null : po.productId,
+      unitId: useCustomFallback ? null : po.unitId,
+      name: po.productName,
+      imei: useCustomFallback ? '' : cleanImei,
+      serialNo: useCustomFallback ? '' : !cleanImei ? po.serialNo || po.imei : '',
+      trackSerial: useCustomFallback ? false : po.trackSerial,
+      maxQty: 1,
+      qty: 1,
+      basePrice: po.agreedPrice,
+      price: po.agreedPrice,
+      discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: `Предзаказ №${po.preorderNum}`,
+      cost: null,
+    };
+
+    const formattedPhone = po.customerPhone ? formatPhoneDisplay(po.customerPhone) : '';
+
+    reset({
+      ...INITIAL_FORM_VALUES,
+      items: [poLine],
+      customerPhone: formattedPhone,
+      customerName: po.customerName === 'Без имени' ? '' : po.customerName,
+      prepaidDeposit: po.depositPaid,
+      paymentMode: 'cash',
+    });
+    setActivePreorderCheckout(po);
+    setClientOpen(Boolean(po.customerName || formattedPhone));
+    if (isBelowDesktop) {
+      setMobileCartOpen(true);
+    }
+    requestIdRef.current = generateUuid();
+
+    const rem = Math.max(0, fromKopeks(toKopeks(po.agreedPrice) - toKopeks(po.depositPaid)));
+    notifications.show({
+      color: 'teal',
+      title: `Предзаказ №${po.preorderNum} перенесён в чек`,
+      message:
+        po.depositPaid > 0
+          ? `Зачтена предоплата ${formatMoney(po.depositPaid)} · к доплате ${formatMoney(rem)}`
+          : `${po.productName} · к оплате ${formatMoney(rem)}`,
+    });
+
+    onConsumePendingPreorderCheckout?.();
+  }, [pendingPreorderCheckout, reset, isBelowDesktop, onConsumePendingPreorderCheckout]);
+
   // Предзаполнение клиента при переходе «Новая продажа» из карточки клиента
   useEffect(() => {
     if (!pendingCustomer) return;
@@ -324,6 +427,7 @@ export function PosScreen({
       calculateReceiptTotals({
         items: watchedItems,
         tradeIn: watchedTradeIn,
+        prepaidDeposit: watchedPrepaidDeposit,
         paymentMode: watchedPaymentMode,
         cashReceived: watchedCashReceived,
         splitCash: watchedSplitCash,
@@ -337,6 +441,7 @@ export function PosScreen({
       watchedTradeIn.amount,
       watchedTradeIn.device,
       watchedTradeIn.imei,
+      watchedPrepaidDeposit,
       watchedPaymentMode,
       watchedCashReceived,
       watchedSplitCash,
@@ -483,6 +588,28 @@ export function PosScreen({
   };
 
   const handleCatalogItemClick = (item: CatalogItem) => {
+    if (item.kind === 'product') {
+      const freeUnits =
+        item.units.length > 0
+          ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
+          : item.availableQty;
+      const inCart = cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0;
+      const rem = item.units.length > 0 ? freeUnits : Math.max(0, item.availableQty - inCart);
+      if (rem <= 0) {
+        openQuickPreorderModal({
+          model: {
+            productId: item.productId,
+            name: item.name,
+            memory: item.memory,
+            color: item.color,
+            price: item.price > 0 ? item.price : undefined,
+          },
+          price: item.price > 0 ? item.price : undefined,
+        });
+        return;
+      }
+    }
+
     if (item.price <= 0) {
       notifications.show({
         color: 'red',
@@ -781,6 +908,7 @@ export function PosScreen({
             ? fromKopeks(computed.cashReceivedKopeks)
             : null,
         changeAmount: fromKopeks(computed.changeKopeks),
+        preorderCheckout: activePreorderCheckout,
       });
 
       notifications.show({
@@ -821,6 +949,7 @@ export function PosScreen({
 
   const handleClearReceipt = () => {
     reset(INITIAL_FORM_VALUES);
+    setActivePreorderCheckout(null);
     setEditingItemIndex(null);
     setClientOpen(false);
     setTradeInOpen(false);
@@ -870,6 +999,7 @@ export function PosScreen({
 
     const restoredForm = parkedCartToFormValues(restored);
     reset(restoredForm);
+    setActivePreorderCheckout(null);
     setEditingItemIndex(null);
     setClientOpen(
       Boolean(
@@ -1783,9 +1913,50 @@ export function PosScreen({
             </Stack>
           </div>
 
+          {/* Баннер зачёта предоплаты по предзаказу */}
+          {activePreorderCheckout && (
+            <Paper
+              p={8}
+              style={{
+                backgroundColor: '#F0FDFA',
+                border: '1px solid #99F6E4',
+              }}
+            >
+              <Group justify="space-between" align="center" wrap="nowrap" gap={6}>
+                <Box style={{ minWidth: 0 }}>
+                  <Text size="xs" fw={700} c="teal.9" lineClamp={1}>
+                    Выдача предзаказа №{activePreorderCheckout.preorderNum}
+                  </Text>
+                  <Text size="11px" c="teal.8" className="tabular-nums">
+                    {activePreorderCheckout.depositPaid > 0
+                      ? `Зачтена предоплата: −${formatMoney(activePreorderCheckout.depositPaid)}`
+                      : 'Без предварительного аванса'}
+                  </Text>
+                </Box>
+                <Tooltip label="Отвязать предзаказ от чека">
+                  <ActionIcon
+                    type="button"
+                    size="xs"
+                    variant="subtle"
+                    color="teal"
+                    aria-label="Отвязать предзаказ"
+                    onClick={() => {
+                      setActivePreorderCheckout(null);
+                      setValue('prepaidDeposit', 0, { shouldValidate: true });
+                    }}
+                  >
+                    <X size={13} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            </Paper>
+          )}
+
           {/* Итоги и кнопка «Пробить чек» — всегда намертво внизу */}
           <Stack gap={3}>
-            {(totals.totalMarkdownKopeks > 0 || totals.tradeInKopeks > 0) && (
+            {(totals.totalMarkdownKopeks > 0 ||
+              totals.tradeInKopeks > 0 ||
+              totals.prepaidDepositKopeks > 0) && (
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
                   Без вычетов
@@ -1794,6 +1965,9 @@ export function PosScreen({
                     : ''}
                   {totals.tradeInKopeks > 0
                     ? ` · Trade-In −${formatMoney(fromKopeks(totals.tradeInKopeks))}`
+                    : ''}
+                  {totals.prepaidDepositKopeks > 0
+                    ? ` · предоплата −${formatMoney(fromKopeks(totals.prepaidDepositKopeks))}`
                     : ''}
                 </Text>
                 <Text size="xs" c="dimmed" className="tabular-nums">
@@ -1925,6 +2099,56 @@ export function PosScreen({
                   onChange={(e) => setSearchQuery(e.currentTarget.value)}
                 />
 
+                <Tooltip
+                  label={
+                    readyPreordersCount > 0
+                      ? `Оформить предзаказ (готовых к выдаче на точке: ${readyPreordersCount})`
+                      : 'Быстрое оформление предзаказа в 2 клика'
+                  }
+                >
+                  <Button
+                    type="button"
+                    variant="light"
+                    color="blue"
+                    size="md"
+                    h={42}
+                    px={{ base: 10, sm: 12 }}
+                    style={{ flexShrink: 0 }}
+                    leftSection={<CalendarCheck size={16} />}
+                    rightSection={
+                      readyPreordersCount > 0 ? (
+                        <Badge
+                          size="xs"
+                          color="teal"
+                          variant="filled"
+                          circle
+                          className="tabular-nums"
+                          onClick={(e) => {
+                            if (onNavigateToPreorders) {
+                              e.stopPropagation();
+                              onNavigateToPreorders();
+                            }
+                          }}
+                        >
+                          {readyPreordersCount}
+                        </Badge>
+                      ) : undefined
+                    }
+                    onClick={() =>
+                      openQuickPreorderModal({
+                        query: searchQuery.trim() || undefined,
+                      })
+                    }
+                  >
+                    <Box component="span" visibleFrom="sm">
+                      + Предзаказ
+                    </Box>
+                    <Box component="span" hiddenFrom="sm">
+                      + ПЗ
+                    </Box>
+                  </Button>
+                </Tooltip>
+
                 <Button
                   variant="light"
                   color="grape"
@@ -2052,6 +2276,31 @@ export function PosScreen({
                         Сбросить фильтры
                       </Button>
                     )}
+                    {searchQuery.trim() ? (
+                      <Button
+                        size="xs"
+                        variant="filled"
+                        color="blue"
+                        leftSection={<CalendarCheck size={14} />}
+                        onClick={() =>
+                          openQuickPreorderModal({
+                            query: searchQuery.trim(),
+                          })
+                        }
+                      >
+                        Оформить предзаказ на «{searchQuery.trim()}»
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="filled"
+                        color="blue"
+                        leftSection={<CalendarCheck size={14} />}
+                        onClick={() => openQuickPreorderModal()}
+                      >
+                        Оформить предзаказ
+                      </Button>
+                    )}
                     <Button
                       size="xs"
                       variant="light"
@@ -2088,7 +2337,7 @@ export function PosScreen({
                       p="sm"
                       className="pos-catalog-card"
                       data-in-cart={inCartQty > 0 ? 'true' : 'false'}
-                      data-disabled={remainingDisplay <= 0 && item.kind === 'product' ? 'true' : 'false'}
+                      data-zero-stock={remainingDisplay <= 0 && item.kind === 'product' ? 'true' : 'false'}
                       onClick={() => handleCatalogItemClick(item)}
                     >
                       <Stack gap={6} justify="space-between" h="100%">
@@ -2175,18 +2424,44 @@ export function PosScreen({
                           )}
                         </Box>
 
-                        <Group justify="space-between" align="center" pt={2} wrap="nowrap">
-                          <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
-                            {item.categoryName}
-                          </Text>
+                        <Group justify="space-between" align="center" pt={2} wrap="nowrap" gap={6}>
+                          {item.kind === 'product' && remainingDisplay <= 0 ? (
+                            <Button
+                              type="button"
+                              size="compact-xs"
+                              variant="light"
+                              color="indigo"
+                              leftSection={<CalendarCheck size={12} />}
+                              style={{ flexShrink: 0 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openQuickPreorderModal({
+                                  model: {
+                                    productId: item.productId,
+                                    name: item.name,
+                                    memory: item.memory,
+                                    color: item.color,
+                                    price: item.price > 0 ? item.price : undefined,
+                                  },
+                                  price: item.price > 0 ? item.price : undefined,
+                                });
+                              }}
+                            >
+                              Предзаказ
+                            </Button>
+                          ) : (
+                            <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
+                              {item.categoryName}
+                            </Text>
+                          )}
                           <Text
                             fw={700}
                             size="md"
-                            c="blue.7"
+                            c={item.kind === 'product' && remainingDisplay <= 0 ? 'dimmed' : 'blue.7'}
                             className="tabular-nums"
                             style={{ flexShrink: 0 }}
                           >
-                            {formatMoney(item.price)}
+                            {item.price > 0 ? formatMoney(item.price) : 'Под заказ'}
                           </Text>
                         </Group>
                       </Stack>
@@ -2361,6 +2636,26 @@ export function PosScreen({
         opened={siteOrdersOpen}
         onClose={() => setSiteOrdersOpen(false)}
         orders={pendingSiteOrders}
+      />
+
+      <QuickPreorderModal
+        opened={quickPreorderOpen}
+        onClose={() => setQuickPreorderOpen(false)}
+        currentStore={currentStore}
+        currentShift={currentShift}
+        requireShift={requireShift}
+        onRequestOpenShift={onRequestOpenShift}
+        initialModel={preorderSeedModel}
+        initialQuery={preorderSeedQuery}
+        initialPrice={preorderSeedPrice}
+        initialCustomer={
+          hasCustomerFilled
+            ? {
+                name: watchedCustomerName,
+                phone: watchedPhone,
+              }
+            : null
+        }
       />
     </>
   );

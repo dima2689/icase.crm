@@ -285,3 +285,13 @@ export async function printTradeInContractA4(
     getDefaultPrintTemplateSync('document');
   return printDocuments(tpl, itemsData, options);
 }
+
+export async function printPreorderReceiptA4(
+  itemsData: PrintDataMap[],
+  options?: { silentNotifications?: boolean },
+): Promise<PrintDocumentsResult> {
+  const tpl =
+    getPrintTemplateByIdSync('preset-preorder-receipt-a4') ??
+    getDefaultPrintTemplateSync('document');
+  return printDocuments(tpl, itemsData, options);
+}

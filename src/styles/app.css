@@ -257,6 +257,11 @@ body,
   cursor: not-allowed;
 }
 
+.pos-catalog-card[data-zero-stock='true'] {
+  background-color: #FAFBFD !important;
+  border-style: dashed !important;
+}
+
 .pos-filter-scroll {
   overflow-x: auto;
   overflow-y: hidden;

@@ -7,3 +7,4 @@ export * from './stock';
 export * from './repairs';
 export * from './clients';
 export * from './settings';
+export * from './preorders';

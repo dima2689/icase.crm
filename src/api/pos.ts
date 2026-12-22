@@ -1,3 +1,4 @@
+import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { checkPermissionForStaff } from '../auth/permissions';
@@ -315,7 +316,8 @@ export async function fetchPointCatalogAndStock(
       ? Math.min(units.length, Math.max(0, rawStockQty - holdQty) || units.length)
       : Math.max(0, rawStockQty - holdQty);
 
-    if (availableQty <= 0) continue;
+    const descText = String(raw.description ?? '');
+    if (availableQty <= 0 && descText.startsWith('Trade-in по ')) continue;
 
     const categoryId = String(raw.category_id ?? '');
     const cat = categoryMap.get(categoryId);
@@ -326,6 +328,8 @@ export async function fetchPointCatalogAndStock(
       units,
       trackSerial,
     );
+
+    if (availableQty <= 0 && filterGroup === 'used') continue;
 
     const productPrice = Number(raw.price ?? 0);
     const effectivePrice =
@@ -410,6 +414,13 @@ export async function fetchPointCatalogAndStock(
       imeisText: '',
     });
   }
+
+  catalog.sort((a, b) => {
+    const aInStock = a.kind === 'service' ? 1 : a.availableQty > 0 ? 2 : 0;
+    const bInStock = b.kind === 'service' ? 1 : b.availableQty > 0 ? 2 : 0;
+    if (aInStock !== bInStock) return bInStock - aInStock;
+    return a.name.localeCompare(b.name, 'ru');
+  });
 
   return catalog;
 }
@@ -540,29 +551,169 @@ export async function createPosSale(
     }));
 
   const cleanTiImei = input.tradeIn.enabled ? cleanImeiDigits(input.tradeIn.imei) : '';
-  const payload = {
-    p_wh: input.point.cashWh,
-    p_customer: customerId,
-    p_items: pItems,
-    p_payments: pPayments,
-    p_discount: 0,
-    p_tradein_device:
-      input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
-    p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
-    p_tradein_imei: cleanTiImei || null,
-  };
+  const poCtx = input.preorderCheckout ?? null;
+  let saleId = '';
 
-  const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
-    p_request: input.requestId,
-    p_point: input.point.id,
-    p_shift: input.shiftId,
-    p: payload,
-    p_bonus: 0,
-  });
+  if (poCtx) {
+    // Проверяем актуальный статус предзаказа в БД (на случай авто-резерва при приёмке)
+    const { data: livePo } = await supabase
+      .from('preorders')
+      .select('id,num,status,price,unit_id,product_id,note')
+      .eq('id', poCtx.preorderId)
+      .maybeSingle();
 
-  if (error) throw mapBackendError(error, 'create_pos_sale_once');
+    const liveStatus = String((livePo as { status?: string } | null)?.status ?? poCtx.dbStatus);
+    const livePoPrice = Number((livePo as { price?: number } | null)?.price ?? poCtx.agreedPrice);
+    const poItemIdx = input.items.findIndex(
+      (it) => !it.isCustom && it.productId === poCtx.productId,
+    );
 
-  const saleId = String(saleUuid ?? '');
+    if (liveStatus === 'arrived' && poItemIdx >= 0 && !input.tradeIn.enabled) {
+      if (input.items.length === 1 && toKopeks(input.items[0]?.discount ?? 0) === 0) {
+        const { data: poSaleUuid, error: poSellErr } = await supabase.rpc('preorder_sell', {
+          p_id: poCtx.preorderId,
+          p_payments: pPayments,
+          p_wh: input.point.cashWh,
+        });
+        if (poSellErr) throw mapBackendError(poSellErr, 'preorder_sell');
+        saleId = String(poSaleUuid ?? '');
+      } else {
+        // В чеке есть допродажи вместе с приехавшим предзаказом:
+        // 1) выдаём предзаказ через preorder_sell на остаток по предзаказу
+        // 2) пробиваем остальные позиции через create_pos_sale_once
+        let poNeedKopeks = Math.max(0, toKopeks(livePoPrice) - toKopeks(poCtx.depositPaid));
+        const poPayments: Array<{ method: 'cash' | 'card' | 'sbp' | 'transfer'; amount: number }> = [];
+        const extraPayments: Array<{ method: 'cash' | 'card' | 'sbp' | 'transfer'; amount: number }> = [];
+
+        for (const p of pPayments) {
+          const pKopeks = toKopeks(p.amount);
+          if (poNeedKopeks > 0) {
+            const take = Math.min(poNeedKopeks, pKopeks);
+            if (take > 0) poPayments.push({ method: p.method, amount: take / 100 });
+            poNeedKopeks -= take;
+            const left = pKopeks - take;
+            if (left > 0) extraPayments.push({ method: p.method, amount: left / 100 });
+          } else if (pKopeks > 0) {
+            extraPayments.push(p);
+          }
+        }
+
+        const { data: poSaleUuid, error: poSellErr } = await supabase.rpc('preorder_sell', {
+          p_id: poCtx.preorderId,
+          p_payments: poPayments,
+          p_wh: input.point.cashWh,
+        });
+        if (poSellErr) throw mapBackendError(poSellErr, 'preorder_sell');
+        saleId = String(poSaleUuid ?? '');
+
+        const extraPItems = pItems.filter((_, idx) => idx !== poItemIdx);
+        if (extraPItems.length > 0) {
+          const extraPayload = {
+            p_wh: input.point.cashWh,
+            p_customer: customerId || poCtx.customerId,
+            p_items: extraPItems,
+            p_payments: extraPayments,
+            p_discount: 0,
+            p_tradein_device: null,
+            p_tradein_amount: 0,
+            p_tradein_imei: null,
+          };
+          const { data: extraUuid, error: extraErr } = await supabase.rpc('create_pos_sale_once', {
+            p_request: input.requestId,
+            p_point: input.point.id,
+            p_shift: input.shiftId,
+            p: extraPayload,
+            p_bonus: 0,
+          });
+          if (extraErr) throw mapBackendError(extraErr, 'create_pos_sale_once');
+          saleId = String(extraUuid ?? saleId);
+        }
+      }
+    } else {
+      // Если в корзине есть допродажи или товар выдаётся до складского прихода (dbStatus = waiting),
+      // учитываем ранее внесённую предоплату как зачёт суммы без повторного прихода в cash_ops.
+      const depositKopeks = Math.max(0, toKopeks(poCtx.depositPaid));
+      let remainingDepositToFold = depositKopeks;
+      const adjustedItems = pItems.map((pi) => {
+        if (remainingDepositToFold <= 0) return pi;
+        const lineNetKopeks =
+          toKopeks(Number(pi.price ?? 0)) * Number(pi.qty ?? 1) -
+          toKopeks(Number(pi.discount ?? 0));
+        if (lineNetKopeks <= 0) return pi;
+        const fold = Math.min(remainingDepositToFold, lineNetKopeks);
+        remainingDepositToFold -= fold;
+        return {
+          ...pi,
+          discount: (toKopeks(Number(pi.discount ?? 0)) + fold) / 100,
+        };
+      });
+
+      const payload = {
+        p_wh: input.point.cashWh,
+        p_customer: customerId || poCtx.customerId,
+        p_items: adjustedItems,
+        p_payments: pPayments,
+        p_discount: remainingDepositToFold > 0 ? remainingDepositToFold / 100 : 0,
+        p_tradein_device:
+          input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+        p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
+        p_tradein_imei: cleanTiImei || null,
+      };
+
+      const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
+        p_request: input.requestId,
+        p_point: input.point.id,
+        p_shift: input.shiftId,
+        p: payload,
+        p_bonus: 0,
+      });
+      if (error) throw mapBackendError(error, 'create_pos_sale_once');
+      saleId = String(saleUuid ?? '');
+
+      // Закрываем предзаказ отметкой о выдаче чеком
+      const rawNoteNow = String((livePo as { note?: string } | null)?.note ?? poCtx.rawNote ?? '');
+      const parsedNote = parsePreorderNote(rawNoteNow);
+      const { data: saleNumRow } = await supabase
+        .from('sales')
+        .select('num')
+        .eq('id', saleId)
+        .maybeSingle();
+      const resolvedNum = String((saleNumRow as { num?: string } | null)?.num ?? saleId.slice(0, 8));
+      const updatedNote = encodePreorderNote(parsedNote.cleanComment, {
+        ...parsedNote.meta,
+        manualReady: undefined,
+        fulfilledSaleId: saleId,
+        fulfilledSaleNum: resolvedNum,
+      });
+      await supabase.rpc('preorder_update', {
+        p_id: poCtx.preorderId,
+        p: { note: updatedNote },
+      });
+    }
+  } else {
+    const payload = {
+      p_wh: input.point.cashWh,
+      p_customer: customerId,
+      p_items: pItems,
+      p_payments: pPayments,
+      p_discount: 0,
+      p_tradein_device:
+        input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+      p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
+      p_tradein_imei: cleanTiImei || null,
+    };
+
+    const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
+      p_request: input.requestId,
+      p_point: input.point.id,
+      p_shift: input.shiftId,
+      p: payload,
+      p_bonus: 0,
+    });
+
+    if (error) throw mapBackendError(error, 'create_pos_sale_once');
+    saleId = String(saleUuid ?? '');
+  }
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(saleId)) {
     throw new Error('Сервер не вернул подтверждение проведения чека. Проверьте историю продаж');
   }
@@ -607,6 +758,14 @@ export async function createPosSale(
     total: input.total,
     cashReceived: input.cashReceived,
     changeAmount: input.changeAmount,
+    prepaidDeposit:
+      poCtx && toKopeks(poCtx.depositPaid) > 0
+        ? {
+            preorderId: poCtx.preorderId,
+            preorderNum: poCtx.preorderNum,
+            amount: poCtx.depositPaid,
+          }
+        : null,
   };
 }
 
@@ -677,6 +836,7 @@ export function useCreateSale(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['receipts'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['preorders'] });
     },
   });
 }

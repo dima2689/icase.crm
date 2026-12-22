@@ -1,11 +1,15 @@
 export const MESSENGER_TEMPLATES_STORAGE_KEY = 'icase_messenger_templates_v1';
 
-export type MessengerTemplateId = 'repair_ready' | 'repair_diag_approval' | 'general_client';
+export type MessengerTemplateId =
+  | 'repair_ready'
+  | 'repair_diag_approval'
+  | 'preorder_arrived'
+  | 'general_client';
 
 export interface MessengerTemplateRecord {
   id: MessengerTemplateId;
   title: string;
-  context: 'repair' | 'client' | 'all';
+  context: 'repair' | 'client' | 'preorder' | 'all';
   body: string;
 }
 
@@ -14,6 +18,7 @@ export interface MessengerTemplateVariables {
   model?: string | null;
   orderNumber?: string | number | null;
   sum?: number | string | null;
+  remainingSum?: number | string | null;
   storeName?: string | null;
 }
 
@@ -29,6 +34,12 @@ export const DEFAULT_MESSENGER_TEMPLATES: readonly MessengerTemplateRecord[] = [
     title: 'Согласование диагностики',
     context: 'repair',
     body: 'Здравствуйте, {clientName}! По вашему {model} (заказ №{orderNumber}) завершена диагностика. Стоимость ремонта: {sum} ₽. Подскажите, запускаем в работу?',
+  },
+  {
+    id: 'preorder_arrived',
+    title: 'Предзаказ приехал',
+    context: 'preorder',
+    body: 'Здравствуйте, {clientName}! Ваш {model} по предзаказу №{orderNumber} приехал и ждёт вас в {storeName}. Остаток к доплате: {remainingSum} ₽',
   },
   {
     id: 'general_client',
@@ -101,6 +112,7 @@ export function renderMessengerTemplate(
   const safeModel = (vars.model ?? '').trim() || 'устройство';
   const safeOrder = String(vars.orderNumber ?? '').trim() || '—';
   const safeSum = formatSumPlaceholder(vars.sum);
+  const safeRemainingSum = formatSumPlaceholder(vars.remainingSum ?? vars.sum);
   const safeStore = (vars.storeName ?? '').trim() || 'iCase';
 
   let out = templateBody;
@@ -114,6 +126,7 @@ export function renderMessengerTemplate(
   return out
     .replace(/\{model\}/g, safeModel)
     .replace(/\{orderNumber\}/g, safeOrder)
+    .replace(/\{remainingSum\}/g, safeRemainingSum)
     .replace(/\{sum\}/g, safeSum)
     .replace(/\{storeName\}/g, safeStore);
 }

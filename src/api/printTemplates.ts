@@ -38,7 +38,7 @@ function readFromStorage(): PrintTemplateRecord[] {
       seededIds = rawSeeded
         ? new Set(JSON.parse(rawSeeded) as string[])
         : new Set(
-            defaultIds.filter((id) => id !== 'preset-tradein-contract-a4' || storedIds.has(id)),
+            defaultIds.filter((id) => (id !== 'preset-tradein-contract-a4' && id !== 'preset-preorder-receipt-a4') || storedIds.has(id)),
           );
     } catch {
       seededIds = new Set();

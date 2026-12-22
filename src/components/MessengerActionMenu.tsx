@@ -33,7 +33,7 @@ import {
 
 export interface MessengerActionMenuProps {
   phone: string | null | undefined;
-  context?: 'repair' | 'client';
+  context?: 'repair' | 'client' | 'preorder';
   defaultTemplateId?: MessengerTemplateId;
   variables: MessengerTemplateVariables;
 }
@@ -52,7 +52,12 @@ export function MessengerActionMenu({
   );
 
   const resolvedDefaultTemplate: MessengerTemplateId =
-    defaultTemplateId ?? (context === 'repair' ? 'repair_ready' : 'general_client');
+    defaultTemplateId ??
+    (context === 'repair'
+      ? 'repair_ready'
+      : context === 'preorder'
+        ? 'preorder_arrived'
+        : 'general_client');
 
   const [selectedTemplateId, setSelectedTemplateId] =
     useState<MessengerTemplateId>(resolvedDefaultTemplate);
@@ -64,11 +69,14 @@ export function MessengerActionMenu({
   const isPhoneValid = Boolean(normalizedPhone);
 
   const visibleTemplates = useMemo(() => {
-    if (context === 'repair') return templates;
-    // В карточке клиента всегда доступен общий шаблон, а если передан заказ ремонта — и ремонтные шаблоны
-    if (variables.orderNumber || variables.model) return templates;
+    if (context === 'preorder') {
+      return templates.filter((t) => t.id === 'preorder_arrived' || t.id === 'general_client');
+    }
+    if (context === 'repair') {
+      return templates.filter((t) => t.id !== 'preorder_arrived');
+    }
     return templates;
-  }, [context, templates, variables.orderNumber, variables.model]);
+  }, [context, templates]);
 
   const applySelectedTemplate = (
     tplId: MessengerTemplateId,
@@ -293,7 +301,9 @@ export function MessengerActionMenu({
                     ? 'Ремонт готов'
                     : tpl.id === 'repair_diag_approval'
                       ? 'Согласование'
-                      : 'Общее',
+                      : tpl.id === 'preorder_arrived'
+                        ? 'Предзаказ приехал'
+                        : 'Общее',
               }))}
             />
           </Box>
@@ -303,8 +313,8 @@ export function MessengerActionMenu({
               <Stack gap={6}>
                 <Text size="11px" c="dimmed">
                   Переменные: <code>{'{clientName}'}</code>, <code>{'{model}'}</code>,{' '}
-                  <code>{'{orderNumber}'}</code>, <code>{'{sum}'}</code>,{' '}
-                  <code>{'{storeName}'}</code>
+                  <code>{'{orderNumber}'}</code>, <code>{'{remainingSum}'}</code>,{' '}
+                  <code>{'{sum}'}</code>, <code>{'{storeName}'}</code>
                 </Text>
                 <Textarea
                   size="xs"

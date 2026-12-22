@@ -9,7 +9,7 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   storekeeper: 'Кладовщик',
 };
 
-export type AppSectionKey = 'pos' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'analytics' | 'printing' | 'settings';
+export type AppSectionKey = 'pos' | 'preorders' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'analytics' | 'printing' | 'settings';
 
 export interface StaffProfile {
   id: string;
@@ -372,6 +372,7 @@ export interface CreateSaleInput {
   lineDiscountTotal: number;
   cashReceived: number | null;
   changeAmount: number;
+  preorderCheckout?: PendingPreorderCheckoutContext | null;
 }
 
 export interface CreatedSaleReceipt {
@@ -391,6 +392,11 @@ export interface CreatedSaleReceipt {
   total: number;
   cashReceived: number | null;
   changeAmount: number;
+  prepaidDeposit?: {
+    preorderId: string;
+    preorderNum: string;
+    amount: number;
+  } | null;
 }
 
 export interface UploadedDevicePhoto {
@@ -816,4 +822,139 @@ export interface SubmitInventoryAuditResult {
   docNum: string;
   posted: boolean;
   countRevision: number;
+}
+
+export type PreorderDbStatusKey = 'waiting' | 'arrived' | 'done' | 'cancelled';
+export type PreorderEffectiveStatusKey = 'waiting' | 'arrived' | 'done' | 'cancelled';
+export type PreorderDepositMethod = 'cash' | 'card' | 'sbp';
+
+export const PREORDER_STATUS_META: Record<
+  PreorderEffectiveStatusKey,
+  { label: string; shortLabel: string; color: string }
+> = {
+  waiting: { label: 'В пути / Ожидает', shortLabel: 'Ожидает', color: 'orange' },
+  arrived: { label: 'Готов к выдаче', shortLabel: 'Готов к выдаче', color: 'teal' },
+  done: { label: 'Выдан', shortLabel: 'Выдан', color: 'blue' },
+  cancelled: { label: 'Отменён', shortLabel: 'Отменён', color: 'gray' },
+};
+
+export const PREORDER_PAYMENT_METHOD_LABELS: Record<PreorderDepositMethod, string> = {
+  cash: 'Наличные',
+  card: 'Карта',
+  sbp: 'СБП',
+};
+
+export interface PreorderNoteMetadata {
+  memory?: string;
+  color?: string;
+  customModelLabel?: string;
+  manualReady?: boolean;
+  depositMethod?: PreorderDepositMethod;
+  fulfilledSaleId?: string;
+  fulfilledSaleNum?: string;
+}
+
+export interface PreorderAvailableUnitOption {
+  unitId: string;
+  imei: string;
+  serialNo: string;
+  status: 'reserved' | 'in_stock';
+  warehouseId: string;
+  price: number | null;
+}
+
+export interface PreorderRecord {
+  id: string;
+  num: string;
+  pointId: string | null;
+  pointName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerPhoneDisplay: string;
+  productId: string;
+  productName: string;
+  displayModelName: string;
+  memory: string;
+  color: string;
+  specsSummary: string;
+  trackSerial: boolean;
+  unitId: string | null;
+  reservedImei: string;
+  reservedSerialNo: string;
+  availableUnits: PreorderAvailableUnitOption[];
+  availableStockQty: number;
+  price: number;
+  depositPaid: number;
+  depositMethod: PreorderDepositMethod | null;
+  remainingAmount: number;
+  dbStatus: PreorderDbStatusKey;
+  status: PreorderEffectiveStatusKey;
+  manualReady: boolean;
+  dueDate: string | null;
+  comment: string;
+  rawNote: string;
+  saleId: string | null;
+  fulfilledSaleNum: string;
+  cancelReason: string;
+  createdAt: string;
+  arrivedAt: string | null;
+  closedAt: string | null;
+}
+
+export interface PreorderCatalogModelOption {
+  id: string;
+  name: string;
+  brand: string;
+  model: string;
+  memory: string;
+  color: string;
+  condition: string;
+  trackSerial: boolean;
+  price: number;
+  availableQty: number;
+}
+
+export interface CreatePreorderInput {
+  pointId: string | null;
+  productId: string | null;
+  modelName: string;
+  memory: string;
+  color: string;
+  price: number;
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string;
+  deposit: number;
+  depositMethod: PreorderDepositMethod;
+  dueDate: string | null;
+  comment: string;
+}
+
+export interface CancelPreorderInput {
+  preorderId: string;
+  refundAmount: number;
+  refundMethod: PreorderDepositMethod;
+  reason: string;
+}
+
+export interface PendingPreorderCheckoutContext {
+  preorderId: string;
+  preorderNum: string;
+  dbStatus: PreorderDbStatusKey;
+  rawNote: string;
+  cleanComment: string;
+  noteMeta: PreorderNoteMetadata;
+  productId: string;
+  productName: string;
+  unitId: string | null;
+  imei: string;
+  serialNo: string;
+  trackSerial: boolean;
+  availableStockQty: number;
+  agreedPrice: number;
+  depositPaid: number;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
 }

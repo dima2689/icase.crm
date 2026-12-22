@@ -1,0 +1,694 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { extractPhone10, formatPhoneDisplay, fromKopeks, toKopeks } from '../utils/format';
+import {
+  mapBackendError,
+  resolveAllowedColumns,
+  SAFE_PRODUCT_COLUMNS,
+  SAFE_UNIT_COLUMNS,
+  supabase,
+} from './client';
+import type {
+  CancelPreorderInput,
+  CreatePreorderInput,
+  CustomerRecord,
+  PreorderAvailableUnitOption,
+  PreorderCatalogModelOption,
+  PreorderDbStatusKey,
+  PreorderDepositMethod,
+  PreorderEffectiveStatusKey,
+  PreorderNoteMetadata,
+  PreorderRecord,
+} from './types';
+
+const META_MARKER_PREFIX = '<!--icase-po:';
+const META_MARKER_SUFFIX = '-->';
+
+export function parsePreorderNote(rawNote: string | null | undefined): {
+  cleanComment: string;
+  meta: PreorderNoteMetadata;
+} {
+  const source = String(rawNote ?? '');
+  const idx = source.lastIndexOf(META_MARKER_PREFIX);
+  if (idx < 0) {
+    return { cleanComment: source.trim(), meta: {} };
+  }
+  const endIdx = source.indexOf(META_MARKER_SUFFIX, idx + META_MARKER_PREFIX.length);
+  if (endIdx < 0) {
+    return { cleanComment: source.trim(), meta: {} };
+  }
+
+  const jsonPart = source.slice(idx + META_MARKER_PREFIX.length, endIdx).trim();
+  const cleanComment = `${source.slice(0, idx)}${source.slice(endIdx + META_MARKER_SUFFIX.length)}`.trim();
+
+  try {
+    const parsed = JSON.parse(jsonPart) as Record<string, unknown>;
+    const meta: PreorderNoteMetadata = {};
+    if (typeof parsed.m === 'string' && parsed.m.trim()) meta.memory = parsed.m.trim();
+    if (typeof parsed.c === 'string' && parsed.c.trim()) meta.color = parsed.c.trim();
+    if (typeof parsed.l === 'string' && parsed.l.trim()) meta.customModelLabel = parsed.l.trim();
+    if (typeof parsed.r === 'boolean') meta.manualReady = parsed.r;
+    if (parsed.pm === 'cash' || parsed.pm === 'card' || parsed.pm === 'sbp') {
+      meta.depositMethod = parsed.pm;
+    }
+    if (typeof parsed.fsi === 'string' && parsed.fsi.trim()) meta.fulfilledSaleId = parsed.fsi.trim();
+    if (typeof parsed.fsn === 'string' && parsed.fsn.trim()) meta.fulfilledSaleNum = parsed.fsn.trim();
+    return { cleanComment, meta };
+  } catch {
+    return { cleanComment: source.trim(), meta: {} };
+  }
+}
+
+export function encodePreorderNote(
+  cleanComment: string | null | undefined,
+  meta: PreorderNoteMetadata,
+): string {
+  const trimmedComment = String(cleanComment ?? '').trim();
+  const compact: Record<string, unknown> = {};
+  if (meta.memory?.trim()) compact.m = meta.memory.trim();
+  if (meta.color?.trim()) compact.c = meta.color.trim();
+  if (meta.customModelLabel?.trim()) compact.l = meta.customModelLabel.trim();
+  if (meta.manualReady === true) compact.r = true;
+  if (meta.depositMethod) compact.pm = meta.depositMethod;
+  if (meta.fulfilledSaleId?.trim()) compact.fsi = meta.fulfilledSaleId.trim();
+  if (meta.fulfilledSaleNum?.trim()) compact.fsn = meta.fulfilledSaleNum.trim();
+
+  if (Object.keys(compact).length === 0) {
+    return trimmedComment;
+  }
+  const trailer = `${META_MARKER_PREFIX}${JSON.stringify(compact)}${META_MARKER_SUFFIX}`;
+  return trimmedComment ? `${trimmedComment}\n${trailer}` : trailer;
+}
+
+export function normalizeMemoryLabel(raw: string | null | undefined): string {
+  const clean = String(raw ?? '').trim().toUpperCase();
+  if (!clean) return '';
+  if (clean === '1TB' || clean === '1 TB' || clean === '1024' || clean === '1024GB') return '1TB';
+  const digits = clean.replace(/[^0-9]/g, '');
+  if (digits === '64' || digits === '128' || digits === '256' || digits === '512') {
+    return `${digits}GB`;
+  }
+  return String(raw ?? '').trim();
+}
+
+export function extractMemoryChipFromText(text: string): string {
+  const upper = text.toUpperCase();
+  if (/\b1\s*TB\b|\b1\s*ТБ\b/i.test(upper)) return '1TB';
+  const match = /\b(128|256|512)\s*(?:GB|ГБ)?\b/i.exec(upper);
+  return match ? match[1] : '';
+}
+
+export function composePreorderModelTitle(
+  baseName: string,
+  memoryRaw?: string | null,
+  colorRaw?: string | null,
+): string {
+  const cleanBase = baseName.trim().replace(/\s+/g, ' ');
+  if (!cleanBase) return 'Устройство';
+  const memLabel = normalizeMemoryLabel(memoryRaw);
+  const colorLabel = String(colorRaw ?? '').trim();
+
+  const lowerBase = cleanBase.toLowerCase();
+  const parts: string[] = [cleanBase];
+
+  if (memLabel) {
+    const rawDigits = memLabel.replace(/GB$/i, '').toLowerCase();
+    const alreadyHasMem =
+      lowerBase.includes(memLabel.toLowerCase()) ||
+      (rawDigits.length >= 3 && new RegExp(`\\b${rawDigits}\\b`, 'i').test(lowerBase)) ||
+      (memLabel === '1TB' && /\b1\s*(?:tb|тб)\b/i.test(lowerBase));
+    if (!alreadyHasMem) {
+      parts.push(memLabel);
+    }
+  }
+
+  if (colorLabel && !lowerBase.includes(colorLabel.toLowerCase())) {
+    parts.push(colorLabel);
+  }
+
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeDbStatus(raw: unknown): PreorderDbStatusKey {
+  const s = String(raw ?? 'waiting').trim().toLowerCase();
+  if (s === 'arrived' || s === 'done' || s === 'cancelled') return s;
+  return 'waiting';
+}
+
+export async function fetchPreorderCatalogModels(
+  cashWhId?: string | null,
+): Promise<PreorderCatalogModelOption[]> {
+  const cols = await resolveAllowedColumns();
+  const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
+
+  const [prodRes, stockRes] = await Promise.all([
+    supabase
+      .from('products')
+      .select(productSelect)
+      .eq('is_archived', false)
+      .order('name', { ascending: true })
+      .limit(5000),
+    cashWhId
+      ? supabase
+          .from('stock')
+          .select('product_id,qty')
+          .eq('warehouse_id', cashWhId)
+          .gt('qty', 0)
+          .limit(5000)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
+
+  const stockByProduct = new Map<string, number>();
+  for (const row of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+    stockByProduct.set(String(row.product_id ?? ''), Number(row.qty ?? 0));
+  }
+
+  const out: PreorderCatalogModelOption[] = [];
+  for (const raw of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    const id = String(raw.id ?? '');
+    const name = String(raw.name ?? '').trim();
+    if (!id || !name) continue;
+    const desc = String(raw.description ?? '');
+    if (desc.startsWith('Trade-in по ')) continue;
+
+    out.push({
+      id,
+      name,
+      brand: String(raw.brand ?? ''),
+      model: String(raw.model ?? ''),
+      memory: String(raw.memory ?? ''),
+      color: String(raw.color ?? ''),
+      condition: String(raw.condition ?? 'Новый'),
+      trackSerial: Boolean(raw.track_serial),
+      price: Math.max(0, Number(raw.price ?? 0)),
+      availableQty: Math.max(0, stockByProduct.get(id) ?? 0),
+    });
+  }
+
+  return out;
+}
+
+export async function searchCustomersForPreorder(query: string): Promise<CustomerRecord[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const digits = trimmed.replace(/\D+/g, '');
+  let builder = supabase
+    .from('customers')
+    .select('id,name,phone,discount')
+    .is('merged_into', null)
+    .order('updated_at', { ascending: false })
+    .limit(12);
+
+  if (digits.length >= 3) {
+    const tail = digits.length > 10 ? digits.slice(-10) : digits;
+    builder = builder.ilike('phone', `%${tail}%`);
+  } else {
+    const safeName = trimmed.replace(/[%_,]/g, '');
+    builder = builder.ilike('name', `%${safeName}%`);
+  }
+
+  const { data, error } = await builder;
+  if (error || !Array.isArray(data)) return [];
+
+  return (data as Array<Record<string, unknown>>).map((row) => {
+    const rawPhone = String(row.phone ?? '');
+    return {
+      id: String(row.id),
+      name: String(row.name ?? 'Без имени'),
+      phone: rawPhone ? formatPhoneDisplay(rawPhone) : '',
+      discount: Number(row.discount ?? 0),
+    };
+  });
+}
+
+async function resolveOrCreatePreorderCustomer(input: {
+  customerId: string | null;
+  customerPhone: string;
+  customerName: string;
+}): Promise<string> {
+  const phone10 = extractPhone10(input.customerPhone);
+  const cleanName = input.customerName.trim();
+
+  if (input.customerId && input.customerId.trim()) {
+    if (cleanName) {
+      await supabase
+        .from('customers')
+        .update({ name: cleanName })
+        .eq('id', input.customerId.trim())
+        .eq('name', 'Без имени');
+    }
+    return input.customerId.trim();
+  }
+
+  if (phone10.length === 10) {
+    const { data: existing } = await supabase
+      .from('customers')
+      .select('id,name')
+      .is('merged_into', null)
+      .eq('phone', phone10)
+      .limit(1)
+      .maybeSingle();
+
+    if (existing) {
+      const row = existing as { id: string; name?: string | null };
+      if (cleanName && (!row.name || row.name === 'Без имени')) {
+        await supabase.from('customers').update({ name: cleanName }).eq('id', row.id);
+      }
+      return String(row.id);
+    }
+  }
+
+  const { data: created, error } = await supabase
+    .from('customers')
+    .insert({
+      name: cleanName || 'Покупатель',
+      phone: phone10.length === 10 ? phone10 : null,
+      source: 'Предзаказ',
+    })
+    .select('id')
+    .single();
+
+  if (error) throw mapBackendError(error, 'customers');
+  return String((created as { id: string }).id);
+}
+
+export async function fetchPreorders(
+  pointId?: string | null,
+  cashWhId?: string | null,
+): Promise<PreorderRecord[]> {
+  let query = supabase
+    .from('preorders')
+    .select(
+      'id,num,point_id,customer_id,product_id,unit_id,price,status,due_date,note,sale_id,cancel_reason,created_at,arrived_at,closed_at',
+    )
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (pointId) {
+    query = query.eq('point_id', pointId);
+  }
+
+  const { data, error } = await query;
+  if (error) throw mapBackendError(error, 'preorders');
+
+  const rawOrders = (data ?? []) as Array<Record<string, unknown>>;
+  if (rawOrders.length === 0) return [];
+
+  const customerIds = Array.from(
+    new Set(rawOrders.map((r) => String(r.customer_id ?? '')).filter(Boolean)),
+  );
+  const productIds = Array.from(
+    new Set(rawOrders.map((r) => String(r.product_id ?? '')).filter(Boolean)),
+  );
+  const pointIds = Array.from(
+    new Set(rawOrders.map((r) => String(r.point_id ?? '')).filter(Boolean)),
+  );
+  const preorderNums = Array.from(
+    new Set(rawOrders.map((r) => String(r.num ?? '')).filter(Boolean)),
+  );
+
+  const cols = await resolveAllowedColumns();
+  const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
+  const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
+
+  const [custRes, prodRes, ptsRes, unitsRes, stockRes, cashRes] = await Promise.all([
+    customerIds.length > 0
+      ? supabase.from('customers').select('id,name,phone').in('id', customerIds)
+      : Promise.resolve({ data: [], error: null }),
+    productIds.length > 0
+      ? supabase.from('products').select(productSelect).in('id', productIds)
+      : Promise.resolve({ data: [], error: null }),
+    pointIds.length > 0
+      ? supabase.from('points').select('id,name').in('id', pointIds)
+      : Promise.resolve({ data: [], error: null }),
+    productIds.length > 0
+      ? supabase
+          .from('units')
+          .select(unitSelect)
+          .in('product_id', productIds)
+          .in('status', ['reserved', 'in_stock'])
+      : Promise.resolve({ data: [], error: null }),
+    productIds.length > 0
+      ? supabase.from('stock').select('product_id,warehouse_id,qty').in('product_id', productIds).gt('qty', 0)
+      : Promise.resolve({ data: [], error: null }),
+    preorderNums.length > 0
+      ? supabase
+          .from('cash_ops')
+          .select('ref,type,method,amount,created_at')
+          .in('ref', preorderNums)
+          .in('type', ['prepay', 'refund'])
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const customerMap = new Map<string, { name: string; phone: string }>();
+  for (const c of (custRes.data ?? []) as Array<Record<string, unknown>>) {
+    customerMap.set(String(c.id), {
+      name: String(c.name ?? 'Покупатель'),
+      phone: String(c.phone ?? ''),
+    });
+  }
+
+  const productMap = new Map<
+    string,
+    {
+      name: string;
+      memory: string;
+      color: string;
+      trackSerial: boolean;
+    }
+  >();
+  for (const p of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    productMap.set(String(p.id), {
+      name: String(p.name ?? 'Устройство'),
+      memory: String(p.memory ?? ''),
+      color: String(p.color ?? ''),
+      trackSerial: Boolean(p.track_serial),
+    });
+  }
+
+  const pointMap = new Map<string, string>();
+  for (const pt of (ptsRes.data ?? []) as Array<Record<string, unknown>>) {
+    pointMap.set(String(pt.id), String(pt.name ?? 'Точка'));
+  }
+
+  const unitsById = new Map<string, PreorderAvailableUnitOption & { productId: string }>();
+  const unitsByProduct = new Map<string, PreorderAvailableUnitOption[]>();
+  for (const u of (unitsRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+    const uid = String(u.id ?? '');
+    const pid = String(u.product_id ?? '');
+    const whId = String(u.warehouse_id ?? '');
+    const st = String(u.status ?? 'in_stock') === 'reserved' ? 'reserved' : 'in_stock';
+    if (!uid || !pid) continue;
+
+    const unitOpt: PreorderAvailableUnitOption = {
+      unitId: uid,
+      imei: String(u.imei ?? ''),
+      serialNo: String(u.serial_no ?? ''),
+      status: st,
+      warehouseId: whId,
+      price: u.price != null && u.price !== '' ? Number(u.price) : null,
+    };
+    unitsById.set(uid, { ...unitOpt, productId: pid });
+
+    if (!cashWhId || !whId || whId === cashWhId || st === 'reserved') {
+      const list = unitsByProduct.get(pid) ?? [];
+      list.push(unitOpt);
+      unitsByProduct.set(pid, list);
+    }
+  }
+
+  const stockQtyByProduct = new Map<string, number>();
+  for (const s of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+    const pid = String(s.product_id ?? '');
+    const whId = String(s.warehouse_id ?? '');
+    if (cashWhId && whId !== cashWhId) continue;
+    stockQtyByProduct.set(pid, (stockQtyByProduct.get(pid) ?? 0) + Number(s.qty ?? 0));
+  }
+
+  const depositSumKopeksByRef = new Map<string, number>();
+  const depositMethodByRef = new Map<string, PreorderDepositMethod>();
+  for (const op of (cashRes.data ?? []) as Array<Record<string, unknown>>) {
+    const ref = String(op.ref ?? '');
+    if (!ref) continue;
+    const amtKopeks = toKopeks(Number(op.amount ?? 0));
+    depositSumKopeksByRef.set(ref, (depositSumKopeksByRef.get(ref) ?? 0) + amtKopeks);
+    const m = String(op.method ?? '');
+    if (op.type === 'prepay' && (m === 'cash' || m === 'card' || m === 'sbp')) {
+      depositMethodByRef.set(ref, m);
+    }
+  }
+
+  return rawOrders.map((row): PreorderRecord => {
+    const id = String(row.id);
+    const num = String(row.num ?? '');
+    const pid = String(row.product_id ?? '');
+    const cid = String(row.customer_id ?? '');
+    const ptId = row.point_id ? String(row.point_id) : null;
+    const unitId = row.unit_id ? String(row.unit_id) : null;
+    const rawNote = String(row.note ?? '');
+    const { cleanComment, meta } = parsePreorderNote(rawNote);
+
+    const cust = customerMap.get(cid);
+    const prod = productMap.get(pid);
+    const reservedUnit = unitId ? unitsById.get(unitId) : undefined;
+
+    const memory = meta.memory || prod?.memory || '';
+    const color = meta.color || prod?.color || '';
+    const baseProdName = meta.customModelLabel || prod?.name || 'Устройство';
+    const displayModelName = composePreorderModelTitle(baseProdName, memory, color);
+
+    const specsParts = [normalizeMemoryLabel(memory), color.trim()].filter(Boolean);
+    const price = Math.max(0, Number(row.price ?? 0));
+    const paidKopeks = Math.max(0, depositSumKopeksByRef.get(num) ?? 0);
+    const depositPaid = fromKopeks(paidKopeks);
+    const remainingAmount = fromKopeks(Math.max(0, toKopeks(price) - paidKopeks));
+    const depositMethod = depositMethodByRef.get(num) ?? meta.depositMethod ?? null;
+
+    const dbStatus = normalizeDbStatus(row.status);
+    let effectiveStatus: PreorderEffectiveStatusKey = dbStatus;
+    if (dbStatus === 'waiting' && meta.fulfilledSaleNum) {
+      effectiveStatus = 'done';
+    } else if (dbStatus === 'waiting' && meta.manualReady) {
+      effectiveStatus = 'arrived';
+    }
+
+    const candidateUnits = (unitsByProduct.get(pid) ?? []).filter(
+      (u) => u.status === 'in_stock' || u.unitId === unitId,
+    );
+    if (reservedUnit && !candidateUnits.some((u) => u.unitId === reservedUnit.unitId)) {
+      candidateUnits.unshift(reservedUnit);
+    }
+
+    const rawPhone = cust?.phone ?? '';
+
+    return {
+      id,
+      num,
+      pointId: ptId,
+      pointName: (ptId && pointMap.get(ptId)) || 'Магазин iCase',
+      customerId: cid,
+      customerName: cust?.name || 'Покупатель',
+      customerPhone: rawPhone,
+      customerPhoneDisplay: rawPhone ? formatPhoneDisplay(rawPhone) : '—',
+      productId: pid,
+      productName: prod?.name || displayModelName,
+      displayModelName,
+      memory: normalizeMemoryLabel(memory),
+      color,
+      specsSummary: specsParts.join(' · '),
+      trackSerial: prod?.trackSerial ?? true,
+      unitId,
+      reservedImei: reservedUnit?.imei ?? '',
+      reservedSerialNo: reservedUnit?.serialNo ?? '',
+      availableUnits: candidateUnits,
+      availableStockQty: Math.max(
+        candidateUnits.length,
+        stockQtyByProduct.get(pid) ?? 0,
+      ),
+      price,
+      depositPaid,
+      depositMethod,
+      remainingAmount,
+      dbStatus,
+      status: effectiveStatus,
+      manualReady: Boolean(meta.manualReady),
+      dueDate: row.due_date ? String(row.due_date) : null,
+      comment: cleanComment,
+      rawNote,
+      saleId: row.sale_id ? String(row.sale_id) : meta.fulfilledSaleId ?? null,
+      fulfilledSaleNum: meta.fulfilledSaleNum ?? '',
+      cancelReason: String(row.cancel_reason ?? ''),
+      createdAt: String(row.created_at ?? new Date().toISOString()),
+      arrivedAt: row.arrived_at ? String(row.arrived_at) : null,
+      closedAt: row.closed_at ? String(row.closed_at) : null,
+    };
+  });
+}
+
+export async function createPreorder(
+  input: CreatePreorderInput,
+  cashWhId?: string | null,
+): Promise<PreorderRecord> {
+  const customerId = await resolveOrCreatePreorderCustomer({
+    customerId: input.customerId,
+    customerPhone: input.customerPhone,
+    customerName: input.customerName,
+  });
+
+  const priceRub = fromKopeks(Math.max(1, toKopeks(input.price)));
+  const depositRub = fromKopeks(
+    Math.min(toKopeks(priceRub), Math.max(0, toKopeks(input.deposit))),
+  );
+
+  const composedTitle = composePreorderModelTitle(input.modelName, input.memory, input.color);
+
+  const encodedNote = encodePreorderNote(input.comment, {
+    memory: normalizeMemoryLabel(input.memory) || undefined,
+    color: input.color.trim() || undefined,
+    customModelLabel: composedTitle,
+    depositMethod: depositRub > 0 ? input.depositMethod : undefined,
+  });
+
+  let resolvedProductId: string | null = input.productId ? input.productId.trim() : null;
+
+  // Если товар не выбран явно из каталога, проверяем точное совпадение в products перед вызовом preorder_manual_create
+  if (!resolvedProductId) {
+    const normalizedLower = composedTitle.toLowerCase();
+    const { data: exactProd } = await supabase
+      .from('products')
+      .select('id,name')
+      .eq('is_archived', false)
+      .ilike('name', composedTitle.replace(/[%_]/g, ''))
+      .limit(5);
+
+    if (Array.isArray(exactProd)) {
+      const hit = (exactProd as Array<{ id: string; name?: string }>).find(
+        (r) => String(r.name ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === normalizedLower,
+      );
+      if (hit) {
+        resolvedProductId = String(hit.id);
+      }
+    }
+  }
+
+  const basePayload: Record<string, unknown> = {
+    point_id: input.pointId || null,
+    customer_id: customerId,
+    price: priceRub,
+    deposit: depositRub,
+    method: input.depositMethod,
+    due_date: input.dueDate && input.dueDate.trim() ? input.dueDate.trim() : null,
+    note: encodedNote || null,
+  };
+
+  let createdId = '';
+
+  if (resolvedProductId) {
+    const { data, error } = await supabase.rpc('preorder_create', {
+      p: {
+        ...basePayload,
+        product_id: resolvedProductId,
+      },
+    });
+    if (error) throw mapBackendError(error, 'preorder_create');
+    createdId = String(data ?? '');
+  } else {
+    const { data, error } = await supabase.rpc('preorder_manual_create', {
+      p: {
+        ...basePayload,
+        device_name: composedTitle.slice(0, 180),
+      },
+    });
+    if (error) throw mapBackendError(error, 'preorder_manual_create');
+    createdId = String(data ?? '');
+  }
+
+  const all = await fetchPreorders(input.pointId, cashWhId);
+  const found = all.find((o) => o.id === createdId);
+  if (found) return found;
+
+  const fallbackAll = await fetchPreorders(null, cashWhId);
+  const fallbackFound = fallbackAll.find((o) => o.id === createdId);
+  if (fallbackFound) return fallbackFound;
+
+  throw new Error('Предзаказ сохранён, но не удалось загрузить карточку заказа');
+}
+
+export async function setPreorderManualReadyStatus(params: {
+  preorder: Pick<PreorderRecord, 'id' | 'rawNote' | 'comment'>;
+  ready: boolean;
+}): Promise<void> {
+  const { cleanComment, meta } = parsePreorderNote(params.preorder.rawNote);
+  const nextNote = encodePreorderNote(cleanComment, {
+    ...meta,
+    manualReady: params.ready ? true : undefined,
+  });
+
+  const { error } = await supabase.rpc('preorder_update', {
+    p_id: params.preorder.id,
+    p: { note: nextNote },
+  });
+  if (error) throw mapBackendError(error, 'preorder_update');
+}
+
+export async function cancelPreorderOrder(input: CancelPreorderInput): Promise<void> {
+  const refund = fromKopeks(Math.max(0, toKopeks(input.refundAmount)));
+  const { error } = await supabase.rpc('preorder_cancel', {
+    p_id: input.preorderId,
+    p_refund: refund,
+    p_method: input.refundMethod,
+    p_reason: input.reason.trim() || 'Отмена предзаказа',
+  });
+  if (error) throw mapBackendError(error, 'preorder_cancel');
+}
+
+export function usePreorders(pointId?: string | null, cashWhId?: string | null) {
+  return useQuery({
+    queryKey: ['preorders', pointId ?? 'all', cashWhId ?? 'any'],
+    queryFn: () => fetchPreorders(pointId, cashWhId),
+    staleTime: 15_000,
+  });
+}
+
+export function usePreorderCatalogModels(cashWhId?: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['preorderCatalogModels', cashWhId ?? 'any'],
+    queryFn: () => fetchPreorderCatalogModels(cashWhId),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function usePreorderCustomerSearch(query: string, enabled = true) {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: ['preorderCustomerSearch', trimmed],
+    queryFn: () => searchCustomersForPreorder(trimmed),
+    enabled: enabled && trimmed.length >= 2,
+    staleTime: 15_000,
+  });
+}
+
+function invalidatePreorderRelatedQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: ['preorders'] });
+  void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+  void queryClient.invalidateQueries({ queryKey: ['stock'] });
+  void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+  void queryClient.invalidateQueries({ queryKey: ['shift'] });
+  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
+  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+  void queryClient.invalidateQueries({ queryKey: ['clients'] });
+}
+
+export function useCreatePreorder(cashWhId?: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreatePreorderInput) => createPreorder(input, cashWhId),
+    onSuccess: () => {
+      invalidatePreorderRelatedQueries(queryClient);
+    },
+  });
+}
+
+export function useTogglePreorderReady() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: setPreorderManualReadyStatus,
+    onSuccess: () => {
+      invalidatePreorderRelatedQueries(queryClient);
+    },
+  });
+}
+
+export function useCancelPreorder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: cancelPreorderOrder,
+    onSuccess: () => {
+      invalidatePreorderRelatedQueries(queryClient);
+    },
+  });
+}

@@ -20,6 +20,7 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   ArrowLeftRight,
   BarChart3,
+  CalendarCheck,
   LogOut,
   Package,
   Printer,
@@ -31,6 +32,7 @@ import {
   WifiOff,
   Wrench,
 } from 'lucide-react';
+import { usePreorders } from '../api/preorders';
 import { useCurrentShift } from '../api/shifts';
 import { usePermissions } from '../auth/permissions';
 import { OpenShiftModal } from './shifts/ShiftModals';
@@ -55,6 +57,12 @@ const NAV_SECTIONS: NavSectionConfig[] = [
     label: 'Касса (POS)',
     description: 'Продажи, чеки и Trade-In',
     icon: <ShoppingCart size={18} />,
+  },
+  {
+    key: 'preorders',
+    label: 'Предзаказы',
+    description: 'Бронь, предоплаты и выдача',
+    icon: <CalendarCheck size={18} />,
   },
   {
     key: 'stock',
@@ -148,6 +156,14 @@ export function CrmAppShell({
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
 
   const perms = usePermissions(staff);
+  const canSeePreorders = perms.canAccessSection('preorders');
+  const preordersNavQuery = usePreorders(
+    canSeePreorders ? (currentStore?.id ?? null) : null,
+    currentStore?.cashWh ?? null,
+  );
+  const readyPreordersCount = canSeePreorders
+    ? (preordersNavQuery.data ?? []).filter((o) => o.status === 'arrived').length
+    : 0;
   const visibleSections = NAV_SECTIONS.filter((sec) =>
     sec.key === 'analytics' ? perms.canViewAnalytics : perms.canAccessSection(sec.key),
   );
@@ -365,6 +381,13 @@ export function CrmAppShell({
                   label={sec.label}
                   description={sec.description}
                   leftSection={sec.icon}
+                  rightSection={
+                    sec.key === 'preorders' && readyPreordersCount > 0 ? (
+                      <Badge size="xs" color="teal" variant="filled" className="tabular-nums">
+                        {readyPreordersCount}
+                      </Badge>
+                    ) : undefined
+                  }
                   color="blue"
                   variant="light"
                   style={{ borderRadius: 8, fontWeight: 500, minHeight: 44 }}

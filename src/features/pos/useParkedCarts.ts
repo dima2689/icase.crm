@@ -118,6 +118,7 @@ export function parkedCartToFormValues(cart: ParkedCartRecord): SaleFormValues {
           imei: '',
           amount: 0,
         },
+    prepaidDeposit: 0,
     paymentMode: cart.payment?.paymentMode ?? 'cash',
     cashReceived: cart.payment?.cashReceived ?? '',
     splitCash: cart.payment?.splitCash ?? 0,

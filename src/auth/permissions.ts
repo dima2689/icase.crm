@@ -126,6 +126,7 @@ export interface EvaluatedPermissions extends Record<PermissionKey, boolean> {
 
 const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
   pos: ['owner', 'manager', 'seller'],
+  preorders: ['owner', 'manager', 'seller'],
   stock: ['owner', 'manager', 'storekeeper', 'seller'],
   repairs: ['owner', 'manager', 'seller', 'master'],
   shifts: ['owner', 'manager', 'seller'],
@@ -137,6 +138,7 @@ const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
 
 const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   pos: ['sale', 'view:pos'],
+  preorders: ['preorderCreate', 'view:preorders'],
   stock: ['view:stock'],
   repairs: ['repair', 'view:repairs'],
   shifts: ['shift', 'view:shifts'],
