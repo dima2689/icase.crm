@@ -189,7 +189,7 @@ export function CrmAppShell({
           breakpoint: 'md',
           collapsed: { mobile: !mobileNavOpened },
         }}
-        padding={activeSection === 'pos' ? 0 : { base: 'xs', sm: 'md' }}
+        padding={activeSection === 'pos' ? 0 : { base: 'sm', md: 'lg' }}
         styles={{
           main: {
             backgroundColor: '#F8FAFC',

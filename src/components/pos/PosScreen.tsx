@@ -10,6 +10,7 @@ import {
   Drawer,
   Group,
   Kbd,
+  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -89,11 +90,22 @@ import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
+import { useSetStockUnitStatus } from '../../api/stock';
 import { usePreorders } from '../../api/preorders';
 import {
   QuickPreorderModal,
   type QuickPreorderInitialModel,
 } from '../../features/preorders/QuickPreorderModal';
+import {
+  findReservationForCatalogOrUnit,
+  formatReserveUntilBadge,
+  loadStockReservationsMap,
+  removeStockReservation,
+  STOCK_RESERVATIONS_STORAGE_KEY,
+  STOCK_RESERVATIONS_UPDATED_EVENT,
+  type StockReservationRecord,
+  type StockReservationsMap,
+} from '../../features/stock/stockReservations';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { usePendingSiteOrders } from '../../api/woo';
 import {
@@ -155,6 +167,28 @@ export function PosScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
+  const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
+    loadStockReservationsMap(),
+  );
+  const [reservedWarningState, setReservedWarningState] = useState<{
+    item: CatalogItem;
+    unit: ProductUnit | null;
+    reservation: StockReservationRecord | null;
+  } | null>(null);
+  const unitStatusMutation = useSetStockUnitStatus();
+
+  useEffect(() => {
+    const refresh = () => setReservationsMap(loadStockReservationsMap());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STOCK_RESERVATIONS_STORAGE_KEY) refresh();
+    };
+    window.addEventListener(STOCK_RESERVATIONS_UPDATED_EVENT, refresh);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(STOCK_RESERVATIONS_UPDATED_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const { canViewCostPrice } = usePermissions(staff);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
   const [siteOrdersOpen, setSiteOrdersOpen] = useState(false);
@@ -558,7 +592,26 @@ export function PosScreen({
   const visibleCatalog = catalogSearchOutcome.items;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
 
-  const addUnitToReceipt = (item: CatalogItem, unit: ProductUnit) => {
+  const addUnitToReceipt = (
+    item: CatalogItem,
+    unit: ProductUnit,
+    bypassReservationCheck = false,
+  ) => {
+    if (!bypassReservationCheck) {
+      const activeRes = findReservationForCatalogOrUnit({
+        unitId: unit.id,
+        productId: item.productId,
+        map: reservationsMap,
+      });
+      if (activeRes || unit.status === 'reserved') {
+        setReservedWarningState({
+          item,
+          unit,
+          reservation: activeRes,
+        });
+        return;
+      }
+    }
     if (selectedUnitIds.has(unit.id)) {
       notifications.show({
         color: 'orange',
@@ -653,6 +706,21 @@ export function PosScreen({
         message: `Для серийного товара «${item.name}» не найдено свободных экземпляров на складе точки`,
       });
       return;
+    }
+
+    if (item.kind === 'product') {
+      const nonSerialRes = findReservationForCatalogOrUnit({
+        productId: item.productId,
+        map: reservationsMap,
+      });
+      if (nonSerialRes) {
+        setReservedWarningState({
+          item,
+          unit: null,
+          reservation: nonSerialRes,
+        });
+        return;
+      }
     }
 
     const currentItems = getValues('items');
@@ -2454,6 +2522,28 @@ export function PosScreen({
                                   В чеке: {inCartQty}
                                 </Badge>
                               )}
+                              {(() => {
+                                const cardRes = findReservationForCatalogOrUnit({
+                                  productId: item.productId,
+                                  unitIds: item.units.map((u) => u.id),
+                                  map: reservationsMap,
+                                });
+                                const hasDbReserved = item.units.some((u) => u.status === 'reserved');
+                                if (!cardRes && !hasDbReserved) return null;
+                                const tip = cardRes
+                                  ? `Резерв: ${cardRes.customerName}${cardRes.customerPhone ? ` (${cardRes.customerPhone})` : ''}`
+                                  : 'Товар зарезервирован';
+                                const lbl = cardRes
+                                  ? formatReserveUntilBadge(cardRes.expiresAt)
+                                  : 'В резерве';
+                                return (
+                                  <Tooltip label={tip} withArrow>
+                                    <Badge size="xs" radius="sm" variant="filled" color="yellow" c="dark">
+                                      {lbl}
+                                    </Badge>
+                                  </Tooltip>
+                                );
+                              })()}
                             </Group>
 
                             {item.kind === 'product' && (
@@ -2632,6 +2722,160 @@ export function PosScreen({
       >
         {renderReceiptContent(true)}
       </Drawer>
+
+      <Modal
+        opened={Boolean(reservedWarningState)}
+        onClose={() => setReservedWarningState(null)}
+        fullScreen={Boolean(isBelowDesktop)}
+        size="md"
+        radius="md"
+        title={
+          <Text fw={700} size="md" c="yellow.9">
+            Товар находится в резерве
+          </Text>
+        }
+      >
+        {reservedWarningState && (
+          <Stack gap="md">
+            <Paper
+              p="sm"
+              radius="md"
+              withBorder
+              style={{ borderColor: '#FDE68A', backgroundColor: '#FEFCE8' }}
+            >
+              <Stack gap={4}>
+                <Text size="sm" fw={700}>
+                  {reservedWarningState.item.name}
+                </Text>
+                {reservedWarningState.unit && (
+                  <Text size="xs" c="dimmed" className="mono-imei">
+                    IMEI / S/N: {reservedWarningState.unit.imei || reservedWarningState.unit.serialNo || '—'}
+                  </Text>
+                )}
+                {reservedWarningState.reservation ? (
+                  <>
+                    <Text size="sm" mt={4}>
+                      Клиент: <b>{reservedWarningState.reservation.customerName}</b>
+                      {reservedWarningState.reservation.customerPhone
+                        ? ` (${reservedWarningState.reservation.customerPhone})`
+                        : ''}
+                    </Text>
+                    <Badge color="yellow" variant="filled" c="dark" size="sm" w="fit-content">
+                      {formatReserveUntilBadge(reservedWarningState.reservation.expiresAt)}
+                    </Badge>
+                    {reservedWarningState.reservation.comment && (
+                      <Text size="xs" c="dimmed" mt={2}>
+                        Комментарий: {reservedWarningState.reservation.comment}
+                      </Text>
+                    )}
+                  </>
+                ) : (
+                  <Text size="xs" c="dimmed">
+                    Экземпляр помечен в базе данных как зарезервированный.
+                  </Text>
+                )}
+              </Stack>
+            </Paper>
+
+            <Box className="crm-modal-sticky-footer">
+              <Group justify="flex-end" gap="xs" wrap="wrap">
+                <Button
+                  type="button"
+                  variant="default"
+                  size={isBelowDesktop ? 'md' : 'sm'}
+                  onClick={() => setReservedWarningState(null)}
+                >
+                  Отмена
+                </Button>
+                <Button
+                  type="button"
+                  variant="light"
+                  color="gray"
+                  size={isBelowDesktop ? 'md' : 'sm'}
+                  loading={unitStatusMutation.isPending}
+                  onClick={async () => {
+                    const target = reservedWarningState;
+                    removeStockReservation({
+                      unitId: target.unit?.id ?? null,
+                      productId: target.item.productId,
+                    });
+                    if (target.unit && target.unit.status === 'reserved') {
+                      try {
+                        await unitStatusMutation.mutateAsync({
+                          unitId: target.unit.id,
+                          status: 'in_stock',
+                          note: '',
+                        });
+                      } catch {
+                        // ignore offline
+                      }
+                    }
+                    setReservedWarningState(null);
+                    notifications.show({
+                      color: 'teal',
+                      title: 'Резерв снят',
+                      message: `Товар «${target.item.name}» снят с резерва.`,
+                    });
+                  }}
+                >
+                  Снять резерв
+                </Button>
+                <Button
+                  type="button"
+                  color="blue"
+                  size={isBelowDesktop ? 'md' : 'sm'}
+                  loading={unitStatusMutation.isPending}
+                  onClick={async () => {
+                    const target = reservedWarningState;
+                    removeStockReservation({
+                      unitId: target.unit?.id ?? null,
+                      productId: target.item.productId,
+                    });
+                    if (target.unit && target.unit.status === 'reserved') {
+                      try {
+                        await unitStatusMutation.mutateAsync({
+                          unitId: target.unit.id,
+                          status: 'in_stock',
+                          note: '',
+                        });
+                      } catch {
+                        // ignore offline
+                      }
+                    }
+                    setReservedWarningState(null);
+                    if (target.unit) {
+                      addUnitToReceipt(target.item, { ...target.unit, status: 'in_stock' }, true);
+                    } else {
+                      append({
+                        lineId: generateUuid(),
+                        kind: target.item.kind,
+                        isCustom: false,
+                        productId: target.item.productId,
+                        unitId: null,
+                        name: target.item.name,
+                        imei: '',
+                        serialNo: '',
+                        trackSerial: false,
+                        maxQty: target.item.availableQty,
+                        qty: 1,
+                        basePrice: target.item.price,
+                        price: target.item.price,
+                        discount: 0,
+                        discountMode: 'rub',
+                        discountInput: 0,
+                        comment: '',
+                        cost: canViewCostPrice ? (target.item.cost ?? null) : null,
+                      });
+                    }
+                  }}
+                >
+                  Всё равно добавить (клиент пришёл)
+                </Button>
+              </Group>
+            </Box>
+          </Stack>
+        )}
+      </Modal>
 
       <CustomItemModal
         opened={customItemModalOpen}

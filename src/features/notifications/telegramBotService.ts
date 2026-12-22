@@ -9,6 +9,7 @@ export interface TelegramAlertsEventsConfig {
   onHighDiscount: boolean;
   onPreorder: boolean;
   onTradeIn: boolean;
+  onWriteOff: boolean;
 }
 
 export interface TelegramAlertsConfig {
@@ -37,6 +38,7 @@ export const DEFAULT_TELEGRAM_ALERTS_CONFIG: TelegramAlertsConfig = {
     onHighDiscount: true,
     onPreorder: true,
     onTradeIn: true,
+    onWriteOff: true,
   },
 };
 
@@ -106,6 +108,7 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
         onHighDiscount: ev.onHighDiscount !== undefined ? Boolean(ev.onHighDiscount) : true,
         onPreorder: ev.onPreorder !== undefined ? Boolean(ev.onPreorder) : true,
         onTradeIn: ev.onTradeIn !== undefined ? Boolean(ev.onTradeIn) : true,
+        onWriteOff: ev.onWriteOff !== undefined ? Boolean(ev.onWriteOff) : true,
       },
     };
   } catch {
@@ -129,6 +132,7 @@ export function saveTelegramAlertsConfig(config: TelegramAlertsConfig): Telegram
       onHighDiscount: Boolean(config.events.onHighDiscount),
       onPreorder: Boolean(config.events.onPreorder),
       onTradeIn: Boolean(config.events.onTradeIn),
+      onWriteOff: Boolean(config.events.onWriteOff),
     },
   };
   try {
@@ -579,4 +583,49 @@ export function notifyTelegramTradeIn(payload: TradeInAlertPayload): void {
   } catch {
     // fire-and-forget
   }
+}
+
+export interface TelegramWriteOffAlertPayload {
+  staffName: string;
+  pointName: string;
+  reason: string;
+  comment: string;
+  items: Array<{
+    model: string;
+    code?: string;
+    qty: number;
+    costPerUnit?: number | null;
+  }>;
+  totalCostLoss: number;
+  docNum?: string;
+  createdAt?: string;
+}
+
+export async function notifyTelegramWriteOff(
+  payload: TelegramWriteOffAlertPayload,
+): Promise<SendTelegramAlertResult> {
+  const cfg = loadTelegramAlertsConfig();
+  if (!cfg.enabled || !cfg.events.onWriteOff) {
+    return { ok: false, error: 'disabled' };
+  }
+  const lines = payload.items.slice(0, 12).map((item) => {
+    const codePart = item.code ? ` (<code>${escapeTelegramHtml(item.code)}</code>)` : '';
+    return `• ${escapeTelegramHtml(item.model)}${codePart} × ${item.qty} шт.`;
+  });
+  if (payload.items.length > 12) {
+    lines.push(`• …и ещё ${payload.items.length - 12} поз.`);
+  }
+  const docPart = payload.docNum ? ` №${escapeTelegramHtml(payload.docNum)}` : '';
+  const message = [
+    `🗑️ <b>Списание со склада${docPart}</b>`,
+    `📍 Точка: <b>${escapeTelegramHtml(payload.pointName || 'Не указана')}</b>`,
+    `👤 Сотрудник: <b>${escapeTelegramHtml(payload.staffName)}</b>`,
+    `⚠️ Причина: <b>${escapeTelegramHtml(payload.reason)}</b>`,
+    `💬 Комментарий: ${escapeTelegramHtml(payload.comment)}`,
+    `📦 Позиции:\n${lines.join('\n')}`,
+    `💸 Сумма потерь (закуп): <b>${escapeTelegramHtml(formatMoneyPlain(payload.totalCostLoss))}</b>`,
+    `🕒 ${escapeTelegramHtml(formatDateTime(payload.createdAt ?? new Date().toISOString()))}`,
+  ].join('\n');
+
+  return sendTelegramAlert(message, cfg);
 }

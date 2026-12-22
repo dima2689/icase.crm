@@ -88,6 +88,11 @@ const EVENT_TOGGLE_ITEMS: Array<{
     title: '🔄 Выкуп Trade-In',
     description: 'Зачёт устройства клиента в POS-кассе с моделью, IMEI и итоговой суммой выкупа.',
   },
+  {
+    key: 'onWriteOff',
+    title: '🗑️ Списание со склада (антифрод)',
+    description: 'Списание товара со склада с указанием сотрудника, причины, комментария, IMEI и суммы потерь по закупу.',
+  },
 ];
 
 export function TelegramAlertsSettingsTab({

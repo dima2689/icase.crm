@@ -461,7 +461,7 @@ export function RepairsPage({
   }, [stores, canViewAllPoints]);
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" className="crm-page-shell">
       {/* 1. Верхняя панель управления сервисным центром */}
       <Paper p="md">
         <Stack gap="sm">

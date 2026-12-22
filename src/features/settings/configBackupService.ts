@@ -27,6 +27,11 @@ import {
   type CustomTacEntry,
   type QuickReceiveMemoryRecord,
 } from '../stock/tacDatabase';
+import {
+  STOCK_RESERVATIONS_STORAGE_KEY,
+  STOCK_RESERVATIONS_UPDATED_EVENT,
+  type StockReservationsMap,
+} from '../stock/stockReservations';
 import { TRADEIN_CHECKLIST_STORAGE_KEY } from '../tradein/tradeInChecklist';
 import {
   WARRANTY_DEFAULTS_STORAGE_KEY,
@@ -88,6 +93,7 @@ export interface CrmConfigBackupSections {
   tradeInChecklist?: unknown[] | null;
   messengerTemplates?: MessengerTemplateRecord[] | null;
   locations?: LocationsConfigV1 | null;
+  stockReservations?: StockReservationsMap | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -291,6 +297,11 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const rawLocations = readJsonFromLocalStorage<unknown>(LOCATIONS_CONFIG_STORAGE_KEY);
   const locations = rawLocations ? normalizeLocationsConfig(rawLocations) : null;
 
+  // 9c. Активные резервы IMEI / товаров под клиентов (crm_stock_reservations_v1)
+  const stockReservations = readJsonFromLocalStorage<StockReservationsMap>(
+    STOCK_RESERVATIONS_STORAGE_KEY,
+  );
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -326,6 +337,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       tradeInChecklist: Array.isArray(tradeInChecklist) ? tradeInChecklist : null,
       messengerTemplates: Array.isArray(messengerTemplates) ? messengerTemplates : null,
       locations,
+      stockReservations,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -898,6 +910,24 @@ export function applyCrmBackup(
       };
       writeJsonToLocalStorage(LOCATIONS_CONFIG_STORAGE_KEY, mergedLoc);
       notifyLocationsConfigUpdated(mergedLoc);
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10c. Резервы товаров на складе (crm_stock_reservations_v1)
+  if (sections.stockReservations && isPlainRecord(sections.stockReservations)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(STOCK_RESERVATIONS_STORAGE_KEY, sections.stockReservations);
+    } else {
+      const curRes =
+        readJsonFromLocalStorage<StockReservationsMap>(STOCK_RESERVATIONS_STORAGE_KEY) ?? {};
+      writeJsonToLocalStorage(STOCK_RESERVATIONS_STORAGE_KEY, {
+        ...curRes,
+        ...sections.stockReservations,
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(STOCK_RESERVATIONS_UPDATED_EVENT));
     }
     appliedSectionsCount += 1;
   }

@@ -201,7 +201,7 @@ export function AnalyticsPage({
 
   return (
     <RequirePermission permission="canViewAnalytics">
-      <Stack gap="md" style={{ minWidth: 0, maxWidth: '100%' }}>
+      <Stack gap="md" className="crm-page-shell" style={{ minWidth: 0, maxWidth: '100%' }}>
         {/* 1. Верхняя панель управления + Вкладки «Обзор и графики» | «Зарплата и KPI» */}
         <Paper
           p="md"

@@ -19,15 +19,25 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   BatteryCharging,
+  Bookmark,
+  BookmarkX,
   Check,
   Clock,
   Copy,
+  Pencil,
   Send,
   ShoppingCart,
   Tag,
+  Trash2,
+  Wrench,
 } from 'lucide-react';
 import { STOCK_STATUS_LABELS, type StockRow } from '../../api/types';
 import { isStockRowPublishedToTelegram } from '../../features/marketing/marketingConfig';
+import {
+  findReservationForStockRow,
+  formatReserveUntilBadge,
+  type StockReservationsMap,
+} from '../../features/stock/stockReservations';
 import { formatMoney } from '../../utils/format';
 import { formatDaysInStock, getDaysInStock, getStockAgeStatus } from '../../utils/stockAge';
 
@@ -37,8 +47,10 @@ export interface StockMobileCardListProps {
   showCost: boolean;
   allowPos: boolean;
   allowTransfer: boolean;
+  allowWriteOff?: boolean;
   rowSelection: MRT_RowSelectionState;
   publishedTelegramMap?: Record<string, string>;
+  reservationsMap?: StockReservationsMap;
   onToggleRow: (rowId: string, checked: boolean) => void;
   onTogglePageRows: (rowIds: string[], checked: boolean) => void;
   onSelectAllFiltered: () => void;
@@ -47,6 +59,11 @@ export interface StockMobileCardListProps {
   onPublishTelegram: (row: StockRow) => void;
   onSendToPos: (row: StockRow) => void;
   onTransferRow: (row: StockRow) => void;
+  onEditItem: (row: StockRow) => void;
+  onWriteOff: (row: StockRow) => void;
+  onReserveItem: (row: StockRow) => void;
+  onReleaseReserve: (row: StockRow) => void;
+  onSendToRepair: (row: StockRow) => void;
 }
 
 const MOBILE_PAGE_SIZE = 20;
@@ -57,8 +74,10 @@ export function StockMobileCardList({
   showCost,
   allowPos,
   allowTransfer,
+  allowWriteOff = false,
   rowSelection,
   publishedTelegramMap = {},
+  reservationsMap = {},
   onToggleRow,
   onTogglePageRows,
   onSelectAllFiltered,
@@ -67,6 +86,11 @@ export function StockMobileCardList({
   onPublishTelegram,
   onSendToPos,
   onTransferRow,
+  onEditItem,
+  onWriteOff,
+  onReserveItem,
+  onReleaseReserve,
+  onSendToRepair,
 }: StockMobileCardListProps) {
   const [page, setPage] = useState<number>(1);
 
@@ -152,6 +176,8 @@ export function StockMobileCardList({
         const days = item.status !== 'sold' && item.qty > 0 ? getDaysInStock(item.createdAt) : null;
         const ageStatus = getStockAgeStatus(days);
         const publishedInTg = isStockRowPublishedToTelegram(item, publishedTelegramMap);
+        const reservation = findReservationForStockRow(item, reservationsMap);
+        const isReserved = Boolean(reservation) || item.status === 'reserved';
 
         return (
           <Paper
@@ -236,6 +262,17 @@ export function StockMobileCardList({
                     {item.qty} шт. · {statusInfo.label}
                   </Badge>
 
+                  {reservation && (
+                    <Tooltip
+                      label={`Клиент: ${reservation.customerName}${reservation.customerPhone ? ` (${reservation.customerPhone})` : ''}`}
+                      withArrow
+                    >
+                      <Badge size="xs" variant="filled" color="yellow" c="dark">
+                        {formatReserveUntilBadge(reservation.expiresAt)}
+                      </Badge>
+                    </Tooltip>
+                  )}
+
                   {publishedInTg && (
                     <Badge size="xs" variant="light" color="teal">
                       Опубликовано в TG
@@ -283,6 +320,78 @@ export function StockMobileCardList({
                         </Tooltip>
                       )}
                     </CopyButton>
+                  )}
+
+                  <ActionIcon
+                    size="md"
+                    variant="default"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEditItem(item);
+                    }}
+                    aria-label="Редактировать"
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+
+                  {isReserved ? (
+                    <ActionIcon
+                      size="md"
+                      variant="light"
+                      color="yellow"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReleaseReserve(item);
+                      }}
+                      aria-label="Снять резерв"
+                    >
+                      <BookmarkX size={14} />
+                    </ActionIcon>
+                  ) : (
+                    inStock && (
+                      <ActionIcon
+                        size="md"
+                        variant="light"
+                        color="yellow"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReserveItem(item);
+                        }}
+                        aria-label="В резерв"
+                      >
+                        <Bookmark size={14} />
+                      </ActionIcon>
+                    )
+                  )}
+
+                  {inStock && (
+                    <ActionIcon
+                      size="md"
+                      variant="light"
+                      color="orange"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSendToRepair(item);
+                      }}
+                      aria-label="В ремонт"
+                    >
+                      <Wrench size={14} />
+                    </ActionIcon>
+                  )}
+
+                  {allowWriteOff && inStock && (
+                    <ActionIcon
+                      size="md"
+                      variant="light"
+                      color="red"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onWriteOff(item);
+                      }}
+                      aria-label="Списать"
+                    >
+                      <Trash2 size={14} />
+                    </ActionIcon>
                   )}
 
                   <ActionIcon

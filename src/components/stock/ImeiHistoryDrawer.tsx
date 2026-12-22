@@ -22,20 +22,28 @@ import {
 import {
   ArrowLeftRight,
   BatteryCharging,
+  Bookmark,
+  BookmarkX,
   Check,
   Clock,
   Copy,
   PackagePlus,
+  Pencil,
   Printer,
   Send,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   Tag,
+  Trash2,
   Wrench,
   ZoomIn,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
+import {
+  formatReserveUntilBadge,
+  type StockReservationRecord,
+} from '../../features/stock/stockReservations';
 import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useImeiHistory } from '../../api/stock';
@@ -61,9 +69,15 @@ interface ImeiHistoryDrawerProps {
   currentStore?: StorePoint | null;
   isPublishedToTelegram?: boolean;
   onClose: () => void;
+  reservation?: StockReservationRecord | null;
   onSendToPos: (row: StockRow) => void;
   onOpenTransfer: (row: StockRow) => void;
   onPublishTelegram?: (row: StockRow) => void;
+  onEditItem?: (row: StockRow) => void;
+  onWriteOff?: (row: StockRow) => void;
+  onReserveItem?: (row: StockRow) => void;
+  onReleaseReserve?: (row: StockRow) => void;
+  onSendToRepair?: (row: StockRow) => void;
 }
 
 function timelineIcon(kind: ImeiTimelineEvent['kind']) {
@@ -86,9 +100,15 @@ export function ImeiHistoryDrawer({
   currentStore = null,
   isPublishedToTelegram = false,
   onClose,
+  reservation = null,
   onSendToPos,
   onOpenTransfer,
   onPublishTelegram,
+  onEditItem,
+  onWriteOff,
+  onReserveItem,
+  onReleaseReserve,
+  onSendToRepair,
 }: ImeiHistoryDrawerProps) {
   const { isMobile } = useResponsive();
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
@@ -121,6 +141,7 @@ export function ImeiHistoryDrawer({
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
   const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
   const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
 
@@ -172,6 +193,16 @@ export function ImeiHistoryDrawer({
                       <Badge color="teal" variant="light" size="md">
                         Опубликовано в TG
                       </Badge>
+                    )}
+                    {reservation && (
+                      <Tooltip
+                        label={`Клиент: ${reservation.customerName}${reservation.customerPhone ? ` (${reservation.customerPhone})` : ''}${reservation.comment ? ` · ${reservation.comment}` : ''}`}
+                        withArrow
+                      >
+                        <Badge color="yellow" variant="filled" c="dark" size="md">
+                          {formatReserveUntilBadge(reservation.expiresAt)}
+                        </Badge>
+                      </Tooltip>
                     )}
                     {statusInfo && (
                       <Badge color={statusInfo.color} variant="light" size="lg">
@@ -445,8 +476,79 @@ export function ImeiHistoryDrawer({
 
             <Divider color="#E2E8F0" mt="sm" />
 
-            <Box className="crm-sticky-modal-footer">
+            <Box className="crm-modal-sticky-footer">
               <Stack gap="xs">
+                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+                  {onEditItem && (
+                    <Button
+                      variant="default"
+                      size="xs"
+                      className="crm-touch-btn"
+                      leftSection={<Pencil size={14} />}
+                      onClick={() => onEditItem(row)}
+                    >
+                      Редактировать
+                    </Button>
+                  )}
+
+                  {reservation || row.status === 'reserved' ? (
+                    onReleaseReserve && (
+                      <Button
+                        variant="light"
+                        color="yellow"
+                        size="xs"
+                        className="crm-touch-btn"
+                        leftSection={<BookmarkX size={14} />}
+                        onClick={() => onReleaseReserve(row)}
+                      >
+                        Снять резерв
+                      </Button>
+                    )
+                  ) : (
+                    onReserveItem &&
+                    isAvailableForAction && (
+                      <Button
+                        variant="light"
+                        color="yellow"
+                        size="xs"
+                        className="crm-touch-btn"
+                        leftSection={<Bookmark size={14} />}
+                        onClick={() => onReserveItem(row)}
+                      >
+                        В резерв
+                      </Button>
+                    )
+                  )}
+
+                  {onSendToRepair && isAvailableForAction && (
+                    <Button
+                      variant="light"
+                      color="orange"
+                      size="xs"
+                      className="crm-touch-btn"
+                      leftSection={<Wrench size={14} />}
+                      onClick={() => {
+                        onSendToRepair(row);
+                        onClose();
+                      }}
+                    >
+                      В ремонт
+                    </Button>
+                  )}
+
+                  {allowWriteOff && onWriteOff && isAvailableForAction && (
+                    <Button
+                      variant="light"
+                      color="red"
+                      size="xs"
+                      className="crm-touch-btn"
+                      leftSection={<Trash2 size={14} />}
+                      onClick={() => onWriteOff(row)}
+                    >
+                      Списать
+                    </Button>
+                  )}
+                </SimpleGrid>
                 <SimpleGrid cols={{ base: 1, sm: onPublishTelegram ? 3 : 2 }} spacing="xs">
                   <Button
                     variant="light"

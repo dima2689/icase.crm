@@ -1,0 +1,351 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Group,
+  Modal,
+  NumberInput,
+  Paper,
+  ScrollArea,
+  Stack,
+  Text,
+  Textarea,
+} from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import { AlertTriangle, PackageMinus, Trash2 } from 'lucide-react';
+import { useWriteOffStockItems } from '../../api/stock';
+import type { StaffProfile, StockRow, StorePoint } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
+import { useResponsive } from '../../hooks/useResponsive';
+import { formatMoney, generateUuid } from '../../utils/format';
+import { notifyTelegramWriteOff } from '../notifications/telegramBotService';
+
+export const WRITE_OFF_REASONS = [
+  'Брак',
+  'Разбор на запчасти',
+  'Утеря / Недостача',
+  'Возврат поставщику',
+  'Нужды магазина / Подарок',
+] as const;
+
+export interface WriteOffModalProps {
+  rows: StockRow[];
+  opened: boolean;
+  onClose: () => void;
+  staff: StaffProfile;
+  currentStore: StorePoint | null;
+  onWrittenOff?: () => void;
+}
+
+export function WriteOffModal({
+  rows,
+  opened,
+  onClose,
+  staff,
+  currentStore,
+  onWrittenOff,
+}: WriteOffModalProps) {
+  const { isMobile } = useResponsive();
+  const perms = usePermissions(staff);
+  const canWriteOff = perms.canViewCostPrice && perms.canManageStock;
+  const writeOffMutation = useWriteOffStockItems(staff);
+
+  const eligibleRows = useMemo(
+    () => rows.filter((r) => r.status === 'in_stock' && r.qty > 0),
+    [rows],
+  );
+
+  const [reason, setReason] = useState<string>('');
+  const [comment, setComment] = useState<string>('');
+  const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
+  const [requestId, setRequestId] = useState<string>(() => generateUuid());
+
+  useEffect(() => {
+    if (!opened) return;
+    setReason('');
+    setComment('');
+    setRequestId(generateUuid());
+    const initial: Record<string, number> = {};
+    for (const r of eligibleRows) {
+      initial[r.rowId] = 1;
+    }
+    setQtyMap(initial);
+  }, [opened, eligibleRows]);
+
+  const totalUnitsCount = useMemo(
+    () =>
+      eligibleRows.reduce(
+        (acc, r) => acc + (r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1))),
+        0,
+      ),
+    [eligibleRows, qtyMap],
+  );
+
+  const totalCostLoss = useMemo(
+    () =>
+      eligibleRows.reduce((acc, r) => {
+        const q = r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1));
+        return acc + (r.cost ?? 0) * q;
+      }, 0),
+    [eligibleRows, qtyMap],
+  );
+
+  const canSubmit =
+    canWriteOff &&
+    eligibleRows.length > 0 &&
+    Boolean(reason.trim()) &&
+    comment.trim().length >= 3 &&
+    !writeOffMutation.isPending;
+
+  const handleConfirmWriteOff = async () => {
+    if (!canSubmit) return;
+
+    const payloadItems = eligibleRows.map((r) => ({
+      row: r,
+      qty: r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1)),
+    }));
+
+    try {
+      const result = await writeOffMutation.mutateAsync({
+        items: payloadItems,
+        reason: reason.trim(),
+        comment: comment.trim(),
+        requestId,
+      });
+
+      // Асинхронный антифрод-алерт владельцу в Telegram (fire-and-forget)
+      void notifyTelegramWriteOff({
+        staffName: staff.fullName,
+        pointName: currentStore?.name || eligibleRows[0]?.pointName || 'Не указана',
+        reason: reason.trim(),
+        comment: comment.trim(),
+        items: payloadItems.map((it) => ({
+          model: it.row.model,
+          code: it.row.imei || it.row.serialNo || it.row.sku || undefined,
+          qty: it.qty,
+          costPerUnit: it.row.cost ?? null,
+        })),
+        totalCostLoss: result.totalCostLoss,
+        docNum: result.docNums.join(', ') || undefined,
+      }).catch(() => {
+        // Ошибка Telegram не блокирует списание
+      });
+
+      notifications.show({
+        color: 'orange',
+        title: 'Списание проведено',
+        message: `Списано ${result.writtenOffCount} шт. Причина: «${reason}». Остатки на сайте обновляются в фоне.`,
+      });
+      onWrittenOff?.();
+      onClose();
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка списания',
+        message: err instanceof Error ? err.message : 'Не удалось провести акт списания',
+      });
+    }
+  };
+
+  if (!canWriteOff) return null;
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      fullScreen={isMobile}
+      size="lg"
+      radius="md"
+      title={
+        <Group gap="xs" align="center">
+          <PackageMinus size={18} color="#DC2626" />
+          <Text fw={700} size="md" c="red.7">
+            Списание товара со склада
+          </Text>
+          <Badge color="red" variant="light" className="tabular-nums">
+            {eligibleRows.length} поз.
+          </Badge>
+        </Group>
+      }
+      styles={{
+        body: { paddingBottom: 12 },
+      }}
+    >
+      <Box className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
+          {eligibleRows.length === 0 ? (
+            <Alert color="orange" icon={<AlertTriangle size={16} />} title="Нет доступных позиций">
+              Списать можно только позиции в статусе «В наличии» с остатком больше 0.
+            </Alert>
+          ) : (
+            <>
+              {/* Список списываемых позиций */}
+              <Box>
+                <Text size="xs" fw={600} c="dimmed" mb={6}>
+                  Позиции к списанию
+                </Text>
+                <ScrollArea.Autosize mah={220} offsetScrollbars>
+                  <Stack gap="xs">
+                    {eligibleRows.map((item) => (
+                      <Paper
+                        key={item.rowId}
+                        p="sm"
+                        radius="md"
+                        withBorder
+                        style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+                      >
+                        <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                          <Box style={{ minWidth: 0, flex: '1 1 200px' }}>
+                            <Text size="sm" fw={600} lineClamp={1}>
+                              {item.model}
+                            </Text>
+                            <Group gap={6} mt={2} wrap="wrap">
+                              <Text size="xs" c="dimmed">
+                                {item.warehouseName}
+                              </Text>
+                              {(item.imei || item.serialNo) && (
+                                <Text size="xs" c="dimmed" className="mono-imei">
+                                  · {item.imei || item.serialNo}
+                                </Text>
+                              )}
+                              {item.cost != null && (
+                                <Text size="xs" c="dimmed" className="tabular-nums">
+                                  · Закуп: {formatMoney(item.cost)}
+                                </Text>
+                              )}
+                            </Group>
+                          </Box>
+
+                          {item.isSerialized ? (
+                            <Badge color="gray" variant="light" size="md" className="tabular-nums">
+                              1 шт.
+                            </Badge>
+                          ) : (
+                            <Group gap={6} align="center" wrap="nowrap">
+                              <NumberInput
+                                size="xs"
+                                w={84}
+                                min={1}
+                                max={item.qty}
+                                allowDecimal={false}
+                                classNames={{ input: 'tabular-nums' }}
+                                value={qtyMap[item.rowId] ?? 1}
+                                onChange={(val) =>
+                                  setQtyMap((prev) => ({
+                                    ...prev,
+                                    [item.rowId]: Math.max(
+                                      1,
+                                      Math.min(item.qty, Math.trunc(Number(val) || 1)),
+                                    ),
+                                  }))
+                                }
+                              />
+                              <Text size="xs" c="dimmed" className="tabular-nums">
+                                из {item.qty}
+                              </Text>
+                            </Group>
+                          )}
+                        </Group>
+                      </Paper>
+                    ))}
+                  </Stack>
+                </ScrollArea.Autosize>
+              </Box>
+
+              {/* Быстрые чипсы причины списания */}
+              <Box>
+                <Text size="xs" fw={600} mb={6}>
+                  Причина списания <Text component="span" c="red">*</Text>
+                </Text>
+                <Group gap={6} wrap="wrap">
+                  {WRITE_OFF_REASONS.map((r) => {
+                    const active = reason === r;
+                    return (
+                      <Button
+                        key={r}
+                        type="button"
+                        size="compact-sm"
+                        radius="xl"
+                        color={active ? 'red' : 'gray'}
+                        variant={active ? 'filled' : 'default'}
+                        onClick={() => setReason(r)}
+                      >
+                        {r}
+                      </Button>
+                    );
+                  })}
+                </Group>
+              </Box>
+
+              {/* Обязательный комментарий */}
+              <Textarea
+                label="Комментарий к акту списания"
+                required
+                size={isMobile ? 'md' : 'sm'}
+                minRows={2}
+                autosize
+                placeholder="Опишите причину подробно (минимум 3 символа)..."
+                value={comment}
+                onChange={(e) => setComment(e.currentTarget.value)}
+                error={
+                  comment.length > 0 && comment.trim().length < 3
+                    ? 'Минимум 3 символа'
+                    : undefined
+                }
+              />
+
+              {/* Сводка потерь */}
+              <Paper
+                p="sm"
+                radius="md"
+                withBorder
+                style={{ borderColor: '#FECACA', backgroundColor: '#FEF2F2' }}
+              >
+                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                  <Stack gap={2}>
+                    <Text size="xs" fw={600} c="red.8">
+                      Итоговая сводка потерь (антифрод-контроль)
+                    </Text>
+                    <Text size="xs" c="red.7">
+                      Списывается единиц: <b className="tabular-nums">{totalUnitsCount} шт.</b> ·
+                      Уведомление будет отправлено владельцу в Telegram
+                    </Text>
+                  </Stack>
+                  <Text fw={800} size="lg" c="red.8" className="tabular-nums">
+                    {formatMoney(totalCostLoss)}
+                  </Text>
+                </Group>
+              </Paper>
+            </>
+          )}
+        </Stack>
+
+        <Box className="crm-modal-sticky-footer">
+          <Group justify="flex-end" gap="sm" wrap="wrap">
+            <Button
+              type="button"
+              variant="default"
+              size={isMobile ? 'md' : 'sm'}
+              onClick={onClose}
+            >
+              Отмена
+            </Button>
+            <Button
+              type="button"
+              color="red"
+              size={isMobile ? 'md' : 'sm'}
+              leftSection={<Trash2 size={15} />}
+              loading={writeOffMutation.isPending}
+              disabled={!canSubmit}
+              onClick={() => void handleConfirmWriteOff()}
+            >
+              Подтвердить списание
+            </Button>
+          </Group>
+        </Box>
+      </Box>
+    </Modal>
+  );
+}

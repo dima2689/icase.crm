@@ -998,3 +998,359 @@ export function useSubmitInventoryAudit(staff: StaffProfile) {
     },
   });
 }
+
+
+export interface UpdateStockItemInput {
+  row: StockRow;
+  model: string;
+  categoryId: string | null;
+  imei?: string;
+  serialNo?: string;
+  conditionLabel: 'Новый' | 'Б/У';
+  memory?: string;
+  color?: string;
+  batteryHealth?: number | null;
+  comment?: string;
+  price: number;
+  cost?: number | null;
+  qty?: number;
+}
+
+export async function updateStockItem(
+  input: UpdateStockItemInput,
+  staff: StaffProfile,
+): Promise<{ priceChanged: boolean }> {
+  const allowCost = canViewCost(staff);
+  const cleanName = input.model.trim();
+  if (!cleanName) {
+    throw new Error('Укажите название модели');
+  }
+
+  const nextPrice = Math.max(0, Math.round(Number(input.price) * 100) / 100);
+  const priceChanged = Math.abs(nextPrice - Number(input.row.price ?? 0)) >= 0.01;
+
+  // 1. Обновление карточки товара (products)
+  const productPatch: Record<string, unknown> = {
+    name: cleanName,
+    price: nextPrice,
+    memory: input.memory?.trim() || null,
+    color: input.color?.trim() || null,
+  };
+  if (input.categoryId) {
+    productPatch.category_id = input.categoryId;
+  }
+  if (!input.row.isSerialized && input.comment !== undefined) {
+    productPatch.description = input.comment.trim() || null;
+  }
+  if (allowCost && input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)) {
+    productPatch.cost = Math.max(0, Math.round(Number(input.cost) * 100) / 100);
+  }
+
+  const { error: prodErr } = await supabase
+    .from('products')
+    .update(productPatch)
+    .eq('id', input.row.productId);
+
+  if (prodErr) {
+    throw mapBackendError(prodErr, 'products');
+  }
+
+  // 2. Обновление экземпляра (units) для серийных товаров
+  if (input.row.isSerialized && input.row.unitId) {
+    const unitPatch: Record<string, unknown> = {
+      price: nextPrice,
+      condition: input.conditionLabel,
+      battery_health:
+        input.conditionLabel === 'Б/У' &&
+        input.batteryHealth !== undefined &&
+        input.batteryHealth !== null &&
+        Number.isFinite(input.batteryHealth)
+          ? Math.max(1, Math.min(100, Math.round(input.batteryHealth)))
+          : null,
+      note: input.comment?.trim() || null,
+    };
+
+    if (allowCost) {
+      if (input.imei !== undefined) {
+        unitPatch.imei = cleanImeiDigits(input.imei) || null;
+      }
+      if (input.serialNo !== undefined) {
+        unitPatch.serial_no = input.serialNo.trim().toUpperCase() || null;
+      }
+      if (input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)) {
+        unitPatch.cost = Math.max(0, Math.round(Number(input.cost) * 100) / 100);
+      }
+    }
+
+    const { error: unitErr } = await supabase
+      .from('units')
+      .update(unitPatch)
+      .eq('id', input.row.unitId);
+
+    if (unitErr) {
+      throw mapBackendError(unitErr, 'units');
+    }
+  } else if (!input.row.isSerialized && input.qty !== undefined && Number.isFinite(input.qty)) {
+    // 3. Обновление остатка количественного товара (stock)
+    const nextQty = Math.max(0, Math.trunc(input.qty));
+    if (nextQty !== input.row.qty) {
+      const { error: stkErr } = await supabase
+        .from('stock')
+        .update({ qty: nextQty })
+        .eq('product_id', input.row.productId)
+        .eq('warehouse_id', input.row.warehouseId);
+
+      if (stkErr) {
+        throw mapBackendError(stkErr, 'stock');
+      }
+    }
+  }
+
+  if (priceChanged) {
+    triggerWooSyncInBackground({
+      reason: 'price_change',
+      productIds: [input.row.productId],
+    });
+  }
+
+  return { priceChanged };
+}
+
+export function useUpdateStockItem(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateStockItemInput) => updateStockItem(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}
+
+export interface WriteOffLineInput {
+  row: StockRow;
+  qty: number;
+}
+
+export interface WriteOffStockInput {
+  items: WriteOffLineInput[];
+  reason: string;
+  comment: string;
+  requestId?: string;
+}
+
+export interface WriteOffStockResult {
+  docNums: string[];
+  writtenOffCount: number;
+  totalCostLoss: number;
+}
+
+export async function writeOffStockItems(
+  input: WriteOffStockInput,
+  staff: StaffProfile,
+): Promise<WriteOffStockResult> {
+  if (!canViewCost(staff)) {
+    throw new Error('Недостаточно прав для списания товаров со склада');
+  }
+  if (input.items.length === 0) {
+    throw new Error('Не выбраны позиции для списания');
+  }
+
+  // Группируем по складу (wh_from), т.к. один документ writeoff привязан к одному складу
+  const byWarehouse = new Map<string, WriteOffLineInput[]>();
+  for (const item of input.items) {
+    const whId = item.row.warehouseId;
+    if (!whId) continue;
+    const list = byWarehouse.get(whId) ?? [];
+    list.push(item);
+    byWarehouse.set(whId, list);
+  }
+
+  const docNums: string[] = [];
+  const affectedProductIds = new Set<string>();
+  let totalCostLoss = 0;
+
+  for (const [whId, groupItems] of byWarehouse.entries()) {
+    // Объединяем строки одного productId (собирая unit_ids для серийных товаров)
+    const linesByProduct = new Map<
+      string,
+      { product_id: string; qty: number; unit_ids: string[]; cost: number; sale_price: number }
+    >();
+
+    for (const entry of groupItems) {
+      const r = entry.row;
+      const qty = r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, Math.trunc(entry.qty)));
+      affectedProductIds.add(r.productId);
+      totalCostLoss += (r.cost ?? 0) * qty;
+
+      const existing = linesByProduct.get(r.productId);
+      if (existing) {
+        existing.qty += qty;
+        if (r.isSerialized && r.unitId) {
+          existing.unit_ids.push(r.unitId);
+        }
+      } else {
+        linesByProduct.set(r.productId, {
+          product_id: r.productId,
+          qty,
+          unit_ids: r.isSerialized && r.unitId ? [r.unitId] : [],
+          cost: Math.max(0, Number(r.cost ?? 0)),
+          sale_price: Math.max(0, Number(r.price ?? 0)),
+        });
+      }
+    }
+
+    const pHead = {
+      request_id: input.requestId ? `${input.requestId}-${whId.slice(0, 8)}` : generateUuid(),
+      type: 'writeoff',
+      wh_from: whId,
+      reason: input.reason.trim(),
+      note: `${input.reason.trim()}: ${input.comment.trim()}`,
+    };
+
+    const { data, error } = await supabase.rpc('save_stock_document', {
+      p_id: null,
+      p_head: pHead,
+      p_lines: Array.from(linesByProduct.values()),
+      p_post: true,
+    });
+
+    if (error) {
+      throw mapBackendError(error, 'writeoff');
+    }
+
+    const docObj = (data ?? {}) as { num?: string };
+    if (docObj.num) {
+      docNums.push(String(docObj.num));
+    }
+  }
+
+  triggerWooSyncInBackground({
+    reason: 'receiving',
+    productIds: Array.from(affectedProductIds),
+  });
+
+  return {
+    docNums,
+    writtenOffCount: input.items.reduce((acc, it) => acc + (it.row.isSerialized ? 1 : it.qty), 0),
+    totalCostLoss,
+  };
+}
+
+export function useWriteOffStockItems(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: WriteOffStockInput) => writeOffStockItems(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics'] });
+    },
+  });
+}
+
+export interface BatchRepriceEntry {
+  row: StockRow;
+  newPrice: number;
+}
+
+export async function batchRepriceStockItems(
+  entries: BatchRepriceEntry[],
+  staff: StaffProfile,
+): Promise<{ updatedCount: number }> {
+  if (!canViewCost(staff)) {
+    throw new Error('Массовая переоценка доступна только руководителю или управляющему');
+  }
+  if (entries.length === 0) {
+    return { updatedCount: 0 };
+  }
+
+  const affectedProductIds = new Set<string>();
+  const productPriceMap = new Map<string, number>();
+
+  for (const entry of entries) {
+    const cleanPrice = Math.max(0, Math.round(Number(entry.newPrice) * 100) / 100);
+    affectedProductIds.add(entry.row.productId);
+    productPriceMap.set(entry.row.productId, cleanPrice);
+
+    if (entry.row.isSerialized && entry.row.unitId) {
+      const { error } = await supabase
+        .from('units')
+        .update({ price: cleanPrice })
+        .eq('id', entry.row.unitId);
+      if (error) {
+        throw mapBackendError(error, 'units');
+      }
+    }
+  }
+
+  for (const [productId, cleanPrice] of productPriceMap.entries()) {
+    const { error } = await supabase
+      .from('products')
+      .update({ price: cleanPrice })
+      .eq('id', productId);
+    if (error) {
+      throw mapBackendError(error, 'products');
+    }
+  }
+
+  triggerWooSyncInBackground({
+    reason: 'price_change',
+    productIds: Array.from(affectedProductIds),
+  });
+
+  return { updatedCount: entries.length };
+}
+
+export function useBatchRepriceStockItems(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: BatchRepriceEntry[]) => batchRepriceStockItems(entries, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+    },
+  });
+}
+
+export interface SetStockUnitStatusInput {
+  unitId: string | null;
+  status: StockStatusKey;
+  note?: string;
+}
+
+export async function setStockUnitStatus(input: SetStockUnitStatusInput): Promise<void> {
+  if (!input.unitId) return;
+  const patch: Record<string, unknown> = {
+    status: input.status,
+  };
+  if (input.note !== undefined) {
+    patch.note = input.note.trim() || null;
+  }
+  const { error } = await supabase
+    .from('units')
+    .update(patch)
+    .eq('id', input.unitId);
+
+  if (error) {
+    throw mapBackendError(error, 'units');
+  }
+}
+
+export function useSetStockUnitStatus() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SetStockUnitStatusInput) => setStockUnitStatus(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}

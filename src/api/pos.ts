@@ -219,7 +219,7 @@ export async function fetchPointCatalogAndStock(
         .from('units')
         .select(unitSelect)
         .eq('warehouse_id', cashWhId)
-        .eq('status', 'in_stock')
+        .in('status', ['in_stock', 'reserved'])
         .order('id', { ascending: true })
         .limit(10000),
       supabase.from('services').select('id,name,grp,price').order('name', { ascending: true }),

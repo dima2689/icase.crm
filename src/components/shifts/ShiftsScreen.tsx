@@ -672,7 +672,7 @@ export function ShiftsScreen({
   const nonCashTotal = metrics.cardSales + metrics.sbpSales;
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" className="crm-page-shell">
       {/* 1. Шапка управления текущей сменой */}
       <Paper p="md">
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">

@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   canAccessSection,
   fetchStartupAuthContext,
+  setStockUnitStatus,
   signOutStaff,
   supabase,
   type AppSectionKey,
@@ -575,6 +576,57 @@ export function App() {
     handleSelectSection('shifts');
   };
 
+  const handleSendStockRowToRepair = async (row: StockRow, store: StorePoint | null) => {
+    if (!canAccessSection(staff, 'repairs')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к разделу «Ремонты»',
+        message: 'Ваша роль не предусматривает создание заявок на ремонт',
+      });
+      return;
+    }
+
+    if (row.isSerialized && row.unitId) {
+      try {
+        await setStockUnitStatus({
+          unitId: row.unitId,
+          status: 'in_repair',
+          note: 'Предпродажный ремонт со склада',
+        });
+        void queryClient.invalidateQueries({ queryKey: ['stock'] });
+        void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+        void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      } catch {
+        // Если статус не удалось обновить офлайн — всё равно открываем карточку ремонта
+      }
+    }
+
+    const condDetails = [
+      row.conditionLabel,
+      row.memory,
+      row.color,
+      row.batteryHealth != null ? `АКБ ${row.batteryHealth}%` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    setPendingWarrantyRepair({
+      imei: row.imei || row.serialNo || '',
+      device: row.model,
+      customerName: 'Склад (предпродажный ремонт)',
+      customerPhone: store?.phone || '',
+      kit: row.kit || '',
+      warrantyNote: `Предпродажный ремонт со склада (${condDetails || row.conditionLabel}) · ${row.warehouseName}`,
+    });
+
+    notifications.show({
+      color: 'orange',
+      title: 'Товар переведён в ремонт',
+      message: `«${row.model}» помечен статусом «В ремонте» и заблокирован от продажи на кассе.`,
+    });
+    handleSelectSection('repairs');
+  };
+
   const handleOpenRepairOrder = (repairId: string) => {
     if (!canAccessSection(staff, 'repairs')) return;
     setPendingOpenRepairId(repairId);
@@ -657,6 +709,7 @@ export function App() {
                 staff={staff}
                 currentStore={currentStore}
                 onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
+                onSendToRepair={(row) => void handleSendStockRowToRepair(row, currentStore)}
                 onOpenInventory={handleOpenInventory}
                 pendingAgeFilter={pendingStockAgeFilter}
                 onConsumePendingAgeFilter={() => setPendingStockAgeFilter(null)}

@@ -35,6 +35,8 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   BatteryCharging,
+  Bookmark,
+  BookmarkX,
   Calculator,
   Check,
   CheckSquare,
@@ -45,7 +47,9 @@ import {
   FileCode2,
   FileSpreadsheet,
   History,
+  PackageMinus,
   PackagePlus,
+  Pencil,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -53,13 +57,16 @@ import {
   Send,
   ShoppingCart,
   Tag,
+  Trash2,
+  TrendingUp,
+  Wrench,
   X,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
 import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
 import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
-import { useStockList } from '../../api/stock';
+import { useSetStockUnitStatus, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
@@ -91,6 +98,19 @@ import {
   type MarketingExportConfig,
 } from '../../features/marketing/marketingConfig';
 import { PublishTelegramModal } from '../../features/marketing/PublishTelegramModal';
+import { BatchRepriceModal } from '../../features/stock/BatchRepriceModal';
+import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
+import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
+import {
+  findReservationForStockRow,
+  formatReserveUntilBadge,
+  loadStockReservationsMap,
+  removeStockReservation,
+  STOCK_RESERVATIONS_STORAGE_KEY,
+  STOCK_RESERVATIONS_UPDATED_EVENT,
+  type StockReservationsMap,
+} from '../../features/stock/stockReservations';
+import { WriteOffModal } from '../../features/stock/WriteOffModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { StockMobileCardList } from './StockMobileCardList';
 import { TransferStockModal } from './TransferStockModal';
@@ -99,6 +119,7 @@ export interface StockScreenProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
   onSendToPos: (row: StockRow) => void;
+  onSendToRepair?: (row: StockRow) => void;
   onOpenInventory?: () => void;
   pendingAgeFilter?: DeadStockAgeFilter | null;
   onConsumePendingAgeFilter?: () => void;
@@ -160,6 +181,7 @@ export function StockScreen({
   staff,
   currentStore,
   onSendToPos,
+  onSendToRepair,
   onOpenInventory,
   pendingAgeFilter,
   onConsumePendingAgeFilter,
@@ -195,6 +217,14 @@ export function StockScreen({
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
+  const [editItemRow, setEditItemRow] = useState<StockRow | null>(null);
+  const [writeOffRows, setWriteOffRows] = useState<StockRow[]>([]);
+  const [batchRepriceOpened, setBatchRepriceOpened] = useState<boolean>(false);
+  const [reserveItemRow, setReserveItemRow] = useState<StockRow | null>(null);
+  const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
+    loadStockReservationsMap(),
+  );
+  const unitStatusMutation = useSetStockUnitStatus();
   const [marketingConfig, setMarketingConfig] = useState<MarketingExportConfig>(() =>
     loadMarketingConfig(),
   );
@@ -206,10 +236,14 @@ export function StockScreen({
     const refreshMarketing = () => setMarketingConfig(loadMarketingConfig());
     const onStorage = (e: StorageEvent) => {
       if (e.key === MARKETING_CONFIG_STORAGE_KEY) refreshMarketing();
+      if (e.key === STOCK_RESERVATIONS_STORAGE_KEY) refreshReservations();
     };
+    const refreshReservations = () => setReservationsMap(loadStockReservationsMap());
+    window.addEventListener(STOCK_RESERVATIONS_UPDATED_EVENT, refreshReservations);
     window.addEventListener(MARKETING_UPDATED_EVENT, refreshMarketing);
     window.addEventListener('storage', onStorage);
     return () => {
+      window.removeEventListener(STOCK_RESERVATIONS_UPDATED_EVENT, refreshReservations);
       window.removeEventListener(MARKETING_UPDATED_EVENT, refreshMarketing);
       window.removeEventListener('storage', onStorage);
     };
@@ -250,6 +284,31 @@ export function StockScreen({
   const showCost = perms.canViewCostPrice;
   const allowReceive = perms.canManageStock;
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
+
+  const handleReleaseReserve = async (targetRow: StockRow) => {
+    removeStockReservation({
+      rowId: targetRow.rowId,
+      unitId: targetRow.unitId,
+      productId: targetRow.productId,
+    });
+    if (targetRow.isSerialized && targetRow.unitId && targetRow.status === 'reserved') {
+      try {
+        await unitStatusMutation.mutateAsync({
+          unitId: targetRow.unitId,
+          status: 'in_stock',
+          note: '',
+        });
+      } catch {
+        // Локальный резерв уже снят
+      }
+    }
+    notifications.show({
+      color: 'teal',
+      title: 'Резерв снят',
+      message: `Товар «${targetRow.model}» снова доступен в свободной продаже.`,
+    });
+  };
   const allowPos = perms.canAccessSection('pos');
 
   const {
@@ -784,16 +843,29 @@ export function StockScreen({
         Cell: ({ row }) => {
           const item = row.original;
           const st = STOCK_STATUS_LABELS[item.status];
+          const reservation = findReservationForStockRow(item, reservationsMap);
+          const isReserved = item.status === 'reserved' || Boolean(reservation);
           return (
             <Stack gap={4}>
               <Text size="xs" fw={500} lineClamp={1}>
                 {item.pointName}
               </Text>
-              <Box>
-                <Badge size="xs" variant="light" color={st.color}>
-                  {st.label}
-                </Badge>
-              </Box>
+              <Group gap={4} wrap="wrap">
+                {isReserved && reservation ? (
+                  <Tooltip
+                    label={`Клиент: ${reservation.customerName}${reservation.customerPhone ? ` (${reservation.customerPhone})` : ''}${reservation.comment ? ` · ${reservation.comment}` : ''}`}
+                    withArrow
+                  >
+                    <Badge size="xs" variant="light" color="yellow">
+                      {formatReserveUntilBadge(reservation.expiresAt)}
+                    </Badge>
+                  </Tooltip>
+                ) : (
+                  <Badge size="xs" variant="light" color={st.color}>
+                    {st.label}
+                  </Badge>
+                )}
+              </Group>
             </Stack>
           );
         },
@@ -902,12 +974,14 @@ export function StockScreen({
       {
         id: 'rowActions',
         header: 'Действия',
-        size: 215,
+        size: 310,
         enableSorting: false,
         enableColumnFilter: false,
         Cell: ({ row }) => {
           const item = row.original;
           const inStock = item.status === 'in_stock' && item.qty > 0;
+          const res = findReservationForStockRow(item, reservationsMap);
+          const isReserved = Boolean(res) || item.status === 'reserved';
           return (
             <Group
               gap={4}
@@ -997,6 +1071,89 @@ export function StockScreen({
                 </ActionIcon>
               </Tooltip>
 
+              <Tooltip label="Редактировать" withArrow>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditItemRow(item);
+                  }}
+                  aria-label="Редактировать"
+                >
+                  <Pencil size={15} />
+                </ActionIcon>
+              </Tooltip>
+
+              {isReserved ? (
+                <Tooltip label="Снять резерв" withArrow>
+                  <ActionIcon
+                    variant="light"
+                    color="yellow"
+                    size="md"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleReleaseReserve(item);
+                    }}
+                    aria-label="Снять резерв"
+                  >
+                    <BookmarkX size={15} />
+                  </ActionIcon>
+                </Tooltip>
+              ) : (
+                inStock && (
+                  <Tooltip label="В резерв" withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      color="yellow"
+                      size="md"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setReserveItemRow(item);
+                      }}
+                      aria-label="В резерв"
+                    >
+                      <Bookmark size={15} />
+                    </ActionIcon>
+                  </Tooltip>
+                )
+              )}
+
+              {onSendToRepair && inStock && (
+                <Tooltip label="Отправить в ремонт" withArrow>
+                  <ActionIcon
+                    variant="subtle"
+                    color="orange"
+                    size="md"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSendToRepair(item);
+                    }}
+                    aria-label="В ремонт"
+                  >
+                    <Wrench size={15} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+
+              {allowWriteOff && inStock && (
+                <Tooltip label="Списать товар" withArrow>
+                  <ActionIcon
+                    variant="subtle"
+                    color="red"
+                    size="md"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setWriteOffRows([item]);
+                    }}
+                    aria-label="Списать"
+                  >
+                    <Trash2 size={15} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+
               <Tooltip label="История и карточка IMEI" withArrow>
                 <ActionIcon
                   variant="subtle"
@@ -1018,7 +1175,7 @@ export function StockScreen({
     );
 
     return list;
-  }, [showCost, allowPos, allowTransfer, onSendToPos, printingBatch, marketingConfig.publishedTelegramMap]);
+  }, [showCost, allowPos, allowTransfer, allowWriteOff, onSendToPos, onSendToRepair, printingBatch, marketingConfig.publishedTelegramMap, reservationsMap]);
 
   const mobileHiddenColumns = useMemo(
     () => ({
@@ -1290,10 +1447,11 @@ export function StockScreen({
       )}
 
       {/* Фильтры в одну строку + быстрые чип-фильтры контроля Dead Stock */}
-      <Paper p="sm">
+      <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Stack gap="xs">
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs">
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs" style={{ alignItems: 'center' }}>
             <TextInput
+              size={isMobile ? 'md' : 'sm'}
               placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
               leftSection={<Search size={16} />}
               value={search}
@@ -1314,6 +1472,7 @@ export function StockScreen({
             />
 
             <Select
+              size={isMobile ? 'md' : 'sm'}
               data={warehouseSelectData}
               value={warehouseFilter}
               onChange={(val) => setWarehouseFilter(val || 'all')}
@@ -1322,6 +1481,7 @@ export function StockScreen({
             />
 
             <Select
+              size={isMobile ? 'md' : 'sm'}
               data={categorySelectData}
               value={categoryFilter}
               onChange={(val) => setCategoryFilter(val || 'all')}
@@ -1344,6 +1504,7 @@ export function StockScreen({
 
             <Group gap={6} wrap="nowrap">
               <Select
+                size={isMobile ? 'md' : 'sm'}
                 style={{ flex: 1 }}
                 data={statusSelectData}
                 value={statusFilter}
@@ -1472,6 +1633,30 @@ export function StockScreen({
               >
                 Выгрузить XML (Авито)
               </Button>
+              {showCost && (
+                <Button
+                  size="xs"
+                  color="blue"
+                  variant="light"
+                  leftSection={<TrendingUp size={15} />}
+                  onClick={() => setBatchRepriceOpened(true)}
+                  className="tabular-nums"
+                >
+                  Переоценить ({selectedRows.length})
+                </Button>
+              )}
+              {allowWriteOff && selectedTransferableRows.length > 0 && (
+                <Button
+                  size="xs"
+                  color="red"
+                  variant="light"
+                  leftSection={<PackageMinus size={15} />}
+                  onClick={() => setWriteOffRows(selectedTransferableRows)}
+                  className="tabular-nums"
+                >
+                  Списать ({selectedTransferableRows.length})
+                </Button>
+              )}
               <Button
                 size="xs"
                 color="blue"
@@ -1520,8 +1705,10 @@ export function StockScreen({
           showCost={showCost}
           allowPos={allowPos}
           allowTransfer={allowTransfer}
+          allowWriteOff={allowWriteOff}
           rowSelection={rowSelection}
           publishedTelegramMap={marketingConfig.publishedTelegramMap}
+          reservationsMap={reservationsMap}
           onToggleRow={handleToggleSingleRow}
           onTogglePageRows={handleToggleManyRows}
           onSelectAllFiltered={handleSelectAllFiltered}
@@ -1532,6 +1719,11 @@ export function StockScreen({
           onTransferRow={(targetRow) =>
             setTransferModalState({ opened: true, seedRows: [targetRow] })
           }
+          onEditItem={(targetRow) => setEditItemRow(targetRow)}
+          onWriteOff={(targetRow) => setWriteOffRows([targetRow])}
+          onReserveItem={(targetRow) => setReserveItemRow(targetRow)}
+          onReleaseReserve={(targetRow) => void handleReleaseReserve(targetRow)}
+          onSendToRepair={(targetRow) => onSendToRepair?.(targetRow)}
         />
       ) : (
         <MantineReactTable table={table} />
@@ -1589,6 +1781,32 @@ export function StockScreen({
               >
                 Выгрузить XML (Авито)
               </Button>
+              {showCost && (
+                <Button
+                  size="xs"
+                  color="blue"
+                  variant="light"
+                  style={{ flex: '1 1 130px' }}
+                  className="crm-touch-btn tabular-nums"
+                  leftSection={<TrendingUp size={14} />}
+                  onClick={() => setBatchRepriceOpened(true)}
+                >
+                  Переоценить ({selectedRows.length})
+                </Button>
+              )}
+              {allowWriteOff && selectedTransferableRows.length > 0 && (
+                <Button
+                  size="xs"
+                  color="red"
+                  variant="light"
+                  style={{ flex: '1 1 130px' }}
+                  className="crm-touch-btn tabular-nums"
+                  leftSection={<PackageMinus size={14} />}
+                  onClick={() => setWriteOffRows(selectedTransferableRows)}
+                >
+                  Списать ({selectedTransferableRows.length})
+                </Button>
+              )}
             </Group>
           </Stack>
         </Paper>
@@ -1638,7 +1856,13 @@ export function StockScreen({
           setHistoryRow(null);
           setTransferModalState({ opened: true, seedRows: [targetRow] });
         }}
+        reservation={historyRow ? findReservationForStockRow(historyRow, reservationsMap) : null}
         onPublishTelegram={(targetRow) => setTelegramPublishRow(targetRow)}
+        onEditItem={(targetRow) => setEditItemRow(targetRow)}
+        onWriteOff={(targetRow) => setWriteOffRows([targetRow])}
+        onReserveItem={(targetRow) => setReserveItemRow(targetRow)}
+        onReleaseReserve={(targetRow) => void handleReleaseReserve(targetRow)}
+        onSendToRepair={onSendToRepair}
       />
 
       <PublishTelegramModal
@@ -1667,6 +1891,41 @@ export function StockScreen({
         currentStore={currentStore}
         onClose={() => setBatchPriceModalOpened(false)}
         onClearSelection={() => setRowSelection({})}
+      />
+      <EditStockItemModal
+        row={editItemRow}
+        opened={Boolean(editItemRow)}
+        onClose={() => setEditItemRow(null)}
+        staff={staff}
+        categories={categories}
+        allRows={rows}
+      />
+
+      <WriteOffModal
+        rows={writeOffRows}
+        opened={writeOffRows.length > 0}
+        onClose={() => setWriteOffRows([])}
+        staff={staff}
+        currentStore={currentStore}
+        onWrittenOff={() => {
+          setRowSelection({});
+          setHistoryRow(null);
+        }}
+      />
+
+      <BatchRepriceModal
+        rows={selectedRows}
+        opened={batchRepriceOpened}
+        onClose={() => setBatchRepriceOpened(false)}
+        staff={staff}
+        onApplied={() => setRowSelection({})}
+      />
+
+      <ReserveItemModal
+        row={reserveItemRow}
+        opened={Boolean(reserveItemRow)}
+        onClose={() => setReserveItemRow(null)}
+        staff={staff}
       />
     </Stack>
   );
