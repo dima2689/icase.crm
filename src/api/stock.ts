@@ -19,6 +19,8 @@ import {
   type StockListResponse,
   type StockRow,
   type StockStatusKey,
+  type SubmitInventoryAuditInput,
+  type SubmitInventoryAuditResult,
   type SupplierRecord,
   type TransferStockInput,
   type UploadedDevicePhoto,
@@ -151,6 +153,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
 
     const uid = String(rawUnit.id);
     const imei = String(rawUnit.imei ?? '').trim();
+    const imei2 = String(rawUnit.imei2 ?? '').trim();
     const serialNo = String(rawUnit.serial_no ?? '').trim();
     const status = normalizeUnitStatus(rawStatus);
 
@@ -187,6 +190,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       sku: String(prod.sku ?? ''),
       barcode: String(prod.barcode ?? ''),
       imei,
+      imei2,
       serialNo,
       codeDisplay: imei || serialNo || '—',
       conditionKind: isUsed ? 'used' : 'new',
@@ -244,6 +248,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       sku: String(prod.sku ?? ''),
       barcode: String(prod.barcode ?? ''),
       imei: '',
+      imei2: '',
       serialNo: String(prod.barcode || prod.sku || ''),
       codeDisplay: String(prod.barcode || prod.sku || 'Без IMEI'),
       conditionKind: isUsed ? 'used' : 'new',
@@ -888,6 +893,74 @@ export function useCreateProduct(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+    },
+  });
+}
+
+export async function submitInventoryAuditDocument(
+  input: SubmitInventoryAuditInput,
+  staff: StaffProfile,
+): Promise<SubmitInventoryAuditResult> {
+  if (input.lines.length === 0) {
+    throw new Error('Список позиций для акта инвентаризации пуст');
+  }
+
+  const allowCost = canViewCost(staff);
+
+  const pLines = input.lines.map((line) => ({
+    product_id: line.productId,
+    qty: 0,
+    expected: Math.max(0, Math.trunc(line.expected)),
+    counted: Math.max(0, Math.trunc(line.counted)),
+    cost: allowCost ? Math.max(0, toKopeks(line.cost) / 100) : 0,
+    sale_price: Math.max(0, toKopeks(line.salePrice) / 100),
+    new_units: [],
+    unit_ids: line.isSerialized ? [...line.unitIds].sort() : [],
+    found_codes: line.isSerialized ? line.foundCodes : [],
+  }));
+
+  const pHead: Record<string, unknown> = {
+    request_id: input.requestId || generateUuid(),
+    type: 'inventory',
+    wh_to: input.warehouseId,
+    note: input.note.trim() || 'Инвентаризация склада',
+  };
+
+  if (input.existingDocId && typeof input.countRevision === 'number') {
+    pHead.count_revision = input.countRevision;
+  }
+
+  const { data, error } = await supabase.rpc('save_stock_document', {
+    p_id: input.existingDocId ?? null,
+    p_head: pHead,
+    p_lines: pLines,
+    p_post: input.postImmediately,
+  });
+
+  if (error) {
+    throw mapBackendError(error, 'inventory');
+  }
+
+  const docObj = (data ?? {}) as { id?: string; num?: string };
+  const nextRev = (typeof input.countRevision === 'number' ? input.countRevision : 0) + 1;
+
+  return {
+    docId: String(docObj.id ?? input.existingDocId ?? ''),
+    docNum: String(docObj.num ?? 'ИН'),
+    posted: input.postImmediately,
+    countRevision: nextRev,
+  };
+}
+
+export function useSubmitInventoryAudit(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SubmitInventoryAuditInput) => submitInventoryAuditDocument(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
     },
   });
 }

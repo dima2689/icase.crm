@@ -25,7 +25,7 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.VITE_SUPABASE_PROXY_TARGET || 'http://127.0.0.1:8000';
 
   return {
-    base: env.VITE_BASE_PATH || './',
+    base: env.VITE_BASE_PATH || '/',
     publicDir: 'public',
     plugins: [react(), ensureRuntimeConfigStub()],
     server: {

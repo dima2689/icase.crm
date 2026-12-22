@@ -31,6 +31,7 @@ import {
   ArrowLeftRight,
   BatteryCharging,
   Check,
+  ClipboardCheck,
   Copy,
   Download,
   History,
@@ -68,6 +69,7 @@ interface StockScreenProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
   onSendToPos: (row: StockRow) => void;
+  onOpenInventory?: () => void;
 }
 
 const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
@@ -120,7 +122,7 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return str;
 }
 
-export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenProps) {
+export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory }: StockScreenProps) {
   const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
 
@@ -139,6 +141,13 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [printingBatch, setPrintingBatch] = useState(false);
+  const hasInventoryDraft = useMemo(() => {
+    try {
+      return Boolean(localStorage.getItem('icase_inventory_draft_v1'));
+    } catch {
+      return false;
+    }
+  }, []);
 
   const handlePrintRows = async (targetRows: StockRow[], kind: 'label' | 'price_tag') => {
     if (targetRows.length === 0) return;
@@ -821,6 +830,25 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
                   onClick={() => setReceivingOpened(true)}
                 >
                   + Приёмка товара
+                </Button>
+              )}
+              {onOpenInventory && (
+                <Button
+                  variant={hasInventoryDraft ? 'filled' : 'light'}
+                  color="indigo"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                  leftSection={<ClipboardCheck size={16} />}
+                  rightSection={
+                    hasInventoryDraft ? (
+                      <Badge size="xs" color="yellow" variant="filled">
+                        Черновик
+                      </Badge>
+                    ) : null
+                  }
+                  onClick={onOpenInventory}
+                >
+                  Инвентаризация
                 </Button>
               )}
             </RequirePermission>

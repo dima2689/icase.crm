@@ -251,6 +251,7 @@ export interface StockRow {
   sku: string;
   barcode: string;
   imei: string;
+  imei2?: string;
   serialNo: string;
   codeDisplay: string;
   conditionKind: 'new' | 'used';
@@ -773,4 +774,32 @@ export interface UpdateStaffInput {
   pointId: string | null;
   isActive: boolean;
   deniedAccess: string[];
+}
+
+export interface InventoryServerLineInput {
+  productId: string;
+  isSerialized: boolean;
+  expected: number;
+  counted: number;
+  cost: number;
+  salePrice: number;
+  unitIds: string[];
+  foundCodes: string[];
+}
+
+export interface SubmitInventoryAuditInput {
+  requestId: string;
+  existingDocId?: string | null;
+  countRevision?: number;
+  warehouseId: string;
+  note: string;
+  postImmediately: boolean;
+  lines: InventoryServerLineInput[];
+}
+
+export interface SubmitInventoryAuditResult {
+  docId: string;
+  docNum: string;
+  posted: boolean;
+  countRevision: number;
 }

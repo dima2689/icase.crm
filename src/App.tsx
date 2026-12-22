@@ -16,6 +16,7 @@ import {
   type StorePoint,
 } from './api';
 import {
+  checkPermissionForStaff,
   checkSectionAccessForStaff,
   PermissionsProvider,
   RequirePermission,
@@ -29,6 +30,7 @@ import { ClientsPage } from './pages/clients/ClientsPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { InventoryPage } from './pages/stock/InventoryPage';
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -52,33 +54,55 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   settings: 'Настройки',
 };
 
+interface ParsedUrlRoute {
+  section: AppSectionKey;
+  stockSubView: 'list' | 'inventory';
+}
+
 function isValidSection(raw: string): raw is AppSectionKey {
   return (ALL_SECTIONS as readonly string[]).includes(raw);
 }
 
-function readSectionFromUrl(): AppSectionKey | null {
+function readRouteFromUrl(): ParsedUrlRoute | null {
   if (typeof window === 'undefined') return null;
-  const hashClean = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
-  if (isValidSection(hashClean)) return hashClean;
 
-  const pathSeg = window.location.pathname
+  const hashRaw = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+  if (hashRaw) {
+    const [seg0, seg1] = hashRaw.split('/').filter(Boolean);
+    if (seg0 && isValidSection(seg0)) {
+      return {
+        section: seg0,
+        stockSubView: seg0 === 'stock' && seg1 === 'inventory' ? 'inventory' : 'list',
+      };
+    }
+  }
+
+  const pathParts = window.location.pathname
     .replace(/^\/+|\/+$/g, '')
-    .split('/')[0]
-    ?.trim()
-    .toLowerCase();
-  if (pathSeg && isValidSection(pathSeg)) return pathSeg;
+    .split('/')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  if (pathParts.length > 0 && isValidSection(pathParts[0])) {
+    return {
+      section: pathParts[0],
+      stockSubView:
+        pathParts[0] === 'stock' && pathParts[1] === 'inventory' ? 'inventory' : 'list',
+    };
+  }
 
   return null;
 }
 
-function syncUrlWithSection(section: AppSectionKey): void {
+function syncUrlWithRoute(section: AppSectionKey, stockSubView: 'list' | 'inventory' = 'list'): void {
   if (typeof window === 'undefined') return;
   try {
     const cleanPath =
       window.location.pathname && window.location.pathname !== '/'
         ? '/'
         : window.location.pathname || '/';
-    const targetUrl = `${cleanPath}#${section}`;
+    const hashTarget =
+      section === 'stock' && stockSubView === 'inventory' ? 'stock/inventory' : section;
+    const targetUrl = `${cleanPath}#${hashTarget}`;
     if (`${window.location.pathname}${window.location.hash}` !== targetUrl) {
       window.history.replaceState(null, '', targetUrl);
     }
@@ -126,7 +150,10 @@ export function App() {
     readPersistedStoreId(),
   );
   const [activeSection, setActiveSection] = useState<AppSectionKey>(
-    () => readSectionFromUrl() ?? 'pos',
+    () => readRouteFromUrl()?.section ?? 'pos',
+  );
+  const [stockSubView, setStockSubView] = useState<'list' | 'inventory'>(
+    () => readRouteFromUrl()?.stockSubView ?? 'list',
   );
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
   const [pendingPosCustomer, setPendingPosCustomer] = useState<PendingClientContext | null>(null);
@@ -135,30 +162,58 @@ export function App() {
   );
   const [pendingOpenRepairId, setPendingOpenRepairId] = useState<string | null>(null);
 
-  const applyGuardedSection = useCallback(
-    (profile: StaffProfile, requested: AppSectionKey | null, notifyOnDeny: boolean) => {
+  const applyGuardedRoute = useCallback(
+    (
+      profile: StaffProfile,
+      requested: ParsedUrlRoute | null,
+      notifyOnDeny: boolean,
+    ) => {
       const defaultAllowed = resolveDefaultSectionForProfile(profile);
       if (!requested) {
         setActiveSection(defaultAllowed);
-        syncUrlWithSection(defaultAllowed);
+        setStockSubView('list');
+        syncUrlWithRoute(defaultAllowed, 'list');
         return;
       }
 
-      if (checkSectionAccessForStaff(profile, requested)) {
-        setActiveSection(requested);
-        syncUrlWithSection(requested);
+      if (!checkSectionAccessForStaff(profile, requested.section)) {
+        setActiveSection(defaultAllowed);
+        setStockSubView('list');
+        syncUrlWithRoute(defaultAllowed, 'list');
+        if (notifyOnDeny) {
+          notifications.show({
+            color: 'orange',
+            title: 'Доступ ограничен',
+            message: `У вашей роли нет прав для открытия раздела «${SECTION_LABELS[requested.section]}»`,
+          });
+        }
         return;
       }
 
-      setActiveSection(defaultAllowed);
-      syncUrlWithSection(defaultAllowed);
-      if (notifyOnDeny) {
-        notifications.show({
-          color: 'orange',
-          title: 'Доступ ограничен',
-          message: `У вашей роли нет прав для открытия раздела «${SECTION_LABELS[requested]}»`,
-        });
+      if (
+        requested.section === 'stock' &&
+        requested.stockSubView === 'inventory' &&
+        !checkPermissionForStaff(profile, 'canManageStock')
+      ) {
+        setActiveSection('stock');
+        setStockSubView('list');
+        syncUrlWithRoute('stock', 'list');
+        if (notifyOnDeny) {
+          notifications.show({
+            color: 'orange',
+            title: 'Доступ ограничен',
+            message: 'Инвентаризация склада доступна только владельцу, управляющему и кладовщику',
+          });
+        }
+        return;
       }
+
+      setActiveSection(requested.section);
+      setStockSubView(requested.section === 'stock' ? requested.stockSubView : 'list');
+      syncUrlWithRoute(
+        requested.section,
+        requested.section === 'stock' ? requested.stockSubView : 'list',
+      );
     },
     [],
   );
@@ -180,10 +235,10 @@ export function App() {
         persistStoreId(preferred);
       }
 
-      const urlRequested = readSectionFromUrl();
-      applyGuardedSection(profile, urlRequested, Boolean(urlRequested));
+      const urlRequested = readRouteFromUrl();
+      applyGuardedRoute(profile, urlRequested, Boolean(urlRequested));
     },
-    [applyGuardedSection],
+    [applyGuardedRoute],
   );
 
   const hydrateSession = useCallback(async () => {
@@ -228,13 +283,13 @@ export function App() {
     };
   }, [hydrateSession, queryClient]);
 
-  // Защита от прямого перехода по URL (#settings, /settings и др.) в активной сессии
+  // Защита от прямого перехода по URL (#settings, #stock/inventory и др.) в активной сессии
   useEffect(() => {
     if (!staff) return;
     const handleLocationChange = () => {
-      const requested = readSectionFromUrl();
+      const requested = readRouteFromUrl();
       if (requested) {
-        applyGuardedSection(staff, requested, true);
+        applyGuardedRoute(staff, requested, true);
       }
     };
     window.addEventListener('hashchange', handleLocationChange);
@@ -243,7 +298,7 @@ export function App() {
       window.removeEventListener('hashchange', handleLocationChange);
       window.removeEventListener('popstate', handleLocationChange);
     };
-  }, [staff, applyGuardedSection]);
+  }, [staff, applyGuardedRoute]);
 
   const storesQuery = useStores(initialStores);
   const stores = staff ? (storesQuery.data ?? initialStores) : [];
@@ -255,7 +310,12 @@ export function App() {
 
   const handleSelectSection = (nextSection: AppSectionKey) => {
     if (!staff) return;
-    applyGuardedSection(staff, nextSection, true);
+    applyGuardedRoute(staff, { section: nextSection, stockSubView: 'list' }, true);
+  };
+
+  const handleOpenInventory = () => {
+    if (!staff) return;
+    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'inventory' }, true);
   };
 
   const handleSignOut = async () => {
@@ -291,7 +351,6 @@ export function App() {
       return;
     }
 
-    // Проверяем соответствие склада позиции и кассового склада выбранной точки
     const matchingStore =
       stores.find((s) => s.cashWh === row.warehouseId) ||
       (row.pointId ? stores.find((s) => s.id === row.pointId) : undefined);
@@ -397,11 +456,26 @@ export function App() {
           }
 
           if (activeSection === 'stock' && canAccessSection(staff, 'stock')) {
+            if (stockSubView === 'inventory') {
+              return (
+                <RequirePermission permission="canManageStock">
+                  <InventoryPage
+                    staff={staff}
+                    currentStore={currentStore}
+                    onBackToStock={() =>
+                      applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, false)
+                    }
+                  />
+                </RequirePermission>
+              );
+            }
+
             return (
               <StockScreen
                 staff={staff}
                 currentStore={currentStore}
                 onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
+                onOpenInventory={handleOpenInventory}
               />
             );
           }

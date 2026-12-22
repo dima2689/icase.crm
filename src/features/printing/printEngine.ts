@@ -44,8 +44,8 @@ async function fetchFontBuffer(relativePath: string): Promise<ArrayBuffer> {
 export async function getPdfmeFonts(): Promise<Font> {
   if (!cachedFontPromise) {
     cachedFontPromise = Promise.all([
-      fetchFontBuffer('./fonts/Montserrat-Regular.ttf'),
-      fetchFontBuffer('./fonts/Montserrat-Bold.ttf'),
+      fetchFontBuffer('/fonts/Montserrat-Regular.ttf'),
+      fetchFontBuffer('/fonts/Montserrat-Bold.ttf'),
     ])
       .then(([regular, bold]) => ({
         Montserrat: {

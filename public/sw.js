@@ -4,16 +4,16 @@
  * - HTML-навигация и манифесты: Network-First с офлайн-откатом на кэшированный index.html
  * - Запросы к Supabase API (/auth/v1, /rest/v1, /storage/v1, /functions/v1) и GlitchTip: строго Network-Only
  */
-const CACHE_VER = 'icase-mantine-v1';
+const CACHE_VER = 'icase-mantine-v2';
 const APP_SHELL = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './manifest-pos.webmanifest',
-  './manifest-service.webmanifest',
-  './icons/favicon-32.png',
-  './icons/apple-touch-icon.png',
-  './icons/logo.svg',
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/manifest-pos.webmanifest',
+  '/manifest-service.webmanifest',
+  '/icons/favicon-32.png',
+  '/icons/apple-touch-icon.png',
+  '/icons/logo.svg',
 ];
 
 const isApiOrTrackerUrl = (url) =>
@@ -88,7 +88,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_VER);
-          return (await cache.match(req)) || (await cache.match('./index.html')) || Response.error();
+          return (await cache.match(req)) || (await cache.match('/index.html')) || Response.error();
         }),
     );
   }
