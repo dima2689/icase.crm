@@ -12,15 +12,26 @@ import 'mantine-react-table/styles.css';
 import './styles/app.css';
 import { App } from './App';
 import { crmTheme } from './theme';
+import {
+  hydrateOfflineQueryCache,
+  isLikelyNetworkOfflineError,
+  subscribeOfflineQueryCache,
+} from './utils/offlineCache';
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      gcTime: 1000 * 60 * 60 * 24 * 7,
+      retry: (failureCount, error) => {
+        if (isLikelyNetworkOfflineError(error)) return false;
+        return failureCount < 1;
+      },
       refetchOnWindowFocus: false,
     },
   },
 });
+
+subscribeOfflineQueryCache(queryClient);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -28,13 +39,24 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <MantineProvider theme={crmTheme} defaultColorScheme="light" forceColorScheme="light">
-        <Notifications position="top-right" zIndex={2000} />
-        <App />
-      </MantineProvider>
-    </QueryClientProvider>
-  </React.StrictMode>,
-);
+async function bootstrapCrmApp(): Promise<void> {
+  await Promise.race([
+    hydrateOfflineQueryCache(queryClient),
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 450);
+    }),
+  ]);
+
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <MantineProvider theme={crmTheme} defaultColorScheme="light" forceColorScheme="light">
+          <Notifications position="top-right" zIndex={2000} />
+          <App />
+        </MantineProvider>
+      </QueryClientProvider>
+    </React.StrictMode>,
+  );
+}
+
+void bootstrapCrmApp();

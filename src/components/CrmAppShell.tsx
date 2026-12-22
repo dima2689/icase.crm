@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ActionIcon,
   AppShell,
@@ -36,8 +36,6 @@ import {
 } from 'lucide-react';
 import { usePreorders } from '../api/preorders';
 import { useCurrentShift } from '../api/shifts';
-import { usePermissions } from '../auth/permissions';
-import { OpenShiftModal } from './shifts/ShiftModals';
 import {
   ROLE_LABELS,
   type AppSectionKey,
@@ -45,6 +43,10 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../api/types';
+import { usePermissions } from '../auth/permissions';
+import { useCrmNetworkStatus } from '../utils/offlineCatalogSync';
+import { OfflineBanner } from './OfflineBanner';
+import { OpenShiftModal } from './shifts/ShiftModals';
 
 interface NavSectionConfig {
   key: AppSectionKey;
@@ -140,21 +142,8 @@ export function CrmAppShell({
 }: CrmAppShellProps) {
   const [mobileNavOpened, { toggle: toggleMobileNav, close: closeMobileNav }] = useDisclosure(false);
   const [openShiftModal, { open: showOpenShiftModal, close: hideOpenShiftModal }] = useDisclosure(false);
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
-  );
+  const { online: isOnline } = useCrmNetworkStatus();
   const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
@@ -314,9 +303,11 @@ export function CrmAppShell({
               ) : (
                 <Tooltip
                   label={
-                    canManageShift
-                      ? 'Нажмите, чтобы открыть кассовую смену на точке'
-                      : 'Кассовая смена на точке закрыта'
+                    !isOnline
+                      ? 'Нет подключения к интернету'
+                      : canManageShift
+                        ? 'Нажмите, чтобы открыть кассовую смену на точке'
+                        : 'Кассовая смена на точке закрыта'
                   }
                 >
                   <Box component="span" style={{ display: 'inline-flex' }}>
@@ -326,8 +317,8 @@ export function CrmAppShell({
                       variant="light"
                       size="lg"
                       radius="md"
-                      style={{ cursor: canManageShift ? 'pointer' : 'default' }}
-                      onClick={canManageShift ? showOpenShiftModal : undefined}
+                      style={{ cursor: canManageShift && isOnline ? 'pointer' : 'default' }}
+                      onClick={canManageShift && isOnline ? showOpenShiftModal : undefined}
                     >
                       Смена закрыта
                     </Badge>
@@ -337,8 +328,8 @@ export function CrmAppShell({
                       variant="light"
                       size="sm"
                       radius="md"
-                      style={{ cursor: canManageShift ? 'pointer' : 'default' }}
-                      onClick={canManageShift ? showOpenShiftModal : undefined}
+                      style={{ cursor: canManageShift && isOnline ? 'pointer' : 'default' }}
+                      onClick={canManageShift && isOnline ? showOpenShiftModal : undefined}
                     >
                       Закрыта
                     </Badge>
@@ -348,7 +339,7 @@ export function CrmAppShell({
 
               <Badge
                 visibleFrom="sm"
-                color={isOnline ? 'green' : 'red'}
+                color={isOnline ? 'green' : 'orange'}
                 variant="dot"
                 size="md"
                 leftSection={isOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
@@ -451,6 +442,11 @@ export function CrmAppShell({
         </AppShell.Navbar>
 
         <AppShell.Main className={activeSection === 'pos' ? 'pos-app-main' : undefined}>
+          <OfflineBanner
+            staff={staff}
+            currentStore={currentStore}
+            compactFlush={activeSection === 'pos'}
+          />
           {children({
             currentStore,
             currentShift: shiftQuery.data ?? null,

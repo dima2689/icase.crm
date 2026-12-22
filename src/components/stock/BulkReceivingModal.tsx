@@ -1,3 +1,4 @@
+import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ActionIcon,
@@ -20,6 +21,7 @@ import {
   Switch,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core';
 import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
 import { notifications } from '@mantine/notifications';
@@ -239,6 +241,7 @@ export function BulkReceivingModal({
     initialTrackingType: 'imei',
   });
 
+  const { online } = useCrmNetworkStatus();
   const receiveMutation = useReceiveStock(staff);
   const uploadPhotoMutation = useUploadDevicePhoto();
 
@@ -952,6 +955,14 @@ export function BulkReceivingModal({
     linesToPost: ReceiveStockLineInput[],
   ) => {
     if (receiveMutation.isPending || linesToPost.length === 0) return;
+    if (!online) {
+      notifications.show({
+        color: 'orange',
+        title: 'Нет подключения к интернету',
+        message: 'Проведение приёмки временно недоступно в офлайн-режиме.',
+      });
+      return;
+    }
 
     const photoPaths = uploadedPhotos.map((p) => p.storagePath);
     const res = await receiveMutation.mutateAsync({
@@ -2237,26 +2248,35 @@ export function BulkReceivingModal({
                   </Button>
                 )}
 
-                <Button
-                  type="submit"
-                  color="teal"
-                  size="md"
-                  className="crm-touch-btn"
-                  loading={receiveMutation.isPending}
-                >
-                  <Group gap={6} wrap="nowrap">
-                    <span>
-                      {!streamMode && queuedLines.length > 0
-                        ? `Принять (${queuedLines.length + 1})`
-                        : 'Принять'}
-                    </span>
-                    {!isMobile && (
-                      <Kbd size="xs" style={{ backgroundColor: 'rgba(255,255,255,0.9)' }}>
-                        Enter
-                      </Kbd>
-                    )}
-                  </Group>
-                </Button>
+                <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
+                  <Box
+                    component="span"
+                    style={{ display: 'inline-flex', flex: isMobile ? 1 : undefined }}
+                  >
+                    <Button
+                      type="submit"
+                      color="teal"
+                      size="md"
+                      fullWidth={isMobile}
+                      className="crm-touch-btn"
+                      loading={receiveMutation.isPending}
+                      disabled={!online}
+                    >
+                      <Group gap={6} wrap="nowrap">
+                        <span>
+                          {!streamMode && queuedLines.length > 0
+                            ? `Провести приёмку (${queuedLines.length + 1})`
+                            : 'Провести приёмку'}
+                        </span>
+                        {!isMobile && (
+                          <Kbd size="xs" style={{ backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                            Enter
+                          </Kbd>
+                        )}
+                      </Group>
+                    </Button>
+                  </Box>
+                </Tooltip>
               </Group>
             </Group>
           </Box>

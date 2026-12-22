@@ -1,3 +1,4 @@
+import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
@@ -131,6 +132,7 @@ export function ReceiptDrawer({
   currentShift,
 }: ReceiptDrawerProps) {
   const { isMobile } = useResponsive();
+  const { online } = useCrmNetworkStatus();
   const [printingDoc, setPrintingDoc] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
 
@@ -389,20 +391,27 @@ export function ReceiptDrawer({
                 <RequirePermission permission="canRefundReceipt">
                   {isRefundable && (
                     <Tooltip
-                      disabled={roleAllowsRefund}
-                      label="Возврат чека с зачётом Trade-In оформляет управляющий или владелец"
+                      disabled={online && roleAllowsRefund}
+                      label={
+                        !online
+                          ? 'Нет подключения к интернету'
+                          : 'Возврат чека с зачётом Trade-In оформляет управляющий или владелец'
+                      }
+                      withArrow
                     >
-                      <Button
-                        color="red"
-                        variant="outline"
-                        fullWidth
-                        className="crm-touch-btn"
-                        disabled={!roleAllowsRefund}
-                        leftSection={<RotateCcw size={15} />}
-                        onClick={() => setRefundOpen(true)}
-                      >
-                        Оформить возврат
-                      </Button>
+                      <Box component="span" style={{ display: 'block', width: '100%' }}>
+                        <Button
+                          color="red"
+                          variant="outline"
+                          fullWidth
+                          className="crm-touch-btn"
+                          disabled={!online || !roleAllowsRefund}
+                          leftSection={<RotateCcw size={15} />}
+                          onClick={() => setRefundOpen(true)}
+                        >
+                          Оформить возврат
+                        </Button>
+                      </Box>
                     </Tooltip>
                   )}
                 </RequirePermission>
@@ -482,6 +491,7 @@ export function RefundReceiptModal({
 }: RefundReceiptModalProps) {
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
+  const { online } = useCrmNetworkStatus();
   const refundMutation = useRefundReceipt();
 
   const hasTradeIn = receipt.tradeInAmount > 0 || receipt.tradeInDevice.length > 0;
@@ -837,15 +847,26 @@ export function RefundReceiptModal({
               <Button variant="default" className="crm-touch-btn" onClick={onClose}>
                 Отмена
               </Button>
-              <Button
-                type="submit"
-                color="red"
-                className="crm-touch-btn"
-                loading={refundMutation.isPending}
-                disabled={computedAmount <= 0 && refundableItems.every((i) => i.price > 0)}
-              >
-                Подтвердить возврат
-              </Button>
+              <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
+                <Box
+                  component="span"
+                  style={{ display: 'inline-flex', flex: isMobile ? 1 : undefined }}
+                >
+                  <Button
+                    type="submit"
+                    color="red"
+                    fullWidth={isMobile}
+                    className="crm-touch-btn"
+                    loading={refundMutation.isPending}
+                    disabled={
+                      !online ||
+                      (computedAmount <= 0 && refundableItems.every((i) => i.price > 0))
+                    }
+                  >
+                    Подтвердить возврат
+                  </Button>
+                </Box>
+              </Tooltip>
             </Group>
           </Stack>
         </Box>

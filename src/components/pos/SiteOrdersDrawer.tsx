@@ -1,3 +1,4 @@
+import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useState } from 'react';
 import {
   Alert,
@@ -11,6 +12,7 @@ import {
   SegmentedControl,
   Stack,
   Text,
+  Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { AlertCircle, CheckCircle2, Globe, Phone, User, XCircle } from 'lucide-react';
@@ -30,6 +32,7 @@ export interface SiteOrdersDrawerProps {
 
 export function SiteOrdersDrawer({ opened, onClose, orders }: SiteOrdersDrawerProps) {
   const { isMobile } = useResponsive();
+  const { online } = useCrmNetworkStatus();
   const completeMutation = useCompleteSiteOrder();
   const cancelMutation = useCancelSiteOrder();
 
@@ -223,15 +226,21 @@ export function SiteOrdersDrawer({ opened, onClose, orders }: SiteOrdersDrawerPr
                     >
                       Снять резерв
                     </Button>
-                    <Button
-                      size="xs"
-                      color="teal"
-                      leftSection={<CheckCircle2 size={14} />}
-                      loading={completeMutation.isPending}
-                      onClick={() => void handleComplete(order)}
-                    >
-                      Пробить чек
-                    </Button>
+                    <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
+                      <Box component="span" style={{ display: 'inline-flex', flex: 1 }}>
+                        <Button
+                          size="xs"
+                          fullWidth
+                          color="teal"
+                          leftSection={<CheckCircle2 size={14} />}
+                          loading={completeMutation.isPending}
+                          disabled={!online}
+                          onClick={() => void handleComplete(order)}
+                        >
+                          Пробить чек
+                        </Button>
+                      </Box>
+                    </Tooltip>
                   </Group>
                 </Stack>
               </Paper>

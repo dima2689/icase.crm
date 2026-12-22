@@ -1,3 +1,4 @@
+import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { extractPhone10, formatPhoneDisplay, fromKopeks, toKopeks } from '../utils/format';
 import {
@@ -634,21 +635,29 @@ export function usePreorders(pointId?: string | null, cashWhId?: string | null) 
 }
 
 export function usePreorderCatalogModels(cashWhId?: string | null, enabled = true) {
+  const queryClient = useQueryClient();
+  const queryKey = ['preorderCatalogModels', cashWhId ?? 'any'] as const;
   return useQuery({
-    queryKey: ['preorderCatalogModels', cashWhId ?? 'any'],
-    queryFn: () => fetchPreorderCatalogModels(cashWhId),
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, () => fetchPreorderCatalogModels(cashWhId)),
     enabled,
     staleTime: 30_000,
+    networkMode: 'offlineFirst',
   });
 }
 
 export function usePreorderCustomerSearch(query: string, enabled = true) {
+  const queryClient = useQueryClient();
   const trimmed = query.trim();
+  const queryKey = ['preorderCustomerSearch', trimmed] as const;
   return useQuery({
-    queryKey: ['preorderCustomerSearch', trimmed],
-    queryFn: () => searchCustomersForPreorder(trimmed),
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, () => searchCustomersForPreorder(trimmed)),
     enabled: enabled && trimmed.length >= 2,
     staleTime: 15_000,
+    networkMode: 'offlineFirst',
   });
 }
 

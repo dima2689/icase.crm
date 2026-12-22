@@ -1,3 +1,4 @@
+import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActionIcon,
@@ -193,6 +194,7 @@ export function PosScreen({
   const requestIdRef = useRef<string>(generateUuid());
   const lastDraftSignatureRef = useRef<string>('');
 
+  const { online } = useCrmNetworkStatus();
   const settingsQuery = useShopSettings();
   const stockQuery = usePosCatalog(currentStore?.id ?? null, currentStore?.cashWh ?? null, canViewCostPrice);
   const createSaleMutation = useCreateSale(staff);
@@ -837,6 +839,14 @@ export function PosScreen({
 
   const onValidSubmit = async (values: SaleFormValues) => {
     if (createSaleMutation.isPending) return;
+    if (!online) {
+      notifications.show({
+        color: 'orange',
+        title: 'Нет подключения к интернету',
+        message: 'Пробитие чеков временно недоступно в офлайн-режиме до восстановления связи.',
+      });
+      return;
+    }
     if (!currentStore) {
       notifications.show({
         color: 'red',
@@ -2039,33 +2049,37 @@ export function PosScreen({
             </Group>
           </Stack>
 
-          <Button
-            type="submit"
-            fullWidth
-            size="md"
-            mih={46}
-            color="teal"
-            loading={createSaleMutation.isPending}
-            disabled={isCheckoutDisabled}
-          >
-            <Group gap={6} justify="center" wrap="nowrap">
-              <span>Пробить чек</span>
-              {!inDrawer && (
-                <Box component="span" visibleFrom="md">
-                  <Kbd
-                    size="xs"
-                    style={{
-                      backgroundColor: 'rgba(255, 255, 255, 0.92)',
-                      color: '#0F172A',
-                      borderColor: 'rgba(15, 23, 42, 0.2)',
-                    }}
-                  >
-                    F4
-                  </Kbd>
-                </Box>
-              )}
-            </Group>
-          </Button>
+          <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
+            <Box component="span" style={{ display: 'block', width: '100%' }}>
+              <Button
+                type="submit"
+                fullWidth
+                size="md"
+                mih={46}
+                color="teal"
+                loading={createSaleMutation.isPending}
+                disabled={isCheckoutDisabled || !online}
+              >
+                <Group gap={6} justify="center" wrap="nowrap">
+                  <span>Пробить чек</span>
+                  {!inDrawer && (
+                    <Box component="span" visibleFrom="md">
+                      <Kbd
+                        size="xs"
+                        style={{
+                          backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                          color: '#0F172A',
+                          borderColor: 'rgba(15, 23, 42, 0.2)',
+                        }}
+                      >
+                        F4
+                      </Kbd>
+                    </Box>
+                  )}
+                </Group>
+              </Button>
+            </Box>
+          </Tooltip>
         </Stack>
       </div>
     </form>

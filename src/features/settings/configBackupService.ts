@@ -1,0 +1,882 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { listPrintTemplatesSync } from '../../api/printTemplates';
+import {
+  MESSENGER_TEMPLATES_STORAGE_KEY,
+  type MessengerTemplateRecord,
+} from '../../utils/messengerLinks';
+import { PAYROLL_STORAGE_KEY, type StoredPayrollStateV1 } from '../analytics/payrollRules';
+import {
+  MARKETING_CONFIG_STORAGE_KEY,
+  MARKETING_UPDATED_EVENT,
+  type MarketingExportConfig,
+} from '../marketing/marketingConfig';
+import {
+  TELEGRAM_ALERTS_STORAGE_KEY,
+  type TelegramAlertsConfig,
+} from '../notifications/telegramBotService';
+import type { PrintTemplateRecord, QzRoutingSettings } from '../printing/types';
+import {
+  CUSTOM_TAC_STORAGE_KEY,
+  QUICK_RECEIVE_MEMORY_KEY,
+  type CustomTacEntry,
+  type QuickReceiveMemoryRecord,
+} from '../stock/tacDatabase';
+import { TRADEIN_CHECKLIST_STORAGE_KEY } from '../tradein/tradeInChecklist';
+import {
+  WARRANTY_DEFAULTS_STORAGE_KEY,
+  type WarrantyDefaultsConfig,
+} from '../warranty/useWarrantyLookup';
+
+export const CRM_BACKUP_SCHEMA_VERSION = 1 as const;
+export const CRM_BACKUP_APP_ID = 'crm-pos' as const;
+export const CRM_CONFIG_BACKUP_APPLIED_EVENT = 'crm-config-backup-applied';
+
+const PRINT_TEMPLATES_STORAGE_KEY = 'icase_print_templates_v1';
+const PRINT_TEMPLATES_SEEDED_KEY = 'icase_print_templates_seeded_ids_v1';
+const QZ_SETTINGS_STORAGE_KEY = 'icase_qz_settings_v1';
+const QZ_ROUTING_LEGACY_KEY = 'icase_qz_routing_v1';
+const SBP_SETTINGS_STORAGE_KEY = 'crm_sbp_settings_v1';
+const DEFAULT_POINT_STORAGE_KEY = 'icase_point';
+
+export interface PdfmeTemplatesBackupSection {
+  templates: PrintTemplateRecord[];
+  seededPresetIds?: string[];
+}
+
+export interface TacMemoryBackupSection {
+  customTacMap: Record<string, CustomTacEntry>;
+  quickReceiveMemory: Record<string, QuickReceiveMemoryRecord>;
+}
+
+export interface PrintersBackupSection {
+  qzSettings: QzRoutingSettings | null;
+  qzRoutingLegacy?: unknown;
+}
+
+export interface SbpBackupSection {
+  enabled?: boolean;
+  phone?: string;
+  bankName?: string;
+  recipientName?: string;
+  qrStaticPayload?: string;
+  merchantId?: string;
+  apiKey?: string;
+  secretKey?: string;
+  merchantToken?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkstationBackupSection {
+  defaultPointId: string | null;
+}
+
+export interface CrmConfigBackupSections {
+  pdfmeTemplates?: PdfmeTemplatesBackupSection | null;
+  printers?: PrintersBackupSection | null;
+  tacMemory?: TacMemoryBackupSection | null;
+  payrollRules?: StoredPayrollStateV1 | null;
+  telegram?: Partial<TelegramAlertsConfig> | null;
+  marketing?: Partial<MarketingExportConfig> | null;
+  sbp?: SbpBackupSection | null;
+  warranty?: Partial<WarrantyDefaultsConfig> | null;
+  tradeInChecklist?: unknown[] | null;
+  messengerTemplates?: MessengerTemplateRecord[] | null;
+  workstation?: WorkstationBackupSection | null;
+}
+
+export interface CrmConfigBackupV1 {
+  schemaVersion: 1;
+  exportedAt: string;
+  app: 'crm-pos';
+  includesSecrets?: boolean;
+  sections: CrmConfigBackupSections;
+}
+
+export type BackupRestoreMode = 'merge' | 'replace';
+
+export interface BackupSectionSummaryItem {
+  key: keyof CrmConfigBackupSections;
+  label: string;
+  detail: string;
+  containsSecret?: boolean;
+}
+
+export interface ParsedBackupValidationResult {
+  backup: CrmConfigBackupV1;
+  summaryText: string;
+  sectionItems: BackupSectionSummaryItem[];
+  hasAnySecrets: boolean;
+}
+
+export interface LocalSettingsOverview {
+  pdfmeTemplatesCount: number;
+  tacEntriesCount: number;
+  quickReceiveEntriesCount: number;
+  hasPayrollRules: boolean;
+  hasTelegramConfig: boolean;
+  hasTelegramToken: boolean;
+  hasMarketingConfig: boolean;
+  hasWarrantyDefaults: boolean;
+  hasQzPrinters: boolean;
+}
+
+function readJsonFromLocalStorage<T>(key: string): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonToLocalStorage(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    throw new Error(`Переполнено локальное хранилище браузера при записи ключа «${key}»`);
+  }
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
+function stripSecretsFromRecord<T extends Record<string, unknown>>(obj: T): T {
+  const clone: Record<string, unknown> = { ...obj };
+  for (const key of Object.keys(clone)) {
+    if (/token|secret|apikey|api_key|password|privatekey/i.test(key)) {
+      clone[key] = '';
+    }
+  }
+  return clone as T;
+}
+
+function formatBackupFilenameTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  const mm = pad(date.getMonth() + 1);
+  const dd = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const min = pad(date.getMinutes());
+  return `crm-backup-${yyyy}-${mm}-${dd}-${hh}${min}.json`;
+}
+
+/**
+ * Возвращает живую сводку текущих локальных настроек кассы в браузере.
+ */
+export function getCurrentLocalSettingsOverview(): LocalSettingsOverview {
+  const templates = listPrintTemplatesSync();
+  const customTac = readJsonFromLocalStorage<Record<string, CustomTacEntry>>(
+    CUSTOM_TAC_STORAGE_KEY,
+  );
+  const quickMem = readJsonFromLocalStorage<Record<string, QuickReceiveMemoryRecord>>(
+    QUICK_RECEIVE_MEMORY_KEY,
+  );
+  const payroll = readJsonFromLocalStorage<StoredPayrollStateV1>(PAYROLL_STORAGE_KEY);
+  const telegram = readJsonFromLocalStorage<Partial<TelegramAlertsConfig>>(
+    TELEGRAM_ALERTS_STORAGE_KEY,
+  );
+  const marketing = readJsonFromLocalStorage<Partial<MarketingExportConfig>>(
+    MARKETING_CONFIG_STORAGE_KEY,
+  );
+  const warranty = readJsonFromLocalStorage<Partial<WarrantyDefaultsConfig>>(
+    WARRANTY_DEFAULTS_STORAGE_KEY,
+  );
+  const qz = readJsonFromLocalStorage<Partial<QzRoutingSettings>>(QZ_SETTINGS_STORAGE_KEY);
+
+  const hasTelegramToken = Boolean(
+    String(telegram?.botToken ?? '').trim() || String(marketing?.customBotToken ?? '').trim(),
+  );
+
+  const hasQzPrinters = Boolean(
+    qz?.enabled ||
+      qz?.printers?.label ||
+      qz?.printers?.price_tag ||
+      qz?.printers?.receipt ||
+      qz?.printers?.document,
+  );
+
+  return {
+    pdfmeTemplatesCount: templates.length,
+    tacEntriesCount: customTac && isPlainRecord(customTac) ? Object.keys(customTac).length : 0,
+    quickReceiveEntriesCount:
+      quickMem && isPlainRecord(quickMem) ? Object.keys(quickMem).length : 0,
+    hasPayrollRules: Boolean(payroll),
+    hasTelegramConfig: Boolean(telegram?.chatId || telegram?.botToken || telegram?.enabled),
+    hasTelegramToken,
+    hasMarketingConfig: Boolean(marketing?.channelId || marketing?.avitoAddress),
+    hasWarrantyDefaults: Boolean(warranty),
+    hasQzPrinters,
+  };
+}
+
+/**
+ * Собирает объект полного JSON-бэкапа всех локальных настроек рабочего места кассы.
+ */
+export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): CrmConfigBackupV1 {
+  const includeSecrets = options?.includeSecrets ?? true;
+
+  // 1. Шаблоны pdfme (гарантированно инициализирует дефолты + кастомные шаблоны)
+  const templates = listPrintTemplatesSync();
+  const seededIds =
+    readJsonFromLocalStorage<string[]>(PRINT_TEMPLATES_SEEDED_KEY) ??
+    templates.map((t) => t.id);
+
+  // 2. Принтеры и QZ Tray
+  const qzSettings = readJsonFromLocalStorage<QzRoutingSettings>(QZ_SETTINGS_STORAGE_KEY);
+  const qzRoutingLegacy = readJsonFromLocalStorage<unknown>(QZ_ROUTING_LEGACY_KEY);
+
+  // 3. Самообучаемая база TAC и память быстрой приёмки
+  const customTacMap =
+    readJsonFromLocalStorage<Record<string, CustomTacEntry>>(CUSTOM_TAC_STORAGE_KEY) ?? {};
+  const quickReceiveMemory =
+    readJsonFromLocalStorage<Record<string, QuickReceiveMemoryRecord>>(
+      QUICK_RECEIVE_MEMORY_KEY,
+    ) ?? {};
+
+  // 4. Правила зарплаты и мотивации
+  const payrollRules = readJsonFromLocalStorage<StoredPayrollStateV1>(PAYROLL_STORAGE_KEY);
+
+  // 5. Telegram-уведомления владельцу
+  const rawTelegram = readJsonFromLocalStorage<Partial<TelegramAlertsConfig>>(
+    TELEGRAM_ALERTS_STORAGE_KEY,
+  );
+  const telegram = rawTelegram
+    ? includeSecrets
+      ? { ...rawTelegram }
+      : { ...rawTelegram, botToken: '' }
+    : null;
+
+  // 6. Telegram-канал и Авито XML
+  const rawMarketing = readJsonFromLocalStorage<Partial<MarketingExportConfig>>(
+    MARKETING_CONFIG_STORAGE_KEY,
+  );
+  const marketing = rawMarketing
+    ? includeSecrets
+      ? { ...rawMarketing }
+      : { ...rawMarketing, customBotToken: '' }
+    : null;
+
+  // 7. Локальные настройки СБП (если заданы на рабочем месте)
+  const rawSbp = readJsonFromLocalStorage<SbpBackupSection>(SBP_SETTINGS_STORAGE_KEY);
+  const sbp = rawSbp ? (includeSecrets ? { ...rawSbp } : stripSecretsFromRecord(rawSbp)) : null;
+
+  // 8. Сроки гарантии по умолчанию (Новые / Б/У)
+  const warranty = readJsonFromLocalStorage<Partial<WarrantyDefaultsConfig>>(
+    WARRANTY_DEFAULTS_STORAGE_KEY,
+  );
+
+  // 9. Чек-лист Trade-In и шаблоны сообщений WhatsApp / Telegram
+  const tradeInChecklist = readJsonFromLocalStorage<unknown[]>(TRADEIN_CHECKLIST_STORAGE_KEY);
+  const messengerTemplates = readJsonFromLocalStorage<MessengerTemplateRecord[]>(
+    MESSENGER_TEMPLATES_STORAGE_KEY,
+  );
+
+  // 10. Привязка точки на ПК
+  const defaultPointId =
+    typeof window !== 'undefined'
+      ? window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY)
+      : null;
+
+  return {
+    schemaVersion: CRM_BACKUP_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    app: CRM_BACKUP_APP_ID,
+    includesSecrets: includeSecrets,
+    sections: {
+      pdfmeTemplates: {
+        templates,
+        seededPresetIds: Array.isArray(seededIds) ? seededIds : [],
+      },
+      printers:
+        qzSettings || qzRoutingLegacy !== null
+          ? {
+              qzSettings,
+              ...(qzRoutingLegacy !== null ? { qzRoutingLegacy } : {}),
+            }
+          : null,
+      tacMemory: {
+        customTacMap: isPlainRecord(customTacMap) ? customTacMap : {},
+        quickReceiveMemory: isPlainRecord(quickReceiveMemory) ? quickReceiveMemory : {},
+      },
+      payrollRules: payrollRules ?? null,
+      telegram,
+      marketing,
+      sbp,
+      warranty: warranty ?? null,
+      tradeInChecklist: Array.isArray(tradeInChecklist) ? tradeInChecklist : null,
+      messengerTemplates: Array.isArray(messengerTemplates) ? messengerTemplates : null,
+      workstation: defaultPointId ? { defaultPointId } : null,
+    },
+  };
+}
+
+/**
+ * Экспортирует все локальные настройки кассы в единый файл `crm-backup-YYYY-MM-DD-HHmm.json`.
+ */
+export function exportCrmBackup(options?: { includeSecrets?: boolean }): {
+  backup: CrmConfigBackupV1;
+  filename: string;
+} {
+  const backup = buildCrmBackupPayload(options);
+  const filename = formatBackupFilenameTimestamp(new Date());
+  const jsonText = JSON.stringify(backup, null, 2);
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  return { backup, filename };
+}
+
+function pluralizeRu(count: number, one: string, few: string, many: string): string {
+  const mod100 = Math.abs(count) % 100;
+  const mod10 = mod100 % 10;
+  if (mod100 > 10 && mod100 < 20) return many;
+  if (mod10 > 1 && mod10 < 5) return few;
+  if (mod10 === 1) return one;
+  return many;
+}
+
+/**
+ * Проверяет JSON-файл резервной копии, версию схемы и формирует понятную сводку перед импортом.
+ */
+export function parseAndValidateBackup(fileText: string): ParsedBackupValidationResult {
+  const trimmed = String(fileText ?? '').trim();
+  if (!trimmed) {
+    throw new Error('Выбранный файл пуст. Загрузите корректный JSON-файл резервной копии кассы.');
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Файл повреждён или не является валидным JSON.');
+  }
+
+  if (!isPlainRecord(raw)) {
+    throw new Error('Некорректный формат резервной копии: корневой элемент должен быть JSON-объектом.');
+  }
+
+  const version = Number(raw.schemaVersion);
+  if (version !== CRM_BACKUP_SCHEMA_VERSION) {
+    throw new Error(
+      `Неподдерживаемая версия схемы резервной копии (schemaVersion: ${String(raw.schemaVersion ?? 'не указана')}). Ожидается версия ${CRM_BACKUP_SCHEMA_VERSION}.`,
+    );
+  }
+
+  if (raw.app !== undefined && raw.app !== 'crm-pos' && raw.app !== 'icase-crm') {
+    throw new Error(
+      `Файл создан другим приложением (${String(raw.app)}). Ожидается резервная копия кассы (app: "crm-pos").`,
+    );
+  }
+
+  if (!isPlainRecord(raw.sections)) {
+    throw new Error('В файле отсутствует обязательный раздел "sections" с настройками кассы.');
+  }
+
+  const sections = raw.sections as CrmConfigBackupSections;
+  const summaryParts: string[] = [];
+  const sectionItems: BackupSectionSummaryItem[] = [];
+  let hasAnySecrets = false;
+
+  // 1. pdfmeTemplates
+  if (
+    sections.pdfmeTemplates &&
+    Array.isArray(sections.pdfmeTemplates.templates) &&
+    sections.pdfmeTemplates.templates.length > 0
+  ) {
+    const count = sections.pdfmeTemplates.templates.length;
+    const phrase = `${count} ${pluralizeRu(count, 'шаблон', 'шаблона', 'шаблонов')} pdfme`;
+    summaryParts.push(phrase);
+    sectionItems.push({
+      key: 'pdfmeTemplates',
+      label: 'Шаблоны печати pdfme',
+      detail: `${count} шт. (ценники, этикетки IMEI, чеки, акты и талоны)`,
+    });
+  }
+
+  // 2. tacMemory
+  if (sections.tacMemory && isPlainRecord(sections.tacMemory)) {
+    const tacCount = isPlainRecord(sections.tacMemory.customTacMap)
+      ? Object.keys(sections.tacMemory.customTacMap).length
+      : 0;
+    const memCount = isPlainRecord(sections.tacMemory.quickReceiveMemory)
+      ? Object.keys(sections.tacMemory.quickReceiveMemory).length
+      : 0;
+    const totalTac = tacCount + memCount;
+    if (totalTac > 0) {
+      summaryParts.push(
+        `${totalTac} ${pluralizeRu(totalTac, 'запись', 'записи', 'записей')} TAC`,
+      );
+      sectionItems.push({
+        key: 'tacMemory',
+        label: 'Самообучаемая база TAC и память приёмки',
+        detail: `Кодов TAC: ${tacCount}, карточек автоподстановки цен: ${memCount}`,
+      });
+    }
+  }
+
+  // 3. printers
+  if (sections.printers?.qzSettings) {
+    summaryParts.push('маршрутизация принтеров QZ Tray');
+    const p = sections.printers.qzSettings.printers;
+    const boundCount = [p?.label, p?.price_tag, p?.receipt, p?.document].filter(Boolean).length;
+    sectionItems.push({
+      key: 'printers',
+      label: 'Принтеры и QZ Tray',
+      detail:
+        boundCount > 0
+          ? `Назначено принтеров по ролям: ${boundCount}`
+          : 'Параметры прямой печати и формата ценников',
+    });
+  }
+
+  // 4. payrollRules
+  if (sections.payrollRules && isPlainRecord(sections.payrollRules)) {
+    summaryParts.push('правила зарплаты');
+    const adjCount = isPlainRecord(sections.payrollRules.adjustments)
+      ? Object.keys(sections.payrollRules.adjustments).length
+      : 0;
+    sectionItems.push({
+      key: 'payrollRules',
+      label: 'Зарплата и мотивация продавцов',
+      detail:
+        adjCount > 0
+          ? `Ставки по 5 категориям + ${adjCount} записей премий/штрафов`
+          : 'Ставка за выход и комиссии по 5 категориям',
+    });
+  }
+
+  // 5. telegram
+  if (sections.telegram && isPlainRecord(sections.telegram)) {
+    const hasToken = Boolean(String(sections.telegram.botToken ?? '').trim());
+    if (hasToken) hasAnySecrets = true;
+    summaryParts.push('настройки Telegram');
+    sectionItems.push({
+      key: 'telegram',
+      label: 'Telegram-уведомления владельцу',
+      detail: hasToken
+        ? 'Включая Bot Token, Chat ID и триггеры антифрода'
+        : 'Chat ID и триггеры антифрода (без секретного токена)',
+      containsSecret: hasToken,
+    });
+  }
+
+  // 6. marketing
+  if (sections.marketing && isPlainRecord(sections.marketing)) {
+    const hasToken = Boolean(String(sections.marketing.customBotToken ?? '').trim());
+    if (hasToken) hasAnySecrets = true;
+    summaryParts.push('шаблоны канала и Авито');
+    sectionItems.push({
+      key: 'marketing',
+      label: 'Публикация в Telegram-канал и Авито XML',
+      detail: hasToken
+        ? 'Шаблоны постов, реквизиты Авито и отдельный токен бота'
+        : 'Шаблоны постов Новое/Б/У, контакты и реквизиты Авито',
+      containsSecret: hasToken,
+    });
+  }
+
+  // 7. sbp
+  if (sections.sbp && isPlainRecord(sections.sbp) && Object.keys(sections.sbp).length > 0) {
+    const hasToken = Object.entries(sections.sbp).some(
+      ([k, v]) => /token|secret|apikey|api_key/i.test(k) && Boolean(String(v ?? '').trim()),
+    );
+    if (hasToken) hasAnySecrets = true;
+    summaryParts.push('настройки СБП');
+    sectionItems.push({
+      key: 'sbp',
+      label: 'Настройки СБП',
+      detail: hasToken ? 'Реквизиты СБП и ключи терминала' : 'Параметры оплаты СБП',
+      containsSecret: hasToken,
+    });
+  }
+
+  // 8. warranty
+  if (sections.warranty && isPlainRecord(sections.warranty)) {
+    summaryParts.push('сроки гарантии');
+    const newD = sections.warranty.newDeviceDays ?? 365;
+    const usedD = sections.warranty.usedDeviceDays ?? 30;
+    sectionItems.push({
+      key: 'warranty',
+      label: 'Сроки гарантии по умолчанию',
+      detail: `Новые: ${newD} дн., Б/У: ${usedD} дн.`,
+    });
+  }
+
+  // 9. tradeInChecklist
+  if (Array.isArray(sections.tradeInChecklist) && sections.tradeInChecklist.length > 0) {
+    sectionItems.push({
+      key: 'tradeInChecklist',
+      label: 'Чек-лист диагностики Trade-In',
+      detail: `Пунктов проверки: ${sections.tradeInChecklist.length}`,
+    });
+  }
+
+  // 10. messengerTemplates
+  if (Array.isArray(sections.messengerTemplates) && sections.messengerTemplates.length > 0) {
+    sectionItems.push({
+      key: 'messengerTemplates',
+      label: 'Шаблоны быстрых сообщений WhatsApp / Telegram',
+      detail: `Шаблонов: ${sections.messengerTemplates.length}`,
+    });
+  }
+
+  // 11. workstation
+  if (sections.workstation?.defaultPointId) {
+    sectionItems.push({
+      key: 'workstation',
+      label: 'Привязка торговой точки рабочего места',
+      detail: 'Сохранённая точка по умолчанию для этого ПК',
+    });
+  }
+
+  if (sectionItems.length === 0) {
+    throw new Error('В выбранном JSON-файле не найдено ни одной секции настроек для импорта.');
+  }
+
+  const summaryText =
+    summaryParts.length > 0
+      ? `Найдено: ${summaryParts.join(', ')}`
+      : `Найдено секций настроек: ${sectionItems.length}`;
+
+  const validatedBackup: CrmConfigBackupV1 = {
+    schemaVersion: 1,
+    exportedAt:
+      typeof raw.exportedAt === 'string' && raw.exportedAt
+        ? raw.exportedAt
+        : new Date().toISOString(),
+    app: 'crm-pos',
+    includesSecrets: Boolean(raw.includesSecrets ?? hasAnySecrets),
+    sections,
+  };
+
+  return {
+    backup: validatedBackup,
+    summaryText,
+    sectionItems,
+    hasAnySecrets,
+  };
+}
+
+function mergeTemplatesArray(
+  localList: PrintTemplateRecord[],
+  incomingList: PrintTemplateRecord[],
+): PrintTemplateRecord[] {
+  const byId = new Map<string, PrintTemplateRecord>();
+  for (const item of localList) {
+    if (item?.id) byId.set(item.id, item);
+  }
+  for (const inc of incomingList) {
+    if (!inc?.id) continue;
+    const existing = byId.get(inc.id);
+    if (!existing) {
+      byId.set(inc.id, inc);
+      continue;
+    }
+    const existingTime = Date.parse(existing.updatedAt || '') || 0;
+    const incomingTime = Date.parse(inc.updatedAt || '') || 0;
+    if (incomingTime >= existingTime) {
+      byId.set(inc.id, inc);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function mergeUpdatedAtDictionary<T extends { updatedAt?: string }>(
+  localDict: Record<string, T>,
+  incomingDict: Record<string, T>,
+): Record<string, T> {
+  const merged: Record<string, T> = { ...localDict };
+  for (const [key, inc] of Object.entries(incomingDict)) {
+    if (!inc || typeof inc !== 'object') continue;
+    const cur = merged[key];
+    if (!cur) {
+      merged[key] = inc;
+      continue;
+    }
+    const curTs = Date.parse(cur.updatedAt || '') || 0;
+    const incTs = Date.parse(inc.updatedAt || '') || 0;
+    if (incTs >= curTs) {
+      merged[key] = inc;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Применяет проверенный JSON-бэкап в `localStorage` в режиме объединения (`merge`) или полной перезаписи (`replace`).
+ */
+export function applyCrmBackup(
+  backup: CrmConfigBackupV1,
+  mode: BackupRestoreMode,
+  options?: { queryClient?: QueryClient },
+): { appliedSectionsCount: number } {
+  const { sections } = backup;
+  let appliedSectionsCount = 0;
+
+  // 1. Шаблоны pdfme
+  if (sections.pdfmeTemplates && Array.isArray(sections.pdfmeTemplates.templates)) {
+    const incomingTemplates = sections.pdfmeTemplates.templates;
+    const incomingSeeded = Array.isArray(sections.pdfmeTemplates.seededPresetIds)
+      ? sections.pdfmeTemplates.seededPresetIds
+      : incomingTemplates.map((t) => t.id);
+
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(PRINT_TEMPLATES_STORAGE_KEY, incomingTemplates);
+      writeJsonToLocalStorage(PRINT_TEMPLATES_SEEDED_KEY, incomingSeeded);
+    } else {
+      const localTemplates = listPrintTemplatesSync();
+      const localSeeded = readJsonFromLocalStorage<string[]>(PRINT_TEMPLATES_SEEDED_KEY) ?? [];
+      const mergedTemplates = mergeTemplatesArray(localTemplates, incomingTemplates);
+      const mergedSeeded = Array.from(new Set([...localSeeded, ...incomingSeeded]));
+      writeJsonToLocalStorage(PRINT_TEMPLATES_STORAGE_KEY, mergedTemplates);
+      writeJsonToLocalStorage(PRINT_TEMPLATES_SEEDED_KEY, mergedSeeded);
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 2. Самообучаемая база TAC и память быстрой приёмки
+  if (sections.tacMemory && isPlainRecord(sections.tacMemory)) {
+    const incTac = isPlainRecord(sections.tacMemory.customTacMap)
+      ? (sections.tacMemory.customTacMap as Record<string, CustomTacEntry>)
+      : {};
+    const incQuick = isPlainRecord(sections.tacMemory.quickReceiveMemory)
+      ? (sections.tacMemory.quickReceiveMemory as Record<string, QuickReceiveMemoryRecord>)
+      : {};
+
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(CUSTOM_TAC_STORAGE_KEY, incTac);
+      writeJsonToLocalStorage(QUICK_RECEIVE_MEMORY_KEY, incQuick);
+    } else {
+      const curTac =
+        readJsonFromLocalStorage<Record<string, CustomTacEntry>>(CUSTOM_TAC_STORAGE_KEY) ?? {};
+      const curQuick =
+        readJsonFromLocalStorage<Record<string, QuickReceiveMemoryRecord>>(
+          QUICK_RECEIVE_MEMORY_KEY,
+        ) ?? {};
+      writeJsonToLocalStorage(
+        CUSTOM_TAC_STORAGE_KEY,
+        mergeUpdatedAtDictionary(isPlainRecord(curTac) ? curTac : {}, incTac),
+      );
+      writeJsonToLocalStorage(
+        QUICK_RECEIVE_MEMORY_KEY,
+        mergeUpdatedAtDictionary(isPlainRecord(curQuick) ? curQuick : {}, incQuick),
+      );
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 3. Принтеры и QZ Tray
+  if (sections.printers) {
+    if (sections.printers.qzSettings) {
+      if (mode === 'replace') {
+        writeJsonToLocalStorage(QZ_SETTINGS_STORAGE_KEY, sections.printers.qzSettings);
+      } else {
+        const curQz = readJsonFromLocalStorage<QzRoutingSettings>(QZ_SETTINGS_STORAGE_KEY);
+        const incQz = sections.printers.qzSettings;
+        const mergedQz: QzRoutingSettings = curQz
+          ? {
+              enabled: incQz.enabled ?? curQz.enabled,
+              printers: {
+                label: incQz.printers?.label || curQz.printers?.label || '',
+                price_tag: incQz.printers?.price_tag || curQz.printers?.price_tag || '',
+                receipt: incQz.printers?.receipt || curQz.printers?.receipt || '',
+                document: incQz.printers?.document || curQz.printers?.document || '',
+              },
+              priceTagFormat: incQz.priceTagFormat ?? curQz.priceTagFormat,
+              siteUrl: incQz.siteUrl || curQz.siteUrl || '',
+            }
+          : incQz;
+        writeJsonToLocalStorage(QZ_SETTINGS_STORAGE_KEY, mergedQz);
+      }
+    }
+    if (sections.printers.qzRoutingLegacy !== undefined) {
+      writeJsonToLocalStorage(QZ_ROUTING_LEGACY_KEY, sections.printers.qzRoutingLegacy);
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 4. Правила зарплаты и мотивации
+  if (sections.payrollRules && isPlainRecord(sections.payrollRules)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(PAYROLL_STORAGE_KEY, sections.payrollRules);
+    } else {
+      const curPayroll = readJsonFromLocalStorage<StoredPayrollStateV1>(PAYROLL_STORAGE_KEY);
+      const mergedAdjustments = {
+        ...(isPlainRecord(curPayroll?.adjustments) ? curPayroll.adjustments : {}),
+        ...(isPlainRecord(sections.payrollRules.adjustments)
+          ? sections.payrollRules.adjustments
+          : {}),
+      };
+      writeJsonToLocalStorage(PAYROLL_STORAGE_KEY, {
+        ...sections.payrollRules,
+        adjustments: mergedAdjustments,
+      });
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 5. Telegram-уведомления владельцу
+  if (sections.telegram && isPlainRecord(sections.telegram)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(TELEGRAM_ALERTS_STORAGE_KEY, sections.telegram);
+    } else {
+      const curTg =
+        readJsonFromLocalStorage<Partial<TelegramAlertsConfig>>(TELEGRAM_ALERTS_STORAGE_KEY) ?? {};
+      const incToken = String(sections.telegram.botToken ?? '').trim();
+      writeJsonToLocalStorage(TELEGRAM_ALERTS_STORAGE_KEY, {
+        ...curTg,
+        ...sections.telegram,
+        botToken: incToken || String(curTg.botToken ?? '').trim(),
+      });
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 6. Публикация в Telegram-канал и Авито XML
+  if (sections.marketing && isPlainRecord(sections.marketing)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(MARKETING_CONFIG_STORAGE_KEY, sections.marketing);
+    } else {
+      const curMkt =
+        readJsonFromLocalStorage<Partial<MarketingExportConfig>>(MARKETING_CONFIG_STORAGE_KEY) ??
+        {};
+      const incToken = String(sections.marketing.customBotToken ?? '').trim();
+      const mergedPublished = {
+        ...(isPlainRecord(curMkt.publishedTelegramMap) ? curMkt.publishedTelegramMap : {}),
+        ...(isPlainRecord(sections.marketing.publishedTelegramMap)
+          ? sections.marketing.publishedTelegramMap
+          : {}),
+      };
+      writeJsonToLocalStorage(MARKETING_CONFIG_STORAGE_KEY, {
+        ...curMkt,
+        ...sections.marketing,
+        customBotToken: incToken || String(curMkt.customBotToken ?? '').trim(),
+        publishedTelegramMap: mergedPublished,
+      });
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 7. СБП
+  if (sections.sbp && isPlainRecord(sections.sbp)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(SBP_SETTINGS_STORAGE_KEY, sections.sbp);
+    } else {
+      const curSbp = readJsonFromLocalStorage<SbpBackupSection>(SBP_SETTINGS_STORAGE_KEY) ?? {};
+      const mergedSbp: Record<string, unknown> = { ...curSbp, ...sections.sbp };
+      for (const key of Object.keys(curSbp)) {
+        if (
+          /token|secret|apikey|api_key/i.test(key) &&
+          !String(sections.sbp[key] ?? '').trim() &&
+          String(curSbp[key] ?? '').trim()
+        ) {
+          mergedSbp[key] = curSbp[key];
+        }
+      }
+      writeJsonToLocalStorage(SBP_SETTINGS_STORAGE_KEY, mergedSbp);
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 8. Сроки гарантии по умолчанию
+  if (sections.warranty && isPlainRecord(sections.warranty)) {
+    writeJsonToLocalStorage(WARRANTY_DEFAULTS_STORAGE_KEY, sections.warranty);
+    appliedSectionsCount += 1;
+  }
+
+  // 9. Чек-лист Trade-In
+  if (Array.isArray(sections.tradeInChecklist)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(TRADEIN_CHECKLIST_STORAGE_KEY, sections.tradeInChecklist);
+    } else {
+      const curList = readJsonFromLocalStorage<Array<{ id?: string }>>(
+        TRADEIN_CHECKLIST_STORAGE_KEY,
+      );
+      if (Array.isArray(curList)) {
+        const byId = new Map<string, unknown>();
+        for (const it of curList) {
+          if (it?.id) byId.set(String(it.id), it);
+        }
+        for (const inc of sections.tradeInChecklist as Array<{ id?: string }>) {
+          if (inc?.id) byId.set(String(inc.id), inc);
+        }
+        writeJsonToLocalStorage(TRADEIN_CHECKLIST_STORAGE_KEY, Array.from(byId.values()));
+      } else {
+        writeJsonToLocalStorage(TRADEIN_CHECKLIST_STORAGE_KEY, sections.tradeInChecklist);
+      }
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10. Шаблоны сообщений мессенджеров
+  if (Array.isArray(sections.messengerTemplates)) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(MESSENGER_TEMPLATES_STORAGE_KEY, sections.messengerTemplates);
+    } else {
+      const curMsgs = readJsonFromLocalStorage<MessengerTemplateRecord[]>(
+        MESSENGER_TEMPLATES_STORAGE_KEY,
+      );
+      if (Array.isArray(curMsgs)) {
+        const byId = new Map<string, MessengerTemplateRecord>();
+        for (const m of curMsgs) {
+          if (m?.id) byId.set(m.id, m);
+        }
+        for (const inc of sections.messengerTemplates) {
+          if (inc?.id) byId.set(inc.id, inc);
+        }
+        writeJsonToLocalStorage(MESSENGER_TEMPLATES_STORAGE_KEY, Array.from(byId.values()));
+      } else {
+        writeJsonToLocalStorage(MESSENGER_TEMPLATES_STORAGE_KEY, sections.messengerTemplates);
+      }
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 11. Привязка точки на ПК
+  if (sections.workstation?.defaultPointId && typeof window !== 'undefined') {
+    const existingPoint = window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY);
+    if (mode === 'replace' || !existingPoint) {
+      try {
+        window.localStorage.setItem(
+          DEFAULT_POINT_STORAGE_KEY,
+          sections.workstation.defaultPointId,
+        );
+      } catch {
+        // ignore
+      }
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // Синхронизируем живые подписчики интерфейса без перезагрузки вкладки
+  if (options?.queryClient) {
+    void options.queryClient.invalidateQueries({ queryKey: ['printTemplates'] });
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new Event(MARKETING_UPDATED_EVENT));
+      window.dispatchEvent(
+        new CustomEvent(CRM_CONFIG_BACKUP_APPLIED_EVENT, { detail: { mode } }),
+      );
+    } catch {
+      // ignore event dispatch errors
+    }
+  }
+
+  return { appliedSectionsCount };
+}

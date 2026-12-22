@@ -136,11 +136,14 @@ body,
   max-height: 100dvh;
   min-height: 100dvh;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .pos-terminal-root {
+  flex: 1 1 0%;
   height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
-  max-height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
+  max-height: 100%;
   display: flex;
   flex-direction: row;
   min-height: 0;

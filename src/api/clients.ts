@@ -1,3 +1,4 @@
+import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   extractPhone10,
@@ -940,13 +941,16 @@ export interface UseClientsListParams {
 }
 
 export function useClientsList(params?: UseClientsListParams) {
+  const queryClient = useQueryClient();
   const search = params?.search ?? '';
   const segment = params?.segment ?? 'all';
+  const queryKey = ['clients', 'list'] as const;
 
   return useQuery({
-    queryKey: ['clients', 'list'],
-    queryFn: fetchClientsList,
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchClientsList),
     staleTime: 15_000,
+    networkMode: 'offlineFirst',
     select: (rows) => {
       return rows.filter((c) => {
         if (segment === 'with_purchases' && c.purchasesCount === 0) return false;

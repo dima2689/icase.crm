@@ -1,3 +1,4 @@
+import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -770,19 +771,25 @@ export async function createPosSale(
 }
 
 export function useStores(initialStores?: StorePoint[]) {
+  const queryClient = useQueryClient();
+  const queryKey = ['stores'] as const;
   return useQuery({
-    queryKey: ['stores'],
-    queryFn: fetchStores,
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchStores),
     initialData: initialStores && initialStores.length > 0 ? initialStores : undefined,
     staleTime: 60_000,
+    networkMode: 'offlineFirst',
   });
 }
 
 export function useShopSettings() {
+  const queryClient = useQueryClient();
+  const queryKey = ['shopSettings'] as const;
   return useQuery({
-    queryKey: ['shopSettings'],
-    queryFn: fetchShopSettings,
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchShopSettings),
     staleTime: 120_000,
+    networkMode: 'offlineFirst',
   });
 }
 
@@ -793,21 +800,31 @@ export function usePosCatalog(
   cashWhId: string | null,
   allowCost = false,
 ) {
+  const queryClient = useQueryClient();
+  const queryKey = ['posCatalog', pointId, cashWhId, allowCost] as const;
   return useQuery({
-    queryKey: ['posCatalog', pointId, cashWhId, allowCost],
-    queryFn: () => fetchPointCatalogAndStock(pointId!, cashWhId, allowCost),
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, () =>
+        fetchPointCatalogAndStock(pointId!, cashWhId, allowCost),
+      ),
     enabled: Boolean(pointId && cashWhId),
     staleTime: 20_000,
+    networkMode: 'offlineFirst',
   });
 }
 
 export function useCustomerLookup(phone: string) {
+  const queryClient = useQueryClient();
   const phoneKey = extractPhone10(phone);
+  const queryKey = ['customerLookup', phoneKey] as const;
   return useQuery({
-    queryKey: ['customerLookup', phoneKey],
-    queryFn: () => lookupCustomerByPhone(phoneKey),
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, () => lookupCustomerByPhone(phoneKey)),
     enabled: phoneKey.length === 10,
     staleTime: 30_000,
+    networkMode: 'offlineFirst',
   });
 }
 

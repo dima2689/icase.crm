@@ -1,4 +1,9 @@
 import type { User } from '@supabase/supabase-js';
+import {
+  isLikelyNetworkOfflineError,
+  loadCachedStartupAuthContext,
+  saveCachedStartupAuthContext,
+} from '../utils/offlineCache';
 import { mapBackendError, supabase } from './client';
 import type { StaffProfile, StaffRole, StorePoint } from './types';
 
@@ -73,52 +78,72 @@ export async function signOutStaff(): Promise<void> {
 }
 
 export async function fetchStartupAuthContext(authUser: User): Promise<StartupAuthContext> {
-  const { data: ctxData, error: ctxErr } = await supabase.rpc('pos_startup_context');
-
-  let employeeRow: RawEmployeeRow | null = null;
-  let pointRows: RawPointRow[] | null = null;
-
-  if (!ctxErr && ctxData && typeof ctxData === 'object') {
-    const typed = ctxData as { employee?: RawEmployeeRow | null; points?: RawPointRow[] | null };
-    employeeRow = typed.employee ?? null;
-    pointRows = Array.isArray(typed.points) ? typed.points : null;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const cachedOffline = await loadCachedStartupAuthContext<StartupAuthContext>(authUser.id);
+    if (cachedOffline) {
+      return cachedOffline;
+    }
   }
 
-  if (!employeeRow) {
-    const { data: st, error: stErr } = await supabase
-      .from('staff')
-      .select('*')
-      .eq('id', authUser.id)
-      .maybeSingle();
-    if (stErr) throw mapBackendError(stErr, 'staff');
-    employeeRow = (st as RawEmployeeRow | null) ?? null;
+  try {
+    const { data: ctxData, error: ctxErr } = await supabase.rpc('pos_startup_context');
+
+    let employeeRow: RawEmployeeRow | null = null;
+    let pointRows: RawPointRow[] | null = null;
+
+    if (!ctxErr && ctxData && typeof ctxData === 'object') {
+      const typed = ctxData as { employee?: RawEmployeeRow | null; points?: RawPointRow[] | null };
+      employeeRow = typed.employee ?? null;
+      pointRows = Array.isArray(typed.points) ? typed.points : null;
+    }
+
+    if (!employeeRow) {
+      const { data: st, error: stErr } = await supabase
+        .from('staff')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (stErr) throw mapBackendError(stErr, 'staff');
+      employeeRow = (st as RawEmployeeRow | null) ?? null;
+    }
+
+    if (!employeeRow || employeeRow.is_active === false) {
+      throw new Error('Учётная запись сотрудника не активна или ожидает подтверждения владельцем');
+    }
+
+    if (!pointRows) {
+      const { data: pts, error: ptErr } = await supabase
+        .from('points')
+        .select('*')
+        .order('sort', { ascending: true });
+      if (ptErr) throw mapBackendError(ptErr, 'points');
+      pointRows = (pts as RawPointRow[]) ?? [];
+    }
+
+    void supabase.rpc('staff_touch').then(
+      () => undefined,
+      () => undefined,
+    );
+
+    const activePoints = pointRows
+      .map(mapPointRow)
+      .filter((pt) => pt.isActive)
+      .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'ru'));
+
+    const resolved: StartupAuthContext = {
+      staff: mapStaffRow(employeeRow, authUser),
+      points: activePoints,
+    };
+
+    void saveCachedStartupAuthContext(authUser.id, resolved);
+    return resolved;
+  } catch (err) {
+    if (isLikelyNetworkOfflineError(err)) {
+      const cached = await loadCachedStartupAuthContext<StartupAuthContext>(authUser.id);
+      if (cached) {
+        return cached;
+      }
+    }
+    throw err;
   }
-
-  if (!employeeRow || employeeRow.is_active === false) {
-    throw new Error('Учётная запись сотрудника не активна или ожидает подтверждения владельцем');
-  }
-
-  if (!pointRows) {
-    const { data: pts, error: ptErr } = await supabase
-      .from('points')
-      .select('*')
-      .order('sort', { ascending: true });
-    if (ptErr) throw mapBackendError(ptErr, 'points');
-    pointRows = (pts as RawPointRow[]) ?? [];
-  }
-
-  void supabase.rpc('staff_touch').then(
-    () => undefined,
-    () => undefined,
-  );
-
-  const activePoints = pointRows
-    .map(mapPointRow)
-    .filter((pt) => pt.isActive)
-    .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'ru'));
-
-  return {
-    staff: mapStaffRow(employeeRow, authUser),
-    points: activePoints,
-  };
 }

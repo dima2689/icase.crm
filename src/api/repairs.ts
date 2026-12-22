@@ -1,3 +1,4 @@
+import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { compressImage } from '../utils/compressImage';
 import {
@@ -930,19 +931,27 @@ export function useDeleteRepairWork() {
 }
 
 export function useAvailableServiceParts(point: StorePoint | null) {
+  const queryClient = useQueryClient();
+  const queryKey = ['serviceParts', point?.id, point?.serviceWh, point?.cashWh] as const;
   return useQuery({
-    queryKey: ['serviceParts', point?.id, point?.serviceWh, point?.cashWh],
-    queryFn: () => fetchAvailableServiceParts(point),
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, () => fetchAvailableServiceParts(point)),
     enabled: Boolean(point?.serviceWh || point?.cashWh),
     staleTime: 15_000,
+    networkMode: 'offlineFirst',
   });
 }
 
 export function useServicePriceCatalog() {
+  const queryClient = useQueryClient();
+  const queryKey = ['servicePriceCatalog'] as const;
   return useQuery({
-    queryKey: ['servicePriceCatalog'],
-    queryFn: fetchServicePriceCatalog,
+    queryKey,
+    queryFn: () =>
+      withOfflineQueryFallback(queryClient, queryKey, fetchServicePriceCatalog),
     staleTime: 120_000,
+    networkMode: 'offlineFirst',
   });
 }
 

@@ -1,3 +1,4 @@
+import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compressImage } from '../utils/compressImage';
@@ -854,10 +855,13 @@ export async function transferStockBetweenWarehouses(
 /* ── Хуки TanStack Query для экрана Склада ───────────────────────────────── */
 
 export function useStockList(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  const queryKey = ['stockList', staff.id, staff.role] as const;
   return useQuery({
-    queryKey: ['stockList', staff.id, staff.role],
-    queryFn: () => fetchStockList(staff),
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
     staleTime: 20_000,
+    networkMode: 'offlineFirst',
   });
 }
 

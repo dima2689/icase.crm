@@ -1,8 +1,18 @@
 import { useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
-import { BellRing, Building2, Globe, Megaphone, Printer, Settings, ShieldCheck } from 'lucide-react';
+import {
+  BellRing,
+  Building2,
+  DatabaseBackup,
+  Globe,
+  Megaphone,
+  Printer,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
 import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
 import { PointsSettingsTab } from './PointsSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
@@ -40,7 +50,7 @@ export function SettingsPage({
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
               {perms.canManageSettings
-                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, публикация в Telegram-канал и Авито, принтеры QZ Tray и параметры рабочего места.'
+                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, публикация в Telegram-канал и Авито, принтеры QZ Tray, резервное копирование JSON и офлайн-кэш каталога.'
                 : 'Параметры текущей торговой точки, принтеры QZ Tray и настройки рабочего места.'}
             </Text>
           </Box>
@@ -78,6 +88,11 @@ export function SettingsPage({
             {perms.canManageSettings && (
               <Tabs.Tab value="marketing" leftSection={<Megaphone size={15} />}>
                 Публикация (Telegram-канал и Авито)
+              </Tabs.Tab>
+            )}
+            {perms.canManageSettings && (
+              <Tabs.Tab value="backup" leftSection={<DatabaseBackup size={15} />}>
+                Резервная копия и офлайн-кэш
               </Tabs.Tab>
             )}
           </Tabs.List>
@@ -123,6 +138,16 @@ export function SettingsPage({
         {perms.canManageSettings && (
           <Tabs.Panel value="marketing">
             <MarketingExportSettingsTab staff={staff} />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="backup">
+            <BackupAndOfflineCacheTab
+              staff={staff}
+              stores={stores}
+              selectedStoreId={selectedStoreId}
+            />
           </Tabs.Panel>
         )}
       </Tabs>
