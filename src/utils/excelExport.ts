@@ -8,6 +8,10 @@ import {
 import type {
   InventoryDraftSession,
 } from '../pages/stock/InventoryPage';
+import type {
+  PayrollCalculationResult,
+} from '../features/analytics/calculatePayroll';
+import type { PayrollRulesConfig } from '../features/analytics/payrollRules';
 import { formatDateTime } from './format';
 import { getDaysInStock, getStockAgeStatus } from './stockAge';
 
@@ -1459,4 +1463,348 @@ export async function exportAnalyticsToExcel(
   });
 
   await downloadWorkbook(workbook, `icase-analytics-${buildDateStamp()}.xlsx`);
+}
+
+/* ============================================================================
+ * 5. Экспорт расчётной ведомости зарплаты и мотивации продавцов (2 листа)
+ * ========================================================================== */
+
+export interface ExportPayrollExcelInput {
+  periodLabel: string;
+  rangeLabel?: string;
+  locationLabel: string;
+  canViewCostPrice: boolean;
+  rules: PayrollRulesConfig;
+  payroll: PayrollCalculationResult;
+}
+
+export async function exportPayrollToExcel(
+  input: ExportPayrollExcelInput,
+): Promise<void> {
+  const Excel = await loadExcelJs();
+  const workbook = new Excel.Workbook();
+  workbook.creator = 'iCase CRM';
+  workbook.created = new Date();
+
+  const showCost = Boolean(input.canViewCostPrice);
+  const { payroll, rules } = input;
+  const sellers = payroll.sellers;
+  const flatItems = payroll.flatItems;
+
+  const subtitle = [
+    `Сформировано: ${formatDateTime(new Date().toISOString())}`,
+    `Период: ${input.periodLabel}${input.rangeLabel ? ` (${input.rangeLabel})` : ''}`,
+    `Точка: ${input.locationLabel}`,
+    `Фикс за смену: ${rules.shiftFixRate.toLocaleString('ru-RU')} ₽`,
+    `Вычет возвратов: ${rules.deductRefunds ? 'Включён' : 'Отключён'}`,
+  ].join(' · ');
+
+  // ── Лист 1: «Ведомость к выплате» ──────────────────────────────────────────
+  const sheetPayroll = workbook.addWorksheet('Ведомость к выплате', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  const summaryHeaders = [
+    'ФИО сотрудника',
+    'Смены (шт.)',
+    'Фикс за выходы',
+    'Новая техника',
+    'Б/У устройства',
+    'Аксессуары',
+    'Услуги',
+    'Ремонты',
+    'Вычет за возвраты',
+    'Премия',
+    'Штраф / Аванс',
+    'Итого к выплате',
+    'Комментарий',
+    'Подпись сотрудника',
+  ];
+  const summaryCols = summaryHeaders.length;
+
+  styleTitleBanner(
+    sheetPayroll,
+    'iCase CRM — Расчётная ведомость заработной платы и KPI продавцов',
+    subtitle,
+    summaryCols,
+  );
+
+  const summaryHeaderRow = sheetPayroll.addRow(summaryHeaders);
+  styleHeaderRow(summaryHeaderRow, summaryCols);
+  const summaryFirstRow = summaryHeaderRow.number + 1;
+
+  let sumShifts = 0;
+  let sumShiftPay = 0;
+  let sumCatNew = 0;
+  let sumCatUsed = 0;
+  let sumCatAcc = 0;
+  let sumCatSvc = 0;
+  let sumCatRep = 0;
+  let sumRefundDed = 0;
+  let sumBonus = 0;
+  let sumPenalty = 0;
+  let sumPayout = 0;
+
+  for (const s of sellers) {
+    const cNew = s.categories.new_devices.grossCommission;
+    const cUsed = s.categories.used_devices.grossCommission;
+    const cAcc = s.categories.accessories.grossCommission;
+    const cSvc = s.categories.services.grossCommission;
+    const cRep = s.categories.repairs.grossCommission;
+
+    sumShifts += s.shiftsCount;
+    sumShiftPay += s.shiftPay;
+    sumCatNew += cNew;
+    sumCatUsed += cUsed;
+    sumCatAcc += cAcc;
+    sumCatSvc += cSvc;
+    sumCatRep += cRep;
+    sumRefundDed += s.refundDeduction;
+    sumBonus += s.bonus;
+    sumPenalty += s.penalty;
+    sumPayout += s.totalPayout;
+
+    const row = sheetPayroll.addRow([
+      s.sellerName,
+      s.shiftsCount,
+      s.shiftPay,
+      cNew,
+      cUsed,
+      cAcc,
+      cSvc,
+      cRep,
+      s.refundDeduction,
+      s.bonus,
+      s.penalty,
+      s.totalPayout,
+      s.adjustmentComment || '—',
+      '________________',
+    ]);
+    styleDataRow(row, summaryCols);
+
+    const rNum = row.number;
+    // Живая горизонтальная формула «Итого к выплате» для строки сотрудника
+    row.getCell(12).value = {
+      formula: `C${rNum}+SUM(D${rNum}:H${rNum})-I${rNum}+J${rNum}-K${rNum}`,
+      result: s.totalPayout,
+    };
+    row.getCell(12).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+
+    row.getCell(2).numFmt = INTEGER_FMT;
+    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    for (const moneyColIdx of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      row.getCell(moneyColIdx).numFmt = CURRENCY_FMT;
+      row.getCell(moneyColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+
+    if (s.refundDeduction > 0) {
+      row.getCell(9).font = { name: 'Calibri', size: 10, color: { argb: 'FFB91C1C' } };
+    }
+    if (s.bonus > 0) {
+      row.getCell(10).font = { name: 'Calibri', size: 10, color: { argb: 'FF15803D' } };
+    }
+
+    setExplicitTextCell(row.getCell(13), s.adjustmentComment || '—');
+    row.getCell(14).alignment = { vertical: 'middle', horizontal: 'center' };
+  }
+
+  const summaryLastRow = Math.max(summaryFirstRow, sheetPayroll.rowCount);
+  const summaryTotalRow = sheetPayroll.addRow(new Array(summaryCols).fill(''));
+  summaryTotalRow.getCell(1).value = 'ИТОГО К ВЫПЛАТЕ (ФОТ)';
+
+  if (sellers.length > 0) {
+    const colTotals: Array<[number, number, string]> = [
+      [2, sumShifts, INTEGER_FMT],
+      [3, sumShiftPay, CURRENCY_FMT],
+      [4, sumCatNew, CURRENCY_FMT],
+      [5, sumCatUsed, CURRENCY_FMT],
+      [6, sumCatAcc, CURRENCY_FMT],
+      [7, sumCatSvc, CURRENCY_FMT],
+      [8, sumCatRep, CURRENCY_FMT],
+      [9, sumRefundDed, CURRENCY_FMT],
+      [10, sumBonus, CURRENCY_FMT],
+      [11, sumPenalty, CURRENCY_FMT],
+      [12, sumPayout, CURRENCY_FMT],
+    ];
+
+    for (const [colIdx, val, fmt] of colTotals) {
+      const letter = colIndexToLetter(colIdx);
+      summaryTotalRow.getCell(colIdx).value = {
+        formula: `SUM(${letter}${summaryFirstRow}:${letter}${summaryLastRow})`,
+        result: val,
+      };
+      summaryTotalRow.getCell(colIdx).numFmt = fmt;
+      summaryTotalRow.getCell(colIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  } else {
+    summaryTotalRow.getCell(12).value = 0;
+    summaryTotalRow.getCell(12).numFmt = CURRENCY_FMT;
+    summaryTotalRow.getCell(12).alignment = { vertical: 'middle', horizontal: 'right' };
+  }
+
+  styleTotalsRow(summaryTotalRow, summaryCols);
+
+  // Блок подписей и утверждения расчётной ведомости
+  sheetPayroll.addRow([]);
+  const kpiNoteRow = sheetPayroll.addRow([
+    `Чистая выручка магазина за период: ${Math.round(payroll.totals.totalNetRevenue).toLocaleString('ru-RU')} ₽ · Доля ФОТ от выручки: ${payroll.totals.payrollSharePct.toFixed(1)}%`,
+  ]);
+  sheetPayroll.mergeCells(kpiNoteRow.number, 1, kpiNoteRow.number, summaryCols);
+  kpiNoteRow.getCell(1).font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+
+  sheetPayroll.addRow([]);
+  const signRow1 = sheetPayroll.addRow([
+    'Утверждаю (Владелец / Управляющий): ________________________ / ________________________ /',
+  ]);
+  sheetPayroll.mergeCells(signRow1.number, 1, signRow1.number, 7);
+  signRow1.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+
+  const signRow2 = sheetPayroll.addRow([
+    'Дата выдачи по ведомости: «____» ____________________ 202___ г.',
+  ]);
+  sheetPayroll.mergeCells(signRow2.number, 1, signRow2.number, 7);
+  signRow2.getCell(1).font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
+
+  autoFitColumns(sheetPayroll, summaryHeaderRow.number, summaryCols, {
+    1: { min: 24, max: 38 },
+    12: { min: 18, max: 26 },
+    13: { min: 18, max: 34 },
+    14: { min: 20, max: 24 },
+  });
+
+  // ── Лист 2: «Детализация продаж» ───────────────────────────────────────────
+  const sheetDetails = workbook.addWorksheet('Детализация продаж', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  const detailHeaders = [
+    'Дата и время',
+    '№ чека',
+    'Точка',
+    'Продавец',
+    'Модель / Позиция',
+    'Категория',
+    'Правило ставки',
+    'Кол-во (шт.)',
+    'Цена / Выручка',
+    ...(showCost ? ['Маржа'] : []),
+    'Статус',
+    'Начисленная комиссия',
+  ];
+  const detailCols = detailHeaders.length;
+
+  styleTitleBanner(
+    sheetDetails,
+    'iCase CRM — Построчная детализация продаж и начисленных комиссий',
+    `${subtitle} · Позиций: ${flatItems.length}`,
+    detailCols,
+  );
+
+  const detailHeaderRow = sheetDetails.addRow(detailHeaders);
+  styleHeaderRow(detailHeaderRow, detailCols);
+  const detailFirstRow = detailHeaderRow.number + 1;
+
+  let sumDetailQty = 0;
+  let sumDetailRevenue = 0;
+  let sumDetailMargin = 0;
+  let sumDetailCommission = 0;
+
+  for (const item of flatItems) {
+    sumDetailQty += item.effectiveQty;
+    sumDetailRevenue += item.effectiveRevenue;
+    if (showCost && item.effectiveMargin != null) {
+      sumDetailMargin += item.effectiveMargin;
+    }
+    sumDetailCommission += item.netCommission;
+
+    const modelWithSerial = item.serial
+      ? `${item.modelName} (${item.serial})`
+      : item.modelName;
+
+    const row = sheetDetails.addRow([
+      formatDateTime(item.createdAt),
+      item.receiptNum ? `№${item.receiptNum}` : '—',
+      item.pointName,
+      item.sellerName,
+      modelWithSerial,
+      item.categoryLabel,
+      item.ruleBadge,
+      item.effectiveQty,
+      item.effectiveRevenue,
+      ...(showCost ? [item.effectiveMargin ?? 0] : []),
+      item.statusLabel,
+      item.netCommission,
+    ]);
+    styleDataRow(row, detailCols);
+
+    setExplicitTextCell(row.getCell(2), item.receiptNum ? `№${item.receiptNum}` : '—');
+    setExplicitTextCell(row.getCell(5), modelWithSerial);
+
+    row.getCell(8).numFmt = INTEGER_FMT;
+    row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    row.getCell(9).numFmt = CURRENCY_FMT;
+    row.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    const statusColIdx = showCost ? 11 : 10;
+    const commColIdx = showCost ? 12 : 11;
+
+    if (showCost) {
+      row.getCell(10).numFmt = CURRENCY_FMT;
+      row.getCell(10).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+
+    if (item.statusLabel === 'Возврат' || item.statusLabel === 'Частичный возврат') {
+      row.getCell(statusColIdx).fill = STATUS_STYLES.shortage.fill;
+      row.getCell(statusColIdx).font = STATUS_STYLES.shortage.font;
+    }
+
+    row.getCell(commColIdx).numFmt = CURRENCY_FMT;
+    row.getCell(commColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+    row.getCell(commColIdx).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: 'FF0F172A' },
+    };
+  }
+
+  const detailLastRow = Math.max(detailFirstRow, sheetDetails.rowCount);
+  const detailTotalRow = sheetDetails.addRow(new Array(detailCols).fill(''));
+  detailTotalRow.getCell(1).value = 'ИТОГО ПО ДЕТАЛИЗАЦИИ';
+
+  const commColIdx = showCost ? 12 : 11;
+
+  if (flatItems.length > 0) {
+    const detailTotals: Array<[number, number, string]> = [
+      [8, sumDetailQty, INTEGER_FMT],
+      [9, sumDetailRevenue, CURRENCY_FMT],
+      ...(showCost ? ([[10, sumDetailMargin, CURRENCY_FMT]] as Array<[number, number, string]>) : []),
+      [commColIdx, sumDetailCommission, CURRENCY_FMT],
+    ];
+
+    for (const [colIdx, val, fmt] of detailTotals) {
+      const letter = colIndexToLetter(colIdx);
+      detailTotalRow.getCell(colIdx).value = {
+        formula: `SUM(${letter}${detailFirstRow}:${letter}${detailLastRow})`,
+        result: val,
+      };
+      detailTotalRow.getCell(colIdx).numFmt = fmt;
+      detailTotalRow.getCell(colIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  } else {
+    detailTotalRow.getCell(commColIdx).value = 0;
+    detailTotalRow.getCell(commColIdx).numFmt = CURRENCY_FMT;
+    detailTotalRow.getCell(commColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  }
+
+  styleTotalsRow(detailTotalRow, detailCols);
+  autoFitColumns(sheetDetails, detailHeaderRow.number, detailCols, {
+    4: { min: 20, max: 34 },
+    5: { min: 26, max: 48 },
+    6: { min: 20, max: 30 },
+  });
+
+  await downloadWorkbook(workbook, `icase-payroll-${buildDateStamp()}.xlsx`);
 }
