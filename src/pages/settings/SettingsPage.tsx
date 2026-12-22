@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
-import { BellRing, Building2, Globe, Printer, Settings, ShieldCheck } from 'lucide-react';
+import { BellRing, Building2, Globe, Megaphone, Printer, Settings, ShieldCheck } from 'lucide-react';
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
 import { PointsSettingsTab } from './PointsSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
 import { TelegramAlertsSettingsTab } from './TelegramAlertsSettingsTab';
@@ -39,7 +40,7 @@ export function SettingsPage({
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
               {perms.canManageSettings
-                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, принтеры QZ Tray и параметры рабочего места.'
+                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, публикация в Telegram-канал и Авито, принтеры QZ Tray и параметры рабочего места.'
                 : 'Параметры текущей торговой точки, принтеры QZ Tray и настройки рабочего места.'}
             </Text>
           </Box>
@@ -72,6 +73,11 @@ export function SettingsPage({
             {perms.canManageSettings && (
               <Tabs.Tab value="telegram" leftSection={<BellRing size={15} />}>
                 Telegram-уведомления
+              </Tabs.Tab>
+            )}
+            {perms.canManageSettings && (
+              <Tabs.Tab value="marketing" leftSection={<Megaphone size={15} />}>
+                Публикация (Telegram-канал и Авито)
               </Tabs.Tab>
             )}
           </Tabs.List>
@@ -111,6 +117,12 @@ export function SettingsPage({
               stores={stores}
               selectedStoreId={selectedStoreId}
             />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="marketing">
+            <MarketingExportSettingsTab staff={staff} />
           </Tabs.Panel>
         )}
       </Tabs>

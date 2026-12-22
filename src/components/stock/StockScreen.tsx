@@ -38,6 +38,7 @@ import {
   Clock,
   Copy,
   Download,
+  FileCode2,
   FileSpreadsheet,
   History,
   PackagePlus,
@@ -45,6 +46,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShoppingCart,
   Tag,
   X,
@@ -76,6 +78,15 @@ import {
 } from '../../utils/stockAge';
 import { BulkReceivingModal } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
+import { downloadAvitoXmlFeed } from '../../features/marketing/avitoXmlGenerator';
+import {
+  isStockRowPublishedToTelegram,
+  loadMarketingConfig,
+  MARKETING_CONFIG_STORAGE_KEY,
+  MARKETING_UPDATED_EVENT,
+  type MarketingExportConfig,
+} from '../../features/marketing/marketingConfig';
+import { PublishTelegramModal } from '../../features/marketing/PublishTelegramModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { StockMobileCardList } from './StockMobileCardList';
 import { TransferStockModal } from './TransferStockModal';
@@ -179,9 +190,26 @@ export function StockScreen({
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
+  const [marketingConfig, setMarketingConfig] = useState<MarketingExportConfig>(() =>
+    loadMarketingConfig(),
+  );
   const [priceTagRows, setPriceTagRows] = useState<StockRow[]>([]);
   const [batchPriceModalOpened, setBatchPriceModalOpened] = useState(false);
   const [printingBatch, setPrintingBatch] = useState(false);
+
+  useEffect(() => {
+    const refreshMarketing = () => setMarketingConfig(loadMarketingConfig());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === MARKETING_CONFIG_STORAGE_KEY) refreshMarketing();
+    };
+    window.addEventListener(MARKETING_UPDATED_EVENT, refreshMarketing);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(MARKETING_UPDATED_EVENT, refreshMarketing);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const hasInventoryDraft = useMemo(() => {
     try {
       return Boolean(localStorage.getItem('icase_inventory_draft_v1'));
@@ -549,6 +577,39 @@ export function StockScreen({
     });
   };
 
+  const handleExportAvitoXml = (targetRows: StockRow[], mode: 'selected' | 'filtered') => {
+    const activeOnly =
+      mode === 'filtered'
+        ? targetRows.filter((r) => r.status !== 'sold' && r.qty > 0)
+        : targetRows;
+    const rowsToExport = activeOnly.length > 0 ? activeOnly : targetRows;
+
+    if (rowsToExport.length === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Нет товаров для выгрузки на Авито',
+        message: 'Выберите позиции галочками или измените фильтры склада',
+      });
+      return;
+    }
+
+    try {
+      const freshCfg = loadMarketingConfig();
+      const { filename, count } = downloadAvitoXmlFeed(rowsToExport, freshCfg);
+      notifications.show({
+        color: 'teal',
+        title: 'XML-фид Авито сформирован',
+        message: `Файл ${filename} (${count} объявл.) скачан`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка генерации XML Авито',
+        message: err instanceof Error ? err.message : 'Не удалось сформировать XML-фид',
+      });
+    }
+  };
+
   const columns = useMemo<MRT_ColumnDef<StockRow>[]>(() => {
     const list: MRT_ColumnDef<StockRow>[] = [
       {
@@ -570,6 +631,11 @@ export function StockScreen({
                   <Text size="xs" c="dimmed" className="mono-imei">
                     · {item.sku}
                   </Text>
+                )}
+                {isStockRowPublishedToTelegram(item, marketingConfig.publishedTelegramMap) && (
+                  <Badge size="xs" variant="light" color="teal">
+                    Опубликовано в TG
+                  </Badge>
                 )}
               </Group>
             </Box>
@@ -778,7 +844,7 @@ export function StockScreen({
       {
         id: 'rowActions',
         header: 'Действия',
-        size: 190,
+        size: 215,
         enableSorting: false,
         enableColumnFilter: false,
         Cell: ({ row }) => {
@@ -858,6 +924,21 @@ export function StockScreen({
                 </ActionIcon>
               </Tooltip>
 
+              <Tooltip label="В Telegram" withArrow>
+                <ActionIcon
+                  variant="subtle"
+                  color="cyan"
+                  size="md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTelegramPublishRow(item);
+                  }}
+                  aria-label="В Telegram"
+                >
+                  <Send size={15} />
+                </ActionIcon>
+              </Tooltip>
+
               <Tooltip label="История и карточка IMEI" withArrow>
                 <ActionIcon
                   variant="subtle"
@@ -879,7 +960,7 @@ export function StockScreen({
     );
 
     return list;
-  }, [showCost, allowPos, allowTransfer, onSendToPos, printingBatch]);
+  }, [showCost, allowPos, allowTransfer, onSendToPos, printingBatch, marketingConfig.publishedTelegramMap]);
 
   const mobileHiddenColumns = useMemo(
     () => ({
@@ -1084,6 +1165,17 @@ export function StockScreen({
               onClick={() => void handleExportExcel()}
             >
               Экспорт Excel (.xlsx)
+            </Button>
+
+            <Button
+              variant="light"
+              color="violet"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? '1 1 auto' : undefined }}
+              leftSection={<FileCode2 size={16} />}
+              onClick={() => handleExportAvitoXml(filteredRows, 'filtered')}
+            >
+              Выгрузить XML (Авито)
             </Button>
 
             <Button
@@ -1314,6 +1406,16 @@ export function StockScreen({
               </Button>
               <Button
                 size="xs"
+                color="violet"
+                variant="light"
+                leftSection={<FileCode2 size={15} />}
+                onClick={() => handleExportAvitoXml(selectedRows, 'selected')}
+                className="tabular-nums"
+              >
+                Выгрузить XML (Авито)
+              </Button>
+              <Button
+                size="xs"
                 color="blue"
                 variant="light"
                 loading={printingBatch}
@@ -1361,11 +1463,13 @@ export function StockScreen({
           allowPos={allowPos}
           allowTransfer={allowTransfer}
           rowSelection={rowSelection}
+          publishedTelegramMap={marketingConfig.publishedTelegramMap}
           onToggleRow={handleToggleSingleRow}
           onTogglePageRows={handleToggleManyRows}
           onSelectAllFiltered={handleSelectAllFiltered}
           onOpenHistory={(targetRow) => setHistoryRow(targetRow)}
           onPrintPriceTag={(targetRow) => setPriceTagRows([targetRow])}
+          onPublishTelegram={(targetRow) => setTelegramPublishRow(targetRow)}
           onSendToPos={(targetRow) => onSendToPos(targetRow)}
           onTransferRow={(targetRow) =>
             setTransferModalState({ opened: true, seedRows: [targetRow] })
@@ -1391,32 +1495,44 @@ export function StockScreen({
             boxShadow: '0 10px 28px rgba(15, 23, 42, 0.18)',
           }}
         >
-          <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-            <Badge variant="filled" color="teal" size="lg" className="tabular-nums">
-              Выбрано: {selectedRows.length}
-            </Badge>
-
-            <Group gap={6} wrap="nowrap" style={{ flex: 1, justifyContent: 'flex-end' }}>
+          <Stack gap={6}>
+            <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+              <Badge variant="filled" color="teal" size="md" className="tabular-nums">
+                Выбрано: {selectedRows.length}
+              </Badge>
               <Button
-                size="xs"
-                color="teal"
-                className="crm-touch-btn tabular-nums"
-                leftSection={<Printer size={15} />}
-                onClick={() => setBatchPriceModalOpened(true)}
-              >
-                Печать ценников ({selectedRows.length})
-              </Button>
-              <Button
-                size="xs"
+                size="compact-xs"
                 variant="subtle"
                 color="gray"
-                className="crm-touch-btn"
                 onClick={() => setRowSelection({})}
               >
                 Снять выделение
               </Button>
             </Group>
-          </Group>
+            <Group gap={6} wrap="wrap">
+              <Button
+                size="xs"
+                color="teal"
+                style={{ flex: '1 1 130px' }}
+                className="crm-touch-btn tabular-nums"
+                leftSection={<Printer size={14} />}
+                onClick={() => setBatchPriceModalOpened(true)}
+              >
+                Печать ценников
+              </Button>
+              <Button
+                size="xs"
+                color="violet"
+                variant="light"
+                style={{ flex: '1 1 130px' }}
+                className="crm-touch-btn tabular-nums"
+                leftSection={<FileCode2 size={14} />}
+                onClick={() => handleExportAvitoXml(selectedRows, 'selected')}
+              >
+                Выгрузить XML (Авито)
+              </Button>
+            </Group>
+          </Stack>
         </Paper>
       )}
 
@@ -1450,6 +1566,11 @@ export function StockScreen({
         row={historyRow}
         staff={staff}
         currentStore={currentStore}
+        isPublishedToTelegram={
+          historyRow
+            ? isStockRowPublishedToTelegram(historyRow, marketingConfig.publishedTelegramMap)
+            : false
+        }
         onClose={() => setHistoryRow(null)}
         onSendToPos={(targetRow) => {
           setHistoryRow(null);
@@ -1459,6 +1580,14 @@ export function StockScreen({
           setHistoryRow(null);
           setTransferModalState({ opened: true, seedRows: [targetRow] });
         }}
+        onPublishTelegram={(targetRow) => setTelegramPublishRow(targetRow)}
+      />
+
+      <PublishTelegramModal
+        row={telegramPublishRow}
+        opened={Boolean(telegramPublishRow)}
+        onClose={() => setTelegramPublishRow(null)}
+        onPublished={() => setMarketingConfig(loadMarketingConfig())}
       />
 
       <TradeInCalculatorModal

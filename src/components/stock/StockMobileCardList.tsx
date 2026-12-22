@@ -22,10 +22,12 @@ import {
   Check,
   Clock,
   Copy,
+  Send,
   ShoppingCart,
   Tag,
 } from 'lucide-react';
 import { STOCK_STATUS_LABELS, type StockRow } from '../../api/types';
+import { isStockRowPublishedToTelegram } from '../../features/marketing/marketingConfig';
 import { formatMoney } from '../../utils/format';
 import { formatDaysInStock, getDaysInStock, getStockAgeStatus } from '../../utils/stockAge';
 
@@ -36,11 +38,13 @@ export interface StockMobileCardListProps {
   allowPos: boolean;
   allowTransfer: boolean;
   rowSelection: MRT_RowSelectionState;
+  publishedTelegramMap?: Record<string, string>;
   onToggleRow: (rowId: string, checked: boolean) => void;
   onTogglePageRows: (rowIds: string[], checked: boolean) => void;
   onSelectAllFiltered: () => void;
   onOpenHistory: (row: StockRow) => void;
   onPrintPriceTag: (row: StockRow) => void;
+  onPublishTelegram: (row: StockRow) => void;
   onSendToPos: (row: StockRow) => void;
   onTransferRow: (row: StockRow) => void;
 }
@@ -54,11 +58,13 @@ export function StockMobileCardList({
   allowPos,
   allowTransfer,
   rowSelection,
+  publishedTelegramMap = {},
   onToggleRow,
   onTogglePageRows,
   onSelectAllFiltered,
   onOpenHistory,
   onPrintPriceTag,
+  onPublishTelegram,
   onSendToPos,
   onTransferRow,
 }: StockMobileCardListProps) {
@@ -145,6 +151,7 @@ export function StockMobileCardList({
         const codeValue = item.imei || item.serialNo || item.sku;
         const days = item.status !== 'sold' && item.qty > 0 ? getDaysInStock(item.createdAt) : null;
         const ageStatus = getStockAgeStatus(days);
+        const publishedInTg = isStockRowPublishedToTelegram(item, publishedTelegramMap);
 
         return (
           <Paper
@@ -162,7 +169,6 @@ export function StockMobileCardList({
             <Stack gap={8}>
               <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
                 <Group gap="xs" align="flex-start" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
-                  {/* Компактный Checkbox в левом верхнем углу карточки с защитой от всплытия клика */}
                   <Box
                     pt={2}
                     onClick={(e) => {
@@ -230,6 +236,12 @@ export function StockMobileCardList({
                     {item.qty} шт. · {statusInfo.label}
                   </Badge>
 
+                  {publishedInTg && (
+                    <Badge size="xs" variant="light" color="teal">
+                      Опубликовано в TG
+                    </Badge>
+                  )}
+
                   {days != null && ageStatus !== 'fresh' && (
                     <Badge
                       size="xs"
@@ -272,6 +284,19 @@ export function StockMobileCardList({
                       )}
                     </CopyButton>
                   )}
+
+                  <ActionIcon
+                    size="md"
+                    variant="light"
+                    color="cyan"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPublishTelegram(item);
+                    }}
+                    aria-label="В Telegram"
+                  >
+                    <Send size={14} />
+                  </ActionIcon>
 
                   <ActionIcon
                     size="md"

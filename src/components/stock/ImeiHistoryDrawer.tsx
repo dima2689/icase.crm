@@ -27,6 +27,7 @@ import {
   Copy,
   PackagePlus,
   Printer,
+  Send,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
@@ -58,9 +59,11 @@ interface ImeiHistoryDrawerProps {
   row: StockRow | null;
   staff: StaffProfile;
   currentStore?: StorePoint | null;
+  isPublishedToTelegram?: boolean;
   onClose: () => void;
   onSendToPos: (row: StockRow) => void;
   onOpenTransfer: (row: StockRow) => void;
+  onPublishTelegram?: (row: StockRow) => void;
 }
 
 function timelineIcon(kind: ImeiTimelineEvent['kind']) {
@@ -81,9 +84,11 @@ export function ImeiHistoryDrawer({
   row,
   staff,
   currentStore = null,
+  isPublishedToTelegram = false,
   onClose,
   onSendToPos,
   onOpenTransfer,
+  onPublishTelegram,
 }: ImeiHistoryDrawerProps) {
   const { isMobile } = useResponsive();
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
@@ -162,11 +167,18 @@ export function ImeiHistoryDrawer({
                     </Text>
                   </Box>
 
-                  {statusInfo && (
-                    <Badge color={statusInfo.color} variant="light" size="lg">
-                      {statusInfo.label}
-                    </Badge>
-                  )}
+                  <Group gap={6} wrap="wrap">
+                    {isPublishedToTelegram && (
+                      <Badge color="teal" variant="light" size="md">
+                        Опубликовано в TG
+                      </Badge>
+                    )}
+                    {statusInfo && (
+                      <Badge color={statusInfo.color} variant="light" size="lg">
+                        {statusInfo.label}
+                      </Badge>
+                    )}
+                  </Group>
                 </Group>
 
                 <Group gap="xs" wrap="wrap">
@@ -435,7 +447,7 @@ export function ImeiHistoryDrawer({
 
             <Box className="crm-sticky-modal-footer">
               <Stack gap="xs">
-                <Group grow>
+                <SimpleGrid cols={{ base: 1, sm: onPublishTelegram ? 3 : 2 }} spacing="xs">
                   <Button
                     variant="light"
                     color="blue"
@@ -458,7 +470,19 @@ export function ImeiHistoryDrawer({
                   >
                     Печать ценника
                   </Button>
-                </Group>
+                  {onPublishTelegram && (
+                    <Button
+                      variant="light"
+                      color="cyan"
+                      className="crm-touch-btn"
+                      size="xs"
+                      leftSection={<Send size={15} />}
+                      onClick={() => onPublishTelegram(row)}
+                    >
+                      В Telegram
+                    </Button>
+                  )}
+                </SimpleGrid>
 
                 <Group grow>
                   {allowTransfer && (
