@@ -26,12 +26,16 @@ import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import {
   Barcode,
   ImagePlus,
+  CheckCircle2,
   PackagePlus,
   Plus,
+  Printer,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { receivedLineToPrintData } from '../../features/printing/presets';
+import { printByTemplateType } from '../../features/printing/printEngine';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
 import {
   canViewCost,
@@ -78,6 +82,12 @@ export function BulkReceivingModal({
   const [quickRetailPrice, setQuickRetailPrice] = useState<number>(0);
   const [scanBuffer, setScanBuffer] = useState('');
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
+  const [completedBatch, setCompletedBatch] = useState<{
+    docNum: string;
+    storeName: string;
+    lines: ReceivingParsedValues['lines'];
+  } | null>(null);
+  const [printingLabels, setPrintingLabels] = useState(false);
 
   const showCost = canViewCost(staff);
   const activeImeiSet = useMemo(() => new Set(activeImeis), [activeImeis]);
@@ -241,6 +251,7 @@ export function BulkReceivingModal({
     });
     setScanBuffer('');
     setUploadedPhotos([]);
+    setCompletedBatch(null);
     requestIdRef.current = generateUuid();
     onClose();
   };
@@ -279,7 +290,15 @@ export function BulkReceivingModal({
         message: `Принято устройств на склад: ${parsed.lines.length} шт.`,
       });
 
-      handleResetAndClose();
+      const whName =
+        warehouses.find((w) => w.id === parsed.warehouseId)?.pointName ||
+        warehouses.find((w) => w.id === parsed.warehouseId)?.name ||
+        'iCase';
+      setCompletedBatch({
+        docNum: res.docNum,
+        storeName: whName,
+        lines: parsed.lines,
+      });
     } catch (err) {
       notifications.show({
         color: 'red',
@@ -307,6 +326,62 @@ export function BulkReceivingModal({
       size="92%"
       centered
     >
+      {completedBatch ? (
+        <Stack gap="md" py="sm">
+          <Paper p="lg" style={{ backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+            <Group gap="sm" align="flex-start">
+              <CheckCircle2 size={28} color="#0D9488" />
+              <Box>
+                <Text fw={700} size="lg">
+                  Приход №{completedBatch.docNum} успешно проведён
+                </Text>
+                <Text size="sm" c="dimmed" mt={2}>
+                  На склад «{completedBatch.storeName}» принято устройств:{' '}
+                  <b className="tabular-nums">{completedBatch.lines.length} шт.</b>
+                </Text>
+              </Box>
+            </Group>
+          </Paper>
+
+          <Group justify="flex-end" gap="sm">
+            <Button variant="default" onClick={handleResetAndClose}>
+              Закрыть
+            </Button>
+            <Button
+              color="blue"
+              leftSection={<Printer size={16} />}
+              loading={printingLabels}
+              onClick={async () => {
+                setPrintingLabels(true);
+                try {
+                  const dataList = completedBatch.lines.map((line) =>
+                    receivedLineToPrintData(
+                      {
+                        modelName: line.modelName,
+                        imei: line.imei,
+                        condition: line.condition,
+                        batteryHealth: line.batteryHealth,
+                        note: line.note,
+                        purchasePrice: line.purchasePrice,
+                        retailPrice: line.retailPrice,
+                      },
+                      completedBatch.storeName,
+                      completedBatch.docNum,
+                    ),
+                  );
+                  await printByTemplateType('label', dataList);
+                } catch {
+                  // уведомление об ошибке уже показано
+                } finally {
+                  setPrintingLabels(false);
+                }
+              }}
+            >
+              Распечатать все этикетки ({completedBatch.lines.length})
+            </Button>
+          </Group>
+        </Stack>
+      ) : (
       <form onSubmit={handleSubmit(onSubmitValid)}>
         <Stack gap="md">
           {/* Шапка приходной накладной */}
@@ -774,6 +849,7 @@ export function BulkReceivingModal({
           </Group>
         </Stack>
       </form>
+      )}
     </Modal>
   );
 }

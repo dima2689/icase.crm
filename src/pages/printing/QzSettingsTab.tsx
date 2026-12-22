@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Group,
+  Paper,
+  Select,
+  Stack,
+  Switch,
+  Text,
+} from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import {
+  CheckCircle2,
+  Info,
+  Printer,
+  RefreshCw,
+  WifiOff,
+} from 'lucide-react';
+import { DEFAULT_SAMPLE_DATA } from '../../features/printing/presets';
+import { printByTemplateType } from '../../features/printing/printEngine';
+import {
+  connectQz,
+  getPrinters,
+  loadQzSettings,
+  saveQzSettings,
+} from '../../features/printing/qzService';
+import type {
+  PrintTemplateType,
+  QzRoutingSettings,
+} from '../../features/printing/types';
+
+export function QzSettingsTab() {
+  const [settings, setSettings] = useState<QzRoutingSettings>(() => loadQzSettings());
+  const [connected, setConnected] = useState<boolean>(false);
+  const [checking, setChecking] = useState<boolean>(false);
+  const [printers, setPrinters] = useState<string[]>([]);
+  const [testingType, setTestingType] = useState<PrintTemplateType | null>(null);
+
+  const refreshQz = async (silent = false) => {
+    setChecking(true);
+    try {
+      const ok = await connectQz();
+      setConnected(ok);
+      if (ok) {
+        const list = await getPrinters();
+        setPrinters(list);
+        if (!silent) {
+          notifications.show({
+            color: 'teal',
+            title: 'QZ Tray подключён',
+            message: `Найдено принтеров в системе: ${list.length}`,
+          });
+        }
+      } else {
+        setPrinters([]);
+        if (!silent) {
+          notifications.show({
+            color: 'yellow',
+            title: 'QZ Tray не найден',
+            message: 'Будет автоматически использоваться печать через браузер (скрытый iframe).',
+          });
+        }
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshQz(true);
+  }, []);
+
+  const updateSettings = (patch: Partial<QzRoutingSettings>) => {
+    setSettings((prev) => {
+      const next: QzRoutingSettings = {
+        enabled: patch.enabled !== undefined ? patch.enabled : prev.enabled,
+        printers: patch.printers ? { ...prev.printers, ...patch.printers } : { ...prev.printers },
+      };
+      return saveQzSettings(next);
+    });
+  };
+
+  const selectOptions = (currentValue: string) => {
+    const unique = new Set<string>(printers);
+    if (currentValue) unique.add(currentValue);
+    return Array.from(unique).map((name) => ({ value: name, label: name }));
+  };
+
+  const handleTest = async (type: PrintTemplateType) => {
+    setTestingType(type);
+    try {
+      await printByTemplateType(type, [DEFAULT_SAMPLE_DATA]);
+    } catch {
+      // уведомление уже показано printDocuments
+    } finally {
+      setTestingType(null);
+    }
+  };
+
+  const routes: Array<{ type: PrintTemplateType; title: string; hint: string }> = [
+    {
+      type: 'label',
+      title: 'Термопринтер (этикетки IMEI)',
+      hint: 'Используется для термоэтикеток 58×40 мм и массовой печати при приёмке',
+    },
+    {
+      type: 'price_tag',
+      title: 'Принтер ценников',
+      hint: 'Используется для витринных ценников 70×40 мм',
+    },
+    {
+      type: 'document',
+      title: 'Принтер документов (А4)',
+      hint: 'Используется для гарантийных талонов и актов приёма в ремонт',
+    },
+  ];
+
+  return (
+    <Stack gap="md" maw={760}>
+      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box>
+            <Group gap="xs" align="center">
+              <Text fw={700} size="md">
+                Прямая печать через QZ Tray
+              </Text>
+              <Badge
+                color={connected ? 'teal' : 'gray'}
+                variant="light"
+                leftSection={connected ? <CheckCircle2 size={12} /> : <WifiOff size={12} />}
+              >
+                {connected ? 'Подключён' : 'Не найден'}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" mt={4}>
+              Отправляет этикетки, ценники и А4-документы сразу на назначенный принтер без
+              диалогового окна браузера.
+            </Text>
+          </Box>
+
+          <Button
+            variant="default"
+            size="sm"
+            leftSection={<RefreshCw size={15} />}
+            loading={checking}
+            onClick={() => void refreshQz(false)}
+          >
+            Обновить список принтеров
+          </Button>
+        </Group>
+
+        <Box mt="md">
+          <Switch
+            size="md"
+            color="teal"
+            checked={settings.enabled}
+            onChange={(e) => updateSettings({ enabled: e.currentTarget.checked })}
+            label="Использовать прямую печать QZ Tray"
+            description="Если QZ Tray не запущен или принтер не выбран, печать автоматически откроется через скрытый iframe браузера."
+          />
+        </Box>
+      </Paper>
+
+      {!connected && (
+        <Alert
+          color="blue"
+          variant="light"
+          icon={<Info size={16} />}
+          title="Резервный режим печати активен"
+        >
+          Агент QZ Tray сейчас не обнаружен на этом компьютере. Все кнопки печати в Складе,
+          Приёмке и POS-кассе работают штатно через встроенный PDF-генератор и диалог печати
+          браузера.
+        </Alert>
+      )}
+
+      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Stack gap="md">
+          <Text fw={700} size="sm">
+            Маршрутизация принтеров по типам документов
+          </Text>
+
+          {routes.map((route) => {
+            const selectedPrinter = settings.printers[route.type];
+            return (
+              <Group key={route.type} align="flex-end" wrap="wrap" gap="sm">
+                <Select
+                  style={{ flex: 1, minWidth: 260 }}
+                  label={route.title}
+                  description={route.hint}
+                  placeholder={
+                    printers.length > 0
+                      ? 'Выберите принтер из списка'
+                      : 'QZ Tray не найден (будет печать через браузер)'
+                  }
+                  clearable
+                  searchable
+                  data={selectOptions(selectedPrinter)}
+                  value={selectedPrinter || null}
+                  onChange={(val) =>
+                    updateSettings({
+                      printers: {
+                        ...settings.printers,
+                        [route.type]: val || '',
+                      },
+                    })
+                  }
+                />
+                <Button
+                  variant="light"
+                  color="blue"
+                  size="sm"
+                  leftSection={<Printer size={15} />}
+                  loading={testingType === route.type}
+                  onClick={() => void handleTest(route.type)}
+                >
+                  Тест печати
+                </Button>
+              </Group>
+            );
+          })}
+        </Stack>
+      </Paper>
+    </Stack>
+  );
+}

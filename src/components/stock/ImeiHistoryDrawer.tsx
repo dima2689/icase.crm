@@ -25,12 +25,16 @@ import {
   Check,
   Copy,
   PackagePlus,
+  Printer,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Tag,
   Wrench,
   ZoomIn,
 } from 'lucide-react';
+import { stockRowToPrintData } from '../../features/printing/presets';
+import { printByTemplateType } from '../../features/printing/printEngine';
 import { useImeiHistory } from '../../api/stock';
 import {
   canTransferStock,
@@ -72,6 +76,19 @@ export function ImeiHistoryDrawer({
   onOpenTransfer,
 }: ImeiHistoryDrawerProps) {
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
+  const [printingKind, setPrintingKind] = useState<'label' | 'price_tag' | null>(null);
+
+  const handlePrint = async (kind: 'label' | 'price_tag') => {
+    if (!row) return;
+    setPrintingKind(kind);
+    try {
+      await printByTemplateType(kind, [stockRowToPrintData(row)]);
+    } catch {
+      // уведомление об ошибке уже показано
+    } finally {
+      setPrintingKind(null);
+    }
+  };
   const historyQuery = useImeiHistory(row);
 
   const showCost = canViewCost(staff);
@@ -308,6 +325,29 @@ export function ImeiHistoryDrawer({
             </Box>
 
             <Divider color="#E2E8F0" mt="sm" />
+
+            <Group grow>
+              <Button
+                variant="light"
+                color="blue"
+                size="xs"
+                leftSection={<Printer size={15} />}
+                loading={printingKind === 'label'}
+                onClick={() => void handlePrint('label')}
+              >
+                Печать этикетки
+              </Button>
+              <Button
+                variant="light"
+                color="teal"
+                size="xs"
+                leftSection={<Tag size={15} />}
+                loading={printingKind === 'price_tag'}
+                onClick={() => void handlePrint('price_tag')}
+              >
+                Печать ценника
+              </Button>
+            </Group>
 
             <Group grow>
               {allowTransfer && (

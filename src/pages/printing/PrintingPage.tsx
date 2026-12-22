@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
+import { LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
+import { usePrintTemplates } from '../../api/printTemplates';
+import type { PrintTemplateRecord } from '../../features/printing/types';
+import { QzSettingsTab } from './QzSettingsTab';
+import { TemplateDesignerTab } from './TemplateDesignerTab';
+import { TemplateLibraryTab } from './TemplateLibraryTab';
+
+export function PrintingPage() {
+  const templatesQuery = usePrintTemplates();
+  const templates = templatesQuery.data ?? [];
+
+  const [activeTab, setActiveTab] = useState<string>('library');
+  const [editingTemplate, setEditingTemplate] = useState<PrintTemplateRecord | null>(null);
+
+  useEffect(() => {
+    if (!editingTemplate && templates.length > 0) {
+      setEditingTemplate(templates[0]);
+    }
+  }, [templates, editingTemplate]);
+
+  const handleOpenEditor = (tpl: PrintTemplateRecord) => {
+    setEditingTemplate(tpl);
+    setActiveTab('designer');
+  };
+
+  return (
+    <Stack gap="md">
+      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box>
+            <Group gap="xs" align="center">
+              <Printer size={22} color="#2563EB" />
+              <Title order={3}>Печать, ценники и шаблоны документов</Title>
+              <Badge variant="light" color="blue" className="tabular-nums">
+                pdfme + QZ Tray
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" mt={4}>
+              Кириллический генератор термоэтикеток IMEI, ценников, гарантийных талонов и актов
+              приёма в ремонт с прямой маршрутизацией на принтеры.
+            </Text>
+          </Box>
+        </Group>
+      </Paper>
+
+      <Tabs
+        value={activeTab}
+        onChange={(v) => setActiveTab(v || 'library')}
+        variant="outline"
+        radius="md"
+        keepMounted={false}
+      >
+        <Tabs.List mb="md">
+          <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
+            Библиотека шаблонов
+          </Tabs.Tab>
+          <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
+            Визуальный конструктор
+          </Tabs.Tab>
+          <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
+            Настройки принтеров (QZ Tray)
+          </Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="library">
+          <TemplateLibraryTab templates={templates} onEditTemplate={handleOpenEditor} />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="designer">
+          {editingTemplate ? (
+            <TemplateDesignerTab
+              templateRecord={editingTemplate}
+              isActive={activeTab === 'designer'}
+              onSaved={(updated) => setEditingTemplate(updated)}
+            />
+          ) : (
+            <Paper p="lg" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+              <Text size="sm" c="dimmed">
+                Выберите шаблон в библиотеке, чтобы открыть его в визуальном конструкторе.
+              </Text>
+            </Paper>
+          )}
+        </Tabs.Panel>
+
+        <Tabs.Panel value="qz">
+          <QzSettingsTab />
+        </Tabs.Panel>
+      </Tabs>
+    </Stack>
+  );
+}

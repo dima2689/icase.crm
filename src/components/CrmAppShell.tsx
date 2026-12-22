@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   LogOut,
   Package,
+  Printer,
   Settings,
   ShoppingCart,
   Store,
@@ -78,6 +79,12 @@ const NAV_SECTIONS: NavSectionConfig[] = [
     label: 'Клиенты',
     description: 'База покупателей и скидки',
     icon: <Users size={18} />,
+  },
+  {
+    key: 'printing',
+    label: 'Печать и шаблоны',
+    description: 'Этикетки IMEI, ценники и А4',
+    icon: <Printer size={18} />,
   },
   {
     key: 'settings',

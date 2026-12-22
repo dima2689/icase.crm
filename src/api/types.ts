@@ -8,7 +8,7 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   storekeeper: 'Кладовщик',
 };
 
-export type AppSectionKey = 'pos' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'settings';
+export type AppSectionKey = 'pos' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'printing' | 'settings';
 
 export interface StaffProfile {
   id: string;
@@ -339,6 +339,7 @@ const SECTION_ROLES: Record<AppSectionKey, StaffRole[]> = {
   repairs: ['owner', 'manager', 'seller', 'master'],
   shifts: ['owner', 'manager', 'seller'],
   clients: ['owner', 'manager', 'seller', 'master'],
+  printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
   settings: ['owner', 'manager'],
 };
 
@@ -348,6 +349,7 @@ const SECTION_PERM_KEYS: Record<AppSectionKey, string[]> = {
   repairs: ['repair', 'view:repairs'],
   shifts: ['shift', 'view:shifts'],
   clients: ['clients', 'view:clients'],
+  printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
 };
 

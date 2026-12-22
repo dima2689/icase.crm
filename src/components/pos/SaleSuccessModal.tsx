@@ -11,8 +11,11 @@ import {
   ThemeIcon,
   Title,
 } from '@mantine/core';
-import { CheckCircle2, Plus, Printer } from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, FileText, Plus, Printer } from 'lucide-react';
 import type { CreatedSaleReceipt } from '../../api/types';
+import { receiptToWarrantyPrintData } from '../../features/printing/presets';
+import { printByTemplateType } from '../../features/printing/printEngine';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 
 const PAY_METHOD_LABELS: Record<string, string> = {
@@ -33,7 +36,20 @@ export function SaleSuccessModal({
   receiptFooter = 'Спасибо за покупку!',
   onNewSale,
 }: SaleSuccessModalProps) {
+  const [printingWarranty, setPrintingWarranty] = useState(false);
   const formattedDate = receipt ? formatDateTime(receipt.createdAt) : '';
+
+  const handlePrintWarranty = async () => {
+    if (!receipt) return;
+    setPrintingWarranty(true);
+    try {
+      await printByTemplateType('document', [receiptToWarrantyPrintData(receipt, '1 год')]);
+    } catch {
+      // уведомление уже показано printDocuments
+    } finally {
+      setPrintingWarranty(false);
+    }
+  };
 
   return (
     <>
@@ -136,23 +152,35 @@ export function SaleSuccessModal({
               </Stack>
             </Paper>
 
-            <Group grow>
+            <Stack gap="xs">
               <Button
-                variant="default"
-                leftSection={<Printer size={16} />}
-                onClick={() => window.print()}
+                variant="light"
+                color="indigo"
+                fullWidth
+                leftSection={<FileText size={16} />}
+                loading={printingWarranty}
+                onClick={() => void handlePrintWarranty()}
               >
-                Печать чека
+                Печать гарантийного талона
               </Button>
-              <Button
-                color="blue"
-                leftSection={<Plus size={16} />}
-                onClick={onNewSale}
-                data-autofocus
-              >
-                Новый чек
-              </Button>
-            </Group>
+              <Group grow>
+                <Button
+                  variant="default"
+                  leftSection={<Printer size={16} />}
+                  onClick={() => window.print()}
+                >
+                  Печать чека
+                </Button>
+                <Button
+                  color="blue"
+                  leftSection={<Plus size={16} />}
+                  onClick={onNewSale}
+                  data-autofocus
+                >
+                  Новый чек
+                </Button>
+              </Group>
+            </Stack>
           </Stack>
         )}
       </Modal>

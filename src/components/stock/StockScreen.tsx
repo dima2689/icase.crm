@@ -35,12 +35,16 @@ import {
   Download,
   History,
   PackagePlus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
   ShoppingCart,
+  Tag,
   X,
 } from 'lucide-react';
+import { stockRowToPrintData } from '../../features/printing/presets';
+import { printByTemplateType } from '../../features/printing/printEngine';
 import { useStockList } from '../../api/stock';
 import {
   canAccessSection,
@@ -131,6 +135,23 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const [printingBatch, setPrintingBatch] = useState(false);
+
+  const handlePrintRows = async (targetRows: StockRow[], kind: 'label' | 'price_tag') => {
+    if (targetRows.length === 0) return;
+    setPrintingBatch(true);
+    try {
+      const storeLabel = currentStore?.name || 'iCase';
+      await printByTemplateType(
+        kind,
+        targetRows.map((r) => stockRowToPrintData(r, storeLabel)),
+      );
+    } catch {
+      // уведомление уже показано printDocuments
+    } finally {
+      setPrintingBatch(false);
+    }
+  };
 
   const showCost = canViewCost(staff);
   const allowReceive = canReceiveStock(staff);
@@ -532,7 +553,7 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
       {
         id: 'rowActions',
         header: 'Действия',
-        size: 135,
+        size: 190,
         enableSorting: false,
         enableColumnFilter: false,
         Cell: ({ row }) => {
@@ -579,6 +600,38 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
                   </ActionIcon>
                 </Tooltip>
               )}
+
+              <Tooltip label="Печать этикетки IMEI" withArrow>
+                <ActionIcon
+                  variant="subtle"
+                  color="blue"
+                  size="md"
+                  loading={printingBatch}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handlePrintRows([item], 'label');
+                  }}
+                  aria-label="Печать этикетки"
+                >
+                  <Printer size={15} />
+                </ActionIcon>
+              </Tooltip>
+
+              <Tooltip label="Печать ценника" withArrow>
+                <ActionIcon
+                  variant="subtle"
+                  color="teal"
+                  size="md"
+                  loading={printingBatch}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handlePrintRows([item], 'price_tag');
+                  }}
+                  aria-label="Печать ценника"
+                >
+                  <Tag size={15} />
+                </ActionIcon>
+              </Tooltip>
 
               <Tooltip label="История и карточка IMEI" withArrow>
                 <ActionIcon
@@ -671,6 +724,16 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
             <Badge variant="filled" color="indigo" size="lg" className="tabular-nums">
               Выбрано: {selectedRows.length}
             </Badge>
+            <Button
+              size="xs"
+              color="blue"
+              variant="light"
+              loading={printingBatch}
+              leftSection={<Printer size={14} />}
+              onClick={() => void handlePrintRows(selectedRows, 'label')}
+            >
+              Печать этикеток ({selectedRows.length})
+            </Button>
             {allowTransfer && (
               <Button
                 size="xs"

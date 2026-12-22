@@ -20,6 +20,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { PlaceholderScreen } from './components/PlaceholderScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { StockScreen } from './components/stock/StockScreen';
+import { PrintingPage } from './pages/printing/PrintingPage';
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -271,6 +272,10 @@ export function App() {
               onNavigatePrimary={() => setActiveSection('pos')}
             />
           );
+        }
+
+        if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
+          return <PrintingPage />;
         }
 
         if (activeSection === 'clients') {

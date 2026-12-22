@@ -1,0 +1,721 @@
+import type { Schema, Template } from '@pdfme/common';
+import type {
+  CreatedSaleReceipt,
+  ReceiveStockLineInput,
+  StockRow,
+} from '../../api/types';
+import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
+import type {
+  PrintDataMap,
+  PrintTemplateRecord,
+  PrintTemplateType,
+  PrintVariableDef,
+} from './types';
+
+export const PRINT_VARIABLES: PrintVariableDef[] = [
+  // Товар / IMEI
+  { key: 'model', group: 'product', label: 'Модель устройства', sample: 'iPhone 15 Pro Max' },
+  { key: 'memory', group: 'product', label: 'Память', sample: '256 GB' },
+  { key: 'color', group: 'product', label: 'Цвет', sample: 'Natural Titanium' },
+  { key: 'condition', group: 'product', label: 'Состояние', sample: 'Б/У отличное' },
+  { key: 'battery', group: 'product', label: 'Состояние АКБ', sample: '94%' },
+  { key: 'imei', group: 'product', label: 'IMEI (текст)', sample: '356789012345678' },
+  {
+    key: 'barcode_imei',
+    group: 'product',
+    label: 'Штрихкод IMEI (Code128)',
+    sample: '356789012345678',
+    isBarcode: true,
+    defaultWidth: 46,
+    defaultHeight: 12,
+  },
+  { key: 'price', group: 'product', label: 'Цена продажи', sample: '89 990 ₽' },
+  { key: 'old_price', group: 'product', label: 'Старая цена', sample: '94 990 ₽' },
+  { key: 'store_name', group: 'product', label: 'Магазин / точка', sample: 'iCase · ТЦ Дзержинец' },
+  { key: 'date', group: 'product', label: 'Дата', sample: '21.12.2026' },
+
+  // Документ / Клиент / Ремонт
+  { key: 'doc_number', group: 'document', label: '№ документа / заказа', sample: 'ЧС-2026-0412' },
+  { key: 'client_name', group: 'document', label: 'Имя клиента', sample: 'Алексей Смирнов' },
+  { key: 'client_phone', group: 'document', label: 'Телефон клиента', sample: '+7 (900) 123-45-67' },
+  { key: 'warranty_period', group: 'document', label: 'Срок гарантии', sample: '1 год' },
+  { key: 'defect', group: 'document', label: 'Неисправность', sample: 'Замена дисплея, не работает True Tone' },
+  { key: 'completeness', group: 'document', label: 'Комплектность', sample: 'Устройство, коробка, кабель USB-C' },
+  { key: 'total_sum', group: 'document', label: 'Итоговая сумма', sample: '89 990 ₽' },
+];
+
+export const DEFAULT_SAMPLE_DATA: PrintDataMap = PRINT_VARIABLES.reduce<PrintDataMap>(
+  (acc, v) => {
+    acc[v.key] = v.sample;
+    return acc;
+  },
+  {},
+);
+
+function textSchema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  opts?: {
+    fontSize?: number;
+    fontName?: 'Montserrat' | 'Montserrat-Bold';
+    alignment?: 'left' | 'center' | 'right';
+    verticalAlignment?: 'top' | 'middle' | 'bottom';
+    fontColor?: string;
+    content?: string;
+    readOnly?: boolean;
+    lineHeight?: number;
+    backgroundColor?: string;
+  },
+): Schema {
+  return {
+    name,
+    type: 'text',
+    position: { x, y },
+    width,
+    height,
+    fontSize: opts?.fontSize ?? 9,
+    fontName: opts?.fontName ?? 'Montserrat',
+    alignment: opts?.alignment ?? 'left',
+    verticalAlignment: opts?.verticalAlignment ?? 'top',
+    fontColor: opts?.fontColor ?? '#0F172A',
+    lineHeight: opts?.lineHeight ?? 1.2,
+    content: opts?.content ?? '',
+    readOnly: opts?.readOnly ?? false,
+    backgroundColor: opts?.backgroundColor ?? '',
+  } as Schema;
+}
+
+function rectSchema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  opts?: { borderColor?: string; borderWidth?: number; color?: string },
+): Schema {
+  return {
+    name,
+    type: 'rectangle',
+    position: { x, y },
+    width,
+    height,
+    borderWidth: opts?.borderWidth ?? 0.3,
+    borderColor: opts?.borderColor ?? '#CBD5E1',
+    color: opts?.color ?? '',
+    readOnly: true,
+    content: '',
+  } as Schema;
+}
+
+function lineSchema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  color = '#CBD5E1',
+  height = 0.35,
+): Schema {
+  return {
+    name,
+    type: 'line',
+    position: { x, y },
+    width,
+    height,
+    color,
+    readOnly: true,
+    content: '',
+  } as Schema;
+}
+
+function barcodeCode128Schema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  sampleContent = '356789012345678',
+): Schema {
+  return {
+    name,
+    type: 'code128',
+    position: { x, y },
+    width,
+    height,
+    content: sampleContent,
+    barColor: '#000000',
+    backgroundColor: '#FFFFFF',
+    textColor: '#000000',
+    includetext: false,
+  } as Schema;
+}
+
+export function createEmptyTemplate(
+  widthMm: number,
+  heightMm: number,
+  name = 'Новый шаблон',
+): Template {
+  return {
+    basePdf: {
+      width: widthMm,
+      height: heightMm,
+      padding: widthMm >= 150 ? [12, 12, 12, 12] : [2, 2, 2, 2],
+    },
+    schemas: [
+      [
+        textSchema('model', widthMm >= 150 ? 14 : 3, widthMm >= 150 ? 16 : 3, Math.max(20, widthMm - (widthMm >= 150 ? 28 : 6)), 10, {
+          fontSize: widthMm >= 150 ? 14 : 8,
+          fontName: 'Montserrat-Bold',
+          content: name,
+        }),
+      ],
+    ],
+  };
+}
+
+export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
+  const now = new Date().toISOString();
+
+  // 1. Термоэтикетка IMEI (58×40 мм)
+  const labelTemplate: Template = {
+    basePdf: { width: 58, height: 40, padding: [1.5, 1.5, 1.5, 1.5] },
+    schemas: [
+      [
+        textSchema('store_name', 2.5, 1.8, 35, 3.6, {
+          fontSize: 6,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#475569',
+          content: 'iCase',
+        }),
+        textSchema('date', 38, 1.8, 17.5, 3.6, {
+          fontSize: 5.5,
+          alignment: 'right',
+          fontColor: '#64748B',
+        }),
+        textSchema('model', 2.5, 5.4, 53, 7.6, {
+          fontSize: 8,
+          fontName: 'Montserrat-Bold',
+          lineHeight: 1.15,
+        }),
+        textSchema('condition', 2.5, 13.2, 34, 4, {
+          fontSize: 6.5,
+          fontColor: '#334155',
+        }),
+        textSchema('battery', 37.5, 13.2, 18, 4, {
+          fontSize: 6.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          fontColor: '#0F172A',
+        }),
+        barcodeCode128Schema('barcode_imei', 4, 17.8, 50, 9.5),
+        textSchema('imei', 2.5, 27.6, 53, 3.8, {
+          fontSize: 6.8,
+          alignment: 'center',
+          fontColor: '#0F172A',
+        }),
+        lineSchema('sep_price', 2.5, 31.8, 53, '#0F172A', 0.35),
+        textSchema('price_label', 2.5, 32.8, 18, 5.5, {
+          fontSize: 6.5,
+          fontColor: '#475569',
+          verticalAlignment: 'middle',
+          content: 'ЦЕНА:',
+          readOnly: true,
+        }),
+        textSchema('price', 20, 32.2, 35.5, 6.2, {
+          fontSize: 12,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          verticalAlignment: 'middle',
+        }),
+      ],
+    ],
+  };
+
+  // 2. Ценник на витрину (70×40 мм)
+  const priceTagTemplate: Template = {
+    basePdf: { width: 70, height: 40, padding: [1.5, 1.5, 1.5, 1.5] },
+    schemas: [
+      [
+        rectSchema('frame', 1.2, 1.2, 67.6, 37.6, { borderColor: '#0F172A', borderWidth: 0.45 }),
+        textSchema('store_name', 3.5, 2.5, 42, 4, {
+          fontSize: 6.5,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#2563EB',
+          content: 'iCase Store',
+        }),
+        textSchema('warranty_period', 45, 2.5, 21.5, 4, {
+          fontSize: 6,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          fontColor: '#0F766E',
+          content: 'Гарантия 1 год',
+        }),
+        textSchema('model', 3.5, 7, 63, 8, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          lineHeight: 1.12,
+        }),
+        textSchema('condition', 3.5, 15.2, 40, 4.2, {
+          fontSize: 7,
+          fontColor: '#334155',
+        }),
+        textSchema('battery', 44, 15.2, 22.5, 4.2, {
+          fontSize: 7,
+          alignment: 'right',
+          fontColor: '#334155',
+        }),
+        textSchema('imei', 3.5, 19.6, 63, 3.8, {
+          fontSize: 6.2,
+          fontColor: '#64748B',
+        }),
+        lineSchema('sep_tag', 3.5, 24.2, 63, '#CBD5E1', 0.35),
+        textSchema('price', 3.5, 25.4, 46, 10.5, {
+          fontSize: 19,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+        }),
+        textSchema('old_price', 50, 27.2, 16.5, 5, {
+          fontSize: 7.5,
+          alignment: 'right',
+          fontColor: '#94A3B8',
+        }),
+        textSchema('warranty_note', 3.5, 34.4, 63, 3.4, {
+          fontSize: 5.5,
+          fontColor: '#475569',
+          content: 'Официальная проверка · Trade-In · Рассрочка · Гарантия магазина',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
+
+  // 3. Гарантийный талон (210×297 мм, А4)
+  const warrantyTemplate: Template = {
+    basePdf: { width: 210, height: 297, padding: [12, 14, 12, 14] },
+    schemas: [
+      [
+        textSchema('store_name', 16, 14, 115, 10, {
+          fontSize: 18,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#0F172A',
+        }),
+        textSchema('doc_title', 16, 26, 125, 10, {
+          fontSize: 15,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#2563EB',
+          content: 'ГАРАНТИЙНЫЙ ТАЛОН',
+          readOnly: true,
+        }),
+        textSchema('doc_number', 132, 15, 62, 7, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('date', 132, 23, 62, 6, {
+          fontSize: 9.5,
+          alignment: 'right',
+          fontColor: '#475569',
+        }),
+        lineSchema('hdr_line', 16, 38, 178, '#0F172A', 0.6),
+
+        rectSchema('device_box', 16, 44, 178, 52, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('lbl_dev_section', 20, 47, 170, 6, {
+          fontSize: 9,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: 'СВЕДЕНИЯ ОБ УСТРОЙСТВЕ',
+          readOnly: true,
+        }),
+        textSchema('lbl_model', 20, 55, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Модель:',
+          readOnly: true,
+        }),
+        textSchema('model', 64, 55, 126, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('lbl_imei', 20, 64, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'IMEI / S/N:',
+          readOnly: true,
+        }),
+        textSchema('imei', 64, 64, 126, 6.5, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('lbl_cond', 20, 72.5, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Состояние / АКБ:',
+          readOnly: true,
+        }),
+        textSchema('condition', 64, 72.5, 80, 6, { fontSize: 9.5 }),
+        textSchema('battery', 148, 72.5, 40, 6, { fontSize: 9.5, alignment: 'right' }),
+        textSchema('lbl_price', 20, 81, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Стоимость:',
+          readOnly: true,
+        }),
+        textSchema('price', 64, 81, 58, 7, {
+          fontSize: 12,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('lbl_warranty', 124, 81, 34, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Срок гарантии:',
+          readOnly: true,
+        }),
+        textSchema('warranty_period', 158, 81, 32, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          fontColor: '#0F766E',
+        }),
+        textSchema('lbl_client', 20, 89, 42, 5.5, {
+          fontSize: 9,
+          fontColor: '#475569',
+          content: 'Покупатель:',
+          readOnly: true,
+        }),
+        textSchema('client_name', 64, 89, 68, 5.5, { fontSize: 9.5 }),
+        textSchema('client_phone', 134, 89, 56, 5.5, { fontSize: 9.5, alignment: 'right' }),
+
+        barcodeCode128Schema('barcode_imei', 16, 102, 72, 13),
+
+        textSchema('terms_title', 16, 123, 178, 7, {
+          fontSize: 11,
+          fontName: 'Montserrat-Bold',
+          content: 'Условия гарантийного обслуживания',
+          readOnly: true,
+        }),
+        textSchema('terms_body', 16, 132, 178, 106, {
+          fontSize: 9,
+          lineHeight: 1.48,
+          fontColor: '#334155',
+          readOnly: true,
+          content:
+            '1. Магазин предоставляет гарантию на техническую исправность приобретённого устройства на срок, указанный в настоящем талоне (по умолчанию — 1 год с даты продажи).\n\n' +
+            '2. Гарантийное обслуживание включает бесплатную диагностику и устранение заводских либо скрытых производственных недостатков, не связанных с нарушением правил эксплуатации.\n\n' +
+            '3. Гарантия не распространяется на механические повреждения (сколы, трещины, вмятины, следы падения), попадание влаги и жидкостей внутрь корпуса, следы неквалифицированного вскрытия/ремонта, а также естественный износ аккумуляторной батареи и аксессуаров.\n\n' +
+            '4. Перед передачей устройства в сервис покупатель обязан отключить блокировки учётных записей (iCloud / Google FRP) и выполнить резервное копирование личных данных. Магазин не несёт ответственности за сохранность данных при диагностике и перепрошивке.\n\n' +
+            '5. Устройство проверено при покупателе: внешний вид, дисплей, камеры, динамики, микрофоны, датчики, зарядка и связь работают штатно. Претензий к внешнему виду и комплектности не имею.',
+        }),
+
+        lineSchema('sig_line_seller', 16, 260, 74, '#0F172A', 0.4),
+        textSchema('sig_seller_lbl', 16, 262, 74, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Продавец (подпись / расшифровка)',
+          readOnly: true,
+        }),
+        lineSchema('sig_line_client', 120, 260, 74, '#0F172A', 0.4),
+        textSchema('sig_client_lbl', 120, 262, 74, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Покупатель (с условиями ознакомлен)',
+          readOnly: true,
+        }),
+        textSchema('footer_note', 16, 279, 178, 8, {
+          fontSize: 8,
+          alignment: 'center',
+          fontColor: '#64748B',
+          content: 'Сохраняйте гарантийный талон в течение всего срока гарантийного обслуживания.',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
+
+  // 4. Акт приёма в ремонт (210×297 мм, А4)
+  const repairActTemplate: Template = {
+    basePdf: { width: 210, height: 297, padding: [12, 14, 12, 14] },
+    schemas: [
+      [
+        textSchema('store_name', 16, 14, 115, 9, {
+          fontSize: 16,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('doc_title', 16, 24, 125, 9, {
+          fontSize: 14,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#2563EB',
+          content: 'АКТ ПРИЁМА В РЕМОНТ',
+          readOnly: true,
+        }),
+        textSchema('doc_number', 132, 15, 62, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+        }),
+        textSchema('date', 132, 23, 62, 6, {
+          fontSize: 9.5,
+          alignment: 'right',
+          fontColor: '#475569',
+        }),
+        lineSchema('rep_hdr_line', 16, 36, 178, '#0F172A', 0.6),
+
+        rectSchema('rep_client_box', 16, 42, 178, 24, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('rep_lbl_client', 20, 46, 38, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Клиент:',
+          readOnly: true,
+        }),
+        textSchema('client_name', 60, 46, 128, 6.5, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('rep_lbl_phone', 20, 55, 38, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Телефон:',
+          readOnly: true,
+        }),
+        textSchema('client_phone', 60, 55, 128, 6.5, {
+          fontSize: 10,
+          fontName: 'Montserrat-Bold',
+        }),
+
+        rectSchema('rep_dev_box', 16, 72, 178, 62, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('rep_lbl_model', 20, 77, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Устройство:',
+          readOnly: true,
+        }),
+        textSchema('model', 64, 77, 126, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+        }),
+        textSchema('rep_lbl_imei', 20, 86, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'IMEI / S/N:',
+          readOnly: true,
+        }),
+        textSchema('imei', 64, 86, 126, 6.5, { fontSize: 10, fontName: 'Montserrat-Bold' }),
+        textSchema('rep_lbl_defect', 20, 95, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Неисправность:',
+          readOnly: true,
+        }),
+        textSchema('defect', 64, 95, 126, 14, { fontSize: 9.5, lineHeight: 1.3 }),
+        textSchema('rep_lbl_comp', 20, 111, 42, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Комплектность:',
+          readOnly: true,
+        }),
+        textSchema('completeness', 64, 111, 126, 8, { fontSize: 9.5 }),
+        textSchema('rep_lbl_sum', 20, 122, 52, 6, {
+          fontSize: 9.5,
+          fontColor: '#475569',
+          content: 'Ориент. стоимость:',
+          readOnly: true,
+        }),
+        textSchema('total_sum', 74, 122, 116, 7, {
+          fontSize: 12,
+          fontName: 'Montserrat-Bold',
+        }),
+
+        barcodeCode128Schema('barcode_imei', 16, 142, 72, 13),
+
+        textSchema('rep_terms_title', 16, 162, 178, 7, {
+          fontSize: 10.5,
+          fontName: 'Montserrat-Bold',
+          content: 'Условия приёма на диагностику и ремонт',
+          readOnly: true,
+        }),
+        textSchema('rep_terms_body', 16, 171, 178, 66, {
+          fontSize: 9,
+          lineHeight: 1.45,
+          fontColor: '#334155',
+          readOnly: true,
+          content:
+            '1. Сервисный центр принимает оборудование с заявленной неисправностью для проведения диагностики и согласования итоговой стоимости работ.\n\n' +
+            '2. Ориентировочная стоимость является предварительной. При обнаружении скрытых дефектов или повреждений, вызванных влагой/ударом, цена и сроки согласуются с клиентом дополнительно.\n\n' +
+            '3. Выдача готового устройства производится по предъявлении настоящего акта либо по номеру телефона, указанному при сдаче в ремонт.\n\n' +
+            '4. Сервисный центр не несёт ответственности за сохранность пользовательских данных в памяти устройства.',
+        }),
+
+        lineSchema('rep_sig_line_master', 16, 258, 74, '#0F172A', 0.4),
+        textSchema('rep_sig_master_lbl', 16, 260, 74, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Принял (мастер / приёмщик)',
+          readOnly: true,
+        }),
+        lineSchema('rep_sig_line_client', 120, 258, 74, '#0F172A', 0.4),
+        textSchema('rep_sig_client_lbl', 120, 260, 74, 8, {
+          fontSize: 8.5,
+          fontColor: '#475569',
+          content: 'Сдал (клиент)',
+          readOnly: true,
+        }),
+      ],
+    ],
+  };
+
+  return [
+    {
+      id: 'preset-label-imei-58x40',
+      name: 'Термоэтикетка IMEI (58×40 мм)',
+      type: 'label',
+      widthMm: 58,
+      heightMm: 40,
+      isDefault: true,
+      schema: labelTemplate,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'preset-price-tag-70x40',
+      name: 'Ценник на витрину (70×40 мм)',
+      type: 'price_tag',
+      widthMm: 70,
+      heightMm: 40,
+      isDefault: true,
+      schema: priceTagTemplate,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'preset-warranty-a4',
+      name: 'Гарантийный талон (А4)',
+      type: 'document',
+      widthMm: 210,
+      heightMm: 297,
+      isDefault: true,
+      schema: warrantyTemplate,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'preset-repair-act-a4',
+      name: 'Акт приёма в ремонт (А4)',
+      type: 'document',
+      widthMm: 210,
+      heightMm: 297,
+      isDefault: false,
+      schema: repairActTemplate,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export function getPresetSizeOptions(): Array<{
+  value: string;
+  label: string;
+  type: PrintTemplateType;
+  widthMm: number;
+  heightMm: number;
+}> {
+  return [
+    { value: 'label-58x40', label: 'Термоэтикетка 58×40 мм', type: 'label', widthMm: 58, heightMm: 40 },
+    { value: 'label-40x30', label: 'Термоэтикетка 40×30 мм', type: 'label', widthMm: 40, heightMm: 30 },
+    { value: 'tag-70x40', label: 'Ценник на витрину 70×40 мм', type: 'price_tag', widthMm: 70, heightMm: 40 },
+    { value: 'doc-a4', label: 'Документ А4 (210×297 мм)', type: 'document', widthMm: 210, heightMm: 297 },
+  ];
+}
+
+/* ── Мапперы доменных сущностей CRM в переменные pdfme ────────────────────── */
+
+export function stockRowToPrintData(row: StockRow, fallbackStoreName = 'iCase'): PrintDataMap {
+  const code = row.imei || row.serialNo || row.barcode || row.sku || '000000000000000';
+  const today = new Date().toLocaleDateString('ru-RU');
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    model: row.model,
+    memory: '',
+    color: '',
+    condition: row.conditionKind === 'used' ? row.rawCondition || 'Б/У' : 'Новый',
+    battery: row.batteryHealth != null ? `АКБ ${row.batteryHealth}%` : '',
+    imei: code,
+    barcode_imei: code.replace(/\s+/g, '') || '000000000000000',
+    price: formatMoney(row.price),
+    old_price: '',
+    store_name: row.pointName || fallbackStoreName,
+    date: today,
+    doc_number: row.originRef || row.sku || '—',
+    warranty_period: '1 год',
+    total_sum: formatMoney(row.price),
+  };
+}
+
+export function receivedLineToPrintData(
+  line: ReceiveStockLineInput,
+  storeName = 'iCase',
+  docNum = '',
+): PrintDataMap {
+  const code = line.imei.trim() || '000000000000000';
+  const today = new Date().toLocaleDateString('ru-RU');
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    model: line.modelName,
+    memory: '',
+    color: '',
+    condition: line.condition === 'used' ? 'Б/У отличное' : 'Новый',
+    battery:
+      line.condition === 'used' && line.batteryHealth != null
+        ? `АКБ ${line.batteryHealth}%`
+        : '',
+    imei: code,
+    barcode_imei: code,
+    price: formatMoney(line.retailPrice),
+    old_price: '',
+    store_name: storeName,
+    date: today,
+    doc_number: docNum || 'ПН',
+    warranty_period: '1 год',
+    total_sum: formatMoney(line.retailPrice),
+  };
+}
+
+export function receiptToWarrantyPrintData(
+  receipt: CreatedSaleReceipt,
+  warrantyPeriod = '1 год',
+): PrintDataMap {
+  const serialItem = receipt.items.find((it) => Boolean(it.imei)) ?? receipt.items[0];
+  const modelsSummary =
+    receipt.items.length === 1
+      ? receipt.items[0].name
+      : receipt.items
+          .map((it) => (it.qty > 1 ? `${it.name} ×${it.qty}` : it.name))
+          .join(', ');
+  const imeiText = serialItem?.imei || '—';
+  const barcodeVal = serialItem?.imei || receipt.saleNum || '000000000000000';
+  const itemNet = serialItem
+    ? (toKopeks(serialItem.price) * serialItem.qty - toKopeks(serialItem.discount)) / 100
+    : receipt.total;
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    model: modelsSummary || 'Устройство',
+    memory: '',
+    color: '',
+    condition: 'Проверено при продаже',
+    battery: '',
+    imei: imeiText,
+    barcode_imei: barcodeVal.replace(/\s+/g, '') || '000000000000000',
+    price: formatMoney(receipt.total || itemNet),
+    old_price: '',
+    store_name: `iCase · ${receipt.storeName}`,
+    date: formatDateTime(receipt.createdAt),
+    doc_number: `Чек №${receipt.saleNum}`,
+    client_name: receipt.customerName || 'Частный покупатель',
+    client_phone: receipt.customerPhone || '—',
+    warranty_period: warrantyPeriod,
+    defect: '—',
+    completeness: 'Стандартная комплектация',
+    total_sum: formatMoney(receipt.total),
+  };
+}

@@ -1,0 +1,249 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  buildDefaultPrintTemplates,
+  createEmptyTemplate,
+} from '../features/printing/presets';
+import type {
+  PrintTemplateRecord,
+  PrintTemplateType,
+} from '../features/printing/types';
+import { generateUuid } from '../utils/format';
+
+const STORAGE_KEY = 'icase_print_templates_v1';
+const QUERY_KEY = ['printTemplates'] as const;
+
+function readFromStorage(): PrintTemplateRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const defaults = buildDefaultPrintTemplates();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      const defaults = buildDefaultPrintTemplates();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+    return parsed as PrintTemplateRecord[];
+  } catch {
+    return buildDefaultPrintTemplates();
+  }
+}
+
+function writeToStorage(templates: PrintTemplateRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
+  } catch {
+    throw new Error('Не удалось сохранить шаблоны в локальное хранилище браузера');
+  }
+}
+
+export async function listPrintTemplates(): Promise<PrintTemplateRecord[]> {
+  return readFromStorage();
+}
+
+export function getDefaultPrintTemplateSync(type: PrintTemplateType): PrintTemplateRecord {
+  const all = readFromStorage();
+  const matched =
+    all.find((t) => t.type === type && t.isDefault) ??
+    all.find((t) => t.type === type) ??
+    buildDefaultPrintTemplates().find((t) => t.type === type)!;
+  return matched;
+}
+
+export async function savePrintTemplate(
+  draft: Omit<PrintTemplateRecord, 'createdAt' | 'updatedAt'> & {
+    createdAt?: string;
+    updatedAt?: string;
+  },
+): Promise<PrintTemplateRecord> {
+  const all = readFromStorage();
+  const now = new Date().toISOString();
+  const existingIdx = all.findIndex((t) => t.id === draft.id);
+
+  const normalized: PrintTemplateRecord = {
+    ...draft,
+    id: draft.id || generateUuid(),
+    name: draft.name.trim() || 'Без названия',
+    widthMm: Math.max(15, Math.min(420, Number(draft.widthMm) || 58)),
+    heightMm: Math.max(15, Math.min(594, Number(draft.heightMm) || 40)),
+    createdAt: draft.createdAt || (existingIdx >= 0 ? all[existingIdx].createdAt : now),
+    updatedAt: now,
+  };
+
+  let next = [...all];
+  if (normalized.isDefault) {
+    next = next.map((t) =>
+      t.type === normalized.type && t.id !== normalized.id ? { ...t, isDefault: false } : t,
+    );
+  }
+
+  if (existingIdx >= 0) {
+    next[existingIdx] = normalized;
+  } else {
+    const hasDefaultOfType = next.some((t) => t.type === normalized.type && t.isDefault);
+    if (!hasDefaultOfType) {
+      normalized.isDefault = true;
+    }
+    next.unshift(normalized);
+  }
+
+  writeToStorage(next);
+  return normalized;
+}
+
+export async function setDefaultPrintTemplate(id: string): Promise<PrintTemplateRecord[]> {
+  const all = readFromStorage();
+  const target = all.find((t) => t.id === id);
+  if (!target) {
+    throw new Error('Шаблон не найден');
+  }
+  const now = new Date().toISOString();
+  const next = all.map((t) =>
+    t.type === target.type
+      ? { ...t, isDefault: t.id === id, updatedAt: t.id === id ? now : t.updatedAt }
+      : t,
+  );
+  writeToStorage(next);
+  return next;
+}
+
+export async function duplicatePrintTemplate(id: string): Promise<PrintTemplateRecord> {
+  const all = readFromStorage();
+  const source = all.find((t) => t.id === id);
+  if (!source) {
+    throw new Error('Исходный шаблон не найден');
+  }
+  const now = new Date().toISOString();
+  const copy: PrintTemplateRecord = {
+    ...source,
+    id: generateUuid(),
+    name: `${source.name} (копия)`,
+    isDefault: false,
+    schema: JSON.parse(JSON.stringify(source.schema)) as PrintTemplateRecord['schema'],
+    createdAt: now,
+    updatedAt: now,
+  };
+  writeToStorage([copy, ...all]);
+  return copy;
+}
+
+export async function deletePrintTemplate(id: string): Promise<PrintTemplateRecord[]> {
+  const all = readFromStorage();
+  const target = all.find((t) => t.id === id);
+  if (!target) return all;
+
+  const next = all.filter((t) => t.id !== id);
+  if (target.isDefault) {
+    const fallback = next.find((t) => t.type === target.type);
+    if (fallback) {
+      fallback.isDefault = true;
+    }
+  }
+  writeToStorage(next);
+  return next;
+}
+
+export async function resetPrintTemplatesToDefaults(): Promise<PrintTemplateRecord[]> {
+  const defaults = buildDefaultPrintTemplates();
+  writeToStorage(defaults);
+  return defaults;
+}
+
+export function exportPrintTemplatesJson(templates?: PrintTemplateRecord[]): string {
+  const payload = templates ?? readFromStorage();
+  return JSON.stringify(payload, null, 2);
+}
+
+export async function importPrintTemplatesJson(rawJson: string): Promise<number> {
+  const parsed = JSON.parse(rawJson) as unknown;
+  const arr = Array.isArray(parsed) ? parsed : [parsed];
+  const validItems: PrintTemplateRecord[] = [];
+  const now = new Date().toISOString();
+
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<PrintTemplateRecord>;
+    const type: PrintTemplateType =
+      obj.type === 'label' || obj.type === 'price_tag' || obj.type === 'document'
+        ? obj.type
+        : 'label';
+    const widthMm = Number(obj.widthMm) || (type === 'document' ? 210 : type === 'price_tag' ? 70 : 58);
+    const heightMm = Number(obj.heightMm) || (type === 'document' ? 297 : 40);
+
+    validItems.push({
+      id: generateUuid(),
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : 'Импортированный шаблон',
+      type,
+      widthMm,
+      heightMm,
+      isDefault: false,
+      schema:
+        obj.schema && typeof obj.schema === 'object' && 'schemas' in obj.schema
+          ? (obj.schema as PrintTemplateRecord['schema'])
+          : createEmptyTemplate(widthMm, heightMm),
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  if (validItems.length === 0) {
+    throw new Error('В JSON-файле не найдено корректных шаблонов печати');
+  }
+
+  const all = readFromStorage();
+  writeToStorage([...validItems, ...all]);
+  return validItems.length;
+}
+
+/* ── Хуки TanStack Query ──────────────────────────────────────────────────── */
+
+export function usePrintTemplates() {
+  return useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: listPrintTemplates,
+    staleTime: Infinity,
+  });
+}
+
+export function useSavePrintTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: savePrintTemplate,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+export function useSetDefaultPrintTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: setDefaultPrintTemplate,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+export function useDuplicatePrintTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: duplicatePrintTemplate,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+export function useDeletePrintTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: deletePrintTemplate,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+export function useImportPrintTemplates() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: importPrintTemplatesJson,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
