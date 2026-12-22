@@ -308,6 +308,12 @@ export function BackupAndOfflineCacheTab({
                     Принтеры QZ Tray
                   </Badge>
                 )}
+                {(localOverview.archivedLocationsCount > 0 ||
+                  localOverview.locationOverridesCount > 0) && (
+                  <Badge variant="white" color="orange" size="sm">
+                    Точки и архив
+                  </Badge>
+                )}
               </Group>
             </Paper>
 

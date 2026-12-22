@@ -1,3 +1,7 @@
+import {
+  filterVisibleWarehouses,
+  useVisibleLocations,
+} from '../../features/locations/useVisibleLocations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
@@ -317,9 +321,35 @@ export function InventoryPage({
   const stockQuery = useStockList(staff);
   const submitServerMutation = useSubmitInventoryAudit(staff);
 
-  const warehouses = stockQuery.data?.warehouses ?? [];
+  const {
+    locations: visibleLocations,
+    defaultLocation,
+    archivedIdsSet,
+    allPointIdsSet,
+  } = useVisibleLocations();
+
+  const rawWarehouses = stockQuery.data?.warehouses ?? [];
+  const warehouses = useMemo(
+    () =>
+      filterVisibleWarehouses(
+        rawWarehouses,
+        visibleLocations,
+        archivedIdsSet,
+        allPointIdsSet,
+      ),
+    [rawWarehouses, visibleLocations, archivedIdsSet, allPointIdsSet],
+  );
   const categories = stockQuery.data?.categories ?? [];
-  const allStockRows = stockQuery.data?.rows ?? [];
+  const rawStockRows = stockQuery.data?.rows ?? [];
+  const allStockRows = useMemo(
+    () =>
+      rawStockRows.filter(
+        (r) =>
+          (!r.warehouseId || !archivedIdsSet.has(r.warehouseId)) &&
+          (!r.pointId || !archivedIdsSet.has(r.pointId)),
+      ),
+    [rawStockRows, archivedIdsSet],
+  );
 
   const categoryMap = useMemo(
     () => new Map<string, CategoryRecord>(categories.map((c) => [c.id, c])),
@@ -355,6 +385,7 @@ export function InventoryPage({
     }
     const preferred =
       (currentStore?.cashWh && warehouses.find((w) => w.id === currentStore.cashWh)?.id) ||
+      (defaultLocation?.cashWh && warehouses.find((w) => w.id === defaultLocation.cashWh)?.id) ||
       (currentStore?.id && warehouses.find((w) => w.pointId === currentStore.id)?.id) ||
       warehouses[0]?.id ||
       '';

@@ -1,3 +1,4 @@
+import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -93,7 +94,7 @@ interface RepairsPageProps {
 
 export function RepairsPage({
   staff,
-  stores,
+  stores: storesProp,
   currentStore,
   currentShift,
   onRequestOpenShift,
@@ -106,6 +107,11 @@ export function RepairsPage({
   onOpenWarrantyChecker,
 }: RepairsPageProps) {
   const { isMobile } = useResponsive();
+  const {
+    locations: stores,
+    defaultLocation,
+    archivedIdsSet,
+  } = useVisibleLocations(storesProp);
   const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
 
   const [pointFilter, setPointFilter] = useState<string>(
@@ -151,7 +157,27 @@ export function RepairsPage({
   }, [currentStore?.id]);
 
   const repairsQuery = useRepairsList(pointFilter, stores);
-  const allRepairs = repairsQuery.data ?? [];
+  useEffect(() => {
+    if (
+      pointFilter !== 'all' &&
+      stores.length > 0 &&
+      !stores.some((s) => s.id === pointFilter)
+    ) {
+      setPointFilter(defaultLocation?.id || stores[0]?.id || 'all');
+    }
+  }, [pointFilter, stores, defaultLocation]);
+
+  const visibleStoreIds = useMemo(() => new Set(stores.map((s) => s.id)), [stores]);
+  const allRepairs = useMemo(() => {
+    const list = repairsQuery.data ?? [];
+    return list.filter((r) => {
+      if (r.pointId && archivedIdsSet.has(r.pointId)) return false;
+      if (pointFilter === 'all' && r.pointId && visibleStoreIds.size > 0) {
+        return visibleStoreIds.has(r.pointId);
+      }
+      return true;
+    });
+  }, [repairsQuery.data, archivedIdsSet, pointFilter, visibleStoreIds]);
 
   const searchedRepairs = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();

@@ -50,6 +50,7 @@ import {
   type StorePoint,
 } from '../../api/types';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
+import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
 import { preorderToReceiptPrintData } from '../../features/printing/presets';
 import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
@@ -101,7 +102,14 @@ export function PreordersPage({
   const toggleReadyMutation = useTogglePreorderReady();
   const cancelMutation = useCancelPreorder();
 
-  const orders = preordersQuery.data ?? [];
+  const { archivedIdsSet } = useVisibleLocations();
+  const orders = useMemo(
+    () =>
+      (preordersQuery.data ?? []).filter(
+        (o) => !o.pointId || !archivedIdsSet.has(o.pointId),
+      ),
+    [preordersQuery.data, archivedIdsSet],
+  );
 
   const tabCounts = useMemo(() => {
     const counts = {

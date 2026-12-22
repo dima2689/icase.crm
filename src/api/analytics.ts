@@ -969,6 +969,7 @@ export interface UseAnalyticsDataParams {
   locationId: 'all' | string;
   staff: StaffProfile;
   stores?: StorePoint[];
+  archivedIds?: string[];
 }
 
 export function useAnalyticsData({
@@ -976,6 +977,7 @@ export function useAnalyticsData({
   locationId = 'all',
   staff,
   stores,
+  archivedIds,
 }: UseAnalyticsDataParams) {
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
@@ -1003,10 +1005,28 @@ export function useAnalyticsData({
     const products = stockData?.products ?? [];
     const stockRows = stockData?.rows ?? [];
 
+    const archivedSet = new Set<string>(archivedIds ?? []);
+    const visiblePointIdSet = new Set<string>();
     const pointNameMap = new Map<string, string>();
     for (const st of stores ?? []) {
+      visiblePointIdSet.add(st.id);
       pointNameMap.set(st.id, st.name);
     }
+
+    const isPointAllowedInScope = (
+      ptId: string | null | undefined,
+      whId?: string | null,
+    ): boolean => {
+      if (whId && archivedSet.has(whId)) return false;
+      if (ptId && archivedSet.has(ptId)) return false;
+      if (locationId !== 'all') {
+        return ptId === locationId;
+      }
+      if (ptId && visiblePointIdSet.size > 0 && !visiblePointIdSet.has(ptId)) {
+        return false;
+      }
+      return true;
+    };
 
     const warehousePointMap = new Map<string, string | null>();
     for (const w of warehouses) {
@@ -1055,7 +1075,7 @@ export function useAnalyticsData({
     for (const row of stockRows) {
       if (row.status === 'sold' || row.qty <= 0) continue;
       const rowPointId = row.pointId ?? warehousePointMap.get(row.warehouseId) ?? null;
-      if (locationId !== 'all' && rowPointId !== locationId) continue;
+      if (!isPointAllowedInScope(rowPointId, row.warehouseId)) continue;
 
       const days = getDaysInStock(row.createdAt);
       if (days == null) continue;
@@ -1153,21 +1173,18 @@ export function useAnalyticsData({
     const resolveSalePointId = (s: RawSaleRow): string | null =>
       s.pointId ?? warehousePointMap.get(s.warehouseId) ?? null;
 
-    const scopedSales = raw.sales.filter((s) => {
-      if (locationId === 'all') return true;
-      return resolveSalePointId(s) === locationId;
-    });
+    const scopedSales = raw.sales.filter((s) =>
+      isPointAllowedInScope(resolveSalePointId(s), s.warehouseId),
+    );
     const scopedSaleMap = new Map<string, RawSaleRow>(scopedSales.map((s) => [s.id, s]));
 
-    const scopedRepairs = raw.doneRepairs.filter((r) => {
-      if (locationId === 'all') return true;
-      return r.pointId === locationId;
-    });
+    const scopedRepairs = raw.doneRepairs.filter((r) =>
+      isPointAllowedInScope(r.pointId, null),
+    );
 
-    const scopedShifts = raw.shifts.filter((sh) => {
-      if (locationId === 'all') return true;
-      return sh.pointId === locationId;
-    });
+    const scopedShifts = raw.shifts.filter((sh) =>
+      isPointAllowedInScope(sh.pointId, null),
+    );
 
     // Индексируем возвраты по позициям и чекам
     const returnedQtyByItemId = new Map<number, number>();
@@ -1661,7 +1678,7 @@ export function useAnalyticsData({
         shifts: payrollShifts,
       },
     };
-  }, [period, locationId, showCost, stores, stockQuery.data, rawQuery.data]);
+  }, [period, locationId, showCost, stores, archivedIds, stockQuery.data, rawQuery.data]);
 
   return {
     data,

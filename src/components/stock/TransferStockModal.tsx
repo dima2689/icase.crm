@@ -20,6 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
+import { filterVisibleWarehouses, useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import type { StockRow, WarehouseRecord } from '../../api/types';
 import { generateUuid } from '../../utils/format';
@@ -40,11 +41,26 @@ export function TransferStockModal({
   onClose,
   initialRows,
   allInStockRows,
-  warehouses,
+  warehouses: rawWarehousesProp,
   defaultFromWarehouseId,
   onTransferred,
 }: TransferStockModalProps) {
   const { isMobile } = useResponsive();
+  const {
+    locations: visibleLocations,
+    archivedIdsSet,
+    allPointIdsSet,
+  } = useVisibleLocations();
+  const warehouses = useMemo(
+    () =>
+      filterVisibleWarehouses(
+        rawWarehousesProp,
+        visibleLocations,
+        archivedIdsSet,
+        allPointIdsSet,
+      ),
+    [rawWarehousesProp, visibleLocations, archivedIdsSet, allPointIdsSet],
+  );
   const requestIdRef = useRef<string>(generateUuid());
   const [scanInput, setScanInput] = useState('');
 

@@ -1,3 +1,7 @@
+import {
+  filterVisibleWarehouses,
+  useVisibleLocations,
+} from '../../features/locations/useVisibleLocations';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -203,7 +207,7 @@ export function BulkReceivingModal({
   onClose,
   staff,
   defaultWarehouseId,
-  warehouses,
+  warehouses: rawWarehousesProp,
   categories,
   suppliers,
   existingProducts,
@@ -242,6 +246,21 @@ export function BulkReceivingModal({
   });
 
   const { online } = useCrmNetworkStatus();
+  const {
+    locations: visibleLocations,
+    archivedIdsSet,
+    allPointIdsSet,
+  } = useVisibleLocations();
+  const warehouses = useMemo(
+    () =>
+      filterVisibleWarehouses(
+        rawWarehousesProp,
+        visibleLocations,
+        archivedIdsSet,
+        allPointIdsSet,
+      ),
+    [rawWarehousesProp, visibleLocations, archivedIdsSet, allPointIdsSet],
+  );
   const receiveMutation = useReceiveStock(staff);
   const uploadPhotoMutation = useUploadDevicePhoto();
 

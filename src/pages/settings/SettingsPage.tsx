@@ -13,8 +13,8 @@ import {
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
+import { LocationsSettingsTab } from './LocationsSettingsTab';
 import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
-import { PointsSettingsTab } from './PointsSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
 import { TelegramAlertsSettingsTab } from './TelegramAlertsSettingsTab';
 import { WooCommerceSettingsTab } from './WooCommerceSettingsTab';
@@ -33,8 +33,9 @@ export function SettingsPage({
   selectedStoreId,
   onSelectStore,
 }: SettingsPageProps) {
-  const [activeTab, setActiveTab] = useState<string>('points');
   const perms = usePermissions(staff);
+  const defaultTab = perms.canManageSettings ? 'locations' : 'workstation';
+  const [activeTab, setActiveTab] = useState<string>(defaultTab);
 
   return (
     <Stack gap="md" className="crm-page-shell">
@@ -50,7 +51,7 @@ export function SettingsPage({
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
               {perms.canManageSettings
-                ? 'Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция с магазином WooCommerce, Telegram-уведомления владельцу, публикация в Telegram-канал и Авито, принтеры QZ Tray, резервное копирование JSON и офлайн-кэш каталога.'
+                ? 'Управление точками и складами (архивация тестовых точек и реквизиты), ролевая модель сотрудников (RBAC), интеграция WooCommerce, Telegram-уведомления, публикация в канал и Авито, принтеры QZ Tray, резервное копирование JSON и офлайн-кэш.'
                 : 'Параметры текущей торговой точки, принтеры QZ Tray и настройки рабочего места.'}
             </Text>
           </Box>
@@ -59,19 +60,23 @@ export function SettingsPage({
 
       <Tabs
         value={activeTab}
-        onChange={(v) => setActiveTab(v || 'points')}
+        onChange={(v) => setActiveTab(v || defaultTab)}
         variant="outline"
         radius="md"
         keepMounted={false}
       >
         <Box className="crm-scroll-strip" mb="md">
           <Tabs.List style={{ flexWrap: 'nowrap' }}>
-            <Tabs.Tab value="points" leftSection={<Building2 size={15} />}>
-              Торговые точки
-            </Tabs.Tab>
-            <Tabs.Tab value="staff" leftSection={<ShieldCheck size={15} />}>
-              Сотрудники и роли
-            </Tabs.Tab>
+            {perms.canManageSettings && (
+              <Tabs.Tab value="locations" leftSection={<Building2 size={15} />}>
+                Точки и склады
+              </Tabs.Tab>
+            )}
+            {perms.canManageSettings && (
+              <Tabs.Tab value="staff" leftSection={<ShieldCheck size={15} />}>
+                Сотрудники и роли
+              </Tabs.Tab>
+            )}
             <Tabs.Tab value="workstation" leftSection={<Printer size={15} />}>
               Принтеры и рабочее место
             </Tabs.Tab>
@@ -98,17 +103,21 @@ export function SettingsPage({
           </Tabs.List>
         </Box>
 
-        <Tabs.Panel value="points">
-          <PointsSettingsTab
-            staff={staff}
-            selectedStoreId={selectedStoreId}
-            onSelectStore={onSelectStore}
-          />
-        </Tabs.Panel>
+        {perms.canManageSettings && (
+          <Tabs.Panel value="locations">
+            <LocationsSettingsTab
+              staff={staff}
+              selectedStoreId={selectedStoreId}
+              onSelectStore={onSelectStore}
+            />
+          </Tabs.Panel>
+        )}
 
-        <Tabs.Panel value="staff">
-          <StaffSettingsTab staff={staff} stores={stores} />
-        </Tabs.Panel>
+        {perms.canManageSettings && (
+          <Tabs.Panel value="staff">
+            <StaffSettingsTab staff={staff} stores={stores} />
+          </Tabs.Panel>
+        )}
 
         <Tabs.Panel value="workstation">
           <WorkstationSettingsTab

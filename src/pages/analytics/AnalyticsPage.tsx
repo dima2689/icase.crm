@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AreaChart, BarChart, DonutChart } from '@mantine/charts';
 import {
   ActionIcon,
@@ -48,6 +48,7 @@ import {
 } from '../../api/analytics';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import { exportAnalyticsToExcel } from '../../utils/excelExport';
 import { formatMoney } from '../../utils/format';
@@ -97,9 +98,11 @@ function formatTooltipRub(value: number): string {
 
 export function AnalyticsPage({
   staff,
-  stores,
+  stores: storesProp,
   onNavigateToDeadStock,
 }: AnalyticsPageProps) {
+  const { locations: stores, archivedIdsSet } = useVisibleLocations(storesProp);
+  const archivedIdsList = useMemo(() => Array.from(archivedIdsSet), [archivedIdsSet]);
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
@@ -109,11 +112,22 @@ export function AnalyticsPage({
   const [locationId, setLocationId] = useState<string>('all');
   const [exportingExcel, setExportingExcel] = useState(false);
 
+  useEffect(() => {
+    if (
+      locationId !== 'all' &&
+      stores.length > 0 &&
+      !stores.some((st) => st.id === locationId)
+    ) {
+      setLocationId('all');
+    }
+  }, [locationId, stores]);
+
   const analyticsQuery = useAnalyticsData({
     period,
     locationId,
     staff,
     stores,
+    archivedIds: archivedIdsList,
   });
 
   const { data, isLoading, isFetching, isError, error, refetch } = analyticsQuery;
@@ -121,7 +135,7 @@ export function AnalyticsPage({
 
   const storeOptions = useMemo(
     () => [
-      { value: 'all', label: 'Все точки' },
+      { value: 'all', label: 'Все активные точки' },
       ...stores.map((st) => ({
         value: st.id,
         label: st.name,
@@ -131,7 +145,7 @@ export function AnalyticsPage({
   );
 
   const selectedLocationLabel = useMemo(() => {
-    if (locationId === 'all') return 'Все точки';
+    if (locationId === 'all') return 'Все активные точки';
     return stores.find((s) => s.id === locationId)?.name || 'Выбранная точка';
   }, [locationId, stores]);
 

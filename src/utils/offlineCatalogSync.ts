@@ -3,6 +3,7 @@ import { useNetwork } from '@mantine/hooks';
 import type { QueryClient } from '@tanstack/react-query';
 import { fetchClientsList } from '../api/clients';
 import { fetchPointCatalogAndStock, fetchShopSettings, fetchStores } from '../api/pos';
+import { fetchAllStoreLocations } from '../features/locations/useVisibleLocations';
 import { fetchStockList } from '../api/stock';
 import type { StaffProfile, StorePoint } from '../api/types';
 import { checkPermissionForStaff, checkSectionAccessForStaff } from '../auth/permissions';
@@ -79,6 +80,11 @@ export async function warmAndRefreshOfflineCatalogs(params: {
     queryClient.fetchQuery({
       queryKey: ['stores'] as const,
       queryFn: fetchStores,
+      staleTime: 0,
+    }),
+    queryClient.fetchQuery({
+      queryKey: ['stores', 'all'] as const,
+      queryFn: fetchAllStoreLocations,
       staleTime: 0,
     }),
     queryClient.fetchQuery({

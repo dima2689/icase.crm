@@ -1,3 +1,7 @@
+import {
+  filterVisibleWarehouses,
+  useVisibleLocations,
+} from '../../features/locations/useVisibleLocations';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -248,8 +252,62 @@ export function StockScreen({
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
   const allowPos = perms.canAccessSection('pos');
 
-  const rows = stockQuery.data?.rows ?? [];
-  const warehouses = stockQuery.data?.warehouses ?? [];
+  const {
+    locations: visibleLocations,
+    archivedIdsSet,
+    allPointIdsSet,
+  } = useVisibleLocations();
+
+  const rawWarehouses = stockQuery.data?.warehouses ?? [];
+  const warehouses = useMemo(
+    () =>
+      filterVisibleWarehouses(
+        rawWarehouses,
+        visibleLocations,
+        archivedIdsSet,
+        allPointIdsSet,
+      ),
+    [rawWarehouses, visibleLocations, archivedIdsSet, allPointIdsSet],
+  );
+
+  const visiblePointNameMap = useMemo(
+    () => new Map(visibleLocations.map((pt) => [pt.id, pt.name])),
+    [visibleLocations],
+  );
+
+  const rawRows = stockQuery.data?.rows ?? [];
+  const rows = useMemo(() => {
+    return rawRows
+      .filter((r) => {
+        if (r.warehouseId && archivedIdsSet.has(r.warehouseId)) return false;
+        if (r.pointId) {
+          if (archivedIdsSet.has(r.pointId)) return false;
+          if (
+            allPointIdsSet.size > 0 &&
+            allPointIdsSet.has(r.pointId) &&
+            !visiblePointNameMap.has(r.pointId)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .map((r) =>
+        r.pointId && visiblePointNameMap.has(r.pointId)
+          ? { ...r, pointName: visiblePointNameMap.get(r.pointId) || r.pointName }
+          : r,
+      );
+  }, [rawRows, archivedIdsSet, allPointIdsSet, visiblePointNameMap]);
+
+  useEffect(() => {
+    if (
+      warehouseFilter !== 'all' &&
+      warehouses.length > 0 &&
+      !warehouses.some((w) => w.id === warehouseFilter)
+    ) {
+      setWarehouseFilter('all');
+    }
+  }, [warehouseFilter, warehouses]);
   const categories = stockQuery.data?.categories ?? [];
   const suppliers = stockQuery.data?.suppliers ?? [];
   const products = stockQuery.data?.products ?? [];

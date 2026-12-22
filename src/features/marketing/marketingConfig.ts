@@ -1,4 +1,5 @@
 import type { StockRow } from '../../api/types';
+import { getLocationOverrideById } from '../locations/useVisibleLocations';
 import { loadTelegramAlertsConfig } from '../notifications/telegramBotService';
 
 export const MARKETING_CONFIG_STORAGE_KEY = 'crm_marketing_export_config_v1';
@@ -400,8 +401,8 @@ export function renderTelegramPostTemplate(
     battery: batteryFormatted,
     condition: conditionParts.join(' • '),
     comment: commentText,
-    store_name: config.storeName,
-    store_address: config.storeAddress,
+    store_name: getLocationOverrideById(row.pointId)?.displayName || config.storeName,
+    store_address: getLocationOverrideById(row.pointId)?.address || config.storeAddress,
     manager_contact: config.managerContact,
   };
 

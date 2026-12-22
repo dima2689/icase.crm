@@ -8,7 +8,6 @@ import {
   fetchStartupAuthContext,
   signOutStaff,
   supabase,
-  useStores,
   type AppSectionKey,
   type PendingClientContext,
   type PendingPosCartItem,
@@ -24,6 +23,10 @@ import {
   RequirePermission,
 } from './auth/permissions';
 import { CrmAppShell } from './components/CrmAppShell';
+import {
+  loadLocationsConfig,
+  useVisibleLocations,
+} from './features/locations/useVisibleLocations';
 import { LoginScreen } from './components/LoginScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
@@ -288,14 +291,23 @@ export function App() {
 
   const resolveInitialSelection = useCallback(
     (profile: StaffProfile, points: StorePoint[]) => {
+      const locCfg = loadLocationsConfig();
+      const archivedSet = new Set(locCfg.archivedIds);
+      const visiblePts = points.filter((p) => p.isActive && !archivedSet.has(p.id));
+      const pool = visiblePts.length > 0 ? visiblePts : points;
       const saved = readPersistedStoreId();
       const assigned = profile.pointId;
+      const cfgDefault =
+        locCfg.defaultLocationId && pool.some((p) => p.id === locCfg.defaultLocationId)
+          ? locCfg.defaultLocationId
+          : null;
       const preferred =
-        profile.role === 'seller' && assigned
+        profile.role === 'seller' && assigned && pool.some((p) => p.id === assigned)
           ? assigned
-          : (saved && points.some((p) => p.id === saved) ? saved : null) ||
-            (assigned && points.some((p) => p.id === assigned) ? assigned : null) ||
-            points[0]?.id ||
+          : (saved && pool.some((p) => p.id === saved) ? saved : null) ||
+            cfgDefault ||
+            (assigned && pool.some((p) => p.id === assigned) ? assigned : null) ||
+            pool[0]?.id ||
             null;
 
       if (preferred) {
@@ -369,8 +381,20 @@ export function App() {
     };
   }, [staff, applyGuardedRoute]);
 
-  const storesQuery = useStores(initialStores);
-  const stores = staff ? (storesQuery.data ?? initialStores) : [];
+  const visibleLocationsState = useVisibleLocations(initialStores);
+  const stores = staff ? visibleLocationsState.locations : [];
+  const defaultVisibleLocation = visibleLocationsState.defaultLocation;
+
+  // Защита от «зависшей» тестовой точки: если выбранную точку отправили в архив — сразу переключаем на основную
+  useEffect(() => {
+    if (!staff || stores.length === 0) return;
+    const stillVisible = Boolean(selectedStoreId && stores.some((s) => s.id === selectedStoreId));
+    if (!stillVisible) {
+      const nextId = defaultVisibleLocation?.id ?? stores[0].id;
+      setSelectedStoreId(nextId);
+      persistStoreId(nextId);
+    }
+  }, [staff, stores, selectedStoreId, defaultVisibleLocation]);
 
   const handleSelectStore = (storeId: string) => {
     setSelectedStoreId(storeId);

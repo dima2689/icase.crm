@@ -238,10 +238,14 @@ export function CrmAppShell({
                 onChange={(val) => {
                   if (val) onSelectStore(val);
                 }}
-                data={stores.map((st) => ({
-                  value: st.id,
-                  label: st.name,
-                }))}
+                data={stores.map((st) => {
+                  const isDef =
+                    'isDefault' in st && Boolean((st as { isDefault?: boolean }).isDefault);
+                  return {
+                    value: st.id,
+                    label: isDef && stores.length > 1 ? `★ ${st.name}` : st.name,
+                  };
+                })}
               />
             </Group>
 

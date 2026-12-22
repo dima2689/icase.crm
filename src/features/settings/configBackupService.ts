@@ -6,6 +6,12 @@ import {
 } from '../../utils/messengerLinks';
 import { PAYROLL_STORAGE_KEY, type StoredPayrollStateV1 } from '../analytics/payrollRules';
 import {
+  LOCATIONS_CONFIG_STORAGE_KEY,
+  normalizeLocationsConfig,
+  notifyLocationsConfigUpdated,
+  type LocationsConfigV1,
+} from '../locations/useVisibleLocations';
+import {
   MARKETING_CONFIG_STORAGE_KEY,
   MARKETING_UPDATED_EVENT,
   type MarketingExportConfig,
@@ -81,6 +87,7 @@ export interface CrmConfigBackupSections {
   warranty?: Partial<WarrantyDefaultsConfig> | null;
   tradeInChecklist?: unknown[] | null;
   messengerTemplates?: MessengerTemplateRecord[] | null;
+  locations?: LocationsConfigV1 | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -118,6 +125,8 @@ export interface LocalSettingsOverview {
   hasMarketingConfig: boolean;
   hasWarrantyDefaults: boolean;
   hasQzPrinters: boolean;
+  archivedLocationsCount: number;
+  locationOverridesCount: number;
 }
 
 function readJsonFromLocalStorage<T>(key: string): T | null {
@@ -186,6 +195,7 @@ export function getCurrentLocalSettingsOverview(): LocalSettingsOverview {
     WARRANTY_DEFAULTS_STORAGE_KEY,
   );
   const qz = readJsonFromLocalStorage<Partial<QzRoutingSettings>>(QZ_SETTINGS_STORAGE_KEY);
+  const locCfg = normalizeLocationsConfig(readJsonFromLocalStorage<unknown>(LOCATIONS_CONFIG_STORAGE_KEY));
 
   const hasTelegramToken = Boolean(
     String(telegram?.botToken ?? '').trim() || String(marketing?.customBotToken ?? '').trim(),
@@ -210,6 +220,8 @@ export function getCurrentLocalSettingsOverview(): LocalSettingsOverview {
     hasMarketingConfig: Boolean(marketing?.channelId || marketing?.avitoAddress),
     hasWarrantyDefaults: Boolean(warranty),
     hasQzPrinters,
+    archivedLocationsCount: locCfg.archivedIds.length,
+    locationOverridesCount: Object.keys(locCfg.overrides).length,
   };
 }
 
@@ -275,6 +287,10 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
     MESSENGER_TEMPLATES_STORAGE_KEY,
   );
 
+  // 9b. Видимость, архив и реквизиты точек/складов (crm_locations_config_v1)
+  const rawLocations = readJsonFromLocalStorage<unknown>(LOCATIONS_CONFIG_STORAGE_KEY);
+  const locations = rawLocations ? normalizeLocationsConfig(rawLocations) : null;
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -309,6 +325,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       warranty: warranty ?? null,
       tradeInChecklist: Array.isArray(tradeInChecklist) ? tradeInChecklist : null,
       messengerTemplates: Array.isArray(messengerTemplates) ? messengerTemplates : null,
+      locations,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -532,6 +549,21 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
       label: 'Шаблоны быстрых сообщений WhatsApp / Telegram',
       detail: `Шаблонов: ${sections.messengerTemplates.length}`,
     });
+  }
+
+  // 10b. locations (crm_locations_config_v1)
+  if (sections.locations && isPlainRecord(sections.locations)) {
+    const cleanLoc = normalizeLocationsConfig(sections.locations);
+    const archCnt = cleanLoc.archivedIds.length;
+    const ovCnt = Object.keys(cleanLoc.overrides).length;
+    if (archCnt > 0 || ovCnt > 0 || cleanLoc.defaultLocationId) {
+      summaryParts.push('настройки точек и складов');
+      sectionItems.push({
+        key: 'locations',
+        label: 'Точки и склады (архив и реквизиты)',
+        detail: `Скрыто в архив: ${archCnt}, переопределено реквизитов: ${ovCnt}`,
+      });
+    }
   }
 
   // 11. workstation
@@ -842,6 +874,30 @@ export function applyCrmBackup(
       } else {
         writeJsonToLocalStorage(MESSENGER_TEMPLATES_STORAGE_KEY, sections.messengerTemplates);
       }
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10b. Настройки точек и складов (crm_locations_config_v1)
+  if (sections.locations && isPlainRecord(sections.locations)) {
+    const incLoc = normalizeLocationsConfig(sections.locations);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(LOCATIONS_CONFIG_STORAGE_KEY, incLoc);
+      notifyLocationsConfigUpdated(incLoc);
+    } else {
+      const curLoc = normalizeLocationsConfig(
+        readJsonFromLocalStorage<unknown>(LOCATIONS_CONFIG_STORAGE_KEY),
+      );
+      const mergedLoc: LocationsConfigV1 = {
+        archivedIds: Array.from(new Set([...curLoc.archivedIds, ...incLoc.archivedIds])),
+        defaultLocationId: incLoc.defaultLocationId || curLoc.defaultLocationId || null,
+        overrides: {
+          ...curLoc.overrides,
+          ...incLoc.overrides,
+        },
+      };
+      writeJsonToLocalStorage(LOCATIONS_CONFIG_STORAGE_KEY, mergedLoc);
+      notifyLocationsConfigUpdated(mergedLoc);
     }
     appliedSectionsCount += 1;
   }
