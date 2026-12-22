@@ -698,6 +698,16 @@ export function receiptToWarrantyPrintData(
     ? (toKopeks(serialItem.price) * serialItem.qty - toKopeks(serialItem.discount)) / 100
     : receipt.total;
 
+  const itemComments = receipt.items
+    .map((it) => (it.comment ?? '').trim())
+    .filter(Boolean);
+  const warrantyComment = itemComments.find((c) => /гарант|мес|год|лет|дн/i.test(c));
+  const resolvedWarranty = warrantyComment || warrantyPeriod;
+  const completenessNotes =
+    itemComments.length > 0
+      ? `Стандартная комплектация · ${itemComments.join(' · ')}`
+      : 'Стандартная комплектация';
+
   return {
     ...DEFAULT_SAMPLE_DATA,
     model: modelsSummary || 'Устройство',
@@ -714,9 +724,9 @@ export function receiptToWarrantyPrintData(
     doc_number: `Чек №${receipt.saleNum}`,
     client_name: receipt.customerName || 'Частный покупатель',
     client_phone: receipt.customerPhone || '—',
-    warranty_period: warrantyPeriod,
+    warranty_period: resolvedWarranty,
     defect: '—',
-    completeness: 'Стандартная комплектация',
+    completeness: completenessNotes,
     total_sum: formatMoney(receipt.total),
   };
 }

@@ -227,6 +227,7 @@ export interface CatalogItem {
   trackSerial: boolean;
   availableQty: number;
   price: number;
+  cost?: number | null;
   units: ProductUnit[];
   imeis: string[];
   imeisText: string;
@@ -346,8 +347,12 @@ export interface CreateSaleInput {
     name: string;
     imei: string;
     qty: number;
+    basePrice?: number;
     price: number;
     discount: number;
+    discountMode?: 'rub' | 'percent';
+    discountInput?: number;
+    comment?: string;
   }>;
   payments: SalePaymentPayload[];
   tradeIn: {
@@ -451,6 +456,7 @@ export interface PendingPosCartItem {
   serialNo: string;
   trackSerial: boolean;
   price: number;
+  cost?: number | null;
   maxQty: number;
 }
 

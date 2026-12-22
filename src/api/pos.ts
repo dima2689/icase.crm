@@ -1,5 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cleanImeiDigits, extractPhone10, formatPhoneDisplay, generateUuid, toKopeks } from '../utils/format';
+import { checkPermissionForStaff } from '../auth/permissions';
+import {
+  cleanImeiDigits,
+  extractPhone10,
+  formatPhoneDisplay,
+  generateUuid,
+  toKopeks,
+} from '../utils/format';
 import { mapPointRow, type RawPointRow } from './auth';
 import {
   mapBackendError,
@@ -21,6 +28,48 @@ import type {
   StockStatusKey,
   StorePoint,
 } from './types';
+
+async function readPosProtectedCostMap(
+  fnName: 'costs_products' | 'costs_units',
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  try {
+    const { data, error } = await supabase.rpc(fnName);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as Array<{ id?: string; cost?: number | null }>) {
+        if (row.id && row.cost != null) {
+          map.set(String(row.id), Number(row.cost));
+        }
+      }
+    }
+  } catch {
+    // Безопасный fallback при отсутствии доступа к себестоимости
+  }
+  return map;
+}
+
+export function parseWarrantyMonthsFromComment(comment?: string | null): number {
+  const text = String(comment ?? '').trim().toLowerCase();
+  if (!text || /без\s+гарант/i.test(text)) return 0;
+
+  const yearMatch = /(\d+)\s*(?:год|года|лет|г\b)/i.exec(text);
+  if (yearMatch) {
+    return Math.min(120, Math.max(0, Number(yearMatch[1]) * 12));
+  }
+
+  const monthMatch = /(\d+)\s*мес/i.exec(text);
+  if (monthMatch) {
+    return Math.min(120, Math.max(0, Number(monthMatch[1])));
+  }
+
+  const dayMatch = /(\d+)\s*дн/i.exec(text);
+  if (dayMatch) {
+    const days = Number(dayMatch[1]);
+    return days > 0 ? Math.max(1, Math.round(days / 30)) : 0;
+  }
+
+  return 0;
+}
 
 export async function fetchStores(): Promise<StorePoint[]> {
   const { data, error } = await supabase
@@ -137,6 +186,7 @@ function classifyProductGroup(
 export async function fetchPointCatalogAndStock(
   pointId: string,
   cashWhId: string | null,
+  allowCost = false,
 ): Promise<CatalogItem[]> {
   if (!pointId || !cashWhId) return [];
 
@@ -144,33 +194,46 @@ export async function fetchPointCatalogAndStock(
   const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
   const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
 
-  const [catRes, prodRes, stockRes, unitRes, svcRes, holdsRes] = await Promise.all([
-    supabase.from('categories').select('id,name,parent_id,is_device,is_used').order('id', { ascending: true }),
-    supabase
-      .from('products')
-      .select(productSelect)
-      .eq('is_archived', false)
-      .order('name', { ascending: true })
-      .limit(10000),
-    supabase
-      .from('stock')
-      .select('product_id,warehouse_id,qty')
-      .eq('warehouse_id', cashWhId)
-      .gt('qty', 0)
-      .limit(10000),
-    supabase
-      .from('units')
-      .select(unitSelect)
-      .eq('warehouse_id', cashWhId)
-      .eq('status', 'in_stock')
-      .order('id', { ascending: true })
-      .limit(10000),
-    supabase.from('services').select('id,name,grp,price').order('name', { ascending: true }),
-    supabase.rpc('retail_holds').then(
-      (res) => (Array.isArray(res.data) ? (res.data as Array<{ product_id: string; qty: number }>) : []),
-      () => [] as Array<{ product_id: string; qty: number }>,
-    ),
-  ]);
+  const [catRes, prodRes, stockRes, unitRes, svcRes, holdsRes, prodCosts, unitCosts] =
+    await Promise.all([
+      supabase
+        .from('categories')
+        .select('id,name,parent_id,is_device,is_used')
+        .order('id', { ascending: true }),
+      supabase
+        .from('products')
+        .select(productSelect)
+        .eq('is_archived', false)
+        .order('name', { ascending: true })
+        .limit(10000),
+      supabase
+        .from('stock')
+        .select('product_id,warehouse_id,qty')
+        .eq('warehouse_id', cashWhId)
+        .gt('qty', 0)
+        .limit(10000),
+      supabase
+        .from('units')
+        .select(unitSelect)
+        .eq('warehouse_id', cashWhId)
+        .eq('status', 'in_stock')
+        .order('id', { ascending: true })
+        .limit(10000),
+      supabase.from('services').select('id,name,grp,price').order('name', { ascending: true }),
+      supabase.rpc('retail_holds').then(
+        (res) =>
+          Array.isArray(res.data)
+            ? (res.data as Array<{ product_id: string; qty: number }>)
+            : [],
+        () => [] as Array<{ product_id: string; qty: number }>,
+      ),
+      allowCost
+        ? readPosProtectedCostMap('costs_products')
+        : Promise.resolve(new Map<string, number>()),
+      allowCost
+        ? readPosProtectedCostMap('costs_units')
+        : Promise.resolve(new Map<string, number>()),
+    ]);
 
   if (catRes.error) throw mapBackendError(catRes.error, 'categories');
   if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
@@ -178,7 +241,10 @@ export async function fetchPointCatalogAndStock(
   if (unitRes.error) throw mapBackendError(unitRes.error, 'units');
   if (svcRes.error) throw mapBackendError(svcRes.error, 'services');
 
-  const categoryMap = new Map<string, { id: string; name: string; is_device: boolean; is_used: boolean }>();
+  const categoryMap = new Map<
+    string,
+    { id: string; name: string; is_device: boolean; is_used: boolean }
+  >();
   for (const raw of (catRes.data ?? []) as Array<Record<string, unknown>>) {
     categoryMap.set(String(raw.id), {
       id: String(raw.id),
@@ -202,21 +268,28 @@ export async function fetchPointCatalogAndStock(
   for (const raw of (unitRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
     const pid = String(raw.product_id ?? '');
     if (!pid) continue;
-    const attrs = (raw.attrs && typeof raw.attrs === 'object' ? raw.attrs : {}) as { photos?: string[] };
+    const uid = String(raw.id);
+    const attrs = (raw.attrs && typeof raw.attrs === 'object' ? raw.attrs : {}) as {
+      photos?: string[];
+    };
+    const resolvedUnitCost = allowCost
+      ? (unitCosts.get(uid) ?? prodCosts.get(pid) ?? null)
+      : null;
+
     const unit: ProductUnit = {
-      id: String(raw.id),
+      id: uid,
       productId: pid,
       imei: String(raw.imei ?? ''),
       imei2: String(raw.imei2 ?? ''),
       serialNo: String(raw.serial_no ?? ''),
       warehouseId: String(raw.warehouse_id ?? ''),
-      status: (String(raw.status ?? 'in_stock') as StockStatusKey),
+      status: String(raw.status ?? 'in_stock') as StockStatusKey,
       condition: String(raw.condition ?? ''),
       batteryHealth: raw.battery_health != null ? Number(raw.battery_health) : null,
       kit: String(raw.kit ?? ''),
       diagnostics: String(raw.diagnostics ?? ''),
       note: String(raw.note ?? ''),
-      cost: null,
+      cost: resolvedUnitCost,
       price: raw.price != null && raw.price !== '' ? Number(raw.price) : null,
       photoPaths: Array.isArray(attrs.photos) ? attrs.photos.map(String) : [],
       originRef: String(raw.origin_ref ?? ''),
@@ -246,13 +319,22 @@ export async function fetchPointCatalogAndStock(
     const categoryId = String(raw.category_id ?? '');
     const cat = categoryMap.get(categoryId);
     const rawCondition = String(raw.condition ?? (units[0]?.condition || 'Новый'));
-    const { filterGroup, conditionLabel } = classifyProductGroup(rawCondition, cat, units, trackSerial);
+    const { filterGroup, conditionLabel } = classifyProductGroup(
+      rawCondition,
+      cat,
+      units,
+      trackSerial,
+    );
 
     const productPrice = Number(raw.price ?? 0);
     const effectivePrice =
       productPrice > 0
         ? productPrice
-        : units.find((u) => u.price != null && u.price > 0)?.price ?? 0;
+        : (units.find((u) => u.price != null && u.price > 0)?.price ?? 0);
+
+    const effectiveCost = allowCost
+      ? (prodCosts.get(pid) ?? units.find((u) => u.cost != null)?.cost ?? null)
+      : null;
 
     const batteryHealth =
       raw.battery_health != null
@@ -290,6 +372,7 @@ export async function fetchPointCatalogAndStock(
       trackSerial,
       availableQty,
       price: effectivePrice,
+      cost: effectiveCost,
       units,
       imeis,
       imeisText: imeis.join(' '),
@@ -320,6 +403,7 @@ export async function fetchPointCatalogAndStock(
       trackSerial: false,
       availableQty: 999,
       price,
+      cost: null,
       units: [],
       imeis: [],
       imeisText: '',
@@ -351,7 +435,10 @@ export async function lookupCustomerByPhone(phoneInput: string): Promise<Custome
   };
 }
 
-async function resolveOrCreateCustomer(phoneInput: string, nameInput: string): Promise<string | null> {
+async function resolveOrCreateCustomer(
+  phoneInput: string,
+  nameInput: string,
+): Promise<string | null> {
   const key = extractPhone10(phoneInput);
   const trimmedName = nameInput.trim();
   if (!key && !trimmedName) return null;
@@ -392,30 +479,55 @@ export async function createPosSale(
   }
 
   const customerId = await resolveOrCreateCustomer(input.customerPhone, input.customerName);
+  const canOverrideCatalogPriceDirectly = checkPermissionForStaff(staff, 'canManageStock');
 
   const pItems = input.items.map((item) => {
+    const priceKopeks = Math.max(0, toKopeks(item.price));
+    const discKopeks = Math.max(0, toKopeks(item.discount));
+    const cleanComment = (item.comment ?? '').trim();
+
     if (!item.isCustom && item.kind === 'product' && item.productId) {
+      const baseKopeks =
+        item.basePrice != null ? Math.max(0, toKopeks(item.basePrice)) : priceKopeks;
+
+      // Для роли продавца (seller) БД требует передавать снижение цены складского товара через поле discount
+      // (см. create_sale в 0066_restore_sale.sql). Итоговая сумма строки совпадает до копейки.
+      if (!canOverrideCatalogPriceDirectly && priceKopeks < baseKopeks) {
+        const foldedDiscountKopeks = (baseKopeks - priceKopeks) * item.qty + discKopeks;
+        return {
+          product_id: item.productId,
+          unit_id: item.unitId || null,
+          qty: item.qty,
+          price: baseKopeks / 100,
+          discount: foldedDiscountKopeks / 100,
+        };
+      }
+
       return {
         product_id: item.productId,
         unit_id: item.unitId || null,
         qty: item.qty,
-        price: toKopeks(item.price) / 100,
-        discount: toKopeks(item.discount) / 100,
+        price: priceKopeks / 100,
+        discount: discKopeks / 100,
       };
     }
+
+    const baseName = item.name.trim();
+    const persistedName = cleanComment ? `${baseName} (${cleanComment})` : baseName;
+
     return {
       product_id: null,
-      name: item.name.trim(),
+      name: persistedName,
       kind:
         item.customKind === 'goods' || (!item.customKind && item.kind === 'product')
           ? 'goods'
           : 'service',
       serial: null,
       qty: item.qty,
-      price: toKopeks(item.price) / 100,
-      discount: toKopeks(item.discount) / 100,
+      price: priceKopeks / 100,
+      discount: discKopeks / 100,
       cost: 0,
-      warranty: 0,
+      warranty: parseWarrantyMonthsFromComment(cleanComment),
     };
   });
 
@@ -433,7 +545,8 @@ export async function createPosSale(
     p_items: pItems,
     p_payments: pPayments,
     p_discount: 0,
-    p_tradein_device: input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+    p_tradein_device:
+      input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
     p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
     p_tradein_imei: cleanTiImei || null,
   };
@@ -474,7 +587,9 @@ export async function createPosSale(
     storeAddress: input.point.address,
     cashierName: staff.fullName,
     customerName: input.customerName.trim(),
-    customerPhone: extractPhone10(input.customerPhone) ? formatPhoneDisplay(input.customerPhone) : '',
+    customerPhone: extractPhone10(input.customerPhone)
+      ? formatPhoneDisplay(input.customerPhone)
+      : '',
     items: input.items,
     payments: pPayments,
     tradeIn:
@@ -513,10 +628,14 @@ export function useShopSettings() {
 
 export { useCurrentShift, useOpenShift } from './shifts';
 
-export function usePosCatalog(pointId: string | null, cashWhId: string | null) {
+export function usePosCatalog(
+  pointId: string | null,
+  cashWhId: string | null,
+  allowCost = false,
+) {
   return useQuery({
-    queryKey: ['posCatalog', pointId, cashWhId],
-    queryFn: () => fetchPointCatalogAndStock(pointId!, cashWhId),
+    queryKey: ['posCatalog', pointId, cashWhId, allowCost],
+    queryFn: () => fetchPointCatalogAndStock(pointId!, cashWhId, allowCost),
     enabled: Boolean(pointId && cashWhId),
     staleTime: 20_000,
   });

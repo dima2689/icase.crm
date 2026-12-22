@@ -1,11 +1,14 @@
 import { z } from 'zod';
-import { cleanImeiDigits, extractPhone10, toKopeks } from '../utils/format';
+import { cleanImeiDigits, extractPhone10, fromKopeks, toKopeks } from '../utils/format';
 
 export const PAYMENT_MODES = ['cash', 'card', 'sbp', 'split'] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
 export const CUSTOM_ITEM_KINDS = ['service', 'goods'] as const;
 export type CustomItemKind = (typeof CUSTOM_ITEM_KINDS)[number];
+
+export const DISCOUNT_MODES = ['rub', 'percent'] as const;
+export type DiscountMode = (typeof DISCOUNT_MODES)[number];
 
 export const CustomItemSchema = z.object({
   customKind: z.enum(CUSTOM_ITEM_KINDS).default('service'),
@@ -16,7 +19,7 @@ export const CustomItemSchema = z.object({
     .max(160, 'Название слишком длинное (макс. 160 символов)'),
   price: z.coerce
     .number({ invalid_type_error: 'Укажите цену' })
-    .gt(0, 'Цена должна быть больше 0 ₽'),
+    .min(0, 'Цена не может быть отрицательной'),
   qty: z.coerce
     .number({ invalid_type_error: 'Укажите количество' })
     .int('Количество должно быть целым числом')
@@ -34,7 +37,11 @@ export const SaleLineItemSchema = z
     customKind: z.enum(CUSTOM_ITEM_KINDS).optional(),
     productId: z.string().nullable(),
     unitId: z.string().nullable(),
-    name: z.string().trim().min(1, 'Укажите название позиции'),
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Укажите название позиции')
+      .max(160, 'Название слишком длинное (макс. 160 символов)'),
     imei: z.string().default(''),
     serialNo: z.string().default(''),
     trackSerial: z.boolean().default(false),
@@ -43,13 +50,22 @@ export const SaleLineItemSchema = z
       .number({ invalid_type_error: 'Укажите количество' })
       .int('Количество должно быть целым числом')
       .min(1, 'Количество должно быть не меньше 1'),
+    basePrice: z.coerce.number().min(0).optional(),
     price: z.coerce
       .number({ invalid_type_error: 'Укажите цену' })
-      .gt(0, 'Цена позиции должна быть больше 0 ₽'),
+      .min(0, 'Цена позиции не может быть отрицательной'),
     discount: z.coerce
       .number({ invalid_type_error: 'Некорректная скидка' })
       .min(0, 'Скидка не может быть отрицательной')
       .default(0),
+    discountMode: z.enum(DISCOUNT_MODES).optional().default('rub'),
+    discountInput: z.coerce.number().min(0).optional().default(0),
+    comment: z
+      .string()
+      .max(240, 'Комментарий слишком длинный (макс. 240 символов)')
+      .optional()
+      .default(''),
+    cost: z.number().nullable().optional(),
   })
   .superRefine((item, ctx) => {
     const lineGrossKopeks = toKopeks(item.price) * item.qty;
@@ -71,6 +87,14 @@ export const SaleLineItemSchema = z
       });
     }
 
+    if (item.trackSerial && item.qty !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['qty'],
+        message: 'Устройство с серийным учётом продаётся по 1 шт.',
+      });
+    }
+
     const rawImei = item.imei.trim();
     if (!item.isCustom && rawImei) {
       const imeiDigits = cleanImeiDigits(rawImei);
@@ -85,6 +109,91 @@ export const SaleLineItemSchema = z
   });
 
 export type SaleLineItemForm = z.infer<typeof SaleLineItemSchema>;
+
+export const EditCartItemSchema = z
+  .object({
+    isCustom: z.boolean(),
+    trackSerial: z.boolean(),
+    maxQty: z.number().int().min(1),
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Укажите название позиции')
+      .max(160, 'Название слишком длинное (макс. 160 символов)'),
+    price: z.coerce
+      .number({ invalid_type_error: 'Укажите цену' })
+      .min(0, 'Цена не может быть отрицательной'),
+    discountMode: z.enum(DISCOUNT_MODES),
+    discountValue: z.coerce
+      .number({ invalid_type_error: 'Укажите скидку' })
+      .min(0, 'Скидка не может быть отрицательной'),
+    qty: z.coerce
+      .number({ invalid_type_error: 'Укажите количество' })
+      .int('Количество должно быть целым числом')
+      .min(1, 'Количество должно быть не меньше 1'),
+    unitId: z.string().nullable(),
+    comment: z
+      .string()
+      .max(240, 'Комментарий слишком длинный (макс. 240 символов)')
+      .default(''),
+  })
+  .superRefine((data, ctx) => {
+    if (data.trackSerial && data.qty !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['qty'],
+        message: 'Штучный учёт по IMEI / S/N допускает только 1 шт.',
+      });
+    } else if (!data.isCustom && data.qty > data.maxQty) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['qty'],
+        message: `На складе точки доступно максимум ${data.maxQty} шт.`,
+      });
+    }
+
+    const grossKopeks = toKopeks(data.price) * data.qty;
+
+    if (data.discountMode === 'percent') {
+      if (data.discountValue > 100) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['discountValue'],
+          message: 'Процент скидки не может превышать 100%',
+        });
+      }
+    } else {
+      const discKopeks = toKopeks(data.discountValue);
+      if (discKopeks > grossKopeks) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['discountValue'],
+          message: 'Сумма скидки не может превышать стоимость позиции',
+        });
+      }
+    }
+  });
+
+export type EditCartItemFormValues = z.infer<typeof EditCartItemSchema>;
+
+export function computeDiscountRubles(
+  price: number,
+  qty: number,
+  discountMode: DiscountMode,
+  discountValue: number,
+): number {
+  const safeQty = Math.max(1, Math.trunc(Number(qty) || 1));
+  const grossKopeks = Math.max(0, toKopeks(price) * safeQty);
+  const safeVal = Math.max(0, Number(discountValue) || 0);
+
+  if (discountMode === 'percent') {
+    const clampedPct = Math.min(100, safeVal);
+    const discKopeks = Math.min(grossKopeks, Math.round((grossKopeks * clampedPct) / 100));
+    return fromKopeks(discKopeks);
+  }
+
+  return fromKopeks(Math.min(grossKopeks, toKopeks(safeVal)));
+}
 
 export const TradeInFormSchema = z.object({
   enabled: z.boolean().default(false),
@@ -195,12 +304,17 @@ export function calculateReceiptTotals(
     'items' | 'tradeIn' | 'paymentMode' | 'cashReceived' | 'splitCash' | 'splitCard' | 'splitSbp'
   >,
 ) {
+  const baseGrossKopeks = values.items.reduce((sum, item) => {
+    const base = item.basePrice != null ? item.basePrice : item.price;
+    return sum + toKopeks(base) * (Number(item.qty) || 0);
+  }, 0);
   const grossKopeks = values.items.reduce(
     (sum, item) => sum + toKopeks(item.price) * (Number(item.qty) || 0),
     0,
   );
   const lineDiscountKopeks = values.items.reduce((sum, item) => sum + toKopeks(item.discount), 0);
   const subtotalKopeks = Math.max(0, grossKopeks - lineDiscountKopeks);
+  const totalMarkdownKopeks = Math.max(lineDiscountKopeks, baseGrossKopeks - subtotalKopeks);
   const tradeInKopeks = values.tradeIn.enabled ? Math.max(0, toKopeks(values.tradeIn.amount)) : 0;
   const totalKopeks = Math.max(0, subtotalKopeks - tradeInKopeks);
 
@@ -216,8 +330,10 @@ export function calculateReceiptTotals(
       : 0;
 
   return {
+    baseGrossKopeks,
     grossKopeks,
     lineDiscountKopeks,
+    totalMarkdownKopeks,
     subtotalKopeks,
     tradeInKopeks,
     totalKopeks,

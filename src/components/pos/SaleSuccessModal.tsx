@@ -94,9 +94,15 @@ export function SaleSuccessModal({
 
               <Stack gap={6}>
                 {receipt.items.map((item, idx) => {
-                  const lineTotal = (toKopeks(item.price) * item.qty - toKopeks(item.discount)) / 100;
+                  const lineTotal =
+                    (toKopeks(item.price) * item.qty - toKopeks(item.discount)) / 100;
                   return (
-                    <Group key={`${item.name}-${idx}`} justify="space-between" align="flex-start" wrap="nowrap">
+                    <Group
+                      key={`${item.name}-${idx}`}
+                      justify="space-between"
+                      align="flex-start"
+                      wrap="nowrap"
+                    >
                       <Box style={{ minWidth: 0, flex: 1 }}>
                         <Group gap={6} wrap="nowrap">
                           <Text size="xs" fw={600} lineClamp={1}>
@@ -116,6 +122,11 @@ export function SaleSuccessModal({
                         {item.imei && (
                           <Text size="11px" c="dimmed" className="mono-imei">
                             IMEI: {item.imei}
+                          </Text>
+                        )}
+                        {item.comment && (
+                          <Text size="11px" c="dimmed">
+                            {item.comment}
                           </Text>
                         )}
                       </Box>
@@ -227,6 +238,7 @@ export function SaleSuccessModal({
                 <div key={idx} style={{ marginBottom: 4 }}>
                   <div>{it.name}</div>
                   {it.imei && <div>IMEI: {it.imei}</div>}
+                  {it.comment && <div style={{ fontSize: 11 }}>{it.comment}</div>}
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>
                       {it.qty} × {formatMoney(it.price)}

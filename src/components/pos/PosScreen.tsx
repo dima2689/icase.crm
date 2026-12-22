@@ -33,6 +33,7 @@ import {
   CreditCard,
   Minus,
   PackageOpen,
+  Pencil,
   Plus,
   QrCode,
   RefreshCw,
@@ -61,17 +62,21 @@ import type {
   StaffProfile,
   StorePoint,
 } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
 import { extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { createCatalogFuse, searchCatalogEntries } from '../../utils/search';
 import {
   calculateReceiptTotals,
+  computeDiscountRubles,
   SaleFormSchema,
   type CustomItemFormValues,
   type PaymentMode,
   type SaleFormValues,
+  type SaleLineItemForm,
 } from '../../validators/sale.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
 import { CustomItemModal } from './CustomItemModal';
+import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
 import { SaleSuccessModal } from './SaleSuccessModal';
 
@@ -120,7 +125,9 @@ export function PosScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
+  const { canViewCostPrice } = usePermissions(staff);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
+  const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [clientOpen, setClientOpen] = useState(false);
   const [tradeInOpen, setTradeInOpen] = useState(false);
@@ -131,7 +138,7 @@ export function PosScreen({
   const lastDraftSignatureRef = useRef<string>('');
 
   const settingsQuery = useShopSettings();
-  const stockQuery = usePosCatalog(currentStore?.id ?? null, currentStore?.cashWh ?? null);
+  const stockQuery = usePosCatalog(currentStore?.id ?? null, currentStore?.cashWh ?? null, canViewCostPrice);
   const createSaleMutation = useCreateSale(staff);
 
   const requireShift = settingsQuery.data?.requireShift ?? true;
@@ -143,6 +150,7 @@ export function PosScreen({
     watch,
     setValue,
     getValues,
+    trigger,
     reset,
     formState: { errors },
   } = useForm<SaleFormValues>({
@@ -175,8 +183,12 @@ export function PosScreen({
       i.unitId,
       i.name,
       i.qty,
+      i.basePrice,
       i.price,
       i.discount,
+      i.comment,
+      i.imei,
+      i.serialNo,
     ]),
     tradeIn: watchedTradeIn,
     paymentMode: watchedPaymentMode,
@@ -239,8 +251,13 @@ export function PosScreen({
       trackSerial: pendingPosItem.trackSerial,
       maxQty: pendingPosItem.trackSerial ? 1 : Math.max(1, pendingPosItem.maxQty),
       qty: 1,
+      basePrice: pendingPosItem.price,
       price: pendingPosItem.price,
       discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: canViewCostPrice ? (pendingPosItem.cost ?? null) : null,
     });
     if (!isBelowDesktop) {
       notifications.show({
@@ -250,7 +267,7 @@ export function PosScreen({
       });
     }
     onConsumePendingPosItem?.();
-  }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop]);
+  }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop, canViewCostPrice]);
 
   // Предзаполнение клиента при переходе «Новая продажа» из карточки клиента
   useEffect(() => {
@@ -383,8 +400,13 @@ export function PosScreen({
       trackSerial: true,
       maxQty: 1,
       qty: 1,
+      basePrice: unitPrice,
       price: unitPrice,
       discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: canViewCostPrice ? (unit.cost ?? item.cost ?? null) : null,
     });
   };
 
@@ -445,10 +467,16 @@ export function PosScreen({
         });
         return;
       }
+      const nextQty = existing.qty + 1;
+      const nextDisc =
+        existing.discountMode === 'percent' && (existing.discountInput ?? 0) > 0
+          ? computeDiscountRubles(existing.price, nextQty, 'percent', existing.discountInput ?? 0)
+          : existing.discount;
       update(existingIdx, {
         ...existing,
         maxQty: item.availableQty,
-        qty: existing.qty + 1,
+        qty: nextQty,
+        discount: nextDisc,
       });
       return;
     }
@@ -465,8 +493,13 @@ export function PosScreen({
       trackSerial: false,
       maxQty: item.availableQty,
       qty: 1,
+      basePrice: item.price,
       price: item.price,
       discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: canViewCostPrice ? (item.cost ?? null) : null,
     });
   };
 
@@ -484,8 +517,13 @@ export function PosScreen({
       trackSerial: false,
       maxQty: 9999,
       qty: values.qty,
+      basePrice: values.price,
       price: values.price,
       discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: null,
     });
     if (!isBelowDesktop) {
       notifications.show({
@@ -513,11 +551,25 @@ export function PosScreen({
       return;
     }
     const maxAllowedDiscount = fromKopeks(toKopeks(line.price) * nextQty);
+    const nextDiscount =
+      line.discountMode === 'percent' && (line.discountInput ?? 0) > 0
+        ? computeDiscountRubles(line.price, nextQty, 'percent', line.discountInput ?? 0)
+        : Math.min(Number(line.discount) || 0, maxAllowedDiscount);
     update(index, {
       ...line,
       qty: nextQty,
-      discount: Math.min(Number(line.discount) || 0, maxAllowedDiscount),
+      discount: nextDiscount,
     });
+  };
+
+  const handleSaveEditedCartItem = (updatedLine: SaleLineItemForm) => {
+    if (editingItemIndex === null) return;
+    update(editingItemIndex, updatedLine);
+    setEditingItemIndex(null);
+    // Мгновенно перевалидируем форму (включая контроль суммы при открытой сплит-оплате)
+    window.setTimeout(() => {
+      void trigger();
+    }, 0);
   };
 
   const handlePaymentModeChange = (nextMode: string) => {
@@ -589,8 +641,12 @@ export function PosScreen({
           name: it.name,
           imei: it.imei || it.serialNo,
           qty: it.qty,
+          basePrice: it.basePrice != null ? fromKopeks(toKopeks(it.basePrice)) : fromKopeks(toKopeks(it.price)),
           price: fromKopeks(toKopeks(it.price)),
           discount: fromKopeks(toKopeks(it.discount)),
+          discountMode: it.discountMode,
+          discountInput: it.discountInput,
+          comment: (it.comment ?? '').trim(),
         })),
         payments,
         tradeIn: {
@@ -647,6 +703,7 @@ export function PosScreen({
 
   const handleClearReceipt = () => {
     reset(INITIAL_FORM_VALUES);
+    setEditingItemIndex(null);
     setClientOpen(false);
     setTradeInOpen(false);
     requestIdRef.current = generateUuid();
@@ -685,7 +742,9 @@ export function PosScreen({
       [
         'Escape',
         () => {
-          if (customItemModalOpen) {
+          if (editingItemIndex !== null) {
+            setEditingItemIndex(null);
+          } else if (customItemModalOpen) {
             setCustomItemModalOpen(false);
           } else if (imeiPickerItem) {
             setImeiPickerItem(null);
@@ -699,6 +758,31 @@ export function PosScreen({
     ],
     [],
   );
+
+  const editingLine: SaleLineItemForm | null =
+    editingItemIndex !== null ? (watchedItems[editingItemIndex] ?? null) : null;
+
+  const editingCatalogItem: CatalogItem | null = useMemo(() => {
+    if (!editingLine || editingLine.isCustom) return null;
+    if (editingLine.kind === 'product' && editingLine.productId) {
+      return catalogItems.find((c) => c.productId === editingLine.productId) ?? null;
+    }
+    return (
+      catalogItems.find(
+        (c) => c.kind === 'service' && c.name.trim() === editingLine.name.trim(),
+      ) ?? null
+    );
+  }, [editingLine, catalogItems]);
+
+  const occupiedOtherUnitIds = useMemo(() => {
+    const ids = new Set<string>();
+    watchedItems.forEach((it, idx) => {
+      if (idx !== editingItemIndex && it.unitId) {
+        ids.add(it.unitId);
+      }
+    });
+    return ids;
+  }, [watchedItems, editingItemIndex]);
 
   const isSplitBlocked = watchedPaymentMode === 'split' && !totals.isSplitBalanced;
   const isCheckoutDisabled =
@@ -783,16 +867,35 @@ export function PosScreen({
           <Stack gap={8}>
             {fields.map((field, index) => {
               const liveItem = watchedItems[index] ?? field;
-              const lineGross = toKopeks(liveItem.price) * (Number(liveItem.qty) || 1);
-              const lineNet = Math.max(0, lineGross - toKopeks(liveItem.discount));
+              const safeQty = Math.max(1, Number(liveItem.qty) || 1);
+              const basePriceVal =
+                liveItem.basePrice != null ? liveItem.basePrice : liveItem.price;
+              const origGross = toKopeks(basePriceVal) * safeQty;
+              const lineGross = toKopeks(liveItem.price) * safeQty;
+              const discKopeks = toKopeks(liveItem.discount);
+              const lineNet = Math.max(0, lineGross - discKopeks);
+              const isPriceModified = toKopeks(liveItem.price) !== toKopeks(basePriceVal);
+              const hasDiscount = discKopeks > 0;
+              const showCrossedOriginal = (isPriceModified || hasDiscount) && origGross !== lineNet;
+              const commentText = (liveItem.comment ?? '').trim();
               const itemErrors = errors.items?.[index];
 
               return (
-                <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                <Paper
+                  key={field.id}
+                  p="xs"
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                  }}
+                >
                   <Stack gap={6}>
                     <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
-                      <Box style={{ minWidth: 0, flex: 1 }}>
-                        <Group gap={6} wrap="wrap" align="center">
+                      <Box
+                        style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                        onClick={() => setEditingItemIndex(index)}
+                      >
+                        <Group gap={5} wrap="wrap" align="center">
                           <Text size="xs" fw={600} lineClamp={2} lh={1.25}>
                             {liveItem.name}
                           </Text>
@@ -806,23 +909,60 @@ export function PosScreen({
                               {liveItem.customKind === 'goods' ? 'Свой товар' : 'Услуга'}
                             </Badge>
                           )}
+                          {isPriceModified && (
+                            <Badge size="xs" radius="sm" variant="light" color="orange">
+                              Изм. цена
+                            </Badge>
+                          )}
+                          {hasDiscount && (
+                            <Badge
+                              size="xs"
+                              radius="sm"
+                              variant="light"
+                              color="teal"
+                              className="tabular-nums"
+                            >
+                              {liveItem.discountMode === 'percent' &&
+                              (liveItem.discountInput ?? 0) > 0
+                                ? `−${liveItem.discountInput}%`
+                                : `−${formatMoney(liveItem.discount)}`}
+                            </Badge>
+                          )}
                         </Group>
                         {(liveItem.imei || liveItem.serialNo) && (
                           <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
                             {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
                           </Text>
                         )}
+                        {commentText && (
+                          <Text size="11px" c="dimmed" mt={2} lineClamp={2}>
+                            {commentText}
+                          </Text>
+                        )}
                       </Box>
 
-                      <ActionIcon
-                        variant="subtle"
-                        color="red"
-                        size="sm"
-                        aria-label="Удалить позицию"
-                        onClick={() => remove(index)}
-                      >
-                        <Trash2 size={14} />
-                      </ActionIcon>
+                      <Group gap={2} wrap="nowrap">
+                        <Tooltip label="Редактировать позицию">
+                          <ActionIcon
+                            variant="subtle"
+                            color="blue"
+                            size="sm"
+                            aria-label="Редактировать позицию"
+                            onClick={() => setEditingItemIndex(index)}
+                          >
+                            <Pencil size={14} />
+                          </ActionIcon>
+                        </Tooltip>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          size="sm"
+                          aria-label="Удалить позицию"
+                          onClick={() => remove(index)}
+                        >
+                          <Trash2 size={14} />
+                        </ActionIcon>
+                      </Group>
                     </Group>
 
                     <Group justify="space-between" align="flex-end" wrap="nowrap" gap="xs">
@@ -873,17 +1013,39 @@ export function PosScreen({
                               </Text>
                             }
                             value={discField.value ?? 0}
-                            onChange={(val) => discField.onChange(Number(val) || 0)}
+                            onChange={(val) => {
+                              const nextDisc = Number(val) || 0;
+                              discField.onChange(nextDisc);
+                              setValue(`items.${index}.discountMode`, 'rub');
+                              setValue(`items.${index}.discountInput`, nextDisc);
+                            }}
                             error={Boolean(itemErrors?.discount)}
                           />
                         )}
                       />
 
-                      <Box ta="right" miw={72}>
-                        <Text size="xs" fw={700} className="tabular-nums">
-                          {formatMoney(fromKopeks(lineNet))}
-                        </Text>
-                        {liveItem.qty > 1 && (
+                      <Box
+                        ta="right"
+                        miw={78}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setEditingItemIndex(index)}
+                      >
+                        <Group gap={5} justify="flex-end" align="baseline" wrap="wrap">
+                          {showCrossedOriginal && (
+                            <Text
+                              size="10px"
+                              c="dimmed"
+                              td="line-through"
+                              className="tabular-nums"
+                            >
+                              {formatMoney(fromKopeks(origGross))}
+                            </Text>
+                          )}
+                          <Text size="xs" fw={700} className="tabular-nums">
+                            {formatMoney(fromKopeks(lineNet))}
+                          </Text>
+                        </Group>
+                        {safeQty > 1 && (
                           <Text size="10px" c="dimmed" className="tabular-nums">
                             по {formatMoney(liveItem.price)}
                           </Text>
@@ -1236,19 +1398,19 @@ export function PosScreen({
 
           {/* Итоги и кнопка «Пробить чек» — всегда намертво внизу */}
           <Stack gap={3}>
-            {(totals.lineDiscountKopeks > 0 || totals.tradeInKopeks > 0) && (
+            {(totals.totalMarkdownKopeks > 0 || totals.tradeInKopeks > 0) && (
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
                   Без вычетов
-                  {totals.lineDiscountKopeks > 0
-                    ? ` · скидка −${formatMoney(fromKopeks(totals.lineDiscountKopeks))}`
+                  {totals.totalMarkdownKopeks > 0
+                    ? ` · скидка −${formatMoney(fromKopeks(totals.totalMarkdownKopeks))}`
                     : ''}
                   {totals.tradeInKopeks > 0
                     ? ` · Trade-In −${formatMoney(fromKopeks(totals.tradeInKopeks))}`
                     : ''}
                 </Text>
                 <Text size="xs" c="dimmed" className="tabular-nums">
-                  {formatMoney(fromKopeks(totals.grossKopeks))}
+                  {formatMoney(fromKopeks(Math.max(totals.baseGrossKopeks, totals.grossKopeks)))}
                 </Text>
               </Group>
             )}
@@ -1718,6 +1880,15 @@ export function PosScreen({
         opened={customItemModalOpen}
         onClose={() => setCustomItemModalOpen(false)}
         onAdd={handleAddCustomItem}
+      />
+
+      <EditCartItemModal
+        opened={editingItemIndex !== null}
+        line={editingLine}
+        catalogItem={editingCatalogItem}
+        occupiedOtherUnitIds={occupiedOtherUnitIds}
+        onClose={() => setEditingItemIndex(null)}
+        onSave={handleSaveEditedCartItem}
       />
 
       <ImeiPickerModal
