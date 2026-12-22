@@ -951,6 +951,7 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
         staff={staff}
         defaultWarehouseId={defaultWarehouseId}
         warehouses={warehouses}
+        categories={categories}
         suppliers={suppliers}
         existingProducts={products}
         activeImeis={activeImeis}

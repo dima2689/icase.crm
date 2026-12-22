@@ -25,8 +25,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import {
   Barcode,
-  ImagePlus,
   CheckCircle2,
+  ImagePlus,
   PackagePlus,
   Plus,
   Printer,
@@ -39,6 +39,8 @@ import { printByTemplateType } from '../../features/printing/printEngine';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
 import {
   canViewCost,
+  type CategoryRecord,
+  type ReceivingTrackingType,
   type StaffProfile,
   type StockListResponse,
   type UploadedDevicePhoto,
@@ -47,10 +49,47 @@ import {
 import { cleanImeiDigits, formatMoney, generateUuid } from '../../utils/format';
 import {
   createReceivingSchema,
+  normalizeTrackingCode,
   type ReceivingFormValues,
   type ReceivingParsedValues,
 } from '../../validators/receiving.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
+import { ModelCombobox } from './ModelCombobox';
+import { QuickCreateProductModal } from './QuickCreateProductModal';
+
+type CatalogProduct = StockListResponse['products'][number];
+
+function inferTrackingType(
+  product: CatalogProduct,
+  categoryMap: Map<string, CategoryRecord>,
+): ReceivingTrackingType {
+  if (!product.trackSerial) return 'quantity';
+  const catName = (categoryMap.get(product.categoryId)?.name ?? '').toLowerCase();
+  const prodName = product.name.toLowerCase();
+  const combined = `${catName} ${prodName}`;
+
+  if (
+    combined.includes('dyson') ||
+    combined.includes('macbook') ||
+    combined.includes('ноутбук') ||
+    combined.includes('laptop') ||
+    combined.includes('airpods') ||
+    combined.includes('наушник') ||
+    combined.includes('ipad') ||
+    combined.includes('планшет') ||
+    combined.includes('приставк') ||
+    combined.includes('playstation') ||
+    combined.includes('ps5') ||
+    combined.includes('xbox') ||
+    combined.includes('watch') ||
+    combined.includes('часы') ||
+    combined.includes('стайлер') ||
+    combined.includes('фен')
+  ) {
+    return 'serial';
+  }
+  return 'imei';
+}
 
 interface BulkReceivingModalProps {
   opened: boolean;
@@ -58,8 +97,9 @@ interface BulkReceivingModalProps {
   staff: StaffProfile;
   defaultWarehouseId: string | null;
   warehouses: WarehouseRecord[];
+  categories: CategoryRecord[];
   suppliers: StockListResponse['suppliers'];
-  existingProducts: StockListResponse['products'];
+  existingProducts: CatalogProduct[];
   activeImeis: string[];
 }
 
@@ -69,6 +109,7 @@ export function BulkReceivingModal({
   staff,
   defaultWarehouseId,
   warehouses,
+  categories,
   suppliers,
   existingProducts,
   activeImeis,
@@ -82,6 +123,18 @@ export function BulkReceivingModal({
   const [quickRetailPrice, setQuickRetailPrice] = useState<number>(0);
   const [scanBuffer, setScanBuffer] = useState('');
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
+  const [localProducts, setLocalProducts] = useState<CatalogProduct[]>([]);
+  const [createModalState, setCreateModalState] = useState<{
+    opened: boolean;
+    rowIndex: number | null;
+    initialName: string;
+    initialTrackingType: ReceivingTrackingType;
+  }>({
+    opened: false,
+    rowIndex: null,
+    initialName: '',
+    initialTrackingType: 'imei',
+  });
   const [completedBatch, setCompletedBatch] = useState<{
     docNum: string;
     storeName: string;
@@ -90,8 +143,8 @@ export function BulkReceivingModal({
   const [printingLabels, setPrintingLabels] = useState(false);
 
   const showCost = canViewCost(staff);
-  const activeImeiSet = useMemo(() => new Set(activeImeis), [activeImeis]);
-  const schema = useMemo(() => createReceivingSchema(activeImeiSet), [activeImeiSet]);
+  const activeCodeSet = useMemo(() => new Set(activeImeis), [activeImeis]);
+  const schema = useMemo(() => createReceivingSchema(activeCodeSet), [activeCodeSet]);
 
   const receiveMutation = useReceiveStock(staff);
   const uploadPhotoMutation = useUploadDevicePhoto();
@@ -104,6 +157,7 @@ export function BulkReceivingModal({
     handleSubmit,
     watch,
     setValue,
+    getValues,
     reset,
     formState: { errors },
   } = useForm<ReceivingFormValues, unknown, ReceivingParsedValues>({
@@ -118,7 +172,7 @@ export function BulkReceivingModal({
     mode: 'onChange',
   });
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, update } = useFieldArray({
     control,
     name: 'lines',
   });
@@ -132,6 +186,41 @@ export function BulkReceivingModal({
     }
   }, [opened, defaultWarehouseId, warehouses, setValue]);
 
+  const allProducts = useMemo(() => {
+    const map = new Map<string, CatalogProduct>();
+    for (const p of existingProducts) map.set(p.id, p);
+    for (const p of localProducts) map.set(p.id, p);
+    return Array.from(map.values());
+  }, [existingProducts, localProducts]);
+
+  const categoryMap = useMemo(
+    () => new Map<string, CategoryRecord>(categories.map((c) => [c.id, c])),
+    [categories],
+  );
+
+  const productByName = useMemo(() => {
+    const map = new Map<string, CatalogProduct>();
+    for (const p of allProducts) {
+      map.set(p.name.trim().toLowerCase(), p);
+    }
+    return map;
+  }, [allProducts]);
+
+  const productByBarcode = useMemo(() => {
+    const map = new Map<string, CatalogProduct>();
+    for (const p of allProducts) {
+      if (p.barcode) {
+        map.set(normalizeTrackingCode(p.barcode), p);
+      }
+    }
+    return map;
+  }, [allProducts]);
+
+  const modelSuggestions = useMemo(
+    () => Array.from(new Set(allProducts.map((p) => p.name))).slice(0, 150),
+    [allProducts],
+  );
+
   const watchedSourceKind = watch('sourceKind');
   const watchedLines = watch('lines');
 
@@ -139,19 +228,6 @@ export function BulkReceivingModal({
     watchedSourceKind === 'buyout' ||
     quickCondition === 'used' ||
     watchedLines.some((l) => l.condition === 'used');
-
-  const productByName = useMemo(() => {
-    const map = new Map<string, StockListResponse['products'][number]>();
-    for (const p of existingProducts) {
-      map.set(p.name.trim().toLowerCase(), p);
-    }
-    return map;
-  }, [existingProducts]);
-
-  const modelSuggestions = useMemo(
-    () => Array.from(new Set(existingProducts.map((p) => p.name))).slice(0, 150),
-    [existingProducts],
-  );
 
   const handleQuickModelChange = (val: string) => {
     setQuickModelName(val);
@@ -162,57 +238,153 @@ export function BulkReceivingModal({
     }
   };
 
-  const appendScannedImei = (rawCode: string) => {
-    const digits = cleanImeiDigits(rawCode);
-    if (digits.length !== 15) {
-      notifications.show({
-        color: 'orange',
-        title: 'Проверьте IMEI',
-        message: 'Сканированный код должен содержать 15 цифр IMEI',
+  const applyProductToRow = (index: number, product: CatalogProduct, forcedType?: ReceivingTrackingType) => {
+    const nextTracking = forcedType ?? inferTrackingType(product, categoryMap);
+    const currentLine = getValues(`lines.${index}`);
+    setValue(`lines.${index}.modelId`, product.id, { shouldValidate: true });
+    setValue(`lines.${index}.modelName`, product.name, { shouldValidate: true });
+    setValue(`lines.${index}.categoryId`, product.categoryId || null);
+    setValue(`lines.${index}.trackingType`, nextTracking, { shouldValidate: true });
+    if (nextTracking === 'quantity') {
+      setValue(`lines.${index}.serialOrImei`, product.barcode || '');
+      if (!Number(currentLine?.quantity) || Number(currentLine?.quantity) < 1) {
+        setValue(`lines.${index}.quantity`, 1, { shouldValidate: true });
+      }
+    } else {
+      setValue(`lines.${index}.quantity`, 1, { shouldValidate: true });
+    }
+    if (!Number(currentLine?.retailPrice) && product.price > 0) {
+      setValue(`lines.${index}.retailPrice`, product.price, { shouldValidate: true });
+    }
+    if (showCost && !Number(currentLine?.purchasePrice) && product.cost != null && product.cost > 0) {
+      setValue(`lines.${index}.purchasePrice`, product.cost, { shouldValidate: true });
+    }
+  };
+
+  const handleSmartScan = (rawCode: string) => {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return;
+
+    const normalized = normalizeTrackingCode(trimmed);
+    const digitsOnly = cleanImeiDigits(trimmed);
+
+    // 1. Ровно 15 цифр -> IMEI
+    if (/^\d{15}$/.test(normalized)) {
+      const matchedProd = productByName.get(quickModelName.trim().toLowerCase());
+      append({
+        lineKey: generateUuid(),
+        modelId: matchedProd?.id ?? null,
+        modelName: quickModelName.trim() || matchedProd?.name || '',
+        categoryId: matchedProd?.categoryId || null,
+        trackingType: 'imei',
+        serialOrImei: digitsOnly,
+        quantity: 1,
+        condition: watchedSourceKind === 'buyout' ? 'used' : quickCondition,
+        battery: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
+        notes: '',
+        purchasePrice: showCost ? quickPurchasePrice : 0,
+        retailPrice: quickRetailPrice > 0 ? quickRetailPrice : matchedProd?.price ?? 0,
+        photos: [],
       });
+      setScanBuffer('');
+      window.setTimeout(() => scannerInputRef.current?.focus(), 10);
       return;
     }
 
-    const matchedProd = productByName.get(quickModelName.trim().toLowerCase());
-    append({
-      lineKey: generateUuid(),
-      modelName: quickModelName.trim() || matchedProd?.name || '',
-      productId: matchedProd?.id ?? null,
-      categoryId: matchedProd?.categoryId || null,
-      imei: digits,
-      condition: watchedSourceKind === 'buyout' ? 'used' : quickCondition,
-      batteryHealth: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
-      note: '',
-      purchasePrice: showCost ? quickPurchasePrice : 0,
-      retailPrice: quickRetailPrice > 0 ? quickRetailPrice : matchedProd?.price ?? 0,
-    });
+    // 2. Совпадение со штрихкодом количественного товара -> режим quantity (+1 если уже в накладной)
+    const barcodeProd = productByBarcode.get(normalized);
+    if (barcodeProd && !barcodeProd.trackSerial) {
+      const currentLines = getValues('lines');
+      const existingIdx = currentLines.findIndex(
+        (l) => l.trackingType === 'quantity' && l.modelId === barcodeProd.id,
+      );
+      if (existingIdx >= 0) {
+        const existing = currentLines[existingIdx];
+        update(existingIdx, {
+          ...existing,
+          quantity: (Number(existing.quantity) || 1) + 1,
+        });
+        notifications.show({
+          color: 'blue',
+          title: 'Количество увеличено',
+          message: `${barcodeProd.name}: ${(Number(existing.quantity) || 1) + 1} шт.`,
+        });
+      } else {
+        append({
+          lineKey: generateUuid(),
+          modelId: barcodeProd.id,
+          modelName: barcodeProd.name,
+          categoryId: barcodeProd.categoryId || null,
+          trackingType: 'quantity',
+          serialOrImei: barcodeProd.barcode || trimmed,
+          quantity: 1,
+          condition: 'new',
+          battery: null,
+          notes: '',
+          purchasePrice: showCost ? (barcodeProd.cost ?? quickPurchasePrice) : 0,
+          retailPrice: barcodeProd.price > 0 ? barcodeProd.price : quickRetailPrice,
+          photos: [],
+        });
+      }
+      setScanBuffer('');
+      window.setTimeout(() => scannerInputRef.current?.focus(), 10);
+      return;
+    }
 
-    setScanBuffer('');
-    window.setTimeout(() => {
-      scannerInputRef.current?.focus();
-    }, 10);
+    // 3. Буквенно-цифровой код 5-30 символов -> серийный номер (S/N)
+    if (normalized.length >= 5 && normalized.length <= 30 && /^[A-Z0-9][A-Z0-9\-_./]*$/.test(normalized)) {
+      const matchedProd = productByName.get(quickModelName.trim().toLowerCase());
+      append({
+        lineKey: generateUuid(),
+        modelId: matchedProd?.id ?? null,
+        modelName: quickModelName.trim() || matchedProd?.name || '',
+        categoryId: matchedProd?.categoryId || null,
+        trackingType: 'serial',
+        serialOrImei: normalized,
+        quantity: 1,
+        condition: watchedSourceKind === 'buyout' ? 'used' : quickCondition,
+        battery: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
+        notes: '',
+        purchasePrice: showCost ? quickPurchasePrice : 0,
+        retailPrice: quickRetailPrice > 0 ? quickRetailPrice : matchedProd?.price ?? 0,
+        photos: [],
+      });
+      setScanBuffer('');
+      window.setTimeout(() => scannerInputRef.current?.focus(), 10);
+      return;
+    }
+
+    notifications.show({
+      color: 'orange',
+      title: 'Не распознан код',
+      message: 'Ожидается 15-значный IMEI, серийный номер (5–30 лат. символов/цифр) или штрихкод товара',
+    });
   };
 
   const handleScannerKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      appendScannedImei(scanBuffer);
+      handleSmartScan(scanBuffer);
     }
   };
 
-  const handleAddEmptyRow = () => {
+  const handleAddQuantityRow = () => {
     const matchedProd = productByName.get(quickModelName.trim().toLowerCase());
+    const autoType = matchedProd ? inferTrackingType(matchedProd, categoryMap) : 'quantity';
     append({
       lineKey: generateUuid(),
+      modelId: matchedProd?.id ?? null,
       modelName: quickModelName.trim(),
-      productId: matchedProd?.id ?? null,
       categoryId: matchedProd?.categoryId || null,
-      imei: '',
+      trackingType: autoType,
+      serialOrImei: autoType === 'quantity' ? matchedProd?.barcode || '' : '',
+      quantity: 1,
       condition: watchedSourceKind === 'buyout' ? 'used' : quickCondition,
-      batteryHealth: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
-      note: '',
+      battery: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
+      notes: '',
       purchasePrice: showCost ? quickPurchasePrice : 0,
       retailPrice: quickRetailPrice > 0 ? quickRetailPrice : matchedProd?.price ?? 0,
+      photos: [],
     });
   };
 
@@ -271,12 +443,15 @@ export function BulkReceivingModal({
           const prod = productByName.get(line.modelName.trim().toLowerCase());
           return {
             modelName: line.modelName,
-            productId: line.productId || prod?.id || null,
+            productId: line.modelId || prod?.id || null,
             categoryId: line.categoryId || prod?.categoryId || null,
-            imei: line.imei,
+            trackingType: line.trackingType,
+            serialOrImei: line.serialOrImei,
+            quantity: line.trackingType === 'quantity' ? line.quantity : 1,
+            imei: line.trackingType === 'imei' ? line.serialOrImei : '',
             condition: line.condition,
-            batteryHealth: line.batteryHealth,
-            note: line.note,
+            batteryHealth: line.battery,
+            note: line.notes,
             purchasePrice: showCost ? line.purchasePrice : 0,
             retailPrice: line.retailPrice,
             photoPaths: line.condition === 'used' ? photoPaths : [],
@@ -284,10 +459,15 @@ export function BulkReceivingModal({
         }),
       });
 
+      const totalUnitsCount = parsed.lines.reduce(
+        (sum, l) => sum + (l.trackingType === 'quantity' ? l.quantity : 1),
+        0,
+      );
+
       notifications.show({
         color: 'teal',
         title: `Приход №${res.docNum} проведён`,
-        message: `Принято устройств на склад: ${parsed.lines.length} шт.`,
+        message: `Принято единиц на склад: ${totalUnitsCount} шт.`,
       });
 
       const whName =
@@ -308,548 +488,690 @@ export function BulkReceivingModal({
     }
   };
 
-  const totalRetail = watchedLines.reduce((acc, l) => acc + (Number(l.retailPrice) || 0), 0);
-  const totalPurchase = watchedLines.reduce((acc, l) => acc + (Number(l.purchasePrice) || 0), 0);
+  const totalUnits = watchedLines.reduce(
+    (acc, l) => acc + (l.trackingType === 'quantity' ? Math.max(1, Number(l.quantity) || 1) : 1),
+    0,
+  );
+  const totalRetail = watchedLines.reduce(
+    (acc, l) =>
+      acc +
+      (Number(l.retailPrice) || 0) *
+        (l.trackingType === 'quantity' ? Math.max(1, Number(l.quantity) || 1) : 1),
+    0,
+  );
+  const totalPurchase = watchedLines.reduce(
+    (acc, l) =>
+      acc +
+      (Number(l.purchasePrice) || 0) *
+        (l.trackingType === 'quantity' ? Math.max(1, Number(l.quantity) || 1) : 1),
+    0,
+  );
+
+  const printableLines = completedBatch
+    ? completedBatch.lines.filter((l) => l.trackingType !== 'quantity' || l.serialOrImei.trim())
+    : [];
 
   return (
-    <Modal
-      opened={opened}
-      onClose={handleResetAndClose}
-      title={
-        <Group gap="xs">
-          <PackagePlus size={20} color="#2563EB" />
-          <Text fw={700} size="lg">
-            Массовая приёмка техники по IMEI
-          </Text>
-        </Group>
-      }
-      size="92%"
-      centered
-    >
-      {completedBatch ? (
-        <Stack gap="md" py="sm">
-          <Paper p="lg" style={{ backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0' }}>
-            <Group gap="sm" align="flex-start">
-              <CheckCircle2 size={28} color="#0D9488" />
-              <Box>
-                <Text fw={700} size="lg">
-                  Приход №{completedBatch.docNum} успешно проведён
-                </Text>
-                <Text size="sm" c="dimmed" mt={2}>
-                  На склад «{completedBatch.storeName}» принято устройств:{' '}
-                  <b className="tabular-nums">{completedBatch.lines.length} шт.</b>
-                </Text>
-              </Box>
-            </Group>
-          </Paper>
-
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={handleResetAndClose}>
-              Закрыть
-            </Button>
-            <Button
-              color="blue"
-              leftSection={<Printer size={16} />}
-              loading={printingLabels}
-              onClick={async () => {
-                setPrintingLabels(true);
-                try {
-                  const dataList = completedBatch.lines.map((line) =>
-                    receivedLineToPrintData(
-                      {
-                        modelName: line.modelName,
-                        imei: line.imei,
-                        condition: line.condition,
-                        batteryHealth: line.batteryHealth,
-                        note: line.note,
-                        purchasePrice: line.purchasePrice,
-                        retailPrice: line.retailPrice,
-                      },
-                      completedBatch.storeName,
-                      completedBatch.docNum,
-                    ),
-                  );
-                  await printByTemplateType('label', dataList);
-                } catch {
-                  // уведомление об ошибке уже показано
-                } finally {
-                  setPrintingLabels(false);
-                }
-              }}
-            >
-              Распечатать все этикетки ({completedBatch.lines.length})
-            </Button>
+    <>
+      <Modal
+        opened={opened}
+        onClose={handleResetAndClose}
+        title={
+          <Group gap="xs">
+            <PackagePlus size={20} color="#2563EB" />
+            <Text fw={700} size="lg">
+              Массовая приёмка товара (IMEI, S/N, кол-во)
+            </Text>
           </Group>
-        </Stack>
-      ) : (
-      <form onSubmit={handleSubmit(onSubmitValid)}>
-        <Stack gap="md">
-          {/* Шапка приходной накладной */}
-          <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-              <Controller
-                control={control}
-                name="warehouseId"
-                render={({ field }) => (
-                  <Select
-                    label="Точка / Склад приёмки"
-                    placeholder="Выберите склад"
-                    required
-                    value={field.value}
-                    onChange={(v) => field.onChange(v ?? '')}
-                    data={warehouses.map((w) => ({
-                      value: w.id,
-                      label: `${w.pointName} — ${w.name}`,
-                    }))}
-                    error={errors.warehouseId?.message}
-                  />
-                )}
-              />
-
-              <Box>
-                <Text size="sm" fw={500} mb={4}>
-                  Источник поступления
-                </Text>
-                <Controller
-                  control={control}
-                  name="sourceKind"
-                  render={({ field }) => (
-                    <SegmentedControl
-                      fullWidth
-                      color="blue"
-                      value={field.value}
-                      onChange={(val) => {
-                        field.onChange(val);
-                        if (val === 'buyout') setQuickCondition('used');
-                      }}
-                      data={[
-                        { label: 'Закупка', value: 'purchase' },
-                        { label: 'Выкуп Б/У', value: 'buyout' },
-                      ]}
-                    />
-                  )}
-                />
-              </Box>
-
-              {watchedSourceKind === 'purchase' ? (
-                <Controller
-                  control={control}
-                  name="supplierId"
-                  render={({ field }) => (
-                    <Select
-                      label="Поставщик"
-                      placeholder="Не выбран (опционально)"
-                      clearable
-                      searchable
-                      value={field.value || null}
-                      onChange={(v) => field.onChange(v ?? '')}
-                      data={suppliers.map((s) => ({ value: s.id, label: s.name }))}
-                    />
-                  )}
-                />
-              ) : (
+        }
+        size="94%"
+        centered
+      >
+        {completedBatch ? (
+          <Stack gap="md" py="sm">
+            <Paper p="lg" style={{ backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+              <Group gap="sm" align="flex-start">
+                <CheckCircle2 size={28} color="#0D9488" />
                 <Box>
-                  <Text size="sm" fw={500} mb={4}>
-                    Режим выкупа
+                  <Text fw={700} size="lg">
+                    Приход №{completedBatch.docNum} успешно проведён
                   </Text>
-                  <Badge color="orange" variant="light" size="lg" mt={4}>
-                    Приём Б/У с АКБ и фото
-                  </Badge>
+                  <Text size="sm" c="dimmed" mt={2}>
+                    На склад «{completedBatch.storeName}» принято единиц:{' '}
+                    <b className="tabular-nums">
+                      {completedBatch.lines.reduce(
+                        (s, l) => s + (l.trackingType === 'quantity' ? l.quantity : 1),
+                        0,
+                      )}{' '}
+                      шт.
+                    </b>{' '}
+                    ({completedBatch.lines.length} поз. в накладной)
+                  </Text>
                 </Box>
-              )}
-
-              <TextInput
-                label="Комментарий / № накладной"
-                placeholder="Например: Поставка от 22.12"
-                {...register('comment')}
-              />
-            </SimpleGrid>
-          </Paper>
-
-          {/* Панель потокового сканирования «Сканируй IMEI + Enter» */}
-          <Paper p="sm">
-            <Stack gap="xs">
-              <Group justify="space-between" align="center">
-                <Group gap={6}>
-                  <Barcode size={17} color="#2563EB" />
-                  <Text size="sm" fw={700}>
-                    Быстрый поток сканера (шаблон для новых строк + скан IMEI)
-                  </Text>
-                </Group>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="light"
-                  leftSection={<Plus size={14} />}
-                  onClick={handleAddEmptyRow}
-                >
-                  Добавить строку вручную
-                </Button>
               </Group>
+            </Paper>
 
-              <SimpleGrid cols={{ base: 1, sm: 2, md: showCost ? 5 : 4 }} spacing="xs">
-                <Autocomplete
-                  size="xs"
-                  label="Шаблон модели"
-                  placeholder="Apple iPhone 16 Pro 256GB…"
-                  data={modelSuggestions}
-                  value={quickModelName}
-                  onChange={handleQuickModelChange}
-                />
-
-                <Box>
-                  <Text size="xs" fw={500} mb={3}>
-                    Состояние по умолчанию
-                  </Text>
-                  <SegmentedControl
-                    fullWidth
-                    size="xs"
-                    value={watchedSourceKind === 'buyout' ? 'used' : quickCondition}
-                    onChange={(v) => setQuickCondition(v as 'new' | 'used')}
-                    data={[
-                      { label: 'Новый', value: 'new' },
-                      { label: 'Б/У', value: 'used' },
-                    ]}
+            <Group justify="flex-end" gap="sm">
+              <Button variant="default" onClick={handleResetAndClose}>
+                Закрыть
+              </Button>
+              {printableLines.length > 0 && (
+                <Button
+                  color="blue"
+                  leftSection={<Printer size={16} />}
+                  loading={printingLabels}
+                  onClick={async () => {
+                    setPrintingLabels(true);
+                    try {
+                      const dataList = printableLines.map((line) =>
+                        receivedLineToPrintData(
+                          {
+                            modelName: line.modelName,
+                            trackingType: line.trackingType,
+                            serialOrImei: line.serialOrImei,
+                            quantity: line.trackingType === 'quantity' ? line.quantity : 1,
+                            imei: line.serialOrImei,
+                            condition: line.condition,
+                            batteryHealth: line.battery,
+                            note: line.notes,
+                            purchasePrice: line.purchasePrice,
+                            retailPrice: line.retailPrice,
+                          },
+                          completedBatch.storeName,
+                          completedBatch.docNum,
+                        ),
+                      );
+                      await printByTemplateType('label', dataList);
+                    } catch {
+                      // уведомление об ошибке уже показано
+                    } finally {
+                      setPrintingLabels(false);
+                    }
+                  }}
+                >
+                  Распечатать этикетки ({printableLines.length})
+                </Button>
+              )}
+            </Group>
+          </Stack>
+        ) : (
+          <form onSubmit={handleSubmit(onSubmitValid)}>
+            <Stack gap="md">
+              {/* Шапка приходной накладной */}
+              <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+                <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+                  <Controller
+                    control={control}
+                    name="warehouseId"
+                    render={({ field }) => (
+                      <Select
+                        label="Точка / Склад приёмки"
+                        placeholder="Выберите склад"
+                        required
+                        value={field.value}
+                        onChange={(v) => field.onChange(v ?? '')}
+                        data={warehouses.map((w) => ({
+                          value: w.id,
+                          label: `${w.pointName} — ${w.name}`,
+                        }))}
+                        error={errors.warehouseId?.message}
+                      />
+                    )}
                   />
-                </Box>
 
-                {showCost && (
-                  <NumberInput
-                    size="xs"
-                    label="Закупка по умолч. (₽)"
-                    thousandSeparator=" "
-                    allowNegative={false}
-                    min={0}
-                    hideControls
-                    value={quickPurchasePrice}
-                    onChange={(v) => setQuickPurchasePrice(Number(v) || 0)}
+                  <Box>
+                    <Text size="sm" fw={500} mb={4}>
+                      Источник поступления
+                    </Text>
+                    <Controller
+                      control={control}
+                      name="sourceKind"
+                      render={({ field }) => (
+                        <SegmentedControl
+                          fullWidth
+                          color="blue"
+                          value={field.value}
+                          onChange={(val) => {
+                            field.onChange(val);
+                            if (val === 'buyout') setQuickCondition('used');
+                          }}
+                          data={[
+                            { label: 'Закупка', value: 'purchase' },
+                            { label: 'Выкуп Б/У', value: 'buyout' },
+                          ]}
+                        />
+                      )}
+                    />
+                  </Box>
+
+                  {watchedSourceKind === 'purchase' ? (
+                    <Controller
+                      control={control}
+                      name="supplierId"
+                      render={({ field }) => (
+                        <Select
+                          label="Поставщик"
+                          placeholder="Не выбран (опционально)"
+                          clearable
+                          searchable
+                          value={field.value || null}
+                          onChange={(v) => field.onChange(v ?? '')}
+                          data={suppliers.map((s) => ({ value: s.id, label: s.name }))}
+                        />
+                      )}
+                    />
+                  ) : (
+                    <Box>
+                      <Text size="sm" fw={500} mb={4}>
+                        Режим выкупа
+                      </Text>
+                      <Badge color="orange" variant="light" size="lg" mt={4}>
+                        Приём Б/У с АКБ и фото
+                      </Badge>
+                    </Box>
+                  )}
+
+                  <TextInput
+                    label="Комментарий / № накладной"
+                    placeholder="Например: Поставка от 22.12"
+                    {...register('comment')}
                   />
-                )}
-
-                <NumberInput
-                  size="xs"
-                  label="Розница по умолч. (₽)"
-                  thousandSeparator=" "
-                  allowNegative={false}
-                  min={0}
-                  hideControls
-                  value={quickRetailPrice}
-                  onChange={(v) => setQuickRetailPrice(Number(v) || 0)}
-                />
-
-                <TextInput
-                  ref={scannerInputRef}
-                  size="xs"
-                  label="Сканируй IMEI + Enter"
-                  placeholder="356938035643809 ↵"
-                  className="mono-imei"
-                  value={scanBuffer}
-                  onChange={(e) => setScanBuffer(e.currentTarget.value)}
-                  onKeyDown={handleScannerKeyDown}
-                />
-              </SimpleGrid>
-            </Stack>
-          </Paper>
-
-          {/* Таблица строк принимаемых IMEI */}
-          <ScrollArea.Autosize mah={320} offsetScrollbars>
-            {fields.length === 0 ? (
-              <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
-                <Text size="sm" c="dimmed" ta="center">
-                  Отсканируйте 15-значный IMEI сканером штрихкодов (или нажмите «Добавить строку вручную»)
-                </Text>
+                </SimpleGrid>
               </Paper>
-            ) : (
-              <Stack gap="xs">
-                {fields.map((field, index) => {
-                  const rowValues = watchedLines[index];
-                  const isUsedRow = rowValues?.condition === 'used';
-                  const rowErr = errors.lines?.[index];
 
-                  return (
-                    <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                      <Group align="flex-start" gap="xs" wrap="wrap">
-                        <Badge variant="light" color="gray" mt={24} className="tabular-nums">
-                          #{index + 1}
-                        </Badge>
+              {/* Панель потокового сканирования «Сканируй IMEI / S/N / штрихкод + Enter» */}
+              <Paper p="sm">
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Group gap={6}>
+                      <Barcode size={17} color="#2563EB" />
+                      <Text size="sm" fw={700}>
+                        Потоковое сканирование (IMEI, S/N или штрихкод)
+                      </Text>
+                    </Group>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="light"
+                      leftSection={<Plus size={14} />}
+                      onClick={handleAddQuantityRow}
+                    >
+                      + Добавить товар / аксессуар
+                    </Button>
+                  </Group>
 
-                        <Controller
-                          control={control}
-                          name={`lines.${index}.modelName`}
-                          render={({ field: modelField }) => (
-                            <Autocomplete
-                              size="xs"
-                              label="Модель"
-                              placeholder="Модель устройства"
-                              style={{ flex: '2 1 210px' }}
-                              data={modelSuggestions}
-                              value={modelField.value}
-                              onChange={(val) => {
-                                modelField.onChange(val);
-                                const found = productByName.get(val.trim().toLowerCase());
-                                if (found) {
-                                  setValue(`lines.${index}.productId`, found.id);
-                                  if (!Number(watchedLines[index]?.retailPrice) && found.price > 0) {
-                                    setValue(`lines.${index}.retailPrice`, found.price, {
-                                      shouldValidate: true,
-                                    });
-                                  }
-                                }
-                              }}
-                              error={rowErr?.modelName?.message}
-                            />
-                          )}
-                        />
+                  <SimpleGrid cols={{ base: 1, sm: 2, md: showCost ? 5 : 4 }} spacing="xs">
+                    <Autocomplete
+                      size="xs"
+                      label="Шаблон модели"
+                      placeholder="iPhone 16 Pro, Dyson HS05…"
+                      data={modelSuggestions}
+                      value={quickModelName}
+                      onChange={handleQuickModelChange}
+                    />
 
-                        <Controller
-                          control={control}
-                          name={`lines.${index}.imei`}
-                          render={({ field: imeiField }) => (
-                            <MaskedTextInput
-                              size="xs"
-                              label="IMEI (15 цифр)"
-                              placeholder="000000000000000"
-                              maskPattern="000000000000000"
-                              className="mono-imei"
-                              w={165}
-                              value={imeiField.value}
-                              onChange={(masked) => imeiField.onChange(masked)}
-                              error={rowErr?.imei?.message}
-                            />
-                          )}
-                        />
+                    <Box>
+                      <Text size="xs" fw={500} mb={3}>
+                        Состояние по умолчанию
+                      </Text>
+                      <SegmentedControl
+                        fullWidth
+                        size="xs"
+                        value={watchedSourceKind === 'buyout' ? 'used' : quickCondition}
+                        onChange={(v) => setQuickCondition(v as 'new' | 'used')}
+                        data={[
+                          { label: 'Новый', value: 'new' },
+                          { label: 'Б/У', value: 'used' },
+                        ]}
+                      />
+                    </Box>
 
-                        <Box w={122}>
-                          <Text size="xs" fw={500} mb={3}>
-                            Состояние
-                          </Text>
-                          <Controller
-                            control={control}
-                            name={`lines.${index}.condition`}
-                            render={({ field: condField }) => (
-                              <SegmentedControl
-                                fullWidth
-                                size="xs"
-                                value={condField.value}
-                                onChange={(val) => condField.onChange(val)}
-                                data={[
-                                  { label: 'Новый', value: 'new' },
-                                  { label: 'Б/У', value: 'used' },
-                                ]}
-                              />
-                            )}
-                          />
-                        </Box>
+                    {showCost && (
+                      <NumberInput
+                        size="xs"
+                        label="Закупка по умолч. (₽)"
+                        thousandSeparator=" "
+                        allowNegative={false}
+                        min={0}
+                        hideControls
+                        value={quickPurchasePrice}
+                        onChange={(v) => setQuickPurchasePrice(Number(v) || 0)}
+                      />
+                    )}
 
-                        {isUsedRow && (
-                          <>
+                    <NumberInput
+                      size="xs"
+                      label="Розница по умолч. (₽)"
+                      thousandSeparator=" "
+                      allowNegative={false}
+                      min={0}
+                      hideControls
+                      value={quickRetailPrice}
+                      onChange={(v) => setQuickRetailPrice(Number(v) || 0)}
+                    />
+
+                    <TextInput
+                      ref={scannerInputRef}
+                      size="xs"
+                      label="Сканируй IMEI / S/N / штрихкод + Enter"
+                      placeholder="IMEI, S/N или EAN ↵"
+                      className="mono-imei"
+                      value={scanBuffer}
+                      onChange={(e) => setScanBuffer(e.currentTarget.value)}
+                      onKeyDown={handleScannerKeyDown}
+                    />
+                  </SimpleGrid>
+                </Stack>
+              </Paper>
+
+              {/* Таблица строк приёмки */}
+              <ScrollArea.Autosize mah={340} offsetScrollbars>
+                {fields.length === 0 ? (
+                  <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
+                    <Text size="sm" c="dimmed" ta="center">
+                      Отсканируйте IMEI, S/N или штрихкод сканером (либо нажмите «+ Добавить товар / аксессуар»)
+                    </Text>
+                  </Paper>
+                ) : (
+                  <Stack gap="xs">
+                    {fields.map((field, index) => {
+                      const rowValues = watchedLines[index];
+                      const trackingType: ReceivingTrackingType = rowValues?.trackingType ?? 'imei';
+                      const isUsedRow = rowValues?.condition === 'used';
+                      const rowErr = errors.lines?.[index];
+
+                      return (
+                        <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                          <Group align="flex-start" gap="xs" wrap="wrap">
+                            <Badge variant="light" color="gray" mt={24} className="tabular-nums">
+                              #{index + 1}
+                            </Badge>
+
                             <Controller
                               control={control}
-                              name={`lines.${index}.batteryHealth`}
-                              render={({ field: battField }) => (
-                                <NumberInput
-                                  size="xs"
-                                  label="АКБ %"
-                                  placeholder="92"
-                                  w={76}
-                                  min={0}
-                                  max={100}
-                                  allowNegative={false}
-                                  hideControls
-                                  value={battField.value ?? ''}
-                                  onChange={(v) => battField.onChange(v === '' ? null : Number(v))}
-                                  error={rowErr?.batteryHealth?.message}
+                              name={`lines.${index}.modelName`}
+                              render={({ field: modelField }) => (
+                                <ModelCombobox
+                                  style={{ flex: '2 1 200px', minWidth: 190 }}
+                                  products={allProducts}
+                                  value={modelField.value ?? ''}
+                                  error={rowErr?.modelName?.message}
+                                  onChange={(val) => {
+                                    modelField.onChange(val);
+                                    const found = productByName.get(val.trim().toLowerCase());
+                                    if (found) {
+                                      applyProductToRow(index, found);
+                                    } else {
+                                      setValue(`lines.${index}.modelId`, null);
+                                    }
+                                  }}
+                                  onSelectProduct={(prod) => applyProductToRow(index, prod)}
+                                  onCreateNew={(query) => {
+                                    setCreateModalState({
+                                      opened: true,
+                                      rowIndex: index,
+                                      initialName: query,
+                                      initialTrackingType: trackingType,
+                                    });
+                                  }}
                                 />
                               )}
                             />
-                            <TextInput
-                              size="xs"
-                              label="Заметка / Комплект"
-                              placeholder="Коробка, без царапин"
-                              style={{ flex: '1 1 140px' }}
-                              {...register(`lines.${index}.note`)}
-                            />
-                          </>
-                        )}
 
-                        {showCost && (
-                          <Controller
-                            control={control}
-                            name={`lines.${index}.purchasePrice`}
-                            render={({ field: costField }) => (
-                              <NumberInput
-                                size="xs"
-                                label="Закупка (₽)"
-                                w={118}
-                                thousandSeparator=" "
-                                allowNegative={false}
-                                min={0}
-                                decimalScale={2}
-                                hideControls
-                                value={costField.value}
-                                onChange={(v) => costField.onChange(Number(v) || 0)}
-                                error={rowErr?.purchasePrice?.message}
+                            <Box w={172}>
+                              <Text size="xs" fw={500} mb={3}>
+                                Тип учёта
+                              </Text>
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.trackingType`}
+                                render={({ field: typeField }) => (
+                                  <SegmentedControl
+                                    fullWidth
+                                    size="xs"
+                                    value={typeField.value}
+                                    onChange={(val) => {
+                                      const next = val as ReceivingTrackingType;
+                                      typeField.onChange(next);
+                                      if (next !== 'quantity') {
+                                        setValue(`lines.${index}.quantity`, 1, {
+                                          shouldValidate: true,
+                                        });
+                                      }
+                                      if (next === 'imei') {
+                                        const cur = getValues(`lines.${index}.serialOrImei`);
+                                        setValue(`lines.${index}.serialOrImei`, cleanImeiDigits(cur), {
+                                          shouldValidate: true,
+                                        });
+                                      }
+                                    }}
+                                    data={[
+                                      { label: 'IMEI', value: 'imei' },
+                                      { label: 'S/N', value: 'serial' },
+                                      { label: 'Кол-во', value: 'quantity' },
+                                    ]}
+                                  />
+                                )}
+                              />
+                            </Box>
+
+                            {trackingType === 'imei' && (
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.serialOrImei`}
+                                render={({ field: codeField }) => (
+                                  <MaskedTextInput
+                                    size="xs"
+                                    label="IMEI (15 цифр)"
+                                    placeholder="000000000000000"
+                                    maskPattern="000000000000000"
+                                    className="mono-imei"
+                                    w={165}
+                                    value={codeField.value ?? ''}
+                                    onChange={(masked) => codeField.onChange(masked)}
+                                    error={rowErr?.serialOrImei?.message}
+                                  />
+                                )}
                               />
                             )}
-                          />
-                        )}
 
-                        <Controller
-                          control={control}
-                          name={`lines.${index}.retailPrice`}
-                          render={({ field: priceField }) => (
-                            <NumberInput
-                              size="xs"
-                              label="Розница (₽)"
-                              w={118}
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
-                              hideControls
-                              value={priceField.value}
-                              onChange={(v) => priceField.onChange(Number(v) || 0)}
-                              error={rowErr?.retailPrice?.message}
+                            {trackingType === 'serial' && (
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.serialOrImei`}
+                                render={({ field: codeField }) => (
+                                  <TextInput
+                                    size="xs"
+                                    label="Серийный номер (S/N)"
+                                    placeholder="C02Z1234ABCD"
+                                    className="mono-imei"
+                                    w={165}
+                                    value={codeField.value ?? ''}
+                                    onChange={(e) =>
+                                      codeField.onChange(e.currentTarget.value.toUpperCase())
+                                    }
+                                    error={rowErr?.serialOrImei?.message}
+                                  />
+                                )}
+                              />
+                            )}
+
+                            {trackingType === 'quantity' && (
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.quantity`}
+                                render={({ field: qtyField }) => (
+                                  <NumberInput
+                                    size="xs"
+                                    label="Кол-во (шт.)"
+                                    w={105}
+                                    min={1}
+                                    allowNegative={false}
+                                    allowDecimal={false}
+                                    value={qtyField.value}
+                                    onChange={(v) => qtyField.onChange(v === '' ? 1 : Number(v))}
+                                    error={rowErr?.quantity?.message}
+                                  />
+                                )}
+                              />
+                            )}
+
+                            {trackingType !== 'quantity' && (
+                              <Box w={116}>
+                                <Text size="xs" fw={500} mb={3}>
+                                  Состояние
+                                </Text>
+                                <Controller
+                                  control={control}
+                                  name={`lines.${index}.condition`}
+                                  render={({ field: condField }) => (
+                                    <SegmentedControl
+                                      fullWidth
+                                      size="xs"
+                                      value={condField.value}
+                                      onChange={(val) => condField.onChange(val)}
+                                      data={[
+                                        { label: 'Новый', value: 'new' },
+                                        { label: 'Б/У', value: 'used' },
+                                      ]}
+                                    />
+                                  )}
+                                />
+                              </Box>
+                            )}
+
+                            {trackingType !== 'quantity' && isUsedRow && (
+                              <>
+                                <Controller
+                                  control={control}
+                                  name={`lines.${index}.battery`}
+                                  render={({ field: battField }) => (
+                                    <NumberInput
+                                      size="xs"
+                                      label="АКБ %"
+                                      placeholder="92"
+                                      w={74}
+                                      min={0}
+                                      max={100}
+                                      allowNegative={false}
+                                      hideControls
+                                      value={battField.value ?? ''}
+                                      onChange={(v) =>
+                                        battField.onChange(v === '' ? null : Number(v))
+                                      }
+                                      error={rowErr?.battery?.message}
+                                    />
+                                  )}
+                                />
+                                <TextInput
+                                  size="xs"
+                                  label="Заметка / Комплект"
+                                  placeholder="Коробка, без царапин"
+                                  style={{ flex: '1 1 130px' }}
+                                  {...register(`lines.${index}.notes`)}
+                                />
+                              </>
+                            )}
+
+                            {showCost && (
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.purchasePrice`}
+                                render={({ field: costField }) => (
+                                  <NumberInput
+                                    size="xs"
+                                    label="Закупка (₽)"
+                                    w={112}
+                                    thousandSeparator=" "
+                                    allowNegative={false}
+                                    min={0}
+                                    decimalScale={2}
+                                    hideControls
+                                    value={costField.value}
+                                    onChange={(v) => costField.onChange(Number(v) || 0)}
+                                    error={rowErr?.purchasePrice?.message}
+                                  />
+                                )}
+                              />
+                            )}
+
+                            <Controller
+                              control={control}
+                              name={`lines.${index}.retailPrice`}
+                              render={({ field: priceField }) => (
+                                <NumberInput
+                                  size="xs"
+                                  label="Розница (₽)"
+                                  w={112}
+                                  thousandSeparator=" "
+                                  allowNegative={false}
+                                  min={0}
+                                  decimalScale={2}
+                                  hideControls
+                                  value={priceField.value}
+                                  onChange={(v) => priceField.onChange(Number(v) || 0)}
+                                  error={rowErr?.retailPrice?.message}
+                                />
+                              )}
                             />
-                          )}
-                        />
 
-                        <ActionIcon
-                          color="red"
-                          variant="subtle"
-                          mt={22}
-                          onClick={() => remove(index)}
-                          aria-label="Удалить строку"
-                        >
-                          <Trash2 size={16} />
-                        </ActionIcon>
-                      </Group>
-                    </Paper>
-                  );
-                })}
-              </Stack>
-            )}
-          </ScrollArea.Autosize>
-
-          {errors.lines?.message && (
-            <Text size="xs" c="red">
-              {errors.lines.message}
-            </Text>
-          )}
-
-          {/* Загрузка и сжатие фотографий Б/У техники (@mantine/dropzone + compressorjs) */}
-          {hasUsedItems && (
-            <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
-              <Stack gap="xs">
-                <Group justify="space-between">
-                  <Group gap={6}>
-                    <ImagePlus size={16} color="#2563EB" />
-                    <Text size="xs" fw={700}>
-                      Фотографии Б/У устройств (авто-сжатие до 1600px JPEG, качество 0.78)
-                    </Text>
-                  </Group>
-                  {uploadedPhotos.length > 0 && (
-                    <Badge size="xs" color="teal" variant="light">
-                      Загружено: {uploadedPhotos.length} фото
-                    </Badge>
-                  )}
-                </Group>
-
-                <Dropzone
-                  onDrop={(files) => void handleDropPhotos(files)}
-                  accept={IMAGE_MIME_TYPE}
-                  maxSize={15 * 1024 * 1024}
-                  loading={uploadPhotoMutation.isPending}
-                  radius="md"
-                  p="sm"
-                  style={{ backgroundColor: '#FFFFFF', border: '1px dashed #CBD5E1' }}
-                >
-                  <Group justify="center" gap="xs" mih={44} style={{ pointerEvents: 'none' }}>
-                    <Dropzone.Accept>
-                      <Upload size={18} color="#2563EB" />
-                    </Dropzone.Accept>
-                    <Dropzone.Reject>
-                      <X size={18} color="#EF4444" />
-                    </Dropzone.Reject>
-                    <Dropzone.Idle>
-                      <ImagePlus size={18} color="#64748B" />
-                    </Dropzone.Idle>
-                    <Text size="xs" c="dimmed">
-                      Перетащите фото состояния Б/У техники сюда или нажмите для выбора файлов
-                    </Text>
-                  </Group>
-                </Dropzone>
-
-                {uploadedPhotos.length > 0 && (
-                  <Group gap="xs" wrap="wrap">
-                    {uploadedPhotos.map((ph) => (
-                      <Paper key={ph.id} p={4} pos="relative" w={84}>
-                        <Image
-                          src={ph.previewUrl}
-                          alt={ph.name}
-                          h={58}
-                          w={74}
-                          radius="sm"
-                          fit="cover"
-                        />
-                        <Text size="9px" c="dimmed" ta="center" mt={2} className="tabular-nums">
-                          {Math.max(1, Math.round(ph.sizeBytes / 1024))} КБ
-                        </Text>
-                        <ActionIcon
-                          size="xs"
-                          color="red"
-                          variant="filled"
-                          radius="xl"
-                          pos="absolute"
-                          top={2}
-                          right={2}
-                          onClick={() => handleRemovePhoto(ph.id)}
-                          aria-label="Удалить фото"
-                        >
-                          <X size={10} />
-                        </ActionIcon>
-                      </Paper>
-                    ))}
-                  </Group>
+                            <ActionIcon
+                              color="red"
+                              variant="subtle"
+                              mt={22}
+                              onClick={() => remove(index)}
+                              aria-label="Удалить строку"
+                            >
+                              <Trash2 size={16} />
+                            </ActionIcon>
+                          </Group>
+                        </Paper>
+                      );
+                    })}
+                  </Stack>
                 )}
-              </Stack>
-            </Paper>
-          )}
+              </ScrollArea.Autosize>
 
-          <Divider color="#E2E8F0" />
-
-          <Group justify="space-between" align="center" wrap="wrap">
-            <Group gap="lg">
-              <Text size="sm" className="tabular-nums">
-                Устройств: <b>{fields.length} шт.</b>
-              </Text>
-              {showCost && (
-                <Text size="sm" c="dimmed" className="tabular-nums">
-                  Сумма закупки: <b>{formatMoney(totalPurchase)}</b>
+              {errors.lines?.message && (
+                <Text size="xs" c="red">
+                  {errors.lines.message}
                 </Text>
               )}
-              <Text size="sm" className="tabular-nums">
-                Сумма в рознице: <b style={{ color: '#2563EB' }}>{formatMoney(totalRetail)}</b>
-              </Text>
-            </Group>
 
-            <Group gap="xs">
-              <Button variant="default" onClick={handleResetAndClose}>
-                Отмена
-              </Button>
-              <Button
-                type="submit"
-                color="teal"
-                loading={receiveMutation.isPending}
-                disabled={fields.length === 0}
-              >
-                Провести приход
-              </Button>
-            </Group>
-          </Group>
-        </Stack>
-      </form>
-      )}
-    </Modal>
+              {/* Фотографии Б/У устройств */}
+              {hasUsedItems && (
+                <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+                  <Stack gap="xs">
+                    <Group justify="space-between">
+                      <Group gap={6}>
+                        <ImagePlus size={16} color="#2563EB" />
+                        <Text size="xs" fw={700}>
+                          Фотографии Б/У устройств (авто-сжатие до 1600px JPEG, качество 0.78)
+                        </Text>
+                      </Group>
+                      {uploadedPhotos.length > 0 && (
+                        <Badge size="xs" color="teal" variant="light">
+                          Загружено: {uploadedPhotos.length} фото
+                        </Badge>
+                      )}
+                    </Group>
+
+                    <Dropzone
+                      onDrop={(files) => void handleDropPhotos(files)}
+                      accept={IMAGE_MIME_TYPE}
+                      maxSize={15 * 1024 * 1024}
+                      loading={uploadPhotoMutation.isPending}
+                      radius="md"
+                      p="sm"
+                      style={{ backgroundColor: '#FFFFFF', border: '1px dashed #CBD5E1' }}
+                    >
+                      <Group justify="center" gap="xs" mih={44} style={{ pointerEvents: 'none' }}>
+                        <Dropzone.Accept>
+                          <Upload size={18} color="#2563EB" />
+                        </Dropzone.Accept>
+                        <Dropzone.Reject>
+                          <X size={18} color="#EF4444" />
+                        </Dropzone.Reject>
+                        <Dropzone.Idle>
+                          <ImagePlus size={18} color="#64748B" />
+                        </Dropzone.Idle>
+                        <Text size="xs" c="dimmed">
+                          Перетащите фото состояния Б/У техники сюда или нажмите для выбора файлов
+                        </Text>
+                      </Group>
+                    </Dropzone>
+
+                    {uploadedPhotos.length > 0 && (
+                      <Group gap="xs" wrap="wrap">
+                        {uploadedPhotos.map((ph) => (
+                          <Paper key={ph.id} p={4} pos="relative" w={84}>
+                            <Image
+                              src={ph.previewUrl}
+                              alt={ph.name}
+                              h={58}
+                              w={74}
+                              radius="sm"
+                              fit="cover"
+                            />
+                            <Text size="9px" c="dimmed" ta="center" mt={2} className="tabular-nums">
+                              {Math.max(1, Math.round(ph.sizeBytes / 1024))} КБ
+                            </Text>
+                            <ActionIcon
+                              size="xs"
+                              color="red"
+                              variant="filled"
+                              radius="xl"
+                              pos="absolute"
+                              top={2}
+                              right={2}
+                              onClick={() => handleRemovePhoto(ph.id)}
+                              aria-label="Удалить фото"
+                            >
+                              <X size={10} />
+                            </ActionIcon>
+                          </Paper>
+                        ))}
+                      </Group>
+                    )}
+                  </Stack>
+                </Paper>
+              )}
+
+              <Divider color="#E2E8F0" />
+
+              <Group justify="space-between" align="center" wrap="wrap">
+                <Group gap="lg">
+                  <Text size="sm" className="tabular-nums">
+                    Позиций: <b>{fields.length}</b> · Единиц: <b>{totalUnits} шт.</b>
+                  </Text>
+                  {showCost && (
+                    <Text size="sm" c="dimmed" className="tabular-nums">
+                      Сумма закупки: <b>{formatMoney(totalPurchase)}</b>
+                    </Text>
+                  )}
+                  <Text size="sm" className="tabular-nums">
+                    Сумма в рознице: <b style={{ color: '#2563EB' }}>{formatMoney(totalRetail)}</b>
+                  </Text>
+                </Group>
+
+                <Group gap="xs">
+                  <Button variant="default" onClick={handleResetAndClose}>
+                    Отмена
+                  </Button>
+                  <Button
+                    type="submit"
+                    color="teal"
+                    loading={receiveMutation.isPending}
+                    disabled={fields.length === 0}
+                  >
+                    Провести приход
+                  </Button>
+                </Group>
+              </Group>
+            </Stack>
+          </form>
+        )}
+      </Modal>
+
+      <QuickCreateProductModal
+        opened={createModalState.opened}
+        initialName={createModalState.initialName}
+        initialTrackingType={createModalState.initialTrackingType}
+        categories={categories}
+        staff={staff}
+        onClose={() =>
+          setCreateModalState((prev) => ({ ...prev, opened: false, rowIndex: null }))
+        }
+        onCreated={(createdProduct, selectedTracking) => {
+          setLocalProducts((prev) => {
+            if (prev.some((p) => p.id === createdProduct.id)) return prev;
+            return [createdProduct, ...prev];
+          });
+          if (createModalState.rowIndex !== null) {
+            applyProductToRow(createModalState.rowIndex, createdProduct, selectedTracking);
+          }
+        }}
+      />
+    </>
   );
 }

@@ -182,6 +182,7 @@ export interface StockListResponse {
     name: string;
     categoryId: string;
     trackSerial: boolean;
+    barcode: string;
     condition: string;
     price: number;
     cost: number | null;
@@ -284,11 +285,24 @@ export interface UploadedDevicePhoto {
   sizeBytes: number;
 }
 
+export type ReceivingTrackingType = 'imei' | 'serial' | 'quantity';
+
+export interface CreateProductInput {
+  name: string;
+  categoryId: string | null;
+  trackingType: ReceivingTrackingType;
+  barcode?: string;
+  price?: number;
+}
+
 export interface ReceiveStockLineInput {
   modelName: string;
   productId?: string | null;
   categoryId?: string | null;
-  imei: string;
+  trackingType: ReceivingTrackingType;
+  serialOrImei: string;
+  quantity: number;
+  imei?: string;
   condition: 'new' | 'used';
   batteryHealth?: number | null;
   note?: string;

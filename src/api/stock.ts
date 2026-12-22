@@ -11,6 +11,7 @@ import {
 import {
   canViewCost,
   type CategoryRecord,
+  type CreateProductInput,
   type ImeiHistoryDetails,
   type ImeiTimelineEvent,
   type ReceiveStockInput,
@@ -153,8 +154,9 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
     const serialNo = String(rawUnit.serial_no ?? '').trim();
     const status = normalizeUnitStatus(rawStatus);
 
-    if (imei && status !== 'sold') {
-      activeImeisSet.add(imei);
+    if (status !== 'sold') {
+      if (imei) activeImeisSet.add(imei);
+      if (serialNo) activeImeisSet.add(serialNo.replace(/\s+/g, '').toUpperCase());
     }
 
     const whId = String(rawUnit.warehouse_id ?? '');
@@ -275,6 +277,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       name: String(p.name ?? ''),
       categoryId: String(p.category_id ?? ''),
       trackSerial: Boolean(p.track_serial),
+      barcode: String(p.barcode ?? '').trim(),
       condition: String(p.condition ?? 'Новый'),
       price: Number(p.price ?? 0),
       cost: allowCost ? (prodCosts.get(pid) ?? null) : null,
@@ -552,19 +555,61 @@ export async function uploadCompressedDevicePhoto(file: File): Promise<UploadedD
   };
 }
 
-async function resolveOrCreateSerializedProduct(line: {
+export async function createProductInCatalog(
+  input: CreateProductInput,
+  staff: StaffProfile,
+): Promise<StockListResponse['products'][number]> {
+  const cleanName = input.name.trim();
+  if (!cleanName) {
+    throw new Error('Укажите название модели');
+  }
+
+  const trackSerial = input.trackingType !== 'quantity';
+  const cleanBarcode = input.barcode?.trim() || null;
+
+  const { data, error } = await supabase
+    .from('products')
+    .insert({
+      name: cleanName,
+      category_id: input.categoryId || null,
+      barcode: cleanBarcode,
+      condition: 'Новый',
+      track_serial: trackSerial,
+      price: input.price && input.price > 0 ? toKopeks(input.price) / 100 : 0,
+    })
+    .select('id,name,category_id,track_serial,barcode,condition,price')
+    .single();
+
+  if (error) throw mapBackendError(error, 'products');
+  const row = data as Record<string, unknown>;
+  return {
+    id: String(row.id),
+    name: String(row.name ?? cleanName),
+    categoryId: String(row.category_id ?? input.categoryId ?? ''),
+    trackSerial: Boolean(row.track_serial),
+    barcode: String(row.barcode ?? ''),
+    condition: String(row.condition ?? 'Новый'),
+    price: Number(row.price ?? 0),
+    cost: canViewCost(staff) ? 0 : null,
+  };
+}
+
+async function resolveOrCreateProduct(line: {
   modelName: string;
   productId?: string | null;
   categoryId?: string | null;
+  trackingType: 'imei' | 'serial' | 'quantity';
   condition: 'new' | 'used';
   retailPrice: number;
-}): Promise<string> {
-  if (line.productId) return line.productId;
+}): Promise<{ id: string; trackSerial: boolean }> {
+  const desiredTrackSerial = line.trackingType !== 'quantity';
+  if (line.productId) {
+    return { id: line.productId, trackSerial: desiredTrackSerial };
+  }
 
   const cleanName = line.modelName.trim();
   const condDb = line.condition === 'used' ? 'Б/у отличное' : 'Новый';
 
-  // Ищем существующую серийную номенклатуру с таким же названием
   const { data: found } = await supabase
     .from('products')
     .select('id,track_serial')
@@ -573,9 +618,14 @@ async function resolveOrCreateSerializedProduct(line: {
     .limit(5);
 
   if (Array.isArray(found)) {
-    const serialMatch = found.find((p) => Boolean((p as { track_serial?: boolean }).track_serial));
-    if (serialMatch) {
-      return String((serialMatch as { id: string }).id);
+    const exactMatch = found.find(
+      (p) => Boolean((p as { track_serial?: boolean }).track_serial) === desiredTrackSerial,
+    );
+    if (exactMatch) {
+      return {
+        id: String((exactMatch as { id: string }).id),
+        trackSerial: desiredTrackSerial,
+      };
     }
   }
 
@@ -585,14 +635,18 @@ async function resolveOrCreateSerializedProduct(line: {
       name: cleanName,
       category_id: line.categoryId || null,
       condition: condDb,
-      track_serial: true,
+      track_serial: desiredTrackSerial,
       price: toKopeks(line.retailPrice) / 100,
     })
-    .select('id')
+    .select('id,track_serial')
     .single();
 
   if (error) throw mapBackendError(error, 'products');
-  return String((created as { id: string }).id);
+  const createdRow = created as { id: string; track_serial?: boolean };
+  return {
+    id: String(createdRow.id),
+    trackSerial: Boolean(createdRow.track_serial),
+  };
 }
 
 export async function receiveStockByImei(
@@ -604,7 +658,9 @@ export async function receiveStockByImei(
     string,
     {
       productId: string;
+      isSerialized: boolean;
       retailPrice: number;
+      qty: number;
       totalCostKopeks: number;
       units: Array<Record<string, unknown>>;
     }
@@ -615,44 +671,60 @@ export async function receiveStockByImei(
   );
 
   for (const line of input.lines) {
-    const productId = await resolveOrCreateSerializedProduct(line);
-    const cleanImei = cleanImeiDigits(line.imei);
+    const resolved = await resolveOrCreateProduct(line);
+    const productId = resolved.id;
+    const isSerialized = line.trackingType !== 'quantity';
+    const lineQty = isSerialized ? 1 : Math.max(1, Math.trunc(Number(line.quantity) || 1));
     const costRub = allowCost ? toKopeks(line.purchasePrice) / 100 : 0;
     const retailRub = toKopeks(line.retailPrice) / 100;
     const linePhotos = (line.photoPaths ?? sharedPhotos).filter((p) => !p.startsWith('blob:'));
 
-    const unitPayload: Record<string, unknown> = {
-      imei: cleanImei,
-      condition: line.condition === 'used' ? 'Б/у отличное' : 'Новый',
-      battery_health:
-        line.condition === 'used' && line.batteryHealth != null ? Number(line.batteryHealth) : null,
-      note: line.note?.trim() || null,
-      cost: costRub,
-      price: retailRub,
-    };
-
-    if (line.condition === 'used' && linePhotos.length > 0) {
-      unitPayload.attrs = { photos: linePhotos };
-    }
-
-    const bucket = grouped.get(productId) ?? {
+    const groupKey = `${productId}:${isSerialized ? 'serial' : 'qty'}`;
+    const bucket = grouped.get(groupKey) ?? {
       productId,
+      isSerialized,
       retailPrice: retailRub,
+      qty: 0,
       totalCostKopeks: 0,
       units: [],
     };
-    bucket.totalCostKopeks += toKopeks(costRub);
+
     bucket.retailPrice = retailRub;
-    bucket.units.push(unitPayload);
-    grouped.set(productId, bucket);
+    bucket.qty += lineQty;
+    bucket.totalCostKopeks += toKopeks(costRub) * lineQty;
+
+    if (isSerialized) {
+      const rawCode = (line.serialOrImei || line.imei || '').trim();
+      const unitPayload: Record<string, unknown> = {
+        imei: line.trackingType === 'imei' ? cleanImeiDigits(rawCode) : null,
+        serial_no:
+          line.trackingType === 'serial'
+            ? rawCode.replace(/\s+/g, '').toUpperCase()
+            : null,
+        condition: line.condition === 'used' ? 'Б/у отличное' : 'Новый',
+        battery_health:
+          line.condition === 'used' && line.batteryHealth != null
+            ? Number(line.batteryHealth)
+            : null,
+        note: line.note?.trim() || null,
+        cost: costRub,
+        price: retailRub,
+      };
+      if (line.condition === 'used' && linePhotos.length > 0) {
+        unitPayload.attrs = { photos: linePhotos };
+      }
+      bucket.units.push(unitPayload);
+    }
+
+    grouped.set(groupKey, bucket);
   }
 
   const pLines = Array.from(grouped.values()).map((g) => ({
     product_id: g.productId,
-    qty: g.units.length,
-    cost: g.units.length > 0 ? Math.round(g.totalCostKopeks / g.units.length) / 100 : 0,
+    qty: g.isSerialized ? g.units.length : g.qty,
+    cost: g.qty > 0 ? Math.round(g.totalCostKopeks / g.qty) / 100 : 0,
     sale_price: g.retailPrice,
-    new_units: g.units,
+    new_units: g.isSerialized ? g.units : [],
     unit_ids: [],
     found_codes: [],
   }));
@@ -802,6 +874,17 @@ export function useTransferStock() {
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+    },
+  });
+}
+
+export function useCreateProduct(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateProductInput) => createProductInCatalog(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
     },
   });
 }

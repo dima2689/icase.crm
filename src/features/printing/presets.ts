@@ -656,7 +656,7 @@ export function receivedLineToPrintData(
   storeName = 'iCase',
   docNum = '',
 ): PrintDataMap {
-  const code = line.imei.trim() || '000000000000000';
+  const code = (line.serialOrImei || line.imei || '').trim() || '000000000000000';
   const today = new Date().toLocaleDateString('ru-RU');
   return {
     ...DEFAULT_SAMPLE_DATA,
