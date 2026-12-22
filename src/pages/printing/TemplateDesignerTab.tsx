@@ -452,8 +452,36 @@ export function TemplateDesignerTab({
 
   const activePreviewData: PrintDataMap = useMemo(() => {
     if (!selectedStockRow) {
+      const isUsedPreset = purpose === 'price_used';
+      const isNewPreset = purpose === 'price_new';
       return {
         ...DEFAULT_SAMPLE_DATA,
+        ...(isUsedPreset
+          ? {
+              model: 'iPhone 15 Pro',
+              storage: '256 GB',
+              memory: '256 GB',
+              color: 'Blue Titanium',
+              price: '84 900 ₽',
+              old_price: '92 900 ₽',
+              condition: 'Отличное состояние',
+              comment: 'Отличное состояние, полный комплект',
+              battery: '94',
+              qr_code: '356789012345678',
+            }
+          : isNewPreset
+            ? {
+                model: 'iPhone 16 Pro',
+                storage: '256 GB',
+                memory: '256 GB',
+                color: 'Natural Titanium',
+                price: '119 990 ₽',
+                old_price: '',
+                condition: 'Новый',
+                comment: '',
+                battery: '',
+              }
+            : {}),
         store_name: currentStore?.name
           ? `iCase · ${currentStore.name}`
           : DEFAULT_SAMPLE_DATA.store_name,
@@ -471,7 +499,7 @@ export function TemplateDesignerTab({
       storeAddress: currentStore?.address || shopSettingsQuery.data?.address || '',
       storePhone: currentStore?.phone || shopSettingsQuery.data?.phone || '',
     });
-  }, [selectedStockRow, currentStore, shopSettingsQuery.data]);
+  }, [selectedStockRow, currentStore, shopSettingsQuery.data, purpose]);
 
   const canUseA4Grid = widthMm < 200 && heightMm < 280;
   const a4GridMetrics = useMemo(

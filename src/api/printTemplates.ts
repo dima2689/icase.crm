@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   buildDefaultPrintTemplates,
   createEmptyTemplate,
+  PRESET_PRICE_TAG_IDS,
 } from '../features/printing/presets';
 import type {
   PrintTemplateRecord,
@@ -12,6 +13,16 @@ import { generateUuid } from '../utils/format';
 const STORAGE_KEY = 'icase_print_templates_v1';
 const SEEDED_PRESETS_KEY = 'icase_print_templates_seeded_ids_v1';
 const QUERY_KEY = ['printTemplates'] as const;
+
+const AUTO_MERGE_RECENT_PRESET_IDS = new Set<string>([
+  'preset-tradein-contract-a4',
+  'preset-preorder-receipt-a4',
+  'preset-sales-receipt-80x150',
+  PRESET_PRICE_TAG_IDS.showcaseNew,
+  PRESET_PRICE_TAG_IDS.thermalNew,
+  PRESET_PRICE_TAG_IDS.showcaseUsed,
+  PRESET_PRICE_TAG_IDS.thermalUsed,
+]);
 
 function readFromStorage(): PrintTemplateRecord[] {
   try {
@@ -38,17 +49,25 @@ function readFromStorage(): PrintTemplateRecord[] {
       seededIds = rawSeeded
         ? new Set(JSON.parse(rawSeeded) as string[])
         : new Set(
-            defaultIds.filter((id) => (id !== 'preset-tradein-contract-a4' && id !== 'preset-preorder-receipt-a4' && id !== 'preset-sales-receipt-80x150') || storedIds.has(id)),
+            defaultIds.filter(
+              (id) => !AUTO_MERGE_RECENT_PRESET_IDS.has(id) || storedIds.has(id),
+            ),
           );
     } catch {
       seededIds = new Set();
     }
 
     let changed = false;
-    const merged = [...stored];
+    const newlyAdded: PrintTemplateRecord[] = [];
     for (const def of defaults) {
       if (!storedIds.has(def.id) && !seededIds.has(def.id)) {
-        merged.push(def);
+        // Не перехватываем флаг isDefault, если у пользователя уже выбран свой дефолт этого типа
+        const alreadyHasDefaultOfType =
+          stored.some((t) => t.type === def.type && t.isDefault) ||
+          newlyAdded.some((t) => t.type === def.type && t.isDefault);
+        newlyAdded.push(
+          alreadyHasDefaultOfType && def.isDefault ? { ...def, isDefault: false } : def,
+        );
         seededIds.add(def.id);
         changed = true;
       } else if (!seededIds.has(def.id)) {
@@ -56,6 +75,8 @@ function readFromStorage(): PrintTemplateRecord[] {
         changed = true;
       }
     }
+
+    const merged = newlyAdded.length > 0 ? [...newlyAdded, ...stored] : stored;
 
     if (changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
@@ -75,10 +96,13 @@ function writeToStorage(templates: PrintTemplateRecord[]): void {
   }
 }
 
-export async function listPrintTemplates(): Promise<PrintTemplateRecord[]> {
+export function listPrintTemplatesSync(): PrintTemplateRecord[] {
   return readFromStorage();
 }
 
+export async function listPrintTemplates(): Promise<PrintTemplateRecord[]> {
+  return readFromStorage();
+}
 
 export function getPrintTemplateByIdSync(templateId: string): PrintTemplateRecord | null {
   const all = readFromStorage();
@@ -194,6 +218,10 @@ export async function deletePrintTemplate(id: string): Promise<PrintTemplateReco
 export async function resetPrintTemplatesToDefaults(): Promise<PrintTemplateRecord[]> {
   const defaults = buildDefaultPrintTemplates();
   writeToStorage(defaults);
+  localStorage.setItem(
+    SEEDED_PRESETS_KEY,
+    JSON.stringify(defaults.map((d) => d.id)),
+  );
   return defaults;
 }
 
@@ -212,15 +240,22 @@ export async function importPrintTemplatesJson(rawJson: string): Promise<number>
     if (!item || typeof item !== 'object') continue;
     const obj = item as Partial<PrintTemplateRecord>;
     const type: PrintTemplateType =
-      obj.type === 'label' || obj.type === 'price_tag' || obj.type === 'document' || obj.type === 'receipt'
+      obj.type === 'label' ||
+      obj.type === 'price_tag' ||
+      obj.type === 'document' ||
+      obj.type === 'receipt'
         ? obj.type
         : 'label';
-    const widthMm = Number(obj.widthMm) || (type === 'document' ? 210 : type === 'price_tag' ? 70 : 58);
+    const widthMm =
+      Number(obj.widthMm) || (type === 'document' ? 210 : type === 'price_tag' ? 70 : 58);
     const heightMm = Number(obj.heightMm) || (type === 'document' ? 297 : 40);
 
     validItems.push({
       id: generateUuid(),
-      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : 'Импортированный шаблон',
+      name:
+        typeof obj.name === 'string' && obj.name.trim()
+          ? obj.name.trim()
+          : 'Импортированный шаблон',
       type,
       purpose: obj.purpose,
       widthMm,

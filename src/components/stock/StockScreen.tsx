@@ -49,6 +49,7 @@ import {
   X,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
+import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
@@ -175,6 +176,7 @@ export function StockScreen({
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const [priceTagRows, setPriceTagRows] = useState<StockRow[]>([]);
   const [printingBatch, setPrintingBatch] = useState(false);
   const hasInventoryDraft = useMemo(() => {
     try {
@@ -186,12 +188,20 @@ export function StockScreen({
 
   const handlePrintRows = async (targetRows: StockRow[], kind: 'label' | 'price_tag') => {
     if (targetRows.length === 0) return;
+    if (kind === 'price_tag') {
+      setPriceTagRows(targetRows);
+      return;
+    }
     setPrintingBatch(true);
     try {
-      const storeLabel = currentStore?.name || 'iCase';
+      const storeCtx = {
+        storeName: currentStore?.name ? `iCase · ${currentStore.name}` : 'iCase',
+        storeAddress: currentStore?.address || '',
+        storePhone: currentStore?.phone || '',
+      };
       await printByTemplateType(
         kind,
-        targetRows.map((r) => stockRowToPrintData(r, storeLabel)),
+        targetRows.map((r) => stockRowToPrintData(r, storeCtx)),
       );
     } catch {
       // уведомление уже показано printDocuments
@@ -923,6 +933,15 @@ export function StockScreen({
             >
               Печать этикеток ({selectedRows.length})
             </Button>
+            <Button
+              size="xs"
+              color="teal"
+              variant="light"
+              leftSection={<Tag size={14} />}
+              onClick={() => void handlePrintRows(selectedRows, 'price_tag')}
+            >
+              Печать ценников ({selectedRows.length})
+            </Button>
             {allowTransfer && (
               <Button
                 size="xs"
@@ -1282,6 +1301,7 @@ export function StockScreen({
       <ImeiHistoryDrawer
         row={historyRow}
         staff={staff}
+        currentStore={currentStore}
         onClose={() => setHistoryRow(null)}
         onSendToPos={(targetRow) => {
           setHistoryRow(null);
@@ -1297,6 +1317,13 @@ export function StockScreen({
         opened={tradeInCalcOpened}
         onClose={() => setTradeInCalcOpened(false)}
         storeName={currentStore?.name || 'iCase'}
+      />
+
+      <PriceTagPrintModal
+        opened={priceTagRows.length > 0}
+        rows={priceTagRows}
+        currentStore={currentStore}
+        onClose={() => setPriceTagRows([])}
       />
     </Stack>
   );

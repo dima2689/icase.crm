@@ -8,6 +8,10 @@ import type {
 } from '../../api/types';
 import { PREORDER_PAYMENT_METHOD_LABELS } from '../../api/types';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
+import {
+  formatPriceTagInputs,
+  type PriceTagStoreConfig,
+} from './priceTagFormatter';
 import type {
   PrintDataMap,
   PrintTemplateRecord,
@@ -89,7 +93,7 @@ export const PRINT_VARIABLES: PrintVariableDef[] = [
     key: 'battery',
     group: 'product',
     label: 'АКБ %',
-    sample: 'АКБ 96%',
+    sample: '96',
   },
   {
     key: 'sku',
@@ -229,12 +233,20 @@ export const PRINT_VARIABLES: PrintVariableDef[] = [
   },
 ];
 
+export const PRESET_PRICE_TAG_IDS = {
+  showcaseNew: 'preset-showcase-new-75x120',
+  thermalNew: 'preset-thermal-new-58x40',
+  showcaseUsed: 'preset-showcase-used-75x120',
+  thermalUsed: 'preset-thermal-used-58x40',
+  legacyShowcase70x40: 'preset-price-tag-70x40',
+} as const;
+
 export const DEFAULT_SAMPLE_DATA: PrintDataMap = (() => {
   const map = PRINT_VARIABLES.reduce<PrintDataMap>((acc, v) => {
     acc[v.key] = v.sample;
     return acc;
   }, {});
-  // Обратная совместимость со старыми ключами пресетов
+  // Обратная совместимость со старыми ключами пресетов и ценников
   map.memory = map.storage;
   map.warranty_period = map.warranty;
   map.deposit_sum = map.prepayment;
@@ -242,6 +254,9 @@ export const DEFAULT_SAMPLE_DATA: PrintDataMap = (() => {
   map.eta_date = '25.12.2026';
   map.preorder_specs = '256 GB · Natural Titanium · Новый';
   map.preorder_note = 'Позвонить по приходу';
+  map.imei_short = 'IMEI •••• 5678';
+  map.imei_line = 'IMEI/SN: 356789012345678';
+  map.code_caption = '356789012345678';
   return map;
 })();
 
@@ -261,6 +276,8 @@ function textSchema(
     readOnly?: boolean;
     lineHeight?: number;
     backgroundColor?: string;
+    strikethrough?: boolean;
+    dynamicFontSize?: { min: number; max: number; fit: 'horizontal' | 'vertical' };
   },
 ): Schema {
   return {
@@ -269,6 +286,8 @@ function textSchema(
     position: { x, y },
     width,
     height,
+    rotate: 0,
+    opacity: 1,
     fontSize: opts?.fontSize ?? 9,
     fontName: opts?.fontName ?? 'Montserrat',
     alignment: opts?.alignment ?? 'left',
@@ -278,7 +297,50 @@ function textSchema(
     content: opts?.content ?? '',
     readOnly: opts?.readOnly ?? false,
     backgroundColor: opts?.backgroundColor ?? '',
+    ...(opts?.strikethrough ? { strikethrough: true } : {}),
+    ...(opts?.dynamicFontSize ? { dynamicFontSize: opts.dynamicFontSize } : {}),
   } as Schema;
+}
+
+function mvtSchema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  textPattern: string,
+  sampleVars: Record<string, string>,
+  opts?: {
+    fontSize?: number;
+    fontName?: 'Montserrat' | 'Montserrat-Bold';
+    alignment?: 'left' | 'center' | 'right';
+    verticalAlignment?: 'top' | 'middle' | 'bottom';
+    fontColor?: string;
+    backgroundColor?: string;
+    lineHeight?: number;
+  },
+): Schema {
+  const normalizedPattern = textPattern.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, '{$1}');
+  return {
+    name,
+    type: 'multiVariableText',
+    position: { x, y },
+    width,
+    height,
+    rotate: 0,
+    opacity: 1,
+    text: normalizedPattern,
+    variables: Object.keys(sampleVars),
+    content: JSON.stringify(sampleVars),
+    fontSize: opts?.fontSize ?? 8.5,
+    fontName: opts?.fontName ?? 'Montserrat-Bold',
+    alignment: opts?.alignment ?? 'center',
+    verticalAlignment: opts?.verticalAlignment ?? 'middle',
+    fontColor: opts?.fontColor ?? '#0F172A',
+    backgroundColor: opts?.backgroundColor ?? '',
+    lineHeight: opts?.lineHeight ?? 1.15,
+    readOnly: false,
+  } as unknown as Schema;
 }
 
 function rectSchema(
@@ -287,7 +349,7 @@ function rectSchema(
   y: number,
   width: number,
   height: number,
-  opts?: { borderColor?: string; borderWidth?: number; color?: string },
+  opts?: { borderColor?: string; borderWidth?: number; color?: string; radius?: number },
 ): Schema {
   return {
     name,
@@ -295,9 +357,12 @@ function rectSchema(
     position: { x, y },
     width,
     height,
+    rotate: 0,
+    opacity: 1,
     borderWidth: opts?.borderWidth ?? 0.3,
     borderColor: opts?.borderColor ?? '#CBD5E1',
     color: opts?.color ?? '',
+    ...(opts?.radius ? { radius: opts.radius } : {}),
     readOnly: true,
     content: '',
   } as Schema;
@@ -317,6 +382,8 @@ function lineSchema(
     position: { x, y },
     width,
     height,
+    rotate: 0,
+    opacity: 1,
     color,
     readOnly: true,
     content: '',
@@ -337,11 +404,35 @@ function barcodeCode128Schema(
     position: { x, y },
     width,
     height,
+    rotate: 0,
+    opacity: 1,
     content: sampleContent,
     barColor: '#000000',
     backgroundColor: '#FFFFFF',
     textColor: '#000000',
     includetext: false,
+  } as Schema;
+}
+
+function qrCodeSchema(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  sampleContent = '356789012345678',
+): Schema {
+  return {
+    name,
+    type: 'qrcode',
+    position: { x, y },
+    width,
+    height,
+    rotate: 0,
+    opacity: 1,
+    content: sampleContent,
+    barColor: '#000000',
+    backgroundColor: '#FFFFFF',
   } as Schema;
 }
 
@@ -759,6 +850,62 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
 
   return [
     {
+      id: PRESET_PRICE_TAG_IDS.showcaseNew,
+      name: 'Витринный ценник — Новая техника (75×120 мм)',
+      type: 'price_tag',
+      purpose: 'price_new',
+      widthMm: 75,
+      heightMm: 120,
+      paddingMm: 1.5,
+      a4Grid: { enabled: true, marginMm: 8, gapMm: 4, cutMarks: true },
+      isDefault: true,
+      schema: buildShowcaseNew75x120Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: PRESET_PRICE_TAG_IDS.thermalNew,
+      name: 'Термоценник — Новая техника (58×40 мм)',
+      type: 'price_tag',
+      purpose: 'price_new',
+      widthMm: 58,
+      heightMm: 40,
+      paddingMm: 1,
+      a4Grid: { enabled: false, marginMm: 6, gapMm: 2, cutMarks: true },
+      isDefault: false,
+      schema: buildThermalNew58x40Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: PRESET_PRICE_TAG_IDS.showcaseUsed,
+      name: 'Витринный ценник — Б/У техника (75×120 мм)',
+      type: 'price_tag',
+      purpose: 'price_used',
+      widthMm: 75,
+      heightMm: 120,
+      paddingMm: 1.5,
+      a4Grid: { enabled: true, marginMm: 8, gapMm: 4, cutMarks: true },
+      isDefault: false,
+      schema: buildShowcaseUsed75x120Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: PRESET_PRICE_TAG_IDS.thermalUsed,
+      name: 'Термоценник — Б/У техника (58×40 мм)',
+      type: 'price_tag',
+      purpose: 'price_used',
+      widthMm: 58,
+      heightMm: 40,
+      paddingMm: 1,
+      a4Grid: { enabled: false, marginMm: 6, gapMm: 2, cutMarks: true },
+      isDefault: false,
+      schema: buildThermalUsed58x40Template(),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
       id: 'preset-label-imei-58x40',
       name: 'Термоэтикетка IMEI (58×40 мм)',
       type: 'label',
@@ -779,7 +926,7 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       widthMm: 70,
       heightMm: 40,
       paddingMm: 1.5,
-      isDefault: true,
+      isDefault: false,
       schema: priceTagTemplate,
       createdAt: now,
       updatedAt: now,
@@ -850,6 +997,463 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
       updatedAt: now,
     },
   ];
+}
+
+function buildShowcaseNew75x120Template(): Template {
+  return {
+    basePdf: { width: 75, height: 120, padding: [1.5, 1.5, 1.5, 1.5] },
+    schemas: [
+      [
+        rectSchema('showcase_new_card', 1.8, 1.8, 71.4, 116.4, {
+          color: '#FFFFFF',
+          borderColor: '#CBD5E1',
+          borderWidth: 0.35,
+          radius: 2,
+        }),
+        textSchema('store_name', 5, 4.5, 41, 6.5, {
+          fontSize: 11.5,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: 'iCase',
+        }),
+        rectSchema('badge_new_bg', 48, 4.4, 22, 6.6, {
+          color: '#A3E635',
+          borderColor: '#84CC16',
+          borderWidth: 0.35,
+          radius: 1.5,
+        }),
+        textSchema('badge_new_lbl', 48, 4.4, 22, 6.6, {
+          fontSize: 7.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: 'НОВЫЙ',
+          readOnly: true,
+        }),
+        rectSchema('hdr_lime_bar', 5, 12.8, 65, 1.4, {
+          color: '#84CC16',
+          borderColor: '#84CC16',
+          borderWidth: 0,
+        }),
+        textSchema('category', 5, 16.5, 65, 4.2, {
+          fontSize: 6.8,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#64748B',
+          content: 'Смартфоны Apple',
+        }),
+        textSchema('model', 5, 21.5, 65, 15.5, {
+          fontSize: 14,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          lineHeight: 1.15,
+          fontColor: '#0F172A',
+          content: 'iPhone 16 Pro',
+          dynamicFontSize: { min: 9.5, max: 14, fit: 'vertical' },
+        }),
+        mvtSchema(
+          'specs_new',
+          5,
+          38,
+          65,
+          5.5,
+          '{storage} • {color}',
+          { storage: '256 GB', color: 'Natural Titanium' },
+          {
+            fontSize: 8.5,
+            fontName: 'Montserrat-Bold',
+            alignment: 'center',
+            verticalAlignment: 'middle',
+            fontColor: '#334155',
+          },
+        ),
+        rectSchema('price_box_new', 5, 46, 65, 27, {
+          color: '#F8FAFC',
+          borderColor: '#E2E8F0',
+          borderWidth: 0.35,
+          radius: 2,
+        }),
+        textSchema('old_price', 8, 48.2, 59, 5.2, {
+          fontSize: 9.2,
+          fontName: 'Montserrat',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#94A3B8',
+          strikethrough: true,
+        }),
+        textSchema('price', 6, 54, 63, 16.5, {
+          fontSize: 22,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: '119 990 ₽',
+          dynamicFontSize: { min: 14, max: 22, fit: 'horizontal' },
+        }),
+        rectSchema('perks_box_new', 5, 76, 65, 19, {
+          color: '#F7FEE7',
+          borderColor: '#84CC16',
+          borderWidth: 0.55,
+          radius: 1.8,
+        }),
+        rectSchema('perks_accent_new', 5, 76, 2.2, 19, {
+          color: '#84CC16',
+          borderColor: '#84CC16',
+          borderWidth: 0,
+        }),
+        textSchema('perk_1_new', 9.5, 78.2, 58, 6.5, {
+          fontSize: 7.8,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: '✓ ГАРАНТИЯ 1 ГОД',
+          readOnly: true,
+        }),
+        textSchema('perk_2_new', 9.5, 86, 58, 6.5, {
+          fontSize: 7.2,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: '✓ ПЕРЕНОС ДАННЫХ В ПОДАРОК',
+          readOnly: true,
+        }),
+        lineSchema('ftr_sep_new', 5, 98, 65, '#E2E8F0', 0.3),
+        textSchema('store_address', 5, 100.5, 46, 8.5, {
+          fontSize: 6,
+          lineHeight: 1.2,
+          fontColor: '#475569',
+        }),
+        textSchema('sku', 5, 110, 46, 5, {
+          fontSize: 6,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#64748B',
+        }),
+        qrCodeSchema('qr_code', 54.5, 100, 15.5, 15.5, 'https://icase52.ru'),
+      ],
+    ],
+  };
+}
+
+function buildThermalNew58x40Template(): Template {
+  return {
+    basePdf: { width: 58, height: 40, padding: [1, 1, 1, 1] },
+    schemas: [
+      [
+        textSchema('model', 2, 1.5, 42, 7.4, {
+          fontSize: 8.4,
+          fontName: 'Montserrat-Bold',
+          lineHeight: 1.1,
+          fontColor: '#000000',
+          content: 'iPhone 16 Pro',
+          dynamicFontSize: { min: 6.5, max: 8.6, fit: 'vertical' },
+        }),
+        rectSchema('th_new_pill_bg', 45, 1.8, 11, 4.4, {
+          color: '#000000',
+          borderColor: '#000000',
+          borderWidth: 0,
+        }),
+        textSchema('th_new_pill_txt', 45, 1.8, 11, 4.4, {
+          fontSize: 5.4,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#FFFFFF',
+          content: 'НОВЫЙ',
+          readOnly: true,
+        }),
+        mvtSchema(
+          'th_specs_new',
+          2,
+          9.1,
+          54,
+          3.5,
+          '{storage} • {color}',
+          { storage: '256 GB', color: 'Natural Titanium' },
+          {
+            fontSize: 6.2,
+            fontName: 'Montserrat-Bold',
+            alignment: 'left',
+            verticalAlignment: 'middle',
+            fontColor: '#000000',
+          },
+        ),
+        lineSchema('th_sep_new', 2, 13, 54, '#000000', 0.35),
+        textSchema('old_price', 34, 13.4, 22, 3.0, {
+          fontSize: 5.8,
+          alignment: 'right',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+          strikethrough: true,
+        }),
+        textSchema('price', 2, 16.6, 54, 8.3, {
+          fontSize: 15,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+          content: '119 990 ₽',
+          dynamicFontSize: { min: 10.5, max: 15.5, fit: 'horizontal' },
+        }),
+        rectSchema('th_perk_frame', 2, 25.3, 54, 4, {
+          color: '#FFFFFF',
+          borderColor: '#000000',
+          borderWidth: 0.35,
+        }),
+        textSchema('th_perk_lbl', 2.5, 25.3, 53, 4, {
+          fontSize: 5.1,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+          content: 'Гарантия 1 год • Перенос данных в подарок',
+          readOnly: true,
+        }),
+        barcodeCode128Schema('barcode_imei', 4, 30, 50, 5.4),
+        textSchema('code_caption', 2, 35.6, 54, 3, {
+          fontSize: 5.2,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+        }),
+      ],
+    ],
+  };
+}
+
+function buildShowcaseUsed75x120Template(): Template {
+  return {
+    basePdf: { width: 75, height: 120, padding: [1.5, 1.5, 1.5, 1.5] },
+    schemas: [
+      [
+        rectSchema('showcase_used_card', 1.8, 1.8, 71.4, 116.4, {
+          color: '#FFFFFF',
+          borderColor: '#CBD5E1',
+          borderWidth: 0.35,
+          radius: 2,
+        }),
+        textSchema('store_name', 5, 4.5, 30, 6.5, {
+          fontSize: 11.5,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: 'iCase',
+        }),
+        rectSchema('badge_used_bg', 36.5, 4.3, 33.5, 6.8, {
+          color: '#0F172A',
+          borderColor: '#84CC16',
+          borderWidth: 0.4,
+          radius: 1.5,
+        }),
+        textSchema('badge_used_lbl', 36.5, 4.3, 33.5, 6.8, {
+          fontSize: 6.8,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#A3E635',
+          content: 'Б/У • ПРОВЕРЕНО',
+          readOnly: true,
+        }),
+        rectSchema('used_hdr_bar', 5, 12.8, 65, 1.4, {
+          color: '#84CC16',
+          borderColor: '#84CC16',
+          borderWidth: 0,
+        }),
+        textSchema('model', 5, 16, 65, 14, {
+          fontSize: 13.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          lineHeight: 1.14,
+          fontColor: '#0F172A',
+          content: 'iPhone 15 Pro',
+          dynamicFontSize: { min: 9.5, max: 14, fit: 'vertical' },
+        }),
+        mvtSchema(
+          'specs_used',
+          5,
+          30.5,
+          65,
+          5.2,
+          '{storage} • {color}',
+          { storage: '256 GB', color: 'Blue Titanium' },
+          {
+            fontSize: 8.4,
+            fontName: 'Montserrat-Bold',
+            alignment: 'center',
+            verticalAlignment: 'middle',
+            fontColor: '#334155',
+          },
+        ),
+        rectSchema('used_state_box', 5, 37.5, 65, 23.5, {
+          color: '#F8FAFC',
+          borderColor: '#84CC16',
+          borderWidth: 0.55,
+          radius: 1.8,
+        }),
+        mvtSchema(
+          'battery_pill_used',
+          7,
+          39.5,
+          27,
+          9.5,
+          'АКБ {{battery}}%',
+          { battery: '94' },
+          {
+            fontSize: 10,
+            fontName: 'Montserrat-Bold',
+            alignment: 'center',
+            verticalAlignment: 'middle',
+            fontColor: '#0F172A',
+            backgroundColor: '#A3E635',
+          },
+        ),
+        textSchema('condition', 36, 39.5, 32, 9.5, {
+          fontSize: 8.2,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: 'Отличное состояние',
+        }),
+        textSchema('comment', 7, 50.5, 61, 8.8, {
+          fontSize: 7.2,
+          lineHeight: 1.2,
+          fontColor: '#334155',
+          content: 'Отличное состояние, полный комплект',
+        }),
+        textSchema('old_price', 8, 63, 59, 5, {
+          fontSize: 9,
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#94A3B8',
+          strikethrough: true,
+        }),
+        textSchema('price', 5, 68.5, 65, 16, {
+          fontSize: 21.5,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: '84 900 ₽',
+          dynamicFontSize: { min: 14, max: 21.5, fit: 'horizontal' },
+        }),
+        rectSchema('used_perk_box', 5, 86.5, 65, 7.5, {
+          color: '#F7FEE7',
+          borderColor: '#84CC16',
+          borderWidth: 0.45,
+          radius: 1.4,
+        }),
+        textSchema('used_perk_lbl', 6, 86.5, 63, 7.5, {
+          fontSize: 6.8,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+          content: '✓ Гарантия • Перенос данных в подарок',
+          readOnly: true,
+        }),
+        lineSchema('used_ftr_sep', 5, 96, 65, '#E2E8F0', 0.3),
+        textSchema('used_imei_hdr', 5, 98, 45, 3.8, {
+          fontSize: 6,
+          fontName: 'Montserrat-Bold',
+          fontColor: '#64748B',
+          content: 'ПРОВЕРЕНО ПО БАЗАМ:',
+          readOnly: true,
+        }),
+        textSchema('imei_short', 5, 102, 45, 5, {
+          fontSize: 7.6,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#0F172A',
+        }),
+        textSchema('store_address', 5, 107.8, 45, 7.5, {
+          fontSize: 5.8,
+          lineHeight: 1.18,
+          fontColor: '#475569',
+        }),
+        qrCodeSchema('qr_code', 53.5, 98, 16.5, 16.5, '356789012345678'),
+      ],
+    ],
+  };
+}
+
+function buildThermalUsed58x40Template(): Template {
+  return {
+    basePdf: { width: 58, height: 40, padding: [1, 1, 1, 1] },
+    schemas: [
+      [
+        textSchema('model', 2, 1.5, 40, 7.4, {
+          fontSize: 8.2,
+          fontName: 'Montserrat-Bold',
+          lineHeight: 1.1,
+          fontColor: '#000000',
+          content: 'iPhone 15 Pro',
+          dynamicFontSize: { min: 6.5, max: 8.5, fit: 'vertical' },
+        }),
+        textSchema('storage', 42.5, 1.5, 13.5, 7.4, {
+          fontSize: 7,
+          fontName: 'Montserrat-Bold',
+          alignment: 'right',
+          verticalAlignment: 'top',
+          fontColor: '#000000',
+          content: '256 GB',
+        }),
+        lineSchema('th_used_top_sep', 2, 9.5, 54, '#000000', 0.35),
+        textSchema('old_price', 2, 10.5, 34.5, 3.2, {
+          fontSize: 5.8,
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+          strikethrough: true,
+        }),
+        textSchema('price', 2, 14, 34.5, 8.6, {
+          fontSize: 13.5,
+          fontName: 'Montserrat-Bold',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+          content: '84 900 ₽',
+          dynamicFontSize: { min: 9.5, max: 14, fit: 'horizontal' },
+        }),
+        textSchema('comment', 2, 23.2, 34.5, 8.8, {
+          fontSize: 5.8,
+          fontName: 'Montserrat-Bold',
+          lineHeight: 1.15,
+          fontColor: '#000000',
+          content: 'Отличное состояние',
+        }),
+        mvtSchema(
+          'battery_inv_used',
+          38,
+          10.5,
+          18,
+          6,
+          'АКБ {{battery}}%',
+          { battery: '94' },
+          {
+            fontSize: 6.8,
+            fontName: 'Montserrat-Bold',
+            alignment: 'center',
+            verticalAlignment: 'middle',
+            fontColor: '#FFFFFF',
+            backgroundColor: '#000000',
+          },
+        ),
+        qrCodeSchema('qr_code', 40.5, 17.8, 13.8, 13.8, '356789012345678'),
+        lineSchema('th_used_btm_sep', 2, 32.6, 54, '#000000', 0.35),
+        textSchema('imei_line', 2, 33.4, 54, 4.8, {
+          fontSize: 6.3,
+          fontName: 'Montserrat-Bold',
+          alignment: 'center',
+          verticalAlignment: 'middle',
+          fontColor: '#000000',
+        }),
+      ],
+    ],
+  };
 }
 
 function buildTradeInContractA4Template(): Template {
@@ -1156,94 +1760,13 @@ export function getPresetSizeOptions(): Array<{
 
 /* ── Мапперы доменных сущностей CRM в переменные pdfme ────────────────────── */
 
-export interface StockPrintStoreContext {
-  storeName?: string;
-  storeAddress?: string;
-  storePhone?: string;
-}
+export type StockPrintStoreContext = PriceTagStoreConfig;
 
 export function stockRowToPrintData(
   row: StockRow,
   fallbackStoreOrCtx: string | StockPrintStoreContext = 'iCase',
 ): PrintDataMap {
-  const ctx: StockPrintStoreContext =
-    typeof fallbackStoreOrCtx === 'string'
-      ? { storeName: fallbackStoreOrCtx }
-      : fallbackStoreOrCtx;
-
-  const cleanText = (v: unknown): string => {
-    if (v === undefined || v === null) return '';
-    const s = String(v).trim();
-    if (!s || s === 'undefined' || s === 'null' || s === 'NaN') return '';
-    return s;
-  };
-
-  const rawImei = cleanText(row.imei) || cleanText(row.serialNo);
-  const rawSku = cleanText(row.sku) || cleanText(row.barcode);
-  const barcodeCode = (rawImei || rawSku || '000000000000000').replace(/\s+/g, '');
-  const nowStr = new Date().toLocaleDateString('ru-RU');
-
-  const validBattery =
-    row.batteryHealth != null &&
-    Number.isFinite(Number(row.batteryHealth)) &&
-    Number(row.batteryHealth) > 0
-      ? `АКБ ${Math.round(Number(row.batteryHealth))}%`
-      : '';
-
-  const storageVal = cleanText(row.memory);
-  const colorVal = cleanText(row.color);
-  const priceText = row.price > 0 ? formatMoney(row.price) : '';
-  const warrantyText = row.conditionKind === 'used' ? 'Гарантия 90 дней' : 'Гарантия 1 год';
-  const resolvedStoreName = cleanText(row.pointName) || cleanText(ctx.storeName) || 'iCase';
-
-  const singleItemTable = JSON.stringify([
-    [
-      cleanText(row.model) || 'Товар',
-      `${Math.max(1, Number(row.qty) || 1)} шт.`,
-      priceText || '0 ₽',
-      priceText || '0 ₽',
-    ],
-  ]);
-
-  return {
-    model: cleanText(row.model),
-    category: cleanText(row.categoryName),
-    price: priceText,
-    old_price: '',
-    discount: '',
-    imei: rawImei,
-    barcode_imei: barcodeCode || '000000000000000',
-    barcode_ean13: cleanText(row.barcode) || rawSku,
-    qr_code: 'https://icase52.ru',
-    storage: storageVal,
-    memory: storageVal,
-    color: colorVal,
-    condition: row.conditionKind === 'used' ? cleanText(row.rawCondition) || 'Б/У' : 'Новый',
-    battery: validBattery,
-    sku: rawSku,
-    warranty: warrantyText,
-    warranty_period: warrantyText,
-    comment: cleanText(row.note),
-    store_name: resolvedStoreName,
-    store_address: cleanText(ctx.storeAddress),
-    store_phone: cleanText(ctx.storePhone),
-    date: nowStr,
-    client_name: '',
-    client_phone: '',
-    client_passport: '',
-    doc_number: cleanText(row.originRef) || rawSku,
-    total_sum: priceText,
-    prepayment: '',
-    deposit_sum: '',
-    deposit_method: '',
-    remaining_sum: priceText,
-    items_table: singleItemTable,
-    defect: cleanText(row.diagnostics),
-    completeness: cleanText(row.kit),
-    eta_date: '',
-    preorder_specs: [storageVal, colorVal].filter(Boolean).join(' · '),
-    preorder_note: cleanText(row.note),
-  };
+  return formatPriceTagInputs(row, fallbackStoreOrCtx);
 }
 
 export function receivedLineToPrintData(

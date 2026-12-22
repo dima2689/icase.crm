@@ -13,6 +13,8 @@ export type PrintTemplatePurpose =
   | 'repair_act'
   | 'custom';
 
+export type PriceTagPreferredFormat = 'thermal' | 'showcase';
+
 export const PRINT_TEMPLATE_TYPE_LABELS: Record<
   PrintTemplateType,
   { label: string; shortLabel: string; color: string }
@@ -84,4 +86,6 @@ export type PrintDataMap = Record<string, string>;
 export interface QzRoutingSettings {
   enabled: boolean;
   printers: Record<PrintTemplateType, string>;
+  priceTagFormat?: PriceTagPreferredFormat;
+  siteUrl?: string;
 }

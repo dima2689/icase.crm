@@ -1,5 +1,5 @@
 import { notifications } from '@mantine/notifications';
-import type { Font, Plugin, Schema, Template } from '@pdfme/common';
+import type { Font, PDFRenderProps, Plugin, Schema, Template } from '@pdfme/common';
 import { generate } from '@pdfme/generator';
 import { PDFDocument, rgb } from '@pdfme/pdf-lib';
 import {
@@ -12,15 +12,35 @@ import {
   table,
   text,
 } from '@pdfme/schemas';
-import { getDefaultPrintTemplateSync, getPrintTemplateByIdSync } from '../../api/printTemplates';
+import {
+  getDefaultPrintTemplateSync,
+  getPrintTemplateByIdSync,
+  listPrintTemplatesSync,
+} from '../../api/printTemplates';
 import { PDFME_RU_PLUGIN_NAMES } from './pdfmeRuLocale';
-import { connectQz, loadQzSettings, printPdfViaQz } from './qzService';
+import { PRESET_PRICE_TAG_IDS } from './presets';
+import {
+  formatPriceTagInputs,
+  type PriceTagItemInput,
+  type PriceTagStoreConfig,
+} from './priceTagFormatter';
+import {
+  connectQz,
+  loadQzSettings,
+  printPdfViaQz,
+  resolvePreferredPriceTagFormat,
+} from './qzService';
 import type {
+  PriceTagPreferredFormat,
   PrintA4GridConfig,
   PrintDataMap,
+  PrintTemplatePurpose,
   PrintTemplateRecord,
   PrintTemplateType,
+  QzRoutingSettings,
 } from './types';
+
+export { formatPriceTagInputs, type PriceTagItemInput, type PriceTagStoreConfig };
 
 function withLocalizedDefaultSchema<T extends Record<string, unknown>>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,6 +61,96 @@ function withLocalizedDefaultSchema<T extends Record<string, unknown>>(
   };
 }
 
+/**
+ * Очищает динамическое значение от артефактов undefined / null / NaN, неразрывных пробелов
+ * и пустых символов валюты или процента.
+ */
+export function sanitizeDynamicFieldValue(rawValue: unknown): string {
+  if (rawValue === undefined || rawValue === null) return '';
+  const str = String(rawValue)
+    .replace(/[\u00A0\u202F]/g, ' ')
+    .trim();
+  if (!str) return '';
+  const lower = str.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'nan') return '';
+  if (/^(?:undefined|null|nan)\s*[%₽]$/i.test(str)) return '';
+  if (/^АКБ\s*(?:undefined|null|nan)?\s*%?$/i.test(str)) return '';
+  if (str === '%' || str === '₽' || str === '- ₽' || str === '— ₽') return '';
+  return str;
+}
+
+/**
+ * Подставляет переменные в шаблонную строку multiVariableText для конкретной строки печати:
+ * - если все переменные пустые (например, АКБ {{battery}}% у нового смартфона без АКБ) — возвращает ""
+ *   (в этом случае блок текста и его backgroundColor вообще не рисуются на PDF);
+ * - если часть переменных пустая (например, {storage} • {color} без цвета) — удаляет пустой сегмент
+ *   вместе с висящим разделителем • / · / , / |;
+ * - если в шаблоне вокруг {battery} уже стоят «АКБ» или «%», убирает дублирование из значения.
+ */
+function renderCleanMultiVariableString(
+  rawPattern: string,
+  rawJsonValue: string,
+): string {
+  if (!rawPattern) return '';
+  const normalizedPattern = rawPattern.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, '{$1}');
+  const placeholders = Array.from(normalizedPattern.matchAll(/\{([^{}]+)\}/g)).map((m) => m[1]);
+  if (placeholders.length === 0) {
+    return sanitizeDynamicFieldValue(normalizedPattern);
+  }
+
+  let parsedMap: Record<string, unknown> = {};
+  if (rawJsonValue && rawJsonValue.trim().startsWith('{')) {
+    try {
+      parsedMap = JSON.parse(rawJsonValue) as Record<string, unknown>;
+    } catch {
+      parsedMap = {};
+    }
+  }
+
+  const cleanValues: Record<string, string> = {};
+  let nonEmptyCount = 0;
+
+  for (const key of placeholders) {
+    let val = sanitizeDynamicFieldValue(parsedMap[key]);
+    if (val && key === 'battery') {
+      const hasAkbInPattern = /АКБ\s*\{battery\}/i.test(normalizedPattern);
+      const hasPctInPattern = /\{battery\}\s*%/i.test(normalizedPattern);
+      if (hasAkbInPattern) {
+        val = val.replace(/^АКБ\s*/i, '').trim();
+      }
+      if (hasPctInPattern) {
+        val = val.replace(/\s*%$/, '').trim();
+      }
+    }
+    cleanValues[key] = val;
+    if (val) {
+      nonEmptyCount += 1;
+    }
+  }
+
+  if (nonEmptyCount === 0) {
+    return '';
+  }
+
+  let textOut = normalizedPattern;
+  for (const key of Array.from(new Set(placeholders))) {
+    const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const val = cleanValues[key];
+    if (!val) {
+      textOut = textOut
+        .replace(new RegExp(`\\s*[•·|,-]?\\s*(?:АКБ\\s*)?\\{${esc}\\}\\s*%?`, 'gi'), '')
+        .replace(new RegExp(`\\{${esc}\\}\\s*[₽%]?`, 'gi'), '');
+    } else {
+      textOut = textOut.replace(new RegExp(`\\{${esc}\\}`, 'g'), val);
+    }
+  }
+
+  return textOut
+    .replace(/\s*[•·|]\s*[•·|]\s*/g, ' • ')
+    .replace(/^[•·|,\s-]+|[•·|,\s-]+$/g, '')
+    .trim();
+}
+
 const DEFAULT_TABLE_HEAD = ['Наименование', 'Кол-во', 'Цена', 'Сумма'];
 const DEFAULT_TABLE_CONTENT = JSON.stringify([
   ['iPhone 16 Pro 256GB Natural Titanium', '1 шт.', '119 990 ₽', '119 990 ₽'],
@@ -52,12 +162,33 @@ const localizedTextPlugin = withLocalizedDefaultSchema(text, {
   content: 'Текст надписи',
 });
 
-const localizedMvtPlugin = withLocalizedDefaultSchema(multiVariableText, {
+const baseMvtPlugin = withLocalizedDefaultSchema(multiVariableText, {
   fontName: 'Montserrat',
   text: '{model} • {storage}',
   variables: ['model', 'storage'],
   content: JSON.stringify({ model: 'iPhone 16 Pro', storage: '256 GB' }),
 });
+
+// Обёртка PDF-рендера multiVariableText: безопасная пакетная печать без висячих % / • и пустых плашек
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const localizedMvtPlugin: Plugin<any> = {
+  ...baseMvtPlugin,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pdf: async (arg: PDFRenderProps<any>) => {
+    const schemaObj = arg.schema as Schema & { text?: string };
+    const finalString = renderCleanMultiVariableString(
+      typeof schemaObj.text === 'string' ? schemaObj.text : '',
+      typeof arg.value === 'string' ? arg.value : '',
+    );
+    if (!finalString) {
+      return;
+    }
+    await text.pdf({
+      ...arg,
+      value: finalString,
+    });
+  },
+};
 
 const baseTableDefault = (table.propPanel?.defaultSchema ?? {}) as Record<string, unknown>;
 const baseHeadStyles =
@@ -102,8 +233,6 @@ const localizedQrPlugin = withLocalizedDefaultSchema(barcodes.qrcode, {
 
 /**
  * Полный русифицированный реестр плагинов @pdfme/schemas.
- * Ключи объекта отображаются в левой панели инструментов и в поле «Тип элемента» инспектора Designer,
- * а сопоставление со схемами шаблона выполняется @pdfme/common по propPanel.defaultSchema.type.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const PDFME_PLUGINS: Record<string, Plugin<any>> = {
@@ -163,21 +292,6 @@ export async function getPdfmeFonts(): Promise<Font> {
   return cachedFontPromise;
 }
 
-/**
- * Очищает динамическое значение от артефактов undefined / null / NaN и пустых символов валюты или процента.
- */
-export function sanitizeDynamicFieldValue(rawValue: unknown): string {
-  if (rawValue === undefined || rawValue === null) return '';
-  const str = String(rawValue).trim();
-  if (!str) return '';
-  const lower = str.toLowerCase();
-  if (lower === 'undefined' || lower === 'null' || lower === 'nan') return '';
-  if (/^(?:undefined|null|nan)\s*[%₽]$/i.test(str)) return '';
-  if (/^АКБ\s*(?:undefined|null|nan)?\s*%?$/i.test(str)) return '';
-  if (str === '%' || str === '₽' || str === '- ₽' || str === '— ₽') return '';
-  return str;
-}
-
 function withVariableAliases(raw: PrintDataMap): PrintDataMap {
   const out: PrintDataMap = {};
   for (const [k, v] of Object.entries(raw)) {
@@ -192,6 +306,26 @@ function withVariableAliases(raw: PrintDataMap): PrintDataMap {
   if (!out.comment && out.preorder_note && out.preorder_note !== '—') {
     out.comment = out.preorder_note;
   }
+  if (!out.code_caption) {
+    out.code_caption = out.imei || out.sku || '';
+  }
+  if (!out.imei_short) {
+    out.imei_short =
+      out.imei && out.imei.length > 6
+        ? `IMEI •••• ${out.imei.slice(-4)}`
+        : out.imei
+          ? `S/N: ${out.imei}`
+          : out.sku
+            ? `SKU: ${out.sku}`
+            : '';
+  }
+  if (!out.imei_line) {
+    out.imei_line = out.imei
+      ? `IMEI/SN: ${out.imei}`
+      : out.sku
+        ? `SKU: ${out.sku}`
+        : '';
+  }
   return out;
 }
 
@@ -202,7 +336,6 @@ function stripBaseKeySuffix(fieldName: string): string {
 function ensureValidEan13(candidate: string): string {
   const digits = candidate.replace(/\D+/g, '');
   if (digits.length === 12 || digits.length === 13) {
-    // Вычисляем контрольную 13-ю цифру EAN-13, чтобы bwip-js никогда не падал на произвольном артикуле
     const d12 = digits.slice(0, 12);
     let sum = 0;
     for (let i = 0; i < 12; i += 1) {
@@ -292,27 +425,10 @@ function prepareTemplateAndInputs(
         }
         const resolvedMap: Record<string, string> = {};
         for (const vKey of vars) {
-          const cleanVal =
-            vKey in aliased
-              ? sanitizeDynamicFieldValue(aliased[vKey])
-              : sanitizeDynamicFieldValue(sampleObj[vKey]);
-          // Чтобы validateVariables в @pdfme/schemas не скрыл всю строку из-за одного пустого поля (например, battery у нового телефона),
-          // передаём пробел и аккуратно убираем висячие знаки % / ₽, если переменная пустая.
-          resolvedMap[vKey] = cleanVal || ' ';
-        }
-        if (typeof mvt.text === 'string') {
-          let cleanedText = mvt.text;
-          for (const vKey of vars) {
-            if (resolvedMap[vKey] === ' ') {
-              const esc = vKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-              cleanedText = cleanedText
-                .replace(new RegExp(`\\s*[•·|,-]?\\s*(?:АКБ\\s*)?\\{${esc}\\}\\s*%?`, 'gi'), '')
-                .replace(new RegExp(`\\{${esc}\\}\\s*[₽%]?`, 'gi'), '');
-            }
-          }
-          mvt.text = cleanedText.replace(/^[•·|,\s-]+|[•·|,\s-]+$/g, '').trim() || ' ';
-          const activeVars = Array.from(mvt.text.matchAll(/\{([^{}]+)\}/g)).map((m) => m[1]);
-          mvt.variables = Array.from(new Set(activeVars));
+          const hasInAliased = Object.prototype.hasOwnProperty.call(aliased, vKey);
+          resolvedMap[vKey] = hasInAliased
+            ? sanitizeDynamicFieldValue(aliased[vKey])
+            : sanitizeDynamicFieldValue(sampleObj[vKey]);
         }
         row[name] = JSON.stringify(resolvedMap);
         continue;
@@ -320,7 +436,11 @@ function prepareTemplateAndInputs(
 
       if (field.type === 'image') {
         const imgVal = suppliedRaw || (typeof field.content === 'string' ? field.content : '');
-        row[name] = imgVal.startsWith('data:image/') ? imgVal : typeof field.content === 'string' ? field.content : '';
+        row[name] = imgVal.startsWith('data:image/')
+          ? imgVal
+          : typeof field.content === 'string'
+            ? field.content
+            : '';
         continue;
       }
 
@@ -336,8 +456,12 @@ function prepareTemplateAndInputs(
 
       if (field.type === 'code128') {
         const candidate =
-          (suppliedRaw || aliased.barcode_imei || aliased.sku || '').replace(/[^\x20-\x7E]/g, '').trim() ||
-          (typeof field.content === 'string' && field.content.trim() ? field.content.trim() : '000000000000000');
+          (suppliedRaw || aliased.barcode_imei || aliased.imei || aliased.sku || '')
+            .replace(/[^\x20-\x7E]/g, '')
+            .trim() ||
+          (typeof field.content === 'string' && field.content.trim()
+            ? field.content.trim()
+            : '000000000000000');
         row[name] = candidate;
         continue;
       }
@@ -346,13 +470,22 @@ function prepareTemplateAndInputs(
         const candidate =
           suppliedRaw ||
           aliased.qr_code ||
-          (typeof field.content === 'string' && field.content.trim() ? field.content.trim() : 'https://icase52.ru');
+          aliased.imei ||
+          aliased.sku ||
+          (typeof field.content === 'string' && field.content.trim()
+            ? field.content.trim()
+            : 'https://icase52.ru');
         row[name] = candidate;
         continue;
       }
 
       if (suppliedRaw !== undefined) {
-        row[name] = sanitizeDynamicFieldValue(suppliedRaw);
+        let cleaned = sanitizeDynamicFieldValue(suppliedRaw);
+        // Обратная совместимость со старыми шаблонами, где поле battery — обычный text (без multiVariableText)
+        if (baseKey === 'battery' && cleaned && /^\d{1,3}$/.test(cleaned)) {
+          cleaned = `АКБ ${cleaned}%`;
+        }
+        row[name] = cleaned;
       } else if (typeof field.content === 'string') {
         row[name] = sanitizeDynamicFieldValue(field.content);
       } else {
@@ -411,8 +544,7 @@ export function computeA4GridLayout(
 }
 
 /**
- * Раскладывает сгенерированный PDF ценников/этикеток сеткой на листе А4 (210×297 мм) для печати на обычном принтере.
- * Если передана 1 позиция и fillSingleSheet = true — заполняет весь лист А4 копиями этого ценника.
+ * Раскладывает сгенерированный PDF ценников/этикеток сеткой на листе А4 (210×297 мм).
  */
 export async function imposePdfOnA4Grid(
   singlePdfBytes: Uint8Array,
@@ -427,7 +559,7 @@ export async function imposePdfOnA4Grid(
   const pageIndices = Array.from({ length: srcPageCount }, (_, i) => i);
   const embeddedPages = await outDoc.embedPdf(srcDoc, pageIndices);
 
-  const fillSheet = options?.fillSingleSheet !== false && embeddedPages.length === 1;
+  const fillSheet = Boolean(options?.fillSingleSheet) && embeddedPages.length === 1;
   const cellsToPlace = fillSheet
     ? Array.from({ length: metrics.perPage }, () => embeddedPages[0])
     : embeddedPages;
@@ -438,7 +570,6 @@ export async function imposePdfOnA4Grid(
   const cellH = metrics.itemHeightMm * MM_TO_PT;
   const gapPt = metrics.gapMm * MM_TO_PT;
 
-  // Центрируем сетку по листу А4 с учётом заданных полей
   const totalGridW = metrics.cols * cellW + Math.max(0, metrics.cols - 1) * gapPt;
   const totalGridH = metrics.rows * cellH + Math.max(0, metrics.rows - 1) * gapPt;
   const startX = Math.max(metrics.marginMm * MM_TO_PT, (a4W - totalGridW) / 2);
@@ -538,7 +669,7 @@ export async function generatePdfBlob(
     const metrics = computeA4GridLayout(wMm, hMm, record?.a4Grid);
     const imposedBytes = await imposePdfOnA4Grid(pdfBytes, metrics, {
       cutMarks: record?.a4Grid?.cutMarks ?? true,
-      fillSingleSheet: options?.fillA4Sheet ?? true,
+      fillSingleSheet: options?.fillA4Sheet ?? false,
     });
     return uint8ToPdfBlob(imposedBytes);
   }
@@ -642,7 +773,7 @@ export async function printDocuments(
   try {
     const pdfBlob = await generatePdfBlob(templateRecord, itemsData, {
       forceA4Grid: useA4Grid,
-      fillA4Sheet: options?.fillA4Sheet ?? itemsData.length === 1,
+      fillA4Sheet: options?.fillA4Sheet ?? false,
     });
     const qzSettings = loadQzSettings();
     const effectiveRouteType: PrintTemplateType = useA4Grid ? 'document' : templateRecord.type;
@@ -685,6 +816,67 @@ export async function printDocuments(
     }
     throw err;
   }
+}
+
+export function isShowcasePriceTagTemplate(tpl: PrintTemplateRecord): boolean {
+  return Boolean(tpl.a4Grid?.enabled || tpl.heightMm >= 85 || tpl.widthMm >= 72);
+}
+
+/**
+ * Автоматически подбирает шаблон ценника по состоянию товара (Новый -> price_new, Б/У -> price_used)
+ * и формату принтера из Настроек (thermal 58×40 или showcase 75×120 сеткой на А4).
+ */
+export function resolveAutoPriceTagTemplate(
+  conditionKind: 'new' | 'used',
+  templates: PrintTemplateRecord[] = listPrintTemplatesSync(),
+  qzSettings: QzRoutingSettings = loadQzSettings(),
+): PrintTemplateRecord {
+  const targetPurpose: PrintTemplatePurpose =
+    conditionKind === 'used' ? 'price_used' : 'price_new';
+  const preferredFormat: PriceTagPreferredFormat = resolvePreferredPriceTagFormat(qzSettings);
+
+  const priceTags = templates.filter(
+    (t) =>
+      t.type === 'price_tag' ||
+      t.purpose === 'price_new' ||
+      t.purpose === 'price_used',
+  );
+
+  const targetBuiltinId =
+    conditionKind === 'used'
+      ? preferredFormat === 'thermal'
+        ? PRESET_PRICE_TAG_IDS.thermalUsed
+        : PRESET_PRICE_TAG_IDS.showcaseUsed
+      : preferredFormat === 'thermal'
+        ? PRESET_PRICE_TAG_IDS.thermalNew
+        : PRESET_PRICE_TAG_IDS.showcaseNew;
+
+  const matchesFormat = (t: PrintTemplateRecord) =>
+    preferredFormat === 'showcase'
+      ? isShowcasePriceTagTemplate(t)
+      : !isShowcasePriceTagTemplate(t);
+
+  // 1. Если пользователь явно отметил свой шаблон с тем же purpose и форматом как «По умолчанию»
+  const customDefault = priceTags.find(
+    (t) => t.purpose === targetPurpose && matchesFormat(t) && t.isDefault,
+  );
+  if (customDefault) return customDefault;
+
+  // 2. Точный встроенный пресет под (Новый/Б/У × Термо/Витрина)
+  const exactBuiltin = priceTags.find((t) => t.id === targetBuiltinId);
+  if (exactBuiltin) return exactBuiltin;
+
+  // 3. Любой шаблон с подходящим назначением и форматом
+  const byPurposeAndFormat = priceTags.find(
+    (t) => t.purpose === targetPurpose && matchesFormat(t),
+  );
+  if (byPurposeAndFormat) return byPurposeAndFormat;
+
+  // 4. Любой шаблон с подходящим назначением (Новый или Б/У)
+  const byPurposeOnly = priceTags.find((t) => t.purpose === targetPurpose);
+  if (byPurposeOnly) return byPurposeOnly;
+
+  return getDefaultPrintTemplateSync('price_tag');
 }
 
 export async function printByTemplateType(

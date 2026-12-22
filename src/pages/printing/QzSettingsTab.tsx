@@ -6,18 +6,22 @@ import {
   Button,
   Group,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
   Switch,
   Text,
+  TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
   CheckCircle2,
+  Globe,
   Info,
   Printer,
   RefreshCw,
+  Tag,
   WifiOff,
 } from 'lucide-react';
 import { DEFAULT_SAMPLE_DATA } from '../../features/printing/presets';
@@ -26,9 +30,11 @@ import {
   connectQz,
   getPrinters,
   loadQzSettings,
+  resolvePreferredPriceTagFormat,
   saveQzSettings,
 } from '../../features/printing/qzService';
 import type {
+  PriceTagPreferredFormat,
   PrintTemplateType,
   QzRoutingSettings,
 } from '../../features/printing/types';
@@ -81,6 +87,9 @@ export function QzSettingsTab() {
       const next: QzRoutingSettings = {
         enabled: patch.enabled !== undefined ? patch.enabled : prev.enabled,
         printers: patch.printers ? { ...prev.printers, ...patch.printers } : { ...prev.printers },
+        priceTagFormat:
+          patch.priceTagFormat !== undefined ? patch.priceTagFormat : prev.priceTagFormat,
+        siteUrl: patch.siteUrl !== undefined ? patch.siteUrl : prev.siteUrl,
       };
       return saveQzSettings(next);
     });
@@ -103,6 +112,8 @@ export function QzSettingsTab() {
     }
   };
 
+  const activePriceTagFormat = resolvePreferredPriceTagFormat(settings);
+
   const routes: Array<{ type: PrintTemplateType; title: string; badge: string; hint: string }> = [
     {
       type: 'label',
@@ -113,8 +124,8 @@ export function QzSettingsTab() {
     {
       type: 'price_tag',
       title: 'Принтер ценников',
-      badge: '70×40 мм',
-      hint: 'Витринные ценники со стоимостью и характеристиками',
+      badge: activePriceTagFormat === 'thermal' ? '58×40 мм' : '75×120 · А4',
+      hint: 'Термоценники 58×40 мм или витринные карточки 75×120 мм',
     },
     {
       type: 'receipt',
@@ -126,12 +137,66 @@ export function QzSettingsTab() {
       type: 'document',
       title: 'Принтер документов (А4)',
       badge: '210×297 мм',
-      hint: 'Гарантийные талоны и акты приёма устройств в ремонт',
+      hint: 'Гарантийные талоны, сетки ценников А4 и акты приёма в ремонт',
     },
   ];
 
   return (
     <Stack gap="md">
+      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Stack gap="md">
+          <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+            <Box style={{ minWidth: 0, flex: '1 1 240px' }}>
+              <Group gap="xs" align="center" wrap="wrap">
+                <Tag size={18} color="#0D9488" />
+                <Text fw={700} size="md">
+                  Автоподбор ценников на Складе (Новая техника / Б/У)
+                </Text>
+              </Group>
+              <Text size="xs" c="dimmed" mt={4}>
+                При нажатии «Печать ценника» система автоматически выбирает шаблон «Новая техника»
+                или «Б/У техника» в указанном ниже формате (с возможностью переключить в 1 клик).
+              </Text>
+            </Box>
+          </Group>
+
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+            <Box>
+              <Text size="xs" fw={600} mb={6}>
+                Формат ценников по умолчанию
+              </Text>
+              <SegmentedControl
+                fullWidth
+                size="sm"
+                value={activePriceTagFormat}
+                onChange={(val) =>
+                  updateSettings({ priceTagFormat: val as PriceTagPreferredFormat })
+                }
+                data={[
+                  {
+                    value: 'showcase',
+                    label: 'Витринный 75×120 (А4)',
+                  },
+                  {
+                    value: 'thermal',
+                    label: 'Термоценник 58×40 (Ч/Б)',
+                  },
+                ]}
+              />
+            </Box>
+
+            <TextInput
+              label="URL сайта магазина для QR-кода на ценниках (необязательно)"
+              placeholder="Например: https://icase52.ru"
+              leftSection={<Globe size={15} />}
+              value={settings.siteUrl ?? ''}
+              onChange={(e) => updateSettings({ siteUrl: e.currentTarget.value })}
+              description="Если заполнено — QR ведёт на поиск IMEI/SKU на сайте; если пусто — кодирует сам IMEI/SKU."
+            />
+          </SimpleGrid>
+        </Stack>
+      </Paper>
+
       <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
           <Box style={{ minWidth: 0, flex: '1 1 240px' }}>
@@ -191,7 +256,7 @@ export function QzSettingsTab() {
         </Alert>
       )}
 
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
         {routes.map((route) => {
           const selectedPrinter = settings.printers[route.type];
           return (

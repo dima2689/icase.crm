@@ -35,6 +35,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
+import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useImeiHistory } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
@@ -44,6 +45,7 @@ import {
   type ImeiTimelineEvent,
   type StaffProfile,
   type StockRow,
+  type StorePoint,
 } from '../../api/types';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import {
@@ -55,6 +57,7 @@ import {
 interface ImeiHistoryDrawerProps {
   row: StockRow | null;
   staff: StaffProfile;
+  currentStore?: StorePoint | null;
   onClose: () => void;
   onSendToPos: (row: StockRow) => void;
   onOpenTransfer: (row: StockRow) => void;
@@ -77,6 +80,7 @@ function timelineColor(kind: ImeiTimelineEvent['kind']): string {
 export function ImeiHistoryDrawer({
   row,
   staff,
+  currentStore = null,
   onClose,
   onSendToPos,
   onOpenTransfer,
@@ -84,12 +88,23 @@ export function ImeiHistoryDrawer({
   const { isMobile } = useResponsive();
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
   const [printingKind, setPrintingKind] = useState<'label' | 'price_tag' | null>(null);
+  const [priceTagModalOpen, setPriceTagModalOpen] = useState<boolean>(false);
 
   const handlePrint = async (kind: 'label' | 'price_tag') => {
     if (!row) return;
+    if (kind === 'price_tag') {
+      setPriceTagModalOpen(true);
+      return;
+    }
     setPrintingKind(kind);
     try {
-      await printByTemplateType(kind, [stockRowToPrintData(row)]);
+      await printByTemplateType(kind, [
+        stockRowToPrintData(row, {
+          storeName: currentStore?.name ? `iCase · ${currentStore.name}` : row.pointName || 'iCase',
+          storeAddress: currentStore?.address || '',
+          storePhone: currentStore?.phone || '',
+        }),
+      ]);
     } catch {
       // уведомление об ошибке уже показано
     } finally {
@@ -497,6 +512,13 @@ export function ImeiHistoryDrawer({
           />
         )}
       </Modal>
+
+      <PriceTagPrintModal
+        opened={priceTagModalOpen && Boolean(row)}
+        rows={row ? [row] : []}
+        currentStore={currentStore}
+        onClose={() => setPriceTagModalOpen(false)}
+      />
     </>
   );
 }

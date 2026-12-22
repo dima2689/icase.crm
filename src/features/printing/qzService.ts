@@ -1,5 +1,9 @@
 import qz from 'qz-tray';
-import type { PrintTemplateType, QzRoutingSettings } from './types';
+import type {
+  PriceTagPreferredFormat,
+  PrintTemplateType,
+  QzRoutingSettings,
+} from './types';
 
 const QZ_SETTINGS_KEY = 'icase_qz_settings_v1';
 
@@ -11,6 +15,8 @@ const DEFAULT_QZ_SETTINGS: QzRoutingSettings = {
     receipt: '',
     document: '',
   },
+  priceTagFormat: undefined,
+  siteUrl: '',
 };
 
 let connectInFlight: Promise<boolean> | null = null;
@@ -38,6 +44,9 @@ export function loadQzSettings(): QzRoutingSettings {
     const raw = localStorage.getItem(QZ_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_QZ_SETTINGS, printers: { ...DEFAULT_QZ_SETTINGS.printers } };
     const parsed = JSON.parse(raw) as Partial<QzRoutingSettings>;
+    const rawFormat = parsed.priceTagFormat;
+    const priceTagFormat: PriceTagPreferredFormat | undefined =
+      rawFormat === 'thermal' || rawFormat === 'showcase' ? rawFormat : undefined;
     return {
       enabled: Boolean(parsed.enabled),
       printers: {
@@ -46,6 +55,8 @@ export function loadQzSettings(): QzRoutingSettings {
         receipt: String(parsed.printers?.receipt ?? ''),
         document: String(parsed.printers?.document ?? ''),
       },
+      priceTagFormat,
+      siteUrl: typeof parsed.siteUrl === 'string' ? parsed.siteUrl.trim() : '',
     };
   } catch {
     return { ...DEFAULT_QZ_SETTINGS, printers: { ...DEFAULT_QZ_SETTINGS.printers } };
@@ -59,6 +70,22 @@ export function saveQzSettings(settings: QzRoutingSettings): QzRoutingSettings {
     // ignore storage quota errors
   }
   return settings;
+}
+
+/**
+ * Определяет предпочтительный формат ценника (термо 58×40 или витринный 75×120 сеткой на А4)
+ * по настройкам принтеров точки.
+ */
+export function resolvePreferredPriceTagFormat(
+  settings: QzRoutingSettings = loadQzSettings(),
+): PriceTagPreferredFormat {
+  if (settings.priceTagFormat === 'thermal' || settings.priceTagFormat === 'showcase') {
+    return settings.priceTagFormat;
+  }
+  if (settings.enabled && Boolean(settings.printers.price_tag || settings.printers.label)) {
+    return 'thermal';
+  }
+  return 'showcase';
 }
 
 export function getQzPrinterForType(type: PrintTemplateType): string {
