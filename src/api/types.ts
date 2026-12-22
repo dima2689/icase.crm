@@ -610,3 +610,145 @@ export interface AvailableServicePart {
   qty: number;
   price: number;
 }
+
+export function canManageClient(staff: StaffProfile): boolean {
+  if (!['owner', 'manager', 'seller', 'master'].includes(staff.role)) return false;
+  if (staff.role === 'owner') return true;
+  return !staff.deniedAccess.includes('clientWrite');
+}
+
+export function canEditClientDiscount(staff: StaffProfile): boolean {
+  if (staff.role === 'owner') return true;
+  if (!canManageClient(staff)) return false;
+  return !staff.deniedAccess.includes('price');
+}
+
+export type ClientFilterSegment = 'all' | 'with_purchases' | 'with_repairs' | 'with_tradein';
+
+export interface PendingClientContext {
+  id: string;
+  name: string;
+  phone: string;
+  discount: number;
+}
+
+export interface ClientRecord {
+  id: string;
+  name: string;
+  phone: string;
+  phoneDisplay: string;
+  phone2: string;
+  phone2Display: string;
+  email: string;
+  birthday: string | null;
+  source: string;
+  discount: number;
+  tags: string[];
+  blacklisted: boolean;
+  blackReason: string;
+  note: string;
+  pointId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  purchasesCount: number;
+  repairsCount: number;
+  tradeInCount: number;
+  returnsCount: number;
+  totalPurchasesAmount: number;
+  totalRepairsAmount: number;
+  ltvAmount: number;
+  lastVisitAt: string;
+  deviceCodes: string[];
+}
+
+export type ClientWarrantyStatus = 'active' | 'expired' | 'none' | 'returned';
+
+export interface ClientPurchaseItemRecord {
+  id: number;
+  saleId: string;
+  saleNum: string;
+  soldAt: string;
+  productId: string | null;
+  unitId: string | null;
+  name: string;
+  serial: string;
+  qty: number;
+  returnedQty: number;
+  price: number;
+  lineDiscount: number;
+  netAmount: number;
+  condition: string;
+  batteryHealth: number | null;
+  warrantyMonths: number;
+  warrantyUntil: string | null;
+  warrantyStatus: ClientWarrantyStatus;
+}
+
+export interface ClientPurchaseReceiptRecord {
+  id: string;
+  num: string;
+  createdAt: string;
+  status: 'done' | 'partial' | 'returned';
+  subtotal: number;
+  discount: number;
+  tradeInDevice: string;
+  tradeInImei: string;
+  tradeInAmount: number;
+  total: number;
+  returnedAmount: number;
+  items: ClientPurchaseItemRecord[];
+}
+
+export interface ClientRepairHistoryRecord {
+  id: string;
+  num: string;
+  createdAt: string;
+  closedAt: string | null;
+  device: string;
+  imei: string;
+  problem: string;
+  diagnosis: string;
+  status: RepairStatusKey;
+  estimate: number;
+  finalPrice: number;
+  displayAmount: number;
+  warrantyDays: number;
+  warrantyUntil: string | null;
+  warrantyActive: boolean;
+}
+
+export interface ClientTradeInRecord {
+  id: string;
+  sourceKind: 'pos_tradein' | 'buyout' | 'commission';
+  refNum: string;
+  createdAt: string;
+  device: string;
+  imei: string;
+  amount: number;
+  salePrice: number | null;
+  statusLabel: string;
+  statusColor: string;
+  note: string;
+}
+
+export interface ClientHistoryData {
+  bonusBalance: number;
+  activeWarrantiesCount: number;
+  purchases: ClientPurchaseReceiptRecord[];
+  repairs: ClientRepairHistoryRecord[];
+  tradeIns: ClientTradeInRecord[];
+}
+
+export interface UpsertClientInput {
+  name: string;
+  phone: string;
+  phone2?: string;
+  email?: string;
+  birthday?: string | null;
+  discount?: number;
+  source?: string;
+  tags?: string[];
+  note?: string;
+  blacklisted?: boolean;
+  blackReason?: string;
+}

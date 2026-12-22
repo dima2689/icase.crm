@@ -36,6 +36,7 @@ import {
 import { useCustomerLookup } from '../../api/pos';
 import { useCreateRepair, useUploadRepairPhoto } from '../../api/repairs';
 import type {
+  PendingClientContext,
   RepairRecord,
   StaffProfile,
   StorePoint,
@@ -44,7 +45,7 @@ import type {
 import { MaskedTextInput } from '../../components/MaskedTextInput';
 import { repairToIntakeActPrintData } from '../../features/printing/presets';
 import { printRepairActA4 } from '../../features/printing/printEngine';
-import { formatMoney, generateUuid } from '../../utils/format';
+import { formatMoney, formatPhoneDisplay, generateUuid } from '../../utils/format';
 import {
   CreateRepairSchema,
   type CreateRepairFormValues,
@@ -106,6 +107,7 @@ interface CreateRepairModalProps {
   onClose: () => void;
   staff: StaffProfile;
   currentStore: StorePoint | null;
+  initialCustomer?: PendingClientContext | null;
 }
 
 export function CreateRepairModal({
@@ -113,6 +115,7 @@ export function CreateRepairModal({
   onClose,
   staff,
   currentStore,
+  initialCustomer,
 }: CreateRepairModalProps) {
   const isMobile = useMediaQuery('(max-width: 48em)');
   const requestIdRef = useRef<string>(generateUuid());
@@ -153,12 +156,21 @@ export function CreateRepairModal({
   useEffect(() => {
     if (opened) {
       requestIdRef.current = generateUuid();
-      reset(DEFAULT_VALUES);
+      reset({
+        ...DEFAULT_VALUES,
+        customerPhone: initialCustomer?.phone
+          ? formatPhoneDisplay(initialCustomer.phone)
+          : '',
+        customerName:
+          initialCustomer?.name && initialCustomer.name !== 'Без имени'
+            ? initialCustomer.name
+            : '',
+      });
       setSelectedKitChips(['Только устройство']);
       setPhotos([]);
       setCreatedOrder(null);
     }
-  }, [opened, reset]);
+  }, [opened, initialCustomer, reset]);
 
   const handleKitChipsChange = (nextChips: string[]) => {
     let cleaned = nextChips;

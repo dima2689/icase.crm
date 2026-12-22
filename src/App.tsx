@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { Settings, Users } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import {
   canAccessSection,
   fetchStartupAuthContext,
@@ -10,6 +10,7 @@ import {
   supabase,
   useStores,
   type AppSectionKey,
+  type PendingClientContext,
   type PendingPosCartItem,
   type StaffProfile,
   type StockRow,
@@ -21,6 +22,7 @@ import { PlaceholderScreen } from './components/PlaceholderScreen';
 import { PosScreen } from './components/pos/PosScreen';
 import { ShiftsScreen } from './components/shifts/ShiftsScreen';
 import { StockScreen } from './components/stock/StockScreen';
+import { ClientsPage } from './pages/clients/ClientsPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
 
@@ -51,6 +53,11 @@ export function App() {
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => readPersistedStoreId());
   const [activeSection, setActiveSection] = useState<AppSectionKey>('pos');
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
+  const [pendingPosCustomer, setPendingPosCustomer] = useState<PendingClientContext | null>(null);
+  const [pendingRepairCustomer, setPendingRepairCustomer] = useState<PendingClientContext | null>(
+    null,
+  );
+  const [pendingOpenRepairId, setPendingOpenRepairId] = useState<string | null>(null);
 
   const resolveInitialSelection = useCallback((profile: StaffProfile, points: StorePoint[]) => {
     const saved = readPersistedStoreId();
@@ -206,6 +213,38 @@ export function App() {
     setActiveSection('pos');
   };
 
+  const handleStartPosSaleForClient = (client: PendingClientContext) => {
+    if (!canAccessSection(staff, 'pos')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к кассе',
+        message: 'Ваша роль не предусматривает работу в разделе POS-кассы',
+      });
+      return;
+    }
+    setPendingPosCustomer(client);
+    setActiveSection('pos');
+  };
+
+  const handleStartRepairForClient = (client: PendingClientContext) => {
+    if (!canAccessSection(staff, 'repairs')) {
+      notifications.show({
+        color: 'red',
+        title: 'Нет доступа к сервису',
+        message: 'Ваша роль не предусматривает работу в разделе Ремонты',
+      });
+      return;
+    }
+    setPendingRepairCustomer(client);
+    setActiveSection('repairs');
+  };
+
+  const handleOpenRepairOrder = (repairId: string) => {
+    if (!canAccessSection(staff, 'repairs')) return;
+    setPendingOpenRepairId(repairId);
+    setActiveSection('repairs');
+  };
+
   return (
     <CrmAppShell
       staff={staff}
@@ -226,6 +265,8 @@ export function App() {
               onRequestOpenShift={onRequestOpenShift}
               pendingPosItem={pendingPosItem}
               onConsumePendingPosItem={() => setPendingPosItem(null)}
+              pendingCustomer={pendingPosCustomer}
+              onConsumePendingCustomer={() => setPendingPosCustomer(null)}
             />
           );
         }
@@ -248,6 +289,10 @@ export function App() {
               currentStore={currentStore}
               currentShift={currentShift}
               onRequestOpenShift={onRequestOpenShift}
+              pendingCustomer={pendingRepairCustomer}
+              onConsumePendingCustomer={() => setPendingRepairCustomer(null)}
+              pendingOpenRepairId={pendingOpenRepairId}
+              onConsumePendingOpenRepairId={() => setPendingOpenRepairId(null)}
             />
           );
         }
@@ -260,20 +305,14 @@ export function App() {
           return <PrintingPage />;
         }
 
-        if (activeSection === 'clients') {
+        if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
           return (
-            <PlaceholderScreen
-              title="Клиенты и лояльность"
-              subtitle="Единая база покупателей, история покупок и ремонтов, персональные скидки и бонусы."
-              icon={<Users size={24} />}
-              features={[
-                'Мгновенный поиск по телефону и объединение дубликатов',
-                'Полная история купленных IMEI, Trade-In и обращений в сервис',
-                'Персональные скидки и бонусный баланс',
-                'Предзаказы и лист ожидания дефицитных моделей',
-              ]}
+            <ClientsPage
+              staff={staff}
               currentStore={currentStore}
-              onNavigatePrimary={() => setActiveSection('pos')}
+              onStartPosSaleForClient={handleStartPosSaleForClient}
+              onStartRepairForClient={handleStartRepairForClient}
+              onOpenRepairOrder={handleOpenRepairOrder}
             />
           );
         }

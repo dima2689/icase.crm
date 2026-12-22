@@ -53,6 +53,7 @@ import {
 import type {
   CatalogItem,
   CreatedSaleReceipt,
+  PendingClientContext,
   PendingPosCartItem,
   ProductUnit,
   SalePaymentPayload,
@@ -60,7 +61,7 @@ import type {
   StaffProfile,
   StorePoint,
 } from '../../api/types';
-import { extractPhone10, formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { createCatalogFuse, searchCatalogEntries } from '../../utils/search';
 import {
   calculateReceiptTotals,
@@ -100,6 +101,8 @@ interface PosScreenProps {
   onRequestOpenShift: () => void;
   pendingPosItem?: PendingPosCartItem | null;
   onConsumePendingPosItem?: () => void;
+  pendingCustomer?: PendingClientContext | null;
+  onConsumePendingCustomer?: () => void;
 }
 
 export function PosScreen({
@@ -109,6 +112,8 @@ export function PosScreen({
   onRequestOpenShift,
   pendingPosItem,
   onConsumePendingPosItem,
+  pendingCustomer,
+  onConsumePendingCustomer,
 }: PosScreenProps) {
   const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -246,6 +251,30 @@ export function PosScreen({
     }
     onConsumePendingPosItem?.();
   }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop]);
+
+  // Предзаполнение клиента при переходе «Новая продажа» из карточки клиента
+  useEffect(() => {
+    if (!pendingCustomer) return;
+    const formattedPhone = pendingCustomer.phone
+      ? formatPhoneDisplay(pendingCustomer.phone)
+      : '';
+    setValue('customerPhone', formattedPhone, { shouldDirty: true, shouldValidate: true });
+    setValue(
+      'customerName',
+      pendingCustomer.name === 'Без имени' ? '' : pendingCustomer.name,
+      { shouldDirty: true, shouldValidate: true },
+    );
+    setClientOpen(true);
+    if (isBelowDesktop) {
+      setMobileCartOpen(true);
+    }
+    notifications.show({
+      color: 'blue',
+      title: 'Клиент привязан к чеку',
+      message: `${pendingCustomer.name}${formattedPhone ? ` · ${formattedPhone}` : ''}`,
+    });
+    onConsumePendingCustomer?.();
+  }, [pendingCustomer, setValue, onConsumePendingCustomer, isBelowDesktop]);
 
   const customerLookupQuery = useCustomerLookup(watchedPhone);
   useEffect(() => {

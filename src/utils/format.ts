@@ -46,6 +46,22 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+export function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const trimmed = String(iso).trim();
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnlyMatch) {
+    return `${dateOnlyMatch[3]}.${dateOnlyMatch[2]}.${dateOnlyMatch[1]}`;
+  }
+  const ts = Date.parse(trimmed);
+  if (Number.isNaN(ts)) return '—';
+  return new Date(ts).toLocaleDateString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 export function extractPhone10(maskedOrRaw: string | null | undefined): string {
   const digits = String(maskedOrRaw ?? '').replace(/\D+/g, '');
   if (digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'))) {

@@ -34,6 +34,7 @@ import {
 import { useRepairsList } from '../../api/repairs';
 import {
   REPAIR_STATUS_META,
+  type PendingClientContext,
   type RepairRecord,
   type RepairStatusKey,
   type ShiftRecord,
@@ -74,6 +75,10 @@ interface RepairsPageProps {
   currentStore: StorePoint | null;
   currentShift: ShiftRecord | null;
   onRequestOpenShift: () => void;
+  pendingCustomer?: PendingClientContext | null;
+  onConsumePendingCustomer?: () => void;
+  pendingOpenRepairId?: string | null;
+  onConsumePendingOpenRepairId?: () => void;
 }
 
 export function RepairsPage({
@@ -82,6 +87,10 @@ export function RepairsPage({
   currentStore,
   currentShift,
   onRequestOpenShift,
+  pendingCustomer,
+  onConsumePendingCustomer,
+  pendingOpenRepairId,
+  onConsumePendingOpenRepairId,
 }: RepairsPageProps) {
   const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
 
@@ -92,7 +101,22 @@ export function RepairsPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch] = useDebouncedValue(searchQuery, 200);
   const [intakeOpened, setIntakeOpened] = useState(false);
+  const [intakePrefillCustomer, setIntakePrefillCustomer] =
+    useState<PendingClientContext | null>(null);
   const [selectedRepairId, setSelectedRepairId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingCustomer) return;
+    setIntakePrefillCustomer(pendingCustomer);
+    setIntakeOpened(true);
+    onConsumePendingCustomer?.();
+  }, [pendingCustomer, onConsumePendingCustomer]);
+
+  useEffect(() => {
+    if (!pendingOpenRepairId) return;
+    setSelectedRepairId(pendingOpenRepairId);
+    onConsumePendingOpenRepairId?.();
+  }, [pendingOpenRepairId, onConsumePendingOpenRepairId]);
 
   useEffect(() => {
     if (currentStore?.id && pointFilter !== 'all') {
@@ -502,9 +526,13 @@ export function RepairsPage({
       {/* Модалка приёмки в ремонт + печать Акта приёма А4 */}
       <CreateRepairModal
         opened={intakeOpened}
-        onClose={() => setIntakeOpened(false)}
+        onClose={() => {
+          setIntakeOpened(false);
+          setIntakePrefillCustomer(null);
+        }}
         staff={staff}
         currentStore={activeIntakeStore}
+        initialCustomer={intakePrefillCustomer}
       />
 
       {/* Правая шторка карточки ремонта */}
