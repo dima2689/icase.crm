@@ -16,7 +16,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
@@ -59,7 +59,7 @@ interface OpenShiftModalProps {
 }
 
 export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const openShiftMutation = useOpenShift();
 
@@ -109,7 +109,7 @@ export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) 
     <Modal
       opened={opened}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="sm"
       title={
@@ -121,8 +121,8 @@ export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) 
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)}>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           <Text size="xs" c="dimmed">
             Торговая точка: <b>{store?.name || 'Не выбрана'}</b>. Пересчитайте наличные в денежном
             ящике перед началом работы.
@@ -154,20 +154,23 @@ export function OpenShiftModal({ opened, onClose, store }: OpenShiftModalProps) 
             error={errors.note?.message}
           />
 
-          <Group justify="flex-end" grow={Boolean(isMobile)} mt="xs">
-            <Button variant="default" onClick={onClose}>
+        </Stack>
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="xs">
+            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
               Отмена
             </Button>
             <Button
               type="submit"
               color="teal"
+              className="crm-touch-btn"
               loading={openShiftMutation.isPending}
               disabled={!store}
             >
               Открыть смену
             </Button>
           </Group>
-        </Stack>
+        </Box>
       </form>
     </Modal>
   );
@@ -192,7 +195,7 @@ export function CashOperationModal({
   staff,
   initialKind = 'in',
 }: CashOperationModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const cashOpMutation = useCashOperation();
   const allowCashOut = canPerformCashOut(staff);
@@ -285,7 +288,7 @@ export function CashOperationModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="md"
       title={
@@ -301,8 +304,8 @@ export function CashOperationModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)}>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           <Controller
             control={control}
             name="kind"
@@ -408,12 +411,15 @@ export function CashOperationModal({
             />
           </Stack>
 
-          <Group justify="flex-end" grow={Boolean(isMobile)} mt="xs">
-            <Button variant="default" onClick={onClose}>
+        </Stack>
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="xs">
+            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
               Отмена
             </Button>
             <Button
               type="submit"
+              className="crm-touch-btn"
               color={watchedKind === 'in' ? 'teal' : 'red'}
               loading={cashOpMutation.isPending}
               disabled={!shift || exceedsDrawerBalance}
@@ -421,7 +427,7 @@ export function CashOperationModal({
               {watchedKind === 'in' ? 'Провести внесение' : 'Провести выемку'}
             </Button>
           </Group>
-        </Stack>
+        </Box>
       </form>
     </Modal>
   );
@@ -437,7 +443,7 @@ interface CloseShiftModalProps {
 }
 
 export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const closeShiftMutation = useCloseShift();
 
@@ -509,7 +515,7 @@ export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftMod
     <Modal
       opened={opened}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="md"
       title={
@@ -521,8 +527,8 @@ export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftMod
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)}>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           {/* Сводка Z-отчёта */}
           <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
             <Stack gap={5}>
@@ -664,15 +670,22 @@ export function CloseShiftModal({ opened, onClose, store, shift }: CloseShiftMod
             error={errors.note?.message}
           />
 
-          <Group justify="flex-end" grow={Boolean(isMobile)} mt="xs">
-            <Button variant="default" onClick={onClose}>
+        </Stack>
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="xs">
+            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
               Отмена
             </Button>
-            <Button type="submit" color="red" loading={closeShiftMutation.isPending}>
+            <Button
+              type="submit"
+              color="red"
+              className="crm-touch-btn"
+              loading={closeShiftMutation.isPending}
+            >
               Закрыть смену
             </Button>
           </Group>
-        </Stack>
+        </Box>
       </form>
     </Modal>
   );
@@ -686,14 +699,14 @@ interface ShiftOperationsModalProps {
 }
 
 export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const ops = shift?.manualOps ?? [];
 
   return (
     <Modal
       opened={Boolean(shift)}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="md"
       title={

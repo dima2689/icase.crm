@@ -56,6 +56,11 @@ import type {
   StaffProfile,
   StorePoint,
 } from '../../api/types';
+import {
+  RESPONSIVE_MRT_CONTAINER_PROPS,
+  useResponsive,
+  useResponsiveMrtState,
+} from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
 import {
@@ -99,6 +104,7 @@ interface ShiftsScreenProps {
 }
 
 export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
+  const { isMobile } = useResponsive();
   const [activeTab, setActiveTab] = useState<string | null>('receipts');
   const [openShiftModal, setOpenShiftModal] = useState(false);
   const [cashOpModal, setCashOpModal] = useState(false);
@@ -289,19 +295,30 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
     [],
   );
 
+  const mobileHiddenReceiptCols = useMemo(
+    () => ({ itemsSummary: false, cashierName: false }),
+    [],
+  );
+  const receiptsMrtState = useResponsiveMrtState(mobileHiddenReceiptCols, isMobile);
+
   const receiptsTable = useMantineReactTable({
     columns: receiptColumns,
     data: filteredReceipts,
     localization: MRT_RU_LOCALIZATION,
     enableGlobalFilter: false,
     enableColumnFilters: false,
-    enableDensityToggle: false,
+    enableDensityToggle: true,
     enableFullScreenToggle: false,
+    enableHiding: true,
+    onDensityChange: receiptsMrtState.onDensityChange,
+    onColumnVisibilityChange: receiptsMrtState.onColumnVisibilityChange,
     initialState: {
-      density: 'xs',
+      density: isMobile ? 'xs' : 'md',
       pagination: { pageIndex: 0, pageSize: 20 },
     },
     state: {
+      density: receiptsMrtState.density,
+      columnVisibility: receiptsMrtState.columnVisibility,
       isLoading: receiptsQuery.isLoading,
       showProgressBars: receiptsQuery.isFetching,
     },
@@ -309,13 +326,15 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
       shadow: 'none',
       radius: 'md',
       withBorder: true,
-      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', maxWidth: '100%' },
     },
+    mantineTableContainerProps: RESPONSIVE_MRT_CONTAINER_PROPS,
     mantineTableProps: {
       highlightOnHover: true,
       withColumnBorders: false,
     },
     mantineTableBodyRowProps: ({ row }) => ({
+      className: 'crm-mrt-row',
       onClick: () => setSelectedReceiptId(row.original.id),
       style: { cursor: 'pointer' },
     }),
@@ -324,9 +343,11 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
         <Badge variant="light" color="blue" size="md" className="tabular-nums">
           Чеков: {filteredReceipts.length}
         </Badge>
-        <Text size="xs" c="dimmed">
-          Нажмите на строку чека для деталей, печати или возврата
-        </Text>
+        {!isMobile && (
+          <Text size="xs" c="dimmed">
+            Нажмите на строку чека для деталей, печати или возврата
+          </Text>
+        )}
       </Group>
     ),
   });
@@ -471,19 +492,30 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
     [currentStore?.name],
   );
 
+  const mobileHiddenShiftCols = useMemo(
+    () => ({ openedByName: false, cashVsNonCash: false }),
+    [],
+  );
+  const shiftsMrtState = useResponsiveMrtState(mobileHiddenShiftCols, isMobile);
+
   const shiftsTable = useMantineReactTable({
     columns: shiftsColumns,
     data: shiftsHistoryQuery.data ?? [],
     localization: MRT_RU_LOCALIZATION,
     enableGlobalFilter: false,
     enableColumnFilters: false,
-    enableDensityToggle: false,
+    enableDensityToggle: true,
     enableFullScreenToggle: false,
+    enableHiding: true,
+    onDensityChange: shiftsMrtState.onDensityChange,
+    onColumnVisibilityChange: shiftsMrtState.onColumnVisibilityChange,
     initialState: {
-      density: 'xs',
+      density: isMobile ? 'xs' : 'md',
       pagination: { pageIndex: 0, pageSize: 15 },
     },
     state: {
+      density: shiftsMrtState.density,
+      columnVisibility: shiftsMrtState.columnVisibility,
       isLoading: shiftsHistoryQuery.isLoading,
       showProgressBars: shiftsHistoryQuery.isFetching,
     },
@@ -491,12 +523,16 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
       shadow: 'none',
       radius: 'md',
       withBorder: true,
-      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', maxWidth: '100%' },
     },
+    mantineTableContainerProps: RESPONSIVE_MRT_CONTAINER_PROPS,
     mantineTableProps: {
       highlightOnHover: true,
       withColumnBorders: false,
     },
+    mantineTableBodyRowProps: () => ({
+      className: 'crm-mrt-row',
+    }),
     renderTopToolbarCustomActions: () => (
       <Badge variant="light" color="blue" size="md" className="tabular-nums">
         Всего смен: {(shiftsHistoryQuery.data ?? []).length}
@@ -532,11 +568,12 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
             </Text>
           </Box>
 
-          <Group gap="xs" wrap="wrap">
+          <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
             <Tooltip label="Обновить сводку смены и чеков">
               <ActionIcon
                 variant="default"
                 size="lg"
+                className="crm-touch-icon"
                 onClick={handleRefreshAll}
                 loading={
                   currentShiftQuery.isFetching ||
@@ -552,6 +589,8 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
             {!currentShift ? (
               <Button
                 color="teal"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? 1 : undefined }}
                 leftSection={<PlayCircle size={16} />}
                 disabled={!currentStore}
                 onClick={() => setOpenShiftModal(true)}
@@ -563,6 +602,8 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
                 <Button
                   variant="light"
                   color="blue"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
                   leftSection={<ArrowLeftRight size={16} />}
                   onClick={() => setCashOpModal(true)}
                 >
@@ -571,6 +612,8 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
                 <Button
                   variant="outline"
                   color="red"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 100%' : undefined }}
                   leftSection={<Lock size={16} />}
                   onClick={() => setCloseShiftModal(true)}
                 >
@@ -688,14 +731,16 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
 
       {/* 3. Вкладки: История чеков и История смен */}
       <Tabs value={activeTab} onChange={setActiveTab} variant="default" radius="md">
-        <Tabs.List mb="sm">
-          <Tabs.Tab value="receipts" leftSection={<Receipt size={15} />}>
-            История чеков
-          </Tabs.Tab>
-          <Tabs.Tab value="shifts" leftSection={<History size={15} />}>
-            История смен и операций
-          </Tabs.Tab>
-        </Tabs.List>
+        <Box className="crm-scroll-strip" mb="sm">
+          <Tabs.List style={{ flexWrap: 'nowrap' }}>
+            <Tabs.Tab value="receipts" leftSection={<Receipt size={15} />}>
+              История чеков
+            </Tabs.Tab>
+            <Tabs.Tab value="shifts" leftSection={<History size={15} />}>
+              История смен и операций
+            </Tabs.Tab>
+          </Tabs.List>
+        </Box>
 
         <Tabs.Panel value="receipts">
           <Stack gap="sm">
@@ -724,7 +769,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
                   onChange={(e) => setReceiptSearch(e.currentTarget.value)}
                 />
 
-                <Box className="pos-filter-scroll">
+                <Box className="crm-scroll-strip">
                   <SegmentedControl
                     size="xs"
                     color="blue"
@@ -741,7 +786,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
 
                 <Select
                   size="xs"
-                  w={145}
+                  w={{ base: "100%", xs: 155 }}
                   allowDeselect={false}
                   aria-label="Фильтр способа оплаты"
                   value={paymentFilter}
@@ -755,16 +800,18 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
                   ]}
                 />
 
-                <SegmentedControl
-                  size="xs"
-                  value={statusFilter}
-                  onChange={(v) => setStatusFilter(v as ReceiptStatusFilter)}
-                  data={[
-                    { label: 'Все', value: 'all' },
-                    { label: 'Оплачен', value: 'paid' },
-                    { label: 'Возврат', value: 'refunded' },
-                  ]}
-                />
+                <Box className="crm-scroll-strip">
+                  <SegmentedControl
+                    size="xs"
+                    value={statusFilter}
+                    onChange={(v) => setStatusFilter(v as ReceiptStatusFilter)}
+                    data={[
+                      { label: 'Все', value: 'all' },
+                      { label: 'Оплачен', value: 'paid' },
+                      { label: 'Возврат', value: 'refunded' },
+                    ]}
+                  />
+                </Box>
               </Group>
             </Paper>
 

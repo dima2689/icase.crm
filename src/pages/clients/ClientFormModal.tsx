@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import {
   Alert,
   Badge,
+  Box,
   Button,
   Divider,
   Group,
@@ -15,7 +16,7 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
@@ -72,7 +73,7 @@ export function ClientFormModal({
   onSaved,
   onSelectDuplicate,
 }: ClientFormModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const allowDiscountEdit = canEditClientDiscount(staff);
 
   const createMutation = useCreateClient(staff, currentStore);
@@ -211,7 +212,7 @@ export function ClientFormModal({
       onClose={() => {
         if (!isPending) onClose();
       }}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       size="lg"
       zIndex={350}
       centered
@@ -224,8 +225,8 @@ export function ClientFormModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)} noValidate>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
             <TextInput
               label="Имя / ФИО"
@@ -418,15 +419,29 @@ export function ClientFormModal({
             )}
           </Stack>
 
-          <Group justify="flex-end" gap="sm" mt="xs">
-            <Button variant="default" onClick={onClose} disabled={isPending}>
+        </Stack>
+
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="sm">
+            <Button
+              variant="default"
+              className="crm-touch-btn"
+              onClick={onClose}
+              disabled={isPending}
+            >
               Отмена
             </Button>
-            <Button type="submit" color="blue" loading={isPending} disabled={Boolean(duplicateClient)}>
+            <Button
+              type="submit"
+              color="blue"
+              className="crm-touch-btn"
+              loading={isPending}
+              disabled={Boolean(duplicateClient)}
+            >
               {editingClient ? 'Сохранить изменения' : 'Создать клиента'}
             </Button>
           </Group>
-        </Stack>
+        </Box>
       </form>
     </Modal>
   );

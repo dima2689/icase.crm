@@ -33,6 +33,11 @@ import {
 } from 'lucide-react';
 import { useRepairsList } from '../../api/repairs';
 import {
+  RESPONSIVE_MRT_CONTAINER_PROPS,
+  useResponsive,
+  useResponsiveMrtState,
+} from '../../hooks/useResponsive';
+import {
   REPAIR_STATUS_META,
   type PendingClientContext,
   type RepairRecord,
@@ -92,6 +97,7 @@ export function RepairsPage({
   pendingOpenRepairId,
   onConsumePendingOpenRepairId,
 }: RepairsPageProps) {
+  const { isMobile } = useResponsive();
   const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
 
   const [pointFilter, setPointFilter] = useState<string>(
@@ -337,19 +343,30 @@ export function RepairsPage({
     [],
   );
 
+  const mobileHiddenRepairCols = useMemo(
+    () => ({ problem: false, masterName: false }),
+    [],
+  );
+  const mrtState = useResponsiveMrtState(mobileHiddenRepairCols, isMobile);
+
   const table = useMantineReactTable({
     columns,
     data: filteredRows,
     localization: MRT_RU_LOCALIZATION,
     enableGlobalFilter: false,
     enableColumnFilters: false,
-    enableDensityToggle: false,
+    enableDensityToggle: true,
     enableFullScreenToggle: false,
+    enableHiding: true,
+    onDensityChange: mrtState.onDensityChange,
+    onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     initialState: {
-      density: 'xs',
+      density: isMobile ? 'xs' : 'md',
       pagination: { pageIndex: 0, pageSize: 25 },
     },
     state: {
+      density: mrtState.density,
+      columnVisibility: mrtState.columnVisibility,
       isLoading: repairsQuery.isLoading,
       showProgressBars: repairsQuery.isFetching,
     },
@@ -357,13 +374,15 @@ export function RepairsPage({
       shadow: 'none',
       radius: 'md',
       withBorder: true,
-      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+      style: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', maxWidth: '100%' },
     },
+    mantineTableContainerProps: RESPONSIVE_MRT_CONTAINER_PROPS,
     mantineTableProps: {
       highlightOnHover: true,
       withColumnBorders: false,
     },
     mantineTableBodyRowProps: ({ row }) => ({
+      className: 'crm-mrt-row',
       onClick: (event) => {
         const target = event.target as HTMLElement | null;
         if (target?.closest('button, a, input')) return;
@@ -376,9 +395,11 @@ export function RepairsPage({
         <Badge variant="light" color="blue" size="md" className="tabular-nums">
           Заказов: {filteredRows.length}
         </Badge>
-        <Text size="xs" c="dimmed">
-          Нажмите на заказ для смены статуса, добавления работ/запчастей и выдачи
-        </Text>
+        {!isMobile && (
+          <Text size="xs" c="dimmed">
+            Нажмите на заказ для смены статуса, добавления работ/запчастей и выдачи
+          </Text>
+        )}
       </Group>
     ),
   });
@@ -408,11 +429,12 @@ export function RepairsPage({
               </Text>
             </Box>
 
-            <Group gap="xs" wrap="nowrap">
+            <Group gap="xs" wrap="nowrap" style={{ width: isMobile ? '100%' : 'auto' }}>
               <Tooltip label="Обновить список ремонтов">
                 <ActionIcon
                   variant="default"
                   size="lg"
+                  className="crm-touch-icon"
                   onClick={() => void repairsQuery.refetch()}
                   loading={repairsQuery.isFetching}
                   aria-label="Обновить список заказов"
@@ -423,6 +445,8 @@ export function RepairsPage({
 
               <Button
                 color="blue"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? 1 : undefined }}
                 leftSection={<Plus size={16} />}
                 onClick={() => setIntakeOpened(true)}
               >
@@ -469,7 +493,7 @@ export function RepairsPage({
           </Group>
 
           {/* 2. Горизонтально прокручиваемые вкладки статусов со счётчиками */}
-          <Box className="pos-filter-scroll">
+          <Box className="crm-scroll-strip">
             <Group gap={6} wrap="nowrap">
               {visibleTabs.map((tab) => {
                 const active = statusTab === tab.key;

@@ -47,6 +47,11 @@ import { stockRowToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useStockList } from '../../api/stock';
 import {
+  RESPONSIVE_MRT_CONTAINER_PROPS,
+  useResponsive,
+  useResponsiveMrtState,
+} from '../../hooks/useResponsive';
+import {
   canAccessSection,
   canReceiveStock,
   canTransferStock,
@@ -119,6 +124,7 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 }
 
 export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenProps) {
+  const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
 
   const [search, setSearch] = useState('');
@@ -656,6 +662,16 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
     return list;
   }, [showCost, allowPos, allowTransfer, onSendToPos]);
 
+  const mobileHiddenColumns = useMemo(
+    () => ({
+      pointName: false,
+      conditionLabel: false,
+      ...(showCost ? { cost: false } : {}),
+    }),
+    [showCost],
+  );
+  const mrtState = useResponsiveMrtState(mobileHiddenColumns, isMobile);
+
   const table = useMantineReactTable({
     columns,
     data: filteredRows,
@@ -663,20 +679,24 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
     getRowId: (row) => row.rowId,
     enableRowSelection: (row) => row.original.status === 'in_stock' && row.original.qty > 0,
     onRowSelectionChange: setRowSelection,
+    onDensityChange: mrtState.onDensityChange,
+    onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     enableGlobalFilter: false,
     enableColumnFilters: false,
     enableDensityToggle: true,
     enableFullScreenToggle: false,
     enableHiding: true,
-    enableStickyHeader: true,
+    enableStickyHeader: !isMobile,
     positionToolbarAlertBanner: 'top',
     initialState: {
-      density: 'xs',
+      density: isMobile ? 'xs' : 'md',
       pagination: { pageIndex: 0, pageSize: 25 },
       sorting: [{ id: 'model', desc: false }],
     },
     state: {
       rowSelection,
+      density: mrtState.density,
+      columnVisibility: mrtState.columnVisibility,
       isLoading: stockQuery.isLoading,
       showProgressBars: stockQuery.isFetching,
     },
@@ -687,11 +707,13 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
       style: {
         borderColor: '#E2E8F0',
         backgroundColor: '#FFFFFF',
+        maxWidth: '100%',
       },
     },
     mantineTableContainerProps: {
       style: {
-        maxHeight: 'calc(100vh - 320px)',
+        ...RESPONSIVE_MRT_CONTAINER_PROPS.style,
+        maxHeight: isMobile ? undefined : 'calc(100vh - 320px)',
       },
     },
     mantineTableProps: {
@@ -700,6 +722,7 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
       withColumnBorders: false,
     },
     mantineTableBodyRowProps: ({ row }) => ({
+      className: 'crm-mrt-row',
       onClick: (event) => {
         const target = event.target as HTMLElement | null;
         if (target?.closest('button, input, a, [role="checkbox"]')) {
@@ -789,31 +812,25 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
             </Group>
           </Box>
 
-          <Group gap="xs" wrap="wrap">
-            <Tooltip label="Обновить остатки со склада" withArrow>
-              <ActionIcon
-                variant="default"
-                size="lg"
-                onClick={() => void stockQuery.refetch()}
-                loading={stockQuery.isFetching}
-                aria-label="Обновить данные склада"
+          <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
+            {allowReceive && (
+              <Button
+                color="teal"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? '1 1 100%' : undefined }}
+                leftSection={<PackagePlus size={16} />}
+                onClick={() => setReceivingOpened(true)}
               >
-                <RefreshCw size={16} />
-              </ActionIcon>
-            </Tooltip>
-
-            <Button
-              variant="default"
-              leftSection={<Download size={16} />}
-              onClick={handleExportCsv}
-            >
-              Экспорт CSV
-            </Button>
+                + Приёмка товара
+              </Button>
+            )}
 
             {allowTransfer && (
               <Button
                 variant="light"
                 color="blue"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? '1 1 auto' : undefined }}
                 leftSection={<ArrowLeftRight size={16} />}
                 onClick={() =>
                   setTransferModalState({
@@ -826,15 +843,28 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
               </Button>
             )}
 
-            {allowReceive && (
-              <Button
-                color="teal"
-                leftSection={<PackagePlus size={16} />}
-                onClick={() => setReceivingOpened(true)}
+            <Button
+              variant="default"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? '1 1 auto' : undefined }}
+              leftSection={<Download size={16} />}
+              onClick={handleExportCsv}
+            >
+              Экспорт CSV
+            </Button>
+
+            <Tooltip label="Обновить остатки со склада" withArrow>
+              <ActionIcon
+                variant="default"
+                size="lg"
+                className="crm-touch-icon"
+                onClick={() => void stockQuery.refetch()}
+                loading={stockQuery.isFetching}
+                aria-label="Обновить данные склада"
               >
-                + Приёмка товара
-              </Button>
-            )}
+                <RefreshCw size={16} />
+              </ActionIcon>
+            </Tooltip>
           </Group>
         </Group>
       </Paper>
@@ -905,16 +935,18 @@ export function StockScreen({ staff, currentStore, onSendToPos }: StockScreenPro
             aria-label="Фильтр по категории"
           />
 
-          <SegmentedControl
-            fullWidth
-            value={conditionFilter}
-            onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
-            data={[
-              { value: 'all', label: 'Все' },
-              { value: 'new', label: 'Новые' },
-              { value: 'used', label: 'Б/У' },
-            ]}
-          />
+          <Box className="crm-scroll-strip">
+            <SegmentedControl
+              fullWidth
+              value={conditionFilter}
+              onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+              data={[
+                { value: 'all', label: 'Все' },
+                { value: 'new', label: 'Новые' },
+                { value: 'used', label: 'Б/У' },
+              ]}
+            />
+          </Box>
 
           <Group gap={6} wrap="nowrap">
             <Select

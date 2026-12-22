@@ -20,7 +20,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -148,7 +148,7 @@ export function ClientDetailsDrawer({
   onStartRepairForClient,
   onOpenRepairOrder,
 }: ClientDetailsDrawerProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const [activeTab, setActiveTab] = useState<string>('purchases');
 
   useEffect(() => {
@@ -197,7 +197,7 @@ export function ClientDetailsDrawer({
       opened={opened}
       onClose={onClose}
       position="right"
-      size={isMobile ? '100%' : 640}
+      size={isMobile ? '100%' : 'lg'}
       padding={0}
       withCloseButton
       title={
@@ -481,7 +481,8 @@ export function ClientDetailsDrawer({
             style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
             <Tabs value={activeTab} onChange={(v) => v && setActiveTab(v)}>
-              <Tabs.List grow>
+              <Box className="crm-scroll-strip">
+                <Tabs.List grow={!isMobile} style={{ flexWrap: 'nowrap' }}>
                 <Tabs.Tab
                   value="purchases"
                   leftSection={<ShoppingBag size={14} />}
@@ -515,7 +516,8 @@ export function ClientDetailsDrawer({
                 >
                   Trade-In
                 </Tabs.Tab>
-              </Tabs.List>
+                </Tabs.List>
+              </Box>
 
               {historyQuery.isError && (
                 <Alert
@@ -870,10 +872,12 @@ export function ClientDetailsDrawer({
             borderTop: '1px solid #E2E8F0',
           }}
         >
-          <Group grow gap="sm">
+          <Group grow={!isMobile} wrap="wrap" gap="sm">
             {canPos && (
               <Button
                 color="blue"
+                className="crm-touch-btn"
+                style={{ flex: '1 1 160px' }}
                 leftSection={<ShoppingCart size={16} />}
                 onClick={() => onStartSaleForClient(client)}
               >
@@ -884,6 +888,8 @@ export function ClientDetailsDrawer({
               <Button
                 variant={canPos ? 'light' : 'filled'}
                 color="indigo"
+                className="crm-touch-btn"
+                style={{ flex: '1 1 160px' }}
                 leftSection={<Wrench size={16} />}
                 onClick={() => onStartRepairForClient(client)}
               >

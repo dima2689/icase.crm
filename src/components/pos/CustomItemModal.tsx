@@ -11,7 +11,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { PackagePlus, Wrench } from 'lucide-react';
@@ -43,7 +43,7 @@ interface CustomItemModalProps {
 }
 
 export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
 
   const {
     control,
@@ -87,7 +87,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
     <Modal
       opened={opened}
       onClose={handleClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="md"
       title={
@@ -207,7 +207,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
             <code>{watchedKind}</code>).
           </Text>
 
-          <Group justify="flex-end" mt="xs" grow={Boolean(isMobile)}>
+          <Group justify="flex-end" mt="xs" grow={isMobile}>
             <Button variant="default" onClick={handleClose} mih={42}>
               Отмена
             </Button>

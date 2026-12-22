@@ -12,7 +12,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useState } from 'react';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { CheckCircle2, FileText, Plus, Printer } from 'lucide-react';
 import type { CreatedSaleReceipt } from '../../api/types';
 import { receiptToWarrantyPrintData } from '../../features/printing/presets';
@@ -37,7 +37,7 @@ export function SaleSuccessModal({
   receiptFooter = 'Спасибо за покупку!',
   onNewSale,
 }: SaleSuccessModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const [printingWarranty, setPrintingWarranty] = useState(false);
   const formattedDate = receipt ? formatDateTime(receipt.createdAt) : '';
 
@@ -68,7 +68,7 @@ export function SaleSuccessModal({
         }
         centered
         size="md"
-        fullScreen={Boolean(isMobile)}
+        fullScreen={isMobile}
       >
         {receipt && (
           <Stack gap="md">

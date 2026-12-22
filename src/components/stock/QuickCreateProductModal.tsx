@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Box,
   Button,
   Group,
   Modal,
@@ -18,6 +19,7 @@ import type {
   StaffProfile,
   StockListResponse,
 } from '../../api/types';
+import { useResponsive } from '../../hooks/useResponsive';
 
 interface QuickCreateProductModalProps {
   opened: boolean;
@@ -41,6 +43,7 @@ export function QuickCreateProductModal({
   onClose,
   onCreated,
 }: QuickCreateProductModalProps) {
+  const { isMobile } = useResponsive();
   const [name, setName] = useState(initialName);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [trackingType, setTrackingType] = useState<ReceivingTrackingType>(initialTrackingType);
@@ -96,6 +99,7 @@ export function QuickCreateProductModal({
     <Modal
       opened={opened}
       onClose={onClose}
+      fullScreen={isMobile}
       centered
       size="md"
       zIndex={400}
@@ -108,71 +112,76 @@ export function QuickCreateProductModal({
         </Group>
       }
     >
-      <Stack gap="sm">
-        <TextInput
-          label="Название модели"
-          placeholder="Например: Dyson Airwrap HS05 Complete"
-          withAsterisk
-          data-autofocus
-          value={name}
-          onChange={(e) => {
-            setName(e.currentTarget.value);
-            if (nameError) setNameError('');
-          }}
-          error={nameError}
-        />
-
-        <Select
-          label="Категория"
-          placeholder="Выберите категорию"
-          searchable
-          clearable
-          value={categoryId}
-          onChange={setCategoryId}
-          data={categories.map((cat) => ({
-            value: cat.id,
-            label: cat.name,
-          }))}
-        />
-
-        <div>
-          <Text size="sm" fw={500} mb={4}>
-            Тип учёта по умолчанию
-          </Text>
-          <SegmentedControl
-            fullWidth
-            size="sm"
-            color="blue"
-            value={trackingType}
-            onChange={(val) => setTrackingType(val as ReceivingTrackingType)}
-            data={[
-              { label: 'IMEI', value: 'imei' },
-              { label: 'S/N', value: 'serial' },
-              { label: 'Кол-во', value: 'quantity' },
-            ]}
+      <Box className="crm-modal-form">
+        <Stack gap="sm" className="crm-modal-body">
+          <TextInput
+            label="Название модели"
+            placeholder="Например: Dyson Airwrap HS05 Complete"
+            withAsterisk
+            data-autofocus
+            value={name}
+            onChange={(e) => {
+              setName(e.currentTarget.value);
+              if (nameError) setNameError('');
+            }}
+            error={nameError}
           />
-        </div>
 
-        <TextInput
-          label="Штрихкод EAN (опционально)"
-          placeholder="Для быстрого сканирования аксессуаров"
-          value={barcode}
-          onChange={(e) => setBarcode(e.currentTarget.value)}
-        />
+          <Select
+            label="Категория"
+            placeholder="Выберите категорию"
+            searchable
+            clearable
+            value={categoryId}
+            onChange={setCategoryId}
+            data={categories.map((cat) => ({
+              value: cat.id,
+              label: cat.name,
+            }))}
+          />
 
-        <Group justify="flex-end" mt="xs">
-          <Button variant="default" onClick={onClose}>
-            Отмена
-          </Button>
-          <Button
-            color="blue"
-            loading={createProductMutation.isPending}
-            onClick={() => void handleSubmit()}
-          >
-            Создать и выбрать
-          </Button>
-        </Group>
-      </Stack>
+          <div>
+            <Text size="sm" fw={500} mb={4}>
+              Тип учёта по умолчанию
+            </Text>
+            <SegmentedControl
+              fullWidth
+              size="sm"
+              color="blue"
+              value={trackingType}
+              onChange={(val) => setTrackingType(val as ReceivingTrackingType)}
+              data={[
+                { label: 'IMEI', value: 'imei' },
+                { label: 'S/N', value: 'serial' },
+                { label: 'Кол-во', value: 'quantity' },
+              ]}
+            />
+          </div>
+
+          <TextInput
+            label="Штрихкод EAN (опционально)"
+            placeholder="Для быстрого сканирования аксессуаров"
+            value={barcode}
+            onChange={(e) => setBarcode(e.currentTarget.value)}
+          />
+        </Stack>
+
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="xs">
+            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
+              Отмена
+            </Button>
+            <Button
+              color="blue"
+              className="crm-touch-btn"
+              loading={createProductMutation.isPending}
+              onClick={() => void handleSubmit()}
+            >
+              Создать и выбрать
+            </Button>
+          </Group>
+        </Box>
+      </Box>
     </Modal>
   );
 }

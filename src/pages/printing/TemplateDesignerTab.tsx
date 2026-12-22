@@ -23,12 +23,15 @@ import {
   AlertCircle,
   Barcode,
   Eye,
+  Monitor,
+  PenTool,
   Plus,
   Printer,
   Save,
   Type,
 } from 'lucide-react';
 import { useSavePrintTemplate } from '../../api/printTemplates';
+import { useResponsive } from '../../hooks/useResponsive';
 import { DEFAULT_SAMPLE_DATA, PRINT_VARIABLES } from '../../features/printing/presets';
 import {
   getPdfmeFonts,
@@ -53,6 +56,9 @@ export function TemplateDesignerTab({
   isActive,
   onSaved,
 }: TemplateDesignerTabProps) {
+  const { isMobile, isTablet } = useResponsive();
+  const [forceMobileEditor, setForceMobileEditor] = useState(false);
+  const shouldRenderCanvas = !isMobile || forceMobileEditor;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const designerRef = useRef<Designer | null>(null);
   const latestSchemaRef = useRef<Template>(templateRecord.schema);
@@ -78,7 +84,7 @@ export function TemplateDesignerTab({
 
   // Жизненный цикл pdfme Designer с обязательной очисткой designer.destroy() при размонтировании
   useEffect(() => {
-    if (!isActive || !containerRef.current) return;
+    if (!isActive || !shouldRenderCanvas || !containerRef.current) return;
     let cancelled = false;
 
     const mountDesigner = async () => {
@@ -149,7 +155,7 @@ export function TemplateDesignerTab({
         designerRef.current = null;
       }
     };
-  }, [templateRecord.id, isActive]);
+  }, [templateRecord.id, isActive, shouldRenderCanvas]);
 
   const applyCanvasSize = (nextW: number, nextH: number) => {
     setWidthMm(nextW);
@@ -300,23 +306,93 @@ export function TemplateDesignerTab({
   const productVars = PRINT_VARIABLES.filter((v) => v.group === 'product');
   const docVars = PRINT_VARIABLES.filter((v) => v.group === 'document');
 
+  if (isMobile && !forceMobileEditor) {
+    return (
+      <Stack gap="md">
+        <Alert
+          color="blue"
+          variant="light"
+          icon={<Monitor size={18} />}
+          title="Конструктор шаблонов удобнее редактировать на компьютере или планшете"
+        >
+          <Stack gap="sm" mt={4}>
+            <Text size="xs" c="dark.6">
+              Выбран шаблон <b>«{name}»</b> ({widthMm}×{heightMm} мм). Вы можете сразу проверить
+              предпросмотр PDF или тестовую печать, либо принудительно открыть визуальный холст{' '}
+              <code>pdfme</code> на смартфоне.
+            </Text>
+            <Group gap="xs" wrap="wrap">
+              <Button
+                size="xs"
+                color="blue"
+                className="crm-touch-btn"
+                leftSection={<PenTool size={14} />}
+                onClick={() => setForceMobileEditor(true)}
+              >
+                Всё равно открыть редактор
+              </Button>
+              <Button
+                size="xs"
+                variant="default"
+                className="crm-touch-btn"
+                leftSection={<Eye size={14} />}
+                loading={busyAction === 'preview'}
+                onClick={() => void handlePreview()}
+              >
+                Предпросмотр PDF
+              </Button>
+              <Button
+                size="xs"
+                variant="light"
+                color="teal"
+                className="crm-touch-btn"
+                leftSection={<Printer size={14} />}
+                loading={busyAction === 'print'}
+                onClick={() => void handleTestPrint()}
+              >
+                Тестовая печать
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      </Stack>
+    );
+  }
+
   return (
-    <Stack gap="sm">
+    <Stack gap="sm" style={{ minWidth: 0, maxWidth: '100%' }}>
+      {isMobile && forceMobileEditor && (
+        <Alert color="blue" variant="light" py="xs" icon={<Monitor size={16} />}>
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Text size="xs">
+              Конструктор шаблонов удобнее редактировать на компьютере или планшете
+            </Text>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => setForceMobileEditor(false)}
+            >
+              Свернуть холст
+            </Button>
+          </Group>
+        </Alert>
+      )}
+
       {/* Верхняя панель параметров шаблона и действий */}
       <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
         <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
-          <Group align="flex-end" wrap="wrap" gap="xs" style={{ flex: 1, minWidth: 280 }}>
+          <Group align="flex-end" wrap="wrap" gap="xs" style={{ flex: '1 1 240px', minWidth: 0 }}>
             <TextInput
               label="Название шаблона"
               size="xs"
-              style={{ flex: 1, minWidth: 200 }}
+              style={{ flex: '1 1 180px', minWidth: 0 }}
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
             />
             <Select
               label="Тип"
               size="xs"
-              w={160}
+              w={{ base: '100%', xs: 155 }}
               value={type}
               onChange={(v) => setType((v as PrintTemplateType) || 'label')}
               data={[
@@ -328,7 +404,7 @@ export function TemplateDesignerTab({
             <NumberInput
               label="Ширина (мм)"
               size="xs"
-              w={95}
+              w={92}
               min={15}
               max={420}
               value={widthMm}
@@ -337,7 +413,7 @@ export function TemplateDesignerTab({
             <NumberInput
               label="Высота (мм)"
               size="xs"
-              w={95}
+              w={92}
               min={15}
               max={594}
               value={heightMm}
@@ -349,6 +425,7 @@ export function TemplateDesignerTab({
             <Button
               variant="default"
               size="xs"
+              className="crm-touch-btn"
               leftSection={<Eye size={14} />}
               loading={busyAction === 'preview'}
               onClick={() => void handlePreview()}
@@ -359,6 +436,7 @@ export function TemplateDesignerTab({
               variant="light"
               color="blue"
               size="xs"
+              className="crm-touch-btn"
               leftSection={<Printer size={14} />}
               loading={busyAction === 'print'}
               onClick={() => void handleTestPrint()}
@@ -368,6 +446,7 @@ export function TemplateDesignerTab({
             <Button
               color="teal"
               size="xs"
+              className="crm-touch-btn"
               leftSection={<Save size={14} />}
               loading={busyAction === 'save'}
               onClick={() => void handleSave()}
@@ -384,11 +463,21 @@ export function TemplateDesignerTab({
         </Alert>
       )}
 
-      {/* Основная рабочая область: слева панель переменных, по центру холст pdfme Designer */}
-      <Group align="stretch" wrap="nowrap" gap="sm" style={{ minHeight: 'calc(100vh - 280px)' }}>
+      {/* Основная рабочая область: на планшетах/смартфонах переменные над холстом, на десктопе — слева */}
+      <Box
+        style={{
+          display: 'flex',
+          flexDirection: isTablet ? 'column' : 'row',
+          alignItems: 'stretch',
+          gap: 12,
+          minHeight: isTablet ? 520 : 'calc(100vh - 280px)',
+          minWidth: 0,
+          maxWidth: '100%',
+        }}
+      >
         <Paper
           p="xs"
-          w={230}
+          w={isTablet ? '100%' : 230}
           style={{
             flexShrink: 0,
             border: '1px solid #E2E8F0',
@@ -404,7 +493,7 @@ export function TemplateDesignerTab({
             Кликните, чтобы добавить поле прямо на холст
           </Text>
 
-          <ScrollArea h="calc(100vh - 360px)" offsetScrollbars>
+          <ScrollArea h={isTablet ? 160 : "calc(100vh - 360px)"} offsetScrollbars>
             <Stack gap={4} pr={4}>
               <Badge size="xs" variant="light" color="blue" mb={2}>
                 Товар и IMEI
@@ -461,8 +550,10 @@ export function TemplateDesignerTab({
           style={{
             flex: 1,
             minWidth: 0,
+            maxWidth: '100%',
             position: 'relative',
-            overflow: 'hidden',
+            overflowX: 'auto',
+            overflowY: 'hidden',
             border: '1px solid #E2E8F0',
             backgroundColor: '#FFFFFF',
             minHeight: 620,
@@ -493,7 +584,7 @@ export function TemplateDesignerTab({
             style={{ width: '100%', height: 'calc(100vh - 280px)', minHeight: 620 }}
           />
         </Paper>
-      </Group>
+      </Box>
     </Stack>
   );
 }

@@ -20,7 +20,7 @@ import {
   ThemeIcon,
 } from '@mantine/core';
 import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
@@ -117,7 +117,7 @@ export function CreateRepairModal({
   currentStore,
   initialCustomer,
 }: CreateRepairModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
 
   const [photos, setPhotos] = useState<UploadedDevicePhoto[]>([]);
@@ -287,7 +287,7 @@ export function CreateRepairModal({
     <Modal
       opened={opened}
       onClose={handleCloseAll}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size={createdOrder ? 'md' : 'lg'}
       title={
@@ -366,8 +366,8 @@ export function CreateRepairModal({
           </Stack>
         </Stack>
       ) : (
-        <form onSubmit={handleSubmit(onValid)}>
-          <Stack gap="md">
+        <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+          <Stack gap="md" className="crm-modal-body">
             {/* 1. Клиент */}
             <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
               <Stack gap="xs">
@@ -626,20 +626,24 @@ export function CreateRepairModal({
               </Stack>
             </Paper>
 
-            <Group justify="flex-end" grow={Boolean(isMobile)} mt="xs">
-              <Button variant="default" onClick={handleCloseAll}>
+          </Stack>
+
+          <Box className="crm-sticky-modal-footer">
+            <Group justify="flex-end" grow={isMobile} gap="xs">
+              <Button variant="default" className="crm-touch-btn" onClick={handleCloseAll}>
                 Отмена
               </Button>
               <Button
                 type="submit"
                 color="blue"
+                className="crm-touch-btn"
                 loading={createRepairMutation.isPending}
-                disabled={!currentStore || uploadPhotoMutation.isPending}
+                leftSection={<Wrench size={16} />}
               >
-                Создать заказ
+                Создать заказ и акт
               </Button>
             </Group>
-          </Stack>
+          </Box>
         </form>
       )}
     </Modal>

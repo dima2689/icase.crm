@@ -7,6 +7,7 @@ import {
   Group,
   Paper,
   Select,
+  SimpleGrid,
   Stack,
   Switch,
   Text,
@@ -31,8 +32,10 @@ import type {
   PrintTemplateType,
   QzRoutingSettings,
 } from '../../features/printing/types';
+import { useResponsive } from '../../hooks/useResponsive';
 
 export function QzSettingsTab() {
+  const { isMobile } = useResponsive();
   const [settings, setSettings] = useState<QzRoutingSettings>(() => loadQzSettings());
   const [connected, setConnected] = useState<boolean>(false);
   const [checking, setChecking] = useState<boolean>(false);
@@ -100,30 +103,33 @@ export function QzSettingsTab() {
     }
   };
 
-  const routes: Array<{ type: PrintTemplateType; title: string; hint: string }> = [
+  const routes: Array<{ type: PrintTemplateType; title: string; badge: string; hint: string }> = [
     {
       type: 'label',
       title: 'Термопринтер (этикетки IMEI)',
-      hint: 'Используется для термоэтикеток 58×40 мм и массовой печати при приёмке',
+      badge: '58×40 мм',
+      hint: 'Термоэтикетки со штрихкодом и пакетная печать при приёмке',
     },
     {
       type: 'price_tag',
       title: 'Принтер ценников',
-      hint: 'Используется для витринных ценников 70×40 мм',
+      badge: '70×40 мм',
+      hint: 'Витринные ценники со стоимостью и характеристиками',
     },
     {
       type: 'document',
       title: 'Принтер документов (А4)',
-      hint: 'Используется для гарантийных талонов и актов приёма в ремонт',
+      badge: '210×297 мм',
+      hint: 'Гарантийные талоны и акты приёма устройств в ремонт',
     },
   ];
 
   return (
-    <Stack gap="md" maw={760}>
+    <Stack gap="md">
       <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Box>
-            <Group gap="xs" align="center">
+          <Box style={{ minWidth: 0, flex: '1 1 240px' }}>
+            <Group gap="xs" align="center" wrap="wrap">
               <Text fw={700} size="md">
                 Прямая печать через QZ Tray
               </Text>
@@ -144,6 +150,8 @@ export function QzSettingsTab() {
           <Button
             variant="default"
             size="sm"
+            className="crm-touch-btn"
+            fullWidth={isMobile}
             leftSection={<RefreshCw size={15} />}
             loading={checking}
             onClick={() => void refreshQz(false)}
@@ -171,30 +179,49 @@ export function QzSettingsTab() {
           icon={<Info size={16} />}
           title="Резервный режим печати активен"
         >
-          Агент QZ Tray сейчас не обнаружен на этом компьютере. Все кнопки печати в Складе,
-          Приёмке и POS-кассе работают штатно через встроенный PDF-генератор и диалог печати
-          браузера.
+          Агент QZ Tray сейчас не обнаружен на этом устройстве. Все кнопки печати в Складе,
+          Приёмке, Ремонтах и POS-кассе работают штатно через встроенный PDF-генератор и диалог
+          печати браузера.
         </Alert>
       )}
 
-      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
-        <Stack gap="md">
-          <Text fw={700} size="sm">
-            Маршрутизация принтеров по типам документов
-          </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+        {routes.map((route) => {
+          const selectedPrinter = settings.printers[route.type];
+          return (
+            <Paper
+              key={route.type}
+              p="md"
+              radius="md"
+              style={{
+                border: '1px solid #E2E8F0',
+                backgroundColor: '#FFFFFF',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <Stack gap="xs">
+                <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap">
+                  <Text fw={700} size="sm">
+                    {route.title}
+                  </Text>
+                  <Badge size="xs" variant="outline" color="gray" className="tabular-nums">
+                    {route.badge}
+                  </Badge>
+                </Group>
 
-          {routes.map((route) => {
-            const selectedPrinter = settings.printers[route.type];
-            return (
-              <Group key={route.type} align="flex-end" wrap="wrap" gap="sm">
+                <Text size="xs" c="dimmed">
+                  {route.hint}
+                </Text>
+
                 <Select
-                  style={{ flex: 1, minWidth: 260 }}
-                  label={route.title}
-                  description={route.hint}
+                  label="Назначенный принтер"
                   placeholder={
                     printers.length > 0
                       ? 'Выберите принтер из списка'
-                      : 'QZ Tray не найден (будет печать через браузер)'
+                      : 'Печать через браузер'
                   }
                   clearable
                   searchable
@@ -209,21 +236,24 @@ export function QzSettingsTab() {
                     })
                   }
                 />
-                <Button
-                  variant="light"
-                  color="blue"
-                  size="sm"
-                  leftSection={<Printer size={15} />}
-                  loading={testingType === route.type}
-                  onClick={() => void handleTest(route.type)}
-                >
-                  Тест печати
-                </Button>
-              </Group>
-            );
-          })}
-        </Stack>
-      </Paper>
+              </Stack>
+
+              <Button
+                variant="light"
+                color="blue"
+                size="sm"
+                fullWidth
+                className="crm-touch-btn"
+                leftSection={<Printer size={15} />}
+                loading={testingType === route.type}
+                onClick={() => void handleTest(route.type)}
+              >
+                Тест печати
+              </Button>
+            </Paper>
+          );
+        })}
+      </SimpleGrid>
     </Stack>
   );
 }

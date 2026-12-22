@@ -4,7 +4,6 @@ import {
   Badge,
   Box,
   Button,
-  Divider,
   Group,
   Modal,
   NumberInput,
@@ -21,6 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
+import { useResponsive } from '../../hooks/useResponsive';
 import type { StockRow, WarehouseRecord } from '../../api/types';
 import { generateUuid } from '../../utils/format';
 import { TransferStockSchema, type TransferFormValues } from '../../validators/transfer.schema';
@@ -44,6 +44,7 @@ export function TransferStockModal({
   defaultFromWarehouseId,
   onTransferred,
 }: TransferStockModalProps) {
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const [scanInput, setScanInput] = useState('');
 
@@ -201,10 +202,11 @@ export function TransferStockModal({
         </Group>
       }
       size="lg"
+      fullScreen={isMobile}
       centered
     >
-      <form onSubmit={handleSubmit(onSubmitValid)}>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onSubmitValid)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
             <Controller
               control={control}
@@ -331,27 +333,29 @@ export function TransferStockModal({
             </Text>
           )}
 
-          <Divider color="#E2E8F0" />
+        </Stack>
 
-          <Group justify="space-between">
+        <Box className="crm-sticky-modal-footer">
+          <Stack gap="xs">
             <Text size="sm" className="tabular-nums">
               К перемещению: <b>{watchedItems.reduce((a, b) => a + (Number(b.qty) || 0), 0)} шт.</b>
             </Text>
-            <Group gap="xs">
-              <Button variant="default" onClick={onClose}>
+            <Group justify="flex-end" grow={isMobile} gap="xs">
+              <Button variant="default" className="crm-touch-btn" onClick={onClose}>
                 Отмена
               </Button>
               <Button
                 type="submit"
                 color="blue"
+                className="crm-touch-btn"
                 loading={transferMutation.isPending}
                 disabled={fields.length === 0 || fromWarehouseId === watch('toWarehouseId')}
               >
                 Переместить
               </Button>
             </Group>
-          </Group>
-        </Stack>
+          </Stack>
+        </Box>
       </form>
     </Modal>
   );

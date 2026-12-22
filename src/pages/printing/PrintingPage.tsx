@@ -26,11 +26,11 @@ export function PrintingPage() {
   };
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" className="crm-page-shell">
       <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Box>
-            <Group gap="xs" align="center">
+          <Box style={{ minWidth: 0 }}>
+            <Group gap="xs" align="center" wrap="wrap">
               <Printer size={22} color="#2563EB" />
               <Title order={3}>Печать, ценники и шаблоны документов</Title>
               <Badge variant="light" color="blue" className="tabular-nums">
@@ -52,17 +52,19 @@ export function PrintingPage() {
         radius="md"
         keepMounted={false}
       >
-        <Tabs.List mb="md">
-          <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
-            Библиотека шаблонов
-          </Tabs.Tab>
-          <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
-            Визуальный конструктор
-          </Tabs.Tab>
-          <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
-            Настройки принтеров (QZ Tray)
-          </Tabs.Tab>
-        </Tabs.List>
+        <Box className="crm-scroll-strip" mb="md">
+          <Tabs.List style={{ flexWrap: 'nowrap' }}>
+            <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
+              Библиотека шаблонов
+            </Tabs.Tab>
+            <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
+              Визуальный конструктор
+            </Tabs.Tab>
+            <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
+              Настройки принтеров (QZ Tray)
+            </Tabs.Tab>
+          </Tabs.List>
+        </Box>
 
         <Tabs.Panel value="library">
           <TemplateLibraryTab templates={templates} onEditTemplate={handleOpenEditor} />

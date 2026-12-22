@@ -5,7 +5,6 @@ import {
   Badge,
   Box,
   Button,
-  Divider,
   Group,
   Image,
   Modal,
@@ -37,6 +36,7 @@ import {
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
+import { useResponsive } from '../../hooks/useResponsive';
 import {
   canViewCost,
   type CategoryRecord,
@@ -114,6 +114,7 @@ export function BulkReceivingModal({
   existingProducts,
   activeImeis,
 }: BulkReceivingModalProps) {
+  const { isMobile } = useResponsive();
   const scannerInputRef = useRef<HTMLInputElement | null>(null);
   const requestIdRef = useRef<string>(generateUuid());
 
@@ -524,6 +525,7 @@ export function BulkReceivingModal({
             </Text>
           </Group>
         }
+        fullScreen={isMobile}
         size="94%"
         centered
       >
@@ -595,8 +597,8 @@ export function BulkReceivingModal({
             </Group>
           </Stack>
         ) : (
-          <form onSubmit={handleSubmit(onSubmitValid)}>
-            <Stack gap="md">
+          <form onSubmit={handleSubmit(onSubmitValid)} className="crm-modal-form">
+            <Stack gap="md" className="crm-modal-body">
               {/* Шапка приходной накладной */}
               <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
                 <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
@@ -764,8 +766,8 @@ export function BulkReceivingModal({
                 </Stack>
               </Paper>
 
-              {/* Таблица строк приёмки */}
-              <ScrollArea.Autosize mah={340} offsetScrollbars>
+              {/* Список строк приёмки: на мобильном — карточки Paper withBorder p="sm", на десктопе — компактные строки */}
+              <ScrollArea.Autosize mah={isMobile ? undefined : 340} offsetScrollbars={!isMobile}>
                 {fields.length === 0 ? (
                   <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
                     <Text size="sm" c="dimmed" ta="center">
@@ -779,6 +781,263 @@ export function BulkReceivingModal({
                       const trackingType: ReceivingTrackingType = rowValues?.trackingType ?? 'imei';
                       const isUsedRow = rowValues?.condition === 'used';
                       const rowErr = errors.lines?.[index];
+
+                      if (isMobile) {
+                        return (
+                          <Paper
+                            key={field.id}
+                            withBorder
+                            p="sm"
+                            radius="md"
+                            style={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0' }}
+                          >
+                            <Stack gap="xs">
+                              <Group justify="space-between" align="center">
+                                <Badge variant="light" color="blue" className="tabular-nums">
+                                  Позиция #{index + 1}
+                                </Badge>
+                                <ActionIcon
+                                  color="red"
+                                  variant="light"
+                                  size="lg"
+                                  className="crm-touch-icon"
+                                  onClick={() => remove(index)}
+                                  aria-label="Удалить строку"
+                                >
+                                  <Trash2 size={16} />
+                                </ActionIcon>
+                              </Group>
+
+                              <Controller
+                                control={control}
+                                name={`lines.${index}.modelName`}
+                                render={({ field: modelField }) => (
+                                  <ModelCombobox
+                                    style={{ width: '100%' }}
+                                    products={allProducts}
+                                    value={modelField.value ?? ''}
+                                    error={rowErr?.modelName?.message}
+                                    onChange={(val) => {
+                                      modelField.onChange(val);
+                                      const found = productByName.get(val.trim().toLowerCase());
+                                      if (found) {
+                                        applyProductToRow(index, found);
+                                      } else {
+                                        setValue(`lines.${index}.modelId`, null);
+                                      }
+                                    }}
+                                    onSelectProduct={(prod) => applyProductToRow(index, prod)}
+                                    onCreateNew={(query) => {
+                                      setCreateModalState({
+                                        opened: true,
+                                        rowIndex: index,
+                                        initialName: query,
+                                        initialTrackingType: trackingType,
+                                      });
+                                    }}
+                                  />
+                                )}
+                              />
+
+                              <Box>
+                                <Text size="xs" fw={500} mb={3}>
+                                  Тип учёта
+                                </Text>
+                                <Controller
+                                  control={control}
+                                  name={`lines.${index}.trackingType`}
+                                  render={({ field: typeField }) => (
+                                    <SegmentedControl
+                                      fullWidth
+                                      size="xs"
+                                      value={typeField.value}
+                                      onChange={(val) => {
+                                        const next = val as ReceivingTrackingType;
+                                        typeField.onChange(next);
+                                        if (next !== 'quantity') {
+                                          setValue(`lines.${index}.quantity`, 1, {
+                                            shouldValidate: true,
+                                          });
+                                        }
+                                        if (next === 'imei') {
+                                          const cur = getValues(`lines.${index}.serialOrImei`);
+                                          setValue(
+                                            `lines.${index}.serialOrImei`,
+                                            cleanImeiDigits(cur),
+                                            { shouldValidate: true },
+                                          );
+                                        }
+                                      }}
+                                      data={[
+                                        { label: 'IMEI', value: 'imei' },
+                                        { label: 'S/N', value: 'serial' },
+                                        { label: 'Кол-во', value: 'quantity' },
+                                      ]}
+                                    />
+                                  )}
+                                />
+                              </Box>
+
+                              <SimpleGrid cols={trackingType !== 'quantity' ? 2 : 1} spacing="xs">
+                                {trackingType === 'imei' && (
+                                  <Controller
+                                    control={control}
+                                    name={`lines.${index}.serialOrImei`}
+                                    render={({ field: codeField }) => (
+                                      <MaskedTextInput
+                                        size="sm"
+                                        label="IMEI (15 цифр)"
+                                        placeholder="000000000000000"
+                                        maskPattern="000000000000000"
+                                        className="mono-imei"
+                                        value={codeField.value ?? ''}
+                                        onChange={(masked) => codeField.onChange(masked)}
+                                        error={rowErr?.serialOrImei?.message}
+                                      />
+                                    )}
+                                  />
+                                )}
+
+                                {trackingType === 'serial' && (
+                                  <Controller
+                                    control={control}
+                                    name={`lines.${index}.serialOrImei`}
+                                    render={({ field: codeField }) => (
+                                      <TextInput
+                                        size="sm"
+                                        label="Серийный номер (S/N)"
+                                        placeholder="C02Z1234ABCD"
+                                        className="mono-imei"
+                                        value={codeField.value ?? ''}
+                                        onChange={(e) =>
+                                          codeField.onChange(e.currentTarget.value.toUpperCase())
+                                        }
+                                        error={rowErr?.serialOrImei?.message}
+                                      />
+                                    )}
+                                  />
+                                )}
+
+                                {trackingType === 'quantity' && (
+                                  <Controller
+                                    control={control}
+                                    name={`lines.${index}.quantity`}
+                                    render={({ field: qtyField }) => (
+                                      <NumberInput
+                                        size="sm"
+                                        label="Количество (шт.)"
+                                        min={1}
+                                        allowNegative={false}
+                                        allowDecimal={false}
+                                        value={qtyField.value}
+                                        onChange={(v) => qtyField.onChange(v === '' ? 1 : Number(v))}
+                                        error={rowErr?.quantity?.message}
+                                      />
+                                    )}
+                                  />
+                                )}
+
+                                {trackingType !== 'quantity' && (
+                                  <Box>
+                                    <Text size="xs" fw={500} mb={5}>
+                                      Состояние
+                                    </Text>
+                                    <Controller
+                                      control={control}
+                                      name={`lines.${index}.condition`}
+                                      render={({ field: condField }) => (
+                                        <SegmentedControl
+                                          fullWidth
+                                          size="sm"
+                                          value={condField.value}
+                                          onChange={(val) => condField.onChange(val)}
+                                          data={[
+                                            { label: 'Новый', value: 'new' },
+                                            { label: 'Б/У', value: 'used' },
+                                          ]}
+                                        />
+                                      )}
+                                    />
+                                  </Box>
+                                )}
+                              </SimpleGrid>
+
+                              {trackingType !== 'quantity' && isUsedRow && (
+                                <SimpleGrid cols={2} spacing="xs">
+                                  <Controller
+                                    control={control}
+                                    name={`lines.${index}.battery`}
+                                    render={({ field: battField }) => (
+                                      <NumberInput
+                                        size="sm"
+                                        label="АКБ %"
+                                        placeholder="92"
+                                        min={0}
+                                        max={100}
+                                        allowNegative={false}
+                                        hideControls
+                                        value={battField.value ?? ''}
+                                        onChange={(v) =>
+                                          battField.onChange(v === '' ? null : Number(v))
+                                        }
+                                        error={rowErr?.battery?.message}
+                                      />
+                                    )}
+                                  />
+                                  <TextInput
+                                    size="sm"
+                                    label="Заметка / Комплект"
+                                    placeholder="Коробка, без царапин"
+                                    {...register(`lines.${index}.notes`)}
+                                  />
+                                </SimpleGrid>
+                              )}
+
+                              <SimpleGrid cols={showCost ? 2 : 1} spacing="xs">
+                                {showCost && (
+                                  <Controller
+                                    control={control}
+                                    name={`lines.${index}.purchasePrice`}
+                                    render={({ field: costField }) => (
+                                      <NumberInput
+                                        size="sm"
+                                        label="Закупка (₽)"
+                                        thousandSeparator=" "
+                                        allowNegative={false}
+                                        min={0}
+                                        decimalScale={2}
+                                        hideControls
+                                        value={costField.value}
+                                        onChange={(v) => costField.onChange(Number(v) || 0)}
+                                        error={rowErr?.purchasePrice?.message}
+                                      />
+                                    )}
+                                  />
+                                )}
+
+                                <Controller
+                                  control={control}
+                                  name={`lines.${index}.retailPrice`}
+                                  render={({ field: priceField }) => (
+                                    <NumberInput
+                                      size="sm"
+                                      label="Розница (₽)"
+                                      thousandSeparator=" "
+                                      allowNegative={false}
+                                      min={0}
+                                      decimalScale={2}
+                                      hideControls
+                                      value={priceField.value}
+                                      onChange={(v) => priceField.onChange(Number(v) || 0)}
+                                      error={rowErr?.retailPrice?.message}
+                                    />
+                                  )}
+                                />
+                              </SimpleGrid>
+                            </Stack>
+                          </Paper>
+                        );
+                      }
 
                       return (
                         <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
@@ -1117,38 +1376,44 @@ export function BulkReceivingModal({
                 </Paper>
               )}
 
-              <Divider color="#E2E8F0" />
+            </Stack>
 
-              <Group justify="space-between" align="center" wrap="wrap">
-                <Group gap="lg">
+            <Box className="crm-sticky-modal-footer">
+              <Stack gap="xs">
+                <Group gap="md" wrap="wrap">
                   <Text size="sm" className="tabular-nums">
                     Позиций: <b>{fields.length}</b> · Единиц: <b>{totalUnits} шт.</b>
                   </Text>
                   {showCost && (
                     <Text size="sm" c="dimmed" className="tabular-nums">
-                      Сумма закупки: <b>{formatMoney(totalPurchase)}</b>
+                      Закупка: <b>{formatMoney(totalPurchase)}</b>
                     </Text>
                   )}
                   <Text size="sm" className="tabular-nums">
-                    Сумма в рознице: <b style={{ color: '#2563EB' }}>{formatMoney(totalRetail)}</b>
+                    Розница: <b style={{ color: '#2563EB' }}>{formatMoney(totalRetail)}</b>
                   </Text>
                 </Group>
 
-                <Group gap="xs">
-                  <Button variant="default" onClick={handleResetAndClose}>
+                <Group justify="flex-end" grow={isMobile} gap="xs">
+                  <Button
+                    variant="default"
+                    className="crm-touch-btn"
+                    onClick={handleResetAndClose}
+                  >
                     Отмена
                   </Button>
                   <Button
                     type="submit"
                     color="teal"
+                    className="crm-touch-btn"
                     loading={receiveMutation.isPending}
                     disabled={fields.length === 0}
                   >
                     Провести приход
                   </Button>
                 </Group>
-              </Group>
-            </Stack>
+              </Stack>
+            </Box>
           </form>
         )}
       </Modal>

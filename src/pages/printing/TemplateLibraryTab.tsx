@@ -45,6 +45,7 @@ import {
   type PrintTemplateRecord,
   type PrintTemplateType,
 } from '../../features/printing/types';
+import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, generateUuid } from '../../utils/format';
 
 interface TemplateLibraryTabProps {
@@ -55,6 +56,7 @@ interface TemplateLibraryTabProps {
 const PRESET_OPTIONS = getPresetSizeOptions();
 
 export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibraryTabProps) {
+  const { isMobile } = useResponsive();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [createOpened, setCreateOpened] = useState(false);
   const [newName, setNewName] = useState('');
@@ -348,10 +350,12 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
         opened={createOpened}
         onClose={() => setCreateOpened(false)}
         title="Создание нового шаблона печати"
+        fullScreen={isMobile}
         centered
         size="md"
       >
-        <Stack gap="sm">
+        <Box className="crm-modal-form">
+          <Stack gap="sm" className="crm-modal-body">
           <TextInput
             label="Название шаблона"
             placeholder="Например: Термоэтикетка акция 58×40"
@@ -395,19 +399,27 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
             />
           </Group>
 
-          <Group justify="flex-end" mt="xs">
-            <Button variant="default" onClick={() => setCreateOpened(false)}>
-              Отмена
-            </Button>
-            <Button
-              color="blue"
-              loading={saveMutation.isPending}
-              onClick={() => void handleCreate()}
-            >
-              Создать и открыть
-            </Button>
-          </Group>
-        </Stack>
+          </Stack>
+          <Box className="crm-sticky-modal-footer">
+            <Group justify="flex-end" grow={isMobile} gap="xs">
+              <Button
+                variant="default"
+                className="crm-touch-btn"
+                onClick={() => setCreateOpened(false)}
+              >
+                Отмена
+              </Button>
+              <Button
+                color="blue"
+                className="crm-touch-btn"
+                loading={saveMutation.isPending}
+                onClick={() => void handleCreate()}
+              >
+                Создать и открыть
+              </Button>
+            </Group>
+          </Box>
+        </Box>
       </Modal>
     </Stack>
   );

@@ -36,6 +36,7 @@ import {
 import { stockRowToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useImeiHistory } from '../../api/stock';
+import { useResponsive } from '../../hooks/useResponsive';
 import {
   canTransferStock,
   canViewCost,
@@ -75,6 +76,7 @@ export function ImeiHistoryDrawer({
   onSendToPos,
   onOpenTransfer,
 }: ImeiHistoryDrawerProps) {
+  const { isMobile } = useResponsive();
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
   const [printingKind, setPrintingKind] = useState<'label' | 'price_tag' | null>(null);
 
@@ -102,7 +104,7 @@ export function ImeiHistoryDrawer({
         opened={Boolean(row)}
         onClose={onClose}
         position="right"
-        size="lg"
+        size={isMobile ? '100%' : 'lg'}
         title={
           <Text fw={700} size="lg">
             Карточка и история устройства
@@ -326,11 +328,14 @@ export function ImeiHistoryDrawer({
 
             <Divider color="#E2E8F0" mt="sm" />
 
-            <Group grow>
-              <Button
-                variant="light"
-                color="blue"
-                size="xs"
+            <Box className="crm-sticky-modal-footer">
+              <Stack gap="xs">
+                <Group grow>
+                  <Button
+                    variant="light"
+                    color="blue"
+                    className="crm-touch-btn"
+                    size="xs"
                 leftSection={<Printer size={15} />}
                 loading={printingKind === 'label'}
                 onClick={() => void handlePrint('label')}
@@ -340,6 +345,7 @@ export function ImeiHistoryDrawer({
               <Button
                 variant="light"
                 color="teal"
+                className="crm-touch-btn"
                 size="xs"
                 leftSection={<Tag size={15} />}
                 loading={printingKind === 'price_tag'}
@@ -353,6 +359,7 @@ export function ImeiHistoryDrawer({
               {allowTransfer && (
                 <Button
                   variant="default"
+                  className="crm-touch-btn"
                   leftSection={<ArrowLeftRight size={16} />}
                   disabled={!isAvailableForAction}
                   onClick={() => {
@@ -365,6 +372,7 @@ export function ImeiHistoryDrawer({
               )}
               <Button
                 color="blue"
+                className="crm-touch-btn"
                 leftSection={<ShoppingCart size={16} />}
                 disabled={!isAvailableForAction}
                 onClick={() => {
@@ -375,6 +383,8 @@ export function ImeiHistoryDrawer({
                 В кассу
               </Button>
             </Group>
+              </Stack>
+            </Box>
           </Stack>
         )}
       </Drawer>
@@ -383,6 +393,7 @@ export function ImeiHistoryDrawer({
         opened={Boolean(zoomedPhotoUrl)}
         onClose={() => setZoomedPhotoUrl(null)}
         title="Фотография устройства"
+        fullScreen={isMobile}
         size="xl"
         centered
       >

@@ -8,7 +8,6 @@ import {
   Box,
   Button,
   CopyButton,
-  Divider,
   Drawer,
   Group,
   Image,
@@ -25,7 +24,7 @@ import {
   Textarea,
   Tooltip,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
@@ -109,7 +108,7 @@ export function RepairDetailsDrawer({
   currentShift,
   onRequestOpenShift,
 }: RepairDetailsDrawerProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
 
   const detailsQuery = useRepairDetails(repairId, points);
   const repair = detailsQuery.data ?? fallbackRepair;
@@ -322,7 +321,7 @@ export function RepairDetailsDrawer({
         opened={Boolean(repairId)}
         onClose={onClose}
         position="right"
-        size={isMobile ? '100%' : 560}
+        size={isMobile ? '100%' : 'lg'}
         title={
           repair ? (
             <Group gap="xs" wrap="nowrap">
@@ -790,13 +789,14 @@ export function RepairDetailsDrawer({
                   </Text>
                 </Group>
 
-                <Group gap="xs" wrap="nowrap">
+                <Group gap="xs" wrap={isMobile ? 'wrap' : 'nowrap'}>
                   <Button
                     variant="default"
+                    className="crm-touch-btn"
                     leftSection={<FileText size={15} />}
                     loading={printingAct}
                     onClick={() => void handlePrintIntakeAct()}
-                    style={{ flex: isClosed ? 1 : undefined }}
+                    style={{ flex: isClosed || isMobile ? '1 1 auto' : undefined }}
                   >
                     Акт приёма (А4)
                   </Button>
@@ -817,9 +817,9 @@ export function RepairDetailsDrawer({
                   {!isClosed && (
                     <Button
                       color="teal"
-                      style={{ flex: 1 }}
+                      className="crm-touch-btn tabular-nums"
+                      style={{ flex: '1 1 200px' }}
                       leftSection={<CheckCircle2 size={16} />}
-                      className="tabular-nums"
                       onClick={() => setCheckoutOpen(true)}
                     >
                       Выдать и оплатить • {formatMoney(dueAmountRub)}
@@ -836,7 +836,7 @@ export function RepairDetailsDrawer({
       <Modal
         opened={Boolean(previewPhotoUrl)}
         onClose={() => setPreviewPhotoUrl(null)}
-        fullScreen={Boolean(isMobile)}
+        fullScreen={isMobile}
         centered
         size="xl"
         zIndex={340}
@@ -886,7 +886,7 @@ function CompleteRepairModal({
   currentShift,
   onRequestOpenShift,
 }: CompleteRepairModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const settingsQuery = useShopSettings();
   const requireShift = settingsQuery.data?.requireShift ?? true;
   const completeMutation = useCompleteRepair();
@@ -1034,7 +1034,7 @@ function CompleteRepairModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="md"
       zIndex={340}
@@ -1078,8 +1078,8 @@ function CompleteRepairModal({
           </Stack>
         </Stack>
       ) : (
-        <form onSubmit={handleSubmit(onValid)}>
-          <Stack gap="md">
+        <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+          <Stack gap="md" className="crm-modal-body">
             {shiftMissing && (
               <Alert color="red" variant="light" py="xs" icon={<AlertCircle size={16} />}>
                 <Group justify="space-between" align="center" wrap="wrap" gap="xs">
@@ -1211,7 +1211,7 @@ function CompleteRepairModal({
             {watchedMode === 'split' && (
               <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                 <Stack gap={6}>
-                  <SimpleGrid cols={3} spacing={6}>
+                  <SimpleGrid cols={{ base: 1, xs: 3 }} spacing={6}>
                     <Controller
                       control={control}
                       name="splitCash"
@@ -1282,31 +1282,35 @@ function CompleteRepairModal({
               </Paper>
             )}
 
-            <Divider color="#E2E8F0" />
-
-            <Group justify="space-between" align="baseline">
-              <Text size="sm" fw={700}>
-                К оплате при выдаче
-              </Text>
-              <Text size="xl" fw={800} c="teal.7" className="tabular-nums">
-                {formatMoney(dueRub)}
-              </Text>
-            </Group>
-
-            <Group justify="flex-end" grow={Boolean(isMobile)}>
-              <Button variant="default" onClick={onClose}>
-                Отмена
-              </Button>
-              <Button
-                type="submit"
-                color="teal"
-                loading={completeMutation.isPending}
-                disabled={watchedMode === 'split' && splitDiffKopeks !== 0}
-              >
-                Подтвердить выдачу
-              </Button>
-            </Group>
           </Stack>
+
+          <Box className="crm-sticky-modal-footer">
+            <Stack gap="xs">
+              <Group justify="space-between" align="baseline">
+                <Text size="sm" fw={700}>
+                  К оплате при выдаче
+                </Text>
+                <Text size="xl" fw={800} c="teal.7" className="tabular-nums">
+                  {formatMoney(dueRub)}
+                </Text>
+              </Group>
+
+              <Group justify="flex-end" grow={isMobile} gap="xs">
+                <Button variant="default" className="crm-touch-btn" onClick={onClose}>
+                  Отмена
+                </Button>
+                <Button
+                  type="submit"
+                  color="teal"
+                  className="crm-touch-btn"
+                  loading={completeMutation.isPending}
+                  disabled={watchedMode === 'split' && splitDiffKopeks !== 0}
+                >
+                  Подтвердить выдачу
+                </Button>
+              </Group>
+            </Stack>
+          </Box>
         </form>
       )}
     </Modal>

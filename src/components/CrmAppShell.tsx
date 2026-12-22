@@ -172,7 +172,12 @@ export function CrmAppShell({
         }}
         padding={activeSection === 'pos' ? 0 : { base: 'xs', sm: 'md' }}
         styles={{
-          main: { backgroundColor: '#F8FAFC', overflowX: 'hidden' },
+          main: {
+            backgroundColor: '#F8FAFC',
+            overflowX: 'hidden',
+            maxWidth: '100vw',
+            minWidth: 0,
+          },
           header: { backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' },
           navbar: { backgroundColor: '#FFFFFF', borderRight: '1px solid #E2E8F0' },
         }}
@@ -352,7 +357,7 @@ export function CrmAppShell({
                   leftSection={sec.icon}
                   color="blue"
                   variant="light"
-                  style={{ borderRadius: 8, fontWeight: 500 }}
+                  style={{ borderRadius: 8, fontWeight: 500, minHeight: 44 }}
                   onClick={() => {
                     onSelectSection(sec.key);
                     closeMobileNav();

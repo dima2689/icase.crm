@@ -20,7 +20,7 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
+import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
@@ -129,7 +129,7 @@ export function ReceiptDrawer({
   staff,
   currentShift,
 }: ReceiptDrawerProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const [printingDoc, setPrintingDoc] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
 
@@ -161,7 +161,7 @@ export function ReceiptDrawer({
         opened={Boolean(receipt)}
         onClose={onClose}
         position="right"
-        size={isMobile ? '100%' : 520}
+        size={isMobile ? '100%' : 'lg'}
         title={
           receipt ? (
             <Group gap="xs" wrap="nowrap">
@@ -476,7 +476,7 @@ export function RefundReceiptModal({
   receipt,
   currentShift,
 }: RefundReceiptModalProps) {
-  const isMobile = useMediaQuery('(max-width: 48em)');
+  const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const refundMutation = useRefundReceipt();
 
@@ -603,7 +603,7 @@ export function RefundReceiptModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      fullScreen={Boolean(isMobile)}
+      fullScreen={isMobile}
       centered
       size="lg"
       zIndex={320}
@@ -616,8 +616,8 @@ export function RefundReceiptModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)}>
-        <Stack gap="md">
+      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
           <Stack gap={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
               Возвращаемые позиции
@@ -788,31 +788,37 @@ export function RefundReceiptModal({
             error={errors.note?.message}
           />
 
-          <Paper p="sm" style={{ backgroundColor: '#FEF2F2', borderColor: '#FECACA' }}>
-            <Group justify="space-between" align="baseline">
-              <Text size="sm" fw={700}>
-                Сумма к возврату клиенту
-              </Text>
-              <Text size="lg" fw={800} c="red.7" className="tabular-nums">
-                {formatMoney(computedAmount)}
-              </Text>
-            </Group>
-          </Paper>
-
-          <Group justify="flex-end" grow={Boolean(isMobile)}>
-            <Button variant="default" onClick={onClose}>
-              Отмена
-            </Button>
-            <Button
-              type="submit"
-              color="red"
-              loading={refundMutation.isPending}
-              disabled={computedAmount <= 0 && refundableItems.every((i) => i.price > 0)}
-            >
-              Подтвердить возврат
-            </Button>
-          </Group>
         </Stack>
+
+        <Box className="crm-sticky-modal-footer">
+          <Stack gap="xs">
+            <Paper p="sm" style={{ backgroundColor: '#FEF2F2', borderColor: '#FECACA' }}>
+              <Group justify="space-between" align="baseline">
+                <Text size="sm" fw={700}>
+                  Сумма к возврату клиенту
+                </Text>
+                <Text size="lg" fw={800} c="red.7" className="tabular-nums">
+                  {formatMoney(computedAmount)}
+                </Text>
+              </Group>
+            </Paper>
+
+            <Group justify="flex-end" grow={isMobile} gap="xs">
+              <Button variant="default" className="crm-touch-btn" onClick={onClose}>
+                Отмена
+              </Button>
+              <Button
+                type="submit"
+                color="red"
+                className="crm-touch-btn"
+                loading={refundMutation.isPending}
+                disabled={computedAmount <= 0 && refundableItems.every((i) => i.price > 0)}
+              >
+                Подтвердить возврат
+              </Button>
+            </Group>
+          </Stack>
+        </Box>
       </form>
     </Modal>
   );

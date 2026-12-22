@@ -39,6 +39,11 @@ import {
 } from 'lucide-react';
 import { matchClientQuery, useClientsList } from '../../api/clients';
 import {
+  RESPONSIVE_MRT_CONTAINER_PROPS,
+  useResponsive,
+  useResponsiveMrtState,
+} from '../../hooks/useResponsive';
+import {
   canManageClient,
   type ClientFilterSegment,
   type ClientRecord,
@@ -96,6 +101,7 @@ export function ClientsPage({
   onStartRepairForClient,
   onOpenRepairOrder,
 }: ClientsPageProps) {
+  const { isMobile } = useResponsive();
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch] = useDebouncedValue(searchInput, 200);
   const [segment, setSegment] = useState<ClientFilterSegment>('all');
@@ -383,20 +389,30 @@ export function ClientsPage({
     [searchedWithMatches.matchedCodeById],
   );
 
+  const mobileHiddenClientCols = useMemo(
+    () => ({ note: false, lastVisitAt: false }),
+    [],
+  );
+  const mrtState = useResponsiveMrtState(mobileHiddenClientCols, isMobile);
+
   const table = useMantineReactTable({
     columns,
     data: filteredClients,
     enableGlobalFilter: false,
     enableColumnFilters: false,
-    enableDensityToggle: false,
+    enableDensityToggle: true,
     enableFullScreenToggle: false,
-    enableHiding: false,
-    enableStickyHeader: true,
+    enableHiding: true,
+    enableStickyHeader: !isMobile,
+    onDensityChange: mrtState.onDensityChange,
+    onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     initialState: {
       pagination: { pageIndex: 0, pageSize: 25 },
-      density: 'xs',
+      density: isMobile ? 'xs' : 'md',
     },
     state: {
+      density: mrtState.density,
+      columnVisibility: mrtState.columnVisibility,
       isLoading: allClientsQuery.isLoading,
       showProgressBars: allClientsQuery.isFetching,
     },
@@ -407,12 +423,18 @@ export function ClientsPage({
       style: {
         border: '1px solid #E2E8F0',
         backgroundColor: '#FFFFFF',
+        maxWidth: '100%',
       },
     },
     mantineTableContainerProps: {
-      style: { maxHeight: 'calc(100dvh - 340px)', minHeight: 320 },
+      style: {
+        ...RESPONSIVE_MRT_CONTAINER_PROPS.style,
+        maxHeight: isMobile ? undefined : 'calc(100dvh - 340px)',
+        minHeight: isMobile ? undefined : 320,
+      },
     },
     mantineTableBodyRowProps: ({ row }) => ({
+      className: 'crm-mrt-row',
       onClick: () => setSelectedClientId(row.original.id),
       style: {
         cursor: 'pointer',
@@ -423,7 +445,7 @@ export function ClientsPage({
   });
 
   return (
-    <Box p={{ base: 'sm', md: 'lg' }} maw={1440} mx="auto">
+    <Box className="crm-page-shell" maw={1440} mx="auto">
       <Stack gap="md">
         {/* Заголовок и основная кнопка */}
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -436,11 +458,12 @@ export function ClientsPage({
             </Text>
           </Box>
 
-          <Group gap="xs">
+          <Group gap="xs" wrap="nowrap" style={{ width: isMobile ? '100%' : 'auto' }}>
             <Tooltip label="Обновить базу клиентов" withArrow>
               <ActionIcon
                 variant="default"
                 size="lg"
+                className="crm-touch-icon"
                 onClick={() => void allClientsQuery.refetch()}
                 loading={allClientsQuery.isFetching}
                 aria-label="Обновить список клиентов"
@@ -452,6 +475,8 @@ export function ClientsPage({
             {allowClientWrite && (
               <Button
                 color="blue"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? 1 : undefined }}
                 leftSection={<UserPlus size={16} />}
                 onClick={handleOpenCreate}
               >
@@ -552,7 +577,7 @@ export function ClientsPage({
         >
           <Group justify="space-between" align="center" gap="sm" wrap="wrap">
             <TextInput
-              style={{ flex: 1, minWidth: 260 }}
+              style={{ flex: '1 1 240px', minWidth: 0, width: isMobile ? '100%' : 'auto' }}
               placeholder="Поиск по имени, телефону (+7 / 8 / без маски) или IMEI / S/N устройства…"
               leftSection={<Search size={16} />}
               value={searchInput}
@@ -572,17 +597,19 @@ export function ClientsPage({
               }
             />
 
-            <SegmentedControl
-              size="xs"
-              value={segment}
-              onChange={(v) => setSegment(v as ClientFilterSegment)}
-              data={[
-                { label: `Все (${segmentCounts.all})`, value: 'all' },
-                { label: `С покупками (${segmentCounts.purchases})`, value: 'with_purchases' },
-                { label: `С ремонтами (${segmentCounts.repairs})`, value: 'with_repairs' },
-                { label: `Trade-In (${segmentCounts.tradein})`, value: 'with_tradein' },
-              ]}
-            />
+            <Box className="crm-scroll-strip" style={{ width: isMobile ? '100%' : 'auto' }}>
+              <SegmentedControl
+                size="xs"
+                value={segment}
+                onChange={(v) => setSegment(v as ClientFilterSegment)}
+                data={[
+                  { label: `Все (${segmentCounts.all})`, value: 'all' },
+                  { label: `С покупками (${segmentCounts.purchases})`, value: 'with_purchases' },
+                  { label: `С ремонтами (${segmentCounts.repairs})`, value: 'with_repairs' },
+                  { label: `Trade-In (${segmentCounts.tradein})`, value: 'with_tradein' },
+                ]}
+              />
+            </Box>
           </Group>
         </Paper>
 
