@@ -24,26 +24,110 @@ body,
   letter-spacing: 0.01em;
 }
 
-/* 2-колоночная сетка POS-кассы: 65% подбор / 35% закреплённый чек */
-.pos-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 65fr) minmax(350px, 35fr);
-  gap: 16px;
-  align-items: start;
+/* ── POS-терминал: фиксированный split-screen 100dvh без скролла страницы ── */
+.pos-app-main {
+  height: 100dvh;
+  max-height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
 }
 
-.pos-receipt-sticky {
-  position: sticky;
-  top: 76px;
-  max-height: calc(100vh - 92px);
+.pos-terminal-root {
+  height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
+  max-height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background-color: #F8FAFC;
+}
+
+/* Левая колонка: Каталог (~63–65% ширины) */
+.pos-catalog-col {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  background-color: #F8FAFC;
 }
 
+.pos-catalog-header {
+  flex-shrink: 0;
+  padding: 12px 16px 10px;
+  background-color: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.pos-catalog-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 16px 20px;
+}
+
+/* Правая колонка: Чек / Корзина (380px–440px / ~35%, только >= md) */
+.pos-receipt-col {
+  width: clamp(380px, 35%, 440px);
+  flex: 0 0 clamp(380px, 35%, 440px);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background-color: #FFFFFF;
+  border-left: 1px solid #E2E8F0;
+}
+
+.pos-receipt-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pos-receipt-header {
+  flex-shrink: 0;
+  padding: 12px 16px 10px;
+  background-color: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.pos-receipt-items {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 16px;
+}
+
+.pos-receipt-footer {
+  flex-shrink: 0;
+  background-color: #FFFFFF;
+  border-top: 1px solid #E2E8F0;
+  padding: 10px 16px 14px;
+}
+
+.pos-receipt-footer-options {
+  max-height: 42dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Карточки каталога */
 .pos-catalog-card {
   cursor: pointer;
   min-height: 44px;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease, background-color 140ms ease;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -55,6 +139,11 @@ body,
 
 .pos-catalog-card:active {
   transform: translateY(1px);
+}
+
+.pos-catalog-card[data-in-cart='true'] {
+  border-color: #60A5FA !important;
+  background-color: #F8FBFF !important;
 }
 
 .pos-catalog-card[data-disabled='true'] {
@@ -74,6 +163,7 @@ body,
   display: none;
 }
 
+/* Закреплённая нижняя плашка на мобильных и планшетах (< md / < 992px) */
 .pos-mobile-bar {
   position: fixed;
   bottom: 0;
@@ -83,18 +173,36 @@ body,
   background: #FFFFFF;
   border-top: 1px solid #E2E8F0;
   box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+
+@keyframes posCartBump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pos-cart-bump {
+  animation: posCartBump 220ms ease-out;
 }
 
 @media (max-width: 61.99em) {
-  .pos-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+  .pos-catalog-header {
+    padding: 10px 12px 8px;
   }
 
-  .pos-receipt-sticky {
-    position: static;
-    max-height: none;
+  .pos-catalog-scroll {
+    padding: 10px 12px 96px;
+  }
+
+  .pos-receipt-footer {
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   }
 }
 

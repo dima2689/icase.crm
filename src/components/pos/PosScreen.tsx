@@ -6,13 +6,11 @@ import {
   Box,
   Button,
   Collapse,
-  Divider,
   Drawer,
   Group,
   Kbd,
   NumberInput,
   Paper,
-  ScrollArea,
   SegmentedControl,
   SimpleGrid,
   Skeleton,
@@ -21,12 +19,13 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core';
-import { useHotkeys } from '@mantine/hooks';
+import { useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm, type FieldErrors } from 'react-hook-form';
 import {
   AlertCircle,
+  ArrowRight,
   ArrowRightLeft,
   BatteryCharging,
   ChevronDown,
@@ -40,6 +39,7 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  User,
   UserCheck,
   Wallet,
   X,
@@ -60,7 +60,7 @@ import type {
   StaffProfile,
   StorePoint,
 } from '../../api/types';
-import { formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { extractPhone10, formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { createCatalogFuse, searchCatalogEntries } from '../../utils/search';
 import {
   calculateReceiptTotals,
@@ -110,12 +110,16 @@ export function PosScreen({
   pendingPosItem,
   onConsumePendingPosItem,
 }: PosScreenProps) {
+  const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [clientOpen, setClientOpen] = useState(false);
+  const [tradeInOpen, setTradeInOpen] = useState(false);
+  const [isCartBumping, setIsCartBumping] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
   const requestIdRef = useRef<string>(generateUuid());
@@ -149,6 +153,7 @@ export function PosScreen({
 
   const watchedItems = watch('items');
   const watchedPhone = watch('customerPhone');
+  const watchedCustomerName = watch('customerName');
   const watchedTradeIn = watch('tradeIn');
   const watchedPaymentMode = watch('paymentMode');
   const watchedCashReceived = watch('cashReceived');
@@ -158,7 +163,16 @@ export function PosScreen({
 
   const draftSignature = JSON.stringify({
     storeId: currentStore?.id,
-    items: watchedItems.map((i) => [i.isCustom, i.customKind, i.productId, i.unitId, i.name, i.qty, i.price, i.discount]),
+    items: watchedItems.map((i) => [
+      i.isCustom,
+      i.customKind,
+      i.productId,
+      i.unitId,
+      i.name,
+      i.qty,
+      i.price,
+      i.discount,
+    ]),
     tradeIn: watchedTradeIn,
     paymentMode: watchedPaymentMode,
     split: [watchedSplitCash, watchedSplitCard, watchedSplitSbp],
@@ -180,10 +194,24 @@ export function PosScreen({
   useEffect(() => {
     if (prevStoreIdRef.current && currentStore?.id && prevStoreIdRef.current !== currentStore.id) {
       reset(INITIAL_FORM_VALUES);
+      setClientOpen(false);
+      setTradeInOpen(false);
       requestIdRef.current = generateUuid();
     }
     prevStoreIdRef.current = currentStore?.id ?? null;
   }, [currentStore?.id, reset]);
+
+  useEffect(() => {
+    if (errors.customerPhone) {
+      setClientOpen(true);
+    }
+  }, [errors.customerPhone]);
+
+  useEffect(() => {
+    if (errors.tradeIn?.device || errors.tradeIn?.imei || errors.tradeIn?.amount) {
+      setTradeInOpen(true);
+    }
+  }, [errors.tradeIn?.device, errors.tradeIn?.imei, errors.tradeIn?.amount]);
 
   // Приём позиции из экрана «Склад» (кнопка «В кассу»)
   useEffect(() => {
@@ -209,13 +237,15 @@ export function PosScreen({
       price: pendingPosItem.price,
       discount: 0,
     });
-    notifications.show({
-      color: 'blue',
-      title: 'Добавлено в чек',
-      message: `${pendingPosItem.name}${pendingPosItem.imei ? ` (IMEI: ${pendingPosItem.imei})` : ''}`,
-    });
+    if (!isBelowDesktop) {
+      notifications.show({
+        color: 'blue',
+        title: 'Добавлено в чек',
+        message: `${pendingPosItem.name}${pendingPosItem.imei ? ` (IMEI: ${pendingPosItem.imei})` : ''}`,
+      });
+    }
     onConsumePendingPosItem?.();
-  }, [pendingPosItem, append, getValues, onConsumePendingPosItem]);
+  }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop]);
 
   const customerLookupQuery = useCustomerLookup(watchedPhone);
   useEffect(() => {
@@ -247,12 +277,47 @@ export function PosScreen({
     ],
   );
 
+  const totalItemCount = fields.reduce(
+    (acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0),
+    0,
+  );
+
+  // Лёгкий визуальный отклик на нижней плашке при увеличении числа позиций в чеке
+  const prevItemCountRef = useRef(totalItemCount);
+  useEffect(() => {
+    if (totalItemCount > prevItemCountRef.current) {
+      setIsCartBumping(true);
+      const t = window.setTimeout(() => setIsCartBumping(false), 240);
+      prevItemCountRef.current = totalItemCount;
+      return () => window.clearTimeout(t);
+    }
+    prevItemCountRef.current = totalItemCount;
+    return undefined;
+  }, [totalItemCount]);
+
   const selectedUnitIds = useMemo(() => {
     const ids = new Set<string>();
     for (const item of watchedItems) {
       if (item.unitId) ids.add(item.unitId);
     }
     return ids;
+  }, [watchedItems]);
+
+  const cartQtyMaps = useMemo(() => {
+    const byProduct = new Map<string, number>();
+    const byService = new Map<string, number>();
+    for (const line of watchedItems) {
+      if (line.isCustom) continue;
+      const q = Number(line.qty) || 0;
+      if (q <= 0) continue;
+      if (line.kind === 'product' && line.productId) {
+        byProduct.set(line.productId, (byProduct.get(line.productId) ?? 0) + q);
+      } else if (line.kind === 'service') {
+        const key = line.name.trim().toLowerCase();
+        byService.set(key, (byService.get(key) ?? 0) + q);
+      }
+    }
+    return { byProduct, byService };
   }, [watchedItems]);
 
   const catalogItems = stockQuery.data ?? [];
@@ -393,11 +458,13 @@ export function PosScreen({
       price: values.price,
       discount: 0,
     });
-    notifications.show({
-      color: values.customKind === 'goods' ? 'indigo' : 'grape',
-      title: values.customKind === 'goods' ? 'Свой товар добавлен' : 'Услуга добавлена',
-      message: `${values.name.trim()} × ${values.qty} — ${formatMoney(values.price * values.qty)}`,
-    });
+    if (!isBelowDesktop) {
+      notifications.show({
+        color: values.customKind === 'goods' ? 'indigo' : 'grape',
+        title: values.customKind === 'goods' ? 'Свой товар добавлен' : 'Услуга добавлена',
+        message: `${values.name.trim()} × ${values.qty} — ${formatMoney(values.price * values.qty)}`,
+      });
+    }
   };
 
   const adjustItemQty = (index: number, delta: number) => {
@@ -549,10 +616,16 @@ export function PosScreen({
     });
   };
 
+  const handleClearReceipt = () => {
+    reset(INITIAL_FORM_VALUES);
+    setClientOpen(false);
+    setTradeInOpen(false);
+    requestIdRef.current = generateUuid();
+  };
+
   const handleStartNewReceipt = () => {
     setCompletedReceipt(null);
-    reset(INITIAL_FORM_VALUES);
-    requestIdRef.current = generateUuid();
+    handleClearReceipt();
     window.setTimeout(() => {
       searchInputRef.current?.focus();
     }, 30);
@@ -606,578 +679,625 @@ export function PosScreen({
     !currentStore.cashWh ||
     (requireShift && !currentShift);
 
-  const totalItemCount = fields.reduce(
-    (acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0),
-    0,
-  );
+  const hasCustomerFilled =
+    extractPhone10(watchedPhone).length > 0 || watchedCustomerName.trim().length > 0;
 
   const renderReceiptContent = (inDrawer: boolean) => (
     <form
       onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        flex: 1,
-        height: inDrawer ? '100%' : undefined,
-      }}
+      className="pos-receipt-form"
     >
-      <Group justify="space-between" align="center" mb="xs" wrap="nowrap" gap="xs">
-        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-          <ShoppingBag size={18} color="#2563EB" />
-          <Text fw={700} size="md" lineClamp={1}>
-            Текущий чек
-          </Text>
-          <Badge size="sm" variant="light" color="blue" className="tabular-nums">
-            {totalItemCount} поз.
-          </Badge>
+      {/* 1. Шапка чека (flex-shrink: 0) */}
+      <Box className="pos-receipt-header">
+        <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+            <ShoppingBag size={18} color="#2563EB" />
+            <Text fw={700} size="md" lineClamp={1}>
+              Чек
+            </Text>
+            <Badge size="sm" variant="light" color="blue" className="tabular-nums">
+              {totalItemCount} поз.
+            </Badge>
+          </Group>
+
+          <Group gap={4} wrap="nowrap">
+            <Tooltip label="Добавить услугу или товар без склада">
+              <ActionIcon
+                variant="light"
+                color="grape"
+                size="sm"
+                aria-label="Добавить произвольную позицию"
+                onClick={() => setCustomItemModalOpen(true)}
+              >
+                <Plus size={14} />
+              </ActionIcon>
+            </Tooltip>
+            {fields.length > 0 && (
+              <Button
+                variant="subtle"
+                color="red"
+                size="compact-xs"
+                disabled={createSaleMutation.isPending}
+                onClick={handleClearReceipt}
+              >
+                Очистить
+              </Button>
+            )}
+            {inDrawer && (
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="md"
+                aria-label="Закрыть шторку чека"
+                onClick={() => setMobileCartOpen(false)}
+              >
+                <X size={18} />
+              </ActionIcon>
+            )}
+          </Group>
         </Group>
+      </Box>
 
-        <Group gap={4} wrap="nowrap">
-          <Tooltip label="Добавить услугу или товар без склада">
-            <ActionIcon
-              variant="light"
-              color="grape"
-              size="sm"
-              aria-label="Добавить произвольную позицию"
-              onClick={() => setCustomItemModalOpen(true)}
-            >
-              <Plus size={14} />
-            </ActionIcon>
-          </Tooltip>
-          {fields.length > 0 && (
-            <Button
-              variant="subtle"
-              color="red"
-              size="compact-xs"
-              disabled={createSaleMutation.isPending}
-              onClick={() => {
-                reset(INITIAL_FORM_VALUES);
-                requestIdRef.current = generateUuid();
-              }}
-            >
-              Очистить
-            </Button>
-          )}
-        </Group>
-      </Group>
+      {/* 2. Независимо прокручиваемый список позиций чека (flex: 1, minHeight: 0, overflowY: auto) */}
+      <div className="pos-receipt-items">
+        {fields.length === 0 ? (
+          <Stack align="center" justify="center" gap={6} py="xl" mih={140}>
+            <ShoppingBag size={28} color="#94A3B8" />
+            <Text size="sm" c="dimmed" ta="center">
+              Чек пуст — выберите товар или услугу
+            </Text>
+            <Text size="xs" c="dimmed" visibleFrom="md">
+              Быстрый фокус в поиск: <Kbd size="xs">F2</Kbd>
+            </Text>
+          </Stack>
+        ) : (
+          <Stack gap={8}>
+            {fields.map((field, index) => {
+              const liveItem = watchedItems[index] ?? field;
+              const lineGross = toKopeks(liveItem.price) * (Number(liveItem.qty) || 1);
+              const lineNet = Math.max(0, lineGross - toKopeks(liveItem.discount));
+              const itemErrors = errors.items?.[index];
 
-      <Divider color="#E2E8F0" mb="xs" />
-
-      <ScrollArea.Autosize
-        mah={inDrawer ? undefined : 'calc(100vh - 300px)'}
-        style={inDrawer ? { flex: 1, minHeight: 0 } : undefined}
-        offsetScrollbars
-        pr={2}
-      >
-        <Stack gap="sm" pb={inDrawer ? 'xs' : 0}>
-          {fields.length === 0 ? (
-            <Box py="lg" ta="center">
-              <Text size="sm" c="dimmed">
-                Чек пуст — выберите товар или услугу
-              </Text>
-              <Text size="xs" c="dimmed" mt={4}>
-                Быстрый фокус в поиск: <Kbd size="xs">F2</Kbd>
-              </Text>
-            </Box>
-          ) : (
-            <Stack gap={8}>
-              {fields.map((field, index) => {
-                const liveItem = watchedItems[index] ?? field;
-                const lineGross = toKopeks(liveItem.price) * (Number(liveItem.qty) || 1);
-                const lineNet = Math.max(0, lineGross - toKopeks(liveItem.discount));
-                const itemErrors = errors.items?.[index];
-
-                return (
-                  <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                    <Stack gap={6}>
-                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
-                        <Box style={{ minWidth: 0, flex: 1 }}>
-                          <Group gap={6} wrap="wrap" align="center">
-                            <Text size="xs" fw={600} lineClamp={2} lh={1.25}>
-                              {liveItem.name}
-                            </Text>
-                            {liveItem.isCustom && (
-                              <Badge
-                                size="xs"
-                                radius="sm"
-                                variant="light"
-                                color={liveItem.customKind === 'goods' ? 'indigo' : 'grape'}
-                              >
-                                {liveItem.customKind === 'goods' ? 'Свой товар' : 'Услуга'}
-                              </Badge>
-                            )}
-                          </Group>
-                          {(liveItem.imei || liveItem.serialNo) && (
-                            <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
-                              {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
-                            </Text>
+              return (
+                <Paper key={field.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                  <Stack gap={6}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+                      <Box style={{ minWidth: 0, flex: 1 }}>
+                        <Group gap={6} wrap="wrap" align="center">
+                          <Text size="xs" fw={600} lineClamp={2} lh={1.25}>
+                            {liveItem.name}
+                          </Text>
+                          {liveItem.isCustom && (
+                            <Badge
+                              size="xs"
+                              radius="sm"
+                              variant="light"
+                              color={liveItem.customKind === 'goods' ? 'indigo' : 'grape'}
+                            >
+                              {liveItem.customKind === 'goods' ? 'Свой товар' : 'Услуга'}
+                            </Badge>
                           )}
-                        </Box>
+                        </Group>
+                        {(liveItem.imei || liveItem.serialNo) && (
+                          <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
+                            {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
+                          </Text>
+                        )}
+                      </Box>
 
+                      <ActionIcon
+                        variant="subtle"
+                        color="red"
+                        size="sm"
+                        aria-label="Удалить позицию"
+                        onClick={() => remove(index)}
+                      >
+                        <Trash2 size={14} />
+                      </ActionIcon>
+                    </Group>
+
+                    <Group justify="space-between" align="flex-end" wrap="nowrap" gap="xs">
+                      <Group gap={4} wrap="nowrap">
                         <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          size="sm"
-                          aria-label="Удалить позицию"
-                          onClick={() => remove(index)}
+                          variant="default"
+                          size={inDrawer ? 34 : 28}
+                          radius="sm"
+                          disabled={liveItem.trackSerial}
+                          onClick={() => adjustItemQty(index, -1)}
+                          aria-label="Уменьшить количество"
                         >
-                          <Trash2 size={14} />
+                          <Minus size={13} />
+                        </ActionIcon>
+                        <Text size="xs" fw={700} w={26} ta="center" className="tabular-nums">
+                          {liveItem.qty}
+                        </Text>
+                        <ActionIcon
+                          variant="default"
+                          size={inDrawer ? 34 : 28}
+                          radius="sm"
+                          disabled={liveItem.trackSerial || liveItem.qty >= liveItem.maxQty}
+                          onClick={() => adjustItemQty(index, 1)}
+                          aria-label="Увеличить количество"
+                        >
+                          <Plus size={13} />
                         </ActionIcon>
                       </Group>
 
-                      <Group justify="space-between" align="flex-end" wrap="nowrap" gap="xs">
-                        <Group gap={4} wrap="nowrap">
-                          <ActionIcon
-                            variant="default"
-                            size={inDrawer ? 34 : 28}
-                            radius="sm"
-                            disabled={liveItem.trackSerial}
-                            onClick={() => adjustItemQty(index, -1)}
-                            aria-label="Уменьшить количество"
-                          >
-                            <Minus size={13} />
-                          </ActionIcon>
-                          <Text size="xs" fw={700} w={26} ta="center" className="tabular-nums">
-                            {liveItem.qty}
-                          </Text>
-                          <ActionIcon
-                            variant="default"
-                            size={inDrawer ? 34 : 28}
-                            radius="sm"
-                            disabled={liveItem.trackSerial || liveItem.qty >= liveItem.maxQty}
-                            onClick={() => adjustItemQty(index, 1)}
-                            aria-label="Увеличить количество"
-                          >
-                            <Plus size={13} />
-                          </ActionIcon>
-                        </Group>
+                      <Controller
+                        control={control}
+                        name={`items.${index}.discount`}
+                        render={({ field: discField }) => (
+                          <NumberInput
+                            size="xs"
+                            w={104}
+                            placeholder="Скидка ₽"
+                            aria-label="Скидка на позицию"
+                            thousandSeparator=" "
+                            allowNegative={false}
+                            min={0}
+                            max={fromKopeks(lineGross)}
+                            decimalScale={2}
+                            hideControls
+                            rightSection={
+                              <Text size="10px" c="dimmed">
+                                −₽
+                              </Text>
+                            }
+                            value={discField.value ?? 0}
+                            onChange={(val) => discField.onChange(Number(val) || 0)}
+                            error={Boolean(itemErrors?.discount)}
+                          />
+                        )}
+                      />
 
+                      <Box ta="right" miw={72}>
+                        <Text size="xs" fw={700} className="tabular-nums">
+                          {formatMoney(fromKopeks(lineNet))}
+                        </Text>
+                        {liveItem.qty > 1 && (
+                          <Text size="10px" c="dimmed" className="tabular-nums">
+                            по {formatMoney(liveItem.price)}
+                          </Text>
+                        )}
+                      </Box>
+                    </Group>
+
+                    {(itemErrors?.discount?.message ||
+                      itemErrors?.price?.message ||
+                      itemErrors?.imei?.message ||
+                      itemErrors?.qty?.message) && (
+                      <Text size="11px" c="red">
+                        {itemErrors?.discount?.message ||
+                          itemErrors?.price?.message ||
+                          itemErrors?.imei?.message ||
+                          itemErrors?.qty?.message}
+                      </Text>
+                    )}
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        )}
+      </div>
+
+      {/* 3. Намертво закреплённый подвал чека (flex-shrink: 0, border-top: 1px solid #E2E8F0) */}
+      <div className="pos-receipt-footer">
+        <Stack gap={8}>
+          <div className="pos-receipt-footer-options">
+            <Stack gap={8}>
+              {/* Компактные сворачиваемые кнопки: Клиент и Trade-In */}
+              <SimpleGrid cols={2} spacing={6}>
+                <Button
+                  type="button"
+                  size="compact-sm"
+                  variant={hasCustomerFilled || clientOpen ? 'light' : 'default'}
+                  color={customerLookupQuery.data ? 'teal' : 'blue'}
+                  justify="space-between"
+                  fullWidth
+                  leftSection={
+                    customerLookupQuery.data ? <UserCheck size={14} /> : <User size={14} />
+                  }
+                  rightSection={clientOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  onClick={() => setClientOpen((prev) => !prev)}
+                >
+                  <Text size="xs" fw={600} lineClamp={1}>
+                    {customerLookupQuery.data
+                      ? customerLookupQuery.data.name || 'Найден'
+                      : watchedCustomerName.trim() || 'Клиент'}
+                  </Text>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="compact-sm"
+                  variant={watchedTradeIn.enabled ? 'light' : 'default'}
+                  color={totals.tradeInKopeks > 0 ? 'teal' : 'blue'}
+                  justify="space-between"
+                  fullWidth
+                  leftSection={<ArrowRightLeft size={14} />}
+                  rightSection={
+                    watchedTradeIn.enabled && tradeInOpen ? (
+                      <ChevronUp size={13} />
+                    ) : (
+                      <ChevronDown size={13} />
+                    )
+                  }
+                  onClick={() => {
+                    if (!watchedTradeIn.enabled) {
+                      setValue('tradeIn.enabled', true, { shouldValidate: true });
+                      setTradeInOpen(true);
+                    } else {
+                      setTradeInOpen((prev) => !prev);
+                    }
+                  }}
+                >
+                  <Text size="xs" fw={600} lineClamp={1} className="tabular-nums">
+                    {totals.tradeInKopeks > 0
+                      ? `−${formatMoney(fromKopeks(totals.tradeInKopeks))}`
+                      : 'Trade-In'}
+                  </Text>
+                </Button>
+              </SimpleGrid>
+
+              {/* Сворачиваемый блок Клиента */}
+              <Collapse in={clientOpen}>
+                <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                  <Stack gap={6}>
+                    {customerLookupQuery.data && (
+                      <Group justify="space-between">
+                        <Badge
+                          size="xs"
+                          color="teal"
+                          variant="light"
+                          leftSection={<UserCheck size={11} />}
+                        >
+                          Клиент найден в базе
+                        </Badge>
+                      </Group>
+                    )}
+                    <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+                      <Controller
+                        control={control}
+                        name="customerPhone"
+                        render={({ field }) => (
+                          <MaskedTextInput
+                            size="xs"
+                            placeholder="+7 (000) 000-00-00"
+                            maskPattern="+{7} (000) 000-00-00"
+                            normalizeLeadingEight
+                            value={field.value}
+                            onChange={(masked) => field.onChange(masked)}
+                            error={errors.customerPhone?.message}
+                          />
+                        )}
+                      />
+                      <TextInput
+                        size="xs"
+                        placeholder="Имя покупателя"
+                        {...register('customerName')}
+                      />
+                    </SimpleGrid>
+                  </Stack>
+                </Paper>
+              </Collapse>
+
+              {/* Сворачиваемый блок Trade-In */}
+              <Collapse in={watchedTradeIn.enabled && tradeInOpen}>
+                <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center">
+                      <Text size="xs" fw={600}>
+                        Зачёт устройства по Trade-In
+                      </Text>
+                      <Button
+                        type="button"
+                        variant="subtle"
+                        color="red"
+                        size="compact-xs"
+                        onClick={() => {
+                          setValue('tradeIn.enabled', false, { shouldValidate: true });
+                          setValue('tradeIn.device', '');
+                          setValue('tradeIn.imei', '');
+                          setValue('tradeIn.amount', 0);
+                          setTradeInOpen(false);
+                        }}
+                      >
+                        Убрать зачёт
+                      </Button>
+                    </Group>
+
+                    <TextInput
+                      size="xs"
+                      label="Модель сдаваемого устройства"
+                      placeholder="Например: iPhone 13 128GB"
+                      {...register('tradeIn.device')}
+                      error={errors.tradeIn?.device?.message}
+                    />
+                    <SimpleGrid cols={2} spacing="xs">
+                      <Controller
+                        control={control}
+                        name="tradeIn.imei"
+                        render={({ field }) => (
+                          <MaskedTextInput
+                            size="xs"
+                            label="IMEI (15 цифр)"
+                            placeholder="000000000000000"
+                            maskPattern="000000000000000"
+                            className="mono-imei"
+                            value={field.value}
+                            onChange={(masked) => field.onChange(masked)}
+                            error={errors.tradeIn?.imei?.message}
+                          />
+                        )}
+                      />
+                      <Controller
+                        control={control}
+                        name="tradeIn.amount"
+                        render={({ field }) => (
+                          <NumberInput
+                            size="xs"
+                            label="Сумма оценки (₽)"
+                            placeholder="0"
+                            thousandSeparator=" "
+                            allowNegative={false}
+                            min={0}
+                            decimalScale={2}
+                            hideControls
+                            value={field.value ?? 0}
+                            onChange={(val) => field.onChange(Number(val) || 0)}
+                            error={errors.tradeIn?.amount?.message}
+                          />
+                        )}
+                      />
+                    </SimpleGrid>
+                  </Stack>
+                </Paper>
+              </Collapse>
+
+              {/* Выбор способа оплаты */}
+              <Stack gap={6}>
+                <SegmentedControl
+                  fullWidth
+                  size="xs"
+                  radius="md"
+                  color="blue"
+                  value={watchedPaymentMode}
+                  onChange={handlePaymentModeChange}
+                  data={[
+                    {
+                      value: 'cash',
+                      label: <CenterLabel icon={<Wallet size={13} />} text="Нал" />,
+                    },
+                    {
+                      value: 'card',
+                      label: <CenterLabel icon={<CreditCard size={13} />} text="Карта" />,
+                    },
+                    {
+                      value: 'sbp',
+                      label: <CenterLabel icon={<QrCode size={13} />} text="СБП" />,
+                    },
+                    { value: 'split', label: 'Сплит' },
+                  ]}
+                />
+
+                {watchedPaymentMode === 'cash' && totals.totalKopeks > 0 && (
+                  <Group grow align="flex-start" gap="xs">
+                    <Controller
+                      control={control}
+                      name="cashReceived"
+                      render={({ field }) => (
+                        <NumberInput
+                          size="xs"
+                          label="Получено наличными (₽)"
+                          placeholder={String(fromKopeks(totals.totalKopeks))}
+                          thousandSeparator=" "
+                          allowNegative={false}
+                          min={0}
+                          decimalScale={2}
+                          hideControls
+                          value={field.value}
+                          onChange={(val) => field.onChange(val)}
+                          error={errors.cashReceived?.message}
+                        />
+                      )}
+                    />
+                    <Box pt={20}>
+                      <Paper
+                        p={6}
+                        style={{
+                          backgroundColor: totals.changeKopeks > 0 ? '#ECFDF5' : '#F8FAFC',
+                        }}
+                      >
+                        <Text size="10px" c="dimmed" lh={1.1}>
+                          Сдача клиенту
+                        </Text>
+                        <Text
+                          size="sm"
+                          fw={700}
+                          c={totals.changeKopeks > 0 ? 'teal.7' : 'dark'}
+                          className="tabular-nums"
+                        >
+                          {formatMoney(fromKopeks(totals.changeKopeks))}
+                        </Text>
+                      </Paper>
+                    </Box>
+                  </Group>
+                )}
+
+                {watchedPaymentMode === 'split' && (
+                  <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                    <Stack gap={6}>
+                      <SimpleGrid cols={3} spacing={6}>
                         <Controller
                           control={control}
-                          name={`items.${index}.discount`}
-                          render={({ field: discField }) => (
+                          name="splitCash"
+                          render={({ field }) => (
                             <NumberInput
                               size="xs"
-                              w={108}
-                              placeholder="Скидка ₽"
-                              aria-label="Скидка на позицию"
+                              label="Наличные"
                               thousandSeparator=" "
                               allowNegative={false}
                               min={0}
-                              max={fromKopeks(lineGross)}
                               decimalScale={2}
                               hideControls
-                              rightSection={
-                                <Text size="10px" c="dimmed">
-                                  −₽
-                                </Text>
-                              }
-                              value={discField.value ?? 0}
-                              onChange={(val) => discField.onChange(Number(val) || 0)}
-                              error={Boolean(itemErrors?.discount)}
+                              value={field.value}
+                              onChange={(v) => field.onChange(Number(v) || 0)}
                             />
                           )}
                         />
-
-                        <Box ta="right" miw={72}>
-                          <Text size="xs" fw={700} className="tabular-nums">
-                            {formatMoney(fromKopeks(lineNet))}
-                          </Text>
-                          {liveItem.qty > 1 && (
-                            <Text size="10px" c="dimmed" className="tabular-nums">
-                              по {formatMoney(liveItem.price)}
-                            </Text>
+                        <Controller
+                          control={control}
+                          name="splitCard"
+                          render={({ field }) => (
+                            <NumberInput
+                              size="xs"
+                              label="Карта"
+                              thousandSeparator=" "
+                              allowNegative={false}
+                              min={0}
+                              decimalScale={2}
+                              hideControls
+                              value={field.value}
+                              onChange={(v) => field.onChange(Number(v) || 0)}
+                            />
                           )}
-                        </Box>
-                      </Group>
+                        />
+                        <Controller
+                          control={control}
+                          name="splitSbp"
+                          render={({ field }) => (
+                            <NumberInput
+                              size="xs"
+                              label="СБП"
+                              thousandSeparator=" "
+                              allowNegative={false}
+                              min={0}
+                              decimalScale={2}
+                              hideControls
+                              value={field.value}
+                              onChange={(v) => field.onChange(Number(v) || 0)}
+                            />
+                          )}
+                        />
+                      </SimpleGrid>
 
-                      {(itemErrors?.discount?.message ||
-                        itemErrors?.price?.message ||
-                        itemErrors?.imei?.message ||
-                        itemErrors?.qty?.message) && (
-                        <Text size="11px" c="red">
-                          {itemErrors?.discount?.message ||
-                            itemErrors?.price?.message ||
-                            itemErrors?.imei?.message ||
-                            itemErrors?.qty?.message}
+                      <Group justify="space-between">
+                        <Text size="11px" c="dimmed">
+                          Распределено: {formatMoney(fromKopeks(totals.splitSumKopeks))}
                         </Text>
-                      )}
+                        {totals.isSplitBalanced ? (
+                          <Badge size="xs" color="teal" variant="light">
+                            Сумма совпадает
+                          </Badge>
+                        ) : (
+                          <Text size="11px" fw={600} c="red" className="tabular-nums">
+                            {totals.splitDiffKopeks > 0
+                              ? `Осталось: ${formatMoney(fromKopeks(totals.splitDiffKopeks))}`
+                              : `Переплата: ${formatMoney(fromKopeks(Math.abs(totals.splitDiffKopeks)))}`}
+                          </Text>
+                        )}
+                      </Group>
                     </Stack>
                   </Paper>
-                );
-              })}
-            </Stack>
-          )}
-
-          <Divider color="#E2E8F0" />
-
-          {/* Клиент */}
-          <Stack gap={6}>
-            <Group justify="space-between" align="center">
-              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                Клиент
-              </Text>
-              {customerLookupQuery.data && (
-                <Badge size="xs" color="teal" variant="light" leftSection={<UserCheck size={11} />}>
-                  Найден в базе
-                </Badge>
-              )}
-            </Group>
-
-            <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
-              <Controller
-                control={control}
-                name="customerPhone"
-                render={({ field }) => (
-                  <MaskedTextInput
-                    size="xs"
-                    placeholder="+7 (000) 000-00-00"
-                    maskPattern="+{7} (000) 000-00-00"
-                    normalizeLeadingEight
-                    value={field.value}
-                    onChange={(masked) => field.onChange(masked)}
-                    error={errors.customerPhone?.message}
-                  />
                 )}
-              />
-              <TextInput
-                size="xs"
-                placeholder="Имя покупателя"
-                {...register('customerName')}
-              />
-            </SimpleGrid>
-          </Stack>
-
-          {/* Сворачиваемый блок Trade-In / Зачёт */}
-          <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-            <Group
-              justify="space-between"
-              style={{ cursor: 'pointer' }}
-              onClick={() =>
-                setValue('tradeIn.enabled', !watchedTradeIn.enabled, { shouldValidate: true })
-              }
-            >
-              <Group gap={6}>
-                <ArrowRightLeft size={15} color="#2563EB" />
-                <Text size="xs" fw={600}>
-                  Trade-In / Зачёт устройства
-                </Text>
-                {totals.tradeInKopeks > 0 && (
-                  <Badge size="xs" color="teal" variant="light" className="tabular-nums">
-                    −{formatMoney(fromKopeks(totals.tradeInKopeks))}
-                  </Badge>
-                )}
-              </Group>
-              {watchedTradeIn.enabled ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            </Group>
-
-            <Collapse in={watchedTradeIn.enabled}>
-              <Stack gap="xs" mt="xs">
-                <TextInput
-                  size="xs"
-                  label="Модель сдаваемого устройства"
-                  placeholder="Например: iPhone 13 128GB"
-                  {...register('tradeIn.device')}
-                  error={errors.tradeIn?.device?.message}
-                />
-                <SimpleGrid cols={2} spacing="xs">
-                  <Controller
-                    control={control}
-                    name="tradeIn.imei"
-                    render={({ field }) => (
-                      <MaskedTextInput
-                        size="xs"
-                        label="IMEI (15 цифр)"
-                        placeholder="000000000000000"
-                        maskPattern="000000000000000"
-                        className="mono-imei"
-                        value={field.value}
-                        onChange={(masked) => field.onChange(masked)}
-                        error={errors.tradeIn?.imei?.message}
-                      />
-                    )}
-                  />
-                  <Controller
-                    control={control}
-                    name="tradeIn.amount"
-                    render={({ field }) => (
-                      <NumberInput
-                        size="xs"
-                        label="Сумма оценки (₽)"
-                        placeholder="0"
-                        thousandSeparator=" "
-                        allowNegative={false}
-                        min={0}
-                        decimalScale={2}
-                        hideControls
-                        value={field.value ?? 0}
-                        onChange={(val) => field.onChange(Number(val) || 0)}
-                        error={errors.tradeIn?.amount?.message}
-                      />
-                    )}
-                  />
-                </SimpleGrid>
               </Stack>
-            </Collapse>
-          </Paper>
+            </Stack>
+          </div>
 
-          {/* Оплата */}
-          <Stack gap="xs">
-            <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-              Способ оплаты
-            </Text>
-
-            <SegmentedControl
-              fullWidth
-              size="xs"
-              radius="md"
-              color="blue"
-              value={watchedPaymentMode}
-              onChange={handlePaymentModeChange}
-              data={[
-                {
-                  value: 'cash',
-                  label: <CenterLabel icon={<Wallet size={13} />} text="Нал" />,
-                },
-                {
-                  value: 'card',
-                  label: <CenterLabel icon={<CreditCard size={13} />} text="Карта" />,
-                },
-                {
-                  value: 'sbp',
-                  label: <CenterLabel icon={<QrCode size={13} />} text="СБП" />,
-                },
-                { value: 'split', label: 'Сплит' },
-              ]}
-            />
-
-            {watchedPaymentMode === 'cash' && totals.totalKopeks > 0 && (
-              <Group grow align="flex-start" gap="xs">
-                <Controller
-                  control={control}
-                  name="cashReceived"
-                  render={({ field }) => (
-                    <NumberInput
-                      size="xs"
-                      label="Получено наличными (₽)"
-                      placeholder={String(fromKopeks(totals.totalKopeks))}
-                      thousandSeparator=" "
-                      allowNegative={false}
-                      min={0}
-                      decimalScale={2}
-                      hideControls
-                      value={field.value}
-                      onChange={(val) => field.onChange(val)}
-                      error={errors.cashReceived?.message}
-                    />
-                  )}
-                />
-                <Box pt={20}>
-                  <Paper
-                    p={7}
-                    style={{
-                      backgroundColor: totals.changeKopeks > 0 ? '#ECFDF5' : '#F8FAFC',
-                    }}
-                  >
-                    <Text size="10px" c="dimmed" lh={1.1}>
-                      Сдача клиенту
-                    </Text>
-                    <Text
-                      size="sm"
-                      fw={700}
-                      c={totals.changeKopeks > 0 ? 'teal.7' : 'dark'}
-                      className="tabular-nums"
-                    >
-                      {formatMoney(fromKopeks(totals.changeKopeks))}
-                    </Text>
-                  </Paper>
-                </Box>
+          {/* Итоги и кнопка «Пробить чек» — всегда намертво внизу */}
+          <Stack gap={3}>
+            {(totals.lineDiscountKopeks > 0 || totals.tradeInKopeks > 0) && (
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                  Без вычетов
+                  {totals.lineDiscountKopeks > 0
+                    ? ` · скидка −${formatMoney(fromKopeks(totals.lineDiscountKopeks))}`
+                    : ''}
+                  {totals.tradeInKopeks > 0
+                    ? ` · Trade-In −${formatMoney(fromKopeks(totals.tradeInKopeks))}`
+                    : ''}
+                </Text>
+                <Text size="xs" c="dimmed" className="tabular-nums">
+                  {formatMoney(fromKopeks(totals.grossKopeks))}
+                </Text>
               </Group>
             )}
 
-            {watchedPaymentMode === 'split' && (
-              <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                <Stack gap={6}>
-                  <SimpleGrid cols={3} spacing={6}>
-                    <Controller
-                      control={control}
-                      name="splitCash"
-                      render={({ field }) => (
-                        <NumberInput
-                          size="xs"
-                          label="Наличные"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          decimalScale={2}
-                          hideControls
-                          value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
-                        />
-                      )}
-                    />
-                    <Controller
-                      control={control}
-                      name="splitCard"
-                      render={({ field }) => (
-                        <NumberInput
-                          size="xs"
-                          label="Карта"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          decimalScale={2}
-                          hideControls
-                          value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
-                        />
-                      )}
-                    />
-                    <Controller
-                      control={control}
-                      name="splitSbp"
-                      render={({ field }) => (
-                        <NumberInput
-                          size="xs"
-                          label="СБП"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          decimalScale={2}
-                          hideControls
-                          value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
-                        />
-                      )}
-                    />
-                  </SimpleGrid>
-
-                  <Group justify="space-between">
-                    <Text size="11px" c="dimmed">
-                      Распределено: {formatMoney(fromKopeks(totals.splitSumKopeks))}
-                    </Text>
-                    {totals.isSplitBalanced ? (
-                      <Badge size="xs" color="teal" variant="light">
-                        Сумма совпадает
-                      </Badge>
-                    ) : (
-                      <Text size="11px" fw={600} c="red" className="tabular-nums">
-                        {totals.splitDiffKopeks > 0
-                          ? `Осталось: ${formatMoney(fromKopeks(totals.splitDiffKopeks))}`
-                          : `Переплата: ${formatMoney(fromKopeks(Math.abs(totals.splitDiffKopeks)))}`}
-                      </Text>
-                    )}
-                  </Group>
-                </Stack>
-              </Paper>
-            )}
+            <Group justify="space-between" align="baseline">
+              <Text size="sm" fw={700}>
+                Итого к оплате
+              </Text>
+              <Text size="xl" fw={800} c="blue.7" className="tabular-nums">
+                {formatMoney(fromKopeks(totals.totalKopeks))}
+              </Text>
+            </Group>
           </Stack>
-        </Stack>
-      </ScrollArea.Autosize>
 
-      {/* Фиксированный футер чека */}
-      <Box
-        mt="sm"
-        pt="xs"
-        pb={inDrawer ? 'xs' : 0}
-        style={{ borderTop: '1px solid #E2E8F0', backgroundColor: '#FFFFFF', flexShrink: 0 }}
-      >
-        <Stack gap={4} mb="sm">
-          {(totals.lineDiscountKopeks > 0 || totals.tradeInKopeks > 0) && (
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">
-                Сумма без вычетов
-              </Text>
-              <Text size="xs" c="dimmed" className="tabular-nums">
-                {formatMoney(fromKopeks(totals.grossKopeks))}
-              </Text>
-            </Group>
-          )}
-          {totals.lineDiscountKopeks > 0 && (
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">
-                Скидки по позициям
-              </Text>
-              <Text size="xs" c="red" fw={600} className="tabular-nums">
-                −{formatMoney(fromKopeks(totals.lineDiscountKopeks))}
-              </Text>
-            </Group>
-          )}
-          {totals.tradeInKopeks > 0 && (
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">
-                Зачёт Trade-In
-              </Text>
-              <Text size="xs" c="teal" fw={600} className="tabular-nums">
-                −{formatMoney(fromKopeks(totals.tradeInKopeks))}
-              </Text>
-            </Group>
-          )}
-          <Group justify="space-between" align="baseline">
-            <Text size="sm" fw={700}>
-              Итого к оплате
-            </Text>
-            <Text size="xl" fw={700} c="blue.7" className="tabular-nums">
-              {formatMoney(fromKopeks(totals.totalKopeks))}
-            </Text>
-          </Group>
+          <Button
+            type="submit"
+            fullWidth
+            size="md"
+            mih={46}
+            color="teal"
+            loading={createSaleMutation.isPending}
+            disabled={isCheckoutDisabled}
+          >
+            {inDrawer ? 'Пробить чек' : 'Пробить чек (F4)'}
+          </Button>
         </Stack>
-
-        <Button
-          type="submit"
-          fullWidth
-          size="md"
-          mih={46}
-          color="teal"
-          loading={createSaleMutation.isPending}
-          disabled={isCheckoutDisabled}
-        >
-          {inDrawer ? 'Пробить чек' : 'Пробить чек (F4)'}
-        </Button>
-      </Box>
+      </div>
     </form>
   );
 
   return (
     <>
-      {!currentStore?.cashWh && (
-        <Alert
-          mb="md"
-          color="orange"
-          variant="light"
-          icon={<AlertCircle size={18} />}
-          title="Не привязан склад кассы"
-        >
-          Для выбранной торговой точки не указан склад кассы (<code>cash_wh</code>). Назначьте склад в
-          настройках точки.
-        </Alert>
-      )}
+      <div className="pos-terminal-root">
+        {/* ── ЛЕВАЯ КОЛОНКА: Каталог (flex: 1, независимый скролл списка товаров) ── */}
+        <div className="pos-catalog-col">
+          {/* Верхняя закреплённая часть каталога (flex-shrink: 0) */}
+          <div className="pos-catalog-header">
+            <Stack gap={8}>
+              {!currentStore?.cashWh && (
+                <Alert
+                  py={6}
+                  px="sm"
+                  color="orange"
+                  variant="light"
+                  icon={<AlertCircle size={16} />}
+                  title="Не привязан склад кассы"
+                >
+                  <Text size="xs">
+                    Укажите склад кассы (<code>cash_wh</code>) в настройках точки.
+                  </Text>
+                </Alert>
+              )}
 
-      {requireShift && !currentShift && (
-        <Alert
-          mb="md"
-          color="red"
-          variant="light"
-          icon={<AlertCircle size={18} />}
-          title="Кассовая смена закрыта"
-        >
-          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-            <Text size="sm">
-              Для проведения продаж на точке «{currentStore?.name}» необходимо открыть кассовую смену.
-            </Text>
-            <Button size="xs" color="red" variant="filled" onClick={onRequestOpenShift}>
-              Открыть смену
-            </Button>
-          </Group>
-        </Alert>
-      )}
+              {requireShift && !currentShift && (
+                <Alert
+                  py={6}
+                  px="sm"
+                  color="red"
+                  variant="light"
+                  icon={<AlertCircle size={16} />}
+                >
+                  <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                    <Text size="xs" fw={600} lineClamp={1}>
+                      Кассовая смена на точке «{currentStore?.name}» закрыта
+                    </Text>
+                    <Button
+                      size="compact-xs"
+                      color="red"
+                      variant="filled"
+                      style={{ flexShrink: 0 }}
+                      onClick={onRequestOpenShift}
+                    >
+                      Открыть смену
+                    </Button>
+                  </Group>
+                </Alert>
+              )}
 
-      <div className="pos-grid">
-        {/* ── ЛЕВАЯ КОЛОНКА (65% на десктопе, 100% на мобильных): Подбор товара ── */}
-        <Stack gap="sm" pb={{ base: 88, md: 0 }}>
-          <Paper p={{ base: 'xs', sm: 'md' }}>
-            <Stack gap="xs">
               <Group gap="xs" wrap="nowrap">
                 <TextInput
                   ref={searchInputRef}
@@ -1261,210 +1381,304 @@ export function PosScreen({
                   />
                 </Box>
 
-                <Text size="xs" c="dimmed" className="tabular-nums" visibleFrom="sm" style={{ flexShrink: 0 }}>
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  className="tabular-nums"
+                  visibleFrom="sm"
+                  style={{ flexShrink: 0 }}
+                >
                   Позиций: <b>{visibleCatalog.length}</b>
                 </Text>
               </Group>
             </Stack>
-          </Paper>
+          </div>
 
-          {stockQuery.isError && (
-            <Alert color="red" variant="light" icon={<AlertCircle size={18} />} title="Ошибка загрузки каталога">
-              {stockQuery.error instanceof Error
-                ? stockQuery.error.message
-                : 'Не удалось получить остатки точки'}
-            </Alert>
-          )}
+          {/* Независимо прокручиваемый список товаров каталога (flex: 1, minHeight: 0, overflowY: auto, pb=96 на < md) */}
+          <div className="pos-catalog-scroll">
+            {stockQuery.isError && (
+              <Alert
+                mb="sm"
+                color="red"
+                variant="light"
+                icon={<AlertCircle size={18} />}
+                title="Ошибка загрузки каталога"
+              >
+                {stockQuery.error instanceof Error
+                  ? stockQuery.error.message
+                  : 'Не удалось получить остатки точки'}
+              </Alert>
+            )}
 
-          {stockQuery.isLoading ? (
-            <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="sm">
-              {Array.from({ length: 9 }).map((_, idx) => (
-                <Paper key={idx} p="md">
-                  <Skeleton height={18} width="78%" mb="sm" />
-                  <Skeleton height={14} width="45%" mb="md" />
-                  <Group justify="space-between">
-                    <Skeleton height={20} width={75} />
-                    <Skeleton height={22} width={90} />
-                  </Group>
-                </Paper>
-              ))}
-            </SimpleGrid>
-          ) : visibleCatalog.length === 0 ? (
-            <Paper p="xl">
-              <Stack align="center" gap="xs" py="md">
-                <PackageOpen size={36} color="#94A3B8" />
-                <Text fw={600} size="sm" ta="center">
-                  {searchQuery
-                    ? `По запросу «${searchQuery}» ничего не найдено`
-                    : 'В выбранной категории нет товаров в наличии на текущей точке'}
-                </Text>
-                <Group gap="xs" wrap="wrap" justify="center">
-                  {(searchQuery || quickFilter !== 'all') && (
+            {stockQuery.isLoading ? (
+              <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="sm">
+                {Array.from({ length: 9 }).map((_, idx) => (
+                  <Paper key={idx} p="md">
+                    <Skeleton height={18} width="78%" mb="sm" />
+                    <Skeleton height={14} width="45%" mb="md" />
+                    <Group justify="space-between">
+                      <Skeleton height={20} width={75} />
+                      <Skeleton height={22} width={90} />
+                    </Group>
+                  </Paper>
+                ))}
+              </SimpleGrid>
+            ) : visibleCatalog.length === 0 ? (
+              <Paper p="xl">
+                <Stack align="center" gap="xs" py="md">
+                  <PackageOpen size={36} color="#94A3B8" />
+                  <Text fw={600} size="sm" ta="center">
+                    {searchQuery
+                      ? `По запросу «${searchQuery}» ничего не найдено`
+                      : 'В выбранной категории нет товаров в наличии на текущей точке'}
+                  </Text>
+                  <Group gap="xs" wrap="wrap" justify="center">
+                    {(searchQuery || quickFilter !== 'all') && (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setQuickFilter('all');
+                          searchInputRef.current?.focus();
+                        }}
+                      >
+                        Сбросить фильтры
+                      </Button>
+                    )}
                     <Button
                       size="xs"
                       variant="light"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setQuickFilter('all');
-                        searchInputRef.current?.focus();
-                      }}
+                      color="grape"
+                      leftSection={<Plus size={14} />}
+                      onClick={() => setCustomItemModalOpen(true)}
                     >
-                      Сбросить фильтры
+                      Добавить произвольную позицию
                     </Button>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="grape"
-                    leftSection={<Plus size={14} />}
-                    onClick={() => setCustomItemModalOpen(true)}
-                  >
-                    Добавить произвольную позицию
-                  </Button>
-                </Group>
-              </Stack>
-            </Paper>
-          ) : (
-            <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
-              {visibleCatalog.map((item) => {
-                const freeUnitsCount =
-                  item.units.length > 0
-                    ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
-                    : item.availableQty;
+                  </Group>
+                </Stack>
+              </Paper>
+            ) : (
+              <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
+                {visibleCatalog.map((item) => {
+                  const freeUnitsCount =
+                    item.units.length > 0
+                      ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
+                      : item.availableQty;
 
-                return (
-                  <Paper
-                    key={item.key}
-                    p="sm"
-                    className="pos-catalog-card"
-                    data-disabled={freeUnitsCount <= 0 ? 'true' : 'false'}
-                    onClick={() => handleCatalogItemClick(item)}
-                  >
-                    <Stack gap={6} justify="space-between" h="100%">
-                      <Box>
-                        <Group justify="space-between" align="flex-start" gap={6} mb={3} wrap="nowrap">
-                          <Group gap={5} wrap="wrap" style={{ minWidth: 0 }}>
-                            <Badge
-                              size="xs"
-                              radius="sm"
-                              variant="light"
-                              color={
-                                item.conditionLabel === 'Б/У'
-                                  ? 'orange'
-                                  : item.conditionLabel === 'Услуга'
-                                    ? 'grape'
-                                    : 'blue'
-                              }
-                            >
-                              {item.conditionLabel}
-                            </Badge>
-                            {item.batteryHealth != null && (
+                  const inCartQty =
+                    item.kind === 'product'
+                      ? cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0
+                      : cartQtyMaps.byService.get(item.name.trim().toLowerCase()) ?? 0;
+
+                  const remainingDisplay =
+                    item.units.length > 0
+                      ? freeUnitsCount
+                      : Math.max(0, item.availableQty - inCartQty);
+
+                  return (
+                    <Paper
+                      key={item.key}
+                      p="sm"
+                      className="pos-catalog-card"
+                      data-in-cart={inCartQty > 0 ? 'true' : 'false'}
+                      data-disabled={remainingDisplay <= 0 && item.kind === 'product' ? 'true' : 'false'}
+                      onClick={() => handleCatalogItemClick(item)}
+                    >
+                      <Stack gap={6} justify="space-between" h="100%">
+                        <Box>
+                          <Group
+                            justify="space-between"
+                            align="flex-start"
+                            gap={6}
+                            mb={3}
+                            wrap="nowrap"
+                          >
+                            <Group gap={5} wrap="wrap" style={{ minWidth: 0 }}>
                               <Badge
                                 size="xs"
                                 radius="sm"
-                                color={item.batteryHealth >= 85 ? 'teal' : 'yellow'}
                                 variant="light"
-                                leftSection={<BatteryCharging size={10} />}
-                                className="tabular-nums"
+                                color={
+                                  item.conditionLabel === 'Б/У'
+                                    ? 'orange'
+                                    : item.conditionLabel === 'Услуга'
+                                      ? 'grape'
+                                      : 'blue'
+                                }
                               >
-                                {item.batteryHealth}% АКБ
+                                {item.conditionLabel}
                               </Badge>
+                              {item.batteryHealth != null && (
+                                <Badge
+                                  size="xs"
+                                  radius="sm"
+                                  color={item.batteryHealth >= 85 ? 'teal' : 'yellow'}
+                                  variant="light"
+                                  leftSection={<BatteryCharging size={10} />}
+                                  className="tabular-nums"
+                                >
+                                  {item.batteryHealth}% АКБ
+                                </Badge>
+                              )}
+                              {inCartQty > 0 && (
+                                <Badge
+                                  size="xs"
+                                  radius="sm"
+                                  variant="filled"
+                                  color="blue"
+                                  className="tabular-nums"
+                                >
+                                  В чеке: {inCartQty}
+                                </Badge>
+                              )}
+                            </Group>
+
+                            {item.kind === 'product' && (
+                              <Text
+                                size="11px"
+                                c="dimmed"
+                                fw={600}
+                                className="tabular-nums"
+                                style={{ flexShrink: 0 }}
+                              >
+                                {remainingDisplay} шт.
+                              </Text>
                             )}
                           </Group>
 
-                          {item.kind === 'product' && (
-                            <Text size="11px" c="dimmed" fw={600} className="tabular-nums" style={{ flexShrink: 0 }}>
-                              {freeUnitsCount} шт.
+                          <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
+                            {item.name}
+                          </Text>
+
+                          {item.units.length === 1 && item.units[0].imei && (
+                            <Text
+                              size="11px"
+                              c="dimmed"
+                              className="mono-imei"
+                              mt={2}
+                              visibleFrom="sm"
+                            >
+                              IMEI: {item.units[0].imei}
                             </Text>
                           )}
+                          {item.units.length > 1 && (
+                            <Text size="11px" c="blue" fw={500} mt={2}>
+                              Выбрать из {item.units.length} IMEI →
+                            </Text>
+                          )}
+                        </Box>
+
+                        <Group justify="space-between" align="center" pt={2} wrap="nowrap">
+                          <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
+                            {item.categoryName}
+                          </Text>
+                          <Text
+                            fw={700}
+                            size="md"
+                            c="blue.7"
+                            className="tabular-nums"
+                            style={{ flexShrink: 0 }}
+                          >
+                            {formatMoney(item.price)}
+                          </Text>
                         </Group>
+                      </Stack>
+                    </Paper>
+                  );
+                })}
+              </SimpleGrid>
+            )}
+          </div>
+        </div>
 
-                        <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
-                          {item.name}
-                        </Text>
-
-                        {item.units.length === 1 && item.units[0].imei && (
-                          <Text size="11px" c="dimmed" className="mono-imei" mt={2} visibleFrom="sm">
-                            IMEI: {item.units[0].imei}
-                          </Text>
-                        )}
-                        {item.units.length > 1 && (
-                          <Text size="11px" c="blue" fw={500} mt={2}>
-                            Выбрать из {item.units.length} IMEI →
-                          </Text>
-                        )}
-                      </Box>
-
-                      <Group justify="space-between" align="center" pt={2} wrap="nowrap">
-                        <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
-                          {item.categoryName}
-                        </Text>
-                        <Text fw={700} size="md" c="blue.7" className="tabular-nums" style={{ flexShrink: 0 }}>
-                          {formatMoney(item.price)}
-                        </Text>
-                      </Group>
-                    </Stack>
-                  </Paper>
-                );
-              })}
-            </SimpleGrid>
-          )}
-        </Stack>
-
-        {/* ── ПРАВАЯ КОЛОНКА (35% на десктопе >= md): Закреплённый чек ── */}
-        <Box visibleFrom="md">
-          <Paper p="md" className="pos-receipt-sticky">
-            {renderReceiptContent(false)}
-          </Paper>
+        {/* ── ПРАВАЯ КОЛОНКА (380–440px / 35% на десктопе >= md): Фиксированный чек ── */}
+        <Box visibleFrom="md" className="pos-receipt-col">
+          {renderReceiptContent(false)}
         </Box>
       </div>
 
-      {/* ── МОБИЛЬНАЯ ПЛАВАЮЩАЯ ПАНЕЛЬ (< md) ── */}
-      <Box hiddenFrom="md" className="pos-mobile-bar">
-        <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-          <Box style={{ minWidth: 0 }}>
-            <Text size="11px" c="dimmed" lh={1.15}>
-              В чеке: {totalItemCount} поз.
-            </Text>
-            <Text size="md" fw={700} c="blue.7" className="tabular-nums" lh={1.2}>
+      {/* ── МОБИЛЬНАЯ ПЛАВАЮЩАЯ ПАНЕЛЬ (< md / < 992px) ── */}
+      <Box
+        hiddenFrom="md"
+        className="pos-mobile-bar"
+        style={{ cursor: fields.length > 0 ? 'pointer' : 'default' }}
+        onClick={() => {
+          if (fields.length > 0) setMobileCartOpen(true);
+        }}
+      >
+        <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+          <Group
+            gap={8}
+            wrap="nowrap"
+            align="center"
+            className={isCartBumping ? 'pos-cart-bump' : undefined}
+            style={{ minWidth: 0 }}
+          >
+            <Badge
+              size="lg"
+              radius="md"
+              color={totalItemCount > 0 ? 'blue' : 'gray'}
+              variant={totalItemCount > 0 ? 'light' : 'outline'}
+              className="tabular-nums"
+              style={{ flexShrink: 0 }}
+            >
+              {totalItemCount} поз.
+            </Badge>
+            <Text
+              size="lg"
+              fw={800}
+              c={totalItemCount > 0 ? 'dark.9' : 'dimmed'}
+              className="tabular-nums"
+              lineClamp={1}
+            >
               {formatMoney(fromKopeks(totals.totalKopeks))}
             </Text>
-          </Box>
+          </Group>
+
           <Button
-            color="teal"
+            color="blue"
             size="md"
-            mih={44}
+            mih={46}
             px="md"
-            leftSection={<ShoppingBag size={16} />}
-            className="tabular-nums"
-            onClick={() => setMobileCartOpen(true)}
+            radius="md"
+            disabled={fields.length === 0}
+            rightSection={fields.length > 0 ? <ArrowRight size={16} /> : undefined}
+            style={{ flexShrink: 0 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (fields.length > 0) setMobileCartOpen(true);
+            }}
           >
-            Открыть чек ({totalItemCount}) • {formatMoney(fromKopeks(totals.totalKopeks))}
+            {fields.length > 0 ? 'Оплата' : 'Добавьте товар'}
           </Button>
         </Group>
       </Box>
 
-      {/* ── МОБИЛЬНАЯ ШТОРКА ЧЕКА (< md, тот же самый контент и состояние) ── */}
+      {/* ── ВЫДВИЖНАЯ ШТОРКА ЧЕКА (< md, size="92dvh", единый state) ── */}
       <Drawer
         opened={mobileCartOpen}
         onClose={() => setMobileCartOpen(false)}
         position="bottom"
-        size="90%"
+        size="92dvh"
         hiddenFrom="md"
-        withCloseButton
-        title="Оформление чека"
+        withCloseButton={false}
         styles={{
+          content: {
+            display: 'flex',
+            flexDirection: 'column',
+            borderTopLeftRadius: 16,
+            borderTopRightRadius: 16,
+            overflow: 'hidden',
+          },
           body: {
             display: 'flex',
             flexDirection: 'column',
-            height: 'calc(100% - 56px)',
-            padding: '0 16px 12px',
+            flex: 1,
+            height: '100%',
+            minHeight: 0,
+            padding: 0,
             overflow: 'hidden',
-          },
-          header: {
-            padding: '12px 16px',
-            borderBottom: '1px solid #E2E8F0',
-            marginBottom: 8,
           },
         }}
       >

@@ -196,7 +196,7 @@ export function CrmAppShell({
           breakpoint: 'md',
           collapsed: { mobile: !mobileNavOpened },
         }}
-        padding={{ base: 'xs', sm: 'md' }}
+        padding={activeSection === 'pos' ? 0 : { base: 'xs', sm: 'md' }}
         styles={{
           main: { backgroundColor: '#F8FAFC', overflowX: 'hidden' },
           header: { backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' },
@@ -403,7 +403,7 @@ export function CrmAppShell({
           </AppShell.Section>
         </AppShell.Navbar>
 
-        <AppShell.Main>
+        <AppShell.Main className={activeSection === 'pos' ? 'pos-app-main' : undefined}>
           {children({
             currentStore,
             currentShift: shiftQuery.data ?? null,
