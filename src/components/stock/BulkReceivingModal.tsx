@@ -35,6 +35,12 @@ import {
 } from 'lucide-react';
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
+import {
+  findCatalogProductForTac,
+  formatSuggestedTacProductName,
+  lookupTacModel,
+  rememberCustomTacModel,
+} from '../../features/stock/tacDatabase';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -54,7 +60,7 @@ import {
   type ReceivingParsedValues,
 } from '../../validators/receiving.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
-import { ModelCombobox } from './ModelCombobox';
+import { ModelCombobox, type ModelTacBadgeHint } from './ModelCombobox';
 import { QuickCreateProductModal } from './QuickCreateProductModal';
 
 type CatalogProduct = StockListResponse['products'][number];
@@ -125,6 +131,9 @@ export function BulkReceivingModal({
   const [scanBuffer, setScanBuffer] = useState('');
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [localProducts, setLocalProducts] = useState<CatalogProduct[]>([]);
+  const [tacHintsByLineKey, setTacHintsByLineKey] = useState<
+    Record<string, ModelTacBadgeHint>
+  >({});
   const [createModalState, setCreateModalState] = useState<{
     opened: boolean;
     rowIndex: number | null;
@@ -240,7 +249,12 @@ export function BulkReceivingModal({
     }
   };
 
-  const applyProductToRow = (index: number, product: CatalogProduct, forcedType?: ReceivingTrackingType) => {
+  const applyProductToRow = (
+    index: number,
+    product: CatalogProduct,
+    forcedType?: ReceivingTrackingType,
+    options?: { keepTacBadge?: boolean },
+  ) => {
     const nextTracking = forcedType ?? inferTrackingType(product, categoryMap);
     const currentLine = getValues(`lines.${index}`);
     setValue(`lines.${index}.modelId`, product.id, { shouldValidate: true });
@@ -261,6 +275,83 @@ export function BulkReceivingModal({
     if (showCost && !Number(currentLine?.purchasePrice) && product.cost != null && product.cost > 0) {
       setValue(`lines.${index}.purchasePrice`, product.cost, { shouldValidate: true });
     }
+
+    // Самообучение TAC-базы: если в строке уже введён IMEI (>= 8 цифр), запоминаем привязку к выбранной модели каталога
+    const currentDigits = cleanImeiDigits(currentLine?.serialOrImei ?? '');
+    if (nextTracking === 'imei' && currentDigits.length >= 8) {
+      rememberCustomTacModel(currentDigits, {
+        modelId: product.id,
+        modelName: product.name,
+      });
+    }
+
+    if (currentLine?.lineKey && !options?.keepTacBadge) {
+      setTacHintsByLineKey((prev) => {
+        const existing = prev[currentLine.lineKey];
+        if (!existing) return prev;
+        if (!existing.matchedCatalog) {
+          return {
+            ...prev,
+            [currentLine.lineKey]: {
+              ...existing,
+              suggestedModelName: product.name,
+              matchedCatalog: true,
+            },
+          };
+        }
+        return prev;
+      });
+    }
+  };
+
+  /**
+   * Автоопределение модели по локальной базе TAC-кодов при ручном вводе 15-значного IMEI в строке.
+   */
+  const handleRowImeiChanged = (index: number, maskedImei: string) => {
+    const digits = cleanImeiDigits(maskedImei);
+    if (digits.length !== 15 || activeCodeSet.has(digits)) return;
+
+    const currentLine = getValues(`lines.${index}`);
+    if (!currentLine) return;
+
+    // Если модель уже выбрана вручную, просто обучаем TAC-кэш
+    if (currentLine.modelName.trim()) {
+      if (currentLine.modelId) {
+        rememberCustomTacModel(digits, {
+          modelId: currentLine.modelId,
+          modelName: currentLine.modelName.trim(),
+        });
+      }
+      return;
+    }
+
+    const tacHit = lookupTacModel(digits);
+    if (!tacHit) return;
+
+    const catalogMatch = findCatalogProductForTac(tacHit, allProducts);
+    if (catalogMatch) {
+      setTacHintsByLineKey((prev) => ({
+        ...prev,
+        [currentLine.lineKey]: {
+          tac: tacHit.tac,
+          brand: tacHit.brand,
+          suggestedModelName: catalogMatch.name,
+          matchedCatalog: true,
+        },
+      }));
+      applyProductToRow(index, catalogMatch, 'imei', { keepTacBadge: true });
+    } else {
+      const suggestedName = formatSuggestedTacProductName(tacHit);
+      setTacHintsByLineKey((prev) => ({
+        ...prev,
+        [currentLine.lineKey]: {
+          tac: tacHit.tac,
+          brand: tacHit.brand,
+          suggestedModelName: suggestedName,
+          matchedCatalog: false,
+        },
+      }));
+    }
   };
 
   const handleSmartScan = (rawCode: string) => {
@@ -270,22 +361,63 @@ export function BulkReceivingModal({
     const normalized = normalizeTrackingCode(trimmed);
     const digitsOnly = cleanImeiDigits(trimmed);
 
-    // 1. Ровно 15 цифр -> IMEI
+    // 1. Ровно 15 цифр -> IMEI (+ локальное автоопределение по TAC-базе, если шаблон не задан и IMEI новый)
     if (/^\d{15}$/.test(normalized)) {
-      const matchedProd = productByName.get(quickModelName.trim().toLowerCase());
+      const lineKey = generateUuid();
+      const explicitTemplateName = quickModelName.trim();
+      let resolvedProd = explicitTemplateName
+        ? productByName.get(explicitTemplateName.toLowerCase()) ?? null
+        : null;
+      let resolvedModelName = explicitTemplateName || resolvedProd?.name || '';
+
+      if (!explicitTemplateName && !activeCodeSet.has(digitsOnly)) {
+        const tacHit = lookupTacModel(digitsOnly);
+        if (tacHit) {
+          const tacCatalogProd = findCatalogProductForTac(tacHit, allProducts);
+          if (tacCatalogProd) {
+            resolvedProd = tacCatalogProd;
+            resolvedModelName = tacCatalogProd.name;
+            setTacHintsByLineKey((prev) => ({
+              ...prev,
+              [lineKey]: {
+                tac: tacHit.tac,
+                brand: tacHit.brand,
+                suggestedModelName: tacCatalogProd.name,
+                matchedCatalog: true,
+              },
+            }));
+          } else {
+            const suggestedName = formatSuggestedTacProductName(tacHit);
+            setTacHintsByLineKey((prev) => ({
+              ...prev,
+              [lineKey]: {
+                tac: tacHit.tac,
+                brand: tacHit.brand,
+                suggestedModelName: suggestedName,
+                matchedCatalog: false,
+              },
+            }));
+          }
+        }
+      }
+
       append({
-        lineKey: generateUuid(),
-        modelId: matchedProd?.id ?? null,
-        modelName: quickModelName.trim() || matchedProd?.name || '',
-        categoryId: matchedProd?.categoryId || null,
+        lineKey,
+        modelId: resolvedProd?.id ?? null,
+        modelName: resolvedModelName,
+        categoryId: resolvedProd?.categoryId || null,
         trackingType: 'imei',
         serialOrImei: digitsOnly,
         quantity: 1,
         condition: watchedSourceKind === 'buyout' ? 'used' : quickCondition,
         battery: watchedSourceKind === 'buyout' || quickCondition === 'used' ? 90 : null,
         notes: '',
-        purchasePrice: showCost ? quickPurchasePrice : 0,
-        retailPrice: quickRetailPrice > 0 ? quickRetailPrice : matchedProd?.price ?? 0,
+        purchasePrice: showCost
+          ? quickPurchasePrice > 0
+            ? quickPurchasePrice
+            : (resolvedProd?.cost ?? 0)
+          : 0,
+        retailPrice: quickRetailPrice > 0 ? quickRetailPrice : resolvedProd?.price ?? 0,
         photos: [],
       });
       setScanBuffer('');
@@ -425,6 +557,7 @@ export function BulkReceivingModal({
     });
     setScanBuffer('');
     setUploadedPhotos([]);
+    setTacHintsByLineKey({});
     setCompletedBatch(null);
     requestIdRef.current = generateUuid();
     onClose();
@@ -443,9 +576,16 @@ export function BulkReceivingModal({
         uploadedPhotoPaths: photoPaths,
         lines: parsed.lines.map((line) => {
           const prod = productByName.get(line.modelName.trim().toLowerCase());
+          const resolvedProductId = line.modelId || prod?.id || null;
+          if (line.trackingType === 'imei' && cleanImeiDigits(line.serialOrImei).length === 15) {
+            rememberCustomTacModel(line.serialOrImei, {
+              modelId: resolvedProductId,
+              modelName: line.modelName.trim(),
+            });
+          }
           return {
             modelName: line.modelName,
-            productId: line.modelId || prod?.id || null,
+            productId: resolvedProductId,
             categoryId: line.categoryId || prod?.categoryId || null,
             trackingType: line.trackingType,
             serialOrImei: line.serialOrImei,
@@ -707,7 +847,7 @@ export function BulkReceivingModal({
                     <Autocomplete
                       size="xs"
                       label="Шаблон модели"
-                      placeholder="iPhone 16 Pro, Dyson HS05…"
+                      placeholder="Авто по TAC или укажите вручную…"
                       data={modelSuggestions}
                       value={quickModelName}
                       onChange={handleQuickModelChange}
@@ -772,13 +912,15 @@ export function BulkReceivingModal({
                 {fields.length === 0 ? (
                   <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
                     <Text size="sm" c="dimmed" ta="center">
-                      Отсканируйте IMEI, S/N или штрихкод сканером (либо нажмите «+ Добавить товар / аксессуар»)
+                      Отсканируйте IMEI, S/N или штрихкод сканером (модель смартфона определяется автоматически по базе TAC-кодов IMEI)
                     </Text>
                   </Paper>
                 ) : (
                   <Stack gap="xs">
                     {fields.map((field, index) => {
                       const rowValues = watchedLines[index];
+                      const lineKey = rowValues?.lineKey || field.lineKey;
+                      const rowTacHint = lineKey ? tacHintsByLineKey[lineKey] ?? null : null;
                       const trackingType: ReceivingTrackingType = rowValues?.trackingType ?? 'imei';
                       const isUsedRow = rowValues?.condition === 'used';
                       const rowErr = errors.lines?.[index];
@@ -817,6 +959,7 @@ export function BulkReceivingModal({
                                     style={{ width: '100%' }}
                                     products={allProducts}
                                     value={modelField.value ?? ''}
+                                    tacHint={rowTacHint}
                                     error={rowErr?.modelName?.message}
                                     onChange={(val) => {
                                       modelField.onChange(val);
@@ -825,6 +968,13 @@ export function BulkReceivingModal({
                                         applyProductToRow(index, found);
                                       } else {
                                         setValue(`lines.${index}.modelId`, null);
+                                        if (lineKey && rowTacHint?.matchedCatalog) {
+                                          setTacHintsByLineKey((prev) => {
+                                            const copy = { ...prev };
+                                            delete copy[lineKey];
+                                            return copy;
+                                          });
+                                        }
                                       }
                                     }}
                                     onSelectProduct={(prod) => applyProductToRow(index, prod)}
@@ -862,11 +1012,11 @@ export function BulkReceivingModal({
                                         }
                                         if (next === 'imei') {
                                           const cur = getValues(`lines.${index}.serialOrImei`);
-                                          setValue(
-                                            `lines.${index}.serialOrImei`,
-                                            cleanImeiDigits(cur),
-                                            { shouldValidate: true },
-                                          );
+                                          const cleaned = cleanImeiDigits(cur);
+                                          setValue(`lines.${index}.serialOrImei`, cleaned, {
+                                            shouldValidate: true,
+                                          });
+                                          handleRowImeiChanged(index, cleaned);
                                         }
                                       }}
                                       data={[
@@ -892,7 +1042,10 @@ export function BulkReceivingModal({
                                         maskPattern="000000000000000"
                                         className="mono-imei"
                                         value={codeField.value ?? ''}
-                                        onChange={(masked) => codeField.onChange(masked)}
+                                        onChange={(masked) => {
+                                          codeField.onChange(masked);
+                                          handleRowImeiChanged(index, masked);
+                                        }}
                                         error={rowErr?.serialOrImei?.message}
                                       />
                                     )}
@@ -1055,6 +1208,7 @@ export function BulkReceivingModal({
                                   style={{ flex: '2 1 200px', minWidth: 190 }}
                                   products={allProducts}
                                   value={modelField.value ?? ''}
+                                  tacHint={rowTacHint}
                                   error={rowErr?.modelName?.message}
                                   onChange={(val) => {
                                     modelField.onChange(val);
@@ -1063,6 +1217,13 @@ export function BulkReceivingModal({
                                       applyProductToRow(index, found);
                                     } else {
                                       setValue(`lines.${index}.modelId`, null);
+                                      if (lineKey && rowTacHint?.matchedCatalog) {
+                                        setTacHintsByLineKey((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[lineKey];
+                                          return copy;
+                                        });
+                                      }
                                     }
                                   }}
                                   onSelectProduct={(prod) => applyProductToRow(index, prod)}
@@ -1100,9 +1261,11 @@ export function BulkReceivingModal({
                                       }
                                       if (next === 'imei') {
                                         const cur = getValues(`lines.${index}.serialOrImei`);
-                                        setValue(`lines.${index}.serialOrImei`, cleanImeiDigits(cur), {
+                                        const cleaned = cleanImeiDigits(cur);
+                                        setValue(`lines.${index}.serialOrImei`, cleaned, {
                                           shouldValidate: true,
                                         });
+                                        handleRowImeiChanged(index, cleaned);
                                       }
                                     }}
                                     data={[
@@ -1128,7 +1291,10 @@ export function BulkReceivingModal({
                                     className="mono-imei"
                                     w={165}
                                     value={codeField.value ?? ''}
-                                    onChange={(masked) => codeField.onChange(masked)}
+                                    onChange={(masked) => {
+                                      codeField.onChange(masked);
+                                      handleRowImeiChanged(index, masked);
+                                    }}
                                     error={rowErr?.serialOrImei?.message}
                                   />
                                 )}
@@ -1376,7 +1542,6 @@ export function BulkReceivingModal({
                   </Stack>
                 </Paper>
               )}
-
             </Stack>
 
             <Box className="crm-sticky-modal-footer">

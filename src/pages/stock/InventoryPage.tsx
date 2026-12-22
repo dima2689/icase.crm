@@ -42,6 +42,7 @@ import {
   Copy,
   Download,
   FileCheck2,
+  FileSpreadsheet,
   Play,
   Plus,
   Printer,
@@ -73,6 +74,7 @@ import {
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
+import { exportInventoryToExcel } from '../../utils/excelExport';
 import {
   cleanImeiDigits,
   formatDateTime,
@@ -1366,6 +1368,31 @@ export function InventoryPage({
     return list;
   }, [draft]);
 
+  const [exportingActExcel, setExportingActExcel] = useState(false);
+
+  const handleExportActExcel = async () => {
+    if (!draft) return;
+    setExportingActExcel(true);
+    try {
+      await exportInventoryToExcel(draft, metrics, {
+        canViewCostPrice: showCost,
+      });
+      notifications.show({
+        color: 'teal',
+        title: 'Акт инвентаризации выгружен в Excel (.xlsx)',
+        message: 'Сформированы листы «Сводка и расхождения» и «Полный список»',
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка формирования Excel',
+        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx отчёт',
+      });
+    } finally {
+      setExportingActExcel(false);
+    }
+  };
+
   const handleExportActCsv = () => {
     if (!draft) return;
 
@@ -2169,6 +2196,16 @@ export function InventoryPage({
           </Paper>
 
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+            <Button
+              variant="light"
+              color="green"
+              leftSection={<FileSpreadsheet size={16} />}
+              loading={exportingActExcel}
+              onClick={() => void handleExportActExcel()}
+            >
+              Экспорт Excel (.xlsx)
+            </Button>
+
             <Button
               variant="default"
               leftSection={<Download size={16} />}

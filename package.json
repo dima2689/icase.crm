@@ -26,6 +26,7 @@
     "clsx": "^2.1.1",
     "compressorjs": "^1.2.1",
     "dayjs": "^1.11.13",
+    "exceljs": "^4.4.0",
     "fuse.js": "7.0.0",
     "html5-qrcode": "^2.3.9",
     "imask": "7.6.1",

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActionIcon,
   Badge,
@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   BatteryCharging,
   Check,
+  Clock,
   Copy,
   PackagePlus,
   Printer,
@@ -45,6 +46,11 @@ import {
   type StockRow,
 } from '../../api/types';
 import { formatDateTime, formatMoney } from '../../utils/format';
+import {
+  formatDaysInStock,
+  getDaysInStock,
+  getStockAgeStatus,
+} from '../../utils/stockAge';
 
 interface ImeiHistoryDrawerProps {
   row: StockRow | null;
@@ -97,6 +103,21 @@ export function ImeiHistoryDrawer({
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
   const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
   const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
+
+  const arrivalInfo = useMemo(() => {
+    if (!row) return null;
+    const receiveEvent = historyQuery.data?.events.find((e) => e.kind === 'receive');
+    const receivedAt = row.createdAt || receiveEvent?.timestamp || '';
+    const days = getDaysInStock(receivedAt);
+    const isActiveUnit = row.status !== 'sold' && row.qty > 0;
+    const ageStatus = isActiveUnit ? getStockAgeStatus(days) : 'fresh';
+    return {
+      receivedAt,
+      days,
+      ageStatus,
+      isActiveUnit,
+    };
+  }, [row, historyQuery.data?.events]);
 
   return (
     <>
@@ -179,6 +200,75 @@ export function ImeiHistoryDrawer({
                     </Badge>
                   )}
                 </Group>
+
+                {/* Блок даты поступления и дней на складе (Dead Stock контроль) */}
+                {arrivalInfo && (arrivalInfo.receivedAt || arrivalInfo.days != null) && (
+                  <Paper
+                    p="xs"
+                    style={{
+                      backgroundColor:
+                        arrivalInfo.ageStatus === 'dead'
+                          ? '#FEF2F2'
+                          : arrivalInfo.ageStatus === 'aging'
+                            ? '#FFF7ED'
+                            : '#FFFFFF',
+                      border: `1px solid ${
+                        arrivalInfo.ageStatus === 'dead'
+                          ? '#FECACA'
+                          : arrivalInfo.ageStatus === 'aging'
+                            ? '#FED7AA'
+                            : '#E2E8F0'
+                      }`,
+                    }}
+                  >
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Group gap={6} wrap="nowrap">
+                        <Clock
+                          size={15}
+                          color={
+                            arrivalInfo.ageStatus === 'dead'
+                              ? '#DC2626'
+                              : arrivalInfo.ageStatus === 'aging'
+                                ? '#EA580C'
+                                : '#64748B'
+                          }
+                        />
+                        <Box>
+                          <Text size="11px" c="dimmed">
+                            Дата поступления на склад
+                          </Text>
+                          <Text size="xs" fw={600} className="tabular-nums">
+                            {arrivalInfo.receivedAt
+                              ? formatDateTime(arrivalInfo.receivedAt)
+                              : '—'}
+                          </Text>
+                        </Box>
+                      </Group>
+
+                      {arrivalInfo.isActiveUnit && arrivalInfo.days != null && (
+                        <Badge
+                          size="md"
+                          variant={arrivalInfo.ageStatus === 'fresh' ? 'light' : 'filled'}
+                          color={
+                            arrivalInfo.ageStatus === 'dead'
+                              ? 'red'
+                              : arrivalInfo.ageStatus === 'aging'
+                                ? 'orange'
+                                : 'gray'
+                          }
+                          className="tabular-nums"
+                        >
+                          На складе: {formatDaysInStock(arrivalInfo.days)}
+                          {arrivalInfo.ageStatus === 'dead'
+                            ? ' · 60+ дн.'
+                            : arrivalInfo.ageStatus === 'aging'
+                              ? ' · 30+ дн.'
+                              : ''}
+                        </Badge>
+                      )}
+                    </Group>
+                  </Paper>
+                )}
 
                 <SimpleGrid cols={showCost ? 2 : 1} spacing="xs" mt={4}>
                   <RequirePermission permission="canViewCostPrice">
@@ -336,53 +426,53 @@ export function ImeiHistoryDrawer({
                     color="blue"
                     className="crm-touch-btn"
                     size="xs"
-                leftSection={<Printer size={15} />}
-                loading={printingKind === 'label'}
-                onClick={() => void handlePrint('label')}
-              >
-                Печать этикетки
-              </Button>
-              <Button
-                variant="light"
-                color="teal"
-                className="crm-touch-btn"
-                size="xs"
-                leftSection={<Tag size={15} />}
-                loading={printingKind === 'price_tag'}
-                onClick={() => void handlePrint('price_tag')}
-              >
-                Печать ценника
-              </Button>
-            </Group>
+                    leftSection={<Printer size={15} />}
+                    loading={printingKind === 'label'}
+                    onClick={() => void handlePrint('label')}
+                  >
+                    Печать этикетки
+                  </Button>
+                  <Button
+                    variant="light"
+                    color="teal"
+                    className="crm-touch-btn"
+                    size="xs"
+                    leftSection={<Tag size={15} />}
+                    loading={printingKind === 'price_tag'}
+                    onClick={() => void handlePrint('price_tag')}
+                  >
+                    Печать ценника
+                  </Button>
+                </Group>
 
-            <Group grow>
-              {allowTransfer && (
-                <Button
-                  variant="default"
-                  className="crm-touch-btn"
-                  leftSection={<ArrowLeftRight size={16} />}
-                  disabled={!isAvailableForAction}
-                  onClick={() => {
-                    onOpenTransfer(row);
-                    onClose();
-                  }}
-                >
-                  Переместить
-                </Button>
-              )}
-              <Button
-                color="blue"
-                className="crm-touch-btn"
-                leftSection={<ShoppingCart size={16} />}
-                disabled={!isAvailableForAction}
-                onClick={() => {
-                  onSendToPos(row);
-                  onClose();
-                }}
-              >
-                В кассу
-              </Button>
-            </Group>
+                <Group grow>
+                  {allowTransfer && (
+                    <Button
+                      variant="default"
+                      className="crm-touch-btn"
+                      leftSection={<ArrowLeftRight size={16} />}
+                      disabled={!isAvailableForAction}
+                      onClick={() => {
+                        onOpenTransfer(row);
+                        onClose();
+                      }}
+                    >
+                      Переместить
+                    </Button>
+                  )}
+                  <Button
+                    color="blue"
+                    className="crm-touch-btn"
+                    leftSection={<ShoppingCart size={16} />}
+                    disabled={!isAvailableForAction}
+                    onClick={() => {
+                      onSendToPos(row);
+                      onClose();
+                    }}
+                  >
+                    В кассу
+                  </Button>
+                </Group>
               </Stack>
             </Box>
           </Stack>
@@ -398,7 +488,13 @@ export function ImeiHistoryDrawer({
         centered
       >
         {zoomedPhotoUrl && (
-          <Image src={zoomedPhotoUrl} alt="Увеличенное фото устройства" radius="md" fit="contain" mah="75vh" />
+          <Image
+            src={zoomedPhotoUrl}
+            alt="Увеличенное фото устройства"
+            radius="md"
+            fit="contain"
+            mah="75vh"
+          />
         )}
       </Modal>
     </>

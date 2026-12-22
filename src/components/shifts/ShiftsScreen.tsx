@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
 import {
   MantineReactTable,
   useMantineReactTable,
@@ -30,6 +31,7 @@ import {
   ArrowLeftRight,
   Banknote,
   CreditCard,
+  FileSpreadsheet,
   History,
   ListChecks,
   Lock,
@@ -62,6 +64,7 @@ import {
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
 import {
@@ -99,6 +102,13 @@ const STATUS_BADGE_META: Record<ReceiptRecord['status'], { label: string; color:
   returned: { label: 'Возврат', color: 'red' },
 };
 
+const PERIOD_LABELS: Record<ReceiptPeriodFilter, string> = {
+  today: 'Сегодня',
+  shift: 'Текущая смена',
+  '7d': '7 дней',
+  all: 'Все чеки',
+};
+
 interface ShiftsScreenProps {
   staff: StaffProfile;
   currentStore: StorePoint | null;
@@ -113,6 +123,8 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
   const [closeShiftModal, setCloseShiftModal] = useState(false);
   const [inspectOpsShift, setInspectOpsShift] = useState<ShiftRecord | null>(null);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [exportingReceiptsExcel, setExportingReceiptsExcel] = useState(false);
+  const [exportingShiftsExcel, setExportingShiftsExcel] = useState(false);
 
   // Фильтры вкладки «История чеков»
   const [receiptSearch, setReceiptSearch] = useState('');
@@ -188,6 +200,68 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
     void currentShiftQuery.refetch();
     void receiptsQuery.refetch();
     void shiftsHistoryQuery.refetch();
+  };
+
+  const handleExportReceiptsExcel = async () => {
+    if (filteredReceipts.length === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Нет чеков для экспорта',
+        message: 'По выбранным фильтрам список чеков пуст',
+      });
+      return;
+    }
+    setExportingReceiptsExcel(true);
+    try {
+      await exportReceiptsToExcel(filteredReceipts, {
+        storeLabel: currentStore?.name,
+        periodLabel: PERIOD_LABELS[periodFilter],
+      });
+      notifications.show({
+        color: 'teal',
+        title: 'Excel (.xlsx) выгружен',
+        message: `Экспортировано чеков: ${filteredReceipts.length}`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка экспорта чеков',
+        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
+      });
+    } finally {
+      setExportingReceiptsExcel(false);
+    }
+  };
+
+  const handleExportShiftsExcel = async () => {
+    const list = shiftsHistoryQuery.data ?? [];
+    if (list.length === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Нет смен для экспорта',
+        message: 'История смен пуста',
+      });
+      return;
+    }
+    setExportingShiftsExcel(true);
+    try {
+      await exportShiftsToExcel(list, {
+        storeLabel: currentStore?.name,
+      });
+      notifications.show({
+        color: 'teal',
+        title: 'Excel (.xlsx) выгружен',
+        message: `Экспортировано смен: ${list.length}`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка экспорта смен',
+        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
+      });
+    } finally {
+      setExportingShiftsExcel(false);
+    }
   };
 
   /* ── Таблица 1: История чеков ───────────────────────────────────────────── */
@@ -348,7 +422,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
       style: { cursor: 'pointer' },
     }),
     renderTopToolbarCustomActions: () => (
-      <Group gap="xs" align="center">
+      <Group gap="xs" align="center" wrap="wrap">
         <Badge variant="light" color="blue" size="md" className="tabular-nums">
           Чеков: {filteredReceipts.length}
         </Badge>
@@ -543,9 +617,21 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
       className: 'crm-mrt-row',
     }),
     renderTopToolbarCustomActions: () => (
-      <Badge variant="light" color="blue" size="md" className="tabular-nums">
-        Всего смен: {(shiftsHistoryQuery.data ?? []).length}
-      </Badge>
+      <Group gap="xs" align="center" wrap="wrap">
+        <Badge variant="light" color="blue" size="md" className="tabular-nums">
+          Всего смен: {(shiftsHistoryQuery.data ?? []).length}
+        </Badge>
+        <Button
+          size="xs"
+          variant="light"
+          color="green"
+          leftSection={<FileSpreadsheet size={14} />}
+          loading={exportingShiftsExcel}
+          onClick={() => void handleExportShiftsExcel()}
+        >
+          Экспорт Excel (.xlsx)
+        </Button>
+      </Group>
     ),
   });
 
@@ -797,7 +883,7 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
 
                 <Select
                   size="xs"
-                  w={{ base: "100%", xs: 155 }}
+                  w={{ base: '100%', xs: 155 }}
                   allowDeselect={false}
                   aria-label="Фильтр способа оплаты"
                   value={paymentFilter}
@@ -823,6 +909,18 @@ export function ShiftsScreen({ staff, currentStore }: ShiftsScreenProps) {
                     ]}
                   />
                 </Box>
+
+                <Button
+                  size="xs"
+                  variant="light"
+                  color="green"
+                  style={{ width: isMobile ? '100%' : undefined }}
+                  leftSection={<FileSpreadsheet size={15} />}
+                  loading={exportingReceiptsExcel}
+                  onClick={() => void handleExportReceiptsExcel()}
+                >
+                  Экспорт Excel (.xlsx)
+                </Button>
               </Group>
             </Paper>
 

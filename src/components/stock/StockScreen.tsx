@@ -28,13 +28,16 @@ import {
 } from 'mantine-react-table';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeftRight,
   BatteryCharging,
   Calculator,
   Check,
   ClipboardCheck,
+  Clock,
   Copy,
   Download,
+  FileSpreadsheet,
   History,
   PackagePlus,
   Printer,
@@ -60,8 +63,14 @@ import {
   type StockRow,
   type StorePoint,
 } from '../../api/types';
+import { exportStockToExcel } from '../../utils/excelExport';
 import { formatMoney, toKopeks } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
+import {
+  formatDaysInStock,
+  getDaysInStock,
+  getStockAgeStatus,
+} from '../../utils/stockAge';
 import { BulkReceivingModal } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
@@ -73,6 +82,8 @@ interface StockScreenProps {
   onSendToPos: (row: StockRow) => void;
   onOpenInventory?: () => void;
 }
+
+type DeadStockAgeFilter = 'all' | 'aging_30' | 'dead_60';
 
 const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
   actions: 'Действия',
@@ -134,6 +145,8 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [conditionFilter, setConditionFilter] = useState<'all' | 'new' | 'used'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('in_stock');
+  const [ageFilter, setAgeFilter] = useState<DeadStockAgeFilter>('all');
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});
   const [receivingOpened, setReceivingOpened] = useState(false);
@@ -225,7 +238,8 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
     [],
   );
 
-  const filteredRows = useMemo(() => {
+  // Базовая фильтрация без учёта чипов Dead Stock (чтобы счётчики 30+ / 60+ всегда показывали точное число)
+  const baseFilteredRows = useMemo(() => {
     const queryVariants = buildLayoutVariants(debouncedSearch).map((v) => v.toLowerCase());
     const digitsQuery = debouncedSearch.replace(/\D+/g, '');
 
@@ -272,6 +286,29 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       return true;
     });
   }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, debouncedSearch]);
+
+  const deadStockCounts = useMemo(() => {
+    let aging30Count = 0;
+    let dead60Count = 0;
+    for (const row of baseFilteredRows) {
+      if (row.status === 'sold' || row.qty <= 0) continue;
+      const days = getDaysInStock(row.createdAt);
+      if (days == null) continue;
+      if (days >= 30) aging30Count += 1;
+      if (days >= 60) dead60Count += 1;
+    }
+    return { aging30Count, dead60Count };
+  }, [baseFilteredRows]);
+
+  const filteredRows = useMemo(() => {
+    if (ageFilter === 'all') return baseFilteredRows;
+    const minDays = ageFilter === 'dead_60' ? 60 : 30;
+    return baseFilteredRows.filter((row) => {
+      if (row.status === 'sold' || row.qty <= 0) return false;
+      const days = getDaysInStock(row.createdAt);
+      return days != null && days >= minDays;
+    });
+  }, [baseFilteredRows, ageFilter]);
 
   const rowById = useMemo(() => new Map(rows.map((r) => [r.rowId, r])), [rows]);
 
@@ -323,7 +360,8 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
     warehouseFilter !== 'all' ||
     categoryFilter !== 'all' ||
     conditionFilter !== 'all' ||
-    statusFilter !== 'in_stock';
+    statusFilter !== 'in_stock' ||
+    ageFilter !== 'all';
 
   const handleResetFilters = () => {
     setSearch('');
@@ -331,6 +369,46 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
     setCategoryFilter('all');
     setConditionFilter('all');
     setStatusFilter('in_stock');
+    setAgeFilter('all');
+  };
+
+  const handleExportExcel = async () => {
+    if (filteredRows.length === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Нет данных для экспорта',
+        message: 'По текущим фильтрам список остатков пуст',
+      });
+      return;
+    }
+
+    setExportingExcel(true);
+    try {
+      const ageLabel =
+        ageFilter === 'dead_60'
+          ? 'Критично (60+ дн.)'
+          : ageFilter === 'aging_30'
+            ? 'Залежавшиеся (30+ дн.)'
+            : '';
+      await exportStockToExcel(filteredRows, {
+        canViewCostPrice: showCost,
+        storeLabel: currentStore?.name,
+        filterSummary: ageLabel,
+      });
+      notifications.show({
+        color: 'teal',
+        title: 'Excel (.xlsx) выгружен',
+        message: `Экспортировано позиций: ${filteredRows.length}`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка формирования Excel',
+        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx отчёт',
+      });
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -351,6 +429,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       'АКБ (%)',
       'Точка / Склад',
       'Статус',
+      'Дней на складе',
       ...(showCost ? ['Себестоимость (₽)'] : []),
       'Цена продажи (₽)',
       'Остаток (шт.)',
@@ -360,6 +439,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       headers.map(escapeCsvCell).join(';'),
       ...filteredRows.map((r) => {
         const statusLabel = STOCK_STATUS_LABELS[r.status]?.label ?? r.status;
+        const days = getDaysInStock(r.createdAt);
         const cells: Array<string | number> = [
           r.model,
           r.categoryName,
@@ -368,6 +448,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
           r.batteryHealth != null ? `${r.batteryHealth}%` : '',
           r.pointName,
           statusLabel,
+          days != null ? days : '',
           ...(showCost ? [r.cost != null ? r.cost : ''] : []),
           r.price,
           r.qty,
@@ -401,7 +482,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       {
         accessorKey: 'model',
         header: 'Модель',
-        size: 250,
+        size: 245,
         Cell: ({ row }) => {
           const item = row.original;
           return (
@@ -426,7 +507,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       {
         accessorKey: 'codeDisplay',
         header: 'IMEI / S/N',
-        size: 195,
+        size: 190,
         Cell: ({ row }) => {
           const item = row.original;
           const copyValue = item.imei || item.serialNo;
@@ -473,7 +554,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       {
         accessorKey: 'conditionLabel',
         header: 'Состояние',
-        size: 150,
+        size: 145,
         Cell: ({ row }) => {
           const item = row.original;
           return (
@@ -503,7 +584,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
       {
         accessorKey: 'pointName',
         header: 'Точка',
-        size: 200,
+        size: 185,
         Cell: ({ row }) => {
           const item = row.original;
           const st = STOCK_STATUS_LABELS[item.status];
@@ -518,6 +599,62 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
                 </Badge>
               </Box>
             </Stack>
+          );
+        },
+      },
+      {
+        id: 'daysInStock',
+        header: 'На складе',
+        size: 125,
+        accessorFn: (row) => {
+          if (row.status === 'sold' || row.qty <= 0) return -1;
+          return getDaysInStock(row.createdAt) ?? -1;
+        },
+        Cell: ({ row }) => {
+          const item = row.original;
+          if (item.status === 'sold' || item.qty <= 0) {
+            return (
+              <Text size="xs" c="dimmed">
+                —
+              </Text>
+            );
+          }
+          const days = getDaysInStock(item.createdAt);
+          const status = getStockAgeStatus(days);
+          if (status === 'dead') {
+            return (
+              <Tooltip label="Критично: товар лежит на складе 60+ дней" withArrow>
+                <Badge
+                  size="sm"
+                  color="red"
+                  variant="light"
+                  leftSection={<AlertTriangle size={11} />}
+                  className="tabular-nums"
+                >
+                  {formatDaysInStock(days)}
+                </Badge>
+              </Tooltip>
+            );
+          }
+          if (status === 'aging') {
+            return (
+              <Tooltip label="Залежавшийся остаток: на складе 30+ дней" withArrow>
+                <Badge
+                  size="sm"
+                  color="orange"
+                  variant="light"
+                  leftSection={<Clock size={11} />}
+                  className="tabular-nums"
+                >
+                  {formatDaysInStock(days)}
+                </Badge>
+              </Tooltip>
+            );
+          }
+          return (
+            <Text size="xs" c="dimmed" className="tabular-nums">
+              {formatDaysInStock(days)}
+            </Text>
           );
         },
       },
@@ -670,7 +807,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
     );
 
     return list;
-  }, [showCost, allowPos, allowTransfer, onSendToPos]);
+  }, [showCost, allowPos, allowTransfer, onSendToPos, printingBatch]);
 
   const mobileHiddenColumns = useMemo(
     () => ({
@@ -723,7 +860,7 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
     mantineTableContainerProps: {
       style: {
         ...RESPONSIVE_MRT_CONTAINER_PROPS.style,
-        maxHeight: isMobile ? undefined : 'calc(100vh - 320px)',
+        maxHeight: isMobile ? undefined : 'calc(100vh - 340px)',
       },
     },
     mantineTableProps: {
@@ -886,6 +1023,18 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
             </Button>
 
             <Button
+              variant="light"
+              color="green"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? '1 1 auto' : undefined }}
+              leftSection={<FileSpreadsheet size={16} />}
+              loading={exportingExcel}
+              onClick={() => void handleExportExcel()}
+            >
+              Экспорт Excel (.xlsx)
+            </Button>
+
+            <Button
               variant="default"
               className="crm-touch-btn"
               style={{ flex: isMobile ? '1 1 auto' : undefined }}
@@ -938,81 +1087,148 @@ export function StockScreen({ staff, currentStore, onSendToPos, onOpenInventory 
         </Alert>
       )}
 
-      {/* Фильтры в одну строку */}
+      {/* Фильтры в одну строку + быстрые чип-фильтры контроля Dead Stock */}
       <Paper p="sm">
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs">
-          <TextInput
-            placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
-            leftSection={<Search size={16} />}
-            value={search}
-            onChange={(e) => setSearch(e.currentTarget.value)}
-            rightSection={
-              search ? (
-                <ActionIcon
-                  size="sm"
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => setSearch('')}
-                  aria-label="Очистить поиск"
-                >
-                  <X size={14} />
-                </ActionIcon>
-              ) : null
-            }
-          />
-
-          <Select
-            data={warehouseSelectData}
-            value={warehouseFilter}
-            onChange={(val) => setWarehouseFilter(val || 'all')}
-            searchable
-            aria-label="Фильтр по точке или складу"
-          />
-
-          <Select
-            data={categorySelectData}
-            value={categoryFilter}
-            onChange={(val) => setCategoryFilter(val || 'all')}
-            searchable
-            aria-label="Фильтр по категории"
-          />
-
-          <Box className="crm-scroll-strip">
-            <SegmentedControl
-              fullWidth
-              value={conditionFilter}
-              onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
-              data={[
-                { value: 'all', label: 'Все' },
-                { value: 'new', label: 'Новые' },
-                { value: 'used', label: 'Б/У' },
-              ]}
+        <Stack gap="xs">
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs">
+            <TextInput
+              placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
+              leftSection={<Search size={16} />}
+              value={search}
+              onChange={(e) => setSearch(e.currentTarget.value)}
+              rightSection={
+                search ? (
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => setSearch('')}
+                    aria-label="Очистить поиск"
+                  >
+                    <X size={14} />
+                  </ActionIcon>
+                ) : null
+              }
             />
-          </Box>
 
-          <Group gap={6} wrap="nowrap">
             <Select
-              style={{ flex: 1 }}
-              data={statusSelectData}
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(val || 'all')}
-              aria-label="Фильтр по статусу устройства"
+              data={warehouseSelectData}
+              value={warehouseFilter}
+              onChange={(val) => setWarehouseFilter(val || 'all')}
+              searchable
+              aria-label="Фильтр по точке или складу"
             />
-            {hasActiveFilters && (
-              <Tooltip label="Сбросить все фильтры" withArrow>
-                <ActionIcon
-                  variant="light"
-                  color="gray"
-                  size="lg"
-                  onClick={handleResetFilters}
-                  aria-label="Сбросить фильтры"
+
+            <Select
+              data={categorySelectData}
+              value={categoryFilter}
+              onChange={(val) => setCategoryFilter(val || 'all')}
+              searchable
+              aria-label="Фильтр по категории"
+            />
+
+            <Box className="crm-scroll-strip">
+              <SegmentedControl
+                fullWidth
+                value={conditionFilter}
+                onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+                data={[
+                  { value: 'all', label: 'Все' },
+                  { value: 'new', label: 'Новые' },
+                  { value: 'used', label: 'Б/У' },
+                ]}
+              />
+            </Box>
+
+            <Group gap={6} wrap="nowrap">
+              <Select
+                style={{ flex: 1 }}
+                data={statusSelectData}
+                value={statusFilter}
+                onChange={(val) => setStatusFilter(val || 'all')}
+                aria-label="Фильтр по статусу устройства"
+              />
+              {hasActiveFilters && (
+                <Tooltip label="Сбросить все фильтры" withArrow>
+                  <ActionIcon
+                    variant="light"
+                    color="gray"
+                    size="lg"
+                    onClick={handleResetFilters}
+                    aria-label="Сбросить фильтры"
+                  >
+                    <RotateCcw size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+            </Group>
+          </SimpleGrid>
+
+          {/* Быстрые чипы Dead Stock (30+ и 60+ дней на складе) со счётчиками */}
+          <Group gap="xs" wrap="wrap" align="center">
+            <Text size="xs" fw={600} c="dimmed">
+              Контроль оборачиваемости:
+            </Text>
+
+            <Button
+              size="compact-xs"
+              radius="xl"
+              variant={ageFilter === 'all' ? 'filled' : 'default'}
+              color={ageFilter === 'all' ? 'dark' : 'gray'}
+              onClick={() => setAgeFilter('all')}
+            >
+              Все сроки
+            </Button>
+
+            <Button
+              size="compact-xs"
+              radius="xl"
+              color="orange"
+              variant={ageFilter === 'aging_30' ? 'filled' : 'light'}
+              leftSection={<Clock size={12} />}
+              rightSection={
+                <Badge
+                  size="xs"
+                  circle={deadStockCounts.aging30Count < 10}
+                  color={ageFilter === 'aging_30' ? 'dark' : 'orange'}
+                  variant={ageFilter === 'aging_30' ? 'white' : 'filled'}
+                  className="tabular-nums"
                 >
-                  <RotateCcw size={16} />
-                </ActionIcon>
-              </Tooltip>
-            )}
+                  {deadStockCounts.aging30Count}
+                </Badge>
+              }
+              onClick={() =>
+                setAgeFilter((prev) => (prev === 'aging_30' ? 'all' : 'aging_30'))
+              }
+            >
+              Залежавшиеся (30+ дн.)
+            </Button>
+
+            <Button
+              size="compact-xs"
+              radius="xl"
+              color="red"
+              variant={ageFilter === 'dead_60' ? 'filled' : 'light'}
+              leftSection={<AlertTriangle size={12} />}
+              rightSection={
+                <Badge
+                  size="xs"
+                  circle={deadStockCounts.dead60Count < 10}
+                  color={ageFilter === 'dead_60' ? 'dark' : 'red'}
+                  variant={ageFilter === 'dead_60' ? 'white' : 'filled'}
+                  className="tabular-nums"
+                >
+                  {deadStockCounts.dead60Count}
+                </Badge>
+              }
+              onClick={() =>
+                setAgeFilter((prev) => (prev === 'dead_60' ? 'all' : 'dead_60'))
+              }
+            >
+              Критично (60+ дн.)
+            </Button>
           </Group>
-        </SimpleGrid>
+        </Stack>
       </Paper>
 
       {/* Таблица остатков и IMEI на базе mantine-react-table */}
