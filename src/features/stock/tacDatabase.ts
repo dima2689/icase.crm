@@ -1,9 +1,16 @@
+import Fuse from 'fuse.js';
+
 export interface TacLookupResult {
   tac: string;
   brand: string;
   model: string;
   source: 'custom' | 'builtin';
   customModelId?: string;
+  customCategoryId?: string;
+  lastPurchasePrice?: number;
+  lastRetailPrice?: number;
+  storage?: string;
+  color?: string;
 }
 
 export interface CustomTacEntry {
@@ -11,10 +18,35 @@ export interface CustomTacEntry {
   brand: string;
   modelName: string;
   modelId?: string;
+  categoryId?: string;
+  storage?: string;
+  color?: string;
+  updatedAt: string;
+}
+
+export interface QuickReceiveMemoryRecord {
+  modelId: string;
+  modelName?: string;
+  categoryId: string;
+  lastPurchasePrice: number;
+  lastRetailPrice: number;
+  storage: string;
+  color?: string;
   updatedAt: string;
 }
 
 export const CUSTOM_TAC_STORAGE_KEY = 'stock_custom_tac_map';
+export const QUICK_RECEIVE_MEMORY_KEY = 'stock_quick_receive_memory';
+
+export const STORAGE_CHIP_OPTIONS = [
+  { value: '64GB', label: '64' },
+  { value: '128GB', label: '128' },
+  { value: '256GB', label: '256' },
+  { value: '512GB', label: '512' },
+  { value: '1TB', label: '1TB' },
+] as const;
+
+export type CanonicalStorageValue = (typeof STORAGE_CHIP_OPTIONS)[number]['value'];
 
 interface BuiltinTacRecord {
   brand: 'Apple' | 'Samsung' | 'Xiaomi';
@@ -22,9 +54,9 @@ interface BuiltinTacRecord {
 }
 
 /**
- * Локальный справочник популярных 8-значных TAC-кодов розничных смартфонов:
- * Apple iPhone (11–16: базовые, mini/Plus, Pro, Pro Max),
- * Samsung Galaxy (S22–S25, A-серия),
+ * Расширенный локальный справочник популярных 8-значных TAC-кодов розничных смартфонов:
+ * Apple iPhone (11–16 всех версий + SE),
+ * Samsung Galaxy (S21–S25, A-серия),
  * Xiaomi / Redmi / Poco.
  */
 export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> = {
@@ -32,16 +64,20 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
   '35057953': { brand: 'Apple', model: 'iPhone 16' },
   '35267995': { brand: 'Apple', model: 'iPhone 16' },
   '35413281': { brand: 'Apple', model: 'iPhone 16' },
+  '35638190': { brand: 'Apple', model: 'iPhone 16' },
   '35174884': { brand: 'Apple', model: 'iPhone 16 Plus' },
   '35684192': { brand: 'Apple', model: 'iPhone 16 Plus' },
+  '35792041': { brand: 'Apple', model: 'iPhone 16 Plus' },
   '35048291': { brand: 'Apple', model: 'iPhone 16 Pro' },
   '35284910': { brand: 'Apple', model: 'iPhone 16 Pro' },
   '35691418': { brand: 'Apple', model: 'iPhone 16 Pro' },
   '35891204': { brand: 'Apple', model: 'iPhone 16 Pro' },
+  '35910482': { brand: 'Apple', model: 'iPhone 16 Pro' },
   '35079164': { brand: 'Apple', model: 'iPhone 16 Pro Max' },
   '35391502': { brand: 'Apple', model: 'iPhone 16 Pro Max' },
   '35742819': { brand: 'Apple', model: 'iPhone 16 Pro Max' },
   '35940176': { brand: 'Apple', model: 'iPhone 16 Pro Max' },
+  '35834912': { brand: 'Apple', model: 'iPhone 16 Pro Max' },
   '35482916': { brand: 'Apple', model: 'iPhone 16e' },
 
   // === Apple iPhone 15 Series ===
@@ -49,29 +85,37 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
   '35404765': { brand: 'Apple', model: 'iPhone 15' },
   '35659792': { brand: 'Apple', model: 'iPhone 15' },
   '35805921': { brand: 'Apple', model: 'iPhone 15' },
+  '35920415': { brand: 'Apple', model: 'iPhone 15' },
   '35185072': { brand: 'Apple', model: 'iPhone 15 Plus' },
   '35549811': { brand: 'Apple', model: 'iPhone 15 Plus' },
+  '35710482': { brand: 'Apple', model: 'iPhone 15 Plus' },
   '35243380': { brand: 'Apple', model: 'iPhone 15 Pro' },
   '35449533': { brand: 'Apple', model: 'iPhone 15 Pro' },
   '35574660': { brand: 'Apple', model: 'iPhone 15 Pro' },
   '35674115': { brand: 'Apple', model: 'iPhone 15 Pro' },
+  '35841209': { brand: 'Apple', model: 'iPhone 15 Pro' },
   '35002643': { brand: 'Apple', model: 'iPhone 15 Pro Max' },
   '35423091': { brand: 'Apple', model: 'iPhone 15 Pro Max' },
   '35536179': { brand: 'Apple', model: 'iPhone 15 Pro Max' },
   '35679711': { brand: 'Apple', model: 'iPhone 15 Pro Max' },
+  '35897412': { brand: 'Apple', model: 'iPhone 15 Pro Max' },
 
   // === Apple iPhone 14 Series ===
   '35302725': { brand: 'Apple', model: 'iPhone 14' },
   '35486561': { brand: 'Apple', model: 'iPhone 14' },
   '35687114': { brand: 'Apple', model: 'iPhone 14' },
+  '35819402': { brand: 'Apple', model: 'iPhone 14' },
   '35154862': { brand: 'Apple', model: 'iPhone 14 Plus' },
   '35664913': { brand: 'Apple', model: 'iPhone 14 Plus' },
+  '35781204': { brand: 'Apple', model: 'iPhone 14 Plus' },
   '35011436': { brand: 'Apple', model: 'iPhone 14 Pro' },
   '35345951': { brand: 'Apple', model: 'iPhone 14 Pro' },
   '35762971': { brand: 'Apple', model: 'iPhone 14 Pro' },
+  '35912840': { brand: 'Apple', model: 'iPhone 14 Pro' },
   '35133534': { brand: 'Apple', model: 'iPhone 14 Pro Max' },
   '35568082': { brand: 'Apple', model: 'iPhone 14 Pro Max' },
   '35942188': { brand: 'Apple', model: 'iPhone 14 Pro Max' },
+  '35820194': { brand: 'Apple', model: 'iPhone 14 Pro Max' },
 
   // === Apple iPhone 13 Series ===
   '35163847': { brand: 'Apple', model: 'iPhone 13' },
@@ -92,19 +136,23 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
   '35591648': { brand: 'Apple', model: 'iPhone 12' },
   '35749211': { brand: 'Apple', model: 'iPhone 12' },
   '35301311': { brand: 'Apple', model: 'iPhone 12 mini' },
+  '35674011': { brand: 'Apple', model: 'iPhone 12 mini' },
   '35305111': { brand: 'Apple', model: 'iPhone 12 Pro' },
   '35668711': { brand: 'Apple', model: 'iPhone 12 Pro' },
   '35302511': { brand: 'Apple', model: 'iPhone 12 Pro Max' },
   '35671911': { brand: 'Apple', model: 'iPhone 12 Pro Max' },
 
-  // === Apple iPhone 11 Series ===
+  // === Apple iPhone 11 & SE Series ===
   '35391510': { brand: 'Apple', model: 'iPhone 11' },
   '35656310': { brand: 'Apple', model: 'iPhone 11' },
   '35680411': { brand: 'Apple', model: 'iPhone 11' },
+  '35298811': { brand: 'Apple', model: 'iPhone 11' },
   '35383510': { brand: 'Apple', model: 'iPhone 11 Pro' },
   '35384410': { brand: 'Apple', model: 'iPhone 11 Pro Max' },
+  '35649510': { brand: 'Apple', model: 'iPhone SE 2020' },
+  '35115349': { brand: 'Apple', model: 'iPhone SE 2022' },
 
-  // === Samsung Galaxy S Series (S22 / S23 / S24 / S25) ===
+  // === Samsung Galaxy S Series (S21–S25) ===
   '35069247': { brand: 'Samsung', model: 'Galaxy S25' },
   '35190845': { brand: 'Samsung', model: 'Galaxy S25+' },
   '35281764': { brand: 'Samsung', model: 'Galaxy S25 Ultra' },
@@ -121,37 +169,310 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
   '35019578': { brand: 'Samsung', model: 'Galaxy S22' },
   '35128634': { brand: 'Samsung', model: 'Galaxy S22+' },
   '35290418': { brand: 'Samsung', model: 'Galaxy S22 Ultra' },
+  '35871412': { brand: 'Samsung', model: 'Galaxy S21' },
+  '35901212': { brand: 'Samsung', model: 'Galaxy S21 Ultra' },
+  '35924812': { brand: 'Samsung', model: 'Galaxy S21 FE' },
 
   // === Samsung Galaxy A Series ===
+  '35149208': { brand: 'Samsung', model: 'Galaxy A56' },
   '35107462': { brand: 'Samsung', model: 'Galaxy A55' },
   '35521948': { brand: 'Samsung', model: 'Galaxy A55' },
   '35091624': { brand: 'Samsung', model: 'Galaxy A54' },
+  '35219084': { brand: 'Samsung', model: 'Galaxy A36' },
   '35348219': { brand: 'Samsung', model: 'Galaxy A35' },
   '35412087': { brand: 'Samsung', model: 'Galaxy A34' },
   '35603841': { brand: 'Samsung', model: 'Galaxy A25' },
+  '35648102': { brand: 'Samsung', model: 'Galaxy A24' },
   '35720419': { brand: 'Samsung', model: 'Galaxy A16' },
   '35781935': { brand: 'Samsung', model: 'Galaxy A15' },
+  '35812049': { brand: 'Samsung', model: 'Galaxy A14' },
 
   // === Xiaomi / Redmi / Poco ===
+  '86018407': { brand: 'Xiaomi', model: 'Xiaomi 15' },
+  '86029107': { brand: 'Xiaomi', model: 'Xiaomi 15 Pro' },
   '86049106': { brand: 'Xiaomi', model: 'Xiaomi 14' },
   '86192407': { brand: 'Xiaomi', model: 'Xiaomi 14 Ultra' },
   '86274506': { brand: 'Xiaomi', model: 'Xiaomi 14T' },
   '86319806': { brand: 'Xiaomi', model: 'Xiaomi 14T Pro' },
+  '86412006': { brand: 'Xiaomi', model: 'Xiaomi 13' },
   '86451206': { brand: 'Xiaomi', model: 'Xiaomi 13T' },
+  '86478906': { brand: 'Xiaomi', model: 'Xiaomi 13T Pro' },
   '86530906': { brand: 'Xiaomi', model: 'Redmi Note 14 Pro' },
+  '86549106': { brand: 'Xiaomi', model: 'Redmi Note 14 Pro+' },
+  '86571206': { brand: 'Xiaomi', model: 'Redmi Note 14' },
   '86614206': { brand: 'Xiaomi', model: 'Redmi Note 13 Pro' },
+  '86638406': { brand: 'Xiaomi', model: 'Redmi Note 13 Pro+' },
   '86698306': { brand: 'Xiaomi', model: 'Redmi Note 13' },
+  '86712005': { brand: 'Xiaomi', model: 'Redmi Note 12 Pro' },
+  '86729405': { brand: 'Xiaomi', model: 'Redmi Note 12' },
   '86741506': { brand: 'Xiaomi', model: 'Redmi 14C' },
   '86792606': { brand: 'Xiaomi', model: 'Redmi 13C' },
+  '86810407': { brand: 'Xiaomi', model: 'Poco X7 Pro' },
   '86834106': { brand: 'Xiaomi', model: 'Poco X6 Pro' },
+  '86851906': { brand: 'Xiaomi', model: 'Poco X6' },
   '86895706': { brand: 'Xiaomi', model: 'Poco F6' },
+  '86910406': { brand: 'Xiaomi', model: 'Poco F6 Pro' },
   '86941206': { brand: 'Xiaomi', model: 'Poco M6 Pro' },
 };
+
+/**
+ * Проверка контрольной суммы 15-значного IMEI по алгоритму Луна (Luhn).
+ * Используется для неблокирующего предупреждения о возможной опечатке.
+ */
+export function isValidImeiLuhn(rawImei: string): boolean {
+  const digits = String(rawImei ?? '').replace(/\D+/g, '');
+  if (digits.length !== 15) return false;
+
+  let sum = 0;
+  for (let i = 0; i < 15; i += 1) {
+    let d = Number(digits[i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * Гарантированно приводит `id` к непустой строке и убирает любые дублирующиеся `value`
+ * для безопасной передачи в `Mantine Select`.
+ */
+export function buildUniqueSelectOptions<T>(
+  items: readonly T[],
+  getId: (item: T) => string | number | null | undefined,
+  getLabel: (item: T) => string,
+): Array<{ value: string; label: string }> {
+  const seen = new Set<string>();
+  const options: Array<{ value: string; label: string }> = [];
+  for (const item of items) {
+    const rawId = getId(item);
+    if (rawId === null || rawId === undefined) continue;
+    const value = String(rawId).trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    const label = String(getLabel(item) || value).trim() || value;
+    options.push({ value, label });
+  }
+  return options;
+}
+
+/**
+ * Извлекает канонический объём памяти (`64GB | 128GB | 256GB | 512GB | 1TB`)
+ * из названия модели или поля `memory`.
+ */
+export function extractStorageFromText(rawText: string | null | undefined): string {
+  const text = String(rawText ?? '').trim();
+  if (!text) return '';
+
+  // 1TB / 1 ТБ / 1024GB
+  if (/(?:^|[\s/,(\-_])(?:1\s*(?:tb|тб)|1024\s*(?:gb|гб)?)(?=$|[\s/,)\-_])/i.test(text)) {
+    return '1TB';
+  }
+
+  // Формат RAM/ROM вроде 8/256, 12/512, 6/128, 4/64
+  const ramRomMatch = /(?:^|[\s,(])\d{1,2}\s*\/\s*(64|128|256|512|1024)(?:\s*(?:gb|гб))?(?=$|[\s,)])/i.exec(
+    text,
+  );
+  if (ramRomMatch) {
+    return ramRomMatch[1] === '1024' ? '1TB' : `${ramRomMatch[1]}GB`;
+  }
+
+  // Стандартный формат 64GB, 128 ГБ, 256Gb, 512 гб или точное значение чипса
+  const explicitMatch = /(?:^|[\s/,(\-_])(64|128|256|512)\s*(?:gb|гб)(?=$|[\s/,)\-_])/i.exec(text);
+  if (explicitMatch) {
+    return `${explicitMatch[1]}GB`;
+  }
+
+  const standaloneExact = /^(64|128|256|512)(?:gb|гб)?$/i.exec(text);
+  if (standaloneExact) {
+    return `${standaloneExact[1]}GB`;
+  }
+
+  return '';
+}
+
+const KNOWN_COLOR_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
+  { pattern: /natural\s+titanium|натуральн[а-яё]*\s+титан[а-яё]*/iu, label: 'Natural Titanium' },
+  { pattern: /desert\s+titanium|пустынн[а-яё]*\s+титан[а-яё]*/iu, label: 'Desert Titanium' },
+  { pattern: /black\s+titanium|ч[её]рн[а-яё]*\s+титан[а-яё]*/iu, label: 'Black Titanium' },
+  { pattern: /white\s+titanium|бел[а-яё]*\s+титан[а-яё]*/iu, label: 'White Titanium' },
+  { pattern: /blue\s+titanium|син[а-яё]*\s+титан[а-яё]*/iu, label: 'Blue Titanium' },
+  { pattern: /space\s+black/iu, label: 'Space Black' },
+  { pattern: /space\s+gr[ae]y/iu, label: 'Space Gray' },
+  { pattern: /deep\s+purple/iu, label: 'Deep Purple' },
+  { pattern: /sierra\s+blue/iu, label: 'Sierra Blue' },
+  { pattern: /alpine\s+green/iu, label: 'Alpine Green' },
+  { pattern: /\bmidnight\b|т[её]мн[а-яё]*\s+ночь/iu, label: 'Midnight' },
+  { pattern: /\bstarlight\b|сияющ[а-яё]*\s+звезд[а-яё]*/iu, label: 'Starlight' },
+  { pattern: /\bultramarine\b|ультрамарин[а-яё]*/iu, label: 'Ultramarine' },
+  { pattern: /\bteal\b|бирюзов[а-яё]*/iu, label: 'Teal' },
+  { pattern: /\bgraphite\b|графит[а-яё]*/iu, label: 'Graphite' },
+  { pattern: /\bsilver\b|серебрист[а-яё]*/iu, label: 'Silver' },
+  { pattern: /\bgold\b|золот[а-яё]*/iu, label: 'Gold' },
+  { pattern: /\bpink\b|розов[а-яё]*/iu, label: 'Pink' },
+  { pattern: /\bpurple\b|фиолетов[а-яё]*/iu, label: 'Purple' },
+  { pattern: /\bblue\b|син[а-яё]+|голуб[а-яё]+/iu, label: 'Blue' },
+  { pattern: /\bgreen\b|зел[её]н[а-яё]+/iu, label: 'Green' },
+  { pattern: /\byellow\b|ж[её]лт[а-яё]+/iu, label: 'Yellow' },
+  { pattern: /\bred\b|красн[а-яё]+/iu, label: 'Red' },
+  { pattern: /\bblack\b|ч[её]рн[а-яё]+/iu, label: 'Black' },
+  { pattern: /\bwhite\b|бел[а-яё]+/iu, label: 'White' },
+];
+
+export function extractColorFromText(rawText: string | null | undefined): string {
+  const text = String(rawText ?? '').trim();
+  if (!text) return '';
+  for (const entry of KNOWN_COLOR_PATTERNS) {
+    if (entry.pattern.test(text)) {
+      return entry.label;
+    }
+  }
+  return '';
+}
 
 export function extractTacFromImei(rawImei: string): string | null {
   const digits = String(rawImei || '').replace(/\D+/g, '');
   if (digits.length < 8) return null;
   return digits.slice(0, 8);
+}
+
+export function inferBrandFromModelName(modelName: string): string {
+  const lower = modelName.toLowerCase();
+  if (lower.includes('iphone') || lower.includes('apple') || lower.includes('ipad')) {
+    return 'Apple';
+  }
+  if (lower.includes('samsung') || lower.includes('galaxy')) {
+    return 'Samsung';
+  }
+  if (lower.includes('xiaomi') || lower.includes('redmi') || lower.includes('poco')) {
+    return 'Xiaomi';
+  }
+  return 'Смартфон';
+}
+
+export function loadQuickReceiveMemory(): Record<string, QuickReceiveMemoryRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(QUICK_RECEIVE_MEMORY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, QuickReceiveMemoryRecord> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object') continue;
+      const rec = val as Partial<QuickReceiveMemoryRecord>;
+      const modelId = String(rec.modelId ?? '').trim();
+      if (!modelId && !rec.modelName) continue;
+      out[key] = {
+        modelId,
+        modelName: rec.modelName ? String(rec.modelName) : undefined,
+        categoryId: String(rec.categoryId ?? '').trim(),
+        lastPurchasePrice: Math.max(0, Number(rec.lastPurchasePrice) || 0),
+        lastRetailPrice: Math.max(0, Number(rec.lastRetailPrice) || 0),
+        storage: extractStorageFromText(rec.storage) || String(rec.storage ?? '').trim(),
+        color: rec.color ? String(rec.color).trim() : undefined,
+        updatedAt: String(rec.updatedAt ?? ''),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function lookupQuickReceiveMemoryByTac(rawImei: string): QuickReceiveMemoryRecord | null {
+  const tac = extractTacFromImei(rawImei);
+  if (!tac) return null;
+  const store = loadQuickReceiveMemory();
+  return store[tac] ?? null;
+}
+
+export function lookupQuickReceiveMemoryByModelId(
+  modelId: string | null | undefined,
+): QuickReceiveMemoryRecord | null {
+  const cleanId = String(modelId ?? '').trim();
+  if (!cleanId) return null;
+  const store = loadQuickReceiveMemory();
+  return store[`model:${cleanId}`] ?? null;
+}
+
+/**
+ * Сохраняет самообучаемую память приёмки в `localStorage` (`stock_quick_receive_memory`):
+ * - по первым 8 цифрам IMEI (`tac -> { modelId, categoryId, lastPurchasePrice, lastRetailPrice, storage }`)
+ * - по `model:<modelId>` для мгновенного автозаполнения закупочной и розничной цены следующей коробки той же модели.
+ */
+export function saveQuickReceiveMemory(input: {
+  imei?: string | null;
+  modelId: string;
+  modelName?: string;
+  categoryId?: string | null;
+  lastPurchasePrice?: number | null;
+  lastRetailPrice?: number | null;
+  storage?: string | null;
+  color?: string | null;
+}): void {
+  if (typeof window === 'undefined') return;
+  const cleanModelId = String(input.modelId ?? '').trim();
+  if (!cleanModelId) return;
+
+  try {
+    const store = loadQuickReceiveMemory();
+    const prevModelRec = store[`model:${cleanModelId}`];
+    const purchase =
+      input.lastPurchasePrice != null && Number(input.lastPurchasePrice) > 0
+        ? Number(input.lastPurchasePrice)
+        : (prevModelRec?.lastPurchasePrice ?? 0);
+    const retail =
+      input.lastRetailPrice != null && Number(input.lastRetailPrice) > 0
+        ? Number(input.lastRetailPrice)
+        : (prevModelRec?.lastRetailPrice ?? 0);
+    const normalizedStorage =
+      extractStorageFromText(input.storage) ||
+      extractStorageFromText(input.modelName) ||
+      prevModelRec?.storage ||
+      '';
+    const cleanCategoryId = String(input.categoryId ?? prevModelRec?.categoryId ?? '').trim();
+    const cleanColor =
+      String(input.color ?? '').trim() ||
+      extractColorFromText(input.modelName) ||
+      prevModelRec?.color ||
+      undefined;
+    const nowIso = new Date().toISOString();
+
+    const record: QuickReceiveMemoryRecord = {
+      modelId: cleanModelId,
+      modelName: input.modelName?.trim() || prevModelRec?.modelName,
+      categoryId: cleanCategoryId,
+      lastPurchasePrice: purchase,
+      lastRetailPrice: retail,
+      storage: normalizedStorage,
+      color: cleanColor,
+      updatedAt: nowIso,
+    };
+
+    store[`model:${cleanModelId}`] = record;
+
+    const tac = input.imei ? extractTacFromImei(input.imei) : null;
+    if (tac) {
+      store[tac] = record;
+    }
+
+    window.localStorage.setItem(QUICK_RECEIVE_MEMORY_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+
+  if (input.imei && input.modelName) {
+    rememberCustomTacModel(input.imei, {
+      modelId: cleanModelId,
+      modelName: input.modelName,
+      categoryId: input.categoryId ?? undefined,
+      storage: input.storage ?? undefined,
+      color: input.color ?? undefined,
+    });
+  }
 }
 
 export function loadCustomTacMap(): Record<string, CustomTacEntry> {
@@ -174,6 +495,9 @@ export function loadCustomTacMap(): Record<string, CustomTacEntry> {
         brand: String(rec.brand || inferBrandFromModelName(modelName)),
         modelName,
         modelId: rec.modelId ? String(rec.modelId) : undefined,
+        categoryId: rec.categoryId ? String(rec.categoryId) : undefined,
+        storage: rec.storage ? String(rec.storage) : undefined,
+        color: rec.color ? String(rec.color) : undefined,
         updatedAt: String(rec.updatedAt || ''),
       };
     }
@@ -183,32 +507,33 @@ export function loadCustomTacMap(): Record<string, CustomTacEntry> {
   }
 }
 
-export function inferBrandFromModelName(modelName: string): string {
-  const lower = modelName.toLowerCase();
-  if (lower.includes('iphone') || lower.includes('apple') || lower.includes('ipad')) {
-    return 'Apple';
-  }
-  if (lower.includes('samsung') || lower.includes('galaxy')) {
-    return 'Samsung';
-  }
-  if (
-    lower.includes('xiaomi') ||
-    lower.includes('redmi') ||
-    lower.includes('poco')
-  ) {
-    return 'Xiaomi';
-  }
-  return 'Смартфон';
-}
-
 /**
  * Определяет бренд и модель устройства по первым 8 цифрам IMEI (TAC).
- * Пользовательские привязки из localStorage (`stock_custom_tac_map`) имеют приоритет,
- * чтобы приёмщик получал точную товарную позицию из своего каталога (например, с памятью/цветом).
+ * Приоритет:
+ * 1) `stock_quick_receive_memory` (с последними ценами закупки/розницы, категорией и памятью);
+ * 2) `stock_custom_tac_map`;
+ * 3) Встроенный словарь `BUILTIN_TAC_DICTIONARY`.
  */
 export function lookupTacModel(imei: string): TacLookupResult | null {
   const tac = extractTacFromImei(imei);
   if (!tac) return null;
+
+  const quickMem = lookupQuickReceiveMemoryByTac(tac);
+  if (quickMem && (quickMem.modelId || quickMem.modelName)) {
+    const modelLabel = quickMem.modelName || '';
+    return {
+      tac,
+      brand: inferBrandFromModelName(modelLabel),
+      model: modelLabel,
+      source: 'custom',
+      customModelId: quickMem.modelId || undefined,
+      customCategoryId: quickMem.categoryId || undefined,
+      lastPurchasePrice: quickMem.lastPurchasePrice,
+      lastRetailPrice: quickMem.lastRetailPrice,
+      storage: quickMem.storage || undefined,
+      color: quickMem.color,
+    };
+  }
 
   const customMap = loadCustomTacMap();
   const customHit = customMap[tac];
@@ -219,6 +544,9 @@ export function lookupTacModel(imei: string): TacLookupResult | null {
       model: customHit.modelName,
       source: 'custom',
       customModelId: customHit.modelId,
+      customCategoryId: customHit.categoryId,
+      storage: customHit.storage,
+      color: customHit.color,
     };
   }
 
@@ -235,12 +563,16 @@ export function lookupTacModel(imei: string): TacLookupResult | null {
   return null;
 }
 
-/**
- * Самообучающееся сохранение связки TAC (первые 8 цифр IMEI) -> модель каталога в localStorage.
- */
 export function rememberCustomTacModel(
   imei: string,
-  payload: { modelName: string; modelId?: string | null; brand?: string }
+  payload: {
+    modelName: string;
+    modelId?: string | null;
+    categoryId?: string | null;
+    storage?: string | null;
+    color?: string | null;
+    brand?: string;
+  },
 ): void {
   if (typeof window === 'undefined') return;
   const tac = extractTacFromImei(imei);
@@ -254,6 +586,9 @@ export function rememberCustomTacModel(
       brand: payload.brand?.trim() || inferBrandFromModelName(cleanName),
       modelName: cleanName,
       modelId: payload.modelId ? String(payload.modelId) : undefined,
+      categoryId: payload.categoryId ? String(payload.categoryId) : current[tac]?.categoryId,
+      storage: payload.storage ? String(payload.storage) : current[tac]?.storage,
+      color: payload.color ? String(payload.color) : current[tac]?.color,
       updatedAt: new Date().toISOString(),
     };
     window.localStorage.setItem(CUSTOM_TAC_STORAGE_KEY, JSON.stringify(current));
@@ -281,73 +616,197 @@ export function formatSuggestedTacProductName(hit: TacLookupResult): string {
   return `${hit.brand} ${trimmedModel}`.trim();
 }
 
+const NOISE_TOKENS = new Set([
+  'смартфон',
+  'телефон',
+  'мобильный',
+  'сотовый',
+  'apple',
+  'ростест',
+  'eac',
+  'global',
+  'глобал',
+  'dual',
+  'sim',
+  'esim',
+  'nano',
+  '5g',
+  '4g',
+  'lte',
+  'новый',
+  'бу',
+]);
+
+function stripColorPhrases(raw: string): string {
+  let out = raw;
+  for (const entry of KNOWN_COLOR_PATTERNS) {
+    out = out.replace(new RegExp(entry.pattern.source, 'giu'), ' ');
+  }
+  return out.replace(/(?:^|\s)(?:титан[а-яё]*|titanium)(?:$|\s)/giu, ' ');
+}
+
+function normalizeModelCore(raw: string, stripColors = false): string {
+  let prepared = raw
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/б\/у/g, ' бу ')
+    .replace(/\+/g, ' plus ')
+    .replace(/(?:^|[\s,(])\d{1,2}\s*\/\s*(?:64|128|256|512|1024)\s*(?:gb|гб)?(?=$|[\s,)])/giu, ' ')
+    .replace(/(?:^|[\s/,(\-_])(?:64|128|256|512|1024)\s*(?:gb|гб)(?=$|[\s/,)\-_])/giu, ' ')
+    .replace(/(?:^|[\s/,(\-_])1\s*(?:tb|тб)(?=$|[\s/,)\-_])/giu, ' ');
+
+  if (stripColors) {
+    prepared = stripColorPhrases(prepared);
+  }
+
+  const tokens = prepared
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !NOISE_TOKENS.has(tok));
+
+  return tokens.join(' ');
+}
+
+const VARIANT_MODIFIERS = ['pro', 'max', 'plus', 'mini', 'ultra', 'fe', 'note', 'se'] as const;
+
+function hasWordToken(normalizedCore: string, token: string): boolean {
+  return new RegExp(`(?:^|\\s)${token}(?:$|\\s)`, 'i').test(normalizedCore);
+}
+
+function extractModelNumbers(normalizedCore: string): string[] {
+  const matches = normalizedCore.match(/\b(?:[sa]\d{2}|\d{1,2}[a-z]?)\b/gi);
+  return matches ? matches.map((m) => m.toLowerCase()) : [];
+}
+
+function passesStrictVariantParity(targetCore: string, candidateCore: string): boolean {
+  for (const mod of VARIANT_MODIFIERS) {
+    if (hasWordToken(targetCore, mod) !== hasWordToken(candidateCore, mod)) {
+      return false;
+    }
+  }
+  const targetNums = extractModelNumbers(targetCore);
+  if (targetNums.length > 0) {
+    const candidateNums = new Set(extractModelNumbers(candidateCore));
+    for (const num of targetNums) {
+      if (!candidateNums.has(num)) return false;
+    }
+  }
+  return true;
+}
+
 /**
- * Ищет подходящий товар в каталоге по результату TAC-поиска:
+ * Ищет подходящую модель в каталоге CRM по результату TAC-поиска с использованием `fuse.js`:
  * 1) по сохранённому `customModelId`;
- * 2) по точному совпадению названия;
- * 3) по совпадению базовой линейки без ложных срабатываний `Pro` vs `Pro Max` / `Plus` / `Ultra`.
+ * 2) по нормализованному совпадению (без `Apple`, `Смартфон`, памяти и цвета);
+ * 3) через нечёткий поиск `Fuse` со строгой проверкой модификаторов (`Pro` vs `Pro Max`, `Plus`, `Ultra`, поколение).
  */
 export function findCatalogProductForTac<
-  T extends { id: string; name: string; trackSerial?: boolean }
+  T extends { id: string; name: string; trackSerial?: boolean },
 >(hit: TacLookupResult, products: readonly T[]): T | null {
+  if (products.length === 0) return null;
+
   if (hit.customModelId) {
-    const byId = products.find((p) => p.id === hit.customModelId);
+    const targetId = String(hit.customModelId);
+    const byId = products.find((p) => String(p.id) === targetId);
     if (byId) return byId;
   }
 
-  const normalize = (value: string) =>
-    value
-      .toLowerCase()
-      .replace(/ё/g, 'е')
-      .replace(/\s+/g, ' ')
-      .trim();
+  const targetCore = normalizeModelCore(hit.model || formatSuggestedTacProductName(hit));
+  if (!targetCore) return null;
 
-  const targetModel = normalize(hit.model);
-  const fullTarget = normalize(formatSuggestedTacProductName(hit));
+  const targetWithoutGalaxy = targetCore.replace(/\bgalaxy\b/g, '').replace(/\s+/g, ' ').trim();
 
-  const exact = products.find((p) => {
-    const n = normalize(p.name);
-    return n === targetModel || n === fullTarget;
-  });
-  if (exact) return exact;
+  const indexed = products.map((product) => ({
+    product,
+    core: normalizeModelCore(product.name),
+  }));
 
-  const variantModifiers = ['pro', 'max', 'plus', '+', 'mini', 'ultra', 'fe'];
-  const hasModifier = (text: string, mod: string) => {
-    if (mod === '+') return text.includes('+') || /\bplus\b/.test(text);
-    return new RegExp(`\\b${mod}\\b`, 'i').test(text);
-  };
+  // 1. Точное совпадение очищенного ядра модели (например, "Смартфон Apple iPhone 15 Pro 256GB" -> "iphone 15 pro")
+  const exactCoreMatches = indexed.filter(
+    (entry) =>
+      passesStrictVariantParity(targetCore, entry.core) &&
+      (entry.core === targetCore ||
+        entry.core.includes(targetCore) ||
+        (targetWithoutGalaxy.length >= 3 && entry.core.includes(targetWithoutGalaxy))),
+  );
 
-  const candidates = products.filter((p) => {
-    const n = normalize(p.name);
-    if (!n.includes(targetModel) && !n.includes(fullTarget)) {
-      return false;
-    }
-    for (const mod of variantModifiers) {
-      if (mod === '+') continue;
-      const targetHas =
-        mod === 'plus'
-          ? hasModifier(targetModel, 'plus') || hasModifier(targetModel, '+')
-          : hasModifier(targetModel, mod);
-      const candidateHas =
-        mod === 'plus'
-          ? hasModifier(n, 'plus') || hasModifier(n, '+')
-          : hasModifier(n, mod);
-      if (targetHas !== candidateHas) {
-        return false;
+  if (exactCoreMatches.length > 0) {
+    const preferredStorage = hit.storage ? extractStorageFromText(hit.storage) : '';
+    const sorted = [...exactCoreMatches].sort((a, b) => {
+      if (preferredStorage) {
+        const aHasStorage = extractStorageFromText(a.product.name) === preferredStorage ? 0 : 1;
+        const bHasStorage = extractStorageFromText(b.product.name) === preferredStorage ? 0 : 1;
+        if (aHasStorage !== bHasStorage) return aHasStorage - bHasStorage;
       }
-    }
-    return true;
+      const aSerial = a.product.trackSerial ? 0 : 1;
+      const bSerial = b.product.trackSerial ? 0 : 1;
+      if (aSerial !== bSerial) return aSerial - bSerial;
+      return a.product.name.length - b.product.name.length;
+    });
+    return sorted[0]?.product ?? null;
+  }
+
+  // 2. Нечёткий поиск через Fuse.js среди кандидатов того же поколения и модификатора (Pro / Pro Max / Ultra / Plus)
+  const parityPool = indexed.filter((entry) => passesStrictVariantParity(targetCore, entry.core));
+  if (parityPool.length === 0) return null;
+
+  const fuse = new Fuse(parityPool, {
+    keys: ['core', 'product.name'],
+    threshold: 0.38,
+    ignoreLocation: true,
+    includeScore: true,
   });
 
-  if (candidates.length === 0) return null;
+  const fuseHits = fuse.search(targetCore);
+  if (fuseHits.length === 0 && targetWithoutGalaxy) {
+    const altHits = fuse.search(targetWithoutGalaxy);
+    return altHits[0]?.item.product ?? null;
+  }
 
-  // Приоритет серийным позициям с минимальной длиной названия (базовая карточка модели)
-  const sorted = [...candidates].sort((a, b) => {
-    const aSerial = a.trackSerial ? 0 : 1;
-    const bSerial = b.trackSerial ? 0 : 1;
-    if (aSerial !== bSerial) return aSerial - bSerial;
-    return a.name.length - b.name.length;
+  return fuseHits[0]?.item.product ?? null;
+}
+
+/**
+ * При клике на чипс памяти (`64 | 128 | 256 | 512 | 1TB`) ищет соседнюю карточку той же модели
+ * в каталоге с выбранным объёмом памяти, чтобы автоматически переключить SKU и розничную цену.
+ */
+export function findSiblingProductForStorage<
+  T extends { id: string; name: string; categoryId?: string },
+>(currentProduct: T | null, targetStorage: string, products: readonly T[]): T | null {
+  if (!currentProduct) return null;
+  const canonicalTarget = extractStorageFromText(targetStorage);
+  if (!canonicalTarget) return null;
+
+  if (extractStorageFromText(currentProduct.name) === canonicalTarget) {
+    return currentProduct;
+  }
+
+  const baseWithColor = normalizeModelCore(currentProduct.name, false);
+  const baseDeviceOnly = normalizeModelCore(currentProduct.name, true);
+  if (!baseDeviceOnly) return null;
+
+  // 1. Сначала ищем ту же модель и ТОТ ЖЕ цвет с новым объёмом памяти
+  const sameColorMatch = products.find((candidate) => {
+    if (String(candidate.id) === String(currentProduct.id)) return false;
+    if (extractStorageFromText(candidate.name) !== canonicalTarget) return false;
+    const candWithColor = normalizeModelCore(candidate.name, false);
+    return (
+      candWithColor === baseWithColor &&
+      passesStrictVariantParity(baseWithColor, candWithColor)
+    );
+  });
+  if (sameColorMatch) return sameColorMatch;
+
+  // 2. Иначе любую карточку этой же базовой модели с выбранной памятью (без ложных Pro vs Pro Max)
+  const sameModelMatch = products.find((candidate) => {
+    if (String(candidate.id) === String(currentProduct.id)) return false;
+    if (extractStorageFromText(candidate.name) !== canonicalTarget) return false;
+    const candDeviceOnly = normalizeModelCore(candidate.name, true);
+    return (
+      candDeviceOnly === baseDeviceOnly &&
+      passesStrictVariantParity(baseDeviceOnly, candDeviceOnly)
+    );
   });
 
-  return sorted[0] ?? null;
+  return sameModelMatch ?? null;
 }

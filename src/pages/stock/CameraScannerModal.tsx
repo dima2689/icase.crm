@@ -40,12 +40,16 @@ interface CameraScannerModalProps {
   opened: boolean;
   onClose: () => void;
   onDetected: (rawCode: string) => LastCameraScanStatus | void;
+  closeOnDetect?: boolean;
+  zIndex?: number;
 }
 
 export function CameraScannerModal({
   opened,
   onClose,
   onDetected,
+  closeOnDetect = false,
+  zIndex = 450,
 }: CameraScannerModalProps) {
   const { isMobile } = useResponsive();
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -150,6 +154,12 @@ export function CameraScannerModal({
 
         const status = onDetectedRef.current(cleaned);
         setScanCounter((c) => c + 1);
+        if (closeOnDetect) {
+          window.setTimeout(() => {
+            handleSafeClose();
+          }, 120);
+          return;
+        }
         if (status) {
           setLastScan(status);
         } else {
@@ -225,6 +235,7 @@ export function CameraScannerModal({
       onClose={handleSafeClose}
       fullScreen={isMobile}
       size="md"
+      zIndex={zIndex}
       title={
         <Group gap="xs" align="center">
           <Camera size={18} color="#2563EB" />

@@ -276,6 +276,8 @@ export interface StockRow {
   originRef: string;
   lastRef: string;
   createdAt: string;
+  memory?: string;
+  color?: string;
 }
 
 export interface StockListResponse {
@@ -287,6 +289,10 @@ export interface StockListResponse {
     id: string;
     name: string;
     categoryId: string;
+    brand?: string;
+    model?: string;
+    memory?: string;
+    color?: string;
     trackSerial: boolean;
     barcode: string;
     condition: string;
@@ -415,6 +421,8 @@ export interface ReceiveStockLineInput {
   imei?: string;
   condition: 'new' | 'used';
   batteryHealth?: number | null;
+  storage?: string;
+  color?: string;
   note?: string;
   purchasePrice: number;
   retailPrice: number;

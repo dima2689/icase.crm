@@ -1263,6 +1263,7 @@ export function StockScreen({
         categories={categories}
         suppliers={suppliers}
         existingProducts={products}
+        existingRows={rows}
         activeImeis={activeImeis}
       />
 

@@ -170,6 +170,8 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
     const isUsed = isUsedConditionText(rawCond, cat?.isUsed);
     const attrs = (rawUnit.attrs && typeof rawUnit.attrs === 'object' ? rawUnit.attrs : {}) as {
       photos?: string[];
+      storage?: string;
+      color?: string;
     };
 
     const unitPrice =
@@ -214,6 +216,8 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       originRef: String(rawUnit.origin_ref ?? ''),
       lastRef: String(rawUnit.last_ref ?? ''),
       createdAt: String(rawUnit.created_at ?? prod.created_at ?? ''),
+      memory: String(attrs.storage ?? prod.memory ?? '').trim(),
+      color: String(attrs.color ?? prod.color ?? '').trim(),
     });
   }
 
@@ -280,7 +284,11 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
     return {
       id: pid,
       name: String(p.name ?? ''),
-      categoryId: String(p.category_id ?? ''),
+      categoryId: p.category_id != null ? String(p.category_id).trim() : '',
+      brand: String(p.brand ?? '').trim(),
+      model: String(p.model ?? '').trim(),
+      memory: String(p.memory ?? '').trim(),
+      color: String(p.color ?? '').trim(),
       trackSerial: Boolean(p.track_serial),
       barcode: String(p.barcode ?? '').trim(),
       condition: String(p.condition ?? 'Новый'),
@@ -715,8 +723,18 @@ export async function receiveStockByImei(
         cost: costRub,
         price: retailRub,
       };
+      const unitAttrs: Record<string, unknown> = {};
       if (line.condition === 'used' && linePhotos.length > 0) {
-        unitPayload.attrs = { photos: linePhotos };
+        unitAttrs.photos = linePhotos;
+      }
+      if (line.storage?.trim()) {
+        unitAttrs.storage = line.storage.trim();
+      }
+      if (line.color?.trim()) {
+        unitAttrs.color = line.color.trim();
+      }
+      if (Object.keys(unitAttrs).length > 0) {
+        unitPayload.attrs = unitAttrs;
       }
       bucket.units.push(unitPayload);
     }
@@ -728,7 +746,7 @@ export async function receiveStockByImei(
     product_id: g.productId,
     qty: g.isSerialized ? g.units.length : g.qty,
     cost: g.qty > 0 ? Math.round(g.totalCostKopeks / g.qty) / 100 : 0,
-    sale_price: g.retailPrice,
+    sale_price: g.retailPrice > 0 ? g.retailPrice : null,
     new_units: g.isSerialized ? g.units : [],
     unit_ids: [],
     found_codes: [],

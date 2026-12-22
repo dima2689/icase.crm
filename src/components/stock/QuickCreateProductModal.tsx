@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
   Group,
   Modal,
+  NumberInput,
   SegmentedControl,
   Select,
   Stack,
@@ -19,11 +20,14 @@ import type {
   StaffProfile,
   StockListResponse,
 } from '../../api/types';
+import { buildUniqueSelectOptions } from '../../features/stock/tacDatabase';
 import { useResponsive } from '../../hooks/useResponsive';
 
 interface QuickCreateProductModalProps {
   opened: boolean;
   initialName: string;
+  initialCategoryId?: string | null;
+  initialRetailPrice?: number;
   initialTrackingType?: ReceivingTrackingType;
   categories: CategoryRecord[];
   staff: StaffProfile;
@@ -37,6 +41,8 @@ interface QuickCreateProductModalProps {
 export function QuickCreateProductModal({
   opened,
   initialName,
+  initialCategoryId = null,
+  initialRetailPrice = 0,
   initialTrackingType = 'imei',
   categories,
   staff,
@@ -47,20 +53,48 @@ export function QuickCreateProductModal({
   const [name, setName] = useState(initialName);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [trackingType, setTrackingType] = useState<ReceivingTrackingType>(initialTrackingType);
+  const [price, setPrice] = useState<number | string>(initialRetailPrice > 0 ? initialRetailPrice : '');
   const [barcode, setBarcode] = useState('');
   const [nameError, setNameError] = useState('');
 
   const createProductMutation = useCreateProduct(staff);
 
+  const categoryOptions = useMemo(
+    () => buildUniqueSelectOptions(categories, (c) => c.id, (c) => c.name),
+    [categories],
+  );
+  const categoryIdSet = useMemo(
+    () => new Set(categoryOptions.map((o) => o.value)),
+    [categoryOptions],
+  );
+
   useEffect(() => {
     if (opened) {
       setName(initialName);
       setTrackingType(initialTrackingType);
+      setPrice(initialRetailPrice > 0 ? initialRetailPrice : '');
       setBarcode('');
       setNameError('');
-      setCategoryId((prev) => prev || categories[0]?.id || null);
+      const preferredCat = initialCategoryId ? String(initialCategoryId) : null;
+      if (preferredCat && categoryIdSet.has(preferredCat)) {
+        setCategoryId(preferredCat);
+      } else {
+        setCategoryId((prev) =>
+          prev && categoryIdSet.has(String(prev))
+            ? String(prev)
+            : (categoryOptions[0]?.value ?? null),
+        );
+      }
     }
-  }, [opened, initialName, initialTrackingType, categories]);
+  }, [
+    opened,
+    initialName,
+    initialCategoryId,
+    initialRetailPrice,
+    initialTrackingType,
+    categoryOptions,
+    categoryIdSet,
+  ]);
 
   const handleSubmit = async () => {
     const trimmed = name.trim();
@@ -70,18 +104,21 @@ export function QuickCreateProductModal({
     }
     setNameError('');
 
+    const numericPrice = typeof price === 'number' ? price : Number(price) || 0;
+
     try {
       const created = await createProductMutation.mutateAsync({
         name: trimmed,
-        categoryId,
+        categoryId: categoryId ? String(categoryId) : null,
         trackingType,
         barcode: barcode.trim() || undefined,
+        price: numericPrice > 0 ? numericPrice : undefined,
       });
 
       notifications.show({
         color: 'teal',
         title: 'Модель добавлена в каталог',
-        message: `«${created.name}» подставлена в текущую строку накладной`,
+        message: `«${created.name}» выбрана для приёмки`,
       });
 
       onCreated(created, trackingType);
@@ -95,6 +132,9 @@ export function QuickCreateProductModal({
     }
   };
 
+  const safeCategoryValue =
+    categoryId && categoryIdSet.has(String(categoryId)) ? String(categoryId) : null;
+
   return (
     <Modal
       opened={opened}
@@ -102,7 +142,7 @@ export function QuickCreateProductModal({
       fullScreen={isMobile}
       centered
       size="md"
-      zIndex={400}
+      zIndex={450}
       title={
         <Group gap="xs">
           <PackagePlus size={18} color="#2563EB" />
@@ -116,13 +156,19 @@ export function QuickCreateProductModal({
         <Stack gap="sm" className="crm-modal-body">
           <TextInput
             label="Название модели"
-            placeholder="Например: Dyson Airwrap HS05 Complete"
+            placeholder="Например: iPhone 16 Pro 256GB Natural Titanium"
             withAsterisk
             data-autofocus
             value={name}
             onChange={(e) => {
               setName(e.currentTarget.value);
               if (nameError) setNameError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleSubmit();
+              }
             }}
             error={nameError}
           />
@@ -132,12 +178,10 @@ export function QuickCreateProductModal({
             placeholder="Выберите категорию"
             searchable
             clearable
-            value={categoryId}
-            onChange={setCategoryId}
-            data={categories.map((cat) => ({
-              value: cat.id,
-              label: cat.name,
-            }))}
+            comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+            value={safeCategoryValue}
+            onChange={(val) => setCategoryId(val ? String(val) : null)}
+            data={categoryOptions}
           />
 
           <div>
@@ -157,6 +201,17 @@ export function QuickCreateProductModal({
               ]}
             />
           </div>
+
+          <NumberInput
+            label="Розничная цена по умолчанию (₽)"
+            placeholder="Например: 114 990"
+            thousandSeparator=" "
+            allowNegative={false}
+            min={0}
+            hideControls
+            value={price}
+            onChange={setPrice}
+          />
 
           <TextInput
             label="Штрихкод EAN (опционально)"
