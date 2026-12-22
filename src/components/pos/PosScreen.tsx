@@ -32,6 +32,7 @@ import {
   ChevronDown,
   ChevronUp,
   CreditCard,
+  Globe,
   Clock,
   Minus,
   Monitor,
@@ -86,7 +87,9 @@ import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
+import { usePendingSiteOrders } from '../../api/woo';
 import { SaleSuccessModal } from './SaleSuccessModal';
+import { SiteOrdersDrawer } from './SiteOrdersDrawer';
 
 type QuickFilterValue = 'all' | 'new' | 'used' | 'accessories' | 'services';
 
@@ -135,6 +138,9 @@ export function PosScreen({
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
   const { canViewCostPrice } = usePermissions(staff);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
+  const [siteOrdersOpen, setSiteOrdersOpen] = useState(false);
+  const pendingSiteOrdersQuery = usePendingSiteOrders(true);
+  const pendingSiteOrders = pendingSiteOrdersQuery.data ?? [];
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [clientOpen, setClientOpen] = useState(false);
@@ -1106,6 +1112,20 @@ export function PosScreen({
           </Group>
 
           <Group gap={4} wrap="nowrap">
+            {pendingSiteOrders.length > 0 && (
+              <Tooltip label="Интернет-заказы с сайта (в резерве)">
+                <Button
+                  type="button"
+                  variant="light"
+                  color="indigo"
+                  size="compact-xs"
+                  leftSection={<Globe size={13} />}
+                  onClick={() => setSiteOrdersOpen(true)}
+                >
+                  Сайт ({pendingSiteOrders.length})
+                </Button>
+              </Tooltip>
+            )}
             <Tooltip label="Добавить услугу или товар без склада">
               <ActionIcon
                 type="button"
@@ -2335,6 +2355,12 @@ export function PosScreen({
         receipt={completedReceipt}
         receiptFooter={settingsQuery.data?.receiptFooter}
         onNewSale={handleStartNewReceipt}
+      />
+
+      <SiteOrdersDrawer
+        opened={siteOrdersOpen}
+        onClose={() => setSiteOrdersOpen(false)}
+        orders={pendingSiteOrders}
       />
     </>
   );

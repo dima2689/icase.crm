@@ -1,51 +1,685 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { cmsRequest, linkExisting, postHook, preview, syncRun, testConnection, wooClient } from "./sync.ts";
 import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+import { createOfficialWooTransport } from "../_shared/wooRestClient.ts";
+import {
+  decryptWooSecretsFromSettings,
+  encryptWooSecretsForSettings,
+  extractWooSyncLog,
+  prependWooSyncLog,
+  resolveWooConfig,
+  WooSyncService,
+  type WooSyncItemInput,
+  type WooSyncLogEntry,
+  type WooUnmatchedItem,
+} from "../_shared/wooSyncService.ts";
+import {
+  cmsRequest,
+  linkExisting,
+  postHook,
+  preview,
+  syncRun,
+  testConnection,
+  wooClient,
+} from "./sync.ts";
 
 initBackendTracker();
 
-const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
-const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, apikey, content-type, x-client-info, x-cron-token",
+};
+const json = (b: unknown, s = 200) =>
+  new Response(JSON.stringify(b), {
+    status: s,
+    headers: { ...cors, "Content-Type": "application/json; charset=utf-8" },
+  });
+
+function maskSecretPreview(secret: string): string {
+  const s = secret.trim();
+  if (!s) return "";
+  if (s.length <= 8) return "••••••••";
+  return `${s.slice(0, 5)}••••${s.slice(-4)}`;
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+  const db = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false },
+  });
+
   const rpc = async (fn: string, args?: Record<string, unknown>) => {
     const { data, error } = await db.rpc(fn, args || {});
     if (error) throw new Error(fn + ": " + error.message);
     return data;
   };
-  const token = req.headers.get("x-cron-token");
-  let allowed = token ? await rpc("site_check_cron", { p_token: token }) : false;
-  if (!allowed) {
+
+  let body: Record<string, any> = {};
+  try {
+    body = (await req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+
+  const action = typeof body.action === "string" ? body.action : "";
+
+  // Авторизация: cron-токен, управляющие роли (owner/manager), либо активный сотрудник для фонового триггера кассы/склада
+  const cronToken = req.headers.get("x-cron-token");
+  const isCronAllowed = cronToken ? Boolean(await rpc("site_check_cron", { p_token: cronToken })) : false;
+
+  let staffRole: string | null = null;
+  if (!isCronAllowed) {
     const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     if (jwt) {
-      const { data } = await db.auth.getUser(jwt);
-      if (data && data.user) {
-        const { data: st } = await db.from("staff").select("role,is_active").eq("id", data.user.id).maybeSingle();
-        allowed = !!st && st.is_active !== false && ["owner", "manager"].includes(st.role);
+      const { data: userRes } = await db.auth.getUser(jwt);
+      if (userRes?.user) {
+        const { data: st } = await db
+          .from("staff")
+          .select("role,is_active")
+          .eq("id", userRes.user.id)
+          .maybeSingle();
+        if (st && st.is_active !== false) {
+          staffRole = String(st.role || "");
+        }
       }
     }
   }
-  if (!allowed) return json({ error: "Нет доступа" }, 401);
-  let body: any = {};
-  try { body = await req.json(); } catch { body = {}; }
+
+  const isAdminAllowed = isCronAllowed || (staffRole !== null && ["owner", "manager"].includes(staffRole));
+  const isBackgroundStaffAllowed =
+    isAdminAllowed ||
+    (staffRole !== null && ["storekeeper", "seller"].includes(staffRole) && action === "woo_background_trigger");
+
+  if (!isBackgroundStaffAllowed) {
+    return json({ error: "Нет доступа" }, 401);
+  }
+
+  const appendLog = async (entry: Omit<WooSyncLogEntry, "id" | "at">): Promise<WooSyncLogEntry[]> => {
+    const { data: stRow } = await db.from("settings").select("site_fields").eq("id", 1).maybeSingle();
+    const curFields = (stRow?.site_fields && typeof stRow.site_fields === "object"
+      ? stRow.site_fields
+      : {}) as Record<string, unknown>;
+    const updatedFields = prependWooSyncLog(curFields, entry);
+    await db.from("settings").update({ site_fields: updatedFields }).eq("id", 1);
+    return extractWooSyncLog(updatedFields);
+  };
+
+  /**
+   * Формирует список актуальных остатков и цен из БД CRM для синхронизации с WooCommerce
+   * (включая как серийные Б/У поштучно, так и новые модели / аксессуары).
+   */
+  const collectCrmItemsForWoo = async (
+    filterProductIds?: string[],
+  ): Promise<{ items: WooSyncItemInput[]; unmatchedPreview: WooUnmatchedItem[] }> => {
+    const { data: stRow } = await db
+      .from("settings")
+      .select("site_warehouses")
+      .eq("id", 1)
+      .maybeSingle();
+
+    const { data: whRows } = await db
+      .from("warehouses")
+      .select("id,name,kind,is_active")
+      .eq("is_active", true);
+
+    const retailWhIds = new Set<string>(
+      (whRows ?? [])
+        .filter((w: any) => String(w.kind || "") !== "Резерв" && !/сервис|ремонт|запчаст/i.test(String(w.name || "")))
+        .map((w: any) => String(w.id)),
+    );
+
+    const configuredWhs: string[] = Array.isArray(stRow?.site_warehouses)
+      ? stRow.site_warehouses.map(String).filter((id: string) => retailWhIds.has(id))
+      : [];
+    const effectiveWhSet = configuredWhs.length > 0 ? new Set(configuredWhs) : retailWhIds;
+
+    let prodQuery = db
+      .from("products")
+      .select("id,name,sku,barcode,price,old_price,woo_id,track_serial,condition,category_id,on_site,is_archived")
+      .eq("is_archived", false)
+      .order("name", { ascending: true })
+      .limit(10000);
+
+    if (filterProductIds && filterProductIds.length > 0) {
+      prodQuery = prodQuery.in("id", filterProductIds);
+    }
+
+    const [{ data: products }, { data: categories }, { data: stockRows }, { data: unitRows }] =
+      await Promise.all([
+        prodQuery,
+        db.from("categories").select("id,is_used,parent_id"),
+        filterProductIds && filterProductIds.length > 0
+          ? db.from("stock").select("product_id,warehouse_id,qty").in("product_id", filterProductIds)
+          : db.from("stock").select("product_id,warehouse_id,qty").limit(20000),
+        filterProductIds && filterProductIds.length > 0
+          ? db
+              .from("units")
+              .select("id,product_id,imei,serial_no,warehouse_id,status,condition,price,woo_id,on_site")
+              .in("product_id", filterProductIds)
+          : db
+              .from("units")
+              .select("id,product_id,imei,serial_no,warehouse_id,status,condition,price,woo_id,on_site")
+              .limit(20000),
+      ]);
+
+    const catById = new Map<string, { is_used: boolean; parent_id: string | null }>();
+    for (const c of categories ?? []) {
+      catById.set(String(c.id), {
+        is_used: Boolean(c.is_used),
+        parent_id: c.parent_id ? String(c.parent_id) : null,
+      });
+    }
+
+    const isUsedCategory = (catId: string | null | undefined): boolean => {
+      if (!catId) return false;
+      const cat = catById.get(String(catId));
+      if (!cat) return false;
+      if (cat.is_used) return true;
+      if (cat.parent_id) return Boolean(catById.get(cat.parent_id)?.is_used);
+      return false;
+    };
+
+    const stockQtyByProduct = new Map<string, number>();
+    for (const st of stockRows ?? []) {
+      if (!effectiveWhSet.has(String(st.warehouse_id))) continue;
+      const pid = String(st.product_id);
+      stockQtyByProduct.set(pid, (stockQtyByProduct.get(pid) ?? 0) + Math.max(0, Number(st.qty) || 0));
+    }
+
+    const unitsByProduct = new Map<string, any[]>();
+    for (const u of unitRows ?? []) {
+      const pid = String(u.product_id);
+      const list = unitsByProduct.get(pid) ?? [];
+      list.push(u);
+      unitsByProduct.set(pid, list);
+    }
+
+    const items: WooSyncItemInput[] = [];
+    const unmatchedPreview: WooUnmatchedItem[] = [];
+
+    for (const p of products ?? []) {
+      const pid = String(p.id);
+      const prodUnits = unitsByProduct.get(pid) ?? [];
+      const trackSerial = Boolean(p.track_serial);
+      const condText = String(p.condition ?? "").toLowerCase();
+      const isUsedProd =
+        isUsedCategory(p.category_id ? String(p.category_id) : null) ||
+        condText.startsWith("б/у") ||
+        condText.includes("бу");
+
+      if (trackSerial && isUsedProd && prodUnits.some((u) => u.woo_id != null)) {
+        for (const u of prodUnits) {
+          const unitInStock =
+            String(u.status) === "in_stock" &&
+            u.on_site !== false &&
+            effectiveWhSet.has(String(u.warehouse_id));
+          const unitSku = `U-${String(u.imei || u.serial_no || String(u.id).slice(0, 8)).trim()}`;
+          if (!u.woo_id && !unitInStock) continue;
+          items.push({
+            kind: "unit",
+            crmId: String(u.id),
+            productId: pid,
+            unitId: String(u.id),
+            wooId: u.woo_id != null ? Number(u.woo_id) : null,
+            sku: unitSku,
+            name: String(p.name || "Устройство Б/У"),
+            price: Number(u.price ?? p.price ?? 0),
+            oldPrice: p.old_price != null ? Number(p.old_price) : null,
+            qty: unitInStock ? 1 : 0,
+            visible: p.on_site !== false || u.woo_id != null,
+            isSerializedUsed: true,
+          });
+        }
+      }
+
+      const rawSku = String(p.sku || p.barcode || "").trim();
+      const activeSerialCount = prodUnits.filter(
+        (u) => String(u.status) === "in_stock" && effectiveWhSet.has(String(u.warehouse_id)),
+      ).length;
+      const qty = trackSerial ? activeSerialCount : (stockQtyByProduct.get(pid) ?? 0);
+      const wooId = p.woo_id != null ? Number(p.woo_id) : null;
+
+      items.push({
+        kind: "product",
+        crmId: pid,
+        productId: pid,
+        wooId,
+        sku: rawSku,
+        name: String(p.name || "Товар"),
+        price: Number(p.price ?? 0),
+        oldPrice: p.old_price != null ? Number(p.old_price) : null,
+        qty,
+        visible: true,
+        isSerializedUsed: trackSerial && isUsedProd,
+      });
+
+      if (!wooId) {
+        unmatchedPreview.push({
+          crmId: pid,
+          productId: pid,
+          kind: "product",
+          name: String(p.name || "Товар"),
+          sku: rawSku,
+          price: Number(p.price ?? 0),
+          qty,
+          reason: rawSku ? "not_found_in_wc" : "empty_sku",
+        });
+      }
+    }
+
+    return { items, unmatchedPreview };
+  };
+
   try {
+    // ── 1. Состояние админки Настройки -> Сайт (WooCommerce) ──
+    if (action === "woo_get_admin_state") {
+      if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
+      const cfg = await rpc("site_config");
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
+      const logs = extractWooSyncLog(cfg?.fields);
+      const { unmatchedPreview } = await collectCrmItemsForWoo();
+      const [{ count: linkedCount }, { data: siteOrders }, { data: stMeta }] = await Promise.all([
+        db
+          .from("products")
+          .select("id", { count: "exact", head: true })
+          .eq("is_archived", false)
+          .not("woo_id", "is", null),
+        db
+          .from("site_orders")
+          .select("id,woo_id,num,status,woo_status,name,phone,total,paid,problems,items,created_at")
+          .order("created_at", { ascending: false })
+          .limit(25),
+        db
+          .from("settings")
+          .select("site_last_sync,site_last_error,site_sync,site_orders")
+          .eq("id", 1)
+          .maybeSingle(),
+      ]);
+
+      return json({
+        ok: true,
+        config: {
+          siteUrl: resolved.siteUrl,
+          hasConsumerKey: Boolean(resolved.consumerKey),
+          hasConsumerSecret: Boolean(resolved.consumerSecret),
+          hasWebhookSecret: resolved.hasWebhookSecret,
+          consumerKeyPreview: maskSecretPreview(resolved.consumerKey),
+          webhookSecretPreview: maskSecretPreview(resolved.webhookSecret),
+          isConfigured: resolved.isConfigured,
+          syncEnabled: Boolean(stMeta?.site_sync ?? resolved.syncEnabled),
+          ordersEnabled: Boolean(stMeta?.site_orders ?? resolved.ordersEnabled),
+          source: resolved.source,
+          lastSyncAt: stMeta?.site_last_sync ?? null,
+          lastError: stMeta?.site_last_error ?? null,
+        },
+        linkedCount: linkedCount ?? 0,
+        unmatchedItems: unmatchedPreview.slice(0, 200),
+        unmatchedTotal: unmatchedPreview.length,
+        recentOrders: siteOrders ?? [],
+        logs,
+      });
+    }
+
+    // ── 2. Сохранение настроек подключения WooCommerce ──
+    if (action === "woo_save_settings") {
+      if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
+      const cfg = await rpc("site_config");
+      const prevDecrypted = decryptWooSecretsFromSettings(
+        cfg?.fields?._wc_encrypted_creds,
+        serviceRoleKey,
+      );
+
+      const nextUrl = String(body.siteUrl ?? "").trim().replace(/\/+$/, "");
+      const nextKey =
+        body.consumerKey !== undefined && String(body.consumerKey).trim() !== ""
+          ? String(body.consumerKey).trim()
+          : prevDecrypted.consumerKey || String(cfg?.woo_key ?? "");
+      const nextSecret =
+        body.consumerSecret !== undefined && String(body.consumerSecret).trim() !== ""
+          ? String(body.consumerSecret).trim()
+          : prevDecrypted.consumerSecret || String(cfg?.woo_secret ?? "");
+      const nextWebhookSecret =
+        body.webhookSecret !== undefined && String(body.webhookSecret).trim() !== ""
+          ? String(body.webhookSecret).trim()
+          : prevDecrypted.webhookSecret;
+
+      const syncEnabled = body.syncEnabled !== undefined ? Boolean(body.syncEnabled) : true;
+      const ordersEnabled = body.ordersEnabled !== undefined ? Boolean(body.ordersEnabled) : true;
+
+      const { data: stRow } = await db
+        .from("settings")
+        .select("site_fields,site_warehouses")
+        .eq("id", 1)
+        .maybeSingle();
+
+      let siteWarehouses: string[] = Array.isArray(stRow?.site_warehouses)
+        ? stRow.site_warehouses.map(String)
+        : [];
+      if (siteWarehouses.length === 0) {
+        const { data: whs } = await db
+          .from("warehouses")
+          .select("id,name,kind,is_active")
+          .eq("is_active", true);
+        siteWarehouses = (whs ?? [])
+          .filter(
+            (w: any) =>
+              String(w.kind || "") !== "Резерв" &&
+              !/сервис|ремонт|запчаст/i.test(String(w.name || "")),
+          )
+          .map((w: any) => String(w.id));
+      }
+
+      const curFields = (stRow?.site_fields && typeof stRow.site_fields === "object"
+        ? { ...stRow.site_fields }
+        : {}) as Record<string, unknown>;
+
+      curFields._wc_encrypted_creds = encryptWooSecretsForSettings(
+        {
+          consumerKey: nextKey,
+          consumerSecret: nextSecret,
+          webhookSecret: nextWebhookSecret,
+        },
+        serviceRoleKey,
+      );
+
+      const { error: updErr } = await db
+        .from("settings")
+        .update({
+          site_url: nextUrl || null,
+          site_mode: "woocommerce",
+          site_sync: syncEnabled,
+          site_orders: ordersEnabled,
+          site_warehouses: siteWarehouses,
+          site_fields: curFields,
+        })
+        .eq("id", 1);
+
+      if (updErr) throw new Error(updErr.message);
+
+      await appendLog({
+        direction: "CRM→WC",
+        event: "Сохранены настройки WooCommerce",
+        status: "OK",
+        details: `URL: ${nextUrl || "(из .env)"} · Выгрузка: ${syncEnabled ? "ВКЛ" : "ВЫКЛ"} · Заказы: ${ordersEnabled ? "ВКЛ" : "ВЫКЛ"}`,
+      });
+
+      return json({ ok: true });
+    }
+
+    // ── 3. Тест подключения к /wp-json/wc/v3/system_status ──
+    if (action === "woo_test_connection") {
+      if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
+      const cfg = await rpc("site_config");
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
+
+      const testUrl = String(body.siteUrl || resolved.siteUrl || "").trim().replace(/\/+$/, "");
+      const testKey = String(body.consumerKey || resolved.consumerKey || "").trim();
+      const testSecret = String(body.consumerSecret || resolved.consumerSecret || "").trim();
+
+      if (!testUrl || !testKey || !testSecret) {
+        return json({
+          ok: false,
+          error: "Укажите URL сайта, Consumer Key и Consumer Secret (или задайте WC_* в .env)",
+        });
+      }
+
+      try {
+        const transport = createOfficialWooTransport({
+          siteUrl: testUrl,
+          consumerKey: testKey,
+          consumerSecret: testSecret,
+          timeoutMs: 12_000,
+        });
+        const service = new WooSyncService(transport);
+        const res = await service.testConnection();
+        await appendLog({
+          direction: "CRM→WC",
+          event: "Проверка подключения WooCommerce",
+          status: "OK",
+          details: `Успешно (${testUrl}${res.wcVersion ? `, WC ${res.wcVersion}` : ""})`,
+        });
+        return json({ ok: true, ...res });
+      } catch (err) {
+        const errMsg = String((err as Error)?.message ?? err);
+        await appendLog({
+          direction: "CRM→WC",
+          event: "Проверка подключения WooCommerce",
+          status: "ERROR",
+          details: errMsg,
+        });
+        return json({ ok: false, error: errMsg });
+      }
+    }
+
+    // ── 4. Полная ручная синхронизация остатков и цен (POST /wp-json/wc/v3/products/batch) ──
+    if (action === "woo_sync_all_now") {
+      if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
+      const cfg = await rpc("site_config");
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
+      if (!resolved.isConfigured) {
+        return json(
+          {
+            ok: false,
+            error: "Интеграция WooCommerce не настроена: укажите URL сайта и ключи API",
+          },
+          400,
+        );
+      }
+
+      const transport = createOfficialWooTransport({
+        siteUrl: resolved.siteUrl,
+        consumerKey: resolved.consumerKey,
+        consumerSecret: resolved.consumerSecret,
+        timeoutMs: 15_000,
+      });
+      const service = new WooSyncService(transport);
+      const { items } = await collectCrmItemsForWoo();
+
+      const syncRes = await service.syncStockAndPrices(items, {
+        onLinkedWooId: async (item, wooId) => {
+          await rpc("site_set_woo", {
+            p_kind: item.kind,
+            p_id: item.crmId,
+            p_woo: wooId,
+          });
+        },
+      });
+
+      const hasErr = syncRes.errors.length > 0;
+      await rpc("site_sync_log", {
+        p_error: hasErr ? syncRes.errors.slice(0, 2).join(" | ") : null,
+      }).catch(() => undefined);
+
+      const logs = await appendLog({
+        direction: "CRM→WC",
+        event: "Полная синхронизация остатков и цен",
+        status: hasErr && syncRes.updatedCount === 0 ? "ERROR" : "OK",
+        details: hasErr
+          ? `Обновлено: ${syncRes.updatedCount}, не сопоставлено: ${syncRes.unmatchedCount}. Ошибки: ${syncRes.errors[0]}`
+          : `Обновлено на сайте: ${syncRes.updatedCount} из ${syncRes.totalChecked} (не сопоставлено по SKU: ${syncRes.unmatchedCount})`,
+      });
+
+      return json({
+        ok: true,
+        ...syncRes,
+        logs,
+      });
+    }
+
+    // ── 5. Асинхронный фоновый триггер от кассы / приёмки / возврата / смены цены ──
+    if (action === "woo_background_trigger") {
+      const cfg = await rpc("site_config");
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
+      // При пустых ключах WC_* тихо выходим без ошибок!
+      if (!resolved.isConfigured) {
+        return json({ ok: true, skipped: true, reason: "unconfigured" });
+      }
+
+      const transport = createOfficialWooTransport({
+        siteUrl: resolved.siteUrl,
+        consumerKey: resolved.consumerKey,
+        consumerSecret: resolved.consumerSecret,
+        timeoutMs: 12_000,
+      });
+      const service = new WooSyncService(transport);
+
+      const reasonLabels: Record<string, string> = {
+        receiving: "Авто-выгрузка после приёмки на склад",
+        pos_sale: "Авто-выгрузка после продажи на POS-кассе",
+        pos_refund: "Авто-выгрузка после возврата чека",
+        price_change: "Авто-выгрузка после изменения цены",
+        order_complete: "Пробитие интернет-заказа на кассе",
+        order_cancel: "Отмена интернет-заказа в CRM",
+      };
+      const reasonKey = String(body.reason || "pos_sale");
+      const eventTitle = reasonLabels[reasonKey] || "Фоновая синхронизация CRM → WooCommerce";
+
+      // 5a. Обратная отправка статуса заказа (PUT /wp-json/wc/v3/orders/{wc_order_id})
+      if (body.wcOrderId) {
+        const desiredStatus = body.orderStatus === "cancelled" ? "cancelled" : "completed";
+        try {
+          const ordRes = await service.updateOrderStatus(body.wcOrderId, desiredStatus);
+          await appendLog({
+            direction: "CRM→WC",
+            event: `${eventTitle} (#${ordRes.id})`,
+            status: "OK",
+            details: `Статус заказа WooCommerce #${ordRes.id} обновлён на «${ordRes.status}»`,
+          });
+        } catch (err) {
+          await appendLog({
+            direction: "CRM→WC",
+            event: `${eventTitle} (#${body.wcOrderId})`,
+            status: "ERROR",
+            details: String((err as Error)?.message ?? err),
+          });
+        }
+      }
+
+      // 5b. Также разбираем накопленные задания integration_jobs (order_status + sync_product)
+      const pendingJobs: any[] = await rpc("site_jobs_take", { p_limit: 50 }).catch(() => []);
+      const deliveryToken = pendingJobs[0]?.delivery;
+      const doneJobIds: number[] = [];
+      const failedJobs: Array<{ id: number; error: string }> = [];
+
+      for (const j of pendingJobs.filter((x) => x.action === "order_status")) {
+        if (!j.payload?.woo_id) {
+          doneJobIds.push(j.id);
+          continue;
+        }
+        try {
+          await service.updateOrderStatus(
+            j.payload.woo_id,
+            j.payload.status === "cancelled" ? "cancelled" : "completed",
+          );
+          doneJobIds.push(j.id);
+        } catch (err) {
+          failedJobs.push({ id: j.id, error: String((err as Error)?.message ?? err) });
+        }
+      }
+
+      const explicitProductIds = Array.isArray(body.productIds)
+        ? body.productIds.map(String).filter((id: string) => /^[0-9a-f-]{36}$/i.test(id))
+        : [];
+      const jobProductIds = pendingJobs
+        .filter((x) => x.action === "sync_product" && x.payload?.product_id)
+        .map((x) => String(x.payload.product_id));
+      const targetProductIds = Array.from(new Set([...explicitProductIds, ...jobProductIds]));
+
+      let updatedCount = 0;
+      if (targetProductIds.length > 0 && resolved.syncEnabled) {
+        const { items } = await collectCrmItemsForWoo(targetProductIds);
+        const syncRes = await service.syncStockAndPrices(items, {
+          onLinkedWooId: async (item, wooId) => {
+            await rpc("site_set_woo", {
+              p_kind: item.kind,
+              p_id: item.crmId,
+              p_woo: wooId,
+            });
+          },
+        });
+        updatedCount = syncRes.updatedCount;
+
+        const hasErr = syncRes.errors.length > 0;
+        for (const pj of pendingJobs.filter((x) => x.action === "sync_product")) {
+          if (hasErr && syncRes.updatedCount === 0) {
+            failedJobs.push({ id: pj.id, error: syncRes.errors[0] });
+          } else {
+            doneJobIds.push(pj.id);
+          }
+        }
+
+        if (syncRes.matchedCount > 0 || hasErr) {
+          await appendLog({
+            direction: "CRM→WC",
+            event: eventTitle,
+            status: hasErr ? "ERROR" : "OK",
+            details: hasErr
+              ? syncRes.errors[0]
+              : `Обновлено карточек в WooCommerce: ${syncRes.updatedCount}`,
+          });
+        }
+      } else {
+        for (const pj of pendingJobs.filter((x) => x.action !== "order_status")) {
+          doneJobIds.push(pj.id);
+        }
+      }
+
+      if (pendingJobs.length > 0) {
+        if (deliveryToken) {
+          await rpc("site_jobs_ack", {
+            p_delivery: deliveryToken,
+            p_done: doneJobIds,
+            p_failed: failedJobs,
+          }).catch(() => undefined);
+        } else {
+          await rpc("site_jobs_finish", {
+            p_done: doneJobIds,
+            p_failed: failedJobs,
+          }).catch(() => undefined);
+        }
+      }
+
+      return json({ ok: true, updatedCount });
+    }
+
+    // ── Совместимость с существующими эндпоинтами и pg_cron ──
     if (body && body.preview) return json(await preview(rpc, String(body.preview)));
     if (body && body.link) {
       const cfg = await rpc("site_config");
-      if (!cfg.url || !cfg.woo_key || !cfg.woo_secret) return json({ error: "Не заданы адрес сайта или ключи WooCommerce" }, 400);
-      const { data: rows, error } = await db.from("products").select("id,sku").is("woo_id", null).not("sku", "is", null).eq("is_archived", false);
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
+      if (!resolved.isConfigured) {
+        return json({ error: "Не заданы адрес сайта или ключи WooCommerce" }, 400);
+      }
+      const { data: rows, error } = await db
+        .from("products")
+        .select("id,sku")
+        .is("woo_id", null)
+        .not("sku", "is", null)
+        .eq("is_archived", false);
       if (error) throw new Error(error.message);
-      const r = await linkExisting(wooClient(cfg.url, cfg.woo_key, cfg.woo_secret), rows || []);
-      for (const l of r.links) await rpc("site_set_woo", { p_kind: "product", p_id: l.id, p_woo: l.woo });
+      const r = await linkExisting(
+        wooClient(resolved.siteUrl, resolved.consumerKey, resolved.consumerSecret),
+        rows || [],
+      );
+      for (const l of r.links) {
+        await rpc("site_set_woo", { p_kind: "product", p_id: l.id, p_woo: l.woo });
+      }
       return json({ ok: true, ...r.stat });
     }
     if (body && body["test"]) {
       const cfg = await rpc("site_config");
+      const resolved = resolveWooConfig(cfg, serviceRoleKey);
       let cmsNote = "";
       let cmsOk = false;
-      const cmsRoot = String(cfg.cms_url || (cfg.mode === "woocommerce" ? cfg.url : "") || "").trim().replace(/\/+$/, "");
+      const cmsRoot = String(
+        cfg.cms_url || (cfg.mode === "woocommerce" ? resolved.siteUrl : "") || "",
+      )
+        .trim()
+        .replace(/\/+$/, "");
       if (cmsRoot) {
         try {
           const r = await cmsRequest(cmsRoot, "/wp-json/icase/v1/connection", "GET", undefined, cfg);
@@ -63,9 +697,16 @@ Deno.serve(async (req) => {
           }
         }
       }
-      if ((cfg.mode || "custom") === "custom") {
+      if ((cfg.mode || "custom") === "custom" && !resolved.isConfigured) {
         if (!cfg.hook_url) {
-          return json({ ok: true, mode: "custom", cms: cmsOk, note: ("Адрес уведомлений сайта не задан — сайт обновит данные по таймеру кэша." + cmsNote).trim() });
+          return json({
+            ok: true,
+            mode: "custom",
+            cms: cmsOk,
+            note: (
+              "Адрес уведомлений сайта не задан — сайт обновит данные по таймеру кэша." + cmsNote
+            ).trim(),
+          });
         }
         try {
           await postHook(cfg, { event: "ping", at: new Date().toISOString() });
@@ -74,15 +715,31 @@ Deno.serve(async (req) => {
           return json({ ok: false, error: String((e as Error).message || e) });
         }
       }
-      if (!cfg.url || !cfg.woo_key || !cfg.woo_secret) return json({ ok: false, error: "Не заданы адрес сайта или ключи WooCommerce" });
+      if (!resolved.isConfigured) {
+        return json({ ok: false, error: "Не заданы адрес сайта или ключи WooCommerce" });
+      }
       try {
-        const wooRes = await testConnection(wooClient(cfg.url, cfg.woo_key, cfg.woo_secret));
+        const wooRes = await testConnection(
+          wooClient(resolved.siteUrl, resolved.consumerKey, resolved.consumerSecret),
+        );
         return json({ ...wooRes, cms: cmsOk, cms_note: cmsNote });
-      } catch (e) { return json({ ok: false, error: String((e as Error).message || e) }); }
+      } catch (e) {
+        return json({ ok: false, error: String((e as Error).message || e) });
+      }
     }
+
     let total = { jobs: 0 } as Record<string, unknown>;
     for (let i = 0; i < 5; i++) {
-      const r = await syncRun(rpc, (cfg) => cfg.url && cfg.woo_key && cfg.woo_secret ? wooClient(cfg.url, cfg.woo_key, cfg.woo_secret) : null, console.log);
+      const r = await syncRun(
+        rpc,
+        (cfg) => {
+          const resCfg = resolveWooConfig(cfg, serviceRoleKey);
+          return resCfg.isConfigured
+            ? wooClient(resCfg.siteUrl, resCfg.consumerKey, resCfg.consumerSecret)
+            : null;
+        },
+        console.log,
+      );
       total = { ...r, jobs: Number(total.jobs) + Number(r.jobs) };
       if (!r.jobs || (r as any).skipped || Number(r.jobs) < 100) break;
     }

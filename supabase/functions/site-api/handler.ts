@@ -1,6 +1,18 @@
 import { fieldsOf, shape, slugOf } from "./shape.ts";
 import { SiteSaleOrderSchema } from "../_shared/sale.schema.ts";
+import {
+  resolveWooConfig,
+  verifyWooWebhookSignature,
+  type WooSyncLogEntry,
+} from "../_shared/wooSyncService.ts";
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<any>;
+
+export interface SiteApiHandleOptions {
+  masterKey?: string;
+  envOverride?: Partial<Record<"WC_SITE_URL" | "WC_CONSUMER_KEY" | "WC_CONSUMER_SECRET" | "WC_WEBHOOK_SECRET", string>>;
+  onWooLog?: (entry: Omit<WooSyncLogEntry, "id" | "at">) => Promise<void>;
+  checkOrderExists?: (wooOrderId: number) => Promise<{ id: string; num: string; status: string; woo_status: string | null; paid: boolean } | null>;
+}
 
 export const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, x-api-key, x-wc-webhook-signature, x-wc-webhook-topic" };
 const json = (b: unknown, s = 200, cache = false) => new Response(JSON.stringify(b), { status: s,
@@ -140,11 +152,124 @@ export function normalizeInquiry(b: any, defaultKind = "callback") {
   };
 }
 
-export async function handle(req: Request, rpc: Rpc): Promise<Response> {
+export async function handle(
+  req: Request,
+  rpc: Rpc,
+  opts?: SiteApiHandleOptions,
+): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const url = new URL(req.url);
-  const route = url.pathname.replace(/\/+$/, "").split("/").pop();
+  const cleanPathname = url.pathname.replace(/\/+$/, "");
+  const isWooOrderWebhookPath =
+    cleanPathname.endsWith("/webhooks/woocommerce/order") ||
+    cleanPathname.endsWith("/woo-order");
+  const route = isWooOrderWebhookPath ? "woo-order" : cleanPathname.split("/").pop();
   const cfg = await rpc("site_config");
+
+  if (route === "woo-order" && req.method === "POST") {
+    const raw = await req.text();
+    // Ping-проверка WordPress при сохранении вебхука в админке WooCommerce
+    if (/^webhook_id=\d+/.test(raw.trim())) {
+      return json({ ok: true, ping: true });
+    }
+
+    const wooCfg = resolveWooConfig(cfg, opts?.masterKey ?? "", opts?.envOverride);
+    if (!wooCfg.webhookSecret) {
+      return json(
+        { error: "Не задан секрет вебхука WooCommerce (WC_WEBHOOK_SECRET или Настройки → Сайт)" },
+        503,
+      );
+    }
+
+    const sig = req.headers.get("x-wc-webhook-signature") || "";
+    if (!verifyWooWebhookSignature(raw, sig, wooCfg.webhookSecret)) {
+      await opts?.onWooLog?.({
+        direction: "WC→CRM",
+        event: "Вебхук заказа WooCommerce",
+        status: "ERROR",
+        details: "Отклонено (401): неверная HMAC-SHA256 подпись x-wc-webhook-signature",
+      }).catch(() => undefined);
+      return json({ error: "Неверная подпись вебхука (x-wc-webhook-signature)" }, 401);
+    }
+
+    if (cfg.orders === false && !opts?.envOverride?.WC_WEBHOOK_SECRET && !wooCfg.siteUrl) {
+      return json({ ok: false, error: "Приём заказов выключен в CRM" }, 409);
+    }
+
+    let order: any;
+    try {
+      order = JSON.parse(raw);
+    } catch {
+      return json({ error: "Ожидается JSON заказа WooCommerce" }, 400);
+    }
+    if (!order || (!order.id && !order.number)) {
+      return json({ error: "В заказе отсутствует id или number" }, 400);
+    }
+
+    const numericWooId = Number(order.id);
+    const incomingStatus = String(order.status || "pending").toLowerCase();
+    const isCancelOrRefund = ["cancelled", "refunded", "failed"].includes(incomingStatus);
+
+    // Проверка идемпотентности по wc_order_id до повторного создания
+    const existingOrder =
+      Number.isFinite(numericWooId) && numericWooId > 0 && opts?.checkOrderExists
+        ? await opts.checkOrderExists(numericWooId).catch(() => null)
+        : null;
+
+    if (existingOrder && !isCancelOrRefund && existingOrder.woo_status === incomingStatus) {
+      await opts?.onWooLog?.({
+        direction: "WC→CRM",
+        event: `Повторный вебхук заказа #${order.number || order.id}`,
+        status: "OK",
+        details: `Идемпотентный пропуск дубля (${existingOrder.num}, статус ${incomingStatus})`,
+      }).catch(() => undefined);
+      return json({
+        ok: true,
+        duplicate: true,
+        crm_order: existingOrder.id,
+        num: existingOrder.num,
+        status: existingOrder.status,
+        paid: existingOrder.paid,
+      });
+    }
+
+    const payload = {
+      ...order,
+      source: "woocommerce",
+      ext_id: String(order.id ?? order.number),
+    };
+    const crmOrderId = await rpc("site_order_upsert", { p: payload });
+    const orderNumLabel = "С-" + String(order.number ?? order.id);
+    const publicState = crmOrderId
+      ? await rpc("site_order_public", {
+          p_num: orderNumLabel,
+          p_phone4: String(order.billing?.phone || ""),
+        }).catch(() => null)
+      : null;
+
+    await opts?.onWooLog?.({
+      direction: "WC→CRM",
+      event: isCancelOrRefund
+        ? `Отмена/возврат заказа #${order.number || order.id}`
+        : existingOrder
+          ? `Обновление заказа #${order.number || order.id}`
+          : `Принят заказ #${order.number || order.id}`,
+      status: "OK",
+      details: isCancelOrRefund
+        ? `Резерв снят (${orderNumLabel}, статус WC: ${incomingStatus})`
+        : `Заказ ${orderNumLabel} сохранён и зарезервирован на складе`,
+    }).catch(() => undefined);
+
+    return json({
+      ok: true,
+      duplicate: Boolean(existingOrder),
+      crm_order: crmOrderId,
+      num: publicState ? publicState.num : orderNumLabel,
+      status: publicState ? publicState.status : isCancelOrRefund ? "cancelled" : "new",
+      paid: publicState ? publicState.paid : Boolean(order.paid || ["processing", "completed"].includes(incomingStatus)),
+    });
+  }
+
   if (!cfg.api_key) return json({ error: "Обмен с сайтом не настроен: создайте ключ в CRM (Настройки → Сайт)" }, 503);
   const apiKey = req.headers.get("x-api-key") || url.searchParams.get("key") || "";
   const authed = safeEq(apiKey, cfg.api_key);
@@ -297,13 +422,9 @@ export async function handle(req: Request, rpc: Rpc): Promise<Response> {
     } catch (e) { return json({ error: (e as Error).message || "Не удалось сохранить решение" }, 409); }
   }
 
-  if ((route === "woo-order" || route === "order") && req.method === "POST") {
+  if (route === "order" && req.method === "POST") {
     const raw = await req.text();
-    if (route === "woo-order") {
-      if (/^webhook_id=\d+/.test(raw)) return json({ ok: true, ping: true });
-      const sig = req.headers.get("x-wc-webhook-signature") || "";
-      if (!sig || !safeEq(sig, await hmacBase64(cfg.api_key, raw))) return json({ error: "Неверная подпись вебхука" }, 401);
-    } else if (!authed) return json({ error: "Неверный ключ" }, 401);
+    if (!authed) return json({ error: "Неверный ключ" }, 401);
     if (!cfg.orders) return json({ ok: false, error: "Приём заказов выключен в CRM" }, 409);
     let order: any;
     try { order = JSON.parse(raw); } catch { return json({ error: "Ожидается JSON заказа" }, 400); }

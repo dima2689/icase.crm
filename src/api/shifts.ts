@@ -1,3 +1,4 @@
+import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';
 import { mapBackendError, resolveAllowedColumns, supabase } from './client';
@@ -1044,6 +1045,7 @@ export function useRefundReceipt() {
   return useMutation({
     mutationFn: refundReceiptAction,
     onSuccess: () => {
+      triggerWooSyncInBackground({ reason: 'pos_refund' });
       invalidateRefundQueries(queryClient);
     },
   });

@@ -1,3 +1,4 @@
+import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { checkPermissionForStaff } from '../auth/permissions';
 import {
@@ -656,6 +657,17 @@ export function useCreateSale(staff: StaffProfile) {
   return useMutation({
     mutationFn: (input: CreateSaleInput) => createPosSale(input, staff),
     onSuccess: (_receipt, variables) => {
+      const soldProductIds = Array.from(
+        new Set(
+          variables.items
+            .map((it) => it.productId)
+            .filter((pid): pid is string => Boolean(pid)),
+        ),
+      );
+      triggerWooSyncInBackground({
+        reason: 'pos_sale',
+        productIds: soldProductIds,
+      });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog', variables.point.id] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['stock'] });

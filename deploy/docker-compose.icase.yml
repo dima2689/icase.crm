@@ -19,6 +19,14 @@ services:
       - "127.0.0.1:${POSTGRES_PORT}:5432"
       - "127.0.0.1:${POOLER_PROXY_PORT_TRANSACTION}:6543"
 
+  # проброс ключей WooCommerce из .env в контейнер Edge Functions
+  functions:
+    environment:
+      WC_SITE_URL: ${WC_SITE_URL:-}
+      WC_CONSUMER_KEY: ${WC_CONSUMER_KEY:-}
+      WC_CONSUMER_SECRET: ${WC_CONSUMER_SECRET:-}
+      WC_WEBHOOK_SECRET: ${WC_WEBHOOK_SECRET:-}
+
   caddy:
     container_name: icase-caddy
     image: caddy:2.10-alpine

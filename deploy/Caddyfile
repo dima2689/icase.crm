@@ -44,6 +44,12 @@
 	@hidden path /.git* /deploy/* /db/* /supabase/* /docs/* /integrations/* /tests/* /*.md
 	# /bot-api/ — ограничить до ~30 req/min на IP если добавить плагин caddy-ratelimit (rate_limit /bot-api/* 30r/m)
 	respond @hidden 404
+	handle /api/webhooks/woocommerce/* {
+		rewrite * /functions/v1/site-api{uri}
+		reverse_proxy api-gw:8000 {
+			header_up X-Forwarded-Proto https
+		}
+	}
 	try_files {path} /index.html
 	file_server
 }
@@ -52,7 +58,13 @@
 	import common api
 	encode zstd gzip
 	# Studio и служебные пути наружу не открываем: Studio доступна только через SSH-туннель (127.0.0.1:3000)
-	@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1
+	handle /api/webhooks/woocommerce/* {
+		rewrite * /functions/v1/site-api{uri}
+		reverse_proxy api-gw:8000 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+		@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1
 	handle @api {
 		reverse_proxy api-gw:8000 {
 			header_up X-Forwarded-Proto https

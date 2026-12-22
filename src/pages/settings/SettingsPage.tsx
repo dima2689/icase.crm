@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
-import { Building2, Printer, Settings, ShieldCheck } from 'lucide-react';
+import { Building2, Globe, Printer, Settings, ShieldCheck } from 'lucide-react';
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
 import { PointsSettingsTab } from './PointsSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
+import { WooCommerceSettingsTab } from './WooCommerceSettingsTab';
 import { WorkstationSettingsTab } from './WorkstationSettingsTab';
 
 export interface SettingsPageProps {
@@ -20,6 +22,7 @@ export function SettingsPage({
   onSelectStore,
 }: SettingsPageProps) {
   const [activeTab, setActiveTab] = useState<string>('points');
+  const perms = usePermissions(staff);
 
   return (
     <Stack gap="md" className="crm-page-shell">
@@ -34,8 +37,8 @@ export function SettingsPage({
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
-              Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), принтеры
-              QZ Tray и параметры рабочего места.
+              Управление торговыми точками и складами, ролевая модель сотрудников (RBAC), интеграция
+              с магазином WooCommerce, принтеры QZ Tray и параметры рабочего места.
             </Text>
           </Box>
         </Group>
@@ -59,6 +62,11 @@ export function SettingsPage({
             <Tabs.Tab value="workstation" leftSection={<Printer size={15} />}>
               Принтеры и рабочее место
             </Tabs.Tab>
+            {perms.canManageSettings && (
+              <Tabs.Tab value="woocommerce" leftSection={<Globe size={15} />}>
+                Сайт (WooCommerce)
+              </Tabs.Tab>
+            )}
           </Tabs.List>
         </Box>
 
@@ -82,6 +90,12 @@ export function SettingsPage({
             onSelectStore={onSelectStore}
           />
         </Tabs.Panel>
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="woocommerce">
+            <WooCommerceSettingsTab staff={staff} />
+          </Tabs.Panel>
+        )}
       </Tabs>
     </Stack>
   );

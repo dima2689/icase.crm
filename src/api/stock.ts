@@ -1,3 +1,4 @@
+import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compressImage } from '../utils/compressImage';
 import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
@@ -879,7 +880,18 @@ export function useReceiveStock(staff: StaffProfile) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ReceiveStockInput) => receiveStockByImei(input, staff),
-    onSuccess: () => {
+    onSuccess: (_res, variables) => {
+      const receivedProductIds = Array.from(
+        new Set(
+          variables.lines
+            .map((l) => l.productId)
+            .filter((pid): pid is string => Boolean(pid)),
+        ),
+      );
+      triggerWooSyncInBackground({
+        reason: 'receiving',
+        productIds: receivedProductIds,
+      });
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });

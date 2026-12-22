@@ -93,5 +93,9 @@ if [ -n "${SMTP_HOST:-}" ] && [ -n "${SMTP_PASS:-}" ]; then
 else
   warn "SMTP не задан: письма входа и сброса пароля отправляться не будут (ссылки входа можно выдавать из CRM)"
 fi
+sb_set WC_SITE_URL "${WC_SITE_URL:-}"
+sb_set WC_CONSUMER_KEY "${WC_CONSUMER_KEY:-}"
+sb_set WC_CONSUMER_SECRET "${WC_CONSUMER_SECRET:-}"
+sb_set WC_WEBHOOK_SECRET "${WC_WEBHOOK_SECRET:-}"
 mkdir -p "$CRM_DIR"
 log "Supabase настроен в $SB_DIR"
