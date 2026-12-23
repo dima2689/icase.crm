@@ -531,6 +531,7 @@ export function App() {
       trackSerial: row.isSerialized,
       price: row.price,
       maxQty: row.isSerialized ? 1 : Math.max(1, row.qty),
+      categoryId: row.categoryId,
     });
     handleSelectSection('pos');
   };

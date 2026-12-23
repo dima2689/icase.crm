@@ -1,3 +1,7 @@
+import {
+  cleanScannedSerialOrImei,
+  recordPosSaleManualSerials,
+} from '../features/pos/posSerialPromptConfig';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
@@ -246,12 +250,13 @@ export async function fetchPointCatalogAndStock(
 
   const categoryMap = new Map<
     string,
-    { id: string; name: string; is_device: boolean; is_used: boolean }
+    { id: string; name: string; parent_id: string; is_device: boolean; is_used: boolean }
   >();
   for (const raw of (catRes.data ?? []) as Array<Record<string, unknown>>) {
     categoryMap.set(String(raw.id), {
       id: String(raw.id),
       name: String(raw.name ?? ''),
+      parent_id: raw.parent_id != null ? String(raw.parent_id) : '',
       is_device: Boolean(raw.is_device),
       is_used: Boolean(raw.is_used),
     });
@@ -371,6 +376,8 @@ export async function fetchPointCatalogAndStock(
       color: String(raw.color ?? ''),
       sku: String(raw.sku ?? ''),
       barcode: String(raw.barcode ?? ''),
+      categoryId,
+      parentCategoryId: cat?.parent_id || '',
       categoryName: cat?.name || 'Товары',
       conditionLabel,
       rawCondition,
@@ -402,6 +409,8 @@ export async function fetchPointCatalogAndStock(
       color: '',
       sku: '',
       barcode: '',
+      categoryId: '',
+      parentCategoryId: '',
       categoryName: String(svc.grp || 'Услуги'),
       conditionLabel: 'Услуга',
       rawCondition: 'Услуга',
@@ -498,6 +507,7 @@ export async function createPosSale(
     const priceKopeks = Math.max(0, toKopeks(item.price));
     const discKopeks = Math.max(0, toKopeks(item.discount));
     const cleanComment = (item.comment ?? '').trim();
+    const cleanSerial = cleanScannedSerialOrImei(item.imei || '');
 
     if (!item.isCustom && item.kind === 'product' && item.productId) {
       const baseKopeks =
@@ -510,6 +520,7 @@ export async function createPosSale(
         return {
           product_id: item.productId,
           unit_id: item.unitId || null,
+          serial: cleanSerial || null,
           qty: item.qty,
           price: baseKopeks / 100,
           discount: foldedDiscountKopeks / 100,
@@ -519,6 +530,7 @@ export async function createPosSale(
       return {
         product_id: item.productId,
         unit_id: item.unitId || null,
+        serial: cleanSerial || null,
         qty: item.qty,
         price: priceKopeks / 100,
         discount: discKopeks / 100,
@@ -535,7 +547,7 @@ export async function createPosSale(
         item.customKind === 'goods' || (!item.customKind && item.kind === 'product')
           ? 'goods'
           : 'service',
-      serial: null,
+      serial: cleanSerial || null,
       qty: item.qty,
       price: priceKopeks / 100,
       discount: discKopeks / 100,
@@ -732,6 +744,73 @@ export async function createPosSale(
     if (row.created_at) createdAt = row.created_at;
   }
 
+  const formattedCustomerPhone = extractPhone10(input.customerPhone)
+    ? formatPhoneDisplay(input.customerPhone)
+    : '';
+
+  // Фиксируем введённые вручную IMEI / S/N для несерийных товаров (unitId === null),
+  // чтобы они отображались в истории чеков, гарантийном талоне pdfme и Гарантийном чекере (F9) без модификации БД.
+  const manualSerialLines = input.items
+    .filter((it) => it.kind === 'product' && Boolean(cleanScannedSerialOrImei(it.imei || '')))
+    .map((it) => ({
+      productId: it.productId ?? null,
+      name: it.name,
+      serial: cleanScannedSerialOrImei(it.imei || ''),
+      qty: it.qty,
+      price: it.price,
+      discount: it.discount,
+    }));
+
+  if (manualSerialLines.length > 0) {
+    recordPosSaleManualSerials({
+      saleId,
+      saleNum,
+      soldAt: createdAt,
+      pointId: input.point.id,
+      pointName: input.point.name,
+      cashierName: staff.fullName,
+      customerName: input.customerName.trim(),
+      customerPhone: formattedCustomerPhone,
+      total: input.total,
+      lines: manualSerialLines,
+    });
+
+    // Best-effort попытка записать serial в sale_items для позиций без unit_id (если RLS разрешает UPDATE; при отказе игнорируется)
+    const nonUnitManual = manualSerialLines.filter((l) => Boolean(l.productId));
+    if (nonUnitManual.length > 0) {
+      try {
+        const { data: createdRows } = await supabase
+          .from('sale_items')
+          .select('id,product_id,serial')
+          .eq('sale_id', saleId)
+          .order('id', { ascending: true });
+        if (Array.isArray(createdRows) && createdRows.length > 0) {
+          const usedRowIds = new Set<number>();
+          for (const line of nonUnitManual) {
+            const targetRow = (
+              createdRows as Array<{ id?: number; product_id?: string | null; serial?: string | null }>
+            ).find(
+              (r) =>
+                r.id != null &&
+                !usedRowIds.has(Number(r.id)) &&
+                String(r.product_id ?? '') === String(line.productId ?? '') &&
+                !String(r.serial ?? '').trim(),
+            );
+            if (targetRow?.id != null) {
+              usedRowIds.add(Number(targetRow.id));
+              await supabase
+                .from('sale_items')
+                .update({ serial: line.serial })
+                .eq('id', Number(targetRow.id));
+            }
+          }
+        }
+      } catch {
+        // sale_items может быть append-only по RLS — локальный индекс crm_pos_sale_serials_v1 уже сохранён
+      }
+    }
+  }
+
   return {
     saleId,
     saleNum,
@@ -740,9 +819,7 @@ export async function createPosSale(
     storeAddress: input.point.address,
     cashierName: staff.fullName,
     customerName: input.customerName.trim(),
-    customerPhone: extractPhone10(input.customerPhone)
-      ? formatPhoneDisplay(input.customerPhone)
-      : '',
+    customerPhone: formattedCustomerPhone,
     items: input.items,
     payments: pPayments,
     tradeIn:
@@ -794,6 +871,39 @@ export function useShopSettings() {
 }
 
 export { useCurrentShift, useOpenShift } from './shifts';
+
+export interface PosCategoryOption {
+  id: string;
+  name: string;
+  parentId: string | null;
+}
+
+export async function fetchPosCategories(): Promise<PosCategoryOption[]> {
+  const { data, error } = await supabase
+    .from('categories')
+    .select('id,name,parent_id')
+    .order('name', { ascending: true });
+  if (error) throw mapBackendError(error, 'categories');
+  return ((data ?? []) as Array<Record<string, unknown>>)
+    .map((row) => ({
+      id: String(row.id ?? '').trim(),
+      name: String(row.name ?? '').trim(),
+      parentId: row.parent_id != null && String(row.parent_id).trim() ? String(row.parent_id).trim() : null,
+    }))
+    .filter((cat) => cat.id.length > 0 && cat.name.length > 0);
+}
+
+export function usePosCategories(enabled = true) {
+  const queryClient = useQueryClient();
+  const queryKey = ['posCategories'] as const;
+  return useQuery({
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchPosCategories),
+    enabled,
+    staleTime: 60_000,
+    networkMode: 'offlineFirst',
+  });
+}
 
 export function usePosCatalog(
   pointId: string | null,

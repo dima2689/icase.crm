@@ -29,6 +29,7 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowRightLeft,
+  Barcode,
   BatteryCharging,
   Calculator,
   CalendarCheck,
@@ -115,10 +116,24 @@ import {
   notifyTelegramHighDiscount,
   notifyTelegramTradeIn,
 } from '../../features/notifications/telegramBotService';
+import {
+  PosSerialInputModal,
+  type ExistingCartSerialRef,
+} from '../../features/pos/PosSerialInputModal';
+import {
+  shouldPromptSerialForItem,
+  splitPosSerialOrImei,
+  usePosSerialPromptConfig,
+} from '../../features/pos/posSerialPromptConfig';
 import { SaleSuccessModal } from './SaleSuccessModal';
 import { SiteOrdersDrawer } from './SiteOrdersDrawer';
 
 type QuickFilterValue = 'all' | 'new' | 'used' | 'accessories' | 'services';
+
+type PosSerialModalState =
+  | { kind: 'add-catalog'; item: CatalogItem }
+  | { kind: 'add-pending'; pendingItem: PendingPosCartItem }
+  | { kind: 'edit-line'; lineIndex: number };
 
 const INITIAL_FORM_VALUES: SaleFormValues = {
   items: [],
@@ -170,6 +185,8 @@ export function PosScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
+  const [serialPromptState, setSerialPromptState] = useState<PosSerialModalState | null>(null);
+  const { config: serialPromptConfig } = usePosSerialPromptConfig();
   const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
     loadStockReservationsMap(),
   );
@@ -343,7 +360,28 @@ export function PosScreen({
       onConsumePendingPosItem?.();
       return;
     }
+
+    if (
+      !pendingPosItem.unitId &&
+      !pendingPosItem.imei &&
+      !pendingPosItem.serialNo &&
+      shouldPromptSerialForItem(
+        {
+          kind: 'product',
+          trackSerial: pendingPosItem.trackSerial,
+          categoryId: pendingPosItem.categoryId,
+        },
+        serialPromptConfig,
+      )
+    ) {
+      setSerialPromptState({ kind: 'add-pending', pendingItem: pendingPosItem });
+      onConsumePendingPosItem?.();
+      return;
+    }
+
     const cleanImei = /^\d{15}$/.test(pendingPosItem.imei) ? pendingPosItem.imei : '';
+    const resolvedSerialNo = !cleanImei ? pendingPosItem.serialNo || pendingPosItem.imei : '';
+    const lockSingleSerial = Boolean(pendingPosItem.trackSerial || cleanImei || resolvedSerialNo);
     append({
       lineId: generateUuid(),
       kind: 'product',
@@ -352,9 +390,9 @@ export function PosScreen({
       unitId: pendingPosItem.unitId,
       name: pendingPosItem.name,
       imei: cleanImei,
-      serialNo: !cleanImei ? pendingPosItem.serialNo || pendingPosItem.imei : '',
-      trackSerial: pendingPosItem.trackSerial,
-      maxQty: pendingPosItem.trackSerial ? 1 : Math.max(1, pendingPosItem.maxQty),
+      serialNo: resolvedSerialNo,
+      trackSerial: lockSingleSerial,
+      maxQty: lockSingleSerial ? 1 : Math.max(1, pendingPosItem.maxQty),
       qty: 1,
       basePrice: pendingPosItem.price,
       price: pendingPosItem.price,
@@ -372,7 +410,15 @@ export function PosScreen({
       });
     }
     onConsumePendingPosItem?.();
-  }, [pendingPosItem, append, getValues, onConsumePendingPosItem, isBelowDesktop, canViewCostPrice]);
+  }, [
+    pendingPosItem,
+    append,
+    getValues,
+    onConsumePendingPosItem,
+    isBelowDesktop,
+    canViewCostPrice,
+    serialPromptConfig,
+  ]);
 
   // Перенос предзаказа в корзину POS («Выдать в POS») с автоматическим зачётом предоплаты
   useEffect(() => {
@@ -563,6 +609,21 @@ export function PosScreen({
     return ids;
   }, [watchedItems]);
 
+  const existingCartSerials = useMemo<ExistingCartSerialRef[]>(() => {
+    const list: ExistingCartSerialRef[] = [];
+    for (const item of watchedItems) {
+      const code = String(item.imei || item.serialNo || '').trim();
+      if (code) {
+        list.push({
+          code,
+          itemName: item.name,
+          lineId: item.lineId,
+        });
+      }
+    }
+    return list;
+  }, [watchedItems]);
+
   const cartQtyMaps = useMemo(() => {
     const byProduct = new Map<string, number>();
     const byService = new Map<string, number>();
@@ -600,6 +661,8 @@ export function PosScreen({
       color: '',
       sku: '',
       barcode: '',
+      categoryId: '',
+      parentCategoryId: '',
       categoryName: svc.category,
       conditionLabel: 'Услуга',
       rawCondition: 'Услуга',
@@ -762,23 +825,52 @@ export function PosScreen({
       }
     }
 
+    if (item.kind === 'product' && shouldPromptSerialForItem(item, serialPromptConfig)) {
+      setSerialPromptState({ kind: 'add-catalog', item });
+      return;
+    }
+
+    appendOrIncrementCatalogLineWithoutSerial(item);
+  };
+
+  const appendOrIncrementCatalogLineWithoutSerial = (item: CatalogItem) => {
     const currentItems = getValues('items');
+    const totalProductInCart =
+      item.kind === 'product' && item.productId
+        ? currentItems.reduce(
+            (sum, line) =>
+              !line.isCustom && line.kind === 'product' && line.productId === item.productId
+                ? sum + (Number(line.qty) || 0)
+                : sum,
+            0,
+          )
+        : 0;
+
+    if (item.kind === 'product' && totalProductInCart >= item.availableQty) {
+      notifications.show({
+        color: 'orange',
+        title: 'Достигнут предел остатка',
+        message: `На складе точки доступно только ${item.availableQty} шт. «${item.name}»`,
+      });
+      return;
+    }
+
     const existingIdx = currentItems.findIndex((line) =>
       item.kind === 'product'
-        ? line.kind === 'product' && line.productId === item.productId && !line.unitId
+        ? !line.isCustom &&
+          line.kind === 'product' &&
+          line.productId === item.productId &&
+          !line.unitId &&
+          !line.imei &&
+          !line.serialNo
         : !line.isCustom && line.kind === 'service' && line.name === item.name,
     );
 
     if (existingIdx >= 0) {
       const existing = currentItems[existingIdx];
-      if (item.kind === 'product' && existing.qty >= item.availableQty) {
-        notifications.show({
-          color: 'orange',
-          title: 'Достигнут предел остатка',
-          message: `На складе точки доступно только ${item.availableQty} шт. «${item.name}»`,
-        });
-        return;
-      }
+      const otherLinesQty = totalProductInCart - (Number(existing.qty) || 0);
+      const effectiveMaxForLine =
+        item.kind === 'product' ? Math.max(1, item.availableQty - otherLinesQty) : 9999;
       const nextQty = existing.qty + 1;
       const nextDisc =
         existing.discountMode === 'percent' && (existing.discountInput ?? 0) > 0
@@ -786,12 +878,15 @@ export function PosScreen({
           : existing.discount;
       update(existingIdx, {
         ...existing,
-        maxQty: item.availableQty,
+        maxQty: effectiveMaxForLine,
         qty: nextQty,
         discount: nextDisc,
       });
       return;
     }
+
+    const effectiveMaxForNewLine =
+      item.kind === 'product' ? Math.max(1, item.availableQty - totalProductInCart) : 9999;
 
     append({
       lineId: generateUuid(),
@@ -803,7 +898,7 @@ export function PosScreen({
       imei: '',
       serialNo: '',
       trackSerial: false,
-      maxQty: item.availableQty,
+      maxQty: effectiveMaxForNewLine,
       qty: 1,
       basePrice: item.price,
       price: item.price,
@@ -813,6 +908,174 @@ export function PosScreen({
       comment: '',
       cost: canViewCostPrice ? (item.cost ?? null) : null,
     });
+  };
+
+  const handleConfirmPosSerialModal = (cleanSerialOrImei: string) => {
+    const target = serialPromptState;
+    if (!target) return;
+    const { imei, serialNo } = splitPosSerialOrImei(cleanSerialOrImei);
+
+    if (target.kind === 'add-catalog') {
+      const item = target.item;
+      const currentItems = getValues('items');
+      const totalProductInCart = item.productId
+        ? currentItems.reduce(
+            (sum, line) =>
+              !line.isCustom && line.kind === 'product' && line.productId === item.productId
+                ? sum + (Number(line.qty) || 0)
+                : sum,
+            0,
+          )
+        : 0;
+      if (totalProductInCart >= item.availableQty) {
+        notifications.show({
+          color: 'orange',
+          title: 'Достигнут предел остатка',
+          message: `На складе точки доступно только ${item.availableQty} шт. «${item.name}»`,
+        });
+        setSerialPromptState(null);
+        return;
+      }
+
+      append({
+        lineId: generateUuid(),
+        kind: 'product',
+        isCustom: false,
+        productId: item.productId,
+        unitId: null,
+        name: item.name,
+        imei,
+        serialNo,
+        trackSerial: true,
+        maxQty: 1,
+        qty: 1,
+        basePrice: item.price,
+        price: item.price,
+        discount: 0,
+        discountMode: 'rub',
+        discountInput: 0,
+        comment: '',
+        cost: canViewCostPrice ? (item.cost ?? null) : null,
+      });
+      setSerialPromptState(null);
+      return;
+    }
+
+    if (target.kind === 'add-pending') {
+      const p = target.pendingItem;
+      append({
+        lineId: generateUuid(),
+        kind: 'product',
+        isCustom: false,
+        productId: p.productId,
+        unitId: null,
+        name: p.name,
+        imei,
+        serialNo,
+        trackSerial: true,
+        maxQty: 1,
+        qty: 1,
+        basePrice: p.price,
+        price: p.price,
+        discount: 0,
+        discountMode: 'rub',
+        discountInput: 0,
+        comment: '',
+        cost: canViewCostPrice ? (p.cost ?? null) : null,
+      });
+      setSerialPromptState(null);
+      return;
+    }
+
+    if (target.kind === 'edit-line') {
+      const line = getValues(`items.${target.lineIndex}`);
+      if (!line) {
+        setSerialPromptState(null);
+        return;
+      }
+
+      if (line.qty > 1) {
+        // Отделяем 1 экземпляр с присвоенным серийным номером от групповой строки
+        const remainingQty = line.qty - 1;
+        const perUnitRubDiscount =
+          line.discountMode === 'percent' && (line.discountInput ?? 0) > 0
+            ? computeDiscountRubles(line.price, 1, 'percent', line.discountInput ?? 0)
+            : fromKopeks(Math.round(toKopeks(line.discount) / line.qty));
+        const remainingDiscount =
+          line.discountMode === 'percent' && (line.discountInput ?? 0) > 0
+            ? computeDiscountRubles(line.price, remainingQty, 'percent', line.discountInput ?? 0)
+            : fromKopeks(Math.max(0, toKopeks(line.discount) - toKopeks(perUnitRubDiscount)));
+
+        update(target.lineIndex, {
+          ...line,
+          qty: remainingQty,
+          maxQty: Math.max(remainingQty, line.maxQty - 1),
+          discount: remainingDiscount,
+        });
+
+        append({
+          ...line,
+          lineId: generateUuid(),
+          imei,
+          serialNo,
+          trackSerial: true,
+          maxQty: 1,
+          qty: 1,
+          discount: perUnitRubDiscount,
+          discountInput:
+            line.discountMode === 'percent' ? line.discountInput : perUnitRubDiscount,
+        });
+      } else {
+        update(target.lineIndex, {
+          ...line,
+          imei,
+          serialNo,
+          trackSerial: true,
+          maxQty: 1,
+          qty: 1,
+        });
+      }
+
+      setSerialPromptState(null);
+      window.setTimeout(() => {
+        void trigger();
+      }, 0);
+    }
+  };
+
+  const handleSkipPosSerialModal = () => {
+    const target = serialPromptState;
+    if (!target) return;
+    setSerialPromptState(null);
+
+    if (target.kind === 'add-catalog') {
+      appendOrIncrementCatalogLineWithoutSerial(target.item);
+      return;
+    }
+
+    if (target.kind === 'add-pending') {
+      const p = target.pendingItem;
+      append({
+        lineId: generateUuid(),
+        kind: 'product',
+        isCustom: false,
+        productId: p.productId,
+        unitId: null,
+        name: p.name,
+        imei: '',
+        serialNo: '',
+        trackSerial: false,
+        maxQty: Math.max(1, p.maxQty),
+        qty: 1,
+        basePrice: p.price,
+        price: p.price,
+        discount: 0,
+        discountMode: 'rub',
+        discountInput: 0,
+        comment: '',
+        cost: canViewCostPrice ? (p.cost ?? null) : null,
+      });
+    }
   };
 
   const handleAddCustomItem = (values: CustomItemFormValues) => {
@@ -1197,6 +1460,7 @@ export function PosScreen({
     customItemModalOpen ||
     tradeInCalcOpen ||
     imeiPickerItem !== null ||
+    serialPromptState !== null ||
     completedReceipt !== null ||
     Boolean(typeof document !== 'undefined' && document.querySelector('.mantine-Modal-content'));
 
@@ -1636,9 +1900,51 @@ export function PosScreen({
                           )}
                         </Group>
                         {(liveItem.imei || liveItem.serialNo) && (
-                          <Text size="11px" c="dimmed" className="mono-imei" mt={2}>
-                            {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
-                          </Text>
+                          <Group gap={4} mt={2} wrap="nowrap" align="center">
+                            <Text
+                              size="11px"
+                              c={!liveItem.unitId ? 'blue.7' : 'dimmed'}
+                              className="mono-imei"
+                              style={!liveItem.unitId ? { cursor: 'pointer' } : undefined}
+                              title={
+                                !liveItem.unitId
+                                  ? 'Нажмите, чтобы изменить введённый IMEI / S/N'
+                                  : undefined
+                              }
+                              onClick={
+                                !liveItem.unitId
+                                  ? (e) => {
+                                      e.stopPropagation();
+                                      setSerialPromptState({ kind: 'edit-line', lineIndex: index });
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
+                            </Text>
+                          </Group>
+                        )}
+                        {liveItem.kind === 'product' && !liveItem.imei && !liveItem.serialNo && (
+                          <Box mt={4} onClick={(e) => e.stopPropagation()}>
+                            <Tooltip label="Указать IMEI / S/N" withArrow>
+                              <Button
+                                type="button"
+                                size="compact-xs"
+                                variant="light"
+                                color="blue"
+                                radius="sm"
+                                h={22}
+                                px={7}
+                                leftSection={<Barcode size={12} />}
+                                aria-label="Указать IMEI / S/N"
+                                onClick={() =>
+                                  setSerialPromptState({ kind: 'edit-line', lineIndex: index })
+                                }
+                              >
+                                + S/N
+                              </Button>
+                            </Tooltip>
+                          </Box>
                         )}
                         {commentText && (
                           <Text size="11px" c="dimmed" mt={2} lineClamp={2}>
@@ -2952,27 +3258,13 @@ export function PosScreen({
                     setReservedWarningState(null);
                     if (target.unit) {
                       addUnitToReceipt(target.item, { ...target.unit, status: 'in_stock' }, true);
+                    } else if (
+                      target.item.kind === 'product' &&
+                      shouldPromptSerialForItem(target.item, serialPromptConfig)
+                    ) {
+                      setSerialPromptState({ kind: 'add-catalog', item: target.item });
                     } else {
-                      append({
-                        lineId: generateUuid(),
-                        kind: target.item.kind,
-                        isCustom: false,
-                        productId: target.item.productId,
-                        unitId: null,
-                        name: target.item.name,
-                        imei: '',
-                        serialNo: '',
-                        trackSerial: false,
-                        maxQty: target.item.availableQty,
-                        qty: 1,
-                        basePrice: target.item.price,
-                        price: target.item.price,
-                        discount: 0,
-                        discountMode: 'rub',
-                        discountInput: 0,
-                        comment: '',
-                        cost: canViewCostPrice ? (target.item.cost ?? null) : null,
-                      });
+                      appendOrIncrementCatalogLineWithoutSerial(target.item);
                     }
                   }}
                 >
@@ -3019,6 +3311,46 @@ export function PosScreen({
         selectedUnitIds={selectedUnitIds}
         onSelectUnit={addUnitToReceipt}
         onClose={() => setImeiPickerItem(null)}
+      />
+
+      <PosSerialInputModal
+        opened={serialPromptState !== null}
+        mode={serialPromptState?.kind === 'edit-line' ? 'edit' : 'add'}
+        itemName={
+          serialPromptState?.kind === 'add-catalog'
+            ? serialPromptState.item.name
+            : serialPromptState?.kind === 'add-pending'
+              ? serialPromptState.pendingItem.name
+              : serialPromptState?.kind === 'edit-line'
+                ? (watchedItems[serialPromptState.lineIndex]?.name ?? 'Товар')
+                : ''
+        }
+        price={
+          serialPromptState?.kind === 'add-catalog'
+            ? serialPromptState.item.price
+            : serialPromptState?.kind === 'add-pending'
+              ? serialPromptState.pendingItem.price
+              : serialPromptState?.kind === 'edit-line'
+                ? (watchedItems[serialPromptState.lineIndex]?.price ?? 0)
+                : 0
+        }
+        initialSerial={
+          serialPromptState?.kind === 'edit-line'
+            ? (watchedItems[serialPromptState.lineIndex]?.imei ||
+                watchedItems[serialPromptState.lineIndex]?.serialNo ||
+                '')
+            : ''
+        }
+        editingLineId={
+          serialPromptState?.kind === 'edit-line' &&
+          (watchedItems[serialPromptState.lineIndex]?.qty ?? 1) <= 1
+            ? (watchedItems[serialPromptState.lineIndex]?.lineId ?? null)
+            : null
+        }
+        existingCartSerials={existingCartSerials}
+        onConfirm={handleConfirmPosSerialModal}
+        onSkip={handleSkipPosSerialModal}
+        onClose={() => setSerialPromptState(null)}
       />
 
       <TradeInCalculatorModal

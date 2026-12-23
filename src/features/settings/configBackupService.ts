@@ -62,6 +62,16 @@ import {
   type WarrantyDefaultsConfig,
 } from '../warranty/useWarrantyLookup';
 import {
+  normalizePosSerialPromptConfig,
+  normalizeRecordedPosSaleSerialsMap,
+  POS_SALE_SERIALS_STORAGE_KEY,
+  POS_SALE_SERIALS_UPDATED_EVENT,
+  POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY,
+  POS_SERIAL_PROMPT_CONFIG_UPDATED_EVENT,
+  type PosSerialPromptConfig,
+  type RecordedPosSaleSerialsMap,
+} from '../pos/posSerialPromptConfig';
+import {
   normalizeWpMediaConfig,
   WP_MEDIA_CONFIG_STORAGE_KEY,
   WP_MEDIA_CONFIG_UPDATED_EVENT,
@@ -129,6 +139,8 @@ export interface CrmConfigBackupSections {
   dailyPlan?: DailyRevenuePlanStateV1 | null;
   wpMedia?: Partial<WpMediaClientConfig> | null;
   usedPhotosMeta?: UsedPhotosMetaMap | null;
+  posSerialPrompt?: Partial<PosSerialPromptConfig> | null;
+  posSaleSerials?: RecordedPosSaleSerialsMap | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -378,6 +390,21 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const usedPhotosMeta =
     Object.keys(normUsedPhotosMeta).length > 0 ? normUsedPhotosMeta : null;
 
+  // 9h. Настройки запроса IMEI / S/N в POS-кассе (crm_pos_serial_prompt_config_v1) и журнал введённых серийников (crm_pos_sale_serials_v1)
+  const rawPosSerialPrompt = readJsonFromLocalStorage<unknown>(
+    POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY,
+  );
+  const posSerialPrompt = rawPosSerialPrompt
+    ? normalizePosSerialPromptConfig(rawPosSerialPrompt)
+    : null;
+
+  const rawPosSaleSerials = readJsonFromLocalStorage<unknown>(POS_SALE_SERIALS_STORAGE_KEY);
+  const normPosSaleSerials = rawPosSaleSerials
+    ? normalizeRecordedPosSaleSerialsMap(rawPosSaleSerials)
+    : {};
+  const posSaleSerials =
+    Object.keys(normPosSaleSerials).length > 0 ? normPosSaleSerials : null;
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -419,6 +446,8 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       dailyPlan,
       wpMedia,
       usedPhotosMeta,
+      posSerialPrompt,
+      posSaleSerials,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -733,6 +762,32 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
         key: 'usedPhotosMeta',
         label: 'Галереи и ссылки фото Б/У товаров на сайте',
         detail: `Устройств с привязанными фото: ${cnt}`,
+      });
+    }
+  }
+
+  // 10i. posSerialPrompt (crm_pos_serial_prompt_config_v1)
+  if (sections.posSerialPrompt && isPlainRecord(sections.posSerialPrompt)) {
+    const cleanPrompt = normalizePosSerialPromptConfig(sections.posSerialPrompt);
+    summaryParts.push('запрос IMEI/S/N в POS');
+    sectionItems.push({
+      key: 'posSerialPrompt',
+      label: 'Запрос IMEI / S/N и категории-исключения в POS-кассе',
+      detail: cleanPrompt.enabled
+        ? `Включён, категорий-исключений: ${cleanPrompt.excludedCategoryIds.length}`
+        : `Выключен (сохранено исключений: ${cleanPrompt.excludedCategoryIds.length})`,
+    });
+  }
+
+  // 10j. posSaleSerials (crm_pos_sale_serials_v1)
+  if (sections.posSaleSerials && isPlainRecord(sections.posSaleSerials)) {
+    const cleanSaleSerials = normalizeRecordedPosSaleSerialsMap(sections.posSaleSerials);
+    const cnt = Object.keys(cleanSaleSerials).length;
+    if (cnt > 0) {
+      sectionItems.push({
+        key: 'posSaleSerials',
+        label: 'Журнал введённых в POS серийных номеров и IMEI',
+        detail: `Чеков с серийными номерами: ${cnt}`,
       });
     }
   }
@@ -1199,6 +1254,51 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(STOCK_PHOTOS_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10i. Настройки запроса IMEI / S/N в POS-кассе (crm_pos_serial_prompt_config_v1)
+  if (sections.posSerialPrompt && isPlainRecord(sections.posSerialPrompt)) {
+    const incPrompt = normalizePosSerialPromptConfig(sections.posSerialPrompt);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY, incPrompt);
+    } else {
+      const curRaw = readJsonFromLocalStorage<unknown>(POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY);
+      if (!curRaw) {
+        writeJsonToLocalStorage(POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY, incPrompt);
+      } else {
+        const curPrompt = normalizePosSerialPromptConfig(curRaw);
+        writeJsonToLocalStorage(POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY, {
+          enabled: incPrompt.enabled,
+          excludedCategoryIds: Array.from(
+            new Set([...curPrompt.excludedCategoryIds, ...incPrompt.excludedCategoryIds]),
+          ),
+        });
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(POS_SERIAL_PROMPT_CONFIG_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10j. Журнал введённых в POS серийных номеров (crm_pos_sale_serials_v1)
+  if (sections.posSaleSerials && isPlainRecord(sections.posSaleSerials)) {
+    const incSerials = normalizeRecordedPosSaleSerialsMap(sections.posSaleSerials);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(POS_SALE_SERIALS_STORAGE_KEY, incSerials);
+    } else {
+      const curSerials = normalizeRecordedPosSaleSerialsMap(
+        readJsonFromLocalStorage<unknown>(POS_SALE_SERIALS_STORAGE_KEY),
+      );
+      writeJsonToLocalStorage(POS_SALE_SERIALS_STORAGE_KEY, {
+        ...curSerials,
+        ...incSerials,
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(POS_SALE_SERIALS_UPDATED_EVENT));
     }
     appliedSectionsCount += 1;
   }

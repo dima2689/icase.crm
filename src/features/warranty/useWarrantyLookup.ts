@@ -13,6 +13,7 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { findRecordedPosSaleSerialMatches } from '../pos/posSerialPromptConfig';
 import { DEFAULT_SAMPLE_DATA } from '../printing/presets';
 import type { PrintDataMap } from '../printing/types';
 import {
@@ -448,7 +449,52 @@ async function fetchWarrantyRawPayload(params: {
   };
 
   const saleItemsRows = await fetchSaleItemsSafe();
-  const latestSaleItem = saleItemsRows[0] ?? null;
+  const localPosSerialMatch =
+    saleItemsRows.length === 0 ? (findRecordedPosSaleSerialMatches(safeToken)[0] ?? null) : null;
+
+  let latestSaleItem: Record<string, unknown> | null = saleItemsRows[0] ?? null;
+  if (!latestSaleItem && localPosSerialMatch) {
+    let dbSaleItems: Array<Record<string, unknown>> = [];
+    try {
+      const bySaleRes = await supabase
+        .from('sale_items')
+        .select(saleItemSelect)
+        .eq('sale_id', localPosSerialMatch.record.saleId)
+        .order('id', { ascending: true });
+      if (!bySaleRes.error && Array.isArray(bySaleRes.data)) {
+        dbSaleItems = bySaleRes.data as unknown as Array<Record<string, unknown>>;
+      }
+    } catch {
+      // fallback to local snapshot below
+    }
+    const matchedDbRow =
+      dbSaleItems.find(
+        (r) =>
+          (localPosSerialMatch.line.productId &&
+            String(r.product_id ?? '') === localPosSerialMatch.line.productId) ||
+          String(r.name ?? '').trim().toLowerCase() ===
+            localPosSerialMatch.line.name.trim().toLowerCase(),
+      ) ?? null;
+
+    latestSaleItem = matchedDbRow
+      ? {
+          ...matchedDbRow,
+          serial: localPosSerialMatch.line.serial,
+        }
+      : {
+          id: 0,
+          sale_id: localPosSerialMatch.record.saleId,
+          product_id: localPosSerialMatch.line.productId,
+          unit_id: null,
+          name: localPosSerialMatch.line.name,
+          kind: 'goods',
+          serial: localPosSerialMatch.line.serial,
+          qty: localPosSerialMatch.line.qty,
+          price: localPosSerialMatch.line.price,
+          line_discount: localPosSerialMatch.line.discount,
+          warranty_months: 0,
+        };
+  }
 
   const targetProductId =
     (latestSaleItem?.product_id ? String(latestSaleItem.product_id) : null) || unitProductId;
@@ -537,7 +583,28 @@ async function fetchWarrantyRawPayload(params: {
         : Promise.resolve([] as Array<Record<string, unknown>>),
     ]);
 
-    if (saleRow) {
+    const effectiveSaleRow: Record<string, unknown> | null =
+      saleRow ??
+      (localPosSerialMatch && localPosSerialMatch.record.saleId === saleId
+        ? {
+            id: localPosSerialMatch.record.saleId,
+            num: localPosSerialMatch.record.saleNum,
+            point_id: localPosSerialMatch.record.pointId || null,
+            warehouse_id: null,
+            shift_id: null,
+            customer_id: null,
+            subtotal: localPosSerialMatch.record.total,
+            discount: 0,
+            tradein_amount: 0,
+            total: localPosSerialMatch.record.total,
+            status: 'done',
+            staff_id: null,
+            created_at: localPosSerialMatch.record.soldAt,
+          }
+        : null);
+
+    if (effectiveSaleRow) {
+      const saleRow = effectiveSaleRow;
       const customerId = saleRow.customer_id ? String(saleRow.customer_id) : null;
       const cashierId = saleRow.staff_id ? String(saleRow.staff_id) : null;
 
@@ -651,8 +718,12 @@ async function fetchWarrantyRawPayload(params: {
         pointName: salePointName,
         cashierName,
         customerId,
-        customerName: String(customerRow?.name ?? '').trim() || 'Розничный покупатель',
-        customerPhone: customerRow?.phone ? formatPhoneDisplay(customerRow.phone) : '',
+        customerName:
+          String(customerRow?.name ?? localPosSerialMatch?.record.customerName ?? '').trim() ||
+          'Розничный покупатель',
+        customerPhone: customerRow?.phone
+          ? formatPhoneDisplay(customerRow.phone)
+          : localPosSerialMatch?.record.customerPhone || '',
         itemPrice: itemNetRub,
         receiptTotal,
         saleStatus,

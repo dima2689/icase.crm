@@ -1,3 +1,4 @@
+import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';
@@ -686,6 +687,9 @@ export async function fetchReceiptsList(params: {
     }
   }
 
+  const recordedSaleSerialsMap = getRecordedPosSaleSerialsMap();
+  const consumedRecordedIdxBySale = new Map<string, Set<number>>();
+
   const itemsBySaleId = new Map<string, ReceiptLineItem[]>();
   for (const it of rawItems) {
     const sid = String(it.sale_id ?? '');
@@ -695,15 +699,34 @@ export async function fetchReceiptsList(params: {
     const lineDiscount = Number(it.line_discount ?? 0);
     const returnedQty = Math.min(qty, returnedQtyByItemId.get(itemId) ?? 0);
     const netTotal = fromKopeks(Math.max(0, toKopeks(price) * qty - toKopeks(lineDiscount)));
+    const productId = it.product_id ? String(it.product_id) : null;
+    const itemName = String(it.name ?? 'Позиция');
+    let resolvedSerial = String(it.serial ?? '').trim();
+
+    if (!resolvedSerial && sid && recordedSaleSerialsMap[sid]) {
+      const localLines = recordedSaleSerialsMap[sid].lines;
+      const usedSet = consumedRecordedIdxBySale.get(sid) ?? new Set<number>();
+      const matchIdx = localLines.findIndex(
+        (cand, idx) =>
+          !usedSet.has(idx) &&
+          ((productId && cand.productId === productId) ||
+            (!productId && cand.name.trim().toLowerCase() === itemName.trim().toLowerCase())),
+      );
+      if (matchIdx >= 0) {
+        usedSet.add(matchIdx);
+        consumedRecordedIdxBySale.set(sid, usedSet);
+        resolvedSerial = localLines[matchIdx].serial;
+      }
+    }
 
     const mapped: ReceiptLineItem = {
       id: itemId,
       saleId: sid,
-      productId: it.product_id ? String(it.product_id) : null,
+      productId,
       unitId: it.unit_id ? String(it.unit_id) : null,
-      name: String(it.name ?? 'Позиция'),
+      name: itemName,
       kind: it.kind === 'goods' || it.kind === 'service' ? it.kind : null,
-      serial: String(it.serial ?? '').trim(),
+      serial: resolvedSerial,
       qty,
       returnedQty,
       remainingQty: Math.max(0, qty - returnedQty),

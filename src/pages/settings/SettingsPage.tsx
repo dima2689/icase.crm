@@ -78,7 +78,7 @@ export function SettingsPage({
               </Tabs.Tab>
             )}
             <Tabs.Tab value="workstation" leftSection={<Printer size={15} />}>
-              Принтеры и рабочее место
+              Касса, принтеры и рабочее место
             </Tabs.Tab>
             {perms.canManageSettings && (
               <Tabs.Tab value="woocommerce" leftSection={<Globe size={15} />}>

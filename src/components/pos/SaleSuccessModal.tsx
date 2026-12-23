@@ -121,7 +121,7 @@ export function SaleSuccessModal({
                         </Group>
                         {item.imei && (
                           <Text size="11px" c="dimmed" className="mono-imei">
-                            IMEI: {item.imei}
+                            {/^\d{15}$/.test(item.imei) ? 'IMEI' : 'S/N'}: {item.imei}
                           </Text>
                         )}
                         {item.comment && (

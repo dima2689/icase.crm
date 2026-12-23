@@ -220,6 +220,8 @@ export interface CatalogItem {
   color: string;
   sku: string;
   barcode: string;
+  categoryId?: string;
+  parentCategoryId?: string;
   categoryName: string;
   conditionLabel: 'Новый' | 'Б/У' | 'Услуга';
   rawCondition: string;
@@ -474,6 +476,7 @@ export interface PendingPosCartItem {
   price: number;
   cost?: number | null;
   maxQty: number;
+  categoryId?: string;
 }
 
 export function canAccessSection(staff: StaffProfile, section: AppSectionKey): boolean {

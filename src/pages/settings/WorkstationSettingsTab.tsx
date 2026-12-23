@@ -15,6 +15,8 @@ import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { Eraser, Info, Monitor, Store } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../../api/types';
+import { RequirePermission } from '../../auth/permissions';
+import { PosSerialPromptSettingsCard } from '../../features/pos/PosSerialPromptSettingsCard';
 import { QzSettingsTab } from '../printing/QzSettingsTab';
 
 const DEFAULT_POINT_STORAGE_KEY = 'icase_point';
@@ -105,6 +107,10 @@ export function WorkstationSettingsTab({
 
   return (
     <Stack gap="md">
+      <RequirePermission permission="canManageSettings">
+        <PosSerialPromptSettingsCard staff={staff} />
+      </RequirePermission>
+
       <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Stack gap="md">
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
