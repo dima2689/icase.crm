@@ -11,6 +11,7 @@ import {
   NumberInput,
   Paper,
   PasswordInput,
+  Progress,
   SegmentedControl,
   SimpleGrid,
   Stack,
@@ -28,11 +29,17 @@ import {
   ImagePlus,
   RefreshCw,
   Send,
-  Trash2,
+  X,
 } from 'lucide-react';
 import type { StockRow } from '../../api/types';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
+import { compressMultiplePhotos, formatFileSize } from '../../utils/imageCompression';
+import {
+  getStockPhotoItemId,
+  loadStockItemPhotos,
+  storedStockPhotosToFiles,
+} from '../stock/stockPhotoStorage';
 import {
   isStockRowPublishedToTelegram,
   loadMarketingConfig,
@@ -55,6 +62,9 @@ interface AttachedPhotoItem {
   id: string;
   file: File;
   previewUrl: string;
+  originalSize: number;
+  compressedSize: number;
+  fromStockCard?: boolean;
 }
 
 const MAX_TELEGRAM_PHOTOS = 10;
@@ -244,6 +254,7 @@ export function PublishTelegramModal({
   const [postText, setPostText] = useState<string>('');
   const [photos, setPhotos] = useState<AttachedPhotoItem[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [compressing, setCompressing] = useState<{ done: number; total: number } | null>(null);
 
   const [quickChannelId, setQuickChannelId] = useState('');
   const [quickBotToken, setQuickBotToken] = useState('');
@@ -287,6 +298,31 @@ export function PublishTelegramModal({
       revokeAllPreviews(prev);
       return [];
     });
+    setCompressing(null);
+
+    // Автоматически подтягиваем уже загруженные сжатые фото из карточки товара на Складе
+    let cancelled = false;
+    const stockItemId = getStockPhotoItemId(row);
+    void loadStockItemPhotos(stockItemId).then((stored) => {
+      if (cancelled || stored.length === 0) return;
+      const converted = storedStockPhotosToFiles(stored).slice(0, MAX_TELEGRAM_PHOTOS);
+      const nextItems: AttachedPhotoItem[] = converted.map((item) => ({
+        id: `stock-${item.id}`,
+        file: item.file,
+        previewUrl: URL.createObjectURL(item.file),
+        originalSize: item.originalSize,
+        compressedSize: item.compressedSize,
+        fromStockCard: true,
+      }));
+      setPhotos((prev) => {
+        revokeAllPreviews(prev);
+        return nextItems;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [opened, row]);
 
   const tokenInfo = useMemo(() => resolveMarketingBotToken(config), [config]);
@@ -308,19 +344,56 @@ export function PublishTelegramModal({
     );
   };
 
-  const appendImageFiles = (fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
+  const appendImageFiles = async (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList).filter(
+      (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name),
+    );
     if (incoming.length === 0) return;
 
-    setPhotos((prev) => {
-      const slotsLeft = Math.max(0, MAX_TELEGRAM_PHOTOS - prev.length);
-      const accepted = incoming.slice(0, slotsLeft).map((file, idx) => ({
-        id: `${Date.now()}-${idx}-${file.name}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      }));
-      return [...prev, ...accepted];
-    });
+    const slotsLeft = Math.max(0, MAX_TELEGRAM_PHOTOS - photosRef.current.length);
+    if (slotsLeft === 0) {
+      notifications.show({
+        color: 'yellow',
+        title: 'Достигнут лимит фото',
+        message: `В один пост Telegram можно прикрепить до ${MAX_TELEGRAM_PHOTOS} фотографий.`,
+      });
+      return;
+    }
+
+    const batch = incoming.slice(0, slotsLeft);
+    setCompressing({ done: 0, total: batch.length });
+
+    try {
+      const result = await compressMultiplePhotos(batch, 'telegram', (done, total) => {
+        setCompressing({ done, total });
+      });
+
+      if (result.results.length > 0) {
+        setPhotos((prev) => {
+          const remaining = Math.max(0, MAX_TELEGRAM_PHOTOS - prev.length);
+          const accepted: AttachedPhotoItem[] = result.results
+            .slice(0, remaining)
+            .map((item, idx) => ({
+              id: `${Date.now()}-${idx}-${item.file.name}`,
+              file: item.file,
+              previewUrl: URL.createObjectURL(item.file),
+              originalSize: item.originalSize,
+              compressedSize: item.compressedSize,
+            }));
+          return [...prev, ...accepted];
+        });
+      }
+
+      if (result.failedFiles.length > 0) {
+        notifications.show({
+          color: 'orange',
+          title: 'Часть фото не удалось сжать',
+          message: result.failedFiles.map((f) => f.reason).join('; '),
+        });
+      }
+    } finally {
+      setCompressing(null);
+    }
   };
 
   const handleRemovePhoto = (id: string) => {
@@ -337,7 +410,7 @@ export function PublishTelegramModal({
     event.preventDefault();
     setIsDragOver(false);
     if (event.dataTransfer?.files?.length) {
-      appendImageFiles(event.dataTransfer.files);
+      void appendImageFiles(event.dataTransfer.files);
     }
   };
 
@@ -409,6 +482,20 @@ export function PublishTelegramModal({
       setSending(false);
     }
   };
+
+  const compressionStats = useMemo(() => {
+    let original = 0;
+    let compressed = 0;
+    let fromStockCount = 0;
+    for (const ph of photos) {
+      original += ph.originalSize || ph.file.size;
+      compressed += ph.compressedSize || ph.file.size;
+      if (ph.fromStockCard) fromStockCount += 1;
+    }
+    const savedPercent =
+      original > 0 ? Math.max(0, Math.round((1 - compressed / original) * 100)) : 0;
+    return { original, compressed, savedPercent, fromStockCount };
+  }, [photos]);
 
   const needsInlineChannelSetup = !effectiveChannelId || !effectiveBotToken;
 
@@ -604,7 +691,7 @@ export function PublishTelegramModal({
               style={{ display: 'none' }}
               onChange={(e) => {
                 if (e.currentTarget.files?.length) {
-                  appendImageFiles(e.currentTarget.files);
+                  void appendImageFiles(e.currentTarget.files);
                   e.currentTarget.value = '';
                 }
               }}
@@ -656,38 +743,80 @@ export function PublishTelegramModal({
               </Group>
             </Paper>
 
+            {compressing && (
+              <Box mt="xs">
+                <Text size="xs" c="dimmed" mb={4}>
+                  Сжимаем фото {Math.min(compressing.done + 1, compressing.total)} из {compressing.total}...
+                </Text>
+                <Progress
+                  size="sm"
+                  color="teal"
+                  animated
+                  value={Math.round((compressing.done / Math.max(1, compressing.total)) * 100)}
+                />
+              </Box>
+            )}
+
             {photos.length > 0 && (
-              <SimpleGrid cols={{ base: 3, sm: 5 }} spacing="xs" mt="xs">
-                {photos.map((ph, idx) => (
-                  <Paper
-                    key={ph.id}
-                    p={4}
-                    radius="sm"
-                    pos="relative"
-                    style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}
-                  >
-                    <Image
-                      src={ph.previewUrl}
-                      alt={`Фото ${idx + 1}`}
-                      h={72}
-                      radius="xs"
-                      fit="cover"
-                    />
-                    <ActionIcon
-                      size="xs"
-                      color="red"
-                      variant="filled"
-                      pos="absolute"
-                      top={6}
-                      right={6}
-                      aria-label={`Удалить фото ${idx + 1}`}
-                      onClick={() => handleRemovePhoto(ph.id)}
+              <Stack gap="xs" mt="xs">
+                <Group gap="xs" wrap="wrap">
+                  {photos.map((ph, idx) => (
+                    <Box
+                      key={ph.id}
+                      pos="relative"
+                      style={{
+                        width: 72,
+                        height: 72,
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#FFFFFF',
+                        flexShrink: 0,
+                      }}
                     >
-                      <Trash2 size={11} />
-                    </ActionIcon>
-                  </Paper>
-                ))}
-              </SimpleGrid>
+                      <Image
+                        src={ph.previewUrl}
+                        alt={`Фото ${idx + 1}`}
+                        w={72}
+                        h={72}
+                        fit="cover"
+                      />
+                      <ActionIcon
+                        size={18}
+                        radius="xl"
+                        color="red"
+                        variant="filled"
+                        pos="absolute"
+                        top={3}
+                        right={3}
+                        aria-label={`Удалить фото ${idx + 1}`}
+                        onClick={() => handleRemovePhoto(ph.id)}
+                      >
+                        <X size={11} />
+                      </ActionIcon>
+                    </Box>
+                  ))}
+                </Group>
+
+                <Group gap={6} wrap="wrap">
+                  <Badge
+                    size="sm"
+                    variant="light"
+                    color="teal"
+                    leftSection={<CheckCircle2 size={12} />}
+                    className="tabular-nums"
+                  >
+                    {compressionStats.savedPercent > 0
+                      ? `Сжато: ${formatFileSize(compressionStats.original)} → ${formatFileSize(compressionStats.compressed)} (-${compressionStats.savedPercent}%)`
+                      : `Готово к отправке: ${formatFileSize(compressionStats.compressed)}`}
+                  </Badge>
+                  {compressionStats.fromStockCount > 0 && (
+                    <Badge size="sm" variant="light" color="blue">
+                      Подтянуто из карточки склада ({compressionStats.fromStockCount})
+                    </Badge>
+                  )}
+                </Group>
+              </Stack>
             )}
           </Box>
 

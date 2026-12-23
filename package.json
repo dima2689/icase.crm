@@ -27,6 +27,7 @@
     "@tabler/icons-react": "^3.26.0",
     "@tanstack/react-query": "5.62.8",
     "@woocommerce/woocommerce-rest-api": "^1.0.2",
+    "browser-image-compression": "^2.0.2",
     "clsx": "^2.1.1",
     "compressorjs": "^1.2.1",
     "dayjs": "^1.11.13",

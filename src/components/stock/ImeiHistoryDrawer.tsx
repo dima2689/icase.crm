@@ -62,6 +62,7 @@ import {
   getDaysInStock,
   getStockAgeStatus,
 } from '../../utils/stockAge';
+import { StockDevicePhotosBlock } from '../../features/stock/StockDevicePhotosBlock';
 
 interface ImeiHistoryDrawerProps {
   row: StockRow | null;
@@ -381,6 +382,11 @@ export function ImeiHistoryDrawer({
                   </Box>
                 </Group>
               </Paper>
+            )}
+
+            {/* Локальная галерея сжатых фото Б/У устройства (IndexedDB + автоподстановка в Telegram) */}
+            {(row.conditionKind === 'used' || /б\/?у|used|бу/i.test(`${row.conditionLabel} ${row.rawCondition}`)) && (
+              <StockDevicePhotosBlock row={row} />
             )}
 
             {/* Галерея фото Б/У с увеличением по клику */}

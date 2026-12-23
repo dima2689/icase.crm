@@ -26,6 +26,7 @@ import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
+import { StockDevicePhotosBlock } from './StockDevicePhotosBlock';
 
 const MEMORY_CHIPS = ['64GB', '128GB', '256GB', '512GB', '1TB'] as const;
 
@@ -474,6 +475,8 @@ export function EditStockItemModal({
           </Stack>
 
           {/* Закреплённый футер модалки */}
+            {watchedCondition === 'Б/У' && <StockDevicePhotosBlock row={row} compact />}
+
           <Box className="crm-modal-sticky-footer">
             <Group justify="flex-end" gap="sm" wrap="wrap">
               <Button
