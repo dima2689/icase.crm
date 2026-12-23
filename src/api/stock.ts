@@ -1354,3 +1354,98 @@ export function useSetStockUnitStatus() {
     },
   });
 }
+
+export interface PriceListUpdateEntry {
+  productId: string;
+  unitIds: string[];
+  newRetailPrice?: number;
+  newPurchasePrice?: number;
+}
+
+export interface ImportPriceListUpdatesInput {
+  entries: PriceListUpdateEntry[];
+  onProgress?: (done: number, total: number) => void;
+}
+
+export async function importPriceListUpdates(
+  input: ImportPriceListUpdatesInput,
+  staff: StaffProfile,
+): Promise<{ updatedProductsCount: number }> {
+  if (!canViewCost(staff)) {
+    throw new Error('Импорт прайсов доступен только руководителю или управляющему');
+  }
+  const { entries, onProgress } = input;
+  if (entries.length === 0) {
+    return { updatedProductsCount: 0 };
+  }
+
+  const BATCH_SIZE = 10;
+  const affectedProductIds: string[] = [];
+  let done = 0;
+
+  for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+    const chunk = entries.slice(i, i + BATCH_SIZE);
+
+    await Promise.all(
+      chunk.map(async (entry) => {
+        const productPatch: Record<string, unknown> = {};
+        if (entry.newRetailPrice != null && Number.isFinite(entry.newRetailPrice)) {
+          productPatch.price = Math.max(0, Math.round(entry.newRetailPrice * 100) / 100);
+        }
+        if (entry.newPurchasePrice != null && Number.isFinite(entry.newPurchasePrice)) {
+          productPatch.cost = Math.max(0, Math.round(entry.newPurchasePrice * 100) / 100);
+        }
+
+        if (Object.keys(productPatch).length === 0) {
+          return;
+        }
+
+        // Строго UPDATE существующего товара по id — никаких INSERT / дублей
+        const { error: prodErr } = await supabase
+          .from('products')
+          .update(productPatch)
+          .eq('id', entry.productId);
+        if (prodErr) {
+          throw mapBackendError(prodErr, 'products');
+        }
+
+        // Синхронизируем цены у активных серийных экземпляров этого товара
+        if (entry.unitIds.length > 0) {
+          const { error: unitErr } = await supabase
+            .from('units')
+            .update(productPatch)
+            .in('id', entry.unitIds);
+          if (unitErr) {
+            throw mapBackendError(unitErr, 'units');
+          }
+        }
+
+        affectedProductIds.push(entry.productId);
+      }),
+    );
+
+    done = Math.min(entries.length, i + chunk.length);
+    onProgress?.(done, entries.length);
+  }
+
+  if (affectedProductIds.length > 0) {
+    triggerWooSyncInBackground({
+      reason: 'price_change',
+      productIds: affectedProductIds,
+    });
+  }
+
+  return { updatedProductsCount: affectedProductIds.length };
+}
+
+export function useImportPriceListUpdates(staff: StaffProfile) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ImportPriceListUpdatesInput) => importPriceListUpdates(input, staff),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+    },
+  });
+}

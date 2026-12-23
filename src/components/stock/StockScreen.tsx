@@ -100,6 +100,7 @@ import {
 import { PublishTelegramModal } from '../../features/marketing/PublishTelegramModal';
 import { BatchRepriceModal } from '../../features/stock/BatchRepriceModal';
 import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
+import { ImportPriceListModal } from '../../features/stock/ImportPriceListModal';
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
 import {
   findReservationForStockRow,
@@ -226,6 +227,7 @@ export function StockScreen({
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const [priceImportOpened, setPriceImportOpened] = useState(false);
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
   const [editItemRow, setEditItemRow] = useState<StockRow | null>(null);
   const [writeOffRows, setWriteOffRows] = useState<StockRow[]>([]);
@@ -1375,6 +1377,19 @@ export function StockScreen({
               )}
             </RequirePermission>
 
+            {showCost && (
+              <Button
+                variant="light"
+                color="teal"
+                className="crm-touch-btn"
+                style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                leftSection={<FileSpreadsheet size={16} />}
+                onClick={() => setPriceImportOpened(true)}
+              >
+                Импорт прайса
+              </Button>
+            )}
+
             {allowTransfer && (
               <Button
                 variant="light"
@@ -1949,6 +1964,15 @@ export function StockScreen({
           setHistoryRow(null);
         }}
       />
+
+      {showCost && (
+        <ImportPriceListModal
+          opened={priceImportOpened}
+          onClose={() => setPriceImportOpened(false)}
+          staff={staff}
+          stockRows={stockQuery.data?.rows ?? []}
+        />
+      )}
 
       <BatchRepriceModal
         rows={selectedRows}
