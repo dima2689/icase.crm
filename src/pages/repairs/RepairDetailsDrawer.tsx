@@ -824,7 +824,7 @@ export function RepairDetailsDrawer({
                               value={selectedPartProductId}
                               onChange={setSelectedPartProductId}
                               data={(availablePartsQuery.data ?? []).map((p) => ({
-                                value: p.productId,
+                                value: String(p.productId),
                                 label: `${p.name} — ${p.qty} шт. (${formatMoney(p.price)})`,
                               }))}
                             />

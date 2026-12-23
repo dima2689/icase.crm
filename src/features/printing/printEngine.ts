@@ -157,10 +157,26 @@ const DEFAULT_TABLE_CONTENT = JSON.stringify([
   ['Защитное стекло 3D', '1 шт.', '1 500 ₽', '1 500 ₽'],
 ]);
 
-const localizedTextPlugin = withLocalizedDefaultSchema(text, {
+const baseTextPlugin = withLocalizedDefaultSchema(text, {
   fontName: 'Montserrat',
   content: 'Текст надписи',
 });
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const localizedTextPlugin: Plugin<any> = {
+  ...baseTextPlugin,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pdf: async (arg: PDFRenderProps<any>) => {
+    const cleanVal = sanitizeDynamicFieldValue(arg.value);
+    if (!cleanVal) {
+      return;
+    }
+    await text.pdf({
+      ...arg,
+      value: cleanVal,
+    });
+  },
+};
 
 const baseMvtPlugin = withLocalizedDefaultSchema(multiVariableText, {
   fontName: 'Montserrat',
