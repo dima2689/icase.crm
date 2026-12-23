@@ -5,6 +5,7 @@ import type { SpotlightActionData, SpotlightActionGroupData } from '@mantine/spo
 import {
   BarChart3,
   CalendarCheck,
+  LayoutDashboard,
   Package,
   PackagePlus,
   Printer,
@@ -195,6 +196,15 @@ export function useGlobalSpotlightActions({
     }
 
     const candidates: QuickActionCandidate[] = [
+      {
+        id: 'qa-summary',
+        label: 'Сводка дня',
+        description: 'Выручка сегодня, наличные в кассе, горящие предзаказы, ремонты и резервы IMEI',
+        keywords: 'сводка дня summary дашборд сегодня задачи смена наличные резервы',
+        visible: perms.canAccessSection('summary'),
+        icon: createElement(LayoutDashboard, { size: 18, color: '#2563EB' }),
+        onClick: () => onNavigate('summary'),
+      },
       {
         id: 'qa-pos',
         label: 'Открыть POS-кассу',

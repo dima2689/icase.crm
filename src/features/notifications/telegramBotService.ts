@@ -5,6 +5,7 @@ export const TELEGRAM_ALERTS_STORAGE_KEY = 'crm_telegram_alerts_config';
 export interface TelegramAlertsEventsConfig {
   onShiftOpen: boolean;
   onShiftClose: boolean;
+  onCashOut: boolean;
   onRefund: boolean;
   onHighDiscount: boolean;
   onPreorder: boolean;
@@ -34,6 +35,7 @@ export const DEFAULT_TELEGRAM_ALERTS_CONFIG: TelegramAlertsConfig = {
   events: {
     onShiftOpen: true,
     onShiftClose: true,
+    onCashOut: true,
     onRefund: true,
     onHighDiscount: true,
     onPreorder: true,
@@ -104,6 +106,7 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
       events: {
         onShiftOpen: ev.onShiftOpen !== undefined ? Boolean(ev.onShiftOpen) : true,
         onShiftClose: ev.onShiftClose !== undefined ? Boolean(ev.onShiftClose) : true,
+        onCashOut: ev.onCashOut !== undefined ? Boolean(ev.onCashOut) : true,
         onRefund: ev.onRefund !== undefined ? Boolean(ev.onRefund) : true,
         onHighDiscount: ev.onHighDiscount !== undefined ? Boolean(ev.onHighDiscount) : true,
         onPreorder: ev.onPreorder !== undefined ? Boolean(ev.onPreorder) : true,
@@ -128,6 +131,7 @@ export function saveTelegramAlertsConfig(config: TelegramAlertsConfig): Telegram
     events: {
       onShiftOpen: Boolean(config.events.onShiftOpen),
       onShiftClose: Boolean(config.events.onShiftClose),
+      onCashOut: config.events.onCashOut !== undefined ? Boolean(config.events.onCashOut) : true,
       onRefund: Boolean(config.events.onRefund),
       onHighDiscount: Boolean(config.events.onHighDiscount),
       onPreorder: Boolean(config.events.onPreorder),
@@ -328,6 +332,8 @@ export interface ShiftCloseAlertPayload {
   tradeInTotal: number;
   receiptsCount: number;
   refundsTotal: number;
+  encashmentTotal?: number;
+  expensesTotal?: number;
   countedCash: number;
   expectedCash: number;
   note?: string;
@@ -356,6 +362,8 @@ export function formatShiftCloseTelegramHtml(p: ShiftCloseAlertPayload): string 
     '',
     `🧾 Чеков за смену: <b>${p.receiptsCount}</b>`,
     `↩️ Сумма возвратов: <b>${escapeTelegramHtml(formatMoneyPlain(p.refundsTotal))}</b>`,
+    `💼 Инкассация: <b>${escapeTelegramHtml(formatMoneyPlain(p.encashmentTotal ?? 0))}</b>`,
+    `🧾 Расходы из кассы: <b>${escapeTelegramHtml(formatMoneyPlain(p.expensesTotal ?? 0))}</b>`,
     `💵 Остаток наличных в кассе: <b>${escapeTelegramHtml(formatMoneyPlain(p.countedCash))}</b>`,
     diffLine,
   ];
@@ -363,6 +371,45 @@ export function formatShiftCloseTelegramHtml(p: ShiftCloseAlertPayload): string 
     lines.push(`💬 Комментарий: ${escapeTelegramHtml(p.note.trim())}`);
   }
   return lines.join('\n');
+}
+
+export interface CashOutAlertPayload {
+  type: 'encashment' | 'expense';
+  storeName: string;
+  cashierName: string;
+  amountRub: number;
+  categoryLabel?: string;
+  comment: string;
+  remainingCashRub: number;
+  shiftNum?: string;
+  createdAtIso?: string;
+}
+
+export function formatCashOutTelegramHtml(p: CashOutAlertPayload): string {
+  const storeTitle = p.storeName || 'Основная точка';
+  const timeStr = formatDateTime(p.createdAtIso || new Date().toISOString());
+  const shiftSuffix = p.shiftNum ? ` (смена №${escapeTelegramHtml(p.shiftNum)})` : '';
+
+  if (p.type === 'encashment') {
+    return [
+      `💼 <b>Инкассация • ${escapeTelegramHtml(storeTitle)}</b>${shiftSuffix}`,
+      `👤 Кассир: <b>${escapeTelegramHtml(p.cashierName || 'Сотрудник')}</b>`,
+      `💵 Сумма: <b>${escapeTelegramHtml(formatMoneyPlain(p.amountRub))}</b>`,
+      `🏦 Куда / кому: <b>${escapeTelegramHtml(p.comment || 'В сейф')}</b>`,
+      `🗄 Остаток наличных в кассе: <b>${escapeTelegramHtml(formatMoneyPlain(p.remainingCashRub))}</b>`,
+      `🕒 ${escapeTelegramHtml(timeStr)}`,
+    ].join('\n');
+  }
+
+  return [
+    `🧾 <b>Расход из кассы • ${escapeTelegramHtml(storeTitle)}</b>${shiftSuffix}`,
+    `👤 Кассир: <b>${escapeTelegramHtml(p.cashierName || 'Сотрудник')}</b>`,
+    `📂 Категория: <b>${escapeTelegramHtml(p.categoryLabel || 'Хознужды / прочее')}</b>`,
+    `💸 Сумма: <b>${escapeTelegramHtml(formatMoneyPlain(p.amountRub))}</b>`,
+    `💬 Комментарий: ${escapeTelegramHtml(p.comment || '—')}`,
+    `🗄 Остаток наличных в кассе: <b>${escapeTelegramHtml(formatMoneyPlain(p.remainingCashRub))}</b>`,
+    `🕒 ${escapeTelegramHtml(timeStr)}`,
+  ].join('\n');
 }
 
 export interface RefundAlertPayload {
@@ -530,6 +577,16 @@ export function notifyTelegramShiftClose(payload: ShiftCloseAlertPayload): void 
     const cfg = loadTelegramAlertsConfig();
     if (!shouldDispatchEvent(cfg, 'onShiftClose')) return;
     void sendTelegramAlert(formatShiftCloseTelegramHtml(payload), cfg);
+  } catch {
+    // fire-and-forget
+  }
+}
+
+export function notifyTelegramCashOut(payload: CashOutAlertPayload): void {
+  try {
+    const cfg = loadTelegramAlertsConfig();
+    if (!shouldDispatchEvent(cfg, 'onCashOut')) return;
+    void sendTelegramAlert(formatCashOutTelegramHtml(payload), cfg);
   } catch {
     // fire-and-forget
   }

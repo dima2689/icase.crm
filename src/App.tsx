@@ -43,6 +43,7 @@ import { QuickPreorderModal } from './features/preorders/QuickPreorderModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 import { ClientsPage } from './pages/clients/ClientsPage';
+import { DailySummaryPage } from './pages/dashboard/DailySummaryPage';
 import { PreordersPage } from './pages/preorders/PreordersPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
@@ -55,6 +56,7 @@ const LazyCustomerDisplayPage = lazy(() => import('./pages/pos/CustomerDisplayPa
 const STORE_STORAGE_KEY = 'icase_point';
 
 const ALL_SECTIONS: readonly AppSectionKey[] = [
+  'summary',
   'pos',
   'preorders',
   'stock',
@@ -67,6 +69,7 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
 ];
 
 const SECTION_LABELS: Record<AppSectionKey, string> = {
+  summary: 'Сводка дня',
   pos: 'Касса (POS)',
   preorders: 'Предзаказы',
   stock: 'Склад',
@@ -88,7 +91,9 @@ function isValidSection(raw: string): raw is AppSectionKey {
 }
 
 function normalizeSectionAlias(raw: string): string {
-  return raw === 'print' ? 'printing' : raw;
+  if (raw === 'print') return 'printing';
+  if (raw === 'dashboard') return 'summary';
+  return raw;
 }
 
 function isCustomerDisplayRoute(): boolean {
@@ -154,6 +159,7 @@ function syncUrlWithRoute(section: AppSectionKey, stockSubView: 'list' | 'invent
 function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
   const fallbackOrder: AppSectionKey[] = [
     'pos',
+    'summary',
     'preorders',
     'stock',
     'repairs',
@@ -377,7 +383,7 @@ export function App() {
     };
   }, [hydrateSession, queryClient]);
 
-  // Защита от прямого перехода по URL (#analytics, /analytics, #settings, #stock/inventory и др.)
+  // Защита от прямого перехода по URL (#summary, /summary, #analytics, /analytics, #settings и др.)
   useEffect(() => {
     if (!staff) return;
     const handleLocationChange = () => {
@@ -672,6 +678,36 @@ export function App() {
         onOpenSpotlight={openGlobalSpotlight}
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
+          if (activeSection === 'summary' && canAccessSection(staff, 'summary')) {
+            return (
+              <DailySummaryPage
+                staff={staff}
+                stores={stores}
+                currentStore={currentStore}
+                currentShift={currentShift}
+                onSelectStore={handleSelectStore}
+                onRequestOpenShift={onRequestOpenShift}
+                onOpenPos={() => handleSelectSection('pos')}
+                onOpenStockReceive={() => {
+                  setPendingOpenStockReceive(true);
+                  handleSelectSection('stock');
+                }}
+                onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
+                onIssuePreorderInPos={handleIssuePreorderInPos}
+                onOpenRepairOrder={handleOpenRepairOrder}
+                onOpenStockItem={(row, fallbackSearch) => {
+                  if (row) {
+                    setPendingSpotlightStockRowId(row.rowId);
+                    setPendingSpotlightStockSearch(row.imei || row.serialNo || row.model);
+                  } else if (fallbackSearch) {
+                    setPendingSpotlightStockSearch(fallbackSearch);
+                  }
+                  handleSelectSection('stock');
+                }}
+              />
+            );
+          }
+
           if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
             return (
               <PosScreen

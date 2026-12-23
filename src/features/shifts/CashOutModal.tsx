@@ -1,0 +1,450 @@
+import { useEffect, useMemo } from 'react';
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Group,
+  Modal,
+  NumberInput,
+  Paper,
+  SegmentedControl,
+  Stack,
+  Text,
+  TextInput,
+} from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
+import { Controller, useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { AlertTriangle, Banknote, Receipt, Wallet } from 'lucide-react';
+import type { ShiftRecord, StaffProfile, StorePoint } from '../../api/types';
+import { useResponsive } from '../../hooks/useResponsive';
+import { formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import { notifyTelegramCashOut } from '../notifications/telegramBotService';
+import {
+  CASH_EXPENSE_CATEGORIES,
+  ENCASHMENT_RECIPIENT_CHIPS,
+  getExpenseCategoryLabel,
+  recordCashOutOperation,
+  useShiftCashOutSummary,
+  type CashExpenseCategoryKey,
+  type CashOutOperationType,
+} from './cashOutService';
+
+const CashOutFormSchema = z
+  .object({
+    type: z.enum(['encashment', 'expense']),
+    category: z.enum(['consumables', 'delivery', 'water_coffee', 'advance', 'other']),
+    amount: z
+      .number({ invalid_type_error: 'Укажите сумму' })
+      .positive('Сумма должна быть строго больше 0 ₽'),
+    comment: z.string(),
+  })
+  .superRefine((vals, ctx) => {
+    const trimmed = vals.comment.trim();
+    if (vals.type === 'expense' && trimmed.length < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['comment'],
+        message: 'Для хозрасхода укажите комментарий (минимум 3 символа)',
+      });
+    }
+    if (vals.type === 'encashment' && trimmed.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['comment'],
+        message: 'Укажите, куда или кому передаются наличные (например: В сейф)',
+      });
+    }
+  });
+
+type CashOutFormValues = z.infer<typeof CashOutFormSchema>;
+
+export interface CashOutModalProps {
+  opened: boolean;
+  onClose: () => void;
+  store: StorePoint | null;
+  shift: ShiftRecord | null;
+  staff: StaffProfile;
+  initialType?: CashOutOperationType;
+}
+
+const DEFAULT_FLOAT_RUB = 5000;
+
+export function CashOutModal({
+  opened,
+  onClose,
+  store,
+  shift,
+  staff,
+  initialType = 'encashment',
+}: CashOutModalProps) {
+  const { isMobile } = useResponsive();
+  const queryClient = useQueryClient();
+  const { summary } = useShiftCashOutSummary(shift, store?.id);
+  const currentCash = summary.currentCashInDrawer;
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<CashOutFormValues>({
+    resolver: zodResolver(CashOutFormSchema),
+    defaultValues: {
+      type: initialType,
+      category: 'consumables',
+      amount: 0,
+      comment: initialType === 'encashment' ? 'В сейф' : '',
+    },
+  });
+
+  useEffect(() => {
+    if (opened) {
+      reset({
+        type: initialType,
+        category: 'consumables',
+        amount: 0,
+        comment: initialType === 'encashment' ? 'В сейф' : '',
+      });
+    }
+  }, [opened, initialType, reset]);
+
+  const watchedType = watch('type');
+  const watchedCategory = watch('category');
+  const watchedAmount = Number(watch('amount') || 0);
+  const watchedComment = watch('comment');
+
+  const currentCashK = toKopeks(currentCash);
+  const amountK = toKopeks(watchedAmount);
+  const exceedsDrawer = amountK > 0 && amountK > currentCashK;
+  const remainingAfterOp = useMemo(
+    () => fromKopeks(Math.max(0, currentCashK - Math.max(0, amountK))),
+    [currentCashK, amountK],
+  );
+
+  const leaveChangeAmount = useMemo(() => {
+    const diffK = currentCashK - toKopeks(DEFAULT_FLOAT_RUB);
+    return diffK > 0 ? fromKopeks(diffK) : 0;
+  }, [currentCashK]);
+
+  const handleTypeSwitch = (nextType: CashOutOperationType) => {
+    setValue('type', nextType, { shouldValidate: false });
+    if (nextType === 'encashment' && !watchedComment.trim()) {
+      setValue('comment', 'В сейф', { shouldValidate: false });
+    } else if (
+      nextType === 'expense' &&
+      (ENCASHMENT_RECIPIENT_CHIPS as readonly string[]).includes(watchedComment.trim())
+    ) {
+      setValue('comment', '', { shouldValidate: false });
+    }
+  };
+
+  const onSubmit = async (values: CashOutFormValues) => {
+    if (!store || !shift) return;
+    if (toKopeks(values.amount) > toKopeks(currentCash)) {
+      notifications.show({
+        color: 'red',
+        title: 'Недостаточно наличных в кассе',
+        message: `Доступно в денежном ящике: ${formatMoney(currentCash)}`,
+      });
+      return;
+    }
+
+    try {
+      const record = await recordCashOutOperation({
+        shift,
+        locationId: store.id,
+        staff,
+        type: values.type,
+        category: values.type === 'encashment' ? 'encashment' : values.category,
+        amount: values.amount,
+        comment: values.comment,
+      });
+
+      const nextBalance = fromKopeks(Math.max(0, toKopeks(currentCash) - toKopeks(record.amount)));
+
+      // Асинхронный fire-and-forget алерт владельцу в Telegram
+      notifyTelegramCashOut({
+        type: record.type,
+        storeName: store.name,
+        cashierName: staff.fullName || 'Сотрудник',
+        amountRub: record.amount,
+        categoryLabel:
+          record.type === 'expense'
+            ? getExpenseCategoryLabel(values.category as CashExpenseCategoryKey)
+            : undefined,
+        comment: record.comment,
+        remainingCashRub: nextBalance,
+        shiftNum: shift.num || undefined,
+        createdAtIso: record.createdAt,
+      });
+
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['shiftsHistory'] });
+
+      notifications.show({
+        color: 'teal',
+        title:
+          record.type === 'encashment'
+            ? 'Инкассация проведена'
+            : 'Хозрасход из кассы записан',
+        message: `−${formatMoney(record.amount)} · Остаток в ящике: ${formatMoney(nextBalance)}`,
+      });
+
+      onClose();
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось провести операцию',
+        message: err instanceof Error ? err.message : 'Ошибка записи кассовой операции',
+      });
+    }
+  };
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      fullScreen={isMobile}
+      centered
+      size="md"
+      radius="md"
+      title={
+        <Group gap="xs" align="center">
+          <Wallet size={18} color={watchedType === 'encashment' ? '#2563EB' : '#EA580C'} />
+          <Text fw={700} size="md">
+            Инкассация и расход из кассы
+          </Text>
+        </Group>
+      }
+    >
+      <form onSubmit={handleSubmit(onSubmit)} className="crm-modal-form">
+        <Stack gap="md" className="crm-modal-body">
+          {/* 1. Переключатель типа операции */}
+          <SegmentedControl
+            fullWidth
+            radius="md"
+            color={watchedType === 'encashment' ? 'blue' : 'orange'}
+            value={watchedType}
+            onChange={(val) => handleTypeSwitch(val as CashOutOperationType)}
+            data={[
+              { label: 'Инкассация (в сейф)', value: 'encashment' },
+              { label: 'Расход из кассы', value: 'expense' },
+            ]}
+          />
+
+          {/* 2. Живой бейдж текущего остатка наличных в кассе */}
+          <Paper
+            p="sm"
+            radius="md"
+            withBorder
+            style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}
+          >
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Group gap={6} wrap="nowrap">
+                <Banknote size={16} color="#0D9488" />
+                <Text size="xs" fw={600} c="dimmed">
+                  Сейчас наличных в кассе:
+                </Text>
+              </Group>
+              <Badge
+                size="lg"
+                variant="light"
+                color={currentCash > 0 ? 'teal' : 'gray'}
+                radius="md"
+                className="tabular-nums"
+              >
+                Сейчас наличных в кассе: {formatMoney(currentCash)}
+              </Badge>
+            </Group>
+
+            {watchedAmount > 0 && !exceedsDrawer && (
+              <Group justify="space-between" mt={6}>
+                <Text size="11px" c="dimmed">
+                  Останется в ящике после операции:
+                </Text>
+                <Text size="xs" fw={700} c="blue.7" className="tabular-nums">
+                  {formatMoney(remainingAfterOp)}
+                </Text>
+              </Group>
+            )}
+          </Paper>
+
+          {/* 3. Быстрые чипсы категории для хозрасходов */}
+          {watchedType === 'expense' && (
+            <Stack gap={6}>
+              <Text size="xs" fw={600}>
+                Категория расхода
+              </Text>
+              <Group gap={6} wrap="wrap">
+                {CASH_EXPENSE_CATEGORIES.map((cat) => {
+                  const active = watchedCategory === cat.key;
+                  return (
+                    <Button
+                      key={cat.key}
+                      type="button"
+                      size="compact-sm"
+                      radius="xl"
+                      variant={active ? 'filled' : 'default'}
+                      color={active ? 'orange' : 'gray'}
+                      onClick={() =>
+                        setValue('category', cat.key, { shouldDirty: true, shouldValidate: true })
+                      }
+                    >
+                      {cat.chipLabel}
+                    </Button>
+                  );
+                })}
+              </Group>
+            </Stack>
+          )}
+
+          {/* 4. Поле Сумма + быстрые чипсы для инкассации */}
+          <Stack gap={6}>
+            <Controller
+              control={control}
+              name="amount"
+              render={({ field }) => (
+                <NumberInput
+                  label="Сумма (₽)"
+                  placeholder="0"
+                  withAsterisk
+                  thousandSeparator=" "
+                  suffix=" ₽"
+                  allowNegative={false}
+                  min={0}
+                  decimalScale={2}
+                  hideControls
+                  data-autofocus
+                  classNames={{ input: 'tabular-nums' }}
+                  value={field.value === 0 ? '' : field.value}
+                  onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                  error={errors.amount?.message}
+                />
+              )}
+            />
+
+            {watchedType === 'encashment' && (
+              <Group gap={6} wrap="wrap">
+                <Button
+                  type="button"
+                  size="compact-xs"
+                  variant="light"
+                  color="blue"
+                  disabled={leaveChangeAmount <= 0}
+                  className="tabular-nums"
+                  onClick={() =>
+                    setValue('amount', leaveChangeAmount, {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    })
+                  }
+                >
+                  Оставить размен 5 000 ₽
+                  {leaveChangeAmount > 0 ? ` (${formatMoney(leaveChangeAmount)})` : ''}
+                </Button>
+                <Button
+                  type="button"
+                  size="compact-xs"
+                  variant="light"
+                  color="teal"
+                  disabled={currentCash <= 0}
+                  className="tabular-nums"
+                  onClick={() =>
+                    setValue('amount', Math.max(0, currentCash), {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    })
+                  }
+                >
+                  Забрать всю наличку
+                </Button>
+              </Group>
+            )}
+          </Stack>
+
+          {exceedsDrawer && (
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              icon={<AlertTriangle size={16} />}
+              title="Сумма превышает остаток наличных в кассе"
+            >
+              <Text size="xs" className="tabular-nums">
+                В ящике сейчас {formatMoney(currentCash)}, нельзя изъять{' '}
+                {formatMoney(watchedAmount)}. Уменьшите сумму операции.
+              </Text>
+            </Alert>
+          )}
+
+          {/* 5. Поле Комментарий / кому выдано + быстрые чипсы для инкассации */}
+          <Stack gap={6}>
+            {watchedType === 'encashment' && (
+              <Group gap={6} wrap="wrap">
+                {ENCASHMENT_RECIPIENT_CHIPS.map((preset) => {
+                  const active = watchedComment.trim().toLowerCase() === preset.toLowerCase();
+                  return (
+                    <Button
+                      key={preset}
+                      type="button"
+                      size="compact-xs"
+                      radius="xl"
+                      variant={active ? 'filled' : 'default'}
+                      color={active ? 'blue' : 'gray'}
+                      onClick={() =>
+                        setValue('comment', preset, { shouldDirty: true, shouldValidate: true })
+                      }
+                    >
+                      {preset}
+                    </Button>
+                  );
+                })}
+              </Group>
+            )}
+
+            <TextInput
+              label={
+                watchedType === 'encashment'
+                  ? 'Кому / куда передано'
+                  : 'Комментарий / кому выдано'
+              }
+              withAsterisk
+              placeholder={
+                watchedType === 'encashment'
+                  ? 'Например: В сейф / Владельцу / Сдача в банк'
+                  : 'Например: Пакеты майка 200 шт. / Курьер СДЭК'
+              }
+              leftSection={watchedType === 'expense' ? <Receipt size={15} /> : undefined}
+              {...register('comment')}
+              error={errors.comment?.message}
+            />
+          </Stack>
+        </Stack>
+
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end" grow={isMobile} gap="xs">
+            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
+              Отмена
+            </Button>
+            <Button
+              type="submit"
+              className="crm-touch-btn"
+              color={watchedType === 'encashment' ? 'blue' : 'orange'}
+              loading={isSubmitting}
+              disabled={!shift || !store || exceedsDrawer || watchedAmount <= 0}
+            >
+              {watchedType === 'encashment' ? 'Провести инкассацию' : 'Записать расход'}
+            </Button>
+          </Group>
+        </Box>
+      </form>
+    </Modal>
+  );
+}

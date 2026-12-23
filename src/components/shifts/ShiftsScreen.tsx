@@ -11,6 +11,7 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Table,
   Tabs,
   Text,
   TextInput,
@@ -20,6 +21,7 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   MantineReactTable,
   useMantineReactTable,
@@ -28,7 +30,7 @@ import {
 } from 'mantine-react-table';
 import {
   AlertCircle,
-  ArrowLeftRight,
+  ArrowDownLeft,
   Banknote,
   CreditCard,
   FileSpreadsheet,
@@ -40,7 +42,9 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Trash2,
   TrendingUp,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -59,6 +63,13 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { CashOutModal } from '../../features/shifts/CashOutModal';
+import {
+  cancelCashOutOperation,
+  useShiftCashOutSummary,
+  type CashOutOperationRecord,
+  type CashOutOperationType,
+} from '../../features/shifts/cashOutService';
 import type { OpenWarrantyReceiptTarget } from '../../features/warranty/WarrantyCheckerModal';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
@@ -124,10 +135,15 @@ export function ShiftsScreen({
   onConsumePendingOpenReceipt,
 }: ShiftsScreenProps) {
   const { isMobile } = useResponsive();
+  const queryClient = useQueryClient();
   const perms = usePermissions(staff);
   const [activeTab, setActiveTab] = useState<string | null>('receipts');
   const [openShiftModal, setOpenShiftModal] = useState(false);
   const [cashOpModal, setCashOpModal] = useState(false);
+  const [cashOutModalOpen, setCashOutModalOpen] = useState(false);
+  const [cashOutInitialType, setCashOutInitialType] =
+    useState<CashOutOperationType>('encashment');
+  const [cancellingOpId, setCancellingOpId] = useState<string | null>(null);
   const [closeShiftModal, setCloseShiftModal] = useState(false);
   const [inspectOpsShift, setInspectOpsShift] = useState<ShiftRecord | null>(null);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
@@ -157,6 +173,7 @@ export function ShiftsScreen({
   const currentShiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
   const currentShift = currentShiftQuery.data ?? null;
   const metrics = currentShift?.metrics ?? EMPTY_SHIFT_METRICS;
+  const { summary: drawerSummary } = useShiftCashOutSummary(currentShift, currentStore?.id);
 
   const receiptsQuery = useReceiptsList({
     pointId: currentStore?.id ?? null,
@@ -234,6 +251,38 @@ export function ShiftsScreen({
     void currentShiftQuery.refetch();
     void receiptsQuery.refetch();
     void shiftsHistoryQuery.refetch();
+  };
+
+  const handleOpenCashOut = (type: CashOutOperationType = 'encashment') => {
+    setCashOutInitialType(type);
+    setCashOutModalOpen(true);
+  };
+
+  const handleCancelCashOutOp = async (record: CashOutOperationRecord) => {
+    if (!perms.canManageSettings) return;
+    setCancellingOpId(record.id);
+    try {
+      await cancelCashOutOperation({
+        record,
+        shift: currentShift,
+        staff,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+      void queryClient.invalidateQueries({ queryKey: ['shiftsHistory'] });
+      notifications.show({
+        color: 'blue',
+        title: 'Запись отменена',
+        message: `Сумма ${formatMoney(record.amount)} возвращена в расчётный остаток кассы`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось отменить запись',
+        message: err instanceof Error ? err.message : 'Ошибка отмены кассовой операции',
+      });
+    } finally {
+      setCancellingOpId(null);
+    }
   };
 
   const handleExportReceiptsExcel = async () => {
@@ -588,7 +637,7 @@ export function ShiftsScreen({
       },
       {
         id: 'ops',
-        header: 'Внесения / Выемки',
+        header: 'Кассовые операции',
         size: 155,
         Cell: ({ row }) => {
           const opsCount = row.original.manualOps?.length ?? 0;
@@ -729,14 +778,24 @@ export function ShiftsScreen({
             ) : (
               <>
                 <Button
-                  variant="light"
+                  variant="filled"
                   color="blue"
                   className="crm-touch-btn"
                   style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                  leftSection={<ArrowLeftRight size={16} />}
+                  leftSection={<Wallet size={16} />}
+                  onClick={() => handleOpenCashOut('encashment')}
+                >
+                  Инкассация / Расход
+                </Button>
+                <Button
+                  variant="light"
+                  color="teal"
+                  className="crm-touch-btn"
+                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                  leftSection={<ArrowDownLeft size={16} />}
                   onClick={() => setCashOpModal(true)}
                 >
-                  Внесение / Выемка
+                  Внесение размена
                 </Button>
                 <Button
                   variant="outline"
@@ -783,7 +842,7 @@ export function ShiftsScreen({
           </Text>
         </Paper>
 
-        {/* Карточка 2: Наличные */}
+        {/* Карточка 2: Наличные в ящике (с учётом инкассации и хозрасходов) */}
         <Paper p="md">
           <Group justify="space-between" align="flex-start" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -794,13 +853,18 @@ export function ShiftsScreen({
             </ThemeIcon>
           </Group>
           <Text size="xl" fw={800} c="teal.7" className="tabular-nums">
-            {formatMoney(metrics.expectedCashInDrawer)}
+            {formatMoney(drawerSummary.currentCashInDrawer)}
           </Text>
           <Text size="xs" c="dimmed" mt={6} className="tabular-nums">
-            Продажи нал: <b>{formatMoney(metrics.cashSales)}</b> · Старт:{' '}
-            {formatMoney(currentShift?.openCash ?? 0)}
-            {(metrics.cashInTotal > 0 || metrics.cashOutTotal > 0) &&
-              ` (+${formatMoney(metrics.cashInTotal)} / −${formatMoney(metrics.cashOutTotal)})`}
+            Старт: {formatMoney(drawerSummary.openCash)} + Нал:{' '}
+            <b>{formatMoney(drawerSummary.cashSales)}</b>
+            {drawerSummary.cashInTotal > 0 && ` + Внесено: ${formatMoney(drawerSummary.cashInTotal)}`}
+            {drawerSummary.cashRefundsTotal > 0 &&
+              ` − Возвраты: ${formatMoney(drawerSummary.cashRefundsTotal)}`}
+            {drawerSummary.encashmentTotal > 0 &&
+              ` − Инкасс.: ${formatMoney(drawerSummary.encashmentTotal)}`}
+            {drawerSummary.expensesTotal > 0 &&
+              ` − Расходы: ${formatMoney(drawerSummary.expensesTotal)}`}
           </Text>
         </Paper>
 
@@ -857,6 +921,200 @@ export function ShiftsScreen({
           </Stack>
         </Paper>
       </SimpleGrid>
+
+      {/* 2b. Компактная лента / таблица всех инкассаций и хозрасходов за текущую смену */}
+      {currentShift && (
+        <Paper p="md">
+          <Stack gap="sm">
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Group gap="xs" align="center" wrap="wrap">
+                <Wallet size={18} color="#2563EB" />
+                <Text fw={700} size="sm">
+                  Инкассации и хозрасходы текущей смены
+                </Text>
+                <Badge size="sm" variant="light" color="blue" className="tabular-nums">
+                  Инкассировано: {formatMoney(drawerSummary.encashmentTotal)}
+                </Badge>
+                <Badge size="sm" variant="light" color="orange" className="tabular-nums">
+                  Хозрасходы: {formatMoney(drawerSummary.expensesTotal)}
+                </Badge>
+              </Group>
+
+              <Group gap={6} wrap="wrap">
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="blue"
+                  leftSection={<Wallet size={13} />}
+                  onClick={() => handleOpenCashOut('encashment')}
+                >
+                  + Инкассация
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="orange"
+                  leftSection={<Receipt size={13} />}
+                  onClick={() => handleOpenCashOut('expense')}
+                >
+                  + Расход из кассы
+                </Button>
+              </Group>
+            </Group>
+
+            {drawerSummary.operations.length === 0 ? (
+              <Text size="xs" c="dimmed">
+                За текущую смену изъятий и мелких хозрасходов из кассы ещё не было.
+              </Text>
+            ) : isMobile ? (
+              <Stack gap="xs">
+                {drawerSummary.operations.map((op) => {
+                  const canDelete = perms.canManageSettings && !op.id.startsWith('srv-');
+                  return (
+                    <Paper
+                      key={op.id}
+                      p="xs"
+                      radius="md"
+                      withBorder
+                      style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}
+                    >
+                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                        <Box style={{ minWidth: 0, flex: 1 }}>
+                          <Group gap={6} wrap="wrap" align="center">
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              color={op.type === 'encashment' ? 'blue' : 'orange'}
+                            >
+                              {op.type === 'encashment' ? 'Инкассация' : 'Расход'}
+                            </Badge>
+                            <Text size="11px" fw={600} c="dimmed">
+                              {op.categoryLabel}
+                            </Text>
+                          </Group>
+                          <Text size="xs" fw={600} mt={3} lineClamp={2}>
+                            {op.comment || '—'}
+                          </Text>
+                          <Text size="11px" c="dimmed" mt={2} className="tabular-nums">
+                            {formatDateTime(op.createdAt)} · {op.staffName}
+                          </Text>
+                        </Box>
+
+                        <Group gap={6} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
+                          <Text
+                            size="sm"
+                            fw={800}
+                            c={op.type === 'encashment' ? 'blue.7' : 'orange.7'}
+                            className="tabular-nums"
+                          >
+                            −{formatMoney(op.amount)}
+                          </Text>
+                          {canDelete && (
+                            <Tooltip label="Отменить запись">
+                              <ActionIcon
+                                size="sm"
+                                variant="subtle"
+                                color="red"
+                                loading={cancellingOpId === op.id}
+                                aria-label="Отменить запись инкассации или расхода"
+                                onClick={() => void handleCancelCashOutOp(op)}
+                              >
+                                <Trash2 size={14} />
+                              </ActionIcon>
+                            </Tooltip>
+                          )}
+                        </Group>
+                      </Group>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            ) : (
+              <Box style={{ overflowX: 'auto' }}>
+                <Table horizontalSpacing="sm" verticalSpacing="xs" highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Время</Table.Th>
+                      <Table.Th>Тип</Table.Th>
+                      <Table.Th>Категория</Table.Th>
+                      <Table.Th>Комментарий / кому выдано</Table.Th>
+                      <Table.Th>Кассир</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Сумма</Table.Th>
+                      {perms.canManageSettings && <Table.Th style={{ width: 48 }} />}
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {drawerSummary.operations.map((op) => {
+                      const canDelete = perms.canManageSettings && !op.id.startsWith('srv-');
+                      return (
+                        <Table.Tr key={op.id}>
+                          <Table.Td>
+                            <Text size="xs" c="dimmed" className="tabular-nums">
+                              {formatDateTime(op.createdAt)}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              color={op.type === 'encashment' ? 'blue' : 'orange'}
+                            >
+                              {op.type === 'encashment' ? 'Инкассация' : 'Расход'}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" fw={500}>
+                              {op.categoryLabel}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" fw={600} lineClamp={1}>
+                              {op.comment || '—'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" lineClamp={1}>
+                              {op.staffName}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text
+                              size="xs"
+                              fw={800}
+                              c={op.type === 'encashment' ? 'blue.7' : 'orange.7'}
+                              className="tabular-nums"
+                            >
+                              −{formatMoney(op.amount)}
+                            </Text>
+                          </Table.Td>
+                          {perms.canManageSettings && (
+                            <Table.Td style={{ textAlign: 'right' }}>
+                              {canDelete && (
+                                <Tooltip label="Отменить / удалить запись">
+                                  <ActionIcon
+                                    size="sm"
+                                    variant="subtle"
+                                    color="red"
+                                    loading={cancellingOpId === op.id}
+                                    aria-label="Отменить запись инкассации или расхода"
+                                    onClick={() => void handleCancelCashOutOp(op)}
+                                  >
+                                    <Trash2 size={14} />
+                                  </ActionIcon>
+                                </Tooltip>
+                              )}
+                            </Table.Td>
+                          )}
+                        </Table.Tr>
+                      );
+                    })}
+                  </Table.Tbody>
+                </Table>
+              </Box>
+            )}
+          </Stack>
+        </Paper>
+      )}
 
       {/* 3. Вкладки: История чеков и История смен */}
       <Tabs value={activeTab} onChange={setActiveTab} variant="default" radius="md">
@@ -975,6 +1233,15 @@ export function ShiftsScreen({
         onClose={() => setOpenShiftModal(false)}
         store={currentStore}
         staff={staff}
+      />
+
+      <CashOutModal
+        opened={cashOutModalOpen}
+        onClose={() => setCashOutModalOpen(false)}
+        store={currentStore}
+        shift={currentShift}
+        staff={staff}
+        initialType={cashOutInitialType}
       />
 
       <CashOperationModal

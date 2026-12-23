@@ -9,7 +9,7 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   storekeeper: 'Кладовщик',
 };
 
-export type AppSectionKey = 'pos' | 'preorders' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'analytics' | 'printing' | 'settings';
+export type AppSectionKey = 'summary' | 'pos' | 'preorders' | 'stock' | 'repairs' | 'shifts' | 'clients' | 'analytics' | 'printing' | 'settings';
 
 export interface StaffProfile {
   id: string;

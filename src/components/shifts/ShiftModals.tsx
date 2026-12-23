@@ -34,6 +34,7 @@ import {
   notifyTelegramShiftClose,
   notifyTelegramShiftOpen,
 } from '../../features/notifications/telegramBotService';
+import { useShiftCashOutSummary } from '../../features/shifts/cashOutService';
 import {
   canPerformCashOut,
   type ShiftRecord,
@@ -188,7 +189,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
   );
 }
 
-/* ── 2. Модалка «Внесение / Выемка (инкассация)» ──────────────────────────── */
+/* ── 2. Модалка «Внесение размена / Выемка» ───────────────────────────────── */
 
 interface CashOperationModalProps {
   opened: boolean;
@@ -211,9 +212,9 @@ export function CashOperationModal({
   const requestIdRef = useRef<string>(generateUuid());
   const cashOpMutation = useCashOperation();
   const allowCashOut = canPerformCashOut(staff);
+  const { summary: drawerSummary } = useShiftCashOutSummary(shift, store?.id);
 
-  const expectedCash =
-    shift?.metrics?.expectedCashInDrawer ?? shift?.expectedCash ?? shift?.openCash ?? 0;
+  const expectedCash = drawerSummary.currentCashInDrawer;
 
   const {
     control,
@@ -258,7 +259,7 @@ export function CashOperationModal({
       notifications.show({
         color: 'red',
         title: 'Недостаточно прав',
-        message: 'Выемку и инкассацию наличных может проводить только управляющий или владелец',
+        message: 'Выемку через эту форму может проводить управляющий или владелец',
       });
       return;
     }
@@ -311,7 +312,7 @@ export function CashOperationModal({
             <ArrowUpRight size={18} color="#E11D48" />
           )}
           <Text fw={700} size="md">
-            Внесение / Выемка наличных
+            Внесение размена в кассу
           </Text>
         </Group>
       }
@@ -330,7 +331,7 @@ export function CashOperationModal({
                 data={[
                   { label: 'Внесение в кассу', value: 'in' },
                   {
-                    label: 'Выемка (инкассация)',
+                    label: 'Выемка (серверная)',
                     value: 'out',
                     disabled: !allowCashOut,
                   },
@@ -339,24 +340,16 @@ export function CashOperationModal({
             )}
           />
 
-          {!allowCashOut && (
-            <Text size="xs" c="dimmed">
-              Выемка и инкассация доступны ролям «Управляющий» и «Владелец».
-            </Text>
-          )}
-
-          {watchedKind === 'out' && (
-            <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-              <Group justify="space-between" align="center">
-                <Text size="xs" c="dimmed">
-                  Текущий расчётный остаток наличных в ящике:
-                </Text>
-                <Text size="sm" fw={700} className="tabular-nums">
-                  {formatMoney(expectedCash)}
-                </Text>
-              </Group>
-            </Paper>
-          )}
+          <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+            <Group justify="space-between" align="center">
+              <Text size="xs" c="dimmed">
+                Текущий остаток наличных в ящике:
+              </Text>
+              <Text size="sm" fw={700} className="tabular-nums">
+                {formatMoney(expectedCash)}
+              </Text>
+            </Group>
+          </Paper>
 
           {exceedsDrawerBalance && (
             <Alert
@@ -368,7 +361,7 @@ export function CashOperationModal({
             >
               <Text size="xs">
                 Сумма выемки ({formatMoney(Number(watchedAmount) || 0)}) больше расчётного остатка в
-                ящике ({formatMoney(expectedCash)}). Сервер отклонит операцию.
+                ящике ({formatMoney(expectedCash)}).
               </Text>
             </Alert>
           )}
@@ -461,7 +454,8 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
   const closeShiftMutation = useCloseShift();
 
   const metrics = shift?.metrics ?? EMPTY_SHIFT_METRICS;
-  const expectedCash = shift?.metrics?.expectedCashInDrawer ?? shift?.expectedCash ?? shift?.openCash ?? 0;
+  const { summary: drawerSummary } = useShiftCashOutSummary(shift, store?.id);
+  const expectedCash = drawerSummary.currentCashInDrawer;
 
   const schema = useMemo(() => createCloseShiftSchema(expectedCash), [expectedCash]);
 
@@ -498,12 +492,19 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
   const onValid = async (values: CloseShiftFormValues) => {
     if (!store || !shift || closeShiftMutation.isPending) return;
     try {
+      const hasLocalOnlyOps = drawerSummary.operations.some((op) => !op.syncedToServer);
+      const userNote = (values.note ?? '').trim();
+      const autoReconcileNote =
+        !userNote && hasLocalOnlyOps && (drawerSummary.encashmentTotal > 0 || drawerSummary.expensesTotal > 0)
+          ? `Инкассация: ${formatMoney(drawerSummary.encashmentTotal)}, Хозрасходы: ${formatMoney(drawerSummary.expensesTotal)}`
+          : userNote;
+
       const closedNum = await closeShiftMutation.mutateAsync({
         pointId: store.id,
         shiftId: shift.id,
         countedCash: values.countedCash,
         expectedCash,
-        note: values.note,
+        note: autoReconcileNote,
         requestId: requestIdRef.current,
       });
 
@@ -525,9 +526,11 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
         tradeInTotal: metrics.tradeInTotal,
         receiptsCount: metrics.receiptsCount,
         refundsTotal: metrics.refundsTotal,
+        encashmentTotal: drawerSummary.encashmentTotal,
+        expensesTotal: drawerSummary.expensesTotal,
         countedCash: values.countedCash,
         expectedCash,
-        note: values.note,
+        note: userNote || undefined,
       });
       onClose();
     } catch (err) {
@@ -558,7 +561,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
       <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           {/* Сводка Z-отчёта */}
-          <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+          <Paper p="sm" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
             <Stack gap={5}>
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
@@ -579,21 +582,56 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
                 </Text>
               </Group>
 
-              <Group justify="space-between">
-                <Text size="xs" c="dimmed">
-                  Внесения / Выемки наличных
-                </Text>
-                <Text size="xs" fw={600} className="tabular-nums">
-                  +{formatMoney(metrics.cashInTotal)} / −{formatMoney(metrics.cashOutTotal)}
-                </Text>
-              </Group>
+              {metrics.cashInTotal > 0 && (
+                <Group justify="space-between">
+                  <Text size="xs" c="dimmed">
+                    Внесения размена в кассу
+                  </Text>
+                  <Text size="xs" fw={600} c="teal.7" className="tabular-nums">
+                    +{formatMoney(metrics.cashInTotal)}
+                  </Text>
+                </Group>
+              )}
 
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
                   Возвраты за смену (всего / наличными)
                 </Text>
-                <Text size="xs" fw={600} c={metrics.refundsTotal > 0 ? 'red' : undefined} className="tabular-nums">
+                <Text
+                  size="xs"
+                  fw={600}
+                  c={metrics.refundsTotal > 0 ? 'red' : undefined}
+                  className="tabular-nums"
+                >
                   −{formatMoney(metrics.refundsTotal)} (−{formatMoney(metrics.cashRefundsTotal)} нал)
+                </Text>
+              </Group>
+
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                  Инкассировано
+                </Text>
+                <Text
+                  size="xs"
+                  fw={600}
+                  c={drawerSummary.encashmentTotal > 0 ? 'blue.7' : undefined}
+                  className="tabular-nums"
+                >
+                  −{formatMoney(drawerSummary.encashmentTotal)}
+                </Text>
+              </Group>
+
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                  Хозрасходы из кассы
+                </Text>
+                <Text
+                  size="xs"
+                  fw={600}
+                  c={drawerSummary.expensesTotal > 0 ? 'orange.7' : undefined}
+                  className="tabular-nums"
+                >
+                  −{formatMoney(drawerSummary.expensesTotal)}
                 </Text>
               </Group>
 
@@ -601,7 +639,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
 
               <Group justify="space-between" align="baseline">
                 <Text size="sm" fw={700}>
-                  Расчётный остаток наличных
+                  Расчётный остаток наличных в ящике
                 </Text>
                 <Text size="md" fw={800} c="blue.7" className="tabular-nums">
                   {formatMoney(expectedCash)}
@@ -619,6 +657,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
                 type="button"
                 variant="subtle"
                 size="compact-xs"
+                className="tabular-nums"
                 onClick={() => setValue('countedCash', expectedCash, { shouldValidate: true })}
               >
                 Подставить расчёт ({formatMoney(expectedCash)})
@@ -637,6 +676,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
                   decimalScale={2}
                   hideControls
                   data-autofocus
+                  classNames={{ input: 'tabular-nums' }}
                   value={field.value}
                   onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
                   error={errors.countedCash?.message}
@@ -719,7 +759,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
   );
 }
 
-/* ── 4. Модалка просмотра внесений и выемок за смену ──────────────────────── */
+/* ── 4. Модалка просмотра внесений, инкассаций и расходов за смену ────────── */
 
 interface ShiftOperationsModalProps {
   shift: ShiftRecord | null;
@@ -728,7 +768,12 @@ interface ShiftOperationsModalProps {
 
 export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalProps) {
   const { isMobile } = useResponsive();
-  const ops = shift?.manualOps ?? [];
+  const { summary } = useShiftCashOutSummary(shift, shift?.pointId);
+  const cashInOps = useMemo(
+    () => (shift?.manualOps ?? []).filter((op) => op.type === 'cashin' || op.amount > 0),
+    [shift?.manualOps],
+  );
+  const totalCount = cashInOps.length + summary.operations.length;
 
   return (
     <Modal
@@ -741,7 +786,7 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
         <Group gap="xs">
           <Receipt size={18} color="#2563EB" />
           <Text fw={700} size="md">
-            Внесения и выемки · Смена {shift?.num ? `№${shift.num}` : ''}
+            Кассовые операции · Смена {shift?.num ? `№${shift.num}` : ''}
           </Text>
         </Group>
       }
@@ -758,50 +803,82 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
           </Group>
 
           <ScrollArea.Autosize mah={360} offsetScrollbars>
-            {ops.length === 0 ? (
+            {totalCount === 0 ? (
               <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
                 <Text size="sm" c="dimmed" ta="center">
-                  За эту смену не было ручных внесений или выемок наличных
+                  За эту смену не было внесений, инкассаций или хозрасходов
                 </Text>
               </Paper>
             ) : (
               <Stack gap="xs">
-                {ops.map((op) => {
-                  const isIn = op.type === 'cashin' || op.amount > 0;
-                  return (
-                    <Paper key={op.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
-                        <Box style={{ minWidth: 0, flex: 1 }}>
-                          <Group gap={6} align="center">
-                            <Badge
-                              size="xs"
-                              variant="light"
-                              color={isIn ? 'teal' : 'red'}
-                            >
-                              {isIn ? 'Внесение' : 'Выемка'}
+                {summary.operations.map((op) => (
+                  <Paper key={op.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                      <Box style={{ minWidth: 0, flex: 1 }}>
+                        <Group gap={6} align="center" wrap="wrap">
+                          <Badge
+                            size="xs"
+                            variant="light"
+                            color={op.type === 'encashment' ? 'blue' : 'orange'}
+                          >
+                            {op.type === 'encashment' ? 'Инкассация' : 'Расход'}
+                          </Badge>
+                          {op.type === 'expense' && (
+                            <Badge size="xs" variant="outline" color="gray">
+                              {op.categoryLabel}
                             </Badge>
-                            <Text size="11px" c="dimmed">
-                              {formatDateTime(op.createdAt)} · {op.staffName}
-                            </Text>
-                          </Group>
-                          <Text size="xs" fw={600} mt={3}>
-                            {op.note || 'Без комментария'}
+                          )}
+                          <Text size="11px" c="dimmed" className="tabular-nums">
+                            {formatDateTime(op.createdAt)} · {op.staffName}
                           </Text>
-                        </Box>
-
-                        <Text
-                          size="sm"
-                          fw={700}
-                          c={isIn ? 'teal.7' : 'red.7'}
-                          className="tabular-nums"
-                          style={{ flexShrink: 0 }}
-                        >
-                          {isIn ? `+${formatMoney(Math.abs(op.amount))}` : `−${formatMoney(Math.abs(op.amount))}`}
+                        </Group>
+                        <Text size="xs" fw={600} mt={3}>
+                          {op.comment || 'Без комментария'}
                         </Text>
-                      </Group>
-                    </Paper>
-                  );
-                })}
+                      </Box>
+
+                      <Text
+                        size="sm"
+                        fw={700}
+                        c={op.type === 'encashment' ? 'blue.7' : 'orange.7'}
+                        className="tabular-nums"
+                        style={{ flexShrink: 0 }}
+                      >
+                        −{formatMoney(op.amount)}
+                      </Text>
+                    </Group>
+                  </Paper>
+                ))}
+
+                {cashInOps.map((op) => (
+                  <Paper key={op.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                      <Box style={{ minWidth: 0, flex: 1 }}>
+                        <Group gap={6} align="center">
+                          <Badge size="xs" variant="light" color="teal">
+                            Внесение
+                          </Badge>
+                          <Text size="11px" c="dimmed" className="tabular-nums">
+                            {formatDateTime(op.createdAt)} · {op.staffName}
+                          </Text>
+                        </Group>
+                        <Text size="xs" fw={600} mt={3}>
+                          {op.note || 'Без комментария'}
+                        </Text>
+                      </Box>
+
+                      <Text
+                        size="sm"
+                        fw={700}
+                        c="teal.7"
+                        className="tabular-nums"
+                        style={{ flexShrink: 0 }}
+                      >
+                        +{formatMoney(Math.abs(op.amount))}
+                      </Text>
+                    </Group>
+                  </Paper>
+                ))}
               </Stack>
             )}
           </ScrollArea.Autosize>

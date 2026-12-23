@@ -22,6 +22,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   CalendarCheck,
+  LayoutDashboard,
   LogOut,
   Package,
   Printer,
@@ -57,6 +58,12 @@ interface NavSectionConfig {
 }
 
 const NAV_SECTIONS: NavSectionConfig[] = [
+  {
+    key: 'summary',
+    label: 'Сводка дня',
+    description: 'Выручка, смена и горящие задачи',
+    icon: <LayoutDashboard size={18} />,
+  },
   {
     key: 'pos',
     label: 'Касса (POS)',
@@ -245,7 +252,7 @@ export function CrmAppShell({
                   const isDef =
                     'isDefault' in st && Boolean((st as { isDefault?: boolean }).isDefault);
                   return {
-                    value: st.id,
+                    value: String(st.id),
                     label: isDef && stores.length > 1 ? `★ ${st.name}` : st.name,
                   };
                 })}

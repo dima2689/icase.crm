@@ -6,6 +6,12 @@ import {
 } from '../../utils/messengerLinks';
 import { PAYROLL_STORAGE_KEY, type StoredPayrollStateV1 } from '../analytics/payrollRules';
 import {
+  DAILY_PLAN_STORAGE_KEY,
+  DAILY_PLAN_UPDATED_EVENT,
+  normalizeDailyRevenuePlan,
+  type DailyRevenuePlanStateV1,
+} from '../dashboard/dailyPlanStorage';
+import {
   LOCATIONS_CONFIG_STORAGE_KEY,
   normalizeLocationsConfig,
   notifyLocationsConfigUpdated,
@@ -21,6 +27,12 @@ import {
   type TelegramAlertsConfig,
 } from '../notifications/telegramBotService';
 import type { PrintTemplateRecord, QzRoutingSettings } from '../printing/types';
+import {
+  CASH_OUT_OPS_STORAGE_KEY,
+  CASH_OUT_OPS_UPDATED_EVENT,
+  normalizeCashOutOperations,
+  type CashOutOperationRecord,
+} from '../shifts/cashOutService';
 import {
   CUSTOM_TAC_STORAGE_KEY,
   QUICK_RECEIVE_MEMORY_KEY,
@@ -101,6 +113,8 @@ export interface CrmConfigBackupSections {
   locations?: LocationsConfigV1 | null;
   stockReservations?: StockReservationsMap | null;
   servicesCatalog?: ServiceItem[] | null;
+  cashOutOps?: CashOutOperationRecord[] | null;
+  dailyPlan?: DailyRevenuePlanStateV1 | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -313,6 +327,16 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
     ? normalizeServicesCatalog(rawServicesCatalog)
     : null;
 
+  // 9d. Инкассации и мелкие хозрасходы по сменам (crm_cash_out_ops_v1)
+  const rawCashOutOps = readJsonFromLocalStorage<unknown>(CASH_OUT_OPS_STORAGE_KEY);
+  const cashOutOps = Array.isArray(rawCashOutOps)
+    ? normalizeCashOutOperations(rawCashOutOps)
+    : null;
+
+  // 9e. Дневной план выручки (crm_daily_plan_v1)
+  const rawDailyPlan = readJsonFromLocalStorage<unknown>(DAILY_PLAN_STORAGE_KEY);
+  const dailyPlan = rawDailyPlan ? normalizeDailyRevenuePlan(rawDailyPlan) : null;
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -350,6 +374,8 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       locations,
       stockReservations,
       servicesCatalog,
+      cashOutOps,
+      dailyPlan,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -588,6 +614,50 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
         detail: `Скрыто в архив: ${archCnt}, переопределено реквизитов: ${ovCnt}`,
       });
     }
+  }
+
+  // 10c. stockReservations (crm_stock_reservations_v1)
+  if (
+    sections.stockReservations &&
+    isPlainRecord(sections.stockReservations) &&
+    Object.keys(sections.stockReservations).length > 0
+  ) {
+    const cnt = Object.keys(sections.stockReservations).length;
+    sectionItems.push({
+      key: 'stockReservations',
+      label: 'Резервы IMEI на складе',
+      detail: `Активных записей резерва: ${cnt}`,
+    });
+  }
+
+  // 10d. servicesCatalog (crm_services_catalog_v1)
+  if (Array.isArray(sections.servicesCatalog) && sections.servicesCatalog.length > 0) {
+    sectionItems.push({
+      key: 'servicesCatalog',
+      label: 'Справочник услуг POS и сервиса',
+      detail: `Услуг в каталоге: ${sections.servicesCatalog.length}`,
+    });
+  }
+
+  // 10e. cashOutOps (crm_cash_out_ops_v1)
+  if (Array.isArray(sections.cashOutOps) && sections.cashOutOps.length > 0) {
+    summaryParts.push('журнал инкассаций и расходов');
+    sectionItems.push({
+      key: 'cashOutOps',
+      label: 'Инкассации и хозрасходы по сменам',
+      detail: `Записей операций: ${sections.cashOutOps.length}`,
+    });
+  }
+
+  // 10f. dailyPlan (crm_daily_plan_v1)
+  if (sections.dailyPlan && isPlainRecord(sections.dailyPlan)) {
+    const normPlan = normalizeDailyRevenuePlan(sections.dailyPlan);
+    summaryParts.push('дневной план выручки');
+    sectionItems.push({
+      key: 'dailyPlan',
+      label: 'Дневной план выручки (Сводка дня)',
+      detail: `Базовый план: ${normPlan.defaultPlanRub.toLocaleString('ru-RU')} ₽`,
+    });
   }
 
   // 11. workstation
@@ -960,6 +1030,53 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(SERVICES_CATALOG_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10e. Инкассации и мелкие хозрасходы по сменам (crm_cash_out_ops_v1)
+  if (Array.isArray(sections.cashOutOps)) {
+    const incomingOps = normalizeCashOutOperations(sections.cashOutOps);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(CASH_OUT_OPS_STORAGE_KEY, incomingOps);
+    } else {
+      const curOps = normalizeCashOutOperations(
+        readJsonFromLocalStorage<unknown>(CASH_OUT_OPS_STORAGE_KEY) ?? [],
+      );
+      const byId = new Map<string, CashOutOperationRecord>();
+      for (const item of curOps) byId.set(item.id, item);
+      for (const inc of incomingOps) byId.set(inc.id, inc);
+      writeJsonToLocalStorage(
+        CASH_OUT_OPS_STORAGE_KEY,
+        normalizeCashOutOperations(Array.from(byId.values())),
+      );
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(CASH_OUT_OPS_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10f. Дневной план выручки (crm_daily_plan_v1)
+  if (sections.dailyPlan && isPlainRecord(sections.dailyPlan)) {
+    const incomingPlan = normalizeDailyRevenuePlan(sections.dailyPlan);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(DAILY_PLAN_STORAGE_KEY, incomingPlan);
+    } else {
+      const curPlan = normalizeDailyRevenuePlan(
+        readJsonFromLocalStorage<unknown>(DAILY_PLAN_STORAGE_KEY),
+      );
+      writeJsonToLocalStorage(DAILY_PLAN_STORAGE_KEY, {
+        defaultPlanRub: incomingPlan.defaultPlanRub || curPlan.defaultPlanRub,
+        byLocation: {
+          ...curPlan.byLocation,
+          ...incomingPlan.byLocation,
+        },
+        updatedAt: incomingPlan.updatedAt,
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(DAILY_PLAN_UPDATED_EVENT));
     }
     appliedSectionsCount += 1;
   }
