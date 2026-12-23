@@ -86,6 +86,8 @@ export interface WarrantyCheckerModalProps {
   canAccessShifts: boolean;
   onStartWarrantyRepair: (draft: PendingWarrantyRepairDraft) => void;
   onOpenSaleReceipt: (target: OpenWarrantyReceiptTarget) => void;
+  initialCode?: string | null;
+  onConsumeInitialCode?: () => void;
 }
 
 interface BannerVisualStyle {
@@ -168,6 +170,8 @@ export function WarrantyCheckerModal({
   canAccessShifts,
   onStartWarrantyRepair,
   onOpenSaleReceipt,
+  initialCode,
+  onConsumeInitialCode,
 }: WarrantyCheckerModalProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
@@ -190,12 +194,20 @@ export function WarrantyCheckerModal({
       return;
     }
     setDefaults(loadWarrantyDefaults());
+    if (initialCode && initialCode.trim()) {
+      const clean = normalizeWarrantyCode(initialCode);
+      setInputCode(clean || initialCode.trim());
+      if (clean.length >= 4) {
+        setSubmittedCode(clean);
+      }
+      onConsumeInitialCode?.();
+    }
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [opened]);
+  }, [opened, initialCode, onConsumeInitialCode]);
 
   const executeLookup = (rawCode: string) => {
     const clean = normalizeWarrantyCode(rawCode);

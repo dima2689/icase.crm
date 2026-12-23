@@ -17,6 +17,7 @@
     "@mantine/dropzone": "7.15.2",
     "@mantine/hooks": "7.15.2",
     "@mantine/notifications": "7.15.2",
+    "@mantine/spotlight": "^7.15.2",
     "@pdfme/common": "^5.5.10",
     "@pdfme/generator": "^5.5.10",
     "@pdfme/pdf-lib": "^6.2.8",

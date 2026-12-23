@@ -123,6 +123,11 @@ export interface StockScreenProps {
   onOpenInventory?: () => void;
   pendingAgeFilter?: DeadStockAgeFilter | null;
   onConsumePendingAgeFilter?: () => void;
+  pendingOpenReceive?: boolean;
+  onConsumePendingOpenReceive?: () => void;
+  pendingSpotlightRowId?: string | null;
+  pendingSpotlightSearch?: string | null;
+  onConsumePendingSpotlightTarget?: () => void;
 }
 
 export type DeadStockAgeFilter = 'all' | 'aging_30' | 'dead_60';
@@ -185,6 +190,11 @@ export function StockScreen({
   onOpenInventory,
   pendingAgeFilter,
   onConsumePendingAgeFilter,
+  pendingOpenReceive,
+  onConsumePendingOpenReceive,
+  pendingSpotlightRowId,
+  pendingSpotlightSearch,
+  onConsumePendingSpotlightTarget,
 }: StockScreenProps) {
   const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
@@ -279,6 +289,33 @@ export function StockScreen({
       setPrintingBatch(false);
     }
   };
+
+  useEffect(() => {
+    if (!pendingOpenReceive) return;
+    setReceivingOpened(true);
+    onConsumePendingOpenReceive?.();
+  }, [pendingOpenReceive, onConsumePendingOpenReceive]);
+
+  useEffect(() => {
+    if (!pendingSpotlightRowId && !pendingSpotlightSearch) return;
+    if (pendingSpotlightSearch) {
+      setSearch(pendingSpotlightSearch);
+    }
+    if (pendingSpotlightRowId && stockQuery.data?.rows?.length) {
+      const targetRow = stockQuery.data.rows.find((r) => r.rowId === pendingSpotlightRowId);
+      if (targetRow) {
+        setHistoryRow(targetRow);
+      }
+      onConsumePendingSpotlightTarget?.();
+    } else if (!pendingSpotlightRowId) {
+      onConsumePendingSpotlightTarget?.();
+    }
+  }, [
+    pendingSpotlightRowId,
+    pendingSpotlightSearch,
+    stockQuery.data?.rows,
+    onConsumePendingSpotlightTarget,
+  ]);
 
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;

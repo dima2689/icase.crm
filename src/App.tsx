@@ -14,6 +14,9 @@ import {
   type PendingPosCartItem,
   type PendingPreorderCheckoutContext,
   type StaffProfile,
+  type ClientRecord,
+  type ReceiptRecord,
+  type RepairRecord,
   type StockRow,
   type StorePoint,
 } from './api';
@@ -36,6 +39,8 @@ import {
   WarrantyCheckerModal,
   type OpenWarrantyReceiptTarget,
 } from './features/warranty/WarrantyCheckerModal';
+import { QuickPreorderModal } from './features/preorders/QuickPreorderModal';
+import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 import { ClientsPage } from './pages/clients/ClientsPage';
 import { PreordersPage } from './pages/preorders/PreordersPage';
@@ -218,6 +223,13 @@ export function App() {
     useState<PendingWarrantyRepairDraft | null>(null);
   const [pendingOpenReceipt, setPendingOpenReceipt] =
     useState<OpenWarrantyReceiptTarget | null>(null);
+  const [warrantyInitialCode, setWarrantyInitialCode] = useState<string | null>(null);
+  const [spotlightPreorderOpen, setSpotlightPreorderOpen] = useState(false);
+  const [pendingOpenStockReceive, setPendingOpenStockReceive] = useState(false);
+  const [pendingSpotlightStockRowId, setPendingSpotlightStockRowId] = useState<string | null>(null);
+  const [pendingSpotlightStockSearch, setPendingSpotlightStockSearch] = useState<string | null>(null);
+  const [pendingOpenClientId, setPendingOpenClientId] = useState<string | null>(null);
+  const [pendingOpenCreateRepair, setPendingOpenCreateRepair] = useState(false);
 
   // Глобальный хоткей F9 — открывает/закрывает Гарантийный чекер с любого экрана (в т.ч. из полей ввода)
   useHotkeys(
@@ -657,6 +669,7 @@ export function App() {
         onSelectSection={handleSelectSection}
         onSignOut={handleSignOut}
         onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
+        onOpenSpotlight={openGlobalSpotlight}
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
           if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
@@ -713,6 +726,14 @@ export function App() {
                 onOpenInventory={handleOpenInventory}
                 pendingAgeFilter={pendingStockAgeFilter}
                 onConsumePendingAgeFilter={() => setPendingStockAgeFilter(null)}
+                pendingOpenReceive={pendingOpenStockReceive}
+                onConsumePendingOpenReceive={() => setPendingOpenStockReceive(false)}
+                pendingSpotlightRowId={pendingSpotlightStockRowId}
+                pendingSpotlightSearch={pendingSpotlightStockSearch}
+                onConsumePendingSpotlightTarget={() => {
+                  setPendingSpotlightStockRowId(null);
+                  setPendingSpotlightStockSearch(null);
+                }}
               />
             );
           }
@@ -732,6 +753,8 @@ export function App() {
                 pendingWarrantyRepair={pendingWarrantyRepair}
                 onConsumePendingWarrantyRepair={() => setPendingWarrantyRepair(null)}
                 onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
+                pendingOpenCreate={pendingOpenCreateRepair}
+                onConsumePendingOpenCreate={() => setPendingOpenCreateRepair(false)}
               />
             );
           }
@@ -794,6 +817,8 @@ export function App() {
                 onStartPosSaleForClient={handleStartPosSaleForClient}
                 onStartRepairForClient={handleStartRepairForClient}
                 onOpenRepairOrder={handleOpenRepairOrder}
+                pendingOpenClientId={pendingOpenClientId}
+                onConsumePendingOpenClientId={() => setPendingOpenClientId(null)}
               />
             );
           }
@@ -825,6 +850,59 @@ export function App() {
         canAccessShifts={canAccessSection(staff, 'shifts')}
         onStartWarrantyRepair={handleStartWarrantyRepair}
         onOpenSaleReceipt={handleOpenWarrantySaleReceipt}
+        initialCode={warrantyInitialCode}
+        onConsumeInitialCode={() => setWarrantyInitialCode(null)}
+      />
+
+      <QuickPreorderModal
+        opened={spotlightPreorderOpen}
+        onClose={() => setSpotlightPreorderOpen(false)}
+        currentStore={resolvedCurrentStore}
+        currentShift={null}
+        requireShift={false}
+      />
+
+      <GlobalSpotlight
+        staff={staff}
+        stores={stores}
+        currentStore={resolvedCurrentStore}
+        onNavigate={(section) => handleSelectSection(section)}
+        onOpenStockReceive={() => {
+          setPendingOpenStockReceive(true);
+          handleSelectSection('stock');
+        }}
+        onOpenQuickPreorder={() => {
+          setSpotlightPreorderOpen(true);
+        }}
+        onOpenWarrantyChecker={(initialCode) => {
+          if (initialCode) {
+            setWarrantyInitialCode(initialCode);
+          }
+          setWarrantyCheckerOpened(true);
+        }}
+        onOpenCreateRepair={() => {
+          setPendingOpenCreateRepair(true);
+          handleSelectSection('repairs');
+        }}
+        onOpenStockItem={(row: StockRow) => {
+          setPendingSpotlightStockRowId(row.rowId);
+          setPendingSpotlightStockSearch(row.imei || row.serialNo || row.model);
+          handleSelectSection('stock');
+        }}
+        onOpenClient={(client: ClientRecord) => {
+          setPendingOpenClientId(client.id);
+          handleSelectSection('clients');
+        }}
+        onOpenReceipt={(receipt: ReceiptRecord) => {
+          handleOpenWarrantySaleReceipt({
+            saleId: receipt.id,
+            saleNum: receipt.num,
+            pointId: receipt.pointId,
+          });
+        }}
+        onOpenRepair={(repair: RepairRecord) => {
+          handleOpenRepairOrder(repair.id);
+        }}
       />
     </PermissionsProvider>
   );

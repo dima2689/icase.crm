@@ -25,6 +25,7 @@ import {
   LogOut,
   Package,
   Printer,
+  Search,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -121,6 +122,7 @@ interface CrmAppShellProps {
   onSelectSection: (section: AppSectionKey) => void;
   onSignOut: () => Promise<void>;
   onOpenWarrantyChecker?: () => void;
+  onOpenSpotlight?: () => void;
   children: (ctx: {
     currentStore: StorePoint | null;
     currentShift: ShiftRecord | null;
@@ -138,6 +140,7 @@ export function CrmAppShell({
   onSelectStore,
   onSignOut,
   onOpenWarrantyChecker,
+  onOpenSpotlight,
   children,
 }: CrmAppShellProps) {
   const [mobileNavOpened, { toggle: toggleMobileNav, close: closeMobileNav }] = useDisclosure(false);
@@ -250,6 +253,54 @@ export function CrmAppShell({
             </Group>
 
             <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+              {onOpenSpotlight && (
+                <>
+                  <Tooltip label="Глобальный поиск и быстрые команды (Ctrl+K / Cmd+K)">
+                    <Button
+                      visibleFrom="sm"
+                      variant="default"
+                      size="sm"
+                      px="xs"
+                      onClick={onOpenSpotlight}
+                      leftSection={<Search size={15} color="#64748B" />}
+                      rightSection={
+                        <Kbd size="xs" style={{ fontSize: 10 }}>
+                          Ctrl + K
+                        </Kbd>
+                      }
+                      styles={{
+                        root: {
+                          backgroundColor: '#F8FAFC',
+                          borderColor: '#E2E8F0',
+                          color: '#64748B',
+                          fontWeight: 500,
+                        },
+                      }}
+                    >
+                      Поиск...
+                    </Button>
+                  </Tooltip>
+                  <Tooltip label="Глобальный поиск (Ctrl+K)">
+                    <ActionIcon
+                      hiddenFrom="sm"
+                      variant="default"
+                      size="md"
+                      onClick={onOpenSpotlight}
+                      aria-label="Глобальный поиск"
+                      styles={{
+                        root: {
+                          backgroundColor: '#F8FAFC',
+                          borderColor: '#E2E8F0',
+                          color: '#475569',
+                        },
+                      }}
+                    >
+                      <Search size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                </>
+              )}
+
               {onOpenWarrantyChecker && (
                 <>
                   <Tooltip label="Гарантийный чекер по IMEI / S/N (горячая клавиша F9)">

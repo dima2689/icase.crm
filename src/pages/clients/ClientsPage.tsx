@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -92,6 +92,8 @@ interface ClientsPageProps {
   onStartPosSaleForClient: (client: PendingClientContext) => void;
   onStartRepairForClient: (client: PendingClientContext) => void;
   onOpenRepairOrder?: (repairId: string) => void;
+  pendingOpenClientId?: string | null;
+  onConsumePendingOpenClientId?: () => void;
 }
 
 export function ClientsPage({
@@ -100,6 +102,8 @@ export function ClientsPage({
   onStartPosSaleForClient,
   onStartRepairForClient,
   onOpenRepairOrder,
+  pendingOpenClientId,
+  onConsumePendingOpenClientId,
 }: ClientsPageProps) {
   const { isMobile } = useResponsive();
   const [searchInput, setSearchInput] = useState('');
@@ -109,6 +113,12 @@ export function ClientsPage({
   const [formOpened, setFormOpened] = useState(false);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingOpenClientId) return;
+    setSelectedClientId(pendingOpenClientId);
+    onConsumePendingOpenClientId?.();
+  }, [pendingOpenClientId, onConsumePendingOpenClientId]);
 
   // Базовый список всех клиентов для KPI, счётчиков сегментов и проверки дубликатов телефона
   const allClientsQuery = useClientsList();

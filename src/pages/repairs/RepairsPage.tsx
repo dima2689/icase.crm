@@ -90,6 +90,8 @@ interface RepairsPageProps {
   pendingWarrantyRepair?: PendingWarrantyRepairDraft | null;
   onConsumePendingWarrantyRepair?: () => void;
   onOpenWarrantyChecker?: () => void;
+  pendingOpenCreate?: boolean;
+  onConsumePendingOpenCreate?: () => void;
 }
 
 export function RepairsPage({
@@ -105,6 +107,8 @@ export function RepairsPage({
   pendingWarrantyRepair,
   onConsumePendingWarrantyRepair,
   onOpenWarrantyChecker,
+  pendingOpenCreate,
+  onConsumePendingOpenCreate,
 }: RepairsPageProps) {
   const { isMobile } = useResponsive();
   const {
@@ -148,6 +152,12 @@ export function RepairsPage({
     setSelectedRepairId(pendingOpenRepairId);
     onConsumePendingOpenRepairId?.();
   }, [pendingOpenRepairId, onConsumePendingOpenRepairId]);
+
+  useEffect(() => {
+    if (!pendingOpenCreate) return;
+    setIntakeOpened(true);
+    onConsumePendingOpenCreate?.();
+  }, [pendingOpenCreate, onConsumePendingOpenCreate]);
 
   useEffect(() => {
     if (currentStore?.id && pointFilter !== 'all') {
