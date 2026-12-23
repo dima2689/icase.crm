@@ -27,6 +27,7 @@ export interface CartCrossSellBarProps {
   catalogItems: CatalogItem[];
   onAddCatalogAccessory: (item: CatalogItem) => void;
   onAddQuickService: (service: QuickServicePreset) => void;
+  quickServices?: readonly QuickServicePreset[];
 }
 
 type CrossSellChip =
@@ -82,6 +83,7 @@ export function CartCrossSellBar({
   catalogItems,
   onAddCatalogAccessory,
   onAddQuickService,
+  quickServices,
 }: CartCrossSellBarProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -149,7 +151,7 @@ export function CartCrossSellBar({
       }
 
       candidateAccessories.push({
-        item,
+        item: bestItemRef(item),
         bucket: matchedBucket,
         score,
         inCartQty: inCart,
@@ -200,25 +202,31 @@ export function CartCrossSellBar({
       catalogItem: item,
     }));
 
-    // Добавляем 1–2 быстрые услуги («Поклейка стекла», «Перенос данных») с ценой из каталога точки или пресета
-    for (const preset of DEFAULT_QUICK_SERVICES) {
+    const activePresets =
+      quickServices && quickServices.length > 0 ? quickServices : DEFAULT_QUICK_SERVICES;
+
+    // Добавляем 1–2 быстрые услуги из закреплённых услуг справочника или дефолтных пресетов
+    for (const preset of activePresets) {
       if (result.length >= 5) break;
       const presetKey = preset.name.toLowerCase();
-      const catalogSvc = catalogItems.find(
-        (c) =>
-          c.kind === 'service' &&
-          c.price > 0 &&
-          (c.name.toLowerCase().includes('поклейк') || c.name.toLowerCase().includes('наклейк')
-            ? presetKey.includes('поклейк')
-            : c.name.toLowerCase().includes(presetKey)),
-      );
+      const catalogSvc =
+        quickServices && quickServices.length > 0
+          ? null
+          : catalogItems.find(
+              (c) =>
+                c.kind === 'service' &&
+                c.price >= 0 &&
+                (c.name.toLowerCase().includes('поклейк') || c.name.toLowerCase().includes('наклейк')
+                  ? presetKey.includes('поклейк')
+                  : c.name.toLowerCase().includes(presetKey)),
+            );
       const effectivePrice = catalogSvc ? catalogSvc.price : preset.price;
       const inCart = inCartCustomServiceQty.get(presetKey) ?? 0;
 
       result.push({
         id: `svc-${preset.name}`,
         kind: 'service',
-        label: preset.name,
+        label: shortenAccessoryLabel(preset.name),
         price: effectivePrice,
         inCartQty: inCart,
         service: {
@@ -229,7 +237,7 @@ export function CartCrossSellBar({
     }
 
     return result.slice(0, 5);
-  }, [cartItems, catalogItems, hasDeviceInCart]);
+  }, [cartItems, catalogItems, hasDeviceInCart, quickServices]);
 
   if (cartItems.length === 0 || chips.length === 0) {
     return null;
@@ -272,7 +280,7 @@ export function CartCrossSellBar({
                   color={isService ? 'grape' : 'blue'}
                   leftSection={isService ? <Wrench size={11} /> : <Plus size={11} />}
                   style={{ flexShrink: 0 }}
-                  title={`${chip.kind === 'accessory' ? chip.catalogItem.name : chip.label} — ${formatMoney(chip.price)}`}
+                  title={`${chip.kind === 'accessory' ? chip.catalogItem.name : chip.service.name} — ${formatMoney(chip.price)}`}
                   onClick={() => {
                     if (chip.kind === 'accessory') {
                       onAddCatalogAccessory(chip.catalogItem);
@@ -308,4 +316,8 @@ export function CartCrossSellBar({
       )}
     </Box>
   );
+}
+
+function bestItemRef(item: CatalogItem): CatalogItem {
+  return item;
 }

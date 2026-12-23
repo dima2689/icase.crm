@@ -210,6 +210,17 @@ export function ImeiHistoryDrawer({
                         {statusInfo.label}
                       </Badge>
                     )}
+                    {onEditItem && row.status !== 'sold' && (
+                      <Button
+                        size="compact-xs"
+                        variant="light"
+                        color="blue"
+                        leftSection={<Pencil size={13} />}
+                        onClick={() => onEditItem(row)}
+                      >
+                        Редактировать товар
+                      </Button>
+                    )}
                   </Group>
                 </Group>
 

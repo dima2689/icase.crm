@@ -102,6 +102,8 @@ import { BatchRepriceModal } from '../../features/stock/BatchRepriceModal';
 import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
 import { ImportPriceListModal } from '../../features/stock/ImportPriceListModal';
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
+import { StockServicesPanel } from '../../features/services/StockServicesPanel';
+import { useServicesCatalog } from '../../features/services/servicesCatalog';
 import {
   findReservationForStockRow,
   formatReserveUntilBadge,
@@ -228,6 +230,8 @@ export function StockScreen({
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
+  const [stockTab, setStockTab] = useState<'products' | 'services'>('products');
+  const { services: allCatalogServices } = useServicesCatalog();
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
   const [editItemRow, setEditItemRow] = useState<StockRow | null>(null);
   const [writeOffRows, setWriteOffRows] = useState<StockRow[]>([]);
@@ -1314,7 +1318,33 @@ export function StockScreen({
   });
 
   return (
-    <Stack gap="md" pb={isMobile && selectedRows.length > 0 ? 88 : 0}>
+    <Stack gap="md" pb={isMobile && stockTab === 'products' && selectedRows.length > 0 ? 88 : 0}>
+      {/* Верхний переключатель: Товары на складе | Услуги */}
+      <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+        <SegmentedControl
+          size={isMobile ? 'md' : 'sm'}
+          radius="md"
+          color="blue"
+          style={{ width: isMobile ? '100%' : 'auto' }}
+          value={stockTab}
+          onChange={(val) => setStockTab(val as 'products' | 'services')}
+          data={[
+            {
+              value: 'products',
+              label: `Товары на складе (${summaryMetrics.totalUnits})`,
+            },
+            {
+              value: 'services',
+              label: `Услуги (${allCatalogServices.filter((x) => x.isActive).length})`,
+            },
+          ]}
+        />
+      </Group>
+
+      {stockTab === 'services' ? (
+        <StockServicesPanel staff={staff} />
+      ) : (
+        <>
       {/* Шапка экрана Склада + сводные показатели + главные кнопки действий */}
       <Paper p="md">
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -1988,6 +2018,8 @@ export function StockScreen({
         onClose={() => setReserveItemRow(null)}
         staff={staff}
       />
+        </>
+      )}
     </Stack>
   );
 }

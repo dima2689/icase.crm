@@ -32,6 +32,12 @@ import {
   STOCK_RESERVATIONS_UPDATED_EVENT,
   type StockReservationsMap,
 } from '../stock/stockReservations';
+import {
+  normalizeServicesCatalog,
+  SERVICES_CATALOG_STORAGE_KEY,
+  SERVICES_CATALOG_UPDATED_EVENT,
+  type ServiceItem,
+} from '../services/servicesCatalog';
 import { TRADEIN_CHECKLIST_STORAGE_KEY } from '../tradein/tradeInChecklist';
 import {
   WARRANTY_DEFAULTS_STORAGE_KEY,
@@ -94,6 +100,7 @@ export interface CrmConfigBackupSections {
   messengerTemplates?: MessengerTemplateRecord[] | null;
   locations?: LocationsConfigV1 | null;
   stockReservations?: StockReservationsMap | null;
+  servicesCatalog?: ServiceItem[] | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -301,6 +308,10 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const stockReservations = readJsonFromLocalStorage<StockReservationsMap>(
     STOCK_RESERVATIONS_STORAGE_KEY,
   );
+  const rawServicesCatalog = readJsonFromLocalStorage<unknown>(SERVICES_CATALOG_STORAGE_KEY);
+  const servicesCatalog = Array.isArray(rawServicesCatalog)
+    ? normalizeServicesCatalog(rawServicesCatalog)
+    : null;
 
   // 10. Привязка точки на ПК
   const defaultPointId =
@@ -338,6 +349,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       messengerTemplates: Array.isArray(messengerTemplates) ? messengerTemplates : null,
       locations,
       stockReservations,
+      servicesCatalog,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -928,6 +940,26 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(STOCK_RESERVATIONS_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10d. Справочник услуг магазина и сервиса (crm_services_catalog_v1)
+  if (Array.isArray(sections.servicesCatalog)) {
+    const incomingServices = normalizeServicesCatalog(sections.servicesCatalog);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(SERVICES_CATALOG_STORAGE_KEY, incomingServices);
+    } else {
+      const curServices = normalizeServicesCatalog(
+        readJsonFromLocalStorage<unknown>(SERVICES_CATALOG_STORAGE_KEY) ?? [],
+      );
+      const byId = new Map<string, ServiceItem>();
+      for (const item of curServices) byId.set(item.id, item);
+      for (const inc of incomingServices) byId.set(inc.id, inc);
+      writeJsonToLocalStorage(SERVICES_CATALOG_STORAGE_KEY, Array.from(byId.values()));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(SERVICES_CATALOG_UPDATED_EVENT));
     }
     appliedSectionsCount += 1;
   }

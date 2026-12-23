@@ -6,14 +6,15 @@ import {
   Box,
   Button,
   Checkbox,
-  Collapse,
   Divider,
   Drawer,
   Group,
   Loader,
+  Menu,
   Modal,
   NumberInput,
   Paper,
+  Popover,
   ScrollArea,
   SegmentedControl,
   Select,
@@ -33,26 +34,37 @@ import {
   ArrowUpToLine,
   Barcode,
   Bold,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
   Eye,
   Grid,
   ImagePlus,
+  Maximize2,
+  Minus,
+  Minus as MinusLineIcon,
   Monitor,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   PenTool,
   Plus,
   Printer,
   QrCode,
+  Redo2,
+  RefreshCw,
   RotateCcw,
   RotateCw,
+  Ruler,
   Save,
   Search,
+  Square,
   Strikethrough,
   Table2,
   Type,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -140,6 +152,8 @@ const FALLBACK_STAFF_FOR_STOCK: StaffProfile = {
   deniedAccess: [],
 };
 
+const MAX_HISTORY_SNAPSHOTS = 35;
+
 function detectPresetKey(w: number, h: number): string {
   const direct = getPresetSizeOptions().find(
     (p) => (p.widthMm === w && p.heightMm === h) || (p.widthMm === h && p.heightMm === w),
@@ -147,7 +161,11 @@ function detectPresetKey(w: number, h: number): string {
   return direct ? direct.value : 'custom';
 }
 
-function extractPaddingMm(template: Template, fallbackWidth: number, savedPadding?: number): number {
+function extractPaddingMm(
+  template: Template,
+  fallbackWidth: number,
+  savedPadding?: number,
+): number {
   if (typeof savedPadding === 'number' && Number.isFinite(savedPadding) && savedPadding >= 0) {
     return savedPadding;
   }
@@ -163,10 +181,10 @@ function extractPaddingMm(template: Template, fallbackWidth: number, savedPaddin
   return fallbackWidth >= 140 ? 12 : 2;
 }
 
-/**
- * Аккуратно вписывает все элементы в новые границы холста при повороте или уменьшении ширины/высоты/отступов,
- * чтобы @pdfme/ui никогда не выдавал ошибку выхода элемента за поля листа.
- */
+function cloneTemplate(tpl: Template): Template {
+  return JSON.parse(JSON.stringify(tpl)) as Template;
+}
+
 function clampSchemasIntoCanvas(
   schemas: Schema[][],
   nextW: number,
@@ -179,11 +197,15 @@ function clampSchemasIntoCanvas(
   return schemas.map((page) =>
     page.map((field) => {
       const nextFieldWidth = Math.min(Math.max(4, Number(field.width) || 20), maxInnerW);
-      const nextFieldHeight = Math.min(Math.max(1, Number(field.height) || 5), maxInnerH);
+      const nextFieldHeight = Math.min(Math.max(0.4, Number(field.height) || 5), maxInnerH);
       const maxX = Math.max(padMm, nextW - padMm - nextFieldWidth);
       const maxY = Math.max(padMm, nextH - padMm - nextFieldHeight);
-      const nextX = Math.round(Math.min(Math.max(padMm, Number(field.position?.x) || padMm), maxX) * 100) / 100;
-      const nextY = Math.round(Math.min(Math.max(padMm, Number(field.position?.y) || padMm), maxY) * 100) / 100;
+      const nextX =
+        Math.round(Math.min(Math.max(padMm, Number(field.position?.x) || padMm), maxX) * 100) /
+        100;
+      const nextY =
+        Math.round(Math.min(Math.max(padMm, Number(field.position?.y) || padMm), maxY) * 100) /
+        100;
 
       return {
         ...field,
@@ -193,6 +215,20 @@ function clampSchemasIntoCanvas(
       };
     }),
   );
+}
+
+function computeFitZoomLevel(
+  widthMm: number,
+  heightMm: number,
+  containerEl: HTMLElement | null,
+): number {
+  const mmToPx = 3.7795275591;
+  const pagePxW = Math.max(80, widthMm * mmToPx);
+  const pagePxH = Math.max(80, heightMm * mmToPx);
+  const availW = Math.max(260, (containerEl?.clientWidth ?? 820) - 340);
+  const availH = Math.max(260, (containerEl?.clientHeight ?? 560) - 90);
+  const fit = Math.min(availW / pagePxW, availH / pagePxH);
+  return Math.max(0.5, Math.min(2.5, Math.round(fit * 20) / 20));
 }
 
 export function TemplateDesignerTab({
@@ -211,9 +247,10 @@ export function TemplateDesignerTab({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const designerRef = useRef<Designer | null>(null);
-  const latestSchemaRef = useRef<Template>(templateRecord.schema);
+  const latestSchemaRef = useRef<Template>(cloneTemplate(templateRecord.schema));
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
+  const insertStepRef = useRef<number>(0);
 
   const [name, setName] = useState(templateRecord.name);
   const [type, setType] = useState<PrintTemplateType>(templateRecord.type);
@@ -234,12 +271,30 @@ export function TemplateDesignerTab({
     gapMm: templateRecord.a4Grid?.gapMm ?? 2,
     cutMarks: templateRecord.a4Grid?.cutMarks ?? true,
   }));
-  const [a4SettingsOpen, setA4SettingsOpen] = useState(false);
+
+  const [sizePopoverOpen, setSizePopoverOpen] = useState(false);
+  const [renameModalOpen, setRenameModalOpen] = useState(false);
 
   const [varsPanelOpen, setVarsPanelOpen] = useState(true);
   const [mobileVarsDrawerOpen, setMobileVarsDrawerOpen] = useState(false);
   const [varSearch, setVarSearch] = useState('');
-  const [selectedStockRowId, setSelectedStockRowId] = useState<string>('__sample__');
+  const [selectedStockRowId, setSelectedStockRowId] = useState<string>('__auto__');
+  const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
+
+  // Отслеживание несохранённых правок + Undo / Redo + Zoom
+  const [isDirty, setIsDirty] = useState(false);
+  const [pendingSwitchTemplate, setPendingSwitchTemplate] =
+    useState<PrintTemplateRecord | null>(null);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const historyRef = useRef<{ stack: Template[]; index: number; ignoreNextChange: boolean }>({
+    stack: [cloneTemplate(templateRecord.schema)],
+    index: 0,
+    ignoreNextChange: false,
+  });
+  const [historyMeta, setHistoryMeta] = useState<{ index: number; length: number }>({
+    index: 0,
+    length: 1,
+  });
 
   const [loadingFonts, setLoadingFonts] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
@@ -268,20 +323,36 @@ export function TemplateDesignerTab({
     [stockListQuery.data?.rows],
   );
 
+  const pushHistorySnapshot = (tpl: Template, markDirty = true) => {
+    const cloned = cloneTemplate(tpl);
+    const cur = historyRef.current;
+    const truncated = cur.stack.slice(0, cur.index + 1);
+    truncated.push(cloned);
+    if (truncated.length > MAX_HISTORY_SNAPSHOTS) {
+      truncated.shift();
+    }
+    cur.stack = truncated;
+    cur.index = truncated.length - 1;
+    setHistoryMeta({ index: cur.index, length: cur.stack.length });
+    if (markDirty) {
+      setIsDirty(true);
+    }
+  };
+
   // Синхронизация состояния при переключении шаблона
   useEffect(() => {
     setName(templateRecord.name);
     setType(templateRecord.type);
-    setPurpose(
+    const resolvedPurpose =
       templateRecord.purpose ??
-        (templateRecord.type === 'price_tag'
-          ? 'price_new'
-          : templateRecord.type === 'label'
-            ? 'imei_label'
-            : templateRecord.type === 'receipt'
-              ? 'sales_receipt'
-              : 'custom'),
-    );
+      (templateRecord.type === 'price_tag'
+        ? 'price_new'
+        : templateRecord.type === 'label'
+          ? 'imei_label'
+          : templateRecord.type === 'receipt'
+            ? 'sales_receipt'
+            : 'custom');
+    setPurpose(resolvedPurpose);
     setWidthMm(templateRecord.widthMm);
     setHeightMm(templateRecord.heightMm);
     const pad = extractPaddingMm(
@@ -297,8 +368,39 @@ export function TemplateDesignerTab({
       gapMm: templateRecord.a4Grid?.gapMm ?? 2,
       cutMarks: templateRecord.a4Grid?.cutMarks ?? true,
     });
-    latestSchemaRef.current = JSON.parse(JSON.stringify(templateRecord.schema)) as Template;
+    const freshSchema = cloneTemplate(templateRecord.schema);
+    latestSchemaRef.current = freshSchema;
+    historyRef.current = {
+      stack: [freshSchema],
+      index: 0,
+      ignoreNextChange: false,
+    };
+    setHistoryMeta({ index: 0, length: 1 });
+    insertStepRef.current = 0;
+    setIsDirty(false);
+    setSelectedStockRowId('__auto__');
   }, [templateRecord]);
+
+  // Автоподбор первого реального товара со склада подходящего типа (Новый / Б/У)
+  const autoMatchedStockRow: StockRow | null = useMemo(() => {
+    if (stockRows.length === 0) return null;
+    if (purpose === 'price_used') {
+      return stockRows.find((r) => r.conditionKind === 'used') ?? stockRows[0];
+    }
+    if (purpose === 'price_new') {
+      return stockRows.find((r) => r.conditionKind === 'new') ?? stockRows[0];
+    }
+    return stockRows[0];
+  }, [stockRows, purpose]);
+
+  const effectiveSelectedStockRowId = useMemo(() => {
+    if (selectedStockRowId === '__sample__') return '__sample__';
+    if (selectedStockRowId !== '__auto__') {
+      const exists = stockRows.some((r) => r.rowId === selectedStockRowId);
+      if (exists) return selectedStockRowId;
+    }
+    return autoMatchedStockRow ? autoMatchedStockRow.rowId : '__sample__';
+  }, [selectedStockRowId, stockRows, autoMatchedStockRow]);
 
   // Жизненный цикл русифицированного pdfme Designer
   useEffect(() => {
@@ -322,8 +424,10 @@ export function TemplateDesignerTab({
         }
         containerRef.current.innerHTML = '';
 
-        const clonedTemplate = JSON.parse(JSON.stringify(latestSchemaRef.current)) as Template;
+        const clonedTemplate = cloneTemplate(latestSchemaRef.current);
         latestSchemaRef.current = clonedTemplate;
+        const initialZoom = computeFitZoomLevel(widthMm, heightMm, containerRef.current);
+        setZoomLevel(initialZoom);
 
         const instance = new Designer({
           domContainer: containerRef.current,
@@ -333,6 +437,8 @@ export function TemplateDesignerTab({
             font,
             lang: resolvePdfmeBaseLang() as 'en',
             labels: PDFME_RU_LABELS,
+            zoomLevel: initialZoom,
+            maxZoom: 300,
             theme: {
               token: {
                 colorPrimary: '#2563EB',
@@ -344,6 +450,11 @@ export function TemplateDesignerTab({
 
         instance.onChangeTemplate((updatedTpl) => {
           latestSchemaRef.current = updatedTpl;
+          if (historyRef.current.ignoreNextChange) {
+            historyRef.current.ignoreNextChange = false;
+            return;
+          }
+          pushHistorySnapshot(updatedTpl, true);
         });
 
         designerRef.current = instance;
@@ -373,6 +484,7 @@ export function TemplateDesignerTab({
         designerRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateRecord.id, isActive, shouldRenderCanvas]);
 
   const getCurrentSchema = (): Template => {
@@ -382,6 +494,96 @@ export function TemplateDesignerTab({
       return live;
     }
     return latestSchemaRef.current;
+  };
+
+  const applyZoomLevel = (targetZoom: number) => {
+    const clamped = Math.max(0.25, Math.min(3, Math.round(targetZoom * 20) / 20));
+    const prevZoom = zoomLevel;
+    setZoomLevel(clamped);
+
+    if (designerRef.current) {
+      try {
+        const curOpts = designerRef.current.getOptions();
+        designerRef.current.updateOptions({
+          ...curOpts,
+          zoomLevel: clamped,
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    // Дополнительно синхронизируем внутренний Zoom контрол @pdfme/ui, если он смонтирован в DOM
+    if (containerRef.current) {
+      const zoomBtns = containerRef.current.querySelectorAll<HTMLButtonElement>(
+        '.pdfme-ui-zoom button',
+      );
+      if (zoomBtns.length >= 2) {
+        const diffSteps = Math.round((clamped - prevZoom) / 0.25);
+        if (diffSteps > 0) {
+          for (let i = 0; i < Math.min(diffSteps, 8); i += 1) zoomBtns[1]?.click();
+        } else if (diffSteps < 0) {
+          for (let i = 0; i < Math.min(-diffSteps, 8); i += 1) zoomBtns[0]?.click();
+        }
+      }
+    }
+  };
+
+  const handleUndo = () => {
+    const cur = historyRef.current;
+    if (cur.index <= 0) return;
+    cur.index -= 1;
+    const snapshot = cloneTemplate(cur.stack[cur.index]);
+    latestSchemaRef.current = snapshot;
+    setHistoryMeta({ index: cur.index, length: cur.stack.length });
+    setIsDirty(cur.index > 0);
+    if (designerRef.current) {
+      cur.ignoreNextChange = true;
+      designerRef.current.updateTemplate(snapshot);
+    }
+  };
+
+  const handleRedo = () => {
+    const cur = historyRef.current;
+    if (cur.index >= cur.stack.length - 1) return;
+    cur.index += 1;
+    const snapshot = cloneTemplate(cur.stack[cur.index]);
+    latestSchemaRef.current = snapshot;
+    setHistoryMeta({ index: cur.index, length: cur.stack.length });
+    setIsDirty(true);
+    if (designerRef.current) {
+      cur.ignoreNextChange = true;
+      designerRef.current.updateTemplate(snapshot);
+    }
+  };
+
+  const selectFieldOnCanvasByName = (fieldName: string) => {
+    window.setTimeout(() => {
+      if (!containerRef.current) return;
+      const escaped = fieldName.replace(/"/g, '\\"');
+      const targetEl =
+        containerRef.current.querySelector<HTMLElement>(`[title="${escaped}"]`) ??
+        Array.from(containerRef.current.querySelectorAll<HTMLElement>('[id]')).find(
+          (el) => el.getAttribute('title') === fieldName,
+        );
+      if (targetEl) {
+        targetEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        targetEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+        targetEl.click();
+      }
+    }, 80);
+  };
+
+  const commitCanvasTemplateUpdate = (updated: Template, selectFieldName?: string) => {
+    latestSchemaRef.current = updated;
+    pushHistorySnapshot(updated, true);
+    if (designerRef.current) {
+      historyRef.current.ignoreNextChange = true;
+      designerRef.current.updateTemplate(updated);
+    }
+    if (selectFieldName) {
+      selectFieldOnCanvasByName(selectFieldName);
+    }
   };
 
   const applyCanvasGeometry = (nextW: number, nextH: number, nextPad = paddingMm) => {
@@ -394,6 +596,7 @@ export function TemplateDesignerTab({
     setHeightMm(safeH);
     setPaddingMm(safePad);
     setSizePresetKey(detectPresetKey(safeW, safeH));
+    setIsDirty(true);
 
     const current = getCurrentSchema();
     const clampedSchemas = clampSchemasIntoCanvas(current.schemas, safeW, safeH, safePad);
@@ -411,15 +614,11 @@ export function TemplateDesignerTab({
             padding: [safePad, safePad, safePad, safePad] as [number, number, number, number],
           };
 
-    const updated: Template = {
+    commitCanvasTemplateUpdate({
       ...current,
       basePdf,
       schemas: clampedSchemas,
-    };
-    latestSchemaRef.current = updated;
-    if (designerRef.current) {
-      designerRef.current.updateTemplate(updated);
-    }
+    });
   };
 
   const handleRotateOrientation = () => {
@@ -427,8 +626,8 @@ export function TemplateDesignerTab({
     notifications.show({
       color: 'blue',
       title: heightMm > widthMm ? 'Альбомная ориентация' : 'Книжная ориентация',
-      message: `Размер макета обновлён: ${heightMm}×${widthMm} мм`,
-      autoClose: 1800,
+      message: `Размер листа: ${heightMm}×${widthMm} мм`,
+      autoClose: 1600,
     });
   };
 
@@ -444,11 +643,10 @@ export function TemplateDesignerTab({
     }
   };
 
-  // Активные данные для предпросмотра и тестовой печати (демо или реальный товар со склада)
   const selectedStockRow: StockRow | null = useMemo(() => {
-    if (selectedStockRowId === '__sample__') return null;
-    return stockRows.find((r) => r.rowId === selectedStockRowId) ?? null;
-  }, [selectedStockRowId, stockRows]);
+    if (effectiveSelectedStockRowId === '__sample__') return null;
+    return stockRows.find((r) => r.rowId === effectiveSelectedStockRowId) ?? null;
+  }, [effectiveSelectedStockRowId, stockRows]);
 
   const activePreviewData: PrintDataMap = useMemo(() => {
     if (!selectedStockRow) {
@@ -495,7 +693,9 @@ export function TemplateDesignerTab({
     }
 
     return stockRowToPrintData(selectedStockRow, {
-      storeName: currentStore?.name ? `iCase · ${currentStore.name}` : shopSettingsQuery.data?.shopName || 'iCase',
+      storeName: currentStore?.name
+        ? `iCase · ${currentStore.name}`
+        : shopSettingsQuery.data?.shopName || 'iCase',
       storeAddress: currentStore?.address || shopSettingsQuery.data?.address || '',
       storePhone: currentStore?.phone || shopSettingsQuery.data?.phone || '',
     });
@@ -520,7 +720,7 @@ export function TemplateDesignerTab({
     updatedAt: new Date().toISOString(),
   });
 
-  // Живая генерация PDF при переключении в режим «Предпросмотр PDF» или смене реального товара со склада
+  // Живая генерация PDF при переключении в «Предпросмотр PDF», смене товара или нажатии «Обновить превью»
   useEffect(() => {
     if (editorMode !== 'preview' || !isActive) return;
     let cancelled = false;
@@ -564,7 +764,7 @@ export function TemplateDesignerTab({
   }, [
     editorMode,
     isActive,
-    selectedStockRowId,
+    effectiveSelectedStockRowId,
     activePreviewData,
     widthMm,
     heightMm,
@@ -574,6 +774,7 @@ export function TemplateDesignerTab({
     a4Grid.gapMm,
     a4Grid.cutMarks,
     templateRecord.id,
+    previewRefreshNonce,
   ]);
 
   useEffect(() => {
@@ -584,25 +785,37 @@ export function TemplateDesignerTab({
     };
   }, [previewPdfUrl]);
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<PrintTemplateRecord | null> => {
     setBusyAction('save');
     try {
       const saved = await saveMutation.mutateAsync(buildDraftRecord());
+      setIsDirty(false);
       onSaved(saved);
       notifications.show({
         color: 'teal',
         title: 'Шаблон сохранён',
         message: `${saved.name} (${saved.widthMm}×${saved.heightMm} мм)`,
       });
+      return saved;
     } catch (err) {
       notifications.show({
         color: 'red',
         title: 'Ошибка сохранения',
         message: err instanceof Error ? err.message : 'Не удалось сохранить шаблон',
       });
+      return null;
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const requestSwitchTemplate = (nextTpl: PrintTemplateRecord) => {
+    if (nextTpl.id === templateRecord.id) return;
+    if (isDirty) {
+      setPendingSwitchTemplate(nextTpl);
+      return;
+    }
+    onSelectTemplate?.(nextTpl);
   };
 
   const handleOpenExternalPreview = async () => {
@@ -623,12 +836,19 @@ export function TemplateDesignerTab({
     }
   };
 
-  const handleTestPrint = async () => {
+  const handleTestPrint = async (mode: 'single' | 'a4_grid') => {
     setBusyAction('print');
     try {
-      await printDocuments(buildDraftRecord(), [activePreviewData], {
-        forceA4Grid: Boolean(canUseA4Grid && a4Grid.enabled),
-        fillA4Sheet: true,
+      const useGrid = mode === 'a4_grid' && canUseA4Grid;
+      const draft = buildDraftRecord();
+      if (useGrid) {
+        draft.a4Grid = { ...a4Grid, enabled: true };
+      } else if (draft.a4Grid) {
+        draft.a4Grid = { ...draft.a4Grid, enabled: false };
+      }
+      await printDocuments(draft, [activePreviewData], {
+        forceA4Grid: useGrid,
+        fillA4Sheet: useGrid,
       });
     } catch {
       // уведомление показывает printDocuments
@@ -641,6 +861,7 @@ export function TemplateDesignerTab({
     try {
       await saveMutation.mutateAsync(buildDraftRecord());
       const copy = await duplicateMutation.mutateAsync(templateRecord.id);
+      setIsDirty(false);
       onSelectTemplate?.(copy);
       onSaved(copy);
       notifications.show({
@@ -659,9 +880,8 @@ export function TemplateDesignerTab({
 
   const handleExportCurrentOrAllJson = () => {
     const draft = buildDraftRecord();
-    const list = templates.length > 0
-      ? templates.map((t) => (t.id === draft.id ? draft : t))
-      : [draft];
+    const list =
+      templates.length > 0 ? templates.map((t) => (t.id === draft.id ? draft : t)) : [draft];
     const json = exportPrintTemplatesJson(list);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -703,9 +923,13 @@ export function TemplateDesignerTab({
   const handleResetToFactory = async () => {
     try {
       const restored = await resetPresetMutation.mutateAsync(templateRecord.id);
-      latestSchemaRef.current = JSON.parse(JSON.stringify(restored.schema)) as Template;
+      const fresh = cloneTemplate(restored.schema);
+      latestSchemaRef.current = fresh;
+      historyRef.current = { stack: [fresh], index: 0, ignoreNextChange: true };
+      setHistoryMeta({ index: 0, length: 1 });
+      setIsDirty(false);
       if (designerRef.current) {
-        designerRef.current.updateTemplate(latestSchemaRef.current);
+        designerRef.current.updateTemplate(fresh);
       }
       onSaved(restored);
       setResetConfirmOpen(false);
@@ -743,6 +967,7 @@ export function TemplateDesignerTab({
       });
       setCreateModalOpen(false);
       setNewTplName('');
+      setIsDirty(false);
       onSelectTemplate?.(created);
       onSaved(created);
       setEditorMode('designer');
@@ -760,7 +985,28 @@ export function TemplateDesignerTab({
     }
   };
 
-  // Быстрая вставка переменной в 1 клик (текст / жирный / зачёркнутый / штрихкоды / QR / таблица)
+  // Вычисляет свободные координаты со ступенчатым смещением, чтобы элементы не накладывались в (0, 0)
+  const computeNextCascadePosition = (fieldW: number, fieldH: number) => {
+    const minCoord = Math.max(1.5, paddingMm);
+    const step = insertStepRef.current % 8;
+    insertStepRef.current += 1;
+
+    const isLarge = widthMm >= 140;
+    const baseX = isLarge ? minCoord + 4 : minCoord + 1;
+    const baseY = isLarge ? minCoord + 6 : minCoord + 1.5;
+    const dx = step * (isLarge ? 5 : 2.8);
+    const dy = step * (isLarge ? 6 : 3.2);
+
+    const maxX = Math.max(minCoord, widthMm - minCoord - fieldW);
+    const maxY = Math.max(minCoord, heightMm - minCoord - fieldH);
+
+    return {
+      x: Math.round(Math.min(Math.max(minCoord, baseX + dx), maxX) * 100) / 100,
+      y: Math.round(Math.min(Math.max(minCoord, baseY + dy), maxY) * 100) / 100,
+    };
+  };
+
+  // Умная вставка переменной в 1 клик со стилем по умолчанию и авто-выделением на холсте
   const handleInsertVariable = (variable: PrintVariableDef) => {
     const current = getCurrentSchema();
     const pageIdx =
@@ -780,7 +1026,6 @@ export function TemplateDesignerTab({
       fieldName = `${variable.key}_${suffix}`;
     }
 
-    const offset = (targetPage.length % 6) * 2.5;
     const isLarge = widthMm >= 140;
     const minCoord = Math.max(1.5, paddingMm);
     const kind = variable.fieldKind ?? (variable.isBarcode ? 'code128' : 'text');
@@ -788,15 +1033,17 @@ export function TemplateDesignerTab({
     let newField: Schema;
 
     if (kind === 'table') {
-      const tblW = Math.min(variable.defaultWidth ?? (widthMm - minCoord * 2), Math.max(36, widthMm - minCoord * 2));
+      const tblW = Math.min(
+        variable.defaultWidth ?? widthMm - minCoord * 2,
+        Math.max(36, widthMm - minCoord * 2),
+      );
       const tblH = Math.min(variable.defaultHeight ?? 28, Math.max(16, heightMm - minCoord * 2));
-      const posX = minCoord;
-      const posY = Math.min(Math.max(minCoord, (isLarge ? 26 : 8) + offset), Math.max(minCoord, heightMm - minCoord - tblH));
+      const pos = computeNextCascadePosition(tblW, tblH);
 
       newField = {
         name: fieldName,
         type: 'table',
-        position: { x: posX, y: posY },
+        position: { x: minCoord, y: pos.y },
         width: tblW,
         height: tblH,
         content: variable.sample,
@@ -837,13 +1084,15 @@ export function TemplateDesignerTab({
         },
       } as unknown as Schema;
     } else if (kind === 'qrcode') {
-      const qrSize = Math.min(variable.defaultWidth ?? 20, Math.max(10, Math.min(widthMm, heightMm) - minCoord * 2 - 2));
-      const posX = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, widthMm - minCoord - qrSize));
-      const posY = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, heightMm - minCoord - qrSize));
+      const qrSize = Math.min(
+        variable.defaultWidth ?? 20,
+        Math.max(10, Math.min(widthMm, heightMm) - minCoord * 2 - 2),
+      );
+      const pos = computeNextCascadePosition(qrSize, qrSize);
       newField = {
         name: fieldName,
         type: 'qrcode',
-        position: { x: posX, y: posY },
+        position: pos,
         width: qrSize,
         height: qrSize,
         content: variable.sample,
@@ -853,12 +1102,11 @@ export function TemplateDesignerTab({
     } else if (kind === 'ean13') {
       const bw = Math.min(variable.defaultWidth ?? 38, Math.max(18, widthMm - minCoord * 2));
       const bh = Math.min(variable.defaultHeight ?? 12, Math.max(8, heightMm - minCoord * 2));
-      const posX = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, widthMm - minCoord - bw));
-      const posY = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, heightMm - minCoord - bh));
+      const pos = computeNextCascadePosition(bw, bh);
       newField = {
         name: fieldName,
         type: 'ean13',
-        position: { x: posX, y: posY },
+        position: pos,
         width: bw,
         height: bh,
         content: variable.sample,
@@ -870,12 +1118,11 @@ export function TemplateDesignerTab({
     } else if (kind === 'code128') {
       const bw = Math.min(variable.defaultWidth ?? 46, Math.max(18, widthMm - minCoord * 2));
       const bh = Math.min(variable.defaultHeight ?? 10, Math.max(7, heightMm - minCoord * 2));
-      const posX = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, widthMm - minCoord - bw));
-      const posY = Math.min(Math.max(minCoord, minCoord + offset), Math.max(minCoord, heightMm - minCoord - bh));
+      const pos = computeNextCascadePosition(bw, bh);
       newField = {
         name: fieldName,
         type: 'code128',
-        position: { x: posX, y: posY },
+        position: pos,
         width: bw,
         height: bh,
         content: variable.sample,
@@ -885,26 +1132,31 @@ export function TemplateDesignerTab({
         includetext: false,
       } as Schema;
     } else {
-      const tw = Math.min(isLarge ? 72 : 38, Math.max(14, widthMm - minCoord * 2));
-      const th = Math.min(isLarge ? 8 : 5.5, Math.max(4, heightMm - minCoord * 2));
-      const posX = Math.min(Math.max(minCoord, (isLarge ? 16 : 3) + offset), Math.max(minCoord, widthMm - minCoord - tw));
-      const posY = Math.min(Math.max(minCoord, (isLarge ? 18 : 4) + offset), Math.max(minCoord, heightMm - minCoord - th));
+      const fontSize = variable.defaultFontSize ?? (kind === 'bold_text' ? 12 : 8);
+      const estimatedHeight =
+        variable.defaultHeight ?? Math.max(4.5, Math.round(fontSize * 0.52 * 10) / 10);
+      const tw = Math.min(
+        variable.defaultWidth ?? (isLarge ? 76 : 44),
+        Math.max(14, widthMm - minCoord * 2),
+      );
+      const th = Math.min(estimatedHeight, Math.max(4, heightMm - minCoord * 2));
+      const pos = computeNextCascadePosition(tw, th);
       const isBold = kind === 'bold_text';
       const isStrike = kind === 'strike_text';
 
       newField = {
         name: fieldName,
         type: 'text',
-        position: { x: posX, y: posY },
+        position: pos,
         width: tw,
         height: th,
-        fontSize: variable.defaultFontSize ?? (isLarge ? 10 : isBold ? 9.5 : 7.5),
+        fontSize,
         fontName: isBold ? 'Montserrat-Bold' : 'Montserrat',
         strikethrough: isStrike,
         alignment: 'left',
-        verticalAlignment: 'top',
+        verticalAlignment: 'middle',
         fontColor: isStrike ? '#64748B' : '#0F172A',
-        lineHeight: 1.2,
+        lineHeight: 1.15,
         content: variable.sample,
         readOnly: false,
       } as Schema;
@@ -913,22 +1165,87 @@ export function TemplateDesignerTab({
     targetPage.push(newField);
     pages[pageIdx] = targetPage;
 
-    const updated: Template = { ...current, schemas: pages };
-    latestSchemaRef.current = updated;
-    if (designerRef.current) {
-      designerRef.current.updateTemplate(updated);
-    }
     if (editorMode === 'preview') {
       setEditorMode('designer');
     }
     setMobileVarsDrawerOpen(false);
+    commitCanvasTemplateUpdate({ ...current, schemas: pages }, fieldName);
+  };
 
-    notifications.show({
-      color: 'blue',
-      title: `Поле «${variable.label}» добавлено на макет`,
-      message: `Ключ переменной: ${fieldName}`,
-      autoClose: 1800,
-    });
+  // Умная вставка фигур (Рамка, Разделительная линия, Цветная плашка) со смещением и авто-выделением
+  const handleInsertShape = (shapeKind: 'frame' | 'divider' | 'badge_box') => {
+    const current = getCurrentSchema();
+    const pageIdx =
+      designerRef.current && designerRef.current.getPageCursor
+        ? designerRef.current.getPageCursor()
+        : 0;
+    const pages = current.schemas.map((p) => [...p]);
+    const targetPage = pages[pageIdx] ?? [];
+    const existing = new Set(targetPage.map((f) => f.name));
+    const minCoord = Math.max(1.5, paddingMm);
+
+    let baseKey = shapeKind === 'frame' ? 'frame_border' : shapeKind === 'divider' ? 'divider_line' : 'accent_box';
+    let fieldName = baseKey;
+    let n = 2;
+    while (existing.has(fieldName)) {
+      fieldName = `${baseKey}_${n}`;
+      n += 1;
+    }
+
+    let shapeField: Schema;
+    if (shapeKind === 'frame') {
+      const fw = Math.max(12, widthMm - minCoord * 2 - 1);
+      const fh = Math.max(10, heightMm - minCoord * 2 - 1);
+      shapeField = {
+        name: fieldName,
+        type: 'rectangle',
+        position: { x: minCoord + 0.5, y: minCoord + 0.5 },
+        width: Math.round(fw * 100) / 100,
+        height: Math.round(fh * 100) / 100,
+        borderWidth: 0.4,
+        borderColor: '#0F172A',
+        color: '',
+        readOnly: true,
+      } as unknown as Schema;
+    } else if (shapeKind === 'divider') {
+      const lw = Math.max(12, widthMm - minCoord * 2 - 4);
+      const pos = computeNextCascadePosition(lw, 1);
+      shapeField = {
+        name: fieldName,
+        type: 'line',
+        position: pos,
+        width: Math.round(lw * 100) / 100,
+        height: 0.4,
+        color: '#CBD5E1',
+        readOnly: true,
+      } as unknown as Schema;
+    } else {
+      const bw = Math.min(34, Math.max(12, widthMm - minCoord * 2));
+      const bh = Math.min(10, Math.max(5, heightMm - minCoord * 2));
+      const pos = computeNextCascadePosition(bw, bh);
+      shapeField = {
+        name: fieldName,
+        type: 'rectangle',
+        position: pos,
+        width: bw,
+        height: bh,
+        borderWidth: 0,
+        borderColor: '#EFF6FF',
+        color: '#EFF6FF',
+        readOnly: true,
+      } as unknown as Schema;
+    }
+
+    if (shapeKind === 'frame') {
+      targetPage.unshift(shapeField);
+    } else {
+      targetPage.push(shapeField);
+    }
+    pages[pageIdx] = targetPage;
+
+    if (editorMode === 'preview') setEditorMode('designer');
+    setMobileVarsDrawerOpen(false);
+    commitCanvasTemplateUpdate({ ...current, schemas: pages }, fieldName);
   };
 
   // Быстрая вставка логотипа PNG/JPG на холст
@@ -948,6 +1265,7 @@ export function TemplateDesignerTab({
       const minCoord = Math.max(1.5, paddingMm);
       const logoW = Math.min(widthMm >= 140 ? 36 : 18, Math.max(10, widthMm - minCoord * 2));
       const logoH = Math.min(widthMm >= 140 ? 14 : 8, Math.max(6, heightMm - minCoord * 2));
+      const pos = computeNextCascadePosition(logoW, logoH);
 
       let logoName = 'store_logo';
       let n = 2;
@@ -960,7 +1278,7 @@ export function TemplateDesignerTab({
       targetPage.push({
         name: logoName,
         type: 'image',
-        position: { x: minCoord, y: minCoord },
+        position: pos,
         width: logoW,
         height: logoH,
         content: dataUrl,
@@ -968,24 +1286,14 @@ export function TemplateDesignerTab({
       } as Schema);
       pages[pageIdx] = targetPage;
 
-      const updated: Template = { ...current, schemas: pages };
-      latestSchemaRef.current = updated;
-      designerRef.current?.updateTemplate(updated);
-      notifications.show({
-        color: 'teal',
-        title: 'Логотип добавлен на макет',
-        message: 'Переместите картинку в нужный угол ценника или документа',
-      });
+      setMobileVarsDrawerOpen(false);
+      commitCanvasTemplateUpdate({ ...current, schemas: pages }, logoName);
     };
     reader.readAsDataURL(file);
     if (logoFileRef.current) logoFileRef.current.value = '';
   };
 
-  // Быстрые операции над последним добавленным / активным текстовым элементом макета
-  const mutateLastElement = (
-    mutator: (page: Schema[]) => Schema[] | null,
-    toastTitle: string,
-  ) => {
+  const mutateLastElement = (mutator: (page: Schema[]) => Schema[] | null) => {
     const current = getCurrentSchema();
     const pageIdx =
       designerRef.current && designerRef.current.getPageCursor
@@ -999,15 +1307,7 @@ export function TemplateDesignerTab({
     if (!nextPage) return;
 
     pages[pageIdx] = nextPage;
-    const updated: Template = { ...current, schemas: pages };
-    latestSchemaRef.current = updated;
-    designerRef.current?.updateTemplate(updated);
-    notifications.show({
-      color: 'blue',
-      title: toastTitle,
-      message: `Обновлён элемент «${nextPage[nextPage.length - 1]?.name ?? ''}»`,
-      autoClose: 1400,
-    });
+    commitCanvasTemplateUpdate({ ...current, schemas: pages });
   };
 
   const handleToggleLastTextBold = () => {
@@ -1021,7 +1321,7 @@ export function TemplateDesignerTab({
         }
       }
       return null;
-    }, 'Изменено жирное начертание (Montserrat)');
+    });
   };
 
   const handleToggleLastTextStrike = () => {
@@ -1034,7 +1334,7 @@ export function TemplateDesignerTab({
         }
       }
       return null;
-    }, 'Переключено зачёркивание текста');
+    });
   };
 
   const handleMoveLayer = (direction: 'front' | 'back') => {
@@ -1055,60 +1355,116 @@ export function TemplateDesignerTab({
       targetPage.push(first);
     }
     pages[pageIdx] = targetPage;
-    const updated: Template = { ...current, schemas: pages };
-    latestSchemaRef.current = updated;
-    designerRef.current?.updateTemplate(updated);
-    notifications.show({
-      color: 'gray',
-      title: direction === 'front' ? 'Слой перемещён на передний план' : 'Слой перемещён на задний план',
-      message: 'Порядок наложения элементов обновлён',
-      autoClose: 1400,
-    });
+    commitCanvasTemplateUpdate({ ...current, schemas: pages });
   };
+
+  // Группированный список шаблонов: Ценники / Документы А4 / Чеки
+  const groupedTemplateOptions = useMemo(() => {
+    const list = templates.length > 0 ? templates : [templateRecord];
+    const priceTags = list.filter((t) => t.type === 'price_tag' || t.type === 'label');
+    const docs = list.filter((t) => t.type === 'document');
+    const receipts = list.filter((t) => t.type === 'receipt');
+
+    const toItems = (arr: PrintTemplateRecord[]) =>
+      arr.map((t) => ({
+        value: String(t.id),
+        label: `${t.id === templateRecord.id ? name : t.name} (${t.id === templateRecord.id ? `${widthMm}×${heightMm}` : `${t.widthMm}×${t.heightMm}`})`,
+      }));
+
+    const groups: Array<{ group: string; items: Array<{ value: string; label: string }> }> = [];
+    if (priceTags.length > 0) groups.push({ group: 'Ценники', items: toItems(priceTags) });
+    if (docs.length > 0) groups.push({ group: 'Документы А4', items: toItems(docs) });
+    if (receipts.length > 0) groups.push({ group: 'Чеки', items: toItems(receipts) });
+    return groups;
+  }, [templates, templateRecord, name, widthMm, heightMm]);
 
   const filteredVariables = useMemo(() => {
     const q = varSearch.trim().toLowerCase();
     if (!q) return PRINT_VARIABLES;
     return PRINT_VARIABLES.filter(
-      (v) => v.label.toLowerCase().includes(q) || v.key.toLowerCase().includes(q),
+      (v) =>
+        v.label.toLowerCase().includes(q) ||
+        v.key.toLowerCase().includes(q) ||
+        (v.hint ?? '').toLowerCase().includes(q),
     );
   }, [varSearch]);
 
   const productVars = filteredVariables.filter((v) => v.group === 'product');
+  const usedVars = filteredVariables.filter((v) => v.group === 'used');
+  const barcodeVars = filteredVariables.filter((v) => v.group === 'barcode');
   const storeVars = filteredVariables.filter((v) => v.group === 'store');
   const docVars = filteredVariables.filter((v) => v.group === 'document');
+  const showShapesGroup =
+    !varSearch.trim() ||
+    /рамк|лини|плашк|фигур|лого/i.test(varSearch.trim());
 
   const stockSelectOptions = useMemo(() => {
-    const base = [{ value: '__sample__', label: 'Демо-образец (тестовые значения)' }];
     const items = stockRows.slice(0, 200).map((row) => {
       const codePart = row.imei ? ` · IMEI ${row.imei}` : row.sku ? ` · ${row.sku}` : '';
       const batPart = row.batteryHealth != null ? ` · АКБ ${row.batteryHealth}%` : '';
       const pricePart = row.price > 0 ? ` · ${formatMoney(row.price)}` : '';
       return {
-        value: row.rowId,
+        value: String(row.rowId),
         label: `${row.model} (${row.conditionLabel}${batPart})${codePart}${pricePart}`,
       };
     });
-    return [...base, ...items];
+    return [
+      ...items,
+      { value: '__sample__', label: 'Демо-образец (тестовые значения без склада)' },
+    ];
   }, [stockRows]);
 
   const isBuiltinPreset = isBuiltinPresetTemplateId(templateRecord.id);
 
   const renderVariableIcon = (v: PrintVariableDef) => {
     const kind = v.fieldKind ?? (v.isBarcode ? 'code128' : 'text');
-    if (kind === 'table') return <Table2 size={13} />;
-    if (kind === 'qrcode') return <QrCode size={13} />;
-    if (kind === 'code128' || kind === 'ean13') return <Barcode size={13} />;
-    if (kind === 'strike_text') return <Strikethrough size={13} />;
-    if (kind === 'bold_text') return <Bold size={13} />;
-    return <Type size={13} />;
+    if (kind === 'table') return <Table2 size={14} />;
+    if (kind === 'qrcode') return <QrCode size={14} />;
+    if (kind === 'code128' || kind === 'ean13') return <Barcode size={14} />;
+    if (kind === 'strike_text') return <Strikethrough size={14} />;
+    if (kind === 'bold_text') return <Bold size={14} />;
+    return <Type size={14} />;
   };
 
+  const renderVariableItemButton = (v: PrintVariableDef) => (
+    <Paper
+      key={v.key}
+      p={6}
+      radius="sm"
+      withBorder
+      onClick={() => handleInsertVariable(v)}
+      style={{
+        cursor: 'pointer',
+        borderColor: '#E2E8F0',
+        backgroundColor: '#FFFFFF',
+      }}
+    >
+      <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+        <Group gap={6} align="flex-start" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+          <Box mt={2} c="blue.6" style={{ flexShrink: 0 }}>
+            {renderVariableIcon(v)}
+          </Box>
+          <Box style={{ minWidth: 0, flex: 1 }}>
+            <Text size="xs" fw={600} lh={1.25}>
+              {v.label}
+            </Text>
+            {v.hint && (
+              <Text size="10px" c="dimmed" lh={1.25} mt={2}>
+                {v.hint}
+              </Text>
+            )}
+          </Box>
+        </Group>
+        <Plus size={13} color="#2563EB" style={{ flexShrink: 0, marginTop: 2 }} />
+      </Group>
+    </Paper>
+  );
+
   const renderVariablesCatalogContent = (maxScrollHeight: string | number) => (
-    <Stack gap={6}>
+    <Stack gap={6} style={{ flex: 1, minHeight: 0 }}>
       <TextInput
         size="xs"
-        placeholder="Поиск поля (цена, IMEI, магазин)…"
+        placeholder="Поиск поля (цена, АКБ, QR, магазин)…"
         leftSection={<Search size={13} />}
         rightSection={
           varSearch ? (
@@ -1122,105 +1478,150 @@ export function TemplateDesignerTab({
       />
 
       <ScrollArea h={maxScrollHeight} offsetScrollbars>
-        <Stack gap={4} pr={4}>
+        <Stack gap={6} pr={4}>
           {productVars.length > 0 && (
-            <>
-              <Badge size="xs" variant="light" color="blue" mt={2}>
-                Товар и ценник
+            <Stack gap={4}>
+              <Badge size="xs" variant="light" color="blue">
+                Товар и цена
               </Badge>
-              {productVars.map((v) => (
-                <Tooltip
-                  key={v.key}
-                  label={`Нажмите для вставки · Пример: ${v.sample.slice(0, 60)}`}
-                  position="right"
-                  withArrow
-                >
-                  <Button
-                    variant="subtle"
-                    color="dark"
-                    size="xs"
-                    justify="space-between"
-                    fullWidth
-                    px={8}
-                    leftSection={renderVariableIcon(v)}
-                    rightSection={<Plus size={12} />}
-                    onClick={() => handleInsertVariable(v)}
-                  >
-                    <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                      <Text size="xs" fw={600} truncate>
-                        {v.label}
-                      </Text>
-                    </Group>
-                  </Button>
-                </Tooltip>
-              ))}
-            </>
+              {productVars.map(renderVariableItemButton)}
+            </Stack>
+          )}
+
+          {usedVars.length > 0 && (
+            <Stack gap={4} mt={2}>
+              <Badge size="xs" variant="light" color="orange">
+                Б/У и АКБ
+              </Badge>
+              {usedVars.map(renderVariableItemButton)}
+            </Stack>
+          )}
+
+          {barcodeVars.length > 0 && (
+            <Stack gap={4} mt={2}>
+              <Badge size="xs" variant="light" color="dark">
+                Штрихкод и QR
+              </Badge>
+              {barcodeVars.map(renderVariableItemButton)}
+            </Stack>
           )}
 
           {storeVars.length > 0 && (
-            <>
-              <Divider my={4} color="#E2E8F0" />
+            <Stack gap={4} mt={2}>
               <Badge size="xs" variant="light" color="teal">
                 Магазин
               </Badge>
-              {storeVars.map((v) => (
-                <Tooltip
-                  key={v.key}
-                  label={`Нажмите для вставки · Пример: ${v.sample}`}
-                  position="right"
-                  withArrow
-                >
-                  <Button
-                    variant="subtle"
-                    color="dark"
-                    size="xs"
-                    justify="space-between"
-                    fullWidth
-                    px={8}
-                    leftSection={renderVariableIcon(v)}
-                    rightSection={<Plus size={12} />}
-                    onClick={() => handleInsertVariable(v)}
-                  >
-                    <Text size="xs" fw={600} truncate>
-                      {v.label}
-                    </Text>
-                  </Button>
-                </Tooltip>
-              ))}
-            </>
+              {storeVars.map(renderVariableItemButton)}
+            </Stack>
           )}
 
           {docVars.length > 0 && (
-            <>
-              <Divider my={4} color="#E2E8F0" />
+            <Stack gap={4} mt={2}>
               <Badge size="xs" variant="light" color="indigo">
                 Клиент и документ
               </Badge>
-              {docVars.map((v) => (
-                <Tooltip
-                  key={v.key}
-                  label={`Нажмите для вставки · Ключ: ${v.key}`}
-                  position="right"
-                  withArrow
-                >
-                  <Button
-                    variant="subtle"
-                    color="dark"
-                    size="xs"
-                    justify="space-between"
-                    fullWidth
-                    px={8}
-                    leftSection={renderVariableIcon(v)}
-                    rightSection={<Plus size={12} />}
-                    onClick={() => handleInsertVariable(v)}
-                  >
-                    <Text size="xs" fw={600} truncate>
-                      {v.label}
-                    </Text>
-                  </Button>
-                </Tooltip>
-              ))}
-            </>
+              {docVars.map(renderVariableItemButton)}
+            </Stack>
+          )}
+
+          {showShapesGroup && (
+            <Stack gap={4} mt={2}>
+              <Badge size="xs" variant="light" color="grape">
+                Фигуры и логотип
+              </Badge>
+
+              <Paper
+                p={6}
+                radius="sm"
+                withBorder
+                onClick={() => logoFileRef.current?.click()}
+                style={{ cursor: 'pointer', borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+              >
+                <Group justify="space-between" wrap="nowrap" gap={6}>
+                  <Group gap={6} wrap="nowrap">
+                    <ImagePlus size={14} color="#7C3AED" />
+                    <Box>
+                      <Text size="xs" fw={600} lh={1.2}>
+                        Логотип магазина
+                      </Text>
+                      <Text size="10px" c="dimmed">
+                        Загрузить PNG или JPG на макет
+                      </Text>
+                    </Box>
+                  </Group>
+                  <Plus size={13} color="#7C3AED" />
+                </Group>
+              </Paper>
+
+              <Paper
+                p={6}
+                radius="sm"
+                withBorder
+                onClick={() => handleInsertShape('frame')}
+                style={{ cursor: 'pointer', borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+              >
+                <Group justify="space-between" wrap="nowrap" gap={6}>
+                  <Group gap={6} wrap="nowrap">
+                    <Square size={14} color="#7C3AED" />
+                    <Box>
+                      <Text size="xs" fw={600} lh={1.2}>
+                        Рамка вокруг ценника
+                      </Text>
+                      <Text size="10px" c="dimmed">
+                        Тонкая контурная рамка по размеру листа
+                      </Text>
+                    </Box>
+                  </Group>
+                  <Plus size={13} color="#7C3AED" />
+                </Group>
+              </Paper>
+
+              <Paper
+                p={6}
+                radius="sm"
+                withBorder
+                onClick={() => handleInsertShape('divider')}
+                style={{ cursor: 'pointer', borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+              >
+                <Group justify="space-between" wrap="nowrap" gap={6}>
+                  <Group gap={6} wrap="nowrap">
+                    <MinusLineIcon size={14} color="#7C3AED" />
+                    <Box>
+                      <Text size="xs" fw={600} lh={1.2}>
+                        Разделительная линия
+                      </Text>
+                      <Text size="10px" c="dimmed">
+                        Горизонтальная черта между блоками
+                      </Text>
+                    </Box>
+                  </Group>
+                  <Plus size={13} color="#7C3AED" />
+                </Group>
+              </Paper>
+
+              <Paper
+                p={6}
+                radius="sm"
+                withBorder
+                onClick={() => handleInsertShape('badge_box')}
+                style={{ cursor: 'pointer', borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+              >
+                <Group justify="space-between" wrap="nowrap" gap={6}>
+                  <Group gap={6} wrap="nowrap">
+                    <Square size={14} color="#2563EB" />
+                    <Box>
+                      <Text size="xs" fw={600} lh={1.2}>
+                        Цветная плашка под цену
+                      </Text>
+                      <Text size="10px" c="dimmed">
+                        Светлая подложка для выделения цены или АКБ
+                      </Text>
+                    </Box>
+                  </Group>
+                  <Plus size={13} color="#2563EB" />
+                </Group>
+              </Paper>
+            </Stack>
           )}
         </Stack>
       </ScrollArea>
@@ -1228,7 +1629,7 @@ export function TemplateDesignerTab({
   );
 
   return (
-    <Stack gap="sm" style={{ minWidth: 0, maxWidth: '100%' }}>
+    <Stack gap="xs" style={{ minWidth: 0, maxWidth: '100%' }}>
       <input
         ref={importFileRef}
         type="file"
@@ -1244,10 +1645,183 @@ export function TemplateDesignerTab({
         onChange={(e) => handleUploadLogoFile(e.currentTarget.files?.[0])}
       />
 
-      {/* ПАНЕЛЬ 1: Переключатель режима, шаблон, название, назначение и управление шаблонами */}
-      <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-        <Stack gap="xs">
-          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+      {/* КОМПАКТНАЯ ВЕРХНЯЯ ПАНЕЛЬ (1 строка на десктопе, без нагромождения над холстом) */}
+      <Paper px="sm" py={8} style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+        <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+          {/* Левая часть: Выбор шаблона с группировкой + индикатор правок + Размер листа Popover */}
+          <Group gap="xs" wrap="wrap" align="center" style={{ flex: '1 1 360px', minWidth: 0 }}>
+            <Select
+              size="xs"
+              aria-label="Активный шаблон"
+              w={{ base: '100%', sm: 270 }}
+              value={String(templateRecord.id)}
+              allowDeselect={false}
+              searchable
+              data={groupedTemplateOptions}
+              onChange={(id) => {
+                const found = templates.find((t) => String(t.id) === String(id));
+                if (found) requestSwitchTemplate(found);
+              }}
+            />
+
+            {isDirty && (
+              <Badge
+                size="sm"
+                color="orange"
+                variant="light"
+                style={{ flexShrink: 0 }}
+              >
+                ● Есть изменения
+              </Badge>
+            )}
+
+            {/* Компактный Popover «Размер листа» */}
+            <Popover
+              opened={sizePopoverOpen}
+              onChange={setSizePopoverOpen}
+              position="bottom-start"
+              width={340}
+              withArrow
+              shadow="md"
+            >
+              <Popover.Target>
+                <Button
+                  size="xs"
+                  variant="default"
+                  leftSection={<Ruler size={13} />}
+                  rightSection={<ChevronDown size={12} />}
+                  onClick={() => setSizePopoverOpen((o) => !o)}
+                  className="tabular-nums"
+                >
+                  Размер листа: {widthMm}×{heightMm} мм
+                </Button>
+              </Popover.Target>
+
+              <Popover.Dropdown>
+                <Stack gap="xs">
+                  <Text size="xs" fw={700}>
+                    Параметры листа и раскладки А4
+                  </Text>
+
+                  <Select
+                    size="xs"
+                    label="Готовый пресет формата"
+                    allowDeselect={false}
+                    value={sizePresetKey}
+                    data={SIZE_PRESET_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
+                    onChange={handleSizePresetChange}
+                    comboboxProps={{ withinPortal: false }}
+                  />
+
+                  <SimpleGrid cols={3} spacing="xs">
+                    <NumberInput
+                      size="xs"
+                      label="Ширина (мм)"
+                      min={20}
+                      max={400}
+                      className="tabular-nums"
+                      value={widthMm}
+                      onChange={(v) => applyCanvasGeometry(Number(v) || 58, heightMm, paddingMm)}
+                    />
+                    <NumberInput
+                      size="xs"
+                      label="Высота (мм)"
+                      min={20}
+                      max={400}
+                      className="tabular-nums"
+                      value={heightMm}
+                      onChange={(v) => applyCanvasGeometry(widthMm, Number(v) || 40, paddingMm)}
+                    />
+                    <NumberInput
+                      size="xs"
+                      label="Поля (мм)"
+                      min={0}
+                      max={30}
+                      step={0.5}
+                      decimalScale={1}
+                      className="tabular-nums"
+                      value={paddingMm}
+                      onChange={(v) => applyCanvasGeometry(widthMm, heightMm, Number(v) || 0)}
+                    />
+                  </SimpleGrid>
+
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="blue"
+                    fullWidth
+                    leftSection={<RotateCw size={13} />}
+                    onClick={handleRotateOrientation}
+                  >
+                    Повернуть ({widthMm >= heightMm ? 'Альбомная → Книжная' : 'Книжная → Альбомная'})
+                  </Button>
+
+                  {canUseA4Grid && (
+                    <>
+                      <Divider color="#E2E8F0" />
+                      <Switch
+                        size="xs"
+                        color="indigo"
+                        checked={a4Grid.enabled}
+                        onChange={(e) => {
+                          setA4Grid((prev) => ({ ...prev, enabled: e.currentTarget.checked }));
+                          setIsDirty(true);
+                        }}
+                        label={
+                          <Text size="xs" fw={600}>
+                            Печать сеткой на А4 ({a4GridMetrics.cols}×{a4GridMetrics.rows} ={' '}
+                            {a4GridMetrics.perPage} шт.)
+                          </Text>
+                        }
+                      />
+
+                      {a4Grid.enabled && (
+                        <SimpleGrid cols={2} spacing="xs">
+                          <NumberInput
+                            size="xs"
+                            label="Поля края А4 (мм)"
+                            min={0}
+                            max={25}
+                            value={a4Grid.marginMm}
+                            onChange={(v) => {
+                              setA4Grid((prev) => ({ ...prev, marginMm: Number(v) ?? 6 }));
+                              setIsDirty(true);
+                            }}
+                          />
+                          <NumberInput
+                            size="xs"
+                            label="Зазор (мм)"
+                            min={0}
+                            max={20}
+                            value={a4Grid.gapMm}
+                            onChange={(v) => {
+                              setA4Grid((prev) => ({ ...prev, gapMm: Number(v) ?? 2 }));
+                              setIsDirty(true);
+                            }}
+                          />
+                        </SimpleGrid>
+                      )}
+
+                      {a4Grid.enabled && (
+                        <Checkbox
+                          size="xs"
+                          label="Печатать тонкие линии отреза"
+                          checked={a4Grid.cutMarks}
+                          onChange={(e) => {
+                            setA4Grid((prev) => ({ ...prev, cutMarks: e.currentTarget.checked }));
+                            setIsDirty(true);
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                </Stack>
+              </Popover.Dropdown>
+            </Popover>
+          </Group>
+
+          {/* Правая часть: Переключатель Конструктор | Предпросмотр PDF + Сохранить + Новый + Ещё */}
+          <Group gap={6} wrap="wrap" align="center">
             <SegmentedControl
               size="xs"
               radius="md"
@@ -1276,376 +1850,75 @@ export function TemplateDesignerTab({
               ]}
             />
 
-            <Group gap={6} wrap="wrap">
-              <Button
-                size="xs"
-                variant="light"
-                color="blue"
-                leftSection={<Plus size={14} />}
-                onClick={() => setCreateModalOpen(true)}
-              >
-                + Новый шаблон
-              </Button>
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<Copy size={13} />}
-                loading={duplicateMutation.isPending}
-                onClick={() => void handleDuplicateCurrent()}
-              >
-                Дублировать
-              </Button>
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<Download size={13} />}
-                onClick={handleExportCurrentOrAllJson}
-              >
-                Экспорт JSON
-              </Button>
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<Upload size={13} />}
-                loading={importMutation.isPending}
-                onClick={() => importFileRef.current?.click()}
-              >
-                Импорт JSON
-              </Button>
-              {isBuiltinPreset && (
+            <Button
+              size="xs"
+              color="blue"
+              leftSection={<Save size={14} />}
+              loading={busyAction === 'save'}
+              onClick={() => void handleSave()}
+            >
+              Сохранить
+            </Button>
+
+            <Button
+              size="xs"
+              variant="light"
+              color="blue"
+              leftSection={<Plus size={14} />}
+              onClick={() => setCreateModalOpen(true)}
+            >
+              + Новый
+            </Button>
+
+            <Menu position="bottom-end" withArrow shadow="md">
+              <Menu.Target>
                 <Button
                   size="xs"
-                  variant="subtle"
-                  color="orange"
-                  leftSection={<RotateCcw size={13} />}
-                  onClick={() => setResetConfirmOpen(true)}
+                  variant="default"
+                  leftSection={<MoreHorizontal size={14} />}
                 >
-                  Сбросить к стандарту
+                  Ещё
                 </Button>
-              )}
-              <Button
-                size="xs"
-                color="teal"
-                leftSection={<Save size={14} />}
-                loading={busyAction === 'save'}
-                onClick={() => void handleSave()}
-              >
-                Сохранить
-              </Button>
-            </Group>
-          </Group>
-
-          <SimpleGrid cols={{ base: 1, sm: templates.length > 1 ? 4 : 3 }} spacing="xs">
-            {templates.length > 1 && (
-              <Select
-                size="xs"
-                label="Активный шаблон"
-                value={templateRecord.id}
-                allowDeselect={false}
-                data={templates.map((t) => ({
-                  value: String(t.id),
-                  label: `${t.name} (${t.widthMm}×${t.heightMm})`,
-                }))}
-                onChange={(id) => {
-                  const found = templates.find((t) => String(t.id) === String(id));
-                  if (found) onSelectTemplate?.(found);
-                }}
-              />
-            )}
-
-            <TextInput
-              size="xs"
-              label="Название шаблона"
-              value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
-            />
-
-            <Select
-              size="xs"
-              label="Назначение шаблона"
-              value={purpose}
-              allowDeselect={false}
-              data={PURPOSE_OPTIONS}
-              onChange={(v) => setPurpose((v as PrintTemplatePurpose) || 'custom')}
-            />
-
-            <Select
-              size="xs"
-              label="Категория принтера"
-              value={type}
-              allowDeselect={false}
-              data={[
-                { value: 'price_tag', label: 'Ценник на витрину' },
-                { value: 'label', label: 'Термоэтикетка IMEI' },
-                { value: 'receipt', label: 'Товарный чек / лента' },
-                { value: 'document', label: 'Документ А4 / А5' },
-              ]}
-              onChange={(v) => setType((v as PrintTemplateType) || 'label')}
-            />
-          </SimpleGrid>
-        </Stack>
-      </Paper>
-
-      {/* ПАНЕЛЬ 2: Формат листа, ширина/высота мм, Повернуть, отступы, печать сеткой на А4 и подстановка товара со склада */}
-      <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-        <Stack gap="xs">
-          <Group align="flex-end" wrap="wrap" gap="xs">
-            <Select
-              size="xs"
-              label="Пресет размера листа / этикетки"
-              w={{ base: '100%', sm: 245 }}
-              allowDeselect={false}
-              value={sizePresetKey}
-              data={SIZE_PRESET_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
-              onChange={handleSizePresetChange}
-            />
-
-            <NumberInput
-              size="xs"
-              label="Ширина (мм)"
-              w={96}
-              min={20}
-              max={400}
-              className="tabular-nums"
-              value={widthMm}
-              onChange={(v) => applyCanvasGeometry(Number(v) || 58, heightMm, paddingMm)}
-            />
-
-            <NumberInput
-              size="xs"
-              label="Высота (мм)"
-              w={96}
-              min={20}
-              max={400}
-              className="tabular-nums"
-              value={heightMm}
-              onChange={(v) => applyCanvasGeometry(widthMm, Number(v) || 40, paddingMm)}
-            />
-
-            <Tooltip
-              label={`Повернуть лист (${widthMm >= heightMm ? 'сейчас Альбомная → сделать Книжной' : 'сейчас Книжная → сделать Альбомной'})`}
-            >
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                leftSection={<RotateCw size={14} />}
-                onClick={handleRotateOrientation}
-              >
-                Повернуть ({widthMm >= heightMm ? 'Альбомная' : 'Книжная'})
-              </Button>
-            </Tooltip>
-
-            <NumberInput
-              size="xs"
-              label="Отступы (мм)"
-              w={98}
-              min={0}
-              max={30}
-              step={0.5}
-              decimalScale={1}
-              className="tabular-nums"
-              value={paddingMm}
-              onChange={(v) => applyCanvasGeometry(widthMm, heightMm, Number(v) || 0)}
-            />
-
-            {canUseA4Grid && (
-              <Paper
-                px="xs"
-                py={5}
-                style={{
-                  backgroundColor: a4Grid.enabled ? '#EEF2FF' : '#F8FAFC',
-                  border: a4Grid.enabled ? '1px solid #A5B4FC' : '1px solid #E2E8F0',
-                }}
-              >
-                <Group gap="xs" wrap="wrap" align="center">
-                  <Switch
-                    size="xs"
-                    color="indigo"
-                    checked={a4Grid.enabled}
-                    onChange={(e) =>
-                      setA4Grid((prev) => ({ ...prev, enabled: e.currentTarget.checked }))
-                    }
-                    label={
-                      <Text size="xs" fw={600}>
-                        Сеткой на листе А4
-                      </Text>
-                    }
-                  />
-                  <Badge
-                    size="xs"
-                    color={a4Grid.enabled ? 'indigo' : 'gray'}
-                    variant="light"
-                    leftSection={<Grid size={10} />}
-                    className="tabular-nums"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setA4SettingsOpen((v) => !v)}
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  leftSection={<Pencil size={14} />}
+                  onClick={() => setRenameModalOpen(true)}
+                >
+                  Название и назначение…
+                </Menu.Item>
+                <Menu.Item
+                  leftSection={<Copy size={14} />}
+                  onClick={() => void handleDuplicateCurrent()}
+                >
+                  Дублировать шаблон
+                </Menu.Item>
+                {isBuiltinPreset && (
+                  <Menu.Item
+                    color="orange"
+                    leftSection={<RotateCcw size={14} />}
+                    onClick={() => setResetConfirmOpen(true)}
                   >
-                    {a4GridMetrics.cols}×{a4GridMetrics.rows} ({a4GridMetrics.perPage} шт.)
-                  </Badge>
-                </Group>
-              </Paper>
-            )}
+                    Сбросить к стандарту
+                  </Menu.Item>
+                )}
+                <Menu.Divider />
+                <Menu.Item
+                  leftSection={<Download size={14} />}
+                  onClick={handleExportCurrentOrAllJson}
+                >
+                  Экспорт JSON
+                </Menu.Item>
+                <Menu.Item
+                  leftSection={<Upload size={14} />}
+                  onClick={() => importFileRef.current?.click()}
+                >
+                  Импорт JSON
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
           </Group>
-
-          {canUseA4Grid && (
-            <Collapse in={a4SettingsOpen || a4Grid.enabled}>
-              <Paper p="xs" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
-                <Group gap="sm" wrap="wrap" align="flex-end">
-                  <Text size="xs" fw={600} c="indigo.8">
-                    Авто-раскладка ценников на офисном принтере А4 ({a4GridMetrics.cols} по
-                    горизонтали × {a4GridMetrics.rows} по вертикали = {a4GridMetrics.perPage} шт. на
-                    листе):
-                  </Text>
-                  <NumberInput
-                    size="xs"
-                    label="Поля края А4 (мм)"
-                    w={125}
-                    min={0}
-                    max={25}
-                    value={a4Grid.marginMm}
-                    onChange={(v) =>
-                      setA4Grid((prev) => ({ ...prev, marginMm: Number(v) ?? 6 }))
-                    }
-                  />
-                  <NumberInput
-                    size="xs"
-                    label="Зазор между ценниками (мм)"
-                    w={165}
-                    min={0}
-                    max={20}
-                    value={a4Grid.gapMm}
-                    onChange={(v) => setA4Grid((prev) => ({ ...prev, gapMm: Number(v) ?? 2 }))}
-                  />
-                  <Checkbox
-                    size="xs"
-                    pb={6}
-                    label="Тонкие линии отреза"
-                    checked={a4Grid.cutMarks}
-                    onChange={(e) =>
-                      setA4Grid((prev) => ({ ...prev, cutMarks: e.currentTarget.checked }))
-                    }
-                  />
-                </Group>
-              </Paper>
-            </Collapse>
-          )}
-
-          <Divider color="#E2E8F0" />
-
-          {/* Строка подстановки реального товара со склада + быстрые инструменты + Тестовая печать */}
-          <Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
-            <Select
-              size="xs"
-              searchable
-              label="Подставить реальный товар со склада (для проверки и печати)"
-              placeholder="Выберите позицию со склада…"
-              style={{ flex: '1 1 280px', minWidth: 0 }}
-              value={selectedStockRowId}
-              allowDeselect={false}
-              data={stockSelectOptions}
-              onChange={(val) => setSelectedStockRowId(val || '__sample__')}
-            />
-
-            <Group gap={6} wrap="wrap">
-              {editorMode === 'designer' && (
-                <>
-                  {isTablet || isMobile ? (
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="blue"
-                      leftSection={<Plus size={13} />}
-                      onClick={() => setMobileVarsDrawerOpen(true)}
-                    >
-                      Переменные
-                    </Button>
-                  ) : (
-                    <Button
-                      size="xs"
-                      variant="default"
-                      leftSection={
-                        varsPanelOpen ? <PanelLeftClose size={13} /> : <PanelLeftOpen size={13} />
-                      }
-                      onClick={() => setVarsPanelOpen((v) => !v)}
-                    >
-                      {varsPanelOpen ? 'Скрыть поля' : 'Поля и переменные'}
-                    </Button>
-                  )}
-
-                  <Tooltip label="Переключить жирный шрифт (Montserrat-Bold)">
-                    <Button
-                      size="xs"
-                      variant="default"
-                      px={8}
-                      leftSection={<Bold size={13} />}
-                      onClick={handleToggleLastTextBold}
-                    >
-                      Жирный
-                    </Button>
-                  </Tooltip>
-
-                  <Tooltip label="Переключить зачёркивание (для старой цены)">
-                    <Button
-                      size="xs"
-                      variant="default"
-                      px={8}
-                      leftSection={<Strikethrough size={13} />}
-                      onClick={handleToggleLastTextStrike}
-                    >
-                      Зачёркнутый
-                    </Button>
-                  </Tooltip>
-
-                  <Tooltip label="Загрузить логотип магазина (PNG / JPG)">
-                    <Button
-                      size="xs"
-                      variant="default"
-                      px={8}
-                      leftSection={<ImagePlus size={13} />}
-                      onClick={() => logoFileRef.current?.click()}
-                    >
-                      Логотип
-                    </Button>
-                  </Tooltip>
-
-                  <Tooltip label="Переместить слой на передний план">
-                    <ActionIcon
-                      size={30}
-                      variant="default"
-                      aria-label="На передний план"
-                      onClick={() => handleMoveLayer('front')}
-                    >
-                      <ArrowUpToLine size={14} />
-                    </ActionIcon>
-                  </Tooltip>
-
-                  <Tooltip label="Переместить слой на задний план">
-                    <ActionIcon
-                      size={30}
-                      variant="default"
-                      aria-label="На задний план"
-                      onClick={() => handleMoveLayer('back')}
-                    >
-                      <ArrowDownToLine size={14} />
-                    </ActionIcon>
-                  </Tooltip>
-                </>
-              )}
-
-              <Button
-                size="xs"
-                color="blue"
-                variant="filled"
-                leftSection={<Printer size={14} />}
-                loading={busyAction === 'print'}
-                onClick={() => void handleTestPrint()}
-              >
-                Тестовая печать
-              </Button>
-            </Group>
-          </Group>
-        </Stack>
+        </Group>
       </Paper>
 
       {initError && (
@@ -1654,33 +1927,45 @@ export function TemplateDesignerTab({
         </Alert>
       )}
 
-      {/* РЕЖИМ 1: ПРЕДПРОСМОТР PDF НА РЕАЛЬНЫХ ДАННЫХ */}
+      {/* ===================================================================== */}
+      {/* РЕЖИМ 1: МГНОВЕННЫЙ ПРЕДПРОСМОТР PDF НА РЕАЛЬНОМ ТОВАРЕ СО СКЛАДА     */}
+      {/* ===================================================================== */}
       {editorMode === 'preview' ? (
         <Paper
           p="sm"
           style={{
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
-            minHeight: 620,
+            minHeight: 'calc(100dvh - 180px)',
+            display: 'flex',
+            flexDirection: 'column',
           }}
         >
-          <Stack gap="sm">
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Group gap="xs" wrap="wrap">
-                <Badge color="teal" variant="light">
-                  {selectedStockRow
-                    ? `Товар со склада: ${selectedStockRow.model}`
-                    : 'Демо-образец данных'}
-                </Badge>
-                {canUseA4Grid && a4Grid.enabled && (
-                  <Badge color="indigo" variant="filled" className="tabular-nums">
-                    Лист А4 · сетка {a4GridMetrics.cols}×{a4GridMetrics.rows} (
-                    {a4GridMetrics.perPage} шт.)
-                  </Badge>
-                )}
-              </Group>
+          <Stack gap="xs" style={{ flex: 1, minHeight: 0 }}>
+            <Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
+              <Select
+                size="xs"
+                searchable
+                label="Пример товара со склада"
+                placeholder="Выберите товар со склада…"
+                style={{ flex: '1 1 300px', minWidth: 0 }}
+                value={effectiveSelectedStockRowId}
+                allowDeselect={false}
+                data={stockSelectOptions}
+                onChange={(val) => setSelectedStockRowId(val || '__sample__')}
+              />
 
-              <Group gap="xs" wrap="wrap">
+              <Group gap={6} wrap="wrap">
+                <Button
+                  size="xs"
+                  variant="default"
+                  leftSection={<RefreshCw size={13} />}
+                  loading={previewGenerating}
+                  onClick={() => setPreviewRefreshNonce((n) => n + 1)}
+                >
+                  Обновить превью
+                </Button>
+
                 <Button
                   size="xs"
                   variant="default"
@@ -1688,24 +1973,56 @@ export function TemplateDesignerTab({
                   loading={busyAction === 'preview'}
                   onClick={() => void handleOpenExternalPreview()}
                 >
-                  Открыть в новой вкладке
+                  В новой вкладке
                 </Button>
-                <Button
-                  size="xs"
-                  color="teal"
-                  leftSection={<Printer size={13} />}
-                  loading={busyAction === 'print'}
-                  onClick={() => void handleTestPrint()}
-                >
-                  Распечатать этот PDF
-                </Button>
+
+                {canUseA4Grid ? (
+                  <Menu position="bottom-end" withArrow shadow="md">
+                    <Menu.Target>
+                      <Button
+                        size="xs"
+                        color="teal"
+                        leftSection={<Printer size={13} />}
+                        rightSection={<ChevronDown size={12} />}
+                        loading={busyAction === 'print'}
+                      >
+                        Тестовая печать
+                      </Button>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item
+                        leftSection={<Printer size={14} />}
+                        onClick={() => void handleTestPrint('single')}
+                      >
+                        1 шт. (одиночный макет {widthMm}×{heightMm} мм)
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={<Grid size={14} />}
+                        onClick={() => void handleTestPrint('a4_grid')}
+                      >
+                        Сетка на А4 ({a4GridMetrics.perPage} шт. на листе)
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+                ) : (
+                  <Button
+                    size="xs"
+                    color="teal"
+                    leftSection={<Printer size={13} />}
+                    loading={busyAction === 'print'}
+                    onClick={() => void handleTestPrint('single')}
+                  >
+                    Тестовая печать
+                  </Button>
+                )}
               </Group>
             </Group>
 
             {previewGenerating ? (
               <Box
                 style={{
-                  minHeight: 540,
+                  flex: 1,
+                  minHeight: 460,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1716,16 +2033,17 @@ export function TemplateDesignerTab({
                 <Stack align="center" gap="xs">
                   <Loader size="sm" color="blue" />
                   <Text size="xs" c="dimmed">
-                    Формируем PDF-макет со шрифтом Montserrat и штрихкодами…
+                    Формируем PDF-предпросмотр на реальном товаре…
                   </Text>
                 </Stack>
               </Box>
             ) : previewPdfUrl ? (
               <Box
                 style={{
+                  flex: 1,
                   width: '100%',
-                  height: isMobile ? 480 : 'calc(100vh - 300px)',
-                  minHeight: 520,
+                  height: isMobile ? 460 : 'calc(100dvh - 255px)',
+                  minHeight: 440,
                   border: '1px solid #CBD5E1',
                   borderRadius: 8,
                   overflow: 'hidden',
@@ -1750,13 +2068,12 @@ export function TemplateDesignerTab({
           color="blue"
           variant="light"
           icon={<Monitor size={18} />}
-          title="Холст конструктора оптимизирован для компьютера и планшета"
+          title="Визуальный холст оптимизирован для компьютера и планшета"
         >
           <Stack gap="sm" mt={4}>
             <Text size="xs" c="dark.6">
-              Шаблон <b>«{name}»</b> ({widthMm}×{heightMm} мм). Вы можете открыть каталог
-              переменных, посмотреть готовый PDF на реальном товаре со склада или развернуть холст
-              редактора на экране смартфона.
+              Шаблон <b>«{name}»</b> ({widthMm}×{heightMm} мм). Вы можете посмотреть готовый PDF на
+              реальном товаре со склада или открыть холст конструктора на экране смартфона.
             </Text>
             <Group gap="xs" wrap="wrap">
               <Button
@@ -1780,7 +2097,7 @@ export function TemplateDesignerTab({
                 variant="light"
                 color="teal"
                 leftSection={<Printer size={14} />}
-                onClick={() => void handleTestPrint()}
+                onClick={() => void handleTestPrint('single')}
               >
                 Тестовая печать
               </Button>
@@ -1788,98 +2105,247 @@ export function TemplateDesignerTab({
           </Stack>
         </Alert>
       ) : (
-        /* РЕЖИМ 2: ВИЗУАЛЬНЫЙ КОНСТРУКТОР + КАТАЛОГ ПЕРЕМЕННЫХ */
+        /* =================================================================== */
+        /* РЕЖИМ 2: 2-ПАНЕЛЬНЫЙ КОНСТРУКТОР («ДОБАВИТЬ ПОЛЕ» + ХОЛСТ PDFME)    */
+        /* =================================================================== */
         <Box
           style={{
             display: 'flex',
             flexDirection: 'row',
             alignItems: 'stretch',
-            gap: 12,
-            minHeight: 'calc(100vh - 280px)',
+            gap: 10,
+            height: 'calc(100dvh - 176px)',
+            minHeight: 540,
             minWidth: 0,
             maxWidth: '100%',
           }}
         >
+          {/* Сворачиваемая левая панель «Добавить поле» */}
           {!isTablet && !isMobile && varsPanelOpen && (
             <Paper
               p="xs"
-              w={248}
+              w={264}
               style={{
                 flexShrink: 0,
                 border: '1px solid #E2E8F0',
                 backgroundColor: '#FFFFFF',
                 display: 'flex',
                 flexDirection: 'column',
+                minHeight: 0,
               }}
             >
-              <Group justify="space-between" align="center" px={4} mb={4}>
-                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-                  Переменные (1 клик)
+              <Group justify="space-between" align="center" px={2} mb={6}>
+                <Text size="xs" fw={700}>
+                  Добавить поле (1 клик)
                 </Text>
                 <ActionIcon
                   size="xs"
                   variant="subtle"
                   color="gray"
-                  aria-label="Свернуть каталог переменных"
+                  aria-label="Свернуть панель полей"
                   onClick={() => setVarsPanelOpen(false)}
                 >
-                  <PanelLeftClose size={13} />
+                  <PanelLeftClose size={14} />
                 </ActionIcon>
               </Group>
-              <Text size="11px" c="dimmed" px={4} mb={6}>
-                Нажмите на поле — готовый блок сразу появится на макете
-              </Text>
 
-              {renderVariablesCatalogContent('calc(100vh - 380px)')}
+              {renderVariablesCatalogContent('calc(100dvh - 265px)')}
             </Paper>
           )}
 
+          {/* Центральная область: мини-тулбар управления холстом + холст pdfme */}
           <Paper
             style={{
               flex: 1,
               minWidth: 0,
               maxWidth: '100%',
-              position: 'relative',
-              overflowX: 'auto',
-              overflowY: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
               border: '1px solid #E2E8F0',
               backgroundColor: '#FFFFFF',
-              minHeight: 620,
+              overflow: 'hidden',
             }}
           >
-            {loadingFonts && (
-              <Box
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  zIndex: 10,
-                  backgroundColor: 'rgba(248, 250, 252, 0.88)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Stack align="center" gap="xs">
-                  <Loader size="sm" color="blue" />
-                  <Text size="xs" c="dimmed">
-                    Загружаем шрифты Montserrat и визуальный холст макета…
-                  </Text>
-                </Stack>
-              </Box>
-            )}
-            <div
-              ref={containerRef}
-              style={{ width: '100%', height: 'calc(100vh - 280px)', minHeight: 620 }}
-            />
+            {/* Мини-панель управления холстом */}
+            <Group
+              justify="space-between"
+              align="center"
+              px="xs"
+              py={6}
+              wrap="wrap"
+              gap={6}
+              style={{
+                borderBottom: '1px solid #E2E8F0',
+                backgroundColor: '#F8FAFC',
+                flexShrink: 0,
+              }}
+            >
+              <Group gap={4} wrap="wrap">
+                {isTablet || isMobile ? (
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    color="blue"
+                    leftSection={<Plus size={13} />}
+                    onClick={() => setMobileVarsDrawerOpen(true)}
+                  >
+                    Добавить поле
+                  </Button>
+                ) : (
+                  !varsPanelOpen && (
+                    <Button
+                      size="compact-xs"
+                      variant="light"
+                      color="blue"
+                      leftSection={<PanelLeftOpen size={13} />}
+                      onClick={() => setVarsPanelOpen(true)}
+                    >
+                      Добавить поле
+                    </Button>
+                  )
+                )}
+
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  leftSection={<Maximize2 size={12} />}
+                  onClick={() =>
+                    applyZoomLevel(computeFitZoomLevel(widthMm, heightMm, containerRef.current))
+                  }
+                >
+                  Вписать в экран
+                </Button>
+
+                <Group gap={2} wrap="nowrap">
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="Уменьшить масштаб"
+                    onClick={() => applyZoomLevel(zoomLevel - 0.25)}
+                  >
+                    <Minus size={12} />
+                  </ActionIcon>
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    px={8}
+                    className="tabular-nums"
+                    onClick={() => applyZoomLevel(1)}
+                  >
+                    {Math.round(zoomLevel * 100)}%
+                  </Button>
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="Увеличить масштаб"
+                    onClick={() => applyZoomLevel(zoomLevel + 0.25)}
+                  >
+                    <Plus size={12} />
+                  </ActionIcon>
+                </Group>
+
+                <Divider orientation="vertical" h={18} mx={2} />
+
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  leftSection={<Undo2 size={12} />}
+                  disabled={historyMeta.index <= 0}
+                  onClick={handleUndo}
+                >
+                  Отменить
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  leftSection={<Redo2 size={12} />}
+                  disabled={historyMeta.index >= historyMeta.length - 1}
+                  onClick={handleRedo}
+                >
+                  Повторить
+                </Button>
+              </Group>
+
+              <Group gap={4} wrap="wrap">
+                <Tooltip label="Жирное начертание (Montserrat-Bold)">
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="Жирный"
+                    onClick={handleToggleLastTextBold}
+                  >
+                    <Bold size={12} />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label="Зачёркнутый текст (для старой цены)">
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="Зачёркнутый"
+                    onClick={handleToggleLastTextStrike}
+                  >
+                    <Strikethrough size={12} />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label="На передний план">
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="На передний план"
+                    onClick={() => handleMoveLayer('front')}
+                  >
+                    <ArrowUpToLine size={12} />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label="На задний план">
+                  <ActionIcon
+                    size={24}
+                    variant="default"
+                    aria-label="На задний план"
+                    onClick={() => handleMoveLayer('back')}
+                  >
+                    <ArrowDownToLine size={12} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            </Group>
+
+            {/* Холст pdfme */}
+            <Box style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'auto' }}>
+              {loadingFonts && (
+                <Box
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    zIndex: 10,
+                    backgroundColor: 'rgba(248, 250, 252, 0.88)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Stack align="center" gap="xs">
+                    <Loader size="sm" color="blue" />
+                    <Text size="xs" c="dimmed">
+                      Загружаем шрифты Montserrat и холст макета…
+                    </Text>
+                  </Stack>
+                </Box>
+              )}
+              <div
+                ref={containerRef}
+                style={{ width: '100%', height: '100%', minHeight: 490 }}
+              />
+            </Box>
           </Paper>
         </Box>
       )}
 
-      {/* Выдвижной каталог переменных для планшетов и смартфонов */}
+      {/* Мобильный Drawer «Добавить поле» */}
       <Drawer
         opened={mobileVarsDrawerOpen}
         onClose={() => setMobileVarsDrawerOpen(false)}
-        title="Каталог переменных (вставка в 1 клик)"
+        title="Добавить поле (в 1 клик)"
         position="left"
         size="sm"
         zIndex={360}
@@ -1887,7 +2353,58 @@ export function TemplateDesignerTab({
         {renderVariablesCatalogContent('calc(100dvh - 140px)')}
       </Drawer>
 
-      {/* Модалка создания нового шаблона прямо из конструктора */}
+      {/* Модалка переименования и назначения шаблона (из меню «Ещё») */}
+      <Modal
+        opened={renameModalOpen}
+        onClose={() => setRenameModalOpen(false)}
+        title="Название и назначение шаблона"
+        fullScreen={isMobile}
+        centered
+        size="sm"
+      >
+        <Stack gap="sm">
+          <TextInput
+            label="Название шаблона"
+            value={name}
+            onChange={(e) => {
+              setName(e.currentTarget.value);
+              setIsDirty(true);
+            }}
+          />
+          <Select
+            label="Назначение шаблона"
+            value={purpose}
+            allowDeselect={false}
+            data={PURPOSE_OPTIONS}
+            onChange={(v) => {
+              setPurpose((v as PrintTemplatePurpose) || 'custom');
+              setIsDirty(true);
+            }}
+          />
+          <Select
+            label="Категория принтера"
+            value={type}
+            allowDeselect={false}
+            data={[
+              { value: 'price_tag', label: 'Ценник на витрину' },
+              { value: 'label', label: 'Термоэтикетка IMEI' },
+              { value: 'receipt', label: 'Товарный чек / лента' },
+              { value: 'document', label: 'Документ А4 / А5' },
+            ]}
+            onChange={(v) => {
+              setType((v as PrintTemplateType) || 'label');
+              setIsDirty(true);
+            }}
+          />
+          <Group justify="flex-end" mt="xs">
+            <Button color="blue" onClick={() => setRenameModalOpen(false)}>
+              Готово
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      {/* Модалка создания нового шаблона */}
       <Modal
         opened={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
@@ -1978,6 +2495,54 @@ export function TemplateDesignerTab({
               onClick={() => void handleCreateNewTemplate()}
             >
               Создать шаблон
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      {/* Защита от случайной потери правок при переключении шаблона */}
+      <Modal
+        opened={Boolean(pendingSwitchTemplate)}
+        onClose={() => setPendingSwitchTemplate(null)}
+        title="Сохранить изменения перед переключением?"
+        fullScreen={isMobile}
+        centered
+        size="sm"
+      >
+        <Stack gap="sm">
+          <Text size="sm">
+            В шаблоне <b>«{name}»</b> есть несохранённые правки. Сохранить их перед переходом к{' '}
+            <b>«{pendingSwitchTemplate?.name}»</b>?
+          </Text>
+          <Group justify="flex-end" gap="xs" wrap="wrap">
+            <Button variant="default" onClick={() => setPendingSwitchTemplate(null)}>
+              Отмена
+            </Button>
+            <Button
+              variant="light"
+              color="red"
+              onClick={() => {
+                const next = pendingSwitchTemplate;
+                setPendingSwitchTemplate(null);
+                setIsDirty(false);
+                if (next) onSelectTemplate?.(next);
+              }}
+            >
+              Без сохранения
+            </Button>
+            <Button
+              color="blue"
+              loading={busyAction === 'save'}
+              onClick={async () => {
+                const next = pendingSwitchTemplate;
+                const saved = await handleSave();
+                if (saved && next) {
+                  setPendingSwitchTemplate(null);
+                  onSelectTemplate?.(next);
+                }
+              }}
+            >
+              Сохранить и переключить
             </Button>
           </Group>
         </Stack>

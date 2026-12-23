@@ -13,6 +13,7 @@ import {
   Image,
   Loader,
   Modal,
+  MultiSelect,
   NumberInput,
   Paper,
   ScrollArea,
@@ -57,6 +58,7 @@ import {
   useServicePriceCatalog,
   useUpdateRepairStatus,
 } from '../../api/repairs';
+import { useServicesCatalog } from '../../features/services/servicesCatalog';
 import {
   REPAIR_STATUS_META,
   type RepairRecord,
@@ -121,6 +123,41 @@ export function RepairDetailsDrawer({
   );
 
   const serviceCatalogQuery = useServicePriceCatalog();
+  const { activeServices: localCatalogServices } = useServicesCatalog();
+  const [pickedCatalogIds, setPickedCatalogIds] = useState<string[]>([]);
+
+  const mergedRepairCatalog = useMemo(() => {
+    const list: Array<{ id: string; name: string; price: number; dbId: string | null }> = [];
+    const seen = new Set<string>();
+    for (const svc of localCatalogServices) {
+      const key = svc.name.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({ id: `local:${svc.id}`, name: svc.name, price: svc.price, dbId: null });
+    }
+    for (const dbSvc of serviceCatalogQuery.data ?? []) {
+      const key = dbSvc.name.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({ id: `db:${dbSvc.id}`, name: dbSvc.name, price: dbSvc.price, dbId: dbSvc.id });
+    }
+    return list;
+  }, [localCatalogServices, serviceCatalogQuery.data]);
+
+  const handleBatchAddCatalogWorks = async () => {
+    if (!repair || pickedCatalogIds.length === 0) return;
+    for (const cid of pickedCatalogIds) {
+      const found = mergedRepairCatalog.find((x) => x.id === cid);
+      if (!found) continue;
+      await addWorkMutation.mutateAsync({
+        repairId: repair.id,
+        name: found.name,
+        price: found.price,
+        serviceId: found.dbId,
+      });
+    }
+    setPickedCatalogIds([]);
+  };
   const availablePartsQuery = useAvailableServiceParts(repairPoint);
 
   const updateStatusMutation = useUpdateRepairStatus();
@@ -633,23 +670,51 @@ export function RepairDetailsDrawer({
                     )}
 
                     {!isClosed && (
-                      <Group gap={6} align="flex-end" wrap="nowrap">
-                        <Autocomplete
-                          size="xs"
-                          style={{ flex: 1, minWidth: 0 }}
-                          placeholder="Название работы (например: Замена дисплея)"
-                          data={(serviceCatalogQuery.data ?? []).map((s) => s.name)}
-                          value={workName}
-                          onChange={(val) => {
-                            setWorkName(val);
-                            const found = (serviceCatalogQuery.data ?? []).find(
-                              (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
-                            );
-                            if (found && found.price > 0 && !workPrice) {
-                              setWorkPrice(found.price);
-                            }
-                          }}
-                        />
+                      <Stack gap={6}>
+                        <Group gap={6} align="flex-end" wrap="wrap">
+                          <MultiSelect
+                            size="xs"
+                            style={{ flex: '1 1 220px', minWidth: 0 }}
+                            label="Добавить работы из справочника услуг"
+                            placeholder="Выберите услуги из прайса…"
+                            searchable
+                            clearable
+                            value={pickedCatalogIds}
+                            onChange={setPickedCatalogIds}
+                            data={mergedRepairCatalog.map((item) => ({
+                              value: String(item.id),
+                              label: `${item.name} — ${item.price === 0 ? '0 ₽' : formatMoney(item.price)}`,
+                            }))}
+                          />
+                          {pickedCatalogIds.length > 0 && (
+                            <Button
+                              size="xs"
+                              color="blue"
+                              loading={addWorkMutation.isPending}
+                              onClick={() => void handleBatchAddCatalogWorks()}
+                            >
+                              Добавить ({pickedCatalogIds.length})
+                            </Button>
+                          )}
+                        </Group>
+
+                        <Group gap={6} align="flex-end" wrap="nowrap">
+                          <Autocomplete
+                            size="xs"
+                            style={{ flex: 1, minWidth: 0 }}
+                            placeholder="Или введите работу вручную (например: Замена дисплея)"
+                            data={mergedRepairCatalog.map((s) => s.name)}
+                            value={workName}
+                            onChange={(val) => {
+                              setWorkName(val);
+                              const found = mergedRepairCatalog.find(
+                                (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
+                              );
+                              if (found && found.price >= 0 && !workPrice) {
+                                setWorkPrice(found.price);
+                              }
+                            }}
+                          />
                         <NumberInput
                           size="xs"
                           w={105}
@@ -670,7 +735,8 @@ export function RepairDetailsDrawer({
                         >
                           Добавить
                         </Button>
-                      </Group>
+                        </Group>
+                      </Stack>
                     )}
                   </Stack>
                 </Paper>

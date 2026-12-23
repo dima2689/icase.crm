@@ -11,6 +11,7 @@ import {
   Group,
   Image,
   Modal,
+  MultiSelect,
   NumberInput,
   Paper,
   SimpleGrid,
@@ -36,7 +37,8 @@ import {
   X,
 } from 'lucide-react';
 import { useCustomerLookup } from '../../api/pos';
-import { useCreateRepair, useUploadRepairPhoto } from '../../api/repairs';
+import { addRepairWorkAction, useCreateRepair, useServicePriceCatalog, useUploadRepairPhoto } from '../../api/repairs';
+import { useServicesCatalog } from '../../features/services/servicesCatalog';
 import type {
   PendingClientContext,
   RepairRecord,
@@ -129,6 +131,9 @@ export function CreateRepairModal({
   const [selectedKitChips, setSelectedKitChips] = useState<string[]>(['Только устройство']);
   const [createdOrder, setCreatedOrder] = useState<RepairRecord | null>(null);
   const [printingAct, setPrintingAct] = useState(false);
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const { activeServices: localCatalogServices } = useServicesCatalog();
+  const dbServicesQuery = useServicePriceCatalog();
 
   const createRepairMutation = useCreateRepair(staff);
   const uploadPhotoMutation = useUploadRepairPhoto();
@@ -199,6 +204,7 @@ export function CreateRepairModal({
         setSelectedKitChips(['Только устройство']);
       }
       setPhotos([]);
+      setSelectedServiceIds([]);
       setCreatedOrder(null);
     }
   }, [opened, initialCustomer, initialWarrantyDraft, reset]);
@@ -252,6 +258,45 @@ export function CreateRepairModal({
     });
   };
 
+  const availableRepairServices = (() => {
+    const map = new Map<string, { id: string; name: string; category: string; price: number }>();
+    for (const svc of localCatalogServices) {
+      map.set(`local:${svc.id}`, {
+        id: `local:${svc.id}`,
+        name: svc.name,
+        category: svc.category,
+        price: svc.price,
+      });
+    }
+    const localNames = new Set(localCatalogServices.map((x) => x.name.trim().toLowerCase()));
+    for (const dbSvc of dbServicesQuery.data ?? []) {
+      if (localNames.has(dbSvc.name.trim().toLowerCase())) continue;
+      map.set(`db:${dbSvc.id}`, {
+        id: `db:${dbSvc.id}`,
+        name: dbSvc.name,
+        category: 'Ремонт и диагностика',
+        price: dbSvc.price,
+      });
+    }
+    return Array.from(map.values());
+  })();
+
+  const handleSelectCatalogServices = (nextIds: string[]) => {
+    const prevSum = selectedServiceIds.reduce((acc, id) => {
+      const hit = availableRepairServices.find((x) => x.id === id);
+      return acc + (hit?.price ?? 0);
+    }, 0);
+    const nextSum = nextIds.reduce((acc, id) => {
+      const hit = availableRepairServices.find((x) => x.id === id);
+      return acc + (hit?.price ?? 0);
+    }, 0);
+    setSelectedServiceIds(nextIds);
+
+    const curEstimate = Number(getValues('estimate')) || 0;
+    const manualDelta = Math.max(0, curEstimate - prevSum);
+    setValue('estimate', manualDelta + nextSum, { shouldDirty: true, shouldValidate: true });
+  };
+
   const handleCloseAll = () => {
     setCreatedOrder(null);
     onClose();
@@ -284,6 +329,23 @@ export function CreateRepairModal({
         dueDate: values.dueDate,
         uploadedPhotos: photos,
       });
+
+      if (selectedServiceIds.length > 0) {
+        for (const sid of selectedServiceIds) {
+          const svc = availableRepairServices.find((x) => x.id === sid);
+          if (!svc) continue;
+          try {
+            await addRepairWorkAction({
+              repairId: created.id,
+              name: svc.name,
+              price: svc.price,
+              serviceId: sid.startsWith('db:') ? sid.slice(3) : null,
+            });
+          } catch {
+            // если таблица работ недоступна офлайн — предварительная сумма уже сохранена в estimate
+          }
+        }
+      }
 
       notifications.show({
         color: 'teal',
@@ -471,6 +533,19 @@ export function CreateRepairModal({
               <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                 2. Устройство и комплектность
               </Text>
+
+              <MultiSelect
+                label="Добавить работы из справочника услуг"
+                placeholder="Выберите одну или несколько услуг — сумма посчитается автоматически"
+                searchable
+                clearable
+                value={selectedServiceIds}
+                onChange={handleSelectCatalogServices}
+                data={availableRepairServices.map((svc) => ({
+                  value: String(svc.id),
+                  label: `${svc.name} — ${svc.price === 0 ? '0 ₽ (бесплатно)' : formatMoney(svc.price)}`,
+                }))}
+              />
 
               <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
                 <Controller

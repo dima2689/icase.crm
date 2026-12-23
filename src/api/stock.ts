@@ -210,6 +210,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       categoryName: cat?.name || 'Устройства',
       cost: unitCost,
       price: unitPrice,
+      oldPrice: prod.old_price != null && Number(prod.old_price) > 0 ? Number(prod.old_price) : null,
       qty: status === 'in_stock' ? 1 : 0,
       note: String(rawUnit.note ?? ''),
       kit: String(rawUnit.kit || prod.kit || ''),
@@ -270,6 +271,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       categoryName: cat?.name || 'Аксессуары',
       cost: prodCost,
       price: Number(prod.price ?? 0),
+      oldPrice: prod.old_price != null && Number(prod.old_price) > 0 ? Number(prod.old_price) : null,
       qty,
       note: String(prod.description ?? ''),
       kit: String(prod.kit ?? ''),
@@ -1004,6 +1006,7 @@ export interface UpdateStockItemInput {
   row: StockRow;
   model: string;
   categoryId: string | null;
+  sku?: string;
   imei?: string;
   serialNo?: string;
   conditionLabel: 'Новый' | 'Б/У';
@@ -1012,6 +1015,7 @@ export interface UpdateStockItemInput {
   batteryHealth?: number | null;
   comment?: string;
   price: number;
+  oldPrice?: number | null;
   cost?: number | null;
   qty?: number;
 }
@@ -1026,6 +1030,18 @@ export async function updateStockItem(
     throw new Error('Укажите название модели');
   }
 
+  const allowedMap = await resolveAllowedColumns();
+  const prodAllowedSet = allowedMap.products
+    ? new Set(
+        allowedMap.products
+          .split(',')
+          .map((c) => c.trim())
+          .filter(Boolean),
+      )
+    : null;
+  const canWriteProdCol = (col: string) =>
+    !prodAllowedSet || prodAllowedSet.has(col) || col === 'cost';
+
   const nextPrice = Math.max(0, Math.round(Number(input.price) * 100) / 100);
   const priceChanged = Math.abs(nextPrice - Number(input.row.price ?? 0)) >= 0.01;
 
@@ -1033,14 +1049,46 @@ export async function updateStockItem(
   const productPatch: Record<string, unknown> = {
     name: cleanName,
     price: nextPrice,
-    memory: input.memory?.trim() || null,
-    color: input.color?.trim() || null,
   };
-  if (input.categoryId) {
-    productPatch.category_id = input.categoryId;
+  if (canWriteProdCol('memory') && input.memory !== undefined) {
+    productPatch.memory = input.memory.trim() || null;
   }
-  if (!input.row.isSerialized && input.comment !== undefined) {
-    productPatch.description = input.comment.trim() || null;
+  if (canWriteProdCol('color') && input.color !== undefined) {
+    productPatch.color = input.color.trim() || null;
+  }
+  if (canWriteProdCol('sku') && input.sku !== undefined) {
+    productPatch.sku = input.sku.trim() || null;
+  }
+  if (canWriteProdCol('old_price') && input.oldPrice !== undefined) {
+    const cleanOld =
+      input.oldPrice != null && Number.isFinite(input.oldPrice) && input.oldPrice > 0
+        ? Math.round(Number(input.oldPrice) * 100) / 100
+        : null;
+    productPatch.old_price = cleanOld;
+  }
+  if (input.categoryId !== undefined) {
+    productPatch.category_id = input.categoryId || null;
+  }
+  if (!input.row.isSerialized) {
+    if (canWriteProdCol('condition')) {
+      productPatch.condition = input.conditionLabel;
+    }
+    if (canWriteProdCol('battery_health')) {
+      productPatch.battery_health =
+        input.conditionLabel === 'Б/У' &&
+        input.batteryHealth != null &&
+        Number.isFinite(input.batteryHealth)
+          ? Math.max(1, Math.min(100, Math.round(input.batteryHealth)))
+          : null;
+    }
+    if (input.comment !== undefined) {
+      if (canWriteProdCol('description')) {
+        productPatch.description = input.comment.trim() || null;
+      }
+      if (canWriteProdCol('kit')) {
+        productPatch.kit = input.comment.trim() || null;
+      }
+    }
   }
   if (allowCost && input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)) {
     productPatch.cost = Math.max(0, Math.round(Number(input.cost) * 100) / 100);

@@ -1,4 +1,4 @@
-import { checkUIOptions, type Lang } from '@pdfme/common';
+import { checkUIOptions, type Lang, type Plugin } from '@pdfme/common';
 
 /**
  * Полный русский словарь интерфейса визуального редактора и инспектора свойств @pdfme/ui v5.5.x.
@@ -92,13 +92,71 @@ export const PDFME_RU_LABELS: Record<string, string> = {
   'schemas.table.bodyStyle': 'Стиль строк таблицы',
   'schemas.table.columnStyle': 'Выравнивание по столбцам',
 
-  // Дата, списки и группы (на случай кастомного JSON)
+  // Дата, списки и группы
   'schemas.date.format': 'Формат даты',
   'schemas.date.locale': 'Язык даты',
   'schemas.select.options': 'Варианты списка',
   'schemas.select.optionPlaceholder': 'Введите вариант',
   'schemas.radioGroup.groupName': 'Имя группы выбора',
 };
+
+const HARDCODED_PROP_TITLES_RU: Record<string, string> = {
+  Top: 'Сверху',
+  Right: 'Справа',
+  Bottom: 'Снизу',
+  Left: 'Слева',
+  Center: 'По центру',
+  Middle: 'Посередине',
+  'Montserrat-Regular': 'Montserrat (Обычный)',
+  Montserrat: 'Montserrat (Обычный)',
+  'Montserrat-Bold': 'Montserrat (Жирный)',
+  'Montserrat-Italic': 'Montserrat (Курсив)',
+};
+
+function translateSchemaObjectDeep(node: unknown): unknown {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    return node.map(translateSchemaObjectDeep);
+  }
+  const src = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if ((k === 'title' || k === 'label') && typeof v === 'string') {
+      if (HARDCODED_PROP_TITLES_RU[v]) {
+        out[k] = HARDCODED_PROP_TITLES_RU[v];
+        continue;
+      }
+      const colMatch = /^Column\s+(\d+)$/i.exec(v.trim());
+      if (colMatch) {
+        out[k] = `Столбец ${colMatch[1]}`;
+        continue;
+      }
+    }
+    out[k] = translateSchemaObjectDeep(v);
+  }
+  return out;
+}
+
+/**
+ * Оборачивает propPanel.schema плагина @pdfme/schemas, чтобы перевести даже зашитые
+ * английские заголовки ('Top', 'Right', 'Bottom', 'Left', 'Column N' и названия шрифтов).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function withRussianPropPanel<T extends Plugin<any>>(plugin: T): T {
+  if (!plugin || !plugin.propPanel) return plugin;
+  const origSchema = plugin.propPanel.schema;
+  return {
+    ...plugin,
+    propPanel: {
+      ...plugin.propPanel,
+      schema:
+        typeof origSchema === 'function'
+          ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            ((arg: any) => translateSchemaObjectDeep(origSchema(arg))) as typeof origSchema
+          : (translateSchemaObjectDeep(origSchema) as typeof origSchema),
+    },
+  };
+}
 
 /**
  * Названия плагинов (схем) на русском языке для боковой панели инструментов и инспектора Designer.
@@ -112,15 +170,10 @@ export const PDFME_RU_PLUGIN_NAMES = {
   qrcode: 'QR-код',
   image: 'Картинка / Логотип',
   line: 'Линия',
-  rectangle: 'Прямоугольник',
+  rectangle: 'Прямоугольник / Рамка',
   ellipse: 'Круг / Овал',
 } as const;
 
-/**
- * Возвращает код языка для options.lang в @pdfme/ui:
- * если текущая сборка @pdfme/common поддерживает 'ru' — передаёт 'ru',
- * иначе безопасно возвращает 'en' (все надписи полностью перекрываются через options.labels = PDFME_RU_LABELS).
- */
 export function resolvePdfmeBaseLang(): Lang {
   try {
     checkUIOptions({ lang: 'ru' });

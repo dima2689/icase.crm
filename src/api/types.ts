@@ -268,6 +268,7 @@ export interface StockRow {
   categoryName: string;
   cost: number | null;
   price: number;
+  oldPrice?: number | null;
   qty: number;
   note: string;
   kit: string;

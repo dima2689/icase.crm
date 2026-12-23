@@ -4,6 +4,7 @@ import {
   Badge,
   Box,
   Button,
+  Divider,
   Group,
   Modal,
   NumberInput,
@@ -28,11 +29,18 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
 import { StockDevicePhotosBlock } from './StockDevicePhotosBlock';
 
-const MEMORY_CHIPS = ['64GB', '128GB', '256GB', '512GB', '1TB'] as const;
+const MEMORY_CHIPS = [
+  { label: '64', value: '64GB' },
+  { label: '128', value: '128GB' },
+  { label: '256', value: '256GB' },
+  { label: '512', value: '512GB' },
+  { label: '1TB', value: '1TB' },
+] as const;
 
 const EditStockItemSchema = z.object({
   model: z.string().trim().min(2, 'Введите название модели (минимум 2 символа)'),
   categoryId: z.string().nullable(),
+  sku: z.string().optional(),
   imei: z.string().optional(),
   serialNo: z.string().optional(),
   conditionLabel: z.enum(['Новый', 'Б/У']),
@@ -41,6 +49,7 @@ const EditStockItemSchema = z.object({
   batteryHealth: z.number().min(1, 'От 1%').max(100, 'До 100%').nullable().optional(),
   comment: z.string().optional(),
   price: z.number().min(0, 'Цена не может быть отрицательной'),
+  oldPrice: z.number().min(0, 'Старая цена не может быть отрицательной').nullable().optional(),
   cost: z.number().min(0, 'Закуп не может быть отрицательным').nullable().optional(),
   qty: z.number().int().min(0, 'Количество >= 0').optional(),
 });
@@ -55,6 +64,12 @@ export interface EditStockItemModalProps {
   categories: CategoryRecord[];
   allRows: StockRow[];
   onSaved?: () => void;
+}
+
+function isMemoryChipSelected(currentRaw: string, chipValue: string, chipLabel: string): boolean {
+  const norm = currentRaw.trim().toUpperCase().replace(/\s+/g, '');
+  if (!norm) return false;
+  return norm === chipValue || norm === chipLabel || norm === `${chipLabel}ГБ`;
 }
 
 export function EditStockItemModal({
@@ -96,6 +111,7 @@ export function EditStockItemModal({
     defaultValues: {
       model: '',
       categoryId: null,
+      sku: '',
       imei: '',
       serialNo: '',
       conditionLabel: 'Новый',
@@ -104,6 +120,7 @@ export function EditStockItemModal({
       batteryHealth: null,
       comment: '',
       price: 0,
+      oldPrice: null,
       cost: null,
       qty: 1,
     },
@@ -114,14 +131,16 @@ export function EditStockItemModal({
     reset({
       model: row.model,
       categoryId: row.categoryId ? String(row.categoryId) : null,
+      sku: row.sku || '',
       imei: row.imei || '',
-      serialNo: row.serialNo || '',
+      serialNo: row.isSerialized ? row.serialNo || '' : '',
       conditionLabel: row.conditionKind === 'used' ? 'Б/У' : 'Новый',
       memory: row.memory || '',
       color: row.color || '',
       batteryHealth: row.batteryHealth ?? (row.conditionKind === 'used' ? 90 : null),
       comment: row.note || row.kit || '',
       price: Number(row.price ?? 0),
+      oldPrice: row.oldPrice && row.oldPrice > 0 ? Number(row.oldPrice) : null,
       cost: canEditProtected ? (row.cost ?? null) : null,
       qty: row.qty,
     });
@@ -129,14 +148,28 @@ export function EditStockItemModal({
 
   const watchedCondition = watch('conditionLabel');
   const watchedMemory = watch('memory') || '';
+  const watchedSku = watch('sku') || '';
   const watchedImei = watch('imei') || '';
   const watchedSerial = watch('serialNo') || '';
   const watchedPrice = watch('price');
+  const watchedOldPrice = watch('oldPrice');
   const watchedCost = watch('cost');
 
-  // Проверка дубля IMEI / S/N среди других активных остатков
+  // Проверка дубля IMEI / S/N / SKU среди других активных остатков
   const duplicateCodeMatch = useMemo(() => {
-    if (!row || !row.isSerialized || !canEditProtected) return null;
+    if (!row) return null;
+
+    const cleanSku = watchedSku.trim().toUpperCase();
+    if (cleanSku) {
+      for (const candidate of allRows) {
+        if (candidate.productId === row.productId) continue;
+        if (candidate.sku && candidate.sku.trim().toUpperCase() === cleanSku) {
+          return `Артикул (SKU) «${cleanSku}» уже используется товаром «${candidate.model}»`;
+        }
+      }
+    }
+
+    if (!row.isSerialized || !canEditProtected) return null;
     const cleanImei = cleanImeiDigits(watchedImei);
     const cleanSn = watchedSerial.trim().toUpperCase();
     if (!cleanImei && !cleanSn) return null;
@@ -153,19 +186,25 @@ export function EditStockItemModal({
       }
     }
     return null;
-  }, [row, canEditProtected, watchedImei, watchedSerial, allRows]);
+  }, [row, canEditProtected, watchedSku, watchedImei, watchedSerial, allRows]);
 
   const marginPreview = useMemo(() => {
     if (!canEditProtected || watchedCost == null || !Number.isFinite(watchedCost)) return null;
     return Number(watchedPrice || 0) - Number(watchedCost);
   }, [canEditProtected, watchedPrice, watchedCost]);
 
+  const discountPreview = useMemo(() => {
+    if (watchedOldPrice == null || !Number.isFinite(watchedOldPrice)) return null;
+    if (watchedOldPrice <= Number(watchedPrice || 0)) return null;
+    return Number(watchedOldPrice) - Number(watchedPrice || 0);
+  }, [watchedOldPrice, watchedPrice]);
+
   const onSubmit = async (values: EditStockItemFormValues) => {
     if (!row) return;
     if (duplicateCodeMatch) {
       notifications.show({
         color: 'red',
-        title: 'Дубликат IMEI / S/N',
+        title: 'Обнаружен дубликат кода',
         message: duplicateCodeMatch,
       });
       return;
@@ -176,14 +215,16 @@ export function EditStockItemModal({
         row,
         model: values.model,
         categoryId: values.categoryId,
+        sku: values.sku,
         imei: canEditProtected ? values.imei : undefined,
         serialNo: canEditProtected ? values.serialNo : undefined,
         conditionLabel: values.conditionLabel,
         memory: values.memory,
         color: values.color,
-        batteryHealth: values.conditionLabel === 'Б/У' ? values.batteryHealth ?? null : null,
+        batteryHealth: values.conditionLabel === 'Б/У' ? (values.batteryHealth ?? null) : null,
         comment: values.comment,
         price: values.price,
+        oldPrice: values.oldPrice ?? null,
         cost: canEditProtected ? (values.cost ?? null) : undefined,
         qty: !row.isSerialized ? values.qty : undefined,
       });
@@ -222,12 +263,12 @@ export function EditStockItemModal({
         </Group>
       }
       styles={{
-        body: { paddingBottom: 12 },
+        body: { paddingBottom: 0 },
       }}
     >
       {row && (
         <form onSubmit={handleSubmit(onSubmit)} className="crm-modal-form">
-          <Stack gap="md" className="crm-modal-body">
+          <Stack gap="md" pb="sm" className="crm-modal-body">
             {/* Контекстная шапка */}
             <Paper
               p="sm"
@@ -247,42 +288,92 @@ export function EditStockItemModal({
                   )}
                 </Box>
                 <Badge size="sm" variant="light" color={row.isSerialized ? 'blue' : 'gray'}>
-                  {row.isSerialized ? 'Серийный (IMEI / S/N)' : 'Количественный'}
+                  {row.isSerialized ? 'Серийный (IMEI / S/N)' : 'Количественный товар'}
                 </Badge>
               </Group>
             </Paper>
 
-            {/* Модель и Категория */}
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-              <TextInput
-                label="Модель / Наименование"
-                required
-                size={isMobile ? 'md' : 'sm'}
-                {...register('model')}
-                error={errors.model?.message}
-              />
+            {/* 1. ОСНОВНОЕ */}
+            <Stack gap="xs">
+              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                1. Основное
+              </Text>
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                <TextInput
+                  label="Название / Модель"
+                  required
+                  size={isMobile ? 'md' : 'sm'}
+                  placeholder="Например: iPhone 16 Pro 256GB"
+                  {...register('model')}
+                  error={errors.model?.message}
+                />
 
-              <Controller
-                control={control}
-                name="categoryId"
-                render={({ field }) => (
-                  <Select
-                    label="Категория"
-                    size={isMobile ? 'md' : 'sm'}
-                    data={categoryOptions}
-                    value={field.value ? String(field.value) : null}
-                    onChange={(val) => field.onChange(val ? String(val) : null)}
-                    searchable
-                    clearable
-                    placeholder="Выберите категорию"
+                <Controller
+                  control={control}
+                  name="categoryId"
+                  render={({ field }) => (
+                    <Select
+                      label="Категория"
+                      size={isMobile ? 'md' : 'sm'}
+                      data={categoryOptions}
+                      value={field.value ? String(field.value) : null}
+                      onChange={(val) => field.onChange(val ? String(val) : null)}
+                      searchable
+                      clearable
+                      placeholder="Выберите категорию"
+                    />
+                  )}
+                />
+              </SimpleGrid>
+
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" style={{ alignItems: 'end' }}>
+                <TextInput
+                  label="Артикул (SKU)"
+                  size={isMobile ? 'md' : 'sm'}
+                  placeholder="Например: IP16P-256-NT"
+                  classNames={{ input: 'mono-imei' }}
+                  {...register('sku')}
+                />
+
+                <Box>
+                  <Text size="xs" fw={600} mb={4}>
+                    Состояние
+                  </Text>
+                  <Controller
+                    control={control}
+                    name="conditionLabel"
+                    render={({ field }) => (
+                      <SegmentedControl
+                        fullWidth
+                        size={isMobile ? 'md' : 'sm'}
+                        value={field.value}
+                        onChange={(val) => field.onChange(val as 'Новый' | 'Б/У')}
+                        data={[
+                          { value: 'Новый', label: 'Новый' },
+                          { value: 'Б/У', label: 'Б/У' },
+                        ]}
+                      />
+                    )}
                   />
-                )}
-              />
-            </SimpleGrid>
+                </Box>
+              </SimpleGrid>
+            </Stack>
 
-            {/* IMEI / S/N (строго только при canViewCostPrice) */}
-            {row.isSerialized && canEditProtected && (
-              <Stack gap="xs">
+            {duplicateCodeMatch && (
+              <Alert color="red" variant="light" icon={<AlertCircle size={16} />}>
+                {duplicateCodeMatch}
+              </Alert>
+            )}
+
+            <Divider color="#E2E8F0" />
+
+            {/* 2. ХАРАКТЕРИСТИКИ */}
+            <Stack gap="xs">
+              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                2. Характеристики
+              </Text>
+
+              {row.isSerialized && canEditProtected && (
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                   <TextInput
                     label="IMEI"
@@ -299,184 +390,205 @@ export function EditStockItemModal({
                     {...register('serialNo')}
                   />
                 </SimpleGrid>
-                {duplicateCodeMatch && (
-                  <Alert color="red" variant="light" icon={<AlertCircle size={16} />}>
-                    {duplicateCodeMatch}
-                  </Alert>
-                )}
-              </Stack>
-            )}
+              )}
 
-            {/* Состояние + Быстрые чипсы памяти */}
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" style={{ alignItems: 'end' }}>
               <Box>
-                <Text size="xs" fw={600} mb={4}>
-                  Состояние
+                <Text size="xs" fw={600} mb={6}>
+                  Память (быстрые чипсы)
                 </Text>
+                <Group gap={6} wrap="wrap">
+                  {MEMORY_CHIPS.map((chip) => {
+                    const active = isMemoryChipSelected(watchedMemory, chip.value, chip.label);
+                    return (
+                      <Button
+                        key={chip.value}
+                        type="button"
+                        size="compact-sm"
+                        radius="xl"
+                        variant={active ? 'filled' : 'default'}
+                        color={active ? 'blue' : 'gray'}
+                        onClick={() =>
+                          setValue('memory', active ? '' : chip.value, { shouldDirty: true })
+                        }
+                      >
+                        {chip.label}
+                      </Button>
+                    );
+                  })}
+                  <TextInput
+                    size="xs"
+                    w={118}
+                    placeholder="Своя (2TB...)"
+                    value={watchedMemory}
+                    onChange={(e) =>
+                      setValue('memory', e.currentTarget.value, { shouldDirty: true })
+                    }
+                  />
+                </Group>
+              </Box>
+
+              <SimpleGrid
+                cols={{ base: 1, sm: watchedCondition === 'Б/У' ? 2 : 1 }}
+                spacing="sm"
+              >
+                <TextInput
+                  label="Цвет"
+                  size={isMobile ? 'md' : 'sm'}
+                  placeholder="Например: Natural Titanium"
+                  {...register('color')}
+                />
+
+                {watchedCondition === 'Б/У' && (
+                  <Controller
+                    control={control}
+                    name="batteryHealth"
+                    render={({ field }) => (
+                      <NumberInput
+                        label="Процент АКБ (%)"
+                        size={isMobile ? 'md' : 'sm'}
+                        min={1}
+                        max={100}
+                        suffix="%"
+                        leftSection={<BatteryCharging size={15} />}
+                        value={field.value ?? ''}
+                        onChange={(val) => field.onChange(val === '' ? null : Number(val))}
+                        error={errors.batteryHealth?.message}
+                      />
+                    )}
+                  />
+                )}
+              </SimpleGrid>
+            </Stack>
+
+            <Divider color="#E2E8F0" />
+
+            {/* 3. ЦЕНЫ И ОСТАТОК */}
+            <Stack gap="xs">
+              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                3. Цены и остаток
+              </Text>
+
+              <SimpleGrid
+                cols={{ base: 1, sm: canEditProtected ? 3 : 2 }}
+                spacing="sm"
+              >
                 <Controller
                   control={control}
-                  name="conditionLabel"
+                  name="price"
                   render={({ field }) => (
-                    <SegmentedControl
-                      fullWidth
+                    <NumberInput
+                      label="Розничная цена (₽)"
+                      required
                       size={isMobile ? 'md' : 'sm'}
+                      min={0}
+                      thousandSeparator=" "
+                      suffix=" ₽"
+                      classNames={{ input: 'tabular-nums' }}
                       value={field.value}
-                      onChange={(val) => field.onChange(val as 'Новый' | 'Б/У')}
-                      data={[
-                        { value: 'Новый', label: 'Новый' },
-                        { value: 'Б/У', label: 'Б/У' },
-                      ]}
+                      onChange={(val) => field.onChange(Number(val) || 0)}
+                      error={errors.price?.message}
                     />
                   )}
                 />
-              </Box>
 
-              <TextInput
-                label="Цвет"
-                size={isMobile ? 'md' : 'sm'}
-                placeholder="Например: Natural Titanium"
-                {...register('color')}
-              />
-            </SimpleGrid>
-
-            <Box>
-              <Text size="xs" fw={600} mb={6}>
-                Память (быстрый выбор)
-              </Text>
-              <Group gap={6} wrap="wrap">
-                {MEMORY_CHIPS.map((mem) => {
-                  const active = watchedMemory.trim().toUpperCase() === mem;
-                  return (
-                    <Button
-                      key={mem}
-                      type="button"
-                      size="compact-sm"
-                      radius="xl"
-                      variant={active ? 'filled' : 'default'}
-                      color={active ? 'blue' : 'gray'}
-                      onClick={() => setValue('memory', active ? '' : mem, { shouldDirty: true })}
-                    >
-                      {mem}
-                    </Button>
-                  );
-                })}
-                <TextInput
-                  size="xs"
-                  w={110}
-                  placeholder="Другая..."
-                  value={watchedMemory}
-                  onChange={(e) => setValue('memory', e.currentTarget.value, { shouldDirty: true })}
-                />
-              </Group>
-            </Box>
-
-            {/* АКБ (только для Б/У) */}
-            {watchedCondition === 'Б/У' && (
-              <Controller
-                control={control}
-                name="batteryHealth"
-                render={({ field }) => (
-                  <NumberInput
-                    label="Состояние АКБ (%)"
-                    size={isMobile ? 'md' : 'sm'}
-                    min={1}
-                    max={100}
-                    suffix="%"
-                    leftSection={<BatteryCharging size={15} />}
-                    value={field.value ?? ''}
-                    onChange={(val) => field.onChange(val === '' ? null : Number(val))}
-                    error={errors.batteryHealth?.message}
-                  />
-                )}
-              />
-            )}
-
-            {/* Цены (закуп строго скрыт при !canViewCostPrice) и Количество (для несерийных) */}
-            <SimpleGrid cols={{ base: 1, sm: canEditProtected ? 2 : 1 }} spacing="sm">
-              <Controller
-                control={control}
-                name="price"
-                render={({ field }) => (
-                  <NumberInput
-                    label="Розничная цена (₽)"
-                    required
-                    size={isMobile ? 'md' : 'sm'}
-                    min={0}
-                    thousandSeparator=" "
-                    suffix=" ₽"
-                    classNames={{ input: 'tabular-nums' }}
-                    value={field.value}
-                    onChange={(val) => field.onChange(Number(val) || 0)}
-                    error={errors.price?.message}
-                  />
-                )}
-              />
-
-              {canEditProtected && (
                 <Controller
                   control={control}
-                  name="cost"
+                  name="oldPrice"
                   render={({ field }) => (
                     <NumberInput
-                      label="Цена закупки (₽)"
+                      label="Старая цена (₽, опц.)"
+                      placeholder="Для скидки на ценнике"
                       size={isMobile ? 'md' : 'sm'}
                       min={0}
                       thousandSeparator=" "
                       suffix=" ₽"
                       classNames={{ input: 'tabular-nums' }}
                       value={field.value ?? ''}
-                      onChange={(val) => field.onChange(val === '' ? null : Number(val))}
-                      error={errors.cost?.message}
+                      onChange={(val) =>
+                        field.onChange(val === '' || Number(val) <= 0 ? null : Number(val))
+                      }
+                      error={errors.oldPrice?.message}
+                    />
+                  )}
+                />
+
+                {canEditProtected && (
+                  <Controller
+                    control={control}
+                    name="cost"
+                    render={({ field }) => (
+                      <NumberInput
+                        label="Цена закупки (₽)"
+                        size={isMobile ? 'md' : 'sm'}
+                        min={0}
+                        thousandSeparator=" "
+                        suffix=" ₽"
+                        classNames={{ input: 'tabular-nums' }}
+                        value={field.value ?? ''}
+                        onChange={(val) => field.onChange(val === '' ? null : Number(val))}
+                        error={errors.cost?.message}
+                      />
+                    )}
+                  />
+                )}
+              </SimpleGrid>
+
+              <Group gap="md" wrap="wrap">
+                {canEditProtected && marginPreview !== null && (
+                  <Text
+                    size="xs"
+                    fw={600}
+                    c={marginPreview < 0 ? 'red.7' : 'teal.7'}
+                    className="tabular-nums"
+                  >
+                    Расчётная маржа: {formatMoney(marginPreview)}
+                    {marginPreview < 0 ? ' (ниже закупочной!)' : ''}
+                  </Text>
+                )}
+                {discountPreview !== null && (
+                  <Text size="xs" fw={600} c="blue.7" className="tabular-nums">
+                    Скидка на ценнике: −{formatMoney(discountPreview)}
+                  </Text>
+                )}
+              </Group>
+
+              {!row.isSerialized && (
+                <Controller
+                  control={control}
+                  name="qty"
+                  render={({ field }) => (
+                    <NumberInput
+                      label="Количество на складе (шт.)"
+                      size={isMobile ? 'md' : 'sm'}
+                      min={0}
+                      allowDecimal={false}
+                      classNames={{ input: 'tabular-nums' }}
+                      value={field.value ?? row.qty}
+                      onChange={(val) =>
+                        field.onChange(Math.max(0, Math.trunc(Number(val) || 0)))
+                      }
+                      error={errors.qty?.message}
                     />
                   )}
                 />
               )}
-            </SimpleGrid>
+            </Stack>
 
-            {canEditProtected && marginPreview !== null && (
-              <Text
-                size="xs"
-                fw={600}
-                c={marginPreview < 0 ? 'red.7' : 'teal.7'}
-                className="tabular-nums"
-              >
-                Расчётная маржа: {formatMoney(marginPreview)}
-                {marginPreview < 0 ? ' (ниже закупочной!)' : ''}
-              </Text>
-            )}
-
-            {!row.isSerialized && (
-              <Controller
-                control={control}
-                name="qty"
-                render={({ field }) => (
-                  <NumberInput
-                    label="Количество на складе (шт.)"
-                    size={isMobile ? 'md' : 'sm'}
-                    min={0}
-                    allowDecimal={false}
-                    classNames={{ input: 'tabular-nums' }}
-                    value={field.value ?? row.qty}
-                    onChange={(val) => field.onChange(Math.max(0, Math.trunc(Number(val) || 0)))}
-                    error={errors.qty?.message}
-                  />
-                )}
-              />
-            )}
-
+            {/* 4. КОММЕНТАРИЙ / КОМПЛЕКТАЦИЯ И ФОТО Б/У */}
             <Textarea
-              label="Комментарий / Комплектация"
+              label="Комментарий / комплектация"
+              description="Печатается на ценнике Б/У и подставляется в пост Telegram"
               size={isMobile ? 'md' : 'sm'}
               minRows={2}
               autosize
-              placeholder="Коробка, кабель, царапины, особенности экземпляра..."
+              placeholder="Коробка, кабель, состояние корпуса, особенности экземпляра..."
               {...register('comment')}
             />
+
+            {watchedCondition === 'Б/У' && <StockDevicePhotosBlock row={row} compact />}
           </Stack>
 
           {/* Закреплённый футер модалки */}
-            {watchedCondition === 'Б/У' && <StockDevicePhotosBlock row={row} compact />}
-
           <Box className="crm-modal-sticky-footer">
             <Group justify="flex-end" gap="sm" wrap="wrap">
               <Button

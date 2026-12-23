@@ -51,6 +51,7 @@ import {
   User,
   UserCheck,
   Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -87,6 +88,8 @@ import {
 } from '../../validators/sale.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
 import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
+import { ServicesManagerModal } from '../../features/services/ServicesManagerModal';
+import { useServicesCatalog, type ServiceItem } from '../../features/services/servicesCatalog';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
@@ -189,7 +192,10 @@ export function PosScreen({
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-  const { canViewCostPrice } = usePermissions(staff);
+  const { canViewCostPrice, canManageSettings } = usePermissions(staff);
+  const canManageServices = canViewCostPrice || canManageSettings;
+  const { activeServices: localActiveServices, pinnedServices } = useServicesCatalog();
+  const [serviceManagerOpen, setServiceManagerOpen] = useState(false);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
   const [siteOrdersOpen, setSiteOrdersOpen] = useState(false);
   const pendingSiteOrdersQuery = usePendingSiteOrders(true);
@@ -561,10 +567,9 @@ export function PosScreen({
     const byProduct = new Map<string, number>();
     const byService = new Map<string, number>();
     for (const line of watchedItems) {
-      if (line.isCustom) continue;
       const q = Number(line.qty) || 0;
       if (q <= 0) continue;
-      if (line.kind === 'product' && line.productId) {
+      if (!line.isCustom && line.kind === 'product' && line.productId) {
         byProduct.set(line.productId, (byProduct.get(line.productId) ?? 0) + q);
       } else if (line.kind === 'service') {
         const key = line.name.trim().toLowerCase();
@@ -574,7 +579,41 @@ export function PosScreen({
     return { byProduct, byService };
   }, [watchedItems]);
 
-  const catalogItems = stockQuery.data ?? [];
+  const catalogItems = useMemo<CatalogItem[]>(() => {
+    const base = stockQuery.data ?? [];
+    const localNames = new Set(
+      localActiveServices.map((svc) => svc.name.trim().toLowerCase()),
+    );
+    const withoutOverriddenDbServices = base.filter(
+      (it) => it.kind !== 'service' || !localNames.has(it.name.trim().toLowerCase()),
+    );
+    const localCatalogServices: CatalogItem[] = localActiveServices.map((svc: ServiceItem) => ({
+      key: `local-service:${svc.id}`,
+      kind: 'service',
+      filterGroup: 'services',
+      productId: null,
+      serviceId: svc.id,
+      name: svc.name,
+      brand: '',
+      model: svc.description || '',
+      memory: '',
+      color: '',
+      sku: '',
+      barcode: '',
+      categoryName: svc.category,
+      conditionLabel: 'Услуга',
+      rawCondition: 'Услуга',
+      batteryHealth: null,
+      trackSerial: false,
+      availableQty: 999,
+      price: svc.price,
+      cost: canViewCostPrice ? (svc.costPrice ?? null) : null,
+      units: [],
+      imeis: [],
+      imeisText: '',
+    }));
+    return [...withoutOverriddenDbServices, ...localCatalogServices];
+  }, [stockQuery.data, localActiveServices, canViewCostPrice]);
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
   const catalogSearchOutcome = useMemo(() => {
@@ -1465,6 +1504,59 @@ export function PosScreen({
         </Group>
       </Box>
 
+      {/* 1.5. Закреплённые услуги быстрого доступа в 1 касание над корзиной */}
+      {(pinnedServices.length > 0 || canManageServices) && (
+        <Box
+          px="xs"
+          py={6}
+          style={{
+            borderBottom: '1px solid #E2E8F0',
+            backgroundColor: '#F8FAFC',
+            flexShrink: 0,
+          }}
+        >
+          <Group gap={5} wrap="wrap" align="center">
+            {pinnedServices.map((svc) => {
+              const inCartCount =
+                cartQtyMaps.byService.get(svc.name.trim().toLowerCase()) ?? 0;
+              return (
+                <Button
+                  key={svc.id}
+                  type="button"
+                  size="compact-xs"
+                  radius="xl"
+                  variant={inCartCount > 0 ? 'filled' : 'default'}
+                  color={inCartCount > 0 ? 'blue' : 'gray'}
+                  leftSection={<Wrench size={11} />}
+                  onClick={() =>
+                    handleAddQuickCrossSellService({
+                      name: svc.name,
+                      price: svc.price,
+                    })
+                  }
+                >
+                  {svc.name} · {svc.price === 0 ? '0 ₽' : formatMoney(svc.price)}
+                  {inCartCount > 0 ? ` ×${inCartCount}` : ''}
+                </Button>
+              );
+            })}
+            {canManageServices && (
+              <Button
+                type="button"
+                size="compact-xs"
+                radius="xl"
+                variant="subtle"
+                color="blue"
+                leftSection={<Plus size={12} />}
+                onClick={() => setServiceManagerOpen(true)}
+              >
+                + Своя услуга
+              </Button>
+            )}
+          </Group>
+        </Box>
+      )}
+
       {/* 2. Независимо прокручиваемый список позиций чека (flex: 1, minHeight: 0, overflowY: auto) */}
       <div className="pos-receipt-items">
         {fields.length === 0 ? (
@@ -1692,6 +1784,7 @@ export function PosScreen({
         catalogItems={catalogItems}
         onAddCatalogAccessory={handleCatalogItemClick}
         onAddQuickService={handleAddQuickCrossSellService}
+        quickServices={pinnedServices.map((p) => ({ name: p.name, price: p.price }))}
       />
 
       {/* 3. Намертво закреплённый подвал чека (flex-shrink: 0, border-top: 1px solid #E2E8F0) */}
@@ -2346,15 +2439,29 @@ export function PosScreen({
                   />
                 </Box>
 
-                <Text
-                  size="xs"
-                  c="dimmed"
-                  className="tabular-nums"
-                  visibleFrom="sm"
-                  style={{ flexShrink: 0 }}
-                >
-                  Позиций: <b>{visibleCatalog.length}</b>
-                </Text>
+                <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+                  {canManageServices && (
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      variant="light"
+                      color="blue"
+                      leftSection={<Plus size={13} />}
+                      onClick={() => setServiceManagerOpen(true)}
+                    >
+                      + Своя услуга
+                    </Button>
+                  )}
+                  <Text
+                    size="xs"
+                    c="dimmed"
+                    className="tabular-nums"
+                    visibleFrom="sm"
+                    style={{ flexShrink: 0 }}
+                  >
+                    Позиций: <b>{visibleCatalog.length}</b>
+                  </Text>
+                </Group>
               </Group>
             </Stack>
           </div>
@@ -2876,6 +2983,21 @@ export function PosScreen({
           </Stack>
         )}
       </Modal>
+
+      {canManageServices && (
+        <ServicesManagerModal
+          opened={serviceManagerOpen}
+          onClose={() => setServiceManagerOpen(false)}
+          staff={staff}
+          defaultPinned
+          onSaved={(created) => {
+            handleAddQuickCrossSellService({
+              name: created.name,
+              price: created.price,
+            });
+          }}
+        />
+      )}
 
       <CustomItemModal
         opened={customItemModalOpen}

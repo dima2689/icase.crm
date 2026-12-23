@@ -59,7 +59,8 @@ export interface PrintTemplateRecord {
   updatedAt: string;
 }
 
-export type PrintVariableGroup = 'product' | 'store' | 'document';
+export type PrintVariableGroup = 'product' | 'used' | 'barcode' | 'store' | 'document';
+
 export type PrintVariableFieldKind =
   | 'text'
   | 'bold_text'
@@ -74,6 +75,7 @@ export interface PrintVariableDef {
   group: PrintVariableGroup;
   label: string;
   sample: string;
+  hint?: string;
   fieldKind?: PrintVariableFieldKind;
   isBarcode?: boolean;
   defaultWidth?: number;

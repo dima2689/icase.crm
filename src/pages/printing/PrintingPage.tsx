@@ -48,24 +48,26 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
   };
 
   return (
-    <Stack gap="md" className="crm-page-shell">
-      <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
-        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Box style={{ minWidth: 0 }}>
-            <Group gap="xs" align="center" wrap="wrap">
-              <Printer size={22} color="#2563EB" />
-              <Title order={3}>Печать, ценники и шаблоны документов</Title>
-              <Badge variant="light" color="blue" className="tabular-nums">
-                Конструктор макетов
-              </Badge>
-            </Group>
-            <Text size="xs" c="dimmed" mt={4}>
-              Визуальный редактор ценников, термоэтикеток IMEI, товарных чеков, бланков предзаказа,
-              гарантийных талонов и договоров с печатью на термопринтер или сеткой на А4.
-            </Text>
-          </Box>
-        </Group>
-      </Paper>
+    <Stack gap="sm" className="crm-page-shell">
+      {activeTab !== 'designer' && (
+        <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+          <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+            <Box style={{ minWidth: 0 }}>
+              <Group gap="xs" align="center" wrap="wrap">
+                <Printer size={22} color="#2563EB" />
+                <Title order={3}>Печать, ценники и шаблоны документов</Title>
+                <Badge variant="light" color="blue" className="tabular-nums">
+                  Конструктор макетов
+                </Badge>
+              </Group>
+              <Text size="xs" c="dimmed" mt={4}>
+                Визуальный редактор ценников, термоэтикеток IMEI, товарных чеков, бланков предзаказа,
+                гарантийных талонов и договоров с печатью на термопринтер или сеткой на А4.
+              </Text>
+            </Box>
+          </Group>
+        </Paper>
+      )}
 
       <Tabs
         value={activeTab}
@@ -74,7 +76,7 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
         radius="md"
         keepMounted={false}
       >
-        <Box className="crm-scroll-strip" mb="md">
+        <Box className="crm-scroll-strip" mb="sm">
           <Tabs.List style={{ flexWrap: 'nowrap' }}>
             <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
               Библиотека шаблонов

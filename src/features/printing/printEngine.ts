@@ -17,7 +17,7 @@ import {
   getPrintTemplateByIdSync,
   listPrintTemplatesSync,
 } from '../../api/printTemplates';
-import { PDFME_RU_PLUGIN_NAMES } from './pdfmeRuLocale';
+import { PDFME_RU_PLUGIN_NAMES, withRussianPropPanel } from './pdfmeRuLocale';
 import { PRESET_PRICE_TAG_IDS } from './presets';
 import {
   formatPriceTagInputs,
@@ -236,16 +236,16 @@ const localizedQrPlugin = withLocalizedDefaultSchema(barcodes.qrcode, {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const PDFME_PLUGINS: Record<string, Plugin<any>> = {
-  [PDFME_RU_PLUGIN_NAMES.text]: localizedTextPlugin,
-  [PDFME_RU_PLUGIN_NAMES.multiVariableText]: localizedMvtPlugin,
-  [PDFME_RU_PLUGIN_NAMES.table]: localizedTablePlugin,
-  [PDFME_RU_PLUGIN_NAMES.code128]: localizedCode128Plugin,
-  [PDFME_RU_PLUGIN_NAMES.ean13]: localizedEan13Plugin,
-  [PDFME_RU_PLUGIN_NAMES.qrcode]: localizedQrPlugin,
-  [PDFME_RU_PLUGIN_NAMES.image]: image,
-  [PDFME_RU_PLUGIN_NAMES.line]: line,
-  [PDFME_RU_PLUGIN_NAMES.rectangle]: rectangle,
-  [PDFME_RU_PLUGIN_NAMES.ellipse]: ellipse,
+  [PDFME_RU_PLUGIN_NAMES.text]: withRussianPropPanel(localizedTextPlugin),
+  [PDFME_RU_PLUGIN_NAMES.multiVariableText]: withRussianPropPanel(localizedMvtPlugin),
+  [PDFME_RU_PLUGIN_NAMES.table]: withRussianPropPanel(localizedTablePlugin),
+  [PDFME_RU_PLUGIN_NAMES.code128]: withRussianPropPanel(localizedCode128Plugin),
+  [PDFME_RU_PLUGIN_NAMES.ean13]: withRussianPropPanel(localizedEan13Plugin),
+  [PDFME_RU_PLUGIN_NAMES.qrcode]: withRussianPropPanel(localizedQrPlugin),
+  [PDFME_RU_PLUGIN_NAMES.image]: withRussianPropPanel(image),
+  [PDFME_RU_PLUGIN_NAMES.line]: withRussianPropPanel(line),
+  [PDFME_RU_PLUGIN_NAMES.rectangle]: withRussianPropPanel(rectangle),
+  [PDFME_RU_PLUGIN_NAMES.ellipse]: withRussianPropPanel(ellipse),
 };
 
 let cachedFontPromise: Promise<Font> | null = null;
