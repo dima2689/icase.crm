@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -27,7 +27,16 @@ import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
+import { isWpMediaConfigured, loadWpMediaConfig } from '../woocommerce/wpMediaConfig';
+import {
+  stockRowToUsedSyncTarget,
+  syncUsedItemPhotosToWooCommerce,
+} from '../woocommerce/wpMediaSync';
 import { StockDevicePhotosBlock } from './StockDevicePhotosBlock';
+import {
+  getUsedItemPhotoSummarySync,
+  loadUnifiedStockItemPhotos,
+} from './stockPhotoStorage';
 
 const MEMORY_CHIPS = [
   { label: '64', value: '64GB' },
@@ -84,7 +93,13 @@ export function EditStockItemModal({
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const canEditProtected = perms.canViewCostPrice;
+  const canEditPhotos = perms.canManageStock || perms.canReceiveStock;
   const updateMutation = useUpdateStockItem(staff);
+  const [autoSyncSitePhotos, setAutoSyncSitePhotos] = useState<boolean>(() => {
+    const wpCfg = loadWpMediaConfig();
+    return isWpMediaConfigured(wpCfg) && wpCfg.autoSyncUsedPhotos;
+  });
+  const [syncingPhotosOnSave, setSyncingPhotosOnSave] = useState(false);
 
   const categoryOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -128,6 +143,8 @@ export function EditStockItemModal({
 
   useEffect(() => {
     if (!opened || !row) return;
+    const wpCfg = loadWpMediaConfig();
+    setAutoSyncSitePhotos(isWpMediaConfigured(wpCfg) && wpCfg.autoSyncUsedPhotos);
     reset({
       model: row.model,
       categoryId: row.categoryId ? String(row.categoryId) : null,
@@ -146,6 +163,7 @@ export function EditStockItemModal({
     });
   }, [opened, row, canEditProtected, reset]);
 
+  const watchedModel = watch('model') || '';
   const watchedCondition = watch('conditionLabel');
   const watchedMemory = watch('memory') || '';
   const watchedSku = watch('sku') || '';
@@ -228,6 +246,55 @@ export function EditStockItemModal({
         cost: canEditProtected ? (values.cost ?? null) : undefined,
         qty: !row.isSerialized ? values.qty : undefined,
       });
+
+      // Автовыгрузка фото на сайт (СТРОГО только для Б/У товаров и никогда для Новых)
+      if (
+        values.conditionLabel === 'Б/У' &&
+        canEditPhotos &&
+        autoSyncSitePhotos &&
+        isWpMediaConfigured()
+      ) {
+        const storedPhotos = await loadUnifiedStockItemPhotos({
+          ...row,
+          conditionKind: 'used',
+        });
+        const photoSummary = getUsedItemPhotoSummarySync({
+          ...row,
+          conditionKind: 'used',
+        });
+
+        if (storedPhotos.length > 0 && !photoSummary.allSynced) {
+          setSyncingPhotosOnSave(true);
+          try {
+            const syncRes = await syncUsedItemPhotosToWooCommerce(
+              stockRowToUsedSyncTarget(row, {
+                condition: 'used',
+                model: values.model,
+                sku: values.sku,
+                imei: canEditProtected ? values.imei : row.imei,
+                serialNo: canEditProtected ? values.serialNo : row.serialNo,
+              }),
+              storedPhotos,
+            );
+            notifications.show({
+              color: 'teal',
+              title: 'Фотографии Б/У обновлены на сайте',
+              message: `Загружено ${syncRes.totalGalleryCount} фото на сайт (обложка + галерея обновлены)`,
+            });
+          } catch (syncErr) {
+            notifications.show({
+              color: 'orange',
+              title: 'Карточка сохранена, но фото не отправлены на сайт',
+              message:
+                syncErr instanceof Error
+                  ? syncErr.message
+                  : 'Откройте товар и нажмите «Отправить фото на сайт»',
+            });
+          } finally {
+            setSyncingPhotosOnSave(false);
+          }
+        }
+      }
 
       notifications.show({
         color: 'teal',
@@ -585,7 +652,23 @@ export function EditStockItemModal({
               {...register('comment')}
             />
 
-            {watchedCondition === 'Б/У' && <StockDevicePhotosBlock row={row} compact />}
+            {watchedCondition === 'Б/У' && (
+              <StockDevicePhotosBlock
+                row={row}
+                compact
+                effectiveCondition="used"
+                draftOverrides={{
+                  model: watchedModel,
+                  sku: watchedSku,
+                  imei: canEditProtected ? watchedImei : row.imei,
+                  serialNo: canEditProtected ? watchedSerial : row.serialNo,
+                }}
+                autoSyncChecked={autoSyncSitePhotos}
+                onAutoSyncChange={setAutoSyncSitePhotos}
+                showManualSyncButton
+                canEdit={canEditPhotos}
+              />
+            )}
           </Stack>
 
           {/* Закреплённый футер модалки */}
@@ -604,7 +687,7 @@ export function EditStockItemModal({
                 color="blue"
                 size={isMobile ? 'md' : 'sm'}
                 leftSection={<Save size={15} />}
-                loading={updateMutation.isPending}
+                loading={updateMutation.isPending || syncingPhotosOnSave}
                 disabled={Boolean(duplicateCodeMatch)}
               >
                 Сохранить изменения

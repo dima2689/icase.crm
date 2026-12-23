@@ -38,6 +38,7 @@ import {
   Bookmark,
   BookmarkX,
   Calculator,
+  Camera,
   Check,
   CheckSquare,
   ClipboardCheck,
@@ -104,6 +105,10 @@ import { ImportPriceListModal } from '../../features/stock/ImportPriceListModal'
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
 import { StockServicesPanel } from '../../features/services/StockServicesPanel';
 import { useServicesCatalog } from '../../features/services/servicesCatalog';
+import {
+  getUsedItemPhotoSummarySync,
+  useUsedPhotosMetaMap,
+} from '../../features/stock/stockPhotoStorage';
 import {
   findReservationForStockRow,
   formatReserveUntilBadge,
@@ -237,6 +242,7 @@ export function StockScreen({
   const [writeOffRows, setWriteOffRows] = useState<StockRow[]>([]);
   const [batchRepriceOpened, setBatchRepriceOpened] = useState<boolean>(false);
   const [reserveItemRow, setReserveItemRow] = useState<StockRow | null>(null);
+  const usedPhotosMetaMap = useUsedPhotosMetaMap();
   const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
     loadStockReservationsMap(),
   );
@@ -775,30 +781,109 @@ export function StockScreen({
       {
         accessorKey: 'model',
         header: 'Модель',
-        size: 245,
+        size: 265,
         Cell: ({ row }) => {
           const item = row.original;
+          const isUsed = item.conditionKind === 'used';
+          const photoSummary = isUsed
+            ? getUsedItemPhotoSummarySync(item, usedPhotosMetaMap)
+            : null;
+
           return (
-            <Box>
-              <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
-                {item.model}
-              </Text>
-              <Group gap={6} mt={2} wrap="wrap">
-                <Text size="xs" c="dimmed">
-                  {item.categoryName}
+            <Group gap="xs" wrap="nowrap" align="center">
+              {isUsed && photoSummary && photoSummary.count > 0 && (
+                <Tooltip
+                  label={
+                    photoSummary.allSynced
+                      ? `Б/У отфотографировано: ${photoSummary.count} фото (выгружено на сайт)`
+                      : `Б/У отфотографировано: ${photoSummary.count} фото (локально, ещё не на сайте)`
+                  }
+                  withArrow
+                >
+                  <Box
+                    pos="relative"
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 8,
+                      overflow: 'hidden',
+                      border: photoSummary.allSynced
+                        ? '1.5px solid #0D9488'
+                        : '1px solid #CBD5E1',
+                      backgroundColor: '#F1F5F9',
+                      flexShrink: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {photoSummary.coverUrl ? (
+                      <img
+                        src={photoSummary.coverUrl}
+                        alt={item.model}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      <Camera size={15} color="#0D9488" />
+                    )}
+                  </Box>
+                </Tooltip>
+              )}
+
+              <Box style={{ minWidth: 0, flex: 1 }}>
+                <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
+                  {item.model}
                 </Text>
-                {item.sku && (
-                  <Text size="xs" c="dimmed" className="mono-imei">
-                    · {item.sku}
+                <Group gap={6} mt={2} wrap="wrap">
+                  <Text size="xs" c="dimmed">
+                    {item.categoryName}
                   </Text>
-                )}
-                {isStockRowPublishedToTelegram(item, marketingConfig.publishedTelegramMap) && (
-                  <Badge size="xs" variant="light" color="teal">
-                    Опубликовано в TG
-                  </Badge>
-                )}
-              </Group>
-            </Box>
+                  {item.sku && (
+                    <Text size="xs" c="dimmed" className="mono-imei">
+                      · {item.sku}
+                    </Text>
+                  )}
+                  {isUsed && photoSummary && (
+                    photoSummary.count > 0 ? (
+                      <Tooltip
+                        label={
+                          photoSummary.allSynced
+                            ? 'Все фото Б/У синхронизированы с сайтом'
+                            : 'Фото сохранены в карточке (нажмите «Отправить фото на сайт» в шторке)'
+                        }
+                        withArrow
+                      >
+                        <Badge
+                          size="xs"
+                          variant="light"
+                          color={photoSummary.allSynced ? 'teal' : 'blue'}
+                          leftSection={<Camera size={10} />}
+                          className="tabular-nums"
+                        >
+                          {photoSummary.count} фото{photoSummary.allSynced ? ' · сайт' : ''}
+                        </Badge>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip label="Б/У устройство ещё без реальных фотографий" withArrow>
+                        <Badge
+                          size="xs"
+                          variant="outline"
+                          color="gray"
+                          leftSection={<Camera size={10} />}
+                        >
+                          Без фото
+                        </Badge>
+                      </Tooltip>
+                    )
+                  )}
+                  {isStockRowPublishedToTelegram(item, marketingConfig.publishedTelegramMap) && (
+                    <Badge size="xs" variant="light" color="teal">
+                      Опубликовано в TG
+                    </Badge>
+                  )}
+                </Group>
+              </Box>
+            </Group>
           );
         },
       },
@@ -1218,7 +1303,7 @@ export function StockScreen({
     );
 
     return list;
-  }, [showCost, allowPos, allowTransfer, allowWriteOff, onSendToPos, onSendToRepair, printingBatch, marketingConfig.publishedTelegramMap, reservationsMap]);
+  }, [showCost, allowPos, allowTransfer, allowWriteOff, onSendToPos, onSendToRepair, printingBatch, marketingConfig.publishedTelegramMap, reservationsMap, usedPhotosMetaMap]);
 
   const mobileHiddenColumns = useMemo(
     () => ({
@@ -1791,6 +1876,7 @@ export function StockScreen({
           rowSelection={rowSelection}
           publishedTelegramMap={marketingConfig.publishedTelegramMap}
           reservationsMap={reservationsMap}
+          usedPhotosMetaMap={usedPhotosMetaMap}
           onToggleRow={handleToggleSingleRow}
           onTogglePageRows={handleToggleManyRows}
           onSelectAllFiltered={handleSelectAllFiltered}

@@ -21,6 +21,7 @@ import {
   BatteryCharging,
   Bookmark,
   BookmarkX,
+  Camera,
   Check,
   Clock,
   Copy,
@@ -33,6 +34,10 @@ import {
 } from 'lucide-react';
 import { STOCK_STATUS_LABELS, type StockRow } from '../../api/types';
 import { isStockRowPublishedToTelegram } from '../../features/marketing/marketingConfig';
+import {
+  getUsedItemPhotoSummarySync,
+  type UsedPhotosMetaMap,
+} from '../../features/stock/stockPhotoStorage';
 import {
   findReservationForStockRow,
   formatReserveUntilBadge,
@@ -51,6 +56,7 @@ export interface StockMobileCardListProps {
   rowSelection: MRT_RowSelectionState;
   publishedTelegramMap?: Record<string, string>;
   reservationsMap?: StockReservationsMap;
+  usedPhotosMetaMap?: UsedPhotosMetaMap;
   onToggleRow: (rowId: string, checked: boolean) => void;
   onTogglePageRows: (rowIds: string[], checked: boolean) => void;
   onSelectAllFiltered: () => void;
@@ -78,6 +84,7 @@ export function StockMobileCardList({
   rowSelection,
   publishedTelegramMap = {},
   reservationsMap = {},
+  usedPhotosMetaMap = {},
   onToggleRow,
   onTogglePageRows,
   onSelectAllFiltered,
@@ -178,6 +185,10 @@ export function StockMobileCardList({
         const publishedInTg = isStockRowPublishedToTelegram(item, publishedTelegramMap);
         const reservation = findReservationForStockRow(item, reservationsMap);
         const isReserved = Boolean(reservation) || item.status === 'reserved';
+        const usedPhotoSummary =
+          item.conditionKind === 'used'
+            ? getUsedItemPhotoSummarySync(item, usedPhotosMetaMap)
+            : null;
 
         return (
           <Paper
@@ -213,6 +224,35 @@ export function StockMobileCardList({
                       aria-label={`Выбрать ${item.model}`}
                     />
                   </Box>
+
+                  {usedPhotoSummary && usedPhotoSummary.count > 0 && (
+                    <Box
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        border: usedPhotoSummary.allSynced
+                          ? '1.5px solid #0D9488'
+                          : '1px solid #CBD5E1',
+                        backgroundColor: '#F1F5F9',
+                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {usedPhotoSummary.coverUrl ? (
+                        <img
+                          src={usedPhotoSummary.coverUrl}
+                          alt={item.model}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <Camera size={15} color="#0D9488" />
+                      )}
+                    </Box>
+                  )}
 
                   <Box style={{ minWidth: 0, flex: 1 }}>
                     <Text fw={700} size="sm" lineClamp={2} lh={1.25}>
@@ -272,6 +312,28 @@ export function StockMobileCardList({
                       </Badge>
                     </Tooltip>
                   )}
+
+                  {usedPhotoSummary &&
+                    (usedPhotoSummary.count > 0 ? (
+                      <Badge
+                        size="xs"
+                        variant="light"
+                        color={usedPhotoSummary.allSynced ? 'teal' : 'blue'}
+                        leftSection={<Camera size={10} />}
+                        className="tabular-nums"
+                      >
+                        {usedPhotoSummary.count} фото{usedPhotoSummary.allSynced ? ' · сайт' : ''}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        size="xs"
+                        variant="outline"
+                        color="gray"
+                        leftSection={<Camera size={10} />}
+                      >
+                        Без фото
+                      </Badge>
+                    ))}
 
                   {publishedInTg && (
                     <Badge size="xs" variant="light" color="teal">

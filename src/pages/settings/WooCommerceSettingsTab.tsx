@@ -9,6 +9,7 @@ import {
   CopyButton,
   Divider,
   Group,
+  Image as MantineImage,
   Loader,
   Paper,
   PasswordInput,
@@ -27,6 +28,7 @@ import {
   AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -52,8 +54,17 @@ import {
   type WooTestConnectionResult,
   type WooUnmatchedProductItem,
 } from '../../api/woo';
-import { RequirePermission, usePermissions } from '../../auth/permissions';
 import type { StaffProfile } from '../../api/types';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
+import {
+  isWpMediaConfigured,
+  loadWpMediaConfig,
+  saveWpMediaConfig,
+  syncWpMediaSiteUrlIfEmpty,
+  testWordPressMediaAccess,
+  type WpMediaAccessCheckResult,
+} from '../../features/woocommerce/wpMediaConfig';
+import { supabaseConfig } from '../../api/client';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export interface WooCommerceSettingsTabProps {
@@ -84,12 +95,20 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
   const fullSyncMutation = useRunFullWooSync();
   const updateSkuMutation = useUpdateProductSkuOrPrice();
 
-  const [siteUrl, setSiteUrl] = useState('');
+  const initialWpMedia = useMemo(() => loadWpMediaConfig(), []);
+
+  const [siteUrl, setSiteUrl] = useState(() => initialWpMedia.siteUrl);
   const [consumerKey, setConsumerKey] = useState('');
   const [consumerSecret, setConsumerSecret] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [ordersEnabled, setOrdersEnabled] = useState(true);
+
+  // Поля доступа к Медиабиблиотеке WordPress (загрузка фото Б/У товаров)
+  const [wpUsername, setWpUsername] = useState(() => initialWpMedia.wpUsername);
+  const [wpAppPassword, setWpAppPassword] = useState(() => initialWpMedia.wpAppPassword);
+  const [wpMediaTesting, setWpMediaTesting] = useState(false);
+  const [wpMediaStatus, setWpMediaStatus] = useState<WpMediaAccessCheckResult | null>(null);
 
   const [connectionBadge, setConnectionBadge] = useState<WooTestConnectionResult | null>(null);
   const [lastFullSyncReport, setLastFullSyncReport] = useState<WooFullSyncResult | null>(null);
@@ -99,12 +118,25 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
   useEffect(() => {
     const cfg = adminQuery.data?.config;
     if (!cfg) return;
-    setSiteUrl((prev) => (prev.trim() ? prev : cfg.siteUrl || ''));
+    if (cfg.siteUrl) {
+      syncWpMediaSiteUrlIfEmpty(cfg.siteUrl);
+      setSiteUrl((prev) => (prev.trim() ? prev : cfg.siteUrl || ''));
+    }
     setSyncEnabled(cfg.syncEnabled);
     setOrdersEnabled(cfg.ordersEnabled);
   }, [adminQuery.data?.config]);
 
   const webhookUrl = useMemo(() => resolveWooWebhookEndpointUrl(), []);
+
+  const wpMediaConfigured = useMemo(
+    () =>
+      isWpMediaConfigured({
+        siteUrl: siteUrl.trim() || adminQuery.data?.config?.siteUrl || '',
+        wpUsername,
+        wpAppPassword,
+      }),
+    [siteUrl, adminQuery.data?.config?.siteUrl, wpUsername, wpAppPassword],
+  );
 
   const displayedUnmatched: WooUnmatchedProductItem[] = useMemo(() => {
     const rawList = lastFullSyncReport?.unmatchedItems ?? adminQuery.data?.unmatchedItems ?? [];
@@ -122,7 +154,30 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
     [adminQuery.data?.logs, lastFullSyncReport?.logs],
   );
 
+  const persistLocalWpMediaSettings = () => {
+    const effectiveSiteUrl = siteUrl.trim() || adminQuery.data?.config?.siteUrl || '';
+    saveWpMediaConfig({
+      siteUrl: effectiveSiteUrl,
+      wpUsername: wpUsername.trim(),
+      wpAppPassword: wpAppPassword.trim(),
+      ...(consumerKey.trim() ? { wcConsumerKey: consumerKey.trim() } : {}),
+      ...(consumerSecret.trim() ? { wcConsumerSecret: consumerSecret.trim() } : {}),
+    });
+  };
+
   const handleSaveSettings = async () => {
+    // Всегда сохраняем локальный конфиг WP Media (даже в автономном / офлайн-режиме стенда)
+    persistLocalWpMediaSettings();
+
+    if (!supabaseConfig.isConfigured) {
+      notifications.show({
+        color: 'teal',
+        title: 'Настройки WordPress Media сохранены',
+        message: 'Логин и пароль приложения WordPress записаны для выгрузки фото Б/У товаров.',
+      });
+      return;
+    }
+
     try {
       await saveSettingsMutation.mutateAsync({
         siteUrl: siteUrl.trim(),
@@ -137,15 +192,48 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
       setWebhookSecret('');
       notifications.show({
         color: 'teal',
-        title: 'Настройки WooCommerce сохранены',
-        message: 'Ключи зашифрованы на сервере и готовы к обмену с сайтом',
+        title: 'Настройки WooCommerce и WordPress Media сохранены',
+        message: 'Ключи синхронизации и доступ к Медиабиблиотеке WP готовы к работе',
       });
     } catch (err) {
       notifications.show({
-        color: 'red',
-        title: 'Ошибка сохранения настроек',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+        color: 'orange',
+        title: 'Доступ WP Media сохранён локально',
+        message:
+          err instanceof Error
+            ? `Серверная синхронизация вернула ошибку: ${err.message}`
+            : 'Проверьте права доступа к серверным настройкам',
       });
+    }
+  };
+
+  const handleTestWpMediaAccess = async () => {
+    const effectiveSiteUrl = siteUrl.trim() || adminQuery.data?.config?.siteUrl || '';
+    setWpMediaTesting(true);
+    try {
+      const result = await testWordPressMediaAccess({
+        siteUrl: effectiveSiteUrl,
+        wpUsername: wpUsername.trim(),
+        wpAppPassword: wpAppPassword.trim(),
+      });
+      setWpMediaStatus(result);
+
+      if (result.ok) {
+        persistLocalWpMediaSettings();
+        notifications.show({
+          color: 'teal',
+          title: 'Медиабиблиотека WordPress подключена',
+          message: `Авторизован пользователь «${result.userName || wpUsername.trim()}» — загрузка фото Б/У активна`,
+        });
+      } else {
+        notifications.show({
+          color: 'red',
+          title: 'Нет доступа к Медиабиблиотеке WP',
+          message: result.error || 'Проверьте логин и Пароль приложения WordPress',
+        });
+      }
+    } finally {
+      setWpMediaTesting(false);
     }
   };
 
@@ -216,6 +304,7 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
   };
 
   const cfgState = adminQuery.data?.config;
+  void MantineImage;
 
   return (
     <RequirePermission
@@ -227,7 +316,7 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
       }
     >
       <Stack gap="md">
-        {/* 1. Блок подключения к WooCommerce REST API v3 */}
+        {/* 1. Блок подключения к WooCommerce REST API v3 и WordPress Media */}
         <Paper p="md" radius="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
           <Stack gap="sm">
             <Group justify="space-between" align="center" wrap="wrap" gap="xs">
@@ -354,6 +443,105 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
                 />
               </Box>
             </SimpleGrid>
+
+            <Divider color="#E2E8F0" my={4} />
+
+            {/* Секция WordPress Media API (строго для загрузки живых фото Б/У устройств) */}
+            <Paper
+              p="sm"
+              radius="md"
+              style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
+            >
+              <Stack gap="xs">
+                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                  <Group gap="xs" wrap="wrap">
+                    <Camera size={17} color="#0D9488" />
+                    <Text fw={700} size="sm">
+                      Медиабиблиотека WordPress (выгрузка реальных фото Б/У устройств)
+                    </Text>
+                    <Badge color={wpMediaConfigured ? 'teal' : 'gray'} variant="light" size="sm">
+                      {wpMediaConfigured ? 'Доступ заполнен' : 'Не настроено'}
+                    </Badge>
+                    <Badge color="blue" variant="outline" size="xs">
+                      Строго только для Б/У
+                    </Badge>
+                  </Group>
+
+                  {wpMediaStatus && (
+                    <Badge
+                      size="md"
+                      radius="sm"
+                      color={wpMediaStatus.ok ? 'teal' : 'red'}
+                      variant="light"
+                      leftSection={
+                        wpMediaStatus.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />
+                      }
+                    >
+                      {wpMediaStatus.ok
+                        ? `Доступ активен · ${wpMediaStatus.userName || wpUsername}`
+                        : 'Ошибка доступа WP'}
+                    </Badge>
+                  )}
+                </Group>
+
+                <Text size="xs" c="dimmed">
+                  Используется для прямой загрузки сжатых JPEG (<Code>POST /wp-json/wp/v2/media</Code>
+                  ) и обновления галереи исключительно у <b>Б/У товаров</b>. Студийные фото новых
+                  товаров никогда не затрагиваются.
+                </Text>
+
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                  <TextInput
+                    label="Логин WordPress"
+                    placeholder="admin"
+                    description="Логин администратора или менеджера магазина в WordPress"
+                    value={wpUsername}
+                    onChange={(e) => setWpUsername(e.currentTarget.value)}
+                  />
+
+                  <PasswordInput
+                    label="Пароль приложения WordPress"
+                    placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
+                    description="WordPress → Пользователи → Профиль → Пароли приложений"
+                    value={wpAppPassword}
+                    onChange={(e) => setWpAppPassword(e.currentTarget.value)}
+                  />
+                </SimpleGrid>
+
+                {wpMediaStatus && !wpMediaStatus.ok && wpMediaStatus.error && (
+                  <Alert color="red" variant="light" icon={<AlertCircle size={15} />} py={8}>
+                    <Text size="xs">{wpMediaStatus.error}</Text>
+                  </Alert>
+                )}
+
+                {wpMediaStatus && wpMediaStatus.ok && (
+                  <Alert color="teal" variant="light" icon={<CheckCircle2 size={15} />} py={8}>
+                    <Text size="xs">
+                      Подключение к <Code>{wpMediaStatus.siteUrl}/wp-json/wp/v2/users/me</Code>{' '}
+                      успешно (пользователь: <b>{wpMediaStatus.userName}</b>
+                      {wpMediaStatus.roles && wpMediaStatus.roles.length > 0
+                        ? `, роли: ${wpMediaStatus.roles.join(', ')}`
+                        : ''}
+                      ).
+                    </Text>
+                  </Alert>
+                )}
+
+                <Group justify="flex-end" wrap="wrap" gap="xs">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    color="teal"
+                    leftSection={<Camera size={14} />}
+                    loading={wpMediaTesting}
+                    onClick={() => void handleTestWpMediaAccess()}
+                  >
+                    Проверить доступ к Медиабиблиотеке WP
+                  </Button>
+                </Group>
+              </Stack>
+            </Paper>
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" pt={4}>
               <Switch

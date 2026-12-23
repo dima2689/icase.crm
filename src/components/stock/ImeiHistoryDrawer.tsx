@@ -395,9 +395,14 @@ export function ImeiHistoryDrawer({
               </Paper>
             )}
 
-            {/* Локальная галерея сжатых фото Б/У устройства (IndexedDB + автоподстановка в Telegram) */}
-            {(row.conditionKind === 'used' || /б\/?у|used|бу/i.test(`${row.conditionLabel} ${row.rawCondition}`)) && (
-              <StockDevicePhotosBlock row={row} />
+            {/* Блок «Фотографии для сайта (Б/У)» — строго только для состояния Б/У (used) */}
+            {row.conditionKind === 'used' && (
+              <StockDevicePhotosBlock
+                row={row}
+                effectiveCondition="used"
+                showManualSyncButton
+                canEdit={perms.canManageStock || perms.canReceiveStock}
+              />
             )}
 
             {/* Галерея фото Б/У с увеличением по клику */}

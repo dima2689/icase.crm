@@ -279,6 +279,7 @@ export interface StockRow {
   createdAt: string;
   memory?: string;
   color?: string;
+  wcProductId?: number | null;
 }
 
 export interface StockListResponse {

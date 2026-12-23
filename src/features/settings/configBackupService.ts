@@ -52,9 +52,21 @@ import {
 } from '../services/servicesCatalog';
 import { TRADEIN_CHECKLIST_STORAGE_KEY } from '../tradein/tradeInChecklist';
 import {
+  normalizeUsedPhotosMetaMap,
+  STOCK_PHOTOS_UPDATED_EVENT,
+  USED_PHOTOS_META_STORAGE_KEY,
+  type UsedPhotosMetaMap,
+} from '../stock/stockPhotoStorage';
+import {
   WARRANTY_DEFAULTS_STORAGE_KEY,
   type WarrantyDefaultsConfig,
 } from '../warranty/useWarrantyLookup';
+import {
+  normalizeWpMediaConfig,
+  WP_MEDIA_CONFIG_STORAGE_KEY,
+  WP_MEDIA_CONFIG_UPDATED_EVENT,
+  type WpMediaClientConfig,
+} from '../woocommerce/wpMediaConfig';
 
 export const CRM_BACKUP_SCHEMA_VERSION = 1 as const;
 export const CRM_BACKUP_APP_ID = 'crm-pos' as const;
@@ -115,6 +127,8 @@ export interface CrmConfigBackupSections {
   servicesCatalog?: ServiceItem[] | null;
   cashOutOps?: CashOutOperationRecord[] | null;
   dailyPlan?: DailyRevenuePlanStateV1 | null;
+  wpMedia?: Partial<WpMediaClientConfig> | null;
+  usedPhotosMeta?: UsedPhotosMetaMap | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -337,6 +351,33 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const rawDailyPlan = readJsonFromLocalStorage<unknown>(DAILY_PLAN_STORAGE_KEY);
   const dailyPlan = rawDailyPlan ? normalizeDailyRevenuePlan(rawDailyPlan) : null;
 
+  // 9f. Настройки загрузки медиа в WordPress / WooCommerce (crm_wp_media_config_v1)
+  const rawWpMedia = readJsonFromLocalStorage<unknown>(WP_MEDIA_CONFIG_STORAGE_KEY);
+  const normWpMedia = rawWpMedia ? normalizeWpMediaConfig(rawWpMedia) : null;
+  const wpMedia =
+    normWpMedia &&
+    (normWpMedia.siteUrl ||
+      normWpMedia.wpUsername ||
+      normWpMedia.wpAppPassword ||
+      normWpMedia.wcConsumerKey)
+      ? includeSecrets
+        ? { ...normWpMedia }
+        : {
+            ...normWpMedia,
+            wpAppPassword: '',
+            wcConsumerKey: '',
+            wcConsumerSecret: '',
+          }
+      : null;
+
+  // 9g. Синхронизированные ссылки и метаданные фото Б/У устройств (crm_used_photos_meta_v1)
+  const rawUsedPhotosMeta = readJsonFromLocalStorage<unknown>(USED_PHOTOS_META_STORAGE_KEY);
+  const normUsedPhotosMeta = rawUsedPhotosMeta
+    ? normalizeUsedPhotosMetaMap(rawUsedPhotosMeta)
+    : {};
+  const usedPhotosMeta =
+    Object.keys(normUsedPhotosMeta).length > 0 ? normUsedPhotosMeta : null;
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -376,6 +417,8 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       servicesCatalog,
       cashOutOps,
       dailyPlan,
+      wpMedia,
+      usedPhotosMeta,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -658,6 +701,40 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
       label: 'Дневной план выручки (Сводка дня)',
       detail: `Базовый план: ${normPlan.defaultPlanRub.toLocaleString('ru-RU')} ₽`,
     });
+  }
+
+  // 10g. wpMedia (crm_wp_media_config_v1)
+  if (sections.wpMedia && isPlainRecord(sections.wpMedia)) {
+    const normWp = normalizeWpMediaConfig(sections.wpMedia);
+    const hasWpSecret = Boolean(
+      normWp.wpAppPassword || normWp.wcConsumerKey || normWp.wcConsumerSecret,
+    );
+    if (hasWpSecret) hasAnySecrets = true;
+    if (normWp.siteUrl || normWp.wpUsername || hasWpSecret) {
+      summaryParts.push('доступ WordPress Media');
+      sectionItems.push({
+        key: 'wpMedia',
+        label: 'Медиабиблиотека WordPress (фото Б/У)',
+        detail: hasWpSecret
+          ? `URL, логин (${normWp.wpUsername || '—'}) и Пароль приложения WP`
+          : `URL и логин WP (${normWp.wpUsername || '—'}, без секретного пароля)`,
+        containsSecret: hasWpSecret,
+      });
+    }
+  }
+
+  // 10h. usedPhotosMeta (crm_used_photos_meta_v1)
+  if (sections.usedPhotosMeta && isPlainRecord(sections.usedPhotosMeta)) {
+    const cleanMeta = normalizeUsedPhotosMetaMap(sections.usedPhotosMeta);
+    const cnt = Object.keys(cleanMeta).length;
+    if (cnt > 0) {
+      summaryParts.push('метаданные фото Б/У');
+      sectionItems.push({
+        key: 'usedPhotosMeta',
+        label: 'Галереи и ссылки фото Б/У товаров на сайте',
+        detail: `Устройств с привязанными фото: ${cnt}`,
+      });
+    }
   }
 
   // 11. workstation
@@ -1077,6 +1154,51 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(DAILY_PLAN_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10g. Настройки Медиабиблиотеки WordPress (crm_wp_media_config_v1)
+  if (sections.wpMedia && isPlainRecord(sections.wpMedia)) {
+    const incWp = normalizeWpMediaConfig(sections.wpMedia);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(WP_MEDIA_CONFIG_STORAGE_KEY, incWp);
+    } else {
+      const curWp = normalizeWpMediaConfig(
+        readJsonFromLocalStorage<unknown>(WP_MEDIA_CONFIG_STORAGE_KEY),
+      );
+      writeJsonToLocalStorage(WP_MEDIA_CONFIG_STORAGE_KEY, {
+        ...curWp,
+        ...incWp,
+        siteUrl: incWp.siteUrl || curWp.siteUrl,
+        wpUsername: incWp.wpUsername || curWp.wpUsername,
+        wpAppPassword: incWp.wpAppPassword || curWp.wpAppPassword,
+        wcConsumerKey: incWp.wcConsumerKey || curWp.wcConsumerKey,
+        wcConsumerSecret: incWp.wcConsumerSecret || curWp.wcConsumerSecret,
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(WP_MEDIA_CONFIG_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10h. Метаданные фото Б/У товаров (crm_used_photos_meta_v1)
+  if (sections.usedPhotosMeta && isPlainRecord(sections.usedPhotosMeta)) {
+    const incPhotos = normalizeUsedPhotosMetaMap(sections.usedPhotosMeta);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(USED_PHOTOS_META_STORAGE_KEY, incPhotos);
+    } else {
+      const curPhotos = normalizeUsedPhotosMetaMap(
+        readJsonFromLocalStorage<unknown>(USED_PHOTOS_META_STORAGE_KEY),
+      );
+      writeJsonToLocalStorage(
+        USED_PHOTOS_META_STORAGE_KEY,
+        mergeUpdatedAtDictionary(curPhotos, incPhotos),
+      );
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(STOCK_PHOTOS_UPDATED_EVENT));
     }
     appliedSectionsCount += 1;
   }

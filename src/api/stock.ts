@@ -221,6 +221,15 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       createdAt: String(rawUnit.created_at ?? prod.created_at ?? ''),
       memory: String(attrs.storage ?? prod.memory ?? '').trim(),
       color: String(attrs.color ?? prod.color ?? '').trim(),
+      wcProductId: isUsed
+        ? rawUnit.woo_id != null && Number(rawUnit.woo_id) > 0
+          ? Number(rawUnit.woo_id)
+          : isUsedConditionText(String(prod.condition || ''), cat?.isUsed) &&
+              prod.woo_id != null &&
+              Number(prod.woo_id) > 0
+            ? Number(prod.woo_id)
+            : null
+        : null,
     });
   }
 
@@ -280,6 +289,8 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       originRef: '',
       lastRef: '',
       createdAt: String(prod.created_at ?? ''),
+      wcProductId:
+        isUsed && prod.woo_id != null && Number(prod.woo_id) > 0 ? Number(prod.woo_id) : null,
     });
   }
 

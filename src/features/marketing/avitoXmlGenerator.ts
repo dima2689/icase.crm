@@ -1,4 +1,5 @@
 import type { StockRow } from '../../api/types';
+import { getUsedItemPhotoSummarySync } from '../stock/stockPhotoStorage';
 import {
   extractDeviceSpecs,
   loadMarketingConfig,
@@ -250,7 +251,10 @@ function collectHttpImageUrls(
   row: StockRow,
   extraUrlsByRowId?: Record<string, string[]>,
 ): string[] {
+  const syncedUsedUrls =
+    row.conditionKind === 'used' ? getUsedItemPhotoSummarySync(row).publicUrls : [];
   const candidates = [
+    ...syncedUsedUrls,
     ...(Array.isArray(row.photoPaths) ? row.photoPaths : []),
     ...(extraUrlsByRowId?.[row.rowId] ?? []),
   ];

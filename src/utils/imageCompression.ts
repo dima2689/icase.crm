@@ -12,11 +12,11 @@ export interface CompressionPresetConfig {
 
 export const IMAGE_COMPRESSION_PRESETS: Record<ImageCompressionPreset, CompressionPresetConfig> = {
   stock: {
-    maxSizeMB: 0.25,
+    maxSizeMB: 0.34,
     maxWidthOrHeight: 1600,
     useWebWorker: true,
     fileType: 'image/jpeg',
-    initialQuality: 0.82,
+    initialQuality: 0.84,
   },
   telegram: {
     maxSizeMB: 0.4,

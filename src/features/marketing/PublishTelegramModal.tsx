@@ -36,9 +36,7 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 import { compressMultiplePhotos, formatFileSize } from '../../utils/imageCompression';
 import {
-  getStockPhotoItemId,
-  loadStockItemPhotos,
-  storedStockPhotosToFiles,
+  loadUnifiedStockItemPhotos,
 } from '../stock/stockPhotoStorage';
 import {
   isStockRowPublishedToTelegram,
@@ -58,9 +56,15 @@ export interface PublishTelegramModalProps {
   onPublished?: (row: StockRow) => void;
 }
 
+export interface TelegramMediaUploadItem {
+  file?: File | null;
+  remoteUrl?: string;
+}
+
 interface AttachedPhotoItem {
   id: string;
-  file: File;
+  file?: File | null;
+  remoteUrl?: string;
   previewUrl: string;
   originalSize: number;
   compressedSize: number;
@@ -96,12 +100,19 @@ export async function publishPostToTelegramChannel(params: {
   botToken: string;
   channelId: string;
   text: string;
-  photos: File[];
+  photos?: File[];
+  mediaItems?: TelegramMediaUploadItem[];
 }): Promise<{ ok: boolean; error?: string }> {
   const token = normalizeTelegramBotToken(params.botToken);
   const chatId = params.channelId.trim();
   const cleanText = params.text.trim();
-  const files = params.photos.slice(0, MAX_TELEGRAM_PHOTOS);
+  const rawItems: TelegramMediaUploadItem[] =
+    params.mediaItems && params.mediaItems.length > 0
+      ? params.mediaItems
+      : (params.photos ?? []).map((f) => ({ file: f }));
+  const files = rawItems
+    .filter((it) => it.file instanceof File || (it.remoteUrl && /^https?:\/\//i.test(it.remoteUrl)))
+    .slice(0, MAX_TELEGRAM_PHOTOS);
 
   if (!token) {
     return {
@@ -158,20 +169,34 @@ export async function publishPostToTelegramChannel(params: {
 
     const fitsInCaption = cleanText.length <= TELEGRAM_CAPTION_MAX_LEN;
 
-    // Режим 2: 1 фото -> sendPhoto (FormData)
+    // Режим 2: 1 фото -> sendPhoto (FormData для локального File или JSON для публичного URL сайта)
     if (files.length === 1) {
-      const formData = new FormData();
-      formData.append('chat_id', chatId);
-      formData.append('photo', files[0], files[0].name || 'device-photo.jpg');
-      if (cleanText && fitsInCaption) {
-        formData.append('caption', cleanText);
+      const single = files[0];
+      let res: Response;
+      if (single.file instanceof File) {
+        const formData = new FormData();
+        formData.append('chat_id', chatId);
+        formData.append('photo', single.file, single.file.name || 'device-photo.jpg');
+        if (cleanText && fitsInCaption) {
+          formData.append('caption', cleanText);
+        }
+        res = await fetch(`${baseUrl}/sendPhoto`, {
+          method: 'POST',
+          body: formData,
+          signal: controller.signal,
+        });
+      } else {
+        res = await fetch(`${baseUrl}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            photo: single.remoteUrl,
+            ...(cleanText && fitsInCaption ? { caption: cleanText } : {}),
+          }),
+          signal: controller.signal,
+        });
       }
-
-      const res = await fetch(`${baseUrl}/sendPhoto`, {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         description?: string;
@@ -192,15 +217,22 @@ export async function publishPostToTelegramChannel(params: {
       return { ok: true };
     }
 
-    // Режим 3: 2..10 фото -> sendMediaGroup (FormData + attach://photo_i)
+    // Режим 3: 2..10 фото -> sendMediaGroup (FormData + attach://photo_i или публичный URL с сайта)
     const formData = new FormData();
     formData.append('chat_id', chatId);
-    const mediaSpec = files.map((file, idx) => {
-      const fieldName = `photo_${idx}`;
-      formData.append(fieldName, file, file.name || `device-photo-${idx + 1}.jpg`);
+    const mediaSpec = files.map((item, idx) => {
+      if (item.file instanceof File) {
+        const fieldName = `photo_${idx}`;
+        formData.append(fieldName, item.file, item.file.name || `device-photo-${idx + 1}.jpg`);
+        return {
+          type: 'photo',
+          media: `attach://${fieldName}`,
+          ...(idx === 0 && cleanText && fitsInCaption ? { caption: cleanText } : {}),
+        };
+      }
       return {
         type: 'photo',
-        media: `attach://${fieldName}`,
+        media: String(item.remoteUrl || ''),
         ...(idx === 0 && cleanText && fitsInCaption ? { caption: cleanText } : {}),
       };
     });
@@ -300,25 +332,68 @@ export function PublishTelegramModal({
     });
     setCompressing(null);
 
-    // Автоматически подтягиваем уже загруженные сжатые фото из карточки товара на Складе
+    // Автоматически подтягиваем локальные сжатые фото и/или публичные URL фото Б/У с сайта
     let cancelled = false;
-    const stockItemId = getStockPhotoItemId(row);
-    void loadStockItemPhotos(stockItemId).then((stored) => {
-      if (cancelled || stored.length === 0) return;
-      const converted = storedStockPhotosToFiles(stored).slice(0, MAX_TELEGRAM_PHOTOS);
-      const nextItems: AttachedPhotoItem[] = converted.map((item) => ({
-        id: `stock-${item.id}`,
-        file: item.file,
-        previewUrl: URL.createObjectURL(item.file),
-        originalSize: item.originalSize,
-        compressedSize: item.compressedSize,
-        fromStockCard: true,
-      }));
-      setPhotos((prev) => {
-        revokeAllPreviews(prev);
-        return nextItems;
+    if (row.conditionKind === 'used') {
+      void loadUnifiedStockItemPhotos(row).then(async (unified) => {
+        if (cancelled || unified.length === 0) return;
+        const bounded = unified.slice(0, MAX_TELEGRAM_PHOTOS);
+        const nextItems: AttachedPhotoItem[] = [];
+
+        for (let idx = 0; idx < bounded.length; idx += 1) {
+          const item = bounded[idx];
+          if (item.blob instanceof Blob) {
+            const file =
+              item.blob instanceof File
+                ? item.blob
+                : new File([item.blob], item.name || `used-photo-${idx + 1}.jpg`, {
+                    type: item.blob.type || 'image/jpeg',
+                    lastModified: Date.parse(item.createdAt) || Date.now(),
+                  });
+            nextItems.push({
+              id: `stock-${item.id}`,
+              file,
+              remoteUrl: item.url,
+              previewUrl: URL.createObjectURL(file),
+              originalSize: item.originalSize || file.size,
+              compressedSize: item.compressedSize || file.size,
+              fromStockCard: true,
+            });
+          } else if (item.url && /^https?:\/\//i.test(item.url)) {
+            let fetchedFile: File | null = null;
+            try {
+              const resp = await fetch(item.url);
+              if (resp.ok) {
+                const b = await resp.blob();
+                if (b.size > 0) {
+                  fetchedFile = new File([b], item.name || `site-photo-${idx + 1}.jpg`, {
+                    type: b.type || 'image/jpeg',
+                  });
+                }
+              }
+            } catch {
+              fetchedFile = null;
+            }
+            nextItems.push({
+              id: `stock-${item.id}`,
+              file: fetchedFile,
+              remoteUrl: item.url,
+              previewUrl: fetchedFile ? URL.createObjectURL(fetchedFile) : item.url,
+              originalSize: item.originalSize || fetchedFile?.size || 0,
+              compressedSize: item.compressedSize || fetchedFile?.size || 0,
+              fromStockCard: true,
+            });
+          }
+        }
+
+        if (!cancelled && nextItems.length > 0) {
+          setPhotos((prev) => {
+            revokeAllPreviews(prev);
+            return nextItems;
+          });
+        }
       });
-    });
+    }
 
     return () => {
       cancelled = true;
@@ -459,7 +534,10 @@ export function PublishTelegramModal({
         botToken: effectiveBotToken,
         channelId: effectiveChannelId,
         text: postText,
-        photos: photos.map((p) => p.file),
+        mediaItems: photos.map((p) => ({
+          file: p.file ?? null,
+          remoteUrl: p.remoteUrl,
+        })),
       });
 
       if (!result.ok) {
@@ -488,8 +566,8 @@ export function PublishTelegramModal({
     let compressed = 0;
     let fromStockCount = 0;
     for (const ph of photos) {
-      original += ph.originalSize || ph.file.size;
-      compressed += ph.compressedSize || ph.file.size;
+      original += ph.originalSize || ph.file?.size || 0;
+      compressed += ph.compressedSize || ph.file?.size || 0;
       if (ph.fromStockCard) fromStockCount += 1;
     }
     const savedPercent =
