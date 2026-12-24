@@ -169,3 +169,36 @@ export function mapBackendError(err: unknown, context?: string): Error {
   }
   return new Error(msg);
 }
+
+export interface PostgrestPageResult {
+  data: unknown[] | null;
+  error: unknown;
+}
+
+/**
+ * Загружает все строки таблицы PostgREST страницами по `pageSize = 1000` (`.range(from, to)`),
+ * чтобы дефолтный лимит `PGRST_DB_MAX_ROWS=1000` никогда не обрезал номенклатуру (например, Samsung и кириллицу после Apple).
+ */
+export async function fetchAllPostgrestRows<T = Record<string, unknown>>(
+  fetchPage: (from: number, to: number) => PromiseLike<PostgrestPageResult>,
+  options?: { pageSize?: number; maxRows?: number; context?: string },
+): Promise<T[]> {
+  const pageSize = Math.max(1, options?.pageSize ?? 1000);
+  const maxRows = Math.max(pageSize, options?.maxRows ?? 25_000);
+  const allRows: T[] = [];
+
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const end = Math.min(offset + pageSize - 1, maxRows - 1);
+    const { data, error } = await fetchPage(offset, end);
+    if (error) {
+      throw mapBackendError(error, options?.context);
+    }
+    const batch = Array.isArray(data) ? (data as T[]) : [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
+
+  return allRows;
+}

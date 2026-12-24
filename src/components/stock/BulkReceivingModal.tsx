@@ -10,6 +10,7 @@ import {
   Box,
   Button,
   Collapse,
+  Combobox,
   Divider,
   Group,
   Image,
@@ -26,6 +27,7 @@ import {
   Text,
   TextInput,
   Tooltip,
+  useCombobox,
 } from '@mantine/core';
 import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
 import { notifications } from '@mantine/notifications';
@@ -71,6 +73,7 @@ import {
   findCatalogProductForTac,
   findSiblingProductForStorage,
   formatSuggestedTacProductName,
+  inferReceivingPresetFromName,
   isValidImeiLuhn,
   lookupQuickReceiveMemoryByModelId,
   lookupQuickReceiveMemoryByTac,
@@ -189,6 +192,11 @@ function inferTrackingType(
   return 'imei';
 }
 
+export interface BulkReceivingPreset {
+  product?: CatalogProduct | null;
+  modelQuery?: string;
+}
+
 export interface BulkReceivingModalProps {
   opened: boolean;
   onClose: () => void;
@@ -200,6 +208,7 @@ export interface BulkReceivingModalProps {
   existingProducts: CatalogProduct[];
   existingRows?: StockRow[];
   activeImeis: string[];
+  initialPreset?: BulkReceivingPreset | null;
 }
 
 export function BulkReceivingModal({
@@ -213,6 +222,7 @@ export function BulkReceivingModal({
   existingProducts,
   existingRows = [],
   activeImeis,
+  initialPreset = null,
 }: BulkReceivingModalProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
@@ -221,8 +231,13 @@ export function BulkReceivingModal({
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const modelSelectRef = useRef<HTMLInputElement | null>(null);
   const retailInputRef = useRef<HTMLInputElement | null>(null);
+  const modelCombobox = useCombobox({
+    onDropdownClose: () => modelCombobox.resetSelectedOption(),
+  });
 
   const [streamMode, setStreamMode] = useState(true);
+  const [manualTrackingTouched, setManualTrackingTouched] = useState(false);
+  const [autoModeReason, setAutoModeReason] = useState<string | null>(null);
   const [extrasOpened, setExtrasOpened] = useState(false);
   const [historyOpened, setHistoryOpened] = useState(false);
   const [cameraOpened, setCameraOpened] = useState(false);
@@ -449,15 +464,43 @@ export function BulkReceivingModal({
     }, 35);
   }, []);
 
-  useEffect(() => {
-    if (opened) {
-      const curWh = getValues('warehouseId');
-      if (!curWh || !warehouseOptionSet.has(String(curWh))) {
-        setValue('warehouseId', initialWh, { shouldValidate: true });
+  const applySmartPresetFromModelText = useCallback(
+    (rawText: string) => {
+      const inferred = inferReceivingPresetFromName(rawText, categories);
+      if (!inferred) {
+        setAutoModeReason(null);
+        return;
       }
-      focusScannerInput();
-    }
-  }, [opened, initialWh, warehouseOptionSet, getValues, setValue, focusScannerInput]);
+      setAutoModeReason(inferred.reasonLabel);
+      const currentSerial = String(getValues('serialOrImei') ?? '').trim();
+      const hasEnteredSerial =
+        cleanImeiDigits(currentSerial).length >= 8 || currentSerial.length >= 6;
+
+      if (!manualTrackingTouched && !hasEnteredSerial) {
+        setValue('trackingType', inferred.trackingType, {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+        clearErrors('serialOrImei');
+        if (inferred.trackingType !== 'quantity') {
+          setValue('quantity', 1, { shouldValidate: true });
+        }
+      }
+
+      const curCat = String(getValues('categoryId') ?? '').trim();
+      if (
+        (!curCat || curCat === ALL_CATEGORIES_VALUE) &&
+        inferred.matchedCategoryId &&
+        categoryIdSet.has(String(inferred.matchedCategoryId))
+      ) {
+        setValue('categoryId', String(inferred.matchedCategoryId), {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+      }
+    },
+    [categories, categoryIdSet, clearErrors, getValues, manualTrackingTouched, setValue],
+  );
 
   // Список моделей фильтруется по выбранной категории, но ВСЕГДА сохраняет текущую выбранную модель в data
   const filteredModelProducts = useMemo(() => {
@@ -484,6 +527,19 @@ export function BulkReceivingModal({
     () => new Set(modelSelectOptions.map((o) => o.value)),
     [modelSelectOptions],
   );
+
+  const comboboxFilteredProducts = useMemo(() => {
+    const q = watchedModelName.trim().toLowerCase();
+    if (!q) {
+      return filteredModelProducts.slice(0, 35);
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matched = filteredModelProducts.filter((p) => {
+      const hay = `${p.name} ${p.brand ?? ''} ${p.model ?? ''} ${p.barcode ?? ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+    return matched.slice(0, 35);
+  }, [filteredModelProducts, watchedModelName]);
 
   /**
    * Автозаполнение полей React Hook Form из карточки товара каталога + памяти последних приёмок.
@@ -593,6 +649,78 @@ export function BulkReceivingModal({
     },
     [categoryIdSet, categoryMap, getValues, setValue, showCost],
   );
+
+  const appliedPresetRef = useRef<string>('');
+  useEffect(() => {
+    if (!opened) {
+      appliedPresetRef.current = '';
+      return;
+    }
+    const curWh = getValues('warehouseId');
+    if (!curWh || !warehouseOptionSet.has(String(curWh))) {
+      setValue('warehouseId', initialWh, { shouldValidate: true });
+    }
+
+    const presetKey = initialPreset?.product
+      ? `prod:${initialPreset.product.id}`
+      : initialPreset?.modelQuery
+        ? `q:${initialPreset.modelQuery}`
+        : '';
+
+    if (presetKey && appliedPresetRef.current !== presetKey) {
+      appliedPresetRef.current = presetKey;
+      setManualTrackingTouched(false);
+
+      if (initialPreset?.product) {
+        const inferred = inferReceivingPresetFromName(initialPreset.product.name, categories);
+        const forcedMode: ReceivingTrackingType | undefined =
+          !initialPreset.product.trackSerial || inferred?.trackingType === 'quantity'
+            ? 'quantity'
+            : inferred?.trackingType;
+        applyProductAutofill(initialPreset.product, {
+          forcedTrackingType: forcedMode,
+          preserveCode: false,
+        });
+        window.setTimeout(() => {
+          if ((initialPreset.product?.price ?? 0) <= 0) {
+            retailInputRef.current?.focus();
+          } else if (forcedMode === 'quantity') {
+            retailInputRef.current?.focus();
+          } else {
+            codeInputRef.current?.focus();
+          }
+        }, 50);
+        return;
+      }
+
+      if (initialPreset?.modelQuery) {
+        const q = initialPreset.modelQuery.trim();
+        setValue('modelId', '', { shouldValidate: true });
+        setValue('modelName', q, { shouldValidate: true, shouldDirty: true });
+        applySmartPresetFromModelText(q);
+        window.setTimeout(() => {
+          retailInputRef.current?.focus();
+        }, 50);
+        return;
+      }
+    }
+
+    if (!presetKey) {
+      focusScannerInput();
+    }
+  }, [
+    opened,
+    initialWh,
+    warehouseOptionSet,
+    getValues,
+    setValue,
+    focusScannerInput,
+    initialPreset,
+    categories,
+    applyProductAutofill,
+    applySmartPresetFromModelText,
+  ]);
+
 
   /**
    * 3-уровневое распознавание IMEI / S/N:
@@ -1051,6 +1179,8 @@ export function BulkReceivingModal({
     }
     clearErrors('serialOrImei');
     setDetectionStatus(null);
+    setManualTrackingTouched(false);
+    setAutoModeReason(null);
     setUploadedPhotos([]);
     setQueuedLines([]);
     focusScannerInput();
@@ -1391,6 +1521,7 @@ export function BulkReceivingModal({
                       color="blue"
                       value={field.value ?? 'imei'}
                       onChange={(val) => {
+                        setManualTrackingTouched(true);
                         const nextMode = val as ReceivingTrackingType;
                         field.onChange(nextMode);
                         clearErrors('serialOrImei');
@@ -1411,9 +1542,9 @@ export function BulkReceivingModal({
                         focusScannerInput();
                       }}
                       data={[
-                        { label: 'IMEI', value: 'imei' },
-                        { label: 'S/N', value: 'serial' },
-                        { label: 'Кол-во', value: 'quantity' },
+                        { label: 'По IMEI', value: 'imei' },
+                        { label: 'По S/N', value: 'serial' },
+                        { label: 'По кол-ву (шт.)', value: 'quantity' },
                       ]}
                     />
                   )}
@@ -1461,6 +1592,19 @@ export function BulkReceivingModal({
                           value={field.value ?? ''}
                           onChange={(e) => {
                             const raw = e.currentTarget.value;
+                            // Если пользователь сразу начал печатать русское название («наушники...») или название из слов («samsung buds») в поле сканера — переносим в поле «Модель / Товар» без потери букв!
+                            if (/[а-яё]/i.test(raw) || /^[a-z]{3,}\s+[a-z0-9]/i.test(raw.trim())) {
+                              field.onChange('');
+                              clearErrors('serialOrImei');
+                              setValue('modelId', '', { shouldValidate: false });
+                              setValue('modelName', raw, { shouldValidate: true, shouldDirty: true });
+                              applySmartPresetFromModelText(raw);
+                              window.setTimeout(() => {
+                                modelSelectRef.current?.focus();
+                                modelCombobox.openDropdown();
+                              }, 20);
+                              return;
+                            }
                             if (watchedTrackingType === 'imei') {
                               const digits = cleanImeiDigits(raw);
                               field.onChange(digits);
@@ -1521,15 +1665,36 @@ export function BulkReceivingModal({
                     </Button>
                   </Group>
                 ) : (
-                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                    <Box style={{ flex: 1, minWidth: 180 }}>
-                      <Text size="sm" fw={600}>
-                        Количественный приход (аксессуары и расходники)
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        Отсканируйте штрихкод EAN сканером / камерой или выберите товар ниже
-                      </Text>
-                    </Box>
+                  <Group align="flex-end" gap="xs" wrap="nowrap">
+                    <Controller
+                      control={control}
+                      name="serialOrImei"
+                      render={({ field }) => (
+                        <TextInput
+                          ref={codeInputRef}
+                          data-scanner-input="true"
+                          size="sm"
+                          style={{ flex: 1, minWidth: 0 }}
+                          label="Штрихкод EAN / артикул (необязательно)"
+                          placeholder="Можно оставить пустым или отсканировать коробку…"
+                          value={field.value ?? ''}
+                          onChange={(e) => field.onChange(e.currentTarget.value)}
+                          rightSection={
+                            field.value ? (
+                              <ActionIcon
+                                variant="subtle"
+                                color="gray"
+                                size="sm"
+                                aria-label="Очистить штрихкод"
+                                onClick={() => field.onChange('')}
+                              >
+                                <X size={14} />
+                              </ActionIcon>
+                            ) : undefined
+                          }
+                        />
+                      )}
+                    />
                     <Button
                       type="button"
                       variant="light"
@@ -1655,45 +1820,160 @@ export function BulkReceivingModal({
                     variant="subtle"
                     color="blue"
                     leftSection={<Plus size={12} />}
-                    onClick={() =>
+                    onClick={() => {
+                      const typedName =
+                        watchedModelName.trim() ||
+                        (detectionStatus?.kind === 'unmatched'
+                          ? detectionStatus.suggestedName
+                          : '');
+                      const inferred = inferReceivingPresetFromName(typedName, categories);
                       setCreateModalState({
                         opened: true,
-                        initialName:
-                          (detectionStatus?.kind === 'unmatched'
-                            ? detectionStatus.suggestedName
-                            : '') || watchedModelName,
-                        initialTrackingType: watchedTrackingType,
-                      })
-                    }
+                        initialName: typedName,
+                        initialTrackingType: inferred?.trackingType ?? watchedTrackingType,
+                      });
+                    }}
                   >
-                    Создать модель
+                    Расширенная карточка
                   </Button>
                 </Group>
 
-                <Select
-                  ref={modelSelectRef}
-                  size="sm"
-                  aria-label="Модель"
-                  placeholder="Поиск модели в каталоге…"
-                  searchable
-                  clearable
-                  nothingFoundMessage="Модель не найдена — нажмите «Создать модель»"
-                  comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-                  value={safeModelValue}
-                  onChange={(val) => {
-                    if (!val) {
-                      setValue('modelId', '', { shouldValidate: true, shouldDirty: true });
-                      setValue('modelName', '', { shouldValidate: true, shouldDirty: true });
+                <Combobox
+                  store={modelCombobox}
+                  withinPortal
+                  zIndex={1000}
+                  onOptionSubmit={(val) => {
+                    if (val === '__create_inline__') {
+                      modelCombobox.closeDropdown();
+                      window.setTimeout(() => retailInputRef.current?.focus(), 20);
                       return;
                     }
                     const selected = productById.get(String(val));
                     if (selected) {
                       applyProductAutofill(selected, { preserveCode: true });
+                      setAutoModeReason(null);
                     }
+                    modelCombobox.closeDropdown();
                   }}
-                  data={modelSelectOptions}
-                  error={errors.modelName?.message}
-                />
+                >
+                  <Combobox.Target>
+                    <TextInput
+                      ref={modelSelectRef}
+                      size="sm"
+                      aria-label="Модель"
+                      placeholder="Введите название (напр. Samsung Buds4 Pro) или выберите из списка…"
+                      value={watchedModelName}
+                      onFocus={() => modelCombobox.openDropdown()}
+                      onClick={() => modelCombobox.openDropdown()}
+                      onBlur={() => modelCombobox.closeDropdown()}
+                      onChange={(e) => {
+                        const nextText = e.currentTarget.value;
+                        setValue('modelId', '', { shouldValidate: false, shouldDirty: true });
+                        setValue('modelName', nextText, {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        });
+                        applySmartPresetFromModelText(nextText);
+                        modelCombobox.openDropdown();
+                        modelCombobox.updateSelectedOptionIndex();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && watchedModelName.trim()) {
+                          e.preventDefault();
+                          modelCombobox.closeDropdown();
+                          retailInputRef.current?.focus();
+                        }
+                      }}
+                      rightSection={
+                        watchedModelName ? (
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            aria-label="Очистить модель"
+                            onClick={() => {
+                              setValue('modelId', '', { shouldValidate: true, shouldDirty: true });
+                              setValue('modelName', '', { shouldValidate: true, shouldDirty: true });
+                              setAutoModeReason(null);
+                              modelSelectRef.current?.focus();
+                            }}
+                          >
+                            <X size={14} />
+                          </ActionIcon>
+                        ) : undefined
+                      }
+                      error={errors.modelName?.message}
+                    />
+                  </Combobox.Target>
+
+                  <Combobox.Dropdown>
+                    <Combobox.Options>
+                      <ScrollArea.Autosize mah={240} type="scroll">
+                        {!safeModelValue && watchedModelName.trim().length >= 2 && (
+                          <Combobox.Option
+                            value="__create_inline__"
+                            style={{
+                              backgroundColor: '#F0FDF4',
+                              borderBottom: '1px solid #BBF7D0',
+                            }}
+                          >
+                            <Group gap={6} wrap="nowrap">
+                              <Plus size={14} color="#0D9488" style={{ flexShrink: 0 }} />
+                              <Box style={{ minWidth: 0 }}>
+                                <Text size="xs" fw={700} c="teal.9" lineClamp={1}>
+                                  Принять новую модель «{watchedModelName.trim()}»
+                                </Text>
+                                <Text size="11px" c="dimmed">
+                                  Карточка создастся автоматически при нажатии «Провести приёмку»
+                                </Text>
+                              </Box>
+                            </Group>
+                          </Combobox.Option>
+                        )}
+
+                        {comboboxFilteredProducts.length === 0 ? (
+                          <Combobox.Empty>
+                            Совпадений в каталоге нет — просто укажите цену ниже и нажмите «Провести приёмку»
+                          </Combobox.Empty>
+                        ) : (
+                          comboboxFilteredProducts.map((prod) => (
+                            <Combobox.Option key={prod.id} value={String(prod.id)}>
+                              <Group justify="space-between" gap="xs" wrap="nowrap">
+                                <Text size="xs" fw={500} lineClamp={1} style={{ flex: 1 }}>
+                                  {prod.name}
+                                </Text>
+                                {prod.price > 0 && (
+                                  <Text size="xs" fw={700} c="blue.7" className="tabular-nums">
+                                    {formatMoney(prod.price)}
+                                  </Text>
+                                )}
+                              </Group>
+                            </Combobox.Option>
+                          ))
+                        )}
+                      </ScrollArea.Autosize>
+                    </Combobox.Options>
+                  </Combobox.Dropdown>
+                </Combobox>
+
+                {watchedModelName.trim().length >= 2 && (
+                  <Group gap={6} mt={4} wrap="wrap">
+                    {safeModelValue ? (
+                      <Badge size="xs" variant="light" color="blue">
+                        Карточка из каталога
+                      </Badge>
+                    ) : (
+                      <Badge size="xs" variant="light" color="teal">
+                        Новая карточка — создастся автоматически в 1 шаг
+                      </Badge>
+                    )}
+                    {autoModeReason && !safeModelValue && (
+                      <Text size="11px" c="dimmed">
+                        {autoModeReason}
+                      </Text>
+                    )}
+                  </Group>
+                )}
               </Box>
 
               <Box>
@@ -1730,14 +2010,15 @@ export function BulkReceivingModal({
             </SimpleGrid>
 
             {/* 4. Быстрые чипсы в 1 тап: Состояние (+ АКБ для Б/У) и Память */}
+            {watchedTrackingType !== 'quantity' && (
             <Paper
               p="sm"
               radius="md"
               style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
             >
               <Stack gap="xs">
-                <SimpleGrid cols={{ base: 1, sm: watchedTrackingType !== 'quantity' ? 2 : 1 }} spacing="xs">
-                  {watchedTrackingType !== 'quantity' && (
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                  {(
                     <Box>
                       <Text size="xs" fw={600} mb={4}>
                         Состояние
@@ -1770,7 +2051,7 @@ export function BulkReceivingModal({
                     </Box>
                   )}
 
-                  {watchedTrackingType !== 'quantity' && (
+                  {(
                     <Box>
                       <Text size="xs" fw={600} mb={4}>
                         Память
@@ -1800,7 +2081,7 @@ export function BulkReceivingModal({
                 </SimpleGrid>
 
                 {/* Чипсы АКБ и заметка по дефектам появляются ТОЛЬКО для Б/У */}
-                {watchedTrackingType !== 'quantity' && watchedCondition === 'used' && (
+                {watchedCondition === 'used' && (
                   <Stack gap="xs" pt={2}>
                     <Box>
                       <Text size="xs" fw={600} mb={4}>
@@ -1866,6 +2147,7 @@ export function BulkReceivingModal({
                 )}
               </Stack>
             </Paper>
+            )}
 
             {/* 5. Цены в 1 строку: Закупка (₽) + Продажа (₽) (+ Кол-во для режима Количество) */}
             <SimpleGrid
@@ -1882,6 +2164,7 @@ export function BulkReceivingModal({
                     <NumberInput
                       size="sm"
                       label="Кол-во (шт.)"
+                      onFocus={() => modelCombobox.closeDropdown()}
                       min={1}
                       allowNegative={false}
                       allowDecimal={false}
@@ -1902,6 +2185,7 @@ export function BulkReceivingModal({
                     <NumberInput
                       size="sm"
                       label="Закупка (₽)"
+                      onFocus={() => modelCombobox.closeDropdown()}
                       placeholder="0"
                       thousandSeparator=" "
                       allowNegative={false}
@@ -1925,6 +2209,7 @@ export function BulkReceivingModal({
                     ref={retailInputRef}
                     size="sm"
                     label="Продажа (₽)"
+                    onFocus={() => modelCombobox.closeDropdown()}
                     placeholder="Укажите цену"
                     withAsterisk
                     thousandSeparator=" "
@@ -2308,10 +2593,37 @@ export function BulkReceivingModal({
         initialName={createModalState.initialName}
         initialCategoryId={watchedCategoryId || null}
         initialRetailPrice={Number(watch('retailPrice')) || 0}
+        initialPurchasePrice={Number(watch('purchasePrice')) || 0}
         initialTrackingType={createModalState.initialTrackingType}
+        defaultWarehouseId={safeWarehouseValue}
         categories={categories}
         staff={staff}
         onClose={() => setCreateModalState((prev) => ({ ...prev, opened: false }))}
+        onCreatedAndReceived={(docNum, productName, qty) => {
+          const whObj = warehouses.find((w) => String(w.id) === String(safeWarehouseValue));
+          const storeName = whObj?.pointName || whObj?.name || 'iCase';
+          setSessionAccepted((prev) => [
+            {
+              id: generateUuid(),
+              docNum,
+              storeName,
+              modelName: productName,
+              trackingType: 'quantity',
+              serialOrImei: '',
+              quantity: qty,
+              condition: 'new',
+              batteryHealth: null,
+              storage: '',
+              purchasePrice: Number(watch('purchasePrice')) || 0,
+              retailPrice: Number(watch('retailPrice')) || 0,
+              acceptedAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]);
+          setValue('modelId', '', { shouldValidate: false });
+          setValue('modelName', '', { shouldValidate: false });
+          setValue('serialOrImei', '', { shouldValidate: false });
+        }}
         onCreated={(createdProduct, selectedTracking) => {
           const normalizedProd: CatalogProduct = {
             ...createdProduct,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   extractTacFromImei,
   findCatalogProductForTac,
+  inferReceivingPresetFromName,
   isValidImeiLuhn,
   lookupTacModel,
 } from '../../src/features/stock/tacDatabase';
@@ -20,6 +21,7 @@ import {
   computeBatchRepricePrice,
 } from '../../src/features/stock/BatchRepriceModal';
 import type { ShiftRecord } from '../../src/api/types';
+import { fetchAllPostgrestRows } from '../../src/api/client';
 
 describe('Распознавание TAC / IMEI (tacDatabase.ts & cleanScannedSerialOrImei)', () => {
   it('распознаёт модели Apple и Samsung как по 8 цифрам TAC, так и по полным 15 цифрам IMEI с пробелами и префиксами', () => {
@@ -252,5 +254,47 @@ describe('Массовая переоценка и умное округлени
 
     // Фиксированная цена с округлением до 990 ₽: 99 950 -> 99 990 ₽
     expect(computeBatchRepricePrice(103990, 'fixed', 99950, '990')).toBe(99990);
+  });
+});
+
+describe('Автоопределение типа учёта приёмки и пагинация PostgREST >1000 строк', () => {
+  const sampleCategories = [
+    { id: 'cat-apple', name: 'Смартфоны Apple' },
+    { id: 'cat-audio', name: 'Наушники и аудио' },
+    { id: 'cat-acc', name: 'Чехлы и защитные стёкла' },
+    { id: 'cat-watch', name: 'Apple Watch и смарт-часы' },
+  ];
+
+  it('автоматически выбирает «По кол-ву» для наушников Samsung Buds4 Pro и аксессуаров, S/N для часов и IMEI для смартфонов', () => {
+    const buds = inferReceivingPresetFromName('наушники samsung buds4 pro', sampleCategories);
+    expect(buds?.trackingType).toBe('quantity');
+    expect(buds?.matchedCategoryId).toBe('cat-audio');
+
+    const casePreset = inferReceivingPresetFromName('Чехол Silicone Case iPhone 16', sampleCategories);
+    expect(casePreset?.trackingType).toBe('quantity');
+    expect(casePreset?.matchedCategoryId).toBe('cat-acc');
+
+    const watchPreset = inferReceivingPresetFromName('Apple Watch Series 10 46mm', sampleCategories);
+    expect(watchPreset?.trackingType).toBe('serial');
+    expect(watchPreset?.matchedCategoryId).toBe('cat-watch');
+
+    const phonePreset = inferReceivingPresetFromName('Samsung Galaxy S25 Ultra 256GB', sampleCategories);
+    expect(phonePreset?.trackingType).toBe('imei');
+  });
+
+  it('fetchAllPostgrestRows выгружает все страницы за пределами лимита 1000 строк PostgREST', async () => {
+    const totalRows = Array.from({ length: 1350 }, (_, i) => ({ id: i + 1 }));
+    let calls = 0;
+    const fetched = await fetchAllPostgrestRows<{ id: number }>(async (from, to) => {
+      calls += 1;
+      const cappedEnd = Math.min(to, from + 999);
+      return {
+        data: totalRows.slice(from, cappedEnd + 1),
+        error: null,
+      };
+    });
+    expect(calls).toBe(2);
+    expect(fetched).toHaveLength(1350);
+    expect(fetched[1349].id).toBe(1350);
   });
 });

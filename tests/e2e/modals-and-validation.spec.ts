@@ -334,4 +334,46 @@ test.describe('Модальные окна, правые шторки и вал�
       await page.keyboard.press('Escape');
     }
   });
+
+  test('Приёмка нового товара «Наушники Samsung Buds4 Pro» в 1 шаг при каталоге >1000 позиций: авто-режим «По кол-ву» и отображение на Складе и в Кассе', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin', extraCatalogProductsCount: 1100 });
+    await gotoCrmRoute(page, '/stock');
+
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+
+    // Вводим «Наушники Samsung Buds4 Pro» прямо в умное поле модели (или даже в поле сканера — переносится автоматически!)
+    const modelField = receiveDialog.getByRole('textbox', { name: 'Модель' });
+    await modelField.fill('Наушники Samsung Buds4 Pro');
+
+    // Проверяем, что режим учёта автоматически переключился с IMEI на «По кол-ву (шт.)» и появилось поле «Кол-во (шт.)»
+    const qtyField = receiveDialog.getByLabel('Кол-во (шт.)');
+    await expect(qtyField).toBeVisible();
+    await qtyField.fill('2');
+
+    await receiveDialog.getByRole('textbox', { name: /Закупка \(₽\)/i }).fill('14500');
+    await receiveDialog.getByRole('textbox', { name: /Продажа \(₽\)/i }).fill('19990');
+    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+
+    await expect(receiveDialog).toContainText('Принято за сессию: 2 шт.');
+    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await expect(receiveDialog).toBeHidden();
+
+    // 1. Проверяем, что Samsung Buds4 Pro отображается на Складе даже при >1100 карточках в products
+    const stockSearch = page.getByPlaceholder(/Поиск по модели, SKU/i);
+    await stockSearch.fill('Buds4');
+    await expect(page.locator('main')).toContainText('Наушники Samsung Buds4 Pro');
+    await expect(page.locator('main')).toContainText(/19\s*990/);
+
+    // 2. Проверяем, что Samsung Buds4 Pro сразу отображается и доступен к продаже в POS-кассе
+    await gotoCrmRoute(page, '/pos');
+    const posSearch = page.locator('main input[placeholder*="Поиск"], main input[placeholder*="модел"], main input[placeholder*="IMEI"]').first();
+    if (await posSearch.isVisible().catch(() => false)) {
+      await posSearch.fill('Buds4');
+    }
+    await expect(page.locator('main')).toContainText('Наушники Samsung Buds4 Pro');
+  });
 });

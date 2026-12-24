@@ -16,6 +16,7 @@ import {
 } from '../utils/format';
 import { mapPointRow, type RawPointRow } from './auth';
 import {
+  fetchAllPostgrestRows,
   mapBackendError,
   resolveAllowedColumns,
   SAFE_PRODUCT_COLUMNS,
@@ -201,31 +202,45 @@ export async function fetchPointCatalogAndStock(
   const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
   const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
 
-  const [catRes, prodRes, stockRes, unitRes, svcRes, holdsRes, prodCosts, unitCosts] =
+  const [catRes, prodRowsData, stockRowsData, unitRowsData, svcRes, holdsRes, prodCosts, unitCosts] =
     await Promise.all([
       supabase
         .from('categories')
         .select('id,name,parent_id,is_device,is_used')
         .order('id', { ascending: true }),
-      supabase
-        .from('products')
-        .select(productSelect)
-        .eq('is_archived', false)
-        .order('name', { ascending: true })
-        .limit(10000),
-      supabase
-        .from('stock')
-        .select('product_id,warehouse_id,qty')
-        .eq('warehouse_id', cashWhId)
-        .gt('qty', 0)
-        .limit(10000),
-      supabase
-        .from('units')
-        .select(unitSelect)
-        .eq('warehouse_id', cashWhId)
-        .in('status', ['in_stock', 'reserved'])
-        .order('id', { ascending: true })
-        .limit(10000),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('products')
+            .select(productSelect)
+            .eq('is_archived', false)
+            .order('name', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'products' },
+      ),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('stock')
+            .select('product_id,warehouse_id,qty')
+            .eq('warehouse_id', cashWhId)
+            .gt('qty', 0)
+            .order('product_id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'stock' },
+      ),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('units')
+            .select(unitSelect)
+            .eq('warehouse_id', cashWhId)
+            .in('status', ['in_stock', 'reserved'])
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'units' },
+      ),
       supabase.from('services').select('id,name,grp,price').order('name', { ascending: true }),
       supabase.rpc('retail_holds').then(
         (res) =>
@@ -243,9 +258,6 @@ export async function fetchPointCatalogAndStock(
     ]);
 
   if (catRes.error) throw mapBackendError(catRes.error, 'categories');
-  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
-  if (stockRes.error) throw mapBackendError(stockRes.error, 'stock');
-  if (unitRes.error) throw mapBackendError(unitRes.error, 'units');
   if (svcRes.error) throw mapBackendError(svcRes.error, 'services');
 
   const categoryMap = new Map<
@@ -263,7 +275,7 @@ export async function fetchPointCatalogAndStock(
   }
 
   const stockMap = new Map<string, number>();
-  for (const row of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+  for (const row of stockRowsData) {
     stockMap.set(String(row.product_id), Number(row.qty ?? 0));
   }
 
@@ -273,7 +285,7 @@ export async function fetchPointCatalogAndStock(
   }
 
   const unitsByProduct = new Map<string, ProductUnit[]>();
-  for (const raw of (unitRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  for (const raw of unitRowsData) {
     const pid = String(raw.product_id ?? '');
     if (!pid) continue;
     const uid = String(raw.id);
@@ -311,12 +323,13 @@ export async function fetchPointCatalogAndStock(
 
   const catalog: CatalogItem[] = [];
 
-  for (const raw of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  for (const raw of prodRowsData) {
     const pid = String(raw.id);
-    const trackSerial = Boolean(raw.track_serial);
+    const rawTrackSerial = Boolean(raw.track_serial);
     const units = unitsByProduct.get(pid) ?? [];
     const rawStockQty = stockMap.get(pid) ?? 0;
     const holdQty = holdsMap.get(pid) ?? 0;
+    const trackSerial = rawTrackSerial && (units.length > 0 || rawStockQty <= 0);
 
     const availableQty = trackSerial
       ? Math.min(units.length, Math.max(0, rawStockQty - holdQty) || units.length)

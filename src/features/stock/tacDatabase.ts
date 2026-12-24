@@ -810,3 +810,154 @@ export function findSiblingProductForStorage<
 
   return sameModelMatch ?? null;
 }
+
+export interface InferredReceivingPreset {
+  trackingType: 'imei' | 'serial' | 'quantity';
+  matchedCategoryId: string | null;
+  reasonLabel: string;
+}
+
+/**
+ * Автоматически определяет оптимальный тип учёта (IMEI / S/N / Кол-во) и подходящую категорию
+ * по свободно введённому названию товара (например, «наушники samsung buds4 pro» -> Кол-во).
+ */
+export function inferReceivingPresetFromName(
+  rawName: string,
+  categories: ReadonlyArray<{ id: string; name: string }> = [],
+): InferredReceivingPreset | null {
+  const lower = String(rawName ?? '').trim().toLowerCase();
+  if (lower.length < 3) return null;
+
+  const findCat = (keywords: string[]): string | null => {
+    for (const kw of keywords) {
+      const hit = categories.find((c) => c.name.toLowerCase().includes(kw));
+      if (hit) return String(hit.id);
+    }
+    return null;
+  };
+
+  // 1. Наушники и персональное аудио -> по умолчанию «По кол-ву» (не требуют 15-значного IMEI)
+  if (
+    lower.includes('buds') ||
+    lower.includes('наушник') ||
+    lower.includes('гарнитур') ||
+    lower.includes('airpods') ||
+    lower.includes('earpods') ||
+    lower.includes('marshall') ||
+    lower.includes('jbl') ||
+    lower.includes('freebuds')
+  ) {
+    return {
+      trackingType: 'quantity',
+      matchedCategoryId: findCat(['наушник', 'аудио', 'airpods', 'аксессуар']),
+      reasonLabel: 'Наушники / аудио — учёт по количеству (без 15-значного IMEI)',
+    };
+  }
+
+  // 2. Чехлы, стёкла, зарядки, кабели, ремешки, аксессуары -> «По кол-ву»
+  if (
+    lower.includes('чехол') ||
+    lower.includes('чехл') ||
+    /\bcase\b/i.test(lower) ||
+    lower.includes('стекл') ||
+    lower.includes('пленк') ||
+    lower.includes('плёнк') ||
+    lower.includes('кабел') ||
+    lower.includes('шнур') ||
+    lower.includes('адаптер') ||
+    lower.includes('заряд') ||
+    lower.includes('блок питан') ||
+    /\b\d{2,3}\s*w\b/i.test(lower) ||
+    lower.includes('magsafe') ||
+    lower.includes('powerbank') ||
+    lower.includes('повербанк') ||
+    lower.includes('ремеш') ||
+    lower.includes('держател') ||
+    lower.includes('стилус') ||
+    lower.includes('pencil') ||
+    lower.includes('airtag') ||
+    lower.includes('переходник') ||
+    lower.includes('аксессуар')
+  ) {
+    const catId =
+      (lower.includes('адаптер') || lower.includes('заряд') || /\b\d{2,3}\s*w\b/i.test(lower)
+        ? findCat(['заряд', 'кабел', 'питани', 'аксессуар'])
+        : null) ||
+      (lower.includes('чехол') || lower.includes('стекл') || lower.includes('пленк') || lower.includes('плёнк')
+        ? findCat(['чехл', 'чехол', 'стекл', 'аксессуар'])
+        : null) ||
+      findCat(['аксессуар']);
+    return {
+      trackingType: 'quantity',
+      matchedCategoryId: catId,
+      reasonLabel: 'Аксессуар — учёт по количеству',
+    };
+  }
+
+  // 3. Ноутбуки, часы, стайлеры Dyson, приставки, планшеты, колонки -> «По S/N»
+  if (
+    lower.includes('macbook') ||
+    lower.includes('ноутбук') ||
+    lower.includes('imac') ||
+    lower.includes('mac mini') ||
+    lower.includes('watch') ||
+    lower.includes('часы') ||
+    lower.includes('dyson') ||
+    lower.includes('стайлер') ||
+    lower.includes('фен') ||
+    lower.includes('playstation') ||
+    lower.includes('ps5') ||
+    lower.includes('xbox') ||
+    lower.includes('nintendo') ||
+    lower.includes('steam deck') ||
+    lower.includes('колонк') ||
+    lower.includes('станци') ||
+    lower.includes('homepod') ||
+    lower.includes('ipad') ||
+    lower.includes('планшет')
+  ) {
+    const catId =
+      (lower.includes('watch') || lower.includes('часы') ? findCat(['watch', 'час']) : null) ||
+      (lower.includes('macbook') || lower.includes('ноутбук') ? findCat(['mac', 'ноутбук']) : null) ||
+      (lower.includes('ipad') || lower.includes('планшет') ? findCat(['ipad', 'планшет']) : null) ||
+      (lower.includes('dyson') || lower.includes('стайлер') || lower.includes('фен')
+        ? findCat(['dyson', 'бытов', 'стайлер'])
+        : null) ||
+      findCat(['гаджет', 'устройств']);
+    return {
+      trackingType: 'serial',
+      matchedCategoryId: catId,
+      reasonLabel: 'Устройство без SIM — учёт по S/N (либо переключите на «Кол-во»)',
+    };
+  }
+
+  // 4. Смартфоны -> «По IMEI»
+  if (
+    lower.includes('iphone') ||
+    lower.includes('смартфон') ||
+    lower.includes('galaxy s') ||
+    lower.includes('galaxy a') ||
+    lower.includes('galaxy z') ||
+    lower.includes('z fold') ||
+    lower.includes('z flip') ||
+    lower.includes('xiaomi') ||
+    lower.includes('redmi') ||
+    lower.includes('poco') ||
+    lower.includes('pixel') ||
+    lower.includes('honor') ||
+    lower.includes('huawei') ||
+    lower.includes('realme') ||
+    lower.includes('oneplus') ||
+    lower.includes('nothing phone')
+  ) {
+    return {
+      trackingType: 'imei',
+      matchedCategoryId: lower.includes('iphone')
+        ? findCat(['iphone', 'apple', 'смартфон'])
+        : findCat(['samsung', 'android', 'смартфон', 'телефон']),
+      reasonLabel: 'Смартфон — учёт по 15-значному IMEI',
+    };
+  }
+
+  return null;
+}

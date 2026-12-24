@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compressImage } from '../utils/compressImage';
 import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
 import {
+  fetchAllPostgrestRows,
   mapBackendError,
   resolveAllowedColumns,
   SAFE_PRODUCT_COLUMNS,
@@ -68,7 +69,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
   const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
   const allowCost = canViewCost(staff);
 
-  const [pointsRes, whRes, catRes, supRes, prodRes, stockRes, unitRes, prodCosts, unitCosts] =
+  const [pointsRes, whRes, catRes, supRes, rawProducts, stockRowsData, unitRowsData, prodCosts, unitCosts] =
     await Promise.all([
       supabase.from('points').select('id,name,is_active').order('sort', { ascending: true }),
       supabase.from('warehouses').select('id,name,kind,address,point_id,is_active').order('sort', { ascending: true }),
@@ -81,9 +82,37 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
           (r) => (Array.isArray(r.data) ? r.data : []),
           () => [],
         ),
-      supabase.from('products').select(productSelect).eq('is_archived', false).order('name', { ascending: true }).limit(10000),
-      supabase.from('stock').select('product_id,warehouse_id,qty').limit(20000),
-      supabase.from('units').select(unitSelect).order('created_at', { ascending: false }).limit(20000),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('products')
+            .select(productSelect)
+            .eq('is_archived', false)
+            .order('name', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'products' },
+      ),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('stock')
+            .select('product_id,warehouse_id,qty')
+            .order('product_id', { ascending: true })
+            .order('warehouse_id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'stock' },
+      ),
+      fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('units')
+            .select(unitSelect)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'units' },
+      ),
       allowCost ? readProtectedCostMap('costs_products') : Promise.resolve(new Map<string, number>()),
       allowCost ? readProtectedCostMap('costs_units') : Promise.resolve(new Map<string, number>()),
     ]);
@@ -91,9 +120,6 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
   if (pointsRes.error) throw mapBackendError(pointsRes.error, 'points');
   if (whRes.error) throw mapBackendError(whRes.error, 'warehouses');
   if (catRes.error) throw mapBackendError(catRes.error, 'categories');
-  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
-  if (stockRes.error) throw mapBackendError(stockRes.error, 'stock');
-  if (unitRes.error) throw mapBackendError(unitRes.error, 'units');
 
   const pointNameById = new Map<string, string>();
   for (const pt of (pointsRes.data ?? []) as Array<Record<string, unknown>>) {
@@ -133,7 +159,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
     contact: String(s.contact ?? ''),
   }));
 
-  const rawProducts = (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+
   const productById = new Map<string, Record<string, unknown>>();
   for (const p of rawProducts) {
     productById.set(String(p.id), p);
@@ -143,7 +169,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
   const serializedProductIdsWithUnits = new Set<string>();
   const activeImeisSet = new Set<string>();
 
-  for (const rawUnit of (unitRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  for (const rawUnit of unitRowsData) {
     const rawStatus = String(rawUnit.status ?? 'in_stock');
     if (rawStatus === 'written_off' || rawStatus === 'returned_supplier') continue;
 
@@ -233,15 +259,15 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
     });
   }
 
-  // Несерийные товары по складам (аксессуары, кабели, чехлы и товары без поштучных IMEI)
-  for (const st of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+  // Количественные товары по складам (включая позиции с track_serial=true, у которых ещё нет поштучных записей в units, но есть остаток в stock)
+  for (const st of stockRowsData) {
     const pid = String(st.product_id ?? '');
     const qty = Number(st.qty ?? 0);
     if (qty <= 0) continue;
 
     const prod = productById.get(pid);
     if (!prod) continue;
-    if (Boolean(prod.track_serial) || serializedProductIdsWithUnits.has(pid)) continue;
+    if (serializedProductIdsWithUnits.has(pid)) continue;
 
     const whId = String(st.warehouse_id ?? '');
     const wh = warehouseById.get(whId);
@@ -602,6 +628,7 @@ export async function createProductInCatalog(
       category_id: input.categoryId || null,
       barcode: cleanBarcode,
       condition: 'Новый',
+      is_archived: false,
       track_serial: trackSerial,
       price: input.price && input.price > 0 ? toKopeks(input.price) / 100 : 0,
     })
@@ -632,7 +659,44 @@ async function resolveOrCreateProduct(line: {
 }): Promise<{ id: string; trackSerial: boolean }> {
   const desiredTrackSerial = line.trackingType !== 'quantity';
   if (line.productId) {
-    return { id: line.productId, trackSerial: desiredTrackSerial };
+    const { data: existingProd } = await supabase
+      .from('products')
+      .select('id,track_serial,category_id')
+      .eq('id', line.productId)
+      .maybeSingle();
+
+    if (existingProd) {
+      const currentTrack = Boolean((existingProd as { track_serial?: boolean }).track_serial);
+      const currentCat = (existingProd as { category_id?: unknown }).category_id;
+      if (currentTrack !== desiredTrackSerial) {
+        const { data: activeUnits } = await supabase
+          .from('units')
+          .select('id')
+          .eq('product_id', line.productId)
+          .in('status', ['in_stock', 'reserved', 'in_repair', 'in_transit'])
+          .limit(1);
+
+        if (!Array.isArray(activeUnits) || activeUnits.length === 0) {
+          const patchPayload: Record<string, unknown> = { track_serial: desiredTrackSerial };
+          if (line.categoryId && !currentCat) {
+            patchPayload.category_id = line.categoryId;
+          }
+          await supabase.from('products').update(patchPayload).eq('id', line.productId);
+          return { id: line.productId, trackSerial: desiredTrackSerial };
+        }
+        // У товара уже есть живые серийные экземпляры, а приёмка идёт в другом режиме — ищем/создаём совместимую карточку ниже
+      } else {
+        if (line.categoryId && !currentCat) {
+          await supabase
+            .from('products')
+            .update({ category_id: line.categoryId })
+            .eq('id', line.productId);
+        }
+        return { id: line.productId, trackSerial: currentTrack };
+      }
+    } else {
+      return { id: line.productId, trackSerial: desiredTrackSerial };
+    }
   }
 
   const cleanName = line.modelName.trim();
@@ -663,6 +727,7 @@ async function resolveOrCreateProduct(line: {
       name: cleanName,
       category_id: line.categoryId || null,
       condition: condDb,
+      is_archived: false,
       track_serial: desiredTrackSerial,
       price: toKopeks(line.retailPrice) / 100,
     })

@@ -45,6 +45,7 @@ const ASSET_EXTENSIONS = new Set([
 export interface SetupMockCrmOptions {
   role?: MockRole;
   excludedPosCategoryIds?: string[];
+  extraCatalogProductsCount?: number;
 }
 
 export interface MockCrmController {
@@ -126,15 +127,9 @@ function applyPostgrestFilters(
       key === 'order' ||
       key === 'columns' ||
       key === 'on_conflict' ||
-      key === 'offset'
+      key === 'offset' ||
+      key === 'limit'
     ) {
-      continue;
-    }
-    if (key === 'limit') {
-      const lim = Number(value);
-      if (Number.isFinite(lim) && lim >= 0) {
-        filtered = filtered.slice(0, lim);
-      }
       continue;
     }
     if (key === 'or') {
@@ -164,6 +159,40 @@ export async function setupMockCrm(
   const role: MockRole = options.role ?? 'admin';
   const excludedCategories = options.excludedPosCategoryIds ?? ['cat-acc'];
   const db = createMockDatabase(role);
+  if (options.extraCatalogProductsCount && options.extraCatalogProductsCount > 0) {
+    for (let i = 1; i <= options.extraCatalogProductsCount; i += 1) {
+      const padded = String(i).padStart(4, '0');
+      db.products.push({
+        id: `prod-bulk-a-${padded}`,
+        name: `Apple Filler Case #${padded}`,
+        category_id: 'cat-acc',
+        brand: 'Apple',
+        condition: 'Новый',
+        sku: `BULK-A-${padded}`,
+        barcode: null,
+        serial: null,
+        price: 990,
+        old_price: null,
+        cost: 300,
+        min_qty: 0,
+        warranty_months: 1,
+        battery_health: null,
+        diagnostics: '',
+        kit: '',
+        track_serial: false,
+        attrs: {},
+        catalog_id: null,
+        model: `Filler ${padded}`,
+        memory: '',
+        color: '',
+        woo_id: null,
+        is_archived: false,
+        created_at: '2026-12-01T10:00:00.000Z',
+      });
+    }
+    // Поддерживаем сортировку по имени как в реальном PostgREST order=name.asc
+    db.products.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
 
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
@@ -456,7 +485,72 @@ export async function setupMockCrm(
         }
         case 'save_stock_document': {
           const docId = `doc-${Date.now()}`;
-          await fulfillJson(route, { id: docId, num: `DOC-${Date.now().toString().slice(-4)}` });
+          const docNum = `DOC-${Date.now().toString().slice(-4)}`;
+          const head = (payload.p_head ?? {}) as Record<string, unknown>;
+          const lines = Array.isArray(payload.p_lines)
+            ? (payload.p_lines as Array<Record<string, unknown>>)
+            : [];
+          if (payload.p_post && head.type === 'in') {
+            const whTo = String(head.wh_to ?? 'wh-cash');
+            for (const line of lines) {
+              const pid = String(line.product_id ?? '');
+              const qty = Number(line.qty ?? 0);
+              const salePrice = line.sale_price != null ? Number(line.sale_price) : null;
+              const costVal = Number(line.cost ?? 0);
+              const prod = db.products.find((p) => String(p.id) === pid);
+              if (prod) {
+                if (salePrice && salePrice > 0) prod.price = salePrice;
+                if (costVal > 0) prod.cost = costVal;
+              }
+              const newUnits = Array.isArray(line.new_units)
+                ? (line.new_units as Array<Record<string, unknown>>)
+                : [];
+              if (newUnits.length > 0) {
+                for (let idx = 0; idx < newUnits.length; idx += 1) {
+                  const u = newUnits[idx];
+                  db.units.unshift({
+                    id: `unit-${Date.now()}-${idx}`,
+                    product_id: pid,
+                    imei: String(u.imei ?? ''),
+                    imei2: '',
+                    serial_no: String(u.serial_no ?? ''),
+                    part_no: '',
+                    warehouse_id: whTo,
+                    status: 'in_stock',
+                    condition: String(u.condition ?? 'Новый'),
+                    battery_health: u.battery_health != null ? Number(u.battery_health) : null,
+                    diagnostics: '',
+                    kit: '',
+                    price: Number(u.price ?? salePrice ?? 0),
+                    cost: Number(u.cost ?? costVal ?? 0),
+                    note: String(u.note ?? ''),
+                    sale_item_id: null,
+                    last_ref: docNum,
+                    origin_ref: docNum,
+                    woo_id: null,
+                    attrs: (u.attrs as Record<string, unknown>) ?? {},
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  });
+                }
+              }
+              const existingStock = db.stock.find(
+                (s) => String(s.product_id) === pid && String(s.warehouse_id) === whTo,
+              );
+              const addQty = newUnits.length > 0 ? newUnits.length : qty;
+              if (existingStock) {
+                existingStock.qty = Number(existingStock.qty ?? 0) + addQty;
+              } else if (addQty > 0) {
+                db.stock.push({
+                  product_id: pid,
+                  warehouse_id: whTo,
+                  qty: addQty,
+                  reserve: 0,
+                });
+              }
+            }
+          }
+          await fulfillJson(route, { id: docId, num: docNum });
           return;
         }
         case 'create_pos_sale_once': {
@@ -541,7 +635,31 @@ export async function setupMockCrm(
       const wantsObject = (req.headers()['accept'] || '').includes('vnd.pgrst.object+json');
 
       if (method === 'GET' || method === 'HEAD') {
-        const matched = applyPostgrestFilters(rows, parsedUrl.searchParams);
+        let matched = applyPostgrestFilters(rows, parsedUrl.searchParams);
+        const orderParam = parsedUrl.searchParams.get('order');
+        if (orderParam && orderParam.startsWith('name.asc')) {
+          matched = [...matched].sort((a, b) =>
+            String(a.name ?? '').localeCompare(String(b.name ?? '')),
+          );
+        }
+        const rangeHeader = req.headers()['range'] || '';
+        const rangeMatch = /^(\d+)-(\d+)$/.exec(rangeHeader.trim());
+        const offsetParam = parsedUrl.searchParams.get('offset');
+        const limitParam = parsedUrl.searchParams.get('limit');
+        if (offsetParam !== null || limitParam !== null) {
+          const start = Math.max(0, Number(offsetParam ?? 0) || 0);
+          const reqLimit = limitParam !== null ? Number(limitParam) : 1000;
+          // Эмулируем реальный потолок PostgREST PGRST_DB_MAX_ROWS=1000
+          const effectiveLimit = Math.min(Number.isFinite(reqLimit) ? reqLimit : 1000, 1000);
+          matched = matched.slice(start, start + effectiveLimit);
+        } else if (rangeMatch) {
+          const start = Number(rangeMatch[1]);
+          const requestedEnd = Number(rangeMatch[2]);
+          const maxEnd = Math.min(requestedEnd, start + 999);
+          matched = matched.slice(start, maxEnd + 1);
+        } else {
+          matched = matched.slice(0, 1000);
+        }
         // Скрываем поля себестоимости от продавца на уровне API так же, как PostgreSQL RLS
         const sanitized =
           role === 'seller'

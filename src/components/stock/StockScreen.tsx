@@ -88,7 +88,7 @@ import {
   getDaysInStock,
   getStockAgeStatus,
 } from '../../utils/stockAge';
-import { BulkReceivingModal } from './BulkReceivingModal';
+import { BulkReceivingModal, type BulkReceivingPreset } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
 import { downloadAvitoXmlFeed } from '../../features/marketing/avitoXmlGenerator';
 import {
@@ -228,6 +228,8 @@ export function StockScreen({
 
   const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});
   const [receivingOpened, setReceivingOpened] = useState(false);
+  const [receivingPreset, setReceivingPreset] = useState<BulkReceivingPreset | null>(null);
+  const [showZeroCatalog, setShowZeroCatalog] = useState(false);
   const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
     opened: boolean;
@@ -367,16 +369,29 @@ export function StockScreen({
   } = useVisibleLocations();
 
   const rawWarehouses = stockQuery.data?.warehouses ?? [];
-  const warehouses = useMemo(
-    () =>
-      filterVisibleWarehouses(
-        rawWarehouses,
-        visibleLocations,
-        archivedIdsSet,
-        allPointIdsSet,
-      ),
-    [rawWarehouses, visibleLocations, archivedIdsSet, allPointIdsSet],
-  );
+  const warehouses = useMemo(() => {
+    const filtered = filterVisibleWarehouses(
+      rawWarehouses,
+      visibleLocations,
+      archivedIdsSet,
+      allPointIdsSet,
+    );
+    if (filtered.length > 0) return filtered;
+    if (currentStore?.cashWh) {
+      return [
+        {
+          id: String(currentStore.cashWh),
+          name: 'Основной склад',
+          kind: 'cash',
+          address: currentStore.address || '',
+          pointId: String(currentStore.id),
+          pointName: currentStore.name || 'Текущая точка',
+          isActive: true,
+        },
+      ];
+    }
+    return filtered;
+  }, [rawWarehouses, visibleLocations, archivedIdsSet, allPointIdsSet, currentStore]);
 
   const visiblePointNameMap = useMemo(
     () => new Map(visibleLocations.map((pt) => [pt.id, pt.name])),
@@ -420,6 +435,40 @@ export function StockScreen({
   const suppliers = stockQuery.data?.suppliers ?? [];
   const products = stockQuery.data?.products ?? [];
   const activeImeis = stockQuery.data?.activeImeis ?? [];
+
+  const categoryNameById = useMemo(
+    () => new Map(categories.map((c) => [String(c.id), c.name])),
+    [categories],
+  );
+
+  // Карточки из каталога (products), у которых сейчас 0 шт. и нет активных/проданных строк на складе
+  const zeroStockProducts = useMemo(() => {
+    const activeProductIds = new Set<string>();
+    for (const r of rows) {
+      if (r.status !== 'sold' && r.qty > 0) {
+        activeProductIds.add(String(r.productId));
+      }
+    }
+    return products.filter((p) => {
+      if (!p.id || !p.name || activeProductIds.has(String(p.id))) return false;
+      if (p.name.startsWith('Trade-in по ')) return false;
+      if (categoryFilter !== 'all' && String(p.categoryId) !== categoryFilter) return false;
+      return true;
+    });
+  }, [products, rows, categoryFilter]);
+
+  const matchingZeroStockProducts = useMemo(() => {
+    const q = debouncedSearch.trim();
+    if (!q && !showZeroCatalog) return [];
+    if (!q) return zeroStockProducts.slice(0, 60);
+    const variants = buildLayoutVariants(q).map((v) => v.toLowerCase());
+    return zeroStockProducts
+      .filter((p) => {
+        const hay = `${p.name} ${p.brand} ${p.model} ${p.barcode}`.toLowerCase();
+        return variants.some((v) => hay.includes(v));
+      })
+      .slice(0, 40);
+  }, [debouncedSearch, showZeroCatalog, zeroStockProducts]);
 
   const defaultWarehouseId = useMemo(() => {
     if (warehouseFilter !== 'all' && warehouses.some((w) => w.id === warehouseFilter)) {
@@ -636,6 +685,7 @@ export function StockScreen({
     setConditionFilter('all');
     setStatusFilter('in_stock');
     setAgeFilter('all');
+    setShowZeroCatalog(false);
   };
 
   const handleExportExcel = async () => {
@@ -1466,7 +1516,10 @@ export function StockScreen({
                   className="crm-touch-btn"
                   style={{ flex: isMobile ? '1 1 100%' : undefined }}
                   leftSection={<PackagePlus size={16} />}
-                  onClick={() => setReceivingOpened(true)}
+                  onClick={() => {
+                    setReceivingPreset(null);
+                    setReceivingOpened(true);
+                  }}
                 >
                   + Приёмка товара
                 </Button>
@@ -1757,9 +1810,150 @@ export function StockScreen({
             >
               Критично (60+ дн.)
             </Button>
+
+            {zeroStockProducts.length > 0 && (
+              <Button
+                size="compact-xs"
+                radius="xl"
+                color="blue"
+                variant={showZeroCatalog ? 'filled' : 'light'}
+                rightSection={
+                  <Badge
+                    size="xs"
+                    color={showZeroCatalog ? 'dark' : 'blue'}
+                    variant={showZeroCatalog ? 'white' : 'filled'}
+                    className="tabular-nums"
+                  >
+                    {zeroStockProducts.length}
+                  </Badge>
+                }
+                onClick={() => setShowZeroCatalog((prev) => !prev)}
+              >
+                В каталоге 0 шт.
+              </Button>
+            )}
           </Group>
         </Stack>
       </Paper>
+
+      {/* Карточки из каталога без остатка (0 шт.) — находятся поиском или по чипу «В каталоге 0 шт.» */}
+      {matchingZeroStockProducts.length > 0 && (
+        <Paper
+          p="sm"
+          radius="md"
+          withBorder
+          style={{ borderColor: '#BFDBFE', backgroundColor: '#F8FAFC' }}
+        >
+          <Stack gap="xs">
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Group gap="xs" align="center">
+                <Badge color="blue" variant="light" className="tabular-nums">
+                  В каталоге (0 шт.): {matchingZeroStockProducts.length}
+                </Badge>
+                <Text size="xs" c="dimmed">
+                  Карточка уже создана в номенклатуре, но на складе пока 0 шт. — оприходуйте остаток в 1 клик:
+                </Text>
+              </Group>
+              {showZeroCatalog && (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => setShowZeroCatalog(false)}
+                >
+                  Скрыть список
+                </Button>
+              )}
+            </Group>
+
+            <Stack gap={6}>
+              {matchingZeroStockProducts.map((prod) => (
+                <Paper
+                  key={prod.id}
+                  px="sm"
+                  py={8}
+                  radius="md"
+                  withBorder
+                  style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+                >
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Box style={{ minWidth: 0, flex: '1 1 220px' }}>
+                      <Group gap={6} align="center" wrap="wrap">
+                        <Text size="xs" fw={700} lineClamp={1}>
+                          {prod.name}
+                        </Text>
+                        <Badge size="xs" variant="outline" color="gray">
+                          0 шт.
+                        </Badge>
+                        {prod.categoryId && categoryNameById.get(String(prod.categoryId)) && (
+                          <Badge size="xs" variant="light" color="gray">
+                            {categoryNameById.get(String(prod.categoryId))}
+                          </Badge>
+                        )}
+                      </Group>
+                      <Text size="11px" c="dimmed" className="tabular-nums">
+                        {prod.price > 0
+                          ? `Цена в каталоге: ${formatMoney(prod.price)}`
+                          : 'Розничная цена ещё не задана'}
+                        {prod.barcode ? ` · EAN: ${prod.barcode}` : ''}
+                      </Text>
+                    </Box>
+
+                    {allowReceive && (
+                      <Button
+                        size="xs"
+                        color="teal"
+                        leftSection={<PackagePlus size={14} />}
+                        onClick={() => {
+                          setReceivingPreset({ product: prod });
+                          setReceivingOpened(true);
+                        }}
+                      >
+                        + Оприходовать
+                      </Button>
+                    )}
+                  </Group>
+                </Paper>
+              ))}
+            </Stack>
+          </Stack>
+        </Paper>
+      )}
+
+      {/* Если по поисковому запросу нет ни остатков, ни карточки в каталоге — быстрое добавление в 1 клик */}
+      {allowReceive &&
+        debouncedSearch.trim().length >= 2 &&
+        filteredRows.length === 0 &&
+        matchingZeroStockProducts.length === 0 && (
+          <Paper
+            p="md"
+            radius="md"
+            withBorder
+            style={{ borderColor: '#99F6E4', backgroundColor: '#F0FDFA' }}
+          >
+            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Box style={{ minWidth: 0 }}>
+                <Text size="sm" fw={700}>
+                  Позиция «{debouncedSearch.trim()}» пока не числится на складе
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Нажмите кнопку справа — название и режим учёта подставятся автоматически, останется указать цену.
+                </Text>
+              </Box>
+              <Button
+                color="teal"
+                size="sm"
+                leftSection={<PackagePlus size={16} />}
+                onClick={() => {
+                  setReceivingPreset({ modelQuery: debouncedSearch.trim() });
+                  setReceivingOpened(true);
+                }}
+              >
+                + Принять «{debouncedSearch.trim()}»
+              </Button>
+            </Group>
+          </Paper>
+        )}
 
       {/* Панель массовых действий над таблицей (десктоп) */}
       {!isMobile && selectedRows.length > 0 && (
@@ -1983,7 +2177,10 @@ export function StockScreen({
       {/* Модалка массовой приёмки по IMEI + фото Б/У */}
       <BulkReceivingModal
         opened={receivingOpened}
-        onClose={() => setReceivingOpened(false)}
+        onClose={() => {
+          setReceivingOpened(false);
+          setReceivingPreset(null);
+        }}
         staff={staff}
         defaultWarehouseId={defaultWarehouseId}
         warehouses={warehouses}
@@ -1992,6 +2189,7 @@ export function StockScreen({
         existingProducts={products}
         existingRows={rows}
         activeImeis={activeImeis}
+        initialPreset={receivingPreset}
       />
 
       {/* Модалка перемещения между точками */}

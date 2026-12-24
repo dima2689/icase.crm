@@ -1,6 +1,11 @@
 # Дополнение к официальному docker-compose.yml Supabase (кладётся рядом с ним в /opt/icase/supabase).
 # Включается строкой в .env:  COMPOSE_FILE=docker-compose.yml:docker-compose.icase.yml
 services:
+  # увеличиваем лимит выдачи PostgREST с дефолтных 1000 до 20000 строк для полного каталога и склада
+  rest:
+    environment:
+      PGRST_DB_MAX_ROWS: ${PGRST_DB_MAX_ROWS:-20000}
+
   # шлюз API наружу не публикуем — к нему ходит только Caddy
   api-gw:
     ports: !reset []

@@ -2,6 +2,7 @@ import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { extractPhone10, formatPhoneDisplay, fromKopeks, toKopeks } from '../utils/format';
 import {
+  fetchAllPostgrestRows,
   mapBackendError,
   resolveAllowedColumns,
   SAFE_PRODUCT_COLUMNS,
@@ -141,32 +142,40 @@ export async function fetchPreorderCatalogModels(
   const cols = await resolveAllowedColumns();
   const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
 
-  const [prodRes, stockRes] = await Promise.all([
-    supabase
-      .from('products')
-      .select(productSelect)
-      .eq('is_archived', false)
-      .order('name', { ascending: true })
-      .limit(5000),
+  const [prodRowsData, stockRowsData] = await Promise.all([
+    fetchAllPostgrestRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from('products')
+          .select(productSelect)
+          .eq('is_archived', false)
+          .order('name', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      { maxRows: 25_000, context: 'products' },
+    ),
     cashWhId
-      ? supabase
-          .from('stock')
-          .select('product_id,qty')
-          .eq('warehouse_id', cashWhId)
-          .gt('qty', 0)
-          .limit(5000)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchAllPostgrestRows<Record<string, unknown>>(
+          (from, to) =>
+            supabase
+              .from('stock')
+              .select('product_id,qty')
+              .eq('warehouse_id', cashWhId)
+              .gt('qty', 0)
+              .order('product_id', { ascending: true })
+              .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+          { maxRows: 25_000, context: 'stock' },
+        )
+      : Promise.resolve([] as Array<Record<string, unknown>>),
   ]);
 
-  if (prodRes.error) throw mapBackendError(prodRes.error, 'products');
-
   const stockByProduct = new Map<string, number>();
-  for (const row of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+  for (const row of stockRowsData) {
     stockByProduct.set(String(row.product_id ?? ''), Number(row.qty ?? 0));
   }
 
   const out: PreorderCatalogModelOption[] = [];
-  for (const raw of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  for (const raw of prodRowsData) {
     const id = String(raw.id ?? '');
     const name = String(raw.name ?? '').trim();
     if (!id || !name) continue;
