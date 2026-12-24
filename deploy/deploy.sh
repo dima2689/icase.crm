@@ -122,7 +122,7 @@ if [ $CI_MODE = 0 ]; then
       cp -a "$OUT/data/market-prices.json" "$PM_DATA/market-prices.json"
     fi
     docker rm -f icase-price-monitor >/dev/null 2>&1 || true
-    docker run -d --name icase-price-monitor --restart unless-stopped \
+    if docker run -d --name icase-price-monitor --restart unless-stopped \
       -p 127.0.0.1:4090:4090 \
       -v "$ROOT/services/price-monitor:/app:ro" \
       -v "$PM_DATA:/var/lib/icase/price-monitor" \
@@ -133,8 +133,13 @@ if [ $CI_MODE = 0 ]; then
       -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \
       -e PRICE_MONITOR_AUTO_REFRESH=1 \
       -e PRICE_MONITOR_REFRESH_ON_BOOT=1 \
-      node:20-alpine node /app/dist/server.js >/dev/null 2>&1 \
-      || warn "контейнер icase-price-monitor не запущен — используется снимок /data/market-prices.json"
+      node:20-alpine node /app/dist/server.js >/dev/null 2>&1; then
+      for net in $(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' icase-caddy 2>/dev/null || true); do
+        [ "$net" = "bridge" ] || docker network connect "$net" icase-price-monitor >/dev/null 2>&1 || true
+      done
+    else
+      warn "контейнер icase-price-monitor не запущен — используется снимок /data/market-prices.json"
+    fi
   fi
   cp "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile"
   docker exec icase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || dc restart caddy

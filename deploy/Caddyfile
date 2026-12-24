@@ -51,10 +51,12 @@
 		}
 	}
 	handle /api/market-prices* {
-		reverse_proxy host.docker.internal:4090
+		reverse_proxy icase-price-monitor:4090
 	}
-	try_files {path} /index.html
-	file_server
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
 }
 
 {$ICASE_SITE_SCHEME:https}://{$API_DOMAIN} {
