@@ -20,6 +20,7 @@ import { WriteOffFormSchema, WriteOffModal } from '../../src/features/stock/Writ
 import { CashOutFormSchema, CashOutModal } from '../../src/features/shifts/CashOutModal';
 import { ServiceFormSchema } from '../../src/features/services/ServicesManagerModal';
 import { ReserveItemFormSchema } from '../../src/features/stock/ReserveItemModal';
+import { BulkReceivingModal } from '../../src/components/stock/BulkReceivingModal';
 import type { ShiftRecord, StaffProfile, StockRow, StorePoint } from '../../src/api/types';
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -527,5 +528,61 @@ describe('POS-касса: строгий запрет продажи серий�
       paymentMode: 'card',
     });
     expect(withSerial.success).toBe(true);
+  });
+
+  it('RBAC: в BulkReceivingModal (включая режим «Поточная приёмка (партия)») под ролью seller поле закупочной цены полностью скрыто из DOM', async () => {
+    const user = userEvent.setup();
+    const sellerStaff: StaffProfile = {
+      ...MOCK_ADMIN_STAFF,
+      id: 'staff-seller-1',
+      role: 'seller',
+    };
+
+    renderWithProviders(
+      <BulkReceivingModal
+        opened
+        onClose={() => undefined}
+        staff={sellerStaff}
+        currentStore={MOCK_STORE}
+        defaultWarehouseId="wh-cash"
+        warehouses={[
+          {
+            id: 'wh-cash',
+            name: 'Витрина ТЦ Союз',
+            kind: 'retail',
+            pointId: 'loc-main',
+            pointName: 'ТЦ Союз',
+          },
+        ]}
+        categories={[
+          { id: 'cat-1', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+        ]}
+        suppliers={[{ id: 'sup-1', name: 'Горбушка Опт', phone: '', note: '' }]}
+        existingProducts={[
+          {
+            id: 'prod-1',
+            name: 'Apple iPhone 16 Pro 256GB Natural Titanium',
+            categoryId: 'cat-1',
+            brand: 'Apple',
+            model: 'iPhone 16 Pro',
+            memory: '256GB',
+            color: 'Natural Titanium',
+            trackSerial: true,
+            barcode: '',
+            condition: 'Новый',
+            price: 103990,
+            cost: 92900,
+          },
+        ]}
+        existingRows={[]}
+        activeImeis={[]}
+      />,
+    );
+
+    expect(screen.queryByLabelText(/Закупка \(₽\)/i)).toBeNull();
+    await user.click(screen.getByText('Поточная приёмка (партия)'));
+    expect(screen.getByTestId('batch-lock-badge')).toBeTruthy();
+    expect(screen.queryByLabelText(/Закупка \(₽\)/i)).toBeNull();
+    expect(screen.queryByText(/Закуп:/i)).toBeNull();
   });
 });

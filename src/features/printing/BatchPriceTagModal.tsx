@@ -64,6 +64,7 @@ export interface BatchPriceTagModalProps {
   opened: boolean;
   initialRows: StockRow[];
   currentStore?: StorePoint | null;
+  zIndex?: number;
   onClose: () => void;
   onClearSelection?: () => void;
 }
@@ -74,6 +75,7 @@ export function BatchPriceTagModal({
   opened,
   initialRows,
   currentStore = null,
+  zIndex,
   onClose,
   onClearSelection,
 }: BatchPriceTagModalProps) {
@@ -434,6 +436,7 @@ export function BatchPriceTagModal({
         fullScreen={isMobile}
         size="xl"
         centered
+        zIndex={zIndex}
         title={
           <Group gap="xs" align="center" wrap="wrap">
             <Printer size={19} color="#0D9488" />
@@ -480,6 +483,7 @@ export function BatchPriceTagModal({
             onChange={(val) => setSelectedTemplateId(val || AUTO_TEMPLATE_VALUE)}
             searchable
             allowDeselect={false}
+            comboboxProps={{ withinPortal: true, zIndex: (zIndex ?? 200) + 60 }}
             description={
               selectedTemplateId === AUTO_TEMPLATE_VALUE
                 ? outputMode === 'a4_grid'
@@ -777,6 +781,7 @@ export function BatchPriceTagModal({
         fullScreen={isMobile}
         size="xl"
         centered
+        zIndex={zIndex ? zIndex + 20 : undefined}
         title={
           <Group gap="xs">
             <Tag size={17} color="#2563EB" />

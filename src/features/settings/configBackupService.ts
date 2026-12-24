@@ -4,6 +4,14 @@ import {
   MESSENGER_TEMPLATES_STORAGE_KEY,
   type MessengerTemplateRecord,
 } from '../../utils/messengerLinks';
+import {
+  SCANNER_SOUND_STORAGE_KEY,
+  setScannerSoundEnabled,
+} from '../../utils/scannerAudio';
+import {
+  RECEIVE_AUTOPRINT_STORAGE_KEY,
+  setReceiveAutoPrintEnabled,
+} from '../stock/batchReceiveQueue';
 import { PAYROLL_STORAGE_KEY, type StoredPayrollStateV1 } from '../analytics/payrollRules';
 import {
   DAILY_PLAN_STORAGE_KEY,
@@ -139,6 +147,8 @@ export interface SbpBackupSection {
 
 export interface WorkstationBackupSection {
   defaultPointId: string | null;
+  scannerSoundEnabled?: boolean | null;
+  receiveAutoPrint?: boolean | null;
 }
 
 export interface CrmConfigBackupSections {
@@ -448,11 +458,17 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
         }
       : null;
 
-  // 10. Привязка точки на ПК
+  // 10. Привязка точки на ПК + звук сканера + автопечать ценников при приёмке
   const defaultPointId =
     typeof window !== 'undefined'
       ? window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY)
       : null;
+  const rawScannerSound = readJsonFromLocalStorage<unknown>(SCANNER_SOUND_STORAGE_KEY);
+  const scannerSoundEnabled =
+    typeof rawScannerSound === 'boolean' ? rawScannerSound : null;
+  const rawReceiveAutoPrint = readJsonFromLocalStorage<unknown>(RECEIVE_AUTOPRINT_STORAGE_KEY);
+  const receiveAutoPrint =
+    typeof rawReceiveAutoPrint === 'boolean' ? rawReceiveAutoPrint : null;
 
   return {
     schemaVersion: CRM_BACKUP_SCHEMA_VERSION,
@@ -498,7 +514,14 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       posSerialPrompt,
       posSaleSerials,
       priceMonitorSources,
-      workstation: defaultPointId ? { defaultPointId } : null,
+      workstation:
+        defaultPointId || scannerSoundEnabled !== null || receiveAutoPrint !== null
+          ? {
+              defaultPointId: defaultPointId ?? null,
+              ...(scannerSoundEnabled !== null ? { scannerSoundEnabled } : {}),
+              ...(receiveAutoPrint !== null ? { receiveAutoPrint } : {}),
+            }
+          : null,
     },
   };
 }
@@ -881,11 +904,17 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
   }
 
   // 11. workstation
-  if (sections.workstation?.defaultPointId) {
+  if (
+    sections.workstation &&
+    isPlainRecord(sections.workstation) &&
+    (sections.workstation.defaultPointId ||
+      typeof sections.workstation.scannerSoundEnabled === 'boolean' ||
+      typeof sections.workstation.receiveAutoPrint === 'boolean')
+  ) {
     sectionItems.push({
       key: 'workstation',
-      label: 'Привязка торговой точки рабочего места',
-      detail: 'Сохранённая точка по умолчанию для этого ПК',
+      label: 'Параметры рабочего места и сканера приёмки',
+      detail: 'Точка по умолчанию, звук сканера и авто-печать ценников',
     });
   }
 
@@ -1463,20 +1492,40 @@ export function applyCrmBackup(
     }
   }
 
-  // 11. Привязка точки на ПК
-  if (sections.workstation?.defaultPointId && typeof window !== 'undefined') {
-    const existingPoint = window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY);
-    if (mode === 'replace' || !existingPoint) {
-      try {
-        window.localStorage.setItem(
-          DEFAULT_POINT_STORAGE_KEY,
-          sections.workstation.defaultPointId,
-        );
-      } catch {
-        // ignore
+  // 11. Привязка точки на ПК + звук сканера + автопечать ценников
+  if (sections.workstation && isPlainRecord(sections.workstation) && typeof window !== 'undefined') {
+    let appliedWs = false;
+    if (sections.workstation.defaultPointId) {
+      const existingPoint = window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY);
+      if (mode === 'replace' || !existingPoint) {
+        try {
+          window.localStorage.setItem(
+            DEFAULT_POINT_STORAGE_KEY,
+            sections.workstation.defaultPointId,
+          );
+        } catch {
+          // ignore
+        }
       }
+      appliedWs = true;
     }
-    appliedSectionsCount += 1;
+    if (typeof sections.workstation.scannerSoundEnabled === 'boolean') {
+      const hasExistingSound = window.localStorage.getItem(SCANNER_SOUND_STORAGE_KEY) !== null;
+      if (mode === 'replace' || !hasExistingSound) {
+        setScannerSoundEnabled(sections.workstation.scannerSoundEnabled);
+      }
+      appliedWs = true;
+    }
+    if (typeof sections.workstation.receiveAutoPrint === 'boolean') {
+      const hasExistingAutoPrint = window.localStorage.getItem(RECEIVE_AUTOPRINT_STORAGE_KEY) !== null;
+      if (mode === 'replace' || !hasExistingAutoPrint) {
+        setReceiveAutoPrintEnabled(sections.workstation.receiveAutoPrint);
+      }
+      appliedWs = true;
+    }
+    if (appliedWs) {
+      appliedSectionsCount += 1;
+    }
   }
 
   // Синхронизируем живые подписчики интерфейса без перезагрузки вкладки

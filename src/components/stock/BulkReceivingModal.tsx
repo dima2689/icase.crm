@@ -12,6 +12,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   Collapse,
   Combobox,
   Divider,
@@ -21,6 +22,7 @@ import {
   Modal,
   NumberInput,
   Paper,
+  Progress,
   ScrollArea,
   SegmentedControl,
   Select,
@@ -45,12 +47,14 @@ import {
   ChevronUp,
   History,
   ImagePlus,
+  Lock,
   PackagePlus,
   Plus,
   Printer,
   Sparkles,
-  Trash2,
   Upload,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -63,6 +67,7 @@ import {
   type StaffProfile,
   type StockListResponse,
   type StockRow,
+  type StorePoint,
   type UploadedDevicePhoto,
   type WarehouseRecord,
 } from '../../api/types';
@@ -72,6 +77,8 @@ import {
   useMarketPricesQuery,
 } from '../../features/market/marketPricesService';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
+import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
+import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import {
@@ -90,13 +97,27 @@ import {
   STORAGE_CHIP_OPTIONS,
 } from '../../features/stock/tacDatabase';
 import {
-  playScannerBeep,
   useBarcodeScanner,
 } from '../../hooks/useBarcodeScanner';
 import {
   classifyScannedCode as classifySmartCode,
   isValidImeiLuhn,
 } from '../../utils/barcodeClassifier';
+import {
+  isScannerSoundEnabled,
+  playScanError,
+  playScanSuccess,
+  playScanWarning,
+  SCANNER_SOUND_UPDATED_EVENT,
+  toggleScannerSound,
+} from '../../utils/scannerAudio';
+import {
+  addScannedCodeToBatchQueue,
+  isReceiveAutoPrintEnabled,
+  removeBatchQueueItem,
+  setReceiveAutoPrintEnabled,
+  type BatchStreamQueueItem,
+} from '../../features/stock/batchReceiveQueue';
 import {
   learnDeviceFromReceipt,
   lookupDeviceByCode,
@@ -180,12 +201,6 @@ interface ScannedBoxState {
   summaryText: string;
 }
 
-interface QueuedBatchLine extends ReceiveStockLineInput {
-  queueId: string;
-  boxEan?: string;
-  boxMpn?: string;
-}
-
 function inferTrackingType(
   product: CatalogProduct,
   categoryMap: Map<string, CategoryRecord>,
@@ -230,6 +245,7 @@ export interface BulkReceivingModalProps {
   opened: boolean;
   onClose: () => void;
   staff: StaffProfile;
+  currentStore?: StorePoint | null;
   defaultWarehouseId: string | null;
   warehouses: WarehouseRecord[];
   categories: CategoryRecord[];
@@ -249,6 +265,7 @@ export function BulkReceivingModal({
   opened,
   onClose,
   staff,
+  currentStore = null,
   defaultWarehouseId,
   warehouses: rawWarehousesProp,
   categories,
@@ -272,7 +289,16 @@ export function BulkReceivingModal({
     onDropdownClose: () => modelCombobox.resetSelectedOption(),
   });
 
-  const [streamMode, setStreamMode] = useState(true);
+  const [batchStreamMode, setBatchStreamMode] = useState(false);
+  const [batchQueue, setBatchQueue] = useState<BatchStreamQueueItem[]>([]);
+  const [batchSaveProgress, setBatchSaveProgress] = useState<{ done: number; total: number } | null>(null);
+  const [scannerSoundOn, setScannerSoundOn] = useState<boolean>(() => isScannerSoundEnabled());
+  const [autoPrintEnabled, setAutoPrintEnabled] = useState<boolean>(() => isReceiveAutoPrintEnabled());
+  const [scanErrorFlash, setScanErrorFlash] = useState(false);
+  const scanFlashTimerRef = useRef<number | null>(null);
+  const [autoPrintSingleRows, setAutoPrintSingleRows] = useState<StockRow[]>([]);
+  const [autoPrintBatchRows, setAutoPrintBatchRows] = useState<StockRow[]>([]);
+
   const [manualTrackingTouched, setManualTrackingTouched] = useState(false);
   const [autoModeReason, setAutoModeReason] = useState<string | null>(null);
   const [extrasOpened, setExtrasOpened] = useState(false);
@@ -287,7 +313,6 @@ export function BulkReceivingModal({
   const [scannedBoxState, setScannedBoxState] = useState<ScannedBoxState | null>(null);
   const [sessionAccepted, setSessionAccepted] = useState<SessionAcceptedEntry[]>([]);
   const [sessionAcceptedCodes, setSessionAcceptedCodes] = useState<string[]>([]);
-  const [queuedLines, setQueuedLines] = useState<QueuedBatchLine[]>([]);
 
   const [createModalState, setCreateModalState] = useState<{
     opened: boolean;
@@ -429,16 +454,44 @@ export function BulkReceivingModal({
 
   const queuedCodeSet = useMemo(() => {
     const set = new Set<string>();
-    for (const q of queuedLines) {
-      if (q.trackingType === 'quantity') continue;
+    for (const item of batchQueue) {
       const norm =
-        q.trackingType === 'imei'
-          ? cleanImeiDigits(q.serialOrImei)
-          : normalizeTrackingCode(q.serialOrImei);
+        item.trackingType === 'imei'
+          ? cleanImeiDigits(item.code)
+          : normalizeTrackingCode(item.code);
       if (norm) set.add(norm);
     }
     return set;
-  }, [queuedLines]);
+  }, [batchQueue]);
+
+  const triggerScanErrorFlash = useCallback(() => {
+    if (scanFlashTimerRef.current !== null) {
+      window.clearTimeout(scanFlashTimerRef.current);
+    }
+    setScanErrorFlash(true);
+    scanFlashTimerRef.current = window.setTimeout(() => {
+      setScanErrorFlash(false);
+      scanFlashTimerRef.current = null;
+    }, 400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scanFlashTimerRef.current !== null) {
+        window.clearTimeout(scanFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncSound = () => setScannerSoundOn(isScannerSoundEnabled());
+    window.addEventListener(SCANNER_SOUND_UPDATED_EVENT, syncSound);
+    window.addEventListener('storage', syncSound);
+    return () => {
+      window.removeEventListener(SCANNER_SOUND_UPDATED_EVENT, syncSound);
+      window.removeEventListener('storage', syncSound);
+    };
+  }, []);
 
   const schema = useMemo(
     () => createQuickReceiveSchema(activeCodeSet, queuedCodeSet),
@@ -1037,6 +1090,56 @@ export function BulkReceivingModal({
     ],
   );
 
+  const processBatchQueueScan = useCallback(
+    (rawCandidate: string): boolean => {
+      const result = addScannedCodeToBatchQueue({
+        rawCode: rawCandidate,
+        currentQueue: batchQueue,
+        activeCodes: activeCodeSet,
+        existingRows,
+        idGenerator: generateUuid,
+      });
+
+      if (!result.ok) {
+        playScanError();
+        triggerScanErrorFlash();
+        notifications.show({
+          color: 'red',
+          title:
+            result.reason === 'duplicate_in_queue' || result.reason === 'duplicate_in_stock'
+              ? 'Дубликат заблокирован'
+              : 'Ошибка сканирования кода',
+          message: result.message,
+        });
+        setValue('serialOrImei', '', { shouldValidate: false });
+        clearErrors('serialOrImei');
+        focusScannerInput();
+        return false;
+      }
+
+      if (result.sound === 'warning') {
+        playScanWarning();
+      } else {
+        playScanSuccess();
+      }
+
+      setBatchQueue(result.nextQueue);
+      setValue('serialOrImei', '', { shouldValidate: false });
+      clearErrors('serialOrImei');
+      focusScannerInput();
+      return true;
+    },
+    [
+      activeCodeSet,
+      batchQueue,
+      clearErrors,
+      existingRows,
+      focusScannerInput,
+      setValue,
+      triggerScanErrorFlash,
+    ],
+  );
+
   /**
    * Единый обработчик сканирования от USB/Bluetooth-сканера и камеры телефона.
    */
@@ -1052,15 +1155,16 @@ export function BulkReceivingModal({
             )
           : undefined;
         if (!directBarcodeHit) {
-          playScannerBeep('warning');
+          playScanError();
+          triggerScanErrorFlash();
           notifications.show({
-            color: 'orange',
+            color: 'red',
             title: 'Код не распознан',
             message: 'Ожидается EAN-13 / Part Number (MPN) коробки, 15-значный IMEI или S/N',
           });
           return;
         }
-        playScannerBeep('success');
+        playScanSuccess();
         applyProductAutofill(directBarcodeHit, { forcedTrackingType: 'quantity', preserveCode: false });
         setDetectionStatus({ kind: 'barcode', label: directBarcodeHit.name });
         return;
@@ -1072,7 +1176,19 @@ export function BulkReceivingModal({
       // === СКАН №1: Коробка устройства или аксессуар (EAN-13 / UPC-A или Apple/Samsung MPN) ===
       if (classified.type === 'ean' || classified.type === 'mpn') {
         const match = lookupDeviceByCode(classified, allProducts, categories);
-        playScannerBeep('success');
+
+        // Если включена Поточная приёмка, модель партии уже закреплена, а код с дефисом не найден в базе MPN — принимаем его как серийный номер S/N в очередь!
+        if (
+          batchStreamMode &&
+          classified.type === 'mpn' &&
+          !match &&
+          Boolean(String(getValues('modelName') ?? '').trim())
+        ) {
+          processBatchQueueScan(rawScanned);
+          return;
+        }
+
+        playScanSuccess();
 
         if (match) {
           // Если это несерийный аксессуар (например, адаптер 20W или чехол по EAN) — заполняем количественный режим
@@ -1201,8 +1317,25 @@ export function BulkReceivingModal({
 
       // === СКАН №2 (или единственный скан Б/У): 15-значный IMEI ===
       if (classified.type === 'imei') {
+        if (batchStreamMode) {
+          const hasLockedModel =
+            Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim());
+          if (!hasLockedModel) {
+            runThreeLevelAutofill(classified.value, 'imei');
+          }
+          processBatchQueueScan(classified.value);
+          return;
+        }
+
         const isDup = activeCodeSet.has(classified.value) || queuedCodeSet.has(classified.value);
-        playScannerBeep(isDup || !classified.luhnValid ? 'warning' : 'success');
+        if (isDup) {
+          playScanError();
+          triggerScanErrorFlash();
+        } else if (!classified.luhnValid) {
+          playScanWarning();
+        } else {
+          playScanSuccess();
+        }
         setValue('trackingType', 'imei', { shouldValidate: true, shouldDirty: true });
         setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
         setValue('serialOrImei', classified.value, { shouldValidate: true, shouldDirty: true });
@@ -1220,8 +1353,23 @@ export function BulkReceivingModal({
 
       // === СКАН №2 (или единственный скан): Серийный номер S/N ===
       if (classified.type === 'serial') {
+        if (batchStreamMode) {
+          const hasLockedModel =
+            Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim());
+          if (!hasLockedModel) {
+            runThreeLevelAutofill(classified.value, 'serial');
+          }
+          processBatchQueueScan(classified.value);
+          return;
+        }
+
         const isDup = activeCodeSet.has(classified.value) || queuedCodeSet.has(classified.value);
-        playScannerBeep(isDup ? 'warning' : 'success');
+        if (isDup) {
+          playScanError();
+          triggerScanErrorFlash();
+        } else {
+          playScanSuccess();
+        }
         setValue('trackingType', 'serial', { shouldValidate: true, shouldDirty: true });
         setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
         setValue('serialOrImei', classified.value, { shouldValidate: true, shouldDirty: true });
@@ -1239,16 +1387,19 @@ export function BulkReceivingModal({
       activeCodeSet,
       allProducts,
       applyProductAutofill,
+      batchStreamMode,
       categories,
       categoryIdSet,
       clearErrors,
       focusScannerInput,
       getValues,
+      processBatchQueueScan,
       queuedCodeSet,
       runThreeLevelAutofill,
       scannedBoxState,
       setValue,
       showCost,
+      triggerScanErrorFlash,
     ],
   );
 
@@ -1368,6 +1519,165 @@ export function BulkReceivingModal({
     });
   };
 
+  const buildAutoPrintStockRows = (
+    warehouseId: string,
+    docNum: string,
+    acceptedLines: ReceiveStockLineInput[],
+  ): StockRow[] => {
+    const whObj = warehouses.find((w) => String(w.id) === String(warehouseId));
+    const whName = whObj?.name || 'Склад';
+    const pointId = whObj?.pointId ? String(whObj.pointId) : null;
+    const pointName = whObj?.pointName || whObj?.name || 'iCase';
+    const nowIso = new Date().toISOString();
+
+    return acceptedLines.map((line, index) => {
+      const prod = line.productId ? productById.get(String(line.productId)) : undefined;
+      const catName =
+        (line.categoryId ? categoryMap.get(String(line.categoryId))?.name : '') || '';
+      const isSerialized = line.trackingType !== 'quantity';
+      const cleanCode = (line.serialOrImei || line.imei || '').trim();
+      const isImei15 = line.trackingType === 'imei' && /^\d{15}$/.test(cleanCode);
+      const memory = line.storage || prod?.memory || extractStorageFromText(line.modelName) || '';
+      const color = line.color || prod?.color || extractColorFromText(line.modelName) || '';
+
+      return {
+        rowId: `received-${docNum}-${index}-${generateUuid()}`,
+        isSerialized,
+        unitId: null,
+        productId: String(line.productId ?? ''),
+        model: line.modelName,
+        sku: prod?.barcode || '',
+        barcode: prod?.barcode || (line.trackingType === 'quantity' ? cleanCode : ''),
+        imei: isImei15 ? cleanCode : '',
+        serialNo: isSerialized && !isImei15 ? cleanCode : '',
+        codeDisplay: cleanCode,
+        conditionKind: line.condition,
+        conditionLabel: line.condition === 'used' ? 'Б/У' : 'Новый',
+        rawCondition: line.condition === 'used' ? 'Б/У • Проверено' : 'Новый',
+        batteryHealth: line.condition === 'used' ? (line.batteryHealth ?? null) : null,
+        status: 'in_stock',
+        warehouseId: String(warehouseId),
+        warehouseName: whName,
+        pointId,
+        pointName,
+        categoryId: String(line.categoryId ?? ''),
+        categoryName: catName,
+        cost: showCost ? line.purchasePrice : null,
+        price: line.retailPrice,
+        qty: isSerialized ? 1 : Math.max(1, line.quantity),
+        note: line.note || '',
+        kit: line.note || '',
+        diagnostics: '',
+        photoPaths: line.photoPaths ?? [],
+        originRef: docNum,
+        lastRef: docNum,
+        createdAt: nowIso,
+        brand: prod?.brand || '',
+        memory,
+        color,
+      };
+    });
+  };
+
+  const finalizeAcceptedLines = (
+    warehouseId: string,
+    docNum: string,
+    acceptedLines: ReceiveStockLineInput[],
+    options?: { keepBatchLock?: boolean },
+  ) => {
+    if (acceptedLines.length === 0) return;
+
+    for (const line of acceptedLines) {
+      persistLearnedMemoryForLine(line, {
+        ean: scannedBoxState?.ean,
+        mpn: scannedBoxState?.mpn,
+      });
+    }
+
+    onReceived?.({
+      warehouseId: String(warehouseId),
+      conditions: Array.from(new Set(acceptedLines.map((l) => l.condition))),
+      categoryIds: Array.from(
+        new Set(acceptedLines.map((l) => String(l.categoryId ?? '').trim()).filter(Boolean)),
+      ),
+    });
+
+    const whObj = warehouses.find((w) => String(w.id) === String(warehouseId));
+    const storeName = whObj?.pointName || whObj?.name || 'iCase';
+
+    const newAcceptedEntries: SessionAcceptedEntry[] = acceptedLines.map((line) => ({
+      id: generateUuid(),
+      docNum,
+      storeName,
+      modelName: line.modelName,
+      trackingType: line.trackingType,
+      serialOrImei: line.serialOrImei,
+      quantity: line.trackingType === 'quantity' ? line.quantity : 1,
+      condition: line.condition,
+      batteryHealth: line.batteryHealth ?? null,
+      storage: line.storage ?? '',
+      purchasePrice: line.purchasePrice,
+      retailPrice: line.retailPrice,
+      acceptedAt: new Date().toISOString(),
+    }));
+
+    setSessionAccepted((prev) => [...newAcceptedEntries, ...prev]);
+    setSessionAcceptedCodes((prev) => [
+      ...prev,
+      ...acceptedLines
+        .filter((l) => l.trackingType !== 'quantity' && l.serialOrImei)
+        .map((l) => l.serialOrImei),
+    ]);
+
+    const firstLine = acceptedLines[0];
+    const totalAcceptedNow = acceptedLines.reduce(
+      (sum, l) => sum + (l.trackingType === 'quantity' ? l.quantity : 1),
+      0,
+    );
+
+    notifications.show({
+      color: 'teal',
+      title:
+        acceptedLines.length === 1
+          ? `Принято: ${firstLine.modelName}`
+          : `Приход №${docNum}: принято ${totalAcceptedNow} шт.`,
+      message:
+        acceptedLines.length === 1
+          ? `Док. №${docNum}${firstLine.serialOrImei ? ` · ${firstLine.serialOrImei}` : ` · ${firstLine.quantity} шт.`}`
+          : `Склад «${storeName}» · позиций: ${acceptedLines.length}`,
+    });
+
+    // Сбрасываем ТОЛЬКО код IMEI/S/N, фото и заметку — точка, модель, категория, чипсы и цены закреплены!
+    setValue('serialOrImei', '', { shouldValidate: false });
+    setValue('notes', '', { shouldValidate: false });
+    if (firstLine.trackingType === 'quantity') {
+      setValue('quantity', 1, { shouldValidate: false });
+    }
+    clearErrors('serialOrImei');
+    if (!options?.keepBatchLock) {
+      setDetectionStatus(null);
+      setScannedBoxState(null);
+      setSmartBoxInput('');
+      setManualTrackingTouched(false);
+      setAutoModeReason(null);
+    }
+    setUploadedPhotos([]);
+
+    // Авто-печать ценников pdfme строго на только что принятые позиции
+    if (autoPrintEnabled) {
+      const printRows = buildAutoPrintStockRows(warehouseId, docNum, acceptedLines);
+      if (printRows.length === 1) {
+        setAutoPrintBatchRows([]);
+        setAutoPrintSingleRows(printRows);
+      } else if (printRows.length > 1) {
+        setAutoPrintSingleRows([]);
+        setAutoPrintBatchRows(printRows);
+      }
+    } else {
+      focusScannerInput();
+    }
+  };
+
   const postLinesToBackend = async (
     warehouseId: string,
     sourceKind: 'purchase' | 'buyout',
@@ -1396,100 +1706,182 @@ export function BulkReceivingModal({
       lines: linesToPost,
     });
 
-    for (const line of linesToPost) {
-      const qMeta = line as Partial<QueuedBatchLine>;
-      persistLearnedMemoryForLine(line, {
-        ean: qMeta.boxEan ?? scannedBoxState?.ean,
-        mpn: qMeta.boxMpn ?? scannedBoxState?.mpn,
-      });
-    }
-
-    onReceived?.({
-      warehouseId: String(warehouseId),
-      conditions: Array.from(new Set(linesToPost.map((l) => l.condition))),
-      categoryIds: Array.from(
-        new Set(linesToPost.map((l) => String(l.categoryId ?? '').trim()).filter(Boolean)),
-      ),
-    });
-
-    const whObj = warehouses.find((w) => String(w.id) === String(warehouseId));
-    const storeName = whObj?.pointName || whObj?.name || 'iCase';
-
-    const newAcceptedEntries: SessionAcceptedEntry[] = linesToPost.map((line) => ({
-      id: generateUuid(),
-      docNum: res.docNum,
-      storeName,
-      modelName: line.modelName,
-      trackingType: line.trackingType,
-      serialOrImei: line.serialOrImei,
-      quantity: line.trackingType === 'quantity' ? line.quantity : 1,
-      condition: line.condition,
-      batteryHealth: line.batteryHealth ?? null,
-      storage: line.storage ?? '',
-      purchasePrice: line.purchasePrice,
-      retailPrice: line.retailPrice,
-      acceptedAt: new Date().toISOString(),
-    }));
-
-    setSessionAccepted((prev) => [...newAcceptedEntries, ...prev]);
-    setSessionAcceptedCodes((prev) => [
-      ...prev,
-      ...linesToPost
-        .filter((l) => l.trackingType !== 'quantity' && l.serialOrImei)
-        .map((l) => l.serialOrImei),
-    ]);
-
-    const firstLine = linesToPost[0];
-    const totalAcceptedNow = linesToPost.reduce(
-      (sum, l) => sum + (l.trackingType === 'quantity' ? l.quantity : 1),
-      0,
-    );
-
-    notifications.show({
-      color: 'teal',
-      title:
-        linesToPost.length === 1
-          ? `Принято: ${firstLine.modelName}`
-          : `Приход №${res.docNum}: принято ${totalAcceptedNow} шт.`,
-      message:
-        linesToPost.length === 1
-          ? `Док. №${res.docNum}${firstLine.serialOrImei ? ` · ${firstLine.serialOrImei}` : ` · ${firstLine.quantity} шт.`}`
-          : `Склад «${storeName}» · позиций: ${linesToPost.length}`,
-    });
-
-    // Сбрасываем ТОЛЬКО код IMEI/S/N, фото и заметку — точка, модель, категория, чипсы и цены готовы под следующую коробку!
-    setValue('serialOrImei', '', { shouldValidate: false });
-    setValue('notes', '', { shouldValidate: false });
-    if (firstLine.trackingType === 'quantity') {
-      setValue('quantity', 1, { shouldValidate: false });
-    }
-    clearErrors('serialOrImei');
-    setDetectionStatus(null);
-    setScannedBoxState(null);
-    setSmartBoxInput('');
-    setManualTrackingTouched(false);
-    setAutoModeReason(null);
-    setUploadedPhotos([]);
-    setQueuedLines([]);
-    focusScannerInput();
+    finalizeAcceptedLines(warehouseId, res.docNum, linesToPost);
   };
 
-  const onSubmitValid = async (parsed: QuickReceiveParsedValues) => {
-    try {
-      const currentLine = buildLinePayload(parsed);
+  const handleSaveBatchStream = async () => {
+    if (receiveMutation.isPending || batchSaveProgress !== null || batchQueue.length === 0) return;
+    if (!online) {
+      notifications.show({
+        color: 'orange',
+        title: 'Нет подключения к интернету',
+        message: 'Проведение партии временно недоступно в офлайн-режиме.',
+      });
+      return;
+    }
 
-      if (!streamMode && queuedLines.length > 0) {
-        const allLines = [...queuedLines, currentLine];
-        await postLinesToBackend(
-          parsed.warehouseId,
-          parsed.sourceKind,
-          parsed.supplierId || null,
-          parsed.comment || '',
-          allLines,
-        );
+    const warehouseId = String(getValues('warehouseId') ?? '').trim();
+    const modelName = String(getValues('modelName') ?? '').trim();
+    const retailPrice = Number(getValues('retailPrice')) || 0;
+    const purchasePrice = showCost ? Math.max(0, Number(getValues('purchasePrice')) || 0) : 0;
+    const condition = (getValues('condition') ?? 'new') as 'new' | 'used';
+    const rawBattery = getValues('battery');
+    const batteryHealth =
+      condition === 'used' && rawBattery !== null && rawBattery !== undefined && rawBattery !== ''
+        ? Number(rawBattery)
+        : null;
+
+    if (!warehouseId) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Выберите точку приёмки',
+        message: 'Укажите точку / склад перед приёмкой партии',
+      });
+      return;
+    }
+    if (modelName.length < 2) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Укажите модель партии',
+        message: 'Выберите модель или отсканируйте штрихкод коробки (Скан 1)',
+      });
+      modelSelectRef.current?.focus();
+      return;
+    }
+    if (retailPrice <= 0) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Укажите цену продажи',
+        message: 'Розничная цена партии должна быть больше 0 ₽',
+      });
+      retailInputRef.current?.focus();
+      return;
+    }
+
+    const modelIdVal = String(getValues('modelId') ?? '').trim();
+    const selectedProd = modelIdVal ? productById.get(modelIdVal) : undefined;
+    const resolvedProductId = selectedProd ? String(selectedProd.id) : null;
+    const rawCat = String(getValues('categoryId') ?? '').trim();
+    const resolvedCategoryId =
+      (rawCat && categoryIdSet.has(rawCat) ? rawCat : null) ||
+      (selectedProd?.categoryId ? String(selectedProd.categoryId) : null);
+    const storageVal = String(getValues('storage') ?? '').trim() || undefined;
+    const colorVal = String(getValues('color') ?? '').trim() || undefined;
+    const noteVal = String(getValues('notes') ?? '').trim() || undefined;
+    const sourceKind = ((getValues('sourceKind') as 'purchase' | 'buyout') || 'purchase');
+    const supplierId = String(getValues('supplierId') ?? '').trim() || null;
+    const comment = String(getValues('comment') ?? '').trim();
+    const photoPaths = condition === 'used' ? uploadedPhotos.map((p) => p.storagePath) : [];
+
+    const queueSnapshot = [...batchQueue];
+    const lineForQueueItem = (item: BatchStreamQueueItem): ReceiveStockLineInput => ({
+      modelName,
+      productId: resolvedProductId,
+      categoryId: resolvedCategoryId,
+      trackingType: item.submitTrackingType,
+      serialOrImei: item.code,
+      quantity: 1,
+      imei: item.submitTrackingType === 'imei' ? item.code : '',
+      condition,
+      batteryHealth,
+      storage: storageVal,
+      color: colorVal,
+      note: noteVal,
+      purchasePrice,
+      retailPrice,
+      photoPaths,
+    });
+
+    const batchLines = queueSnapshot.map(lineForQueueItem);
+    setBatchSaveProgress({ done: 0, total: batchLines.length });
+
+    try {
+      const res = await receiveMutation.mutateAsync({
+        requestId: generateUuid(),
+        warehouseId,
+        sourceKind,
+        supplierId,
+        comment,
+        uploadedPhotoPaths: photoPaths,
+        lines: batchLines,
+      });
+      setBatchSaveProgress({ done: batchLines.length, total: batchLines.length });
+      setBatchQueue([]);
+      finalizeAcceptedLines(warehouseId, res.docNum, batchLines, { keepBatchLock: true });
+    } catch (batchErr) {
+      if (queueSnapshot.length <= 1) {
+        playScanError();
+        notifications.show({
+          color: 'red',
+          title: 'Ошибка проведения партии',
+          message: batchErr instanceof Error ? batchErr.message : 'Проверьте данные и повторите попытку',
+        });
         return;
       }
 
+      // Безопасный поштучный fallback с прогресс-баром, чтобы принятые позиции не дублировались при повторе
+      const succeededLines: ReceiveStockLineInput[] = [];
+      const failedItems: BatchStreamQueueItem[] = [];
+      let lastDocNum = 'ПН';
+      let firstErrorMsg = '';
+
+      for (let idx = 0; idx < queueSnapshot.length; idx += 1) {
+        const qItem = queueSnapshot[idx];
+        const singleLine = batchLines[idx];
+        setBatchSaveProgress({ done: idx + 1, total: queueSnapshot.length });
+        const settled = await Promise.allSettled([
+          receiveMutation.mutateAsync({
+            requestId: generateUuid(),
+            warehouseId,
+            sourceKind,
+            supplierId,
+            comment,
+            uploadedPhotoPaths: photoPaths,
+            lines: [singleLine],
+          }),
+        ]);
+        const outcome = settled[0];
+        if (outcome.status === 'fulfilled') {
+          lastDocNum = outcome.value.docNum;
+          succeededLines.push(singleLine);
+        } else {
+          failedItems.push(qItem);
+          if (!firstErrorMsg) {
+            firstErrorMsg =
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : 'Ошибка сохранения позиции';
+          }
+        }
+      }
+
+      setBatchQueue(failedItems);
+      if (succeededLines.length > 0) {
+        finalizeAcceptedLines(warehouseId, lastDocNum, succeededLines, { keepBatchLock: true });
+      }
+      if (failedItems.length > 0) {
+        playScanError();
+        notifications.show({
+          color: 'orange',
+          title: `Принято ${succeededLines.length} из ${queueSnapshot.length} шт.`,
+          message: `Не прошли проверку ${failedItems.length} шт. (${firstErrorMsg}). Принятые убраны из очереди — можно исправить оставшиеся и повторить без дублей.`,
+        });
+      }
+    } finally {
+      setBatchSaveProgress(null);
+    }
+  };
+
+  const onSubmitValid = async (parsed: QuickReceiveParsedValues) => {
+    if (batchStreamMode) {
+      await handleSaveBatchStream();
+      return;
+    }
+    try {
+      const currentLine = buildLinePayload(parsed);
       await postLinesToBackend(
         parsed.warehouseId,
         parsed.sourceKind,
@@ -1498,6 +1890,7 @@ export function BulkReceivingModal({
         [currentLine],
       );
     } catch (err) {
+      playScanError();
       notifications.show({
         color: 'red',
         title: 'Ошибка проведения приёмки',
@@ -1507,6 +1900,9 @@ export function BulkReceivingModal({
   };
 
   const onSubmitInvalid = (fieldErrors: FieldErrors<QuickReceiveFormValues>) => {
+    if (fieldErrors.serialOrImei) {
+      triggerScanErrorFlash();
+    }
     const fieldOrder: Array<{
       key: keyof QuickReceiveFormValues;
       label: string;
@@ -1536,7 +1932,7 @@ export function BulkReceivingModal({
     for (const item of fieldOrder) {
       const errObj = fieldErrors[item.key];
       if (errObj?.message) {
-        playScannerBeep('warning');
+        playScanError();
         notifications.show({
           color: 'red',
           title: `Проверьте поле «${item.label}»`,
@@ -1547,6 +1943,7 @@ export function BulkReceivingModal({
       }
     }
 
+    playScanError();
     notifications.show({
       color: 'red',
       title: 'Проверьте форму приёмки',
@@ -1554,56 +1951,27 @@ export function BulkReceivingModal({
     });
   };
 
-  const handleQueueCurrentItem = handleSubmit((parsed) => {
-    const line = buildLinePayload(parsed);
-    const boxCodes = { ean: scannedBoxState?.ean, mpn: scannedBoxState?.mpn };
-    persistLearnedMemoryForLine(line, boxCodes);
-    setQueuedLines((prev) => [
-      ...prev,
-      { ...line, queueId: generateUuid(), boxEan: boxCodes.ean, boxMpn: boxCodes.mpn },
-    ]);
-    setValue('serialOrImei', '', { shouldValidate: false });
-    setValue('notes', '', { shouldValidate: false });
-    clearErrors('serialOrImei');
-    setDetectionStatus(null);
-    setScannedBoxState(null);
-    setSmartBoxInput('');
-    focusScannerInput();
-  }, onSubmitInvalid);
-
-  const handlePostQueuedOnly = async () => {
-    if (queuedLines.length === 0 || receiveMutation.isPending) return;
-    const whId = String(getValues('warehouseId') ?? '').trim();
-    if (!whId) {
-      notifications.show({
-        color: 'red',
-        title: 'Выберите точку приёмки',
-        message: 'Укажите склад перед проведением накладной',
-      });
-      return;
-    }
-    try {
-      await postLinesToBackend(
-        whId,
-        (getValues('sourceKind') as 'purchase' | 'buyout') || 'purchase',
-        String(getValues('supplierId') || '') || null,
-        String(getValues('comment') || ''),
-        queuedLines,
-      );
-    } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка проведения накладной',
-        message: err instanceof Error ? err.message : 'Проверьте позиции в списке',
-      });
-    }
-  };
-
   const handleCodeInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
 
     const raw = event.currentTarget.value.trim();
+    if (batchStreamMode) {
+      if (!raw) return;
+      const digits = cleanImeiDigits(raw);
+      const hasLockedModel =
+        Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim());
+      if (!hasLockedModel) {
+        if (digits.length === 15) {
+          runThreeLevelAutofill(digits, 'imei');
+        } else {
+          runThreeLevelAutofill(raw, 'serial');
+        }
+      }
+      processBatchQueueScan(raw);
+      return;
+    }
+
     if (!raw) return;
 
     if (watchedTrackingType === 'imei') {
@@ -1689,7 +2057,9 @@ export function BulkReceivingModal({
     setScannedBoxState(null);
     setSmartBoxInput('');
     setUploadedPhotos([]);
-    setQueuedLines([]);
+    setBatchQueue([]);
+    setBatchSaveProgress(null);
+    setScanErrorFlash(false);
     setSessionAccepted([]);
     setSessionAcceptedCodes([]);
     setExtrasOpened(false);
@@ -1701,6 +2071,27 @@ export function BulkReceivingModal({
     watchedWarehouseId && warehouseOptionSet.has(String(watchedWarehouseId))
       ? String(watchedWarehouseId)
       : null;
+
+  const resolvedCurrentStore = useMemo<StorePoint | null>(() => {
+    const whObj = safeWarehouseValue
+      ? warehouses.find((w) => String(w.id) === safeWarehouseValue)
+      : null;
+    if (whObj?.pointId) {
+      const matchedLoc = visibleLocations.find((loc) => String(loc.id) === String(whObj.pointId));
+      if (matchedLoc) return matchedLoc;
+    }
+    return currentStore ?? null;
+  }, [currentStore, safeWarehouseValue, visibleLocations, warehouses]);
+
+  const totalBatchPurchaseRub = useMemo(
+    () => (showCost ? batchQueue.length * Math.max(0, Number(watchedPurchasePrice) || 0) : 0),
+    [batchQueue.length, showCost, watchedPurchasePrice],
+  );
+
+  const batchLuhnWarningsCount = useMemo(
+    () => batchQueue.filter((item) => item.luhnWarning).length,
+    [batchQueue],
+  );
 
   const safeModelValue =
     watchedModelId && modelOptionSet.has(String(watchedModelId))
@@ -1833,18 +2224,77 @@ export function BulkReceivingModal({
                     )}
                   />
 
-                  <Switch
-                    size="sm"
-                    color="teal"
-                    checked={streamMode}
-                    onChange={(e) => setStreamMode(e.currentTarget.checked)}
-                    label={
-                      <Text size="xs" fw={600}>
-                        Потоковый режим
-                      </Text>
-                    }
-                  />
+                  <Group gap="xs" wrap="nowrap" align="center">
+                    <Switch
+                      size="sm"
+                      color="teal"
+                      data-testid="batch-stream-switch"
+                      checked={batchStreamMode}
+                      onChange={(e) => {
+                        const enabled = e.currentTarget.checked;
+                        setBatchStreamMode(enabled);
+                        if (enabled && getValues('trackingType') === 'quantity') {
+                          setValue('trackingType', 'imei', {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                          });
+                        }
+                        focusScannerInput();
+                      }}
+                      label={
+                        <Text size="xs" fw={700}>
+                          Поточная приёмка (партия)
+                        </Text>
+                      }
+                    />
+
+                    <Tooltip
+                      label={
+                        scannerSoundOn
+                          ? 'Звук сканера включён (нажмите, чтобы выключить)'
+                          : 'Звук сканера выключен (нажмите, чтобы включить)'
+                      }
+                      withArrow
+                    >
+                      <ActionIcon
+                        type="button"
+                        variant={scannerSoundOn ? 'light' : 'default'}
+                        color={scannerSoundOn ? 'teal' : 'gray'}
+                        size="md"
+                        radius="md"
+                        data-testid="scanner-sound-toggle"
+                        aria-label={scannerSoundOn ? 'Звук сканера вкл' : 'Звук сканера выкл'}
+                        onClick={() => {
+                          const next = toggleScannerSound();
+                          setScannerSoundOn(next);
+                          if (next) {
+                            playScanSuccess();
+                          }
+                        }}
+                      >
+                        {scannerSoundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                      </ActionIcon>
+                    </Tooltip>
+                  </Group>
                 </Group>
+
+                {batchStreamMode && (
+                  <Group justify="space-between" align="center" gap="xs" wrap="wrap">
+                    <Badge
+                      size="sm"
+                      color="teal"
+                      variant="light"
+                      leftSection={<Lock size={11} />}
+                      data-testid="batch-lock-badge"
+                      styles={{ root: { textTransform: 'none' } }}
+                    >
+                      🔒 Параметры партии закреплены
+                    </Badge>
+                    <Text size="11px" c="dimmed">
+                      Модель, память, цвет и цены сохраняются между сканами
+                    </Text>
+                  </Group>
+                )}
 
                 {safeWarehouseValue && warehouseZoneById.get(safeWarehouseValue) === 'service' && (
                   <Alert color="orange" variant="light" p="xs" radius="sm" icon={<AlertTriangle size={15} />}>
@@ -2012,26 +2462,44 @@ export function BulkReceivingModal({
                         <TextInput
                           ref={codeInputRef}
                           data-scanner-input="true"
+                          data-scan-flash={scanErrorFlash ? 'error' : 'idle'}
                           size="md"
                           style={{ flex: 1, minWidth: 0 }}
                           className="mono-imei"
                           label={
                             <Group justify="space-between" gap="xs">
                               <span>
-                                {watchedTrackingType === 'imei'
-                                  ? 'IMEI устройства (15 цифр)'
-                                  : 'Серийный номер (S/N)'}
+                                {batchStreamMode
+                                  ? 'Сканировать IMEI / S/N'
+                                  : watchedTrackingType === 'imei'
+                                    ? 'IMEI устройства (15 цифр)'
+                                    : 'Серийный номер (S/N)'}
                               </span>
                               <Text span size="xs" c="dimmed" fw={400} visibleFrom="xs">
                                 USB-сканер активен
                               </Text>
                             </Group>
                           }
-                          styles={{ label: { width: '100%' } }}
+                          styles={{
+                            label: { width: '100%' },
+                            input: scanErrorFlash
+                              ? {
+                                  borderColor: '#EF4444',
+                                  borderWidth: 2,
+                                  backgroundColor: '#FEF2F2',
+                                  boxShadow: '0 0 0 3px rgba(239, 68, 68, 0.22)',
+                                  transition: 'all 120ms ease',
+                                }
+                              : {
+                                  transition: 'all 160ms ease',
+                                },
+                          }}
                           placeholder={
-                            watchedTrackingType === 'imei'
-                              ? 'Сканируйте или введите 15 цифр…'
-                              : 'Сканируйте или введите S/N (от 6 симв.)…'
+                            batchStreamMode
+                              ? 'Сканируйте IMEI / S/N подряд (Enter)…'
+                              : watchedTrackingType === 'imei'
+                                ? 'Сканируйте или введите 15 цифр…'
+                                : 'Сканируйте или введите S/N (от 6 симв.)…'
                           }
                           value={field.value ?? ''}
                           onChange={(e) => {
@@ -2103,18 +2571,46 @@ export function BulkReceivingModal({
                       )}
                     />
 
+                    {batchStreamMode && watchedSerialOrImei.trim().length >= 5 && (
+                      <Button
+                        type="button"
+                        variant="filled"
+                        color="teal"
+                        size="md"
+                        mt={24}
+                        px="xs"
+                        className="crm-touch-btn"
+                        aria-label="Добавить код в очередь партии"
+                        onClick={() => {
+                          const candidate = watchedSerialOrImei.trim();
+                          if (!candidate) return;
+                          const digits = cleanImeiDigits(candidate);
+                          const hasLockedModel =
+                            Boolean(getValues('modelId')) ||
+                            Boolean(String(getValues('modelName') ?? '').trim());
+                          if (!hasLockedModel && digits.length === 15) {
+                            runThreeLevelAutofill(digits, 'imei');
+                          }
+                          processBatchQueueScan(candidate);
+                        }}
+                      >
+                        <Plus size={18} />
+                      </Button>
+                    )}
+
                     <Button
                       type="button"
                       variant="light"
                       color="blue"
                       size="md"
                       mt={24}
+                      px={isMobile ? 'xs' : 'sm'}
                       className="crm-touch-btn"
                       leftSection={<Camera size={18} />}
                       onClick={() => setCameraOpened(true)}
                       aria-label="Сканировать камерой"
                     >
-                      {isMobile ? 'Камера' : 'Камера'}
+                      Камера
                     </Button>
                   </Group>
                 ) : (
@@ -2298,6 +2794,156 @@ export function BulkReceivingModal({
 
               </Stack>
             </Paper>
+
+            {/* 2b. Компактная очередь поточной приёмки «Очередь партии (N шт.)» */}
+            {batchStreamMode && (
+              <Paper
+                p="xs"
+                radius="md"
+                data-testid="batch-queue-panel"
+                style={{
+                  backgroundColor: '#F0FDFA',
+                  border: '1px solid #99F6E4',
+                }}
+              >
+                <Stack gap={6}>
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Group gap={6} wrap="wrap" align="center">
+                      <Text size="xs" fw={800} c="teal.9" className="tabular-nums">
+                        Очередь партии ({batchQueue.length} шт.)
+                      </Text>
+                      {batchLuhnWarningsCount > 0 && (
+                        <Badge size="xs" color="yellow" variant="filled" className="tabular-nums">
+                          Luhn ⚠: {batchLuhnWarningsCount}
+                        </Badge>
+                      )}
+                      {showCost && totalBatchPurchaseRub > 0 && (
+                        <Badge size="xs" color="teal" variant="outline" className="tabular-nums">
+                          Закуп: {formatMoney(totalBatchPurchaseRub)}
+                        </Badge>
+                      )}
+                    </Group>
+
+                    {batchQueue.length > 0 && batchSaveProgress === null && (
+                      <Button
+                        type="button"
+                        size="compact-xs"
+                        variant="subtle"
+                        color="red"
+                        onClick={() => {
+                          setBatchQueue([]);
+                          focusScannerInput();
+                        }}
+                      >
+                        Очистить
+                      </Button>
+                    )}
+                  </Group>
+
+                  {batchSaveProgress !== null && (
+                    <Box>
+                      <Group justify="space-between" mb={3}>
+                        <Text size="11px" fw={700} c="teal.9" className="tabular-nums">
+                          Сохраняем {batchSaveProgress.done} из {batchSaveProgress.total}…
+                        </Text>
+                        <Text size="11px" c="dimmed" className="tabular-nums">
+                          {Math.round(
+                            (batchSaveProgress.done / Math.max(1, batchSaveProgress.total)) * 100,
+                          )}
+                          %
+                        </Text>
+                      </Group>
+                      <Progress
+                        size="sm"
+                        radius="xl"
+                        color="teal"
+                        animated
+                        value={
+                          (batchSaveProgress.done / Math.max(1, batchSaveProgress.total)) * 100
+                        }
+                      />
+                    </Box>
+                  )}
+
+                  {batchQueue.length === 0 ? (
+                    <Text size="xs" c="dimmed">
+                      Отсканируйте IMEI или S/N подряд — каждый уникальный код мгновенно попадёт в список партии
+                    </Text>
+                  ) : (
+                    <ScrollArea.Autosize mah={168} type="scroll">
+                      <Stack gap={4}>
+                        {batchQueue.map((item, idx) => (
+                          <Group
+                            key={item.id}
+                            justify="space-between"
+                            wrap="nowrap"
+                            gap="xs"
+                            px={8}
+                            py={4}
+                            data-testid={`batch-queue-row-${idx}`}
+                            style={{
+                              backgroundColor: '#FFFFFF',
+                              borderRadius: 6,
+                              border: item.luhnWarning
+                                ? '1px solid #FDE047'
+                                : '1px solid #CCFBF1',
+                            }}
+                          >
+                            <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+                              <Text
+                                size="xs"
+                                fw={700}
+                                c="dimmed"
+                                className="tabular-nums"
+                                style={{ flexShrink: 0 }}
+                              >
+                                #{idx + 1}
+                              </Text>
+                              <Text
+                                size="xs"
+                                fw={700}
+                                className="mono-imei"
+                                lineClamp={1}
+                                style={{ minWidth: 0 }}
+                              >
+                                {item.code}
+                              </Text>
+                              {item.luhnWarning && (
+                                <Badge
+                                  size="xs"
+                                  color="yellow"
+                                  variant="light"
+                                  style={{ flexShrink: 0 }}
+                                  data-testid={`batch-queue-luhn-badge-${idx}`}
+                                >
+                                  Luhn ⚠
+                                </Badge>
+                              )}
+                            </Group>
+
+                            <ActionIcon
+                              type="button"
+                              size="xs"
+                              color="red"
+                              variant="subtle"
+                              aria-label={`Удалить ${item.code} из очереди`}
+                              data-testid={`batch-queue-remove-${idx}`}
+                              disabled={batchSaveProgress !== null}
+                              onClick={() => {
+                                setBatchQueue((prev) => removeBatchQueueItem(prev, item.id));
+                                focusScannerInput();
+                              }}
+                            >
+                              <X size={13} />
+                            </ActionIcon>
+                          </Group>
+                        ))}
+                      </Stack>
+                    </ScrollArea.Autosize>
+                  )}
+                </Stack>
+              </Paper>
+            )}
 
             {/* 3. Модель и Категория (компактная строка, String(id) без дублей, zIndex: 1000) */}
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
@@ -2894,69 +3540,6 @@ export function BulkReceivingModal({
               </Collapse>
             </Box>
 
-            {/* Очередь накладной (если Потоковый режим выключен) */}
-            {!streamMode && queuedLines.length > 0 && (
-              <Paper
-                p="xs"
-                radius="md"
-                style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
-              >
-                <Stack gap={6}>
-                  <Group justify="space-between" align="center">
-                    <Text size="xs" fw={700}>
-                      В текущей накладной: {queuedLines.length} поз.
-                    </Text>
-                    <Button
-                      type="button"
-                      size="compact-xs"
-                      color="teal"
-                      variant="light"
-                      loading={receiveMutation.isPending}
-                      onClick={() => void handlePostQueuedOnly()}
-                    >
-                      Провести список ({queuedLines.length})
-                    </Button>
-                  </Group>
-                  <ScrollArea.Autosize mah={120}>
-                    <Stack gap={4}>
-                      {queuedLines.map((q, idx) => (
-                        <Group
-                          key={q.queueId}
-                          justify="space-between"
-                          wrap="nowrap"
-                          gap="xs"
-                          px={6}
-                          py={3}
-                          style={{ backgroundColor: '#FFFFFF', borderRadius: 6 }}
-                        >
-                          <Text size="xs" lineClamp={1} style={{ flex: 1 }}>
-                            {idx + 1}. <b>{q.modelName}</b>{' '}
-                            {q.serialOrImei ? `(${q.serialOrImei})` : `× ${q.quantity} шт.`}
-                          </Text>
-                          <Text size="xs" fw={600} className="tabular-nums">
-                            {formatMoney(q.retailPrice)}
-                          </Text>
-                          <ActionIcon
-                            size="xs"
-                            color="red"
-                            variant="subtle"
-                            aria-label="Убрать из списка"
-                            onClick={() =>
-                              setQueuedLines((prev) =>
-                                prev.filter((item) => item.queueId !== q.queueId),
-                              )
-                            }
-                          >
-                            <Trash2 size={13} />
-                          </ActionIcon>
-                        </Group>
-                      ))}
-                    </Stack>
-                  </ScrollArea.Autosize>
-                </Stack>
-              </Paper>
-            )}
-
             {/* Компактный счётчик и история «Принято за сессию: N шт.» */}
             {sessionAccepted.length > 0 && (
               <Paper
@@ -3041,63 +3624,82 @@ export function BulkReceivingModal({
             )}
           </Stack>
 
-          {/* 7. Закреплённый футер с главной кнопкой «Принять (Enter)» */}
+          {/* 7. Закреплённый футер с авто-печатью ценников pdfme и главной кнопкой сохранения */}
           <Box className="crm-sticky-modal-footer">
-            <Group justify="space-between" align="center" gap="xs" wrap="wrap">
-              <Button
-                type="button"
-                variant="default"
-                className="crm-touch-btn"
-                onClick={handleCloseModal}
-              >
-                Закрыть
-              </Button>
+            <Stack gap={8}>
+              <Checkbox
+                size="xs"
+                color="teal"
+                data-testid="receive-autoprint-checkbox"
+                checked={autoPrintEnabled}
+                onChange={(e) => {
+                  const next = setReceiveAutoPrintEnabled(e.currentTarget.checked);
+                  setAutoPrintEnabled(next);
+                }}
+                label={
+                  <Text size="xs" fw={600}>
+                    Сразу открыть печать ценников
+                  </Text>
+                }
+              />
 
-              <Group gap="xs" style={{ flex: isMobile ? 1 : undefined }} grow={isMobile}>
-                {!streamMode && (
-                  <Button
-                    type="button"
-                    variant="light"
-                    color="blue"
-                    className="crm-touch-btn"
-                    leftSection={<Plus size={16} />}
-                    onClick={() => void handleQueueCurrentItem()}
-                  >
-                    В накладную
-                  </Button>
-                )}
+              <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+                <Button
+                  type="button"
+                  variant="default"
+                  size={isMobile ? 'sm' : 'md'}
+                  className="crm-touch-btn"
+                  style={{ flexShrink: 0 }}
+                  onClick={handleCloseModal}
+                >
+                  Закрыть
+                </Button>
 
                 <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
                   <Box
                     component="span"
-                    style={{ display: 'inline-flex', flex: isMobile ? 1 : undefined }}
+                    style={{ display: 'inline-flex', flex: 1, justifyContent: 'flex-end', minWidth: 0 }}
                   >
-                    <Button
-                      type="submit"
-                      color="teal"
-                      size="md"
-                      fullWidth={isMobile}
-                      className="crm-touch-btn"
-                      loading={receiveMutation.isPending}
-                      disabled={!online}
-                    >
-                      <Group gap={6} wrap="nowrap">
-                        <span>
-                          {!streamMode && queuedLines.length > 0
-                            ? `Провести приёмку (${queuedLines.length + 1})`
-                            : 'Провести приёмку'}
-                        </span>
-                        {!isMobile && (
-                          <Kbd size="xs" style={{ backgroundColor: 'rgba(255,255,255,0.9)' }}>
-                            Enter
-                          </Kbd>
-                        )}
-                      </Group>
-                    </Button>
+                    {batchStreamMode ? (
+                      <Button
+                        type="button"
+                        color="teal"
+                        size={isMobile ? 'sm' : 'md'}
+                        fullWidth={isMobile}
+                        className="crm-touch-btn tabular-nums"
+                        data-testid="batch-receive-submit-btn"
+                        loading={receiveMutation.isPending || batchSaveProgress !== null}
+                        disabled={!online || batchQueue.length === 0 || batchSaveProgress !== null}
+                        onClick={() => void handleSaveBatchStream()}
+                      >
+                        {showCost && totalBatchPurchaseRub > 0 && !isMobile
+                          ? `Принять партию (${batchQueue.length} шт.) · ${formatMoney(totalBatchPurchaseRub)}`
+                          : `Принять партию (${batchQueue.length} шт.)`}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        color="teal"
+                        size={isMobile ? 'sm' : 'md'}
+                        fullWidth={isMobile}
+                        className="crm-touch-btn"
+                        loading={receiveMutation.isPending}
+                        disabled={!online}
+                      >
+                        <Group gap={6} wrap="nowrap">
+                          <span>Провести приёмку</span>
+                          {!isMobile && (
+                            <Kbd size="xs" style={{ backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                              Enter
+                            </Kbd>
+                          )}
+                        </Group>
+                      </Button>
+                    )}
                   </Box>
                 </Tooltip>
               </Group>
-            </Group>
+            </Stack>
           </Box>
         </form>
       </Modal>
@@ -3175,6 +3777,34 @@ export function BulkReceivingModal({
             label: 'Код подставлен в приёмку',
             color: 'teal',
           };
+        }}
+      />
+
+      {/* Авто-печать ценника pdfme на 1 только что принятую позицию */}
+      <PriceTagPrintModal
+        opened={autoPrintSingleRows.length > 0}
+        rows={autoPrintSingleRows}
+        currentStore={resolvedCurrentStore}
+        zIndex={360}
+        onClose={() => {
+          setAutoPrintSingleRows([]);
+          if (opened) {
+            focusScannerInput();
+          }
+        }}
+      />
+
+      {/* Пакетная авто-печать ценников pdfme (сетка А4 / термолента) на партию > 1 шт. */}
+      <BatchPriceTagModal
+        opened={autoPrintBatchRows.length > 0}
+        initialRows={autoPrintBatchRows}
+        currentStore={resolvedCurrentStore}
+        zIndex={360}
+        onClose={() => {
+          setAutoPrintBatchRows([]);
+          if (opened) {
+            focusScannerInput();
+          }
         }}
       />
     </>

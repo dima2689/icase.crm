@@ -74,7 +74,9 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
-import { extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { cleanImeiDigits, extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
+import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { parkedCartToFormValues, useParkedCarts } from '../../features/pos/useParkedCarts';
 import { publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
 import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
@@ -721,6 +723,7 @@ export function PosScreen({
       }
     }
     if (selectedUnitIds.has(unit.id)) {
+      playScanError();
       notifications.show({
         color: 'orange',
         title: 'Экземпляр уже в чеке',
@@ -843,6 +846,96 @@ export function PosScreen({
 
     appendOrIncrementCatalogLineWithoutSerial(item);
   };
+
+  const handlePosBarcodeOrImeiScan = (rawScanned: string): boolean => {
+    const trimmed = String(rawScanned ?? '').trim();
+    if (trimmed.length < 4 || /\s/.test(trimmed)) return false;
+
+    const normUpper = trimmed.toUpperCase();
+    const digits = cleanImeiDigits(trimmed);
+    const is15Digits = /^[\d-]+$/.test(trimmed) && digits.length === 15;
+
+    // 1. Точное совпадение с серийным экземпляром (IMEI / S/N)
+    for (const item of catalogItems) {
+      if (item.kind !== 'product') continue;
+      for (const unit of item.units) {
+        const uImeiDigits = cleanImeiDigits(unit.imei);
+        const uImeiUpper = (unit.imei || '').trim().toUpperCase();
+        const uSerialUpper = (unit.serialNo || '').trim().toUpperCase();
+        const matched =
+          (is15Digits && uImeiDigits === digits) ||
+          (uImeiUpper.length >= 4 && uImeiUpper === normUpper) ||
+          (uSerialUpper.length >= 4 && uSerialUpper === normUpper);
+        if (matched) {
+          if (selectedUnitIds.has(unit.id)) {
+            playScanError();
+            notifications.show({
+              color: 'orange',
+              title: 'Экземпляр уже в чеке',
+              message: `${item.name} (${unit.imei || unit.serialNo}) уже добавлен в текущий чек`,
+            });
+          } else {
+            playScanSuccess();
+            addUnitToReceipt(item, unit);
+          }
+          setSearchQuery('');
+          return true;
+        }
+      }
+    }
+
+    // 2. Точное совпадение со штрихкодом товара (EAN / внутренний баркод)
+    const barcodeItem = catalogItems.find(
+      (it) =>
+        it.kind === 'product' &&
+        Boolean(it.barcode) &&
+        it.barcode.replace(/\s+/g, '').toUpperCase() === normUpper,
+    );
+    if (barcodeItem) {
+      const inCart = cartQtyMaps.byProduct.get(barcodeItem.productId ?? '') ?? 0;
+      const freeUnits =
+        barcodeItem.units.length > 0
+          ? barcodeItem.units.filter((u) => !selectedUnitIds.has(u.id)).length
+          : Math.max(0, barcodeItem.availableQty - inCart);
+      if (freeUnits <= 0 || barcodeItem.price <= 0) {
+        playScanError();
+      } else {
+        playScanSuccess();
+      }
+      handleCatalogItemClick(barcodeItem);
+      setSearchQuery('');
+      return true;
+    }
+
+    playScanError();
+    notifications.show({
+      color: 'red',
+      title: 'Код не найден на точке',
+      message: `Товар или IMEI «${trimmed}» не числится в доступном остатке кассы`,
+    });
+    return false;
+  };
+
+  useBarcodeScanner({
+    enabled:
+      !imeiPickerItem &&
+      !serialPromptState &&
+      !reservedWarningState &&
+      !serviceManagerOpen &&
+      !customItemModalOpen &&
+      !siteOrdersOpen &&
+      !quickPreorderOpen &&
+      editingItemIndex === null &&
+      !tradeInCalcOpen &&
+      !completedReceipt,
+    minLength: 6,
+    onScan: (code) => {
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) {
+        return;
+      }
+      handlePosBarcodeOrImeiScan(code);
+    },
+  });
 
   const appendOrIncrementCatalogLineWithoutSerial = (item: CatalogItem) => {
     const currentItems = getValues('items');
@@ -2701,6 +2794,15 @@ export function PosScreen({
                   }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const candidate = searchQuery.trim();
+                      if (candidate.length >= 6 && !/\s/.test(candidate)) {
+                        e.preventDefault();
+                        handlePosBarcodeOrImeiScan(candidate);
+                      }
+                    }
+                  }}
                 />
 
                 <Tooltip

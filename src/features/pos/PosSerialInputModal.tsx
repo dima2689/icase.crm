@@ -116,7 +116,7 @@ export function PosSerialInputModal({
 
       const dup = checkDuplicateForCandidate(cleaned);
       if (dup) {
-        playScannerBeep('warning');
+        playScannerBeep('error');
         return;
       }
 

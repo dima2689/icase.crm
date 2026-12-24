@@ -43,6 +43,7 @@ export interface PriceTagPrintModalProps {
   opened: boolean;
   rows: StockRow[];
   currentStore?: StorePoint | null;
+  zIndex?: number;
   onClose: () => void;
 }
 
@@ -52,6 +53,7 @@ export function PriceTagPrintModal({
   opened,
   rows,
   currentStore = null,
+  zIndex,
   onClose,
 }: PriceTagPrintModalProps) {
   const { isMobile } = useResponsive();
@@ -268,6 +270,7 @@ export function PriceTagPrintModal({
       fullScreen={isMobile}
       size="lg"
       centered
+      zIndex={zIndex}
       title={
         <Group gap="xs" align="center">
           <Tag size={18} color="#0D9488" />

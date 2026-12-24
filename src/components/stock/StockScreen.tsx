@@ -2247,6 +2247,7 @@ export function StockScreen({
           setReceivingPreset(null);
         }}
         staff={staff}
+        currentStore={currentStore}
         defaultWarehouseId={defaultWarehouseId}
         warehouses={warehouses}
         categories={categories}

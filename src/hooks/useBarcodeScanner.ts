@@ -14,56 +14,21 @@ export interface ClassifiedScanResult<T extends BarcodeLookupProduct = BarcodeLo
   matchedProduct: T | null;
 }
 
-let sharedAudioCtx: AudioContext | null = null;
+import { playScanError, playScanSuccess, playScanWarning } from '../utils/scannerAudio';
 
 /**
- * Короткий звуковой отклик сканера на базе Web Audio API (без внешних аудиофайлов).
+ * Короткий звуковой отклик сканера на базе Web Audio API (с учётом настройки вкл/выкл звука).
  */
-export function playScannerBeep(kind: 'success' | 'warning' = 'success'): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-
-    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === 'suspended') {
-      void sharedAudioCtx.resume().catch(() => undefined);
-    }
-
-    const ctx = sharedAudioCtx;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (kind === 'success') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.setValueAtTime(1174.66, now + 0.045);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.075, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-      osc.start(now);
-      osc.stop(now + 0.115);
-    } else {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(320, now);
-      osc.frequency.setValueAtTime(240, now + 0.06);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
-      osc.start(now);
-      osc.stop(now + 0.155);
-    }
-  } catch {
-    // Игнорируем ограничения автовоспроизведения браузера
+export function playScannerBeep(kind: 'success' | 'warning' | 'error' = 'success'): void {
+  if (kind === 'error') {
+    playScanError();
+    return;
   }
+  if (kind === 'warning') {
+    playScanWarning();
+    return;
+  }
+  playScanSuccess();
 }
 
 const RU_TO_EN_SCAN_MAP: Readonly<Record<string, string>> = {

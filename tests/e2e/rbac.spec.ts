@@ -84,5 +84,12 @@ test.describe('RBAC: строгая изоляция роли Продавец (
       expect(docsText).not.toContain('92 900');
       expect(docsText).not.toMatch(/Сумма закупа/i);
     }
+
+    // 8. Под продавцом кнопка «+ Приёмка товара» также строго скрыта RequirePermission(canManageStock)
+    const stockItemsTab = page.locator('.mantine-SegmentedControl-root').getByText(/Товары/i).first();
+    if (await stockItemsTab.isVisible().catch(() => false)) {
+      await stockItemsTab.click();
+    }
+    await expect(page.getByRole('button', { name: /\+ Приёмка товара/i })).toHaveCount(0);
   });
 });

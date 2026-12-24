@@ -448,4 +448,86 @@ test.describe('Модальные окна, правые шторки и вал�
     await submitWarranty('12228');
     await expect(warrantyDialog).toContainText(/S-1001|iPhone 16 Pro/i);
   });
+
+  test('Поточная приёмка партии + Web Audio toggle + авто-печать pdfme + мобильная вёрстка 375px', async ({
+    page,
+  }) => {
+    // 1. Проверка под ролью admin на мобильном экране 375x812 (без горизонтального скролла + очередь + авто-печать)
+    await page.setViewportSize({ width: 375, height: 812 });
+    await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    await page.getByRole('button', { name: /Приёмка/i }).first().click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+
+    // Включаем «Поточная приёмка (партия)» и проверяем переключатель звука сканера
+    await receiveDialog.getByText('Поточная приёмка (партия)').click();
+    await expect(receiveDialog.getByTestId('batch-lock-badge')).toBeVisible();
+    await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (0 шт.)');
+
+    const soundBtn = receiveDialog.getByTestId('scanner-sound-toggle');
+    await expect(soundBtn).toBeVisible();
+    await soundBtn.click();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('crm_scanner_sound_enabled_v1')))
+      .toBe('false');
+    await soundBtn.click();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('crm_scanner_sound_enabled_v1')))
+      .toBe('true');
+
+    // Скан 1 (артикул коробки Apple) -> закрепляет параметры партии
+    const smartBoxInput = receiveDialog.getByTestId('smart-box-scan-input');
+    await smartBoxInput.fill('1PMYNK3ZP/A');
+    await smartBoxInput.press('Enter');
+    await expect(receiveDialog.getByTestId('scan1-matched-badge')).toContainText(/iPhone 16 Pro/i);
+
+    const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
+
+    // Скан валидного нового IMEI №1
+    await imeiInput.fill('356914189999776');
+    await imeiInput.press('Enter');
+    await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (1 шт.)');
+    await expect(receiveDialog.getByTestId('batch-queue-row-0')).toContainText('356914189999776');
+
+    // Повторный скан того же IMEI -> красная вспышка рамки и блокировка дубля
+    await imeiInput.fill('356914189999776');
+    await imeiInput.press('Enter');
+    await expect(imeiInput).toHaveAttribute('data-scan-flash', 'error');
+    await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (1 шт.)');
+
+    // Скан IMEI №2 с несовпадением Луна -> попадает в очередь с жёлтым бейджем Luhn ⚠
+    await imeiInput.fill('356914188888115');
+    await imeiInput.press('Enter');
+    await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (2 шт.)');
+    await expect(receiveDialog.getByTestId('batch-queue-luhn-badge-1')).toBeVisible();
+
+    // Включаем авто-печать ценников pdfme в закреплённом футере
+    await receiveDialog.getByText('Сразу открыть печать ценников').click();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('crm_receive_autoprint_v1')))
+      .toBe('true');
+
+    // Проверяем отсутствие горизонтального скролла на мобильном экране 375px с очередью партии и футером
+    const overflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowPx).toBeLessThanOrEqual(1);
+
+    const submitBatchBtn = receiveDialog.getByTestId('batch-receive-submit-btn');
+    await expect(submitBatchBtn).toContainText('Принять партию (2 шт.)');
+    await submitBatchBtn.click();
+
+    // Сразу после сохранения партии автоматически открывается модалка пакетной печати ценников pdfme ровно на 2 позиции
+    const batchPrintDialog = page.getByRole('dialog', { name: /Массовая печать ценников/i });
+    await expect(batchPrintDialog).toBeVisible();
+    await expect(batchPrintDialog).toContainText('Позиций: 2 · Копий: 2');
+    await batchPrintDialog.getByRole('button', { name: 'Отмена' }).click();
+    await expect(batchPrintDialog).toBeHidden();
+    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await expect(receiveDialog).toBeHidden();
+
+  });
 });
