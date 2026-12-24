@@ -52,6 +52,11 @@ else
   cp -a "$ROOT"/icons "$ROOT"/js "$STAGE/"
 fi
 
+if [ $CI_MODE = 0 ] && [ -s /var/lib/icase/price-monitor/market-prices.json ]; then
+  mkdir -p "$STAGE/data"
+  cp -a /var/lib/icase/price-monitor/market-prices.json "$STAGE/data/market-prices.json"
+fi
+
 ALLOW_SIGNUP=false
 EMAIL_RECOVERY=false
 if [ "$(sb_get DISABLE_SIGNUP)" = false ]; then ALLOW_SIGNUP=true; fi
@@ -104,6 +109,33 @@ if [ -d "$OUT" ]; then rm -rf "$OUT.old"; mv "$OUT" "$OUT.old"; fi
 mv "$STAGE" "$OUT"
 
 if [ $CI_MODE = 0 ]; then
+  if [ -f "$ROOT/services/price-monitor/dist/server.js" ]; then
+    log "сервис мониторинга цен (:4090)"
+    PM_DATA="/var/lib/icase/price-monitor"
+    OUT_PARENT="$(dirname "$OUT")"
+    OUT_BASE="$(basename "$OUT")"
+    mkdir -p "$PM_DATA"
+    if [ ! -s "$PM_DATA/sources.json" ] && [ -f "$ROOT/services/price-monitor/sources.json" ]; then
+      cp -a "$ROOT/services/price-monitor/sources.json" "$PM_DATA/sources.json"
+    fi
+    if [ ! -s "$PM_DATA/market-prices.json" ] && [ -f "$OUT/data/market-prices.json" ]; then
+      cp -a "$OUT/data/market-prices.json" "$PM_DATA/market-prices.json"
+    fi
+    docker rm -f icase-price-monitor >/dev/null 2>&1 || true
+    docker run -d --name icase-price-monitor --restart unless-stopped \
+      -p 127.0.0.1:4090:4090 \
+      -v "$ROOT/services/price-monitor:/app:ro" \
+      -v "$PM_DATA:/var/lib/icase/price-monitor" \
+      -v "$OUT_PARENT:/srv-crm-parent" \
+      -e PRICE_MONITOR_PORT=4090 \
+      -e PRICE_MONITOR_SOURCES_PATH=/var/lib/icase/price-monitor/sources.json \
+      -e PRICE_MONITOR_OUTPUT_PATH=/var/lib/icase/price-monitor/market-prices.json \
+      -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \
+      -e PRICE_MONITOR_AUTO_REFRESH=1 \
+      -e PRICE_MONITOR_REFRESH_ON_BOOT=1 \
+      node:20-alpine node /app/dist/server.js >/dev/null 2>&1 \
+      || warn "контейнер icase-price-monitor не запущен — используется снимок /data/market-prices.json"
+  fi
   cp "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile"
   docker exec icase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || dc restart caddy
   echo "$VER" > /opt/icase/CURRENT

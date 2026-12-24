@@ -15,11 +15,23 @@ import type {
 } from './types';
 
 export const SERVICE_ROOT_DIR = path.resolve(__dirname, '..');
-export const SOURCES_CONFIG_PATH = path.resolve(SERVICE_ROOT_DIR, 'sources.json');
-export const OUTPUT_JSON_PATH = path.resolve(
+export const BUNDLED_SOURCES_CONFIG_PATH = path.resolve(SERVICE_ROOT_DIR, 'sources.json');
+export const BUNDLED_OUTPUT_JSON_PATH = path.resolve(
   SERVICE_ROOT_DIR,
   '../../public/data/market-prices.json',
 );
+
+export const SOURCES_CONFIG_PATH = process.env.PRICE_MONITOR_SOURCES_PATH
+  ? path.resolve(process.env.PRICE_MONITOR_SOURCES_PATH)
+  : BUNDLED_SOURCES_CONFIG_PATH;
+
+export const OUTPUT_JSON_PATH = process.env.PRICE_MONITOR_OUTPUT_PATH
+  ? path.resolve(process.env.PRICE_MONITOR_OUTPUT_PATH)
+  : BUNDLED_OUTPUT_JSON_PATH;
+
+export const MIRROR_OUTPUT_JSON_PATH = process.env.PRICE_MONITOR_MIRROR_OUTPUT_PATH
+  ? path.resolve(process.env.PRICE_MONITOR_MIRROR_OUTPUT_PATH)
+  : '';
 
 const DEFAULT_SOURCES: SourcesConfigFile = {
   suppliers: [
@@ -139,10 +151,15 @@ export function normalizeSourcesConfig(raw: unknown): SourcesConfigFile {
 
 export function loadSourcesConfig(configPath = SOURCES_CONFIG_PATH): SourcesConfigFile {
   try {
-    if (!fs.existsSync(configPath)) {
+    const candidatePath = fs.existsSync(configPath)
+      ? configPath
+      : configPath === SOURCES_CONFIG_PATH && fs.existsSync(BUNDLED_SOURCES_CONFIG_PATH)
+        ? BUNDLED_SOURCES_CONFIG_PATH
+        : '';
+    if (!candidatePath) {
       return DEFAULT_SOURCES;
     }
-    const rawText = fs.readFileSync(configPath, 'utf-8');
+    const rawText = fs.readFileSync(candidatePath, 'utf-8');
     return normalizeSourcesConfig(JSON.parse(rawText));
   } catch {
     return DEFAULT_SOURCES;
@@ -161,26 +178,52 @@ export function saveSourcesConfig(
   return normalized;
 }
 
+function writeSnapshotAtomic(snapshot: MarketPricesSnapshot, targetPath: string): void {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf-8');
+  fs.renameSync(tmpPath, targetPath);
+}
+
 export function writeMarketPricesSnapshot(
   snapshot: MarketPricesSnapshot,
   outputPath = OUTPUT_JSON_PATH,
 ): void {
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  const tmpPath = `${outputPath}.tmp`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf-8');
-  fs.renameSync(tmpPath, outputPath);
+  writeSnapshotAtomic(snapshot, outputPath);
+  if (
+    outputPath === OUTPUT_JSON_PATH &&
+    MIRROR_OUTPUT_JSON_PATH &&
+    MIRROR_OUTPUT_JSON_PATH !== outputPath
+  ) {
+    try {
+      writeSnapshotAtomic(snapshot, MIRROR_OUTPUT_JSON_PATH);
+    } catch (err) {
+      console.warn('[price-monitor] Не удалось синхронизировать зеркальный снимок:', err);
+    }
+  }
 }
 
 export function readExistingMarketPricesSnapshot(
   outputPath = OUTPUT_JSON_PATH,
 ): MarketPricesSnapshot | null {
-  try {
-    if (!fs.existsSync(outputPath)) return null;
-    const raw = fs.readFileSync(outputPath, 'utf-8');
-    return JSON.parse(raw) as MarketPricesSnapshot;
-  } catch {
-    return null;
+  const candidates = [outputPath];
+  if (outputPath === OUTPUT_JSON_PATH) {
+    if (MIRROR_OUTPUT_JSON_PATH) candidates.push(MIRROR_OUTPUT_JSON_PATH);
+    if (BUNDLED_OUTPUT_JSON_PATH !== outputPath) candidates.push(BUNDLED_OUTPUT_JSON_PATH);
   }
+  for (const filePath of candidates) {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) continue;
+      const raw = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as MarketPricesSnapshot;
+      if (parsed && Array.isArray(parsed.items)) {
+        return parsed;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 /**

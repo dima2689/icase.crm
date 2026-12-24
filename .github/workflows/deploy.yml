@@ -41,7 +41,10 @@ jobs:
           if [ -f package.json ]; then
             npm ci
             npm run build
-            tar -czf "/tmp/$V.tar.gz" dist sw.js db deploy supabase ops
+            if [ -f services/price-monitor/package.json ]; then
+              (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
+            fi
+            tar -czf "/tmp/$V.tar.gz" dist sw.js db deploy supabase ops services
           else
             git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
           fi

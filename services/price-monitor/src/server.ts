@@ -9,10 +9,22 @@ import {
 } from './index';
 import type { MarketPricesSnapshot } from './types';
 
-const DEFAULT_PORT = Number(process.env.PRICE_MONITOR_PORT || 4090);
+const DEFAULT_PORT = Number(process.env.PRICE_MONITOR_PORT || process.env.PORT || 4090);
 const DEFAULT_HOST = process.env.PRICE_MONITOR_HOST || '0.0.0.0';
 
 let activeRefreshPromise: Promise<MarketPricesSnapshot> | null = null;
+
+export function triggerSingleFlightRefresh(options?: {
+  configPath?: string;
+  outputPath?: string;
+}): Promise<MarketPricesSnapshot> {
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = runPriceMonitorParse(options).finally(() => {
+      activeRefreshPromise = null;
+    });
+  }
+  return activeRefreshPromise;
+}
 
 function applyCorsHeaders(res: http.ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -89,12 +101,7 @@ export function createPriceMonitorServer(options?: {
       }
 
       if (req.method === 'POST' && pathname === '/api/market-prices/refresh') {
-        if (!activeRefreshPromise) {
-          activeRefreshPromise = runPriceMonitorParse({ configPath, outputPath }).finally(() => {
-            activeRefreshPromise = null;
-          });
-        }
-        const refreshed = await activeRefreshPromise;
+        const refreshed = await triggerSingleFlightRefresh({ configPath, outputPath });
         const sources = loadSourcesConfig(configPath);
         sendJson(res, 200, {
           ...refreshed,
@@ -140,5 +147,46 @@ if (require.main === module) {
     console.log(
       `[price-monitor] HTTP-сервер запущен на http://${DEFAULT_HOST}:${DEFAULT_PORT} (GET /api/market-prices, POST /api/market-prices/refresh, PUT /api/market-prices/sources)`,
     );
+
+    if (process.env.PRICE_MONITOR_AUTO_REFRESH === '1') {
+      const intervalMinutes = Math.max(
+        15,
+        Number(process.env.PRICE_MONITOR_AUTO_INTERVAL_MINUTES || 120),
+      );
+      console.log(
+        `[price-monitor] Автообновление прайсов включено: каждые ${intervalMinutes} мин.`,
+      );
+
+      if (process.env.PRICE_MONITOR_REFRESH_ON_BOOT === '1') {
+        const startupTimer = setTimeout(() => {
+          triggerSingleFlightRefresh()
+            .then((snap) => {
+              console.log(
+                `[price-monitor] Стартовое обновление завершено: позиций=${snap.items.length}`,
+              );
+            })
+            .catch((err) => {
+              console.warn('[price-monitor] Ошибка стартового обновления:', err);
+            });
+        }, 10_000);
+        startupTimer.unref();
+      }
+
+      const periodicTimer = setInterval(
+        () => {
+          triggerSingleFlightRefresh()
+            .then((snap) => {
+              console.log(
+                `[price-monitor] Плановое обновление завершено: позиций=${snap.items.length}`,
+              );
+            })
+            .catch((err) => {
+              console.warn('[price-monitor] Ошибка планового обновления:', err);
+            });
+        },
+        intervalMinutes * 60 * 1000,
+      );
+      periodicTimer.unref();
+    }
   });
 }

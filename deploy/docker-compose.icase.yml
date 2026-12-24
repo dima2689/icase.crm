@@ -37,6 +37,8 @@ services:
       - "${ICASE_HTTP_BIND:-80}:80"
       - "${ICASE_HTTPS_BIND:-443}:443"
       - "${ICASE_HTTPS_BIND:-443}:443/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       api-gw:
         condition: service_healthy
