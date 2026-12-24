@@ -128,6 +128,7 @@ import {
 import { WriteOffModal } from '../../features/stock/WriteOffModal';
 import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
 import { StockMobileCardList } from './StockMobileCardList';
+import { QuickTransferModal } from '../../features/stock/QuickTransferModal';
 import { TransferStockModal } from './TransferStockModal';
 
 export interface StockScreenProps {
@@ -243,6 +244,10 @@ export function StockScreen({
   const [showZeroCatalog, setShowZeroCatalog] = useState(false);
   const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
+    opened: boolean;
+    seedRows: StockRow[];
+  }>({ opened: false, seedRows: [] });
+  const [quickTransferState, setQuickTransferState] = useState<{
     opened: boolean;
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
@@ -366,6 +371,7 @@ export function StockScreen({
   const showCost = perms.canViewCostPrice;
   const allowReceive = perms.canManageStock;
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowQuickTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
   const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
 
   const handleReleaseReserve = async (targetRow: StockRow) => {
@@ -647,6 +653,52 @@ export function StockScreen({
     () => selectedRows.filter((r) => r.status === 'in_stock' && r.qty > 0),
     [selectedRows],
   );
+
+  // Горячая клавиша Shift+T (а также Ctrl+Alt+T) для мгновенного открытия быстрого перемещения по IMEI
+  useEffect(() => {
+    if (!allowQuickTransfer) return;
+
+    const handleQuickTransferHotkey = (event: KeyboardEvent) => {
+      if (quickTransferState.opened) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const isTKey =
+        event.code === 'KeyT' ||
+        event.key === 'T' ||
+        event.key === 't' ||
+        event.key === 'Е' ||
+        event.key === 'е';
+      if (!isTKey) return;
+
+      const isCtrlAltT = (event.ctrlKey || event.metaKey) && event.altKey;
+      const isShiftT =
+        event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+
+      if (!isShiftT && !isCtrlAltT) return;
+
+      if (isShiftT) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+      }
+
+      event.preventDefault();
+      setQuickTransferState({
+        opened: true,
+        seedRows: selectedTransferableRows,
+      });
+    };
+
+    window.addEventListener('keydown', handleQuickTransferHotkey);
+    return () => window.removeEventListener('keydown', handleQuickTransferHotkey);
+  }, [allowQuickTransfer, quickTransferState.opened, selectedTransferableRows]);
 
   const handleToggleSingleRow = (rowId: string, checked: boolean) => {
     setRowSelection((prev) => {
@@ -1590,6 +1642,26 @@ export function StockScreen({
                   + Приёмка товара
                 </Button>
               )}
+              {allowQuickTransfer && (
+                <Tooltip label="Быстрое пакетное перемещение по скану IMEI (Shift+T)" withArrow>
+                  <Button
+                    variant="light"
+                    color="blue"
+                    className="crm-touch-btn"
+                    style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                    leftSection={<ArrowLeftRight size={16} />}
+                    data-testid="open-quick-transfer-btn"
+                    onClick={() =>
+                      setQuickTransferState({
+                        opened: true,
+                        seedRows: selectedTransferableRows,
+                      })
+                    }
+                  >
+                    Переместить по IMEI
+                  </Button>
+                </Tooltip>
+              )}
               {onOpenInventory && (
                 <Button
                   variant={hasInventoryDraft ? 'filled' : 'light'}
@@ -2279,6 +2351,21 @@ export function StockScreen({
         }}
       />
 
+      {/* Скоростная модалка перемещения между точками по скану IMEI (Shift+T) */}
+      {allowQuickTransfer && (
+        <QuickTransferModal
+          opened={quickTransferState.opened}
+          onClose={() => setQuickTransferState({ opened: false, seedRows: [] })}
+          staff={staff}
+          currentStore={currentStore}
+          initialRows={quickTransferState.seedRows}
+          allInStockRows={allInStockRows}
+          warehouses={warehouses}
+          defaultFromWarehouseId={defaultWarehouseId}
+          onTransferred={() => setRowSelection({})}
+        />
+      )}
+
       {/* Модалка перемещения между точками */}
       <TransferStockModal
         opened={transferModalState.opened}
@@ -2308,6 +2395,10 @@ export function StockScreen({
         onOpenTransfer={(targetRow) => {
           setHistoryRow(null);
           setTransferModalState({ opened: true, seedRows: [targetRow] });
+        }}
+        onQuickTransfer={(targetRow) => {
+          setHistoryRow(null);
+          setQuickTransferState({ opened: true, seedRows: [targetRow] });
         }}
         reservation={historyRow ? findReservationForStockRow(historyRow, reservationsMap) : null}
         onPublishTelegram={(targetRow, injectedFile) => {

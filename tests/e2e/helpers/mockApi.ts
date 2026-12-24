@@ -656,6 +656,41 @@ export async function setupMockCrm(
                 });
               }
             }
+          } else if (payload.p_post && docType === 'transfer') {
+            const whFrom = String(head.wh_from ?? 'wh-cash');
+            const whTo = String(head.wh_to ?? 'wh-service');
+            for (const line of lines) {
+              const pid = String(line.product_id ?? '');
+              const unitIds = Array.isArray(line.unit_ids) ? (line.unit_ids as string[]) : [];
+              const moveQty = unitIds.length > 0 ? unitIds.length : Number(line.qty ?? 0);
+              if (unitIds.length > 0) {
+                for (const u of db.units) {
+                  if (unitIds.includes(String(u.id))) {
+                    u.warehouse_id = whTo;
+                    u.last_ref = docNum;
+                  }
+                }
+              }
+              const srcStock = db.stock.find(
+                (s) => String(s.product_id) === pid && String(s.warehouse_id) === whFrom,
+              );
+              if (srcStock) {
+                srcStock.qty = Math.max(0, Number(srcStock.qty ?? 0) - moveQty);
+              }
+              const dstStock = db.stock.find(
+                (s) => String(s.product_id) === pid && String(s.warehouse_id) === whTo,
+              );
+              if (dstStock) {
+                dstStock.qty = Number(dstStock.qty ?? 0) + moveQty;
+              } else if (moveQty > 0) {
+                db.stock.push({
+                  product_id: pid,
+                  warehouse_id: whTo,
+                  qty: moveQty,
+                  reserve: 0,
+                });
+              }
+            }
           } else if (payload.p_post && docType === 'writeoff') {
             const whFrom = String(head.wh_from ?? 'wh-cash');
             for (const line of lines) {

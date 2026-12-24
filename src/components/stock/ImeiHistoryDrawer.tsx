@@ -77,6 +77,7 @@ interface ImeiHistoryDrawerProps {
   reservation?: StockReservationRecord | null;
   onSendToPos: (row: StockRow) => void;
   onOpenTransfer: (row: StockRow) => void;
+  onQuickTransfer?: (row: StockRow) => void;
   onPublishTelegram?: (row: StockRow, injectedPhotoFile?: File | null) => void;
   onEditItem?: (row: StockRow) => void;
   onWriteOff?: (row: StockRow) => void;
@@ -108,6 +109,7 @@ export function ImeiHistoryDrawer({
   reservation = null,
   onSendToPos,
   onOpenTransfer,
+  onQuickTransfer,
   onPublishTelegram,
   onEditItem,
   onWriteOff,
@@ -147,7 +149,7 @@ export function ImeiHistoryDrawer({
 
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
-  const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
   const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
   const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
   const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
@@ -700,19 +702,24 @@ export function ImeiHistoryDrawer({
                   )}
                 </SimpleGrid>
 
-                <Group grow>
+                <Group grow wrap="wrap">
                   {allowTransfer && (
                     <Button
                       variant="default"
                       className="crm-touch-btn"
                       leftSection={<ArrowLeftRight size={16} />}
                       disabled={!isAvailableForAction}
+                      data-testid="drawer-quick-transfer-btn"
                       onClick={() => {
-                        onOpenTransfer(row);
+                        if (onQuickTransfer) {
+                          onQuickTransfer(row);
+                        } else {
+                          onOpenTransfer(row);
+                        }
                         onClose();
                       }}
                     >
-                      Переместить
+                      Переместить на другую точку
                     </Button>
                   )}
                   <Button

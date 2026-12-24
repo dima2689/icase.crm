@@ -90,6 +90,11 @@ import {
   type SaleLineItemForm,
 } from '../../validators/sale.schema';
 import { MaskedTextInput } from '../MaskedTextInput';
+import {
+  CrossSellChips,
+  isPrimaryDeviceForCrossSell,
+  type CrossSellSuggestion,
+} from '../../features/pos/CrossSellChips';
 import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { ServicesManagerModal } from '../../features/services/ServicesManagerModal';
 import { useServicesCatalog, type ServiceItem } from '../../features/services/servicesCatalog';
@@ -1303,6 +1308,88 @@ export function PosScreen({
     });
   };
 
+  const handleSelectCrossSellSuggestion = (suggestion: CrossSellSuggestion) => {
+    if (suggestion.catalogItem) {
+      if (suggestion.catalogItem.kind === 'service') {
+        handleAddQuickCrossSellService({
+          name: suggestion.catalogItem.name,
+          price: suggestion.catalogItem.price,
+        });
+        return;
+      }
+      if (
+        !suggestion.catalogItem.trackSerial &&
+        suggestion.catalogItem.units.length === 0
+      ) {
+        appendOrIncrementCatalogLineWithoutSerial(suggestion.catalogItem);
+        return;
+      }
+      handleCatalogItemClick(suggestion.catalogItem);
+      return;
+    }
+
+    if (suggestion.fallbackKind === 'service') {
+      handleAddQuickCrossSellService({
+        name: suggestion.itemName,
+        price: suggestion.price,
+      });
+      return;
+    }
+
+    const cleanName = suggestion.itemName.trim();
+    const lowerName = cleanName.toLowerCase();
+    const currentItems = getValues('items');
+    const existingIdx = currentItems.findIndex(
+      (line) =>
+        line.isCustom &&
+        line.kind === 'product' &&
+        !line.trackSerial &&
+        line.name.trim().toLowerCase() === lowerName,
+    );
+
+    if (existingIdx >= 0) {
+      const existing = currentItems[existingIdx];
+      const nextQty = existing.qty + 1;
+      const nextDisc =
+        existing.discountMode === 'percent' && (existing.discountInput ?? 0) > 0
+          ? computeDiscountRubles(
+              existing.price,
+              nextQty,
+              'percent',
+              existing.discountInput ?? 0,
+            )
+          : existing.discount;
+      update(existingIdx, {
+        ...existing,
+        qty: nextQty,
+        discount: nextDisc,
+      });
+      return;
+    }
+
+    append({
+      lineId: generateUuid(),
+      kind: 'product',
+      isCustom: true,
+      customKind: 'goods',
+      productId: null,
+      unitId: null,
+      name: cleanName,
+      imei: '',
+      serialNo: '',
+      trackSerial: false,
+      maxQty: 9999,
+      qty: 1,
+      basePrice: suggestion.price,
+      price: suggestion.price,
+      discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: null,
+    });
+  };
+
   const adjustItemQty = (index: number, delta: number) => {
     const line = getValues(`items.${index}`);
     if (!line || line.trackSerial) return;
@@ -2244,6 +2331,13 @@ export function PosScreen({
                           itemErrors?.qty?.message}
                       </Text>
                     )}
+
+                    <CrossSellChips
+                      deviceLine={liveItem}
+                      cartItems={watchedItems}
+                      catalogItems={catalogItems}
+                      onSelectSuggestion={handleSelectCrossSellSuggestion}
+                    />
                   </Stack>
                 </Paper>
               );
@@ -2252,14 +2346,16 @@ export function PosScreen({
         )}
       </div>
 
-      {/* 2.5. Компактная полоса быстрых допродаж над подвалом оплаты (flex-shrink: 0) */}
-      <CartCrossSellBar
-        cartItems={watchedItems}
-        catalogItems={catalogItems}
-        onAddCatalogAccessory={handleCatalogItemClick}
-        onAddQuickService={handleAddQuickCrossSellService}
-        quickServices={pinnedServices.map((p) => ({ name: p.name, price: p.price }))}
-      />
+      {/* 2.5. Компактная полоса быстрых допродаж над подвалом оплаты (если в корзине нет основных устройств со встроенными чипсами) */}
+      {!watchedItems.some((it) => isPrimaryDeviceForCrossSell(it)) && (
+        <CartCrossSellBar
+          cartItems={watchedItems}
+          catalogItems={catalogItems}
+          onAddCatalogAccessory={handleCatalogItemClick}
+          onAddQuickService={handleAddQuickCrossSellService}
+          quickServices={pinnedServices.map((p) => ({ name: p.name, price: p.price }))}
+        />
+      )}
 
       {/* 3. Намертво закреплённый подвал чека (flex-shrink: 0, border-top: 1px solid #E2E8F0) */}
       <div className="pos-receipt-footer">

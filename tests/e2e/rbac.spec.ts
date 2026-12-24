@@ -91,5 +91,8 @@ test.describe('RBAC: строгая изоляция роли Продавец (
       await stockItemsTab.click();
     }
     await expect(page.getByRole('button', { name: /\+ Приёмка товара/i })).toHaveCount(0);
+    await expect(page.getByTestId('open-quick-transfer-btn')).toHaveCount(0);
+    await page.keyboard.press('Shift+T');
+    await expect(page.getByTestId('quick-transfer-scan-input')).toHaveCount(0);
   });
 });

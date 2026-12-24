@@ -796,4 +796,97 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(tgModal).toContainText(/Telegram/i);
     await expect(tgModal.locator('img').first()).toBeVisible();
   });
+
+  test('POS чипсы допродаж Cross-Sell (1 клик, 375px без горизонтального скролла) и быстрое перемещение по IMEI QuickTransferModal (Shift+T и шторка товара)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+
+    // 1. POS на мобильном 375×812: добавляем iPhone 16 Pro -> чипсы допродаж скроллятся внутри карточки без распирания экрана
+    await page.setViewportSize({ width: 375, height: 812 });
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    await page.locator('main').getByText('Apple iPhone 16 Pro 256GB').first().click();
+    await page.getByRole('button', { name: 'Оплата' }).click();
+
+    const cartDrawer = page.getByRole('dialog').last();
+    await expect(cartDrawer).toBeVisible();
+
+    const crossSellBlock = cartDrawer.getByTestId('pos-cross-sell-chips');
+    await expect(crossSellBlock).toHaveCount(1);
+    await expect(crossSellBlock).toContainText('Добавить к покупке:');
+
+    const posOverflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(posOverflowPx).toBeLessThanOrEqual(1);
+
+    // Клик по чипсу чехла мгновенно добавляет реальный чехол из наличия точки, блокирует повторный клик (disabled) и НЕ плодит чипсы под чехлом
+    const caseChip = crossSellBlock.getByTestId('cross-sell-chip-case');
+    await expect(caseChip).toContainText('Чехол Silicone Case MagSafe');
+    await caseChip.click();
+    await expect(caseChip).toBeDisabled();
+    await expect(cartDrawer).toContainText('Чехол Silicone Case MagSafe iPhone 16 Pro');
+    await expect(cartDrawer.getByTestId('pos-cross-sell-chips')).toHaveCount(1);
+
+    await cartDrawer.getByLabel('Закрыть шторку чека').click();
+
+    // 2. Склад (/stock): открытие QuickTransferModal по горячей клавише Shift+T + проверка на мобильном 375px
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+    await expect(page.getByTestId('open-quick-transfer-btn')).toBeVisible();
+
+    await page.keyboard.press('Shift+T');
+    const transferModal = page.getByRole('dialog').last();
+    await expect(transferModal).toBeVisible();
+    await expect(transferModal).toContainText('Быстрое перемещение по скану IMEI');
+
+    const transferOverflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(transferOverflowPx).toBeLessThanOrEqual(1);
+
+    const scanInput = transferModal.getByTestId('quick-transfer-scan-input');
+
+    // Несуществующий IMEI -> красное предупреждение
+    await scanInput.fill('350000000000000');
+    await scanInput.press('Enter');
+    await expect(transferModal.getByTestId('quick-transfer-error-alert')).toContainText(
+      /не найден в наличии/i,
+    );
+
+    // Валидный IMEI со склада отправления -> добавляется в очередь, поле очищается
+    await scanInput.fill('356914180000129');
+    await scanInput.press('Enter');
+    await expect(scanInput).toHaveValue('');
+    await expect(transferModal.getByTestId('quick-transfer-total-badge')).toContainText(
+      'Всего к перемещению: 1 шт.',
+    );
+
+    // Повторное сканирование того же IMEI -> ошибка дубликата
+    await scanInput.fill('356914180000129');
+    await scanInput.press('Enter');
+    await expect(transferModal.getByTestId('quick-transfer-error-alert')).toContainText(
+      /Дубликат/i,
+    );
+
+    // Выполнение перемещения
+    await transferModal.getByTestId('quick-transfer-submit-btn').click();
+    await expect(transferModal).toBeHidden();
+    await expect(page.getByText(/Успешно перемещено 1 товаров на точку/i)).toBeVisible();
+
+    // 3. Шторка товара -> кнопка «Переместить на другую точку» открывает QuickTransferModal с предзаполненным устройством
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('[aria-label="Открыть историю IMEI"]').first().click();
+    const itemDrawer = page.getByRole('dialog').last();
+    await expect(itemDrawer).toBeVisible();
+    await itemDrawer.getByTestId('drawer-quick-transfer-btn').click();
+
+    const seededTransferModal = page.getByRole('dialog').last();
+    await expect(seededTransferModal).toBeVisible();
+    await expect(seededTransferModal.getByTestId('quick-transfer-total-badge')).toContainText(
+      'Всего к перемещению: 1 шт.',
+    );
+  });
 });

@@ -686,3 +686,58 @@ export async function notifyTelegramWriteOff(
 
   return sendTelegramAlert(message, cfg);
 }
+
+export interface TelegramStockTransferAlertPayload {
+  fromLocation: string;
+  toLocation: string;
+  staffName: string;
+  docNum?: string;
+  items: Array<{
+    model: string;
+    code?: string;
+    qty: number;
+  }>;
+  totalUnits: number;
+}
+
+export function formatStockTransferTelegramHtml(
+  payload: TelegramStockTransferAlertPayload,
+): string {
+  const fromTitle = payload.fromLocation || 'Склад отправления';
+  const toTitle = payload.toLocation || 'Склад назначения';
+  const docSuffix = payload.docNum ? ` (№${escapeTelegramHtml(payload.docNum)})` : '';
+  const itemLines = payload.items.slice(0, 15).map((item, index) => {
+    const codeSuffix = item.code
+      ? ` — <code>${escapeTelegramHtml(item.code)}</code>`
+      : item.qty > 1
+        ? ` × ${item.qty} шт.`
+        : '';
+    return `${index + 1}. <b>${escapeTelegramHtml(item.model)}</b>${codeSuffix}`;
+  });
+  if (payload.items.length > 15) {
+    itemLines.push(`…и ещё ${payload.items.length - 15} поз.`);
+  }
+
+  return [
+    `🚚 <b>Перемещение товаров • ${escapeTelegramHtml(fromTitle)} → ${escapeTelegramHtml(toTitle)}</b>${docSuffix}`,
+    `👤 Сотрудник: ${escapeTelegramHtml(payload.staffName || 'Сотрудник')}`,
+    itemLines.length > 0 ? `📦 Список:\n${itemLines.join('\n')}` : '',
+    `🔢 Всего штук: <b>${payload.totalUnits} шт.</b>`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function notifyTelegramStockTransfer(
+  payload: TelegramStockTransferAlertPayload,
+): void {
+  try {
+    const cfg = loadTelegramAlertsConfig();
+    if (!cfg.enabled) return;
+    if (!cfg.botToken.trim()) return;
+    if (parseTelegramChatIds(cfg.chatId).length === 0) return;
+    void sendTelegramAlert(formatStockTransferTelegramHtml(payload), cfg);
+  } catch {
+    // fire-and-forget
+  }
+}
