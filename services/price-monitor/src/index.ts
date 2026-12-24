@@ -411,38 +411,60 @@ export async function runPriceMonitorParse(options?: {
   const outputPath = options?.outputPath ?? OUTPUT_JSON_PATH;
   const sources = loadSourcesConfig(configPath);
 
-  const tasks: Array<Promise<SourceParseResult>> = [];
+  const telegramQueue: Array<{ s: PriceSourceConfig; role: SourceRole }> = [];
+  const websiteTasks: Array<Promise<SourceParseResult>> = [];
+
   for (const sup of sources.suppliers) {
-    if (sup.enabled) {
-      tasks.push(parseSingleConfiguredSource(sup, 'supplier'));
-    }
+    if (!sup.enabled) continue;
+    if (sup.type === 'telegram') telegramQueue.push({ s: sup, role: 'supplier' });
+    else websiteTasks.push(parseSingleConfiguredSource(sup, 'supplier'));
   }
   for (const comp of sources.competitors) {
-    if (comp.enabled) {
-      tasks.push(parseSingleConfiguredSource(comp, 'competitor'));
-    }
+    if (!comp.enabled) continue;
+    if (comp.type === 'telegram') telegramQueue.push({ s: comp, role: 'competitor' });
+    else websiteTasks.push(parseSingleConfiguredSource(comp, 'competitor'));
   }
 
-  const settled = await Promise.allSettled(tasks);
-  const results: SourceParseResult[] = settled.map((entry, idx) => {
-    if (entry.status === 'fulfilled') {
-      return entry.value;
+  // Опрашиваем Telegram-каналы попарно (concurrency = 2) с небольшой паузой, чтобы t.me не сбрасывал параллельные TLS-соединения
+  const runTelegramControlled = async (): Promise<SourceParseResult[]> => {
+    const out: SourceParseResult[] = [];
+    for (let i = 0; i < telegramQueue.length; i += 2) {
+      const pair = telegramQueue.slice(i, i + 2);
+      const pairSettled = await Promise.all(
+        pair.map(({ s, role }) =>
+          parseSingleConfiguredSource(s, role).catch((err): SourceParseResult => ({
+            source: s,
+            role,
+            ok: false,
+            offers: [],
+            error: err instanceof Error ? err.message : 'Неизвестная ошибка Telegram-источника',
+          })),
+        ),
+      );
+      out.push(...pairSettled);
+      if (i + 2 < telegramQueue.length) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
     }
-    const allEnabled = [
-      ...sources.suppliers.filter((s) => s.enabled).map((s) => ({ s, role: 'supplier' as const })),
-      ...sources.competitors
-        .filter((s) => s.enabled)
-        .map((s) => ({ s, role: 'competitor' as const })),
-    ];
-    const fallbackMeta = allEnabled[idx];
-    return {
-      source: fallbackMeta.s,
-      role: fallbackMeta.role,
-      ok: false,
-      offers: [],
-      error: entry.reason instanceof Error ? entry.reason.message : 'Неизвестная ошибка источника',
-    };
-  });
+    return out;
+  };
+
+  const [tgResults, webSettled] = await Promise.all([
+    runTelegramControlled(),
+    Promise.all(
+      websiteTasks.map((p) =>
+        p.catch((err): SourceParseResult => ({
+          source: { id: 'web', name: 'web', type: 'website', target: '', enabled: true },
+          role: 'competitor',
+          ok: false,
+          offers: [],
+          error: err instanceof Error ? err.message : 'Ошибка сайта',
+        })),
+      ),
+    ),
+  ]);
+
+  const results: SourceParseResult[] = [...tgResults, ...webSettled];
 
   const snapshot = aggregateSourceResults(results, sources);
 

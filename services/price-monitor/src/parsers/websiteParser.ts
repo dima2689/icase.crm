@@ -34,6 +34,9 @@ const IPHORIYA_PATHS: readonly string[] = [
   '/product-category/mac/',
   '/product-category/watch/',
   '/product-category/airpods/',
+  '/product-category/samsung/',
+  '/product-category/dyson/',
+  '/product-category/audio/',
   '/product-category/gadget/',
 ];
 
@@ -53,6 +56,8 @@ const IPHOMANIA_PATHS: readonly string[] = [
   '/catalog/airpods/',
   '/catalog/dyson/',
   '/catalog/samsung/',
+  '/catalog/galaxy-buds/',
+  '/catalog/naushniki/',
 ];
 
 function extractValidRubNumbers(rawText: string): number[] {

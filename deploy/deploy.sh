@@ -85,8 +85,8 @@ ver = sys.argv[2]
 index_path = stage / "index.html"
 html = index_path.read_text(encoding="utf-8")
 html = re.sub(
-    r'src="\./js/config\.js(?:\?[^"]*)?"',
-    f'src="./js/config.js?v={ver}"',
+    r'src="(\.?)/js/config\.js(?:\?[^"]*)?"',
+    lambda m: f'src="{m.group(1)}/js/config.js?v={ver}"',
     html,
 )
 index_path.write_text(html, encoding="utf-8")
@@ -133,7 +133,7 @@ if [ $CI_MODE = 0 ]; then
       -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \
       -e PRICE_MONITOR_AUTO_REFRESH=1 \
       -e PRICE_MONITOR_REFRESH_ON_BOOT=1 \
-      node:20-alpine node /app/dist/server.js >/dev/null 2>&1; then
+      node:20-alpine node --dns-result-order=ipv4first /app/dist/server.js >/dev/null 2>&1; then
       for net in $(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' icase-caddy 2>/dev/null || true); do
         [ "$net" = "bridge" ] || docker network connect "$net" icase-price-monitor >/dev/null 2>&1 || true
       done

@@ -1,3 +1,5 @@
+import * as dns from 'node:dns';
+try { dns.setDefaultResultOrder('ipv4first'); } catch { /* ignore */ }
 import * as cheerio from 'cheerio';
 import {
   extractPriceFromLine,
@@ -19,7 +21,7 @@ const DEFAULT_BROWSER_UA =
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RECENT_MESSAGES = 20;
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export function normalizeTelegramUsername(target: string): string {
   const trimmed = String(target ?? '').trim();
@@ -178,28 +180,58 @@ export async function parseTelegramSource(
   }
 
   const url = `https://t.me/s/${username}`;
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'User-Agent': DEFAULT_BROWSER_UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+  let lastErr: unknown = null;
+  let html = '';
 
-    if (!response.ok) {
-      return {
-        source,
-        role,
-        ok: false,
-        offers: [],
-        error: `HTTP ${response.status} при загрузке ${url}`,
-      };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': DEFAULT_BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+          Connection: 'keep-alive',
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        if (response.status >= 500 && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 600 * attempt));
+          continue;
+        }
+        return {
+          source,
+          role,
+          ok: false,
+          offers: [],
+          error: `HTTP ${response.status} при загрузке ${url}`,
+        };
+      }
+
+      html = await response.text();
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
     }
+  }
 
-    const html = await response.text();
+  if (lastErr) {
+    return {
+      source,
+      role,
+      ok: false,
+      offers: [],
+      error: lastErr instanceof Error ? lastErr.message : 'Ошибка сети при обращении к t.me',
+    };
+  }
+
+  try {
     const { offers, lastPostDate } = parseTelegramChannelHtml(html, source, role);
 
     if (offers.length === 0 && !html.includes('tgme_widget_message')) {
