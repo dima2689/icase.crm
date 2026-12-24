@@ -11,11 +11,12 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { Check, PackagePlus, Sparkles } from 'lucide-react';
+import { Check, Globe, PackagePlus, Sparkles } from 'lucide-react';
 import { useCreateProduct, useReceiveStock } from '../../api/stock';
 import type {
   CategoryRecord,
@@ -85,6 +86,7 @@ export function QuickCreateProductModal({
   );
   const [initialQty, setInitialQty] = useState<number | string>(1);
   const [barcode, setBarcode] = useState('');
+  const [publishOnSite, setPublishOnSite] = useState(true);
   const [nameError, setNameError] = useState('');
   const [priceError, setPriceError] = useState('');
 
@@ -430,6 +432,29 @@ export function QuickCreateProductModal({
             value={barcode}
             onChange={(e) => setBarcode(e.currentTarget.value)}
           />
+
+          <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}>
+            <Group justify="space-between" align="center" wrap="nowrap">
+              <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                <Globe size={16} color="#0F766E" style={{ flexShrink: 0 }} />
+                <Box style={{ minWidth: 0 }}>
+                  <Text size="xs" fw={700}>
+                    Выгружать на витрину сайта icase52.ru
+                  </Text>
+                  <Text size="11px" c="dimmed">
+                    Сразу отметит товар для синхронизации остатка и цены с сайтом
+                  </Text>
+                </Box>
+              </Group>
+              <Switch
+                size="sm"
+                color="teal"
+                checked={publishOnSite}
+                onChange={(e) => setPublishOnSite(e.currentTarget.checked)}
+                aria-label="Выгружать на витрину сайта"
+              />
+            </Group>
+          </Paper>
         </Stack>
 
         <Box className="crm-sticky-modal-footer">

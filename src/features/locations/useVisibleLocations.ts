@@ -1,8 +1,9 @@
+import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { mapPointRow, type RawPointRow } from '../../api/auth';
 import { mapBackendError, supabase } from '../../api/client';
-import type { StorePoint, WarehouseRecord } from '../../api/types';
+import type { StorePoint, WarehouseRecord, WarehouseZone } from '../../api/types';
 import { withOfflineQueryFallback } from '../../utils/offlineCache';
 
 export const LOCATIONS_CONFIG_STORAGE_KEY = 'crm_locations_config_v1';
@@ -144,6 +145,7 @@ export function saveLocationsConfig(next: LocationsConfigV1): LocationsConfigV1 
       // ignore storage quota errors
     }
     notifyLocationsConfigUpdated(normalized);
+    pushCloudUiSetting('locations_config', normalized);
   }
   return normalized;
 }
@@ -451,19 +453,83 @@ export function useVisibleLocations(initialStores?: StorePoint[]) {
  * Фильтрует список складов по активным видимым точкам и списку архивных ID,
  * подставляя переопределённое имя точки (`displayName`).
  */
+export function classifyWarehouseZone(
+  wh: Pick<WarehouseRecord, 'id' | 'name' | 'kind' | 'zone'>,
+  context?: {
+    siteReserveWhId?: string | null;
+    cashWhIds?: ReadonlySet<string>;
+    serviceWhIds?: ReadonlySet<string>;
+  },
+): WarehouseZone {
+  if (wh.zone === 'retail' || wh.zone === 'service' || wh.zone === 'reserve') {
+    return wh.zone;
+  }
+  const id = String(wh.id ?? '');
+  const kind = String(wh.kind ?? '').trim();
+  const name = String(wh.name ?? '').trim();
+
+  if (
+    (context?.siteReserveWhId && id === context.siteReserveWhId) ||
+    kind === 'Резерв' ||
+    /резерв.*сайт|^резерв$/i.test(name)
+  ) {
+    return 'reserve';
+  }
+  if (
+    context?.serviceWhIds?.has(id) ||
+    kind === 'Сервис' ||
+    /сервис|запчаст|ремонт/i.test(name)
+  ) {
+    return 'service';
+  }
+  if (context?.cashWhIds?.has(id)) {
+    return 'retail';
+  }
+  return 'retail';
+}
+
+export function formatOperationalWarehouseLabel(wh: WarehouseRecord): string {
+  const zone = classifyWarehouseZone(wh);
+  const base =
+    wh.pointName && wh.pointName !== wh.name
+      ? `${wh.pointName} — ${wh.name}`
+      : wh.name;
+  if (zone === 'service') {
+    return /сервис|запчаст/i.test(base) ? base : `${base} (Запчасти сервиса)`;
+  }
+  if (zone === 'reserve') {
+    return /резерв/i.test(base) ? base : `${base} (Резерв сайта)`;
+  }
+  return base;
+}
+
 export function filterVisibleWarehouses(
   warehouses: WarehouseRecord[],
   visibleLocations: ReadonlyArray<Pick<StorePoint, 'id' | 'name'>>,
   archivedIdsSet: ReadonlySet<string>,
   allKnownPointIds?: ReadonlySet<string>,
+  options?: { excludeReserve?: boolean; sortRetailFirst?: boolean },
 ): WarehouseRecord[] {
   const visibleNameById = new Map<string, string>(
     visibleLocations.map((pt) => [pt.id, pt.name]),
   );
 
-  return warehouses
+  const result = warehouses
+    .map((wh) => {
+      const zone = classifyWarehouseZone(wh);
+      const nextPointName =
+        wh.pointId && visibleNameById.has(wh.pointId)
+          ? visibleNameById.get(wh.pointId) || wh.pointName
+          : wh.pointName;
+      return {
+        ...wh,
+        zone,
+        pointName: nextPointName,
+      };
+    })
     .filter((wh) => {
       if (!wh.isActive) return false;
+      if (options?.excludeReserve && wh.zone === 'reserve') return false;
       if (archivedIdsSet.has(wh.id)) return false;
       if (wh.pointId) {
         if (archivedIdsSet.has(wh.pointId)) return false;
@@ -477,14 +543,29 @@ export function filterVisibleWarehouses(
         }
       }
       return true;
-    })
-    .map((wh) => {
-      if (wh.pointId && visibleNameById.has(wh.pointId)) {
-        return {
-          ...wh,
-          pointName: visibleNameById.get(wh.pointId) || wh.pointName,
-        };
-      }
-      return wh;
     });
+
+  if (options?.sortRetailFirst) {
+    const rank: Record<WarehouseZone, number> = { retail: 0, service: 1, reserve: 2 };
+    result.sort((a, b) => rank[a.zone ?? 'retail'] - rank[b.zone ?? 'retail']);
+  }
+
+  return result;
+}
+
+/**
+ * Возвращает только операционные склады для ручных складских документов
+ * (исключает системный «Резерв сайта», запрещённый триггером guard_shop_receipt,
+ * и ставит розничные витрины cash_wh выше склада запчастей сервиса service_wh).
+ */
+export function filterOperationalWarehouses(
+  warehouses: WarehouseRecord[],
+  visibleLocations: ReadonlyArray<Pick<StorePoint, 'id' | 'name'>>,
+  archivedIdsSet: ReadonlySet<string>,
+  allKnownPointIds?: ReadonlySet<string>,
+): WarehouseRecord[] {
+  return filterVisibleWarehouses(warehouses, visibleLocations, archivedIdsSet, allKnownPointIds, {
+    excludeReserve: true,
+    sortRetailFirst: true,
+  });
 }

@@ -35,6 +35,8 @@ export interface StorePoint {
   isActive: boolean;
 }
 
+export type WarehouseZone = 'retail' | 'service' | 'reserve';
+
 export interface WarehouseRecord {
   id: string;
   name: string;
@@ -43,6 +45,7 @@ export interface WarehouseRecord {
   pointId: string | null;
   pointName: string;
   isActive: boolean;
+  zone?: WarehouseZone;
 }
 
 export interface CategoryRecord {
@@ -279,8 +282,11 @@ export interface StockRow {
   originRef: string;
   lastRef: string;
   createdAt: string;
+  brand?: string;
   memory?: string;
   color?: string;
+  onSite?: boolean;
+  warehouseZone?: WarehouseZone;
   wcProductId?: number | null;
 }
 
@@ -302,6 +308,7 @@ export interface StockListResponse {
     condition: string;
     price: number;
     cost: number | null;
+    onSite?: boolean;
   }>;
   activeImeis: string[];
 }
@@ -419,6 +426,7 @@ export interface CreateProductInput {
   trackingType: ReceivingTrackingType;
   barcode?: string;
   price?: number;
+  onSite?: boolean;
 }
 
 export interface ReceiveStockLineInput {
@@ -962,4 +970,53 @@ export interface PendingPreorderCheckoutContext {
   customerId: string;
   customerName: string;
   customerPhone: string;
+}
+
+export type StockDocTypeKey = 'in' | 'transfer' | 'writeoff' | 'inventory' | 'supret';
+
+export interface StockDocumentLineRecord {
+  id: number;
+  docId: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  barcode: string;
+  qty: number;
+  expected: number | null;
+  counted: number | null;
+  cost: number | null;
+  salePrice: number | null;
+  codes: string[];
+}
+
+export interface StockDocumentRecord {
+  id: string;
+  num: string;
+  type: StockDocTypeKey;
+  status: 'draft' | 'posted' | 'cancelled';
+  whFromId: string | null;
+  whFromName: string;
+  whToId: string | null;
+  whToName: string;
+  supplierId: string | null;
+  supplierName: string;
+  invoice: string;
+  reason: string;
+  note: string;
+  createdBy: string | null;
+  createdByName: string;
+  createdAt: string;
+  postedAt: string | null;
+  linesCount: number;
+  totalQty: number;
+  totalCost: number | null;
+  lines: StockDocumentLineRecord[];
+}
+
+export interface PendingPriceMonitorReceiveDraft {
+  modelQuery: string;
+  productId?: string | null;
+  suggestedPurchasePrice?: number | null;
+  suggestedRetailPrice?: number | null;
+  suggestedSupplierName?: string | null;
 }

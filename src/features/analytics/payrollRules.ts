@@ -1,3 +1,4 @@
+import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import { fromKopeks, toKopeks } from '../../utils/format';
 
 export const PAYROLL_STORAGE_KEY = 'crm_payroll_rules_v1';
@@ -253,6 +254,7 @@ export function saveStoredPayrollState(state: StoredPayrollStateV1): void {
       adjustments: sanitizeAdjustmentsMap(state.adjustments),
     };
     window.localStorage.setItem(PAYROLL_STORAGE_KEY, JSON.stringify(clean));
+    pushCloudUiSetting('payroll_rules', clean);
   } catch {
     // Игнорируем ошибки переполнения или приватного режима браузера
   }

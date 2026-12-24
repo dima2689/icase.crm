@@ -55,6 +55,21 @@ export interface MockCrmController {
   failedAssetResponses: Array<{ status: number; url: string }>;
 }
 
+
+function mockImeiLuhnOk(imei: string): boolean {
+  if (!/^\d{15}$/.test(imei)) return false;
+  let sum = 0;
+  for (let i = 0; i < 15; i += 1) {
+    let d = Number(imei[i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
 function matchesSingleCondition(rowVal: unknown, expr: string): boolean {
   if (expr.startsWith('eq.')) {
     const target = expr.slice(3);
@@ -483,14 +498,99 @@ export async function setupMockCrm(
           await fulfillJson(route, createdOp);
           return;
         }
+        case 'shop_publication': {
+          const pid = String(payload.p_product ?? '');
+          const enabled = payload.p_enabled;
+          const prod = db.products.find((p) => String(p.id) === pid) as Record<string, unknown> | undefined;
+          if (!prod) {
+            await fulfillJson(route, { message: 'Товар не найден', code: '23514' }, 400);
+            return;
+          }
+          if (typeof enabled === 'boolean') {
+            prod.on_site = enabled;
+          }
+          await fulfillJson(route, {
+            selected: Boolean(prod.on_site),
+            visible: Boolean(prod.on_site),
+            qty: 1,
+            queue: 'done',
+            eligible: true,
+          });
+          return;
+        }
         case 'save_stock_document': {
           const docId = `doc-${Date.now()}`;
-          const docNum = `DOC-${Date.now().toString().slice(-4)}`;
           const head = (payload.p_head ?? {}) as Record<string, unknown>;
+          const docType = String(head.type ?? 'in');
+          const prefix = docType === 'in' ? 'ПН' : docType === 'writeoff' ? 'СП' : docType === 'transfer' ? 'ПР' : 'ИНВ';
+          const docNum = `${prefix}-${Date.now().toString().slice(-4)}`;
           const lines = Array.isArray(payload.p_lines)
             ? (payload.p_lines as Array<Record<string, unknown>>)
             : [];
-          if (payload.p_post && head.type === 'in') {
+
+          // Проверка триггера guard_shop_receipt (0067_shop_catalog.sql): запрет резерва сайта
+          const reserveWhId = db.settings[0]?.site_reserve_wh ?? 'wh-reserve';
+          if (head.wh_to === reserveWhId || head.wh_from === reserveWhId) {
+            await fulfillJson(
+              route,
+              { message: 'Резерв сайта меняется только через заказы сайта', code: '23514' },
+              400,
+            );
+            return;
+          }
+
+          // Проверка триггера guard_unit_labels (0065_unit_identity.sql): алгоритм Луна для IMEI
+          for (const line of lines) {
+            const newUnits = Array.isArray(line.new_units)
+              ? (line.new_units as Array<Record<string, unknown>>)
+              : [];
+            for (const u of newUnits) {
+              const imeiStr = String(u.imei ?? '').trim();
+              if (imeiStr && !mockImeiLuhnOk(imeiStr)) {
+                await fulfillJson(
+                  route,
+                  { message: 'Проверьте IMEI и IMEI 2', code: '23514' },
+                  400,
+                );
+                return;
+              }
+            }
+          }
+
+          const nowIso = new Date().toISOString();
+          db.stock_docs.unshift({
+            id: docId,
+            num: docNum,
+            type: docType,
+            status: payload.p_post ? 'posted' : 'draft',
+            wh_from: head.wh_from ? String(head.wh_from) : null,
+            wh_to: head.wh_to ? String(head.wh_to) : null,
+            supplier_id: head.supplier_id ? String(head.supplier_id) : null,
+            invoice: head.invoice ? String(head.invoice) : null,
+            reason: head.reason ? String(head.reason) : null,
+            note: head.note ? String(head.note) : null,
+            created_by: db.activeEmployee.id,
+            created_at: nowIso,
+            posted_at: payload.p_post ? nowIso : null,
+          });
+
+          lines.forEach((line, idx) => {
+            db.stock_doc_lines.push({
+              id: db.stock_doc_lines.length + idx + 1,
+              doc_id: docId,
+              product_id: String(line.product_id ?? ''),
+              qty: line.qty != null ? Number(line.qty) : null,
+              expected: line.expected != null ? Number(line.expected) : null,
+              counted: line.counted != null ? Number(line.counted) : null,
+              cost: Number(line.cost ?? 0),
+              sale_price: line.sale_price != null ? Number(line.sale_price) : null,
+              new_units: Array.isArray(line.new_units) ? line.new_units : [],
+              unit_ids: Array.isArray(line.unit_ids) ? line.unit_ids : [],
+              found_codes: Array.isArray(line.found_codes) ? line.found_codes : [],
+            });
+          });
+
+          if (payload.p_post && docType === 'in') {
             const whTo = String(head.wh_to ?? 'wh-cash');
             for (const line of lines) {
               const pid = String(line.product_id ?? '');
@@ -529,8 +629,8 @@ export async function setupMockCrm(
                     origin_ref: docNum,
                     woo_id: null,
                     attrs: (u.attrs as Record<string, unknown>) ?? {},
-                    created_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
+                    created_at: nowIso,
+                    updated_at: nowIso,
                   });
                 }
               }
@@ -547,6 +647,27 @@ export async function setupMockCrm(
                   qty: addQty,
                   reserve: 0,
                 });
+              }
+            }
+          } else if (payload.p_post && docType === 'writeoff') {
+            const whFrom = String(head.wh_from ?? 'wh-cash');
+            for (const line of lines) {
+              const pid = String(line.product_id ?? '');
+              const unitIds = Array.isArray(line.unit_ids) ? (line.unit_ids as string[]) : [];
+              const subQty = unitIds.length > 0 ? unitIds.length : Number(line.qty ?? 0);
+              if (unitIds.length > 0) {
+                for (const u of db.units) {
+                  if (unitIds.includes(String(u.id))) {
+                    u.status = 'written_off';
+                    u.warehouse_id = '';
+                  }
+                }
+              }
+              const existingStock = db.stock.find(
+                (s) => String(s.product_id) === pid && String(s.warehouse_id) === whFrom,
+              );
+              if (existingStock) {
+                existingStock.qty = Math.max(0, Number(existingStock.qty ?? 0) - subQty);
               }
             }
           }
@@ -679,12 +800,34 @@ export async function setupMockCrm(
         return;
       }
 
+      if (tableName === 'stock' && (method === 'PATCH' || method === 'POST' || method === 'DELETE')) {
+        await fulfillJson(
+          route,
+          {
+            message: 'new row violates row-level security policy for table "stock"',
+            code: '42501',
+          },
+          403,
+        );
+        return;
+      }
+
       if (method === 'POST') {
         const body = req.postData() ? req.postDataJSON() : {};
+        const onConflictCol = parsedUrl.searchParams.get('on_conflict');
         const incomingList = (Array.isArray(body) ? body : [body]) as Array<
           Record<string, unknown>
         >;
         const inserted = incomingList.map((item, index) => {
+          if (onConflictCol && item[onConflictCol] !== undefined) {
+            const existing = rows.find(
+              (r) => String(r[onConflictCol] ?? '') === String(item[onConflictCol]),
+            );
+            if (existing) {
+              Object.assign(existing, item);
+              return existing;
+            }
+          }
           const created = {
             id: item.id ?? `${String(tableName)}-${Date.now()}-${index}`,
             created_at: item.created_at ?? new Date().toISOString(),

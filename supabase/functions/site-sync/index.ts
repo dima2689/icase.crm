@@ -137,34 +137,72 @@ Deno.serve(async (req) => {
       : [];
     const effectiveWhSet = configuredWhs.length > 0 ? new Set(configuredWhs) : retailWhIds;
 
-    let prodQuery = db
-      .from("products")
-      .select("id,name,sku,barcode,price,old_price,woo_id,track_serial,condition,category_id,on_site,is_archived")
-      .eq("is_archived", false)
-      .order("name", { ascending: true })
-      .limit(10000);
+    const fetchAllSyncRows = async (
+      buildPage: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>,
+      maxRows = 25000,
+    ): Promise<any[]> => {
+      const pageSize = 1000;
+      const out: any[] = [];
+      for (let offset = 0; offset < maxRows; offset += pageSize) {
+        const end = Math.min(offset + pageSize - 1, maxRows - 1);
+        const { data, error } = await buildPage(offset, end);
+        if (error) throw error;
+        const batch = Array.isArray(data) ? data : [];
+        out.push(...batch);
+        if (batch.length < pageSize) break;
+      }
+      return out;
+    };
 
-    if (filterProductIds && filterProductIds.length > 0) {
-      prodQuery = prodQuery.in("id", filterProductIds);
-    }
-
-    const [{ data: products }, { data: categories }, { data: stockRows }, { data: unitRows }] =
-      await Promise.all([
-        prodQuery,
-        db.from("categories").select("id,is_used,parent_id"),
-        filterProductIds && filterProductIds.length > 0
-          ? db.from("stock").select("product_id,warehouse_id,qty").in("product_id", filterProductIds)
-          : db.from("stock").select("product_id,warehouse_id,qty").limit(20000),
-        filterProductIds && filterProductIds.length > 0
-          ? db
+    const [products, { data: categories }, stockRows, unitRows] = await Promise.all([
+      fetchAllSyncRows((from, to) => {
+        let q = db
+          .from("products")
+          .select("id,name,sku,barcode,price,old_price,woo_id,track_serial,condition,category_id,on_site,is_archived")
+          .eq("is_archived", false)
+          .order("name", { ascending: true })
+          .order("id", { ascending: true });
+        if (filterProductIds && filterProductIds.length > 0) {
+          q = q.in("id", filterProductIds);
+        }
+        return q.range(from, to);
+      }),
+      db.from("categories").select("id,is_used,parent_id"),
+      filterProductIds && filterProductIds.length > 0
+        ? fetchAllSyncRows((from, to) =>
+            db
+              .from("stock")
+              .select("product_id,warehouse_id,qty")
+              .in("product_id", filterProductIds)
+              .order("product_id", { ascending: true })
+              .order("warehouse_id", { ascending: true })
+              .range(from, to),
+          )
+        : fetchAllSyncRows((from, to) =>
+            db
+              .from("stock")
+              .select("product_id,warehouse_id,qty")
+              .order("product_id", { ascending: true })
+              .order("warehouse_id", { ascending: true })
+              .range(from, to),
+          ),
+      filterProductIds && filterProductIds.length > 0
+        ? fetchAllSyncRows((from, to) =>
+            db
               .from("units")
               .select("id,product_id,imei,serial_no,warehouse_id,status,condition,price,woo_id,on_site")
               .in("product_id", filterProductIds)
-          : db
+              .order("id", { ascending: true })
+              .range(from, to),
+          )
+        : fetchAllSyncRows((from, to) =>
+            db
               .from("units")
               .select("id,product_id,imei,serial_no,warehouse_id,status,condition,price,woo_id,on_site")
-              .limit(20000),
-      ]);
+              .order("id", { ascending: true })
+              .range(from, to),
+          ),
+    ]);
 
     const catById = new Map<string, { is_used: boolean; parent_id: string | null }>();
     for (const c of categories ?? []) {

@@ -6,7 +6,7 @@ import {
   fromKopeks,
   toKopeks,
 } from '../utils/format';
-import { mapBackendError, resolveAllowedColumns, supabase } from './client';
+import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import {
   canEditClientDiscount,
   canManageClient,
@@ -241,68 +241,87 @@ export function matchClientQuery(client: ClientRecord, rawQuery: string): Client
 }
 
 export async function fetchClientsList(): Promise<ClientRecord[]> {
-  const primaryRes = await supabase
-    .from('customers')
-    .select(CUSTOMER_FULL_COLUMNS)
-    .is('merged_into', null)
-    .order('updated_at', { ascending: false })
-    .limit(5000);
-
   let customerRows: Array<Record<string, unknown>>;
-  if (!primaryRes.error) {
-    customerRows = (primaryRes.data ?? []) as unknown as Array<Record<string, unknown>>;
-  } else {
-    const fallbackRes = await supabase
-      .from('customers')
-      .select(CUSTOMER_FALLBACK_COLUMNS)
-      .is('merged_into', null)
-      .order('created_at', { ascending: false })
-      .limit(5000);
-    if (fallbackRes.error) {
-      throw mapBackendError(fallbackRes.error, 'customers');
-    }
-    customerRows = (fallbackRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+  try {
+    customerRows = await fetchAllPostgrestRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from('customers')
+          .select(CUSTOMER_FULL_COLUMNS)
+          .is('merged_into', null)
+          .order('updated_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      { maxRows: 25_000, context: 'customers' },
+    );
+  } catch {
+    customerRows = await fetchAllPostgrestRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from('customers')
+          .select(CUSTOMER_FALLBACK_COLUMNS)
+          .is('merged_into', null)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      { maxRows: 25_000, context: 'customers' },
+    );
   }
   if (customerRows.length === 0) return [];
 
-  // Параллельно загружаем сводную статистику и индекс IMEI с безопасным fallback для каждой таблицы
+  // Параллельно загружаем сводную статистику и индекс IMEI с чанковой пагинацией >1000 строк
   const [salesRows, saleItemsRows, returnsRows, repairsRows, dealsRows] = await Promise.all([
-    safeRows(() =>
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
       supabase
         .from('sales')
         .select('id,customer_id,total,tradein_device,tradein_imei,tradein_amount,created_at')
         .not('customer_id', 'is', null)
-        .limit(10000),
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
-    safeRows(async () => {
-      const first = await supabase
-        .from('sale_items')
-        .select('sale_id,unit_id,serial')
-        .not('serial', 'is', null)
-        .limit(15000);
-      if (!first.error) return first;
-      return supabase
-        .from('sale_items')
-        .select('sale_id,serial')
-        .not('serial', 'is', null)
-        .limit(15000);
-    }),
-    safeRows(() =>
-      supabase.from('returns').select('id,sale_id,customer_id,amount').limit(10000),
+    (async () => {
+      try {
+        return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('sale_items')
+            .select('sale_id,unit_id,serial')
+            .not('serial', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        );
+      } catch {
+        return safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('sale_items')
+            .select('sale_id,serial')
+            .not('serial', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        );
+      }
+    })(),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('returns')
+        .select('id,sale_id,customer_id,amount')
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
-    safeRows(() =>
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
       supabase
         .from('repairs')
         .select('id,customer_id,imei,status,final_price,created_at')
         .not('customer_id', 'is', null)
-        .limit(10000),
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
-    safeRows(() =>
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
       supabase
         .from('buy_deals')
         .select('id,customer_id,imei,created_at')
         .not('customer_id', 'is', null)
-        .limit(5000),
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
   ]);
 

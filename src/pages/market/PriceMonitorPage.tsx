@@ -29,6 +29,7 @@ import {
   ChevronDown,
   Database,
   ExternalLink,
+  PackagePlus,
   Pencil,
   RefreshCw,
   Search,
@@ -37,7 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStockList } from '../../api/stock';
-import type { StaffProfile } from '../../api/types';
+import type { PendingPriceMonitorReceiveDraft, StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import {
   computePresetCompetitorMinus500,
@@ -57,6 +58,7 @@ import { SourcesManagerModal } from './SourcesManagerModal';
 
 export interface PriceMonitorPageProps {
   staff: StaffProfile;
+  onStartReceiveFromMarket?: (draft: PendingPriceMonitorReceiveDraft) => void;
 }
 
 function formatUpdatedClock(iso: string): string {
@@ -73,6 +75,7 @@ interface RepricePopoverProps {
   canEditPrice: boolean;
   isSaving: boolean;
   onApplyPrice: (row: EnrichedMarketComparisonRow, newPrice: number) => Promise<void>;
+  onStartReceive?: (draft: PendingPriceMonitorReceiveDraft) => void;
 }
 
 function RepriceActionPopover({
@@ -80,6 +83,7 @@ function RepriceActionPopover({
   canEditPrice,
   isSaving,
   onApplyPrice,
+  onStartReceive,
 }: RepricePopoverProps) {
   const [opened, setOpened] = useState(false);
   const [draftPrice, setDraftPrice] = useState<number | string>(row.ourPrice ?? '');
@@ -98,7 +102,41 @@ function RepriceActionPopover({
     }
   };
 
+  const suggestedRetailForNew =
+    row.minCompetitorPrice != null
+      ? computePresetCompetitorMinus500(row.minCompetitorPrice)
+      : row.bestSupplierPrice != null
+        ? computePresetCostPlus10Pct(row.bestSupplierPrice)
+        : null;
+
   if (!row.crmMatch) {
+    if (canEditPrice && onStartReceive) {
+      return (
+        <Tooltip
+          label="Создать модель и сразу открыть приёмку с лучшим закупом поставщика и рекомендуемой розницей"
+          withArrow
+        >
+          <Button
+            type="button"
+            size="compact-xs"
+            variant="light"
+            color="teal"
+            leftSection={<PackagePlus size={12} />}
+            onClick={() =>
+              onStartReceive({
+                modelQuery: row.resolvedTitle,
+                productId: null,
+                suggestedPurchasePrice: row.bestSupplierPrice,
+                suggestedRetailPrice: suggestedRetailForNew,
+                suggestedSupplierName: row.bestSupplierName || null,
+              })
+            }
+          >
+            + Принять в CRM
+          </Button>
+        </Tooltip>
+      );
+    }
     return (
       <Tooltip label="Модель ещё не создана в каталоге склада CRM" withArrow>
         <Button size="compact-xs" variant="subtle" color="gray" disabled>
@@ -258,6 +296,32 @@ function RepriceActionPopover({
               )}
             </Stack>
           </form>
+
+          {onStartReceive && (
+            <>
+              <Divider color="#E2E8F0" />
+              <Button
+                type="button"
+                size="compact-xs"
+                variant="subtle"
+                color="teal"
+                fullWidth
+                leftSection={<PackagePlus size={13} />}
+                onClick={() => {
+                  setOpened(false);
+                  onStartReceive({
+                    modelQuery: row.resolvedTitle,
+                    productId: row.crmMatch?.primaryProductId ?? null,
+                    suggestedPurchasePrice: row.bestSupplierPrice,
+                    suggestedRetailPrice: row.ourPrice ?? suggestedRetailForNew,
+                    suggestedSupplierName: row.bestSupplierName || null,
+                  });
+                }}
+              >
+                Оприходовать поставку на склад
+              </Button>
+            </>
+          )}
         </Stack>
       </Popover.Dropdown>
     </Popover>
@@ -369,7 +433,7 @@ function SupplierBreakdownPopover({ row }: { row: EnrichedMarketComparisonRow })
   );
 }
 
-export function PriceMonitorPage({ staff }: PriceMonitorPageProps) {
+export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonitorPageProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const hasPageAccess = perms.canViewCostPrice || perms.canViewAnalytics;
@@ -1008,6 +1072,7 @@ export function PriceMonitorPage({ staff }: PriceMonitorPageProps) {
                       canEditPrice={canEditPrice}
                       isSaving={updatePriceMutation.isPending}
                       onApplyPrice={handleApplyNewCrmPrice}
+                      onStartReceive={onStartReceiveFromMarket}
                     />
                   </Group>
 
@@ -1131,6 +1196,7 @@ export function PriceMonitorPage({ staff }: PriceMonitorPageProps) {
                           canEditPrice={canEditPrice}
                           isSaving={updatePriceMutation.isPending}
                           onApplyPrice={handleApplyNewCrmPrice}
+                          onStartReceive={onStartReceiveFromMarket}
                         />
                       </Table.Td>
                     </Table.Tr>

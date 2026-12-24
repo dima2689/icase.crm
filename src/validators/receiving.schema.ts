@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidImeiLuhn } from '../features/stock/tacDatabase';
 import { cleanImeiDigits } from '../utils/format';
 
 export const TRACKING_TYPES = ['imei', 'serial', 'quantity'] as const;
@@ -81,6 +82,12 @@ export const ReceivingLineSchema = z
           path: ['serialOrImei'],
           message: 'IMEI должен содержать ровно 15 цифр',
         });
+      } else if (!isValidImeiLuhn(digits)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['serialOrImei'],
+          message: 'Контрольная сумма IMEI (алгоритм Луна) не совпадает — проверьте цифры',
+        });
       }
     } else if (line.trackingType === 'serial') {
       const normalized = normalizeTrackingCode(rawCode);
@@ -113,7 +120,7 @@ export const ReceivingLineSchema = z
 export type ReceivingLineParsed = z.output<typeof ReceivingLineSchema>;
 
 /**
- * Zod-схема формы быстрой приёмки в режиме «2 касания».
+ * Zod-схема формы быстрой приёмки в режиме «2 касания» (синхронизирована с триггером guard_unit_labels 0065_unit_identity.sql).
  */
 export function createQuickReceiveSchema(
   activeCodesOnStock: Set<string>,
@@ -164,6 +171,14 @@ export function createQuickReceiveSchema(
             code: z.ZodIssueCode.custom,
             path: ['serialOrImei'],
             message: 'Введите или отсканируйте 15-значный IMEI',
+          });
+          return;
+        }
+        if (!isValidImeiLuhn(digits)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['serialOrImei'],
+            message: 'Контрольная сумма IMEI (алгоритм Луна) не совпадает — проверьте цифры',
           });
           return;
         }

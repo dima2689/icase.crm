@@ -1,3 +1,4 @@
+import { notifications } from '@mantine/notifications';
 import { useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -28,6 +29,7 @@ import {
   Clock,
   Copy,
   PackagePlus,
+  Globe,
   Pencil,
   Printer,
   Send,
@@ -46,7 +48,7 @@ import {
 } from '../../features/stock/stockReservations';
 import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
-import { useImeiHistory } from '../../api/stock';
+import { useImeiHistory, useToggleSitePublication } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
@@ -138,6 +140,7 @@ export function ImeiHistoryDrawer({
     }
   };
   const historyQuery = useImeiHistory(row);
+  const sitePubMutation = useToggleSitePublication();
 
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
@@ -190,6 +193,53 @@ export function ImeiHistoryDrawer({
                   </Box>
 
                   <Group gap={6} wrap="wrap">
+                    {perms.canManageStock && row.warehouseZone !== 'service' ? (
+                      <Tooltip
+                        label={
+                          row.onSite
+                            ? 'Опубликовано на витрине icase52.ru — нажмите, чтобы снять с сайта'
+                            : 'Не размещено на сайте — нажмите, чтобы опубликовать на icase52.ru'
+                        }
+                        withArrow
+                      >
+                        <Button
+                          size="compact-xs"
+                          variant={row.onSite ? 'light' : 'default'}
+                          color={row.onSite ? 'teal' : 'gray'}
+                          leftSection={<Globe size={12} />}
+                          loading={sitePubMutation.isPending}
+                          onClick={() =>
+                            void sitePubMutation
+                              .mutateAsync({
+                                productId: row.productId,
+                                enabled: !row.onSite,
+                              })
+                              .then(() => {
+                                notifications.show({
+                                  color: !row.onSite ? 'teal' : 'gray',
+                                  title: !row.onSite
+                                    ? 'Товар опубликован на сайте'
+                                    : 'Товар снят с витрины сайта',
+                                  message: row.model,
+                                });
+                              })
+                              .catch((err: unknown) => {
+                                notifications.show({
+                                  color: 'red',
+                                  title: 'Не удалось изменить публикацию',
+                                  message: err instanceof Error ? err.message : 'Ошибка витрины',
+                                });
+                              })
+                          }
+                        >
+                          {row.onSite ? 'На сайте' : 'Скрыт с сайта'}
+                        </Button>
+                      </Tooltip>
+                    ) : row.onSite ? (
+                      <Badge color="teal" variant="light" size="md">
+                        На сайте
+                      </Badge>
+                    ) : null}
                     {isPublishedToTelegram && (
                       <Badge color="teal" variant="light" size="md">
                         Опубликовано в TG

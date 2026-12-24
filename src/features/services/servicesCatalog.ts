@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '../../api/client';
 import { generateUuid } from '../../utils/format';
+import {
+  getCachedCloudServicesMeta,
+  hydrateSharedStoreConfigFromSupabase,
+  pushCloudUiSetting,
+  type CloudServicesMetaMap,
+} from '../settings/cloudConfigSync';
 
 export const SERVICES_CATALOG_STORAGE_KEY = 'crm_services_catalog_v1';
 export const SERVICES_CATALOG_UPDATED_EVENT = 'crm-services-catalog-updated';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export const SERVICE_CATEGORIES = [
   'Плёнки и стёкла',
@@ -26,7 +35,7 @@ export interface ServiceItem {
 
 export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
   {
-    id: 'svc-preset-hydrogel',
+    id: '00000000-0000-4000-8000-000000000101',
     name: 'Поклейка гидрогелевой плёнки',
     category: 'Плёнки и стёкла',
     price: 1000,
@@ -36,7 +45,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Вырез на плоттере и установка на экран или заднюю панель',
   },
   {
-    id: 'svc-preset-polyurethane',
+    id: '00000000-0000-4000-8000-000000000102',
     name: 'Поклейка полиуретановой плёнки',
     category: 'Плёнки и стёкла',
     price: 1500,
@@ -46,7 +55,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Усиленная бронеплёнка с олеофобным покрытием',
   },
   {
-    id: 'svc-preset-glass',
+    id: '00000000-0000-4000-8000-000000000103',
     name: 'Наклейка защитного стекла',
     category: 'Плёнки и стёкла',
     price: 900,
@@ -56,7 +65,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Профессиональная установка стекла без пыли',
   },
   {
-    id: 'svc-preset-transfer-free',
+    id: '00000000-0000-4000-8000-000000000104',
     name: 'Перенос данных (в подарок — 0 ₽)',
     category: 'Настройка и ПО',
     price: 0,
@@ -66,7 +75,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Полный перенос фото, контактов и приложений при покупке смартфона',
   },
   {
-    id: 'svc-preset-setup',
+    id: '00000000-0000-4000-8000-000000000105',
     name: 'Настройка нового устройства',
     category: 'Настройка и ПО',
     price: 1500,
@@ -76,7 +85,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Apple ID / Google-аккаунт, банковские приложения и резервная копия',
   },
   {
-    id: 'svc-preset-unlock',
+    id: '00000000-0000-4000-8000-000000000106',
     name: 'Разблокировка / сброс',
     category: 'Настройка и ПО',
     price: 2000,
@@ -86,7 +95,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Восстановление прошивки через ПК / Mac и сброс пароля экрана',
   },
   {
-    id: 'svc-preset-diagnostics',
+    id: '00000000-0000-4000-8000-000000000107',
     name: 'Диагностика устройства',
     category: 'Ремонт и диагностика',
     price: 0,
@@ -99,6 +108,16 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
 
 function isValidCategory(val: unknown): val is ServiceCategory {
   return typeof val === 'string' && (SERVICE_CATEGORIES as readonly string[]).includes(val);
+}
+
+function mapDbGroupToServiceCategory(rawGrp: unknown): ServiceCategory {
+  const clean = String(rawGrp ?? '').trim();
+  if (isValidCategory(clean)) return clean;
+  const lower = clean.toLowerCase();
+  if (/пл[её]нк|стекл|брон/i.test(lower)) return 'Плёнки и стёкла';
+  if (/настройк|перенос|по|прошив|разблок/i.test(lower)) return 'Настройка и ПО';
+  if (/ремонт|диагност|замен|чистк|пайк/i.test(lower)) return 'Ремонт и диагностика';
+  return 'Прочее';
 }
 
 export function normalizeServicesCatalog(raw: unknown): ServiceItem[] {
@@ -130,7 +149,9 @@ export function normalizeServicesCatalog(raw: unknown): ServiceItem[] {
     result.push({
       id,
       name,
-      category: isValidCategory(rec.category) ? rec.category : 'Прочее',
+      category: isValidCategory(rec.category)
+        ? rec.category
+        : mapDbGroupToServiceCategory(rec.category),
       price,
       costPrice,
       isPinned: Boolean(rec.isPinned),
@@ -177,7 +198,7 @@ export function loadServicesCatalog(): ServiceItem[] {
   }
 }
 
-export function saveServicesCatalog(items: ServiceItem[]): ServiceItem[] {
+export function saveServicesCatalog(items: ServiceItem[], skipCloudPush = false): ServiceItem[] {
   const normalized = normalizeServicesCatalog(items);
   if (typeof window !== 'undefined') {
     try {
@@ -185,16 +206,91 @@ export function saveServicesCatalog(items: ServiceItem[]): ServiceItem[] {
     } catch {
       // ignore quota errors
     }
+    if (!skipCloudPush) {
+      const metaPatch: CloudServicesMetaMap = {};
+      for (const svc of normalized) {
+        metaPatch[svc.id] = {
+          costPrice: svc.costPrice,
+          isPinned: svc.isPinned,
+          description: svc.description,
+        };
+      }
+      pushCloudUiSetting('services_meta', metaPatch);
+    }
     notifyServicesCatalogUpdated();
   }
   return normalized;
+}
+
+/**
+ * Загружает единый справочник услуг из таблицы `public.services` в Supabase
+ * и объединяет с метаданными (`costPrice`, `isPinned`, `description`) из `settings.fin_config`.
+ */
+export async function syncServicesCatalogFromSupabase(): Promise<ServiceItem[]> {
+  try {
+    const [svcRes, cloudMeta] = await Promise.all([
+      supabase
+        .from('services')
+        .select('id,name,grp,price,is_active')
+        .order('name', { ascending: true }),
+      hydrateSharedStoreConfigFromSupabase(),
+    ]);
+
+    if (svcRes.error || !Array.isArray(svcRes.data)) {
+      return loadServicesCatalog();
+    }
+
+    const dbRows = svcRes.data as Array<Record<string, unknown>>;
+    if (dbRows.length === 0) {
+      return loadServicesCatalog();
+    }
+
+    const localById = new Map<string, ServiceItem>();
+    const localByName = new Map<string, ServiceItem>();
+    for (const loc of loadServicesCatalog()) {
+      localById.set(loc.id, loc);
+      localByName.set(loc.name.trim().toLowerCase(), loc);
+    }
+    for (const preset of DEFAULT_SERVICES_PRESETS) {
+      if (!localByName.has(preset.name.trim().toLowerCase())) {
+        localByName.set(preset.name.trim().toLowerCase(), preset);
+      }
+    }
+
+    const metaMap: CloudServicesMetaMap = {
+      ...getCachedCloudServicesMeta(),
+      ...cloudMeta,
+    };
+
+    const mergedFromDb: ServiceItem[] = dbRows.map((row) => {
+      const id = String(row.id ?? '').trim();
+      const name = String(row.name ?? '').trim();
+      const meta = metaMap[id] ?? localById.get(id) ?? localByName.get(name.toLowerCase());
+      return {
+        id,
+        name,
+        category: mapDbGroupToServiceCategory(row.grp ?? meta?.category),
+        price: Math.max(0, Math.round((Number(row.price) || 0) * 100) / 100),
+        costPrice: meta?.costPrice,
+        isPinned: Boolean(meta?.isPinned),
+        isActive: row.is_active !== false,
+        description: meta?.description,
+      };
+    });
+
+    return saveServicesCatalog(mergedFromDb, true);
+  } catch {
+    return loadServicesCatalog();
+  }
 }
 
 export function upsertServiceItem(
   input: Omit<ServiceItem, 'id'> & { id?: string },
 ): { item: ServiceItem; list: ServiceItem[] } {
   const current = loadServicesCatalog();
-  const cleanId = input.id?.trim() || generateUuid();
+  const rawInputId = input.id?.trim() || '';
+  const cleanId = UUID_REGEX.test(rawInputId) ? rawInputId : generateUuid();
+
   const nextItem: ServiceItem = {
     id: cleanId,
     name: input.name.trim(),
@@ -209,29 +305,85 @@ export function upsertServiceItem(
     description: input.description?.trim() || undefined,
   };
 
-  const idx = current.findIndex((s) => s.id === cleanId);
+  const idx = current.findIndex(
+    (s) => s.id === cleanId || (rawInputId && s.id === rawInputId),
+  );
   const nextList =
     idx >= 0
       ? current.map((s, i) => (i === idx ? nextItem : s))
       : [nextItem, ...current];
 
   const saved = saveServicesCatalog(nextList);
+
+  // Асинхронная запись в общую таблицу public.services Supabase (доступна на всех кассах магазина)
+  void supabase
+    .from('services')
+    .upsert(
+      {
+        id: nextItem.id,
+        name: nextItem.name,
+        grp: nextItem.category,
+        price: nextItem.price,
+        is_active: nextItem.isActive,
+      },
+      { onConflict: 'id' },
+    )
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+
   return { item: nextItem, list: saved };
 }
 
 export function deleteServiceItem(id: string): ServiceItem[] {
   const current = loadServicesCatalog();
-  return saveServicesCatalog(current.filter((s) => s.id !== id));
+  const saved = saveServicesCatalog(current.filter((s) => s.id !== id));
+
+  if (UUID_REGEX.test(id)) {
+    void (async () => {
+      try {
+        const delRes = await supabase.from('services').delete().eq('id', id);
+        if (delRes.error) {
+          // Если услуга уже связана с историческими ремонтами (FK), архивируем её флагом is_active = false
+          await supabase.from('services').update({ is_active: false }).eq('id', id);
+        }
+      } catch {
+        // ignore offline errors
+      }
+    })();
+  }
+
+  return saved;
 }
 
+let lastCloudSyncAt = 0;
+
 export function useServicesCatalog() {
-  const [services, setServices] = useState<ServiceItem[]>(() => loadServicesCatalog());
+  const [services, setServices] = useState<ServiceItem[]>(() => {
+    const hasLocal =
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(SERVICES_CATALOG_STORAGE_KEY) !== null;
+    if (!hasLocal) {
+      lastCloudSyncAt = 0;
+    }
+    return loadServicesCatalog();
+  });
 
   const refresh = useCallback(() => {
     setServices(loadServicesCatalog());
   }, []);
 
+  const syncFromCloud = useCallback(async () => {
+    lastCloudSyncAt = Date.now();
+    const synced = await syncServicesCatalogFromSupabase();
+    setServices(synced);
+  }, []);
+
   useEffect(() => {
+    if (Date.now() - lastCloudSyncAt > 1500) {
+      void syncFromCloud();
+    }
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key === SERVICES_CATALOG_STORAGE_KEY) {
         refresh();
@@ -243,13 +395,14 @@ export function useServicesCatalog() {
       window.removeEventListener(SERVICES_CATALOG_UPDATED_EVENT, refresh);
       window.removeEventListener('storage', onStorage);
     };
-  }, [refresh]);
+  }, [refresh, syncFromCloud]);
 
   return {
     services,
     activeServices: services.filter((s) => s.isActive),
     pinnedServices: services.filter((s) => s.isActive && s.isPinned),
     refresh,
+    syncFromCloud,
     upsertService: upsertServiceItem,
     deleteService: deleteServiceItem,
     saveAllServices: saveServicesCatalog,

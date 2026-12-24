@@ -1,11 +1,14 @@
 import {
-  filterVisibleWarehouses,
+  classifyWarehouseZone,
+  filterOperationalWarehouses,
+  formatOperationalWarehouseLabel,
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ActionIcon,
+  Alert,
   Badge,
   Box,
   Button,
@@ -79,7 +82,6 @@ import {
   findSiblingProductForStorage,
   formatSuggestedTacProductName,
   inferReceivingPresetFromName,
-  isValidImeiLuhn,
   lookupQuickReceiveMemoryByModelId,
   lookupQuickReceiveMemoryByTac,
   lookupTacModel,
@@ -200,6 +202,9 @@ function inferTrackingType(
 export interface BulkReceivingPreset {
   product?: CatalogProduct | null;
   modelQuery?: string;
+  suggestedPurchasePrice?: number | null;
+  suggestedRetailPrice?: number | null;
+  suggestedSupplierName?: string | null;
 }
 
 export interface BulkReceivingModalProps {
@@ -275,7 +280,7 @@ export function BulkReceivingModal({
   } = useVisibleLocations();
   const warehouses = useMemo(
     () =>
-      filterVisibleWarehouses(
+      filterOperationalWarehouses(
         rawWarehousesProp,
         visibleLocations,
         archivedIdsSet,
@@ -292,8 +297,12 @@ export function BulkReceivingModal({
       buildUniqueSelectOptions(
         warehouses,
         (w) => w.id,
-        (w) => `${w.pointName} — ${w.name}`,
+        (w) => formatOperationalWarehouseLabel(w),
       ),
+    [warehouses],
+  );
+  const warehouseZoneById = useMemo(
+    () => new Map(warehouses.map((w) => [String(w.id), classifyWarehouseZone(w)])),
     [warehouses],
   );
   const warehouseOptionSet = useMemo(
@@ -411,9 +420,18 @@ export function BulkReceivingModal({
 
   const initialWh = useMemo(() => {
     const preferred = defaultWarehouseId ? String(defaultWarehouseId) : '';
+    if (
+      preferred &&
+      warehouseOptionSet.has(preferred) &&
+      warehouseZoneById.get(preferred) === 'retail'
+    ) {
+      return preferred;
+    }
+    const firstRetail = warehouses.find((w) => classifyWarehouseZone(w) === 'retail');
+    if (firstRetail) return String(firstRetail.id);
     if (preferred && warehouseOptionSet.has(preferred)) return preferred;
     return warehouseOptions[0]?.value ?? '';
-  }, [defaultWarehouseId, warehouseOptionSet, warehouseOptions]);
+  }, [defaultWarehouseId, warehouseOptionSet, warehouseZoneById, warehouses, warehouseOptions]);
 
   const {
     control,
@@ -672,25 +690,42 @@ export function BulkReceivingModal({
   );
 
   const appliedPresetRef = useRef<string>('');
+  const wasOpenedRef = useRef<boolean>(false);
   useEffect(() => {
     if (!opened) {
+      wasOpenedRef.current = false;
       appliedPresetRef.current = '';
       return;
     }
+    const justOpened = !wasOpenedRef.current;
+    wasOpenedRef.current = true;
     const curWh = getValues('warehouseId');
     if (!curWh || !warehouseOptionSet.has(String(curWh))) {
       setValue('warehouseId', initialWh, { shouldValidate: true });
     }
 
     const presetKey = initialPreset?.product
-      ? `prod:${initialPreset.product.id}`
+      ? `prod:${initialPreset.product.id}:${initialPreset.suggestedPurchasePrice ?? ''}:${initialPreset.suggestedRetailPrice ?? ''}`
       : initialPreset?.modelQuery
-        ? `q:${initialPreset.modelQuery}`
+        ? `q:${initialPreset.modelQuery}:${initialPreset.suggestedPurchasePrice ?? ''}:${initialPreset.suggestedRetailPrice ?? ''}`
         : '';
 
     if (presetKey && appliedPresetRef.current !== presetKey) {
       appliedPresetRef.current = presetKey;
       setManualTrackingTouched(false);
+
+      if (initialPreset?.suggestedSupplierName) {
+        const supQuery = initialPreset.suggestedSupplierName.trim().toLowerCase();
+        const matchedSup = suppliers.find((s) => s.name.trim().toLowerCase() === supQuery);
+        if (matchedSup) {
+          setValue('supplierId', String(matchedSup.id), { shouldValidate: true, shouldDirty: true });
+        } else {
+          setValue('comment', `Поставщик: ${initialPreset.suggestedSupplierName.trim()}`, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
+        }
+      }
 
       if (initialPreset?.product) {
         const inferred = inferReceivingPresetFromName(initialPreset.product.name, categories);
@@ -701,9 +736,11 @@ export function BulkReceivingModal({
         applyProductAutofill(initialPreset.product, {
           forcedTrackingType: forcedMode,
           preserveCode: false,
+          overridePurchasePrice: initialPreset.suggestedPurchasePrice ?? undefined,
+          overrideRetailPrice: initialPreset.suggestedRetailPrice ?? undefined,
         });
         window.setTimeout(() => {
-          if ((initialPreset.product?.price ?? 0) <= 0) {
+          if ((initialPreset.suggestedRetailPrice ?? initialPreset.product?.price ?? 0) <= 0) {
             retailInputRef.current?.focus();
           } else if (forcedMode === 'quantity') {
             retailInputRef.current?.focus();
@@ -718,15 +755,35 @@ export function BulkReceivingModal({
         const q = initialPreset.modelQuery.trim();
         setValue('modelId', '', { shouldValidate: true });
         setValue('modelName', q, { shouldValidate: true, shouldDirty: true });
+        const extractedMem = extractStorageFromText(q);
+        if (extractedMem) {
+          setValue('storage', extractedMem, { shouldValidate: true, shouldDirty: true });
+        }
+        const extractedCol = extractColorFromText(q);
+        if (extractedCol) {
+          setValue('color', extractedCol, { shouldValidate: true, shouldDirty: true });
+        }
         applySmartPresetFromModelText(q);
+        if (showCost && initialPreset.suggestedPurchasePrice && initialPreset.suggestedPurchasePrice > 0) {
+          setValue('purchasePrice', initialPreset.suggestedPurchasePrice, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
+        }
+        if (initialPreset.suggestedRetailPrice && initialPreset.suggestedRetailPrice > 0) {
+          setValue('retailPrice', initialPreset.suggestedRetailPrice, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
+        }
         window.setTimeout(() => {
-          retailInputRef.current?.focus();
+          codeInputRef.current?.focus();
         }, 50);
         return;
       }
     }
 
-    if (!presetKey) {
+    if (!presetKey && justOpened) {
       focusScannerInput();
     }
   }, [
@@ -738,6 +795,8 @@ export function BulkReceivingModal({
     focusScannerInput,
     initialPreset,
     categories,
+    suppliers,
+    showCost,
     applyProductAutofill,
     applySmartPresetFromModelText,
   ]);
@@ -1422,13 +1481,6 @@ export function BulkReceivingModal({
     onClose();
   };
 
-  const cleanImei15 =
-    watchedTrackingType === 'imei' ? cleanImeiDigits(watchedSerialOrImei) : '';
-  const showLuhnWarning =
-    watchedTrackingType === 'imei' &&
-    cleanImei15.length === 15 &&
-    !isValidImeiLuhn(cleanImei15);
-
   const safeWarehouseValue =
     watchedWarehouseId && warehouseOptionSet.has(String(watchedWarehouseId))
       ? String(watchedWarehouseId)
@@ -1531,6 +1583,14 @@ export function BulkReceivingModal({
                     }
                   />
                 </Group>
+
+                {safeWarehouseValue && warehouseZoneById.get(safeWarehouseValue) === 'service' && (
+                  <Alert color="orange" variant="light" p="xs" radius="sm" icon={<AlertTriangle size={15} />}>
+                    <Text size="xs" fw={600}>
+                      Выбран склад запчастей сервиса: принятые сюда позиции предназначены для ремонтов и не отображаются на витрине Кассы и сайта icase52.ru.
+                    </Text>
+                  </Alert>
+                )}
 
                 <Controller
                   control={control}
@@ -1817,14 +1877,7 @@ export function BulkReceivingModal({
                   </Group>
                 )}
 
-                {showLuhnWarning && (
-                  <Group gap={6} wrap="nowrap">
-                    <AlertTriangle size={14} color="#D97706" style={{ flexShrink: 0 }} />
-                    <Text size="xs" c="orange.8">
-                      Контрольная сумма IMEI (Луна) не совпадает — проверьте цифры (проведение не блокируется)
-                    </Text>
-                  </Group>
-                )}
+
               </Stack>
             </Paper>
 

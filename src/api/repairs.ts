@@ -11,6 +11,7 @@ import {
 import {
   mapBackendError,
   resolveAllowedColumns,
+  safeFetchAllPostgrestRows,
   SAFE_PRODUCT_COLUMNS,
   supabase,
 } from './client';
@@ -212,25 +213,22 @@ export async function fetchRepairsList(params: {
           )
       : Promise.resolve([] as Array<Record<string, unknown>>),
     supabase
-      .from('repair_services')
-      .select('id,repair_id,service_id,name,price,qty')
-      .in('repair_id', repairIds)
-      .order('id', { ascending: true })
-      .limit(2000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('repair_parts')
-      .select(partCols)
-      .in('repair_id', repairIds)
-      .order('id', { ascending: true })
-      .limit(2000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as unknown as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+       && false ? Promise.resolve([]) : safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('repair_services')
+        .select('id,repair_id,service_id,name,price,qty')
+        .in('repair_id', repairIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('repair_parts')
+        .select(partCols)
+        .in('repair_id', repairIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
   ]);
 
   const pointNameMap = new Map<string, string>(params.points.map((p) => [p.id, p.name]));
@@ -711,31 +709,35 @@ export async function fetchAvailableServiceParts(
 
   const [whRes, stockRes, prodRes] = await Promise.all([
     supabase.from('warehouses').select('id,name').eq('id', targetWhId).maybeSingle(),
-    supabase
-      .from('stock')
-      .select('product_id,warehouse_id,qty')
-      .eq('warehouse_id', targetWhId)
-      .gt('qty', 0)
-      .limit(5000),
-    supabase
-      .from('products')
-      .select(prodSelect)
-      .eq('is_archived', false)
-      .eq('track_serial', false)
-      .order('name', { ascending: true })
-      .limit(8000),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('stock')
+        .select('product_id,warehouse_id,qty')
+        .eq('warehouse_id', targetWhId)
+        .gt('qty', 0)
+        .order('product_id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('products')
+        .select(prodSelect)
+        .eq('is_archived', false)
+        .eq('track_serial', false)
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
   ]);
-
-  if (stockRes.error || prodRes.error) return [];
 
   const whName = (whRes.data as { name?: string } | null)?.name || 'Склад сервиса';
   const qtyByProd = new Map<string, number>();
-  for (const st of (stockRes.data ?? []) as Array<Record<string, unknown>>) {
+  for (const st of stockRes) {
     qtyByProd.set(String(st.product_id ?? ''), Number(st.qty ?? 0));
   }
 
   const available: AvailableServicePart[] = [];
-  for (const p of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  for (const p of prodRes) {
     const pid = String(p.id);
     const qty = qtyByProd.get(pid) ?? 0;
     if (qty <= 0) continue;

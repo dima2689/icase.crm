@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { checkPermissionForStaff, normalizeStaffRole } from '../auth/permissions';
+import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
 import { generateUuid } from '../utils/format';
 import { mapBackendError, supabase } from './client';
 import type {
@@ -61,20 +62,28 @@ export async function fetchSettingsPoints(): Promise<SettingsPointsData> {
 
   const rawPoints = (ptsRes.data ?? []) as Array<Record<string, unknown>>;
   const pointNameById = new Map<string, string>();
+  const cashWhIds = new Set<string>();
+  const serviceWhIds = new Set<string>();
   for (const pt of rawPoints) {
     pointNameById.set(String(pt.id ?? ''), String(pt.name ?? 'Точка'));
+    if (pt.cash_wh) cashWhIds.add(String(pt.cash_wh));
+    if (pt.service_wh) serviceWhIds.add(String(pt.service_wh));
   }
 
   const warehouses: WarehouseRecord[] = (whRes as Array<Record<string, unknown>>).map((w) => {
+    const id = String(w.id ?? '');
+    const name = String(w.name ?? '');
+    const kind = String(w.kind ?? 'Склад');
     const pid = w.point_id ? String(w.point_id) : null;
     return {
-      id: String(w.id ?? ''),
-      name: String(w.name ?? ''),
-      kind: String(w.kind ?? 'Склад'),
+      id,
+      name,
+      kind,
       address: String(w.address ?? ''),
       pointId: pid,
       pointName: (pid && pointNameById.get(pid)) || 'Общий склад',
       isActive: w.is_active !== false,
+      zone: classifyWarehouseZone({ id, name, kind }, { cashWhIds, serviceWhIds }),
     };
   });
 

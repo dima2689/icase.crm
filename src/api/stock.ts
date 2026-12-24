@@ -1,3 +1,5 @@
+import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
+import { extractColorFromText, extractStorageFromText } from '../features/stock/tacDatabase';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,6 +8,7 @@ import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
 import {
   fetchAllPostgrestRows,
   mapBackendError,
+  safeFetchAllPostgrestRows,
   resolveAllowedColumns,
   SAFE_PRODUCT_COLUMNS,
   SAFE_UNIT_COLUMNS,
@@ -19,6 +22,9 @@ import {
   type ImeiTimelineEvent,
   type ReceiveStockInput,
   type StaffProfile,
+  type StockDocTypeKey,
+  type StockDocumentLineRecord,
+  type StockDocumentRecord,
   type StockListResponse,
   type StockRow,
   type StockStatusKey,
@@ -63,16 +69,89 @@ async function readProtectedCostMap(fnName: 'costs_products' | 'costs_units'): P
   return map;
 }
 
+
+export function inferProductCatalogAttributes(
+  rawName: string,
+  explicitMemory?: string | null,
+  explicitColor?: string | null,
+): {
+  brand: string | null;
+  model: string | null;
+  memory: string | null;
+  color: string | null;
+} {
+  const clean = rawName.trim();
+  if (!clean) {
+    return { brand: null, model: null, memory: null, color: null };
+  }
+
+  const lower = clean.toLowerCase();
+  let brand: string | null = null;
+  const brandRules: Array<[RegExp, string]> = [
+    [/\b(apple|iphone|ipad|macbook|airpods|apple\s*watch|imac|mac\s*mini|airtag|magsafe)\b/i, 'Apple'],
+    [/\b(samsung|galaxy)\b/i, 'Samsung'],
+    [/\b(dyson|airwrap|supersonic|airstrait)\b/i, 'Dyson'],
+    [/\b(xiaomi|redmi|poco)\b/i, 'Xiaomi'],
+    [/\b(sony|playstation|ps5|dualsense|wh-1000|wf-1000)\b/i, 'Sony'],
+    [/\b(google|pixel)\b/i, 'Google'],
+    [/\b(yandex|яндекс)\b/i, 'Яндекс'],
+    [/\b(jbl)\b/i, 'JBL'],
+    [/\b(marshall)\b/i, 'Marshall'],
+    [/\b(garmin)\b/i, 'Garmin'],
+    [/\b(gopro)\b/i, 'GoPro'],
+    [/\b(dji)\b/i, 'DJI'],
+    [/\b(valve|steam\s*deck)\b/i, 'Valve'],
+    [/\b(nintendo|switch)\b/i, 'Nintendo'],
+    [/\b(pitaka)\b/i, 'Pitaka'],
+    [/\b(anker)\b/i, 'Anker'],
+    [/\b(baseus)\b/i, 'Baseus'],
+    [/\b(ugreen)\b/i, 'Ugreen'],
+    [/\b(hoco)\b/i, 'Hoco'],
+    [/\b(honor)\b/i, 'Honor'],
+    [/\b(huawei)\b/i, 'Huawei'],
+    [/\b(oneplus)\b/i, 'OnePlus'],
+    [/\b(nothing)\b/i, 'Nothing'],
+  ];
+  for (const [rx, label] of brandRules) {
+    if (rx.test(lower)) {
+      brand = label;
+      break;
+    }
+  }
+
+  const memory = (explicitMemory?.trim() || extractStorageFromText(clean) || '').trim() || null;
+  const color = (explicitColor?.trim() || extractColorFromText(clean) || '').trim() || null;
+
+  let modelText = clean;
+  if (memory) {
+    const escapedMem = memory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    modelText = modelText.replace(new RegExp(escapedMem, 'ig'), ' ');
+  }
+  modelText = modelText
+    .replace(/\b(64|128|256|512)\s*(gb|гб)\b/gi, ' ')
+    .replace(/\b(1|2)\s*(tb|тб)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    brand,
+    model: modelText || clean,
+    memory,
+    color,
+  };
+}
+
 export async function fetchStockList(staff: StaffProfile): Promise<StockListResponse> {
   const cols = await resolveAllowedColumns();
   const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
   const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
   const allowCost = canViewCost(staff);
 
-  const [pointsRes, whRes, catRes, supRes, rawProducts, stockRowsData, unitRowsData, prodCosts, unitCosts] =
+  const [pointsRes, whRes, settingsRes, catRes, supRes, rawProducts, stockRowsData, unitRowsData, prodCosts, unitCosts] =
     await Promise.all([
-      supabase.from('points').select('id,name,is_active').order('sort', { ascending: true }),
+      supabase.from('points').select('id,name,cash_wh,service_wh,single_shop,is_active').order('sort', { ascending: true }),
       supabase.from('warehouses').select('id,name,kind,address,point_id,is_active').order('sort', { ascending: true }),
+      supabase.from('settings').select('site_reserve_wh').eq('id', 1).maybeSingle().then((r) => r.data as { site_reserve_wh?: string | null } | null, () => null),
       supabase.from('categories').select('id,name,parent_id,is_device,is_used').order('id', { ascending: true }),
       supabase
         .from('suppliers')
@@ -122,22 +201,35 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
   if (catRes.error) throw mapBackendError(catRes.error, 'categories');
 
   const pointNameById = new Map<string, string>();
+  const cashWhIds = new Set<string>();
+  const serviceWhIds = new Set<string>();
   for (const pt of (pointsRes.data ?? []) as Array<Record<string, unknown>>) {
     pointNameById.set(String(pt.id), String(pt.name ?? 'Точка'));
+    if (pt.cash_wh) cashWhIds.add(String(pt.cash_wh));
+    if (pt.service_wh) serviceWhIds.add(String(pt.service_wh));
   }
+  const siteReserveWhId = settingsRes?.site_reserve_wh ? String(settingsRes.site_reserve_wh) : null;
 
   const warehouses: WarehouseRecord[] = ((whRes.data ?? []) as Array<Record<string, unknown>>)
     .filter((w) => w.is_active !== false)
     .map((w) => {
+      const id = String(w.id);
+      const name = String(w.name ?? 'Склад');
+      const kind = String(w.kind ?? '');
       const pointId = w.point_id ? String(w.point_id) : null;
+      const zone = classifyWarehouseZone(
+        { id, name, kind },
+        { siteReserveWhId, cashWhIds, serviceWhIds },
+      );
       return {
-        id: String(w.id),
-        name: String(w.name ?? 'Склад'),
-        kind: String(w.kind ?? ''),
+        id,
+        name,
+        kind,
         address: String(w.address ?? ''),
         pointId,
-        pointName: (pointId && pointNameById.get(pointId)) || String(w.name ?? 'Склад'),
+        pointName: (pointId && pointNameById.get(pointId)) || name,
         isActive: true,
+        zone,
       };
     });
 
@@ -245,8 +337,11 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       originRef: String(rawUnit.origin_ref ?? ''),
       lastRef: String(rawUnit.last_ref ?? ''),
       createdAt: String(rawUnit.created_at ?? prod.created_at ?? ''),
+      brand: String(prod.brand ?? '').trim(),
       memory: String(attrs.storage ?? prod.memory ?? '').trim(),
       color: String(attrs.color ?? prod.color ?? '').trim(),
+      onSite: Boolean(prod.on_site) && rawUnit.on_site !== false,
+      warehouseZone: wh?.zone ?? 'retail',
       wcProductId: isUsed
         ? rawUnit.woo_id != null && Number(rawUnit.woo_id) > 0
           ? Number(rawUnit.woo_id)
@@ -315,6 +410,11 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       originRef: '',
       lastRef: '',
       createdAt: String(prod.created_at ?? ''),
+      brand: String(prod.brand ?? '').trim(),
+      memory: String(prod.memory ?? '').trim(),
+      color: String(prod.color ?? '').trim(),
+      onSite: Boolean(prod.on_site),
+      warehouseZone: wh.zone ?? 'retail',
       wcProductId:
         isUsed && prod.woo_id != null && Number(prod.woo_id) > 0 ? Number(prod.woo_id) : null,
     });
@@ -335,6 +435,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       condition: String(p.condition ?? 'Новый'),
       price: Number(p.price ?? 0),
       cost: allowCost ? (prodCosts.get(pid) ?? null) : null,
+      onSite: Boolean(p.on_site),
     };
   });
 
@@ -620,32 +721,50 @@ export async function createProductInCatalog(
 
   const trackSerial = input.trackingType !== 'quantity';
   const cleanBarcode = input.barcode?.trim() || null;
+  const parsedAttrs = inferProductCatalogAttributes(cleanName);
+
+  const insertPayload: Record<string, unknown> = {
+    name: cleanName,
+    category_id: input.categoryId || null,
+    barcode: cleanBarcode,
+    brand: parsedAttrs.brand,
+    model: parsedAttrs.model,
+    memory: parsedAttrs.memory,
+    color: parsedAttrs.color,
+    condition: 'Новый',
+    is_archived: false,
+    track_serial: trackSerial,
+    price: input.price && input.price > 0 ? toKopeks(input.price) / 100 : 0,
+  };
 
   const { data, error } = await supabase
     .from('products')
-    .insert({
-      name: cleanName,
-      category_id: input.categoryId || null,
-      barcode: cleanBarcode,
-      condition: 'Новый',
-      is_archived: false,
-      track_serial: trackSerial,
-      price: input.price && input.price > 0 ? toKopeks(input.price) / 100 : 0,
-    })
-    .select('id,name,category_id,track_serial,barcode,condition,price')
+    .insert(insertPayload)
+    .select('id,name,category_id,brand,model,memory,color,track_serial,barcode,condition,price,on_site')
     .single();
 
   if (error) throw mapBackendError(error, 'products');
   const row = data as Record<string, unknown>;
+  const createdId = String(row.id);
+
+  if (input.onSite) {
+    await toggleProductSitePublication(createdId, true).catch(() => undefined);
+  }
+
   return {
-    id: String(row.id),
+    id: createdId,
     name: String(row.name ?? cleanName),
     categoryId: String(row.category_id ?? input.categoryId ?? ''),
+    brand: String(row.brand ?? parsedAttrs.brand ?? ''),
+    model: String(row.model ?? parsedAttrs.model ?? ''),
+    memory: String(row.memory ?? parsedAttrs.memory ?? ''),
+    color: String(row.color ?? parsedAttrs.color ?? ''),
     trackSerial: Boolean(row.track_serial),
     barcode: String(row.barcode ?? ''),
     condition: String(row.condition ?? 'Новый'),
     price: Number(row.price ?? 0),
     cost: canViewCost(staff) ? 0 : null,
+    onSite: Boolean(input.onSite ?? row.on_site),
   };
 }
 
@@ -656,6 +775,8 @@ async function resolveOrCreateProduct(line: {
   trackingType: 'imei' | 'serial' | 'quantity';
   condition: 'new' | 'used';
   retailPrice: number;
+  storage?: string;
+  color?: string;
 }): Promise<{ id: string; trackSerial: boolean }> {
   const desiredTrackSerial = line.trackingType !== 'quantity';
   if (line.productId) {
@@ -721,11 +842,16 @@ async function resolveOrCreateProduct(line: {
     }
   }
 
+  const parsedAttrs = inferProductCatalogAttributes(cleanName, line.storage, line.color);
   const { data: created, error } = await supabase
     .from('products')
     .insert({
       name: cleanName,
       category_id: line.categoryId || null,
+      brand: parsedAttrs.brand,
+      model: parsedAttrs.model,
+      memory: parsedAttrs.memory,
+      color: parsedAttrs.color,
       condition: condDb,
       is_archived: false,
       track_serial: desiredTrackSerial,
@@ -976,6 +1102,7 @@ export function useReceiveStock(staff: StaffProfile) {
       });
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
@@ -990,6 +1117,7 @@ export function useTransferStock() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
@@ -1004,6 +1132,7 @@ export function useCreateProduct(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
     },
   });
@@ -1071,6 +1200,7 @@ export function useSubmitInventoryAudit(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
     },
@@ -1094,6 +1224,75 @@ export interface UpdateStockItemInput {
   oldPrice?: number | null;
   cost?: number | null;
   qty?: number;
+  onSite?: boolean;
+}
+
+export async function resolveDefaultRetailWarehouseId(): Promise<string> {
+  const [ptsRes, whRes, stRes] = await Promise.all([
+    supabase.from('points').select('id,cash_wh,service_wh,single_shop,is_active').eq('is_active', true).order('sort', { ascending: true }),
+    supabase.from('warehouses').select('id,name,kind,is_active').eq('is_active', true).order('sort', { ascending: true }),
+    supabase.from('settings').select('site_reserve_wh').eq('id', 1).maybeSingle().then((r) => r.data as { site_reserve_wh?: string | null } | null, () => null),
+  ]);
+  const pts = (ptsRes.data ?? []) as Array<Record<string, unknown>>;
+  const singleShopPt = pts.find((p) => p.single_shop === true && p.cash_wh);
+  if (singleShopPt?.cash_wh) return String(singleShopPt.cash_wh);
+  const firstCashPt = pts.find((p) => p.cash_wh);
+  if (firstCashPt?.cash_wh) return String(firstCashPt.cash_wh);
+
+  const serviceWhIds = new Set(pts.map((p) => (p.service_wh ? String(p.service_wh) : '')).filter(Boolean));
+  const siteReserveWhId = stRes?.site_reserve_wh ? String(stRes.site_reserve_wh) : null;
+  for (const w of (whRes.data ?? []) as Array<Record<string, unknown>>) {
+    const id = String(w.id ?? '');
+    const zone = classifyWarehouseZone(
+      { id, name: String(w.name ?? ''), kind: String(w.kind ?? '') },
+      { siteReserveWhId, serviceWhIds },
+    );
+    if (zone === 'retail') return id;
+  }
+  throw new Error('Не найден активный розничный склад для корректировки остатка');
+}
+
+export async function toggleProductSitePublication(
+  productId: string,
+  enabled: boolean,
+): Promise<{ selected: boolean; eligible: boolean }> {
+  const { data, error } = await supabase.rpc('shop_publication', {
+    p_product: productId,
+    p_enabled: enabled,
+  });
+
+  if (!error && data && typeof data === 'object') {
+    const resObj = data as { selected?: boolean; eligible?: boolean };
+    triggerWooSyncInBackground({
+      reason: 'site_publication',
+      productIds: [productId],
+    });
+    return {
+      selected: Boolean(resObj.selected ?? enabled),
+      eligible: resObj.eligible !== false,
+    };
+  }
+
+  // Если RPC отсутствует (например, мульти-магазин без single_shop) — прямое обновление on_site с проверкой триггера БД
+  const errMsg = String((error as { message?: string } | null)?.message ?? '');
+  if (error && !/function .*shop_publication|Нет права управлять витриной/i.test(errMsg)) {
+    throw mapBackendError(error, 'shop_publication');
+  }
+
+  const { error: updErr } = await supabase
+    .from('products')
+    .update({ on_site: enabled })
+    .eq('id', productId);
+  if (updErr) {
+    throw mapBackendError(updErr, 'products');
+  }
+
+  triggerWooSyncInBackground({
+    reason: 'site_publication',
+    productIds: [productId],
+  });
+
+  return { selected: enabled, eligible: true };
 }
 
 export async function updateStockItem(
@@ -1120,12 +1319,20 @@ export async function updateStockItem(
 
   const nextPrice = Math.max(0, Math.round(Number(input.price) * 100) / 100);
   const priceChanged = Math.abs(nextPrice - Number(input.row.price ?? 0)) >= 0.01;
+  let qtyChanged = false;
 
-  // 1. Обновление карточки товара (products)
+  // 1. Обновление карточки товара (products) + автозаполнение brand/model при пустых полях
+  const parsedAttrs = inferProductCatalogAttributes(cleanName, input.memory, input.color);
   const productPatch: Record<string, unknown> = {
     name: cleanName,
     price: nextPrice,
   };
+  if (canWriteProdCol('brand') && parsedAttrs.brand) {
+    productPatch.brand = parsedAttrs.brand;
+  }
+  if (canWriteProdCol('model') && parsedAttrs.model) {
+    productPatch.model = parsedAttrs.model;
+  }
   if (canWriteProdCol('memory') && input.memory !== undefined) {
     productPatch.memory = input.memory.trim() || null;
   }
@@ -1215,24 +1422,89 @@ export async function updateStockItem(
       throw mapBackendError(unitErr, 'units');
     }
   } else if (!input.row.isSerialized && input.qty !== undefined && Number.isFinite(input.qty)) {
-    // 3. Обновление остатка количественного товара (stock)
+    // 3. Корректировка остатка количественного товара строго через проводку save_stock_document
+    // (таблица public.stock защищена RLS от прямого UPDATE и обновляется только через stock_movements)
+    const prevQty = Math.max(0, Math.trunc(Number(input.row.qty) || 0));
     const nextQty = Math.max(0, Math.trunc(input.qty));
-    if (nextQty !== input.row.qty) {
-      const { error: stkErr } = await supabase
-        .from('stock')
-        .update({ qty: nextQty })
-        .eq('product_id', input.row.productId)
-        .eq('warehouse_id', input.row.warehouseId);
+    if (nextQty !== prevQty) {
+      const rawWhId = String(input.row.warehouseId ?? '').trim();
+      const targetWhId =
+        rawWhId && input.row.warehouseZone !== 'reserve'
+          ? rawWhId
+          : await resolveDefaultRetailWarehouseId();
+      const effectiveCost =
+        allowCost && input.cost != null && Number.isFinite(input.cost)
+          ? Math.max(0, Math.round(Number(input.cost) * 100) / 100)
+          : allowCost && input.row.cost != null && Number.isFinite(input.row.cost)
+            ? Math.max(0, Math.round(Number(input.row.cost) * 100) / 100)
+            : 0;
 
-      if (stkErr) {
-        throw mapBackendError(stkErr, 'stock');
+      if (nextQty > prevQty) {
+        const delta = nextQty - prevQty;
+        const { error: adjErr } = await supabase.rpc('save_stock_document', {
+          p_id: null,
+          p_head: {
+            request_id: generateUuid(),
+            type: 'in',
+            wh_to: targetWhId,
+            note: `Ручная корректировка остатка из карточки (+${delta} шт.)`,
+            extra_cost: 0,
+            payments: [],
+          },
+          p_lines: [
+            {
+              product_id: input.row.productId,
+              qty: delta,
+              cost: effectiveCost,
+              sale_price: nextPrice > 0 ? nextPrice : null,
+              new_units: [],
+              unit_ids: [],
+              found_codes: [],
+            },
+          ],
+          p_post: true,
+        });
+        if (adjErr) {
+          throw mapBackendError(adjErr, 'save_stock_document');
+        }
+      } else {
+        const delta = prevQty - nextQty;
+        const { error: adjErr } = await supabase.rpc('save_stock_document', {
+          p_id: null,
+          p_head: {
+            request_id: generateUuid(),
+            type: 'writeoff',
+            wh_from: targetWhId,
+            reason: 'Ручная корректировка остатка',
+            note: `Ручная корректировка остатка из карточки (-${delta} шт.)`,
+            extra_cost: 0,
+            payments: [],
+          },
+          p_lines: [
+            {
+              product_id: input.row.productId,
+              qty: delta,
+              cost: effectiveCost,
+              new_units: [],
+              unit_ids: [],
+              found_codes: [],
+            },
+          ],
+          p_post: true,
+        });
+        if (adjErr) {
+          throw mapBackendError(adjErr, 'save_stock_document');
+        }
       }
+      qtyChanged = true;
     }
   }
 
-  if (priceChanged) {
+  if (input.onSite !== undefined && input.onSite !== Boolean(input.row.onSite)) {
+    await toggleProductSitePublication(input.row.productId, input.onSite);
+  } else if (priceChanged || qtyChanged) {
     triggerWooSyncInBackground({
-      reason: 'price_change',
+      reason: qtyChanged ? 'stock_change' : 'price_change',
       productIds: [input.row.productId],
     });
   }
@@ -1247,6 +1519,7 @@ export function useUpdateStockItem(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
     },
@@ -1370,6 +1643,7 @@ export function useWriteOffStockItems(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics'] });
@@ -1437,6 +1711,7 @@ export function useBatchRepriceStockItems(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
     },
   });
@@ -1473,6 +1748,7 @@ export function useSetStockUnitStatus() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
     },
@@ -1569,7 +1845,208 @@ export function useImportPriceListUpdates(staff: StaffProfile) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
     },
+  });
+}
+
+export function useToggleSitePublication() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ productId, enabled }: { productId: string; enabled: boolean }) =>
+      toggleProductSitePublication(productId, enabled),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+    },
+  });
+}
+
+export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDocumentRecord[]> {
+  const allowCost = canViewCost(staff);
+  const cols = await resolveAllowedColumns();
+  const lineCols = cols.stock_doc_lines || 'id,doc_id,product_id,qty,expected,counted,sale_price,new_units,unit_ids,found_codes';
+
+  const [docsRows, whRes, supRes, staffRes] = await Promise.all([
+    fetchAllPostgrestRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from('stock_docs')
+          .select('id,num,type,status,wh_from,wh_to,supplier_id,invoice,reason,note,created_by,created_at,posted_at')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      { maxRows: 5000, context: 'stock_docs' },
+    ),
+    supabase.from('warehouses').select('id,name').then((r) => (Array.isArray(r.data) ? r.data : []), () => []),
+    supabase.from('suppliers').select('id,name').then((r) => (Array.isArray(r.data) ? r.data : []), () => []),
+    supabase.from('staff').select('id,full_name').then((r) => (Array.isArray(r.data) ? r.data : []), () => []),
+  ]);
+
+  if (docsRows.length === 0) return [];
+
+  const docIds = docsRows.map((d) => String(d.id));
+  const chunkSize = 200;
+  const allLineRows: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < docIds.length; i += chunkSize) {
+    const chunk = docIds.slice(i, i + chunkSize);
+    const chunkLines = await safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('stock_doc_lines')
+        .select(lineCols)
+        .in('doc_id', chunk)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    );
+    allLineRows.push(...chunkLines);
+  }
+
+  const productIds = Array.from(
+    new Set(allLineRows.map((l) => String(l.product_id ?? '')).filter(Boolean)),
+  );
+  const prodById = new Map<string, { name: string; sku: string; barcode: string; price: number }>();
+  for (let i = 0; i < productIds.length; i += chunkSize) {
+    const chunk = productIds.slice(i, i + chunkSize);
+    const prods = await safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('products')
+        .select('id,name,sku,barcode,price')
+        .in('id', chunk)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    );
+    for (const p of prods) {
+      prodById.set(String(p.id), {
+        name: String(p.name ?? 'Товар'),
+        sku: String(p.sku ?? ''),
+        barcode: String(p.barcode ?? ''),
+        price: Number(p.price ?? 0),
+      });
+    }
+  }
+
+  const whNameById = new Map<string, string>();
+  for (const w of whRes as Array<Record<string, unknown>>) {
+    whNameById.set(String(w.id), String(w.name ?? 'Склад'));
+  }
+  const supNameById = new Map<string, string>();
+  for (const s of supRes as Array<Record<string, unknown>>) {
+    supNameById.set(String(s.id), String(s.name ?? 'Поставщик'));
+  }
+  const staffNameById = new Map<string, string>([[staff.id, staff.fullName]]);
+  for (const stRow of staffRes as Array<Record<string, unknown>>) {
+    if (stRow.id && stRow.full_name) {
+      staffNameById.set(String(stRow.id), String(stRow.full_name));
+    }
+  }
+
+  const linesByDoc = new Map<string, StockDocumentLineRecord[]>();
+  for (const l of allLineRows) {
+    const docId = String(l.doc_id ?? '');
+    const pid = String(l.product_id ?? '');
+    const prod = prodById.get(pid);
+    const codes: string[] = [];
+    if (Array.isArray(l.new_units)) {
+      for (const u of l.new_units as Array<Record<string, unknown>>) {
+        const code = String(u.imei || u.serial_no || '').trim();
+        if (code) codes.push(code);
+      }
+    }
+    if (Array.isArray(l.found_codes)) {
+      for (const c of l.found_codes) {
+        const code = String(c ?? '').trim();
+        if (code && !codes.includes(code)) codes.push(code);
+      }
+    }
+
+    const qtyNum =
+      l.qty != null
+        ? Number(l.qty)
+        : l.counted != null && l.expected != null
+          ? Number(l.counted) - Number(l.expected)
+          : codes.length || 0;
+
+    const lineCost =
+      allowCost && l.cost != null && Number.isFinite(Number(l.cost)) ? Number(l.cost) : null;
+    const salePrice =
+      l.sale_price != null && Number.isFinite(Number(l.sale_price))
+        ? Number(l.sale_price)
+        : prod?.price ?? null;
+
+    const bucket = linesByDoc.get(docId) ?? [];
+    bucket.push({
+      id: Number(l.id ?? bucket.length + 1),
+      docId,
+      productId: pid,
+      productName: prod?.name ?? 'Товар',
+      sku: prod?.sku ?? '',
+      barcode: prod?.barcode ?? '',
+      qty: qtyNum,
+      expected: l.expected != null ? Number(l.expected) : null,
+      counted: l.counted != null ? Number(l.counted) : null,
+      cost: lineCost,
+      salePrice,
+      codes,
+    });
+    linesByDoc.set(docId, bucket);
+  }
+
+  return docsRows.map((d): StockDocumentRecord => {
+    const id = String(d.id);
+    const whFromId = d.wh_from ? String(d.wh_from) : null;
+    const whToId = d.wh_to ? String(d.wh_to) : null;
+    const supplierId = d.supplier_id ? String(d.supplier_id) : null;
+    const createdBy = d.created_by ? String(d.created_by) : null;
+    const docLines = linesByDoc.get(id) ?? [];
+
+    let totalQty = 0;
+    let totalCostKopeks = 0;
+    for (const line of docLines) {
+      const absQty = Math.abs(line.qty);
+      totalQty += absQty;
+      if (allowCost && line.cost != null) {
+        totalCostKopeks += Math.round(line.cost * 100) * absQty;
+      }
+    }
+
+    const rawType = String(d.type ?? 'in') as StockDocTypeKey;
+    const rawStatus = String(d.status ?? 'posted');
+    const status: StockDocumentRecord['status'] =
+      rawStatus === 'draft' || rawStatus === 'cancelled' ? rawStatus : 'posted';
+
+    return {
+      id,
+      num: String(d.num ?? id.slice(0, 8).toUpperCase()),
+      type: rawType,
+      status,
+      whFromId,
+      whFromName: (whFromId && whNameById.get(whFromId)) || '',
+      whToId,
+      whToName: (whToId && whNameById.get(whToId)) || '',
+      supplierId,
+      supplierName: (supplierId && supNameById.get(supplierId)) || '',
+      invoice: String(d.invoice ?? ''),
+      reason: String(d.reason ?? ''),
+      note: String(d.note ?? ''),
+      createdBy,
+      createdByName: (createdBy && staffNameById.get(createdBy)) || 'Сотрудник',
+      createdAt: String(d.created_at ?? ''),
+      postedAt: d.posted_at ? String(d.posted_at) : null,
+      linesCount: docLines.length,
+      totalQty,
+      totalCost: allowCost ? totalCostKopeks / 100 : null,
+      lines: docLines,
+    };
+  });
+}
+
+export function useStockDocuments(staff: StaffProfile, enabled = true) {
+  return useQuery({
+    queryKey: ['stockDocs', staff.id, staff.role],
+    queryFn: () => fetchStockDocuments(staff),
+    enabled,
+    staleTime: 15_000,
   });
 }

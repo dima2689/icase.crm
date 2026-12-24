@@ -1,3 +1,4 @@
+import { pushCloudUiSetting, pushPosSaleSerialRecordToCloud } from '../settings/cloudConfigSync';
 import { useCallback, useEffect, useState } from 'react';
 
 export const POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY = 'crm_pos_serial_prompt_config_v1';
@@ -122,6 +123,7 @@ export function savePosSerialPromptConfig(next: Partial<PosSerialPromptConfig>):
         JSON.stringify(normalized),
       );
       window.dispatchEvent(new Event(POS_SERIAL_PROMPT_CONFIG_UPDATED_EVENT));
+      pushCloudUiSetting('pos_serial_prompt', normalized);
     } catch {
       // ignore storage quota errors
     }
@@ -339,6 +341,7 @@ export function recordPosSaleManualSerials(record: RecordedPosSaleSerialRecord):
       window.localStorage.setItem(POS_SALE_SERIALS_STORAGE_KEY, JSON.stringify(updated));
     }
     window.dispatchEvent(new Event(POS_SALE_SERIALS_UPDATED_EVENT));
+      void pushPosSaleSerialRecordToCloud({ ...record, lines: cleanLines });
   } catch {
     // ignore localStorage write errors
   }

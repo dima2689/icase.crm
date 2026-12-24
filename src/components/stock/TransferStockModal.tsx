@@ -20,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
-import { filterVisibleWarehouses, useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { filterOperationalWarehouses, formatOperationalWarehouseLabel, useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import type { StockRow, WarehouseRecord } from '../../api/types';
 import { generateUuid } from '../../utils/format';
@@ -53,7 +53,7 @@ export function TransferStockModal({
   } = useVisibleLocations();
   const warehouses = useMemo(
     () =>
-      filterVisibleWarehouses(
+      filterOperationalWarehouses(
         rawWarehousesProp,
         visibleLocations,
         archivedIdsSet,
@@ -202,7 +202,7 @@ export function TransferStockModal({
 
   const warehouseOptions = warehouses.map((w) => ({
     value: w.id,
-    label: `${w.pointName} — ${w.name}`,
+    label: formatOperationalWarehouseLabel(w),
   }));
 
   return (

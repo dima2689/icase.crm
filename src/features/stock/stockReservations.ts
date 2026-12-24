@@ -1,4 +1,5 @@
 import type { StockRow } from '../../api/types';
+import { clearStockReservationsInCloud, pushStockReservationToCloud } from '../settings/cloudConfigSync';
 
 export const STOCK_RESERVATIONS_STORAGE_KEY = 'crm_stock_reservations_v1';
 export const STOCK_RESERVATIONS_UPDATED_EVENT = 'icase-stock-reservations-updated';
@@ -133,6 +134,7 @@ export function saveStockReservation(record: StockReservationRecord): StockReser
     [key]: record,
   };
   persistStockReservationsMap(next);
+  void pushStockReservationToCloud(key, record);
   return next;
 }
 
@@ -143,6 +145,7 @@ export function removeStockReservation(params: {
 }): StockReservationsMap {
   const current = loadStockReservationsMap();
   let changed = false;
+  const removedKeys: string[] = [];
   const next: StockReservationsMap = {};
   for (const [k, rec] of Object.entries(current)) {
     const matchUnit = Boolean(params.unitId && rec.unitId && rec.unitId === params.unitId);
@@ -152,12 +155,14 @@ export function removeStockReservation(params: {
     );
     if (matchUnit || matchRow || matchProduct) {
       changed = true;
+      removedKeys.push(k);
       continue;
     }
     next[k] = rec;
   }
   if (changed) {
     persistStockReservationsMap(next);
+    void clearStockReservationsInCloud(removedKeys);
   }
   return next;
 }

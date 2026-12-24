@@ -2,7 +2,7 @@ import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptCon
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';
-import { mapBackendError, resolveAllowedColumns, supabase } from './client';
+import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import type {
   CashOperationRecord,
   ReceiptLineItem,
@@ -314,34 +314,31 @@ export async function fetchShiftsHistory(
 
   const [staffMap, opsRes, salesRes, returnsRes] = await Promise.all([
     fetchStaffNameMap(staff),
-    supabase
-      .from('cash_ops')
-      .select('id,shift_id,point_id,type,method,amount,ref,note,staff_id,created_at')
-      .in('shift_id', shiftIds)
-      .order('created_at', { ascending: false })
-      .limit(3000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('sales')
-      .select('id,shift_id,total,tradein_amount,sale_payments(method,amount)')
-      .in('shift_id', shiftIds)
-      .limit(3000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('returns')
-      .select('id,shift_id,amount,method')
-      .in('shift_id', shiftIds)
-      .limit(1500)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('cash_ops')
+        .select('id,shift_id,point_id,type,method,amount,ref,note,staff_id,created_at')
+        .in('shift_id', shiftIds)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('sales')
+        .select('id,shift_id,total,tradein_amount,sale_payments(method,amount)')
+        .in('shift_id', shiftIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('returns')
+        .select('id,shift_id,amount,method')
+        .in('shift_id', shiftIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
   ]);
 
   const opsByShift = new Map<string, CashOperationRecord[]>();
@@ -591,38 +588,40 @@ export async function fetchReceiptsList(params: {
   );
 
   const fetchItemsSafe = async () => {
-    const primary = await supabase
-      .from('sale_items')
-      .select(saleItemCols)
-      .in('sale_id', saleIds)
-      .order('id', { ascending: true })
-      .limit(3000);
-    if (!primary.error) {
-      return (primary.data ?? []) as unknown as Array<Record<string, unknown>>;
+    try {
+      return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+        supabase
+          .from('sale_items')
+          .select(saleItemCols)
+          .in('sale_id', saleIds)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      );
+    } catch {
+      return fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('sale_items')
+            .select(MINIMAL_SALE_ITEM_COLUMNS)
+            .in('sale_id', saleIds)
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { context: 'sale_items' },
+      );
     }
-    const fallback = await supabase
-      .from('sale_items')
-      .select(MINIMAL_SALE_ITEM_COLUMNS)
-      .in('sale_id', saleIds)
-      .order('id', { ascending: true })
-      .limit(3000);
-    if (fallback.error) throw mapBackendError(fallback.error, 'sale_items');
-    return (fallback.data ?? []) as unknown as Array<Record<string, unknown>>;
   };
 
   const [staffMap, rawItems, rawPayments, rawCustomers, rawReturns] = await Promise.all([
     fetchStaffNameMap(params.staff),
     fetchItemsSafe(),
-    supabase
-      .from('sale_payments')
-      .select('id,sale_id,method,amount')
-      .in('sale_id', saleIds)
-      .order('id', { ascending: true })
-      .limit(2000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('sale_payments')
+        .select('id,sale_id,method,amount')
+        .in('sale_id', saleIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
     customerIds.length > 0
       ? supabase
           .from('customers')

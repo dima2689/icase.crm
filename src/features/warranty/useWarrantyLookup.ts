@@ -1,3 +1,4 @@
+import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -105,6 +106,7 @@ export function saveWarrantyDefaults(next: WarrantyDefaultsConfig): WarrantyDefa
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(WARRANTY_DEFAULTS_STORAGE_KEY, JSON.stringify(clean));
+      pushCloudUiSetting('warranty_defaults', clean);
     } catch {
       // ignore storage quota errors
     }
@@ -449,8 +451,40 @@ async function fetchWarrantyRawPayload(params: {
   };
 
   const saleItemsRows = await fetchSaleItemsSafe();
-  const localPosSerialMatch =
+  let localPosSerialMatch =
     saleItemsRows.length === 0 ? (findRecordedPosSaleSerialMatches(safeToken)[0] ?? null) : null;
+  if (saleItemsRows.length === 0 && !localPosSerialMatch && safeToken.length >= 4) {
+    const cloudSerialTasks = await supabase
+      .from('tasks')
+      .select('note')
+      .eq('ref_type', 'sale_serial')
+      .ilike('title', `%${safeToken}%`)
+      .order('created_at', { ascending: false })
+      .limit(10)
+      .then(
+        (r) => (!r.error && Array.isArray(r.data) ? (r.data as Array<{ note?: string }>) : []),
+        () => [],
+      );
+    const normWanted = safeToken.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    for (const taskRow of cloudSerialTasks) {
+      if (!taskRow.note) continue;
+      try {
+        const parsedRec = JSON.parse(String(taskRow.note));
+        if (parsedRec?.saleId && Array.isArray(parsedRec.lines)) {
+          const hitLine = parsedRec.lines.find(
+            (ln: { serial?: string }) =>
+              String(ln.serial ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normWanted,
+          );
+          if (hitLine) {
+            localPosSerialMatch = { record: parsedRec, line: hitLine };
+            break;
+          }
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+  }
 
   let latestSaleItem: Record<string, unknown> | null = saleItemsRows[0] ?? null;
   if (!latestSaleItem && localPosSerialMatch) {

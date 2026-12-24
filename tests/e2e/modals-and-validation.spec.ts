@@ -21,7 +21,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(receiveDialog).toContainText(/15 цифр|IMEI|модель|цен/i);
 
     // Вводим валидный 15-значный IMEI iPhone 16 Pro (TAC 35691418) -> проверяем автоопределение
-    await imeiInput.fill('356914189999777');
+    await imeiInput.fill('356914189999776');
     await expect(receiveDialog).toContainText(/iPhone 16 Pro/i);
     await page.keyboard.press('Escape');
     await expect(receiveDialog).toBeHidden();
@@ -42,7 +42,7 @@ test.describe('Модальные окна, правые шторки и вал�
     if (await editImeiInput.isVisible().catch(() => false)) {
       const originalImei = await editImeiInput.inputValue();
       const otherActiveImei =
-        originalImei === '352433809999888' ? '356914180000123' : '352433809999888';
+        originalImei === '352433809999888' ? '356914180000129' : '352433809999888';
       await editImeiInput.fill(otherActiveImei);
       await expect(editDialog).toContainText(/уже числится на складе/i);
       await expect(
@@ -234,14 +234,14 @@ test.describe('Модальные окна, правые шторки и вал�
     await page.keyboard.press('Escape');
     await expect(poDialog).toBeHidden();
 
-    // 3. Проверка гарантии по хоткею F9 (поиск проданного IMEI 350185491112223)
+    // 3. Проверка гарантии по хоткею F9 (поиск проданного IMEI 350185491112228)
     await page.keyboard.press('F9');
     const warrantyDialog = page.getByRole('dialog').last();
     await expect(warrantyDialog).toBeVisible();
     await expect(warrantyDialog).toContainText(/Гаранти/i);
 
     const warrantySearch = warrantyDialog.locator('input').first();
-    await warrantySearch.fill('350185491112223');
+    await warrantySearch.fill('350185491112228');
     const findBtn = warrantyDialog.locator('button[type="submit"], button:has-text("Проверить"), button:has-text("Найти")').first();
     if (await findBtn.isVisible().catch(() => false)) {
       await findBtn.click();
@@ -275,7 +275,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await page.locator('main').getByText(/S-1001/).first().click();
     const receiptDrawer = page.getByRole('dialog').last();
     await expect(receiptDrawer).toBeVisible();
-    await expect(receiptDrawer).toContainText(/S-1001|350185491112223/i);
+    await expect(receiptDrawer).toContainText(/S-1001|350185491112228/i);
     await page.keyboard.press('Escape');
 
     // 2. Модалка приёмки в ремонт (CreateRepairModal) + правая шторка ремонта (RepairDetailsDrawer)

@@ -114,9 +114,9 @@ export const supabase: SupabaseClient = createClient(
 );
 
 export const SAFE_PRODUCT_COLUMNS =
-  'id,name,category_id,brand,condition,sku,barcode,serial,price,old_price,min_qty,warranty_months,battery_health,diagnostics,kit,track_serial,attrs,catalog_id,model,memory,color,woo_id,is_archived,created_at';
+  'id,name,category_id,brand,condition,sku,barcode,serial,price,old_price,min_qty,warranty_months,battery_health,diagnostics,kit,track_serial,attrs,catalog_id,model,memory,color,woo_id,on_site,is_archived,created_at';
 export const SAFE_UNIT_COLUMNS =
-  'id,product_id,imei,imei2,serial_no,part_no,warehouse_id,status,condition,battery_health,diagnostics,kit,price,note,sale_item_id,last_ref,origin_ref,woo_id,attrs,created_at,updated_at';
+  'id,product_id,imei,imei2,serial_no,part_no,warehouse_id,status,condition,battery_health,diagnostics,kit,price,note,sale_item_id,last_ref,origin_ref,woo_id,on_site,attrs,created_at,updated_at';
 
 let cachedAllowedColumns: Record<string, string> | null = null;
 
@@ -201,4 +201,18 @@ export async function fetchAllPostgrestRows<T = Record<string, unknown>>(
   }
 
   return allRows;
+}
+
+/**
+ * Безопасный вариант пагинации PostgREST: при ошибке доступа или отсутствующей таблице возвращает `[]`.
+ */
+export async function safeFetchAllPostgrestRows<T = Record<string, unknown>>(
+  fetchPage: (from: number, to: number) => PromiseLike<PostgrestPageResult>,
+  options?: { pageSize?: number; maxRows?: number; context?: string },
+): Promise<T[]> {
+  try {
+    return await fetchAllPostgrestRows<T>(fetchPage, options);
+  } catch {
+    return [];
+  }
 }

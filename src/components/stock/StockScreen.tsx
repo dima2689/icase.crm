@@ -47,6 +47,7 @@ import {
   Download,
   FileCode2,
   FileSpreadsheet,
+  Globe,
   History,
   PackageMinus,
   PackagePlus,
@@ -67,7 +68,7 @@ import { stockRowToPrintData } from '../../features/printing/presets';
 import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
 import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
-import { useSetStockUnitStatus, useStockList } from '../../api/stock';
+import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
@@ -76,6 +77,7 @@ import {
 } from '../../hooks/useResponsive';
 import {
   STOCK_STATUS_LABELS,
+  type PendingPriceMonitorReceiveDraft,
   type StaffProfile,
   type StockRow,
   type StorePoint,
@@ -104,6 +106,7 @@ import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
 import { ImportPriceListModal } from '../../features/stock/ImportPriceListModal';
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
 import { StockServicesPanel } from '../../features/services/StockServicesPanel';
+import { StockDocumentsPanel } from '../../features/stock/StockDocumentsPanel';
 import { useServicesCatalog } from '../../features/services/servicesCatalog';
 import {
   getUsedItemPhotoSummarySync,
@@ -133,6 +136,8 @@ export interface StockScreenProps {
   onConsumePendingAgeFilter?: () => void;
   pendingOpenReceive?: boolean;
   onConsumePendingOpenReceive?: () => void;
+  pendingMarketReceive?: PendingPriceMonitorReceiveDraft | null;
+  onConsumePendingMarketReceive?: () => void;
   pendingSpotlightRowId?: string | null;
   pendingSpotlightSearch?: string | null;
   onConsumePendingSpotlightTarget?: () => void;
@@ -200,6 +205,8 @@ export function StockScreen({
   onConsumePendingAgeFilter,
   pendingOpenReceive,
   onConsumePendingOpenReceive,
+  pendingMarketReceive,
+  onConsumePendingMarketReceive,
   pendingSpotlightRowId,
   pendingSpotlightSearch,
   onConsumePendingSpotlightTarget,
@@ -237,7 +244,8 @@ export function StockScreen({
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
-  const [stockTab, setStockTab] = useState<'products' | 'services'>('products');
+  const [stockTab, setStockTab] = useState<'products' | 'services' | 'documents'>('products');
+  const stockDocsCountQuery = useStockDocuments(staff, true);
   const { services: allCatalogServices } = useServicesCatalog();
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
   const [editItemRow, setEditItemRow] = useState<StockRow | null>(null);
@@ -309,6 +317,24 @@ export function StockScreen({
     setReceivingOpened(true);
     onConsumePendingOpenReceive?.();
   }, [pendingOpenReceive, onConsumePendingOpenReceive]);
+
+  useEffect(() => {
+    if (!pendingMarketReceive) return;
+    const allProds = stockQuery.data?.products ?? [];
+    const matchedProd = pendingMarketReceive.productId
+      ? (allProds.find((p) => String(p.id) === String(pendingMarketReceive.productId)) ?? null)
+      : null;
+    setStockTab('products');
+    setReceivingPreset({
+      product: matchedProd,
+      modelQuery: matchedProd ? undefined : pendingMarketReceive.modelQuery,
+      suggestedPurchasePrice: pendingMarketReceive.suggestedPurchasePrice ?? null,
+      suggestedRetailPrice: pendingMarketReceive.suggestedRetailPrice ?? null,
+      suggestedSupplierName: pendingMarketReceive.suggestedSupplierName ?? null,
+    });
+    setReceivingOpened(true);
+    onConsumePendingMarketReceive?.();
+  }, [pendingMarketReceive, stockQuery.data?.products, onConsumePendingMarketReceive]);
 
   useEffect(() => {
     if (!pendingSpotlightRowId && !pendingSpotlightSearch) return;
@@ -926,6 +952,23 @@ export function StockScreen({
                       </Tooltip>
                     )
                   )}
+                  {item.onSite && (
+                    <Tooltip label="Опубликован на витрине сайта icase52.ru" withArrow>
+                      <Badge
+                        size="xs"
+                        variant="light"
+                        color="teal"
+                        leftSection={<Globe size={10} />}
+                      >
+                        На сайте
+                      </Badge>
+                    </Tooltip>
+                  )}
+                  {item.warehouseZone === 'service' && (
+                    <Badge size="xs" variant="outline" color="orange">
+                      Сервис
+                    </Badge>
+                  )}
                   {isStockRowPublishedToTelegram(item, marketingConfig.publishedTelegramMap) && (
                     <Badge size="xs" variant="light" color="teal">
                       Опубликовано в TG
@@ -1457,12 +1500,12 @@ export function StockScreen({
       {/* Верхний переключатель: Товары на складе | Услуги */}
       <Group justify="space-between" align="center" wrap="wrap" gap="xs">
         <SegmentedControl
-          size={isMobile ? 'md' : 'sm'}
+          size={isMobile ? 'xs' : 'sm'}
           radius="md"
           color="blue"
           style={{ width: isMobile ? '100%' : 'auto' }}
           value={stockTab}
-          onChange={(val) => setStockTab(val as 'products' | 'services')}
+          onChange={(val) => setStockTab(val as 'products' | 'services' | 'documents')}
           data={[
             {
               value: 'products',
@@ -1472,12 +1515,18 @@ export function StockScreen({
               value: 'services',
               label: `Услуги (${allCatalogServices.filter((x) => x.isActive).length})`,
             },
+            {
+              value: 'documents',
+              label: `Накладные (${stockDocsCountQuery.data?.length ?? 0})`,
+            },
           ]}
         />
       </Group>
 
       {stockTab === 'services' ? (
         <StockServicesPanel staff={staff} />
+      ) : stockTab === 'documents' ? (
+        <StockDocumentsPanel staff={staff} currentStore={currentStore} />
       ) : (
         <>
       {/* Шапка экрана Склада + сводные показатели + главные кнопки действий */}

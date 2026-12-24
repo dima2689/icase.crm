@@ -642,11 +642,15 @@ export function PosScreen({
 
   const catalogItems = useMemo<CatalogItem[]>(() => {
     const base = stockQuery.data ?? [];
+    const localIds = new Set(localActiveServices.map((svc) => String(svc.id)));
     const localNames = new Set(
       localActiveServices.map((svc) => svc.name.trim().toLowerCase()),
     );
     const withoutOverriddenDbServices = base.filter(
-      (it) => it.kind !== 'service' || !localNames.has(it.name.trim().toLowerCase()),
+      (it) =>
+        it.kind !== 'service' ||
+        (!localIds.has(String(it.serviceId ?? '')) &&
+          !localNames.has(it.name.trim().toLowerCase())),
     );
     const localCatalogServices: CatalogItem[] = localActiveServices.map((svc: ServiceItem) => ({
       key: `local-service:${svc.id}`,

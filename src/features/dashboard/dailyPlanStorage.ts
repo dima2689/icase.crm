@@ -1,3 +1,4 @@
+import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import { useCallback, useEffect, useState } from 'react';
 
 export const DAILY_PLAN_STORAGE_KEY = 'crm_daily_plan_v1';
@@ -70,6 +71,7 @@ export function saveDailyRevenuePlan(state: DailyRevenuePlanStateV1): DailyReven
     try {
       window.localStorage.setItem(DAILY_PLAN_STORAGE_KEY, JSON.stringify(normalized));
       window.dispatchEvent(new CustomEvent(DAILY_PLAN_UPDATED_EVENT));
+      pushCloudUiSetting('daily_plan', normalized);
     } catch {
       // ignore storage errors
     }

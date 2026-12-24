@@ -1,3 +1,5 @@
+import { classifyWarehouseZone, filterOperationalWarehouses } from '../../src/features/locations/useVisibleLocations';
+import { inferProductCatalogAttributes } from '../../src/api/stock';
 import { describe, expect, it } from 'vitest';
 import {
   extractTacFromImei,
@@ -29,15 +31,15 @@ import {
 
 describe('Распознавание TAC / IMEI (tacDatabase.ts & cleanScannedSerialOrImei)', () => {
   it('распознаёт модели Apple и Samsung как по 8 цифрам TAC, так и по полным 15 цифрам IMEI с пробелами и префиксами', () => {
-    const cleanedApple = cleanScannedSerialOrImei('IMEI 1: 356914 18-0000-123');
-    expect(cleanedApple).toBe('356914180000123');
+    const cleanedApple = cleanScannedSerialOrImei('IMEI 1: 356914 18-0000-129');
+    expect(cleanedApple).toBe('356914180000129');
     expect(extractTacFromImei(cleanedApple)).toBe('35691418');
 
     const apple8 = lookupTacModel('35691418');
     expect(apple8?.brand).toBe('Apple');
     expect(apple8?.model).toBe('iPhone 16 Pro');
 
-    const apple15 = lookupTacModel('IMEI: 356914 18 0000123');
+    const apple15 = lookupTacModel('IMEI: 356914 18 0000129');
     expect(apple15?.brand).toBe('Apple');
     expect(apple15?.model).toBe('iPhone 16 Pro');
 
@@ -51,7 +53,7 @@ describe('Распознавание TAC / IMEI (tacDatabase.ts & cleanScannedSe
   });
 
   it('не путает iPhone 16 Pro и iPhone 16 Pro Max при сопоставлении с каталогом и проверяет Luhn', () => {
-    const hit = lookupTacModel('356914180000123');
+    const hit = lookupTacModel('356914180000129');
     expect(hit).not.toBeNull();
     const matched = findCatalogProductForTac(hit!, [
       { id: '1', name: 'Apple iPhone 16 Pro Max 256GB Desert Titanium', trackSerial: true },
@@ -92,7 +94,7 @@ describe('Логика окна ввода IMEI / S/N в POS (shouldPromptSerial
     ).toBe(false);
     expect(
       shouldPromptSerialForItem(
-        { kind: 'product', trackSerial: false, imei: '356914180000123' },
+        { kind: 'product', trackSerial: false, imei: '356914180000129' },
         activeConfig,
       ),
     ).toBe(false);
@@ -385,5 +387,36 @@ describe('Подсказка Мониторинга цен в окне приё�
       marketItems: sampleMarketItems,
     });
     expect(noBuds3).toBeNull();
+  });
+});
+
+describe('Зоны складов (0066_single_shop + 0067_shop_catalog) и атрибуты каталога', () => {
+  it('классифицирует витрину, склад сервиса и резерв сайта и скрывает резерв из ручных операций', () => {
+    const warehouses = [
+      { id: 'wh-reserve', name: 'Резерв · сайт', kind: 'Резерв', address: '', pointId: null, pointName: 'Общий', isActive: true },
+      { id: 'wh-service', name: 'Склад сервиса', kind: 'Сервис', address: '', pointId: 'loc-main', pointName: 'ТЦ Союз', isActive: true },
+      { id: 'wh-cash', name: 'Основной склад', kind: 'Магазин', address: '', pointId: 'loc-main', pointName: 'ТЦ Союз', isActive: true },
+    ];
+    expect(classifyWarehouseZone(warehouses[0], { siteReserveWhId: 'wh-reserve' })).toBe('reserve');
+    expect(classifyWarehouseZone(warehouses[1], { serviceWhIds: new Set(['wh-service']) })).toBe('service');
+    expect(classifyWarehouseZone(warehouses[2], { cashWhIds: new Set(['wh-cash']) })).toBe('retail');
+
+    const operational = filterOperationalWarehouses(
+      warehouses,
+      [{ id: 'loc-main', name: 'ТЦ Союз' }],
+      new Set(),
+      new Set(['loc-main']),
+    );
+    expect(operational.map((w) => w.id)).toEqual(['wh-cash', 'wh-service']);
+  });
+
+  it('автоматически извлекает brand, model, memory и color при создании новой карточки товара', () => {
+    const buds = inferProductCatalogAttributes('Наушники Samsung Galaxy Buds4 Pro Black');
+    expect(buds.brand).toBe('Samsung');
+    expect(buds.color).toBeTruthy();
+
+    const phone = inferProductCatalogAttributes('Apple iPhone 16 Pro 256GB Natural Titanium');
+    expect(phone.brand).toBe('Apple');
+    expect(phone.memory).toBe('256GB');
   });
 });

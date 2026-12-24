@@ -1,3 +1,4 @@
+import { syncServicesCatalogFromSupabase } from './features/services/servicesCatalog';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
@@ -12,6 +13,7 @@ import {
   type AppSectionKey,
   type PendingClientContext,
   type PendingPosCartItem,
+  type PendingPriceMonitorReceiveDraft,
   type PendingPreorderCheckoutContext,
   type StaffProfile,
   type ClientRecord,
@@ -237,10 +239,23 @@ export function App() {
   const [warrantyInitialCode, setWarrantyInitialCode] = useState<string | null>(null);
   const [spotlightPreorderOpen, setSpotlightPreorderOpen] = useState(false);
   const [pendingOpenStockReceive, setPendingOpenStockReceive] = useState(false);
+  const [pendingMarketReceive, setPendingMarketReceive] =
+    useState<PendingPriceMonitorReceiveDraft | null>(null);
   const [pendingSpotlightStockRowId, setPendingSpotlightStockRowId] = useState<string | null>(null);
   const [pendingSpotlightStockSearch, setPendingSpotlightStockSearch] = useState<string | null>(null);
   const [pendingOpenClientId, setPendingOpenClientId] = useState<string | null>(null);
   const [pendingOpenCreateRepair, setPendingOpenCreateRepair] = useState(false);
+
+  // Автосинхронизация справочника Услуг, резервов, серийников аксессуаров и общих настроек между всеми ПК через Supabase
+  useEffect(() => {
+    if (!staff) return;
+    void syncServicesCatalogFromSupabase();
+    const onFocus = () => {
+      void syncServicesCatalogFromSupabase();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [staff]);
 
   // Глобальный хоткей F9 — открывает/закрывает Гарантийный чекер с любого экрана (в т.ч. из полей ввода)
   useHotkeys(
@@ -770,6 +785,8 @@ export function App() {
                 onConsumePendingAgeFilter={() => setPendingStockAgeFilter(null)}
                 pendingOpenReceive={pendingOpenStockReceive}
                 onConsumePendingOpenReceive={() => setPendingOpenStockReceive(false)}
+                pendingMarketReceive={pendingMarketReceive}
+                onConsumePendingMarketReceive={() => setPendingMarketReceive(null)}
                 pendingSpotlightRowId={pendingSpotlightStockRowId}
                 pendingSpotlightSearch={pendingSpotlightStockSearch}
                 onConsumePendingSpotlightTarget={() => {
@@ -823,7 +840,15 @@ export function App() {
                 />
               );
             }
-            return <PriceMonitorPage staff={staff} />;
+            return (
+              <PriceMonitorPage
+                staff={staff}
+                onStartReceiveFromMarket={(draft) => {
+                  setPendingMarketReceive(draft);
+                  applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true);
+                }}
+              />
+            );
           }
 
           if (activeSection === 'analytics') {

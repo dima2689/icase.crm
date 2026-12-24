@@ -9,7 +9,7 @@ import type {
 import type { PayrollCategoryKey } from '../features/analytics/payrollRules';
 import { fromKopeks, toKopeks } from '../utils/format';
 import { getDaysInStock, getStockAgeStatus, type StockAgeStatus } from '../utils/stockAge';
-import { mapBackendError, resolveAllowedColumns, supabase } from './client';
+import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import { useStockList } from './stock';
 import type { CategoryRecord, StaffProfile, StockRow, StorePoint } from './types';
 
@@ -642,51 +642,69 @@ async function fetchAnalyticsRaw(params: {
   const cols = await resolveAllowedColumns();
   const saleItemCols = cols.sale_items || EXTENDED_ANALYTICS_SALE_ITEM_COLS;
 
-  const fetchSalesSafe = async () => {
-    const primary = await supabase
-      .from('sales')
-      .select(
-        'id,num,point_id,warehouse_id,shift_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
-      )
-      .gte('created_at', periodStartIso)
-      .lt('created_at', periodEndExclusiveIso)
-      .order('created_at', { ascending: true })
-      .limit(5000);
-    if (!primary.error) return primary;
-
-    return supabase
-      .from('sales')
-      .select(
-        'id,num,point_id,warehouse_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
-      )
-      .gte('created_at', periodStartIso)
-      .lt('created_at', periodEndExclusiveIso)
-      .order('created_at', { ascending: true })
-      .limit(5000);
+  const fetchSalesSafe = async (): Promise<{ data: Array<Record<string, unknown>>; error: null }> => {
+    try {
+      const rows = await fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('sales')
+            .select(
+              'id,num,point_id,warehouse_id,shift_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
+            )
+            .gte('created_at', periodStartIso)
+            .lt('created_at', periodEndExclusiveIso)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'sales' },
+      );
+      return { data: rows, error: null };
+    } catch {
+      const rows = await fetchAllPostgrestRows<Record<string, unknown>>(
+        (from, to) =>
+          supabase
+            .from('sales')
+            .select(
+              'id,num,point_id,warehouse_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
+            )
+            .gte('created_at', periodStartIso)
+            .lt('created_at', periodEndExclusiveIso)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        { maxRows: 25_000, context: 'sales' },
+      );
+      return { data: rows, error: null };
+    }
   };
 
   const fetchRepairsSafe = async (): Promise<Array<Record<string, unknown>>> => {
     const lookbackIso = new Date(start.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString();
-    const ext = await supabase
-      .from('repairs')
-      .select(
-        'id,num,point_id,status,master_id,master,device,final_price,approved_sum,estimate,closed_at,created_at',
-      )
-      .eq('status', 'done')
-      .gte('created_at', lookbackIso)
-      .limit(2000);
-    if (!ext.error && Array.isArray(ext.data)) {
-      return ext.data as Array<Record<string, unknown>>;
+    try {
+      return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+        supabase
+          .from('repairs')
+          .select(
+            'id,num,point_id,status,master_id,master,device,final_price,approved_sum,estimate,closed_at,created_at',
+          )
+          .eq('status', 'done')
+          .gte('created_at', lookbackIso)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      );
+    } catch {
+      return safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+        supabase
+          .from('repairs')
+          .select(
+            'id,num,point_id,status,master,device,final_price,approved_sum,estimate,closed_at,created_at',
+          )
+          .eq('status', 'done')
+          .gte('created_at', lookbackIso)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+      );
     }
-    const base = await supabase
-      .from('repairs')
-      .select(
-        'id,num,point_id,status,master,device,final_price,approved_sum,estimate,closed_at,created_at',
-      )
-      .eq('status', 'done')
-      .gte('created_at', lookbackIso)
-      .limit(2000);
-    return Array.isArray(base.data) ? (base.data as Array<Record<string, unknown>>) : [];
   };
 
   const [
@@ -707,27 +725,25 @@ async function fetchAnalyticsRaw(params: {
         () => [] as Array<{ id?: string; full_name?: string }>,
       ),
     fetchRepairsSafe().catch(() => [] as Array<Record<string, unknown>>),
-    supabase
-      .from('returns')
-      .select('id,sale_id,amount,method,created_at,return_items(sale_item_id,qty)')
-      .gte('created_at', periodStartIso)
-      .lt('created_at', periodEndExclusiveIso)
-      .limit(2000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('shifts')
-      .select('id,num,point_id,status,opened_at,opened_by,closed_at,closed_by')
-      .gte('opened_at', periodStartIso)
-      .lt('opened_at', periodEndExclusiveIso)
-      .order('opened_at', { ascending: true })
-      .limit(2000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('returns')
+        .select('id,sale_id,amount,method,created_at,return_items(sale_item_id,qty)')
+        .gte('created_at', periodStartIso)
+        .lt('created_at', periodEndExclusiveIso)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('shifts')
+        .select('id,num,point_id,status,opened_at,opened_by,closed_at,closed_by')
+        .gte('opened_at', periodStartIso)
+        .lt('opened_at', periodEndExclusiveIso)
+        .order('opened_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
     params.allowCost
       ? fetchNumericRpcCostMap('costs_sale_items')
       : Promise.resolve(new Map<string, number>()),
@@ -796,44 +812,44 @@ async function fetchAnalyticsRaw(params: {
     await Promise.all(
       saleIdChunks.map(async (idsChunk) => {
         const fetchChunkItems = async () => {
-          const primary = await supabase
-            .from('sale_items')
-            .select(saleItemCols)
-            .in('sale_id', idsChunk)
-            .limit(5000);
-          if (!primary.error && Array.isArray(primary.data)) {
-            return primary.data as unknown as Array<Record<string, unknown>>;
+          try {
+            return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+              supabase
+                .from('sale_items')
+                .select(saleItemCols)
+                .in('sale_id', idsChunk)
+                .order('id', { ascending: true })
+                .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+            );
+          } catch {
+            return safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+              supabase
+                .from('sale_items')
+                .select(MINIMAL_ANALYTICS_SALE_ITEM_COLS)
+                .in('sale_id', idsChunk)
+                .order('id', { ascending: true })
+                .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+            );
           }
-          const fallback = await supabase
-            .from('sale_items')
-            .select(MINIMAL_ANALYTICS_SALE_ITEM_COLS)
-            .in('sale_id', idsChunk)
-            .limit(5000);
-          return Array.isArray(fallback.data)
-            ? (fallback.data as unknown as Array<Record<string, unknown>>)
-            : [];
         };
 
         const [itemsChunk, paymentsChunk, returnsChunk] = await Promise.all([
           fetchChunkItems(),
-          supabase
-            .from('sale_payments')
-            .select('sale_id,method,amount')
-            .in('sale_id', idsChunk)
-            .limit(5000)
-            .then(
-              (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-              () => [] as Array<Record<string, unknown>>,
-            ),
-          supabase
-            .from('returns')
-            .select('id,sale_id,amount,method,created_at,return_items(sale_item_id,qty)')
-            .in('sale_id', idsChunk)
-            .limit(2000)
-            .then(
-              (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-              () => [] as Array<Record<string, unknown>>,
-            ),
+          safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+            supabase
+              .from('sale_payments')
+              .select('sale_id,method,amount')
+              .in('sale_id', idsChunk)
+              .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+          ),
+          safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+            supabase
+              .from('returns')
+              .select('id,sale_id,amount,method,created_at,return_items(sale_item_id,qty)')
+              .in('sale_id', idsChunk)
+              .order('id', { ascending: true })
+              .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+          ),
         ]);
 
         for (const it of itemsChunk) {

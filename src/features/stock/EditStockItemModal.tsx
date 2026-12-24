@@ -13,6 +13,7 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   Textarea,
   TextInput,
@@ -21,11 +22,12 @@ import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { AlertCircle, BatteryCharging, Pencil, Save } from 'lucide-react';
+import { AlertCircle, BatteryCharging, Globe, Pencil, Save } from 'lucide-react';
 import { useUpdateStockItem } from '../../api/stock';
 import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
+import { isValidImeiLuhn } from './tacDatabase';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
 import { isWpMediaConfigured, loadWpMediaConfig } from '../woocommerce/wpMediaConfig';
 import {
@@ -46,27 +48,48 @@ const MEMORY_CHIPS = [
   { label: '1TB', value: '1TB' },
 ] as const;
 
-export const EditStockItemSchema = z.object({
-  model: z.string().trim().min(2, 'Введите название модели (минимум 2 символа)'),
-  categoryId: z
-    .union([z.string(), z.number()])
-    .nullable()
-    .transform((v) => (v === null || String(v).trim() === '' ? null : String(v))),
-  sku: z.string().optional(),
-  imei: z.string().optional(),
-  serialNo: z.string().optional(),
-  conditionLabel: z.enum(['Новый', 'Б/У']),
-  memory: z.string().optional(),
-  color: z.string().optional(),
-  batteryHealth: z.number().min(1, 'От 1%').max(100, 'До 100%').nullable().optional(),
-  comment: z.string().optional(),
-  price: z
-    .number({ invalid_type_error: 'Укажите розничную цену' })
-    .min(0, 'Цена не может быть отрицательной'),
-  oldPrice: z.number().min(0, 'Старая цена не может быть отрицательной').nullable().optional(),
-  cost: z.number().min(0, 'Закуп не может быть отрицательным').nullable().optional(),
-  qty: z.number().int().min(0, 'Количество >= 0').optional(),
-});
+export const EditStockItemSchema = z
+  .object({
+    model: z.string().trim().min(2, 'Введите название модели (минимум 2 символа)'),
+    categoryId: z
+      .union([z.string(), z.number()])
+      .nullable()
+      .transform((v) => (v === null || String(v).trim() === '' ? null : String(v))),
+    sku: z.string().optional(),
+    imei: z.string().optional(),
+    serialNo: z.string().optional(),
+    conditionLabel: z.enum(['Новый', 'Б/У']),
+    memory: z.string().optional(),
+    color: z.string().optional(),
+    batteryHealth: z.number().min(1, 'От 1%').max(100, 'До 100%').nullable().optional(),
+    comment: z.string().optional(),
+    price: z
+      .number({ invalid_type_error: 'Укажите розничную цену' })
+      .min(0, 'Цена не может быть отрицательной'),
+    oldPrice: z.number().min(0, 'Старая цена не может быть отрицательной').nullable().optional(),
+    cost: z.number().min(0, 'Закуп не может быть отрицательным').nullable().optional(),
+    qty: z.number().int().min(0, 'Количество >= 0').optional(),
+    onSite: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    const rawImei = (val.imei ?? '').trim();
+    if (rawImei) {
+      const digits = cleanImeiDigits(rawImei);
+      if (!/^[\d\s\-]+$/.test(rawImei) || digits.length !== 15) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['imei'],
+          message: 'IMEI должен содержать ровно 15 цифр',
+        });
+      } else if (!isValidImeiLuhn(digits)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['imei'],
+          message: 'Контрольная сумма IMEI (алгоритм Луна) не совпадает — проверьте цифры',
+        });
+      }
+    }
+  });
 
 export type EditStockItemFormValues = z.infer<typeof EditStockItemSchema>;
 
@@ -188,6 +211,7 @@ export function EditStockItemModal({
       oldPrice: null,
       cost: null,
       qty: 1,
+      onSite: false,
     },
   });
 
@@ -210,6 +234,7 @@ export function EditStockItemModal({
       oldPrice: row.oldPrice && row.oldPrice > 0 ? Number(row.oldPrice) : null,
       cost: canEditProtected ? (row.cost ?? null) : null,
       qty: row.qty,
+      onSite: Boolean(row.onSite),
     });
   }, [opened, row, canEditProtected, reset]);
 
@@ -275,6 +300,7 @@ export function EditStockItemModal({
         oldPrice: values.oldPrice ?? null,
         cost: canEditProtected ? (values.cost ?? null) : undefined,
         qty: !row.isSerialized ? values.qty : undefined,
+        onSite: perms.canManageStock && row.warehouseZone !== 'service' ? values.onSite : undefined,
       });
 
       // Автовыгрузка фото на сайт (СТРОГО только для Б/У товаров и никогда для Новых)
@@ -654,6 +680,7 @@ export function EditStockItemModal({
                   render={({ field }) => (
                     <NumberInput
                       label="Количество на складе (шт.)"
+                      description="Изменение проведёт складской документ корректировки остатка"
                       size={isMobile ? 'md' : 'sm'}
                       min={0}
                       allowDecimal={false}
@@ -666,6 +693,40 @@ export function EditStockItemModal({
                     />
                   )}
                 />
+              )}
+
+              {perms.canManageStock && (
+                <Paper withBorder radius="md" p="sm" bg="gray.0">
+                  <Group justify="space-between" align="center" wrap="nowrap">
+                    <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                      <Globe size={17} color="#0F766E" style={{ flexShrink: 0 }} />
+                      <Box style={{ minWidth: 0 }}>
+                        <Text size="sm" fw={600}>
+                          Опубликовать на витрине сайта icase52.ru
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {row.warehouseZone === 'service'
+                            ? 'Запчасть склада сервиса нельзя разместить на сайте'
+                            : 'Автоматически синхронизирует цену и наличие с интернет-магазином'}
+                        </Text>
+                      </Box>
+                    </Group>
+                    <Controller
+                      control={control}
+                      name="onSite"
+                      render={({ field }) => (
+                        <Switch
+                          color="teal"
+                          size="md"
+                          disabled={row.warehouseZone === 'service'}
+                          checked={Boolean(field.value)}
+                          onChange={(e) => field.onChange(e.currentTarget.checked)}
+                          aria-label="Опубликовать на сайте"
+                        />
+                      )}
+                    />
+                  </Group>
+                </Paper>
               )}
             </Stack>
 

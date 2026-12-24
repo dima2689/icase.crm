@@ -1,5 +1,5 @@
 import {
-  filterVisibleWarehouses,
+  filterOperationalWarehouses,
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -331,7 +331,7 @@ export function InventoryPage({
   const rawWarehouses = stockQuery.data?.warehouses ?? [];
   const warehouses = useMemo(
     () =>
-      filterVisibleWarehouses(
+      filterOperationalWarehouses(
         rawWarehouses,
         visibleLocations,
         archivedIdsSet,

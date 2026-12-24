@@ -125,7 +125,9 @@ async function invokeSiteSyncFunction<T>(payload: Record<string, unknown>): Prom
  * Никогда не задерживает кассу или склад и тихо игнорирует отсутствие ключей WC_* или недоступность сайта.
  */
 export function triggerWooSyncInBackground(params: {
-  reason: 'receiving' | 'pos_sale' | 'pos_refund' | 'price_change' | 'order_complete' | 'order_cancel';
+  reason: 'receiving' | 'pos_sale' | 'pos_refund' | 'price_change' | 'order_complete' | 'order_cancel'
+  | 'site_publication'
+  | 'stock_change';
   productIds?: string[];
   wcOrderId?: number | string | null;
   orderStatus?: 'completed' | 'cancelled';

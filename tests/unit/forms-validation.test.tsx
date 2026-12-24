@@ -93,14 +93,14 @@ describe('Валидация форм: Приёмка и Редактирова�
   });
 
   it('отклоняет дубль IMEI / S/N на складе и внутри одной накладной', () => {
-    const activeOnStock = new Set(['356914180000123', 'SN-APPLE-999']);
-    const queuedInBatch = new Set(['352433801111222']);
+    const activeOnStock = new Set(['356914180000129', 'SN-APPLE-999']);
+    const queuedInBatch = new Set(['352433801111227']);
     const quickSchema = createQuickReceiveSchema(activeOnStock, queuedInBatch);
 
     const dupOnStock = quickSchema.safeParse({
       warehouseId: 'wh-cash',
       trackingType: 'imei',
-      serialOrImei: '356914 180000 123',
+      serialOrImei: '356914 180000 129',
       modelName: 'iPhone 16 Pro 256GB',
       retailPrice: 103990,
     });
@@ -112,7 +112,7 @@ describe('Валидация форм: Приёмка и Редактирова�
     const dupInQueue = quickSchema.safeParse({
       warehouseId: 'wh-cash',
       trackingType: 'imei',
-      serialOrImei: '352433801111222',
+      serialOrImei: '352433801111227',
       modelName: 'iPhone 15 Pro 128GB',
       retailPrice: 79990,
     });
@@ -130,14 +130,14 @@ describe('Валидация форм: Приёмка и Редактирова�
           lineKey: 'l1',
           modelName: 'iPhone 16',
           trackingType: 'imei',
-          serialOrImei: '350579530000111',
+          serialOrImei: '350579530000115',
           retailPrice: 74990,
         },
         {
           lineKey: 'l2',
           modelName: 'iPhone 16',
           trackingType: 'imei',
-          serialOrImei: '350579530000111',
+          serialOrImei: '350579530000115',
           retailPrice: 74990,
         },
       ],
@@ -183,7 +183,7 @@ describe('Валидация форм: Приёмка и Редактирова�
     const dupMsg = findDuplicateStockCode({
       row: { rowId: 'r-1', productId: 'p-1', unitId: 'u-1', isSerialized: true },
       canEditProtected: true,
-      imei: '356914180000123',
+      imei: '356914180000129',
       allRows: [
         {
           rowId: 'r-2',
@@ -191,13 +191,13 @@ describe('Валидация форм: Приёмка и Редактирова�
           unitId: 'u-2',
           model: 'iPhone 16 Pro',
           sku: 'SKU-2',
-          imei: '356914180000123',
+          imei: '356914180000129',
           serialNo: '',
           status: 'in_stock',
         },
       ],
     });
-    expect(dupMsg).toContain('IMEI 356914180000123 уже числится');
+    expect(dupMsg).toContain('IMEI 356914180000129 уже числится');
   });
 });
 
@@ -445,5 +445,34 @@ describe('Валидация форм: Услуги, Клиенты, Предз�
         paymentMode: 'cash',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('Строгая проверка алгоритма Луна для 15-значного IMEI (0065_unit_identity.sql)', () => {
+  it('блокирует опечатку в контрольной цифре IMEI в формах приёмки и редактирования товара', () => {
+    const quickSchema = createQuickReceiveSchema(new Set());
+    const badReceive = quickSchema.safeParse({
+      warehouseId: 'wh-cash',
+      trackingType: 'imei',
+      serialOrImei: '356914180000123', // верная контрольная цифра — 9, а не 3
+      modelName: 'iPhone 16 Pro 256GB',
+      retailPrice: 103990,
+    });
+    expect(badReceive.success).toBe(false);
+    if (!badReceive.success) {
+      expect(badReceive.error.issues[0]?.message).toContain('алгоритм Луна');
+    }
+
+    const badEdit = EditStockItemSchema.safeParse({
+      model: 'iPhone 16 Pro 256GB',
+      categoryId: 'cat-iphone',
+      conditionLabel: 'Новый',
+      imei: '356914180000123',
+      price: 103990,
+    });
+    expect(badEdit.success).toBe(false);
+    if (!badEdit.success) {
+      expect(badEdit.error.issues[0]?.message).toContain('алгоритм Луна');
+    }
   });
 });
