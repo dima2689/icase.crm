@@ -354,8 +354,18 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(qtyField).toBeVisible();
     await qtyField.fill('2');
 
-    await receiveDialog.getByRole('textbox', { name: /Закупка \(₽\)/i }).fill('14500');
-    await receiveDialog.getByRole('textbox', { name: /Продажа \(₽\)/i }).fill('19990');
+    // Проверяем появление живой подсказки Мониторинга цен (Лучший закуп 14 500 ₽ и Мин. конкурент 19 490 ₽) и подстановку цен в 1 клик!
+    const advisorCard = receiveDialog.getByTestId('receiving-market-advisor');
+    await expect(advisorCard).toBeVisible();
+    await expect(advisorCard).toContainText(/Лучший закуп:/i);
+    await expect(advisorCard).toContainText(/14\s*500/);
+    await expect(advisorCard).toContainText(/Мин\. конкурент:/i);
+    await expect(advisorCard).toContainText(/19\s*490/);
+
+    await advisorCard.getByRole('button', { name: /В закупку:/i }).click();
+    await advisorCard.getByRole('button', { name: /Конкурент − 500 ₽/i }).click();
+    await expect(advisorCard).toContainText(/Маржа:/i);
+
     await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
 
     await expect(receiveDialog).toContainText('Принято за сессию: 2 шт.');
@@ -366,7 +376,7 @@ test.describe('Модальные окна, правые шторки и вал�
     const stockSearch = page.getByPlaceholder(/Поиск по модели, SKU/i);
     await stockSearch.fill('Buds4');
     await expect(page.locator('main')).toContainText('Наушники Samsung Buds4 Pro');
-    await expect(page.locator('main')).toContainText(/19\s*990/);
+    await expect(page.locator('main')).toContainText(/18\s*990/);
 
     // 2. Проверяем, что Samsung Buds4 Pro сразу отображается и доступен к продаже в POS-кассе
     await gotoCrmRoute(page, '/pos');

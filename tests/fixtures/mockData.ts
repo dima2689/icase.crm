@@ -582,6 +582,38 @@ export function createMockDatabase(role: MockRole = 'admin') {
     ],
     items: [
       {
+        normalizedKey: 'samsung_galaxy_buds4_pro',
+        brand: 'Samsung',
+        category: 'Samsung Galaxy',
+        model: 'Galaxy Buds4 Pro',
+        storage: '',
+        displayName: 'Samsung Galaxy Buds4 Pro',
+        bestSupplierPrice: 14500,
+        bestSupplierName: '@GorbushkaN135',
+        suppliers: [
+          {
+            sourceId: 'GorbushkaN135',
+            sourceName: '@GorbushkaN135',
+            price: 14500,
+            rawLine: 'Samsung Buds4 Pro Black - 14500',
+            postedAt: NOW_ISO,
+          },
+          {
+            sourceId: 'optomtel',
+            sourceName: '@optomtel',
+            price: 14900,
+            rawLine: 'Galaxy Buds 4 Pro - 14900',
+            postedAt: NOW_ISO,
+          },
+        ],
+        competitors: {
+          GStore52: 19490,
+          iphoriya: 19990,
+        },
+        minCompetitorPrice: 19490,
+        minCompetitorName: 'GStore52',
+      },
+      {
         normalizedKey: 'apple_iphone_16_pro_256gb',
         brand: 'Apple',
         category: 'iPhone',

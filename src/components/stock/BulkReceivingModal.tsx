@@ -63,6 +63,11 @@ import {
   type WarehouseRecord,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import {
+  findMarketBenchmarkForReceiving,
+  useMarketPricesQuery,
+} from '../../features/market/marketPricesService';
+import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import {
@@ -227,6 +232,8 @@ export function BulkReceivingModal({
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
+  const canViewMarket = perms.canViewCostPrice || perms.canViewAnalytics;
+  const marketPricesQuery = useMarketPricesQuery(opened && canViewMarket);
 
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const modelSelectRef = useRef<HTMLInputElement | null>(null);
@@ -455,6 +462,20 @@ export function BulkReceivingModal({
   const watchedSupplierId = watch('supplierId') ?? '';
   const watchedColor = watch('color') ?? '';
   const watchedComment = watch('comment') ?? '';
+  const watchedPurchasePrice = Number(watch('purchasePrice')) || 0;
+  const watchedRetailPrice = Number(watch('retailPrice')) || 0;
+
+  const marketBenchmark = useMemo(
+    () =>
+      canViewMarket
+        ? findMarketBenchmarkForReceiving({
+            modelName: watchedModelName,
+            storage: watchedStorage,
+            marketItems: marketPricesQuery.data?.items ?? [],
+          })
+        : null,
+    [canViewMarket, watchedModelName, watchedStorage, marketPricesQuery.data?.items],
+  );
 
   const focusScannerInput = useCallback(() => {
     window.setTimeout(() => {
@@ -2231,6 +2252,29 @@ export function BulkReceivingModal({
                 )}
               />
             </SimpleGrid>
+
+            <ReceivingMarketPriceAdvisor
+              benchmark={marketBenchmark}
+              showCost={showCost}
+              canViewMarket={canViewMarket}
+              condition={watchedCondition}
+              activeStorage={watchedStorage}
+              currentPurchasePrice={watchedPurchasePrice}
+              currentRetailPrice={watchedRetailPrice}
+              onApplyPurchasePrice={(priceVal) =>
+                setValue('purchasePrice', priceVal, {
+                  shouldValidate: true,
+                  shouldDirty: true,
+                })
+              }
+              onApplyRetailPrice={(priceVal) =>
+                setValue('retailPrice', priceVal, {
+                  shouldValidate: true,
+                  shouldDirty: true,
+                })
+              }
+              onSelectSiblingStorage={(storageVal) => handleStorageChipClick(storageVal)}
+            />
 
             {/* 6. Свёрнутый блок «Дополнительно» (цвет, поставщик, комментарий, фото) */}
             <Box>

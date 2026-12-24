@@ -22,6 +22,10 @@ import {
 } from '../../src/features/stock/BatchRepriceModal';
 import type { ShiftRecord } from '../../src/api/types';
 import { fetchAllPostgrestRows } from '../../src/api/client';
+import {
+  findMarketBenchmarkForReceiving,
+  type MarketPriceItem,
+} from '../../src/features/market/marketPricesService';
 
 describe('Распознавание TAC / IMEI (tacDatabase.ts & cleanScannedSerialOrImei)', () => {
   it('распознаёт модели Apple и Samsung как по 8 цифрам TAC, так и по полным 15 цифрам IMEI с пробелами и префиксами', () => {
@@ -296,5 +300,90 @@ describe('Автоопределение типа учёта приёмки и �
     expect(calls).toBe(2);
     expect(fetched).toHaveLength(1350);
     expect(fetched[1349].id).toBe(1350);
+  });
+});
+
+describe('Подсказка Мониторинга цен в окне приёмки (findMarketBenchmarkForReceiving)', () => {
+  const sampleMarketItems: MarketPriceItem[] = [
+    {
+      normalizedKey: 'apple_iphone_16_pro_128gb',
+      brand: 'Apple',
+      model: 'iPhone 16 Pro',
+      storage: '128GB',
+      displayName: 'iPhone 16 Pro 128GB',
+      bestSupplierPrice: 84500,
+      bestSupplierName: '@GorbushkaN135',
+      suppliers: [{ sourceId: 'GorbushkaN135', sourceName: '@GorbushkaN135', price: 84500 }],
+      competitors: { iphoriya: 92990 },
+      minCompetitorPrice: 92990,
+      minCompetitorName: 'iphoriya',
+    },
+    {
+      normalizedKey: 'apple_iphone_16_pro_256gb',
+      brand: 'Apple',
+      model: 'iPhone 16 Pro',
+      storage: '256GB',
+      displayName: 'iPhone 16 Pro 256GB',
+      bestSupplierPrice: 92900,
+      bestSupplierName: '@optomtel',
+      suppliers: [{ sourceId: 'optomtel', sourceName: '@optomtel', price: 92900 }],
+      competitors: { GStore52: 100990, iphoriya: 101900 },
+      minCompetitorPrice: 100990,
+      minCompetitorName: 'GStore52',
+    },
+    {
+      normalizedKey: 'samsung_galaxy_buds4_pro',
+      brand: 'Samsung',
+      model: 'Galaxy Buds4 Pro',
+      storage: '',
+      displayName: 'Samsung Galaxy Buds4 Pro',
+      bestSupplierPrice: 14500,
+      bestSupplierName: '@GorbushkaN135',
+      suppliers: [{ sourceId: 'GorbushkaN135', sourceName: '@GorbushkaN135', price: 14500 }],
+      competitors: { GStore52: 19490 },
+      minCompetitorPrice: 19490,
+      minCompetitorName: 'GStore52',
+    },
+  ];
+
+  it('точно сопоставляет модель и память, считает пресеты Конкурент − 500 ₽ / Закуп + 10% и не путает Pro с Pro Max или Buds4 с Buds3', () => {
+    const hit256 = findMarketBenchmarkForReceiving({
+      modelName: 'Apple iPhone 16 Pro 256GB Natural Titanium',
+      marketItems: sampleMarketItems,
+    });
+    expect(hit256).not.toBeNull();
+    expect(hit256?.matchedItem.bestSupplierPrice).toBe(92900);
+    expect(hit256?.matchedItem.minCompetitorPrice).toBe(100990);
+    expect(hit256?.presetCompetitorMinus500).toBe(100490);
+    expect(hit256?.siblingStorages.map((s) => s.storage)).toEqual(['128GB', '256GB']);
+
+    // Переключение чипса памяти на 128GB меняет ориентир цены на 128GB
+    const hit128 = findMarketBenchmarkForReceiving({
+      modelName: 'Apple iPhone 16 Pro 256GB Natural Titanium',
+      storage: '128GB',
+      marketItems: sampleMarketItems,
+    });
+    expect(hit128?.matchedItem.bestSupplierPrice).toBe(84500);
+
+    // Pro Max не склеивается с Pro
+    const noProMax = findMarketBenchmarkForReceiving({
+      modelName: 'Apple iPhone 16 Pro Max 256GB',
+      marketItems: sampleMarketItems,
+    });
+    expect(noProMax).toBeNull();
+
+    // Наушники Samsung Buds4 Pro сопоставляются даже при вводе с русским словом «наушники», а Buds3 Pro не склеивается с Buds4 Pro
+    const buds4 = findMarketBenchmarkForReceiving({
+      modelName: 'наушники samsung buds4 pro',
+      marketItems: sampleMarketItems,
+    });
+    expect(buds4?.matchedItem.bestSupplierPrice).toBe(14500);
+    expect(buds4?.presetCompetitorMinus500).toBe(18990);
+
+    const noBuds3 = findMarketBenchmarkForReceiving({
+      modelName: 'наушники samsung buds3 pro',
+      marketItems: sampleMarketItems,
+    });
+    expect(noBuds3).toBeNull();
   });
 });

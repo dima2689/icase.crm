@@ -473,23 +473,81 @@ function canonicalizeStorageToken(rawText: string): string {
   return '';
 }
 
+const MARKET_MATCH_STOPWORDS = new Set([
+  'наушники',
+  'беспроводные',
+  'смартфон',
+  'телефон',
+  'планшет',
+  'ноутбук',
+  'часы',
+  'умные',
+  'смарт',
+  'ростест',
+  'eac',
+  'global',
+  'dual',
+  'sim',
+  'esim',
+  'nano',
+  'black',
+  'white',
+  'natural',
+  'desert',
+  'blue',
+  'ultramarine',
+  'teal',
+  'pink',
+  'green',
+  'yellow',
+  'purple',
+  'starlight',
+  'midnight',
+  'silver',
+  'gold',
+  'space',
+  'gray',
+  'grey',
+  'titanium',
+  'sky',
+  'cosmic',
+  'orange',
+  'navy',
+  'graphite',
+  'чёрный',
+  'черный',
+  'белый',
+  'титан',
+  'синий',
+  'розовый',
+  'зелёный',
+  'зеленый',
+  'серый',
+  'золотой',
+  'серебристый',
+]);
+
 function stripColorAndNoiseForMatching(rawName: string): string {
-  return rawName
+  const normalized = rawName
     .toLowerCase()
     .replace(/айфон/g, 'iphone')
     .replace(/макбук/g, 'macbook')
     .replace(/айпад/g, 'ipad')
     .replace(/дайсон/g, 'dyson')
     .replace(/самсунг/g, 'samsung')
-    .replace(/(\d)\s*(?:гб|gb)\b/g, '$1gb')
-    .replace(/(\d)\s*(?:тб|tb)\b/g, '$1tb')
-    .replace(
-      /\b(?:black|white|natural|desert|blue|ultramarine|teal|pink|green|yellow|purple|starlight|midnight|silver|gold|space\s*gray|space\s*black|titanium|sky\s*blue|cosmic\s*orange|navy|gray|чёрный|черный|белый|титан|синий|розовый|зелёный|зеленый)\b/g,
-      ' ',
-    )
+    .replace(/эирподс|аирподс|эйрподс/g, 'airpods')
+    .replace(/бадс/g, 'buds')
+    .replace(/(\d)\s*(?:гб|gb)(?=$|[^a-zа-яё0-9])/g, '$1gb')
+    .replace(/(\d)\s*(?:тб|tb)(?=$|[^a-zа-яё0-9])/g, '$1tb')
+    .replace(/buds\s*([234])/g, 'buds$1')
     .replace(/[^a-zа-яё0-9/+]+/g, ' ')
-    .replace(/\s+/g, ' ')
     .trim();
+
+  if (!normalized) return '';
+  return normalized
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !MARKET_MATCH_STOPWORDS.has(tok))
+    .join(' ');
 }
 
 interface CrmFuseCandidate {
@@ -512,6 +570,9 @@ function extractCriticalModelTokens(cleanLabel: string): string[] {
     /\b1[345678]e?\b/g,
     /\bs2[3456]\b/g,
     /\ba[35][56]\b/g,
+    /\bbuds[234]?\b/g,
+    /\bfe\b/g,
+    /\bse\b/g,
     /\bpro\b/g,
     /\bmax\b/g,
     /\bplus\b/g,
@@ -811,4 +872,160 @@ export function computePresetCompetitorMinus500(minCompetitorPrice: number): num
 export function computePresetCostPlus10Pct(bestSupplierPrice: number): number {
   // Округляем до красивых десятков рублей (например, 92 900 * 1.10 = 102 190 ₽)
   return Math.max(100, Math.round((bestSupplierPrice * 1.1) / 10) * 10);
+}
+
+export interface ReceivingMarketBenchmarkResult {
+  matchedItem: MarketPriceItem;
+  resolvedTitle: string;
+  presetCompetitorMinus500: number | null;
+  presetCostPlus10Pct: number | null;
+  siblingStorages: Array<{
+    storage: string;
+    bestSupplierPrice: number | null;
+    minCompetitorPrice: number | null;
+  }>;
+}
+
+const STORAGE_SORT_WEIGHT: Record<string, number> = {
+  '64GB': 64,
+  '128GB': 128,
+  '256GB': 256,
+  '512GB': 512,
+  '1TB': 1024,
+  '2TB': 2048,
+  '4TB': 4096,
+};
+
+function stripStorageForFamilyKey(cleanText: string): string {
+  return cleanText
+    .replace(/\b(?:64|128|256|512|1024)\s*gb\b/gi, ' ')
+    .replace(/\b[124]\s*tb\b/gi, ' ')
+    .replace(/\b(?:40|41|42|44|45|46|49)\s*(?:mm|мм)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Находит для вводимой или отсканированной в приёмке модели (`modelName` + `storage`)
+ * точный рыночный ориентир из Мониторинга цен (лучший закуп поставщика и минимальную цену конкурента)
+ * со строгой защитой от склеивания `Pro` vs `Pro Max`, `15` vs `16`, `Buds3` vs `Buds4`.
+ */
+export function findMarketBenchmarkForReceiving(params: {
+  modelName: string;
+  storage?: string | null;
+  marketItems: MarketPriceItem[];
+}): ReceivingMarketBenchmarkResult | null {
+  const rawModel = String(params.modelName ?? '').trim();
+  if (rawModel.length < 3 || !Array.isArray(params.marketItems) || params.marketItems.length === 0) {
+    return null;
+  }
+
+  const explicitStorage = canonicalizeStorageToken(String(params.storage ?? ''));
+  const targetStorage = explicitStorage || canonicalizeStorageToken(rawModel);
+  const targetCleanWithStorage = stripColorAndNoiseForMatching(
+    explicitStorage ? `${rawModel} ${explicitStorage}` : rawModel,
+  );
+  const targetFamilyClean = stripStorageForFamilyKey(targetCleanWithStorage);
+  if (targetFamilyClean.length < 2) return null;
+
+  const targetTokens = extractCriticalModelTokens(targetFamilyClean);
+
+  const indexed = params.marketItems
+    .filter((it) => it.bestSupplierPrice != null || it.minCompetitorPrice != null)
+    .map((item) => {
+      const resolvedTitle =
+        item.displayName || (item.storage ? `${item.model} ${item.storage}` : item.model);
+      const storageToken = canonicalizeStorageToken(`${item.model} ${item.storage}`);
+      const fullClean = stripColorAndNoiseForMatching(`${item.brand} ${resolvedTitle}`);
+      const familyClean = stripStorageForFamilyKey(fullClean);
+      const modelWithoutBrandClean = stripStorageForFamilyKey(
+        stripColorAndNoiseForMatching(resolvedTitle),
+      );
+      return {
+        item,
+        resolvedTitle,
+        storageToken,
+        fullClean,
+        familyClean,
+        modelWithoutBrandClean,
+        modelTokens: extractCriticalModelTokens(familyClean),
+      };
+    });
+
+  if (indexed.length === 0) return null;
+
+  const fuse = new Fuse(indexed, {
+    keys: [
+      { name: 'familyClean', weight: 2.0 },
+      { name: 'modelWithoutBrandClean', weight: 1.8 },
+      { name: 'fullClean', weight: 1.2 },
+    ],
+    threshold: 0.42,
+    ignoreLocation: true,
+    includeScore: true,
+  });
+
+  const hits = fuse.search(targetFamilyClean);
+  const matchingFamilyCandidates: typeof indexed = [];
+
+  for (const hit of hits) {
+    const cand = hit.item;
+    const sameTokens =
+      targetTokens.length === cand.modelTokens.length &&
+      targetTokens.every((t, idx) => t === cand.modelTokens[idx]);
+    if (!sameTokens) continue;
+    matchingFamilyCandidates.push(cand);
+  }
+
+  if (matchingFamilyCandidates.length === 0) {
+    return null;
+  }
+
+  let chosen = matchingFamilyCandidates[0];
+  if (targetStorage) {
+    const exactStorageHit = matchingFamilyCandidates.find(
+      (c) => c.storageToken.toUpperCase() === targetStorage.toUpperCase(),
+    );
+    if (!exactStorageHit) {
+      return null;
+    }
+    chosen = exactStorageHit;
+  }
+
+  // Собираем все объёмы памяти этой же базовой модели (для переключения чипсов памяти в 1 клик)
+  const chosenFamilyKey = chosen.familyClean;
+  const siblingMap = new Map<
+    string,
+    { storage: string; bestSupplierPrice: number | null; minCompetitorPrice: number | null }
+  >();
+  for (const cand of indexed) {
+    if (cand.familyClean !== chosenFamilyKey || !cand.storageToken) continue;
+    if (!siblingMap.has(cand.storageToken)) {
+      siblingMap.set(cand.storageToken, {
+        storage: cand.storageToken,
+        bestSupplierPrice: cand.item.bestSupplierPrice,
+        minCompetitorPrice: cand.item.minCompetitorPrice,
+      });
+    }
+  }
+
+  const siblingStorages = Array.from(siblingMap.values()).sort(
+    (a, b) =>
+      (STORAGE_SORT_WEIGHT[a.storage.toUpperCase()] ?? 9999) -
+      (STORAGE_SORT_WEIGHT[b.storage.toUpperCase()] ?? 9999),
+  );
+
+  return {
+    matchedItem: chosen.item,
+    resolvedTitle: chosen.resolvedTitle,
+    presetCompetitorMinus500:
+      chosen.item.minCompetitorPrice != null
+        ? computePresetCompetitorMinus500(chosen.item.minCompetitorPrice)
+        : null,
+    presetCostPlus10Pct:
+      chosen.item.bestSupplierPrice != null
+        ? computePresetCostPlus10Pct(chosen.item.bestSupplierPrice)
+        : null,
+    siblingStorages,
+  };
 }

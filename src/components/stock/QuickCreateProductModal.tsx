@@ -25,6 +25,11 @@ import type {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import {
+  findMarketBenchmarkForReceiving,
+  useMarketPricesQuery,
+} from '../../features/market/marketPricesService';
+import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
+import {
   buildUniqueSelectOptions,
   inferReceivingPresetFromName,
 } from '../../features/stock/tacDatabase';
@@ -66,6 +71,7 @@ export function QuickCreateProductModal({
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
+  const canViewMarket = perms.canViewCostPrice || perms.canViewAnalytics;
 
   const [name, setName] = useState(initialName);
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -81,6 +87,18 @@ export function QuickCreateProductModal({
   const [barcode, setBarcode] = useState('');
   const [nameError, setNameError] = useState('');
   const [priceError, setPriceError] = useState('');
+
+  const marketPricesQuery = useMarketPricesQuery(opened && canViewMarket);
+  const marketBenchmark = useMemo(
+    () =>
+      canViewMarket
+        ? findMarketBenchmarkForReceiving({
+            modelName: name,
+            marketItems: marketPricesQuery.data?.items ?? [],
+          })
+        : null,
+    [canViewMarket, name, marketPricesQuery.data?.items],
+  );
 
   const createProductMutation = useCreateProduct(staff);
   const receiveStockMutation = useReceiveStock(staff);
@@ -362,6 +380,19 @@ export function QuickCreateProductModal({
               error={priceError}
             />
           </SimpleGrid>
+
+          <ReceivingMarketPriceAdvisor
+            benchmark={marketBenchmark}
+            showCost={showCost}
+            canViewMarket={canViewMarket}
+            currentPurchasePrice={Number(costPrice) || 0}
+            currentRetailPrice={Number(price) || 0}
+            onApplyPurchasePrice={(priceVal) => setCostPrice(priceVal)}
+            onApplyRetailPrice={(priceVal) => {
+              setPrice(priceVal);
+              if (priceError) setPriceError('');
+            }}
+          />
 
           {canInstantReceive && (
             <Paper

@@ -293,6 +293,31 @@ export function normalizeModelLine(rawInput: string): NormalizedDeviceIdentity |
     };
   }
 
+  // 5b. Samsung Galaxy Buds
+  if (/\b(?:galaxy\s+|samsung\s+)?buds\s*(?:[234]|fe|pro|live)\b|\bbuds[234]\b/i.test(cleaned) && !/\bredmi|xiaomi|huawei|freebuds|oneplus|nothing\b/i.test(cleaned)) {
+    let model = '';
+    const isPro = /\bpro\b/i.test(cleaned);
+    if (/\bbuds\s*4\b/i.test(cleaned)) {
+      model = isPro ? 'Galaxy Buds4 Pro' : 'Galaxy Buds4';
+    } else if (/\bbuds\s*3\b/i.test(cleaned)) {
+      model = isPro ? 'Galaxy Buds3 Pro' : 'Galaxy Buds3';
+    } else if (/\bbuds\s*fe\b/i.test(cleaned)) {
+      model = 'Galaxy Buds FE';
+    } else if (/\bbuds\s*2\b/i.test(cleaned)) {
+      model = isPro ? 'Galaxy Buds2 Pro' : 'Galaxy Buds2';
+    }
+    if (model) {
+      return {
+        brand: 'Samsung',
+        category: 'Samsung Galaxy',
+        model,
+        storage: '',
+        displayName: `Samsung ${model}`,
+        normalizedKey: `samsung_${slugifyToken(model)}`,
+      };
+    }
+  }
+
   // 6. Apple Watch
   if (/\b(?:apple\s+)?watch\b|\baw\s*(?:s?\d{1,2}|ultra|se)\b/i.test(cleaned) && !/\bgalaxy|huawei|pixel|honor|oneplus\b/i.test(cleaned)) {
     const mmMatch = /\b(40|41|42|44|45|46|49)\s*(?:mm|мм)?\b/i.exec(cleaned);
