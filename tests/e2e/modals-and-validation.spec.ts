@@ -728,4 +728,72 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(page.locator('main')).toContainText('Apple iPhone 14 Pro 128GB Space Black');
     await expect(page.locator('main')).toContainText('356914189999776');
   });
+
+  test('Генератор карточек для Авито (HTML5 Canvas) из правой шторки Б/У товара: форматы 1200×900 и 1080×1080, 375px без скролла и передача в пост Telegram', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // 1. Для НОВОГО товара кнопка «Карточка для Авито» не отображается
+    await page.locator('main').getByText('Apple iPhone 16 Pro 256GB').first().click();
+    const newDrawer = page.getByRole('dialog').last();
+    await expect(newDrawer).toBeVisible();
+    await expect(newDrawer.getByTestId('open-avito-card-generator-btn')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(newDrawer).toBeHidden();
+
+    // 2. Для Б/У товара в правой шторке отображается кнопка «Карточка для Авито»
+    await page
+      .locator('main')
+      .getByText('Apple iPhone 15 Pro 128GB Blue Titanium (Б/У)')
+      .first()
+      .click();
+    const usedDrawer = page.getByRole('dialog').last();
+    await expect(usedDrawer).toBeVisible();
+    const avitoBtn = usedDrawer.getByTestId('open-avito-card-generator-btn');
+    await expect(avitoBtn).toBeVisible();
+    await avitoBtn.click();
+
+    const avitoModal = page.getByRole('dialog').last();
+    await expect(avitoModal).toBeVisible();
+    const canvas = avitoModal.getByTestId('avito-card-canvas');
+    await expect(canvas).toBeVisible();
+
+    // Проверка мобильной вёрстки 375px в 1 колонку: 0px горизонтального скролла
+    const overflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowPx).toBeLessThanOrEqual(1);
+
+    // Проверка формата по умолчанию 1200×900 (Авито 4:3) и непустой отрисовки HTML5 Canvas
+    const dims43 = await canvas.evaluate((el: HTMLCanvasElement) => ({
+      width: el.width,
+      height: el.height,
+      pngLen: el.toDataURL('image/png').length,
+    }));
+    expect(dims43.width).toBe(1200);
+    expect(dims43.height).toBe(900);
+    expect(dims43.pngLen).toBeGreaterThan(5000);
+
+    // Переключение на «Квадрат (1:1)» перестраивает холст в 1080×1080
+    await avitoModal
+      .getByTestId('avito-format-control')
+      .getByText('Квадрат (1:1)', { exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        canvas.evaluate((el: HTMLCanvasElement) => `${el.width}x${el.height}`),
+      )
+      .toBe('1080x1080');
+
+    // Кнопка «В пост Telegram» передаёт сгенерированный PNG-файл в PublishTelegramModal
+    await avitoModal.getByTestId('avito-send-telegram-btn').click();
+    const tgModal = page.getByRole('dialog').last();
+    await expect(tgModal).toBeVisible();
+    await expect(tgModal).toContainText(/Telegram/i);
+    await expect(tgModal.locator('img').first()).toBeVisible();
+  });
 });

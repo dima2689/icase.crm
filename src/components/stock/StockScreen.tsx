@@ -252,6 +252,7 @@ export function StockScreen({
   const stockDocsCountQuery = useStockDocuments(staff, true);
   const { services: allCatalogServices } = useServicesCatalog();
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
+  const [telegramInjectedFile, setTelegramInjectedFile] = useState<File | null>(null);
   const [editItemRow, setEditItemRow] = useState<StockRow | null>(null);
   const [writeOffRows, setWriteOffRows] = useState<StockRow[]>([]);
   const [batchRepriceOpened, setBatchRepriceOpened] = useState<boolean>(false);
@@ -2309,7 +2310,10 @@ export function StockScreen({
           setTransferModalState({ opened: true, seedRows: [targetRow] });
         }}
         reservation={historyRow ? findReservationForStockRow(historyRow, reservationsMap) : null}
-        onPublishTelegram={(targetRow) => setTelegramPublishRow(targetRow)}
+        onPublishTelegram={(targetRow, injectedFile) => {
+          setTelegramInjectedFile(injectedFile ?? null);
+          setTelegramPublishRow(targetRow);
+        }}
         onEditItem={(targetRow) => setEditItemRow(targetRow)}
         onWriteOff={(targetRow) => setWriteOffRows([targetRow])}
         onReserveItem={(targetRow) => setReserveItemRow(targetRow)}
@@ -2320,7 +2324,11 @@ export function StockScreen({
       <PublishTelegramModal
         row={telegramPublishRow}
         opened={Boolean(telegramPublishRow)}
-        onClose={() => setTelegramPublishRow(null)}
+        initialInjectedPhotoFile={telegramInjectedFile}
+        onClose={() => {
+          setTelegramPublishRow(null);
+          setTelegramInjectedFile(null);
+        }}
         onPublished={() => setMarketingConfig(loadMarketingConfig())}
       />
 

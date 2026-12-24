@@ -36,6 +36,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Tag,
   Trash2,
   Wrench,
@@ -64,6 +65,7 @@ import {
   getDaysInStock,
   getStockAgeStatus,
 } from '../../utils/stockAge';
+import { AvitoCardGeneratorModal } from '../../features/stock/AvitoCardGeneratorModal';
 import { StockDevicePhotosBlock } from '../../features/stock/StockDevicePhotosBlock';
 
 interface ImeiHistoryDrawerProps {
@@ -75,7 +77,7 @@ interface ImeiHistoryDrawerProps {
   reservation?: StockReservationRecord | null;
   onSendToPos: (row: StockRow) => void;
   onOpenTransfer: (row: StockRow) => void;
-  onPublishTelegram?: (row: StockRow) => void;
+  onPublishTelegram?: (row: StockRow, injectedPhotoFile?: File | null) => void;
   onEditItem?: (row: StockRow) => void;
   onWriteOff?: (row: StockRow) => void;
   onReserveItem?: (row: StockRow) => void;
@@ -117,6 +119,7 @@ export function ImeiHistoryDrawer({
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
   const [printingKind, setPrintingKind] = useState<'label' | 'price_tag' | null>(null);
   const [priceTagModalOpen, setPriceTagModalOpen] = useState<boolean>(false);
+  const [avitoCardModalOpen, setAvitoCardModalOpen] = useState<boolean>(false);
 
   const handlePrint = async (kind: 'label' | 'price_tag') => {
     if (!row) return;
@@ -445,14 +448,53 @@ export function ImeiHistoryDrawer({
               </Paper>
             )}
 
-            {/* Блок «Фотографии для сайта (Б/У)» — строго только для состояния Б/У (used) */}
+            {/* Блок «Фотографии для сайта (Б/У)» + генератор карточки для Авито — строго только для Б/У */}
             {row.conditionKind === 'used' && (
-              <StockDevicePhotosBlock
-                row={row}
-                effectiveCondition="used"
-                showManualSyncButton
-                canEdit={perms.canManageStock || perms.canReceiveStock}
-              />
+              <Stack gap="xs">
+                <StockDevicePhotosBlock
+                  row={row}
+                  effectiveCondition="used"
+                  showManualSyncButton
+                  canEdit={perms.canManageStock || perms.canReceiveStock}
+                />
+
+                <Paper
+                  p="xs"
+                  radius="md"
+                  style={{
+                    backgroundColor: '#F7FEE7',
+                    border: '1px solid #BEF264',
+                  }}
+                >
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Box style={{ flex: '1 1 180px', minWidth: 0 }}>
+                      <Text size="xs" fw={700} c="#0F172A">
+                        Готовая обложка Б/У для Авито и Telegram
+                      </Text>
+                      <Text size="11px" c="#334155">
+                        HTML5 Canvas • 1200×900 (4:3) и 1080×1080 (1:1) со стикерами цены, АКБ и гарантии
+                      </Text>
+                    </Box>
+
+                    <Button
+                      type="button"
+                      size="xs"
+                      radius="md"
+                      leftSection={<Sparkles size={15} />}
+                      data-testid="open-avito-card-generator-btn"
+                      onClick={() => setAvitoCardModalOpen(true)}
+                      style={{
+                        backgroundColor: '#A3E635',
+                        color: '#0F172A',
+                        fontWeight: 700,
+                        flex: isMobile ? '1 1 100%' : undefined,
+                      }}
+                    >
+                      Карточка для Авито
+                    </Button>
+                  </Group>
+                </Paper>
+              </Stack>
             )}
 
             {/* Галерея фото Б/У с увеличением по клику */}
@@ -716,6 +758,21 @@ export function ImeiHistoryDrawer({
         rows={row ? [row] : []}
         currentStore={currentStore}
         onClose={() => setPriceTagModalOpen(false)}
+      />
+
+      <AvitoCardGeneratorModal
+        row={row}
+        opened={avitoCardModalOpen && Boolean(row && row.conditionKind === 'used')}
+        extraPhotoUrls={historyQuery.data?.photoUrls ?? []}
+        onClose={() => setAvitoCardModalOpen(false)}
+        onSendToTelegram={
+          onPublishTelegram
+            ? (targetRow, cardFile) => {
+                setAvitoCardModalOpen(false);
+                onPublishTelegram(targetRow, cardFile);
+              }
+            : undefined
+        }
       />
     </>
   );

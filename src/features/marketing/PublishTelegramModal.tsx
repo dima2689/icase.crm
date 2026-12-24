@@ -54,6 +54,8 @@ export interface PublishTelegramModalProps {
   opened: boolean;
   onClose: () => void;
   onPublished?: (row: StockRow) => void;
+  /** Готовая карточка PNG из генератора AvitoCardGeneratorModal для прикрепления первым кадром */
+  initialInjectedPhotoFile?: File | null;
 }
 
 export interface TelegramMediaUploadItem {
@@ -276,6 +278,7 @@ export function PublishTelegramModal({
   opened,
   onClose,
   onPublished,
+  initialInjectedPhotoFile = null,
 }: PublishTelegramModalProps) {
   const { isMobile } = useResponsive();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -326,9 +329,23 @@ export function PublishTelegramModal({
       detectedKind === 'used' ? freshConfig.usedPostTemplate : freshConfig.newPostTemplate;
     setPostText(renderTelegramPostTemplate(tpl, row, freshConfig, { oldPrice: '' }));
 
+    const seedInjected: AttachedPhotoItem[] =
+      initialInjectedPhotoFile instanceof File
+        ? [
+            {
+              id: `avito-card-${Date.now()}`,
+              file: initialInjectedPhotoFile,
+              previewUrl: URL.createObjectURL(initialInjectedPhotoFile),
+              originalSize: initialInjectedPhotoFile.size,
+              compressedSize: initialInjectedPhotoFile.size,
+              fromStockCard: false,
+            },
+          ]
+        : [];
+
     setPhotos((prev) => {
       revokeAllPreviews(prev);
-      return [];
+      return seedInjected;
     });
     setCompressing(null);
 
@@ -337,7 +354,8 @@ export function PublishTelegramModal({
     if (row.conditionKind === 'used') {
       void loadUnifiedStockItemPhotos(row).then(async (unified) => {
         if (cancelled || unified.length === 0) return;
-        const bounded = unified.slice(0, MAX_TELEGRAM_PHOTOS);
+        const maxExtra = Math.max(0, MAX_TELEGRAM_PHOTOS - seedInjected.length);
+        const bounded = unified.slice(0, maxExtra);
         const nextItems: AttachedPhotoItem[] = [];
 
         for (let idx = 0; idx < bounded.length; idx += 1) {
@@ -388,6 +406,12 @@ export function PublishTelegramModal({
 
         if (!cancelled && nextItems.length > 0) {
           setPhotos((prev) => {
+            if (initialInjectedPhotoFile instanceof File && prev.length > 0) {
+              const firstCard = prev[0];
+              const restOld = prev.slice(1);
+              revokeAllPreviews(restOld);
+              return [firstCard, ...nextItems];
+            }
             revokeAllPreviews(prev);
             return nextItems;
           });
@@ -398,7 +422,7 @@ export function PublishTelegramModal({
     return () => {
       cancelled = true;
     };
-  }, [opened, row]);
+  }, [opened, row, initialInjectedPhotoFile]);
 
   const tokenInfo = useMemo(() => resolveMarketingBotToken(config), [config]);
   const effectiveBotToken = normalizeTelegramBotToken(quickBotToken) || tokenInfo.token;
