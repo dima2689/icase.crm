@@ -1,0 +1,1751 @@
+{
+  "updatedAt": "2026-12-24T06:51:01.135Z",
+  "sourcesStatus": [
+    {
+      "id": "ipro_apple77",
+      "name": "@ipro_apple77",
+      "role": "supplier",
+      "type": "telegram",
+      "target": "@ipro_apple77",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 13,
+      "lastPostDate": "2026-12-24T06:29:01.135Z"
+    },
+    {
+      "id": "GorbushkaN135",
+      "name": "@GorbushkaN135",
+      "role": "supplier",
+      "type": "telegram",
+      "target": "@GorbushkaN135",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 14,
+      "lastPostDate": "2026-12-24T06:13:01.135Z"
+    },
+    {
+      "id": "goodprice_telephone",
+      "name": "@goodprice_telephone",
+      "role": "supplier",
+      "type": "telegram",
+      "target": "@goodprice_telephone",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 10,
+      "lastPostDate": "2026-12-24T06:00:01.135Z"
+    },
+    {
+      "id": "optomtel",
+      "name": "@optomtel",
+      "role": "supplier",
+      "type": "telegram",
+      "target": "@optomtel",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 14,
+      "lastPostDate": "2026-12-24T06:36:01.135Z"
+    },
+    {
+      "id": "resaletop",
+      "name": "@resaletop",
+      "role": "supplier",
+      "type": "telegram",
+      "target": "@resaletop",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 10,
+      "lastPostDate": "2026-12-24T05:44:01.135Z"
+    },
+    {
+      "id": "GStore52",
+      "name": "GStore52",
+      "role": "competitor",
+      "type": "telegram",
+      "target": "@GStore52",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 17,
+      "lastPostDate": "2026-12-24T06:17:01.135Z"
+    },
+    {
+      "id": "iphomania",
+      "name": "iphomania",
+      "role": "competitor",
+      "type": "website",
+      "target": "https://iphomania.com/",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 32,
+      "lastPostDate": "2026-12-24T06:43:01.135Z"
+    },
+    {
+      "id": "iphoriya",
+      "name": "iphoriya",
+      "role": "competitor",
+      "type": "website",
+      "target": "https://iphoriya.ru/",
+      "enabled": true,
+      "ok": true,
+      "itemsCount": 24,
+      "lastPostDate": "2026-12-24T06:45:01.135Z"
+    }
+  ],
+  "items": [
+    {
+      "normalizedKey": "apple_airpods_4",
+      "brand": "Apple",
+      "category": "AirPods",
+      "model": "AirPods 4",
+      "storage": "",
+      "displayName": "AirPods 4",
+      "bestSupplierPrice": 10400,
+      "bestSupplierName": "@ipro_apple77",
+      "suppliers": [
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 10400,
+          "rawLine": "AirPods 4 - 10400",
+          "postedAt": "2026-12-24T06:29:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 11990,
+        "iphomania": 11990,
+        "iphoriya": 9500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 11990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 11990,
+          "oldPrice": 13990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 9500,
+          "oldPrice": 12900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 9500,
+      "minCompetitorName": "iphoriya"
+    },
+    {
+      "normalizedKey": "apple_airpods_4_anc",
+      "brand": "Apple",
+      "category": "AirPods",
+      "model": "AirPods 4 ANC",
+      "storage": "",
+      "displayName": "AirPods 4 ANC",
+      "bestSupplierPrice": 14200,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 14200,
+          "rawLine": "AirPods 4 ANC - 14200",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 14400,
+          "rawLine": "AirPods 4 ANC - 14400",
+          "postedAt": "2026-12-24T06:29:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 16990,
+        "iphomania": 16490,
+        "iphoriya": 16900
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 16990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 16490,
+          "oldPrice": 19990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 16900,
+          "oldPrice": 19500,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 16490,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_airpods_max_usb_c",
+      "brand": "Apple",
+      "category": "AirPods",
+      "model": "AirPods Max USB-C",
+      "storage": "",
+      "displayName": "AirPods Max USB-C",
+      "bestSupplierPrice": 43800,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 43800,
+          "rawLine": "AirPods Max USB-C Midnight - 43800",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 49990,
+        "iphoriya": 50900
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 49990,
+          "oldPrice": 54990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 50900,
+          "oldPrice": 55900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 49990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_airpods_pro_2_usb_c",
+      "brand": "Apple",
+      "category": "AirPods",
+      "model": "AirPods Pro 2 USB-C",
+      "storage": "",
+      "displayName": "AirPods Pro 2 USB-C",
+      "bestSupplierPrice": 17400,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 17400,
+          "rawLine": "AirPods Pro 2 USB-C - 17400",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 17600,
+          "rawLine": "AirPods Pro 2 USB-C - 17600",
+          "postedAt": "2026-12-24T06:29:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 20490,
+        "iphomania": 19990,
+        "iphoriya": 20500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 20490,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 19990,
+          "oldPrice": 23990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 20500,
+          "oldPrice": 24900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 19990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_apple_watch_series_10_46mm",
+      "brand": "Apple",
+      "category": "Apple Watch",
+      "model": "Apple Watch Series 10",
+      "storage": "46mm",
+      "displayName": "Apple Watch Series 10 46mm",
+      "bestSupplierPrice": 31800,
+      "bestSupplierName": "@ipro_apple77",
+      "suppliers": [
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 31800,
+          "rawLine": "Apple Watch Series 10 46mm Jet Black - 31800",
+          "postedAt": "2026-12-24T06:29:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 36990,
+        "iphomania": 36490,
+        "iphoriya": 36900
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 36990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 36490,
+          "oldPrice": 39990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 36900,
+          "oldPrice": 40900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 36490,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_apple_watch_ultra_2",
+      "brand": "Apple",
+      "category": "Apple Watch",
+      "model": "Apple Watch Ultra 2",
+      "storage": "",
+      "displayName": "Apple Watch Ultra 2",
+      "bestSupplierPrice": 61500,
+      "bestSupplierName": "@ipro_apple77",
+      "suppliers": [
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 61500,
+          "rawLine": "Apple Watch Ultra 2 Black - 61500",
+          "postedAt": "2026-12-24T06:29:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 68990,
+        "iphoriya": 69500
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 68990,
+          "oldPrice": 74990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 69500,
+          "oldPrice": 75900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 68990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_ipad_11_a16_128gb",
+      "brand": "Apple",
+      "category": "iPad",
+      "model": "iPad 11 (A16)",
+      "storage": "128GB",
+      "displayName": "iPad 11 (A16) 128GB",
+      "bestSupplierPrice": 33900,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 33900,
+          "rawLine": "iPad 11 A16 128GB Blue - 33900",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 34400,
+          "rawLine": "iPad 11 A16 128GB - 34400",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 39990,
+        "iphomania": 40990,
+        "iphoriya": 39500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 39990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 40990,
+          "oldPrice": 44990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 39500,
+          "oldPrice": 43900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 39500,
+      "minCompetitorName": "iphoriya"
+    },
+    {
+      "normalizedKey": "apple_ipad_air_11_m3_128gb",
+      "brand": "Apple",
+      "category": "iPad",
+      "model": "iPad Air 11 M3",
+      "storage": "128GB",
+      "displayName": "iPad Air 11 M3 128GB",
+      "bestSupplierPrice": 53500,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 53500,
+          "rawLine": "iPad Air 11 M3 128 Wi-Fi - 53500",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 62990,
+        "iphoriya": 61900
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 62990,
+          "oldPrice": 67990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 61900,
+          "oldPrice": 66900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 61900,
+      "minCompetitorName": "iphoriya"
+    },
+    {
+      "normalizedKey": "apple_iphone_15_128gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 15",
+      "storage": "128GB",
+      "displayName": "iPhone 15 128GB",
+      "bestSupplierPrice": 53700,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 53700,
+          "rawLine": "15 128 Black - 53700",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 53900,
+          "rawLine": "15 128 Black 53.900₽",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 54200,
+          "rawLine": "🇯🇵 iPhone 15 128 Black - 54200",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "SIM+eSIM"
+        },
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 54500,
+          "rawLine": "iPhone 15 128 Pink - 54500",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 58990,
+        "iphomania": 15128,
+        "iphoriya": 57500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 58990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 15128,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 57500,
+          "oldPrice": 62900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 15128,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_15_256gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 15",
+      "storage": "256GB",
+      "displayName": "iPhone 15 256GB",
+      "bestSupplierPrice": 63500,
+      "bestSupplierName": "@ipro_apple77",
+      "suppliers": [
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 63500,
+          "rawLine": "🇯🇵 iPhone 15 256 Blue - 63500",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "SIM+eSIM"
+        }
+      ],
+      "competitors": {
+        "iphomania": 15256,
+        "iphoriya": 68500
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 15256,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 68500,
+          "oldPrice": 73900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 15256,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_128gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16",
+      "storage": "128GB",
+      "displayName": "iPhone 16 128GB",
+      "bestSupplierPrice": 59600,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 59600,
+          "rawLine": "16 128 Teal - 59600",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 59900,
+          "rawLine": "16 128 Black - 59900",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 60200,
+          "rawLine": "iPhone 16 128 White - 60200",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 60500,
+          "rawLine": "🇺🇸 iPhone 16 128 Ultramarine - 60500",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 60800,
+          "rawLine": "iPhone 16 128 - 60800",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 65990,
+        "iphomania": 16128,
+        "iphoriya": 64500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 65990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 16128,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 64500,
+          "oldPrice": 69900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 16128,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_256gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16",
+      "storage": "256GB",
+      "displayName": "iPhone 16 256GB",
+      "bestSupplierPrice": 69200,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 69200,
+          "rawLine": "16 256 Teal - 69200",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 69800,
+          "rawLine": "🇺🇸 iPhone 16 256 Black - 69800",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        }
+      ],
+      "competitors": {
+        "GStore52": 75990,
+        "iphomania": 16256,
+        "iphoriya": 75500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 75990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 16256,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 75500,
+          "oldPrice": 80900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 16256,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_plus_128gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16 Plus",
+      "storage": "128GB",
+      "displayName": "iPhone 16 Plus 128GB",
+      "bestSupplierPrice": 67900,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 67900,
+          "rawLine": "16 Plus 128 Pink - 67900",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 70990,
+        "iphoriya": 71900
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 70990,
+          "oldPrice": 76990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 71900,
+          "oldPrice": 77900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 70990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_pro_128gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16 Pro",
+      "storage": "128GB",
+      "displayName": "iPhone 16 Pro 128GB",
+      "bestSupplierPrice": 80900,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 80900,
+          "rawLine": "16 Pro 128 Natural - 80900",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 81500,
+          "rawLine": "🇺🇸 iPhone 16 Pro 128 Desert Titanium - 81500",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 81800,
+          "rawLine": "iPhone 16 Pro 128 - 81800",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 81900,
+          "rawLine": "16 Pro 128 White - 81900",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 82400,
+          "rawLine": "iPhone 16 Pro 128 Black SIM+eSIM - 82400",
+          "postedAt": "2026-12-24T06:00:01.135Z",
+          "simVariant": "SIM+eSIM"
+        }
+      ],
+      "competitors": {
+        "GStore52": 88990,
+        "iphomania": 87990,
+        "iphoriya": 88500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 88990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 87990,
+          "oldPrice": 94990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 88500,
+          "oldPrice": 95900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 87990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_pro_256gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16 Pro",
+      "storage": "256GB",
+      "displayName": "iPhone 16 Pro 256GB",
+      "bestSupplierPrice": 92900,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 92900,
+          "rawLine": "16 Pro 256 White - 92900",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 93200,
+          "rawLine": "16 Pro 256 Desert - 93200",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 93800,
+          "rawLine": "🇺🇸 iPhone 16 Pro 256 Natural Titanium - 93800",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 93900,
+          "rawLine": "iPhone 16 Pro 256 - 93900",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        },
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 94600,
+          "rawLine": "iPhone 16 Pro 256 Black SIM+eSIM - 94600",
+          "postedAt": "2026-12-24T06:00:01.135Z",
+          "simVariant": "SIM+eSIM"
+        }
+      ],
+      "competitors": {
+        "GStore52": 100990,
+        "iphomania": 101490,
+        "iphoriya": 101900
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 100990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 101490,
+          "oldPrice": 107990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 101900,
+          "oldPrice": 108900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 100990,
+      "minCompetitorName": "GStore52"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_pro_max_256gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16 Pro Max",
+      "storage": "256GB",
+      "displayName": "iPhone 16 Pro Max 256GB",
+      "bestSupplierPrice": 103400,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 103400,
+          "rawLine": "16 Pro Max 256 Black - 103400",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 103900,
+          "rawLine": "16 Pro Max 256 Desert eSIM - 103900",
+          "postedAt": "2026-12-24T06:13:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 104500,
+          "rawLine": "🇺🇸 iPhone 16 Pro Max 256 Black Titanium - 104500",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 104900,
+          "rawLine": "iPhone 16 Pro Max 256 - 104900",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        },
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 105800,
+          "rawLine": "iPhone 16 Pro Max 256 Natural SIM+eSIM - 105800",
+          "postedAt": "2026-12-24T06:00:01.135Z",
+          "simVariant": "SIM+eSIM"
+        }
+      ],
+      "competitors": {
+        "GStore52": 112990,
+        "iphomania": 111990,
+        "iphoriya": 112500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 112990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 111990,
+          "oldPrice": 118990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 112500,
+          "oldPrice": 119900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 111990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16_pro_max_512gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16 Pro Max",
+      "storage": "512GB",
+      "displayName": "iPhone 16 Pro Max 512GB",
+      "bestSupplierPrice": 119800,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 119800,
+          "rawLine": "16 Pro Max 512 Desert - 119800",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 120500,
+          "rawLine": "16 Pro Max 512 Black eSIM - 120500",
+          "postedAt": "2026-12-24T06:13:01.135Z",
+          "simVariant": "eSIM"
+        },
+        {
+          "sourceId": "ipro_apple77",
+          "sourceName": "@ipro_apple77",
+          "price": 121000,
+          "rawLine": "🇺🇸 iPhone 16 Pro Max 512 Natural Titanium - 121000",
+          "postedAt": "2026-12-24T06:29:01.135Z",
+          "simVariant": "eSIM"
+        }
+      ],
+      "competitors": {
+        "GStore52": 129990,
+        "iphomania": 128990,
+        "iphoriya": 129500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 129990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 128990,
+          "oldPrice": 135990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 129500,
+          "oldPrice": 136900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 128990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_iphone_16e_128gb",
+      "brand": "Apple",
+      "category": "iPhone",
+      "model": "iPhone 16e",
+      "storage": "128GB",
+      "displayName": "iPhone 16e 128GB",
+      "bestSupplierPrice": 49500,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 49500,
+          "rawLine": "16e 128 Black - 49500",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 54990
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 54990,
+          "oldPrice": 59990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 54990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_macbook_air_13_m3_16_256gb",
+      "brand": "Apple",
+      "category": "MacBook",
+      "model": "MacBook Air 13 M3",
+      "storage": "16/256GB",
+      "displayName": "MacBook Air 13 M3 16/256GB",
+      "bestSupplierPrice": 92500,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 92500,
+          "rawLine": "MacBook Air 13 M3 16/256 Midnight - 92500",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 93200,
+          "rawLine": "MacBook Air 13 M3 16/256 - 93200",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 101990,
+        "iphomania": 102990,
+        "iphoriya": 102500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 101990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 102990,
+          "oldPrice": 108990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 102500,
+          "oldPrice": 109900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 101990,
+      "minCompetitorName": "GStore52"
+    },
+    {
+      "normalizedKey": "apple_macbook_air_13_m4_16_256gb",
+      "brand": "Apple",
+      "category": "MacBook",
+      "model": "MacBook Air 13 M4",
+      "storage": "16/256GB",
+      "displayName": "MacBook Air 13 M4 16/256GB",
+      "bestSupplierPrice": 101500,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 101500,
+          "rawLine": "MacBook Air 13 M4 16/256 Sky Blue - 101500",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 102000,
+          "rawLine": "MacBook Air 13 M4 16/256 - 102000",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 110990,
+        "iphomania": 111990,
+        "iphoriya": 111500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 110990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 111990,
+          "oldPrice": 117990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 111500,
+          "oldPrice": 118900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 110990,
+      "minCompetitorName": "GStore52"
+    },
+    {
+      "normalizedKey": "apple_macbook_air_15_m3_16_256gb",
+      "brand": "Apple",
+      "category": "MacBook",
+      "model": "MacBook Air 15 M3",
+      "storage": "16/256GB",
+      "displayName": "MacBook Air 15 M3 16/256GB",
+      "bestSupplierPrice": 106900,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 106900,
+          "rawLine": "MacBook Air 15 M3 16/256 Starlight - 106900",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 116990
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 116990,
+          "oldPrice": 122990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 116990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "apple_macbook_pro_14_m4_16_512gb",
+      "brand": "Apple",
+      "category": "MacBook",
+      "model": "MacBook Pro 14 M4",
+      "storage": "16/512GB",
+      "displayName": "MacBook Pro 14 M4 16/512GB",
+      "bestSupplierPrice": 146000,
+      "bestSupplierName": "@GorbushkaN135",
+      "suppliers": [
+        {
+          "sourceId": "GorbushkaN135",
+          "sourceName": "@GorbushkaN135",
+          "price": 146000,
+          "rawLine": "MacBook Pro 14 M4 16/512 Space Black - 146000",
+          "postedAt": "2026-12-24T06:13:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 157990,
+        "iphoriya": 158500
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 157990,
+          "oldPrice": 164990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 158500,
+          "oldPrice": 165900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 157990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "samsung_galaxy_a55_256gb",
+      "brand": "Samsung",
+      "category": "Samsung",
+      "model": "Samsung Galaxy A55",
+      "storage": "256GB",
+      "displayName": "Samsung Galaxy A55 256GB",
+      "bestSupplierPrice": 27900,
+      "bestSupplierName": "@goodprice_telephone",
+      "suppliers": [
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 27900,
+          "rawLine": "Samsung Galaxy A55 8/256 Navy - 27900",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 31990
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 31990,
+          "oldPrice": 35990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 31990,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "samsung_galaxy_s24_ultra_256gb",
+      "brand": "Samsung",
+      "category": "Samsung",
+      "model": "Samsung Galaxy S24 Ultra",
+      "storage": "256GB",
+      "displayName": "Samsung Galaxy S24 Ultra 256GB",
+      "bestSupplierPrice": 72900,
+      "bestSupplierName": "@goodprice_telephone",
+      "suppliers": [
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 72900,
+          "rawLine": "Samsung Galaxy S24 Ultra 12/256 Gray - 72900",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 79490
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 79490,
+          "oldPrice": 84990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 79490,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "samsung_galaxy_s25_256gb",
+      "brand": "Samsung",
+      "category": "Samsung",
+      "model": "Samsung Galaxy S25",
+      "storage": "256GB",
+      "displayName": "Samsung Galaxy S25 256GB",
+      "bestSupplierPrice": 59500,
+      "bestSupplierName": "@goodprice_telephone",
+      "suppliers": [
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 59500,
+          "rawLine": "Samsung Galaxy S25 12/256 Navy - 59500",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 25256
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 25256,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 25256,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "samsung_galaxy_s25_ultra_256gb",
+      "brand": "Samsung",
+      "category": "Samsung",
+      "model": "Samsung Galaxy S25 Ultra",
+      "storage": "256GB",
+      "displayName": "Samsung Galaxy S25 Ultra 256GB",
+      "bestSupplierPrice": 84500,
+      "bestSupplierName": "@goodprice_telephone",
+      "suppliers": [
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 84500,
+          "rawLine": "Samsung Galaxy S25 Ultra 12/256 Black - 84500",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 84900,
+          "rawLine": "Samsung S25 Ultra 256GB - 84900",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 92990,
+        "iphomania": 91490
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 92990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 91490,
+          "oldPrice": 98990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 91490,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "samsung_galaxy_s25_ultra_512gb",
+      "brand": "Samsung",
+      "category": "Samsung",
+      "model": "Samsung Galaxy S25 Ultra",
+      "storage": "512GB",
+      "displayName": "Samsung Galaxy S25 Ultra 512GB",
+      "bestSupplierPrice": 94800,
+      "bestSupplierName": "@goodprice_telephone",
+      "suppliers": [
+        {
+          "sourceId": "goodprice_telephone",
+          "sourceName": "@goodprice_telephone",
+          "price": 94800,
+          "rawLine": "Samsung Galaxy S25 Ultra 12/512 Gray - 94800",
+          "postedAt": "2026-12-24T06:00:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 102490
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 102490,
+          "oldPrice": 109990,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 102490,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "dyson_airstrait_ht01",
+      "brand": "Dyson",
+      "category": "Dyson",
+      "model": "Dyson Airstrait HT01",
+      "storage": "",
+      "displayName": "Dyson Airstrait HT01",
+      "bestSupplierPrice": 31400,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 31400,
+          "rawLine": "Dyson Airstrait HT01 - 31400",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 35900,
+        "iphoriya": 36900
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 35900,
+          "oldPrice": 41900,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 36900,
+          "oldPrice": 42900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 35900,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "dyson_airwrap_complete_long_hs05",
+      "brand": "Dyson",
+      "category": "Dyson",
+      "model": "Dyson Airwrap Complete Long HS05",
+      "storage": "",
+      "displayName": "Dyson Airwrap Complete Long HS05",
+      "bestSupplierPrice": 34900,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 34900,
+          "rawLine": "Dyson Airwrap Complete Long HS05 - 34900",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 5395,
+        "iphoriya": 39900
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 5395,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 39900,
+          "oldPrice": 45900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 5395,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "dyson_airwrap_i_d_hs08",
+      "brand": "Dyson",
+      "category": "Dyson",
+      "model": "Dyson Airwrap i.d. HS08",
+      "storage": "",
+      "displayName": "Dyson Airwrap i.d. HS08",
+      "bestSupplierPrice": 35800,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 35800,
+          "rawLine": "Dyson Airwrap i.d. HS08 - 35800",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        },
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 36400,
+          "rawLine": "Dyson Airwrap HS08 - 36400",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 40990,
+        "iphomania": 8401,
+        "iphoriya": 41900
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 40990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 8401,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 41900,
+          "oldPrice": 48900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 8401,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "dyson_supersonic_hd07",
+      "brand": "Dyson",
+      "category": "Dyson",
+      "model": "Dyson Supersonic HD07",
+      "storage": "",
+      "displayName": "Dyson Supersonic HD07",
+      "bestSupplierPrice": 28600,
+      "bestSupplierName": "@resaletop",
+      "suppliers": [
+        {
+          "sourceId": "resaletop",
+          "sourceName": "@resaletop",
+          "price": 28600,
+          "rawLine": "Dyson Supersonic HD07 - 28600",
+          "postedAt": "2026-12-24T05:44:01.135Z"
+        }
+      ],
+      "competitors": {
+        "iphomania": 7338
+      },
+      "competitorDetails": {
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 7338,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        }
+      },
+      "minCompetitorPrice": 7338,
+      "minCompetitorName": "iphomania"
+    },
+    {
+      "normalizedKey": "dyson_supersonic_nural_hd16",
+      "brand": "Dyson",
+      "category": "Dyson",
+      "model": "Dyson Supersonic Nural HD16",
+      "storage": "",
+      "displayName": "Dyson Supersonic Nural HD16",
+      "bestSupplierPrice": 29900,
+      "bestSupplierName": "@optomtel",
+      "suppliers": [
+        {
+          "sourceId": "optomtel",
+          "sourceName": "@optomtel",
+          "price": 29900,
+          "rawLine": "Dyson Supersonic Nural HD16 - 29900",
+          "postedAt": "2026-12-24T06:36:01.135Z"
+        }
+      ],
+      "competitors": {
+        "GStore52": 34990,
+        "iphomania": 16345,
+        "iphoriya": 35500
+      },
+      "competitorDetails": {
+        "GStore52": {
+          "sourceId": "GStore52",
+          "sourceName": "GStore52",
+          "price": 34990,
+          "oldPrice": null,
+          "postedAt": "2026-12-24T06:17:01.135Z"
+        },
+        "iphomania": {
+          "sourceId": "iphomania",
+          "sourceName": "iphomania",
+          "price": 16345,
+          "oldPrice": null,
+          "url": "https://iphomania.com/catalog/",
+          "postedAt": "2026-12-24T06:51:01.167Z"
+        },
+        "iphoriya": {
+          "sourceId": "iphoriya",
+          "sourceName": "iphoriya",
+          "price": 35500,
+          "oldPrice": 40900,
+          "url": "https://iphoriya.ru/",
+          "postedAt": "2026-12-24T06:51:01.193Z"
+        }
+      },
+      "minCompetitorPrice": 16345,
+      "minCompetitorName": "iphomania"
+    }
+  ]
+}

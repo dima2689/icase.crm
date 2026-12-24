@@ -1,0 +1,435 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { parseTelegramSource } from './parsers/telegramParser';
+import { parseWebsiteSource } from './parsers/websiteParser';
+import type {
+  CompetitorOfferDetail,
+  MarketPricesSnapshot,
+  NormalizedMarketItem,
+  PriceSourceConfig,
+  SourceParseResult,
+  SourceRole,
+  SourcesConfigFile,
+  SourceStatusEntry,
+  SupplierOfferEntry,
+} from './types';
+
+export const SERVICE_ROOT_DIR = path.resolve(__dirname, '..');
+export const SOURCES_CONFIG_PATH = path.resolve(SERVICE_ROOT_DIR, 'sources.json');
+export const OUTPUT_JSON_PATH = path.resolve(
+  SERVICE_ROOT_DIR,
+  '../../public/data/market-prices.json',
+);
+
+const DEFAULT_SOURCES: SourcesConfigFile = {
+  suppliers: [
+    {
+      id: 'ipro_apple77',
+      name: '@ipro_apple77',
+      type: 'telegram',
+      target: '@ipro_apple77',
+      enabled: true,
+    },
+    {
+      id: 'GorbushkaN135',
+      name: '@GorbushkaN135',
+      type: 'telegram',
+      target: '@GorbushkaN135',
+      enabled: true,
+    },
+    {
+      id: 'goodprice_telephone',
+      name: '@goodprice_telephone',
+      type: 'telegram',
+      target: '@goodprice_telephone',
+      enabled: true,
+    },
+    {
+      id: 'optomtel',
+      name: '@optomtel',
+      type: 'telegram',
+      target: '@optomtel',
+      enabled: true,
+    },
+    {
+      id: 'resaletop',
+      name: '@resaletop',
+      type: 'telegram',
+      target: '@resaletop',
+      enabled: true,
+    },
+  ],
+  competitors: [
+    {
+      id: 'GStore52',
+      name: 'GStore52',
+      type: 'telegram',
+      target: '@GStore52',
+      enabled: true,
+    },
+    {
+      id: 'iphomania',
+      name: 'iphomania',
+      type: 'website',
+      target: 'https://iphomania.com/',
+      enabled: true,
+    },
+    {
+      id: 'iphoriya',
+      name: 'iphoriya',
+      type: 'website',
+      target: 'https://iphoriya.ru/',
+      enabled: true,
+    },
+  ],
+};
+
+function sanitizeSourceItem(raw: unknown): PriceSourceConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const target = String(obj.target ?? '').trim();
+  if (!target) return null;
+
+  const type = obj.type === 'website' || /^https?:\/\//i.test(target) ? 'website' : 'telegram';
+  const rawId = String(obj.id ?? '')
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, '');
+  const derivedId =
+    rawId ||
+    (type === 'telegram'
+      ? target.replace(/^@+/, '').replace(/^https?:\/\/t\.me\/(?:s\/)?/i, '')
+      : target.replace(/^https?:\/\/(?:www\.)?/i, '').split(/[/.]/)[0]) ||
+    `src_${Date.now()}`;
+
+  const name =
+    String(obj.name ?? '').trim() ||
+    (type === 'telegram' ? `@${derivedId.replace(/^@+/, '')}` : derivedId);
+
+  return {
+    id: derivedId,
+    name,
+    type,
+    target,
+    enabled: obj.enabled !== false,
+  };
+}
+
+export function normalizeSourcesConfig(raw: unknown): SourcesConfigFile {
+  if (!raw || typeof raw !== 'object') {
+    return DEFAULT_SOURCES;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawSuppliers = Array.isArray(obj.suppliers) ? obj.suppliers : DEFAULT_SOURCES.suppliers;
+  const rawCompetitors = Array.isArray(obj.competitors)
+    ? obj.competitors
+    : DEFAULT_SOURCES.competitors;
+
+  const suppliers = rawSuppliers
+    .map(sanitizeSourceItem)
+    .filter((s): s is PriceSourceConfig => Boolean(s));
+  const competitors = rawCompetitors
+    .map(sanitizeSourceItem)
+    .filter((s): s is PriceSourceConfig => Boolean(s));
+
+  return {
+    suppliers,
+    competitors,
+  };
+}
+
+export function loadSourcesConfig(configPath = SOURCES_CONFIG_PATH): SourcesConfigFile {
+  try {
+    if (!fs.existsSync(configPath)) {
+      return DEFAULT_SOURCES;
+    }
+    const rawText = fs.readFileSync(configPath, 'utf-8');
+    return normalizeSourcesConfig(JSON.parse(rawText));
+  } catch {
+    return DEFAULT_SOURCES;
+  }
+}
+
+export function saveSourcesConfig(
+  nextConfig: unknown,
+  configPath = SOURCES_CONFIG_PATH,
+): SourcesConfigFile {
+  const normalized = normalizeSourcesConfig(nextConfig);
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const tmpPath = `${configPath}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(normalized, null, 2)}\n`, 'utf-8');
+  fs.renameSync(tmpPath, configPath);
+  return normalized;
+}
+
+export function writeMarketPricesSnapshot(
+  snapshot: MarketPricesSnapshot,
+  outputPath = OUTPUT_JSON_PATH,
+): void {
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const tmpPath = `${outputPath}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf-8');
+  fs.renameSync(tmpPath, outputPath);
+}
+
+export function readExistingMarketPricesSnapshot(
+  outputPath = OUTPUT_JSON_PATH,
+): MarketPricesSnapshot | null {
+  try {
+    if (!fs.existsSync(outputPath)) return null;
+    const raw = fs.readFileSync(outputPath, 'utf-8');
+    return JSON.parse(raw) as MarketPricesSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Схлопывает результаты всех поставщиков и конкурентов по `normalizedKey` в единый снимок `MarketPricesSnapshot`.
+ */
+export function aggregateSourceResults(
+  results: SourceParseResult[],
+  allSources?: SourcesConfigFile,
+  updatedAt = new Date().toISOString(),
+): MarketPricesSnapshot {
+  const sourcesStatus: SourceStatusEntry[] = [];
+  const processedIds = new Set<string>();
+
+  for (const res of results) {
+    processedIds.add(`${res.role}:${res.source.id}`);
+    sourcesStatus.push({
+      id: res.source.id,
+      name: res.source.name,
+      role: res.role,
+      type: res.source.type,
+      target: res.source.target,
+      enabled: res.source.enabled,
+      ok: res.ok,
+      itemsCount: res.offers.length,
+      ...(res.error ? { error: res.error } : {}),
+      ...(res.lastPostDate ? { lastPostDate: res.lastPostDate } : {}),
+    });
+  }
+
+  // Добавляем отключённые источники в sourcesStatus, чтобы CRM видела полный список (8 источников)
+  if (allSources) {
+    const appendDisabled = (list: PriceSourceConfig[], role: SourceRole) => {
+      for (const src of list) {
+        if (processedIds.has(`${role}:${src.id}`)) continue;
+        sourcesStatus.push({
+          id: src.id,
+          name: src.name,
+          role,
+          type: src.type,
+          target: src.target,
+          enabled: src.enabled,
+          ok: false,
+          itemsCount: 0,
+          error: src.enabled ? 'Не опрошен' : 'Отключён в настройках',
+        });
+      }
+    };
+    appendDisabled(allSources.suppliers, 'supplier');
+    appendDisabled(allSources.competitors, 'competitor');
+  }
+
+  const itemsMap = new Map<
+    string,
+    {
+      identity: Pick<
+        NormalizedMarketItem,
+        'normalizedKey' | 'brand' | 'category' | 'model' | 'storage' | 'displayName'
+      >;
+      suppliersBySource: Map<string, SupplierOfferEntry>;
+      competitorsBySource: Map<string, CompetitorOfferDetail>;
+    }
+  >();
+
+  for (const res of results) {
+    if (!res.ok) continue;
+    for (const offer of res.offers) {
+      let bucket = itemsMap.get(offer.normalizedKey);
+      if (!bucket) {
+        bucket = {
+          identity: {
+            normalizedKey: offer.normalizedKey,
+            brand: offer.brand,
+            category: offer.category,
+            model: offer.model,
+            storage: offer.storage,
+            displayName: offer.displayName,
+          },
+          suppliersBySource: new Map(),
+          competitorsBySource: new Map(),
+        };
+        itemsMap.set(offer.normalizedKey, bucket);
+      }
+
+      if (res.role === 'supplier') {
+        const prev = bucket.suppliersBySource.get(res.source.id);
+        if (!prev || offer.price < prev.price) {
+          bucket.suppliersBySource.set(res.source.id, {
+            sourceId: res.source.id,
+            sourceName: res.source.name,
+            price: offer.price,
+            rawLine: offer.rawTitle,
+            postedAt: offer.postedAt,
+            simVariant: offer.simVariant,
+          });
+        }
+      } else {
+        const prev = bucket.competitorsBySource.get(res.source.id);
+        if (!prev || offer.price < prev.price) {
+          bucket.competitorsBySource.set(res.source.id, {
+            sourceId: res.source.id,
+            sourceName: res.source.name,
+            price: offer.price,
+            oldPrice: offer.oldPrice ?? null,
+            url: offer.url,
+            postedAt: offer.postedAt,
+          });
+        }
+      }
+    }
+  }
+
+  const items: NormalizedMarketItem[] = [];
+  for (const bucket of itemsMap.values()) {
+    const suppliers = Array.from(bucket.suppliersBySource.values()).sort(
+      (a, b) => a.price - b.price,
+    );
+    const bestSupplier = suppliers[0] ?? null;
+
+    const competitors: Record<string, number | undefined> = {};
+    const competitorDetails: Record<string, CompetitorOfferDetail> = {};
+    let minCompetitorPrice: number | null = null;
+    let minCompetitorName: string | null = null;
+
+    for (const [compId, detail] of bucket.competitorsBySource.entries()) {
+      competitors[compId] = detail.price;
+      competitorDetails[compId] = detail;
+      if (minCompetitorPrice === null || detail.price < minCompetitorPrice) {
+        minCompetitorPrice = detail.price;
+        minCompetitorName = detail.sourceName;
+      }
+    }
+
+    items.push({
+      ...bucket.identity,
+      bestSupplierPrice: bestSupplier ? bestSupplier.price : null,
+      bestSupplierName: bestSupplier ? bestSupplier.sourceName : null,
+      suppliers,
+      competitors,
+      competitorDetails,
+      minCompetitorPrice,
+      minCompetitorName,
+    });
+  }
+
+  const brandPriority: Record<string, number> = {
+    Apple: 1,
+    Samsung: 2,
+    Dyson: 3,
+    Other: 4,
+  };
+
+  items.sort((a, b) => {
+    const bp = (brandPriority[a.brand] ?? 9) - (brandPriority[b.brand] ?? 9);
+    if (bp !== 0) return bp;
+    const cp = a.category.localeCompare(b.category, 'ru');
+    if (cp !== 0) return cp;
+    return a.displayName.localeCompare(b.displayName, 'ru', { numeric: true });
+  });
+
+  return {
+    updatedAt,
+    sourcesStatus,
+    items,
+  };
+}
+
+async function parseSingleConfiguredSource(
+  source: PriceSourceConfig,
+  role: SourceRole,
+): Promise<SourceParseResult> {
+  if (source.type === 'telegram') {
+    return parseTelegramSource(source, role);
+  }
+  return parseWebsiteSource(source, role);
+}
+
+/**
+ * Основной цикл сбора прайсов со всех включённых источников и сохранения в `public/data/market-prices.json`.
+ */
+export async function runPriceMonitorParse(options?: {
+  configPath?: string;
+  outputPath?: string;
+}): Promise<MarketPricesSnapshot> {
+  const configPath = options?.configPath ?? SOURCES_CONFIG_PATH;
+  const outputPath = options?.outputPath ?? OUTPUT_JSON_PATH;
+  const sources = loadSourcesConfig(configPath);
+
+  const tasks: Array<Promise<SourceParseResult>> = [];
+  for (const sup of sources.suppliers) {
+    if (sup.enabled) {
+      tasks.push(parseSingleConfiguredSource(sup, 'supplier'));
+    }
+  }
+  for (const comp of sources.competitors) {
+    if (comp.enabled) {
+      tasks.push(parseSingleConfiguredSource(comp, 'competitor'));
+    }
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const results: SourceParseResult[] = settled.map((entry, idx) => {
+    if (entry.status === 'fulfilled') {
+      return entry.value;
+    }
+    const allEnabled = [
+      ...sources.suppliers.filter((s) => s.enabled).map((s) => ({ s, role: 'supplier' as const })),
+      ...sources.competitors
+        .filter((s) => s.enabled)
+        .map((s) => ({ s, role: 'competitor' as const })),
+    ];
+    const fallbackMeta = allEnabled[idx];
+    return {
+      source: fallbackMeta.s,
+      role: fallbackMeta.role,
+      ok: false,
+      offers: [],
+      error: entry.reason instanceof Error ? entry.reason.message : 'Неизвестная ошибка источника',
+    };
+  });
+
+  const snapshot = aggregateSourceResults(results, sources);
+
+  // Защита от затирания рабочего снимка при полном отсутствии интернета на сервере
+  const existing = readExistingMarketPricesSnapshot(outputPath);
+  if (snapshot.items.length === 0 && existing && existing.items.length > 0) {
+    const preserved: MarketPricesSnapshot = {
+      updatedAt: existing.updatedAt,
+      sourcesStatus: snapshot.sourcesStatus,
+      items: existing.items,
+    };
+    writeMarketPricesSnapshot(preserved, outputPath);
+    return preserved;
+  }
+
+  writeMarketPricesSnapshot(snapshot, outputPath);
+  return snapshot;
+}
+
+if (require.main === module) {
+  runPriceMonitorParse()
+    .then((snap) => {
+      const okCount = snap.sourcesStatus.filter((s) => s.ok).length;
+      console.log(
+        `[price-monitor] Снимок обновлён (${snap.updatedAt}): позиций=${snap.items.length}, успешных источников=${okCount}/${snap.sourcesStatus.length}`,
+      );
+      console.log(`[price-monitor] Файл: ${OUTPUT_JSON_PATH}`);
+    })
+    .catch((err) => {
+      console.error('[price-monitor] Критическая ошибка:', err);
+      process.exitCode = 1;
+    });
+}

@@ -270,6 +270,15 @@ export function useGlobalSpotlightActions({
         onClick: () => onNavigate('stock'),
       },
       {
+        id: 'qa-price-monitor',
+        label: 'Мониторинг цен поставщиков и конкурентов',
+        description: 'Сравнение оптового закупа Горбушки, цен конкурентов и прайса CRM',
+        keywords: 'мониторинг цен конкуренты поставщики горбушка iphoriya iphomania gstore закуп маржа',
+        visible: perms.canViewCostPrice || perms.canViewAnalytics,
+        icon: createElement(TrendingUp, { size: 18, color: '#2563EB' }),
+        onClick: () => onNavigate('price-monitor'),
+      },
+      {
         id: 'qa-analytics',
         label: 'Аналитика и зарплата',
         description: 'Выручка, прибыль, отчёты по точкам и расчёт зарплаты продавцов',

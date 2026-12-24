@@ -1,0 +1,62 @@
+{
+  "suppliers": [
+    {
+      "id": "ipro_apple77",
+      "name": "@ipro_apple77",
+      "type": "telegram",
+      "target": "@ipro_apple77",
+      "enabled": true
+    },
+    {
+      "id": "GorbushkaN135",
+      "name": "@GorbushkaN135",
+      "type": "telegram",
+      "target": "@GorbushkaN135",
+      "enabled": true
+    },
+    {
+      "id": "goodprice_telephone",
+      "name": "@goodprice_telephone",
+      "type": "telegram",
+      "target": "@goodprice_telephone",
+      "enabled": true
+    },
+    {
+      "id": "optomtel",
+      "name": "@optomtel",
+      "type": "telegram",
+      "target": "@optomtel",
+      "enabled": true
+    },
+    {
+      "id": "resaletop",
+      "name": "@resaletop",
+      "type": "telegram",
+      "target": "@resaletop",
+      "enabled": true
+    }
+  ],
+  "competitors": [
+    {
+      "id": "GStore52",
+      "name": "GStore52",
+      "type": "telegram",
+      "target": "@GStore52",
+      "enabled": true
+    },
+    {
+      "id": "iphomania",
+      "name": "iphomania",
+      "type": "website",
+      "target": "https://iphomania.com/",
+      "enabled": true
+    },
+    {
+      "id": "iphoriya",
+      "name": "iphoriya",
+      "type": "website",
+      "target": "https://iphoriya.ru/",
+      "enabled": true
+    }
+  ]
+}

@@ -31,6 +31,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Store,
+  TrendingUp,
   Users,
   Wifi,
   WifiOff,
@@ -101,6 +102,12 @@ const NAV_SECTIONS: NavSectionConfig[] = [
     icon: <Users size={18} />,
   },
   {
+    key: 'price-monitor',
+    label: 'Мониторинг цен',
+    description: 'Закуп поставщиков и конкуренты',
+    icon: <TrendingUp size={18} />,
+  },
+  {
     key: 'analytics',
     label: 'Аналитика',
     description: 'Выручка, маржа и дашборд',
@@ -168,7 +175,11 @@ export function CrmAppShell({
     ? (preordersNavQuery.data ?? []).filter((o) => o.status === 'arrived').length
     : 0;
   const visibleSections = NAV_SECTIONS.filter((sec) =>
-    sec.key === 'analytics' ? perms.canViewAnalytics : perms.canAccessSection(sec.key),
+    sec.key === 'analytics'
+      ? perms.canViewAnalytics
+      : sec.key === 'price-monitor'
+        ? perms.canViewCostPrice || perms.canViewAnalytics
+        : perms.canAccessSection(sec.key),
   );
   const canSwitchStore =
     staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || stores.length > 1;

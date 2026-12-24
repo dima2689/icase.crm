@@ -1,0 +1,25 @@
+{
+  "name": "@icase/price-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Autonomous Telegram & Website supplier/competitor price parser and HTTP service for iCase CRM",
+  "main": "dist/index.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "parse": "tsc && node dist/index.js",
+    "serve": "tsc && node dist/server.js",
+    "start": "node dist/server.js",
+    "test": "tsc && node dist/selfTest.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "cheerio": "1.0.0-rc.12"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.6.3"
+  }
+}

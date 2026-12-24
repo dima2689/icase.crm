@@ -132,6 +132,7 @@ const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
   repairs: ['owner', 'manager', 'seller', 'master'],
   shifts: ['owner', 'manager', 'seller'],
   clients: ['owner', 'manager', 'seller', 'master'],
+  'price-monitor': ['owner', 'manager', 'storekeeper'],
   analytics: ['owner', 'manager'],
   printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
   settings: ['owner', 'manager'],
@@ -145,6 +146,7 @@ const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   repairs: ['repair', 'view:repairs'],
   shifts: ['shift', 'view:shifts'],
   clients: ['clients', 'view:clients'],
+  'price-monitor': ['view:price-monitor'],
   analytics: ['reports', 'analytics', 'view:analytics'],
   printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
@@ -182,6 +184,12 @@ export function checkSectionAccessForStaff(
   const role = normalizeStaffRole(staff.role);
   if (!role) return false;
 
+  if (section === 'price-monitor') {
+    return (
+      checkPermissionForStaff(staff, 'canViewCostPrice') ||
+      checkPermissionForStaff(staff, 'canViewAnalytics')
+    );
+  }
   if (section === 'analytics') {
     return checkPermissionForStaff(staff, 'canViewAnalytics');
   }

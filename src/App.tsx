@@ -47,6 +47,7 @@ import { DailySummaryPage } from './pages/dashboard/DailySummaryPage';
 import { PreordersPage } from './pages/preorders/PreordersPage';
 import { PrintingPage } from './pages/printing/PrintingPage';
 import { RepairsPage } from './pages/repairs/RepairsPage';
+import { PriceMonitorPage } from './pages/market/PriceMonitorPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { InventoryPage } from './pages/stock/InventoryPage';
 
@@ -63,6 +64,7 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
   'repairs',
   'shifts',
   'clients',
+  'price-monitor',
   'analytics',
   'printing',
   'settings',
@@ -76,6 +78,7 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   repairs: 'Ремонты',
   shifts: 'Смены и касса',
   clients: 'Клиенты',
+  'price-monitor': 'Мониторинг цен',
   analytics: 'Аналитика',
   printing: 'Печать и шаблоны',
   settings: 'Настройки',
@@ -93,6 +96,7 @@ function isValidSection(raw: string): raw is AppSectionKey {
 function normalizeSectionAlias(raw: string): string {
   if (raw === 'print') return 'printing';
   if (raw === 'dashboard') return 'summary';
+  if (raw === 'market' || raw === 'prices') return 'price-monitor';
   return raw;
 }
 
@@ -165,6 +169,7 @@ function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
     'repairs',
     'shifts',
     'clients',
+    'price-monitor',
     'analytics',
     'printing',
     'settings',
@@ -805,6 +810,20 @@ export function App() {
                 onConsumePendingOpenReceipt={() => setPendingOpenReceipt(null)}
               />
             );
+          }
+
+          if (activeSection === 'price-monitor') {
+            if (!canAccessSection(staff, 'price-monitor')) {
+              return (
+                <RedirectToDefaultSection
+                  onRedirect={() => {
+                    const target = resolveDefaultSectionForProfile(staff);
+                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                  }}
+                />
+              );
+            }
+            return <PriceMonitorPage staff={staff} />;
           }
 
           if (activeSection === 'analytics') {
