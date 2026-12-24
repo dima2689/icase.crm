@@ -39,6 +39,14 @@ import {
   type CashOutOperationRecord,
 } from '../shifts/cashOutService';
 import {
+  LEARNED_EAN_STORAGE_KEY,
+  LEARNED_TAC_STORAGE_KEY,
+  normalizeLearnedEanMap,
+  normalizeLearnedTacMap,
+  type LearnedEanMap,
+  type LearnedTacMap,
+} from '../stock/deviceRecognitionDb';
+import {
   CUSTOM_TAC_STORAGE_KEY,
   QUICK_RECEIVE_MEMORY_KEY,
   type CustomTacEntry,
@@ -102,6 +110,13 @@ export interface PdfmeTemplatesBackupSection {
 export interface TacMemoryBackupSection {
   customTacMap: Record<string, CustomTacEntry>;
   quickReceiveMemory: Record<string, QuickReceiveMemoryRecord>;
+  learnedEanMap?: LearnedEanMap;
+  learnedTacMap?: LearnedTacMap;
+}
+
+export interface LearnedDevicesBackupSection {
+  learnedEanMap: LearnedEanMap;
+  learnedTacMap: LearnedTacMap;
 }
 
 export interface PrintersBackupSection {
@@ -130,6 +145,7 @@ export interface CrmConfigBackupSections {
   pdfmeTemplates?: PdfmeTemplatesBackupSection | null;
   printers?: PrintersBackupSection | null;
   tacMemory?: TacMemoryBackupSection | null;
+  learnedDevices?: LearnedDevicesBackupSection | null;
   payrollRules?: StoredPayrollStateV1 | null;
   telegram?: Partial<TelegramAlertsConfig> | null;
   marketing?: Partial<MarketingExportConfig> | null;
@@ -300,7 +316,13 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const qzSettings = readJsonFromLocalStorage<QzRoutingSettings>(QZ_SETTINGS_STORAGE_KEY);
   const qzRoutingLegacy = readJsonFromLocalStorage<unknown>(QZ_ROUTING_LEGACY_KEY);
 
-  // 3. Самообучаемая база TAC и память быстрой приёмки
+  // 3. Самообучаемая база TAC, EAN/MPN коробок и память быстрой приёмки
+  const learnedEanMap = normalizeLearnedEanMap(
+    readJsonFromLocalStorage<unknown>(LEARNED_EAN_STORAGE_KEY),
+  );
+  const learnedTacMap = normalizeLearnedTacMap(
+    readJsonFromLocalStorage<unknown>(LEARNED_TAC_STORAGE_KEY),
+  );
   const customTacMap =
     readJsonFromLocalStorage<Record<string, CustomTacEntry>>(CUSTOM_TAC_STORAGE_KEY) ?? {};
   const quickReceiveMemory =
@@ -452,7 +474,13 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       tacMemory: {
         customTacMap: isPlainRecord(customTacMap) ? customTacMap : {},
         quickReceiveMemory: isPlainRecord(quickReceiveMemory) ? quickReceiveMemory : {},
+        learnedEanMap,
+        learnedTacMap,
       },
+      learnedDevices:
+        Object.keys(learnedEanMap).length > 0 || Object.keys(learnedTacMap).length > 0
+          ? { learnedEanMap, learnedTacMap }
+          : null,
       payrollRules: payrollRules ?? null,
       telegram,
       marketing,
@@ -833,6 +861,21 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
         key: 'priceMonitorSources',
         label: 'Источники мониторинга цен',
         detail: `Поставщиков: ${supList.length}, Конкурентов: ${compList.length}`,
+      });
+    }
+  }
+
+  // 10l. learnedDevices (crm_learned_ean_map_v1 + crm_learned_tac_map_v1)
+  if (sections.learnedDevices && isPlainRecord(sections.learnedDevices)) {
+    const cleanEan = normalizeLearnedEanMap(sections.learnedDevices.learnedEanMap);
+    const cleanTac = normalizeLearnedTacMap(sections.learnedDevices.learnedTacMap);
+    const totalLearned = Object.keys(cleanEan).length + Object.keys(cleanTac).length;
+    if (totalLearned > 0) {
+      sections.learnedDevices = { learnedEanMap: cleanEan, learnedTacMap: cleanTac };
+      sectionItems.push({
+        key: 'learnedDevices',
+        label: 'Самообучаемая база штрихкодов коробок (EAN/MPN) и TAC',
+        detail: `EAN/MPN: ${Object.keys(cleanEan).length}, TAC: ${Object.keys(cleanTac).length}`,
       });
     }
   }
@@ -1382,6 +1425,42 @@ export function applyCrmBackup(
       });
     }
     appliedSectionsCount += 1;
+  }
+
+  // 10l. Самообучаемая база EAN/MPN и TAC (crm_learned_ean_map_v1 + crm_learned_tac_map_v1)
+  const incomingLearnedEan = normalizeLearnedEanMap(
+    sections.learnedDevices?.learnedEanMap ?? sections.tacMemory?.learnedEanMap,
+  );
+  const incomingLearnedTac = normalizeLearnedTacMap(
+    sections.learnedDevices?.learnedTacMap ?? sections.tacMemory?.learnedTacMap,
+  );
+  if (
+    sections.learnedDevices ||
+    Object.keys(incomingLearnedEan).length > 0 ||
+    Object.keys(incomingLearnedTac).length > 0
+  ) {
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(LEARNED_EAN_STORAGE_KEY, incomingLearnedEan);
+      writeJsonToLocalStorage(LEARNED_TAC_STORAGE_KEY, incomingLearnedTac);
+    } else {
+      const curEan = normalizeLearnedEanMap(
+        readJsonFromLocalStorage<unknown>(LEARNED_EAN_STORAGE_KEY),
+      );
+      const curTac = normalizeLearnedTacMap(
+        readJsonFromLocalStorage<unknown>(LEARNED_TAC_STORAGE_KEY),
+      );
+      writeJsonToLocalStorage(
+        LEARNED_EAN_STORAGE_KEY,
+        mergeUpdatedAtDictionary(curEan, incomingLearnedEan),
+      );
+      writeJsonToLocalStorage(
+        LEARNED_TAC_STORAGE_KEY,
+        mergeUpdatedAtDictionary(curTac, incomingLearnedTac),
+      );
+    }
+    if (sections.learnedDevices) {
+      appliedSectionsCount += 1;
+    }
   }
 
   // 11. Привязка точки на ПК

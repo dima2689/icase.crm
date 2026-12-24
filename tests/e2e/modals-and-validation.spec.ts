@@ -20,8 +20,17 @@ test.describe('Модальные окна, правые шторки и вал�
     await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
     await expect(receiveDialog).toContainText(/15 цифр|IMEI|модель|цен/i);
 
-    // Вводим валидный 15-значный IMEI iPhone 16 Pro (TAC 35691418) -> проверяем автоопределение
+    // Сценарий «2 скана»: Скан №1 (Part Number коробки Apple 1PMYNK3ZP/A) -> зелёный бейдж Скана 1 + автозаполнение модели и 256GB
+    const smartBoxInput = receiveDialog.getByTestId('smart-box-scan-input');
+    await smartBoxInput.fill('1PMYNK3ZP/A');
+    await smartBoxInput.press('Enter');
+    await expect(receiveDialog.getByTestId('scan1-matched-badge')).toContainText(/Скан 1:.*iPhone 16 Pro/i);
+
+    // Скан №2 с опечаткой в контрольной цифре IMEI -> жёлтое Luhn-предупреждение, затем валидный IMEI
+    await imeiInput.fill('356914189999777');
+    await expect(receiveDialog.getByTestId('imei-luhn-warning')).toContainText(/Контрольная цифра IMEI \(Luhn\) не совпадает/i);
     await imeiInput.fill('356914189999776');
+    await expect(receiveDialog.getByTestId('imei-luhn-warning')).toHaveCount(0);
     await expect(receiveDialog).toContainText(/iPhone 16 Pro/i);
     await page.keyboard.press('Escape');
     await expect(receiveDialog).toBeHidden();

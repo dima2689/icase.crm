@@ -56,6 +56,7 @@ import {
 } from 'lucide-react';
 import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
 import {
+  STOCK_STATUS_LABELS,
   type CategoryRecord,
   type ReceiveStockLineInput,
   type ReceivingTrackingType,
@@ -89,10 +90,17 @@ import {
   STORAGE_CHIP_OPTIONS,
 } from '../../features/stock/tacDatabase';
 import {
-  classifyScannedCode,
   playScannerBeep,
   useBarcodeScanner,
 } from '../../hooks/useBarcodeScanner';
+import {
+  classifyScannedCode as classifySmartCode,
+  isValidImeiLuhn,
+} from '../../utils/barcodeClassifier';
+import {
+  learnDeviceFromReceipt,
+  lookupDeviceByCode,
+} from '../../features/stock/deviceRecognitionDb';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
 import { cleanImeiDigits, formatMoney, generateUuid } from '../../utils/format';
@@ -163,8 +171,19 @@ interface SessionAcceptedEntry {
   acceptedAt: string;
 }
 
+interface ScannedBoxState {
+  ean?: string;
+  mpn?: string;
+  codeValue: string;
+  codeType: 'ean' | 'mpn';
+  matched: boolean;
+  summaryText: string;
+}
+
 interface QueuedBatchLine extends ReceiveStockLineInput {
   queueId: string;
+  boxEan?: string;
+  boxMpn?: string;
 }
 
 function inferTrackingType(
@@ -264,6 +283,8 @@ export function BulkReceivingModal({
   const [localProducts, setLocalProducts] = useState<CatalogProduct[]>([]);
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatusState | null>(null);
+  const [smartBoxInput, setSmartBoxInput] = useState('');
+  const [scannedBoxState, setScannedBoxState] = useState<ScannedBoxState | null>(null);
   const [sessionAccepted, setSessionAccepted] = useState<SessionAcceptedEntry[]>([]);
   const [sessionAcceptedCodes, setSessionAcceptedCodes] = useState<string[]>([]);
   const [queuedLines, setQueuedLines] = useState<QueuedBatchLine[]>([]);
@@ -618,10 +639,10 @@ export function BulkReceivingModal({
           ? String(modelMem.categoryId)
           : '');
 
-      setValue('modelId', prodId, { shouldValidate: true, shouldDirty: true });
-      setValue('modelName', product.name, { shouldValidate: true, shouldDirty: true });
+      setValue('modelId', String(prodId), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
+      setValue('modelName', product.name, { shouldValidate: true, shouldDirty: true, shouldTouch: true });
       if (resolvedCatId) {
-        setValue('categoryId', resolvedCatId, { shouldValidate: true, shouldDirty: true });
+        setValue('categoryId', String(resolvedCatId), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
       }
 
       const currentCode = String(getValues('serialOrImei') ?? '').trim();
@@ -707,7 +728,7 @@ export function BulkReceivingModal({
     wasOpenedRef.current = true;
     const curWh = getValues('warehouseId');
     if (!curWh || !warehouseOptionSet.has(String(curWh))) {
-      setValue('warehouseId', initialWh, { shouldValidate: true });
+      setValue('warehouseId', String(initialWh), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
     }
 
     const presetKey = initialPreset?.product
@@ -870,8 +891,26 @@ export function BulkReceivingModal({
           return Boolean(matchedProd || historyRow.model);
         }
 
-        // Уровень 2: Самообучаемая память в localStorage (`stock_quick_receive_memory`)
+        // Уровень 2: Самообучаемый кэш магазина (`crm_learned_tac_map_v1` / `stock_quick_receive_memory`) и расширенная база `tacDatabase.json`
         const tac = extractTacFromImei(digits) ?? '';
+        const learnedOrExpanded = lookupDeviceByCode(digits, allProducts, categories);
+        if (learnedOrExpanded && learnedOrExpanded.source === 'learned_tac' && learnedOrExpanded.matchedProduct) {
+          applyProductAutofill(learnedOrExpanded.matchedProduct, {
+            forcedTrackingType: 'imei',
+            overrideCategoryId: learnedOrExpanded.categoryId ?? undefined,
+            overridePurchasePrice: learnedOrExpanded.purchasePrice ?? undefined,
+            overrideRetailPrice: learnedOrExpanded.retailPrice ?? undefined,
+            overrideStorage: learnedOrExpanded.storage || undefined,
+            overrideColor: learnedOrExpanded.color || undefined,
+            preserveCode: true,
+          });
+          setDetectionStatus({
+            kind: 'memory_tac',
+            tac,
+            label: learnedOrExpanded.matchedProduct.name,
+          });
+          return true;
+        }
         const quickMem = lookupQuickReceiveMemoryByTac(digits);
         if (quickMem) {
           const memProd = quickMem.modelId ? productById.get(String(quickMem.modelId)) : undefined;
@@ -987,6 +1026,7 @@ export function BulkReceivingModal({
       activeCodeSet,
       allProducts,
       applyProductAutofill,
+      categories,
       categoryIdSet,
       crmHistoryByImei,
       crmHistoryBySerial,
@@ -1002,85 +1042,213 @@ export function BulkReceivingModal({
    */
   const handleExternalScan = useCallback(
     (rawScanned: string) => {
-      const classified = classifyScannedCode(rawScanned, allProducts);
-      if (!classified) {
-        playScannerBeep('warning');
-        notifications.show({
-          color: 'orange',
-          title: 'Код не распознан',
-          message: 'Ожидается 15-значный IMEI, серийный номер (6–20 символов) или штрихкод EAN',
-        });
+      const classified = classifySmartCode(rawScanned);
+      if (!classified.value || classified.type === 'unknown') {
+        // Fallback: проверим точное совпадение с нестандартным штрихкодом аксессуара в каталоге
+        const cleanedFallback = String(rawScanned ?? '').trim();
+        const directBarcodeHit = cleanedFallback
+          ? allProducts.find(
+              (p) => p.barcode && p.barcode.trim().toLowerCase() === cleanedFallback.toLowerCase(),
+            )
+          : undefined;
+        if (!directBarcodeHit) {
+          playScannerBeep('warning');
+          notifications.show({
+            color: 'orange',
+            title: 'Код не распознан',
+            message: 'Ожидается EAN-13 / Part Number (MPN) коробки, 15-значный IMEI или S/N',
+          });
+          return;
+        }
+        playScannerBeep('success');
+        applyProductAutofill(directBarcodeHit, { forcedTrackingType: 'quantity', preserveCode: false });
+        setDetectionStatus({ kind: 'barcode', label: directBarcodeHit.name });
         return;
       }
 
       clearErrors('serialOrImei');
+      setSmartBoxInput('');
 
-      if (classified.mode === 'imei') {
-        const isDup = activeCodeSet.has(classified.cleanCode) || queuedCodeSet.has(classified.cleanCode);
-        playScannerBeep(isDup ? 'warning' : 'success');
+      // === СКАН №1: Коробка устройства или аксессуар (EAN-13 / UPC-A или Apple/Samsung MPN) ===
+      if (classified.type === 'ean' || classified.type === 'mpn') {
+        const match = lookupDeviceByCode(classified, allProducts, categories);
+        playScannerBeep('success');
+
+        if (match) {
+          // Если это несерийный аксессуар (например, адаптер 20W или чехол по EAN) — заполняем количественный режим
+          const nonSerialProd = match.matchedProduct;
+          if (nonSerialProd && !nonSerialProd.trackSerial) {
+            const currentModelId = String(getValues('modelId') ?? '');
+            const matchedId = String(nonSerialProd.id);
+            setValue('trackingType', 'quantity', { shouldValidate: true, shouldDirty: true });
+            setValue('serialOrImei', classified.value, { shouldValidate: true });
+            if (currentModelId === matchedId && getValues('trackingType') === 'quantity') {
+              const nextQty = Math.max(1, Number(getValues('quantity')) || 1) + 1;
+              setValue('quantity', nextQty, { shouldValidate: true, shouldDirty: true });
+              setDetectionStatus({
+                kind: 'barcode',
+                label: `${nonSerialProd.name} (${nextQty} шт.)`,
+              });
+            } else {
+              applyProductAutofill(nonSerialProd, {
+                forcedTrackingType: 'quantity',
+                overrideCategoryId: match.categoryId ?? undefined,
+                overrideRetailPrice: match.retailPrice ?? undefined,
+                overridePurchasePrice: match.purchasePrice ?? undefined,
+                preserveCode: true,
+              });
+              setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
+              setDetectionStatus({
+                kind: 'barcode',
+                label: nonSerialProd.name,
+              });
+            }
+            setScannedBoxState((prev) => ({
+              ean: classified.type === 'ean' ? classified.value : prev?.ean,
+              mpn: classified.type === 'mpn' ? classified.value : prev?.mpn,
+              codeValue: classified.value,
+              codeType: classified.type as 'ean' | 'mpn',
+              matched: true,
+              summaryText: nonSerialProd.name,
+            }));
+            return;
+          }
+
+          // Серийное устройство («2 скана»): Скан №1 автозаполняет Категорию, Модель String(id), Память, Цвет и Цену!
+          const inferredPreset = inferReceivingPresetFromName(match.modelName, categories);
+          const targetTracking: ReceivingTrackingType =
+            inferredPreset?.trackingType === 'serial' ? 'serial' : 'imei';
+
+          if (match.matchedProduct) {
+            applyProductAutofill(match.matchedProduct, {
+              forcedTrackingType: targetTracking,
+              overrideCategoryId: match.categoryId ?? undefined,
+              overrideStorage: match.storage || undefined,
+              overrideColor: match.color || undefined,
+              overrideRetailPrice: match.retailPrice ?? undefined,
+              overridePurchasePrice: match.purchasePrice ?? undefined,
+              preserveCode: true,
+            });
+          } else {
+            setValue('modelId', '', { shouldValidate: false });
+            setValue('modelName', match.modelName, {
+              shouldValidate: true,
+              shouldDirty: true,
+              shouldTouch: true,
+            });
+            if (match.categoryId && categoryIdSet.has(String(match.categoryId))) {
+              setValue('categoryId', String(match.categoryId), {
+                shouldValidate: true,
+                shouldDirty: true,
+                shouldTouch: true,
+              });
+            }
+            setValue('trackingType', targetTracking, { shouldValidate: true, shouldDirty: true });
+            setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
+            if (match.storage) {
+              setValue('storage', match.storage, { shouldValidate: true, shouldDirty: true });
+            }
+            if (match.color) {
+              setValue('color', match.color, { shouldValidate: true, shouldDirty: true });
+            }
+            if (match.retailPrice && match.retailPrice > 0) {
+              setValue('retailPrice', match.retailPrice, { shouldValidate: true, shouldDirty: true });
+            }
+            if (showCost && match.purchasePrice && match.purchasePrice > 0) {
+              setValue('purchasePrice', match.purchasePrice, { shouldValidate: true, shouldDirty: true });
+            }
+          }
+
+          const titleParts = [match.modelName];
+          if (match.storage && !match.modelName.toLowerCase().includes(match.storage.toLowerCase())) {
+            titleParts.push(match.storage);
+          }
+          if (match.color && !match.modelName.toLowerCase().includes(match.color.toLowerCase())) {
+            titleParts.push(match.color);
+          }
+          const summaryLabel = titleParts.join(' ').trim();
+
+          setScannedBoxState((prev) => ({
+            ean: classified.type === 'ean' ? classified.value : prev?.ean,
+            mpn: classified.type === 'mpn' ? classified.value : prev?.mpn,
+            codeValue: classified.value,
+            codeType: classified.type as 'ean' | 'mpn',
+            matched: true,
+            summaryText: summaryLabel,
+          }));
+          focusScannerInput();
+          return;
+        }
+
+        // Новый незнакомый EAN / MPN — сохраняем код для автообучения при сохранении приёмки
+        setScannedBoxState((prev) => ({
+          ean: classified.type === 'ean' ? classified.value : prev?.ean,
+          mpn: classified.type === 'mpn' ? classified.value : prev?.mpn,
+          codeValue: classified.value,
+          codeType: classified.type as 'ean' | 'mpn',
+          matched: false,
+          summaryText: classified.value,
+        }));
+        if (!String(getValues('modelName') ?? '').trim()) {
+          window.setTimeout(() => {
+            modelSelectRef.current?.focus();
+          }, 30);
+        } else {
+          focusScannerInput();
+        }
+        return;
+      }
+
+      // === СКАН №2 (или единственный скан Б/У): 15-значный IMEI ===
+      if (classified.type === 'imei') {
+        const isDup = activeCodeSet.has(classified.value) || queuedCodeSet.has(classified.value);
+        playScannerBeep(isDup || !classified.luhnValid ? 'warning' : 'success');
         setValue('trackingType', 'imei', { shouldValidate: true, shouldDirty: true });
         setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
-        setValue('serialOrImei', classified.cleanCode, { shouldValidate: true, shouldDirty: true });
-        runThreeLevelAutofill(classified.cleanCode, 'imei');
+        setValue('serialOrImei', classified.value, { shouldValidate: true, shouldDirty: true });
+
+        // Если модель ещё не заполнена Сканом №1 (например, Б/У без коробки) — автозаполняем по TAC
+        const alreadyHasModel =
+          Boolean(scannedBoxState?.matched) &&
+          (Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim()));
+        if (!alreadyHasModel) {
+          runThreeLevelAutofill(classified.value, 'imei');
+        }
         focusScannerInput();
         return;
       }
 
-      if (classified.mode === 'serial') {
-        const isDup = activeCodeSet.has(classified.cleanCode) || queuedCodeSet.has(classified.cleanCode);
+      // === СКАН №2 (или единственный скан): Серийный номер S/N ===
+      if (classified.type === 'serial') {
+        const isDup = activeCodeSet.has(classified.value) || queuedCodeSet.has(classified.value);
         playScannerBeep(isDup ? 'warning' : 'success');
         setValue('trackingType', 'serial', { shouldValidate: true, shouldDirty: true });
         setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
-        setValue('serialOrImei', classified.cleanCode, { shouldValidate: true, shouldDirty: true });
-        runThreeLevelAutofill(classified.cleanCode, 'serial');
-        focusScannerInput();
-        return;
-      }
+        setValue('serialOrImei', classified.value, { shouldValidate: true, shouldDirty: true });
 
-      // Режим 'quantity' (EAN-13 / штрихкод аксессуара)
-      playScannerBeep('success');
-      setValue('trackingType', 'quantity', { shouldValidate: true, shouldDirty: true });
-      setValue('serialOrImei', classified.cleanCode, { shouldValidate: true });
-
-      if (classified.matchedProduct) {
-        const currentModelId = String(getValues('modelId') ?? '');
-        const matchedId = String(classified.matchedProduct.id);
-        if (currentModelId === matchedId) {
-          const nextQty = Math.max(1, Number(getValues('quantity')) || 1) + 1;
-          setValue('quantity', nextQty, { shouldValidate: true, shouldDirty: true });
-          setDetectionStatus({
-            kind: 'barcode',
-            label: `${classified.matchedProduct.name} (${nextQty} шт.)`,
-          });
-        } else {
-          applyProductAutofill(classified.matchedProduct, {
-            forcedTrackingType: 'quantity',
-            preserveCode: true,
-          });
-          setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
-          setDetectionStatus({
-            kind: 'barcode',
-            label: classified.matchedProduct.name,
-          });
+        const alreadyHasModel =
+          Boolean(scannedBoxState?.matched) &&
+          (Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim()));
+        if (!alreadyHasModel) {
+          runThreeLevelAutofill(classified.value, 'serial');
         }
-      } else {
-        setDetectionStatus({
-          kind: 'unmatched',
-          suggestedName: '',
-          message: `Штрихкод ${classified.cleanCode} не найден в каталоге`,
-        });
+        focusScannerInput();
       }
     },
     [
       activeCodeSet,
       allProducts,
       applyProductAutofill,
+      categories,
+      categoryIdSet,
       clearErrors,
       focusScannerInput,
       getValues,
       queuedCodeSet,
       runThreeLevelAutofill,
+      scannedBoxState,
       setValue,
+      showCost,
     ],
   );
 
@@ -1166,7 +1334,27 @@ export function BulkReceivingModal({
     };
   };
 
-  const persistLearnedMemoryForLine = (line: ReceiveStockLineInput) => {
+  const persistLearnedMemoryForLine = (
+    line: ReceiveStockLineInput,
+    boxCodes?: { ean?: string; mpn?: string },
+  ) => {
+    const resolvedStorage = line.storage ?? extractStorageFromText(line.modelName);
+    const resolvedColor = line.color ?? extractColorFromText(line.modelName);
+
+    // Новое автообучение магазина (crm_learned_ean_map_v1 + crm_learned_tac_map_v1)
+    learnDeviceFromReceipt({
+      ean: boxCodes?.ean ?? (line.trackingType === 'quantity' && /^\d{12,13}$/.test(line.serialOrImei) ? line.serialOrImei : undefined),
+      mpn: boxCodes?.mpn,
+      imei: line.trackingType === 'imei' ? line.serialOrImei : undefined,
+      modelId: line.productId,
+      modelName: line.modelName,
+      categoryId: line.categoryId,
+      storage: resolvedStorage,
+      color: resolvedColor,
+      retailPrice: line.retailPrice,
+      purchasePrice: showCost ? line.purchasePrice : undefined,
+    });
+
     if (!line.productId) return;
     saveQuickReceiveMemory({
       imei: line.trackingType === 'imei' ? line.serialOrImei : null,
@@ -1175,8 +1363,8 @@ export function BulkReceivingModal({
       categoryId: line.categoryId ?? '',
       lastPurchasePrice: showCost ? line.purchasePrice : undefined,
       lastRetailPrice: line.retailPrice,
-      storage: line.storage ?? extractStorageFromText(line.modelName),
-      color: line.color ?? extractColorFromText(line.modelName),
+      storage: resolvedStorage,
+      color: resolvedColor,
     });
   };
 
@@ -1209,7 +1397,11 @@ export function BulkReceivingModal({
     });
 
     for (const line of linesToPost) {
-      persistLearnedMemoryForLine(line);
+      const qMeta = line as Partial<QueuedBatchLine>;
+      persistLearnedMemoryForLine(line, {
+        ean: qMeta.boxEan ?? scannedBoxState?.ean,
+        mpn: qMeta.boxMpn ?? scannedBoxState?.mpn,
+      });
     }
 
     onReceived?.({
@@ -1273,6 +1465,8 @@ export function BulkReceivingModal({
     }
     clearErrors('serialOrImei');
     setDetectionStatus(null);
+    setScannedBoxState(null);
+    setSmartBoxInput('');
     setManualTrackingTouched(false);
     setAutoModeReason(null);
     setUploadedPhotos([]);
@@ -1362,12 +1556,18 @@ export function BulkReceivingModal({
 
   const handleQueueCurrentItem = handleSubmit((parsed) => {
     const line = buildLinePayload(parsed);
-    persistLearnedMemoryForLine(line);
-    setQueuedLines((prev) => [...prev, { ...line, queueId: generateUuid() }]);
+    const boxCodes = { ean: scannedBoxState?.ean, mpn: scannedBoxState?.mpn };
+    persistLearnedMemoryForLine(line, boxCodes);
+    setQueuedLines((prev) => [
+      ...prev,
+      { ...line, queueId: generateUuid(), boxEan: boxCodes.ean, boxMpn: boxCodes.mpn },
+    ]);
     setValue('serialOrImei', '', { shouldValidate: false });
     setValue('notes', '', { shouldValidate: false });
     clearErrors('serialOrImei');
     setDetectionStatus(null);
+    setScannedBoxState(null);
+    setSmartBoxInput('');
     focusScannerInput();
   }, onSubmitInvalid);
 
@@ -1486,6 +1686,8 @@ export function BulkReceivingModal({
       notes: '',
     });
     setDetectionStatus(null);
+    setScannedBoxState(null);
+    setSmartBoxInput('');
     setUploadedPhotos([]);
     setQueuedLines([]);
     setSessionAccepted([]);
@@ -1532,6 +1734,52 @@ export function BulkReceivingModal({
     watchedBattery !== null && watchedBattery !== undefined && watchedBattery !== ''
       ? Number(watchedBattery)
       : null;
+
+  const liveCleanImeiDigits =
+    watchedTrackingType === 'imei' ? cleanImeiDigits(watchedSerialOrImei) : '';
+  const showLiveLuhnWarning =
+    watchedTrackingType === 'imei' &&
+    liveCleanImeiDigits.length === 15 &&
+    !isValidImeiLuhn(liveCleanImeiDigits);
+
+  const liveDuplicateStockInfo = useMemo(() => {
+    if (watchedTrackingType === 'quantity') return null;
+    const normCode =
+      watchedTrackingType === 'imei'
+        ? cleanImeiDigits(watchedSerialOrImei)
+        : normalizeTrackingCode(watchedSerialOrImei);
+    if (!normCode || (watchedTrackingType === 'imei' ? normCode.length !== 15 : normCode.length < 6)) {
+      return null;
+    }
+    if (queuedCodeSet.has(normCode)) {
+      return {
+        kind: 'queued' as const,
+        message: `Код ${normCode} уже добавлен в текущую очередь накладной`,
+      };
+    }
+    const activeMatch = existingRows.find((r) => {
+      if (r.status === 'sold' || r.qty <= 0) return false;
+      if (watchedTrackingType === 'imei') {
+        return cleanImeiDigits(r.imei) === normCode || cleanImeiDigits(r.imei2) === normCode;
+      }
+      return Boolean(r.serialNo && normalizeTrackingCode(r.serialNo) === normCode);
+    });
+    if (activeMatch) {
+      const statusLabel = STOCK_STATUS_LABELS[activeMatch.status]?.label ?? activeMatch.status;
+      const locLabel = activeMatch.pointName || activeMatch.warehouseName || 'Склад';
+      return {
+        kind: 'stock' as const,
+        message: `Дубликат на складе: «${activeMatch.model}» · точка «${locLabel}» · статус «${statusLabel}»`,
+      };
+    }
+    if (activeCodeSet.has(normCode)) {
+      return {
+        kind: 'session' as const,
+        message: `Код ${normCode} уже числится принятым на складе`,
+      };
+    }
+    return null;
+  }, [watchedTrackingType, watchedSerialOrImei, queuedCodeSet, existingRows, activeCodeSet]);
 
   return (
     <>
@@ -1647,13 +1895,114 @@ export function BulkReceivingModal({
               </Stack>
             </Paper>
 
-            {/* 2. Главный блок сканирования: крупное поле IMEI / S/N + кнопка Камера + статус-бейдж */}
+            {/* 2. Главный блок сканирования: «2 скана» (EAN / Артикул коробки -> IMEI / S/N) и «1 скан» (Б/У по TAC) */}
             <Paper
               p="sm"
               radius="md"
               style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
             >
-              <Stack gap={6}>
+              <Stack gap={8}>
+                {/* Умное поле Скана №1 (EAN-13 / Part Number коробки или прямой скан IMEI) */}
+                <Box>
+                  <Group gap="xs" align="flex-end" wrap="nowrap">
+                    <TextInput
+                      size="xs"
+                      data-testid="smart-box-scan-input"
+                      style={{ flex: 1, minWidth: 0 }}
+                      label={
+                        <Group justify="space-between" gap="xs">
+                          <span>Сканировать коробку (EAN / Артикул) или IMEI</span>
+                          {scannedBoxState && (
+                            <Badge size="xs" variant="outline" color={scannedBoxState.matched ? 'teal' : 'blue'}>
+                              {scannedBoxState.codeType === 'mpn' ? 'MPN' : 'EAN'}: {scannedBoxState.codeValue}
+                            </Badge>
+                          )}
+                        </Group>
+                      }
+                      styles={{ label: { width: '100%' } }}
+                      placeholder="Скан 1: EAN-13 или Part Number (MYND3ZP/A, SM-S928B…) либо сразу IMEI…"
+                      value={smartBoxInput}
+                      onChange={(e) => setSmartBoxInput(e.currentTarget.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData('text').trim();
+                        if (pasted.length >= 6) {
+                          e.preventDefault();
+                          handleExternalScan(pasted);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const val = smartBoxInput.trim();
+                          if (val) {
+                            handleExternalScan(val);
+                          }
+                        }
+                      }}
+                      rightSection={
+                        smartBoxInput || scannedBoxState ? (
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="xs"
+                            aria-label="Сбросить штрихкод коробки"
+                            onClick={() => {
+                              setSmartBoxInput('');
+                              setScannedBoxState(null);
+                            }}
+                          >
+                            <X size={13} />
+                          </ActionIcon>
+                        ) : undefined
+                      }
+                    />
+                    {smartBoxInput.trim().length >= 5 && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="light"
+                        color="teal"
+                        onClick={() => handleExternalScan(smartBoxInput.trim())}
+                      >
+                        Распознать
+                      </Button>
+                    )}
+                  </Group>
+
+                  {scannedBoxState?.matched && (
+                    <Alert
+                      mt={6}
+                      py={6}
+                      px="xs"
+                      radius="sm"
+                      color="teal"
+                      variant="light"
+                      icon={<CheckCircle2 size={15} />}
+                      data-testid="scan1-matched-badge"
+                    >
+                      <Text size="xs" fw={600} c="teal.9">
+                        ✓ Скан 1: {scannedBoxState.summaryText} — теперь отсканируйте IMEI / S/N
+                      </Text>
+                    </Alert>
+                  )}
+
+                  {scannedBoxState && !scannedBoxState.matched && (
+                    <Alert
+                      mt={6}
+                      py={6}
+                      px="xs"
+                      radius="sm"
+                      color="blue"
+                      variant="light"
+                      icon={<Sparkles size={15} />}
+                      data-testid="scan1-new-code-hint"
+                    >
+                      <Text size="xs" fw={600} c="blue.9">
+                        Новый штрихкод {scannedBoxState.codeValue} — выберите модель один раз, и CRM запомнит её навсегда
+                      </Text>
+                    </Alert>
+                  )}
+                </Box>
                 {watchedTrackingType !== 'quantity' ? (
                   <Group align="flex-start" gap="xs" wrap="nowrap">
                     <Controller
@@ -1687,6 +2036,15 @@ export function BulkReceivingModal({
                           value={field.value ?? ''}
                           onChange={(e) => {
                             const raw = e.currentTarget.value;
+                            // Если в поле IMEI отсканировали или вставили штрихкод коробки (MPN вида MYND3ZP/A / SM-S928B... или EAN-13 из 12–13 цифр при пустом поле) — обрабатываем как Скан №1!
+                            const maybeBox = classifySmartCode(raw);
+                            if (
+                              maybeBox.type === 'mpn' ||
+                              (maybeBox.type === 'ean' && String(field.value ?? '').length === 0)
+                            ) {
+                              handleExternalScan(raw);
+                              return;
+                            }
                             // Если пользователь сразу начал печатать русское название («наушники...») или название из слов («samsung buds») в поле сканера — переносим в поле «Модель / Товар» без потери букв!
                             if (/[а-яё]/i.test(raw) || /^[a-z]{3,}\s+[a-z0-9]/i.test(raw.trim())) {
                               field.onChange('');
@@ -1802,6 +2160,52 @@ export function BulkReceivingModal({
                       Камера
                     </Button>
                   </Group>
+                )}
+
+                {showLiveLuhnWarning && (
+                  <Alert
+                    py={6}
+                    px="xs"
+                    radius="sm"
+                    color="yellow"
+                    variant="light"
+                    icon={<AlertTriangle size={15} />}
+                    data-testid="imei-luhn-warning"
+                  >
+                    <Group justify="space-between" align="center" gap="xs" wrap="wrap">
+                      <Text size="xs" fw={600} c="yellow.9">
+                        Контрольная цифра IMEI (Luhn) не совпадает — проверьте, нет ли опечатки
+                      </Text>
+                      <Button
+                        type="button"
+                        size="compact-xs"
+                        variant="subtle"
+                        color="orange"
+                        onClick={() => {
+                          setValue('trackingType', 'serial', { shouldValidate: true, shouldDirty: true });
+                          clearErrors('serialOrImei');
+                        }}
+                      >
+                        Принять как S/N
+                      </Button>
+                    </Group>
+                  </Alert>
+                )}
+
+                {liveDuplicateStockInfo && (
+                  <Alert
+                    py={6}
+                    px="xs"
+                    radius="sm"
+                    color="orange"
+                    variant="light"
+                    icon={<AlertTriangle size={15} />}
+                    data-testid="imei-duplicate-warning"
+                  >
+                    <Text size="xs" fw={600} c="orange.9">
+                      {liveDuplicateStockInfo.message}
+                    </Text>
+                  </Alert>
                 )}
 
                 {/* Мгновенный статус-бейдж распознавания или кнопка "+ Создать модель" */}

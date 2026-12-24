@@ -1,4 +1,6 @@
 import Fuse from 'fuse.js';
+import rawExpandedTacJson from '../../data/tacDatabase.json';
+import { isValidImeiLuhn as strictImeiLuhn } from '../../utils/barcodeClassifier';
 
 export interface TacLookupResult {
   tac: string;
@@ -220,18 +222,7 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
  */
 export function isValidImeiLuhn(rawImei: string): boolean {
   const digits = String(rawImei ?? '').replace(/\D+/g, '');
-  if (digits.length !== 15) return false;
-
-  let sum = 0;
-  for (let i = 0; i < 15; i += 1) {
-    let d = Number(digits[i]);
-    if (i % 2 === 1) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-  }
-  return sum % 10 === 0;
+  return strictImeiLuhn(digits);
 }
 
 /**
@@ -546,6 +537,52 @@ export function lookupTacModel(imei: string): TacLookupResult | null {
       customCategoryId: customHit.categoryId,
       storage: customHit.storage,
       color: customHit.color,
+    };
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const learnedRaw = window.localStorage.getItem('crm_learned_tac_map_v1');
+      if (learnedRaw) {
+        const learnedMap = JSON.parse(learnedRaw) as Record<string, {
+          modelName?: string;
+          brand?: string;
+          modelId?: string;
+          categoryId?: string;
+          storage?: string;
+          color?: string;
+          lastPurchasePrice?: number;
+          lastRetailPrice?: number;
+        }>;
+        const learnedHit = learnedMap?.[tac];
+        if (learnedHit?.modelName) {
+          return {
+            tac,
+            brand: learnedHit.brand || inferBrandFromModelName(learnedHit.modelName),
+            model: learnedHit.modelName,
+            source: 'custom',
+            customModelId: learnedHit.modelId || undefined,
+            customCategoryId: learnedHit.categoryId || undefined,
+            lastPurchasePrice: learnedHit.lastPurchasePrice,
+            lastRetailPrice: learnedHit.lastRetailPrice,
+            storage: learnedHit.storage || undefined,
+            color: learnedHit.color || undefined,
+          };
+        }
+      }
+    } catch {
+      // ignore invalid localStorage JSON
+    }
+  }
+
+  const expandedJsonMap = rawExpandedTacJson as Readonly<Record<string, { brand: string; model: string }>>;
+  const expandedHit = expandedJsonMap[tac];
+  if (expandedHit) {
+    return {
+      tac,
+      brand: expandedHit.brand,
+      model: expandedHit.model,
+      source: 'builtin',
     };
   }
 
