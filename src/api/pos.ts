@@ -642,9 +642,13 @@ export async function createPosSale(
         p_payments: pPayments,
         p_discount: remainingDepositToFold > 0 ? remainingDepositToFold / 100 : 0,
         p_tradein_device:
-          input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+          input.tradeIn.enabled &&
+          !input.tradeIn.alreadyReceivedToStock &&
+          input.tradeIn.device.trim()
+            ? input.tradeIn.device.trim()
+            : null,
         p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
-        p_tradein_imei: cleanTiImei || null,
+        p_tradein_imei: !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
       };
 
       const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
@@ -685,9 +689,13 @@ export async function createPosSale(
       p_payments: pPayments,
       p_discount: 0,
       p_tradein_device:
-        input.tradeIn.enabled && input.tradeIn.device.trim() ? input.tradeIn.device.trim() : null,
+        input.tradeIn.enabled &&
+        !input.tradeIn.alreadyReceivedToStock &&
+        input.tradeIn.device.trim()
+          ? input.tradeIn.device.trim()
+          : null,
       p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
-      p_tradein_imei: cleanTiImei || null,
+      p_tradein_imei: !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
     };
 
     const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {

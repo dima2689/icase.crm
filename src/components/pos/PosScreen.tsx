@@ -1431,6 +1431,7 @@ export function PosScreen({
           device: values.tradeIn.device,
           imei: values.tradeIn.imei,
           amount: fromKopeks(computed.tradeInKopeks),
+          alreadyReceivedToStock: Boolean(values.tradeIn.alreadyReceivedToStock),
         },
         total: fromKopeks(computed.totalKopeks),
         subtotal: fromKopeks(computed.subtotalKopeks),
@@ -1487,7 +1488,11 @@ export function PosScreen({
         });
       }
 
-      if (values.tradeIn.enabled && computed.tradeInKopeks > 0) {
+      if (
+        values.tradeIn.enabled &&
+        computed.tradeInKopeks > 0 &&
+        !values.tradeIn.alreadyReceivedToStock
+      ) {
         notifyTelegramTradeIn({
           storeName: currentStore.name,
           cashierName: staff.fullName,
@@ -2376,9 +2381,16 @@ export function PosScreen({
                 <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                   <Stack gap="xs">
                     <Group justify="space-between" align="center" wrap="wrap" gap={4}>
-                      <Text size="xs" fw={600}>
-                        Зачёт устройства по Trade-In
-                      </Text>
+                      <Group gap={6} align="center" wrap="wrap">
+                        <Text size="xs" fw={600}>
+                          Зачёт устройства по Trade-In
+                        </Text>
+                        {watchedTradeIn.alreadyReceivedToStock && (
+                          <Badge size="xs" color="teal" variant="light">
+                            Принято на склад Б/У
+                          </Badge>
+                        )}
+                      </Group>
                       <Group gap={4} wrap="nowrap">
                         <Button
                           type="button"
@@ -2400,6 +2412,7 @@ export function PosScreen({
                             setValue('tradeIn.device', '');
                             setValue('tradeIn.imei', '');
                             setValue('tradeIn.amount', 0);
+                            setValue('tradeIn.alreadyReceivedToStock', false);
                             setTradeInOpen(false);
                           }}
                         >
@@ -2416,21 +2429,13 @@ export function PosScreen({
                       error={errors.tradeIn?.device?.message}
                     />
                     <SimpleGrid cols={2} spacing="xs">
-                      <Controller
-                        control={control}
-                        name="tradeIn.imei"
-                        render={({ field }) => (
-                          <MaskedTextInput
-                            size="xs"
-                            label="IMEI (15 цифр)"
-                            placeholder="000000000000000"
-                            maskPattern="000000000000000"
-                            className="mono-imei"
-                            value={field.value}
-                            onChange={(masked) => field.onChange(masked)}
-                            error={errors.tradeIn?.imei?.message}
-                          />
-                        )}
+                      <TextInput
+                        size="xs"
+                        label="IMEI / S/N"
+                        placeholder="356789012345678"
+                        className="mono-imei tabular-nums"
+                        {...register('tradeIn.imei')}
+                        error={errors.tradeIn?.imei?.message}
                       />
                       <Controller
                         control={control}
@@ -2665,6 +2670,30 @@ export function PosScreen({
                 </Text>
                 <Text size="xs" c="dimmed" className="tabular-nums">
                   {formatMoney(fromKopeks(Math.max(totals.baseGrossKopeks, totals.grossKopeks)))}
+                </Text>
+              </Group>
+            )}
+
+            {watchedTradeIn.enabled && totals.tradeInKopeks > 0 && (
+              <Group
+                justify="space-between"
+                align="center"
+                wrap="nowrap"
+                gap={6}
+                data-testid="pos-tradein-summary-row"
+              >
+                <Text size="xs" fw={600} c="teal.8" lineClamp={1} style={{ minWidth: 0 }}>
+                  Зачёт Trade-In ({watchedTradeIn.device.trim() || 'Устройство'}
+                  {watchedTradeIn.imei.trim() ? `, IMEI ${watchedTradeIn.imei.trim()}` : ''}):
+                </Text>
+                <Text
+                  size="xs"
+                  fw={700}
+                  c="teal.8"
+                  className="tabular-nums"
+                  style={{ flexShrink: 0 }}
+                >
+                  −{formatMoney(fromKopeks(totals.tradeInKopeks))}
                 </Text>
               </Group>
             )}
@@ -3533,7 +3562,9 @@ export function PosScreen({
       <TradeInCalculatorModal
         opened={tradeInCalcOpen}
         onClose={() => setTradeInCalcOpen(false)}
-        storeName={currentStore?.name || settingsQuery.data?.shopName || 'iCase'}
+        staff={staff}
+        currentStore={currentStore}
+        storeName={currentStore?.name || settingsQuery.data?.shopName || 'ТЦ Союз'}
         initialDevice={watchedTradeIn.device}
         initialImei={watchedTradeIn.imei}
         initialAmount={watchedTradeIn.amount}
@@ -3547,6 +3578,7 @@ export function PosScreen({
               device: applied.device,
               imei: applied.imei,
               amount: applied.amount,
+              alreadyReceivedToStock: Boolean(applied.alreadyReceivedToStock),
             },
             { shouldDirty: true, shouldValidate: true },
           );

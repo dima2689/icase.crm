@@ -859,7 +859,8 @@ export async function receiveStockByImei(
     const productId = resolved.id;
     const isSerialized = line.trackingType !== 'quantity';
     const lineQty = isSerialized ? 1 : Math.max(1, Math.trunc(Number(line.quantity) || 1));
-    const costRub = allowCost ? toKopeks(line.purchasePrice) / 100 : 0;
+    const allowLineCost = allowCost || input.sourceKind === 'buyout' || line.condition === 'used';
+    const costRub = allowLineCost ? toKopeks(line.purchasePrice) / 100 : 0;
     const retailRub = toKopeks(line.retailPrice) / 100;
     const linePhotos = (line.photoPaths ?? sharedPhotos).filter((p) => !p.startsWith('blob:'));
 
@@ -1023,12 +1024,13 @@ export async function transferStockBetweenWarehouses(
 
 /* ── Хуки TanStack Query для экрана Склада ───────────────────────────────── */
 
-export function useStockList(staff: StaffProfile) {
+export function useStockList(staff: StaffProfile, options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const queryKey = ['stockList', staff.id, staff.role] as const;
   return useQuery({
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
+    enabled: options?.enabled ?? true,
     staleTime: 20_000,
     networkMode: 'offlineFirst',
   });

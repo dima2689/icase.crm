@@ -1,39 +1,97 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Badge,
   Box,
   Button,
   Checkbox,
-  Chip,
+  Collapse,
   Divider,
   Group,
   Modal,
   NumberInput,
   Paper,
   SegmentedControl,
+  Select,
   SimpleGrid,
   Stack,
   Text,
   TextInput,
-  Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
-import { Calculator, Check, Printer, RotateCcw } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Calculator,
+  ChevronDown,
+  ChevronUp,
+  PackagePlus,
+  Printer,
+  RotateCcw,
+  Sparkles,
+  User,
+} from 'lucide-react';
 import { z } from 'zod';
+import { useReceiveStock, useStockList } from '../../api/stock';
+import type { ReceivingTrackingType, StaffProfile, StorePoint } from '../../api/types';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
-import { cleanImeiDigits, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import { classifyScannedCode, isValidImeiLuhn } from '../../utils/barcodeClassifier';
+import {
+  cleanImeiDigits,
+  formatMoney,
+  fromKopeks,
+  generateUuid,
+  toKopeks,
+} from '../../utils/format';
+import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
+import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
+import {
+  classifyWarehouseZone,
+  filterOperationalWarehouses,
+  formatOperationalWarehouseLabel,
+  useVisibleLocations,
+} from '../locations/useVisibleLocations';
+import { notifyTelegramTradeIn } from '../notifications/telegramBotService';
 import { tradeInToContractPrintData } from '../printing/presets';
 import { printTradeInContractA4 } from '../printing/printEngine';
+import { learnDeviceFromReceipt, lookupDeviceByCode } from '../stock/deviceRecognitionDb';
+import {
+  buildUniqueSelectOptions,
+  extractColorFromText,
+  extractStorageFromText,
+  inferReceivingPresetFromName,
+  lookupTacModel,
+  STORAGE_CHIP_OPTIONS,
+} from '../stock/tacDatabase';
+import { parseUsedComment, UsedConditionChips } from '../stock/UsedConditionChips';
+import {
+  createInitialInspectionState,
+  formatInspectionSummaryForAct,
+  getInspectionValidation,
+  syncInspectionDefectsIntoComment,
+  UsedInspectionChecklist,
+  type UsedInspectionState,
+} from '../stock/UsedInspectionChecklist';
 import {
   loadTradeInChecklistPresets,
   resetTradeInChecklistPresets,
   saveTradeInChecklistPresets,
 } from './tradeInChecklist';
 
-const KIT_QUICK_OPTIONS = ['Только устройство', 'Коробка + кабель', 'Полный комплект'] as const;
+const FALLBACK_TRADEIN_STAFF: StaffProfile = {
+  id: 'tradein-local-staff',
+  fullName: 'Кассир',
+  email: '',
+  phone: '',
+  role: 'seller',
+  pointId: null,
+  isActive: true,
+  mustChangePassword: false,
+  deniedAccess: [],
+};
 
 const TradeInChecklistRowSchema = z.object({
   id: z.string(),
@@ -43,12 +101,15 @@ const TradeInChecklistRowSchema = z.object({
 });
 
 const TradeInCalculatorFormSchema = z.object({
+  warehouseId: z.string().default(''),
   model: z.string().trim().min(1, 'Укажите модель выкупаемого устройства').max(140),
-  memoryColor: z.string().max(100).default(''),
-  imeiOrSerial: z.string().max(64).default(''),
-  batteryPercent: z.union([z.number().min(0).max(100), z.literal('')]).default(''),
-  completeness: z.string().max(140).default('Только устройство'),
-  basePrice: z.coerce.number().min(0, 'Базовая цена не может быть отрицательной').default(0),
+  storage: z.string().max(40).default(''),
+  color: z.string().max(80).default(''),
+  imeiOrSerial: z.string().trim().max(64).default(''),
+  batteryPercent: z.union([z.number().min(0).max(100), z.literal('')]).default(90),
+  usedComment: z.string().max(320).default('Состояние: Отличное • Комплект: Только устройство'),
+  basePrice: z.coerce.number().min(0, 'Сумма выкупа не может быть отрицательной').default(0),
+  retailPrice: z.union([z.number().min(0), z.literal('')]).default(''),
   checklist: z.array(TradeInChecklistRowSchema),
   customAdjustMode: z.enum(['deduct', 'bonus']).default('deduct'),
   customAdjustAmount: z.coerce.number().min(0).default(0),
@@ -68,18 +129,22 @@ export interface AppliedTradeInPayload {
   amount: number;
   sellerName: string;
   sellerPhone: string;
+  alreadyReceivedToStock?: boolean;
+  receivedDocNum?: string;
 }
 
 export interface TradeInCalculatorModalProps {
   opened: boolean;
   onClose: () => void;
+  staff?: StaffProfile;
+  currentStore?: StorePoint | null;
   storeName?: string;
   initialDevice?: string;
   initialImei?: string;
   initialAmount?: number;
   initialSellerName?: string;
   initialSellerPhone?: string;
-  /** Если передан — в футере отображается кнопка «Применить в чек (Trade-In)» */
+  /** Если передан — в футере отображается кнопка «Оформить обмен (в Склад + зачесть в POS)» */
   onApplyToPos?: (payload: AppliedTradeInPayload) => void;
 }
 
@@ -88,13 +153,25 @@ function generateBuyoutContractNumber(): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
-  const suffix = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
-  return `ДВ-${y}${m}${d}-${suffix}`;
+  const suffix =
+    String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+  return `АВ-${y}${m}${d}-${suffix}`;
+}
+
+export function suggestUsedRetailPrice(buybackRub: number): number {
+  if (!Number.isFinite(buybackRub) || buybackRub <= 0) return 0;
+  return Math.max(1000, Math.ceil((buybackRub * 1.18) / 500) * 500 - 10);
+}
+
+function normalizeSerialCode(raw: string): string {
+  return raw.replace(/\s+/g, '').toUpperCase();
 }
 
 export function TradeInCalculatorModal({
   opened,
   onClose,
+  staff,
+  currentStore = null,
   storeName = 'iCase',
   initialDevice = '',
   initialImei = '',
@@ -104,8 +181,97 @@ export function TradeInCalculatorModal({
   onApplyToPos,
 }: TradeInCalculatorModalProps) {
   const { isMobile } = useResponsive();
+  const { online } = useCrmNetworkStatus();
+  const effectiveStaff = staff ?? FALLBACK_TRADEIN_STAFF;
+
+  const stockQuery = useStockList(effectiveStaff, {
+    enabled: Boolean(opened && staff),
+  });
+  const receiveMutation = useReceiveStock(effectiveStaff);
+
   const [printingContract, setPrintingContract] = useState(false);
+  const [submittingMode, setSubmittingMode] = useState<'stock_only' | 'pos_exchange' | null>(null);
   const [docNumber, setDocNumber] = useState<string>(() => generateBuyoutContractNumber());
+  const [deductionsOpened, setDeductionsOpened] = useState(false);
+  const [clientOpened, setClientOpened] = useState(false);
+  const [retailTouched, setRetailTouched] = useState(false);
+  const [autoPrintAct, setAutoPrintAct] = useState(true);
+  const [recognizedHint, setRecognizedHint] = useState<string | null>(null);
+
+  const [inspectionState, setInspectionState] = useState<UsedInspectionState>(() =>
+    createInitialInspectionState(),
+  );
+  const [showInspectionWarning, setShowInspectionWarning] = useState(false);
+  const [inspectionOverride, setInspectionOverride] = useState(false);
+
+  const {
+    locations: visibleLocations,
+    archivedIdsSet,
+    allPointIdsSet,
+  } = useVisibleLocations();
+
+  const operationalWarehouses = useMemo(
+    () =>
+      filterOperationalWarehouses(
+        stockQuery.data?.warehouses ?? [],
+        visibleLocations,
+        archivedIdsSet,
+        allPointIdsSet,
+      ),
+    [stockQuery.data?.warehouses, visibleLocations, archivedIdsSet, allPointIdsSet],
+  );
+
+  const warehouseOptions = useMemo(() => {
+    const base = buildUniqueSelectOptions(
+      operationalWarehouses,
+      (w) => w.id,
+      (w) => formatOperationalWarehouseLabel(w),
+    );
+    if (base.length > 0) return base;
+    if (currentStore?.cashWh) {
+      return [
+        {
+          value: String(currentStore.cashWh),
+          label: `Витрина • ${currentStore.name || storeName}`,
+        },
+      ];
+    }
+    return [];
+  }, [operationalWarehouses, currentStore, storeName]);
+
+  const warehouseOptionSet = useMemo(
+    () => new Set(warehouseOptions.map((o) => o.value)),
+    [warehouseOptions],
+  );
+
+  const defaultRetailWarehouseId = useMemo(() => {
+    if (currentStore?.cashWh && warehouseOptionSet.has(String(currentStore.cashWh))) {
+      return String(currentStore.cashWh);
+    }
+    if (currentStore?.id) {
+      const storeRetail = operationalWarehouses.find(
+        (w) =>
+          String(w.pointId ?? '') === String(currentStore.id) &&
+          classifyWarehouseZone(w) === 'retail',
+      );
+      if (storeRetail) return String(storeRetail.id);
+    }
+    const anyRetail = operationalWarehouses.find((w) => classifyWarehouseZone(w) === 'retail');
+    if (anyRetail) return String(anyRetail.id);
+    if (currentStore?.cashWh) return String(currentStore.cashWh);
+    return warehouseOptions[0]?.value ?? '';
+  }, [currentStore, operationalWarehouses, warehouseOptionSet, warehouseOptions]);
+
+  const activeCodeSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const raw of stockQuery.data?.activeImeis ?? []) {
+      const norm = normalizeSerialCode(raw);
+      if (norm) set.add(norm);
+      const digits = cleanImeiDigits(raw);
+      if (digits.length === 15) set.add(digits);
+    }
+    return set;
+  }, [stockQuery.data?.activeImeis]);
 
   const {
     control,
@@ -114,17 +280,22 @@ export function TradeInCalculatorModal({
     setValue,
     getValues,
     trigger,
+    setError,
+    clearErrors,
     reset,
     formState: { errors },
   } = useForm<TradeInCalculatorFormValues>({
     resolver: zodResolver(TradeInCalculatorFormSchema),
     defaultValues: {
+      warehouseId: '',
       model: '',
-      memoryColor: '',
+      storage: '',
+      color: '',
       imeiOrSerial: '',
-      batteryPercent: '',
-      completeness: 'Только устройство',
+      batteryPercent: 90,
+      usedComment: 'Состояние: Отличное • Комплект: Только устройство',
       basePrice: 0,
+      retailPrice: '',
       checklist: [],
       customAdjustMode: 'deduct',
       customAdjustAmount: 0,
@@ -146,14 +317,28 @@ export function TradeInCalculatorModal({
   useEffect(() => {
     if (!opened) return;
     const presets = loadTradeInChecklistPresets();
+    const extractedMem = extractStorageFromText(initialDevice) || '';
+    const extractedCol = extractColorFromText(initialDevice) || '';
     setDocNumber(generateBuyoutContractNumber());
+    setInspectionState(createInitialInspectionState());
+    setShowInspectionWarning(false);
+    setInspectionOverride(false);
+    setRetailTouched(false);
+    setRecognizedHint(null);
+    setDeductionsOpened(false);
+    setClientOpened(Boolean(initialSellerName.trim() || initialSellerPhone.trim()));
+
+    const seedBuyback = initialAmount > 0 ? initialAmount : 0;
     reset({
+      warehouseId: defaultRetailWarehouseId,
       model: initialDevice.trim(),
-      memoryColor: '',
+      storage: extractedMem,
+      color: extractedCol,
       imeiOrSerial: initialImei.trim(),
-      batteryPercent: '',
-      completeness: 'Только устройство',
-      basePrice: initialAmount > 0 ? initialAmount : 0,
+      batteryPercent: 90,
+      usedComment: 'Состояние: Отличное • Комплект: Только устройство',
+      basePrice: seedBuyback,
+      retailPrice: seedBuyback > 0 ? suggestUsedRetailPrice(seedBuyback) : '',
       checklist: presets.map((item) => ({
         id: item.id,
         label: item.label,
@@ -176,16 +361,35 @@ export function TradeInCalculatorModal({
     initialAmount,
     initialSellerName,
     initialSellerPhone,
+    defaultRetailWarehouseId,
     reset,
   ]);
 
+  useEffect(() => {
+    if (!opened) return;
+    const curWh = getValues('warehouseId');
+    if ((!curWh || !warehouseOptionSet.has(String(curWh))) && defaultRetailWarehouseId) {
+      setValue('warehouseId', String(defaultRetailWarehouseId), { shouldValidate: false });
+    }
+  }, [opened, defaultRetailWarehouseId, warehouseOptionSet, getValues, setValue]);
+
+  const watchedWarehouseId = watch('warehouseId');
+  const watchedStorage = watch('storage');
+  const watchedImeiOrSerial = watch('imeiOrSerial');
+  const watchedBattery = watch('batteryPercent');
+  const watchedUsedComment = watch('usedComment');
   const watchedBasePrice = watch('basePrice');
   const watchedChecklist = watch('checklist');
   const watchedCustomMode = watch('customAdjustMode');
   const watchedCustomAmount = watch('customAdjustAmount');
-  const watchedCustomComment = watch('customAdjustComment');
   const watchedManualFinal = watch('manualFinalPrice');
-  const watchedCompleteness = watch('completeness');
+
+  const safeWarehouseValue =
+    watchedWarehouseId && warehouseOptionSet.has(String(watchedWarehouseId))
+      ? String(watchedWarehouseId)
+      : defaultRetailWarehouseId && warehouseOptionSet.has(String(defaultRetailWarehouseId))
+        ? String(defaultRetailWarehouseId)
+        : null;
 
   const calculation = useMemo(() => {
     const baseK = Math.max(0, toKopeks(Number(watchedBasePrice) || 0));
@@ -228,6 +432,129 @@ export function TradeInCalculatorModal({
     watchedManualFinal,
   ]);
 
+  // Автоматическое обновление рекомендуемой розничной цены витрины Б/У, пока кассир не ввёл свою
+  useEffect(() => {
+    if (!opened || retailTouched) return;
+    if (calculation.finalRub > 0) {
+      setValue('retailPrice', suggestUsedRetailPrice(calculation.finalRub), {
+        shouldValidate: false,
+      });
+    } else {
+      setValue('retailPrice', '', { shouldValidate: false });
+    }
+  }, [opened, retailTouched, calculation.finalRub, setValue]);
+
+  const tryRecognizeDeviceCode = useCallback(
+    (rawInput: string) => {
+      const trimmed = rawInput.trim();
+      if (!trimmed) {
+        setRecognizedHint(null);
+        return;
+      }
+
+      const products = stockQuery.data?.products ?? [];
+      const categories = stockQuery.data?.categories ?? [];
+      const classified = classifyScannedCode(trimmed);
+
+      if (classified.type === 'ean' || classified.type === 'mpn') {
+        const found = lookupDeviceByCode(classified.value, products, categories);
+        if (found) {
+          setValue('model', found.modelName, { shouldValidate: true, shouldDirty: true });
+          if (found.storage) {
+            setValue('storage', found.storage, { shouldValidate: true, shouldDirty: true });
+          }
+          if (found.color) {
+            setValue('color', found.color, { shouldValidate: true, shouldDirty: true });
+          }
+          setRecognizedHint(`Распознан код коробки: ${found.modelName}`);
+          playScanSuccess();
+        }
+        return;
+      }
+
+      if (classified.type === 'imei' && classified.luhnValid) {
+        const digits = classified.value;
+        if (activeCodeSet.has(digits)) {
+          setError('imeiOrSerial', {
+            type: 'manual',
+            message: 'Устройство с этим IMEI уже числится на складе',
+          });
+          playScanError();
+          return;
+        }
+        clearErrors('imeiOrSerial');
+
+        const found = lookupDeviceByCode(digits, products, categories);
+        if (found) {
+          if (!getValues('model').trim()) {
+            setValue('model', found.modelName, { shouldValidate: true, shouldDirty: true });
+          }
+          if (found.storage && !getValues('storage').trim()) {
+            setValue('storage', found.storage, { shouldValidate: true, shouldDirty: true });
+          }
+          if (found.color && !getValues('color').trim()) {
+            setValue('color', found.color, { shouldValidate: true, shouldDirty: true });
+          }
+          setRecognizedHint(`По TAC определён: ${found.modelName}`);
+          return;
+        }
+
+        const tacMatch = lookupTacModel(digits);
+        if (tacMatch) {
+          const fullTitle = `${tacMatch.brand} ${tacMatch.model}`.trim();
+          if (!getValues('model').trim()) {
+            setValue('model', fullTitle, { shouldValidate: true, shouldDirty: true });
+          }
+          if (tacMatch.storage && !getValues('storage').trim()) {
+            setValue('storage', tacMatch.storage, {
+              shouldValidate: true,
+              shouldDirty: true,
+            });
+          }
+          setRecognizedHint(`По TAC определён: ${fullTitle}`);
+        }
+      } else if (classified.type === 'imei' && !classified.luhnValid) {
+        setError('imeiOrSerial', {
+          type: 'manual',
+          message: 'Ошибка контрольной цифры IMEI (алгоритм Луна) — проверьте ввод',
+        });
+      }
+    },
+    [
+      activeCodeSet,
+      clearErrors,
+      getValues,
+      setError,
+      setValue,
+      stockQuery.data?.categories,
+      stockQuery.data?.products,
+    ],
+  );
+
+  useBarcodeScanner({
+    enabled: opened,
+    onScan: (scanned) => {
+      const classified = classifyScannedCode(scanned);
+      if (classified.type === 'ean' || classified.type === 'mpn') {
+        tryRecognizeDeviceCode(classified.value);
+        return;
+      }
+      setValue('imeiOrSerial', classified.value, { shouldValidate: true, shouldDirty: true });
+      tryRecognizeDeviceCode(classified.value);
+    },
+  });
+
+  const handleInspectionChange = (nextState: UsedInspectionState) => {
+    setInspectionState(nextState);
+    const updatedComment = syncInspectionDefectsIntoComment(getValues('usedComment'), nextState);
+    setValue('usedComment', updatedComment, { shouldDirty: true });
+
+    if (!getInspectionValidation(nextState).hasCriticalWarning) {
+      setShowInspectionWarning(false);
+      setInspectionOverride(false);
+    }
+  };
+
   const persistChecklistAmounts = (rows: TradeInCalculatorFormValues['checklist']) => {
     saveTradeInChecklistPresets(
       rows.map((r) => ({
@@ -260,11 +587,26 @@ export function TradeInCalculatorModal({
     });
   };
 
-  const buildCheckedDefectsSummary = (values: TradeInCalculatorFormValues): string => {
-    const parts: string[] = [];
+  const composeFullDeviceTitle = (values: TradeInCalculatorFormValues): string => {
+    const baseModel = values.model.trim();
+    const mem = values.storage.trim();
+    const col = values.color.trim();
+    const lowerBase = baseModel.toLowerCase();
+    const parts = [baseModel];
+    if (mem && !lowerBase.includes(mem.toLowerCase())) {
+      parts.push(mem);
+    }
+    if (col && !lowerBase.includes(col.toLowerCase())) {
+      parts.push(col);
+    }
+    return parts.filter(Boolean).join(' ');
+  };
+
+  const buildBuyoutActSummary = (values: TradeInCalculatorFormValues): string => {
+    const deductionParts: string[] = [];
     for (const item of values.checklist) {
       if (item.checked) {
-        parts.push(
+        deductionParts.push(
           item.deductionRub > 0
             ? `${item.label} (−${formatMoney(item.deductionRub)})`
             : item.label,
@@ -276,9 +618,47 @@ export function TradeInCalculatorModal({
     if (customAmt > 0 || customNote) {
       const sign = values.customAdjustMode === 'bonus' ? '+' : '−';
       const label = customNote || (values.customAdjustMode === 'bonus' ? 'Доплата' : 'Доп. вычет');
-      parts.push(customAmt > 0 ? `${label} (${sign}${formatMoney(customAmt)})` : label);
+      deductionParts.push(customAmt > 0 ? `${label} (${sign}${formatMoney(customAmt)})` : label);
     }
-    return parts.length > 0 ? parts.join('; ') : 'Дефектов по чек-листу не выявлено';
+
+    const parsedUsed = parseUsedComment(values.usedComment);
+    const extraParts = [
+      parsedUsed.condition ? `Состояние: ${parsedUsed.condition}` : '',
+      deductionParts.length > 0 ? `Вычеты оценки: ${deductionParts.join('; ')}` : '',
+    ].filter(Boolean);
+
+    return formatInspectionSummaryForAct(inspectionState, extraParts.join(' • '));
+  };
+
+  const buildContractPrintPayload = (
+    values: TradeInCalculatorFormValues,
+    overrideDocNum?: string,
+  ) => {
+    const parsedUsed = parseUsedComment(values.usedComment);
+    const resolvedStoreLabel = currentStore?.name || storeName || 'ТЦ Союз';
+    const memoryColor = [values.storage.trim(), values.color.trim()].filter(Boolean).join(' ');
+    const cleanCode = values.imeiOrSerial.trim();
+
+    return tradeInToContractPrintData({
+      docNumber: overrideDocNum || docNumber,
+      storeName: resolvedStoreLabel,
+      model: values.model.trim(),
+      memoryColor,
+      imeiOrSerial: cleanCode,
+      batteryPercent:
+        values.batteryPercent === '' || values.batteryPercent === null
+          ? null
+          : Number(values.batteryPercent),
+      completeness:
+        parsedUsed.kit.length > 0 ? parsedUsed.kit.join(', ') : 'Только устройство',
+      checkedDefectsSummary: buildBuyoutActSummary(values),
+      basePriceRub: calculation.baseRub > 0 ? calculation.baseRub : calculation.finalRub,
+      finalPriceRub: calculation.finalRub,
+      sellerName: values.sellerName,
+      sellerPhone: values.sellerPhone,
+      passportSeriesNumber: values.passportSeriesNumber,
+      passportIssuedBy: values.passportIssuedBy,
+    });
   };
 
   const handlePrintContractA4 = async () => {
@@ -287,7 +667,7 @@ export function TradeInCalculatorModal({
       notifications.show({
         color: 'orange',
         title: 'Заполните модель устройства',
-        message: 'Укажите модель устройства перед печатью договора выкупа А4',
+        message: 'Укажите модель устройства перед печатью Акта выкупа А4',
       });
       return;
     }
@@ -295,161 +675,522 @@ export function TradeInCalculatorModal({
     const values = getValues();
     setPrintingContract(true);
     try {
-      const printData = tradeInToContractPrintData({
-        docNumber,
-        storeName: storeName && !storeName.toLowerCase().includes('icase') ? `iCase · ${storeName}` : storeName || 'iCase',
-        model: values.model,
-        memoryColor: values.memoryColor,
-        imeiOrSerial: values.imeiOrSerial,
-        batteryPercent:
-          values.batteryPercent === '' ? null : Number(values.batteryPercent),
-        completeness: values.completeness,
-        checkedDefectsSummary: buildCheckedDefectsSummary(values),
-        basePriceRub: calculation.baseRub,
-        finalPriceRub: calculation.finalRub,
-        sellerName: values.sellerName,
-        sellerPhone: values.sellerPhone,
-        passportSeriesNumber: values.passportSeriesNumber,
-        passportIssuedBy: values.passportIssuedBy,
-      });
+      const printData = buildContractPrintPayload(values);
       await printTradeInContractA4([printData]);
-    } catch {
-      // Уведомление об ошибке уже показано printEngine
     } finally {
       setPrintingContract(false);
     }
   };
 
-  const handleApplyToReceipt = async () => {
-    if (!onApplyToPos) return;
-    const valid = await trigger('model');
-    if (!valid) return;
+  const resolveUsedCategoryId = (fullTitle: string): string | null => {
+    const categories = stockQuery.data?.categories ?? [];
+    const dedicatedUsed = categories.find(
+      (c) => c.isUsed || /\bб\/?у\b|trade[\s-]?in/i.test(c.name),
+    );
+    if (dedicatedUsed) return String(dedicatedUsed.id);
+
+    const inferred = inferReceivingPresetFromName(fullTitle, categories);
+    if (inferred?.matchedCategoryId) {
+      return String(inferred.matchedCategoryId);
+    }
+    return null;
+  };
+
+  const handleCompleteBuyout = async (mode: 'stock_only' | 'pos_exchange') => {
+    if (submittingMode !== null || receiveMutation.isPending) return;
+
+    const modelValid = await trigger('model');
+    if (!modelValid) {
+      playScanError();
+      return;
+    }
 
     const values = getValues();
-    if (calculation.finalRub <= 0) {
+    const rawCode = values.imeiOrSerial.trim();
+    const digits = cleanImeiDigits(rawCode);
+    const isNumericCandidate = /^[\d\s-]+$/.test(rawCode);
+
+    if (!rawCode) {
+      setError('imeiOrSerial', {
+        type: 'manual',
+        message: 'Укажите 15-значный IMEI или серийный номер (S/N) выкупаемого устройства',
+      });
+      playScanError();
       notifications.show({
-        color: 'orange',
-        title: 'Сумма выкупа равна 0 ₽',
-        message: 'Укажите базовую цену выкупа или итоговую сумму зачёта больше 0 ₽',
+        color: 'red',
+        title: 'Укажите IMEI / S/N',
+        message: 'Для оприходования Б/У устройства на склад необходим IMEI или серийный номер',
       });
       return;
     }
 
-    const fullDevice = [values.model.trim(), values.memoryColor.trim()]
-      .filter(Boolean)
-      .join(' ');
-    const digits = cleanImeiDigits(values.imeiOrSerial);
-    const validPosImei = digits.length === 15 ? digits : '';
+    let trackingType: ReceivingTrackingType = 'imei';
+    let normalizedCode = digits;
 
-    onApplyToPos({
-      device: fullDevice,
-      imei: validPosImei,
-      amount: calculation.finalRub,
-      sellerName: values.sellerName.trim(),
-      sellerPhone: values.sellerPhone.trim(),
-    });
+    if (isNumericCandidate) {
+      if (digits.length !== 15) {
+        setError('imeiOrSerial', {
+          type: 'manual',
+          message: 'IMEI должен состоять ровно из 15 цифр',
+        });
+        playScanError();
+        return;
+      }
+      if (!isValidImeiLuhn(digits)) {
+        setError('imeiOrSerial', {
+          type: 'manual',
+          message: 'Ошибка контрольной цифры IMEI (алгоритм Луна) — проверьте цифры',
+        });
+        playScanError();
+        return;
+      }
+      trackingType = 'imei';
+      normalizedCode = digits;
+    } else {
+      const serialClean = normalizeSerialCode(rawCode);
+      if (serialClean.length < 6) {
+        setError('imeiOrSerial', {
+          type: 'manual',
+          message: 'Серийный номер (S/N) должен содержать минимум 6 символов',
+        });
+        playScanError();
+        return;
+      }
+      trackingType = 'serial';
+      normalizedCode = serialClean;
+    }
 
-    notifications.show({
-      color: 'teal',
-      title: 'Trade-In применён в чек',
-      message: `${fullDevice} — зачёт −${formatMoney(calculation.finalRub)}`,
-    });
-    onClose();
+    if (activeCodeSet.has(normalizedCode)) {
+      setError('imeiOrSerial', {
+        type: 'manual',
+        message: 'Устройство с этим IMEI / S/N уже числится на складе магазина',
+      });
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Дубликат IMEI / S/N на складе',
+        message: `Код ${normalizedCode} уже активен в остатках склада.`,
+      });
+      return;
+    }
+
+    clearErrors('imeiOrSerial');
+
+    if (calculation.finalRub <= 0) {
+      playScanError();
+      notifications.show({
+        color: 'orange',
+        title: 'Укажите сумму выкупа',
+        message: 'Сумма выкупа (зачёта) Trade-In должна быть больше 0 ₽',
+      });
+      return;
+    }
+
+    // Обязательная защита чек-листа Б/У (FMI Off / выход из iCloud и критичные пункты)
+    const inspectionCheck = getInspectionValidation(inspectionState);
+    if (inspectionCheck.hasCriticalWarning && !inspectionOverride) {
+      setShowInspectionWarning(true);
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Не подтверждён выход из iCloud / FMI Off',
+        message: inspectionCheck.warningMessage,
+      });
+      return;
+    }
+
+    const targetWarehouseId = String(
+      safeWarehouseValue || currentStore?.cashWh || defaultRetailWarehouseId || '',
+    ).trim();
+
+    if (!targetWarehouseId) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Не выбран склад точки',
+        message: 'Выберите активную торговую точку или склад оприходования Б/У',
+      });
+      return;
+    }
+
+    if (!online) {
+      notifications.show({
+        color: 'orange',
+        title: 'Нет подключения к интернету',
+        message: 'Оприходование выкупленного устройства требует подключения к сети.',
+      });
+      return;
+    }
+
+    const fullDeviceTitle = composeFullDeviceTitle(values);
+    const effectiveRetailRub =
+      values.retailPrice !== '' && Number(values.retailPrice) > 0
+        ? Number(values.retailPrice)
+        : suggestUsedRetailPrice(calculation.finalRub);
+    const batteryVal =
+      values.batteryPercent === '' || values.batteryPercent === null
+        ? null
+        : Math.min(100, Math.max(0, Math.round(Number(values.batteryPercent))));
+    const syncedNote = syncInspectionDefectsIntoComment(values.usedComment, inspectionState);
+    const resolvedCategoryId = resolveUsedCategoryId(fullDeviceTitle);
+
+    setSubmittingMode(mode);
+    try {
+      const receiveRes = await receiveMutation.mutateAsync({
+        requestId: generateUuid(),
+        warehouseId: targetWarehouseId,
+        sourceKind: 'buyout',
+        supplierId: null,
+        comment: `Trade-In ${docNumber}${values.sellerName.trim() ? ` · ${values.sellerName.trim()}` : ''}`,
+        lines: [
+          {
+            modelName: fullDeviceTitle,
+            productId: null,
+            categoryId: resolvedCategoryId,
+            trackingType,
+            serialOrImei: normalizedCode,
+            quantity: 1,
+            imei: trackingType === 'imei' ? normalizedCode : '',
+            condition: 'used',
+            batteryHealth: batteryVal,
+            storage: values.storage.trim() || undefined,
+            color: values.color.trim() || undefined,
+            note: syncedNote || undefined,
+            purchasePrice: calculation.finalRub,
+            retailPrice: effectiveRetailRub,
+          },
+        ],
+      });
+
+      learnDeviceFromReceipt({
+        imei: trackingType === 'imei' ? normalizedCode : undefined,
+        modelId: null,
+        modelName: fullDeviceTitle,
+        categoryId: resolvedCategoryId,
+        storage: values.storage.trim() || undefined,
+        color: values.color.trim() || undefined,
+        retailPrice: effectiveRetailRub,
+        purchasePrice: calculation.finalRub,
+      });
+
+      const resolvedStoreName = currentStore?.name || storeName || 'ТЦ Союз';
+
+      // Асинхронный fire-and-forget Telegram-алерт о выкупе Б/У
+      notifyTelegramTradeIn({
+        storeName: resolvedStoreName,
+        cashierName: effectiveStaff.fullName,
+        receiptNum: receiveRes.docNum,
+        deviceModel: fullDeviceTitle,
+        imei: normalizedCode,
+        tradeInAmountRub: calculation.finalRub,
+      });
+
+      const printData = buildContractPrintPayload(values, receiveRes.docNum || docNumber);
+
+      if (mode === 'pos_exchange' && onApplyToPos) {
+        onApplyToPos({
+          device: fullDeviceTitle,
+          imei: normalizedCode,
+          amount: calculation.finalRub,
+          sellerName: values.sellerName.trim(),
+          sellerPhone: values.sellerPhone.trim(),
+          alreadyReceivedToStock: true,
+          receivedDocNum: receiveRes.docNum,
+        });
+      }
+
+      playScanSuccess();
+
+      notifications.show({
+        color: 'teal',
+        autoClose: 14000,
+        title:
+          mode === 'pos_exchange'
+            ? `Trade-In принят на склад и зачтён (−${formatMoney(calculation.finalRub)})`
+            : `Выкуп Б/У принят на склад (док. №${receiveRes.docNum})`,
+        message: (
+          <Stack gap={8} mt={4}>
+            <Text size="xs">
+              <b>{fullDeviceTitle}</b> · {normalizedCode} · выкуп{' '}
+              <b>{formatMoney(calculation.finalRub)}</b>
+            </Text>
+            <Group gap={6}>
+              <Button
+                type="button"
+                size="compact-xs"
+                color="teal"
+                variant="filled"
+                leftSection={<Printer size={13} />}
+                data-testid="toast-print-buyout-act-btn"
+                onClick={() => {
+                  void printTradeInContractA4([printData]);
+                }}
+              >
+                Печать Акта выкупа (PDF)
+              </Button>
+            </Group>
+          </Stack>
+        ),
+      });
+
+      onClose();
+
+      if (autoPrintAct) {
+        void printTradeInContractA4([printData], { silentNotifications: true });
+      }
+    } catch (err) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка проведения выкупа Trade-In',
+        message:
+          err instanceof Error ? err.message : 'Не удалось принять Б/У устройство на склад',
+      });
+    } finally {
+      setSubmittingMode(null);
+    }
   };
+
+  const currentBatteryNum =
+    watchedBattery !== '' && watchedBattery !== null && Number.isFinite(Number(watchedBattery))
+      ? Number(watchedBattery)
+      : null;
+
+  const trimmedCode = (watchedImeiOrSerial ?? '').trim();
+  const codeDigits = cleanImeiDigits(trimmedCode);
+  const isCodeValid15Luhn =
+    /^[\d\s-]+$/.test(trimmedCode) && codeDigits.length === 15 && isValidImeiLuhn(codeDigits);
 
   return (
     <Modal
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
-      centered
       size="lg"
-      zIndex={340}
+      centered={!isMobile}
       title={
-        <Group gap="xs" wrap="nowrap">
-          <Calculator size={19} color="#2563EB" />
+        <Group gap={8} wrap="wrap">
+          <Calculator size={18} color="#2563EB" />
           <Text fw={700} size="md">
-            Калькулятор выкупа Trade-In
+            Оформление выкупа Б/У / Trade-In
           </Text>
-          <Badge size="xs" variant="light" color="gray" className="tabular-nums">
+          <Badge size="sm" variant="light" color="blue" className="tabular-nums">
             {docNumber}
           </Badge>
         </Group>
       }
     >
-      <Stack gap="md">
-        {/* 1. Данные оцениваемого устройства */}
-        <Paper p="sm" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+      <Stack gap="sm">
+        {/* 1. Устройство клиента + IMEI / S/N с автоопределением */}
+        <Paper p="sm" withBorder style={{ backgroundColor: '#F8FAFC' }}>
           <Stack gap="xs">
-            <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-              1. Данные устройства
-            </Text>
+            <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                1. Устройство клиента (приёмка на склад Б/У)
+              </Text>
+              {recognizedHint && (
+                <Badge
+                  size="xs"
+                  color="teal"
+                  variant="light"
+                  leftSection={<Sparkles size={11} />}
+                >
+                  {recognizedHint}
+                </Badge>
+              )}
+            </Group>
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <TextInput
-                label="Модель устройства"
-                placeholder="Например: iPhone 14 Pro"
-                withAsterisk
-                {...register('model')}
-                error={errors.model?.message}
+                size="xs"
+                label="IMEI (15 цифр) или Серийный номер (S/N)"
+                placeholder="Отсканируйте или введите IMEI / S/N"
+                required
+                data-testid="tradein-imei-input"
+                className="mono-imei tabular-nums"
+                rightSectionWidth={isCodeValid15Luhn ? 66 : undefined}
+                rightSection={
+                  isCodeValid15Luhn ? (
+                    <Badge size="xs" color="teal" variant="light">
+                      Luhn OK
+                    </Badge>
+                  ) : undefined
+                }
+                {...register('imeiOrSerial', {
+                  onChange: (e) => {
+                    tryRecognizeDeviceCode(String(e.target.value ?? ''));
+                  },
+                })}
+                error={errors.imeiOrSerial?.message}
               />
-              <TextInput
-                label="Память и цвет"
-                placeholder="Например: 256GB Deep Purple"
-                {...register('memoryColor')}
-              />
+
+              {warehouseOptions.length > 0 && (
+                <Select
+                  size="xs"
+                  label="Склад оприходования Б/У"
+                  data={warehouseOptions}
+                  value={safeWarehouseValue}
+                  comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+                  onChange={(val) => {
+                    if (val) {
+                      setValue('warehouseId', String(val), { shouldDirty: true });
+                    }
+                  }}
+                />
+              )}
             </SimpleGrid>
 
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+              <Box style={{ gridColumn: isMobile ? undefined : 'span 2' }}>
+                <TextInput
+                  size="xs"
+                  label="Модель устройства"
+                  placeholder="Например: Apple iPhone 14 Pro"
+                  required
+                  data-testid="tradein-model-input"
+                  {...register('model')}
+                  error={errors.model?.message}
+                />
+              </Box>
               <TextInput
-                label="IMEI / Серийный номер"
-                placeholder="350000000000000"
-                className="mono-imei"
-                {...register('imeiOrSerial')}
+                size="xs"
+                label="Цвет"
+                placeholder="Например: Space Black"
+                data-testid="tradein-color-input"
+                {...register('color')}
               />
+            </SimpleGrid>
 
-              <Controller
-                control={control}
-                name="batteryPercent"
-                render={({ field }) => (
-                  <NumberInput
-                    label="Состояние АКБ (%)"
-                    placeholder="88%"
-                    min={0}
-                    max={100}
-                    suffix="%"
-                    allowDecimal={false}
-                    allowNegative={false}
-                    hideControls
-                    inputMode="numeric"
-                    value={field.value}
-                    onChange={(val) => {
-                      const next = val === '' ? '' : Math.min(100, Math.max(0, Number(val)));
-                      field.onChange(next);
-                      if (typeof next === 'number') {
-                        const rows = getValues('checklist');
-                        const idx80 = rows.findIndex((r) => r.id === 'bat_under_80');
-                        const idx85 = rows.findIndex((r) => r.id === 'bat_under_85');
-                        if (next > 0 && next < 80 && idx80 >= 0) {
-                          setValue(`checklist.${idx80}.checked`, true);
-                          if (idx85 >= 0) setValue(`checklist.${idx85}.checked`, false);
-                        } else if (next >= 80 && next < 85 && idx85 >= 0) {
-                          setValue(`checklist.${idx85}.checked`, true);
-                          if (idx80 >= 0) setValue(`checklist.${idx80}.checked`, false);
-                        }
+            <Box>
+              <Text size="xs" fw={500} mb={4}>
+                Память
+              </Text>
+              <Group gap={5} wrap="wrap">
+                {STORAGE_CHIP_OPTIONS.map((chip) => {
+                  const active =
+                    (watchedStorage ?? '').trim().toLowerCase() === chip.value.toLowerCase();
+                  return (
+                    <Button
+                      key={chip.value}
+                      type="button"
+                      size="compact-xs"
+                      radius="xl"
+                      variant={active ? 'filled' : 'default'}
+                      color={active ? 'blue' : 'gray'}
+                      className="tabular-nums"
+                      onClick={() =>
+                        setValue('storage', active ? '' : chip.value, {
+                          shouldDirty: true,
+                        })
                       }
-                    }}
-                  />
-                )}
-              />
+                    >
+                      {chip.label}
+                    </Button>
+                  );
+                })}
+              </Group>
+            </Box>
 
+            {/* Быстрые чипсы Б/У (Состояние, Комплектация, АКБ %) */}
+            <UsedConditionChips
+              comment={watchedUsedComment ?? ''}
+              onCommentChange={(nextComment) =>
+                setValue('usedComment', nextComment, { shouldDirty: true })
+              }
+              battery={currentBatteryNum}
+              onBatteryChange={(pct) =>
+                setValue('batteryPercent', pct, { shouldDirty: true })
+              }
+              batteryTrailingSlot={
+                <Controller
+                  control={control}
+                  name="batteryPercent"
+                  render={({ field }) => (
+                    <NumberInput
+                      size="xs"
+                      aria-label="Точный процент АКБ Trade-In"
+                      placeholder="%"
+                      w={82}
+                      min={0}
+                      max={100}
+                      suffix="%"
+                      allowNegative={false}
+                      hideControls
+                      className="tabular-nums"
+                      value={field.value}
+                      onChange={(v) => field.onChange(v === '' || v === null ? '' : Number(v))}
+                    />
+                  )}
+                />
+              }
+            />
+
+            <TextInput
+              size="xs"
+              label="Комментарий состояния Б/У (для карточки склада, ценника и Акта выкупа)"
+              placeholder="Состояние, комплект и замечания…"
+              data-testid="tradein-used-comment-input"
+              {...register('usedComment')}
+            />
+          </Stack>
+        </Paper>
+
+        {/* 2. Интерактивный чек-лист диагностики Б/У (11 пунктов + защита FMI Off) */}
+        <UsedInspectionChecklist
+          value={inspectionState}
+          onChange={handleInspectionChange}
+          showWarningAlert={showInspectionWarning}
+          overrideConfirmed={inspectionOverride}
+          onOverrideConfirmedChange={setInspectionOverride}
+          compact
+        />
+
+        {/* 3. Сумма выкупа (зачёта) + рекомендуемая цена витрины Б/У */}
+        <Paper
+          p="sm"
+          withBorder
+          style={{
+            backgroundColor: '#EFF6FF',
+            borderColor: '#BFDBFE',
+          }}
+        >
+          <Stack gap="xs">
+            <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+              <Text size="xs" fw={700} c="blue.9" tt="uppercase">
+                3. Сумма выкупа (зачёта) и цена витрины Б/У
+              </Text>
+              <Button
+                type="button"
+                size="compact-xs"
+                variant="subtle"
+                color="blue"
+                rightSection={
+                  deductionsOpened ? <ChevronUp size={13} /> : <ChevronDown size={13} />
+                }
+                onClick={() => setDeductionsOpened((o) => !o)}
+              >
+                Калькулятор вычетов на ремонт
+                {calculation.totalDeductionsRub > 0
+                  ? ` (−${formatMoney(calculation.totalDeductionsRub)})`
+                  : ''}
+              </Button>
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <Controller
                 control={control}
                 name="basePrice"
                 render={({ field }) => (
                   <NumberInput
-                    label="Базовая цена выкупа"
-                    placeholder="50 000 ₽"
+                    size="sm"
+                    label={
+                      deductionsOpened
+                        ? 'Базовая оценка идеала, ₽'
+                        : 'Сумма выкупа (зачёта клиенту), ₽'
+                    }
+                    placeholder="Например: 42 000"
+                    required
+                    data-testid="tradein-buyback-price-input"
                     thousandSeparator=" "
                     suffix=" ₽"
                     min={0}
@@ -457,379 +1198,362 @@ export function TradeInCalculatorModal({
                     allowNegative={false}
                     hideControls
                     inputMode="numeric"
-                    value={field.value === 0 ? '' : field.value}
-                    onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
-                    styles={{
-                      input: {
-                        fontWeight: 700,
-                        fontVariantNumeric: 'tabular-nums',
-                      },
+                    className="tabular-nums"
+                    value={field.value}
+                    onChange={(val) => field.onChange(Number(val) || 0)}
+                    error={errors.basePrice?.message}
+                  />
+                )}
+              />
+
+              <Controller
+                control={control}
+                name="retailPrice"
+                render={({ field }) => (
+                  <NumberInput
+                    size="sm"
+                    label="Цена продажи Б/У на витрину, ₽"
+                    placeholder="Авто-расчёт (+18%)"
+                    data-testid="tradein-retail-price-input"
+                    thousandSeparator=" "
+                    suffix=" ₽"
+                    min={0}
+                    decimalScale={0}
+                    allowNegative={false}
+                    hideControls
+                    inputMode="numeric"
+                    className="tabular-nums"
+                    value={field.value}
+                    onChange={(val) => {
+                      setRetailTouched(true);
+                      field.onChange(val === '' ? '' : Number(val));
                     }}
                   />
                 )}
               />
             </SimpleGrid>
 
-            <Stack gap={4}>
-              <TextInput
-                size="xs"
-                label="Комплектность при приёме"
-                placeholder="Только устройство / коробка / кабель"
-                {...register('completeness')}
-              />
-              <Group gap={6} wrap="wrap">
-                {KIT_QUICK_OPTIONS.map((kit) => (
-                  <Chip
-                    key={kit}
-                    size="xs"
-                    variant="light"
-                    color="blue"
-                    checked={watchedCompleteness.trim() === kit}
-                    onChange={() => {
-                      setValue('completeness', kit, { shouldDirty: true });
-                      const missingIdx = getValues('checklist').findIndex(
-                        (r) => r.id === 'missing_box_cable',
-                      );
-                      if (missingIdx >= 0) {
-                        setValue(`checklist.${missingIdx}.checked`, kit === 'Только устройство');
-                      }
-                    }}
-                  >
-                    {kit}
-                  </Chip>
-                ))}
-              </Group>
-            </Stack>
-          </Stack>
-        </Paper>
+            <Collapse in={deductionsOpened}>
+              <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFFFFF' }}>
+                <Stack gap={6}>
+                  <Group justify="space-between" align="center" wrap="wrap">
+                    <Text size="xs" fw={600} c="dimmed">
+                      Вычеты по прайсу ремонта (сохраняются на кассе)
+                    </Text>
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      color="gray"
+                      size="compact-xs"
+                      leftSection={<RotateCcw size={12} />}
+                      onClick={handleResetPresets}
+                    >
+                      Сбросить суммы
+                    </Button>
+                  </Group>
 
-        {/* 2. Чек-лист технического состояния и дефектов */}
-        <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Stack gap="xs">
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                2. Чек-лист дефектов и вычетов
-              </Text>
-              <Tooltip label="Восстановить суммы вычетов по умолчанию">
-                <Button
-                  type="button"
-                  variant="subtle"
-                  color="gray"
-                  size="compact-xs"
-                  leftSection={<RotateCcw size={12} />}
-                  onClick={handleResetPresets}
-                >
-                  Сбросить суммы
-                </Button>
-              </Tooltip>
-            </Group>
+                  {fields.map((fieldItem, idx) => {
+                    const rowWatched = watchedChecklist?.[idx];
+                    const isChecked = Boolean(rowWatched?.checked);
+                    return (
+                      <Group
+                        key={fieldItem.id}
+                        justify="space-between"
+                        align="center"
+                        wrap="nowrap"
+                        gap="xs"
+                        py={2}
+                      >
+                        <Controller
+                          control={control}
+                          name={`checklist.${idx}.checked`}
+                          render={({ field }) => (
+                            <Checkbox
+                              size="xs"
+                              checked={field.value}
+                              onChange={(e) => field.onChange(e.currentTarget.checked)}
+                              label={<Text size="xs">{fieldItem.label}</Text>}
+                              style={{ flex: 1, minWidth: 0 }}
+                            />
+                          )}
+                        />
+                        <Controller
+                          control={control}
+                          name={`checklist.${idx}.deductionRub`}
+                          render={({ field }) => (
+                            <NumberInput
+                              size="xs"
+                              w={112}
+                              min={0}
+                              step={500}
+                              thousandSeparator=" "
+                              prefix="−"
+                              suffix=" ₽"
+                              decimalScale={0}
+                              allowNegative={false}
+                              hideControls
+                              className="tabular-nums"
+                              value={field.value}
+                              onChange={(val) => {
+                                const numVal = Math.max(0, Number(val) || 0);
+                                field.onChange(numVal);
+                                const nextRows = [...getValues('checklist')];
+                                if (nextRows[idx]) {
+                                  nextRows[idx] = { ...nextRows[idx], deductionRub: numVal };
+                                  persistChecklistAmounts(nextRows);
+                                }
+                              }}
+                              styles={{
+                                input: {
+                                  textAlign: 'right',
+                                  fontWeight: isChecked ? 700 : 500,
+                                },
+                              }}
+                            />
+                          )}
+                        />
+                      </Group>
+                    );
+                  })}
 
-            <Stack gap={6}>
-              {fields.map((field, index) => {
-                const isChecked = Boolean(watchedChecklist?.[index]?.checked);
-                return (
-                  <Group
-                    key={field.id}
-                    justify="space-between"
-                    align="center"
-                    wrap="nowrap"
-                    gap="xs"
-                    py={4}
-                    px={8}
-                    style={{
-                      borderRadius: 8,
-                      backgroundColor: isChecked ? '#FEF2F2' : '#F8FAFC',
-                      border: isChecked ? '1px solid #FECACA' : '1px solid #E2E8F0',
-                    }}
-                  >
+                  <Divider variant="dashed" />
+
+                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
                     <Controller
                       control={control}
-                      name={`checklist.${index}.checked`}
-                      render={({ field: chk }) => (
-                        <Checkbox
-                          size="sm"
-                          color="red"
-                          checked={Boolean(chk.value)}
-                          onChange={(e) => chk.onChange(e.currentTarget.checked)}
-                          label={
-                            <Text size="xs" fw={isChecked ? 600 : 500} lh={1.25}>
-                              {watchedChecklist?.[index]?.label ?? field.label}
-                            </Text>
-                          }
-                          styles={{ body: { alignItems: 'center' } }}
-                          style={{ flex: 1, minWidth: 0 }}
+                      name="customAdjustMode"
+                      render={({ field }) => (
+                        <SegmentedControl
+                          size="xs"
+                          value={field.value}
+                          onChange={(val) => field.onChange(val as 'deduct' | 'bonus')}
+                          data={[
+                            { label: '− Вычет', value: 'deduct' },
+                            { label: '+ Бонус', value: 'bonus' },
+                          ]}
                         />
                       )}
                     />
-
                     <Controller
                       control={control}
-                      name={`checklist.${index}.deductionRub`}
-                      render={({ field: ded }) => (
+                      name="customAdjustAmount"
+                      render={({ field }) => (
                         <NumberInput
                           size="xs"
-                          w={118}
-                          aria-label={`Сумма вычета: ${field.label}`}
+                          placeholder="Сумма (₽)"
                           thousandSeparator=" "
-                          prefix="−"
                           suffix=" ₽"
                           min={0}
                           decimalScale={0}
                           allowNegative={false}
                           hideControls
-                          inputMode="numeric"
-                          value={ded.value}
-                          onChange={(val) => {
-                            const nextNum = val === '' ? 0 : Math.max(0, Math.round(Number(val) || 0));
-                            ded.onChange(nextNum);
-                            const updated = [...getValues('checklist')];
-                            if (updated[index]) {
-                              updated[index] = { ...updated[index], deductionRub: nextNum };
-                              persistChecklistAmounts(updated);
-                            }
-                          }}
-                          styles={{
-                            input: {
-                              textAlign: 'right',
-                              fontWeight: 700,
-                              fontVariantNumeric: 'tabular-nums',
-                              color: isChecked ? '#DC2626' : '#475569',
-                            },
-                          }}
+                          className="tabular-nums"
+                          value={field.value}
+                          onChange={(val) => field.onChange(Number(val) || 0)}
                         />
                       )}
                     />
-                  </Group>
-                );
-              })}
-            </Stack>
-
-            <Divider my={4} color="#E2E8F0" label="Свой вычет / доплата" labelPosition="left" />
-
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-              <Controller
-                control={control}
-                name="customAdjustMode"
-                render={({ field }) => (
-                  <SegmentedControl
-                    size="xs"
-                    radius="md"
-                    color={field.value === 'bonus' ? 'teal' : 'red'}
-                    value={field.value}
-                    onChange={(val) => field.onChange(val as 'deduct' | 'bonus')}
-                    data={[
-                      { label: 'Вычет (−)', value: 'deduct' },
-                      { label: 'Доплата (+)', value: 'bonus' },
-                    ]}
-                  />
-                )}
-              />
-
-              <Controller
-                control={control}
-                name="customAdjustAmount"
-                render={({ field }) => (
-                  <NumberInput
-                    size="xs"
-                    placeholder="Сумма (₽)"
-                    aria-label="Сумма своего вычета или доплаты"
-                    thousandSeparator=" "
-                    prefix={watchedCustomMode === 'bonus' ? '+' : '−'}
-                    suffix=" ₽"
-                    min={0}
-                    decimalScale={0}
-                    allowNegative={false}
-                    hideControls
-                    inputMode="numeric"
-                    value={field.value === 0 ? '' : field.value}
-                    onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
-                    styles={{
-                      input: {
-                        fontWeight: 700,
-                        fontVariantNumeric: 'tabular-nums',
-                      },
-                    }}
-                  />
-                )}
-              />
-
-              <TextInput
-                size="xs"
-                placeholder="Комментарий (напр. хрипит динамик)"
-                aria-label="Комментарий к вычету или доплате"
-                {...register('customAdjustComment')}
-              />
-            </SimpleGrid>
-
-            {(Number(watchedCustomAmount) > 0 || watchedCustomComment.trim().length > 0) && (
-              <Text size="11px" c="dimmed">
-                Учтено в акте осмотра:{' '}
-                <b>
-                  {watchedCustomComment.trim() ||
-                    (watchedCustomMode === 'bonus' ? 'Индивидуальная доплата' : 'Доп. вычет')}
-                </b>
-              </Text>
-            )}
-          </Stack>
-        </Paper>
-
-        {/* 3. Данные продавца (клиента) для договора А4 */}
-        <Paper p="sm" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
-          <Stack gap="xs">
-            <Group justify="space-between" align="center" wrap="wrap">
-              <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                3. Данные продавца (для договора выкупа А4)
-              </Text>
-              <Text size="11px" c="dimmed">
-                Паспорт заполняется опционально для печати договора
-              </Text>
-            </Group>
-
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-              <TextInput
-                size="xs"
-                label="ФИО продавца"
-                placeholder="Иванов Иван Иванович"
-                {...register('sellerName')}
-              />
-              <Controller
-                control={control}
-                name="sellerPhone"
-                render={({ field }) => (
-                  <MaskedTextInput
-                    size="xs"
-                    label="Телефон продавца"
-                    placeholder="+7 (000) 000-00-00"
-                    maskPattern="+{7} (000) 000-00-00"
-                    normalizeLeadingEight
-                    value={field.value}
-                    onChange={(masked) => field.onChange(masked)}
-                  />
-                )}
-              />
-            </SimpleGrid>
-
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-              <TextInput
-                size="xs"
-                label="Паспорт: серия и номер"
-                placeholder="22 18 № 654321"
-                {...register('passportSeriesNumber')}
-              />
-              <TextInput
-                size="xs"
-                label="Кем и когда выдан"
-                placeholder="ГУ МВД России по Нижегородской обл., 14.05.2020"
-                {...register('passportIssuedBy')}
-              />
-            </SimpleGrid>
-          </Stack>
-        </Paper>
-
-        {/* 4. Живой расчёт итоговой цены выкупа + ручная корректировка */}
-        <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #93C5FD' }}>
-          <Stack gap="xs">
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Group gap="xs" wrap="wrap">
-                <Text size="xs" c="dimmed" className="tabular-nums">
-                  База: <b>{formatMoney(calculation.baseRub)}</b>
-                </Text>
-                {calculation.totalDeductionsRub > 0 && (
-                  <Badge size="sm" color="red" variant="light" className="tabular-nums">
-                    Вычеты: −{formatMoney(calculation.totalDeductionsRub)}
-                  </Badge>
-                )}
-                {calculation.bonusRub > 0 && (
-                  <Badge size="sm" color="teal" variant="light" className="tabular-nums">
-                    Доплата: +{formatMoney(calculation.bonusRub)}
-                  </Badge>
-                )}
-                {calculation.hasManualOverride && (
-                  <Badge size="sm" color="orange" variant="light">
-                    Скорректировано вручную
-                  </Badge>
-                )}
-              </Group>
-
-              <Group gap={6} wrap="nowrap">
-                <Controller
-                  control={control}
-                  name="manualFinalPrice"
-                  render={({ field }) => (
-                    <NumberInput
+                    <TextInput
                       size="xs"
-                      w={165}
-                      placeholder="Ручная цена (₽)"
-                      aria-label="Ручная корректировка итоговой цены"
-                      thousandSeparator=" "
-                      suffix=" ₽"
-                      min={0}
-                      decimalScale={0}
-                      allowNegative={false}
-                      hideControls
-                      inputMode="numeric"
-                      value={field.value}
-                      onChange={(val) => field.onChange(val === '' ? '' : Number(val))}
+                      placeholder="Причина корректировки"
+                      {...register('customAdjustComment')}
                     />
-                  )}
-                />
-                {calculation.hasManualOverride && (
-                  <Button
-                    type="button"
-                    size="compact-xs"
-                    variant="subtle"
-                    color="blue"
-                    onClick={() => setValue('manualFinalPrice', '')}
-                  >
-                    По чек-листу
-                  </Button>
-                )}
-              </Group>
-            </Group>
+                  </SimpleGrid>
+
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Text size="xs" c="dimmed" className="tabular-nums">
+                      По формуле: {formatMoney(calculation.autoFinalRub)}
+                    </Text>
+                    <Group gap={6} wrap="nowrap">
+                      <Controller
+                        control={control}
+                        name="manualFinalPrice"
+                        render={({ field }) => (
+                          <NumberInput
+                            size="xs"
+                            w={155}
+                            placeholder="Ручной итог (₽)"
+                            thousandSeparator=" "
+                            suffix=" ₽"
+                            min={0}
+                            decimalScale={0}
+                            allowNegative={false}
+                            hideControls
+                            className="tabular-nums"
+                            value={field.value}
+                            onChange={(val) => field.onChange(val === '' ? '' : Number(val))}
+                          />
+                        )}
+                      />
+                      {calculation.hasManualOverride && (
+                        <Button
+                          type="button"
+                          size="compact-xs"
+                          variant="subtle"
+                          onClick={() => setValue('manualFinalPrice', '')}
+                        >
+                          Сброс
+                        </Button>
+                      )}
+                    </Group>
+                  </Group>
+                </Stack>
+              </Paper>
+            </Collapse>
 
             <Group justify="space-between" align="baseline">
-              <Text size="sm" fw={700}>
-                Итоговая цена выкупа:
+              <Text size="sm" fw={700} c="#0F172A">
+                Итого к выкупу / зачёту:
               </Text>
-              <Text size="xl" fw={800} c="blue.7" className="tabular-nums">
+              <Text
+                size="xl"
+                fw={800}
+                c="blue.7"
+                className="tabular-nums"
+                data-testid="tradein-final-amount"
+              >
                 {formatMoney(calculation.finalRub)}
               </Text>
             </Group>
           </Stack>
         </Paper>
 
-        {/* 5. Футер действий */}
-        <Box className="crm-sticky-modal-footer">
-          <Group justify="space-between" gap="xs" wrap="wrap">
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<Printer size={16} />}
-              loading={printingContract}
-              onClick={() => void handlePrintContractA4()}
-              style={{ flex: isMobile ? '1 1 100%' : undefined }}
-              mih={42}
-            >
-              Печать договора выкупа (А4)
-            </Button>
-
-            <Group gap="xs" style={{ flex: isMobile ? '1 1 100%' : undefined }} grow={isMobile}>
-              <Button type="button" variant="subtle" color="gray" onClick={onClose} mih={42}>
-                Закрыть
+        {/* 4. Паспортные и контактные данные клиента (опционально, для Акта выкупа PDF) */}
+        <Paper p="xs" withBorder>
+          <Stack gap="xs">
+            <Group justify="space-between" align="center">
+              <Button
+                type="button"
+                variant="subtle"
+                color="dark"
+                size="compact-xs"
+                leftSection={<User size={14} />}
+                rightSection={clientOpened ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                onClick={() => setClientOpened((o) => !o)}
+              >
+                Данные клиента для Акта выкупа (ФИО, телефон, паспорт — опционально)
               </Button>
-              {onApplyToPos && (
+            </Group>
+
+            <Collapse in={clientOpened}>
+              <Stack gap="xs" pt={4}>
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                  <TextInput
+                    size="xs"
+                    label="ФИО клиента (Продавца)"
+                    placeholder="Иванов Иван Иванович"
+                    data-testid="tradein-client-name-input"
+                    {...register('sellerName')}
+                  />
+                  <Controller
+                    control={control}
+                    name="sellerPhone"
+                    render={({ field }) => (
+                      <MaskedTextInput
+                        size="xs"
+                        label="Телефон клиента"
+                        placeholder="+7 (900) 000-00-00"
+                        maskPattern="+{7} (000) 000-00-00"
+                        normalizeLeadingEight
+                        value={field.value}
+                        onChange={(masked) => field.onChange(masked)}
+                      />
+                    )}
+                  />
+                </SimpleGrid>
+
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                  <TextInput
+                    size="xs"
+                    label="Паспорт РФ (серия и номер)"
+                    placeholder="2218 123456"
+                    {...register('passportSeriesNumber')}
+                  />
+                  <TextInput
+                    size="xs"
+                    label="Кем и когда выдан паспорт"
+                    placeholder="ГУ МВД России по Нижегородской обл., 12.05.2020"
+                    {...register('passportIssuedBy')}
+                  />
+                </SimpleGrid>
+              </Stack>
+            </Collapse>
+          </Stack>
+        </Paper>
+
+        {!online && (
+          <Alert color="orange" variant="light">
+            Нет подключения к сети — оприходование Б/У устройства на склад временно недоступно.
+          </Alert>
+        )}
+
+        {/* 5. Закреплённый футер сквозного оформления */}
+        <Box className="crm-sticky-modal-footer">
+          <Stack gap={8}>
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Checkbox
+                size="xs"
+                checked={autoPrintAct}
+                onChange={(e) => setAutoPrintAct(e.currentTarget.checked)}
+                data-testid="tradein-autoprint-checkbox"
+                label="Сразу открыть печать Акта выкупа (PDF)"
+              />
+              <Button
+                type="button"
+                size="compact-xs"
+                variant="subtle"
+                color="gray"
+                leftSection={<Printer size={14} />}
+                loading={printingContract}
+                onClick={() => void handlePrintContractA4()}
+              >
+                Предпросмотр Акта (А4)
+              </Button>
+            </Group>
+
+            <Group justify="space-between" gap="xs" wrap="wrap">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<PackagePlus size={16} />}
+                loading={submittingMode === 'stock_only'}
+                disabled={submittingMode !== null || !online}
+                data-testid="tradein-buyout-only-btn"
+                onClick={() => void handleCompleteBuyout('stock_only')}
+                style={{ flex: isMobile ? '1 1 100%' : undefined }}
+                mih={42}
+              >
+                Только выкуп (на склад)
+              </Button>
+
+              {onApplyToPos ? (
                 <Button
                   type="button"
                   color="teal"
-                  leftSection={<Check size={16} />}
-                  onClick={() => void handleApplyToReceipt()}
+                  leftSection={<ArrowRightLeft size={16} />}
+                  loading={submittingMode === 'pos_exchange'}
+                  disabled={submittingMode !== null || !online}
+                  data-testid="tradein-exchange-pos-btn"
+                  onClick={() => void handleCompleteBuyout('pos_exchange')}
+                  style={{ flex: isMobile ? '1 1 100%' : '1 1 auto' }}
                   mih={42}
                 >
-                  Применить в чек (Trade-In)
+                  Оформить обмен (в Склад + зачесть в POS)
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="subtle"
+                  color="gray"
+                  onClick={onClose}
+                  style={{ flex: isMobile ? '1 1 100%' : undefined }}
+                  mih={42}
+                >
+                  Закрыть
                 </Button>
               )}
             </Group>
-          </Group>
+          </Stack>
         </Box>
       </Stack>
     </Modal>

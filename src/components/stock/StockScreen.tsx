@@ -2327,7 +2327,9 @@ export function StockScreen({
       <TradeInCalculatorModal
         opened={tradeInCalcOpened}
         onClose={() => setTradeInCalcOpened(false)}
-        storeName={currentStore?.name || 'iCase'}
+        staff={staff}
+        currentStore={currentStore}
+        storeName={currentStore?.name || 'ТЦ Союз'}
       />
 
       <PriceTagPrintModal

@@ -209,6 +209,7 @@ export const TradeInFormSchema = z.object({
   device: z.string().default(''),
   imei: z.string().default(''),
   amount: z.coerce.number().min(0, 'Сумма зачёта не может быть отрицательной').default(0),
+  alreadyReceivedToStock: z.boolean().optional(),
 });
 
 export const SaleFormSchema = z
@@ -261,19 +262,23 @@ export const SaleFormSchema = z
           message: 'Укажите сумму оценки Trade-In больше 0 ₽',
         });
       }
-      if (tiRawImei.length > 0 && tiImeiDigits.length !== 15) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['tradeIn', 'imei'],
-          message: 'IMEI устройства Trade-In должен состоять из 15 цифр',
-        });
-      }
-      if (tiAmountKopeks > subtotalKopeks) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['tradeIn', 'amount'],
-          message: 'Сумма зачёта Trade-In не может превышать сумму чека',
-        });
+      const isAlphaSerial = /[A-Za-z]/.test(tiRawImei);
+      if (tiRawImei.length > 0) {
+        if (isAlphaSerial) {
+          if (tiRawImei.replace(/\s+/g, '').length < 6) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['tradeIn', 'imei'],
+              message: 'Серийный номер (S/N) устройства Trade-In должен содержать от 6 символов',
+            });
+          }
+        } else if (tiImeiDigits.length !== 15) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['tradeIn', 'imei'],
+            message: 'IMEI устройства Trade-In должен состоять из 15 цифр',
+          });
+        }
       }
     }
 

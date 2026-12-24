@@ -526,13 +526,13 @@ export interface TradeInAlertPayload {
 }
 
 export function formatTradeInTelegramHtml(p: TradeInAlertPayload): string {
+  const storeTitle = p.storeName || 'iCase';
   const lines = [
-    `🔄 <b>Выкуп Trade-In${p.receiptNum ? ` (чек №${escapeTelegramHtml(p.receiptNum)})` : ''}</b>`,
-    `📍 Точка: <b>${escapeTelegramHtml(p.storeName || 'Основная точка')}</b>`,
-    `👤 Кассир: ${escapeTelegramHtml(p.cashierName || 'Сотрудник')}`,
+    `♻️ <b>Trade-In • ${escapeTelegramHtml(storeTitle)}</b>${p.receiptNum ? ` (№${escapeTelegramHtml(p.receiptNum)})` : ''}`,
     `📱 Модель: <b>${escapeTelegramHtml(p.deviceModel || 'Устройство клиента')}</b>`,
     `🔢 IMEI / S/N: <code>${escapeTelegramHtml(p.imei || 'Не указан')}</code>`,
-    `💰 Сумма зачёта: <b>${escapeTelegramHtml(formatMoneyPlain(p.tradeInAmountRub))}</b>`,
+    `💰 Сумма выкупа: <b>${escapeTelegramHtml(formatMoneyPlain(p.tradeInAmountRub))}</b>`,
+    `👤 Кассир: ${escapeTelegramHtml(p.cashierName || 'Сотрудник')}`,
   ];
   return lines.join('\n');
 }

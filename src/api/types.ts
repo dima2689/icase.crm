@@ -377,6 +377,7 @@ export interface CreateSaleInput {
     device: string;
     imei: string;
     amount: number;
+    alreadyReceivedToStock?: boolean;
   };
   total: number;
   subtotal: number;

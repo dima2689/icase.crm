@@ -587,6 +587,20 @@ test.describe('Модальные окна, правые шторки и вал�
 
     const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
     await imeiInput.fill('356914189999776');
+
+    // Попытка сохранить Б/У без подтверждённого FMI Off автоматически раскрывает чек-лист с красным Alert
+    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toBeVisible();
+    await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toContainText(
+      'не подтверждён выход из iCloud / FMI Off',
+    );
+
+    // Нажимаем «Отметить все как OK», затем вручную подтверждаем FMI Off и Сверку IMEI
+    await receiveDialog.getByTestId('inspection-mark-all-ok').click();
+    await receiveDialog.getByTestId('inspection-fmi_off-ok').click();
+    await receiveDialog.getByTestId('inspection-imei_match-ok').click();
+    await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toBeHidden();
+
     await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
 
     // Появляется уведомление с кнопками в 1 клик WhatsApp и Telegram + запись резерва в crm_stock_reservations_v1
@@ -612,5 +626,106 @@ test.describe('Модальные окна, правые шторки и вал�
     await editDialog.locator('.mantine-SegmentedControl-root').getByText('Б/У', { exact: true }).click();
     await expect(editDialog.getByTestId('used-condition-chips')).toBeVisible();
     await editDialog.getByRole('button', { name: 'Отмена' }).click();
+  });
+
+  test('Сквозной Trade-In → Склад Б/У → Акт выкупа pdfme → Зачёт в POS с чек-листом диагностики Б/У и проверкой FMI Off (в т.ч. 375px)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+
+    // 1. Проверка мобильного вьюпорта 375px: полноэкранная модалка Trade-In без горизонтального скролла
+    await page.setViewportSize({ width: 375, height: 812 });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    await page.getByRole('button', { name: 'Калькулятор Trade-In' }).first().click();
+    const mobileTradeInModal = page.getByRole('dialog').last();
+    await expect(mobileTradeInModal).toBeVisible();
+    await expect(mobileTradeInModal.getByTestId('used-inspection-checklist')).toBeVisible();
+
+    const mobileOverflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(mobileOverflowPx).toBeLessThanOrEqual(1);
+    await mobileTradeInModal.getByRole('button', { name: 'Закрыть' }).click();
+    await expect(mobileTradeInModal).toBeHidden();
+
+    // 2. Переходим в POS на десктопе, добавляем смартфон в чек и открываем сквозной Trade-In
+    await page.setViewportSize({ width: 1366, height: 860 });
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // Добавляем несерийный аксессуар или серийный смартфон в корзину POS
+    await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+    const serialModal = page.getByRole('dialog', { name: /Указать IMEI или серийный номер/i });
+    await expect(serialModal).toBeVisible();
+    await serialModal.getByRole('button', { name: 'Пропустить' }).click();
+    await expect(serialModal).toBeHidden();
+
+    await page.getByLabel('Открыть калькулятор Trade-In').click();
+    const tradeInDialog = page.getByRole('dialog').last();
+    await expect(tradeInDialog).toBeVisible();
+
+    // Вводим валидный по Луну 15-значный IMEI, модель, память, дефект в чек-листе и сумму выкупа 42 000 ₽
+    await tradeInDialog.getByTestId('tradein-imei-input').fill('356914189999776');
+    await tradeInDialog.getByTestId('tradein-model-input').fill('Apple iPhone 14 Pro');
+    await tradeInDialog.getByTestId('tradein-color-input').fill('Space Black');
+    await tradeInDialog.getByRole('button', { name: '128', exact: true }).click();
+    await tradeInDialog.getByTestId('inspection-biometrics-defect').click();
+
+    await expect(tradeInDialog.getByTestId('tradein-used-comment-input')).toHaveValue(
+      /Дефекты: Face ID \/ Touch ID/,
+    );
+    await expect(tradeInDialog.getByTestId('inspection-progress-badge')).toContainText(
+      'Проверено 1/11 • Дефектов: 1',
+    );
+
+    const buybackInput = tradeInDialog.getByTestId('tradein-buyback-price-input');
+    await buybackInput.fill('42000');
+
+    // Попытка оформить обмен без FMI Off блокируется красным предупреждением
+    await tradeInDialog.getByTestId('tradein-exchange-pos-btn').click();
+    await expect(tradeInDialog.getByTestId('inspection-fmi-alert')).toBeVisible();
+    await expect(tradeInDialog.getByTestId('inspection-fmi-alert')).toContainText(
+      'не подтверждён выход из iCloud / FMI Off',
+    );
+
+    // Кнопка «Отметить все как OK» НЕ отмечает FMI Off и Сверку IMEI автоматически
+    await tradeInDialog.getByTestId('inspection-mark-all-ok').click();
+    await expect(tradeInDialog.getByTestId('inspection-progress-badge')).toContainText(
+      'Проверено 9/11 • Дефектов: 1',
+    );
+    await expect(tradeInDialog.getByTestId('inspection-fmi-alert')).toBeVisible();
+
+    // Вручную подтверждаем FMI Off и Сверку IMEI -> предупреждение снимается
+    await tradeInDialog.getByTestId('inspection-fmi_off-ok').click();
+    await tradeInDialog.getByTestId('inspection-imei_match-ok').click();
+    await expect(tradeInDialog.getByTestId('inspection-progress-badge')).toContainText(
+      'Проверено 11/11 • Дефектов: 1',
+    );
+    await expect(tradeInDialog.getByTestId('inspection-fmi-alert')).toBeHidden();
+
+    // Оформляем обмен (в Склад + зачесть в POS)
+    await tradeInDialog.getByTestId('tradein-exchange-pos-btn').click();
+    await expect(tradeInDialog).toBeHidden();
+
+    // Проверяем уведомление с кнопкой «Печать Акта выкупа (PDF)»
+    await expect(page.getByTestId('toast-print-buyout-act-btn')).toBeVisible();
+
+    // В корзине POS сумма выкупа (42 000 ₽) превышает цену адаптера (2 490 ₽) -> итог к оплате 0 ₽ (не уходит в минус!)
+    const posSummaryRow = page.getByTestId('pos-tradein-summary-row');
+    await expect(posSummaryRow).toBeVisible();
+    await expect(posSummaryRow).toContainText(
+      'Зачёт Trade-In (Apple iPhone 14 Pro 128GB Space Black, IMEI 356914189999776):',
+    );
+    await expect(posSummaryRow).toContainText('−42 000');
+
+    // Пробиваем чек и убеждаемся, что выкупленный Б/У телефон сразу числится на складе точки
+    await page.getByRole('button', { name: /Пробить чек/i }).click();
+    await expect(page.getByText(/Чек №.*проведён/i).first()).toBeVisible();
+
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 14 Pro 128GB Space Black');
+    await expect(page.locator('main')).toContainText('356914189999776');
   });
 });

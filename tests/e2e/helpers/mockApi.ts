@@ -682,9 +682,22 @@ export async function setupMockCrm(
           return;
         }
         case 'create_pos_sale_once': {
-          const saleId = `sale-${Date.now()}`;
+          const suffix12 = String(Date.now()).slice(-12).padStart(12, '0');
+          const saleId = `11111111-2222-4333-8444-${suffix12}`;
           const saleNum = `S-${Date.now().toString().slice(-4)}`;
-          await fulfillJson(route, { id: saleId, sale_id: saleId, num: saleNum });
+          const nowIso = new Date().toISOString();
+          const pObj = (payload.p && typeof payload.p === 'object' ? payload.p : {}) as Record<string, unknown>;
+          if (Array.isArray((db as unknown as { sales?: Array<Record<string, unknown>> }).sales)) {
+            (db as unknown as { sales: Array<Record<string, unknown>> }).sales.unshift({
+              id: saleId,
+              num: saleNum,
+              created_at: nowIso,
+              tradein_amount: Number(pObj.p_tradein_amount ?? 0),
+              tradein_device: pObj.p_tradein_device ?? null,
+              tradein_imei: pObj.p_tradein_imei ?? null,
+            });
+          }
+          await fulfillJson(route, saleId);
           return;
         }
         case 'preorder_update': {

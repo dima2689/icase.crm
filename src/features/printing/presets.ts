@@ -1036,7 +1036,7 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
     },
     {
       id: 'preset-tradein-contract-a4',
-      name: 'Договор выкупа Trade-In (А4)',
+      name: 'Акт выкупа / Trade-In (А4)',
       type: 'document',
       purpose: 'tradein_contract',
       widthMm: 210,
@@ -1535,7 +1535,7 @@ function buildTradeInContractA4Template(): Template {
           fontName: 'Montserrat-Bold',
           fontColor: '#2563EB',
           lineHeight: 1.2,
-          content: 'ДОГОВОР КУПЛИ-ПРОДАЖИ (ВЫКУПА) УСТРОЙСТВА',
+          content: 'АКТ ВЫКУПА / ДОГОВОР КУПЛИ-ПРОДАЖИ УСТРОЙСТВА (TRADE-IN)',
           readOnly: true,
         }),
         textSchema('doc_number', 134, 14, 60, 7, {
@@ -1631,7 +1631,7 @@ function buildTradeInContractA4Template(): Template {
         textSchema('ti_lbl_defects', 20, 113, 40, 6, {
           fontSize: 9,
           fontColor: '#475569',
-          content: 'Состояние / вычеты:',
+          content: 'Состояние / чек-лист:',
           readOnly: true,
         }),
         textSchema('defect', 62, 113, 128, 28, {
@@ -2021,10 +2021,18 @@ export function tradeInToContractPrintData(input: TradeInContractPrintInput): Pr
     .filter(Boolean)
     .join(', ');
 
+  const rawStore = input.storeName.trim();
+  const formattedStoreName =
+    !rawStore || rawStore.toLowerCase() === 'icase'
+      ? 'iCase • ТЦ Союз'
+      : rawStore.toLowerCase().includes('icase')
+        ? rawStore.replace(/\s*[·•]\s*/g, ' • ')
+        : `iCase • ${rawStore}`;
+
   return {
     ...DEFAULT_SAMPLE_DATA,
-    store_name: input.storeName.trim() || 'iCase',
-    doc_number: `Договор №${input.docNumber}`,
+    store_name: formattedStoreName,
+    doc_number: `Акт №${input.docNumber}`,
     date: formatDateTime(new Date().toISOString()),
     client_name: (input.sellerName ?? '').trim() || '___________________________',
     client_phone: (input.sellerPhone ?? '').trim() || '—',

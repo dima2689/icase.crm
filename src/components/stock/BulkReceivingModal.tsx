@@ -138,6 +138,13 @@ import {
 } from '../../features/stock/stockReservations';
 import { UsedConditionChips } from '../../features/stock/UsedConditionChips';
 import {
+  createInitialInspectionState,
+  getInspectionValidation,
+  syncInspectionDefectsIntoComment,
+  UsedInspectionChecklist,
+  type UsedInspectionState,
+} from '../../features/stock/UsedInspectionChecklist';
+import {
   buildTelegramPhoneLink,
   buildWhatsAppLink,
   copyTextToClipboardSafe,
@@ -357,6 +364,12 @@ export function BulkReceivingModal({
   const [selectedPreorderId, setSelectedPreorderId] = useState<string | null>(null);
   const [reserveForPreorder, setReserveForPreorder] = useState(false);
   const [fulfilledPreorderIds, setFulfilledPreorderIds] = useState<Set<string>>(() => new Set());
+  const [usedInspectionOpen, setUsedInspectionOpen] = useState(false);
+  const [usedInspectionState, setUsedInspectionState] = useState<UsedInspectionState>(() =>
+    createInitialInspectionState(),
+  );
+  const [usedInspectionShowWarning, setUsedInspectionShowWarning] = useState(false);
+  const [usedInspectionOverride, setUsedInspectionOverride] = useState(false);
 
   // Все Select-опции гарантированно приведены к String(id) без дублей
   const warehouseOptions = useMemo(
@@ -578,6 +591,26 @@ export function BulkReceivingModal({
   const watchedNotes = watch('notes') ?? '';
   const watchedPurchasePrice = Number(watch('purchasePrice')) || 0;
   const watchedRetailPrice = Number(watch('retailPrice')) || 0;
+  const showBuyoutOrCostPrice =
+    showCost || watchedCondition === 'used' || watchedSourceKind === 'buyout';
+
+  const usedInspectionValidation = useMemo(
+    () => getInspectionValidation(usedInspectionState),
+    [usedInspectionState],
+  );
+
+  const handleUsedInspectionChange = useCallback(
+    (nextState: UsedInspectionState) => {
+      setUsedInspectionState(nextState);
+      const nextNotes = syncInspectionDefectsIntoComment(getValues('notes'), nextState);
+      setValue('notes', nextNotes, { shouldValidate: true, shouldDirty: true });
+      if (!getInspectionValidation(nextState).hasCriticalWarning) {
+        setUsedInspectionShowWarning(false);
+        setUsedInspectionOverride(false);
+      }
+    },
+    [getValues, setValue],
+  );
 
   const waitingPreorders = useMemo(
     () =>
@@ -1540,7 +1573,10 @@ export function BulkReceivingModal({
       storage: parsed.storage?.trim() || undefined,
       color: parsed.color?.trim() || undefined,
       note: parsed.notes?.trim() || undefined,
-      purchasePrice: showCost ? parsed.purchasePrice : 0,
+      purchasePrice:
+        showCost || parsed.condition === 'used' || parsed.sourceKind === 'buyout'
+          ? parsed.purchasePrice
+          : 0,
       retailPrice: parsed.retailPrice,
       photoPaths: parsed.condition === 'used' ? photoPaths : [],
     };
@@ -1868,6 +1904,9 @@ export function BulkReceivingModal({
       setAutoModeReason(null);
     }
     setUploadedPhotos([]);
+    setUsedInspectionState(createInitialInspectionState());
+    setUsedInspectionShowWarning(false);
+    setUsedInspectionOverride(false);
 
     // Авто-печать ценников pdfme строго на только что принятые позиции
     if (autoPrintEnabled) {
@@ -1929,8 +1968,12 @@ export function BulkReceivingModal({
     const warehouseId = String(getValues('warehouseId') ?? '').trim();
     const modelName = String(getValues('modelName') ?? '').trim();
     const retailPrice = Number(getValues('retailPrice')) || 0;
-    const purchasePrice = showCost ? Math.max(0, Number(getValues('purchasePrice')) || 0) : 0;
     const condition = (getValues('condition') ?? 'new') as 'new' | 'used';
+    const currentSourceKind = ((getValues('sourceKind') as 'purchase' | 'buyout') || 'purchase');
+    const purchasePrice =
+      showCost || condition === 'used' || currentSourceKind === 'buyout'
+        ? Math.max(0, Number(getValues('purchasePrice')) || 0)
+        : 0;
     const rawBattery = getValues('battery');
     const batteryHealth =
       condition === 'used' && rawBattery !== null && rawBattery !== undefined && rawBattery !== ''
@@ -1965,6 +2008,21 @@ export function BulkReceivingModal({
       });
       retailInputRef.current?.focus();
       return;
+    }
+
+    if (condition === 'used') {
+      const inspectionCheck = getInspectionValidation(usedInspectionState);
+      if (inspectionCheck.hasCriticalWarning && !usedInspectionOverride) {
+        setUsedInspectionOpen(true);
+        setUsedInspectionShowWarning(true);
+        playScanError();
+        notifications.show({
+          color: 'red',
+          title: 'Проверьте чек-лист Б/У (FMI Off)',
+          message: inspectionCheck.warningMessage,
+        });
+        return;
+      }
     }
 
     const modelIdVal = String(getValues('modelId') ?? '').trim();
@@ -2085,6 +2143,20 @@ export function BulkReceivingModal({
     if (batchStreamMode) {
       await handleSaveBatchStream();
       return;
+    }
+    if (parsed.condition === 'used') {
+      const inspectionCheck = getInspectionValidation(usedInspectionState);
+      if (inspectionCheck.hasCriticalWarning && !usedInspectionOverride) {
+        setUsedInspectionOpen(true);
+        setUsedInspectionShowWarning(true);
+        playScanError();
+        notifications.show({
+          color: 'red',
+          title: 'Проверьте чек-лист Б/У (FMI Off)',
+          message: inspectionCheck.warningMessage,
+        });
+        return;
+      }
     }
     try {
       const currentLine = buildLinePayload(parsed);
@@ -2271,6 +2343,10 @@ export function BulkReceivingModal({
     setScanErrorFlash(false);
     setSessionAccepted([]);
     setSessionAcceptedCodes([]);
+    setUsedInspectionOpen(false);
+    setUsedInspectionState(createInitialInspectionState());
+    setUsedInspectionShowWarning(false);
+    setUsedInspectionOverride(false);
     setExtrasOpened(false);
     setHistoryOpened(false);
     onClose();
@@ -3489,16 +3565,69 @@ export function BulkReceivingModal({
                       placeholder="Допишите особенности (например: царапина на рамке сверху)…"
                       {...register('notes')}
                     />
+
+                    <Box>
+                      <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                        <Button
+                          type="button"
+                          variant="light"
+                          color={
+                            usedInspectionShowWarning && usedInspectionValidation.hasCriticalWarning
+                              ? 'red'
+                              : 'blue'
+                          }
+                          size="compact-xs"
+                          data-testid="toggle-used-inspection-collapse"
+                          rightSection={
+                            usedInspectionOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />
+                          }
+                          onClick={() => setUsedInspectionOpen((o) => !o)}
+                        >
+                          Чек-лист диагностики Б/У ({usedInspectionValidation.checkedCount}/
+                          {usedInspectionValidation.totalCount})
+                        </Button>
+
+                        {usedInspectionValidation.fmiNotConfirmed ? (
+                          <Badge size="xs" color="red" variant="light">
+                            FMI Off не подтверждён
+                          </Badge>
+                        ) : (
+                          <Badge size="xs" color="teal" variant="light">
+                            FMI Off OK
+                          </Badge>
+                        )}
+                      </Group>
+
+                      <Collapse in={usedInspectionOpen}>
+                        <Box mt={6}>
+                          <UsedInspectionChecklist
+                            value={usedInspectionState}
+                            onChange={handleUsedInspectionChange}
+                            showWarningAlert={usedInspectionShowWarning}
+                            overrideConfirmed={usedInspectionOverride}
+                            onOverrideConfirmedChange={setUsedInspectionOverride}
+                            compact
+                          />
+                        </Box>
+                      </Collapse>
+                    </Box>
                   </Stack>
                 )}
               </Stack>
             </Paper>
             )}
 
-            {/* 5. Цены в 1 строку: Закупка (₽) + Продажа (₽) (+ Кол-во для режима Количество) */}
+            {/* 5. Цены в 1 строку: Закупка / Цена выкупа (₽) + Продажа (₽) (+ Кол-во для режима Количество) */}
             <SimpleGrid
               cols={{
-                base: watchedTrackingType === 'quantity' ? (showCost ? 3 : 2) : showCost ? 2 : 1,
+                base:
+                  watchedTrackingType === 'quantity'
+                    ? showBuyoutOrCostPrice
+                      ? 3
+                      : 2
+                    : showBuyoutOrCostPrice
+                      ? 2
+                      : 1,
               }}
               spacing="xs"
             >
@@ -3523,14 +3652,14 @@ export function BulkReceivingModal({
                 />
               )}
 
-              {showCost && (
+              {showBuyoutOrCostPrice && (
                 <Controller
                   control={control}
                   name="purchasePrice"
                   render={({ field }) => (
                     <NumberInput
                       size="sm"
-                      label="Закупка (₽)"
+                      label={showCost ? 'Закупка (₽)' : 'Цена выкупа (₽)'}
                       onFocus={() => modelCombobox.closeDropdown()}
                       placeholder="0"
                       thousandSeparator=" "
