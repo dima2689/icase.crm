@@ -221,7 +221,7 @@ export function TransferStockModal({
       fullScreen={isMobile}
       centered
     >
-      <form onSubmit={handleSubmit(onSubmitValid)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onSubmitValid)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
             <Controller

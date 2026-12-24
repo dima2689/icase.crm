@@ -33,7 +33,7 @@ import {
   type CashOutOperationType,
 } from './cashOutService';
 
-const CashOutFormSchema = z
+export const CashOutFormSchema = z
   .object({
     type: z.enum(['encashment', 'expense']),
     category: z.enum(['consumables', 'delivery', 'water_coffee', 'advance', 'other']),
@@ -60,7 +60,7 @@ const CashOutFormSchema = z
     }
   });
 
-type CashOutFormValues = z.infer<typeof CashOutFormSchema>;
+export type CashOutFormValues = z.infer<typeof CashOutFormSchema>;
 
 export interface CashOutModalProps {
   opened: boolean;
@@ -224,7 +224,7 @@ export function CashOutModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           {/* 1. Переключатель типа операции */}
           <SegmentedControl
@@ -317,8 +317,6 @@ export function CashOutModal({
                   withAsterisk
                   thousandSeparator=" "
                   suffix=" ₽"
-                  allowNegative={false}
-                  min={0}
                   decimalScale={2}
                   hideControls
                   data-autofocus
@@ -438,7 +436,7 @@ export function CashOutModal({
               className="crm-touch-btn"
               color={watchedType === 'encashment' ? 'blue' : 'orange'}
               loading={isSubmitting}
-              disabled={!shift || !store || exceedsDrawer || watchedAmount <= 0}
+              disabled={!shift || !store || exceedsDrawer}
             >
               {watchedType === 'encashment' ? 'Провести инкассацию' : 'Записать расход'}
             </Button>

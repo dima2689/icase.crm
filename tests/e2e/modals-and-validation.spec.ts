@@ -1,0 +1,337 @@
+import { expect, test } from '@playwright/test';
+import { gotoCrmRoute, setupMockCrm } from './helpers/mockApi';
+
+test.describe('Модальные окна, правые шторки и валидация форм', () => {
+  test('Склад: Приёмка с авто-распознаванием TAC, Редактирование (из строки и из правой шторки), Списание, Переоценка и Резерв', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // 1. Приёмка товара: проверка ошибки невалидного IMEI и автоподстановки модели по TAC
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+
+    const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
+    await expect(imeiInput).toBeVisible();
+    await imeiInput.fill('123');
+    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await expect(receiveDialog).toContainText(/15 цифр|IMEI|модель|цен/i);
+
+    // Вводим валидный 15-значный IMEI iPhone 16 Pro (TAC 35691418) -> проверяем автоопределение
+    await imeiInput.fill('356914189999777');
+    await expect(receiveDialog).toContainText(/iPhone 16 Pro/i);
+    await page.keyboard.press('Escape');
+    await expect(receiveDialog).toBeHidden();
+
+    // 2. Редактирование товара из строки таблицы: пустое имя -> ошибка, дубль IMEI -> алерт, валидное сохранение -> закрытие
+    await page.locator('[aria-label="Редактировать"]').first().click();
+    const editDialog = page.getByRole('dialog', { name: /Редактировать товар на складе/i });
+    await expect(editDialog).toBeVisible();
+
+    const modelInput = editDialog.getByLabel(/Название \/ Модель/i);
+    const originalModelName = await modelInput.inputValue();
+    await modelInput.fill('');
+    await editDialog.getByRole('button', { name: /Сохранить изменения/i }).click();
+    await expect(editDialog).toContainText('Введите название модели (минимум 2 символа)');
+
+    // Проверка дубля IMEI другого активного товара на складе
+    const editImeiInput = editDialog.getByLabel(/^IMEI$/i);
+    if (await editImeiInput.isVisible().catch(() => false)) {
+      const originalImei = await editImeiInput.inputValue();
+      const otherActiveImei =
+        originalImei === '352433809999888' ? '356914180000123' : '352433809999888';
+      await editImeiInput.fill(otherActiveImei);
+      await expect(editDialog).toContainText(/уже числится на складе/i);
+      await expect(
+        editDialog.getByRole('button', { name: /Сохранить изменения/i }),
+      ).toBeDisabled();
+      await editImeiInput.fill(originalImei);
+    }
+
+    await modelInput.fill(originalModelName || 'Apple iPhone 16 Pro 256GB Natural Titanium');
+    await editDialog.getByRole('button', { name: /Сохранить изменения/i }).click();
+    await expect(editDialog).toBeHidden();
+
+    // 3. Открытие EditStockItemModal из правой шторки товара (ImeiHistoryDrawer)
+    await page.locator('[aria-label="Открыть историю IMEI"]').first().click();
+    const historyDrawer = page.getByRole('dialog').last();
+    await expect(historyDrawer).toBeVisible();
+    const drawerEditBtn = historyDrawer
+      .locator('button:has-text("Редактировать"), [aria-label*="Редактировать"]')
+      .first();
+    await drawerEditBtn.click();
+    await expect(
+      page.getByRole('dialog', { name: /Редактировать товар на складе/i }),
+    ).toBeVisible();
+    await page
+      .getByRole('dialog', { name: /Редактировать товар на складе/i })
+      .getByRole('button', { name: 'Отмена' })
+      .click();
+    await page.keyboard.press('Escape');
+
+    // 4. Списание товара (WriteOffModal): пустая отправка -> 2 ошибки -> валидное заполнение -> закрытие
+    await page.locator('[aria-label="Списать"]').first().click();
+    const writeOffDialog = page.getByRole('dialog', { name: /Списание товара со склада/i });
+    await expect(writeOffDialog).toBeVisible();
+
+    await writeOffDialog.getByRole('button', { name: /Подтвердить списание/i }).click();
+    await expect(writeOffDialog).toContainText('Выберите причину списания');
+    await expect(writeOffDialog).toContainText('Комментарий должен содержать минимум 3 символа');
+
+    await writeOffDialog.getByRole('button', { name: 'Брак', exact: true }).click();
+    await writeOffDialog
+      .getByLabel(/Комментарий к акту списания/i)
+      .fill('Заводской дефект дисплейного шлейфа');
+    await writeOffDialog.getByRole('button', { name: /Подтвердить списание/i }).click();
+    await expect(writeOffDialog).toBeHidden();
+
+    // 5. Резерв товара (ReserveItemModal): пустое имя -> ошибка -> валидное имя -> закрытие
+    await page.locator('[aria-label="В резерв"]').first().click();
+    const reserveDialog = page.getByRole('dialog', { name: /Быстрый резерв под клиента/i });
+    await expect(reserveDialog).toBeVisible();
+
+    await reserveDialog.getByRole('button', { name: /Поставить в резерв/i }).click();
+    await expect(reserveDialog).toContainText('Укажите имя клиента для резерва');
+
+    await reserveDialog.getByLabel(/Имя клиента/i).fill('Сергей Клиент');
+    await reserveDialog.getByRole('button', { name: /Поставить в резерв/i }).click();
+    await expect(reserveDialog).toBeHidden();
+
+    // 6. Массовая переоценка (BatchRepriceModal)
+    const rowCheckboxes = page.locator('main table tbody input[type="checkbox"]');
+    if ((await rowCheckboxes.count()) > 0) {
+      await rowCheckboxes.first().check({ force: true });
+      const repriceBtn = page.getByRole('button', { name: /Переоценить/i });
+      await expect(repriceBtn).toBeVisible();
+      await repriceBtn.click();
+
+      const repriceDialog = page.getByRole('dialog', { name: /Массовая переоценка/i });
+      await expect(repriceDialog).toBeVisible();
+      await expect(repriceDialog).toContainText('Предпросмотр «Было → Стало»');
+      await repriceDialog.getByRole('button', { name: /Применить цены/i }).click();
+      await expect(repriceDialog).toBeHidden();
+    }
+  });
+
+  test('Услуги: создание и валидация модалки ServicesManagerModal (разрешает 0 ₽, блокирует пустое имя и минус)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+
+    await page.locator('main label:has-text("Услуги (")').first().click();
+    await expect(page.locator('main')).toContainText('Справочник услуг магазина и сервиса');
+
+    await page.locator('main button:has-text("Добавить услугу"), main button:has-text("Новая услуга")').first().click();
+    const svcDialog = page.getByRole('dialog', { name: /Новая услуга/i });
+    await expect(svcDialog).toBeVisible();
+
+    // Пустое имя -> ошибка
+    await svcDialog.getByRole('button', { name: /Добавить услугу/i }).click();
+    await expect(svcDialog).toContainText('Введите название услуги (минимум 2 символа)');
+
+    // Отрицательная цена -> ошибка
+    await svcDialog.getByLabel(/Название услуги/i).fill('Чистка динамиков');
+    const priceInput = svcDialog.getByLabel(/Розничная цена/i);
+    await priceInput.fill('-200');
+    await svcDialog.getByRole('button', { name: /Добавить услугу/i }).click();
+    await expect(svcDialog).toContainText('Цена не может быть отрицательной');
+
+    // Подарок 0 ₽ -> успешно сохраняется!
+    await priceInput.fill('0');
+    await svcDialog.getByRole('button', { name: /Добавить услугу/i }).click();
+    await expect(svcDialog).toBeHidden();
+    await expect(page.locator('main')).toContainText('Чистка динамиков');
+  });
+
+  test('POS-касса: модалка ввода IMEI/S/N (ввод номера, «Пропустить», пропуск для Услуг и категорий-исключений)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin', excludedPosCategoryIds: ['cat-acc'] });
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.locator('main')).toContainText('Адаптер питания Apple 20W USB-C');
+
+    // 1. Товар без серийника НЕ из исключений (cat-power) -> открывает PosSerialInputModal -> вводим номер
+    await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+    const serialModal = page.getByRole('dialog', { name: /Указать IMEI или серийный номер/i });
+    await expect(serialModal).toBeVisible();
+
+    await serialModal.getByLabel('IMEI или серийный номер').fill('SN20W778899');
+    await serialModal.getByRole('button', { name: /Добавить с номером/i }).click();
+    await expect(serialModal).toBeHidden();
+    await expect(page.locator('main')).toContainText('SN20W778899');
+
+    // 2. Повторное добавление -> сценарий «Пропустить»
+    await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+    await expect(serialModal).toBeVisible();
+    await serialModal.getByRole('button', { name: 'Пропустить' }).click();
+    await expect(serialModal).toBeHidden();
+
+    // 3. Товар из категории-исключения (cat-acc: Чехол Silicone Case MagSafe iPhone 16 Pro) -> НЕ открывает модалку!
+    await page
+      .locator('main')
+      .getByText('Чехол Silicone Case MagSafe iPhone 16 Pro')
+      .first()
+      .click();
+    await page.waitForTimeout(250);
+    await expect(serialModal).toBeHidden();
+
+    // 4. Быстрая услуга -> НЕ открывает модалку!
+    const quickServiceBtn = page
+      .locator('main')
+      .getByText(/Поклейка гидрогелевой плёнки/i)
+      .first();
+    if (await quickServiceBtn.isVisible().catch(() => false)) {
+      await quickServiceBtn.click();
+      await page.waitForTimeout(200);
+      await expect(serialModal).toBeHidden();
+    }
+  });
+
+  test('Смены (CashOutModal), Быстрый предзаказ, Проверка гарантии (F9) и Глобальный поиск (Ctrl+K)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+
+    // 1. Инкассация и расход из кассы (CashOutModal)
+    await gotoCrmRoute(page, '/shifts');
+    await page.getByRole('button', { name: /\+ Расход из кассы|Инкассация \/ Расход/i }).first().click();
+    const cashDialog = page.getByRole('dialog', { name: /Инкассация и расход из кассы/i });
+    await expect(cashDialog).toBeVisible();
+
+    // Переключаем на «Расход из кассы» и пробуем пустую отправку
+    await cashDialog.locator('label:has-text("Расход из кассы")').click();
+    await cashDialog.getByRole('button', { name: /Записать расход/i }).click();
+    await expect(cashDialog).toContainText('Сумма должна быть строго больше 0 ₽');
+    await expect(cashDialog).toContainText('Для хозрасхода укажите комментарий (минимум 3 символа)');
+
+    // Превышение остатка наличных в ящике
+    const sumInput = cashDialog.getByRole('textbox', { name: /Сумма/i });
+    await sumInput.fill('999000');
+    await expect(cashDialog).toContainText('Сумма превышает остаток наличных в кассе');
+
+    // Валидное сохранение расхода
+    await sumInput.fill('350');
+    await cashDialog.getByLabel(/Комментарий/i).fill('Вода для клиентов');
+    await cashDialog.getByRole('button', { name: /Записать расход/i }).click();
+    await expect(cashDialog).toBeHidden();
+
+    // 2. Быстрый предзаказ (QuickPreorderModal)
+    await gotoCrmRoute(page, '/preorders');
+    await page
+      .locator('main button:has-text("Предзаказ"), main button:has-text("Оформить"), main button:has-text("Новый")')
+      .first()
+      .click();
+    const poDialog = page.getByRole('dialog').last();
+    await expect(poDialog).toBeVisible();
+
+    // Попытка пустой отправки -> ошибки валидации
+    await poDialog.locator('button[type="submit"]').click();
+    await expect(poDialog).toContainText(/модель|цен|телефон|имя/i);
+    await page.keyboard.press('Escape');
+    await expect(poDialog).toBeHidden();
+
+    // 3. Проверка гарантии по хоткею F9 (поиск проданного IMEI 350185491112223)
+    await page.keyboard.press('F9');
+    const warrantyDialog = page.getByRole('dialog').last();
+    await expect(warrantyDialog).toBeVisible();
+    await expect(warrantyDialog).toContainText(/Гаранти/i);
+
+    const warrantySearch = warrantyDialog.locator('input').first();
+    await warrantySearch.fill('350185491112223');
+    const findBtn = warrantyDialog.locator('button[type="submit"], button:has-text("Проверить"), button:has-text("Найти")').first();
+    if (await findBtn.isVisible().catch(() => false)) {
+      await findBtn.click();
+    } else {
+      await warrantySearch.press('Enter');
+    }
+    await expect(warrantyDialog).toContainText(/S-1001|iPhone 16 Pro/i);
+    await page.keyboard.press('Escape');
+
+    // 4. Глобальный поиск Spotlight (кнопка Поиск / Ctrl+K)
+    const headerSearchBtn = page.locator('header button:has-text("Поиск")').first();
+    if (await headerSearchBtn.isVisible().catch(() => false)) {
+      await headerSearchBtn.click();
+    } else {
+      await page.keyboard.press('Control+k');
+    }
+    const spotlightInput = page.locator('input[placeholder*="Поиск"], .mantine-Spotlight-search').last();
+    await expect(spotlightInput).toBeVisible();
+    await spotlightInput.fill('iPhone 16 Pro');
+    await page.waitForTimeout(250);
+    await page.keyboard.press('Escape');
+  });
+
+  test('Клиенты, Ремонты, Чеки и Мониторинг цен: валидация модалок и открытие правых шторок (Drawers)', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+
+    // 1. Правая шторка чека (ReceiptDrawer) на /shifts
+    await gotoCrmRoute(page, '/shifts');
+    await page.locator('main').getByText(/S-1001/).first().click();
+    const receiptDrawer = page.getByRole('dialog').last();
+    await expect(receiptDrawer).toBeVisible();
+    await expect(receiptDrawer).toContainText(/S-1001|350185491112223/i);
+    await page.keyboard.press('Escape');
+
+    // 2. Модалка приёмки в ремонт (CreateRepairModal) + правая шторка ремонта (RepairDetailsDrawer)
+    await gotoCrmRoute(page, '/repairs');
+    await page
+      .locator('main button:has-text("Принять"), main button:has-text("Новый заказ")')
+      .first()
+      .click();
+    const repairModal = page.getByRole('dialog').last();
+    await expect(repairModal).toBeVisible();
+    await repairModal.locator('button[type="submit"]').click();
+    await expect(repairModal).toContainText(/имя|телефон|устройств|неисправност/i);
+    await page.keyboard.press('Escape');
+    await expect(repairModal).toBeHidden();
+
+    await page.locator('main').getByText(/R-501/).first().click();
+    const repairDrawer = page.getByRole('dialog').last();
+    await expect(repairDrawer).toBeVisible();
+    await expect(repairDrawer).toContainText(/R-501|iPhone 14 Pro/i);
+    await page.keyboard.press('Escape');
+
+    // 3. Модалка клиента (ClientFormModal) + правая шторка клиента (ClientDetailsDrawer)
+    await gotoCrmRoute(page, '/clients');
+    await page
+      .locator('main button:has-text("Клиент"), main button:has-text("Добавить")')
+      .first()
+      .click();
+    const clientModal = page.getByRole('dialog').last();
+    await expect(clientModal).toBeVisible();
+    await clientModal.locator('button[type="submit"]').click();
+    await expect(clientModal).toContainText(/имя|телефон/i);
+    await page.keyboard.press('Escape');
+    await expect(clientModal).toBeHidden();
+
+    await page.locator('main').getByText('Алексей Морозов').first().click();
+    const clientDrawer = page.getByRole('dialog').last();
+    await expect(clientDrawer).toBeVisible();
+    await expect(clientDrawer).toContainText('Алексей Морозов');
+    await page.keyboard.press('Escape');
+
+    // 4. Мониторинг цен: SourcesManagerModal и модалка обновления цены CRM
+    await gotoCrmRoute(page, '/price-monitor');
+    await page.getByRole('button', { name: /Источники/i }).first().click();
+    const sourcesModal = page.getByRole('dialog').last();
+    await expect(sourcesModal).toBeVisible();
+    await expect(sourcesModal).toContainText(/GorbushkaN135|iphoriya/i);
+    await page.keyboard.press('Escape');
+    await expect(sourcesModal).toBeHidden();
+
+    const changePriceBtn = page.locator('main button:has-text("Изменить цену")').first();
+    if (await changePriceBtn.isVisible().catch(() => false)) {
+      await changePriceBtn.click();
+      const priceModal = page.getByRole('dialog').last();
+      await expect(priceModal).toBeVisible();
+      await expect(priceModal).toContainText(/990|Нов|цен/i);
+      await page.keyboard.press('Escape');
+    }
+  });
+});

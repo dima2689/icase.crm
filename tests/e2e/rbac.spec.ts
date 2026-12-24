@@ -1,0 +1,79 @@
+import { expect, test } from '@playwright/test';
+import { gotoCrmRoute, setupMockCrm } from './helpers/mockApi';
+
+test.describe('RBAC: строгая изоляция роли Продавец (seller)', () => {
+  test('скрывает от продавца Аналитику, Мониторинг цен, Настройки, Инвентаризацию, закупочные цены, маржу, списание и переоценку во всех точках входа', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'seller' });
+
+    // 1. Боковое меню: Аналитика, Мониторинг цен и Настройки полностью отсутствуют
+    await gotoCrmRoute(page, '/summary');
+    const navText = await page.locator('nav').innerText();
+    expect(navText).not.toContain('Аналитика');
+    expect(navText).not.toContain('Мониторинг цен');
+    expect(navText).not.toContain('Настройки');
+
+    // 2. Сводка дня (/summary): продавец видит выручку, чеки, предзаказы и ремонты, но НЕ видит «Маржа за сегодня» и настройку плана
+    const summaryText = await page.locator('main').innerText();
+    expect(summaryText).not.toMatch(/Маржа за сегодня/i);
+    expect(summaryText).not.toContain('92 900');
+    await expect(
+      page.locator('main button[aria-label*="план"], main button:has-text("Изменить план")'),
+    ).toHaveCount(0);
+
+    // 3. Прямой переход по закрытым URL перенаправляет продавца на рабочий раздел (#pos / #stock)
+    for (const restrictedRoute of ['/analytics', '/price-monitor', '/settings']) {
+      await page.goto(`http://icase.test/${restrictedRoute.replace(/^\//, '#')}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await page.waitForTimeout(350);
+      expect(page.url()).not.toContain(restrictedRoute.replace(/^\//, ''));
+    }
+
+    await page.goto('http://icase.test/#stock/inventory', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    expect(page.url()).not.toContain('stock/inventory');
+
+    // 4. Склад (/stock): скрыты Закуп, Маржа, Импорт прайса, Инвентаризация, Списание и Переоценка
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+    const stockText = await page.locator('main').innerText();
+    expect(stockText).not.toContain('92 900'); // себестоимость iPhone 16 Pro
+    expect(stockText).not.toContain('61 000'); // себестоимость Б/У iPhone 15 Pro
+
+    await expect(page.getByRole('button', { name: /Импорт прайса/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Инвентаризация/i })).toHaveCount(0);
+    await expect(page.locator('[aria-label="Списать"]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Переоценить/i })).toHaveCount(0);
+
+    // 5. Модалка редактирования товара (EditStockItemModal) под продавцом: скрыты «Цена закупки (₽)», «Расчётная маржа» и редактирование IMEI
+    await page.locator('[aria-label="Редактировать"]').first().click();
+    const editDialog = page.getByRole('dialog', { name: /Редактировать товар на складе/i });
+    await expect(editDialog).toBeVisible();
+    await expect(editDialog.getByLabel(/Цена закупки/i)).toHaveCount(0);
+    await expect(editDialog.getByLabel(/^IMEI$/i)).toHaveCount(0);
+    expect(await editDialog.innerText()).not.toMatch(/Расчётная маржа/i);
+    await editDialog.getByRole('button', { name: 'Отмена' }).click();
+
+    // 6. Глобальный поиск Spotlight (Ctrl+K) под продавцом: нет переходов в закрытые разделы и нет закупочных цен
+    const headerSearchBtn = page.locator('header button:has-text("Поиск")').first();
+    if (await headerSearchBtn.isVisible().catch(() => false)) {
+      await headerSearchBtn.click();
+    } else {
+      await page.keyboard.press('Control+k');
+    }
+    const spotlightDialog = page.getByRole('dialog').last();
+    await expect(spotlightDialog).toBeVisible();
+    const spotlightText = await spotlightDialog.innerText();
+    expect(spotlightText).not.toContain('Мониторинг цен');
+    expect(spotlightText).not.toContain('Аналитика');
+    expect(spotlightText).not.toContain('92 900');
+
+    const spotlightInput = spotlightDialog.locator('input').first();
+    await spotlightInput.fill('iPhone 16 Pro');
+    await page.waitForTimeout(250);
+    expect(await spotlightDialog.innerText()).not.toContain('92 900');
+    await page.keyboard.press('Escape');
+  });
+});

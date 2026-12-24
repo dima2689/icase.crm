@@ -616,8 +616,74 @@ export function RepairsPage({
         </Alert>
       )}
 
-      {/* 3. Таблица заказов на ремонт */}
-      <MantineReactTable table={table} />
+      {/* 3. Таблица заказов на ремонт / Мобильные карточки */}
+      {isMobile ? (
+        <Stack gap="xs">
+          {filteredRows.length === 0 ? (
+            <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+              <Text size="xs" c="dimmed" ta="center">
+                Заказы по выбранным фильтрам не найдены
+              </Text>
+            </Paper>
+          ) : (
+            filteredRows.map((r) => {
+              const meta = REPAIR_STATUS_META[r.status];
+              return (
+                <Paper
+                  key={r.id}
+                  p="sm"
+                  radius="md"
+                  withBorder
+                  onClick={() => setSelectedRepairId(r.id)}
+                  style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', cursor: 'pointer' }}
+                >
+                  <Stack gap={6}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                      <Box style={{ minWidth: 0 }}>
+                        <Text size="xs" fw={700} className="tabular-nums">
+                          №{r.num}
+                        </Text>
+                        <Text size="11px" c="dimmed" className="tabular-nums">
+                          {formatDateTime(r.createdAt)}
+                        </Text>
+                      </Box>
+                      <Badge size="xs" variant="light" color={meta.color}>
+                        {meta.label}
+                      </Badge>
+                    </Group>
+
+                    <Box>
+                      <Text size="xs" fw={700} lineClamp={1}>
+                        {r.device}
+                      </Text>
+                      {r.imei && (
+                        <Text size="11px" c="dimmed" className="mono-imei" lineClamp={1}>
+                          {r.imei}
+                        </Text>
+                      )}
+                      <Text size="xs" c="dark.6" lineClamp={2} mt={2}>
+                        {r.problem}
+                      </Text>
+                    </Box>
+
+                    <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                      <Text size="11px" c="dimmed" lineClamp={1}>
+                        {r.customerName}
+                        {r.customerPhone ? ` · ${r.customerPhone}` : ''}
+                      </Text>
+                      <Text size="xs" fw={800} className="tabular-nums">
+                        {r.computedTotal > 0 ? formatMoney(r.computedTotal) : 'По диагностике'}
+                      </Text>
+                    </Group>
+                  </Stack>
+                </Paper>
+              );
+            })
+          )}
+        </Stack>
+      ) : (
+        <MantineReactTable table={table} />
+      )}
 
       {/* Модалка приёмки в ремонт + печать Акта приёма А4 */}
       <CreateRepairModal

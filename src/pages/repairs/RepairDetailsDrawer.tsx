@@ -1167,7 +1167,7 @@ function CompleteRepairModal({
           </Stack>
         </Stack>
       ) : (
-        <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+        <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
           <Stack gap="md" className="crm-modal-body">
             {shiftMissing && (
               <Alert color="red" variant="light" py="xs" icon={<AlertCircle size={16} />}>

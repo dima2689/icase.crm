@@ -656,7 +656,7 @@ export function RefundReceiptModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           <Stack gap={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">

@@ -277,7 +277,7 @@ export function EditCartItemModal({
       }
     >
       {line && (
-        <form onSubmit={handleSubmit(handleValidSubmit)}>
+        <form onSubmit={handleSubmit(handleValidSubmit)} noValidate>
           <Stack gap="md">
             {/* Название позиции (редактируемое для произвольных товаров/услуг, информационное для каталожных) */}
             {line.isCustom ? (

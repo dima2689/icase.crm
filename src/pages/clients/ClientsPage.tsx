@@ -648,8 +648,55 @@ export function ClientsPage({
           </Alert>
         )}
 
-        {/* Таблица клиентов */}
-        <MantineReactTable table={table} />
+        {/* Таблица клиентов / Мобильные карточки */}
+        {isMobile ? (
+          <Stack gap="xs">
+            {filteredClients.length === 0 ? (
+              <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+                <Text size="xs" c="dimmed" ta="center">
+                  Клиенты по выбранным фильтрам не найдены
+                </Text>
+              </Paper>
+            ) : (
+              filteredClients.map((c) => (
+                <Paper
+                  key={c.id}
+                  p="sm"
+                  radius="md"
+                  withBorder
+                  onClick={() => setSelectedClientId(c.id)}
+                  style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', cursor: 'pointer' }}
+                >
+                  <Stack gap={6}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                      <Box style={{ minWidth: 0 }}>
+                        <Text size="xs" fw={700} lineClamp={1}>
+                          {c.name}
+                        </Text>
+                        <Text size="11px" c="dimmed" className="tabular-nums">
+                          {c.phoneDisplay || '—'}
+                        </Text>
+                      </Box>
+                      <Text size="xs" fw={800} className="tabular-nums">
+                        {formatMoney(c.totalPurchasesAmount)}
+                      </Text>
+                    </Group>
+                    <Group gap={6} wrap="wrap">
+                      <Badge size="xs" variant="light" color={c.purchasesCount > 0 ? 'blue' : 'gray'} className="tabular-nums">
+                        Покупок: {c.purchasesCount}
+                      </Badge>
+                      <Badge size="xs" variant="light" color={c.repairsCount > 0 ? 'indigo' : 'gray'} className="tabular-nums">
+                        Ремонтов: {c.repairsCount}
+                      </Badge>
+                    </Group>
+                  </Stack>
+                </Paper>
+              ))
+            )}
+          </Stack>
+        ) : (
+          <MantineReactTable table={table} />
+        )}
       </Stack>
 
       {/* Правая шторка карточки клиента */}

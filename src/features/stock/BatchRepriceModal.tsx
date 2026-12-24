@@ -23,8 +23,8 @@ import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 
-type RepriceMode = 'percent' | 'amount' | 'fixed';
-type RoundingMode = 'none' | '100' | '90' | '990';
+export type RepriceMode = 'percent' | 'amount' | 'fixed';
+export type RoundingMode = 'none' | '100' | '90' | '990';
 
 const ROUNDING_OPTIONS: Array<{ value: RoundingMode; label: string }> = [
   { value: 'none', label: 'Без округления' },
@@ -46,6 +46,25 @@ export function applySmartRounding(rawPrice: number, mode: RoundingMode): number
   // mode === '990'
   const base = Math.max(1000, Math.round(clamped / 1000) * 1000);
   return Math.max(990, base - 10);
+}
+
+export function computeBatchRepricePrice(
+  oldPrice: number,
+  mode: RepriceMode,
+  deltaValue: number,
+  rounding: RoundingMode,
+): number {
+  const safeOld = Math.max(0, Number(oldPrice) || 0);
+  const safeDelta = Number(deltaValue) || 0;
+  let computed = safeOld;
+  if (mode === 'percent') {
+    computed = safeOld * (1 + safeDelta / 100);
+  } else if (mode === 'amount') {
+    computed = safeOld + safeDelta;
+  } else {
+    computed = Math.max(0, safeDelta);
+  }
+  return applySmartRounding(computed, rounding);
 }
 
 export interface BatchRepriceModalProps {
@@ -84,15 +103,7 @@ export function BatchRepriceModal({
   const previewRows = useMemo(() => {
     return rows.map((row) => {
       const oldPrice = Number(row.price ?? 0);
-      let computed = oldPrice;
-      if (mode === 'percent') {
-        computed = oldPrice * (1 + (Number(deltaValue) || 0) / 100);
-      } else if (mode === 'amount') {
-        computed = oldPrice + (Number(deltaValue) || 0);
-      } else {
-        computed = Math.max(0, Number(deltaValue) || 0);
-      }
-      const newPrice = applySmartRounding(computed, rounding);
+      const newPrice = computeBatchRepricePrice(oldPrice, mode, deltaValue, rounding);
       const diff = newPrice - oldPrice;
       const belowCost = row.cost != null && newPrice < row.cost;
       return {

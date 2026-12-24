@@ -103,7 +103,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(handleValid)}>
+      <form onSubmit={handleSubmit(handleValid)} noValidate>
         <Stack gap="md">
           <Controller
             control={control}

@@ -14,6 +14,7 @@ import {
   Textarea,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
+import { z } from 'zod';
 import { AlertTriangle, PackageMinus, Trash2 } from 'lucide-react';
 import { useWriteOffStockItems } from '../../api/stock';
 import type { StaffProfile, StockRow, StorePoint } from '../../api/types';
@@ -29,6 +30,17 @@ export const WRITE_OFF_REASONS = [
   'Возврат поставщику',
   'Нужды магазина / Подарок',
 ] as const;
+
+export const WriteOffFormSchema = z.object({
+  reason: z.string().trim().min(1, 'Выберите причину списания'),
+  comment: z
+    .string()
+    .trim()
+    .min(3, 'Комментарий должен содержать минимум 3 символа')
+    .max(500, 'Максимум 500 символов'),
+});
+
+export type WriteOffFormValues = z.infer<typeof WriteOffFormSchema>;
 
 export interface WriteOffModalProps {
   rows: StockRow[];
@@ -59,6 +71,7 @@ export function WriteOffModal({
 
   const [reason, setReason] = useState<string>('');
   const [comment, setComment] = useState<string>('');
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [requestId, setRequestId] = useState<string>(() => generateUuid());
 
@@ -66,6 +79,7 @@ export function WriteOffModal({
     if (!opened) return;
     setReason('');
     setComment('');
+    setSubmitAttempted(false);
     setRequestId(generateUuid());
     const initial: Record<string, number> = {};
     for (const r of eligibleRows) {
@@ -92,15 +106,18 @@ export function WriteOffModal({
     [eligibleRows, qtyMap],
   );
 
-  const canSubmit =
-    canWriteOff &&
-    eligibleRows.length > 0 &&
-    Boolean(reason.trim()) &&
-    comment.trim().length >= 3 &&
-    !writeOffMutation.isPending;
+  const validation = WriteOffFormSchema.safeParse({ reason, comment });
+  const reasonError =
+    submitAttempted && !reason.trim() ? 'Выберите причину списания' : undefined;
+  const commentError =
+    (submitAttempted || comment.length > 0) && comment.trim().length < 3
+      ? 'Комментарий должен содержать минимум 3 символа'
+      : undefined;
 
   const handleConfirmWriteOff = async () => {
-    if (!canSubmit) return;
+    setSubmitAttempted(true);
+    if (!canWriteOff || eligibleRows.length === 0 || writeOffMutation.isPending) return;
+    if (!validation.success) return;
 
     const payloadItems = eligibleRows.map((r) => ({
       row: r,
@@ -277,6 +294,11 @@ export function WriteOffModal({
                     );
                   })}
                 </Group>
+                {reasonError && (
+                  <Text size="xs" c="red" mt={4}>
+                    {reasonError}
+                  </Text>
+                )}
               </Box>
 
               {/* Обязательный комментарий */}
@@ -289,11 +311,7 @@ export function WriteOffModal({
                 placeholder="Опишите причину подробно (минимум 3 символа)..."
                 value={comment}
                 onChange={(e) => setComment(e.currentTarget.value)}
-                error={
-                  comment.length > 0 && comment.trim().length < 3
-                    ? 'Минимум 3 символа'
-                    : undefined
-                }
+                error={commentError}
               />
 
               {/* Сводка потерь */}
@@ -338,7 +356,7 @@ export function WriteOffModal({
               size={isMobile ? 'md' : 'sm'}
               leftSection={<Trash2 size={15} />}
               loading={writeOffMutation.isPending}
-              disabled={!canSubmit}
+              disabled={eligibleRows.length === 0 || writeOffMutation.isPending}
               onClick={() => void handleConfirmWriteOff()}
             >
               Подтвердить списание

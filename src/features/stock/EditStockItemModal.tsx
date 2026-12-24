@@ -46,9 +46,12 @@ const MEMORY_CHIPS = [
   { label: '1TB', value: '1TB' },
 ] as const;
 
-const EditStockItemSchema = z.object({
+export const EditStockItemSchema = z.object({
   model: z.string().trim().min(2, 'Введите название модели (минимум 2 символа)'),
-  categoryId: z.string().nullable(),
+  categoryId: z
+    .union([z.string(), z.number()])
+    .nullable()
+    .transform((v) => (v === null || String(v).trim() === '' ? null : String(v))),
   sku: z.string().optional(),
   imei: z.string().optional(),
   serialNo: z.string().optional(),
@@ -57,13 +60,60 @@ const EditStockItemSchema = z.object({
   color: z.string().optional(),
   batteryHealth: z.number().min(1, 'От 1%').max(100, 'До 100%').nullable().optional(),
   comment: z.string().optional(),
-  price: z.number().min(0, 'Цена не может быть отрицательной'),
+  price: z
+    .number({ invalid_type_error: 'Укажите розничную цену' })
+    .min(0, 'Цена не может быть отрицательной'),
   oldPrice: z.number().min(0, 'Старая цена не может быть отрицательной').nullable().optional(),
   cost: z.number().min(0, 'Закуп не может быть отрицательным').nullable().optional(),
   qty: z.number().int().min(0, 'Количество >= 0').optional(),
 });
 
-type EditStockItemFormValues = z.infer<typeof EditStockItemSchema>;
+export type EditStockItemFormValues = z.infer<typeof EditStockItemSchema>;
+
+export function findDuplicateStockCode(params: {
+  row: Pick<StockRow, 'rowId' | 'productId' | 'unitId' | 'isSerialized'> | null;
+  canEditProtected: boolean;
+  sku?: string;
+  imei?: string;
+  serialNo?: string;
+  allRows: ReadonlyArray<
+    Pick<
+      StockRow,
+      'rowId' | 'productId' | 'unitId' | 'model' | 'sku' | 'imei' | 'serialNo' | 'status'
+    >
+  >;
+}): string | null {
+  const { row, canEditProtected, sku = '', imei = '', serialNo = '', allRows } = params;
+  if (!row) return null;
+
+  const cleanSku = sku.trim().toUpperCase();
+  if (cleanSku) {
+    for (const candidate of allRows) {
+      if (candidate.productId === row.productId) continue;
+      if (candidate.sku && candidate.sku.trim().toUpperCase() === cleanSku) {
+        return `Артикул (SKU) «${cleanSku}» уже используется товаром «${candidate.model}»`;
+      }
+    }
+  }
+
+  if (!row.isSerialized || !canEditProtected) return null;
+  const cleanImei = cleanImeiDigits(imei);
+  const cleanSn = serialNo.trim().toUpperCase();
+  if (!cleanImei && !cleanSn) return null;
+
+  for (const candidate of allRows) {
+    if (candidate.rowId === row.rowId) continue;
+    if (row.unitId && candidate.unitId === row.unitId) continue;
+    if (candidate.status === 'sold') continue;
+    if (cleanImei && cleanImeiDigits(candidate.imei) === cleanImei) {
+      return `IMEI ${cleanImei} уже числится на складе (${candidate.model})`;
+    }
+    if (cleanSn && candidate.serialNo && candidate.serialNo.trim().toUpperCase() === cleanSn) {
+      return `S/N ${cleanSn} уже числится на складе (${candidate.model})`;
+    }
+  }
+  return null;
+}
 
 export interface EditStockItemModalProps {
   row: StockRow | null;
@@ -173,38 +223,18 @@ export function EditStockItemModal({
   const watchedOldPrice = watch('oldPrice');
   const watchedCost = watch('cost');
 
-  // Проверка дубля IMEI / S/N / SKU среди других активных остатков
-  const duplicateCodeMatch = useMemo(() => {
-    if (!row) return null;
-
-    const cleanSku = watchedSku.trim().toUpperCase();
-    if (cleanSku) {
-      for (const candidate of allRows) {
-        if (candidate.productId === row.productId) continue;
-        if (candidate.sku && candidate.sku.trim().toUpperCase() === cleanSku) {
-          return `Артикул (SKU) «${cleanSku}» уже используется товаром «${candidate.model}»`;
-        }
-      }
-    }
-
-    if (!row.isSerialized || !canEditProtected) return null;
-    const cleanImei = cleanImeiDigits(watchedImei);
-    const cleanSn = watchedSerial.trim().toUpperCase();
-    if (!cleanImei && !cleanSn) return null;
-
-    for (const candidate of allRows) {
-      if (candidate.rowId === row.rowId) continue;
-      if (row.unitId && candidate.unitId === row.unitId) continue;
-      if (candidate.status === 'sold') continue;
-      if (cleanImei && cleanImeiDigits(candidate.imei) === cleanImei) {
-        return `IMEI ${cleanImei} уже числится на складе (${candidate.model})`;
-      }
-      if (cleanSn && candidate.serialNo && candidate.serialNo.trim().toUpperCase() === cleanSn) {
-        return `S/N ${cleanSn} уже числится на складе (${candidate.model})`;
-      }
-    }
-    return null;
-  }, [row, canEditProtected, watchedSku, watchedImei, watchedSerial, allRows]);
+  const duplicateCodeMatch = useMemo(
+    () =>
+      findDuplicateStockCode({
+        row,
+        canEditProtected,
+        sku: watchedSku,
+        imei: watchedImei,
+        serialNo: watchedSerial,
+        allRows,
+      }),
+    [row, canEditProtected, watchedSku, watchedImei, watchedSerial, allRows],
+  );
 
   const marginPreview = useMemo(() => {
     if (!canEditProtected || watchedCost == null || !Number.isFinite(watchedCost)) return null;
@@ -334,7 +364,7 @@ export function EditStockItemModal({
       }}
     >
       {row && (
-        <form onSubmit={handleSubmit(onSubmit)} className="crm-modal-form">
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="crm-modal-form">
           <Stack gap="md" pb="sm" className="crm-modal-body">
             {/* Контекстная шапка */}
             <Paper
@@ -547,12 +577,11 @@ export function EditStockItemModal({
                       label="Розничная цена (₽)"
                       required
                       size={isMobile ? 'md' : 'sm'}
-                      min={0}
                       thousandSeparator=" "
                       suffix=" ₽"
                       classNames={{ input: 'tabular-nums' }}
                       value={field.value}
-                      onChange={(val) => field.onChange(Number(val) || 0)}
+                      onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
                       error={errors.price?.message}
                     />
                   )}
@@ -587,7 +616,6 @@ export function EditStockItemModal({
                       <NumberInput
                         label="Цена закупки (₽)"
                         size={isMobile ? 'md' : 'sm'}
-                        min={0}
                         thousandSeparator=" "
                         suffix=" ₽"
                         classNames={{ input: 'tabular-nums' }}

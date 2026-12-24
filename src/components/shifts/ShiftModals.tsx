@@ -134,7 +134,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           <Text size="xs" c="dimmed">
             Торговая точка: <b>{store?.name || 'Не выбрана'}</b>. Пересчитайте наличные в денежном
@@ -317,7 +317,7 @@ export function CashOperationModal({
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           <Controller
             control={control}
@@ -558,7 +558,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
         </Group>
       }
     >
-      <form onSubmit={handleSubmit(onValid)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
         <Stack gap="md" className="crm-modal-body">
           {/* Сводка Z-отчёта */}
           <Paper p="sm" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>

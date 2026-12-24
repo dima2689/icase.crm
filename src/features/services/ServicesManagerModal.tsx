@@ -30,17 +30,19 @@ import {
   type ServiceItem,
 } from './servicesCatalog';
 
-const ServiceFormSchema = z.object({
+export const ServiceFormSchema = z.object({
   name: z.string().trim().min(2, 'Введите название услуги (минимум 2 символа)'),
   category: z.enum(SERVICE_CATEGORIES),
-  price: z.number().min(0, 'Цена не может быть отрицательной (0 ₽ — подарок)'),
+  price: z
+    .number({ invalid_type_error: 'Укажите цену услуги' })
+    .min(0, 'Цена не может быть отрицательной (0 ₽ — подарок)'),
   costPrice: z.number().min(0, 'Себестоимость не может быть отрицательной').nullable().optional(),
   isPinned: z.boolean(),
   isActive: z.boolean(),
   description: z.string().optional(),
 });
 
-type ServiceFormValues = z.infer<typeof ServiceFormSchema>;
+export type ServiceFormValues = z.infer<typeof ServiceFormSchema>;
 
 export interface ServicesManagerModalProps {
   opened: boolean;
@@ -163,7 +165,7 @@ export function ServicesManagerModal({
       }
       styles={{ body: { paddingBottom: 0 } }}
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="crm-modal-form">
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className="crm-modal-form">
         <Stack gap="md" pb="sm">
           <TextInput
             label="Название услуги"
@@ -200,12 +202,11 @@ export function ServicesManagerModal({
                   description="0 ₽ — бесплатная услуга / подарок"
                   required
                   size={isMobile ? 'md' : 'sm'}
-                  min={0}
                   thousandSeparator=" "
                   suffix=" ₽"
                   classNames={{ input: 'tabular-nums' }}
                   value={field.value}
-                  onChange={(val) => field.onChange(val === '' ? 0 : Math.max(0, Number(val) || 0))}
+                  onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
                   error={errors.price?.message}
                 />
               )}
@@ -219,14 +220,11 @@ export function ServicesManagerModal({
                   label="Себестоимость (₽, опц.)"
                   description="Расходники / премия мастера"
                   size={isMobile ? 'md' : 'sm'}
-                  min={0}
                   thousandSeparator=" "
                   suffix=" ₽"
                   classNames={{ input: 'tabular-nums' }}
                   value={field.value ?? ''}
-                  onChange={(val) =>
-                    field.onChange(val === '' ? null : Math.max(0, Number(val) || 0))
-                  }
+                  onChange={(val) => field.onChange(val === '' ? null : Number(val))}
                   error={errors.costPrice?.message}
                 />
               )}

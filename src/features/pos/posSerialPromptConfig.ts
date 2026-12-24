@@ -184,11 +184,21 @@ export function cleanScannedSerialOrImei(raw: string): string {
   if (!withoutControl) return '';
 
   const strippedPrefix = withoutControl
-    .replace(/^(?:imei\s*[12]?|s\/n|sn|ser(?:ial)?(?:\s*no\.?|\s*number)?)\s*[:#-]?\s*/i, '')
+    .replace(
+      /^(?:s\/n\s*[:#-]?\s*|(?:imei(?:\s*[12])?|sn|ser(?:ial)?(?:\s*no\.?|\s*number)?)(?:\s*[:#-]\s*|\s+))/i,
+      '',
+    )
     .replace(/\s+/g, '');
 
-  // Для Apple серийников (например, S/N на коробке с префиксом 'S' перед 10-символьным кодом не трогаем, но приводим латиницу к верхнему регистру)
-  return strippedPrefix.replace(/[a-z]/g, (c) => c.toUpperCase());
+  const upper = strippedPrefix.replace(/[a-z]/g, (c) => c.toUpperCase());
+  // Если это форматированный 15-значный цифровой IMEI с дефисами/слэшами (356914-18-0000-123), очищаем разделители
+  if (/^[\d\-/]+$/.test(upper)) {
+    const digitsOnly = upper.replace(/\D+/g, '');
+    if (digitsOnly.length === 15) {
+      return digitsOnly;
+    }
+  }
+  return upper;
 }
 
 /**

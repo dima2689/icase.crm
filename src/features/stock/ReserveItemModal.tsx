@@ -13,6 +13,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
+import { z } from 'zod';
 import { Bookmark, Clock } from 'lucide-react';
 import { useSetStockUnitStatus } from '../../api/stock';
 import type { StaffProfile, StockRow } from '../../api/types';
@@ -24,6 +25,13 @@ import {
   saveStockReservation,
   type ReserveDurationPreset,
 } from './stockReservations';
+
+export const ReserveItemFormSchema = z.object({
+  customerName: z.string().trim().min(1, 'Укажите имя клиента для резерва'),
+  customerPhone: z.string().optional().default(''),
+  duration: z.enum(['2h', 'eod', '24h', '3d']).default('eod'),
+  comment: z.string().optional().default(''),
+});
 
 const DURATION_CHIPS: Array<{ value: ReserveDurationPreset; label: string }> = [
   { value: '2h', label: 'На 2 часа' },
@@ -54,6 +62,7 @@ export function ReserveItemModal({
   const [customerPhone, setCustomerPhone] = useState('');
   const [duration, setDuration] = useState<ReserveDurationPreset>('eod');
   const [comment, setComment] = useState('');
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   useEffect(() => {
     if (!opened) return;
@@ -61,12 +70,16 @@ export function ReserveItemModal({
     setCustomerPhone('');
     setDuration('eod');
     setComment('');
+    setSubmitAttempted(false);
   }, [opened, row?.rowId]);
 
   const previewExpiry = computeReservationExpiryIso(duration);
   const previewLabel = formatReserveUntilBadge(previewExpiry);
+  const nameError =
+    submitAttempted && !customerName.trim() ? 'Укажите имя клиента для резерва' : undefined;
 
   const handleReserve = async () => {
+    setSubmitAttempted(true);
     if (!row) return;
     const cleanName = customerName.trim();
     if (!cleanName) {
@@ -173,6 +186,7 @@ export function ReserveItemModal({
                 placeholder="Например: Алексей"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.currentTarget.value)}
+                error={nameError}
               />
               <TextInput
                 label="Телефон"
@@ -245,7 +259,6 @@ export function ReserveItemModal({
                 size={isMobile ? 'md' : 'sm'}
                 leftSection={<Bookmark size={15} />}
                 loading={statusMutation.isPending}
-                disabled={!customerName.trim()}
                 onClick={() => void handleReserve()}
               >
                 Поставить в резерв

@@ -1216,13 +1216,126 @@ export function ShiftsScreen({
               </Group>
             </Paper>
 
-            <MantineReactTable table={receiptsTable} />
+            {isMobile ? (
+              <Stack gap="xs">
+                {filteredReceipts.length === 0 ? (
+                  <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+                    <Text size="xs" c="dimmed" ta="center">
+                      Записи по выбранным фильтрам не найдены
+                    </Text>
+                  </Paper>
+                ) : (
+                  filteredReceipts.map((rec) => {
+                    const payMeta = PAYMENT_BADGE_META[rec.paymentSummaryMode];
+                    const stMeta = STATUS_BADGE_META[rec.status];
+                    return (
+                      <Paper
+                        key={rec.id}
+                        p="sm"
+                        radius="md"
+                        withBorder
+                        onClick={() => setSelectedReceiptId(rec.id)}
+                        style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', cursor: 'pointer' }}
+                      >
+                        <Stack gap={6}>
+                          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                            <Box style={{ minWidth: 0 }}>
+                              <Text size="xs" fw={700} className="tabular-nums">
+                                №{rec.num}
+                              </Text>
+                              <Text size="11px" c="dimmed" className="tabular-nums">
+                                {formatDateTime(rec.createdAt)}
+                              </Text>
+                            </Box>
+                            <Group gap={6} align="center" wrap="nowrap">
+                              <Badge size="xs" variant="light" color={stMeta.color}>
+                                {stMeta.label}
+                              </Badge>
+                              <Text size="sm" fw={800} className="tabular-nums">
+                                {formatMoney(rec.total)}
+                              </Text>
+                            </Group>
+                          </Group>
+
+                          <Text size="xs" fw={500} lineClamp={2}>
+                            {rec.itemsSummary}
+                          </Text>
+                          {rec.allImeisText && (
+                            <Text size="10px" c="dimmed" lineClamp={1} className="mono-imei">
+                              {rec.allImeisText}
+                            </Text>
+                          )}
+
+                          <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                            <Text size="11px" c="dimmed" lineClamp={1}>
+                              {rec.customerName || rec.customerPhone || 'Розничный клиент'}
+                            </Text>
+                            <Badge size="xs" variant="light" color={payMeta.color}>
+                              {payMeta.label}
+                            </Badge>
+                          </Group>
+                        </Stack>
+                      </Paper>
+                    );
+                  })
+                )}
+              </Stack>
+            ) : (
+              <MantineReactTable table={receiptsTable} />
+            )}
           </Stack>
         </Tabs.Panel>
 
         <RequirePermission permission="canManageShifts">
           <Tabs.Panel value="shifts">
-            <MantineReactTable table={shiftsTable} />
+            {isMobile ? (
+              <Stack gap="xs">
+                {(shiftsHistoryQuery.data ?? []).map((sh) => {
+                  const m = sh.metrics ?? EMPTY_SHIFT_METRICS;
+                  const opsCount = sh.manualOps?.length ?? 0;
+                  return (
+                    <Paper
+                      key={sh.id}
+                      p="sm"
+                      radius="md"
+                      withBorder
+                      style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+                    >
+                      <Stack gap={6}>
+                        <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                          <Group gap={6} align="center">
+                            <Text size="xs" fw={700} className="tabular-nums">
+                              {sh.num ? `№${sh.num}` : 'Смена'}
+                            </Text>
+                            <Badge size="xs" variant="light" color={sh.status === 'open' ? 'teal' : 'gray'}>
+                              {sh.status === 'open' ? 'Открыта' : 'Закрыта'}
+                            </Badge>
+                          </Group>
+                          <Text size="sm" fw={800} className="tabular-nums">
+                            {formatMoney(m.revenueTotal)}
+                          </Text>
+                        </Group>
+                        <Text size="11px" c="dimmed" className="tabular-nums">
+                          Откр.: {formatDateTime(sh.openedAt)} · Чеков: {m.receiptsCount}
+                        </Text>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          fullWidth
+                          color={opsCount > 0 ? 'blue' : 'gray'}
+                          leftSection={<ListChecks size={14} />}
+                          onClick={() => setInspectOpsShift(sh)}
+                        >
+                          Операции ({opsCount})
+                        </Button>
+                      </Stack>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            ) : (
+              <MantineReactTable table={shiftsTable} />
+            )}
           </Tabs.Panel>
         </RequirePermission>
       </Tabs>
