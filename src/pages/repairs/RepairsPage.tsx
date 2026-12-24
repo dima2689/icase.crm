@@ -10,6 +10,7 @@ import {
   Group,
   Paper,
   Select,
+  Skeleton,
   Stack,
   Text,
   TextInput,
@@ -49,6 +50,7 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
+import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { CreateRepairModal } from './CreateRepairModal';
 import { RepairDetailsDrawer } from './RepairDetailsDrawer';
@@ -193,9 +195,17 @@ export function RepairsPage({
     const q = debouncedSearch.trim().toLowerCase();
     if (!q) return allRepairs;
     const qDigits = q.replace(/\D+/g, '');
+    const qSerialNorm = normalizeSerialComparisonKey(debouncedSearch);
     return allRepairs.filter((rep) => {
       const phoneDigits = rep.customerPhone.replace(/\D+/g, '');
       if (qDigits.length >= 4 && phoneDigits.includes(qDigits)) return true;
+      if (
+        qSerialNorm.length >= 4 &&
+        rep.imei &&
+        normalizeSerialComparisonKey(rep.imei).includes(qSerialNorm)
+      ) {
+        return true;
+      }
       const haystack = [
         rep.num,
         rep.customerName,
@@ -461,7 +471,7 @@ export function RepairsPage({
 
   const pointSelectOptions = useMemo(() => {
     const opts = stores.map((s) => ({
-      value: s.id,
+      value: String(s.id),
       label: s.serviceWh ? `${s.name} (Сервис)` : s.name,
     }));
     if (canViewAllPoints && stores.length > 1) {
@@ -619,11 +629,46 @@ export function RepairsPage({
       {/* 3. Таблица заказов на ремонт / Мобильные карточки */}
       {isMobile ? (
         <Stack gap="xs">
-          {filteredRows.length === 0 ? (
-            <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
-              <Text size="xs" c="dimmed" ta="center">
-                Заказы по выбранным фильтрам не найдены
-              </Text>
+          {repairsQuery.isLoading ? (
+            <>
+              <Skeleton height={108} radius="md" />
+              <Skeleton height={108} radius="md" />
+              <Skeleton height={108} radius="md" />
+            </>
+          ) : filteredRows.length === 0 ? (
+            <Paper p="lg" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+              <Stack align="center" gap="xs">
+                <Text size="sm" fw={600} ta="center">
+                  {searchQuery || statusTab !== 'all'
+                    ? 'Заказы по выбранным фильтрам не найдены'
+                    : 'В сервисном центре пока нет активных заказов'}
+                </Text>
+                <Group gap="xs" justify="center" wrap="wrap">
+                  {(searchQuery || statusTab !== 'all') && (
+                    <Button
+                      size="xs"
+                      variant="default"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setStatusTab('all');
+                      }}
+                    >
+                      Сбросить фильтры
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    color="blue"
+                    onClick={() => {
+                      setIntakeWarrantyDraft(null);
+                      setIntakePrefillCustomer(null);
+                      setIntakeOpened(true);
+                    }}
+                  >
+                    + Принять в ремонт
+                  </Button>
+                </Group>
+              </Stack>
             </Paper>
           ) : (
             filteredRows.map((r) => {

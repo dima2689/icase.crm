@@ -149,8 +149,8 @@ export function ImportPriceListModal({
   const headerOptions = useMemo(
     () =>
       (parsed?.headers ?? []).map((h) => ({
-        value: h,
-        label: h,
+        value: String(h),
+        label: String(h),
       })),
     [parsed?.headers],
   );

@@ -14,6 +14,7 @@ import {
   ScrollArea,
   Select,
   SimpleGrid,
+  Skeleton,
   Stack,
   Text,
   ThemeIcon,
@@ -663,7 +664,7 @@ export function DailySummaryPage({
               </Button>
             )}
 
-            {canSeeStock && perms.canReceiveStock && (
+            {canSeeStock && perms.canManageStock && (
               <Button
                 size="xs"
                 variant="light"
@@ -876,7 +877,12 @@ export function DailySummaryPage({
               </Badge>
             </Group>
 
-            {operationalPreorders.length === 0 ? (
+            {preordersQuery.isLoading ? (
+              <Stack gap="xs">
+                <Skeleton height={68} radius="md" />
+                <Skeleton height={68} radius="md" />
+              </Stack>
+            ) : operationalPreorders.length === 0 ? (
               <CalmEmptyState />
             ) : (
               <ScrollArea.Autosize mah={420} offsetScrollbars>
@@ -984,7 +990,12 @@ export function DailySummaryPage({
               </Badge>
             </Group>
 
-            {operationalRepairs.length === 0 ? (
+            {repairsQuery.isLoading ? (
+              <Stack gap="xs">
+                <Skeleton height={68} radius="md" />
+                <Skeleton height={68} radius="md" />
+              </Stack>
+            ) : operationalRepairs.length === 0 ? (
               <CalmEmptyState />
             ) : (
               <ScrollArea.Autosize mah={420} offsetScrollbars>
@@ -1084,7 +1095,12 @@ export function DailySummaryPage({
               </Badge>
             </Group>
 
-            {operationalReservations.length === 0 ? (
+            {stockQuery.isLoading ? (
+              <Stack gap="xs">
+                <Skeleton height={68} radius="md" />
+                <Skeleton height={68} radius="md" />
+              </Stack>
+            ) : operationalReservations.length === 0 ? (
               <CalmEmptyState />
             ) : (
               <ScrollArea.Autosize mah={420} offsetScrollbars>

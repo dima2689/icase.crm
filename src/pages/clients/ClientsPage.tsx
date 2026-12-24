@@ -11,6 +11,7 @@ import {
   Paper,
   SegmentedControl,
   SimpleGrid,
+  Skeleton,
   Stack,
   Text,
   TextInput,
@@ -651,11 +652,40 @@ export function ClientsPage({
         {/* Таблица клиентов / Мобильные карточки */}
         {isMobile ? (
           <Stack gap="xs">
-            {filteredClients.length === 0 ? (
-              <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
-                <Text size="xs" c="dimmed" ta="center">
-                  Клиенты по выбранным фильтрам не найдены
-                </Text>
+            {allClientsQuery.isLoading ? (
+              <>
+                <Skeleton height={92} radius="md" />
+                <Skeleton height={92} radius="md" />
+                <Skeleton height={92} radius="md" />
+              </>
+            ) : filteredClients.length === 0 ? (
+              <Paper p="lg" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+                <Stack align="center" gap="xs">
+                  <Text size="sm" fw={600} ta="center">
+                    {searchInput || segment !== 'all'
+                      ? 'Клиенты по выбранным фильтрам не найдены'
+                      : 'База клиентов пока пуста'}
+                  </Text>
+                  <Group gap="xs" justify="center" wrap="wrap">
+                    {(searchInput || segment !== 'all') && (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        onClick={() => {
+                          setSearchInput('');
+                          setSegment('all');
+                        }}
+                      >
+                        Сбросить фильтры
+                      </Button>
+                    )}
+                    {allowClientWrite && (
+                      <Button size="xs" color="blue" onClick={handleOpenCreate}>
+                        + Добавить клиента
+                      </Button>
+                    )}
+                  </Group>
+                </Stack>
               </Paper>
             ) : (
               filteredClients.map((c) => (

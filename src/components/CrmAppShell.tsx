@@ -251,7 +251,7 @@ export function CrmAppShell({
               <Select
                 aria-label="Текущая торговая точка"
                 placeholder="Точка"
-                size="xs"
+                size="sm"
                 style={{ minWidth: 0, flex: '1 1 auto', maxWidth: 220 }}
                 allowDeselect={false}
                 disabled={!canSwitchStore || stores.length <= 1}
@@ -326,7 +326,7 @@ export function CrmAppShell({
                       visibleFrom="sm"
                       variant="light"
                       color="teal"
-                      size="xs"
+                      size="sm"
                       px="xs"
                       leftSection={<ShieldCheck size={15} />}
                       rightSection={<Kbd size="xs">F9</Kbd>}

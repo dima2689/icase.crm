@@ -92,9 +92,9 @@ import {
   generatePdfBlob,
   getPdfmeFonts,
   openPdfPreview,
-  PDFME_PLUGINS,
   printDocuments,
 } from '../../features/printing/printEngine';
+import { PDFME_PLUGINS } from '../../features/printing/printEngineCore';
 import {
   PRINT_TEMPLATE_PURPOSE_LABELS,
   type PrintA4GridConfig,

@@ -33,22 +33,32 @@ const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
     eventName: 'icase-daily-plan-updated',
   },
   locations_config: {
-    storageKey: 'icase_locations_config_v1',
-    eventName: 'icase-locations-config-updated',
+    storageKey: 'crm_locations_config_v1',
+    eventName: 'crm-locations-config-updated',
   },
   marketing_config: {
-    storageKey: 'icase_marketing_export_config_v1',
-    eventName: 'icase-marketing-config-updated',
+    storageKey: 'crm_marketing_export_config_v1',
+    eventName: 'crm-marketing-config-updated',
   },
   warranty_defaults: {
-    storageKey: 'crm_warranty_defaults_v1',
-    eventName: 'icase-warranty-defaults-updated',
+    storageKey: 'crm_warranty_defaults',
+    eventName: 'crm-warranty-defaults-updated',
   },
   payroll_rules: {
-    storageKey: 'crm_seller_payroll_rules_v1',
-    eventName: 'icase-payroll-rules-updated',
+    storageKey: 'crm_payroll_rules_v1',
+    eventName: 'crm-payroll-rules-updated',
   },
 };
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as T;
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 let pendingSlotUpdates: Partial<Record<CloudUiConfigSlot, unknown>> = {};
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -72,8 +82,10 @@ async function flushPendingSlotUpdates(): Promise<void> {
     if (error) return;
 
     const currentFinConfig =
-      data && typeof (data as { fin_config?: unknown }).fin_config === 'object' && (data as { fin_config?: unknown }).fin_config !== null
-        ? ((data as { fin_config: Record<string, unknown> }).fin_config)
+      data &&
+      typeof (data as { fin_config?: unknown }).fin_config === 'object' &&
+      (data as { fin_config?: unknown }).fin_config !== null
+        ? (data as { fin_config: Record<string, unknown> }).fin_config
         : {};
 
     const currentCrmUi =
@@ -102,6 +114,7 @@ async function flushPendingSlotUpdates(): Promise<void> {
       .update({
         fin_config: {
           ...currentFinConfig,
+          ...nextCrmUi,
           crm_ui: nextCrmUi,
         },
       })
@@ -279,17 +292,22 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
       const nowMs = Date.now();
       for (const row of reservationsRes) {
         if (!row.note) continue;
-        const parsed = JSON.parse(String(row.note)) as StockReservationRecord;
+        const parsed = safeJsonParse<StockReservationRecord | null>(String(row.note), null);
         if (!parsed?.customerName || !parsed?.expiresAt) continue;
         const expMs = Date.parse(parsed.expiresAt);
         if (!Number.isNaN(expMs) && expMs <= nowMs) continue;
-        const key = String(row.ref_id || (parsed.unitId ? `unit:${parsed.unitId}` : `row:${parsed.rowId}`));
+        const key = String(
+          row.ref_id || (parsed.unitId ? `unit:${parsed.unitId}` : `row:${parsed.rowId}`),
+        );
         mergedMap[key] = parsed;
       }
-      // Если в БД есть открытые резервы — синхронизируем кэш
       if (Object.keys(mergedMap).length > 0) {
         const rawLocal = window.localStorage.getItem('crm_stock_reservations_v1');
-        const localObj = rawLocal ? (JSON.parse(rawLocal) as StockReservationsMap) : {};
+        const parsedLocal = safeJsonParse<StockReservationsMap>(rawLocal, {});
+        const localObj =
+          parsedLocal && typeof parsedLocal === 'object' && !Array.isArray(parsedLocal)
+            ? parsedLocal
+            : {};
         const combined = { ...localObj, ...mergedMap };
         const nextStr = JSON.stringify(combined);
         if (rawLocal !== nextStr) {
@@ -298,20 +316,22 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         }
       }
     } catch {
-      // ignore json errors
+      // ignore storage errors
     }
   }
 
   if (serialsRes && serialsRes.length > 0) {
     try {
       const rawLocal = window.localStorage.getItem('crm_pos_sale_serials_v1');
-      const localMap: Record<string, RecordedPosSaleSerialRecord> = rawLocal
-        ? (JSON.parse(rawLocal) as Record<string, RecordedPosSaleSerialRecord>)
-        : {};
+      const parsedLocal = safeJsonParse<Record<string, RecordedPosSaleSerialRecord>>(rawLocal, {});
+      const localMap: Record<string, RecordedPosSaleSerialRecord> =
+        parsedLocal && typeof parsedLocal === 'object' && !Array.isArray(parsedLocal)
+          ? { ...parsedLocal }
+          : {};
       let changed = false;
       for (const row of serialsRes) {
         if (!row.note) continue;
-        const parsed = JSON.parse(String(row.note)) as RecordedPosSaleSerialRecord;
+        const parsed = safeJsonParse<RecordedPosSaleSerialRecord | null>(String(row.note), null);
         if (parsed?.saleId && Array.isArray(parsed.lines) && parsed.lines.length > 0) {
           if (!localMap[parsed.saleId]) {
             localMap[parsed.saleId] = parsed;
@@ -324,7 +344,7 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         window.dispatchEvent(new Event('crm-pos-sale-serials-updated'));
       }
     } catch {
-      // ignore json errors
+      // ignore storage errors
     }
   }
 

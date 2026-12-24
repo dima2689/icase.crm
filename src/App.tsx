@@ -29,14 +29,14 @@ import {
   RequirePermission,
 } from './auth/permissions';
 import { CrmAppShell } from './components/CrmAppShell';
+import { CrmErrorBoundary } from './components/CrmErrorBoundary';
+import { RouteLoadingSkeleton } from './components/RouteLoadingSkeleton';
 import {
   loadLocationsConfig,
   useVisibleLocations,
 } from './features/locations/useVisibleLocations';
 import { LoginScreen } from './components/LoginScreen';
-import { PosScreen } from './components/pos/PosScreen';
-import { ShiftsScreen } from './components/shifts/ShiftsScreen';
-import { StockScreen, type DeadStockAgeFilter } from './components/stock/StockScreen';
+import type { DeadStockAgeFilter } from './components/stock/StockScreen';
 import {
   WarrantyCheckerModal,
   type OpenWarrantyReceiptTarget,
@@ -44,16 +44,41 @@ import {
 import { QuickPreorderModal } from './features/preorders/QuickPreorderModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
-import { ClientsPage } from './pages/clients/ClientsPage';
-import { DailySummaryPage } from './pages/dashboard/DailySummaryPage';
-import { PreordersPage } from './pages/preorders/PreordersPage';
-import { PrintingPage } from './pages/printing/PrintingPage';
-import { RepairsPage } from './pages/repairs/RepairsPage';
-import { PriceMonitorPage } from './pages/market/PriceMonitorPage';
-import { SettingsPage } from './pages/settings/SettingsPage';
-import { InventoryPage } from './pages/stock/InventoryPage';
 
+const LazyPosScreen = lazy(() =>
+  import('./components/pos/PosScreen').then((m) => ({ default: m.PosScreen })),
+);
+const LazyStockScreen = lazy(() =>
+  import('./components/stock/StockScreen').then((m) => ({ default: m.StockScreen })),
+);
+const LazyDailySummaryPage = lazy(() =>
+  import('./pages/dashboard/DailySummaryPage').then((m) => ({ default: m.DailySummaryPage })),
+);
+const LazyPreordersPage = lazy(() =>
+  import('./pages/preorders/PreordersPage').then((m) => ({ default: m.PreordersPage })),
+);
+const LazyInventoryPage = lazy(() =>
+  import('./pages/stock/InventoryPage').then((m) => ({ default: m.InventoryPage })),
+);
+const LazyRepairsPage = lazy(() =>
+  import('./pages/repairs/RepairsPage').then((m) => ({ default: m.RepairsPage })),
+);
+const LazyShiftsScreen = lazy(() =>
+  import('./components/shifts/ShiftsScreen').then((m) => ({ default: m.ShiftsScreen })),
+);
+const LazyClientsPage = lazy(() =>
+  import('./pages/clients/ClientsPage').then((m) => ({ default: m.ClientsPage })),
+);
+const LazyPriceMonitorPage = lazy(() =>
+  import('./pages/market/PriceMonitorPage').then((m) => ({ default: m.PriceMonitorPage })),
+);
 const LazyAnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
+const LazyPrintingPage = lazy(() =>
+  import('./pages/printing/PrintingPage').then((m) => ({ default: m.PrintingPage })),
+);
+const LazySettingsPage = lazy(() =>
+  import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 const LazyCustomerDisplayPage = lazy(() => import('./pages/pos/CustomerDisplayPage'));
 
 const STORE_STORAGE_KEY = 'icase_point';
@@ -468,15 +493,17 @@ export function App() {
 
   if (isCustomerDisplayRoute()) {
     return (
-      <Suspense
-        fallback={
-          <Center mih="100dvh" style={{ backgroundColor: '#F8FAFC' }}>
-            <Loader color="blue" size="md" />
-          </Center>
-        }
-      >
-        <LazyCustomerDisplayPage />
-      </Suspense>
+      <CrmErrorBoundary sectionTitle="Экран покупателя">
+        <Suspense
+          fallback={
+            <Center mih="100dvh" style={{ backgroundColor: '#F8FAFC' }}>
+              <Loader color="blue" size="md" />
+            </Center>
+          }
+        >
+          <LazyCustomerDisplayPage />
+        </Suspense>
+      </CrmErrorBoundary>
     );
   }
 
@@ -699,9 +726,20 @@ export function App() {
         onOpenSpotlight={openGlobalSpotlight}
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
+          const wrapRouteView = (node: React.ReactNode, title: string = SECTION_LABELS[activeSection]) => (
+            <CrmErrorBoundary
+              resetKey={`${activeSection}:${stockSubView}:${selectedStoreId ?? ''}`}
+              sectionTitle={title}
+            >
+              <Suspense fallback={<RouteLoadingSkeleton title={title} />}>
+                {node}
+              </Suspense>
+            </CrmErrorBoundary>
+          );
+
           if (activeSection === 'summary' && canAccessSection(staff, 'summary')) {
-            return (
-              <DailySummaryPage
+            return wrapRouteView(
+              <LazyDailySummaryPage
                 staff={staff}
                 stores={stores}
                 currentStore={currentStore}
@@ -725,13 +763,13 @@ export function App() {
                   }
                   handleSelectSection('stock');
                 }}
-              />
+              />,
             );
           }
 
           if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
-            return (
-              <PosScreen
+            return wrapRouteView(
+              <LazyPosScreen
                 staff={staff}
                 currentStore={currentStore}
                 currentShift={currentShift}
@@ -743,19 +781,19 @@ export function App() {
                 pendingPreorderCheckout={pendingPreorderCheckout}
                 onConsumePendingPreorderCheckout={() => setPendingPreorderCheckout(null)}
                 onNavigateToPreorders={() => handleSelectSection('preorders')}
-              />
+              />,
             );
           }
 
           if (activeSection === 'preorders' && canAccessSection(staff, 'preorders')) {
-            return (
-              <PreordersPage
+            return wrapRouteView(
+              <LazyPreordersPage
                 staff={staff}
                 currentStore={currentStore}
                 currentShift={currentShift}
                 onRequestOpenShift={onRequestOpenShift}
                 onIssueInPos={handleIssuePreorderInPos}
-              />
+              />,
             );
           }
 
@@ -763,19 +801,22 @@ export function App() {
             if (stockSubView === 'inventory') {
               return (
                 <RequirePermission permission="canManageStock">
-                  <InventoryPage
-                    staff={staff}
-                    currentStore={currentStore}
-                    onBackToStock={() =>
-                      applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, false)
-                    }
-                  />
+                  {wrapRouteView(
+                    <LazyInventoryPage
+                      staff={staff}
+                      currentStore={currentStore}
+                      onBackToStock={() =>
+                        applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, false)
+                      }
+                    />,
+                    'Инвентаризация склада',
+                  )}
                 </RequirePermission>
               );
             }
 
-            return (
-              <StockScreen
+            return wrapRouteView(
+              <LazyStockScreen
                 staff={staff}
                 currentStore={currentStore}
                 onSendToPos={(row) => handleSendStockRowToPos(row, currentStore)}
@@ -793,13 +834,13 @@ export function App() {
                   setPendingSpotlightStockRowId(null);
                   setPendingSpotlightStockSearch(null);
                 }}
-              />
+              />,
             );
           }
 
           if (activeSection === 'repairs' && canAccessSection(staff, 'repairs')) {
-            return (
-              <RepairsPage
+            return wrapRouteView(
+              <LazyRepairsPage
                 staff={staff}
                 stores={stores}
                 currentStore={currentStore}
@@ -814,18 +855,18 @@ export function App() {
                 onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
                 pendingOpenCreate={pendingOpenCreateRepair}
                 onConsumePendingOpenCreate={() => setPendingOpenCreateRepair(false)}
-              />
+              />,
             );
           }
 
           if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
-            return (
-              <ShiftsScreen
+            return wrapRouteView(
+              <LazyShiftsScreen
                 staff={staff}
                 currentStore={currentStore}
                 pendingOpenReceipt={pendingOpenReceipt}
                 onConsumePendingOpenReceipt={() => setPendingOpenReceipt(null)}
-              />
+              />,
             );
           }
 
@@ -840,14 +881,14 @@ export function App() {
                 />
               );
             }
-            return (
-              <PriceMonitorPage
+            return wrapRouteView(
+              <LazyPriceMonitorPage
                 staff={staff}
                 onStartReceiveFromMarket={(draft) => {
                   setPendingMarketReceive(draft);
                   applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true);
                 }}
-              />
+              />,
             );
           }
 
@@ -864,35 +905,27 @@ export function App() {
                   />
                 }
               >
-                <Suspense
-                  fallback={
-                    <Center mih={360}>
-                      <Stack align="center" gap="xs">
-                        <Loader color="blue" size="md" />
-                        <Text size="sm" c="dimmed">
-                          Загружаем аналитику и графики…
-                        </Text>
-                      </Stack>
-                    </Center>
-                  }
-                >
+                {wrapRouteView(
                   <LazyAnalyticsPage
                     staff={staff}
                     stores={stores}
                     onNavigateToDeadStock={handleNavigateToDeadStock}
-                  />
-                </Suspense>
+                  />,
+                  'Аналитика и графики',
+                )}
               </RequirePermission>
             );
           }
 
           if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
-            return <PrintingPage staff={staff} currentStore={currentStore} />;
+            return wrapRouteView(
+              <LazyPrintingPage staff={staff} currentStore={currentStore} />,
+            );
           }
 
           if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
-            return (
-              <ClientsPage
+            return wrapRouteView(
+              <LazyClientsPage
                 staff={staff}
                 currentStore={currentStore}
                 onStartPosSaleForClient={handleStartPosSaleForClient}
@@ -900,24 +933,28 @@ export function App() {
                 onOpenRepairOrder={handleOpenRepairOrder}
                 pendingOpenClientId={pendingOpenClientId}
                 onConsumePendingOpenClientId={() => setPendingOpenClientId(null)}
-              />
+              />,
             );
           }
 
           if (activeSection === 'settings') {
             return (
               <RequirePermission permission="canManageSettings">
-                <SettingsPage
-                  staff={staff}
-                  stores={stores}
-                  selectedStoreId={selectedStoreId}
-                  onSelectStore={handleSelectStore}
-                />
+                {wrapRouteView(
+                  <LazySettingsPage
+                    staff={staff}
+                    stores={stores}
+                    selectedStoreId={selectedStoreId}
+                    onSelectStore={handleSelectStore}
+                  />,
+                )}
               </RequirePermission>
             );
           }
 
-          return <PrintingPage staff={staff} currentStore={currentStore} />;
+          return wrapRouteView(
+            <LazyPrintingPage staff={staff} currentStore={currentStore} />,
+          );
         }}
       </CrmAppShell>
 

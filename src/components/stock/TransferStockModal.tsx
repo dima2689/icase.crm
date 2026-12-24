@@ -201,7 +201,7 @@ export function TransferStockModal({
   };
 
   const warehouseOptions = warehouses.map((w) => ({
-    value: w.id,
+    value: String(w.id),
     label: formatOperationalWarehouseLabel(w),
   }));
 

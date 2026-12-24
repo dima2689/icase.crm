@@ -320,7 +320,7 @@ export function normalizeLearnedEanMap(raw: unknown): LearnedEanMap {
   for (const [key, val] of Object.entries(raw)) {
     if (!isPlainObject(val)) continue;
     const normKey = normalizeBoxCodeKey(String(val.code ?? key));
-    const modelName = String(val.modelName ?? '').trim();
+    const modelName = String(val.modelName ?? val.model ?? '').trim();
     if (!normKey || !modelName) continue;
     out[normKey] = {
       code: normKey,
@@ -363,7 +363,7 @@ export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
   for (const [key, val] of Object.entries(raw)) {
     if (!isPlainObject(val)) continue;
     const digits = String(val.tac ?? key).replace(/\D+/g, '').slice(0, 8);
-    const modelName = String(val.modelName ?? '').trim();
+    const modelName = String(val.modelName ?? val.model ?? '').trim();
     if (digits.length !== 8 || !modelName) continue;
     out[digits] = {
       tac: digits,

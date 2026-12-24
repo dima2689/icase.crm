@@ -52,6 +52,7 @@ import { useVisibleLocations } from '../../features/locations/useVisibleLocation
 import { useResponsive } from '../../hooks/useResponsive';
 import { exportAnalyticsToExcel } from '../../utils/excelExport';
 import { formatMoney } from '../../utils/format';
+import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { PayrollTab } from './PayrollTab';
 
 export interface AnalyticsPageProps {
@@ -137,7 +138,7 @@ export function AnalyticsPage({
     () => [
       { value: 'all', label: 'Все активные точки' },
       ...stores.map((st) => ({
-        value: st.id,
+        value: String(st.id),
         label: st.name,
       })),
     ],
@@ -560,25 +561,27 @@ export function AnalyticsPage({
                   </Stack>
                 </Paper>
               ) : (
-                <Box style={{ width: '100%', minWidth: 0 }}>
-                  <AreaChart
-                    h={300}
-                    data={data.dailySeries}
-                    dataKey="date"
-                    series={areaSeries}
-                    curveType="monotone"
-                    withLegend
-                    withGradient
-                    withDots={data.dailySeries.length <= 14}
-                    gridAxis="xy"
-                    tickLine="y"
-                    yAxisProps={{
-                      width: isMobile ? 58 : 84,
-                      tickFormatter: formatAxisRub,
-                    }}
-                    valueFormatter={formatTooltipRub}
-                  />
-                </Box>
+                <CrmErrorBoundary compact resetKey={`${period}:${locationId}`} sectionTitle="График динамики выручки">
+                  <Box style={{ width: '100%', minWidth: 0 }}>
+                    <AreaChart
+                      h={300}
+                      data={data.dailySeries}
+                      dataKey="date"
+                      series={areaSeries}
+                      curveType="monotone"
+                      withLegend
+                      withGradient
+                      withDots={data.dailySeries.length <= 14}
+                      gridAxis="xy"
+                      tickLine="y"
+                      yAxisProps={{
+                        width: isMobile ? 58 : 84,
+                        tickFormatter: formatAxisRub,
+                      }}
+                      valueFormatter={formatTooltipRub}
+                    />
+                  </Box>
+                </CrmErrorBoundary>
               )}
             </Paper>
 
@@ -629,17 +632,19 @@ export function AnalyticsPage({
                     wrap="wrap"
                     gap="md"
                   >
-                    <Box style={{ display: 'flex', justifyContent: 'center', flex: '0 0 auto' }}>
-                      <DonutChart
-                        size={isMobile ? 168 : 196}
-                        thickness={26}
-                        paddingAngle={2}
-                        data={data.categoriesBreakdown}
-                        tooltipDataSource="segment"
-                        chartLabel={formatAxisRub(kpis.revenue)}
-                        valueFormatter={formatTooltipRub}
-                      />
-                    </Box>
+                    <CrmErrorBoundary compact resetKey={`${period}:${locationId}`} sectionTitle="Диаграмма категорий">
+                      <Box style={{ display: 'flex', justifyContent: 'center', flex: '0 0 auto' }}>
+                        <DonutChart
+                          size={isMobile ? 168 : 196}
+                          thickness={26}
+                          paddingAngle={2}
+                          data={data.categoriesBreakdown}
+                          tooltipDataSource="segment"
+                          chartLabel={formatAxisRub(kpis.revenue)}
+                          valueFormatter={formatTooltipRub}
+                        />
+                      </Box>
+                    </CrmErrorBoundary>
 
                     <Stack gap={8} style={{ flex: '1 1 210px', minWidth: 0 }}>
                       {data.categoriesBreakdown.map((cat) => (

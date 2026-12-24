@@ -39,7 +39,7 @@ export function WorkstationSettingsTab({
 
   const activeStores = stores.filter((s) => s.isActive);
   const storeOptions = (activeStores.length > 0 ? activeStores : stores).map((s) => ({
-    value: s.id,
+    value: String(s.id),
     label: s.address ? `${s.name} — ${s.address}` : s.name,
   }));
 

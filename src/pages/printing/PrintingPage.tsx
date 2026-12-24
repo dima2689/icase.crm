@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
-import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Badge, Box, Center, Group, Loader, Paper, Skeleton, Stack, Tabs, Text, Title } from '@mantine/core';
 import { LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
-import { TemplateDesignerTab } from './TemplateDesignerTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
+
+const LazyTemplateDesignerTab = lazy(() =>
+  import('./TemplateDesignerTab').then((m) => ({ default: m.TemplateDesignerTab })),
+);
 
 export interface PrintingPageProps {
   staff?: StaffProfile | null;
@@ -50,7 +54,7 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
   return (
     <Stack gap="sm" className="crm-page-shell">
       {activeTab !== 'designer' && (
-        <Paper p="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+        <Paper p="md" radius="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
             <Box style={{ minWidth: 0 }}>
               <Group gap="xs" align="center" wrap="wrap">
@@ -93,23 +97,57 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
         </Box>
 
         <Tabs.Panel value="library">
-          <TemplateLibraryTab templates={templates} onEditTemplate={handleOpenEditor} />
+          {templatesQuery.isLoading ? (
+            <Stack gap="sm">
+              <Skeleton height={88} radius="md" />
+              <Skeleton height={88} radius="md" />
+              <Skeleton height={88} radius="md" />
+            </Stack>
+          ) : (
+            <TemplateLibraryTab templates={templates} onEditTemplate={handleOpenEditor} />
+          )}
         </Tabs.Panel>
 
         <RequirePermission permission="canEditPrintTemplates">
           <Tabs.Panel value="designer">
             {editingTemplate ? (
-              <TemplateDesignerTab
-                templateRecord={editingTemplate}
-                templates={templates}
-                staff={staff}
-                currentStore={currentStore}
-                isActive={activeTab === 'designer'}
-                onSelectTemplate={(tpl) => setEditingTemplate(tpl)}
-                onSaved={(updated) => setEditingTemplate(updated)}
-              />
+              <CrmErrorBoundary
+                compact
+                resetKey={editingTemplate.id}
+                sectionTitle="Визуальный конструктор pdfme"
+              >
+                <Suspense
+                  fallback={
+                    <Paper
+                      p="xl"
+                      radius="md"
+                      withBorder
+                      style={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0' }}
+                    >
+                      <Center mih={320}>
+                        <Stack align="center" gap="xs">
+                          <Loader color="blue" size="md" />
+                          <Text size="sm" c="dimmed">
+                            Загружаем визуальный редактор шаблонов pdfme…
+                          </Text>
+                        </Stack>
+                      </Center>
+                    </Paper>
+                  }
+                >
+                  <LazyTemplateDesignerTab
+                    templateRecord={editingTemplate}
+                    templates={templates}
+                    staff={staff}
+                    currentStore={currentStore}
+                    isActive={activeTab === 'designer'}
+                    onSelectTemplate={(tpl) => setEditingTemplate(tpl)}
+                    onSaved={(updated) => setEditingTemplate(updated)}
+                  />
+                </Suspense>
+              </CrmErrorBoundary>
             ) : (
-              <Paper p="lg" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+              <Paper p="lg" radius="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
                 <Text size="sm" c="dimmed">
                   Выберите шаблон в библиотеке, чтобы открыть его в визуальном конструкторе.
                 </Text>

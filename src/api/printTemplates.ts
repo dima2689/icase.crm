@@ -222,7 +222,12 @@ export function exportPrintTemplatesJson(templates?: PrintTemplateRecord[]): str
 }
 
 export async function importPrintTemplatesJson(rawJson: string): Promise<number> {
-  const parsed = JSON.parse(rawJson) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson) as unknown;
+  } catch {
+    throw new Error('Некорректный JSON-файл шаблона печати');
+  }
   const arr = Array.isArray(parsed) ? parsed : [parsed];
   const validItems: PrintTemplateRecord[] = [];
   const now = new Date().toISOString();

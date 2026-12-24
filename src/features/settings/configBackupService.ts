@@ -5,13 +5,19 @@ import {
   type MessengerTemplateRecord,
 } from '../../utils/messengerLinks';
 import {
+  isScannerSoundEnabled,
   SCANNER_SOUND_STORAGE_KEY,
   setScannerSoundEnabled,
 } from '../../utils/scannerAudio';
 import {
+  isReceiveAutoPrintEnabled,
   RECEIVE_AUTOPRINT_STORAGE_KEY,
   setReceiveAutoPrintEnabled,
 } from '../stock/batchReceiveQueue';
+import {
+  PARKED_CARTS_STORAGE_KEY,
+  type ParkedCartRecord,
+} from '../pos/useParkedCarts';
 import { PAYROLL_STORAGE_KEY, type StoredPayrollStateV1 } from '../analytics/payrollRules';
 import {
   DAILY_PLAN_STORAGE_KEY,
@@ -172,6 +178,7 @@ export interface CrmConfigBackupSections {
   usedPhotosMeta?: UsedPhotosMetaMap | null;
   posSerialPrompt?: Partial<PosSerialPromptConfig> | null;
   posSaleSerials?: RecordedPosSaleSerialsMap | null;
+  posParkedCarts?: ParkedCartRecord[] | null;
   priceMonitorSources?: MarketSourcesConfig | null;
   workstation?: WorkstationBackupSection | null;
 }
@@ -463,12 +470,22 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
     typeof window !== 'undefined'
       ? window.localStorage.getItem(DEFAULT_POINT_STORAGE_KEY)
       : null;
-  const rawScannerSound = readJsonFromLocalStorage<unknown>(SCANNER_SOUND_STORAGE_KEY);
-  const scannerSoundEnabled =
-    typeof rawScannerSound === 'boolean' ? rawScannerSound : null;
-  const rawReceiveAutoPrint = readJsonFromLocalStorage<unknown>(RECEIVE_AUTOPRINT_STORAGE_KEY);
-  const receiveAutoPrint =
-    typeof rawReceiveAutoPrint === 'boolean' ? rawReceiveAutoPrint : null;
+  const hasScannerSoundKey =
+    typeof window !== 'undefined' &&
+    window.localStorage.getItem(SCANNER_SOUND_STORAGE_KEY) !== null;
+  const scannerSoundEnabled = hasScannerSoundKey ? isScannerSoundEnabled() : null;
+  const hasReceiveAutoPrintKey =
+    typeof window !== 'undefined' &&
+    window.localStorage.getItem(RECEIVE_AUTOPRINT_STORAGE_KEY) !== null;
+  const receiveAutoPrint = hasReceiveAutoPrintKey ? isReceiveAutoPrintEnabled() : null;
+  const rawParkedCarts = readJsonFromLocalStorage<unknown>(PARKED_CARTS_STORAGE_KEY);
+  const posParkedCarts =
+    Array.isArray(rawParkedCarts) && rawParkedCarts.length > 0
+      ? (rawParkedCarts.filter(
+          (c): c is ParkedCartRecord =>
+            isPlainRecord(c) && typeof c.id === 'string' && Array.isArray(c.items),
+        ))
+      : null;
 
   return {
     schemaVersion: CRM_BACKUP_SCHEMA_VERSION,
@@ -513,6 +530,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       usedPhotosMeta,
       posSerialPrompt,
       posSaleSerials,
+      posParkedCarts: posParkedCarts && posParkedCarts.length > 0 ? posParkedCarts : null,
       priceMonitorSources,
       workstation:
         defaultPointId || scannerSoundEnabled !== null || receiveAutoPrint !== null
@@ -865,6 +883,22 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
     }
   }
 
+  // 10j2. posParkedCarts (pos_parked_carts)
+  if (Array.isArray(sections.posParkedCarts) && sections.posParkedCarts.length > 0) {
+    const validCarts = sections.posParkedCarts.filter(
+      (c): c is ParkedCartRecord =>
+        isPlainRecord(c) && typeof c.id === 'string' && Array.isArray(c.items),
+    );
+    if (validCarts.length > 0) {
+      sections.posParkedCarts = validCarts;
+      sectionItems.push({
+        key: 'posParkedCarts',
+        label: 'Отложенные чеки POS-кассы',
+        detail: `Припаркованных чеков: ${validCarts.length}`,
+      });
+    }
+  }
+
   // 10k. priceMonitorSources
   if (sections.priceMonitorSources && isPlainRecord(sections.priceMonitorSources)) {
     const supList = Array.isArray(sections.priceMonitorSources.suppliers)
@@ -1169,7 +1203,17 @@ export function applyCrmBackup(
 
   // 8. Сроки гарантии по умолчанию
   if (sections.warranty && isPlainRecord(sections.warranty)) {
-    writeJsonToLocalStorage(WARRANTY_DEFAULTS_STORAGE_KEY, sections.warranty);
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(WARRANTY_DEFAULTS_STORAGE_KEY, sections.warranty);
+    } else {
+      const curWarranty =
+        readJsonFromLocalStorage<Partial<WarrantyDefaultsConfig>>(WARRANTY_DEFAULTS_STORAGE_KEY) ??
+        {};
+      writeJsonToLocalStorage(WARRANTY_DEFAULTS_STORAGE_KEY, {
+        ...(isPlainRecord(curWarranty) ? curWarranty : {}),
+        ...sections.warranty,
+      });
+    }
     appliedSectionsCount += 1;
   }
 
@@ -1416,6 +1460,28 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(POS_SALE_SERIALS_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10j2. Отложенные чеки POS-кассы (pos_parked_carts)
+  if (Array.isArray(sections.posParkedCarts)) {
+    const incomingCarts = sections.posParkedCarts.filter(
+      (c): c is ParkedCartRecord =>
+        isPlainRecord(c) && typeof c.id === 'string' && Array.isArray(c.items),
+    );
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(PARKED_CARTS_STORAGE_KEY, incomingCarts);
+    } else {
+      const curCarts = readJsonFromLocalStorage<ParkedCartRecord[]>(PARKED_CARTS_STORAGE_KEY);
+      const byId = new Map<string, ParkedCartRecord>();
+      for (const item of Array.isArray(curCarts) ? curCarts : []) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      for (const inc of incomingCarts) {
+        if (inc?.id) byId.set(inc.id, inc);
+      }
+      writeJsonToLocalStorage(PARKED_CARTS_STORAGE_KEY, Array.from(byId.values()));
     }
     appliedSectionsCount += 1;
   }

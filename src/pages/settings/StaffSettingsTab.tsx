@@ -207,7 +207,7 @@ function CreateStaffModal({
   const pointOptions = useMemo(() => {
     const active = stores
       .filter((s) => s.isActive)
-      .map((s) => ({ value: s.id, label: s.name }));
+      .map((s) => ({ value: String(s.id), label: s.name }));
     if (selectedRole === 'manager') {
       return [{ value: '', label: 'Все торговые точки сети' }, ...active];
     }
@@ -531,7 +531,7 @@ function EditStaffModal({
 
   const pointOptions = useMemo(() => {
     const base = stores.map((s) => ({
-      value: s.id,
+      value: String(s.id),
       label: s.isActive ? s.name : `${s.name} (закрыта)`,
     }));
     if (watchedRole === 'owner' || watchedRole === 'manager') {

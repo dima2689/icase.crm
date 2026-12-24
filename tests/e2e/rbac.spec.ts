@@ -21,6 +21,7 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     await expect(
       page.locator('main button[aria-label*="план"], main button:has-text("Изменить план")'),
     ).toHaveCount(0);
+    await expect(page.locator('main').getByRole('button', { name: /^Приёмка$/i })).toHaveCount(0);
 
     // 3. Прямой переход по закрытым URL перенаправляет продавца на рабочий раздел (#pos / #stock)
     for (const restrictedRoute of ['/analytics', '/price-monitor', '/settings']) {

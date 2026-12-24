@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
   Badge,
@@ -82,6 +82,7 @@ export function CashOutModal({
   initialType = 'encashment',
 }: CashOutModalProps) {
   const { isMobile } = useResponsive();
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
   const queryClient = useQueryClient();
   const { summary } = useShiftCashOutSummary(shift, store?.id);
   const currentCash = summary.currentCashInDrawer;
@@ -112,6 +113,10 @@ export function CashOutModal({
         amount: 0,
         comment: initialType === 'encashment' ? 'В сейф' : '',
       });
+      const timer = window.setTimeout(() => {
+        amountInputRef.current?.focus();
+      }, 35);
+      return () => window.clearTimeout(timer);
     }
   }, [opened, initialType, reset]);
 
@@ -260,7 +265,7 @@ export function CashOutModal({
                 radius="md"
                 className="tabular-nums"
               >
-                Сейчас наличных в кассе: {formatMoney(currentCash)}
+                {formatMoney(currentCash)}
               </Badge>
             </Group>
 
@@ -312,6 +317,7 @@ export function CashOutModal({
               name="amount"
               render={({ field }) => (
                 <NumberInput
+                  ref={amountInputRef}
                   label="Сумма (₽)"
                   placeholder="0"
                   withAsterisk

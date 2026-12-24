@@ -427,7 +427,7 @@ export function InventoryPage({
   const warehouseSelectOptions = useMemo(
     () =>
       warehouses.map((w: WarehouseRecord) => ({
-        value: w.id,
+        value: String(w.id),
         label:
           w.pointName && w.pointName !== w.name
             ? `${w.pointName} — ${w.name}`

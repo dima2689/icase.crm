@@ -10,6 +10,7 @@ import {
   SegmentedControl,
   Select,
   SimpleGrid,
+  Skeleton,
   Stack,
   Table,
   Tabs,
@@ -63,6 +64,7 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
 import { CashOutModal } from '../../features/shifts/CashOutModal';
 import {
   cancelCashOutOperation,
@@ -219,6 +221,7 @@ export function ShiftsScreen({
 
   const filteredReceipts = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
+    const qSerialNorm = normalizeSerialComparisonKey(debouncedSearch);
     return allReceipts.filter((rec) => {
       if (paymentFilter !== 'all' && rec.paymentSummaryMode !== paymentFilter) {
         return false;
@@ -230,6 +233,14 @@ export function ShiftsScreen({
         return false;
       }
       if (q) {
+        const serialHit =
+          qSerialNorm.length >= 4 &&
+          ((rec.allImeisText &&
+            normalizeSerialComparisonKey(rec.allImeisText).includes(qSerialNorm)) ||
+            (rec.tradeInImei &&
+              normalizeSerialComparisonKey(rec.tradeInImei).includes(qSerialNorm)));
+        if (serialHit) return true;
+
         const haystack = [
           rec.num,
           rec.customerName,
@@ -1218,11 +1229,33 @@ export function ShiftsScreen({
 
             {isMobile ? (
               <Stack gap="xs">
-                {filteredReceipts.length === 0 ? (
-                  <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
-                    <Text size="xs" c="dimmed" ta="center">
-                      Записи по выбранным фильтрам не найдены
-                    </Text>
+                {receiptsQuery.isLoading ? (
+                  <>
+                    <Skeleton height={100} radius="md" />
+                    <Skeleton height={100} radius="md" />
+                    <Skeleton height={100} radius="md" />
+                  </>
+                ) : filteredReceipts.length === 0 ? (
+                  <Paper p="lg" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
+                    <Stack align="center" gap="xs">
+                      <Text size="sm" fw={600} ta="center">
+                        Записи по выбранным фильтрам не найдены
+                      </Text>
+                      {(receiptSearch || paymentFilter !== 'all' || statusFilter !== 'all' || periodFilter !== 'all') && (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          onClick={() => {
+                            setReceiptSearch('');
+                            setPaymentFilter('all');
+                            setStatusFilter('all');
+                            setPeriodFilter('all');
+                          }}
+                        >
+                          Показать все чеки
+                        </Button>
+                      )}
+                    </Stack>
                   </Paper>
                 ) : (
                   filteredReceipts.map((rec) => {

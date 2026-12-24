@@ -295,7 +295,7 @@ export function MessengerActionMenu({
               value={selectedTemplateId}
               onChange={(val) => applySelectedTemplate(val as MessengerTemplateId)}
               data={visibleTemplates.map((tpl) => ({
-                value: tpl.id,
+                value: String(tpl.id),
                 label:
                   tpl.id === 'repair_ready'
                     ? 'Ремонт готов'

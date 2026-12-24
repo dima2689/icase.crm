@@ -1,4 +1,4 @@
-import { PDFDocument, type PDFEmbeddedPage, rgb } from '@pdfme/pdf-lib';
+import type { PDFEmbeddedPage } from '@pdfme/pdf-lib';
 
 export const MM_TO_PT = 2.83465;
 export const A4_WIDTH_MM = 210;
@@ -85,6 +85,8 @@ export async function imposeLabelsOnA4(
     throw new Error('Очередь печати пуста — выберите хотя бы один ценник');
   }
 
+  const { PDFDocument, rgb } = await import('@pdfme/pdf-lib');
+
   const orientation = options.orientation ?? 'portrait';
   const sheetWidthPt = orientation === 'landscape' ? A4_HEIGHT_PT : A4_WIDTH_PT;
   const sheetHeightPt = orientation === 'landscape' ? A4_WIDTH_PT : A4_HEIGHT_PT;
@@ -98,7 +100,6 @@ export async function imposeLabelsOnA4(
 
   const a4Doc = await PDFDocument.create();
 
-  // Кэшируем встраивание по ссылке на Uint8Array: если у аксессуара 20 копий, страница встраивается 1 раз
   const cacheByBuffer = new Map<Uint8Array, EmbeddedLabelEntry[]>();
   const cells: EmbeddedLabelEntry[] = [];
 
@@ -124,14 +125,12 @@ export async function imposeLabelsOnA4(
     throw new Error('В переданных PDF-буферах не найдено страниц для раскладки');
   }
 
-  // Читаем реальный размер первой страницы этикетки (width, height в pt)
   const cellW = Math.max(20, Math.min(sheetWidthPt, cells[0].widthPt));
   const cellH = Math.max(20, Math.min(sheetHeightPt, cells[0].heightPt));
 
   const usableWPt = Math.max(cellW, sheetWidthPt - 2 * marginPt);
   const usableHPt = Math.max(cellH, sheetHeightPt - 2 * marginPt);
 
-  // Небольшой допуск +0.2 pt компенсирует округление перевода мм -> pt в генераторе PDF
   const cols = Math.max(1, Math.floor((usableWPt + gapPt + 0.2) / (cellW + gapPt)));
   const rows = Math.max(1, Math.floor((usableHPt + gapPt + 0.2) / (cellH + gapPt)));
   const perPage = cols * rows;
@@ -140,7 +139,6 @@ export async function imposeLabelsOnA4(
   const startX = Math.max(marginPt, (sheetWidthPt - totalGridW) / 2);
   const topYOffset = marginPt;
 
-  // Цвет пунктирной линии реза #CBD5E1 (203, 213, 225)
   const cutLineColor = rgb(203 / 255, 213 / 255, 225 / 255);
 
   for (let offset = 0; offset < cells.length; offset += perPage) {
@@ -154,7 +152,6 @@ export async function imposeLabelsOnA4(
       const x = startX + col * (cellW + gapPt);
       const y = sheetHeightPt - topYOffset - (row + 1) * cellH - row * gapPt;
 
-      // Масштабируем пропорционально внутрь ячейки, если в очереди встретился шаблон иного размера
       const scale = Math.min(cellW / cell.widthPt, cellH / cell.heightPt);
       const drawW = cell.widthPt * scale;
       const drawH = cell.heightPt * scale;
@@ -200,6 +197,8 @@ export async function mergeThermalLabelBuffers(
   if (labelPdfBuffers.length === 0) {
     throw new Error('Очередь печати пуста — выберите хотя бы один ценник');
   }
+
+  const { PDFDocument } = await import('@pdfme/pdf-lib');
 
   const outDoc = await PDFDocument.create();
   const cacheByBuffer = new Map<Uint8Array, EmbeddedLabelEntry[]>();

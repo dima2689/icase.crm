@@ -2,7 +2,7 @@ import {
   filterVisibleWarehouses,
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -65,8 +65,7 @@ import {
   X,
 } from 'lucide-react';
 import { stockRowToPrintData } from '../../features/printing/presets';
-import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
-import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
+import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
@@ -104,10 +103,33 @@ import {
   MARKETING_UPDATED_EVENT,
   type MarketingExportConfig,
 } from '../../features/marketing/marketingConfig';
-import { PublishTelegramModal } from '../../features/marketing/PublishTelegramModal';
-import { BatchRepriceModal } from '../../features/stock/BatchRepriceModal';
 import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
-import { ImportPriceListModal } from '../../features/stock/ImportPriceListModal';
+
+const LazyBatchPriceTagModal = lazy(() =>
+  import('../../features/printing/BatchPriceTagModal').then((m) => ({
+    default: m.BatchPriceTagModal,
+  })),
+);
+const LazyPriceTagPrintModal = lazy(() =>
+  import('../../features/printing/PriceTagPrintModal').then((m) => ({
+    default: m.PriceTagPrintModal,
+  })),
+);
+const LazyPublishTelegramModal = lazy(() =>
+  import('../../features/marketing/PublishTelegramModal').then((m) => ({
+    default: m.PublishTelegramModal,
+  })),
+);
+const LazyBatchRepriceModal = lazy(() =>
+  import('../../features/stock/BatchRepriceModal').then((m) => ({
+    default: m.BatchRepriceModal,
+  })),
+);
+const LazyImportPriceListModal = lazy(() =>
+  import('../../features/stock/ImportPriceListModal').then((m) => ({
+    default: m.ImportPriceListModal,
+  })),
+);
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
 import { StockServicesPanel } from '../../features/services/StockServicesPanel';
 import { StockDocumentsPanel } from '../../features/stock/StockDocumentsPanel';
@@ -220,7 +242,14 @@ export function StockScreen({
   const stockQuery = useStockList(staff);
 
   const [search, setSearch] = useState('');
-  const [debouncedSearch] = useDebouncedValue(search, 220);
+  const [debouncedSearchRaw] = useDebouncedValue(search, 180);
+  const [instantSubmittedSearch, setInstantSubmittedSearch] = useState<string | null>(null);
+  const debouncedSearch =
+    search === ''
+      ? ''
+      : instantSubmittedSearch !== null && instantSubmittedSearch === search
+        ? instantSubmittedSearch
+        : debouncedSearchRaw;
   const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [conditionFilter, setConditionFilter] = useState<'all' | 'new' | 'used'>('all');
@@ -322,14 +351,27 @@ export function StockScreen({
     }
   };
 
+  const perms = usePermissions(staff);
+  const showCost = perms.canViewCostPrice;
+  const allowReceive = perms.canManageStock;
+  const allowTransfer = perms.canManageStock && perms.canTransferStock;
+  const allowQuickTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
+  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
+
   useEffect(() => {
     if (!pendingOpenReceive) return;
-    setReceivingOpened(true);
+    if (allowReceive) {
+      setReceivingOpened(true);
+    }
     onConsumePendingOpenReceive?.();
-  }, [pendingOpenReceive, onConsumePendingOpenReceive]);
+  }, [pendingOpenReceive, allowReceive, onConsumePendingOpenReceive]);
 
   useEffect(() => {
     if (!pendingMarketReceive) return;
+    if (!allowReceive) {
+      onConsumePendingMarketReceive?.();
+      return;
+    }
     const allProds = stockQuery.data?.products ?? [];
     const matchedProd = pendingMarketReceive.productId
       ? (allProds.find((p) => String(p.id) === String(pendingMarketReceive.productId)) ?? null)
@@ -344,7 +386,7 @@ export function StockScreen({
     });
     setReceivingOpened(true);
     onConsumePendingMarketReceive?.();
-  }, [pendingMarketReceive, stockQuery.data?.products, onConsumePendingMarketReceive]);
+  }, [pendingMarketReceive, allowReceive, stockQuery.data?.products, onConsumePendingMarketReceive]);
 
   useEffect(() => {
     if (!pendingSpotlightRowId && !pendingSpotlightSearch) return;
@@ -366,13 +408,6 @@ export function StockScreen({
     stockQuery.data?.rows,
     onConsumePendingSpotlightTarget,
   ]);
-
-  const perms = usePermissions(staff);
-  const showCost = perms.canViewCostPrice;
-  const allowReceive = perms.canManageStock;
-  const allowTransfer = perms.canManageStock && perms.canTransferStock;
-  const allowQuickTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
-  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
 
   const handleReleaseReserve = async (targetRow: StockRow) => {
     removeStockReservation({
@@ -521,7 +556,7 @@ export function StockScreen({
     () => [
       { value: 'all', label: 'Все точки и склады' },
       ...warehouses.map((w) => ({
-        value: w.id,
+        value: String(w.id),
         label: `${w.pointName} — ${w.name}`,
       })),
     ],
@@ -532,7 +567,7 @@ export function StockScreen({
     () => [
       { value: 'all', label: 'Все категории' },
       ...categories.map((c) => ({
-        value: c.id,
+        value: String(c.id),
         label: c.name,
       })),
     ],
@@ -1814,6 +1849,12 @@ export function StockScreen({
               leftSection={<Search size={16} />}
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setInstantSubmittedSearch(e.currentTarget.value);
+                }
+              }}
               rightSection={
                 search ? (
                   <ActionIcon
@@ -2313,6 +2354,7 @@ export function StockScreen({
       )}
 
       {/* Модалка массовой приёмки по IMEI + фото Б/У */}
+      {allowReceive && (
       <BulkReceivingModal
         opened={receivingOpened}
         onClose={() => {
@@ -2350,6 +2392,7 @@ export function StockScreen({
           }
         }}
       />
+      )}
 
       {/* Скоростная модалка перемещения между точками по скану IMEI (Shift+T) */}
       {allowQuickTransfer && (
@@ -2367,15 +2410,17 @@ export function StockScreen({
       )}
 
       {/* Модалка перемещения между точками */}
-      <TransferStockModal
-        opened={transferModalState.opened}
-        onClose={() => setTransferModalState({ opened: false, seedRows: [] })}
-        initialRows={transferModalState.seedRows}
-        allInStockRows={allInStockRows}
-        warehouses={warehouses}
-        defaultFromWarehouseId={defaultWarehouseId}
-        onTransferred={() => setRowSelection({})}
-      />
+      {allowTransfer && (
+        <TransferStockModal
+          opened={transferModalState.opened}
+          onClose={() => setTransferModalState({ opened: false, seedRows: [] })}
+          initialRows={transferModalState.seedRows}
+          allInStockRows={allInStockRows}
+          warehouses={warehouses}
+          defaultFromWarehouseId={defaultWarehouseId}
+          onTransferred={() => setRowSelection({})}
+        />
+      )}
 
       {/* Правая шторка истории и таймлайна IMEI */}
       <ImeiHistoryDrawer
@@ -2412,16 +2457,22 @@ export function StockScreen({
         onSendToRepair={onSendToRepair}
       />
 
-      <PublishTelegramModal
-        row={telegramPublishRow}
-        opened={Boolean(telegramPublishRow)}
-        initialInjectedPhotoFile={telegramInjectedFile}
-        onClose={() => {
-          setTelegramPublishRow(null);
-          setTelegramInjectedFile(null);
-        }}
-        onPublished={() => setMarketingConfig(loadMarketingConfig())}
-      />
+      {Boolean(telegramPublishRow) && (
+        <CrmErrorBoundary compact sectionTitle="Публикация в Telegram">
+          <Suspense fallback={null}>
+            <LazyPublishTelegramModal
+              row={telegramPublishRow}
+              opened={Boolean(telegramPublishRow)}
+              initialInjectedPhotoFile={telegramInjectedFile}
+              onClose={() => {
+                setTelegramPublishRow(null);
+                setTelegramInjectedFile(null);
+              }}
+              onPublished={() => setMarketingConfig(loadMarketingConfig())}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
       <TradeInCalculatorModal
         opened={tradeInCalcOpened}
@@ -2431,20 +2482,32 @@ export function StockScreen({
         storeName={currentStore?.name || 'ТЦ Союз'}
       />
 
-      <PriceTagPrintModal
-        opened={priceTagRows.length > 0}
-        rows={priceTagRows}
-        currentStore={currentStore}
-        onClose={() => setPriceTagRows([])}
-      />
+      {priceTagRows.length > 0 && (
+        <CrmErrorBoundary compact sectionTitle="Печать ценников">
+          <Suspense fallback={null}>
+            <LazyPriceTagPrintModal
+              opened={priceTagRows.length > 0}
+              rows={priceTagRows}
+              currentStore={currentStore}
+              onClose={() => setPriceTagRows([])}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
-      <BatchPriceTagModal
-        opened={batchPriceModalOpened}
-        initialRows={selectedRows}
-        currentStore={currentStore}
-        onClose={() => setBatchPriceModalOpened(false)}
-        onClearSelection={() => setRowSelection({})}
-      />
+      {batchPriceModalOpened && (
+        <CrmErrorBoundary compact sectionTitle="Пакетная печать ценников">
+          <Suspense fallback={null}>
+            <LazyBatchPriceTagModal
+              opened={batchPriceModalOpened}
+              initialRows={selectedRows}
+              currentStore={currentStore}
+              onClose={() => setBatchPriceModalOpened(false)}
+              onClearSelection={() => setRowSelection({})}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
       <EditStockItemModal
         row={editItemRow}
         opened={Boolean(editItemRow)}
@@ -2454,34 +2517,46 @@ export function StockScreen({
         allRows={rows}
       />
 
-      <WriteOffModal
-        rows={writeOffRows}
-        opened={writeOffRows.length > 0}
-        onClose={() => setWriteOffRows([])}
-        staff={staff}
-        currentStore={currentStore}
-        onWrittenOff={() => {
-          setRowSelection({});
-          setHistoryRow(null);
-        }}
-      />
-
-      {showCost && (
-        <ImportPriceListModal
-          opened={priceImportOpened}
-          onClose={() => setPriceImportOpened(false)}
+      {allowWriteOff && (
+        <WriteOffModal
+          rows={writeOffRows}
+          opened={writeOffRows.length > 0}
+          onClose={() => setWriteOffRows([])}
           staff={staff}
-          stockRows={stockQuery.data?.rows ?? []}
+          currentStore={currentStore}
+          onWrittenOff={() => {
+            setRowSelection({});
+            setHistoryRow(null);
+          }}
         />
       )}
 
-      <BatchRepriceModal
-        rows={selectedRows}
-        opened={batchRepriceOpened}
-        onClose={() => setBatchRepriceOpened(false)}
-        staff={staff}
-        onApplied={() => setRowSelection({})}
-      />
+      {showCost && perms.canManageStock && priceImportOpened && (
+        <CrmErrorBoundary compact sectionTitle="Импорт прайс-листа">
+          <Suspense fallback={null}>
+            <LazyImportPriceListModal
+              opened={priceImportOpened}
+              onClose={() => setPriceImportOpened(false)}
+              staff={staff}
+              stockRows={stockQuery.data?.rows ?? []}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
+
+      {showCost && perms.canManageStock && batchRepriceOpened && (
+        <CrmErrorBoundary compact sectionTitle="Массовая переоценка">
+          <Suspense fallback={null}>
+            <LazyBatchRepriceModal
+              rows={selectedRows}
+              opened={batchRepriceOpened}
+              onClose={() => setBatchRepriceOpened(false)}
+              staff={staff}
+              onApplied={() => setRowSelection({})}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
       <ReserveItemModal
         row={reserveItemRow}

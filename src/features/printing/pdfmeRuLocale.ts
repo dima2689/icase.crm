@@ -1,4 +1,4 @@
-import { checkUIOptions, type Lang, type Plugin } from '@pdfme/common';
+import { checkUIOptions, type Lang, type Plugin, type Schema } from '@pdfme/common';
 
 /**
  * Полный русский словарь интерфейса визуального редактора и инспектора свойств @pdfme/ui v5.5.x.
@@ -141,8 +141,7 @@ function translateSchemaObjectDeep(node: unknown): unknown {
  * Оборачивает propPanel.schema плагина @pdfme/schemas, чтобы перевести даже зашитые
  * английские заголовки ('Top', 'Right', 'Bottom', 'Left', 'Column N' и названия шрифтов).
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function withRussianPropPanel<T extends Plugin<any>>(plugin: T): T {
+export function withRussianPropPanel<S extends Schema>(plugin: Plugin<S>): Plugin<S> {
   if (!plugin || !plugin.propPanel) return plugin;
   const origSchema = plugin.propPanel.schema;
   return {
@@ -151,8 +150,8 @@ export function withRussianPropPanel<T extends Plugin<any>>(plugin: T): T {
       ...plugin.propPanel,
       schema:
         typeof origSchema === 'function'
-          ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ((arg: any) => translateSchemaObjectDeep(origSchema(arg))) as typeof origSchema
+          ? ((arg: Parameters<typeof origSchema>[0]) =>
+              translateSchemaObjectDeep(origSchema(arg))) as typeof origSchema
           : (translateSchemaObjectDeep(origSchema) as typeof origSchema),
     },
   };

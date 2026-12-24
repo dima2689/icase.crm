@@ -1,5 +1,5 @@
 import { notifications } from '@mantine/notifications';
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Badge,
@@ -47,8 +47,8 @@ import {
   formatReserveUntilBadge,
   type StockReservationRecord,
 } from '../../features/stock/stockReservations';
-import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
 import { printByTemplateType } from '../../features/printing/printEngine';
+import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { useImeiHistory, useToggleSitePublication } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -65,8 +65,18 @@ import {
   getDaysInStock,
   getStockAgeStatus,
 } from '../../utils/stockAge';
-import { AvitoCardGeneratorModal } from '../../features/stock/AvitoCardGeneratorModal';
 import { StockDevicePhotosBlock } from '../../features/stock/StockDevicePhotosBlock';
+
+const LazyPriceTagPrintModal = lazy(() =>
+  import('../../features/printing/PriceTagPrintModal').then((m) => ({
+    default: m.PriceTagPrintModal,
+  })),
+);
+const LazyAvitoCardGeneratorModal = lazy(() =>
+  import('../../features/stock/AvitoCardGeneratorModal').then((m) => ({
+    default: m.AvitoCardGeneratorModal,
+  })),
+);
 
 interface ImeiHistoryDrawerProps {
   row: StockRow | null;
@@ -760,27 +770,39 @@ export function ImeiHistoryDrawer({
         )}
       </Modal>
 
-      <PriceTagPrintModal
-        opened={priceTagModalOpen && Boolean(row)}
-        rows={row ? [row] : []}
-        currentStore={currentStore}
-        onClose={() => setPriceTagModalOpen(false)}
-      />
+      {priceTagModalOpen && Boolean(row) && (
+        <CrmErrorBoundary compact sectionTitle="Печать ценника">
+          <Suspense fallback={null}>
+            <LazyPriceTagPrintModal
+              opened={priceTagModalOpen && Boolean(row)}
+              rows={row ? [row] : []}
+              currentStore={currentStore}
+              onClose={() => setPriceTagModalOpen(false)}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
-      <AvitoCardGeneratorModal
-        row={row}
-        opened={avitoCardModalOpen && Boolean(row && row.conditionKind === 'used')}
-        extraPhotoUrls={historyQuery.data?.photoUrls ?? []}
-        onClose={() => setAvitoCardModalOpen(false)}
-        onSendToTelegram={
-          onPublishTelegram
-            ? (targetRow, cardFile) => {
-                setAvitoCardModalOpen(false);
-                onPublishTelegram(targetRow, cardFile);
+      {avitoCardModalOpen && Boolean(row && row.conditionKind === 'used') && (
+        <CrmErrorBoundary compact sectionTitle="Генератор карточки Авито (Canvas)">
+          <Suspense fallback={null}>
+            <LazyAvitoCardGeneratorModal
+              row={row}
+              opened={avitoCardModalOpen && Boolean(row && row.conditionKind === 'used')}
+              extraPhotoUrls={historyQuery.data?.photoUrls ?? []}
+              onClose={() => setAvitoCardModalOpen(false)}
+              onSendToTelegram={
+                onPublishTelegram
+                  ? (targetRow, cardFile) => {
+                      setAvitoCardModalOpen(false);
+                      onPublishTelegram(targetRow, cardFile);
+                    }
+                  : undefined
               }
-            : undefined
-        }
-      />
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
     </>
   );
 }

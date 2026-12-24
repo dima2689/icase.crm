@@ -5,7 +5,7 @@ import {
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -82,8 +82,16 @@ import {
   useMarketPricesQuery,
 } from '../../features/market/marketPricesService';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
-import { BatchPriceTagModal } from '../../features/printing/BatchPriceTagModal';
-import { PriceTagPrintModal } from '../../features/printing/PriceTagPrintModal';
+const LazyBatchPriceTagModal = lazy(() =>
+  import('../../features/printing/BatchPriceTagModal').then((m) => ({
+    default: m.BatchPriceTagModal,
+  })),
+);
+const LazyPriceTagPrintModal = lazy(() =>
+  import('../../features/printing/PriceTagPrintModal').then((m) => ({
+    default: m.PriceTagPrintModal,
+  })),
+);
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import {
@@ -4118,32 +4126,40 @@ export function BulkReceivingModal({
       />
 
       {/* Авто-печать ценника pdfme на 1 только что принятую позицию */}
-      <PriceTagPrintModal
-        opened={autoPrintSingleRows.length > 0}
-        rows={autoPrintSingleRows}
-        currentStore={resolvedCurrentStore}
-        zIndex={360}
-        onClose={() => {
-          setAutoPrintSingleRows([]);
-          if (opened) {
-            focusScannerInput();
-          }
-        }}
-      />
+      {autoPrintSingleRows.length > 0 && (
+        <Suspense fallback={null}>
+          <LazyPriceTagPrintModal
+            opened={autoPrintSingleRows.length > 0}
+            rows={autoPrintSingleRows}
+            currentStore={resolvedCurrentStore}
+            zIndex={360}
+            onClose={() => {
+              setAutoPrintSingleRows([]);
+              if (opened) {
+                focusScannerInput();
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Пакетная авто-печать ценников pdfme (сетка А4 / термолента) на партию > 1 шт. */}
-      <BatchPriceTagModal
-        opened={autoPrintBatchRows.length > 0}
-        initialRows={autoPrintBatchRows}
-        currentStore={resolvedCurrentStore}
-        zIndex={360}
-        onClose={() => {
-          setAutoPrintBatchRows([]);
-          if (opened) {
-            focusScannerInput();
-          }
-        }}
-      />
+      {autoPrintBatchRows.length > 0 && (
+        <Suspense fallback={null}>
+          <LazyBatchPriceTagModal
+            opened={autoPrintBatchRows.length > 0}
+            initialRows={autoPrintBatchRows}
+            currentStore={resolvedCurrentStore}
+            zIndex={360}
+            onClose={() => {
+              setAutoPrintBatchRows([]);
+              if (opened) {
+                focusScannerInput();
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

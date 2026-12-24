@@ -56,6 +56,7 @@ export default defineConfig(({ mode }) => {
               '@mantine/notifications',
               '@mantine/dropzone',
               '@mantine/dates',
+              '@mantine/spotlight',
             ],
             'vendor-table': ['mantine-react-table'],
             'vendor-data': ['@tanstack/react-query', '@supabase/supabase-js', 'react-hook-form', 'zod'],

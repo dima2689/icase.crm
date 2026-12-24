@@ -21,7 +21,7 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core';
-import { useHotkeys, useMediaQuery } from '@mantine/hooks';
+import { useDebouncedValue, useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm, type FieldErrors } from 'react-hook-form';
@@ -690,10 +690,12 @@ export function PosScreen({
     }));
     return [...withoutOverriddenDbServices, ...localCatalogServices];
   }, [stockQuery.data, localActiveServices, canViewCostPrice]);
+  const [debouncedSearchQuery] = useDebouncedValue(searchQuery, 150);
+  const effectiveCatalogSearchQuery = searchQuery === '' ? '' : debouncedSearchQuery;
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
   const catalogSearchOutcome = useMemo(() => {
-    const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, searchQuery);
+    const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, effectiveCatalogSearchQuery);
     const filtered =
       quickFilter === 'all'
         ? outcome.items
@@ -702,7 +704,7 @@ export function PosScreen({
       items: filtered,
       correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
     };
-  }, [catalogItems, catalogFuse, searchQuery, quickFilter]);
+  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter]);
 
   const visibleCatalog = catalogSearchOutcome.items;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
@@ -2921,7 +2923,7 @@ export function PosScreen({
                   onChange={(e) => setSearchQuery(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      const candidate = searchQuery.trim();
+                      const candidate = e.currentTarget.value.trim();
                       if (candidate.length >= 6 && !/\s/.test(candidate)) {
                         e.preventDefault();
                         handlePosBarcodeOrImeiScan(candidate);
