@@ -35,6 +35,7 @@ import {
   syncUsedItemPhotosToWooCommerce,
 } from '../woocommerce/wpMediaSync';
 import { StockDevicePhotosBlock } from './StockDevicePhotosBlock';
+import { UsedConditionChips } from './UsedConditionChips';
 import {
   getUsedItemPhotoSummarySync,
   loadUnifiedStockItemPhotos,
@@ -247,6 +248,8 @@ export function EditStockItemModal({
   const watchedPrice = watch('price');
   const watchedOldPrice = watch('oldPrice');
   const watchedCost = watch('cost');
+  const watchedComment = watch('comment') || '';
+  const watchedBatteryHealth = watch('batteryHealth') ?? null;
 
   const duplicateCodeMatch = useMemo(
     () =>
@@ -731,6 +734,19 @@ export function EditStockItemModal({
             </Stack>
 
             {/* 4. КОММЕНТАРИЙ / КОМПЛЕКТАЦИЯ И ФОТО Б/У */}
+            {watchedCondition === 'Б/У' && (
+              <UsedConditionChips
+                comment={watchedComment}
+                onCommentChange={(nextComment) =>
+                  setValue('comment', nextComment, { shouldDirty: true, shouldValidate: true })
+                }
+                battery={watchedBatteryHealth}
+                onBatteryChange={(pct) =>
+                  setValue('batteryHealth', pct, { shouldDirty: true, shouldValidate: true })
+                }
+              />
+            )}
+
             <Textarea
               label="Комментарий / комплектация"
               description="Печатается на ценнике Б/У и подставляется в пост Telegram"

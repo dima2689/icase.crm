@@ -530,4 +530,87 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(receiveDialog).toBeHidden();
 
   });
+
+  test('Быстрые чипсы Б/У (без затирания ручной приписки) + баннер активного предзаказа при приёмке с резервом и WhatsApp/Telegram (375px)', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // 1. Открываем приёмку, переключаем в «Б/У» и проверяем чипсы + сохранение ручного текста
+    await page.getByRole('button', { name: /Приёмка/i }).first().click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+
+    await receiveDialog.locator('.mantine-SegmentedControl-root').getByText('Б/У', { exact: true }).click();
+    const usedChips = receiveDialog.getByTestId('used-condition-chips');
+    await expect(usedChips).toBeVisible();
+
+    await usedChips.getByRole('button', { name: 'Отличное' }).click();
+    await usedChips.getByRole('button', { name: 'Коробка + кабель' }).click();
+    await usedChips.getByRole('button', { name: '95%' }).click();
+
+    const usedCommentInput = receiveDialog.getByLabel(/Комментарий Б\/У/i);
+    await expect(usedCommentInput).toHaveValue('Состояние: Отличное • Комплект: Коробка + кабель');
+
+    // Дописываем ручную приписку и переключаем чипс состояния -> ручная приписка сохраняется!
+    await usedCommentInput.fill(
+      'Состояние: Отличное • Комплект: Коробка + кабель, царапина на рамке сверху',
+    );
+    await usedChips.getByRole('button', { name: 'Микроцарапины' }).click();
+    await expect(usedCommentInput).toHaveValue(
+      'Состояние: Микроцарапины • Комплект: Коробка + кабель • царапина на рамке сверху',
+    );
+
+    // 2. Скан коробки iPhone 16 Pro 256GB -> появляется баннер активного предзаказа P-301
+    const smartBoxInput = receiveDialog.getByTestId('smart-box-scan-input');
+    await smartBoxInput.fill('1PMYNK3ZP/A');
+    await smartBoxInput.press('Enter');
+
+    const preorderBanner = receiveDialog.getByTestId('preorder-match-banner');
+    await expect(preorderBanner).toBeVisible();
+    await expect(preorderBanner).toContainText('Эту модель ждёт клиент по предзаказу');
+    await expect(preorderBanner).toContainText('P-301');
+
+    // Проверяем отсутствие горизонтального скролла на мобильном 375px при одновременно открытых чипсах Б/У и баннере предзаказа
+    const overflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowPx).toBeLessThanOrEqual(1);
+
+    // Включаем резервирование под предзаказ и принимаем новый валидный IMEI
+    await preorderBanner
+      .getByText('Сразу отложить в резерв под этот предзаказ и перевести в «Готов к выдаче»')
+      .click();
+
+    const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
+    await imeiInput.fill('356914189999776');
+    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+
+    // Появляется уведомление с кнопками в 1 клик WhatsApp и Telegram + запись резерва в crm_stock_reservations_v1
+    await expect(page.getByRole('link', { name: /Написать в WhatsApp/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Написать в Telegram/i })).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const raw = window.localStorage.getItem('crm_stock_reservations_v1');
+          return raw && raw.includes('P-301');
+        }),
+      )
+      .toBe(true);
+
+    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await expect(receiveDialog).toBeHidden();
+
+    // 3. Проверяем наличие UsedConditionChips в модалке редактирования товара (EditStockItemModal) при выборе Б/У
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('[aria-label="Редактировать"]').first().click();
+    const editDialog = page.getByRole('dialog', { name: /Редактировать товар на складе/i });
+    await expect(editDialog).toBeVisible();
+    await editDialog.locator('.mantine-SegmentedControl-root').getByText('Б/У', { exact: true }).click();
+    await expect(editDialog.getByTestId('used-condition-chips')).toBeVisible();
+    await editDialog.getByRole('button', { name: 'Отмена' }).click();
+  });
 });

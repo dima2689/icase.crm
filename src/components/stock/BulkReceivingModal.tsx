@@ -48,7 +48,9 @@ import {
   History,
   ImagePlus,
   Lock,
+  MessageCircle,
   PackagePlus,
+  Send,
   Plus,
   Printer,
   Sparkles,
@@ -58,12 +60,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useReceiveStock, useUploadDevicePhoto } from '../../api/stock';
+import { supabase } from '../../api/client';
+import { usePreorders, useTogglePreorderReady } from '../../api/preorders';
+import { useReceiveStock, useSetStockUnitStatus, useUploadDevicePhoto } from '../../api/stock';
 import {
   STOCK_STATUS_LABELS,
   type CategoryRecord,
   type ReceiveStockLineInput,
   type ReceivingTrackingType,
+  type PreorderRecord,
   type StaffProfile,
   type StockListResponse,
   type StockRow,
@@ -122,6 +127,21 @@ import {
   learnDeviceFromReceipt,
   lookupDeviceByCode,
 } from '../../features/stock/deviceRecognitionDb';
+import {
+  buildPreorderReadyClientMessage,
+  findMatchingPreorders,
+  PreorderMatchBanner,
+} from '../../features/stock/PreorderMatchBanner';
+import {
+  computeReservationExpiryIso,
+  saveStockReservation,
+} from '../../features/stock/stockReservations';
+import { UsedConditionChips } from '../../features/stock/UsedConditionChips';
+import {
+  buildTelegramPhoneLink,
+  buildWhatsAppLink,
+  copyTextToClipboardSafe,
+} from '../../utils/messengerLinks';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
 import { cleanImeiDigits, formatMoney, generateUuid } from '../../utils/format';
@@ -136,18 +156,6 @@ import { QuickCreateProductModal } from './QuickCreateProductModal';
 type CatalogProduct = StockListResponse['products'][number];
 
 const ALL_CATEGORIES_VALUE = '__all__';
-
-const BATTERY_PRESET_CHIPS: ReadonlyArray<{
-  label: string;
-  value: number;
-  matches: (v: number | null) => boolean;
-}> = [
-  { label: '100%', value: 100, matches: (v) => v === 100 },
-  { label: '95%+', value: 95, matches: (v) => v !== null && v >= 95 && v < 100 },
-  { label: '90%+', value: 90, matches: (v) => v !== null && v >= 90 && v < 95 },
-  { label: '85%+', value: 85, matches: (v) => v !== null && v >= 85 && v < 90 },
-  { label: '<85%', value: 80, matches: (v) => v !== null && v >= 0 && v < 85 },
-];
 
 type DetectionStatusState =
   | {
@@ -342,6 +350,13 @@ export function BulkReceivingModal({
   );
   const receiveMutation = useReceiveStock(staff);
   const uploadPhotoMutation = useUploadDevicePhoto();
+  const setUnitStatusMutation = useSetStockUnitStatus();
+  const togglePreorderReadyMutation = useTogglePreorderReady();
+  const preordersQuery = usePreorders(null, null);
+
+  const [selectedPreorderId, setSelectedPreorderId] = useState<string | null>(null);
+  const [reserveForPreorder, setReserveForPreorder] = useState(false);
+  const [fulfilledPreorderIds, setFulfilledPreorderIds] = useState<Set<string>>(() => new Set());
 
   // Все Select-опции гарантированно приведены к String(id) без дублей
   const warehouseOptions = useMemo(
@@ -560,8 +575,54 @@ export function BulkReceivingModal({
   const watchedSupplierId = watch('supplierId') ?? '';
   const watchedColor = watch('color') ?? '';
   const watchedComment = watch('comment') ?? '';
+  const watchedNotes = watch('notes') ?? '';
   const watchedPurchasePrice = Number(watch('purchasePrice')) || 0;
   const watchedRetailPrice = Number(watch('retailPrice')) || 0;
+
+  const waitingPreorders = useMemo(
+    () =>
+      (preordersQuery.data ?? []).filter(
+        (po) => po.status === 'waiting' && !fulfilledPreorderIds.has(String(po.id)),
+      ),
+    [preordersQuery.data, fulfilledPreorderIds],
+  );
+
+  const matchingPreorders = useMemo<PreorderRecord[]>(
+    () =>
+      findMatchingPreorders(
+        {
+          modelId: watchedModelId || null,
+          modelName: watchedModelName || null,
+          storage: watchedStorage || null,
+          color: watchedColor || null,
+        },
+        waitingPreorders,
+      ),
+    [watchedModelId, watchedModelName, watchedStorage, watchedColor, waitingPreorders],
+  );
+
+  const activeMatchedPreorder = useMemo<PreorderRecord | null>(() => {
+    if (matchingPreorders.length === 0) return null;
+    if (selectedPreorderId) {
+      const found = matchingPreorders.find((po) => String(po.id) === String(selectedPreorderId));
+      if (found) return found;
+    }
+    return matchingPreorders[0];
+  }, [matchingPreorders, selectedPreorderId]);
+
+  useEffect(() => {
+    if (matchingPreorders.length === 0) {
+      if (selectedPreorderId !== null) setSelectedPreorderId(null);
+      if (reserveForPreorder) setReserveForPreorder(false);
+      return;
+    }
+    if (
+      !selectedPreorderId ||
+      !matchingPreorders.some((po) => String(po.id) === String(selectedPreorderId))
+    ) {
+      setSelectedPreorderId(String(matchingPreorders[0].id));
+    }
+  }, [matchingPreorders, reserveForPreorder, selectedPreorderId]);
 
   const marketBenchmark = useMemo(
     () =>
@@ -1579,6 +1640,143 @@ export function BulkReceivingModal({
     });
   };
 
+  const fulfillPreorderReservationAfterReceive = async (
+    preorder: PreorderRecord,
+    acceptedLines: ReceiveStockLineInput[],
+    storeLabelRaw: string,
+  ) => {
+    const firstAccepted = acceptedLines[0];
+    if (!firstAccepted) return;
+
+    const cleanCode = (firstAccepted.serialOrImei || firstAccepted.imei || '').trim();
+    let resolvedUnitId: string | null = null;
+    let resolvedProductId = String(firstAccepted.productId || preorder.productId || '');
+
+    if (cleanCode && firstAccepted.trackingType !== 'quantity') {
+      try {
+        const filterExpr =
+          firstAccepted.trackingType === 'imei'
+            ? `imei.eq.${cleanImeiDigits(cleanCode)}`
+            : `serial_no.eq.${cleanCode.toUpperCase()}`;
+        const { data: unitRow } = await supabase
+          .from('units')
+          .select('id,product_id,status')
+          .or(filterExpr)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (unitRow && typeof unitRow === 'object') {
+          const u = unitRow as { id?: string; product_id?: string; status?: string };
+          if (u.id) resolvedUnitId = String(u.id);
+          if (u.product_id) resolvedProductId = String(u.product_id);
+        }
+      } catch {
+        // Офлайн / mock fallback: резерв всё равно сохраняется по коду и модели
+      }
+    }
+
+    const rowKey = resolvedUnitId || cleanCode || `po-${preorder.id}-${Date.now()}`;
+    const expiresAt = computeReservationExpiryIso('3d');
+    const reserveComment = `Предзаказ ${preorder.num ? `№${preorder.num}` : ''}`.trim();
+
+    saveStockReservation({
+      rowId: rowKey,
+      unitId: resolvedUnitId,
+      productId: resolvedProductId,
+      imei: cleanCode || undefined,
+      model: firstAccepted.modelName,
+      customerName: preorder.customerName,
+      customerPhone: preorder.customerPhoneDisplay !== '—' ? preorder.customerPhoneDisplay : preorder.customerPhone,
+      reservedAt: new Date().toISOString(),
+      expiresAt,
+      durationPreset: '3d',
+      comment: reserveComment,
+      staffName: staff.fullName,
+    });
+
+    if (resolvedUnitId) {
+      try {
+        await setUnitStatusMutation.mutateAsync({
+          unitId: resolvedUnitId,
+          status: 'reserved',
+          note: `${reserveComment}: ${preorder.customerName}`,
+        });
+      } catch {
+        // Статус резерва в локальном реестре уже сохранён
+      }
+    }
+
+    try {
+      await togglePreorderReadyMutation.mutateAsync({
+        preorder,
+        ready: true,
+      });
+    } catch {
+      // Игнорируем сетевой сбой RPC, если предзаказ уже был переведён триггером БД
+    }
+
+    setFulfilledPreorderIds((prev) => {
+      const next = new Set(prev);
+      next.add(String(preorder.id));
+      return next;
+    });
+    setReserveForPreorder(false);
+
+    const readyMessage = buildPreorderReadyClientMessage({
+      clientName: preorder.customerName,
+      modelName: preorder.displayModelName || firstAccepted.modelName,
+      storeName: resolvedCurrentStore?.name || storeLabelRaw,
+    });
+    const waUrl = buildWhatsAppLink(preorder.customerPhone, readyMessage);
+    const tgUrl = buildTelegramPhoneLink(preorder.customerPhone);
+
+    notifications.show({
+      color: 'teal',
+      autoClose: 15000,
+      title: `Отложено в резерв по предзаказу ${preorder.num ? `№${preorder.num}` : ''}`.trim(),
+      message: (
+        <Stack gap={8} mt={4}>
+          <Text size="xs">
+            Клиент <b>{preorder.customerName}</b> · статус переведён в «Готов к выдаче».
+          </Text>
+          <Group gap={6} wrap="wrap">
+            {waUrl && (
+              <Button
+                component="a"
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                size="compact-xs"
+                color="teal"
+                variant="filled"
+                leftSection={<MessageCircle size={13} />}
+              >
+                Написать в WhatsApp
+              </Button>
+            )}
+            {tgUrl && (
+              <Button
+                component="a"
+                href={tgUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                size="compact-xs"
+                color="blue"
+                variant="light"
+                leftSection={<Send size={13} />}
+                onClick={() => {
+                  void copyTextToClipboardSafe(readyMessage);
+                }}
+              >
+                Написать в Telegram
+              </Button>
+            )}
+          </Group>
+        </Stack>
+      ),
+    });
+  };
+
   const finalizeAcceptedLines = (
     warehouseId: string,
     docNum: string,
@@ -1646,6 +1844,14 @@ export function BulkReceivingModal({
           ? `Док. №${docNum}${firstLine.serialOrImei ? ` · ${firstLine.serialOrImei}` : ` · ${firstLine.quantity} шт.`}`
           : `Склад «${storeName}» · позиций: ${acceptedLines.length}`,
     });
+
+    if (reserveForPreorder && activeMatchedPreorder) {
+      void fulfillPreorderReservationAfterReceive(
+        activeMatchedPreorder,
+        acceptedLines,
+        storeName,
+      );
+    }
 
     // Сбрасываем ТОЛЬКО код IMEI/S/N, фото и заметку — точка, модель, категория, чипсы и цены закреплены!
     setValue('serialOrImei', '', { shouldValidate: false });
@@ -2059,6 +2265,9 @@ export function BulkReceivingModal({
     setUploadedPhotos([]);
     setBatchQueue([]);
     setBatchSaveProgress(null);
+    setReserveForPreorder(false);
+    setSelectedPreorderId(null);
+    setFulfilledPreorderIds(new Set());
     setScanErrorFlash(false);
     setSessionAccepted([]);
     setSessionAcceptedCodes([]);
@@ -3147,7 +3356,18 @@ export function BulkReceivingModal({
               </Box>
             </SimpleGrid>
 
-            {/* 4. Быстрые чипсы в 1 тап: Состояние (+ АКБ для Б/У) и Память */}
+            {/* 3b. Умный баннер активного предзаказа при совпадении модели / памяти */}
+            {matchingPreorders.length > 0 && (
+              <PreorderMatchBanner
+                matches={matchingPreorders}
+                selectedPreorderId={selectedPreorderId}
+                onSelectPreorderId={(id) => setSelectedPreorderId(String(id))}
+                reserveOnSave={reserveForPreorder}
+                onReserveOnSaveChange={setReserveForPreorder}
+              />
+            )}
+
+            {/* 4. Быстрые чипсы в 1 тап: Состояние (+ чипсы Б/У и АКБ) и Память */}
             {watchedTrackingType !== 'quantity' && (
             <Paper
               p="sm"
@@ -3218,37 +3438,25 @@ export function BulkReceivingModal({
                   )}
                 </SimpleGrid>
 
-                {/* Чипсы АКБ и заметка по дефектам появляются ТОЛЬКО для Б/У */}
+                {/* Быстрые чипсы Б/У (Состояние, Комплектация, АКБ %) и автосборка комментария */}
                 {watchedCondition === 'used' && (
                   <Stack gap="xs" pt={2}>
-                    <Box>
-                      <Text size="xs" fw={600} mb={4}>
-                        Ёмкость АКБ
-                      </Text>
-                      <Group gap={6} wrap="wrap" align="center">
-                        {BATTERY_PRESET_CHIPS.map((preset) => {
-                          const isSelected = preset.matches(currentBatteryNum);
-                          return (
-                            <Button
-                              key={preset.label}
-                              type="button"
-                              size="compact-sm"
-                              radius="md"
-                              variant={isSelected ? 'filled' : 'default'}
-                              color={isSelected ? 'teal' : 'gray'}
-                              className="tabular-nums"
-                              onClick={() =>
-                                setValue('battery', preset.value, {
-                                  shouldValidate: true,
-                                  shouldDirty: true,
-                                })
-                              }
-                            >
-                              {preset.label}
-                            </Button>
-                          );
-                        })}
-
+                    <UsedConditionChips
+                      comment={watchedNotes}
+                      onCommentChange={(nextComment) =>
+                        setValue('notes', nextComment, {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                      battery={currentBatteryNum}
+                      onBatteryChange={(pct) =>
+                        setValue('battery', pct, {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                      batteryTrailingSlot={
                         <Controller
                           control={control}
                           name="battery"
@@ -3272,13 +3480,13 @@ export function BulkReceivingModal({
                             />
                           )}
                         />
-                      </Group>
-                    </Box>
+                      }
+                    />
 
                     <TextInput
                       size="xs"
-                      label="Комплект и замечания по Б/У"
-                      placeholder="Например: коробка, кабель, микроцарапина на рамке"
+                      label="Комментарий Б/У (для ценника и Telegram)"
+                      placeholder="Допишите особенности (например: царапина на рамке сверху)…"
                       {...register('notes')}
                     />
                   </Stack>

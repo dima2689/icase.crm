@@ -687,6 +687,21 @@ export async function setupMockCrm(
           await fulfillJson(route, { id: saleId, sale_id: saleId, num: saleNum });
           return;
         }
+        case 'preorder_update': {
+          const targetId = String(payload.p_id ?? '');
+          const patchObj = (payload.p && typeof payload.p === 'object' ? payload.p : {}) as Record<string, unknown>;
+          const targetPo = db.preorders.find((item) => String(item.id) === targetId);
+          if (targetPo) {
+            if ('note' in patchObj) {
+              targetPo.note = String(patchObj.note ?? '');
+            }
+            if ('price' in patchObj && patchObj.price != null) {
+              targetPo.price = Number(patchObj.price);
+            }
+          }
+          await fulfillJson(route, null);
+          return;
+        }
         case 'preorder_create':
         case 'preorder_manual_create': {
           const po = {
