@@ -1,6 +1,0 @@
-- [x] 1.1 Test database and browser boundaries
-- [x] 1.2 Implement per-staff permissions and editor
-- [x] 1.3 Verify migration and tests, configure release through backup gate
-- [x] 2.1 Exercise owner creation, password and reentry with isolated services
-- [x] 2.2 Apply limits at creation and protect temporary sessions
-- [x] 2.3 Verify responsive UI and configure backup-gated release

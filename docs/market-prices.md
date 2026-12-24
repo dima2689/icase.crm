@@ -29,4 +29,4 @@
 
 - `deno run supabase/functions/tests/market_refresh_test.ts`
 - `psql -v ON_ERROR_STOP=1 -f db/tests/market_collector.sql` на тестовой базе
-- `python3 tests/ui/market_prices.py` с установленным Chromium Playwright
+- `npm run test:e2e` с установленным Chromium Playwright

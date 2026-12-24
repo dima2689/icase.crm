@@ -117,7 +117,6 @@ export const ReceivingLineSchema = z
     }
   });
 
-export type ReceivingLineParsed = z.output<typeof ReceivingLineSchema>;
 
 /**
  * Zod-схема формы быстрой приёмки в режиме «2 касания» (синхронизирована с триггером guard_unit_labels 0065_unit_identity.sql).
@@ -296,5 +295,3 @@ export function createReceivingSchema(activeCodesOnStock: Set<string>) {
 
 export type QuickReceiveFormValues = z.input<ReturnType<typeof createQuickReceiveSchema>>;
 export type QuickReceiveParsedValues = z.output<ReturnType<typeof createQuickReceiveSchema>>;
-export type ReceivingFormValues = z.input<ReturnType<typeof createReceivingSchema>>;
-export type ReceivingParsedValues = z.output<ReturnType<typeof createReceivingSchema>>;

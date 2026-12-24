@@ -169,10 +169,3 @@ export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
   };
 }
 
-export function searchCatalogEntries<T extends SearchableCatalogEntry>(
-  items: T[],
-  fuse: Fuse<T>,
-  rawQuery: string,
-): T[] {
-  return searchCatalogEntriesWithHint(items, fuse, rawQuery).items;
-}

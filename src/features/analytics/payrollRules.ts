@@ -26,11 +26,6 @@ export const COMMISSION_MODE_LABELS: Record<CommissionMode, string> = {
   fixed_per_unit: 'Фикс ₽ за шт.',
 };
 
-export const COMMISSION_MODE_SHORT_LABELS: Record<CommissionMode, string> = {
-  percent_revenue: '% выручки',
-  percent_margin: '% маржи',
-  fixed_per_unit: '₽ / шт.',
-};
 
 export interface CategoryRule {
   category: PayrollCategoryKey;

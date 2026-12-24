@@ -1,32 +1,5 @@
 import { z } from 'zod';
 
-export const PointFormSchema = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .min(1, 'Укажите название торговой точки')
-      .max(120, 'Название не должно превышать 120 символов'),
-    address: z.string().trim().max(240, 'Слишком длинный адрес'),
-    phone: z.string().trim().max(40, 'Слишком длинный телефон'),
-    patentNo: z.string().trim().max(80, 'Слишком длинный номер патента'),
-    evotorStoreId: z.string().trim().max(120, 'Слишком длинный ID магазина Эвотор'),
-    cashWh: z.string().trim(),
-    serviceWh: z.string().trim(),
-    isActive: z.boolean(),
-  })
-  .superRefine((values, ctx) => {
-    if (values.cashWh && values.serviceWh && values.cashWh === values.serviceWh) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['serviceWh'],
-        message: 'Склад кассы и склад сервиса должны быть разными складами',
-      });
-    }
-  });
-
-export type PointFormValues = z.infer<typeof PointFormSchema>;
-
 const POINT_BOUND_ROLES = new Set(['seller', 'master', 'storekeeper']);
 
 export const StaffCreateSchema = z

@@ -1,4 +1,7 @@
 import imageCompression, { type Options } from 'browser-image-compression';
+import { supabase } from '../api/client';
+import type { UploadedDevicePhoto } from '../api/types';
+import { generateUuid } from './format';
 
 export type ImageCompressionPreset = 'stock' | 'telegram';
 
@@ -10,7 +13,7 @@ export interface CompressionPresetConfig {
   initialQuality: number;
 }
 
-export const IMAGE_COMPRESSION_PRESETS: Record<ImageCompressionPreset, CompressionPresetConfig> = {
+const IMAGE_COMPRESSION_PRESETS: Record<ImageCompressionPreset, CompressionPresetConfig> = {
   stock: {
     maxSizeMB: 0.34,
     maxWidthOrHeight: 1600,
@@ -57,7 +60,7 @@ export function formatFileSize(bytes: number): string {
     return `${Math.round(kb)} КБ`;
   }
   const mb = kb / 1024;
-  return `${mb.toFixed(mb >= 10 ? 1 : 1)} МБ`;
+  return `${mb.toFixed(1)} МБ`;
 }
 
 function buildCleanJpegFilename(originalName: string): string {
@@ -104,7 +107,6 @@ export async function compressDevicePhoto(
     useWebWorker: cfg.useWebWorker,
     fileType: cfg.fileType,
     initialQuality: cfg.initialQuality,
-    // browser-image-compression автоматически применяет EXIF-поворот к пикселям canvas
     exifOrientation: undefined,
   };
 
@@ -142,7 +144,6 @@ export async function compressDevicePhoto(
     lastModified: Date.now(),
   });
 
-  // Если исходный JPEG оказался компактнее результата (редкий кейс для уже сильно сжатых фото)
   if (isJpegFile(file) && file.size > 0 && file.size < compressedFile.size) {
     return {
       file,
@@ -165,6 +166,51 @@ export async function compressDevicePhoto(
     compressedSize,
     savedPercent,
     wasCompressed: true,
+  };
+}
+
+/**
+ * Единая функция сжатия и загрузки фото устройства/ремонта в бакет Supabase Storage
+ * с безопасным локальным превью-fallback, если бакет закрыт для текущей роли.
+ */
+export async function uploadCompressedPhotoToBucket(
+  file: File,
+  bucket: string,
+): Promise<UploadedDevicePhoto> {
+  const { file: compressed } = await compressDevicePhoto(file, 'stock');
+  const previewUrl = URL.createObjectURL(compressed);
+  const storagePath = `intake/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+
+  try {
+    const { error } = await supabase.storage
+      .from(bucket)
+      .upload(storagePath, compressed, { contentType: 'image/jpeg', upsert: false });
+
+    if (error) {
+      return {
+        id: generateUuid(),
+        storagePath: previewUrl,
+        previewUrl,
+        name: compressed.name,
+        sizeBytes: compressed.size,
+      };
+    }
+  } catch {
+    return {
+      id: generateUuid(),
+      storagePath: previewUrl,
+      previewUrl,
+      name: compressed.name,
+      sizeBytes: compressed.size,
+    };
+  }
+
+  return {
+    id: generateUuid(),
+    storagePath,
+    previewUrl,
+    name: compressed.name,
+    sizeBytes: compressed.size,
   };
 }
 

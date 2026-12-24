@@ -513,28 +513,6 @@ export async function saveUnifiedStockItemPhotos(
   return bounded;
 }
 
-export async function saveStockItemPhotos(
-  itemId: string,
-  items: StoredStockPhotoRecord[],
-): Promise<void> {
-  if (!itemId) return;
-  await saveUnifiedStockItemPhotos(
-    itemId,
-    items.map((it) => ({
-      id: it.id,
-      name: it.name,
-      localBlobKey: it.localBlobKey || `${getStockPhotosIdbKey(itemId)}:${it.id}`,
-      blob: it.blob,
-      wpMediaId: it.wpMediaId,
-      url: it.url,
-      isSynced: Boolean(it.isSynced && (it.wpMediaId || it.url)),
-      originalSize: it.originalSize || it.blob.size,
-      compressedSize: it.compressedSize || it.blob.size,
-      savedPercent: it.savedPercent || 0,
-      createdAt: it.createdAt,
-    })),
-  );
-}
 
 export async function appendUnifiedStockItemPhotos(
   row: Pick<
@@ -574,36 +552,6 @@ export async function appendUnifiedStockItemPhotos(
   });
 }
 
-export async function appendStockItemPhotos(
-  itemId: string,
-  compressedResults: CompressedPhotoResult[],
-): Promise<StoredStockPhotoRecord[]> {
-  const existing = await loadStockItemPhotos(itemId);
-  const slotsLeft = Math.max(0, MAX_STOCK_DEVICE_PHOTOS - existing.length);
-  const nowIso = new Date().toISOString();
-  const idbKey = getStockPhotosIdbKey(itemId);
-
-  const additions: StoredStockPhotoRecord[] = compressedResults
-    .slice(0, slotsLeft)
-    .map((res, idx) => {
-      const id = `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
-      return {
-        id,
-        name: res.file.name || `device-photo-${existing.length + idx + 1}.jpg`,
-        localBlobKey: `${idbKey}:${id}`,
-        blob: res.file,
-        isSynced: false,
-        originalSize: res.originalSize,
-        compressedSize: res.compressedSize,
-        savedPercent: res.savedPercent,
-        createdAt: nowIso,
-      };
-    });
-
-  const next = [...existing, ...additions];
-  await saveStockItemPhotos(itemId, next);
-  return next;
-}
 
 export async function deleteUnifiedStockItemPhoto(
   row: Pick<
@@ -622,15 +570,6 @@ export async function deleteUnifiedStockItemPhoto(
   });
 }
 
-export async function deleteStockItemPhoto(
-  itemId: string,
-  photoId: string,
-): Promise<StoredStockPhotoRecord[]> {
-  const existing = await loadStockItemPhotos(itemId);
-  const next = existing.filter((p) => p.id !== photoId);
-  await saveStockItemPhotos(itemId, next);
-  return next;
-}
 
 export async function setPrimaryUnifiedStockPhoto(
   row: Pick<
@@ -682,27 +621,6 @@ export async function moveUnifiedStockPhoto(
   });
 }
 
-export function storedStockPhotosToFiles(
-  records: Array<Pick<StoredStockPhotoRecord, 'id' | 'name' | 'blob' | 'originalSize' | 'compressedSize' | 'createdAt'>>,
-): Array<{
-  id: string;
-  file: File;
-  originalSize: number;
-  compressedSize: number;
-}> {
-  return records.map((rec) => ({
-    id: rec.id,
-    file:
-      rec.blob instanceof File
-        ? rec.blob
-        : new File([rec.blob], rec.name || 'device-photo.jpg', {
-            type: rec.blob.type || 'image/jpeg',
-            lastModified: Date.parse(rec.createdAt) || Date.now(),
-          }),
-    originalSize: rec.originalSize || rec.blob.size,
-    compressedSize: rec.compressedSize || rec.blob.size,
-  }));
-}
 
 export function useUsedPhotosMetaMap(): UsedPhotosMetaMap {
   const [metaMap, setMetaMap] = useState<UsedPhotosMetaMap>(() => loadUsedPhotosMetaMap());

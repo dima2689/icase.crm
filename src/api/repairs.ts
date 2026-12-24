@@ -1,6 +1,6 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { compressImage } from '../utils/compressImage';
+import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
   extractPhone10,
   formatPhoneDisplay,
@@ -130,42 +130,8 @@ function computeRepairTotal(params: {
   return params.estimate;
 }
 
-export async function uploadCompressedRepairPhoto(file: File): Promise<UploadedDevicePhoto> {
-  const compressed = await compressImage(file);
-  const previewUrl = URL.createObjectURL(compressed);
-  const storagePath = `intake/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-
-  try {
-    const { error } = await supabase.storage
-      .from(REPAIR_PHOTOS_BUCKET)
-      .upload(storagePath, compressed, { contentType: 'image/jpeg', upsert: false });
-
-    if (error) {
-      return {
-        id: generateUuid(),
-        storagePath: previewUrl,
-        previewUrl,
-        name: compressed.name,
-        sizeBytes: compressed.size,
-      };
-    }
-  } catch {
-    return {
-      id: generateUuid(),
-      storagePath: previewUrl,
-      previewUrl,
-      name: compressed.name,
-      sizeBytes: compressed.size,
-    };
-  }
-
-  return {
-    id: generateUuid(),
-    storagePath,
-    previewUrl,
-    name: compressed.name,
-    sizeBytes: compressed.size,
-  };
+async function uploadCompressedRepairPhoto(file: File): Promise<UploadedDevicePhoto> {
+  return uploadCompressedPhotoToBucket(file, REPAIR_PHOTOS_BUCKET);
 }
 
 export async function fetchRepairsList(params: {

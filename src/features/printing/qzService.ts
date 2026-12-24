@@ -1,7 +1,6 @@
 import qz from 'qz-tray';
 import type {
   PriceTagPreferredFormat,
-  PrintTemplateType,
   QzRoutingSettings,
 } from './types';
 
@@ -88,9 +87,6 @@ export function resolvePreferredPriceTagFormat(
   return 'showcase';
 }
 
-export function getQzPrinterForType(type: PrintTemplateType): string {
-  return loadQzSettings().printers[type] || '';
-}
 
 export function isQzConnected(): boolean {
   try {

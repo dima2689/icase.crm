@@ -38,16 +38,10 @@ jobs:
         if: steps.chk.outputs.go == '1'
         run: |
           V="$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short=7 HEAD)"; echo "V=$V" >> "$GITHUB_ENV"
-          if [ -f package.json ]; then
-            npm ci
-            npm run build
-            if [ -f services/price-monitor/package.json ]; then
-              (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
-            fi
-            tar -czf "/tmp/$V.tar.gz" dist sw.js db deploy supabase ops services
-          else
-            git archive --format=tar.gz -o "/tmp/$V.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
-          fi
+          npm ci
+          npm run build
+          (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
+          tar -czf "/tmp/$V.tar.gz" dist db deploy supabase ops services
           ls -la "/tmp/$V.tar.gz"
       - name: SSH
         if: steps.chk.outputs.go == '1'
@@ -58,7 +52,6 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy; chmod 600 ~/.ssh/id_deploy
           H="${{ secrets.DEPLOY_HOST }}"
-          # можно хранить строку known_hosts целиком или только ключ сервера («ssh-ed25519 AAAA…»)
           case "$KH" in ssh-*|ecdsa-*) printf '%s %s\n' "$H" "$KH" > ~/.ssh/known_hosts;; *) printf '%s\n' "$KH" > ~/.ssh/known_hosts;; esac
       - name: Выкладка
         if: steps.chk.outputs.go == '1'

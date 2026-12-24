@@ -46,7 +46,6 @@ export const STORAGE_CHIP_OPTIONS = [
   { value: '1TB', label: '1TB' },
 ] as const;
 
-export type CanonicalStorageValue = (typeof STORAGE_CHIP_OPTIONS)[number]['value'];
 
 interface BuiltinTacRecord {
   brand: 'Apple' | 'Samsung' | 'Xiaomi';

@@ -283,11 +283,3 @@ for rel in settings staff points warehouses sales sale_items sale_payments cash_
   test "$(sql tenant_a -c "$check")" = "$(sql recovered -c "$check")"
 done
 echo "PASS post-upgrade restore, 14 relations match"
-if [[ -n "${PILOT_PYTHON:-}" ]]; then
-  for db in company_a company_b; do
-    sql postgres -c "create database $db template restored"
-    sql postgres -c "alter database $db set search_path=public,extensions"
-    sql "$db" -c "insert into auth.users(id,email,email_confirmed_at,raw_app_meta_data) values('bad50000-0000-4000-8000-000000000001','owner@shop.test',now(),jsonb_build_object('icase_owner',true))"
-  done
-  PILOT_QA_CONTAINER="$cid" "$PILOT_PYTHON" tests/ui/pilot_bridge.py
-fi

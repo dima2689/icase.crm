@@ -663,23 +663,6 @@ export async function generateRawPdfBytes(
   });
 }
 
-export function openPdfBytesPreview(
-  pdfBytes: Uint8Array,
-  downloadName = 'icase-price-tags.pdf',
-): void {
-  const blob = uint8ToPdfBlob(pdfBytes);
-  const url = URL.createObjectURL(blob);
-  const opened = window.open(url, '_blank', 'noopener,noreferrer');
-  if (!opened) {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = downloadName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
 
 export async function dispatchPdfBytesToPrinter(
   pdfBytes: Uint8Array,

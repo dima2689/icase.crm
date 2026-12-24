@@ -2,10 +2,8 @@ import { z } from 'zod';
 import { extractPhone10, toKopeks } from '../utils/format';
 
 export const PREORDER_DEPOSIT_METHODS = ['cash', 'card', 'sbp'] as const;
-export type PreorderDepositMethodForm = (typeof PREORDER_DEPOSIT_METHODS)[number];
 
 export const PREORDER_MEMORY_CHIPS = ['128', '256', '512', '1TB'] as const;
-export type PreorderMemoryChip = (typeof PREORDER_MEMORY_CHIPS)[number];
 
 export const QuickPreorderFormSchema = z
   .object({

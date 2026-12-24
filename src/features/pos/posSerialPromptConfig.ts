@@ -347,11 +347,6 @@ export function recordPosSaleManualSerials(record: RecordedPosSaleSerialRecord):
   }
 }
 
-export function getRecordedPosSaleSerialsForSale(saleId: string): RecordedPosSaleSerialLine[] {
-  if (!saleId) return [];
-  const map = getRecordedPosSaleSerialsMap();
-  return map[saleId]?.lines ?? [];
-}
 
 export function findRecordedPosSaleSerialMatches(normalizedToken: string): Array<{
   record: RecordedPosSaleSerialRecord;

@@ -54,19 +54,6 @@ export const CreateRepairSchema = z
 
 export type CreateRepairFormValues = z.infer<typeof CreateRepairSchema>;
 
-export const AddRepairWorkSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Укажите название работы')
-    .max(180, 'Максимум 180 символов'),
-  price: z.coerce
-    .number({ invalid_type_error: 'Укажите стоимость работы' })
-    .min(0, 'Стоимость не может быть отрицательной')
-    .max(9_999_999, 'Слишком большая сумма'),
-});
-
-export type AddRepairWorkFormValues = z.infer<typeof AddRepairWorkSchema>;
 
 export function createCompleteRepairSchema(params: {
   baseTotal: number;

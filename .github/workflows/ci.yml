@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, "devops/**"]
+    branches: [main, "devops/**", "redesign/**"]
   pull_request:
   workflow_dispatch:
 concurrency:
@@ -11,7 +11,7 @@ permissions: { contents: read }
 
 jobs:
   lint:
-    name: Проверка кода
+    name: Сборка, типы, Unit-тесты и безопасность
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -20,14 +20,23 @@ jobs:
           python3 -c 'import json,os;p="/etc/docker/daemon.json";d=json.load(open(p)) if os.path.exists(p) else {};m=d.get("registry-mirrors",[]);d["registry-mirrors"]=["https://mirror.gcr.io"]+[x for x in m if x!="https://mirror.gcr.io"];open("/tmp/daemon.json","w").write(json.dumps(d))'
           sudo mv /tmp/daemon.json /etc/docker/daemon.json
           sudo systemctl reload docker || sudo systemctl restart docker
-      - name: JavaScript (синтаксис)
-        run: for f in js/*.js sw.js; do node --check "$f"; done
-      - name: JavaScript (ESLint)
-        run: npx --yes eslint@9 --config tests/eslint.config.mjs js/*.js sw.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: CRM Frontend (TypeScript, Vite сборка и Vitest Unit-тесты)
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test:unit
+          npm run build
+      - name: Price Monitor (сборка и self-test парсеров)
+        run: |
+          npm --prefix services/price-monitor ci
+          npm --prefix services/price-monitor run build
+          node services/price-monitor/dist/selfTest.js
       - name: Проверка остановки обновления без резервной копии
         run: bash tests/required-backup.sh
-      - name: Загрузка кассы и восстановление подписки
-        run: node --test tests/pos-startup.cjs tests/realtime-recovery.cjs tests/sale-profit.cjs tests/samsung.cjs
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh tests/pilot/check.sh tests/pilot/auth.sh
       - uses: denoland/setup-deno@v2
@@ -52,59 +61,30 @@ jobs:
           docker run --rm -v /tmp/ic.caddy:/etc/caddy/Caddyfile:ro caddy:2.6-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Образец настроек читается bash
         run: bash -euc 'set -a; . deploy/icase.env.example'
-      - name: Секреты не попали в код
-        run: python3 tests/secrets.py
+      - name: Секреты и инварианты кода (Principal Gate)
+        run: |
+          python3 tests/secrets.py
+          python3 scripts/principal_gate.py --strict-all .
 
-  cashier-browser:
-    name: Касса на телефоне и компьютере
+  e2e-browser:
+    name: Playwright E2E, RBAC и адаптивная вёрстка
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Проверить кассу в Chromium
-        run: |
-          python3 -m venv "$RUNNER_TEMP/cashier-qa"
-          "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
-          CHROMIUM_BIN="$(command -v google-chrome)" CASHIER_VISUAL_OUTPUT="$RUNNER_TEMP/cashier-screens" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/cashier_checkout.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/market_prices.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/point_with_warehouse.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/crm_workflows.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/document_builder.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/repair_workflows.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/mobile_readability.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/form_fields.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/field_validation.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/settings_sections.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/employee_access.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/workspace_layout.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/dialog_audit.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/pos_workflows.py
-          CHROMIUM_BIN="$(command -v google-chrome)" "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/pos_sale.py
-          CHROMIUM_BIN="$(command -v google-chrome)" \
-            "$RUNNER_TEMP/cashier-qa/bin/python" tests/ui/startup_assets.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: cashier-interface-screens
-          path: ${{ runner.temp }}/cashier-screens/*.png
-          if-no-files-found: error
-          retention-days: 14
+          node-version: '20'
+          cache: 'npm'
+      - name: Установка зависимостей и Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Запуск Playwright E2E (десктоп + мобильный + RBAC)
+        run: npm run test:e2e
 
-  pilot:
-    name: Пилот на двух изолированных базах
+  pilot-db:
+    name: Изолированная БД и обмен с витриной (PostgreSQL + Auth)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -116,29 +96,14 @@ jobs:
           sudo systemctl reload docker || sudo systemctl restart docker
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: Проверить сценарии пилота в Chromium и PostgreSQL
+      - name: Проверить контракты PostgreSQL, RLS и Edge-обмен
         run: |
-          python3 -m venv "$RUNNER_TEMP/cashier-qa"
-          "$RUNNER_TEMP/cashier-qa/bin/pip" install playwright==1.55.0
-          export CHROMIUM_BIN="$(command -v google-chrome)"
-          export PILOT_OUTPUT="$RUNNER_TEMP/pilot"
-          export PILOT_PYTHON="$RUNNER_TEMP/cashier-qa/bin/python"
-          export APPEARANCE_OUTPUT="$PILOT_OUTPUT/appearance"
-          for test in shift_actions payment_methods receiving samsung_receipt product_editor stock_supply device_passport warehouse_routes single_shop shop_catalog inventory shipments price_analysis row_actions row_selection save_outcomes payroll_reports appearance store_workflows compact_geometry pilot pilot_map pilot_session; do
-            "$PILOT_PYTHON" "tests/ui/$test.py"
-          done
           docker pull postgres:18-alpine
           bash tests/pilot/check.sh
           docker pull supabase/gotrue:v2.197.0
           docker pull postgrest/postgrest:v14.18
           docker pull python:3.12-alpine
           bash tests/pilot/auth.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pilot-synthetic
-          path: ${{ runner.temp }}/pilot
-          retention-days: 14
 
   stack:
     name: Чистая установка + бэкап/восстановление
@@ -154,6 +119,12 @@ jobs:
       OWNER_PASSWORD: Ci-Owner-Pass-123
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Сборка фронтенда CRM (dist/)
+        run: npm ci && npm run build
       - name: Зеркало Docker Hub
         run: |
           python3 -c 'import json,os;p="/etc/docker/daemon.json";d=json.load(open(p)) if os.path.exists(p) else {};m=d.get("registry-mirrors",[]);d["registry-mirrors"]=["https://mirror.gcr.io"]+[x for x in m if x!="https://mirror.gcr.io"];open("/tmp/daemon.json","w").write(json.dumps(d))'
@@ -182,12 +153,6 @@ jobs:
           set -o pipefail
           tests/ci-run.sh owner deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI" --ci
           API=http://localhost:8000 ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
-      - name: Создание сотрудника и первый вход в Chromium на изолированном Supabase
-        run: |
-          python3 -m venv "$RUNNER_TEMP/staff-browser"
-          "$RUNNER_TEMP/staff-browser/bin/pip" install playwright==1.55.0
-          export CHROMIUM_BIN="$(command -v google-chrome)"
-          ANON=$(grep -m1 '^ANON_KEY=' "$SB_DIR/.env" | cut -d= -f2-) "$RUNNER_TEMP/staff-browser/bin/python" tests/ui/employee_login.py
       - name: Бэкап → полный сброс → восстановление
         run: |
           before=$(docker exec supabase-db psql -U postgres -qAt -c "select md5(string_agg(name||decrypted_secret,',' order by name)) from vault.decrypted_secrets")
@@ -220,6 +185,15 @@ jobs:
       OWNER_PASSWORD: Ci-Owner-Pass-123
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Сборка фронтенда и Price Monitor
+        run: |
+          npm ci
+          npm run build
+          (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
       - name: Чистая машина — sshd, ключ deploy, /etc/icase/icase.env
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server >/dev/null && sudo systemctl start ssh
@@ -245,7 +219,7 @@ jobs:
         run: |
           ssh-keyscan -t ed25519 localhost > ~/.ssh/known_hosts 2>/dev/null
           V1="ci1-${GITHUB_SHA::7}"; echo "V1=$V1" >> "$GITHUB_ENV"
-          git archive --format=tar.gz -o "/tmp/$V1.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
+          tar -czf "/tmp/$V1.tar.gz" dist db deploy supabase ops services
           scp -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes "/tmp/$V1.tar.gz" "deploy@localhost:incoming/$V1.tar.gz"
           tests/ci-run.sh release ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost "sudo /opt/icase/bin/icase-release $V1"
           ! ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost "sudo id" 2>/dev/null || { echo "::error::deploy может больше, чем icase-release"; exit 1; }
@@ -277,7 +251,7 @@ jobs:
       - name: Новая версия и откат
         run: |
           V2="ci2-${GITHUB_SHA::7}"
-          git archive --format=tar.gz -o "/tmp/$V2.tar.gz" HEAD -- index.html styles.css sw.js manifest*.webmanifest icons js db deploy supabase
+          tar -czf "/tmp/$V2.tar.gz" dist db deploy supabase ops services
           scp -i ~/.ssh/id_deploy "/tmp/$V2.tar.gz" "deploy@localhost:incoming/$V2.tar.gz"
           S="ssh -i $HOME/.ssh/id_deploy deploy@localhost"
           tests/ci-run.sh release2 $S "sudo /opt/icase/bin/icase-release $V2"

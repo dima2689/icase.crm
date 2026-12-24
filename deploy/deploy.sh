@@ -8,6 +8,8 @@ CI_MODE=0; [ "${1:-}" = "--ci" ] && CI_MODE=1
 CIF=(); [ $CI_MODE = 1 ] && CIF=(--ci)
 VER="${ICASE_VERSION:-$(cat "$ROOT/VERSION" 2>/dev/null || date +%Y%m%d%H%M)}"
 
+[ -f "$ROOT/dist/index.html" ] || die "не найдена сборка фронтенда $ROOT/dist/index.html (выполните npm run build)"
+
 if [ $CI_MODE = 0 ]; then
   load_env
   log "версия $VER: бэкап перед выкладкой"
@@ -44,13 +46,8 @@ API_URL="${API_URL:-https://${API_DOMAIN:-localhost:8000}}"
 OUT="${CRM_DIR}"; mkdir -p "$(dirname "$OUT")"
 STAGE="$OUT.new"; rm -rf "$STAGE"; mkdir -p "$STAGE"
 
-if [ -f "$ROOT/dist/index.html" ]; then
-  cp -a "$ROOT"/dist/. "$STAGE/"
-  mkdir -p "$STAGE/js"
-else
-  cp -a "$ROOT"/index.html "$ROOT"/styles.css "$ROOT"/sw.js "$ROOT"/manifest*.webmanifest "$STAGE/"
-  cp -a "$ROOT"/icons "$ROOT"/js "$STAGE/"
-fi
+cp -a "$ROOT"/dist/. "$STAGE/"
+mkdir -p "$STAGE/js"
 
 if [ $CI_MODE = 0 ] && [ -s /var/lib/icase/price-monitor/market-prices.json ]; then
   mkdir -p "$STAGE/data"
@@ -73,8 +70,7 @@ window.ICASE_CONFIG = {
 };
 CFG
 
-if [ -f "$ROOT/dist/index.html" ]; then
-  python3 - "$STAGE" "$VER" <<'PY'
+python3 - "$STAGE" "$VER" <<'PY'
 from pathlib import Path
 import re
 import sys
@@ -101,9 +97,6 @@ if sw_path.is_file():
     )
     sw_path.write_text(sw, encoding="utf-8")
 PY
-else
-  python3 "$HERE/bundle-web.py" "$STAGE" "$VER" "$OUT"
-fi
 
 if [ -d "$OUT" ]; then rm -rf "$OUT.old"; mv "$OUT" "$OUT.old"; fi
 mv "$STAGE" "$OUT"

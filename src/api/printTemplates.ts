@@ -215,15 +215,6 @@ export async function deletePrintTemplate(id: string): Promise<PrintTemplateReco
   return next;
 }
 
-export async function resetPrintTemplatesToDefaults(): Promise<PrintTemplateRecord[]> {
-  const defaults = buildDefaultPrintTemplates();
-  writeToStorage(defaults);
-  localStorage.setItem(
-    SEEDED_PRESETS_KEY,
-    JSON.stringify(defaults.map((d) => d.id)),
-  );
-  return defaults;
-}
 
 export function exportPrintTemplatesJson(templates?: PrintTemplateRecord[]): string {
   const payload = templates ?? readFromStorage();

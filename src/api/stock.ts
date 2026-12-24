@@ -3,7 +3,7 @@ import { extractColorFromText, extractStorageFromText } from '../features/stock/
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { compressImage } from '../utils/compressImage';
+import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
 import {
   fetchAllPostgrestRows,
@@ -671,43 +671,8 @@ export async function fetchImeiHistory(row: StockRow): Promise<ImeiHistoryDetail
   };
 }
 
-export async function uploadCompressedDevicePhoto(file: File): Promise<UploadedDevicePhoto> {
-  const compressed = await compressImage(file);
-  const previewUrl = URL.createObjectURL(compressed);
-  const storagePath = `intake/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-
-  try {
-    const { error } = await supabase.storage
-      .from(DOC_PHOTOS_BUCKET)
-      .upload(storagePath, compressed, { contentType: 'image/jpeg', upsert: false });
-
-    if (error) {
-      // Безопасный fallback: если бакет закрыт для текущей роли или стенд локальный — сохраняем локальное превью
-      return {
-        id: generateUuid(),
-        storagePath: previewUrl,
-        previewUrl,
-        name: compressed.name,
-        sizeBytes: compressed.size,
-      };
-    }
-  } catch {
-    return {
-      id: generateUuid(),
-      storagePath: previewUrl,
-      previewUrl,
-      name: compressed.name,
-      sizeBytes: compressed.size,
-    };
-  }
-
-  return {
-    id: generateUuid(),
-    storagePath,
-    previewUrl,
-    name: compressed.name,
-    sizeBytes: compressed.size,
-  };
+async function uploadCompressedDevicePhoto(file: File): Promise<UploadedDevicePhoto> {
+  return uploadCompressedPhotoToBucket(file, DOC_PHOTOS_BUCKET);
 }
 
 export async function createProductInCatalog(

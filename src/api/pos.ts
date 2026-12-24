@@ -11,7 +11,6 @@ import {
   cleanImeiDigits,
   extractPhone10,
   formatPhoneDisplay,
-  generateUuid,
   toKopeks,
 } from '../utils/format';
 import { mapPointRow, type RawPointRow } from './auth';
@@ -30,7 +29,6 @@ import type {
   CreateSaleInput,
   CustomerRecord,
   ProductUnit,
-  ShiftRecord,
   ShopSettings,
   StaffProfile,
   StockStatusKey,
@@ -106,44 +104,7 @@ export async function fetchShopSettings(): Promise<ShopSettings> {
   };
 }
 
-export async function fetchCurrentShift(pointId: string): Promise<ShiftRecord | null> {
-  const { data, error } = await supabase
-    .from('shifts')
-    .select('id,num,point_id,status,opened_at,opened_by,open_cash')
-    .eq('point_id', pointId)
-    .eq('status', 'open')
-    .order('opened_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
 
-  if (error) throw mapBackendError(error, 'shifts');
-  if (!data) return null;
-  const row = data as Record<string, unknown>;
-  return {
-    id: String(row.id),
-    num: String(row.num ?? ''),
-    pointId: String(row.point_id),
-    status: 'open',
-    openedAt: String(row.opened_at ?? ''),
-    openedBy: row.opened_by ? String(row.opened_by) : null,
-    openCash: Number(row.open_cash ?? 0),
-  };
-}
-
-export async function openStoreShift(pointId: string, openCash: number): Promise<string> {
-  const amount = Math.max(0, toKopeks(openCash)) / 100;
-  const { data, error } = await supabase.rpc('pos_shift_operation', {
-    p_request: generateUuid(),
-    p_point: pointId,
-    p_shift: null,
-    p_kind: 'open',
-    p_amount: amount,
-    p_note: '',
-    p_expected: null,
-  });
-  if (error) throw mapBackendError(error, 'pos_shift_operation');
-  return String(data ?? '');
-}
 
 function classifyProductGroup(
   condition: string,
@@ -860,17 +821,6 @@ export async function createPosSale(
   };
 }
 
-export function useStores(initialStores?: StorePoint[]) {
-  const queryClient = useQueryClient();
-  const queryKey = ['stores'] as const;
-  return useQuery({
-    queryKey,
-    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchStores),
-    initialData: initialStores && initialStores.length > 0 ? initialStores : undefined,
-    staleTime: 60_000,
-    networkMode: 'offlineFirst',
-  });
-}
 
 export function useShopSettings() {
   const queryClient = useQueryClient();

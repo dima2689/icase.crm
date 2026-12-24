@@ -40,7 +40,6 @@ export const WriteOffFormSchema = z.object({
     .max(500, 'Максимум 500 символов'),
 });
 
-export type WriteOffFormValues = z.infer<typeof WriteOffFormSchema>;
 
 export interface WriteOffModalProps {
   rows: StockRow[];
