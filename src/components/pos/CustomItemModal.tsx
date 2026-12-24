@@ -8,6 +8,7 @@ import {
   SegmentedControl,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   TextInput,
 } from '@mantine/core';
@@ -34,6 +35,7 @@ const DEFAULT_CUSTOM_ITEM: CustomItemFormValues = {
   name: '',
   price: 0,
   qty: 1,
+  trackSerial: false,
 };
 
 interface CustomItemModalProps {
@@ -61,6 +63,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
 
   const watchedName = watch('name');
   const watchedKind = watch('customKind');
+  const watchedTrackSerial = watch('trackSerial');
 
   useEffect(() => {
     if (opened) {
@@ -74,11 +77,13 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
   };
 
   const handleValid = (values: CustomItemFormValues) => {
+    const isSerialGoods = values.customKind === 'goods' && Boolean(values.trackSerial);
     onAdd({
       customKind: values.customKind,
       name: values.name.trim(),
       price: Number(values.price),
-      qty: Math.max(1, Math.round(Number(values.qty) || 1)),
+      qty: isSerialGoods ? 1 : Math.max(1, Math.round(Number(values.qty) || 1)),
+      trackSerial: isSerialGoods,
     });
     handleClose();
   };
@@ -115,7 +120,13 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
                 radius="md"
                 color={field.value === 'goods' ? 'blue' : 'grape'}
                 value={field.value}
-                onChange={(val) => field.onChange(val as CustomItemKind)}
+                onChange={(val) => {
+                  const nextKind = val as CustomItemKind;
+                  field.onChange(nextKind);
+                  if (nextKind === 'service') {
+                    setValue('trackSerial', false);
+                  }
+                }}
                 data={[
                   { label: 'Услуга', value: 'service' },
                   { label: 'Товар', value: 'goods' },
@@ -139,6 +150,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
                   onChange={() => {
                     setValue('name', preset, { shouldValidate: true });
                     setValue('customKind', 'service');
+                    setValue('trackSerial', false);
                   }}
                 >
                   {preset}
@@ -192,15 +204,39 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
                   allowNegative={false}
                   allowDecimal={false}
                   min={1}
-                  max={999}
+                  max={watchedKind === 'goods' && watchedTrackSerial ? 1 : 999}
+                  disabled={watchedKind === 'goods' && Boolean(watchedTrackSerial)}
                   inputMode="numeric"
-                  value={field.value}
+                  value={watchedKind === 'goods' && watchedTrackSerial ? 1 : field.value}
                   onChange={(val) => field.onChange(val === '' ? 1 : Number(val))}
                   error={errors.qty?.message}
                 />
               )}
             />
           </SimpleGrid>
+
+          {watchedKind === 'goods' && (
+            <Controller
+              control={control}
+              name="trackSerial"
+              render={({ field }) => (
+                <Switch
+                  size="sm"
+                  color="blue"
+                  checked={Boolean(field.value)}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    field.onChange(checked);
+                    if (checked) {
+                      setValue('qty', 1);
+                    }
+                  }}
+                  label="Серийный товар (IMEI / S/N обязателен)"
+                  description="После нажатия «Добавить в чек» откроется обязательное окно ввода серийного номера без возможности пропуска"
+                />
+              )}
+            />
+          )}
 
           <Text size="xs" c="dimmed">
             Позиция добавляется в чек без списания со склада (<code>product_id: null</code>, тип{' '}

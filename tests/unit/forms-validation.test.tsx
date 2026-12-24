@@ -476,3 +476,56 @@ describe('Строгая проверка алгоритма Луна для 15-
     }
   });
 });
+
+describe('POS-касса: строгий запрет продажи серийного товара без IMEI или S/N', () => {
+  it('отклоняет оплату чека, если у позиции с trackSerial=true пустые imei и serialNo, и пропускает после ввода номера', () => {
+    const withoutSerial = SaleFormSchema.safeParse({
+      items: [
+        {
+          lineId: 'line-serial-1',
+          kind: 'product',
+          isCustom: true,
+          customKind: 'goods',
+          productId: null,
+          unitId: null,
+          name: 'Apple AirPods Pro 2 USB-C',
+          imei: '',
+          serialNo: '   ',
+          trackSerial: true,
+          qty: 1,
+          price: 21990,
+          discount: 0,
+        },
+      ],
+      tradeIn: { enabled: false, device: '', imei: '', amount: 0 },
+      paymentMode: 'card',
+    });
+    expect(withoutSerial.success).toBe(false);
+    if (!withoutSerial.success) {
+      expect(withoutSerial.error.issues[0]?.message).toContain('Укажите IMEI или серийный номер');
+    }
+
+    const withSerial = SaleFormSchema.safeParse({
+      items: [
+        {
+          lineId: 'line-serial-1',
+          kind: 'product',
+          isCustom: true,
+          customKind: 'goods',
+          productId: null,
+          unitId: null,
+          name: 'Apple AirPods Pro 2 USB-C',
+          imei: '',
+          serialNo: 'F2LXK901',
+          trackSerial: true,
+          qty: 1,
+          price: 21990,
+          discount: 0,
+        },
+      ],
+      tradeIn: { enabled: false, device: '', imei: '', amount: 0 },
+      paymentMode: 'card',
+    });
+    expect(withSerial.success).toBe(true);
+  });
+});

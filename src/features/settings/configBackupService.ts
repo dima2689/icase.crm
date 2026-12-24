@@ -18,6 +18,11 @@ import {
   type LocationsConfigV1,
 } from '../locations/useVisibleLocations';
 import {
+  LOCAL_PRICE_MONITOR_SOURCES_KEY,
+  type MarketPriceSourceConfig,
+  type MarketSourcesConfig,
+} from '../market/marketPricesService';
+import {
   MARKETING_CONFIG_STORAGE_KEY,
   MARKETING_UPDATED_EVENT,
   type MarketingExportConfig,
@@ -141,6 +146,7 @@ export interface CrmConfigBackupSections {
   usedPhotosMeta?: UsedPhotosMetaMap | null;
   posSerialPrompt?: Partial<PosSerialPromptConfig> | null;
   posSaleSerials?: RecordedPosSaleSerialsMap | null;
+  priceMonitorSources?: MarketSourcesConfig | null;
   workstation?: WorkstationBackupSection | null;
 }
 
@@ -405,6 +411,21 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
   const posSaleSerials =
     Object.keys(normPosSaleSerials).length > 0 ? normPosSaleSerials : null;
 
+  // 9i. Источники мониторинга цен поставщиков и конкурентов (crm_price_monitor_sources_v1)
+  const rawPriceSources = readJsonFromLocalStorage<unknown>(LOCAL_PRICE_MONITOR_SOURCES_KEY);
+  const priceMonitorSources =
+    isPlainRecord(rawPriceSources) &&
+    (Array.isArray(rawPriceSources.suppliers) || Array.isArray(rawPriceSources.competitors))
+      ? {
+          suppliers: Array.isArray(rawPriceSources.suppliers)
+            ? (rawPriceSources.suppliers as MarketPriceSourceConfig[])
+            : [],
+          competitors: Array.isArray(rawPriceSources.competitors)
+            ? (rawPriceSources.competitors as MarketPriceSourceConfig[])
+            : [],
+        }
+      : null;
+
   // 10. Привязка точки на ПК
   const defaultPointId =
     typeof window !== 'undefined'
@@ -448,6 +469,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       usedPhotosMeta,
       posSerialPrompt,
       posSaleSerials,
+      priceMonitorSources,
       workstation: defaultPointId ? { defaultPointId } : null,
     },
   };
@@ -788,6 +810,29 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
         key: 'posSaleSerials',
         label: 'Журнал введённых в POS серийных номеров и IMEI',
         detail: `Чеков с серийными номерами: ${cnt}`,
+      });
+    }
+  }
+
+  // 10k. priceMonitorSources
+  if (sections.priceMonitorSources && isPlainRecord(sections.priceMonitorSources)) {
+    const supList = Array.isArray(sections.priceMonitorSources.suppliers)
+      ? sections.priceMonitorSources.suppliers.filter(
+          (x: unknown): x is MarketPriceSourceConfig => isPlainRecord(x) && typeof x.id === 'string',
+        )
+      : [];
+    const compList = Array.isArray(sections.priceMonitorSources.competitors)
+      ? sections.priceMonitorSources.competitors.filter(
+          (x: unknown): x is MarketPriceSourceConfig => isPlainRecord(x) && typeof x.id === 'string',
+        )
+      : [];
+    const totalSrc = supList.length + compList.length;
+    if (totalSrc > 0) {
+      sections.priceMonitorSources = { suppliers: supList, competitors: compList };
+      sectionItems.push({
+        key: 'priceMonitorSources',
+        label: 'Источники мониторинга цен',
+        detail: `Поставщиков: ${supList.length}, Конкурентов: ${compList.length}`,
       });
     }
   }
@@ -1299,6 +1344,42 @@ export function applyCrmBackup(
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(POS_SALE_SERIALS_UPDATED_EVENT));
+    }
+    appliedSectionsCount += 1;
+  }
+
+  // 10k. Источники мониторинга цен (crm_price_monitor_sources_v1)
+  if (sections.priceMonitorSources && isPlainRecord(sections.priceMonitorSources)) {
+    const incSup = Array.isArray(sections.priceMonitorSources.suppliers)
+      ? sections.priceMonitorSources.suppliers
+      : [];
+    const incComp = Array.isArray(sections.priceMonitorSources.competitors)
+      ? sections.priceMonitorSources.competitors
+      : [];
+    if (mode === 'replace') {
+      writeJsonToLocalStorage(LOCAL_PRICE_MONITOR_SOURCES_KEY, {
+        suppliers: incSup,
+        competitors: incComp,
+      });
+    } else {
+      const curCfg = readJsonFromLocalStorage<MarketSourcesConfig>(LOCAL_PRICE_MONITOR_SOURCES_KEY);
+      const mergeById = (
+        cur: MarketPriceSourceConfig[] | undefined,
+        inc: MarketPriceSourceConfig[],
+      ): MarketPriceSourceConfig[] => {
+        const byId = new Map<string, MarketPriceSourceConfig>();
+        for (const item of Array.isArray(cur) ? cur : []) {
+          if (item?.id) byId.set(item.id, item);
+        }
+        for (const item of inc) {
+          if (item?.id) byId.set(item.id, item);
+        }
+        return Array.from(byId.values());
+      };
+      writeJsonToLocalStorage(LOCAL_PRICE_MONITOR_SOURCES_KEY, {
+        suppliers: mergeById(curCfg?.suppliers, incSup),
+        competitors: mergeById(curCfg?.competitors, incComp),
+      });
     }
     appliedSectionsCount += 1;
   }

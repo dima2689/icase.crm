@@ -187,16 +187,16 @@ export function cleanScannedSerialOrImei(raw: string): string {
 
   const strippedPrefix = withoutControl
     .replace(
-      /^(?:s\/n\s*[:#-]?\s*|(?:imei(?:\s*[12])?|sn|ser(?:ial)?(?:\s*no\.?|\s*number)?)(?:\s*[:#-]\s*|\s+))/i,
+      /^(?:(?:s\/n|с\/н)\s*[:#-]?\s*|(?:imei(?:\s*[12])?|имей(?:\s*[12])?|sn|сн|ser(?:ial)?(?:\s*no\.?|\s*number)?|серийный(?:\s*номер)?)(?:\s*[:#-]\s*|\s+))/i,
       '',
     )
     .replace(/\s+/g, '');
 
   const upper = strippedPrefix.replace(/[a-z]/g, (c) => c.toUpperCase());
-  // Если это форматированный 15-значный цифровой IMEI с дефисами/слэшами (356914-18-0000-123), очищаем разделители
-  if (/^[\d\-/]+$/.test(upper)) {
+  // Если это цифровой IMEI (или хвост от 4 до 15 цифр) с дефисами/тире, очищаем разделители
+  if (/^[\d\-–—/]+$/.test(upper)) {
     const digitsOnly = upper.replace(/\D+/g, '');
-    if (digitsOnly.length === 15) {
+    if (digitsOnly.length >= 4 && digitsOnly.length <= 15) {
       return digitsOnly;
     }
   }

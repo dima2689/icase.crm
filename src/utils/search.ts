@@ -1,5 +1,9 @@
 import Fuse from 'fuse.js';
 import {
+  cleanScannedSerialOrImei,
+  normalizeSerialComparisonKey,
+} from '../features/pos/posSerialPromptConfig';
+import {
   buildLayoutVariants,
   convertKeyboardLayout,
   swapKeyboardLayout,
@@ -92,25 +96,48 @@ export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
   fuse: Fuse<T>,
   rawQuery: string,
 ): CatalogSearchOutcome<T> {
-  const q = rawQuery.trim();
-  if (!q) return { items, correctedQuery: null };
+  const rawTrimmed = rawQuery.trim();
+  if (!rawTrimmed) return { items, correctedQuery: null };
+
+  const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(rawTrimmed);
+  const strippedSerialQuery = cleanScannedSerialOrImei(rawTrimmed);
+  const q = hasExplicitSerialLabel && strippedSerialQuery ? strippedSerialQuery : rawTrimmed;
+  const serialKey = normalizeSerialComparisonKey(rawTrimmed);
+  const isSingleSerialLikeToken =
+    serialKey.length >= 4 &&
+    (hasExplicitSerialLabel || !/\s/.test(rawTrimmed) || /^[\d\s\-–—/]+$/.test(rawTrimmed));
 
   const digitsOnly = q.replace(/\D+/g, '');
   const hasLetters = /[a-zа-яё[\];'`,.~{}:"<>]/i.test(q);
   const bestScores = new Map<string, { item: T; score: number }>();
 
+  if (isSingleSerialLikeToken) {
+    for (const item of items) {
+      const barcodeNorm = item.barcode ? normalizeSerialComparisonKey(item.barcode) : '';
+      const skuNorm = item.sku ? normalizeSerialComparisonKey(item.sku) : '';
+      const barcodeMatch = Boolean(barcodeNorm && barcodeNorm.includes(serialKey));
+      const skuMatch = Boolean(skuNorm && skuNorm.includes(serialKey));
+      const imeiMatch = item.imeis.some((im) =>
+        normalizeSerialComparisonKey(im).includes(serialKey),
+      );
+      if (barcodeMatch || skuMatch || imeiMatch) {
+        bestScores.set(item.key, { item, score: 0 });
+      }
+    }
+  }
+
   if (digitsOnly.length >= 4 && !hasLetters) {
     for (const item of items) {
-      const barcodeMatch = Boolean(item.barcode && item.barcode.includes(digitsOnly));
-      const imeiMatch = item.imeis.some((im) => im.includes(digitsOnly));
+      const barcodeMatch = Boolean(item.barcode && item.barcode.replace(/\D+/g, '').includes(digitsOnly));
+      const imeiMatch = item.imeis.some((im) => im.replace(/\D+/g, '').includes(digitsOnly));
       if (barcodeMatch || imeiMatch) {
         bestScores.set(item.key, { item, score: 0 });
       }
     }
   } else if (digitsOnly.length >= 6) {
     for (const item of items) {
-      const barcodeMatch = Boolean(item.barcode && item.barcode.includes(digitsOnly));
-      const imeiMatch = item.imeis.some((im) => im.includes(digitsOnly));
+      const barcodeMatch = Boolean(item.barcode && item.barcode.replace(/\D+/g, '').includes(digitsOnly));
+      const imeiMatch = item.imeis.some((im) => im.replace(/\D+/g, '').includes(digitsOnly));
       if (barcodeMatch || imeiMatch) {
         bestScores.set(item.key, { item, score: 0 });
       }

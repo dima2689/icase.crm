@@ -25,6 +25,7 @@ export const CustomItemSchema = z.object({
     .int('Количество должно быть целым числом')
     .min(1, 'Количество должно быть не меньше 1')
     .max(999, 'Максимальное количество за раз — 999'),
+  trackSerial: z.boolean().optional().default(false),
 });
 
 export type CustomItemFormValues = z.infer<typeof CustomItemSchema>;
@@ -92,6 +93,14 @@ export const SaleLineItemSchema = z
         code: z.ZodIssueCode.custom,
         path: ['qty'],
         message: 'Устройство с серийным учётом продаётся по 1 шт.',
+      });
+    }
+
+    if (item.trackSerial && !item.imei.trim() && !item.serialNo.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['serialNo'],
+        message: `Укажите IMEI или серийный номер для серийного товара «${item.name}»`,
       });
     }
 

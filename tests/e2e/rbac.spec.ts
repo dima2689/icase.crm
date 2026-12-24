@@ -75,5 +75,14 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     await page.waitForTimeout(250);
     expect(await spotlightDialog.innerText()).not.toContain('92 900');
     await page.keyboard.press('Escape');
+
+    // 7. Вкладка «Накладные» на Складе под продавцом не показывает колонки и суммы закупа
+    const docsTab = page.locator('.mantine-SegmentedControl-root').getByText('Накладные', { exact: true });
+    if (await docsTab.isVisible().catch(() => false)) {
+      await docsTab.click();
+      const docsText = await page.locator('main').innerText();
+      expect(docsText).not.toContain('92 900');
+      expect(docsText).not.toMatch(/Сумма закупа/i);
+    }
   });
 });

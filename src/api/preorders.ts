@@ -679,6 +679,7 @@ function invalidatePreorderRelatedQueries(queryClient: ReturnType<typeof useQuer
   void queryClient.invalidateQueries({ queryKey: ['shifts'] });
   void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
   void queryClient.invalidateQueries({ queryKey: ['clients'] });
+  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
 }
 
 export function useCreatePreorder(cashWhId?: string | null) {

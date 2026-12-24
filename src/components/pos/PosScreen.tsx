@@ -133,6 +133,7 @@ type QuickFilterValue = 'all' | 'new' | 'used' | 'accessories' | 'services';
 type PosSerialModalState =
   | { kind: 'add-catalog'; item: CatalogItem }
   | { kind: 'add-pending'; pendingItem: PendingPosCartItem }
+  | { kind: 'add-custom'; customItem: CustomItemFormValues }
   | { kind: 'edit-line'; lineIndex: number };
 
 const INITIAL_FORM_VALUES: SaleFormValues = {
@@ -365,14 +366,15 @@ export function PosScreen({
       !pendingPosItem.unitId &&
       !pendingPosItem.imei &&
       !pendingPosItem.serialNo &&
-      shouldPromptSerialForItem(
-        {
-          kind: 'product',
-          trackSerial: pendingPosItem.trackSerial,
-          categoryId: pendingPosItem.categoryId,
-        },
-        serialPromptConfig,
-      )
+      (pendingPosItem.trackSerial ||
+        shouldPromptSerialForItem(
+          {
+            kind: 'product',
+            trackSerial: pendingPosItem.trackSerial,
+            categoryId: pendingPosItem.categoryId,
+          },
+          serialPromptConfig,
+        ))
     ) {
       setSerialPromptState({ kind: 'add-pending', pendingItem: pendingPosItem });
       onConsumePendingPosItem?.();
@@ -806,6 +808,11 @@ export function PosScreen({
         return;
       }
 
+      if (item.units.length === 0 && item.availableQty > 0) {
+        setSerialPromptState({ kind: 'add-catalog', item });
+        return;
+      }
+
       notifications.show({
         color: 'red',
         title: 'Нет доступных IMEI',
@@ -965,6 +972,40 @@ export function PosScreen({
       return;
     }
 
+    if (target.kind === 'add-custom') {
+      const c = target.customItem;
+      append({
+        lineId: generateUuid(),
+        kind: 'product',
+        isCustom: true,
+        customKind: 'goods',
+        productId: null,
+        unitId: null,
+        name: c.name.trim(),
+        imei,
+        serialNo,
+        trackSerial: true,
+        maxQty: 1,
+        qty: 1,
+        basePrice: c.price,
+        price: c.price,
+        discount: 0,
+        discountMode: 'rub',
+        discountInput: 0,
+        comment: '',
+        cost: null,
+      });
+      setSerialPromptState(null);
+      if (!isBelowDesktop) {
+        notifications.show({
+          color: 'indigo',
+          title: 'Серийный товар добавлен',
+          message: `${c.name.trim()} (${imei || serialNo}) — ${formatMoney(c.price)}`,
+        });
+      }
+      return;
+    }
+
     if (target.kind === 'add-pending') {
       const p = target.pendingItem;
       append({
@@ -1047,9 +1088,15 @@ export function PosScreen({
     }
   };
 
+  const isSerialPromptRequired =
+    serialPromptState?.kind === 'add-custom' ||
+    (serialPromptState?.kind === 'add-catalog' && Boolean(serialPromptState.item.trackSerial)) ||
+    (serialPromptState?.kind === 'add-pending' && Boolean(serialPromptState.pendingItem.trackSerial)) ||
+    (serialPromptState?.kind === 'edit-line' && Boolean(watchedItems[serialPromptState.lineIndex]?.trackSerial));
+
   const handleSkipPosSerialModal = () => {
     const target = serialPromptState;
-    if (!target) return;
+    if (!target || isSerialPromptRequired) return;
     setSerialPromptState(null);
 
     if (target.kind === 'add-catalog') {
@@ -1083,6 +1130,10 @@ export function PosScreen({
   };
 
   const handleAddCustomItem = (values: CustomItemFormValues) => {
+    if (values.customKind === 'goods' && values.trackSerial) {
+      setSerialPromptState({ kind: 'add-custom', customItem: values });
+      return;
+    }
     append({
       lineId: generateUuid(),
       kind: values.customKind === 'goods' ? 'product' : 'service',
@@ -1366,7 +1417,22 @@ export function PosScreen({
   };
 
   const onInvalidSubmit = (formErrors: FieldErrors<SaleFormValues>) => {
+    const lineIssueMessage = Array.isArray(formErrors.items)
+      ? formErrors.items
+          .map(
+            (ln) =>
+              ln?.serialNo?.message ||
+              ln?.imei?.message ||
+              ln?.qty?.message ||
+              ln?.discount?.message ||
+              ln?.price?.message ||
+              ln?.name?.message,
+          )
+          .find(Boolean)
+      : undefined;
+
     const firstMessage =
+      lineIssueMessage ||
       formErrors.items?.message ||
       formErrors.items?.root?.message ||
       formErrors.customerPhone?.message ||
@@ -3320,23 +3386,28 @@ export function PosScreen({
       <PosSerialInputModal
         opened={serialPromptState !== null}
         mode={serialPromptState?.kind === 'edit-line' ? 'edit' : 'add'}
+        required={isSerialPromptRequired}
         itemName={
           serialPromptState?.kind === 'add-catalog'
             ? serialPromptState.item.name
             : serialPromptState?.kind === 'add-pending'
               ? serialPromptState.pendingItem.name
-              : serialPromptState?.kind === 'edit-line'
-                ? (watchedItems[serialPromptState.lineIndex]?.name ?? 'Товар')
-                : ''
+              : serialPromptState?.kind === 'add-custom'
+                ? serialPromptState.customItem.name
+                : serialPromptState?.kind === 'edit-line'
+                  ? (watchedItems[serialPromptState.lineIndex]?.name ?? 'Товар')
+                  : ''
         }
         price={
           serialPromptState?.kind === 'add-catalog'
             ? serialPromptState.item.price
             : serialPromptState?.kind === 'add-pending'
               ? serialPromptState.pendingItem.price
-              : serialPromptState?.kind === 'edit-line'
-                ? (watchedItems[serialPromptState.lineIndex]?.price ?? 0)
-                : 0
+              : serialPromptState?.kind === 'add-custom'
+                ? serialPromptState.customItem.price
+                : serialPromptState?.kind === 'edit-line'
+                  ? (watchedItems[serialPromptState.lineIndex]?.price ?? 0)
+                  : 0
         }
         initialSerial={
           serialPromptState?.kind === 'edit-line'

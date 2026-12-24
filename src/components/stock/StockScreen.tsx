@@ -86,6 +86,10 @@ import { exportStockToExcel } from '../../utils/excelExport';
 import { formatMoney, toKopeks } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
 import {
+  cleanScannedSerialOrImei,
+  normalizeSerialComparisonKey,
+} from '../../features/pos/posSerialPromptConfig';
+import {
   formatDaysInStock,
   getDaysInStock,
   getStockAgeStatus,
@@ -542,8 +546,14 @@ export function StockScreen({
 
   // Базовая фильтрация без учёта чипов Dead Stock (чтобы счётчики 30+ / 60+ всегда показывали точное число)
   const baseFilteredRows = useMemo(() => {
-    const queryVariants = buildLayoutVariants(debouncedSearch).map((v) => v.toLowerCase());
-    const digitsQuery = debouncedSearch.replace(/\D+/g, '');
+    const rawTrimmed = debouncedSearch.trim();
+    const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(rawTrimmed);
+    const strippedSerialQuery = cleanScannedSerialOrImei(rawTrimmed);
+    const effectiveTextQuery =
+      hasExplicitSerialLabel && strippedSerialQuery ? strippedSerialQuery : debouncedSearch;
+    const queryVariants = buildLayoutVariants(effectiveTextQuery).map((v) => v.toLowerCase());
+    const serialNormQuery = normalizeSerialComparisonKey(rawTrimmed);
+    const digitsQuery = effectiveTextQuery.replace(/\D+/g, '');
 
     return rows.filter((row) => {
       if (warehouseFilter !== 'all' && row.warehouseId !== warehouseFilter) {
@@ -574,13 +584,19 @@ export function StockScreen({
           .toLowerCase();
 
         const textMatched = queryVariants.some((variant) => haystack.includes(variant));
+        const serialMatched =
+          serialNormQuery.length >= 4 &&
+          ((row.imei && normalizeSerialComparisonKey(row.imei).includes(serialNormQuery)) ||
+            (row.serialNo && normalizeSerialComparisonKey(row.serialNo).includes(serialNormQuery)) ||
+            (row.barcode && normalizeSerialComparisonKey(row.barcode).includes(serialNormQuery)) ||
+            (row.sku && normalizeSerialComparisonKey(row.sku).includes(serialNormQuery)));
         const digitMatched =
           digitsQuery.length >= 4 &&
-          ((row.imei && row.imei.includes(digitsQuery)) ||
-            (row.barcode && row.barcode.includes(digitsQuery)) ||
-            (row.serialNo && row.serialNo.includes(digitsQuery)));
+          ((row.imei && row.imei.replace(/\D+/g, '').includes(digitsQuery)) ||
+            (row.barcode && row.barcode.replace(/\D+/g, '').includes(digitsQuery)) ||
+            (row.serialNo && row.serialNo.replace(/\D+/g, '').includes(digitsQuery)));
 
-        if (!textMatched && !digitMatched) {
+        if (!textMatched && !serialMatched && !digitMatched) {
           return false;
         }
       }
@@ -2239,6 +2255,26 @@ export function StockScreen({
         existingRows={rows}
         activeImeis={activeImeis}
         initialPreset={receivingPreset}
+        onReceived={(info) => {
+          if (statusFilter !== 'all' && statusFilter !== 'in_stock') {
+            setStatusFilter('in_stock');
+          }
+          if (warehouseFilter !== 'all' && warehouseFilter !== info.warehouseId) {
+            setWarehouseFilter(info.warehouseId);
+          }
+          if (conditionFilter !== 'all' && !info.conditions.includes(conditionFilter)) {
+            setConditionFilter('all');
+          }
+          if (
+            categoryFilter !== 'all' &&
+            (info.categoryIds.length === 0 || !info.categoryIds.includes(categoryFilter))
+          ) {
+            setCategoryFilter('all');
+          }
+          if (ageFilter !== 'all') {
+            setAgeFilter('all');
+          }
+        }}
       />
 
       {/* Модалка перемещения между точками */}

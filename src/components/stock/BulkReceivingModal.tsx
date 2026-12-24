@@ -219,6 +219,11 @@ export interface BulkReceivingModalProps {
   existingRows?: StockRow[];
   activeImeis: string[];
   initialPreset?: BulkReceivingPreset | null;
+  onReceived?: (info: {
+    warehouseId: string;
+    conditions: Array<'new' | 'used'>;
+    categoryIds: string[];
+  }) => void;
 }
 
 export function BulkReceivingModal({
@@ -233,6 +238,7 @@ export function BulkReceivingModal({
   existingRows = [],
   activeImeis,
   initialPreset = null,
+  onReceived,
 }: BulkReceivingModalProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
@@ -1205,6 +1211,14 @@ export function BulkReceivingModal({
     for (const line of linesToPost) {
       persistLearnedMemoryForLine(line);
     }
+
+    onReceived?.({
+      warehouseId: String(warehouseId),
+      conditions: Array.from(new Set(linesToPost.map((l) => l.condition))),
+      categoryIds: Array.from(
+        new Set(linesToPost.map((l) => String(l.categoryId ?? '').trim()).filter(Boolean)),
+      ),
+    });
 
     const whObj = warehouses.find((w) => String(w.id) === String(warehouseId));
     const storeName = whObj?.pointName || whObj?.name || 'iCase';

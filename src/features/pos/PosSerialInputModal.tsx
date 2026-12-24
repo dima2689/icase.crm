@@ -29,6 +29,7 @@ export interface ExistingCartSerialRef {
 export interface PosSerialInputModalProps {
   opened: boolean;
   mode?: 'add' | 'edit';
+  required?: boolean;
   itemName: string;
   price: number;
   initialSerial?: string;
@@ -42,6 +43,7 @@ export interface PosSerialInputModalProps {
 export function PosSerialInputModal({
   opened,
   mode = 'add',
+  required = false,
   itemName,
   price,
   initialSerial = '',
@@ -153,9 +155,16 @@ export function PosSerialInputModal({
         zIndex={360}
         title={
           <Box>
-            <Text fw={700} size="md" lh={1.25}>
-              Указать IMEI или серийный номер
-            </Text>
+            <Group gap={6} align="center" wrap="wrap">
+              <Text fw={700} size="md" lh={1.25}>
+                Указать IMEI или серийный номер
+              </Text>
+              {required && (
+                <Badge size="xs" color="red" variant="light">
+                  Обязательно
+                </Badge>
+              )}
+            </Group>
             <Text size="xs" c="dimmed" mt={2} lineClamp={2} className="tabular-nums">
               {itemName} • {formatMoney(price)}
             </Text>
@@ -231,7 +240,15 @@ export function PosSerialInputModal({
               </Group>
 
               <Text size="11px" c="dimmed" lh={1.35}>
-                Поддерживается USB-сканер штрихкодов (автодобавление после скана), камера телефона и ручной ввод. Номер сохранится в чеке, гарантийном талоне и поиске по <b>F9</b>.
+                {required ? (
+                  <>
+                    Для серийного товара продажа без IMEI или S/N запрещена. Отсканируйте штрихкод либо введите минимум 4 символа вручную.
+                  </>
+                ) : (
+                  <>
+                    Поддерживается USB-сканер штрихкодов (автодобавление после скана), камера телефона и ручной ввод. Номер сохранится в чеке, гарантийном талоне и поиске по <b>F9</b>.
+                  </>
+                )}
               </Text>
             </Stack>
 
@@ -252,15 +269,27 @@ export function PosSerialInputModal({
 
             <Box className={isMobile ? 'crm-modal-sticky-footer' : undefined}>
               <Group justify="space-between" gap="xs" wrap="nowrap">
-                <Button
-                  type="button"
-                  variant="default"
-                  size={isMobile ? 'md' : 'sm'}
-                  onClick={onSkip}
-                  style={{ flex: isMobile ? 1 : undefined }}
-                >
-                  Пропустить
-                </Button>
+                {required ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size={isMobile ? 'md' : 'sm'}
+                    onClick={onClose}
+                    style={{ flex: isMobile ? 1 : undefined }}
+                  >
+                    Отмена
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size={isMobile ? 'md' : 'sm'}
+                    onClick={onSkip}
+                    style={{ flex: isMobile ? 1 : undefined }}
+                  >
+                    Пропустить
+                  </Button>
+                )}
 
                 <Button
                   type="submit"
@@ -303,7 +332,7 @@ export function PosSerialInputModal({
           }
           return {
             code: cleaned,
-            label: 'Номер распознан',
+            label: `${itemName} · номер принят`,
             color: 'teal',
           };
         }}

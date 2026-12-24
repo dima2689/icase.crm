@@ -14,7 +14,7 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
-import { findRecordedPosSaleSerialMatches } from '../pos/posSerialPromptConfig';
+import { cleanScannedSerialOrImei, findRecordedPosSaleSerialMatches } from '../pos/posSerialPromptConfig';
 import { DEFAULT_SAMPLE_DATA } from '../printing/presets';
 import type { PrintDataMap } from '../printing/types';
 import {
@@ -53,7 +53,8 @@ const RU_TO_EN_SCAN_MAP: Readonly<Record<string, string>> = {
  * и конвертирует случайный скан в русской раскладке в латиницу верхнего регистра.
  */
 export function normalizeWarrantyCode(raw: string | null | undefined): string {
-  const cleaned = String(raw ?? '')
+  const stripped = cleanScannedSerialOrImei(String(raw ?? ''));
+  const cleaned = stripped
     .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
     .replace(/[\s\-–—]+/g, '')
     .trim();
@@ -348,7 +349,7 @@ async function fetchWarrantyRawPayload(params: {
     const primary = await supabase
       .from('units')
       .select(unitSelect)
-      .or(`imei.ilike.${safeToken},imei2.ilike.${safeToken},serial_no.ilike.${safeToken}`)
+      .or(`imei.ilike.%${safeToken}%,imei2.ilike.%${safeToken}%,serial_no.ilike.%${safeToken}%`)
       .order('created_at', { ascending: false })
       .limit(5);
     if (!primary.error && Array.isArray(primary.data)) {
@@ -357,7 +358,7 @@ async function fetchWarrantyRawPayload(params: {
     const fallback = await supabase
       .from('units')
       .select(SAFE_UNIT_COLUMNS)
-      .or(`imei.ilike.${safeToken},serial_no.ilike.${safeToken}`)
+      .or(`imei.ilike.%${safeToken}%,serial_no.ilike.%${safeToken}%`)
       .order('created_at', { ascending: false })
       .limit(5);
     return Array.isArray(fallback.data)
@@ -372,7 +373,7 @@ async function fetchWarrantyRawPayload(params: {
       .select(
         'id,num,point_id,customer_id,device,imei,problem,diagnosis,status,estimate,approved_sum,final_price,warranty_days,created_at,closed_at',
       )
-      .ilike('imei', safeToken)
+      .ilike('imei', `%${safeToken}%`)
       .order('created_at', { ascending: false })
       .limit(25);
     return !res.error && Array.isArray(res.data)
@@ -426,7 +427,7 @@ async function fetchWarrantyRawPayload(params: {
 
   // 3. Поиск строк продажи в чеках POS (по serial ИЛИ по unit_id)
   const fetchSaleItemsSafe = async (): Promise<Array<Record<string, unknown>>> => {
-    const orParts = [`serial.ilike.${safeToken}`];
+    const orParts = [`serial.ilike.%${safeToken}%`];
     if (matchedUnitId) {
       orParts.push(`unit_id.eq.${matchedUnitId}`);
     }
@@ -442,7 +443,7 @@ async function fetchWarrantyRawPayload(params: {
     const fallback = await supabase
       .from('sale_items')
       .select(MINIMAL_WARRANTY_SALE_ITEM_COLS)
-      .ilike('serial', safeToken)
+      .ilike('serial', `%${safeToken}%`)
       .order('id', { ascending: false })
       .limit(10);
     return Array.isArray(fallback.data)
@@ -473,7 +474,7 @@ async function fetchWarrantyRawPayload(params: {
         if (parsedRec?.saleId && Array.isArray(parsedRec.lines)) {
           const hitLine = parsedRec.lines.find(
             (ln: { serial?: string }) =>
-              String(ln.serial ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normWanted,
+              String(ln.serial ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase().includes(normWanted),
           );
           if (hitLine) {
             localPosSerialMatch = { record: parsedRec, line: hitLine };

@@ -927,6 +927,8 @@ export function useCreateSale(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['receipts'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
       void queryClient.invalidateQueries({ queryKey: ['preorders'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }

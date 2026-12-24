@@ -35,6 +35,10 @@ import { usePermissions } from '../../auth/permissions';
 import { useVisibleLocations } from '../locations/useVisibleLocations';
 import { formatDateShort, formatMoney } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
+import {
+  cleanScannedSerialOrImei,
+  normalizeSerialComparisonKey,
+} from '../pos/posSerialPromptConfig';
 
 const TypedBadge = Badge as unknown as ComponentType<BadgeProps & { children?: ReactNode }>;
 const TypedText = Text as unknown as ComponentType<TextProps & { children?: ReactNode }>;
@@ -103,10 +107,19 @@ function matchesAnyVariant(haystackRaw: string, variants: string[]): boolean {
   return false;
 }
 
-function matchesCodeOrDigits(haystackCode: string, queryCompact: string, queryDigits: string): boolean {
+function matchesCodeOrDigits(
+  haystackCode: string,
+  queryCompact: string,
+  queryDigits: string,
+  querySerialNorm: string,
+): boolean {
   if (!haystackCode) return false;
   const compact = haystackCode.toLowerCase().replace(/[\s\-–—]+/g, '');
   if (queryCompact.length >= 2 && compact.includes(queryCompact)) return true;
+  if (querySerialNorm.length >= 4) {
+    const haySerialNorm = normalizeSerialComparisonKey(haystackCode);
+    if (haySerialNorm.includes(querySerialNorm)) return true;
+  }
   if (queryDigits.length >= 3) {
     const hayDigits = extractDigits(haystackCode);
     if (hayDigits.includes(queryDigits)) return true;
@@ -156,11 +169,18 @@ export function useGlobalSpotlightActions({
 
   return useMemo<SpotlightActionGroupData[]>(() => {
     const trimmed = debouncedQuery.trim();
-    const variants = buildNormalizedVariants(trimmed);
-    const queryCompact = trimmed.toLowerCase().replace(/[\s\-–—]+/g, '');
-    const queryDigits = extractDigits(trimmed);
-    const isExact15DigitImei = /^\d{15}$/.test(queryDigits) && trimmed.replace(/[\s\-–—]/g, '') === queryDigits;
-    const isSearchActive = trimmed.length >= 2;
+    const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(trimmed);
+    const cleanedSerialCandidate = cleanScannedSerialOrImei(trimmed);
+    const effectiveSearchQuery =
+      hasExplicitSerialLabel && cleanedSerialCandidate ? cleanedSerialCandidate : trimmed;
+    const variants = buildNormalizedVariants(effectiveSearchQuery);
+    const queryCompact = effectiveSearchQuery.toLowerCase().replace(/[\s\-–—]+/g, '');
+    const querySerialNorm = normalizeSerialComparisonKey(trimmed);
+    const queryDigits = extractDigits(effectiveSearchQuery);
+    const isExact15DigitImei =
+      /^\d{15}$/.test(queryDigits) &&
+      effectiveSearchQuery.replace(/[\s\-–—/]/g, '') === queryDigits;
+    const isSearchActive = effectiveSearchQuery.length >= 2 || trimmed.length >= 2;
 
     const groups: SpotlightActionGroupData[] = [];
 
@@ -240,7 +260,7 @@ export function useGlobalSpotlightActions({
         visible: true,
         icon: createElement(ShieldCheck, { size: 18, color: '#0D9488' }),
         badge: 'F9',
-        onClick: () => onOpenWarrantyChecker(trimmed.length >= 6 ? trimmed : undefined),
+        onClick: () => onOpenWarrantyChecker(querySerialNorm.length >= 4 ? cleanedSerialCandidate : undefined),
       },
       {
         id: 'qa-repair-create',
@@ -350,9 +370,9 @@ export function useGlobalSpotlightActions({
           .join(' ');
 
         const codeMatched =
-          matchesCodeOrDigits(row.imei, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(row.serialNo, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(row.sku, queryCompact, queryDigits);
+          matchesCodeOrDigits(row.imei, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(row.serialNo, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(row.sku, queryCompact, queryDigits, querySerialNorm);
 
         if (codeMatched || matchesAnyVariant(textHaystack, variants)) {
           matchedStock.push(row);
@@ -412,8 +432,8 @@ export function useGlobalSpotlightActions({
       for (const client of clientsQuery.data) {
         const nameMatch = matchesAnyVariant(`${client.name} ${client.email || ''}`, variants);
         const phoneMatch =
-          matchesCodeOrDigits(client.phone, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(client.phone2, queryCompact, queryDigits);
+          matchesCodeOrDigits(client.phone, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(client.phone2, queryCompact, queryDigits, querySerialNorm);
 
         if (nameMatch || phoneMatch) {
           matchedClients.push(client);
@@ -461,10 +481,10 @@ export function useGlobalSpotlightActions({
           .join(' ');
 
         const codeMatch =
-          matchesCodeOrDigits(receipt.num, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(receipt.allImeisText, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(receipt.tradeInImei, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(receipt.customerPhone, queryCompact, queryDigits);
+          matchesCodeOrDigits(receipt.num, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(receipt.allImeisText, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(receipt.tradeInImei, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(receipt.customerPhone, queryCompact, queryDigits, querySerialNorm);
 
         if (codeMatch || matchesAnyVariant(textHaystack, variants)) {
           receiptAndRepairActions.push({
@@ -502,9 +522,9 @@ export function useGlobalSpotlightActions({
           .join(' ');
 
         const codeMatch =
-          matchesCodeOrDigits(repair.num, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(repair.imei, queryCompact, queryDigits) ||
-          matchesCodeOrDigits(repair.customerPhone, queryCompact, queryDigits);
+          matchesCodeOrDigits(repair.num, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(repair.imei, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(repair.customerPhone, queryCompact, queryDigits, querySerialNorm);
 
         if (codeMatch || matchesAnyVariant(textHaystack, variants)) {
           const statusMeta = REPAIR_STATUS_META[repair.status];

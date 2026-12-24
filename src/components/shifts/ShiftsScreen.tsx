@@ -268,7 +268,7 @@ export function ShiftsScreen({
         staff,
       });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-      void queryClient.invalidateQueries({ queryKey: ['shiftsHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
       notifications.show({
         color: 'blue',
         title: 'Запись отменена',

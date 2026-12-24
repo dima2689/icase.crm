@@ -186,7 +186,7 @@ export function CashOutModal({
       });
 
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-      void queryClient.invalidateQueries({ queryKey: ['shiftsHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
 
       notifications.show({
         color: 'teal',

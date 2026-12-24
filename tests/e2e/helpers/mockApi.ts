@@ -124,8 +124,15 @@ function matchesSingleCondition(rowVal: unknown, expr: string): boolean {
     return String(rowVal ?? '') <= rhs;
   }
   if (expr.startsWith('ilike.')) {
-    const pattern = expr.slice(6).toLowerCase().replace(/%/g, '*').replace(/^\*|\*$/g, '');
-    return String(rowVal ?? '').toLowerCase().includes(pattern);
+    const rawPat = expr.slice(6).toLowerCase();
+    const valLower = String(rowVal ?? '').toLowerCase();
+    const hasLeading = rawPat.startsWith('%') || rawPat.startsWith('*');
+    const hasTrailing = rawPat.endsWith('%') || rawPat.endsWith('*');
+    const core = rawPat.replace(/^[%*]+|[%*]+$/g, '');
+    if (hasLeading && hasTrailing) return valLower.includes(core);
+    if (hasLeading) return valLower.endsWith(core);
+    if (hasTrailing) return valLower.startsWith(core);
+    return valLower === core;
   }
   return true;
 }

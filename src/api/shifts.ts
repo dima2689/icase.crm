@@ -951,6 +951,7 @@ function invalidateShiftQueries(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['shifts'] });
   void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
   void queryClient.invalidateQueries({ queryKey: ['receipts'] });
+  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
 }
 
 function invalidateRefundQueries(queryClient: QueryClient) {
@@ -962,6 +963,8 @@ function invalidateRefundQueries(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['stockList'] });
   void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
   void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+  void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
 }
 
 /* ── Хуки TanStack Query ──────────────────────────────────────────────────── */

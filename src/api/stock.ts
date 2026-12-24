@@ -1071,6 +1071,7 @@ export function useReceiveStock(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -1086,6 +1087,7 @@ export function useTransferStock() {
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -1168,6 +1170,7 @@ export function useSubmitInventoryAudit(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -1487,6 +1490,7 @@ export function useUpdateStockItem(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -1611,7 +1615,8 @@ export function useWriteOffStockItems(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
     },
   });
 }
@@ -1716,6 +1721,7 @@ export function useSetStockUnitStatus() {
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
       void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }

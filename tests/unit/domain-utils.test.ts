@@ -1,3 +1,12 @@
+import { normalizeWarrantyCode } from '../../src/features/warranty/useWarrantyLookup';
+import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../src/utils/search';
+import { isStrictlyUsedStockItem } from '../../src/features/woocommerce/wpMediaSync';
+import {
+  applyCrmBackup,
+  buildCrmBackupPayload,
+  parseAndValidateBackup,
+} from '../../src/features/settings/configBackupService';
+import { LOCAL_PRICE_MONITOR_SOURCES_KEY } from '../../src/features/market/marketPricesService';
 import { classifyWarehouseZone, filterOperationalWarehouses } from '../../src/features/locations/useVisibleLocations';
 import { inferProductCatalogAttributes } from '../../src/api/stock';
 import { describe, expect, it } from 'vitest';
@@ -418,5 +427,66 @@ describe('Зоны складов (0066_single_shop + 0067_shop_catalog) и ат
     const phone = inferProductCatalogAttributes('Apple iPhone 16 Pro 256GB Natural Titanium');
     expect(phone.brand).toBe('Apple');
     expect(phone.memory).toBe('256GB');
+  });
+});
+
+describe('Единая нормализация IMEI / S/N, защита фото Б/У и полнота JSON-бэкапа', () => {
+  it('очищает префиксы IMEI:/S/N:/С/Н:, пробелы, дефисы, регистр и находит товары по последним 4–6 символам', () => {
+    expect(normalizeWarrantyCode('IMEI: 356914-18-0000-129')).toBe('356914180000129');
+    expect(normalizeWarrantyCode('S/N: f2l-xk901')).toBe('F2LXK901');
+    expect(normalizeWarrantyCode('С/Н: sm-r630-buds4')).toBe('SMR630BUDS4');
+    expect(normalizeWarrantyCode('IMEI: 00-129')).toBe('00129');
+
+    const entries = [
+      {
+        key: 'p1',
+        name: 'Apple iPhone 16 Pro 256GB',
+        barcode: '195949012345',
+        sku: 'IP16P-256',
+        model: 'iPhone 16 Pro',
+        imeis: ['356914180000129', 'F2LXK901'],
+        imeisText: '356914180000129 F2LXK901',
+      },
+    ];
+    const fuse = createCatalogFuse(entries);
+
+    expect(searchCatalogEntriesWithHint(entries, fuse, 'IMEI: 356914-18-0000-129').items).toHaveLength(1);
+    expect(searchCatalogEntriesWithHint(entries, fuse, '00129').items).toHaveLength(1);
+    expect(searchCatalogEntriesWithHint(entries, fuse, 'S/N: f2l-xk901').items).toHaveLength(1);
+    expect(searchCatalogEntriesWithHint(entries, fuse, 'xk901').items).toHaveLength(1);
+  });
+
+  it('разрешает синхронизацию живых фото в WordPress/WooCommerce строго только для Б/У товаров', () => {
+    expect(isStrictlyUsedStockItem({ model: 'iPhone 15 Pro', condition: 'used' })).toBe(true);
+    expect(isStrictlyUsedStockItem({ model: 'iPhone 15 Pro', condition: 'Б/У' })).toBe(true);
+    expect(isStrictlyUsedStockItem({ model: 'iPhone 16 Pro', condition: 'new' })).toBe(false);
+    expect(isStrictlyUsedStockItem({ model: 'iPhone 16 Pro', condition: 'Новый' })).toBe(false);
+    expect(isStrictlyUsedStockItem({ model: 'iPhone 16 Pro', conditionKind: 'new' })).toBe(false);
+    expect(isStrictlyUsedStockItem(null)).toBe(false);
+  });
+
+  it('включает все localStorage-настройки (включая источники Мониторинга цен) в единый JSON-бэкап и восстанавливает их', () => {
+    window.localStorage.setItem(
+      LOCAL_PRICE_MONITOR_SOURCES_KEY,
+      JSON.stringify({
+        suppliers: [{ id: 'sup-test', name: 'Тест Поставщик', type: 'telegram', target: 'test_sup', enabled: true }],
+        competitors: [{ id: 'comp-test', name: 'Тест Конкурент', type: 'website', target: 'https://example.com', enabled: true }],
+      }),
+    );
+
+    const payload = buildCrmBackupPayload({ includeSecrets: true });
+    expect(payload.sections.priceMonitorSources?.suppliers).toHaveLength(1);
+    expect(payload.sections.priceMonitorSources?.competitors).toHaveLength(1);
+    expect(payload.sections.pdfmeTemplates?.templates.length).toBeGreaterThan(0);
+
+    const parsed = parseAndValidateBackup(JSON.stringify(payload));
+    expect(parsed.sectionItems.some((s) => s.key === 'priceMonitorSources')).toBe(true);
+
+    window.localStorage.removeItem(LOCAL_PRICE_MONITOR_SOURCES_KEY);
+    applyCrmBackup(parsed.backup, 'replace');
+    const restored = JSON.parse(window.localStorage.getItem(LOCAL_PRICE_MONITOR_SOURCES_KEY) || '{}');
+    expect(restored.suppliers).toHaveLength(1);
+    expect(restored.suppliers[0].id).toBe('sup-test');
+    expect(restored.competitors[0].id).toBe('comp-test');
   });
 });

@@ -386,4 +386,57 @@ test.describe('Модальные окна, правые шторки и вал�
     }
     await expect(page.locator('main')).toContainText('Наушники Samsung Buds4 Pro');
   });
+
+  test('POS Быстрое добавление серийного товара (обязательный S/N без «Пропустить») и поиск в F9 по префиксу IMEI: и хвосту из 5 цифр', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'owner' });
+    await gotoCrmRoute(page, '/pos');
+
+    // 1. Открываем «Произвольная позиция» -> Товар -> включаем «Серийный товар (IMEI / S/N обязателен)»
+    await page.getByRole('button', { name: /Свой товар|Произвольная позиция|\+ Своя/i }).first().click();
+    const customDialog = page.getByRole('dialog', { name: /Произвольная позиция/i });
+    await expect(customDialog).toBeVisible();
+
+    await customDialog.locator('.mantine-SegmentedControl-root').getByText('Товар', { exact: true }).click();
+    await customDialog.getByLabel(/Название/i).fill('Apple Watch Ultra 2 Black');
+    await customDialog.getByLabel(/Цена/i).fill('74990');
+    await customDialog.getByText('Серийный товар (IMEI / S/N обязателен)').click();
+    await customDialog.getByRole('button', { name: 'Добавить в чек' }).click();
+
+    // 2. Должно открыться окно ввода IMEI / S/N БЕЗ кнопки «Пропустить» и с бейджем «Обязательно»
+    const serialDialog = page.getByRole('dialog', { name: /Указать IMEI или серийный номер/i });
+    await expect(serialDialog).toBeVisible();
+    await expect(serialDialog).toContainText('Обязательно');
+    await expect(serialDialog.getByRole('button', { name: 'Пропустить' })).toHaveCount(0);
+    await expect(serialDialog.getByRole('button', { name: 'Добавить с номером' })).toBeDisabled();
+
+    await serialDialog.getByLabel('IMEI или серийный номер').fill('S/N: f2l-ultra2');
+    await serialDialog.getByRole('button', { name: 'Добавить с номером' }).click();
+    await expect(serialDialog).toBeHidden();
+    await expect(page.locator('main')).toContainText('Apple Watch Ultra 2 Black');
+    await expect(page.locator('main')).toContainText('F2L-ULTRA2');
+
+    // 3. Проверка гарантии F9 находит устройство и с префиксом «IMEI: ...» и дефисами, и по последним 5 цифрам
+    await page.keyboard.press('F9');
+    const warrantyDialog = page.getByRole('dialog').last();
+    await expect(warrantyDialog).toBeVisible();
+    await expect(warrantyDialog).toContainText(/Гаранти/i);
+    const warrantyInput = warrantyDialog.locator('input').first();
+    const submitWarranty = async (q: string) => {
+      await warrantyInput.fill(q);
+      const findBtn = warrantyDialog.locator('button[type="submit"], button:has-text("Проверить"), button:has-text("Найти")').first();
+      if (await findBtn.isVisible().catch(() => false)) {
+        await findBtn.click();
+      } else {
+        await warrantyInput.press('Enter');
+      }
+    };
+
+    await submitWarranty('IMEI: 350185-49-1112-228');
+    await expect(warrantyDialog).toContainText(/S-1001|iPhone 16 Pro/i);
+
+    await submitWarranty('12228');
+    await expect(warrantyDialog).toContainText(/S-1001|iPhone 16 Pro/i);
+  });
 });

@@ -1,5 +1,7 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { SERVICES_CATALOG_UPDATED_EVENT } from '../features/services/servicesCatalog';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
   extractPhone10,
@@ -830,6 +832,8 @@ function invalidateRepairsAndShift(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['shifts'] });
   void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
   void queryClient.invalidateQueries({ queryKey: ['receipts'] });
+  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+  void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
 }
 
 /* ── Хуки TanStack Query ──────────────────────────────────────────────────── */
@@ -864,6 +868,7 @@ export function useCreateRepair(staff: StaffProfile) {
       createRepairOrder(input, staff),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -874,6 +879,7 @@ export function useUpdateRepairStatus() {
     mutationFn: updateRepairStatusAction,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -884,6 +890,7 @@ export function useAddRepairWork() {
     mutationFn: addRepairWorkAction,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -894,6 +901,7 @@ export function useDeleteRepairWork() {
     mutationFn: deleteRepairWorkAction,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
     },
   });
 }
@@ -914,6 +922,14 @@ export function useAvailableServiceParts(point: StorePoint | null) {
 export function useServicePriceCatalog() {
   const queryClient = useQueryClient();
   const queryKey = ['servicePriceCatalog'] as const;
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onUpdated = () => {
+      void queryClient.invalidateQueries({ queryKey: ['servicePriceCatalog'] });
+    };
+    window.addEventListener(SERVICES_CATALOG_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(SERVICES_CATALOG_UPDATED_EVENT, onUpdated);
+  }, [queryClient]);
   return useQuery({
     queryKey,
     queryFn: () =>

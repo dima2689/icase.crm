@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useImportPriceListUpdates } from '../../api/stock';
 import type { StaffProfile, StockRow } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 import {
@@ -72,6 +73,7 @@ export function ImportPriceListModal({
   stockRows,
 }: ImportPriceListModalProps) {
   const { isMobile } = useResponsive();
+  const perms = usePermissions(staff);
   const importMutation = useImportPriceListUpdates(staff);
 
   const [activeStep, setActiveStep] = useState(0);
@@ -268,6 +270,10 @@ export function ImportPriceListModal({
   const isCsvOrTxt = Boolean(file && !file.name.toLowerCase().endsWith('.xlsx'));
   const previewRows = (parsed?.rows ?? []).slice(0, 3);
   const previewHeaders = (parsed?.headers ?? []).slice(0, 6);
+
+  if (!perms.canViewCostPrice) {
+    return null;
+  }
 
   return (
     <Modal
