@@ -59,6 +59,7 @@ import {
   fromKopeks,
   toKopeks,
 } from '../../utils/format';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { ClientDetailsDrawer } from './ClientDetailsDrawer';
 import { ClientFormModal } from './ClientFormModal';
 
@@ -107,9 +108,9 @@ export function ClientsPage({
   onConsumePendingOpenClientId,
 }: ClientsPageProps) {
   const { isMobile } = useResponsive();
-  const [searchInput, setSearchInput] = useState('');
+  const [searchInput, setSearchInput] = usePersistedState<string>('crm_page_clients_search', '');
   const [debouncedSearch] = useDebouncedValue(searchInput, 200);
-  const [segment, setSegment] = useState<ClientFilterSegment>('all');
+  const [segment, setSegment] = usePersistedState<ClientFilterSegment>('crm_page_clients_segment', 'all');
 
   const [formOpened, setFormOpened] = useState(false);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);

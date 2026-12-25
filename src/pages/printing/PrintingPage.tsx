@@ -5,6 +5,7 @@ import { usePrintTemplates } from '../../api/printTemplates';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
@@ -23,7 +24,7 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
   const templatesQuery = usePrintTemplates();
   const templates = templatesQuery.data ?? [];
 
-  const [activeTab, setActiveTab] = useState<string>('library');
+  const [activeTab, setActiveTab] = usePersistedState<string>('crm_page_print_tab', 'library');
   const [editingTemplate, setEditingTemplate] = useState<PrintTemplateRecord | null>(null);
 
   useEffect(() => {

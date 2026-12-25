@@ -90,4 +90,75 @@ test.describe('Навигация по всем экранам и переклю
 
     expect(ctrl.pageErrors).toEqual([]);
   });
+
+  test('сохраняет фильтры Склада (+ «Сбросить фильтры»), корзину POS и черновик приёмки crm_draft_receive_v1 между переходами по страницам', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+
+    // 1. Склад: фильтруем список -> видна кнопка «Сбросить фильтры» -> уходим в Смены и возвращаемся -> фильтр сохранён
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.getByTestId('stock-reset-filters-btn')).toHaveCount(0);
+
+    const stockSearch = page.getByPlaceholder(/Поиск по модели, SKU/i);
+    await stockSearch.fill('20W');
+    const resetFiltersBtn = page.getByTestId('stock-reset-filters-btn');
+    await expect(resetFiltersBtn).toBeVisible();
+
+    // Открываем приёмку, создаём черновик партии (Поточная партия + 1 IMEI), закрываем без сохранения
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+    await receiveDialog.getByText('Поточная партия').click();
+
+    const smartScan = receiveDialog.getByTestId('smart-box-scan-input');
+    await smartScan.fill('1PMYNK3ZP/A');
+    await smartScan.press('Enter');
+    await smartScan.fill('356914189999776');
+    await smartScan.press('Enter');
+    await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (1 шт.)');
+
+    // Закрываем модалку («Отмена») — черновик crm_draft_receive_v1 должен остаться в localStorage
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
+    await expect(receiveDialog).toBeHidden();
+
+    // 2. Переходим в POS, добавляем адаптер 20W в корзину и переключаем вкладку каталога на «Услуги»
+    await gotoCrmRoute(page, '/pos');
+    await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+    const posSerial = page.getByRole('dialog', { name: /Указать IMEI или серийный номер/i });
+    await expect(posSerial).toBeVisible();
+    await posSerial.getByRole('button', { name: 'Пропустить' }).click();
+    await expect(page.locator('.pos-receipt-header')).toContainText('1 поз.');
+    await page.locator('.pos-filter-scroll').getByText('Услуги', { exact: true }).click();
+
+    // 3. Переходим в Смены (переключаем вкладку «Журнал смен»), затем возвращаемся на Склад и в POS
+    await gotoCrmRoute(page, '/shifts');
+    await page.getByRole('tab', { name: /История смен и операций/i }).click();
+
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.getByPlaceholder(/Поиск по модели, SKU/i)).toHaveValue('20W');
+    await expect(page.getByTestId('stock-reset-filters-btn')).toBeVisible();
+
+    // Сбрасываем фильтры в 1 клик
+    await page.getByTestId('stock-reset-filters-btn').click();
+    await expect(page.getByPlaceholder(/Поиск по модели, SKU/i)).toHaveValue('');
+    await expect(page.getByTestId('stock-reset-filters-btn')).toHaveCount(0);
+
+    // Открываем приёмку снова — черновик партии и очередь из 1 IMEI полностью восстановлены, затем очищаем кнопкой «Очистить форму»
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const reopenedReceive = page.getByRole('dialog').last();
+    await expect(reopenedReceive.getByTestId('batch-queue-panel')).toContainText('Очередь партии (1 шт.)');
+    await reopenedReceive.getByTestId('receive-clear-form-btn').click();
+    await expect(reopenedReceive.getByTestId('batch-queue-panel')).toHaveCount(0);
+    await reopenedReceive.getByRole('button', { name: 'Отмена' }).click();
+
+    // Возвращаемся в POS — корзина (1 поз.) и выбранная вкладка «Услуги» на месте
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.locator('.pos-receipt-header')).toContainText('1 поз.');
+    await expect(page.locator('main')).toContainText('Поклейка гидрогелевой плёнки');
+
+    // Возвращаемся в Смены — активна выбранная ранее вкладка «История смен и операций»
+    await gotoCrmRoute(page, '/shifts');
+    await expect(page.getByRole('tab', { name: /История смен и операций/i })).toHaveAttribute('aria-selected', 'true');
+  });
 });

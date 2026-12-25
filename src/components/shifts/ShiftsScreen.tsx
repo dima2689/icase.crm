@@ -78,6 +78,7 @@ import {
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
@@ -139,7 +140,7 @@ export function ShiftsScreen({
   const { isMobile } = useResponsive();
   const queryClient = useQueryClient();
   const perms = usePermissions(staff);
-  const [activeTab, setActiveTab] = useState<string | null>('receipts');
+  const [activeTab, setActiveTab] = usePersistedState<string | null>('crm_page_shifts_tab', 'receipts');
   const [openShiftModal, setOpenShiftModal] = useState(false);
   const [cashOpModal, setCashOpModal] = useState(false);
   const [cashOutModalOpen, setCashOutModalOpen] = useState(false);
@@ -155,11 +156,11 @@ export function ShiftsScreen({
   const [exportingShiftsExcel, setExportingShiftsExcel] = useState(false);
 
   // Фильтры вкладки «История чеков»
-  const [receiptSearch, setReceiptSearch] = useState('');
+  const [receiptSearch, setReceiptSearch] = usePersistedState<string>('crm_page_shifts_search', '');
   const [debouncedSearch] = useDebouncedValue(receiptSearch, 200);
-  const [periodFilter, setPeriodFilter] = useState<ReceiptPeriodFilter>('today');
-  const [paymentFilter, setPaymentFilter] = useState<ReceiptPaymentFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<ReceiptStatusFilter>('all');
+  const [periodFilter, setPeriodFilter] = usePersistedState<ReceiptPeriodFilter>('crm_page_shifts_period', 'today');
+  const [paymentFilter, setPaymentFilter] = usePersistedState<ReceiptPaymentFilter>('crm_page_shifts_payment', 'all');
+  const [statusFilter, setStatusFilter] = usePersistedState<ReceiptStatusFilter>('crm_page_shifts_status', 'all');
 
   useEffect(() => {
     if (!pendingOpenReceipt) return;

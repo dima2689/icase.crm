@@ -14,6 +14,7 @@ import {
   NumberInput,
   Paper,
   SegmentedControl,
+  Select,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -77,6 +78,12 @@ import { usePermissions } from '../../auth/permissions';
 import { cleanImeiDigits, extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import {
+  clearPersistedState,
+  readPersistedState,
+  usePersistedState,
+  writePersistedState,
+} from '../../hooks/usePersistedState';
 import { parkedCartToFormValues, useParkedCarts } from '../../features/pos/useParkedCarts';
 import { publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
 import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
@@ -143,6 +150,14 @@ type PosSerialModalState =
   | { kind: 'add-custom'; customItem: CustomItemFormValues }
   | { kind: 'edit-line'; lineIndex: number };
 
+const POS_ACTIVE_CART_STORAGE_KEY = 'crm_pos_active_cart_v1';
+
+interface PosPersistedCartDraftV1 {
+  storeId: string | null;
+  formValues: SaleFormValues;
+  activePreorderCheckout: PendingPreorderCheckoutContext | null;
+}
+
 const INITIAL_FORM_VALUES: SaleFormValues = {
   items: [],
   customerPhone: '',
@@ -160,6 +175,41 @@ const INITIAL_FORM_VALUES: SaleFormValues = {
   splitCard: 0,
   splitSbp: 0,
 };
+
+function sanitizeHydratedPosFormValues(raw: Partial<SaleFormValues> | null | undefined): SaleFormValues {
+  if (!raw || typeof raw !== 'object') return INITIAL_FORM_VALUES;
+  const rawTrade = raw.tradeIn && typeof raw.tradeIn === 'object' ? raw.tradeIn : null;
+  return {
+    items: Array.isArray(raw.items) ? raw.items : [],
+    customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
+    customerName: typeof raw.customerName === 'string' ? raw.customerName : '',
+    tradeIn: {
+      enabled: Boolean(rawTrade?.enabled),
+      device: typeof rawTrade?.device === 'string' ? rawTrade.device : '',
+      imei: typeof rawTrade?.imei === 'string' ? rawTrade.imei : '',
+      amount: typeof rawTrade?.amount === 'number' && Number.isFinite(rawTrade.amount) ? rawTrade.amount : 0,
+      alreadyReceivedToStock: Boolean(rawTrade?.alreadyReceivedToStock),
+    },
+    prepaidDeposit:
+      typeof raw.prepaidDeposit === 'number' && Number.isFinite(raw.prepaidDeposit)
+        ? raw.prepaidDeposit
+        : 0,
+    paymentMode:
+      raw.paymentMode === 'cash' ||
+      raw.paymentMode === 'card' ||
+      raw.paymentMode === 'sbp' ||
+      raw.paymentMode === 'split'
+        ? raw.paymentMode
+        : 'cash',
+    cashReceived:
+      typeof raw.cashReceived === 'string' || typeof raw.cashReceived === 'number'
+        ? raw.cashReceived
+        : '',
+    splitCash: typeof raw.splitCash === 'number' && Number.isFinite(raw.splitCash) ? raw.splitCash : 0,
+    splitCard: typeof raw.splitCard === 'number' && Number.isFinite(raw.splitCard) ? raw.splitCard : 0,
+    splitSbp: typeof raw.splitSbp === 'number' && Number.isFinite(raw.splitSbp) ? raw.splitSbp : 0,
+  };
+}
 
 interface PosScreenProps {
   staff: StaffProfile;
@@ -190,8 +240,9 @@ export function PosScreen({
 }: PosScreenProps) {
   const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [quickFilter, setQuickFilter] = useState<QuickFilterValue>('all');
+  const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_pos_search', '');
+  const [quickFilter, setQuickFilter] = usePersistedState<QuickFilterValue>('crm_page_pos_quick_filter', 'all');
+  const [selectedCategory, setSelectedCategory] = usePersistedState<string>('crm_page_pos_category', 'all');
   const [imeiPickerItem, setImeiPickerItem] = useState<CatalogItem | null>(null);
   const [serialPromptState, setSerialPromptState] = useState<PosSerialModalState | null>(null);
   const { config: serialPromptConfig } = usePosSerialPromptConfig();
@@ -229,8 +280,32 @@ export function PosScreen({
   const [preorderSeedModel, setPreorderSeedModel] = useState<QuickPreorderInitialModel | null>(null);
   const [preorderSeedQuery, setPreorderSeedQuery] = useState('');
   const [preorderSeedPrice, setPreorderSeedPrice] = useState<number | undefined>(undefined);
+  const initialPersistedCart = useMemo(() => {
+    const saved = readPersistedState<PosPersistedCartDraftV1 | null>(
+      POS_ACTIVE_CART_STORAGE_KEY,
+      null,
+      'local',
+    );
+    if (!saved || typeof saved !== 'object') return null;
+    if (
+      saved.storeId &&
+      currentStore?.id &&
+      String(saved.storeId) !== String(currentStore.id)
+    ) {
+      return null;
+    }
+    return {
+      storeId: saved.storeId ?? currentStore?.id ?? null,
+      formValues: sanitizeHydratedPosFormValues(saved.formValues),
+      activePreorderCheckout: saved.activePreorderCheckout ?? null,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const [activePreorderCheckout, setActivePreorderCheckout] =
-    useState<PendingPreorderCheckoutContext | null>(null);
+    useState<PendingPreorderCheckoutContext | null>(
+      () => initialPersistedCart?.activePreorderCheckout ?? null,
+    );
 
   const preordersPosQuery = usePreorders(currentStore?.id ?? null, currentStore?.cashWh ?? null);
   const readyPreordersCount = useMemo(
@@ -250,8 +325,21 @@ export function PosScreen({
   };
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
-  const [clientOpen, setClientOpen] = useState(false);
-  const [tradeInOpen, setTradeInOpen] = useState(false);
+  const [clientOpen, setClientOpen] = useState<boolean>(() =>
+    Boolean(
+      initialPersistedCart &&
+        (initialPersistedCart.formValues.customerName.trim() ||
+          extractPhone10(initialPersistedCart.formValues.customerPhone).length > 0),
+    ),
+  );
+  const [tradeInOpen, setTradeInOpen] = useState<boolean>(() =>
+    Boolean(
+      initialPersistedCart &&
+        initialPersistedCart.formValues.tradeIn.enabled &&
+        (initialPersistedCart.formValues.tradeIn.amount > 0 ||
+          initialPersistedCart.formValues.tradeIn.device.trim()),
+    ),
+  );
   const [tradeInCalcOpen, setTradeInCalcOpen] = useState(false);
   const [isCartBumping, setIsCartBumping] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
@@ -281,7 +369,7 @@ export function PosScreen({
     formState: { errors },
   } = useForm<SaleFormValues>({
     resolver: zodResolver(SaleFormSchema),
-    defaultValues: INITIAL_FORM_VALUES,
+    defaultValues: initialPersistedCart?.formValues ?? INITIAL_FORM_VALUES,
     mode: 'onChange',
   });
 
@@ -336,9 +424,45 @@ export function PosScreen({
     return () => window.clearTimeout(timer);
   }, [currentStore?.id]);
 
+  useEffect(() => {
+    if (completedReceipt) return;
+    const currentVals = getValues();
+    const hasCartContent =
+      currentVals.items.length > 0 ||
+      Boolean(currentVals.customerName.trim()) ||
+      Boolean(String(currentVals.customerPhone ?? '').trim()) ||
+      Boolean(currentVals.tradeIn.enabled) ||
+      Boolean(activePreorderCheckout);
+
+    if (!hasCartContent) {
+      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
+      return;
+    }
+
+    writePersistedState<PosPersistedCartDraftV1>(
+      POS_ACTIVE_CART_STORAGE_KEY,
+      {
+        storeId: currentStore?.id ?? null,
+        formValues: currentVals,
+        activePreorderCheckout,
+      },
+      'local',
+    );
+  }, [
+    draftSignature,
+    watchedCustomerName,
+    watchedPhone,
+    watchedCashReceived,
+    activePreorderCheckout,
+    completedReceipt,
+    currentStore?.id,
+    getValues,
+  ]);
+
   const prevStoreIdRef = useRef<string | null>(currentStore?.id ?? null);
   useEffect(() => {
     if (prevStoreIdRef.current && currentStore?.id && prevStoreIdRef.current !== currentStore.id) {
+      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
       reset(INITIAL_FORM_VALUES);
       setActivePreorderCheckout(null);
       setClientOpen(false);
@@ -694,17 +818,47 @@ export function PosScreen({
   const effectiveCatalogSearchQuery = searchQuery === '' ? '' : debouncedSearchQuery;
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
+  const posCategoryOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const it of catalogItems) {
+      if (it.kind !== 'product') continue;
+      const cid = String(it.categoryId ?? '').trim();
+      const cname = String(it.categoryName ?? '').trim();
+      if (cid && cname && !seen.has(cid)) {
+        seen.set(cid, cname);
+      }
+    }
+    return [
+      { value: 'all', label: 'Все категории' },
+      ...Array.from(seen.entries()).map(([value, label]) => ({ value, label })),
+    ];
+  }, [catalogItems]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'all' &&
+      posCategoryOptions.length > 1 &&
+      !posCategoryOptions.some((opt) => opt.value === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [posCategoryOptions, selectedCategory, setSelectedCategory]);
+
   const catalogSearchOutcome = useMemo(() => {
     const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, effectiveCatalogSearchQuery);
-    const filtered =
+    const byTab =
       quickFilter === 'all'
         ? outcome.items
         : outcome.items.filter((item) => item.filterGroup === quickFilter);
+    const filtered =
+      selectedCategory === 'all' || quickFilter === 'services'
+        ? byTab
+        : byTab.filter((item) => String(item.categoryId ?? '') === String(selectedCategory));
     return {
       items: filtered,
       correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
     };
-  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter]);
+  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter, selectedCategory]);
 
   const visibleCatalog = catalogSearchOutcome.items;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
@@ -1592,6 +1746,7 @@ export function PosScreen({
         });
       }
 
+      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
       setMobileCartOpen(false);
       setCompletedReceipt(receipt);
     } catch (err) {
@@ -1638,6 +1793,7 @@ export function PosScreen({
   };
 
   const handleClearReceipt = () => {
+    clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
     reset(INITIAL_FORM_VALUES);
     setActivePreorderCheckout(null);
     setEditingItemIndex(null);
@@ -3045,6 +3201,18 @@ export function PosScreen({
                 </Box>
 
                 <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+                  {quickFilter !== 'services' && posCategoryOptions.length > 2 && (
+                    <Box visibleFrom="sm" w={175}>
+                      <Select
+                        size="xs"
+                        aria-label="Категория каталога POS"
+                        data={posCategoryOptions}
+                        value={selectedCategory}
+                        onChange={(val) => setSelectedCategory(val ? String(val) : 'all')}
+                        comboboxProps={{ withinPortal: true }}
+                      />
+                    </Box>
+                  )}
                   {canManageServices && (
                     <Button
                       type="button"

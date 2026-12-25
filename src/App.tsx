@@ -43,6 +43,7 @@ import {
 } from './features/warranty/WarrantyCheckerModal';
 import { QuickPreorderModal } from './features/preorders/QuickPreorderModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
+import { useScrollRestoration } from './hooks/useScrollRestoration';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 
 const LazyPosScreen = lazy(() =>
@@ -245,6 +246,11 @@ export function App() {
   );
   const [stockSubView, setStockSubView] = useState<'list' | 'inventory'>(
     () => readRouteFromUrl()?.stockSubView ?? 'list',
+  );
+  useScrollRestoration(
+    activeSection === 'stock' && stockSubView === 'inventory'
+      ? '/stock/inventory'
+      : `/${activeSection}`,
   );
   const [pendingStockAgeFilter, setPendingStockAgeFilter] =
     useState<DeadStockAgeFilter | null>(null);

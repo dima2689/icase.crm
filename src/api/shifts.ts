@@ -1,6 +1,6 @@
 import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';
 import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import type {
@@ -988,7 +988,8 @@ export function useShiftsHistory(
     queryKey: ['shifts', 'history', pointId],
     queryFn: () => fetchShiftsHistory(pointId!, staff, pointName),
     enabled: Boolean(pointId && enabled),
-    staleTime: 20_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -1061,7 +1062,8 @@ export function useReceiptsList(params: {
         staff: params.staff,
       }),
     enabled: Boolean(params.pointId),
-    staleTime: 15_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

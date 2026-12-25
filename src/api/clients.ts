@@ -1,5 +1,5 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   extractPhone10,
   formatPhoneDisplay,
@@ -968,7 +968,8 @@ export function useClientsList(params?: UseClientsListParams) {
   return useQuery({
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchClientsList),
-    staleTime: 15_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
     networkMode: 'offlineFirst',
     select: (rows) => {
       return rows.filter((c) => {

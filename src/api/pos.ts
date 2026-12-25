@@ -5,7 +5,7 @@ import {
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { checkPermissionForStaff } from '../auth/permissions';
 import {
   cleanImeiDigits,
@@ -890,7 +890,8 @@ export function usePosCatalog(
         fetchPointCatalogAndStock(pointId!, cashWhId, allowCost),
       ),
     enabled: Boolean(pointId && cashWhId),
-    staleTime: 20_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
     networkMode: 'offlineFirst',
   });
 }

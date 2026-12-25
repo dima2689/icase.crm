@@ -49,6 +49,7 @@ import {
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { exportAnalyticsToExcel } from '../../utils/excelExport';
 import { formatMoney } from '../../utils/format';
@@ -108,9 +109,9 @@ export function AnalyticsPage({
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
 
-  const [activeTab, setActiveTab] = useState<AnalyticsTabKey>('overview');
-  const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
-  const [locationId, setLocationId] = useState<string>('all');
+  const [activeTab, setActiveTab] = usePersistedState<AnalyticsTabKey>('crm_page_analytics_tab', 'overview');
+  const [period, setPeriod] = usePersistedState<AnalyticsPeriod>('crm_page_analytics_period', '30d');
+  const [locationId, setLocationId] = usePersistedState<string>('crm_page_analytics_location', 'all');
   const [exportingExcel, setExportingExcel] = useState(false);
 
   useEffect(() => {

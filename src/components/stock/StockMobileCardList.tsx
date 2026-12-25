@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import {
   ActionIcon,
   Badge,
@@ -99,7 +100,7 @@ export function StockMobileCardList({
   onReleaseReserve,
   onSendToRepair,
 }: StockMobileCardListProps) {
-  const [page, setPage] = useState<number>(1);
+  const [page, setPage] = usePersistedState<number>('crm_page_stock_mobile_page', 1);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / MOBILE_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);

@@ -38,6 +38,7 @@ import {
   type StockDocumentRecord,
   type StorePoint,
 } from '../../api/types';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { receivedLineToPrintData } from '../printing/presets';
@@ -73,8 +74,8 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
   const showCost = canViewCost(staff);
   const docsQuery = useStockDocuments(staff, true);
 
-  const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | StockDocTypeKey>('all');
+  const [search, setSearch] = usePersistedState<string>('crm_page_stock_docs_search', '');
+  const [typeFilter, setTypeFilter] = usePersistedState<'all' | StockDocTypeKey>('crm_page_stock_docs_type', 'all');
   const [selectedDoc, setSelectedDoc] = useState<StockDocumentRecord | null>(null);
   const [printingDocId, setPrintingDocId] = useState<string | null>(null);
 

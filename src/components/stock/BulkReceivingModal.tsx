@@ -53,6 +53,7 @@ import {
   Send,
   Plus,
   Printer,
+  RotateCcw,
   ScanBarcode,
   Sparkles,
   Tag,
@@ -158,6 +159,11 @@ import {
   buildWhatsAppLink,
   copyTextToClipboardSafe,
 } from '../../utils/messengerLinks';
+import {
+  clearPersistedState,
+  readPersistedState,
+  writePersistedState,
+} from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
 import { cleanImeiDigits, formatMoney, generateUuid } from '../../utils/format';
@@ -172,6 +178,16 @@ import { QuickCreateModelModal } from './QuickCreateModelModal';
 type CatalogProduct = StockListResponse['products'][number];
 
 const ALL_CATEGORIES_VALUE = '__all__';
+export const RECEIVE_DRAFT_STORAGE_KEY = 'crm_draft_receive_v1';
+
+interface PersistedReceivingDraftV1 {
+  batchStreamMode: boolean;
+  formValues: QuickReceiveFormValues;
+  batchQueue: BatchStreamQueueItem[];
+  scannedBoxState: ScannedBoxState | null;
+  usedInspectionState: UsedInspectionState;
+  usedInspectionOpen: boolean;
+}
 
 type DetectionStatusState =
   | {
@@ -315,8 +331,24 @@ export function BulkReceivingModal({
     onDropdownClose: () => modelCombobox.resetSelectedOption(),
   });
 
-  const [batchStreamMode, setBatchStreamMode] = useState(false);
-  const [batchQueue, setBatchQueue] = useState<BatchStreamQueueItem[]>([]);
+  const initialReceiveDraft = useMemo(() => {
+    if (initialPreset?.product || initialPreset?.modelQuery) return null;
+    const saved = readPersistedState<PersistedReceivingDraftV1 | null>(
+      RECEIVE_DRAFT_STORAGE_KEY,
+      null,
+      'local',
+    );
+    if (!saved || typeof saved !== 'object' || !saved.formValues) return null;
+    return saved;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [batchStreamMode, setBatchStreamMode] = useState<boolean>(
+    () => Boolean(initialReceiveDraft?.batchStreamMode),
+  );
+  const [batchQueue, setBatchQueue] = useState<BatchStreamQueueItem[]>(() =>
+    Array.isArray(initialReceiveDraft?.batchQueue) ? initialReceiveDraft.batchQueue : [],
+  );
   const [batchSaveProgress, setBatchSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [scannerSoundOn, setScannerSoundOn] = useState<boolean>(() => isScannerSoundEnabled());
   const [autoPrintEnabled, setAutoPrintEnabled] = useState<boolean>(() => isReceiveAutoPrintEnabled());
@@ -335,7 +367,7 @@ export function BulkReceivingModal({
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatusState | null>(null);
   const [smartBoxInput, setSmartBoxInput] = useState('');
-  const [scannedBoxState, setScannedBoxState] = useState<ScannedBoxState | null>(null);
+  const [scannedBoxState, setScannedBoxState] = useState<ScannedBoxState | null>(() => initialReceiveDraft?.scannedBoxState ?? null);
   const [sessionAccepted, setSessionAccepted] = useState<SessionAcceptedEntry[]>([]);
   const [sessionAcceptedCodes, setSessionAcceptedCodes] = useState<string[]>([]);
 
@@ -376,9 +408,14 @@ export function BulkReceivingModal({
   const [selectedPreorderId, setSelectedPreorderId] = useState<string | null>(null);
   const [reserveForPreorder, setReserveForPreorder] = useState(false);
   const [fulfilledPreorderIds, setFulfilledPreorderIds] = useState<Set<string>>(() => new Set());
-  const [usedInspectionOpen, setUsedInspectionOpen] = useState(false);
+  const [usedInspectionOpen, setUsedInspectionOpen] = useState<boolean>(
+    () => Boolean(initialReceiveDraft?.usedInspectionOpen),
+  );
   const [usedInspectionState, setUsedInspectionState] = useState<UsedInspectionState>(() =>
-    createInitialInspectionState(),
+    initialReceiveDraft?.usedInspectionState &&
+    typeof initialReceiveDraft.usedInspectionState === 'object'
+      ? { ...createInitialInspectionState(), ...initialReceiveDraft.usedInspectionState }
+      : createInitialInspectionState(),
   );
   const [usedInspectionShowWarning, setUsedInspectionShowWarning] = useState(false);
   const [usedInspectionOverride, setUsedInspectionOverride] = useState(false);
@@ -566,23 +603,27 @@ export function BulkReceivingModal({
   } = useForm<QuickReceiveFormValues, unknown, QuickReceiveParsedValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      warehouseId: initialWh,
-      trackingType: 'imei',
-      serialOrImei: '',
-      modelId: '',
-      modelName: '',
-      categoryId: '',
-      condition: 'new',
-      battery: null,
-      storage: '',
-      quantity: 1,
-      purchasePrice: '',
-      retailPrice: '',
-      color: '',
-      sourceKind: 'purchase',
-      supplierId: '',
-      comment: '',
-      notes: '',
+      warehouseId:
+        initialReceiveDraft?.formValues?.warehouseId &&
+        warehouseOptionSet.has(String(initialReceiveDraft.formValues.warehouseId))
+          ? String(initialReceiveDraft.formValues.warehouseId)
+          : initialWh,
+      trackingType: initialReceiveDraft?.formValues?.trackingType ?? 'imei',
+      serialOrImei: initialReceiveDraft?.formValues?.serialOrImei ?? '',
+      modelId: initialReceiveDraft?.formValues?.modelId ?? '',
+      modelName: initialReceiveDraft?.formValues?.modelName ?? '',
+      categoryId: initialReceiveDraft?.formValues?.categoryId ?? '',
+      condition: initialReceiveDraft?.formValues?.condition ?? 'new',
+      battery: initialReceiveDraft?.formValues?.battery ?? null,
+      storage: initialReceiveDraft?.formValues?.storage ?? '',
+      quantity: initialReceiveDraft?.formValues?.quantity ?? 1,
+      purchasePrice: showCost ? (initialReceiveDraft?.formValues?.purchasePrice ?? '') : '',
+      retailPrice: initialReceiveDraft?.formValues?.retailPrice ?? '',
+      color: initialReceiveDraft?.formValues?.color ?? '',
+      sourceKind: initialReceiveDraft?.formValues?.sourceKind ?? 'purchase',
+      supplierId: initialReceiveDraft?.formValues?.supplierId ?? '',
+      comment: initialReceiveDraft?.formValues?.comment ?? '',
+      notes: initialReceiveDraft?.formValues?.notes ?? '',
     },
     mode: 'onChange',
   });
@@ -598,6 +639,7 @@ export function BulkReceivingModal({
   const watchedStorage = watch('storage') ?? '';
   const watchedSupplierId = watch('supplierId') ?? '';
   const watchedColor = watch('color') ?? '';
+  const watchedComment = watch('comment') ?? '';
   const watchedNotes = watch('notes') ?? '';
   const watchedQuantity = Math.max(1, Number(watch('quantity')) || 1);
   const watchedPurchasePrice = Number(watch('purchasePrice')) || 0;
@@ -969,6 +1011,46 @@ export function BulkReceivingModal({
     }
 
     if (!presetKey && justOpened) {
+      const savedDraft = readPersistedState<PersistedReceivingDraftV1 | null>(
+        RECEIVE_DRAFT_STORAGE_KEY,
+        null,
+        'local',
+      );
+      if (savedDraft && savedDraft.formValues) {
+        const fv = savedDraft.formValues;
+        setBatchStreamMode(Boolean(savedDraft.batchStreamMode));
+        setBatchQueue(Array.isArray(savedDraft.batchQueue) ? savedDraft.batchQueue : []);
+        setScannedBoxState(savedDraft.scannedBoxState ?? null);
+        setUsedInspectionOpen(Boolean(savedDraft.usedInspectionOpen));
+        setUsedInspectionState(
+          savedDraft.usedInspectionState && typeof savedDraft.usedInspectionState === 'object'
+            ? { ...createInitialInspectionState(), ...savedDraft.usedInspectionState }
+            : createInitialInspectionState(),
+        );
+        reset({
+          warehouseId:
+            fv.warehouseId && warehouseOptionSet.has(String(fv.warehouseId))
+              ? String(fv.warehouseId)
+              : String(initialWh),
+          trackingType: fv.trackingType ?? 'imei',
+          serialOrImei: fv.serialOrImei ?? '',
+          modelId: fv.modelId ?? '',
+          modelName: fv.modelName ?? '',
+          categoryId: fv.categoryId ?? '',
+          condition: fv.condition ?? 'new',
+          battery: fv.battery ?? null,
+          storage: fv.storage ?? '',
+          quantity: fv.quantity ?? 1,
+          purchasePrice: showCost ? (fv.purchasePrice ?? '') : '',
+          retailPrice: fv.retailPrice ?? '',
+          color: fv.color ?? '',
+          sourceKind: fv.sourceKind ?? 'purchase',
+          supplierId: fv.supplierId ?? '',
+          comment: fv.comment ?? '',
+          notes: fv.notes ?? '',
+        });
+        modelLockedByUserRef.current = Boolean(String(fv.modelName ?? '').trim());
+      }
       window.setTimeout(() => {
         smartScannerRef.current?.focus();
       }, 35);
@@ -986,6 +1068,7 @@ export function BulkReceivingModal({
     showCost,
     applyProductAutofill,
     applySmartPresetFromModelText,
+    reset,
   ]);
 
 
@@ -1823,6 +1906,8 @@ export function BulkReceivingModal({
     });
   };
 
+  const justSavedCleanRef = useRef<boolean>(false);
+
   const finalizeAcceptedLines = (
     warehouseId: string,
     docNum: string,
@@ -1830,6 +1915,8 @@ export function BulkReceivingModal({
     options?: { keepBatchLock?: boolean },
   ) => {
     if (acceptedLines.length === 0) return;
+    justSavedCleanRef.current = true;
+    clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
 
     for (const line of acceptedLines) {
       persistLearnedMemoryForLine(line, {
@@ -2325,7 +2412,106 @@ export function BulkReceivingModal({
     }
   };
 
-  const handleCloseModal = () => {
+  const hasReceiveDraftContent = useMemo(
+    () =>
+      Boolean(
+        batchStreamMode ||
+          batchQueue.length > 0 ||
+          scannedBoxState ||
+          watchedModelName.trim() ||
+          watchedSerialOrImei.trim() ||
+          watchedStorage.trim() ||
+          watchedColor.trim() ||
+          watchedSupplierId.trim() ||
+          watchedComment.trim() ||
+          watchedNotes.trim() ||
+          watchedCondition === 'used' ||
+          watchedPurchasePrice > 0 ||
+          watchedRetailPrice > 0 ||
+          usedInspectionValidation.checkedCount > 0,
+      ),
+    [
+      batchQueue.length,
+      batchStreamMode,
+      scannedBoxState,
+      usedInspectionValidation.checkedCount,
+      watchedColor,
+      watchedComment,
+      watchedCondition,
+      watchedModelName,
+      watchedNotes,
+      watchedPurchasePrice,
+      watchedRetailPrice,
+      watchedSerialOrImei,
+      watchedStorage,
+      watchedSupplierId,
+    ],
+  );
+
+  // Автосохранение черновика незавершённой приёмки в localStorage (crm_draft_receive_v1)
+  useEffect(() => {
+    if (!opened) return;
+    if (justSavedCleanRef.current) {
+      // Если после успешного сохранения пользователь начал вводить новый код или очередь — снимаем флаг
+      if (watchedSerialOrImei.trim() || batchQueue.length > 0 || watchedNotes.trim()) {
+        justSavedCleanRef.current = false;
+      } else {
+        return;
+      }
+    }
+
+    if (!hasReceiveDraftContent) {
+      clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+      return;
+    }
+
+    const snapshotValues = getValues();
+    writePersistedState<PersistedReceivingDraftV1>(
+      RECEIVE_DRAFT_STORAGE_KEY,
+      {
+        batchStreamMode,
+        formValues: {
+          ...snapshotValues,
+          purchasePrice: showCost ? snapshotValues.purchasePrice : '',
+        },
+        batchQueue,
+        scannedBoxState,
+        usedInspectionState,
+        usedInspectionOpen,
+      },
+      'local',
+    );
+  }, [
+    opened,
+    hasReceiveDraftContent,
+    batchStreamMode,
+    batchQueue,
+    scannedBoxState,
+    usedInspectionState,
+    usedInspectionOpen,
+    watchedWarehouseId,
+    watchedTrackingType,
+    watchedSerialOrImei,
+    watchedModelId,
+    watchedModelName,
+    watchedCategoryId,
+    watchedCondition,
+    watchedBattery,
+    watchedStorage,
+    watchedQuantity,
+    watchedPurchasePrice,
+    watchedRetailPrice,
+    watchedColor,
+    watchedSupplierId,
+    watchedComment,
+    watchedNotes,
+    showCost,
+    getValues,
+  ]);
+
+  const handleClearReceiveForm = useCallback(() => {
+    justSavedCleanRef.current = false;
+    clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
     reset({
       warehouseId: initialWh,
       trackingType: 'imei',
@@ -2346,22 +2532,38 @@ export function BulkReceivingModal({
       notes: '',
     });
     modelLockedByUserRef.current = false;
+    setBatchStreamMode(false);
+    setBatchQueue([]);
     setDetectionStatus(null);
     setScannedBoxState(null);
     setSmartBoxInput('');
     setUploadedPhotos([]);
-    setBatchQueue([]);
-    setBatchSaveProgress(null);
     setReserveForPreorder(false);
     setSelectedPreorderId(null);
-    setFulfilledPreorderIds(new Set());
     setScanErrorFlash(false);
-    setSessionAccepted([]);
-    setSessionAcceptedCodes([]);
     setUsedInspectionOpen(false);
     setUsedInspectionState(createInitialInspectionState());
     setUsedInspectionShowWarning(false);
     setUsedInspectionOverride(false);
+    setManualTrackingTouched(false);
+    setAutoModeReason(null);
+    window.setTimeout(() => {
+      smartScannerRef.current?.focus();
+    }, 30);
+  }, [initialWh, reset]);
+
+  const handleCloseModal = () => {
+    // Если форма была только что успешно проведена на склад — сбрасываем остаточные поля сессии.
+    // Если приёмка НЕ завершена — сохраняем черновик crm_draft_receive_v1 в localStorage до возврата!
+    if (justSavedCleanRef.current) {
+      handleClearReceiveForm();
+    }
+    setSmartBoxInput('');
+    setBatchSaveProgress(null);
+    setScanErrorFlash(false);
+    setSessionAccepted([]);
+    setSessionAcceptedCodes([]);
+    setFulfilledPreorderIds(new Set());
     setHistoryOpened(false);
     onClose();
   };
@@ -4477,6 +4679,21 @@ export function BulkReceivingModal({
                 </Group>
 
                 <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+                  {hasReceiveDraftContent && (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      color="red"
+                      size="xs"
+                      px={8}
+                      style={{ flexShrink: 0 }}
+                      data-testid="receive-clear-form-btn"
+                      onClick={handleClearReceiveForm}
+                    >
+                      Очистить форму
+                    </Button>
+                  )}
+
                   <Button
                     type="button"
                     variant="default"
@@ -4554,6 +4771,20 @@ export function BulkReceivingModal({
                 </Group>
 
                 <Group gap="xs" align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
+                  {hasReceiveDraftContent && (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      color="red"
+                      size="sm"
+                      leftSection={<RotateCcw size={14} />}
+                      data-testid="receive-clear-form-btn"
+                      onClick={handleClearReceiveForm}
+                    >
+                      Очистить форму
+                    </Button>
+                  )}
+
                   <Button
                     type="button"
                     variant="default"

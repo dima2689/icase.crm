@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { usePermissions } from '../auth/permissions';
 import type {
   PayrollReceiptInput,
@@ -1008,7 +1008,8 @@ export function useAnalyticsData({
         staff,
         allowCost: showCost,
       }),
-    staleTime: 45_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 
   const data = useMemo<AnalyticsAggregatedData>(() => {

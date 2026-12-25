@@ -18,6 +18,7 @@ import { notifications } from '@mantine/notifications';
 import { Pencil, Pin, Plus, Search, Trash2, Wrench, X } from 'lucide-react';
 import type { StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 import { ServicesManagerModal } from './ServicesManagerModal';
@@ -45,8 +46,8 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
   const showCost = perms.canViewCostPrice;
 
   const { services, upsertService, deleteService } = useServicesCatalog();
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [search, setSearch] = usePersistedState<string>('crm_page_stock_services_search', '');
+  const [categoryFilter, setCategoryFilter] = usePersistedState<string>('crm_page_stock_services_category', 'all');
   const [modalOpened, setModalOpened] = useState(false);
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
 

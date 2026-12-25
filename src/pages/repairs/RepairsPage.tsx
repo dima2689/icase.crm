@@ -51,6 +51,7 @@ import {
   type StorePoint,
 } from '../../api/types';
 import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { CreateRepairModal } from './CreateRepairModal';
 import { RepairDetailsDrawer } from './RepairDetailsDrawer';
@@ -120,11 +121,12 @@ export function RepairsPage({
   } = useVisibleLocations(storesProp);
   const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
 
-  const [pointFilter, setPointFilter] = useState<string>(
+  const [pointFilter, setPointFilter] = usePersistedState<string>(
+    'crm_page_repairs_point',
     () => currentStore?.id || stores[0]?.id || 'all',
   );
-  const [statusTab, setStatusTab] = useState<StatusTabKey>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [statusTab, setStatusTab] = usePersistedState<StatusTabKey>('crm_page_repairs_status_tab', 'all');
+  const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_repairs_search', '');
   const [debouncedSearch] = useDebouncedValue(searchQuery, 200);
   const [intakeOpened, setIntakeOpened] = useState(false);
   const [intakePrefillCustomer, setIntakePrefillCustomer] =

@@ -1,6 +1,6 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { SERVICES_CATALOG_UPDATED_EVENT } from '../features/services/servicesCatalog';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
@@ -842,7 +842,8 @@ export function useRepairsList(pointId: string | null, points: StorePoint[]) {
   return useQuery({
     queryKey: ['repairs', 'list', pointId],
     queryFn: () => fetchRepairsList({ pointId, points }),
-    staleTime: 15_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

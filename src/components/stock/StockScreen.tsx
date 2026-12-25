@@ -28,7 +28,9 @@ import {
   useMantineReactTable,
   type MRT_ColumnDef,
   type MRT_Localization,
+  type MRT_PaginationState,
   type MRT_RowSelectionState,
+  type MRT_SortingState,
 } from 'mantine-react-table';
 import {
   AlertCircle,
@@ -69,6 +71,7 @@ import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { clearPersistedState, usePersistedState } from '../../hooks/usePersistedState';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -241,7 +244,7 @@ export function StockScreen({
   const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePersistedState<string>('crm_page_stock_search', '');
   const [debouncedSearchRaw] = useDebouncedValue(search, 180);
   const [instantSubmittedSearch, setInstantSubmittedSearch] = useState<string | null>(null);
   const debouncedSearch =
@@ -250,12 +253,20 @@ export function StockScreen({
       : instantSubmittedSearch !== null && instantSubmittedSearch === search
         ? instantSubmittedSearch
         : debouncedSearchRaw;
-  const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [conditionFilter, setConditionFilter] = useState<'all' | 'new' | 'used'>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('in_stock');
-  const [ageFilter, setAgeFilter] = useState<DeadStockAgeFilter>(
+  const [warehouseFilter, setWarehouseFilter] = usePersistedState<string>('crm_page_stock_warehouse', 'all');
+  const [categoryFilter, setCategoryFilter] = usePersistedState<string>('crm_page_stock_category', 'all');
+  const [conditionFilter, setConditionFilter] = usePersistedState<'all' | 'new' | 'used'>('crm_page_stock_condition', 'all');
+  const [statusFilter, setStatusFilter] = usePersistedState<string>('crm_page_stock_status', 'in_stock');
+  const [ageFilter, setAgeFilter] = usePersistedState<DeadStockAgeFilter>(
+    'crm_page_stock_age',
     () => pendingAgeFilter ?? 'all',
+  );
+  const [sorting, setSorting] = usePersistedState<MRT_SortingState>('crm_page_stock_sorting', [
+    { id: 'model', desc: false },
+  ]);
+  const [pagination, setPagination] = usePersistedState<MRT_PaginationState>(
+    'crm_page_stock_pagination',
+    { pageIndex: 0, pageSize: 25 },
   );
 
   useEffect(() => {
@@ -270,7 +281,7 @@ export function StockScreen({
   const [rowSelection, setRowSelection] = useState<MRT_RowSelectionState>({});
   const [receivingOpened, setReceivingOpened] = useState(false);
   const [receivingPreset, setReceivingPreset] = useState<BulkReceivingPreset | null>(null);
-  const [showZeroCatalog, setShowZeroCatalog] = useState(false);
+  const [showZeroCatalog, setShowZeroCatalog] = usePersistedState<boolean>('crm_page_stock_show_zero', false);
   const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
     opened: boolean;
@@ -282,7 +293,7 @@ export function StockScreen({
   }>({ opened: false, seedRows: [] });
   const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
-  const [stockTab, setStockTab] = useState<'products' | 'services' | 'documents'>('products');
+  const [stockTab, setStockTab] = usePersistedState<'products' | 'services' | 'documents'>('crm_page_stock_tab', 'products');
   const stockDocsCountQuery = useStockDocuments(staff, true);
   const { services: allCatalogServices } = useServicesCatalog();
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
@@ -806,17 +817,31 @@ export function StockScreen({
     categoryFilter !== 'all' ||
     conditionFilter !== 'all' ||
     statusFilter !== 'in_stock' ||
-    ageFilter !== 'all';
+    ageFilter !== 'all' ||
+    showZeroCatalog;
 
   const handleResetFilters = () => {
     setSearch('');
+    setInstantSubmittedSearch(null);
     setWarehouseFilter('all');
     setCategoryFilter('all');
     setConditionFilter('all');
     setStatusFilter('in_stock');
     setAgeFilter('all');
     setShowZeroCatalog(false);
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+    clearPersistedState('crm_page_stock_mobile_page', 'session');
   };
+
+  // Защита сохранённого индекса страницы при сужении выборки фильтрами
+  useEffect(() => {
+    if (stockQuery.isLoading) return;
+    const pageSize = Math.max(1, pagination.pageSize || 25);
+    const maxPageIndex = Math.max(0, Math.ceil(filteredRows.length / pageSize) - 1);
+    if (pagination.pageIndex > maxPageIndex) {
+      setPagination((prev) => ({ ...prev, pageIndex: maxPageIndex }));
+    }
+  }, [filteredRows.length, pagination.pageIndex, pagination.pageSize, setPagination, stockQuery.isLoading]);
 
   const handleExportExcel = async () => {
     if (filteredRows.length === 0) {
@@ -1519,7 +1544,10 @@ export function StockScreen({
     getRowId: (row) => row.rowId,
     enableRowSelection: true,
     selectAllMode: 'page',
+    autoResetPageIndex: false,
     onRowSelectionChange: setRowSelection,
+    onSortingChange: setSorting,
+    onPaginationChange: setPagination,
     onDensityChange: mrtState.onDensityChange,
     onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     enableGlobalFilter: false,
@@ -1531,11 +1559,11 @@ export function StockScreen({
     positionToolbarAlertBanner: 'top',
     initialState: {
       density: isMobile ? 'xs' : 'md',
-      pagination: { pageIndex: 0, pageSize: 25 },
-      sorting: [{ id: 'model', desc: false }],
     },
     state: {
       rowSelection,
+      sorting,
+      pagination,
       density: mrtState.density,
       columnVisibility: mrtState.columnVisibility,
       isLoading: stockQuery.isLoading,
@@ -2009,6 +2037,21 @@ export function StockScreen({
                 onClick={() => setShowZeroCatalog((prev) => !prev)}
               >
                 В каталоге 0 шт.
+              </Button>
+            )}
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="compact-xs"
+                radius="xl"
+                color="red"
+                variant="light"
+                leftSection={<RotateCcw size={12} />}
+                data-testid="stock-reset-filters-btn"
+                onClick={handleResetFilters}
+              >
+                Сбросить фильтры
               </Button>
             )}
           </Group>

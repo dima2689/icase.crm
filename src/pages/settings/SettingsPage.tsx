@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
 import {
   BellRing,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
 import { LocationsSettingsTab } from './LocationsSettingsTab';
 import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
@@ -35,7 +36,13 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const perms = usePermissions(staff);
   const defaultTab = perms.canManageSettings ? 'locations' : 'workstation';
-  const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [activeTab, setActiveTab] = usePersistedState<string>('crm_page_settings_tab', defaultTab);
+
+  useEffect(() => {
+    if (!perms.canManageSettings && activeTab !== 'workstation') {
+      setActiveTab('workstation');
+    }
+  }, [perms.canManageSettings, activeTab, setActiveTab]);
 
   return (
     <Stack gap="md" className="crm-page-shell">

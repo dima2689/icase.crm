@@ -51,6 +51,7 @@ import {
   type EnrichedMarketComparisonRow,
   type MarketBrandFilter,
 } from '../../features/market/marketPricesService';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { buildLayoutVariants, convertKeyboardLayout } from '../../utils/search';
@@ -439,11 +440,11 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
   const hasPageAccess = perms.canViewCostPrice || perms.canViewAnalytics;
   const canEditPrice = perms.canViewCostPrice || perms.canManageStock;
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [brandFilter, setBrandFilter] = useState<MarketBrandFilter>('all');
-  const [onlyMoreExpensive, setOnlyMoreExpensive] = useState(false);
-  const [onlyInStock, setOnlyInStock] = useState(false);
-  const [onlyLowMargin, setOnlyLowMargin] = useState(false);
+  const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_market_search', '');
+  const [brandFilter, setBrandFilter] = usePersistedState<MarketBrandFilter>('crm_page_market_brand', 'all');
+  const [onlyMoreExpensive, setOnlyMoreExpensive] = usePersistedState<boolean>('crm_page_market_more_expensive', false);
+  const [onlyInStock, setOnlyInStock] = usePersistedState<boolean>('crm_page_market_in_stock', false);
+  const [onlyLowMargin, setOnlyLowMargin] = usePersistedState<boolean>('crm_page_market_low_margin', false);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [showStaticFallbackHint, setShowStaticFallbackHint] = useState(false);
 

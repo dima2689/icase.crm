@@ -54,6 +54,7 @@ import { useVisibleLocations } from '../../features/locations/useVisibleLocation
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
 import { preorderToReceiptPrintData } from '../../features/printing/presets';
 import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
@@ -88,8 +89,8 @@ export function PreordersPage({
   onIssueInPos,
 }: PreordersPageProps) {
   const { isMobile } = useResponsive();
-  const [activeTab, setActiveTab] = useState<PreorderTabValue>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = usePersistedState<PreorderTabValue>('crm_page_preorders_tab', 'all');
+  const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_preorders_search', '');
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [cancellingOrder, setCancellingOrder] = useState<PreorderRecord | null>(null);
   const [refundAmount, setRefundAmount] = useState<number>(0);

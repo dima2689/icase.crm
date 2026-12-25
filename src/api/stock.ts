@@ -2,7 +2,7 @@ import { classifyWarehouseZone } from '../features/locations/useVisibleLocations
 import { extractColorFromText, extractStorageFromText } from '../features/stock/tacDatabase';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
 import {
@@ -1032,7 +1032,8 @@ export function useStockList(staff: StaffProfile, options?: { enabled?: boolean 
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
     enabled: options?.enabled ?? true,
-    staleTime: 20_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
     networkMode: 'offlineFirst',
   });
 }
@@ -2022,6 +2023,7 @@ export function useStockDocuments(staff: StaffProfile, enabled = true) {
     queryKey: ['stockDocs', staff.id, staff.role],
     queryFn: () => fetchStockDocuments(staff),
     enabled,
-    staleTime: 15_000,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
