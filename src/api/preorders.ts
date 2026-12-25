@@ -12,6 +12,7 @@ import {
 import type {
   CancelPreorderInput,
   CreatePreorderInput,
+  UpdatePreorderInput,
   CustomerRecord,
   PreorderAvailableUnitOption,
   PreorderCatalogModelOption,
@@ -48,6 +49,7 @@ export function parsePreorderNote(rawNote: string | null | undefined): {
     if (typeof parsed.m === 'string' && parsed.m.trim()) meta.memory = parsed.m.trim();
     if (typeof parsed.c === 'string' && parsed.c.trim()) meta.color = parsed.c.trim();
     if (typeof parsed.l === 'string' && parsed.l.trim()) meta.customModelLabel = parsed.l.trim();
+    if (typeof parsed.pt === 'string' && parsed.pt.trim()) meta.pointIdOverride = parsed.pt.trim();
     if (typeof parsed.r === 'boolean') meta.manualReady = parsed.r;
     if (parsed.pm === 'cash' || parsed.pm === 'card' || parsed.pm === 'sbp') {
       meta.depositMethod = parsed.pm;
@@ -69,6 +71,7 @@ export function encodePreorderNote(
   if (meta.memory?.trim()) compact.m = meta.memory.trim();
   if (meta.color?.trim()) compact.c = meta.color.trim();
   if (meta.customModelLabel?.trim()) compact.l = meta.customModelLabel.trim();
+  if (meta.pointIdOverride?.trim()) compact.pt = meta.pointIdOverride.trim();
   if (meta.manualReady === true) compact.r = true;
   if (meta.depositMethod) compact.pm = meta.depositMethod;
   if (meta.fulfilledSaleId?.trim()) compact.fsi = meta.fulfilledSaleId.trim();
@@ -313,7 +316,14 @@ export async function fetchPreorders(
     new Set(rawOrders.map((r) => String(r.product_id ?? '')).filter(Boolean)),
   );
   const pointIds = Array.from(
-    new Set(rawOrders.map((r) => String(r.point_id ?? '')).filter(Boolean)),
+    new Set(
+      rawOrders
+        .flatMap((r) => {
+          const parsedMeta = parsePreorderNote(String(r.note ?? '')).meta;
+          return [String(r.point_id ?? ''), String(parsedMeta.pointIdOverride ?? '')];
+        })
+        .filter(Boolean),
+    ),
   );
   const preorderNums = Array.from(
     new Set(rawOrders.map((r) => String(r.num ?? '')).filter(Boolean)),
@@ -436,10 +446,14 @@ export async function fetchPreorders(
     const num = String(row.num ?? '');
     const pid = String(row.product_id ?? '');
     const cid = String(row.customer_id ?? '');
-    const ptId = row.point_id ? String(row.point_id) : null;
-    const unitId = row.unit_id ? String(row.unit_id) : null;
     const rawNote = String(row.note ?? '');
     const { cleanComment, meta } = parsePreorderNote(rawNote);
+    const ptId = meta.pointIdOverride
+      ? String(meta.pointIdOverride)
+      : row.point_id
+        ? String(row.point_id)
+        : null;
+    const unitId = row.unit_id ? String(row.unit_id) : null;
 
     const cust = customerMap.get(cid);
     const prod = productMap.get(pid);
@@ -624,6 +638,95 @@ export async function setPreorderManualReadyStatus(params: {
   if (error) throw mapBackendError(error, 'preorder_update');
 }
 
+export async function updatePreorderOrder(input: UpdatePreorderInput): Promise<void> {
+  const { preorder } = input;
+  const cleanCustomerName = input.customerName.trim();
+  const phone10 = extractPhone10(input.customerPhone);
+
+  // 1. Обновление имени и телефона клиента в таблице customers (при наличии права)
+  if (input.canEditClient && preorder.customerId) {
+    const prevPhone10 = extractPhone10(preorder.customerPhone);
+    const customerPatch: Record<string, unknown> = {};
+    if (cleanCustomerName && cleanCustomerName !== preorder.customerName) {
+      customerPatch.name = cleanCustomerName;
+    }
+    if (phone10.length === 10 && phone10 !== prevPhone10) {
+      customerPatch.phone = phone10;
+    }
+    if (Object.keys(customerPatch).length > 0) {
+      const { error: custErr } = await supabase
+        .from('customers')
+        .update(customerPatch)
+        .eq('id', preorder.customerId);
+      if (custErr) throw mapBackendError(custErr, 'customers');
+    }
+  }
+
+  // 2. Сборка обновлённого note с сохранением существующих метаданных
+  const { meta: prevMeta } = parsePreorderNote(preorder.rawNote);
+  const normMem = normalizeMemoryLabel(input.memory);
+  const cleanColor = input.color.trim();
+  const cleanBaseModel = input.modelName.trim() || preorder.productName || 'Устройство';
+  const nextPointId = input.pointId ? String(input.pointId).trim() : null;
+
+  const isManualReady =
+    input.status === 'arrived'
+      ? preorder.dbStatus === 'arrived'
+        ? Boolean(prevMeta.manualReady)
+        : true
+      : false;
+
+  const nextNote = encodePreorderNote(input.comment, {
+    ...prevMeta,
+    memory: normMem || undefined,
+    color: cleanColor || undefined,
+    customModelLabel: cleanBaseModel,
+    pointIdOverride: nextPointId || undefined,
+    manualReady: isManualReady ? true : undefined,
+    depositMethod:
+      input.additionalDeposit > 0
+        ? input.depositMethod
+        : prevMeta.depositMethod ?? preorder.depositMethod ?? undefined,
+  });
+
+  const rpcPayload: Record<string, unknown> = {
+    due_date: input.dueDate && input.dueDate.trim() ? input.dueDate.trim() : '',
+    note: nextNote,
+  };
+
+  const nextPrice = fromKopeks(Math.max(1, toKopeks(input.price)));
+  const priceChanged = Math.abs(nextPrice - preorder.price) >= 0.01;
+  if (input.canEditPrice && priceChanged) {
+    rpcPayload.price = nextPrice;
+  }
+
+  const { error: updErr } = await supabase.rpc('preorder_update', {
+    p_id: preorder.id,
+    p: rpcPayload,
+  });
+  if (updErr) throw mapBackendError(updErr, 'preorder_update');
+
+  // Best-effort обновление point_id напрямую (если политика разрешает; иначе действует pointIdOverride в метаданных)
+  if (nextPointId && nextPointId !== preorder.pointId) {
+    try {
+      await supabase.from('preorders').update({ point_id: nextPointId }).eq('id', preorder.id);
+    } catch {
+      // RLS на preorders может быть read-only — pointIdOverride уже сохранён через preorder_update
+    }
+  }
+
+  // 3. Доплата предоплаты через кассовый RPC preorder_pay (если аванс увеличен)
+  const extraDeposit = fromKopeks(Math.max(0, toKopeks(input.additionalDeposit)));
+  if (extraDeposit > 0) {
+    const { error: payErr } = await supabase.rpc('preorder_pay', {
+      p_id: preorder.id,
+      p_amount: extraDeposit,
+      p_method: input.depositMethod,
+    });
+    if (payErr) throw mapBackendError(payErr, 'preorder_pay');
+  }
+}
+
 export async function cancelPreorderOrder(input: CancelPreorderInput): Promise<void> {
   const refund = fromKopeks(Math.max(0, toKopeks(input.refundAmount)));
   const { error } = await supabase.rpc('preorder_cancel', {
@@ -697,6 +800,16 @@ export function useTogglePreorderReady() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: setPreorderManualReadyStatus,
+    onSuccess: () => {
+      invalidatePreorderRelatedQueries(queryClient);
+    },
+  });
+}
+
+export function useUpdatePreorder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: updatePreorderOrder,
     onSuccess: () => {
       invalidatePreorderRelatedQueries(queryClient);
     },

@@ -91,8 +91,8 @@ const LazyQuickPreorderModal = lazy(() =>
 const STORE_STORAGE_KEY = 'icase_point';
 
 const ALL_SECTIONS: readonly AppSectionKey[] = [
-  'summary',
   'pos',
+  'summary',
   'preorders',
   'stock',
   'repairs',

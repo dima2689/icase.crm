@@ -17,6 +17,8 @@ export interface ResponsiveState {
   isMobile: boolean;
   /** Планшеты и смартфоны: <= 992px (max-width: 62em) */
   isTablet: boolean;
+  /** Сенсорные экраны и мобильные устройства: отключает автовызов экранной клавиатуры в POS */
+  isTouchDevice: boolean;
   /** Единый размер правых шторок Drawer: 100% на мобильном, lg на десктопе */
   drawerSize: string;
 }
@@ -31,10 +33,16 @@ export function useResponsive(): ResponsiveState {
 
   const isMobile = Boolean(mobileMatch);
   const isTablet = Boolean(tabletMatch);
+  const isTouchDevice =
+    isMobile ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
 
   return {
     isMobile,
     isTablet,
+    isTouchDevice,
     drawerSize: isMobile ? '100%' : 'lg',
   };
 }

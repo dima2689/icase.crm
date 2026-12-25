@@ -54,6 +54,11 @@ export function PosSerialInputModal({
   onClose,
 }: PosSerialInputModalProps) {
   const { isMobile } = useResponsive();
+  const isTouchDevice =
+    isMobile ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [rawValue, setRawValue] = useState(initialSerial);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -64,6 +69,7 @@ export function PosSerialInputModal({
       return;
     }
     setRawValue(initialSerial ? cleanScannedSerialOrImei(initialSerial) : '');
+    if (isTouchDevice) return;
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       if (initialSerial) {
@@ -71,7 +77,7 @@ export function PosSerialInputModal({
       }
     }, 35);
     return () => window.clearTimeout(timer);
-  }, [opened, initialSerial, itemName]);
+  }, [opened, initialSerial, itemName, isTouchDevice]);
 
   const cleanValue = useMemo(() => cleanScannedSerialOrImei(rawValue), [rawValue]);
   const normalizedKey = useMemo(
@@ -150,6 +156,7 @@ export function PosSerialInputModal({
         size="sm"
         centered
         fullScreen={isMobile}
+        trapFocus={!isTouchDevice}
         closeOnEscape={!cameraOpen}
         radius="md"
         zIndex={360}
@@ -207,7 +214,7 @@ export function PosSerialInputModal({
               <Group gap="xs" wrap="nowrap" align="stretch">
                 <TextInput
                   ref={inputRef}
-                  data-autofocus
+                  {...(!isTouchDevice ? { 'data-autofocus': true } : {})}
                   style={{ flex: 1, minWidth: 0 }}
                   size="md"
                   placeholder="Отсканируйте или введите IMEI / S/N…"

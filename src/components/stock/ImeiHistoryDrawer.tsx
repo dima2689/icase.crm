@@ -10,6 +10,8 @@ import {
   Drawer,
   Group,
   Image,
+  Loader,
+  Menu,
   Modal,
   Paper,
   SimpleGrid,
@@ -19,6 +21,7 @@ import {
   Timeline,
   Title,
   Tooltip,
+  UnstyledButton,
 } from '@mantine/core';
 import {
   ArrowLeftRight,
@@ -26,6 +29,7 @@ import {
   Bookmark,
   BookmarkX,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   PackagePlus,
@@ -275,17 +279,7 @@ export function ImeiHistoryDrawer({
                         {statusInfo.label}
                       </Badge>
                     )}
-                    {onEditItem && row.status !== 'sold' && (
-                      <Button
-                        size="compact-xs"
-                        variant="light"
-                        color="blue"
-                        leftSection={<Pencil size={13} />}
-                        onClick={() => onEditItem(row)}
-                      >
-                        Редактировать товар
-                      </Button>
-                    )}
+
                   </Group>
                 </Group>
 
@@ -469,43 +463,6 @@ export function ImeiHistoryDrawer({
                   showManualSyncButton
                   canEdit={perms.canManageStock || perms.canReceiveStock}
                 />
-
-                <Paper
-                  p="xs"
-                  radius="md"
-                  style={{
-                    backgroundColor: '#F7FEE7',
-                    border: '1px solid #BEF264',
-                  }}
-                >
-                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                    <Box style={{ flex: '1 1 180px', minWidth: 0 }}>
-                      <Text size="xs" fw={700} c="#0F172A">
-                        Готовая обложка Б/У для Авито и Telegram
-                      </Text>
-                      <Text size="11px" c="#334155">
-                        HTML5 Canvas • 1200×900 (4:3) и 1080×1080 (1:1) со стикерами цены, АКБ и гарантии
-                      </Text>
-                    </Box>
-
-                    <Button
-                      type="button"
-                      size="xs"
-                      radius="md"
-                      leftSection={<Sparkles size={15} />}
-                      data-testid="open-avito-card-generator-btn"
-                      onClick={() => setAvitoCardModalOpen(true)}
-                      style={{
-                        backgroundColor: '#A3E635',
-                        color: '#0F172A',
-                        fontWeight: 700,
-                        flex: isMobile ? '1 1 100%' : undefined,
-                      }}
-                    >
-                      Карточка для Авито
-                    </Button>
-                  </Group>
-                </Paper>
               </Stack>
             )}
 
@@ -604,123 +561,100 @@ export function ImeiHistoryDrawer({
 
             <Box className="crm-modal-sticky-footer">
               <Stack gap="xs">
-                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+                <SimpleGrid cols={4} spacing="xs">
                   {onEditItem && (
-                    <Button
-                      variant="default"
-                      size="xs"
-                      className="crm-touch-btn"
-                      leftSection={<Pencil size={14} />}
+                    <UnstyledButton
+                      type="button"
                       onClick={() => onEditItem(row)}
+                      aria-label="Редактировать"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 4px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                      }}
                     >
-                      Редактировать
-                    </Button>
+                      <Pencil size={17} color="#334155" />
+                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                        Редакт.
+                      </Text>
+                    </UnstyledButton>
                   )}
 
                   {reservation || row.status === 'reserved' ? (
                     onReleaseReserve && (
-                      <Button
-                        variant="light"
-                        color="yellow"
-                        size="xs"
-                        className="crm-touch-btn"
-                        leftSection={<BookmarkX size={14} />}
+                      <UnstyledButton
+                        type="button"
                         onClick={() => onReleaseReserve(row)}
+                        aria-label="Снять резерв"
+                        title="Снять резерв"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                          padding: '8px 4px',
+                          minHeight: 54,
+                          minWidth: 0,
+                          borderRadius: 8,
+                          border: '1px solid #FDE047',
+                          backgroundColor: '#FEFCE8',
+                          color: '#854D0E',
+                        }}
                       >
-                        Снять резерв
-                      </Button>
+                        <BookmarkX size={17} color="#CA8A04" />
+                        <Text size="11px" fw={600} lh={1.15} ta="center">
+                          Резерв
+                        </Text>
+                      </UnstyledButton>
                     )
                   ) : (
                     onReserveItem &&
                     isAvailableForAction && (
-                      <Button
-                        variant="light"
-                        color="yellow"
-                        size="xs"
-                        className="crm-touch-btn"
-                        leftSection={<Bookmark size={14} />}
+                      <UnstyledButton
+                        type="button"
                         onClick={() => onReserveItem(row)}
+                        aria-label="Резерв"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                          padding: '8px 4px',
+                          minHeight: 54,
+                          minWidth: 0,
+                          borderRadius: 8,
+                          border: '1px solid #E2E8F0',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
+                        }}
                       >
-                        В резерв
-                      </Button>
+                        <Bookmark size={17} color="#CA8A04" />
+                        <Text size="11px" fw={600} lh={1.15} ta="center">
+                          Резерв
+                        </Text>
+                      </UnstyledButton>
                     )
                   )}
 
-                  {onSendToRepair && isAvailableForAction && (
-                    <Button
-                      variant="light"
-                      color="orange"
-                      size="xs"
-                      className="crm-touch-btn"
-                      leftSection={<Wrench size={14} />}
-                      onClick={() => {
-                        onSendToRepair(row);
-                        onClose();
-                      }}
-                    >
-                      В ремонт
-                    </Button>
-                  )}
-
-                  {allowWriteOff && onWriteOff && isAvailableForAction && (
-                    <Button
-                      variant="light"
-                      color="red"
-                      size="xs"
-                      className="crm-touch-btn"
-                      leftSection={<Trash2 size={14} />}
-                      onClick={() => onWriteOff(row)}
-                    >
-                      Списать
-                    </Button>
-                  )}
-                </SimpleGrid>
-                <SimpleGrid cols={{ base: 1, sm: onPublishTelegram ? 3 : 2 }} spacing="xs">
-                  <Button
-                    variant="light"
-                    color="blue"
-                    className="crm-touch-btn"
-                    size="xs"
-                    leftSection={<Printer size={15} />}
-                    loading={printingKind === 'label'}
-                    onClick={() => void handlePrint('label')}
-                  >
-                    Печать этикетки
-                  </Button>
-                  <Button
-                    variant="light"
-                    color="teal"
-                    className="crm-touch-btn"
-                    size="xs"
-                    leftSection={<Tag size={15} />}
-                    loading={printingKind === 'price_tag'}
-                    onClick={() => void handlePrint('price_tag')}
-                  >
-                    Печать ценника
-                  </Button>
-                  {onPublishTelegram && (
-                    <Button
-                      variant="light"
-                      color="cyan"
-                      className="crm-touch-btn"
-                      size="xs"
-                      leftSection={<Send size={15} />}
-                      onClick={() => onPublishTelegram(row)}
-                    >
-                      В Telegram
-                    </Button>
-                  )}
-                </SimpleGrid>
-
-                <Group grow wrap="wrap">
                   {allowTransfer && (
-                    <Button
-                      variant="default"
-                      className="crm-touch-btn"
-                      leftSection={<ArrowLeftRight size={16} />}
+                    <UnstyledButton
+                      type="button"
                       disabled={!isAvailableForAction}
                       data-testid="drawer-quick-transfer-btn"
+                      aria-label="Переместить"
                       onClick={() => {
+                        if (!isAvailableForAction) return;
                         if (onQuickTransfer) {
                           onQuickTransfer(row);
                         } else {
@@ -728,23 +662,206 @@ export function ImeiHistoryDrawer({
                         }
                         onClose();
                       }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 2px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                        opacity: isAvailableForAction ? 1 : 0.45,
+                        cursor: isAvailableForAction ? 'pointer' : 'not-allowed',
+                      }}
                     >
-                      Переместить на другую точку
-                    </Button>
+                      <ArrowLeftRight size={17} color="#2563EB" />
+                      <Text size="10.5px" fw={600} lh={1.15} ta="center">
+                        Переместить
+                      </Text>
+                    </UnstyledButton>
                   )}
-                  <Button
-                    color="blue"
-                    className="crm-touch-btn"
-                    leftSection={<ShoppingCart size={16} />}
-                    disabled={!isAvailableForAction}
-                    onClick={() => {
-                      onSendToPos(row);
-                      onClose();
-                    }}
-                  >
-                    В кассу
-                  </Button>
-                </Group>
+
+                  <Menu withinPortal position="top" shadow="md" width={185}>
+                    <Menu.Target>
+                      <UnstyledButton
+                        type="button"
+                        aria-label="Печать"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                          padding: '8px 4px',
+                          minHeight: 54,
+                          minWidth: 0,
+                          borderRadius: 8,
+                          border: '1px solid #E2E8F0',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
+                        }}
+                      >
+                        {printingKind ? (
+                          <Loader size={16} color="teal" />
+                        ) : (
+                          <Printer size={17} color="#0D9488" />
+                        )}
+                        <Group gap={2} wrap="nowrap" justify="center">
+                          <Text size="11px" fw={600} lh={1.15}>
+                            Печать
+                          </Text>
+                          <ChevronDown size={11} color="#64748B" />
+                        </Group>
+                      </UnstyledButton>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item
+                        leftSection={<Printer size={15} color="#2563EB" />}
+                        onClick={() => void handlePrint('label')}
+                      >
+                        Этикетка
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={<Tag size={15} color="#0D9488" />}
+                        onClick={() => void handlePrint('price_tag')}
+                      >
+                        Ценник
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+
+                  {onPublishTelegram && (
+                    <UnstyledButton
+                      type="button"
+                      onClick={() => onPublishTelegram(row)}
+                      aria-label="Telegram"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 4px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                      }}
+                    >
+                      <Send size={17} color="#0891B2" />
+                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                        Telegram
+                      </Text>
+                    </UnstyledButton>
+                  )}
+
+                  {row.conditionKind === 'used' && (
+                    <UnstyledButton
+                      type="button"
+                      data-testid="open-avito-card-generator-btn"
+                      aria-label="Авито"
+                      onClick={() => setAvitoCardModalOpen(true)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 4px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #BEF264',
+                        backgroundColor: '#F7FEE7',
+                        color: '#0F172A',
+                      }}
+                    >
+                      <Sparkles size={17} color="#4D7C0F" />
+                      <Text size="11px" fw={700} lh={1.15} ta="center">
+                        Авито
+                      </Text>
+                    </UnstyledButton>
+                  )}
+
+                  {onSendToRepair && isAvailableForAction && (
+                    <UnstyledButton
+                      type="button"
+                      aria-label="В ремонт"
+                      onClick={() => {
+                        onSendToRepair(row);
+                        onClose();
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 4px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                      }}
+                    >
+                      <Wrench size={17} color="#EA580C" />
+                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                        В ремонт
+                      </Text>
+                    </UnstyledButton>
+                  )}
+
+                  {allowWriteOff && onWriteOff && isAvailableForAction && (
+                    <UnstyledButton
+                      type="button"
+                      aria-label="Списать"
+                      onClick={() => onWriteOff(row)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '8px 4px',
+                        minHeight: 54,
+                        minWidth: 0,
+                        borderRadius: 8,
+                        border: '1px solid #FECACA',
+                        backgroundColor: '#FEF2F2',
+                        color: '#B91C1C',
+                      }}
+                    >
+                      <Trash2 size={17} color="#DC2626" />
+                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                        Списать
+                      </Text>
+                    </UnstyledButton>
+                  )}
+                </SimpleGrid>
+
+                <Button
+                  fullWidth
+                  size="sm"
+                  color="blue"
+                  className="crm-touch-btn"
+                  leftSection={<ShoppingCart size={16} />}
+                  disabled={!isAvailableForAction}
+                  onClick={() => {
+                    onSendToPos(row);
+                    onClose();
+                  }}
+                >
+                  В кассу
+                </Button>
               </Stack>
             </Box>
           </Stack>

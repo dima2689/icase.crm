@@ -29,6 +29,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   PackageCheck,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -53,6 +54,7 @@ import {
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
+import { EditPreorderModal } from './EditPreorderModal';
 import { preorderToReceiptPrintData } from '../../features/printing/presets';
 import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
 import { usePersistedState } from '../../hooks/usePersistedState';
@@ -83,6 +85,7 @@ function formatDueDateBadge(dueDate: string | null): { text: string; isOverdue: 
 }
 
 export function PreordersPage({
+  staff,
   currentStore,
   currentShift,
   requireShift = true,
@@ -101,6 +104,7 @@ export function PreordersPage({
         ? instantPreorderQuery
         : debouncedPreorderQuery;
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<PreorderRecord | null>(null);
   const [cancellingOrder, setCancellingOrder] = useState<PreorderRecord | null>(null);
   const [refundAmount, setRefundAmount] = useState<number>(0);
   const [refundMethod, setRefundMethod] = useState<PreorderDepositMethod>('cash');
@@ -112,7 +116,7 @@ export function PreordersPage({
   const toggleReadyMutation = useTogglePreorderReady();
   const cancelMutation = useCancelPreorder();
 
-  const { archivedIdsSet } = useVisibleLocations();
+  const { locations: visibleStores, archivedIdsSet } = useVisibleLocations();
   const orders = useMemo(
     () =>
       (preordersQuery.data ?? []).filter(
@@ -278,7 +282,28 @@ export function PreordersPage({
     const storeLabel = currentStore?.name || order.pointName || 'iCase';
 
     return (
-      <Group gap={6} wrap="wrap" justify={compact ? 'flex-start' : 'flex-end'}>
+      <Group
+        gap={6}
+        wrap="wrap"
+        justify={compact ? 'flex-start' : 'flex-end'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <Tooltip label="Редактировать карточку предзаказа">
+          <ActionIcon
+            type="button"
+            size="sm"
+            variant="default"
+            aria-label="Редактировать предзаказ"
+            data-testid={`edit-preorder-btn-${order.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingOrder(order);
+            }}
+          >
+            <Pencil size={13} />
+          </ActionIcon>
+        </Tooltip>
+
         {order.status === 'waiting' && (
           <Tooltip label="Отметить поступление товара (Готов к выдаче)">
             <Button
@@ -288,7 +313,10 @@ export function PreordersPage({
               color="teal"
               loading={toggleReadyMutation.isPending}
               leftSection={<PackageCheck size={13} />}
-              onClick={() => void handleMarkArrived(order, true)}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleMarkArrived(order, true);
+              }}
             >
               Товар приехал
             </Button>
@@ -303,7 +331,10 @@ export function PreordersPage({
               variant="subtle"
               color="orange"
               aria-label="Вернуть в ожидание"
-              onClick={() => void handleMarkArrived(order, false)}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleMarkArrived(order, false);
+              }}
             >
               <RotateCcw size={13} />
             </ActionIcon>
@@ -317,7 +348,10 @@ export function PreordersPage({
             variant="filled"
             color="blue"
             leftSection={<ShoppingCart size={13} />}
-            onClick={() => handleIssueClick(order)}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleIssueClick(order);
+            }}
           >
             Выдать в POS
           </Button>
@@ -343,7 +377,10 @@ export function PreordersPage({
             size="compact-xs"
             variant="default"
             leftSection={<Printer size={13} />}
-            onClick={() => void handlePrintReceipt(order)}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handlePrintReceipt(order);
+            }}
           >
             {compact ? 'Бланк' : 'Печать бланка'}
           </Button>
@@ -357,7 +394,10 @@ export function PreordersPage({
               variant="subtle"
               color="red"
               leftSection={<XCircle size={13} />}
-              onClick={() => openCancelDialog(order)}
+              onClick={(e) => {
+                e.stopPropagation();
+                openCancelDialog(order);
+              }}
             >
               Отменить
             </Button>
@@ -557,7 +597,13 @@ export function PreordersPage({
               <Paper
                 key={order.id}
                 p="sm"
-                style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
+                data-testid={`preorder-card-${order.id}`}
+                onClick={() => setEditingOrder(order)}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                  cursor: 'pointer',
+                }}
               >
                 <Stack gap={8}>
                   <Group justify="space-between" align="center" wrap="wrap" gap={6}>
@@ -682,7 +728,12 @@ export function PreordersPage({
                   const dueMeta = formatDueDateBadge(order.dueDate);
 
                   return (
-                    <Table.Tr key={order.id}>
+                    <Table.Tr
+                      key={order.id}
+                      data-testid={`preorder-row-${order.id}`}
+                      onClick={() => setEditingOrder(order)}
+                      style={{ cursor: 'pointer' }}
+                    >
                       <Table.Td>
                         <Text fw={700} size="xs" className="tabular-nums">
                           {order.num}
@@ -778,6 +829,21 @@ export function PreordersPage({
           </Table.ScrollContainer>
         </Paper>
       )}
+
+      {/* Модалка просмотра и редактирования карточки предзаказа */}
+      <EditPreorderModal
+        order={editingOrder}
+        opened={Boolean(editingOrder)}
+        staff={staff}
+        stores={visibleStores}
+        currentStore={currentStore}
+        currentShift={currentShift}
+        requireShift={requireShift}
+        onClose={() => setEditingOrder(null)}
+        onRequestOpenShift={onRequestOpenShift}
+        onRequestCancel={(target) => openCancelDialog(target)}
+        onIssueInPos={(target) => handleIssueClick(target)}
+      />
 
       {/* Модалка оформления нового предзаказа */}
       <QuickPreorderModal

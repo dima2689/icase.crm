@@ -11,6 +11,7 @@ import {
   Button,
   CopyButton,
   Group,
+  Menu,
   Paper,
   SegmentedControl,
   Select,
@@ -43,6 +44,7 @@ import {
   Camera,
   Check,
   CheckSquare,
+  ChevronDown,
   ClipboardCheck,
   Clock,
   Copy,
@@ -63,6 +65,7 @@ import {
   Tag,
   Trash2,
   TrendingUp,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -1698,13 +1701,18 @@ export function StockScreen({
             </Group>
           </Box>
 
-          <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
+          <Stack
+            gap={8}
+            align={isMobile ? 'stretch' : 'flex-end'}
+            style={{ width: isMobile ? '100%' : 'auto' }}
+          >
             <RequirePermission permission="canManageStock">
               {allowReceive && (
                 <Button
                   color="teal"
+                  size="sm"
+                  fullWidth
                   className="crm-touch-btn"
-                  style={{ flex: isMobile ? '1 1 100%' : undefined }}
                   leftSection={<PackagePlus size={16} />}
                   onClick={() => {
                     setReceivingPreset(null);
@@ -1714,138 +1722,130 @@ export function StockScreen({
                   + Приёмка товара
                 </Button>
               )}
-              {allowQuickTransfer && (
-                <Tooltip label="Быстрое пакетное перемещение по скану IMEI (Shift+T)" withArrow>
-                  <Button
-                    variant="light"
-                    color="blue"
-                    className="crm-touch-btn"
-                    style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                    leftSection={<ArrowLeftRight size={16} />}
-                    data-testid="open-quick-transfer-btn"
-                    onClick={() =>
-                      setQuickTransferState({
-                        opened: true,
-                        seedRows: selectedTransferableRows,
-                      })
-                    }
-                  >
-                    Переместить по IMEI
-                  </Button>
-                </Tooltip>
-              )}
-              {onOpenInventory && (
-                <Button
-                  variant={hasInventoryDraft ? 'filled' : 'light'}
-                  color="indigo"
-                  className="crm-touch-btn"
-                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                  leftSection={<ClipboardCheck size={16} />}
-                  rightSection={
-                    hasInventoryDraft ? (
-                      <Badge size="xs" color="yellow" variant="filled">
-                        Черновик
-                      </Badge>
-                    ) : null
-                  }
-                  onClick={onOpenInventory}
-                >
-                  Инвентаризация
-                </Button>
-              )}
             </RequirePermission>
 
-            {showCost && (
-              <Button
-                variant="light"
-                color="teal"
-                className="crm-touch-btn"
-                style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                leftSection={<FileSpreadsheet size={16} />}
-                onClick={() => setPriceImportOpened(true)}
-              >
-                Импорт прайса
-              </Button>
-            )}
-
-            {allowTransfer && (
-              <Button
-                variant="light"
-                color="blue"
-                className="crm-touch-btn"
-                style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                leftSection={<ArrowLeftRight size={16} />}
-                onClick={() =>
-                  setTransferModalState({
-                    opened: true,
-                    seedRows: selectedTransferableRows,
-                  })
-                }
-              >
-                Перемещение
-                {selectedTransferableRows.length > 0
-                  ? ` (${selectedTransferableRows.length})`
-                  : ''}
-              </Button>
-            )}
-
-            <Button
-              variant="light"
-              color="cyan"
-              className="crm-touch-btn"
-              style={{ flex: isMobile ? '1 1 auto' : undefined }}
-              leftSection={<Calculator size={16} />}
-              onClick={() => setTradeInCalcOpened(true)}
+            <Group
+              gap="xs"
+              wrap={isMobile ? 'wrap' : 'nowrap'}
+              justify={isMobile ? 'stretch' : 'flex-end'}
+              style={{ width: isMobile ? '100%' : 'auto' }}
             >
-              Калькулятор Trade-In
-            </Button>
+              <Menu withinPortal position="bottom-end" shadow="md" width={240}>
+                <Menu.Target>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="crm-touch-btn"
+                    style={{ flex: isMobile ? '1 1 130px' : undefined }}
+                    rightSection={<ChevronDown size={14} />}
+                    data-testid="stock-operations-menu-btn"
+                  >
+                    Операции
+                  </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {allowQuickTransfer && (
+                    <Menu.Item
+                      leftSection={<ArrowLeftRight size={15} color="#2563EB" />}
+                      data-testid="open-quick-transfer-btn"
+                      onClick={() =>
+                        setQuickTransferState({
+                          opened: true,
+                          seedRows: selectedTransferableRows,
+                        })
+                      }
+                    >
+                      Переместить по IMEI
+                      {selectedTransferableRows.length > 0
+                        ? ` (${selectedTransferableRows.length})`
+                        : ''}
+                    </Menu.Item>
+                  )}
+                  {perms.canManageStock && onOpenInventory && (
+                    <Menu.Item
+                      leftSection={<ClipboardCheck size={15} color="#4F46E5" />}
+                      rightSection={
+                        hasInventoryDraft ? (
+                          <Badge size="xs" color="yellow" variant="filled">
+                            Черновик
+                          </Badge>
+                        ) : undefined
+                      }
+                      onClick={onOpenInventory}
+                    >
+                      Инвентаризация
+                    </Menu.Item>
+                  )}
+                  <Menu.Item
+                    leftSection={<Calculator size={15} color="#0891B2" />}
+                    onClick={() => setTradeInCalcOpened(true)}
+                  >
+                    Калькулятор Trade-In
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
 
-            <Button
-              variant="light"
-              color="green"
-              className="crm-touch-btn"
-              style={{ flex: isMobile ? '1 1 auto' : undefined }}
-              leftSection={<FileSpreadsheet size={16} />}
-              loading={exportingExcel}
-              onClick={() => void handleExportExcel()}
-            >
-              Экспорт Excel (.xlsx)
-            </Button>
+              <Menu withinPortal position="bottom-end" shadow="md" width={235}>
+                <Menu.Target>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="crm-touch-btn"
+                    style={{ flex: isMobile ? '1 1 155px' : undefined }}
+                    loading={exportingExcel}
+                    rightSection={<ChevronDown size={14} />}
+                    data-testid="stock-export-import-menu-btn"
+                  >
+                    Выгрузка / Импорт
+                  </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={<FileSpreadsheet size={15} color="#16A34A" />}
+                    onClick={() => void handleExportExcel()}
+                  >
+                    Экспорт Excel (.xlsx)
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<FileCode2 size={15} color="#7C3AED" />}
+                    onClick={() => handleExportAvitoXml(filteredRows, 'filtered')}
+                  >
+                    Выгрузить XML (Авито)
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<Download size={15} color="#475569" />}
+                    onClick={handleExportCsv}
+                  >
+                    Экспорт CSV
+                  </Menu.Item>
+                  {perms.canManageStock && showCost && (
+                    <>
+                      <Menu.Divider />
+                      <Menu.Item
+                        leftSection={<Upload size={15} color="#0D9488" />}
+                        onClick={() => setPriceImportOpened(true)}
+                      >
+                        Импорт прайса
+                      </Menu.Item>
+                    </>
+                  )}
+                </Menu.Dropdown>
+              </Menu>
 
-            <Button
-              variant="light"
-              color="violet"
-              className="crm-touch-btn"
-              style={{ flex: isMobile ? '1 1 auto' : undefined }}
-              leftSection={<FileCode2 size={16} />}
-              onClick={() => handleExportAvitoXml(filteredRows, 'filtered')}
-            >
-              Выгрузить XML (Авито)
-            </Button>
-
-            <Button
-              variant="default"
-              className="crm-touch-btn"
-              style={{ flex: isMobile ? '1 1 auto' : undefined }}
-              leftSection={<Download size={16} />}
-              onClick={handleExportCsv}
-            >
-              Экспорт CSV
-            </Button>
-
-            <Tooltip label="Обновить остатки со склада" withArrow>
-              <ActionIcon
-                variant="default"
-                size="lg"
-                className="crm-touch-icon"
-                onClick={() => void stockQuery.refetch()}
-                loading={stockQuery.isFetching}
-                aria-label="Обновить данные склада"
-              >
-                <RefreshCw size={16} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
+              <Tooltip label="Обновить остатки со склада" withArrow>
+                <ActionIcon
+                  variant="default"
+                  size="lg"
+                  className="crm-touch-icon"
+                  onClick={() => void stockQuery.refetch()}
+                  loading={stockQuery.isFetching}
+                  aria-label="Обновить данные склада"
+                >
+                  <RefreshCw size={16} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          </Stack>
         </Group>
       </Paper>
 

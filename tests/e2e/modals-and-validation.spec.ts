@@ -243,6 +243,19 @@ test.describe('Модальные окна, правые шторки и вал�
     await page.keyboard.press('Escape');
     await expect(poDialog).toBeHidden();
 
+    // Открытие и редактирование карточки существующего предзаказа по клику на строку таблицы (EditPreorderModal)
+    const firstPreorderRow = page.locator('tbody tr').first();
+    await expect(firstPreorderRow).toBeVisible();
+    await firstPreorderRow.click();
+    const editPoModal = page.getByRole('dialog').last();
+    await expect(editPoModal).toBeVisible();
+    await expect(editPoModal.getByTestId('edit-preorder-form')).toBeVisible();
+    await editPoModal.getByLabel('Цвет').fill('Natural Titanium');
+    await editPoModal.getByLabel('Комментарий к предзаказу').fill('Позвонить сразу по приходу');
+    await editPoModal.getByTestId('edit-preorder-save-btn').click();
+    await expect(editPoModal).toBeHidden();
+    await expect(page.locator('tbody tr').first()).toContainText('Natural Titanium');
+
     // 3. Проверка гарантии по хоткею F9 (поиск проданного IMEI 350185491112228)
     await page.keyboard.press('F9');
     const warrantyDialog = page.getByRole('dialog').last();
@@ -638,7 +651,8 @@ test.describe('Модальные окна, правые шторки и вал�
     await gotoCrmRoute(page, '/stock');
     await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
 
-    await page.getByRole('button', { name: 'Калькулятор Trade-In' }).first().click();
+    await page.getByTestId('stock-operations-menu-btn').click();
+    await page.getByRole('menuitem', { name: /Калькулятор Trade-In/i }).click();
     const mobileTradeInModal = page.getByRole('dialog').last();
     await expect(mobileTradeInModal).toBeVisible();
     await expect(mobileTradeInModal.getByTestId('used-inspection-checklist')).toBeVisible();
@@ -835,7 +849,9 @@ test.describe('Модальные окна, правые шторки и вал�
     // 2. Склад (/stock): открытие QuickTransferModal по горячей клавише Shift+T + проверка на мобильном 375px
     await gotoCrmRoute(page, '/stock');
     await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+    await page.getByTestId('stock-operations-menu-btn').click();
     await expect(page.getByTestId('open-quick-transfer-btn')).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await page.keyboard.press('Shift+T');
     const transferModal = page.getByRole('dialog').last();

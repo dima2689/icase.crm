@@ -217,15 +217,6 @@ export function useGlobalSpotlightActions({
 
     const candidates: QuickActionCandidate[] = [
       {
-        id: 'qa-summary',
-        label: 'Сводка дня',
-        description: 'Выручка сегодня, наличные в кассе, горящие предзаказы, ремонты и резервы IMEI',
-        keywords: 'сводка дня summary дашборд сегодня задачи смена наличные резервы',
-        visible: perms.canAccessSection('summary'),
-        icon: createElement(LayoutDashboard, { size: 18, color: '#2563EB' }),
-        onClick: () => onNavigate('summary'),
-      },
-      {
         id: 'qa-pos',
         label: 'Открыть POS-кассу',
         description: 'Оформление продаж, чеков, скидок и Trade-In',
@@ -233,6 +224,15 @@ export function useGlobalSpotlightActions({
         visible: perms.canAccessSection('pos'),
         icon: createElement(ShoppingCart, { size: 18, color: '#2563EB' }),
         onClick: () => onNavigate('pos'),
+      },
+      {
+        id: 'qa-summary',
+        label: 'Сводка дня',
+        description: 'Выручка сегодня, наличные в кассе, горящие предзаказы, ремонты и резервы IMEI',
+        keywords: 'сводка дня summary дашборд сегодня задачи смена наличные резервы',
+        visible: perms.canAccessSection('summary'),
+        icon: createElement(LayoutDashboard, { size: 18, color: '#2563EB' }),
+        onClick: () => onNavigate('summary'),
       },
       {
         id: 'qa-stock-receive',

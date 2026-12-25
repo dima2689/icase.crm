@@ -872,6 +872,7 @@ export interface PreorderNoteMetadata {
   memory?: string;
   color?: string;
   customModelLabel?: string;
+  pointIdOverride?: string;
   manualReady?: boolean;
   depositMethod?: PreorderDepositMethod;
   fulfilledSaleId?: string;
@@ -952,6 +953,24 @@ export interface CreatePreorderInput {
   deposit: number;
   depositMethod: PreorderDepositMethod;
   dueDate: string | null;
+  comment: string;
+}
+
+export interface UpdatePreorderInput {
+  preorder: PreorderRecord;
+  canEditPrice: boolean;
+  canEditClient: boolean;
+  customerName: string;
+  customerPhone: string;
+  modelName: string;
+  memory: string;
+  color: string;
+  pointId: string | null;
+  price: number;
+  additionalDeposit: number;
+  depositMethod: PreorderDepositMethod;
+  dueDate: string | null;
+  status: 'waiting' | 'arrived';
   comment: string;
 }
 

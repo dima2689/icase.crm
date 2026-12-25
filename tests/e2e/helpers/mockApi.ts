@@ -777,6 +777,58 @@ export async function setupMockCrm(
             if ('price' in patchObj && patchObj.price != null) {
               targetPo.price = Number(patchObj.price);
             }
+            if ('due_date' in patchObj) {
+              const rawDue = String(patchObj.due_date ?? '').trim();
+              targetPo.due_date = rawDue || null;
+            }
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'preorder_pay': {
+          const targetId = String(payload.p_id ?? '');
+          const amt = Number(payload.p_amount ?? 0);
+          const method = String(payload.p_method ?? 'cash');
+          const targetPo = db.preorders.find((item) => String(item.id) === targetId);
+          if (targetPo && amt > 0) {
+            db.cash_ops.push({
+              id: `cash-po-${Date.now()}`,
+              shift_id: db.shifts[0]?.id ?? 'shift-1',
+              point_id: targetPo.point_id ?? 'loc-main',
+              type: 'prepay',
+              method,
+              amount: amt,
+              ref: targetPo.num,
+              note: 'Доплата за предзаказ',
+              created_at: new Date().toISOString(),
+            });
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'preorder_cancel': {
+          const targetId = String(payload.p_id ?? '');
+          const refund = Number(payload.p_refund ?? 0);
+          const method = String(payload.p_method ?? 'cash');
+          const reason = String(payload.p_reason ?? 'Отмена предзаказа');
+          const targetPo = db.preorders.find((item) => String(item.id) === targetId);
+          if (targetPo) {
+            targetPo.status = 'cancelled';
+            targetPo.cancel_reason = reason;
+            targetPo.closed_at = new Date().toISOString();
+            if (refund > 0) {
+              db.cash_ops.push({
+                id: `cash-po-ref-${Date.now()}`,
+                shift_id: db.shifts[0]?.id ?? 'shift-1',
+                point_id: targetPo.point_id ?? 'loc-main',
+                type: 'refund',
+                method,
+                amount: -refund,
+                ref: targetPo.num,
+                note: 'Возврат предоплаты',
+                created_at: new Date().toISOString(),
+              });
+            }
           }
           await fulfillJson(route, null);
           return;

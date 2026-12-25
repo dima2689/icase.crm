@@ -59,16 +59,16 @@ interface NavSectionConfig {
 
 const NAV_SECTIONS: NavSectionConfig[] = [
   {
-    key: 'summary',
-    label: 'Сводка дня',
-    description: 'Выручка, смена и горящие задачи',
-    icon: <LayoutDashboard size={18} />,
-  },
-  {
     key: 'pos',
     label: 'Касса (POS)',
     description: 'Продажи, чеки и Trade-In',
     icon: <ShoppingCart size={18} />,
+  },
+  {
+    key: 'summary',
+    label: 'Сводка дня',
+    description: 'Выручка, смена и горящие задачи',
+    icon: <LayoutDashboard size={18} />,
   },
   {
     key: 'preorders',

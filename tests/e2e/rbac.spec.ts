@@ -60,8 +60,13 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     expect(stockText).not.toContain('92 900'); // себестоимость iPhone 16 Pro
     expect(stockText).not.toContain('61 000'); // себестоимость Б/У iPhone 15 Pro
 
-    await expect(page.getByRole('button', { name: /Импорт прайса/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Инвентаризация/i })).toHaveCount(0);
+    await page.getByTestId('stock-operations-menu-btn').click();
+    await expect(page.getByRole('menuitem', { name: /Инвентаризация/i })).toHaveCount(0);
+    await expect(page.getByTestId('open-quick-transfer-btn')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('stock-export-import-menu-btn').click();
+    await expect(page.getByRole('menuitem', { name: /Импорт прайса/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(page.locator('[aria-label="Списать"]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Переоценить/i })).toHaveCount(0);
 
@@ -164,7 +169,12 @@ test.describe('RBAC: полные права Владельца (owner / Вла�
     expect(navText).toContain('Мониторинг цен');
     expect(navText).toContain('Настройки');
     await expect(page.getByRole('button', { name: /\+ Приёмка товара/i })).toBeVisible();
+    // Касса — самый первый пункт в боковом меню (выше Сводки дня)
+    expect(navText.indexOf('Касса')).toBeGreaterThanOrEqual(0);
+    expect(navText.indexOf('Касса')).toBeLessThan(navText.indexOf('Сводка дня'));
+    await page.getByTestId('stock-operations-menu-btn').click();
     await expect(page.getByTestId('open-quick-transfer-btn')).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.locator('[aria-label="Списать"]').first()).toBeVisible();
 
     // 2. Редактируем серийный Apple iPhone 16 Pro 256GB (изменяем розничную цену и цену закупки)

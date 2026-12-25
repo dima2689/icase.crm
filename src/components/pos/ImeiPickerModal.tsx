@@ -30,6 +30,11 @@ export function ImeiPickerModal({
   onClose,
 }: ImeiPickerModalProps) {
   const { isMobile } = useResponsive();
+  const isTouchDevice =
+    isMobile ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
   const [filterQuery, setFilterQuery] = useState('');
 
   const filteredUnits = useMemo(() => {
@@ -64,6 +69,7 @@ export function ImeiPickerModal({
       }
       size="lg"
       fullScreen={isMobile}
+      trapFocus={!isTouchDevice}
       centered
     >
       {item && (
@@ -78,7 +84,7 @@ export function ImeiPickerModal({
           </Box>
 
           <TextInput
-            data-autofocus
+            {...(!isTouchDevice ? { 'data-autofocus': true } : {})}
             placeholder="Быстрый фильтр по последним цифрам IMEI или серийному номеру…"
             leftSection={<Search size={16} />}
             value={filterQuery}

@@ -254,6 +254,12 @@ export function PosScreen({
   onNavigateToPreorders,
 }: PosScreenProps) {
   const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
+  const isMobile = Boolean(useMediaQuery('(max-width: 48em)'));
+  const isTouchDevice =
+    isMobile ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_pos_search', '');
   const [quickFilter, setQuickFilter] = usePersistedState<QuickFilterValue>('crm_page_pos_quick_filter', 'all');
@@ -451,11 +457,12 @@ export function PosScreen({
   }
 
   useEffect(() => {
+    if (isTouchDevice) return;
     const timer = window.setTimeout(() => {
       searchInputRef.current?.focus();
     }, 40);
     return () => window.clearTimeout(timer);
-  }, [currentStore?.id]);
+  }, [currentStore?.id, isTouchDevice]);
 
   useEffect(() => {
     if (completedReceipt) return;
@@ -1930,9 +1937,11 @@ export function PosScreen({
   const handleStartNewReceipt = () => {
     setCompletedReceipt(null);
     handleClearReceipt();
-    window.setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 30);
+    if (!isTouchDevice) {
+      window.setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 30);
+    }
   };
 
   const submitForm = () => {
@@ -1954,9 +1963,11 @@ export function PosScreen({
       title: 'Чек отложен',
       message: `${parked.label} • ${formatMoney(parked.totalSum)}`,
     });
-    window.setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 25);
+    if (!isTouchDevice) {
+      window.setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 25);
+    }
   };
 
   const handleRestoreParkedCart = (cartId: string, openMobileDrawer = false) => {
@@ -3189,7 +3200,9 @@ export function PosScreen({
                           aria-label="Очистить поиск"
                           onClick={() => {
                             setSearchQuery('');
-                            searchInputRef.current?.focus();
+                            if (!isTouchDevice) {
+                              searchInputRef.current?.focus();
+                            }
                           }}
                         >
                           <X size={14} />
@@ -3413,7 +3426,9 @@ export function PosScreen({
                         onClick={() => {
                           setSearchQuery('');
                           setQuickFilter('all');
-                          searchInputRef.current?.focus();
+                          if (!isTouchDevice) {
+                            searchInputRef.current?.focus();
+                          }
                         }}
                       >
                         Сбросить фильтры

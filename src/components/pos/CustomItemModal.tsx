@@ -47,6 +47,11 @@ interface CustomItemModalProps {
 
 export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps) {
   const { isMobile } = useResponsive();
+  const isTouchDevice =
+    isMobile ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
 
   const {
     control,
@@ -94,6 +99,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
       opened={opened}
       onClose={handleClose}
       fullScreen={isMobile}
+      trapFocus={!isTouchDevice}
       centered
       size="md"
       title={
@@ -168,7 +174,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
                 : 'Например: Поклейка защитного стекла'
             }
             withAsterisk
-            data-autofocus
+            {...(!isTouchDevice ? { 'data-autofocus': true } : {})}
             {...register('name')}
             error={errors.name?.message}
           />
