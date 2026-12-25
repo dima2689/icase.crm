@@ -249,7 +249,7 @@ export function QuickCreateProductModal({
       notifications.show({
         color: 'teal',
         title: 'Модель добавлена в каталог',
-        message: `«${created.name}» выбрана — нажмите «Провести приёмку», чтобы зачислить остаток`,
+        message: `«${created.name}» выбрана — нажмите «Принять на склад», чтобы зачислить остаток`,
       });
 
       onCreated(created, trackingType);

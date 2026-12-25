@@ -579,10 +579,57 @@ describe('POS-касса: строгий запрет продажи серий�
       />,
     );
 
-    expect(screen.queryByLabelText(/Закупка \(₽\)/i)).toBeNull();
-    await user.click(screen.getByText('Поточная приёмка (партия)'));
+    expect(screen.queryByLabelText(/Цена закупки|Закупка \(₽\)/i)).toBeNull();
+    expect(screen.queryByTestId('receiving-margin-badge')).toBeNull();
+
+    // Даже при переключении в Б/У под ролью seller закупочная цена и маржа остаются полностью скрыты
+    await user.click(screen.getByText('Б/У'));
+    expect(screen.queryByLabelText(/Цена закупки|Закупка \(₽\)/i)).toBeNull();
+    expect(screen.queryByTestId('receiving-margin-badge')).toBeNull();
+
+    await user.click(screen.getByText('Поточная партия'));
     expect(screen.getByTestId('batch-lock-badge')).toBeTruthy();
-    expect(screen.queryByLabelText(/Закупка \(₽\)/i)).toBeNull();
+    expect(screen.queryByLabelText(/Цена закупки|Закупка \(₽\)/i)).toBeNull();
     expect(screen.queryByText(/Закуп:/i)).toBeNull();
+  });
+
+  it('Bento-приёмка (admin): отображает предпросмотр ценника в «Одиночная + Новое» и автоматический бейдж маржи при вводе цен', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <BulkReceivingModal
+        opened
+        onClose={() => undefined}
+        staff={MOCK_ADMIN_STAFF}
+        currentStore={MOCK_STORE}
+        defaultWarehouseId="wh-cash"
+        warehouses={[
+          {
+            id: 'wh-cash',
+            name: 'Витрина ТЦ Союз',
+            kind: 'retail',
+            pointId: 'loc-main',
+            pointName: 'ТЦ Союз',
+          },
+        ]}
+        categories={[
+          { id: 'cat-1', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+        ]}
+        suppliers={[{ id: 'sup-1', name: 'Горбушка Опт', phone: '', note: '' }]}
+        existingProducts={[]}
+        existingRows={[]}
+        activeImeis={[]}
+      />,
+    );
+
+    expect(screen.getByTestId('receiving-tag-preview-card')).toBeTruthy();
+    const costInput = screen.getByLabelText(/Цена закупки/i);
+    const retailInput = screen.getByLabelText(/Розничная цена/i);
+    await user.clear(costInput);
+    await user.type(costInput, '77490');
+    await user.clear(retailInput);
+    await user.type(retailInput, '89990');
+
+    const marginBadge = screen.getByTestId('receiving-margin-badge');
+    expect(marginBadge.textContent).toMatch(/\+12\s*500.*14%/);
   });
 });

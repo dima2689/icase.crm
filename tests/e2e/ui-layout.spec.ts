@@ -113,6 +113,21 @@ test.describe('UI/UX, геометрия вёрстки, шрифты и кон�
     );
     await editModal.getByRole('button', { name: 'Отмена' }).click();
 
+    // Проверка новой 2-колоночной Bento-модалки приёмки (1080px) на 1280×800: 0px горизонтального скролла и видимый футер
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const desktopReceiveModal = page.getByRole('dialog').last();
+    await expect(desktopReceiveModal).toBeVisible();
+    await expect(desktopReceiveModal.getByTestId('receiving-tag-preview-card')).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'Desktop 1280×800 BulkReceivingModal');
+    await assertButtonsInsideViewport(
+      page,
+      desktopReceiveModal,
+      [/Отмена/i, /Принять на склад/i],
+      viewport,
+      'Desktop 1280×800 BulkReceivingModal footer',
+    );
+    await desktopReceiveModal.getByRole('button', { name: 'Отмена' }).click();
+
     // Проверка шрифтов Montserrat в /print (0 ответов 404/500)
     await gotoCrmRoute(page, '/print');
     await page.getByRole('tab', { name: /Визуальный конструктор/i }).click();
@@ -193,6 +208,21 @@ test.describe('UI/UX, геометрия вёрстки, шрифты и кон�
       'Mobile CashOutModal footer',
     );
     await cashModal.getByRole('button', { name: 'Отмена' }).click();
+
+    // Проверка мобильной fullScreen Bento-модалки приёмки на 375×812: 0px горизонтального скролла и видимый футер
+    await gotoCrmRoute(page, '/stock');
+    await page.getByRole('button', { name: /Приёмка/i }).first().click();
+    const mobileReceiveModal = page.getByRole('dialog').last();
+    await expect(mobileReceiveModal).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'Mobile 375×812 BulkReceivingModal');
+    await assertButtonsInsideViewport(
+      page,
+      mobileReceiveModal,
+      [/Отмена/i, /Принять на склад/i],
+      viewport,
+      'Mobile 375×812 BulkReceivingModal footer',
+    );
+    await mobileReceiveModal.getByRole('button', { name: 'Отмена' }).click();
 
     expect(ctrl.pageErrors).toEqual([]);
     expect(ctrl.consoleErrors).toEqual([]);

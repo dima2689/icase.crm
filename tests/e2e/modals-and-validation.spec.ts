@@ -17,14 +17,14 @@ test.describe('Модальные окна, правые шторки и вал�
     const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
     await expect(imeiInput).toBeVisible();
     await imeiInput.fill('123');
-    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
     await expect(receiveDialog).toContainText(/15 цифр|IMEI|модель|цен/i);
 
     // Сценарий «2 скана»: Скан №1 (Part Number коробки Apple 1PMYNK3ZP/A) -> зелёный бейдж Скана 1 + автозаполнение модели и 256GB
     const smartBoxInput = receiveDialog.getByTestId('smart-box-scan-input');
     await smartBoxInput.fill('1PMYNK3ZP/A');
     await smartBoxInput.press('Enter');
-    await expect(receiveDialog.getByTestId('scan1-matched-badge')).toContainText(/Скан 1:.*iPhone 16 Pro/i);
+    await expect(receiveDialog.getByTestId('scan1-matched-badge')).toContainText(/iPhone 16 Pro.*MPN найден/i);
 
     // Скан №2 с опечаткой в контрольной цифре IMEI -> жёлтое Luhn-предупреждение, затем валидный IMEI
     await imeiInput.fill('356914189999777');
@@ -375,10 +375,10 @@ test.describe('Модальные окна, правые шторки и вал�
     await advisorCard.getByRole('button', { name: /Конкурент − 500 ₽/i }).click();
     await expect(advisorCard).toContainText(/Маржа:/i);
 
-    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
 
     await expect(receiveDialog).toContainText('Принято за сессию: 2 шт.');
-    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(receiveDialog).toBeHidden();
 
     // 1. Проверяем, что Samsung Buds4 Pro отображается на Складе даже при >1100 карточках в products
@@ -463,7 +463,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(receiveDialog).toBeVisible();
 
     // Включаем «Поточная приёмка (партия)» и проверяем переключатель звука сканера
-    await receiveDialog.getByText('Поточная приёмка (партия)').click();
+    await receiveDialog.getByText('Поточная партия').click();
     await expect(receiveDialog.getByTestId('batch-lock-badge')).toBeVisible();
     await expect(receiveDialog.getByTestId('batch-queue-panel')).toContainText('Очередь партии (0 шт.)');
 
@@ -505,7 +505,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(receiveDialog.getByTestId('batch-queue-luhn-badge-1')).toBeVisible();
 
     // Включаем авто-печать ценников pdfme в закреплённом футере
-    await receiveDialog.getByText('Сразу открыть печать ценников').click();
+    await receiveDialog.getByText(/Сразу открыть печать ценников/i).click();
     await expect
       .poll(() => page.evaluate(() => window.localStorage.getItem('crm_receive_autoprint_v1')))
       .toBe('true');
@@ -526,7 +526,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(batchPrintDialog).toContainText('Позиций: 2 · Копий: 2');
     await batchPrintDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(batchPrintDialog).toBeHidden();
-    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(receiveDialog).toBeHidden();
 
   });
@@ -589,7 +589,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await imeiInput.fill('356914189999776');
 
     // Попытка сохранить Б/У без подтверждённого FMI Off автоматически раскрывает чек-лист с красным Alert
-    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
     await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toBeVisible();
     await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toContainText(
       'не подтверждён выход из iCloud / FMI Off',
@@ -601,7 +601,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await receiveDialog.getByTestId('inspection-imei_match-ok').click();
     await expect(receiveDialog.getByTestId('inspection-fmi-alert')).toBeHidden();
 
-    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
 
     // Появляется уведомление с кнопками в 1 клик WhatsApp и Telegram + запись резерва в crm_stock_reservations_v1
     await expect(page.getByRole('link', { name: /Написать в WhatsApp/i })).toBeVisible();
@@ -615,7 +615,7 @@ test.describe('Модальные окна, правые шторки и вал�
       )
       .toBe(true);
 
-    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(receiveDialog).toBeHidden();
 
     // 3. Проверяем наличие UsedConditionChips в модалке редактирования товара (EditStockItemModal) при выборе Б/У

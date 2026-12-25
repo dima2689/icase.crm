@@ -18,15 +18,15 @@ test.describe('Архитектурное выравнивание Этапы 1�
     await expect(page.getByRole('option', { name: /Основной склад ТЦ Союз/i })).toBeVisible();
     await expect(page.getByRole('option', { name: /Резерв · сайт/i })).toHaveCount(0);
     // Закрываем выпадающий список кликом по заголовку окна (Escape закрыл бы всю модалку)
-    await receiveDialog.getByText('Быстрая приёмка').click();
+    await receiveDialog.getByText('Приёмка товара').click();
 
     // 2. Ввод 15-значного IMEI с битой контрольной суммой Луна (356914189999777 вместо ...776) блокирует приёмку до отправки в БД
     const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
     await imeiInput.fill('356914189999777');
-    await receiveDialog.getByRole('button', { name: /Провести приёмку/i }).click();
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
     await expect(receiveDialog).toContainText(/Контрольная сумма IMEI \(алгоритм Луна\)/i);
 
-    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(receiveDialog).toBeHidden();
 
     // 3. Редактирование количества несерийного товара («Адаптер питания Apple 20W») проводит документ корректировки save_stock_document (а не прямой PATCH /stock, заблокированный RLS 403)
@@ -103,7 +103,7 @@ test.describe('Архитектурное выравнивание Этапы 1�
     await expect(modelField).toHaveValue(/Galaxy Buds4 Pro/i);
     await expect(receiveDialog).toContainText(/14[\s\u00A0]?500/);
 
-    await receiveDialog.getByRole('button', { name: 'Закрыть' }).click();
+    await receiveDialog.getByRole('button', { name: 'Отмена' }).click();
     await expect(receiveDialog).toBeHidden();
 
     // 2. Переключаемся на вкладку «Накладные» и проверяем отображение истории поставок + шторку документа + мобильный адаптив 375x812
