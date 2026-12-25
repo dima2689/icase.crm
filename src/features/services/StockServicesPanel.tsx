@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
   Badge,
@@ -47,12 +48,20 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
 
   const { services, upsertService, deleteService } = useServicesCatalog();
   const [search, setSearch] = usePersistedState<string>('crm_page_stock_services_search', '');
+  const [debouncedServiceSearch] = useDebouncedValue(search, 160);
+  const [instantServiceSearch, setInstantServiceSearch] = useState<string | null>(null);
+  const effectiveServiceSearch =
+    search === ''
+      ? ''
+      : instantServiceSearch !== null && instantServiceSearch === search
+        ? instantServiceSearch
+        : debouncedServiceSearch;
   const [categoryFilter, setCategoryFilter] = usePersistedState<string>('crm_page_stock_services_category', 'all');
   const [modalOpened, setModalOpened] = useState(false);
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
 
   const filteredServices = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = effectiveServiceSearch.trim().toLowerCase();
     return services.filter((svc) => {
       if (!canManage && !svc.isActive) return false;
       if (categoryFilter !== 'all' && svc.category !== categoryFilter) return false;
@@ -63,7 +72,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
         (svc.description ?? '').toLowerCase().includes(q)
       );
     });
-  }, [services, search, categoryFilter, canManage]);
+  }, [services, effectiveServiceSearch, categoryFilter, canManage]);
 
   const handleOpenCreate = () => {
     setEditingService(null);
@@ -157,6 +166,12 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
               }
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setInstantServiceSearch(e.currentTarget.value);
+                }
+              }}
             />
 
             {isMobile ? (

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { checkPermissionForStaff, normalizeStaffRole } from '../auth/permissions';
+import { checkPermissionForStaff, normalizeStaffRole, normalizeUserRole } from '../auth/permissions';
 import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
 import { generateUuid } from '../utils/format';
 import { mapBackendError, supabase } from './client';
@@ -282,8 +282,10 @@ export async function fetchSettingsStaff(
 
   // Сортировка: владелец первым, далее по алфавиту
   mapped.sort((a, b) => {
-    if (a.role === 'owner' && b.role !== 'owner') return -1;
-    if (b.role === 'owner' && a.role !== 'owner') return 1;
+    const aOwner = normalizeUserRole(a) === 'owner';
+    const bOwner = normalizeUserRole(b) === 'owner';
+    if (aOwner && !bOwner) return -1;
+    if (bOwner && !aOwner) return 1;
     return a.fullName.localeCompare(b.fullName, 'ru');
   });
 

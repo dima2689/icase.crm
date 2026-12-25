@@ -4,24 +4,23 @@ import { Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
+import { fetchStartupAuthContext, signOutStaff } from './api/auth';
+import { supabase } from './api/client';
+import { setStockUnitStatus } from './api/stock';
 import {
   canAccessSection,
-  fetchStartupAuthContext,
-  setStockUnitStatus,
-  signOutStaff,
-  supabase,
   type AppSectionKey,
+  type ClientRecord,
   type PendingClientContext,
   type PendingPosCartItem,
-  type PendingPriceMonitorReceiveDraft,
   type PendingPreorderCheckoutContext,
-  type StaffProfile,
-  type ClientRecord,
+  type PendingPriceMonitorReceiveDraft,
   type ReceiptRecord,
   type RepairRecord,
+  type StaffProfile,
   type StockRow,
   type StorePoint,
-} from './api';
+} from './api/types';
 import {
   checkPermissionForStaff,
   checkSectionAccessForStaff,
@@ -38,11 +37,7 @@ import {
 } from './features/locations/useVisibleLocations';
 import { LoginScreen } from './components/LoginScreen';
 import type { DeadStockAgeFilter } from './components/stock/StockScreen';
-import {
-  WarrantyCheckerModal,
-  type OpenWarrantyReceiptTarget,
-} from './features/warranty/WarrantyCheckerModal';
-import { QuickPreorderModal } from './features/preorders/QuickPreorderModal';
+import type { OpenWarrantyReceiptTarget } from './features/warranty/WarrantyCheckerModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
@@ -82,6 +77,16 @@ const LazySettingsPage = lazy(() =>
   import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 const LazyCustomerDisplayPage = lazy(() => import('./pages/pos/CustomerDisplayPage'));
+const LazyWarrantyCheckerModal = lazy(() =>
+  import('./features/warranty/WarrantyCheckerModal').then((m) => ({
+    default: m.WarrantyCheckerModal,
+  })),
+);
+const LazyQuickPreorderModal = lazy(() =>
+  import('./features/preorders/QuickPreorderModal').then((m) => ({
+    default: m.QuickPreorderModal,
+  })),
+);
 
 const STORE_STORAGE_KEY = 'icase_point';
 
@@ -965,28 +970,41 @@ export function App() {
         }}
       </CrmAppShell>
 
-      <WarrantyCheckerModal
-        opened={warrantyCheckerOpened}
-        onClose={() => setWarrantyCheckerOpened(false)}
-        staff={staff}
-        stores={stores}
-        currentStore={resolvedCurrentStore}
-        canAccessRepairs={canAccessSection(staff, 'repairs')}
-        canAccessShifts={canAccessSection(staff, 'shifts')}
-        onStartWarrantyRepair={handleStartWarrantyRepair}
-        onOpenSaleReceipt={handleOpenWarrantySaleReceipt}
-        initialCode={warrantyInitialCode}
-        onConsumeInitialCode={() => setWarrantyInitialCode(null)}
-      />
+      {warrantyCheckerOpened && (
+        <CrmErrorBoundary compact sectionTitle="Проверка гарантии и истории (F9)">
+          <Suspense fallback={null}>
+            <LazyWarrantyCheckerModal
+              opened={warrantyCheckerOpened}
+              onClose={() => setWarrantyCheckerOpened(false)}
+              staff={staff}
+              stores={stores}
+              currentStore={resolvedCurrentStore}
+              canAccessRepairs={canAccessSection(staff, 'repairs')}
+              canAccessShifts={canAccessSection(staff, 'shifts')}
+              onStartWarrantyRepair={handleStartWarrantyRepair}
+              onOpenSaleReceipt={handleOpenWarrantySaleReceipt}
+              initialCode={warrantyInitialCode}
+              onConsumeInitialCode={() => setWarrantyInitialCode(null)}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
-      <QuickPreorderModal
-        opened={spotlightPreorderOpen}
-        onClose={() => setSpotlightPreorderOpen(false)}
-        currentStore={resolvedCurrentStore}
-        currentShift={null}
-        requireShift={false}
-      />
+      {spotlightPreorderOpen && (
+        <CrmErrorBoundary compact sectionTitle="Быстрый предзаказ">
+          <Suspense fallback={null}>
+            <LazyQuickPreorderModal
+              opened={spotlightPreorderOpen}
+              onClose={() => setSpotlightPreorderOpen(false)}
+              currentStore={resolvedCurrentStore}
+              currentShift={null}
+              requireShift={false}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
+      <CrmErrorBoundary compact sectionTitle="Глобальный поиск Spotlight">
       <GlobalSpotlight
         staff={staff}
         stores={stores}
@@ -1029,6 +1047,7 @@ export function App() {
           handleOpenRepairOrder(repair.id);
         }}
       />
+      </CrmErrorBoundary>
     </PermissionsProvider>
   );
 }

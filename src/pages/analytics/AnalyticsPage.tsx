@@ -721,21 +721,27 @@ export function AnalyticsPage({
                 ) : (
                   <Stack gap="sm" style={{ minWidth: 0 }}>
                     <Box style={{ width: '100%', minWidth: 0 }}>
-                      <BarChart
-                        h={210}
-                        data={data.paymentsBreakdown}
-                        dataKey="method"
-                        series={[{ name: 'amount', label: 'Сумма', color: 'blue.6' }]}
-                        gridAxis="y"
-                        tickLine="y"
-                        maxBarWidth={48}
-                        barProps={{ radius: [6, 6, 0, 0] }}
-                        yAxisProps={{
-                          width: isMobile ? 58 : 84,
-                          tickFormatter: formatAxisRub,
-                        }}
-                        valueFormatter={formatTooltipRub}
-                      />
+                      <CrmErrorBoundary
+                        compact
+                        resetKey={`${period}:${locationId}`}
+                        sectionTitle="График способов оплаты"
+                      >
+                        <BarChart
+                          h={210}
+                          data={data.paymentsBreakdown}
+                          dataKey="method"
+                          series={[{ name: 'amount', label: 'Сумма', color: 'blue.6' }]}
+                          gridAxis="y"
+                          tickLine="y"
+                          maxBarWidth={48}
+                          barProps={{ radius: [6, 6, 0, 0] }}
+                          yAxisProps={{
+                            width: isMobile ? 58 : 84,
+                            tickFormatter: formatAxisRub,
+                          }}
+                          valueFormatter={formatTooltipRub}
+                        />
+                      </CrmErrorBoundary>
                     </Box>
 
                     <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={6}>

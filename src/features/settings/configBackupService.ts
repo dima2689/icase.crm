@@ -115,6 +115,15 @@ const QZ_SETTINGS_STORAGE_KEY = 'icase_qz_settings_v1';
 const QZ_ROUTING_LEGACY_KEY = 'icase_qz_routing_v1';
 const SBP_SETTINGS_STORAGE_KEY = 'crm_sbp_settings_v1';
 const DEFAULT_POINT_STORAGE_KEY = 'icase_point';
+const POS_ACTIVE_CART_DRAFT_KEY = 'crm_pos_active_cart_v1';
+const RECEIVE_ACTIVE_DRAFT_KEY = 'crm_draft_receive_v1';
+const INVENTORY_ACTIVE_DRAFT_KEY = 'icase_inventory_draft_v1';
+
+export interface ActiveDraftsBackupSection {
+  posActiveCart?: Record<string, unknown> | null;
+  receiveDraft?: Record<string, unknown> | null;
+  inventoryDraft?: Record<string, unknown> | null;
+}
 
 export interface PdfmeTemplatesBackupSection {
   templates: PrintTemplateRecord[];
@@ -181,6 +190,7 @@ export interface CrmConfigBackupSections {
   posParkedCarts?: ParkedCartRecord[] | null;
   priceMonitorSources?: MarketSourcesConfig | null;
   workstation?: WorkstationBackupSection | null;
+  activeDrafts?: ActiveDraftsBackupSection | null;
 }
 
 export interface CrmConfigBackupV1 {
@@ -540,6 +550,20 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
               ...(receiveAutoPrint !== null ? { receiveAutoPrint } : {}),
             }
           : null,
+      activeDrafts: (() => {
+        const posActiveCart = readJsonFromLocalStorage<Record<string, unknown>>(POS_ACTIVE_CART_DRAFT_KEY);
+        const receiveDraft = readJsonFromLocalStorage<Record<string, unknown>>(RECEIVE_ACTIVE_DRAFT_KEY);
+        const inventoryDraft = readJsonFromLocalStorage<Record<string, unknown>>(INVENTORY_ACTIVE_DRAFT_KEY);
+        const safePos = isPlainRecord(posActiveCart) ? posActiveCart : null;
+        const safeRec = isPlainRecord(receiveDraft) ? receiveDraft : null;
+        const safeInv = isPlainRecord(inventoryDraft) ? inventoryDraft : null;
+        if (!safePos && !safeRec && !safeInv) return null;
+        return {
+          ...(safePos ? { posActiveCart: safePos } : {}),
+          ...(safeRec ? { receiveDraft: safeRec } : {}),
+          ...(safeInv ? { inventoryDraft: safeInv } : {}),
+        };
+      })(),
     },
   };
 }
@@ -954,6 +978,21 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
 
   if (sectionItems.length === 0) {
     throw new Error('В выбранном JSON-файле не найдено ни одной секции настроек для импорта.');
+  }
+
+  if (sections.activeDrafts && isPlainRecord(sections.activeDrafts)) {
+    const draftLabels: string[] = [];
+    if (isPlainRecord(sections.activeDrafts.posActiveCart)) draftLabels.push('корзина POS');
+    if (isPlainRecord(sections.activeDrafts.receiveDraft)) draftLabels.push('черновик приёмки');
+    if (isPlainRecord(sections.activeDrafts.inventoryDraft)) draftLabels.push('сессия инвентаризации');
+    if (draftLabels.length > 0) {
+      summaryParts.push('черновики незавершённых операций');
+      sectionItems.push({
+        key: 'activeDrafts',
+        label: 'Незавершённые черновики (POS / Приёмка / Инвентаризация)',
+        detail: draftLabels.join(', '),
+      });
+    }
   }
 
   const summaryText =
@@ -1590,6 +1629,27 @@ export function applyCrmBackup(
       appliedWs = true;
     }
     if (appliedWs) {
+      appliedSectionsCount += 1;
+    }
+  }
+
+  // 12. Незавершённые черновики POS, Приёмки и Инвентаризации
+  if (sections.activeDrafts && isPlainRecord(sections.activeDrafts)) {
+    let appliedDraft = false;
+    const draftPairs: Array<[string, unknown]> = [
+      [POS_ACTIVE_CART_DRAFT_KEY, sections.activeDrafts.posActiveCart],
+      [RECEIVE_ACTIVE_DRAFT_KEY, sections.activeDrafts.receiveDraft],
+      [INVENTORY_ACTIVE_DRAFT_KEY, sections.activeDrafts.inventoryDraft],
+    ];
+    for (const [storageKey, draftVal] of draftPairs) {
+      if (!isPlainRecord(draftVal)) continue;
+      const existing = readJsonFromLocalStorage<unknown>(storageKey);
+      if (mode === 'replace' || !isPlainRecord(existing)) {
+        writeJsonToLocalStorage(storageKey, draftVal);
+      }
+      appliedDraft = true;
+    }
+    if (appliedDraft) {
       appliedSectionsCount += 1;
     }
   }

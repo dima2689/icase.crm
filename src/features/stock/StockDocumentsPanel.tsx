@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { useDebouncedValue } from '@mantine/hooks';
+import { usePermissions } from '../../auth/permissions';
 import {
   ActionIcon,
   Badge,
@@ -32,7 +34,6 @@ import {
 } from 'lucide-react';
 import { useStockDocuments } from '../../api/stock';
 import {
-  canViewCost,
   type StaffProfile,
   type StockDocTypeKey,
   type StockDocumentRecord,
@@ -71,10 +72,18 @@ export interface StockDocumentsPanelProps {
 
 export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanelProps) {
   const { isMobile } = useResponsive();
-  const showCost = canViewCost(staff);
+  const { canViewCostPrice: showCost } = usePermissions(staff);
   const docsQuery = useStockDocuments(staff, true);
 
   const [search, setSearch] = usePersistedState<string>('crm_page_stock_docs_search', '');
+  const [debouncedDocSearch] = useDebouncedValue(search, 180);
+  const [instantDocSearch, setInstantDocSearch] = useState<string | null>(null);
+  const effectiveDocSearch =
+    search === ''
+      ? ''
+      : instantDocSearch !== null && instantDocSearch === search
+        ? instantDocSearch
+        : debouncedDocSearch;
   const [typeFilter, setTypeFilter] = usePersistedState<'all' | StockDocTypeKey>('crm_page_stock_docs_type', 'all');
   const [selectedDoc, setSelectedDoc] = useState<StockDocumentRecord | null>(null);
   const [printingDocId, setPrintingDocId] = useState<string | null>(null);
@@ -82,7 +91,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
   const docs = docsQuery.data ?? [];
 
   const filteredDocs = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = effectiveDocSearch.trim().toLowerCase();
     return docs.filter((doc) => {
       if (typeFilter !== 'all' && doc.type !== typeFilter) return false;
       if (!q) return true;
@@ -93,7 +102,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
       const hay = `${doc.num} ${doc.supplierName} ${doc.whToName} ${doc.whFromName} ${doc.note} ${doc.reason} ${doc.invoice} ${lineText}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [docs, search, typeFilter]);
+  }, [docs, effectiveDocSearch, typeFilter]);
 
   const handlePrintDocumentTags = async (
     doc: StockDocumentRecord,
@@ -196,6 +205,12 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
               leftSection={<Search size={15} />}
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setInstantDocSearch(e.currentTarget.value);
+                }
+              }}
               rightSection={
                 search ? (
                   <ActionIcon

@@ -1,6 +1,7 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
+import { normalizeUserRole } from '../auth/permissions';
 import { SERVICES_CATALOG_UPDATED_EVENT } from '../features/services/servicesCatalog';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
@@ -505,7 +506,7 @@ export async function createRepairOrder(
     kit: input.kit.trim() || 'Только устройство',
     appearance: input.appearance.trim() || null,
     device_pass: input.devicePass.trim() || null,
-    master_id: staff.role === 'master' ? staff.id : null,
+    master_id: normalizeUserRole(staff) === 'master' ? staff.id : null,
     estimate: estimateRub,
     due_date: input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : null,
     services: [],
@@ -526,7 +527,7 @@ export async function createRepairOrder(
           kit: payload.kit,
           appearance: payload.appearance,
           device_pass: payload.device_pass,
-          master: staff.role === 'master' ? staff.fullName : null,
+          master: normalizeUserRole(staff) === 'master' ? staff.fullName : null,
           estimate: estimateRub,
           due_date: payload.due_date,
         })
@@ -586,8 +587,8 @@ export async function createRepairOrder(
     appearance: input.appearance.trim(),
     devicePass: input.devicePass.trim(),
     status: 'new',
-    masterId: staff.role === 'master' ? staff.id : null,
-    masterName: staff.role === 'master' ? staff.fullName : 'Не назначен',
+    masterId: normalizeUserRole(staff) === 'master' ? staff.id : null,
+    masterName: normalizeUserRole(staff) === 'master' ? staff.fullName : 'Не назначен',
     diagnosis: '',
     estimate: estimateRub,
     approved: null,

@@ -59,6 +59,7 @@ export default defineConfig(({ mode }) => {
               '@mantine/spotlight',
             ],
             'vendor-table': ['mantine-react-table'],
+            'vendor-charts': ['@mantine/charts', 'recharts'],
             'vendor-data': ['@tanstack/react-query', '@supabase/supabase-js', 'react-hook-form', 'zod'],
           },
         },

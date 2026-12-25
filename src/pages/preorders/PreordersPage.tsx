@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
   Alert,
@@ -91,6 +92,14 @@ export function PreordersPage({
   const { isMobile } = useResponsive();
   const [activeTab, setActiveTab] = usePersistedState<PreorderTabValue>('crm_page_preorders_tab', 'all');
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_preorders_search', '');
+  const [debouncedPreorderQuery] = useDebouncedValue(searchQuery, 180);
+  const [instantPreorderQuery, setInstantPreorderQuery] = useState<string | null>(null);
+  const effectivePreorderQuery =
+    searchQuery === ''
+      ? ''
+      : instantPreorderQuery !== null && instantPreorderQuery === searchQuery
+        ? instantPreorderQuery
+        : debouncedPreorderQuery;
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [cancellingOrder, setCancellingOrder] = useState<PreorderRecord | null>(null);
   const [refundAmount, setRefundAmount] = useState<number>(0);
@@ -131,7 +140,7 @@ export function PreordersPage({
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = effectivePreorderQuery.trim().toLowerCase();
     const digits = q.replace(/\D+/g, '');
     return orders.filter((o) => {
       if (activeTab !== 'all' && o.status !== activeTab) return false;
@@ -141,7 +150,7 @@ export function PreordersPage({
       if (digits.length >= 3 && o.customerPhone.includes(digits)) return true;
       return false;
     });
-  }, [orders, activeTab, searchQuery]);
+  }, [orders, activeTab, effectivePreorderQuery]);
 
   const handleMarkArrived = async (order: PreorderRecord, nextReady: boolean) => {
     try {
@@ -459,6 +468,7 @@ export function PreordersPage({
           </Tabs>
 
           <TextInput
+            size="sm"
             placeholder="Поиск по № ПЗ, имени или телефону клиента, модели или IMEI…"
             leftSection={<Search size={16} color="#64748B" />}
             rightSection={
@@ -476,6 +486,12 @@ export function PreordersPage({
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setInstantPreorderQuery(e.currentTarget.value);
+              }
+            }}
           />
         </Stack>
       </Paper>

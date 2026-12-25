@@ -21,6 +21,7 @@ export function toKopeks(value: number | string | null | undefined): number {
 }
 
 export function fromKopeks(kopeks: number): number {
+  if (!Number.isFinite(kopeks)) return 0;
   return Math.round(kopeks) / 100;
 }
 

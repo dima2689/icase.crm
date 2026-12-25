@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
   Alert,
@@ -441,6 +442,14 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
   const canEditPrice = perms.canViewCostPrice || perms.canManageStock;
 
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_market_search', '');
+  const [debouncedMarketQuery] = useDebouncedValue(searchQuery, 180);
+  const [instantMarketQuery, setInstantMarketQuery] = useState<string | null>(null);
+  const effectiveMarketQuery =
+    searchQuery === ''
+      ? ''
+      : instantMarketQuery !== null && instantMarketQuery === searchQuery
+        ? instantMarketQuery
+        : debouncedMarketQuery;
   const [brandFilter, setBrandFilter] = usePersistedState<MarketBrandFilter>('crm_page_market_brand', 'all');
   const [onlyMoreExpensive, setOnlyMoreExpensive] = usePersistedState<boolean>('crm_page_market_more_expensive', false);
   const [onlyInStock, setOnlyInStock] = usePersistedState<boolean>('crm_page_market_in_stock', false);
@@ -518,7 +527,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
       list = list.filter((r) => r.estimatedMarginRub != null && r.estimatedMarginRub < 5000);
     }
 
-    const q = searchQuery.trim();
+    const q = effectiveMarketQuery.trim();
     if (!q) {
       return { filteredRows: list, correctedQuery: null };
     }
@@ -931,6 +940,12 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
               }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setInstantMarketQuery(e.currentTarget.value);
+                }
+              }}
             />
 
             <Box style={{ overflowX: 'auto', maxWidth: '100%' }}>

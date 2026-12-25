@@ -2448,23 +2448,13 @@ export function BulkReceivingModal({
     ],
   );
 
-  // Автосохранение черновика незавершённой приёмки в localStorage (crm_draft_receive_v1)
-  useEffect(() => {
-    if (!opened) return;
-    if (justSavedCleanRef.current) {
-      // Если после успешного сохранения пользователь начал вводить новый код или очередь — снимаем флаг
-      if (watchedSerialOrImei.trim() || batchQueue.length > 0 || watchedNotes.trim()) {
-        justSavedCleanRef.current = false;
-      } else {
-        return;
-      }
-    }
-
+  const flushReceiveDraftRef = useRef<() => void>(() => undefined);
+  flushReceiveDraftRef.current = () => {
+    if (justSavedCleanRef.current) return;
     if (!hasReceiveDraftContent) {
       clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
       return;
     }
-
     const snapshotValues = getValues();
     writePersistedState<PersistedReceivingDraftV1>(
       RECEIVE_DRAFT_STORAGE_KEY,
@@ -2481,6 +2471,31 @@ export function BulkReceivingModal({
       },
       'local',
     );
+  };
+
+  // Автосохранение черновика незавершённой приёмки в localStorage (crm_draft_receive_v1) с debounce 220мс
+  useEffect(() => {
+    if (!opened) return undefined;
+    if (justSavedCleanRef.current) {
+      if (watchedSerialOrImei.trim() || batchQueue.length > 0 || watchedNotes.trim()) {
+        justSavedCleanRef.current = false;
+      } else {
+        return undefined;
+      }
+    }
+
+    if (!hasReceiveDraftContent) {
+      clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+      return undefined;
+    }
+
+    const onPageHide = () => flushReceiveDraftRef.current();
+    const timerId = window.setTimeout(onPageHide, 220);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, [
     opened,
     hasReceiveDraftContent,
@@ -2554,9 +2569,11 @@ export function BulkReceivingModal({
 
   const handleCloseModal = () => {
     // Если форма была только что успешно проведена на склад — сбрасываем остаточные поля сессии.
-    // Если приёмка НЕ завершена — сохраняем черновик crm_draft_receive_v1 в localStorage до возврата!
+    // Если приёмка НЕ завершена — синхронно сбрасываем накопленный черновик crm_draft_receive_v1 в localStorage!
     if (justSavedCleanRef.current) {
       handleClearReceiveForm();
+    } else {
+      flushReceiveDraftRef.current();
     }
     setSmartBoxInput('');
     setBatchSaveProgress(null);

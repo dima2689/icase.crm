@@ -96,7 +96,7 @@ import {
   getDaysInStock,
   getStockAgeStatus,
 } from '../../utils/stockAge';
-import { BulkReceivingModal, type BulkReceivingPreset } from './BulkReceivingModal';
+import type { BulkReceivingPreset } from './BulkReceivingModal';
 import { ImeiHistoryDrawer } from './ImeiHistoryDrawer';
 import { downloadAvitoXmlFeed } from '../../features/marketing/avitoXmlGenerator';
 import {
@@ -151,7 +151,16 @@ import {
   type StockReservationsMap,
 } from '../../features/stock/stockReservations';
 import { WriteOffModal } from '../../features/stock/WriteOffModal';
-import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
+const LazyBulkReceivingModal = lazy(() =>
+  import('./BulkReceivingModal').then((m) => ({
+    default: m.BulkReceivingModal,
+  })),
+);
+const LazyTradeInCalculatorModal = lazy(() =>
+  import('../../features/tradein/TradeInCalculatorModal').then((m) => ({
+    default: m.TradeInCalculatorModal,
+  })),
+);
 import { StockMobileCardList } from './StockMobileCardList';
 import { QuickTransferModal } from '../../features/stock/QuickTransferModal';
 import { TransferStockModal } from './TransferStockModal';
@@ -2397,8 +2406,10 @@ export function StockScreen({
       )}
 
       {/* Модалка массовой приёмки по IMEI + фото Б/У */}
-      {allowReceive && (
-      <BulkReceivingModal
+      {allowReceive && receivingOpened && (
+      <CrmErrorBoundary compact sectionTitle="Приёмка товара на склад">
+        <Suspense fallback={null}>
+      <LazyBulkReceivingModal
         opened={receivingOpened}
         onClose={() => {
           setReceivingOpened(false);
@@ -2435,6 +2446,8 @@ export function StockScreen({
           }
         }}
       />
+        </Suspense>
+      </CrmErrorBoundary>
       )}
 
       {/* Скоростная модалка перемещения между точками по скану IMEI (Shift+T) */}
@@ -2517,13 +2530,19 @@ export function StockScreen({
         </CrmErrorBoundary>
       )}
 
-      <TradeInCalculatorModal
-        opened={tradeInCalcOpened}
-        onClose={() => setTradeInCalcOpened(false)}
-        staff={staff}
-        currentStore={currentStore}
-        storeName={currentStore?.name || 'ТЦ Союз'}
-      />
+      {tradeInCalcOpened && (
+        <CrmErrorBoundary compact sectionTitle="Калькулятор выкупа Trade-In">
+          <Suspense fallback={null}>
+            <LazyTradeInCalculatorModal
+              opened={tradeInCalcOpened}
+              onClose={() => setTradeInCalcOpened(false)}
+              staff={staff}
+              currentStore={currentStore}
+              storeName={currentStore?.name || 'ТЦ Союз'}
+            />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
       {priceTagRows.length > 0 && (
         <CrmErrorBoundary compact sectionTitle="Печать ценников">

@@ -290,6 +290,18 @@ describe('100% резервное копирование всех настрое
       ]),
     );
     window.localStorage.setItem(
+      'crm_pos_active_cart_v1',
+      JSON.stringify({ storeId: 'loc-soyuz', formValues: { items: [] } }),
+    );
+    window.localStorage.setItem(
+      'crm_draft_receive_v1',
+      JSON.stringify({ batchStreamMode: true, batchQueue: [{ imei: '356914189999776' }] }),
+    );
+    window.localStorage.setItem(
+      'icase_inventory_draft_v1',
+      JSON.stringify({ warehouseId: 'wh-cash', scannedCodes: ['356914189999776'] }),
+    );
+    window.localStorage.setItem(
       'crm_price_monitor_sources_v1',
       JSON.stringify({
         suppliers: [{ id: 'sup-1', name: 'Горбушка Опт', type: 'telegram', url: 'https://t.me/s/test', enabled: true }],
@@ -337,6 +349,9 @@ describe('100% резервное копирование всех настрое
       'icase_point',
       'crm_scanner_sound_enabled_v1',
       'crm_receive_autoprint_v1',
+      'crm_pos_active_cart_v1',
+      'crm_draft_receive_v1',
+      'icase_inventory_draft_v1',
     ];
 
     for (const key of expectedRestoredKeys) {

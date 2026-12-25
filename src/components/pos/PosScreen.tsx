@@ -1,5 +1,5 @@
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -124,7 +124,13 @@ import {
   type StockReservationRecord,
   type StockReservationsMap,
 } from '../../features/stock/stockReservations';
-import { TradeInCalculatorModal } from '../../features/tradein/TradeInCalculatorModal';
+import { CrmErrorBoundary } from '../CrmErrorBoundary';
+
+const LazyTradeInCalculatorModal = lazy(() =>
+  import('../../features/tradein/TradeInCalculatorModal').then((m) => ({
+    default: m.TradeInCalculatorModal,
+  })),
+);
 import { usePendingSiteOrders } from '../../api/woo';
 import {
   notifyTelegramHighDiscount,
@@ -847,7 +853,13 @@ export function PosScreen({
     return [...withoutOverriddenDbServices, ...localCatalogServices];
   }, [stockQuery.data, localActiveServices, canViewCostPrice]);
   const [debouncedSearchQuery] = useDebouncedValue(searchQuery, 150);
-  const effectiveCatalogSearchQuery = searchQuery === '' ? '' : debouncedSearchQuery;
+  const [instantSubmittedPosQuery, setInstantSubmittedPosQuery] = useState<string | null>(null);
+  const effectiveCatalogSearchQuery =
+    searchQuery === ''
+      ? ''
+      : instantSubmittedPosQuery !== null && instantSubmittedPosQuery === searchQuery
+        ? instantSubmittedPosQuery
+        : debouncedSearchQuery;
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
   const posCategoryOptions = useMemo(() => {
@@ -3184,10 +3196,13 @@ export function PosScreen({
                   onChange={(e) => setSearchQuery(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      const candidate = e.currentTarget.value.trim();
+                      const rawVal = e.currentTarget.value;
+                      const candidate = rawVal.trim();
+                      e.preventDefault();
                       if (candidate.length >= 6 && !/\s/.test(candidate)) {
-                        e.preventDefault();
                         handlePosBarcodeOrImeiScan(candidate);
+                      } else {
+                        setInstantSubmittedPosQuery(rawVal);
                       }
                     }
                   }}
@@ -3949,7 +3964,10 @@ export function PosScreen({
         onClose={() => setSerialPromptState(null)}
       />
 
-      <TradeInCalculatorModal
+      {tradeInCalcOpen && (
+        <CrmErrorBoundary compact sectionTitle="Калькулятор выкупа Trade-In">
+          <Suspense fallback={null}>
+      <LazyTradeInCalculatorModal
         opened={tradeInCalcOpen}
         onClose={() => setTradeInCalcOpen(false)}
         staff={staff}
@@ -3989,6 +4007,9 @@ export function PosScreen({
           }, 0);
         }}
       />
+          </Suspense>
+        </CrmErrorBoundary>
+      )}
 
       <SaleSuccessModal
         receipt={completedReceipt}
