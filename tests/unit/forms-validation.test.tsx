@@ -632,4 +632,53 @@ describe('POS-касса: строгий запрет продажи серий�
     const marginBadge = screen.getByTestId('receiving-margin-badge');
     expect(marginBadge.textContent).toMatch(/\+12\s*500.*14%/);
   });
+
+  it('Кнопка «+ Создать модель» в селекторе приёмки: открывает QuickCreateModelModal из nothingFoundMessage с предзаполненным именем, брендом, категорией String(id) и флагом серийного товара', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <BulkReceivingModal
+        opened
+        onClose={() => undefined}
+        staff={MOCK_ADMIN_STAFF}
+        currentStore={MOCK_STORE}
+        defaultWarehouseId="wh-cash"
+        warehouses={[
+          {
+            id: 'wh-cash',
+            name: 'Витрина ТЦ Союз',
+            kind: 'retail',
+            pointId: 'loc-main',
+            pointName: 'ТЦ Союз',
+          },
+        ]}
+        categories={[
+          { id: 'cat-1', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+        ]}
+        suppliers={[]}
+        existingProducts={[]}
+        existingRows={[]}
+        activeImeis={[]}
+      />,
+    );
+
+    expect(screen.getByTestId('quick-create-model-btn').textContent).toContain('+ Создать');
+
+    const modelInput = screen.getByRole('textbox', { name: 'Модель' });
+    await user.click(modelInput);
+    await user.type(modelInput, 'iPhone 17 Air 256GB');
+
+    const emptyCreateBtn = await screen.findByTestId('quick-create-model-empty-btn');
+    expect(emptyCreateBtn.textContent).toContain('+ Создать модель «iPhone 17 Air 256GB»');
+
+    await user.click(emptyCreateBtn);
+
+    const modalNameInput = (await screen.findByTestId('quick-create-model-name')).querySelector('input') ?? (screen.getByLabelText(/Название модели/i) as HTMLInputElement);
+    expect((modalNameInput as HTMLInputElement).value).toBe('iPhone 17 Air 256GB');
+
+    const brandInput = screen.getByLabelText(/Бренд/i) as HTMLInputElement;
+    expect(brandInput.value).toBe('Apple');
+
+    const serialSwitch = screen.getByRole('switch', { name: /Серийный товар \(IMEI \/ S\/N\)/i }) as HTMLInputElement;
+    expect(serialSwitch.checked).toBe(true);
+  });
 });

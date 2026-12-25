@@ -889,4 +889,78 @@ test.describe('Модальные окна, правые шторки и вал�
       'Всего к перемещению: 1 шт.',
     );
   });
+
+  test('Быстрое создание модели «+ Создать модель» в приёмке: nothingFoundMessage, мини-модалка поверх приёмки на 375px без скролла, автовыбор String(id) и самообучение EAN/TAC', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mock = await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+
+    await page.getByRole('button', { name: /Приёмка/i }).first().click();
+    const receiveDialog = page.getByRole('dialog').last();
+    await expect(receiveDialog).toBeVisible();
+
+    // 1. Сканируем новый незнакомый EAN коробки (4601234567893 — валидный EAN-13) для проверки последующего автообучения
+    const smartScanner = receiveDialog.getByTestId('smart-box-scan-input');
+    await smartScanner.fill('4601234567893');
+    await smartScanner.press('Enter');
+    await expect(receiveDialog.getByTestId('scan1-new-code-hint')).toBeVisible();
+
+    // 2. Вводим новую модель в поиск -> в nothingFoundMessage появляется кликабельная кнопка «+ Создать модель «iPhone 17 Air 256GB»»
+    const modelField = receiveDialog.getByRole('textbox', { name: 'Модель' });
+    await modelField.click();
+    await modelField.fill('iPhone 17 Air 256GB');
+
+    const createFromEmptyBtn = page.getByTestId('quick-create-model-empty-btn');
+    await expect(createFromEmptyBtn).toBeVisible();
+    await expect(createFromEmptyBtn).toContainText('+ Создать модель «iPhone 17 Air 256GB»');
+    await createFromEmptyBtn.click();
+
+    // 3. Мини-модалка открывается поверх окна приёмки на мобильном 375×812 без обрезания и без горизонтального скролла
+    const quickCreateModal = page.getByRole('dialog', { name: /Создать модель/i });
+    await expect(quickCreateModal).toBeVisible();
+
+    const overflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowPx).toBeLessThanOrEqual(1);
+
+    const submitBtn = quickCreateModal.getByTestId('quick-create-model-submit');
+    const modalBox = await quickCreateModal.boundingBox();
+    const submitBox = await submitBtn.boundingBox();
+    expect(modalBox).not.toBeNull();
+    expect(submitBox).not.toBeNull();
+    if (modalBox && submitBox) {
+      expect(modalBox.x).toBeGreaterThanOrEqual(0);
+      expect(modalBox.x + modalBox.width).toBeLessThanOrEqual(376);
+      expect(submitBox.y + submitBox.height).toBeLessThanOrEqual(813);
+    }
+
+    await expect(quickCreateModal.getByLabel(/Название модели/i)).toHaveValue('iPhone 17 Air 256GB');
+    await expect(quickCreateModal.getByLabel(/Бренд/i)).toHaveValue('Apple');
+
+    // Указываем базовую розничную цену 119 990 ₽ и создаём модель
+    await quickCreateModal.getByLabel(/Базовая розничная цена/i).fill('119990');
+    await submitBtn.click();
+
+    // 4. Мини-модалка закрылась, уведомление показано, модель и базовая цена автоматически подставлены в форму приёмки
+    await expect(quickCreateModal).toBeHidden();
+    await expect(page.getByText('Модель «iPhone 17 Air 256GB» добавлена и выбрана')).toBeVisible();
+    await expect(modelField).toHaveValue('iPhone 17 Air 256GB');
+    await expect(receiveDialog.getByLabel(/Розничная цена/i)).toHaveValue(/119\s*990/);
+
+    // 5. Сканируем валидный 15-значный IMEI и принимаем на склад -> проверяем сохранение связки EAN в самообучаемый кэш
+    const imeiInput = receiveDialog.locator('[data-scanner-input="true"]').first();
+    await imeiInput.fill('356914189999776');
+    await receiveDialog.getByRole('button', { name: /Принять на склад/i }).click();
+
+    await expect(receiveDialog).toContainText('Принято за сессию: 1 шт.');
+    const learnedEanSaved = await page.evaluate(() => {
+      const raw = window.localStorage.getItem('crm_learned_ean_map_v1') || '';
+      return raw.includes('4601234567893') && raw.includes('iPhone 17 Air 256GB');
+    });
+    expect(learnedEanSaved).toBe(true);
+    expect(mock.db.products.some((p) => p.name === 'iPhone 17 Air 256GB')).toBe(true);
+  });
 });

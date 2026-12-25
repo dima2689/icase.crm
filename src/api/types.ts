@@ -425,6 +425,7 @@ export interface CreateProductInput {
   name: string;
   categoryId: string | null;
   trackingType: ReceivingTrackingType;
+  brand?: string;
   barcode?: string;
   price?: number;
   onSite?: boolean;

@@ -687,12 +687,13 @@ export async function createProductInCatalog(
   const trackSerial = input.trackingType !== 'quantity';
   const cleanBarcode = input.barcode?.trim() || null;
   const parsedAttrs = inferProductCatalogAttributes(cleanName);
+  const resolvedBrand = input.brand?.trim() || parsedAttrs.brand;
 
   const insertPayload: Record<string, unknown> = {
     name: cleanName,
     category_id: input.categoryId || null,
     barcode: cleanBarcode,
-    brand: parsedAttrs.brand,
+    brand: resolvedBrand,
     model: parsedAttrs.model,
     memory: parsedAttrs.memory,
     color: parsedAttrs.color,
@@ -720,7 +721,7 @@ export async function createProductInCatalog(
     id: createdId,
     name: String(row.name ?? cleanName),
     categoryId: String(row.category_id ?? input.categoryId ?? ''),
-    brand: String(row.brand ?? parsedAttrs.brand ?? ''),
+    brand: String(row.brand ?? resolvedBrand ?? ''),
     model: String(row.model ?? parsedAttrs.model ?? ''),
     memory: String(row.memory ?? parsedAttrs.memory ?? ''),
     color: String(row.color ?? parsedAttrs.color ?? ''),
@@ -1103,6 +1104,7 @@ export function useCreateProduct(staff: StaffProfile) {
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
       void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
     },
   });
 }
