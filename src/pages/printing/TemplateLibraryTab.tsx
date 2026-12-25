@@ -556,8 +556,8 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
             Восстановить заводской макет для шаблона <b>«{resetConfirmTpl?.name}»</b>? Все ручные
             изменения в этом шаблоне будут заменены стандартной разметкой.
           </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={() => setResetConfirmTpl(null)}>
+          <Group justify="flex-end" gap="xs" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" onClick={() => setResetConfirmTpl(null)}>
               Отмена
             </Button>
             <Button

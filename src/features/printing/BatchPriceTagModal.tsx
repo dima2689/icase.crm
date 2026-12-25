@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Divider,
   Group,
   Modal,
   NumberInput,
@@ -726,10 +725,14 @@ export function BatchPriceTagModal({
             />
           )}
 
-          <Divider color="#E2E8F0" />
-
           {/* 5. Футер действий */}
-          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+          <Group
+            justify="space-between"
+            align="center"
+            wrap="wrap"
+            gap="xs"
+            className="crm-sticky-modal-footer"
+          >
             <Button
               variant="default"
               size="sm"

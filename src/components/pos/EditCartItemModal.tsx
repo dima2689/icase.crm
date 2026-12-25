@@ -295,7 +295,7 @@ export function EditCartItemModal({
                 </Text>
                 {(line.imei || line.serialNo) && (
                   <Text size="xs" c="dimmed" className="mono-imei" mt={2}>
-                    {line.imei ? `IMEI: ${line.imei}` : `S/N: ${line.serialNo}`}
+                    {line.imei ? `IMEI: ${line.imei}` : line.serialNo ? `S/N: ${line.serialNo}` : ''}
                   </Text>
                 )}
               </Paper>

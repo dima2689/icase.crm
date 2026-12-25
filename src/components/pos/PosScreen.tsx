@@ -2450,7 +2450,7 @@ export function PosScreen({
                                   : undefined
                               }
                             >
-                              {liveItem.imei ? `IMEI: ${liveItem.imei}` : `SN: ${liveItem.serialNo}`}
+                              {liveItem.imei ? `IMEI: ${liveItem.imei}` : liveItem.serialNo ? `SN: ${liveItem.serialNo}` : ''}
                             </Text>
                           </Group>
                         )}
@@ -3336,7 +3336,7 @@ export function PosScreen({
                   {canManageServices && (
                     <Button
                       type="button"
-                      size="compact-xs"
+                      size="xs"
                       variant="light"
                       color="blue"
                       leftSection={<Plus size={13} />}

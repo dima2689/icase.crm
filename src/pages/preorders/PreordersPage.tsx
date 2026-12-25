@@ -850,7 +850,7 @@ export function PreordersPage({
               </Stack>
             </Radio.Group>
 
-            <Group justify="flex-end" gap="xs" mt="xs">
+            <Group justify="flex-end" gap="xs" grow={isMobile} className="crm-sticky-modal-footer">
               <Button variant="default" onClick={() => setUnitPickerOrder(null)}>
                 Отмена
               </Button>
@@ -953,7 +953,7 @@ export function PreordersPage({
               onChange={(e) => setCancelReason(e.currentTarget.value)}
             />
 
-            <Group justify="flex-end" gap="xs" mt="xs">
+            <Group justify="flex-end" gap="xs" grow={isMobile} className="crm-sticky-modal-footer">
               <Button variant="default" onClick={() => setCancellingOrder(null)}>
                 Назад
               </Button>

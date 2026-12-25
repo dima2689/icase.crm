@@ -56,6 +56,8 @@ body,
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ── Общие адаптивные утилиты для экранов, таблиц и полноэкранных модалок ── */
@@ -119,15 +121,43 @@ body,
   min-width: 0;
 }
 
-.crm-sticky-modal-footer {
+.crm-sticky-modal-footer,
+.crm-modal-sticky-footer {
   position: sticky;
   bottom: 0;
   z-index: 20;
   background-color: #FFFFFF;
   border-top: 1px solid #E2E8F0;
-  margin-top: 12px;
+  margin-top: auto;
   padding-top: 12px;
-  padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Гарантия прокручиваемого тела и закреплённого внизу футера для fullScreen-модалок на мобильных */
+@media (max-width: 48em) {
+  .mantine-Modal-content[data-full-screen] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mantine-Modal-content[data-full-screen] > .mantine-Modal-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mantine-Modal-content[data-full-screen] > .mantine-Modal-body > form,
+  .mantine-Modal-content[data-full-screen] > .mantine-Modal-body > .mantine-Stack-root {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+/* Длинные названия моделей, SKU и бейджи никогда не распирают flex/grid карточки за ширину экрана */
+.mantine-Paper-root,
+.mantine-Card-root {
+  min-width: 0;
 }
 
 /* ── POS-терминал: фиксированный split-screen 100dvh без скролла страницы ── */
@@ -400,15 +430,5 @@ body,
 .crm-card {
   background-color: #FFFFFF;
   border: 1px solid #E2E8F0;
-  border-radius: 10px;
-}
-
-.crm-modal-sticky-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
-  background-color: #FFFFFF;
-  border-top: 1px solid #E2E8F0;
-  padding: 12px 0 4px;
-  margin-top: 12px;
+  border-radius: var(--mantine-radius-md, 8px);
 }

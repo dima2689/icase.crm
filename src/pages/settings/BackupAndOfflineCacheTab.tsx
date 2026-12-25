@@ -624,7 +624,7 @@ export function BackupAndOfflineCacheTab({
                 </Stack>
               </Radio.Group>
 
-              <Group justify="flex-end" grow={isMobile} gap="xs" mt="xs">
+              <Group justify="flex-end" grow={isMobile} gap="xs" className="crm-sticky-modal-footer">
                 <Button
                   variant="default"
                   className="crm-touch-btn"

@@ -261,22 +261,19 @@ export function QuickCreateModelModal({
       opened={opened}
       onClose={onClose}
       size="sm"
+      fullScreen={isMobile}
       centered
       withinPortal
       zIndex={480}
       radius="md"
       padding={isMobile ? 'sm' : 'md'}
       styles={{
-        inner: {
-          padding: isMobile ? '12px' : undefined,
-        },
         content: {
           width: '100%',
-          maxWidth: isMobile ? 'calc(100vw - 24px)' : undefined,
-          maxHeight: 'calc(100dvh - 24px)',
+          maxHeight: isMobile ? '100dvh' : 'calc(100dvh - 24px)',
           overflowY: 'auto',
           overflowX: 'hidden',
-          border: '1px solid #E2E8F0',
+          border: isMobile ? undefined : '1px solid #E2E8F0',
         },
       }}
       title={
@@ -288,8 +285,13 @@ export function QuickCreateModelModal({
         </Group>
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} noValidate data-testid="quick-create-model-form">
-        <Stack gap="sm">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        noValidate
+        data-testid="quick-create-model-form"
+        style={{ display: 'flex', flexDirection: 'column', flex: 1 }}
+      >
+        <Stack gap="sm" style={{ flex: 1 }}>
           <TextInput
             ref={nameInputRef}
             data-autofocus
@@ -381,11 +383,18 @@ export function QuickCreateModelModal({
             </Group>
           </Paper>
 
-          <Group justify="flex-end" gap="xs" pt={4} wrap="nowrap">
+          <Group
+            justify="flex-end"
+            gap="xs"
+            wrap="nowrap"
+            className="crm-sticky-modal-footer"
+          >
             <Button
               type="button"
               variant="default"
               size="sm"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? 1 : undefined }}
               onClick={onClose}
             >
               Отмена
@@ -394,6 +403,8 @@ export function QuickCreateModelModal({
               type="submit"
               color="blue"
               size="sm"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? 1 : undefined }}
               data-testid="quick-create-model-submit"
               loading={createProductMutation.isPending}
             >

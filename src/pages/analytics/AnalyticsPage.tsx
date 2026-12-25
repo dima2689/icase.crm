@@ -248,7 +248,7 @@ export function AnalyticsPage({
                 ) : (
                   <Box className="crm-scroll-strip" style={{ maxWidth: '100%' }}>
                     <SegmentedControl
-                      size="xs"
+                      size="sm"
                       color="blue"
                       value={period}
                       onChange={(val) => setPeriod(val as AnalyticsPeriod)}
@@ -258,7 +258,7 @@ export function AnalyticsPage({
                 )}
 
                 <Select
-                  size="xs"
+                  size="sm"
                   aria-label="Фильтр торговой точки"
                   allowDeselect={false}
                   value={locationId}
@@ -266,13 +266,13 @@ export function AnalyticsPage({
                   data={storeOptions}
                   style={{
                     flex: isMobile ? '1 1 160px' : undefined,
-                    width: isMobile ? undefined : 190,
+                    width: isMobile ? undefined : 195,
                   }}
                 />
 
                 {activeTab === 'overview' && (
                   <Button
-                    size="xs"
+                    size="sm"
                     color="green"
                     variant="light"
                     className="crm-touch-btn"

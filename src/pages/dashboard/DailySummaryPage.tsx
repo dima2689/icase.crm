@@ -617,7 +617,7 @@ export function DailySummaryPage({
             <Group gap="xs" wrap="nowrap" style={{ width: isMobile && visibleStores.length > 1 ? '100%' : 'auto' }}>
               {visibleStores.length > 1 && (
                 <Select
-                  size="xs"
+                  size="sm"
                   aria-label="Выбор торговой точки для сводки дня"
                   leftSection={<Store size={14} />}
                   allowDeselect={false}
@@ -652,13 +652,13 @@ export function DailySummaryPage({
             </Group>
           </Group>
 
-          {/* Компактный ряд быстрых кнопок */}
+          {/* Ряд быстрых операционных кнопок */}
           <Group gap="xs" wrap="wrap">
             {perms.canAccessSection('pos') && (
               <Button
-                size="xs"
+                size="sm"
                 color="blue"
-                leftSection={<ShoppingCart size={14} />}
+                leftSection={<ShoppingCart size={15} />}
                 onClick={onOpenPos}
               >
                 Открыть POS
@@ -667,10 +667,10 @@ export function DailySummaryPage({
 
             {canSeeStock && perms.canManageStock && (
               <Button
-                size="xs"
+                size="sm"
                 variant="light"
                 color="teal"
-                leftSection={<PackagePlus size={14} />}
+                leftSection={<PackagePlus size={15} />}
                 onClick={onOpenStockReceive}
               >
                 Приёмка
@@ -678,10 +678,10 @@ export function DailySummaryPage({
             )}
 
             <Button
-              size="xs"
+              size="sm"
               variant="light"
               color="cyan"
-              leftSection={<ShieldCheck size={14} />}
+              leftSection={<ShieldCheck size={15} />}
               onClick={onOpenWarrantyChecker}
             >
               Проверка гарантии
@@ -689,10 +689,10 @@ export function DailySummaryPage({
 
             {canSeeShifts && (
               <Button
-                size="xs"
+                size="sm"
                 variant="light"
                 color="indigo"
-                leftSection={<Wallet size={14} />}
+                leftSection={<Wallet size={15} />}
                 onClick={handleCashOutButtonClick}
               >
                 Инкассация / Расход
@@ -701,10 +701,10 @@ export function DailySummaryPage({
 
             {canSeePreorders && (
               <Button
-                size="xs"
+                size="sm"
                 variant="light"
                 color="grape"
-                leftSection={<Plus size={14} />}
+                leftSection={<Plus size={15} />}
                 onClick={() => setQuickPreorderOpen(true)}
               >
                 + Предзаказ

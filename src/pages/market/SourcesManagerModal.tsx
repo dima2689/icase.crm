@@ -425,11 +425,13 @@ export function SourcesManagerModal({
           </Paper>
         </form>
 
-        <Group justify="flex-end">
-          <Button variant="default" size="sm" onClick={onClose}>
-            Закрыть
-          </Button>
-        </Group>
+        <Box className="crm-sticky-modal-footer">
+          <Group justify="flex-end">
+            <Button variant="default" size="sm" fullWidth={isMobile} onClick={onClose}>
+              Закрыть
+            </Button>
+          </Group>
+        </Box>
       </Stack>
     </Modal>
   );

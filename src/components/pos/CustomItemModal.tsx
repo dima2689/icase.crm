@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  Box,
   Button,
   Chip,
   Group,
@@ -243,14 +244,16 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
             <code>{watchedKind}</code>).
           </Text>
 
-          <Group justify="flex-end" mt="xs" grow={isMobile}>
-            <Button variant="default" onClick={handleClose} mih={42}>
-              Отмена
-            </Button>
-            <Button type="submit" color="blue" mih={42}>
-              Добавить в чек
-            </Button>
-          </Group>
+          <Box className="crm-sticky-modal-footer">
+            <Group justify="flex-end" grow={isMobile} gap="xs">
+              <Button variant="default" onClick={handleClose} mih={42}>
+                Отмена
+              </Button>
+              <Button type="submit" color="blue" mih={42}>
+                Добавить в чек
+              </Button>
+            </Group>
+          </Box>
         </Stack>
       </form>
     </Modal>

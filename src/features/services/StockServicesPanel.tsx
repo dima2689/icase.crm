@@ -154,13 +154,13 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
           <Group gap="sm" wrap="wrap" align="center">
             <TextInput
               placeholder="Поиск услуги по названию или описанию..."
-              size={isMobile ? 'md' : 'sm'}
+              size="sm"
               style={{ flex: '1 1 240px', minWidth: 0 }}
               leftSection={<Search size={15} />}
               rightSection={
                 search ? (
-                  <ActionIcon size="xs" variant="subtle" onClick={() => setSearch('')}>
-                    <X size={13} />
+                  <ActionIcon size="sm" variant="subtle" onClick={() => setSearch('')}>
+                    <X size={14} />
                   </ActionIcon>
                 ) : undefined
               }
@@ -176,7 +176,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
 
             {isMobile ? (
               <Select
-                size="md"
+                size="sm"
                 style={{ width: '100%' }}
                 allowDeselect={false}
                 data={categoryFilterData}
@@ -306,6 +306,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
           radius="md"
           style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', overflow: 'hidden' }}
         >
+          <Table.ScrollContainer minWidth={640}>
           <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
             <Table.Thead style={{ backgroundColor: '#F8FAFC' }}>
               <Table.Tr>
@@ -412,6 +413,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
               ))}
             </Table.Tbody>
           </Table>
+          </Table.ScrollContainer>
         </Paper>
       )}
 

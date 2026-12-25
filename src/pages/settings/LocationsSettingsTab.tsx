@@ -939,7 +939,7 @@ export function LocationsSettingsTab({
                   <span />
                 )}
 
-                <Group gap="xs" grow={isMobile} style={{ flex: isMobile ? '1 1 100%' : undefined }}>
+                <Group gap="xs" grow={isMobile} style={{ flex: isMobile ? '1 1 100%' : undefined }} className="crm-sticky-modal-footer">
                   <Button
                     variant="default"
                     disabled={savingRequisites}
@@ -1021,7 +1021,7 @@ export function LocationsSettingsTab({
               />
             </Paper>
 
-            <Group justify="flex-end" grow={isMobile} gap="xs" mt="xs">
+            <Group justify="flex-end" grow={isMobile} gap="xs" className="crm-sticky-modal-footer">
               <Button
                 variant="default"
                 disabled={createPointMutation.isPending}

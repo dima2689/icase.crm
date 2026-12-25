@@ -2396,8 +2396,8 @@ export function TemplateDesignerTab({
               setIsDirty(true);
             }}
           />
-          <Group justify="flex-end" mt="xs">
-            <Button color="blue" onClick={() => setRenameModalOpen(false)}>
+          <Group justify="flex-end" className="crm-sticky-modal-footer">
+            <Button color="blue" size="sm" fullWidth={isMobile} onClick={() => setRenameModalOpen(false)}>
               Готово
             </Button>
           </Group>
@@ -2485,8 +2485,8 @@ export function TemplateDesignerTab({
             />
           </Group>
 
-          <Group justify="flex-end" gap="xs" mt="xs">
-            <Button variant="default" onClick={() => setCreateModalOpen(false)}>
+          <Group justify="flex-end" gap="xs" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" onClick={() => setCreateModalOpen(false)}>
               Отмена
             </Button>
             <Button
@@ -2514,8 +2514,8 @@ export function TemplateDesignerTab({
             В шаблоне <b>«{name}»</b> есть несохранённые правки. Сохранить их перед переходом к{' '}
             <b>«{pendingSwitchTemplate?.name}»</b>?
           </Text>
-          <Group justify="flex-end" gap="xs" wrap="wrap">
-            <Button variant="default" onClick={() => setPendingSwitchTemplate(null)}>
+          <Group justify="flex-end" gap="xs" wrap="wrap" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" onClick={() => setPendingSwitchTemplate(null)}>
               Отмена
             </Button>
             <Button
@@ -2562,8 +2562,8 @@ export function TemplateDesignerTab({
             Вернуть заводскую разметку для шаблона <b>«{templateRecord.name}»</b>? Текущие правки на
             холсте будут заменены стандартным макетом.
           </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={() => setResetConfirmOpen(false)}>
+          <Group justify="flex-end" gap="xs" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" onClick={() => setResetConfirmOpen(false)}>
               Отмена
             </Button>
             <Button

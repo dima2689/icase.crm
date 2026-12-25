@@ -67,7 +67,7 @@ export function ImeiPickerModal({
       centered
     >
       {item && (
-        <Stack gap="sm">
+        <Stack gap="sm" style={{ flex: 1 }}>
           <Box>
             <Text fw={600} size="sm">
               {item.name}
@@ -85,7 +85,7 @@ export function ImeiPickerModal({
             onChange={(e) => setFilterQuery(e.currentTarget.value)}
           />
 
-          <ScrollArea.Autosize mah={380} offsetScrollbars>
+          <ScrollArea.Autosize mah={isMobile ? 'calc(100dvh - 230px)' : 380} offsetScrollbars>
             <Stack gap="xs">
               {filteredUnits.length === 0 ? (
                 <Text size="sm" c="dimmed" ta="center" py="lg">
@@ -169,6 +169,18 @@ export function ImeiPickerModal({
               )}
             </Stack>
           </ScrollArea.Autosize>
+
+          <Group justify="flex-end" className="crm-sticky-modal-footer">
+            <Button
+              variant="default"
+              size="sm"
+              fullWidth={isMobile}
+              className="crm-touch-btn"
+              onClick={handleClose}
+            >
+              Закрыть
+            </Button>
+          </Group>
         </Stack>
       )}
     </Modal>

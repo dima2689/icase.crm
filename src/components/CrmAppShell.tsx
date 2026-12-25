@@ -441,7 +441,7 @@ export function CrmAppShell({
                   visibleFrom="sm"
                   variant="subtle"
                   color="gray"
-                  size="xs"
+                  size="sm"
                   px="xs"
                   loading={signingOut}
                   onClick={handleLogout}

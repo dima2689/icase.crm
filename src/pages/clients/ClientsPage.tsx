@@ -589,6 +589,7 @@ export function ClientsPage({
         >
           <Group justify="space-between" align="center" gap="sm" wrap="wrap">
             <TextInput
+              size="sm"
               style={{ flex: '1 1 240px', minWidth: 0, width: isMobile ? '100%' : 'auto' }}
               placeholder="Поиск по имени, телефону (+7 / 8 / без маски) или IMEI / S/N устройства…"
               leftSection={<Search size={16} />}
@@ -611,7 +612,7 @@ export function ClientsPage({
 
             <Box className="crm-scroll-strip" style={{ width: isMobile ? '100%' : 'auto' }}>
               <SegmentedControl
-                size="xs"
+                size="sm"
                 value={segment}
                 onChange={(v) => setSegment(v as ClientFilterSegment)}
                 data={[

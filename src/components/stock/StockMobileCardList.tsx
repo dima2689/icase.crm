@@ -517,7 +517,7 @@ export function StockMobileCardList({
 
               {codeValue && (
                 <Text size="11px" c="dimmed" className="mono-imei">
-                  {item.imei ? `IMEI: ${item.imei}` : item.serialNo ? `S/N: ${item.serialNo}` : `SKU: ${item.sku}`}
+                  {item.imei ? `IMEI: ${item.imei}` : item.serialNo ? `S/N: ${item.serialNo}` : item.sku ? `SKU: ${item.sku}` : 'Без артикула'}
                 </Text>
               )}
             </Stack>

@@ -1297,19 +1297,19 @@ export function PayrollTab({
                 </Group>
               </Paper>
 
-              <Group justify="space-between" mt="xs">
-                <Button size="xs" variant="subtle" color="gray" onClick={handleClearAdjustment}>
+              <Group justify="space-between" wrap="wrap" gap="xs" className="crm-sticky-modal-footer">
+                <Button size="sm" variant="subtle" color="gray" onClick={handleClearAdjustment}>
                   Очистить
                 </Button>
                 <Group gap="xs">
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="default"
                     onClick={() => setAdjustmentDraft(null)}
                   >
                     Отмена
                   </Button>
-                  <Button size="xs" color="teal" onClick={handleSaveAdjustment}>
+                  <Button size="sm" color="teal" onClick={handleSaveAdjustment}>
                     Сохранить
                   </Button>
                 </Group>

@@ -3,7 +3,6 @@ import {
   Badge,
   Box,
   Button,
-  Divider,
   Group,
   Modal,
   NumberInput,
@@ -318,7 +317,7 @@ export function PriceTagPrintModal({
                   )}
                   {(singleRow.imei || singleRow.sku) && (
                     <Text size="xs" c="dimmed" className="tabular-nums">
-                      {singleRow.imei ? `IMEI: ${singleRow.imei}` : `SKU: ${singleRow.sku}`}
+                      {singleRow.imei ? `IMEI: ${singleRow.imei}` : singleRow.serialNo ? `S/N: ${singleRow.serialNo}` : singleRow.sku ? `SKU: ${singleRow.sku}` : 'Без артикула'}
                     </Text>
                   )}
                 </Group>
@@ -508,9 +507,7 @@ export function PriceTagPrintModal({
           </Stack>
         </Paper>
 
-        <Divider color="#E2E8F0" />
-
-        <Group justify="space-between" wrap="wrap" gap="xs">
+        <Group justify="space-between" wrap="wrap" gap="xs" className="crm-sticky-modal-footer">
           <Button
             variant="default"
             size="sm"

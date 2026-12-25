@@ -1,4 +1,4 @@
-export type MockRole = 'admin' | 'seller';
+export type MockRole = 'admin' | 'owner' | 'seller';
 
 const NOW_ISO = '2026-12-24T09:00:00.000Z';
 const TODAY_DATE = new Date().toISOString().slice(0, 10);
@@ -30,7 +30,7 @@ export function createMockDatabase(role: MockRole = 'admin') {
     created_at: '2026-03-15T09:00:00.000Z',
   };
 
-  const activeEmployee = role === 'admin' ? staffAdmin : staffSeller;
+  const activeEmployee = role === 'seller' ? staffSeller : staffAdmin;
 
   const points = [
     {

@@ -1147,22 +1147,22 @@ export function ShiftsScreen({
           <Stack gap="sm">
             {/* Панель фильтров чеков */}
             <Paper p="sm">
-              <Group gap="xs" wrap="wrap" align="flex-end">
+              <Group gap="xs" wrap="wrap" align="center">
                 <TextInput
-                  size="xs"
-                  style={{ flex: '1 1 230px' }}
+                  size="sm"
+                  style={{ flex: '1 1 230px', minWidth: 0 }}
                   placeholder="Поиск по № чека, клиенту, телефону или IMEI…"
                   leftSection={<Search size={15} />}
                   rightSection={
                     receiptSearch ? (
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray"
                         onClick={() => setReceiptSearch('')}
                         aria-label="Очистить поиск чеков"
                       >
-                        <X size={13} />
+                        <X size={14} />
                       </ActionIcon>
                     ) : null
                   }
@@ -1172,7 +1172,7 @@ export function ShiftsScreen({
 
                 <Box className="crm-scroll-strip">
                   <SegmentedControl
-                    size="xs"
+                    size="sm"
                     color="blue"
                     value={periodFilter}
                     onChange={(v) => setPeriodFilter(v as ReceiptPeriodFilter)}
@@ -1186,8 +1186,8 @@ export function ShiftsScreen({
                 </Box>
 
                 <Select
-                  size="xs"
-                  w={{ base: '100%', xs: 155 }}
+                  size="sm"
+                  w={{ base: '100%', xs: 165 }}
                   allowDeselect={false}
                   aria-label="Фильтр способа оплаты"
                   value={paymentFilter}
@@ -1203,7 +1203,7 @@ export function ShiftsScreen({
 
                 <Box className="crm-scroll-strip">
                   <SegmentedControl
-                    size="xs"
+                    size="sm"
                     value={statusFilter}
                     onChange={(v) => setStatusFilter(v as ReceiptStatusFilter)}
                     data={[
@@ -1215,7 +1215,7 @@ export function ShiftsScreen({
                 </Box>
 
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="light"
                   color="green"
                   style={{ width: isMobile ? '100%' : undefined }}

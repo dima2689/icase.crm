@@ -4695,22 +4695,23 @@ export function BulkReceivingModal({
                   </Text>
                 </Group>
 
-                <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
-                  {hasReceiveDraftContent && (
+                {hasReceiveDraftContent && (
+                  <Group justify="flex-end">
                     <Button
                       type="button"
                       variant="subtle"
                       color="red"
-                      size="xs"
-                      px={8}
-                      style={{ flexShrink: 0 }}
+                      size="compact-xs"
+                      leftSection={<RotateCcw size={12} />}
                       data-testid="receive-clear-form-btn"
                       onClick={handleClearReceiveForm}
                     >
                       Очистить форму
                     </Button>
-                  )}
+                  </Group>
+                )}
 
+                <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
                   <Button
                     type="button"
                     variant="default"
@@ -4727,7 +4728,7 @@ export function BulkReceivingModal({
                       type="button"
                       color="teal"
                       size="sm"
-                      fullWidth
+                      style={{ flex: 1, minWidth: 0 }}
                       className="crm-touch-btn tabular-nums"
                       data-testid="batch-receive-submit-btn"
                       loading={receiveMutation.isPending || batchSaveProgress !== null}
@@ -4741,7 +4742,7 @@ export function BulkReceivingModal({
                       type="submit"
                       color="blue"
                       size="sm"
-                      fullWidth
+                      style={{ flex: 1, minWidth: 0 }}
                       className="crm-touch-btn"
                       data-testid="single-receive-submit-btn"
                       loading={receiveMutation.isPending}

@@ -386,9 +386,9 @@ export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTab
 
             <Group justify="space-between" wrap="wrap" gap="xs" pt="xs">
               <Button
-                size="xs"
+                size="sm"
                 variant="default"
-                leftSection={<RotateCcw size={14} />}
+                leftSection={<RotateCcw size={15} />}
                 onClick={handleResetAll}
               >
                 Сбросить к стандарту

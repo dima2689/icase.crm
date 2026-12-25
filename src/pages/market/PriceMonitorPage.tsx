@@ -950,7 +950,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
 
             <Box style={{ overflowX: 'auto', maxWidth: '100%' }}>
               <SegmentedControl
-                size="xs"
+                size="sm"
                 radius="md"
                 color="blue"
                 value={brandFilter}

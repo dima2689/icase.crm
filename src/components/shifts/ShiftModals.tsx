@@ -883,8 +883,8 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
             )}
           </ScrollArea.Autosize>
 
-          <Group justify="flex-end">
-            <Button variant="default" onClick={onClose}>
+          <Group justify="flex-end" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" fullWidth={isMobile} className="crm-touch-btn" onClick={onClose}>
               Закрыть
             </Button>
           </Group>

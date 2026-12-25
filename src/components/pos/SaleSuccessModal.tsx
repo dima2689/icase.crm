@@ -178,7 +178,7 @@ export function SaleSuccessModal({
               </Stack>
             </Paper>
 
-            <Stack gap="xs">
+            <Stack gap="xs" className="crm-sticky-modal-footer">
               <Button
                 variant="light"
                 color="indigo"
