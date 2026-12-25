@@ -1,14 +1,17 @@
-import { useEffect } from 'react';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, useEffect } from 'react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isOwnerOrAdminUser,
   normalizeStaffRole,
   normalizeUserRole,
+  PermissionsProvider,
+  RequirePermission,
   usePermissions,
-} from '../../src/auth/permissions';
-import { canEditClientDiscount, canManageClient } from '../../src/api/types';
+} from '../../src/auth/rbac';
+import { sanitizeHydratedStartupAuthContext, type StartupAuthContext } from '../../src/api/auth';
+import { canEditClientDiscount, canManageClient, type StaffProfile } from '../../src/api/types';
 import { filterGrantedUnitPatch, GRANTED_UNIT_UPDATE_COLUMNS } from '../../src/api/stock';
 import { usePersistedState } from '../../src/hooks/usePersistedState';
 import { useServicesCatalog } from '../../src/features/services/servicesCatalog';
@@ -49,6 +52,14 @@ describe('RBAC: normalizeUserRole & usePermissions для Владельца (ow
       label: 'app_metadata.role = "owner" (гидратация без isActive)',
       input: { id: 'u14', app_metadata: { role: 'owner' } },
     },
+    {
+      label: 'вложенный employee.staff_role = "владелец" со старыми denied_access',
+      input: {
+        id: 'u15',
+        employee: { staff_role: 'владелец' },
+        denied_access: ['stock', 'cost', 'settings', 'view:reports'],
+      },
+    },
   ])(
     'выдаёт полные права администратора/владельца для варианта $label',
     ({ input }) => {
@@ -61,22 +72,31 @@ describe('RBAC: normalizeUserRole & usePermissions для Владельца (ow
       expect(result.current.isAdmin).toBe(true);
       expect(result.current.canManageStock).toBe(true);
       expect(result.current.canEditStock).toBe(true);
+      expect(result.current.canWriteOffStock).toBe(true);
       expect(result.current.canViewCostPrice).toBe(true);
       expect(result.current.canManageSettings).toBe(true);
       expect(result.current.canViewAnalytics).toBe(true);
       expect(result.current.canReceiveStock).toBe(true);
       expect(result.current.canTransferStock).toBe(true);
       expect(result.current.canRefundReceipt).toBe(true);
+      expect(result.current.canManageClients).toBe(true);
+      expect(result.current.canEditClientDiscount).toBe(true);
+      expect(result.current.canInstallRepairParts).toBe(true);
+      expect(result.current.canSwitchStore).toBe(true);
+      expect(result.current.isBoundToAssignedPoint).toBe(false);
+      expect(result.current.canAccessSection('analytics')).toBe(true);
+      expect(result.current.canAccessSection('price-monitor')).toBe(true);
+      expect(result.current.canAccessSection('settings')).toBe(true);
       expect(canManageClient(input)).toBe(true);
       expect(canEditClientDiscount(input)).toBe(true);
     },
   );
 
   it.each([
-    { label: 'seller', input: { id: 's1', role: 'seller', isActive: true } },
-    { label: 'кассир', input: { id: 's2', role: 'Кассир', isActive: true } },
-    { label: 'продавец', input: { id: 's3', role: 'продавец', isActive: true } },
-  ])('сохраняет жёсткие ограничения для роли $label', ({ input }) => {
+    { label: 'seller', input: { id: 's1', role: 'seller', pointId: 'loc-main', isActive: true } },
+    { label: 'кассир', input: { id: 's2', role: 'Кассир', point_id: 'loc-main', isActive: true } },
+    { label: 'продавец', input: { id: 's3', role: 'продавец', pointId: 'loc-main', isActive: true } },
+  ])('сохраняет жёсткие ограничения и привязку к точке для роли $label', ({ input }) => {
     expect(normalizeUserRole(input)).toBe('seller');
     expect(normalizeStaffRole(input.role)).toBe('seller');
     expect(isOwnerOrAdminUser(input)).toBe(false);
@@ -84,13 +104,19 @@ describe('RBAC: normalizeUserRole & usePermissions для Владельца (ow
     const { result } = renderHook(() => usePermissions(input));
     expect(result.current.isOwnerOrAdmin).toBe(false);
     expect(result.current.isAdmin).toBe(false);
+    expect(result.current.isSeller).toBe(true);
     expect(result.current.role).toBe('seller');
+    expect(result.current.roleLabel).toBe('Продавец');
+    expect(result.current.isBoundToAssignedPoint).toBe(true);
+    expect(result.current.canSwitchStore).toBe(false);
     expect(result.current.canManageStock).toBe(false);
     expect(result.current.canEditStock).toBe(false);
+    expect(result.current.canWriteOffStock).toBe(false);
     expect(result.current.canViewCostPrice).toBe(false);
     expect(result.current.canManageSettings).toBe(false);
     expect(result.current.canViewAnalytics).toBe(false);
     expect(result.current.canEditPrintTemplates).toBe(false);
+    expect(result.current.canInstallRepairParts).toBe(false);
     expect(result.current.canAccessSection('analytics')).toBe(false);
     expect(result.current.canAccessSection('settings')).toBe(false);
     expect(result.current.canAccessSection('price-monitor')).toBe(false);
@@ -103,6 +129,89 @@ describe('RBAC: normalizeUserRole & usePermissions для Владельца (ow
     expect(result.current.isOwnerOrAdmin).toBe(false);
     expect(result.current.canManageStock).toBe(false);
     expect(result.current.canEditStock).toBe(false);
+  });
+
+  it('RequirePermission и sanitizeHydratedStartupAuthContext не показывают ложный экран «Нет прав» во время загрузки/гидратации профиля', () => {
+    const ownerProfile: StaffProfile = {
+      id: 'u-owner',
+      email: 'owner@icase52.ru',
+      fullName: 'Дмитрий Владелец',
+      role: 'owner',
+      pointId: 'loc-main',
+      phone: '9861525252',
+      isActive: true,
+      mustChangePassword: false,
+      deniedAccess: [],
+    };
+    const sellerProfile: StaffProfile = {
+      ...ownerProfile,
+      id: 'u-seller',
+      role: 'seller',
+    };
+
+    const { rerender } = render(
+      createElement(
+        PermissionsProvider,
+        { staff: null, isLoading: true },
+        createElement(RequirePermission, {
+          permission: 'canManageSettings',
+          fallback: createElement('div', { 'data-testid': 'denied-banner' }, 'Нет прав'),
+          loadingFallback: createElement('div', { 'data-testid': 'hydrating-loader' }, 'Загрузка…'),
+          children: createElement('div', { 'data-testid': 'protected-view' }, 'Настройки владельца'),
+        }),
+      ),
+    );
+
+    // Пока профиль грузится / гидратируется — НИКАКОГО «Нет прав»
+    expect(screen.queryByTestId('denied-banner')).toBeNull();
+    expect(screen.getByTestId('hydrating-loader')).toBeTruthy();
+
+    // После гидратации профиля владельца — 100% доступ
+    rerender(
+      createElement(
+        PermissionsProvider,
+        { staff: ownerProfile, isLoading: false },
+        createElement(RequirePermission, {
+          permission: 'canManageSettings',
+          fallback: createElement('div', { 'data-testid': 'denied-banner' }, 'Нет прав'),
+          children: createElement('div', { 'data-testid': 'protected-view' }, 'Настройки владельца'),
+        }),
+      ),
+    );
+    expect(screen.queryByTestId('denied-banner')).toBeNull();
+    expect(screen.getByTestId('protected-view')).toBeTruthy();
+
+    // После входа продавца (isLoading = false) — срабатывает ограничение
+    rerender(
+      createElement(
+        PermissionsProvider,
+        { staff: sellerProfile, isLoading: false },
+        createElement(RequirePermission, {
+          permission: 'canManageSettings',
+          fallback: createElement('div', { 'data-testid': 'denied-banner' }, 'Нет прав'),
+          children: createElement('div', { 'data-testid': 'protected-view' }, 'Настройки владельца'),
+        }),
+      ),
+    );
+    expect(screen.getByTestId('denied-banner')).toBeTruthy();
+    expect(screen.queryByTestId('protected-view')).toBeNull();
+
+    // Гидратация кэшированного профиля с is_owner в user_metadata восстанавливает роль owner и сбрасывает deniedAccess
+    const staleCached: StartupAuthContext = {
+      staff: {
+        ...sellerProfile,
+        role: 'seller',
+        deniedAccess: ['stock', 'cost', 'settings'],
+      },
+      points: [],
+    };
+    const hydrated = sanitizeHydratedStartupAuthContext(staleCached, {
+      id: 'u-owner',
+      app_metadata: { role: 'superadmin' },
+      user_metadata: { is_owner: true },
+    } as never);
+    expect(hydrated.staff.role).toBe('owner');
+    expect(hydrated.staff.deniedAccess).toEqual([]);
   });
 
   it('GRANTED_UNIT_UPDATE_COLUMNS и filterGrantedUnitPatch отсекают запрещённые в PostgreSQL колонки cost и status для public.units', () => {
@@ -155,7 +264,6 @@ describe('POS Freeze Prevention: usePersistedState, useServicesCatalog & QueryCa
     expect(arrayRenderCount).toBeLessThanOrEqual(2);
     expect(arrayHook.result.current.items).toEqual([]);
 
-    // Повторный ререндер родителя с новым литералом [] не вызывает лишних ререндеров или записей в Storage
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
     arrayHook.rerender();
     expect(arrayRenderCount).toBeLessThanOrEqual(2);
@@ -177,13 +285,11 @@ describe('POS Freeze Prevention: usePersistedState, useServicesCatalog & QueryCa
 
     expect(objectRenderCount).toBeLessThanOrEqual(2);
 
-    // Вызов setFilters с идентичным по JSON объектом НЕ триггерит ререндер
     act(() => {
       objectHook.result.current.setFilters({ q: '', tags: [] });
     });
     expect(objectRenderCount).toBeLessThanOrEqual(2);
 
-    // setState сохраняет стабильную ссылку (useCallback) между ререндерами
     act(() => {
       objectHook.result.current.setFilters({ q: 'iphone', tags: ['pro'] });
     });
@@ -224,7 +330,6 @@ describe('POS Freeze Prevention: usePersistedState, useServicesCatalog & QueryCa
       { key: 'p1', name: 'iPhone 16 Pro', photo: hugeBase64 },
     ]);
 
-    // За первые 2.5 секунды снапшот ещё НЕ записан (debounce 4000ms защищает главный поток POS)
     await vi.advanceTimersByTimeAsync(2_500);
     const earlySnap = await idbGet<{ queries?: Array<{ queryKey: unknown }> }>(
       'tanstack_readonly_snapshot_v1',
@@ -234,7 +339,6 @@ describe('POS Freeze Prevention: usePersistedState, useServicesCatalog & QueryCa
     );
     expect(Boolean(hasTestKeyEarly)).toBe(false);
 
-    // После 4 секунд снапшот сохраняется без base64-блобов
     await vi.advanceTimersByTimeAsync(2_000);
     const finalSnap = await idbGet<{ queries?: Array<{ queryKey: unknown; data: unknown }> }>(
       'tanstack_readonly_snapshot_v1',

@@ -10,7 +10,7 @@ import {
   Settings,
   ShieldCheck,
 } from 'lucide-react';
-import { ROLE_LABELS, type StaffProfile, type StorePoint } from '../../api/types';
+import type { StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
@@ -53,7 +53,7 @@ export function SettingsPage({
               <Settings size={22} color="#2563EB" />
               <Title order={3}>Настройки системы и права доступа</Title>
               <Badge variant="light" color="blue">
-                {ROLE_LABELS[staff.role] ?? staff.role}
+                {perms.roleLabel}
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>

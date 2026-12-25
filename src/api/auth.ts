@@ -1,5 +1,5 @@
 import type { User } from '@supabase/supabase-js';
-import { normalizeUserRole } from '../auth/permissions';
+import { normalizeUserRole, type RawBackendUserRoleShape } from '../auth/permissions';
 import {
   isLikelyNetworkOfflineError,
   loadCachedStartupAuthContext,
@@ -12,9 +12,11 @@ interface RawEmployeeRow {
   id: string;
   role?: StaffRole | string | null;
   roles?: string[] | string | null;
-  is_owner?: boolean | null;
-  is_admin?: boolean | null;
-  is_superuser?: boolean | null;
+  staff_role?: string | null;
+  user_role?: string | null;
+  is_owner?: boolean | string | number | null;
+  is_admin?: boolean | string | number | null;
+  is_superuser?: boolean | string | number | null;
   permissions?: string[] | null;
   point_id: string | null;
   full_name: string | null;
@@ -51,18 +53,19 @@ export function mapPointRow(row: RawPointRow): StorePoint {
   };
 }
 
-function mapStaffRow(row: RawEmployeeRow, authUser: User): StaffProfile {
-  const normalizedRole =
-    normalizeUserRole({
-      role: row.role ?? null,
-      roles: row.roles ?? null,
-      is_owner: row.is_owner ?? null,
-      is_admin: row.is_admin ?? null,
-      is_superuser: row.is_superuser ?? null,
-      permissions: row.permissions ?? null,
-      user_metadata: (authUser.user_metadata as Record<string, unknown> | undefined) ?? null,
-      app_metadata: (authUser.app_metadata as Record<string, unknown> | undefined) ?? null,
-    }) ?? 'seller';
+function buildRoleResolutionInput(
+  row: Partial<RawEmployeeRow> | Partial<StaffProfile>,
+  authUser: User,
+): RawBackendUserRoleShape {
+  return {
+    ...(row as RawBackendUserRoleShape),
+    user_metadata: (authUser.user_metadata as Record<string, unknown> | undefined) ?? null,
+    app_metadata: (authUser.app_metadata as Record<string, unknown> | undefined) ?? null,
+  };
+}
+
+export function mapStaffRow(row: RawEmployeeRow, authUser: User): StaffProfile {
+  const normalizedRole = normalizeUserRole(buildRoleResolutionInput(row, authUser)) ?? 'seller';
 
   return {
     id: row.id,
@@ -79,19 +82,20 @@ function mapStaffRow(row: RawEmployeeRow, authUser: User): StaffProfile {
         : Array.isArray(row.denied_access)
           ? row.denied_access
           : [],
+    roles: Array.isArray(row.roles) ? row.roles : undefined,
+    is_owner: normalizedRole === 'owner' ? true : row.is_owner === true || undefined,
+    is_admin: row.is_admin === true || undefined,
+    is_superuser: row.is_superuser === true || undefined,
+    permissions: Array.isArray(row.permissions) ? row.permissions : undefined,
   };
 }
 
-function sanitizeHydratedStartupAuthContext(
+export function sanitizeHydratedStartupAuthContext(
   cached: StartupAuthContext,
   authUser: User,
 ): StartupAuthContext {
   const normalizedRole =
-    normalizeUserRole({
-      ...cached.staff,
-      user_metadata: (authUser.user_metadata as Record<string, unknown> | undefined) ?? null,
-      app_metadata: (authUser.app_metadata as Record<string, unknown> | undefined) ?? null,
-    }) ?? 'seller';
+    normalizeUserRole(buildRoleResolutionInput(cached.staff, authUser)) ?? 'seller';
 
   return {
     ...cached,
@@ -105,6 +109,7 @@ function sanitizeHydratedStartupAuthContext(
           : Array.isArray(cached.staff.deniedAccess)
             ? cached.staff.deniedAccess
             : [],
+      is_owner: normalizedRole === 'owner' ? true : cached.staff.is_owner,
     },
   };
 }
@@ -147,14 +152,25 @@ export async function fetchStartupAuthContext(authUser: User): Promise<StartupAu
       pointRows = Array.isArray(typed.points) ? typed.points : null;
     }
 
-    if (!employeeRow) {
+    // Если pos_startup_context не вернул запись или в ней отсутствует распознаваемая роль —
+    // дочитываем полную строку из public.staff, чтобы владелец никогда не понизился до seller по ошибке
+    const hasRecognizedRole =
+      employeeRow != null &&
+      normalizeUserRole(buildRoleResolutionInput(employeeRow, authUser)) !== null;
+
+    if (!employeeRow || !hasRecognizedRole) {
       const { data: st, error: stErr } = await supabase
         .from('staff')
         .select('*')
         .eq('id', authUser.id)
         .maybeSingle();
-      if (stErr) throw mapBackendError(stErr, 'staff');
-      employeeRow = (st as RawEmployeeRow | null) ?? null;
+      if (stErr && !employeeRow) throw mapBackendError(stErr, 'staff');
+      if (st && typeof st === 'object') {
+        employeeRow = {
+          ...(employeeRow ?? {}),
+          ...(st as RawEmployeeRow),
+        };
+      }
     }
 
     if (!employeeRow || employeeRow.is_active === false) {
@@ -188,9 +204,11 @@ export async function fetchStartupAuthContext(authUser: User): Promise<StartupAu
     void saveCachedStartupAuthContext(authUser.id, resolved);
     return resolved;
   } catch (err) {
-    if (isLikelyNetworkOfflineError(err)) {
+    const isExplicitInactive =
+      err instanceof Error && /не активна или ожидает подтверждения/i.test(err.message);
+    if (!isExplicitInactive) {
       const cached = await loadCachedStartupAuthContext<StartupAuthContext>(authUser.id);
-      if (cached) {
+      if (cached && (isLikelyNetworkOfflineError(err) || cached.staff?.isActive !== false)) {
         return sanitizeHydratedStartupAuthContext(cached, authUser);
       }
     }

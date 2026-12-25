@@ -1,4 +1,3 @@
-import { normalizeUserRole } from '../../auth/permissions';
 import { useState } from 'react';
 import {
   Alert,
@@ -16,7 +15,7 @@ import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { Eraser, Info, Monitor, Store } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../../api/types';
-import { RequirePermission } from '../../auth/permissions';
+import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { PosSerialPromptSettingsCard } from '../../features/pos/PosSerialPromptSettingsCard';
 import { QzSettingsTab } from '../printing/QzSettingsTab';
 
@@ -44,7 +43,8 @@ export function WorkstationSettingsTab({
     label: s.address ? `${s.name} — ${s.address}` : s.name,
   }));
 
-  const isSellerBoundToPoint = normalizeUserRole(staff) === 'seller' && Boolean(staff.pointId);
+  const perms = usePermissions(staff);
+  const isSellerBoundToPoint = perms.isBoundToAssignedPoint;
 
   const handleDefaultPointChange = (nextStoreId: string | null) => {
     if (!nextStoreId) return;

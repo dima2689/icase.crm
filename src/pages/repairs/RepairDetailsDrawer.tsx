@@ -1,4 +1,4 @@
-import { isOwnerOrAdminUser, normalizeUserRole } from '../../auth/permissions';
+import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -182,8 +182,8 @@ export function RepairDetailsDrawer({
   }, [repair?.id, repair?.diagnosis]);
 
   const isClosed = repair?.status === 'done' || repair?.status === 'cancel';
-  const normalizedStaffRole = normalizeUserRole(staff);
-  const canInstallParts = Boolean(normalizedStaffRole && ['owner', 'manager', 'master'].includes(normalizedStaffRole));
+  const perms = usePermissions(staff);
+  const canInstallParts = perms.canInstallRepairParts;
 
   const services = repair?.services ?? [];
   const activeParts = (repair?.parts ?? []).filter((p) => !p.returned);

@@ -376,7 +376,7 @@ export function StockScreen({
   const allowReceive = perms.canManageStock;
   const allowTransfer = perms.canManageStock && perms.canTransferStock;
   const allowQuickTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
-  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
+  const allowWriteOff = perms.canWriteOffStock;
 
   useEffect(() => {
     if (!pendingOpenReceive) return;

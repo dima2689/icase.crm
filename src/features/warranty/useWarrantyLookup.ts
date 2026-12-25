@@ -1111,7 +1111,7 @@ export function useWarrantyLookup(query: string, options: UseWarrantyLookupOptio
   );
 
   const rawQuery = useQuery({
-    queryKey: ['warranty-lookup', normalizedCode, options.staff.id, options.staff.role, allowCost],
+    queryKey: ['warranty-lookup', normalizedCode, options.staff.id, perms.role ?? 'seller', allowCost],
     queryFn: () =>
       fetchWarrantyRawPayload({
         normalizedCode,

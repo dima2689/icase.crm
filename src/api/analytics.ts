@@ -1001,7 +1001,7 @@ export function useAnalyticsData({
   const stockQuery = useStockList(staff);
 
   const rawQuery = useQuery({
-    queryKey: ['analytics-dashboard-raw', period, staff.id, staff.role, showCost],
+    queryKey: ['analytics-dashboard-raw', period, staff.id, perms.role ?? 'seller', showCost],
     queryFn: () =>
       fetchAnalyticsRaw({
         period,

@@ -1,4 +1,4 @@
-import { checkPermissionForStaff, checkSectionAccessForStaff, evaluatePermissions, normalizeUserRole } from '../auth/permissions';
+import { checkPermissionForStaff, checkSectionAccessForStaff, evaluatePermissions, type RawBackendUserRoleShape } from '../auth/permissions';
 export type StaffRole = 'owner' | 'manager' | 'seller' | 'master' | 'storekeeper';
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
@@ -620,18 +620,16 @@ export interface AvailableServicePart {
   price: number;
 }
 
-export function canManageClient(staff: StaffProfile): boolean {
-  const role = normalizeUserRole(staff);
-  if (!role || !['owner', 'manager', 'seller', 'master'].includes(role)) return false;
-  if (role === 'owner') return true;
-  return !(staff.deniedAccess ?? []).includes('clientWrite');
+export function canManageClient(
+  staff: RawBackendUserRoleShape | StaffProfile | null | undefined,
+): boolean {
+  return checkPermissionForStaff(staff, 'canManageClients');
 }
 
-export function canEditClientDiscount(staff: StaffProfile): boolean {
-  const role = normalizeUserRole(staff);
-  if (role === 'owner') return true;
-  if (!canManageClient(staff)) return false;
-  return !(staff.deniedAccess ?? []).includes('price');
+export function canEditClientDiscount(
+  staff: RawBackendUserRoleShape | StaffProfile | null | undefined,
+): boolean {
+  return checkPermissionForStaff(staff, 'canEditClientDiscount');
 }
 
 export type ClientFilterSegment = 'all' | 'with_purchases' | 'with_repairs' | 'with_tradein';

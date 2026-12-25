@@ -60,7 +60,7 @@ export function WriteOffModal({
 }: WriteOffModalProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
-  const canWriteOff = perms.canViewCostPrice && perms.canManageStock;
+  const canWriteOff = perms.canWriteOffStock;
   const writeOffMutation = useWriteOffStockItems(staff);
 
   const eligibleRows = useMemo(

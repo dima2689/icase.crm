@@ -1,3 +1,4 @@
+import { usePermissions } from '../../auth/permissions';
 import { useEffect, useState } from 'react';
 import {
   ActionIcon,
@@ -44,8 +45,6 @@ import { useClientHistory } from '../../api/clients';
 import { useShopSettings } from '../../api/pos';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import {
-  canAccessSection,
-  canManageClient,
   REPAIR_STATUS_META,
   type ClientPurchaseItemRecord,
   type ClientRecord,
@@ -173,9 +172,10 @@ export function ClientDetailsDrawer({
   const historyQuery = useClientHistory(opened && client ? client.id : null);
   const history = historyQuery.data;
 
-  const canEdit = canManageClient(staff);
-  const canPos = canAccessSection(staff, 'pos');
-  const canRepairs = canAccessSection(staff, 'repairs');
+  const perms = usePermissions(staff);
+  const canEdit = perms.canManageClients;
+  const canPos = perms.canAccessSection('pos');
+  const canRepairs = perms.canAccessSection('repairs');
 
   if (!client) return null;
 

@@ -40,7 +40,6 @@ import {
 import { usePreorders } from '../api/preorders';
 import { useCurrentShift } from '../api/shifts';
 import {
-  ROLE_LABELS,
   type AppSectionKey,
   type ShiftRecord,
   type StaffProfile,
@@ -174,15 +173,8 @@ export function CrmAppShell({
   const readyPreordersCount = canSeePreorders
     ? (preordersNavQuery.data ?? []).filter((o) => o.status === 'arrived').length
     : 0;
-  const visibleSections = NAV_SECTIONS.filter((sec) =>
-    sec.key === 'analytics'
-      ? perms.canViewAnalytics
-      : sec.key === 'price-monitor'
-        ? perms.canViewCostPrice || perms.canViewAnalytics
-        : perms.canAccessSection(sec.key),
-  );
-  const canSwitchStore =
-    perms.isOwnerOrAdmin || !staff.pointId || stores.length > 1;
+  const visibleSections = NAV_SECTIONS.filter((sec) => perms.canAccessSection(sec.key));
+  const canSwitchStore = perms.canSwitchStore;
   const canManageShift = perms.canAccessSection('shifts');
 
   const handleLogout = async () => {
@@ -431,7 +423,7 @@ export function CrmAppShell({
                     {staff.fullName}
                   </Text>
                   <Text size="11px" c="dimmed" lh={1.1}>
-                    {ROLE_LABELS[staff.role] ?? staff.role}
+                    {perms.roleLabel}
                   </Text>
                 </Box>
               </Group>

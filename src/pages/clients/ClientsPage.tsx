@@ -1,3 +1,4 @@
+import { usePermissions } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -45,7 +46,6 @@ import {
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
 import {
-  canManageClient,
   type ClientFilterSegment,
   type ClientRecord,
   type PendingClientContext,
@@ -126,7 +126,7 @@ export function ClientsPage({
   const allClientsQuery = useClientsList();
   const allClients = allClientsQuery.data ?? [];
 
-  const allowClientWrite = canManageClient(staff);
+  const { canManageClients: allowClientWrite } = usePermissions(staff);
 
   const searchedWithMatches = useMemo(() => {
     const q = debouncedSearch.trim();

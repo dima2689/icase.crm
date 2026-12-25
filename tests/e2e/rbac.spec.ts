@@ -2,17 +2,33 @@ import { expect, test } from '@playwright/test';
 import { gotoCrmRoute, setupMockCrm } from './helpers/mockApi';
 
 test.describe('RBAC: строгая изоляция роли Продавец (seller)', () => {
-  test('скрывает от продавца Аналитику, Мониторинг цен, Настройки, Инвентаризацию, закупочные цены, маржу, списание и переоценку во всех точках входа', async ({
+  test('скрывает от продавца Аналитику, Мониторинг цен, Настройки, Инвентаризацию, закупочные цены, маржу, списание и переоценку во всех точках входа и мгновенно редиректит на /pos', async ({
     page,
   }) => {
-    await setupMockCrm(page, { role: 'seller' });
+    const controller = await setupMockCrm(page, { role: 'seller' });
+    // Добавляем вторую точку, чтобы проверить, что seller жёстко привязан к своей точке и не может переключать её в шапке
+    controller.db.points.push({
+      id: 'loc-second',
+      name: 'ТЦ Кристалл',
+      address: 'г. Дзержинск, ул. Гайдара, 59',
+      phone: '+7 (986) 152-00-02',
+      patent_no: '52-2026-002',
+      evotor_store_id: 'evo-store-2',
+      cash_wh: 'wh-cash',
+      service_wh: 'wh-service',
+      single_shop: false,
+      sort: 2,
+      is_active: true,
+      created_at: '2026-01-02T08:00:00.000Z',
+    });
 
-    // 1. Боковое меню: Аналитика, Мониторинг цен и Настройки полностью отсутствуют
+    // 1. Боковое меню и шапка: Аналитика, Мониторинг цен и Настройки полностью отсутствуют, селектор точки заблокирован
     await gotoCrmRoute(page, '/summary');
     const navText = await page.locator('nav').innerText();
     expect(navText).not.toContain('Аналитика');
     expect(navText).not.toContain('Мониторинг цен');
     expect(navText).not.toContain('Настройки');
+    await expect(page.locator('header input[aria-label="Текущая торговая точка"]')).toBeDisabled();
 
     // 2. Сводка дня (/summary): продавец видит выручку, чеки, предзаказы и ремонты, но НЕ видит «Маржа за сегодня» и настройку плана
     const summaryText = await page.locator('main').innerText();
@@ -23,20 +39,21 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     ).toHaveCount(0);
     await expect(page.locator('main').getByRole('button', { name: /^Приёмка$/i })).toHaveCount(0);
 
-    // 3. Прямой переход по закрытым URL перенаправляет продавца на рабочий раздел (#pos / #stock)
-    for (const restrictedRoute of ['/analytics', '/price-monitor', '/settings']) {
+    // 3. Прямой переход seller по закрытым URL мгновенно перенаправляет строго на #pos без мелькания закрытого контента
+    for (const restrictedRoute of ['/analytics', '/price-monitor', '/settings', '/stock/inventory']) {
       await page.goto(`http://icase.test/${restrictedRoute.replace(/^\//, '#')}`, {
         waitUntil: 'domcontentloaded',
       });
-      await page.waitForTimeout(350);
-      expect(page.url()).not.toContain(restrictedRoute.replace(/^\//, ''));
+      await expect
+        .poll(() => page.url(), { timeout: 2_500 })
+        .toContain('#pos');
+      const mainText = await page.locator('main').innerText();
+      expect(mainText).not.toMatch(
+        /Настройки системы и права доступа|Мониторинг цен поставщиков|Динамика выручки и маржи|Инвентаризация склада/i,
+      );
     }
 
-    await page.goto('http://icase.test/#stock/inventory', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(350);
-    expect(page.url()).not.toContain('stock/inventory');
-
-    // 4. Склад (/stock): скрыты Закуп, Маржа, Импорт прайса, Инвентаризация, Списание и Переоценка
+    // 4. Склад (/stock): скрыты Закуп, Маржа, Импорт прайса, Инвентаризация, Списание и Переоценка (и в таблице, и в шторке)
     await gotoCrmRoute(page, '/stock');
     await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
     const stockText = await page.locator('main').innerText();
@@ -47,6 +64,17 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     await expect(page.getByRole('button', { name: /Инвентаризация/i })).toHaveCount(0);
     await expect(page.locator('[aria-label="Списать"]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Переоценить/i })).toHaveCount(0);
+
+    // Открываем правую шторку истории товара (ImeiHistoryDrawer): нет закупочной цены и кнопки «Списать»
+    await page.locator('[aria-label="Открыть историю IMEI"]').first().click();
+    const historyDrawer = page.getByRole('dialog', { name: /Карточка и история устройства/i });
+    await expect(historyDrawer).toBeVisible();
+    const drawerText = await historyDrawer.innerText();
+    expect(drawerText).not.toContain('92 900');
+    expect(drawerText).not.toMatch(/Себестоимость \(закупка\)/i);
+    await expect(historyDrawer.getByRole('button', { name: /Списать/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(historyDrawer).toBeHidden();
 
     // 5. Модалка редактирования товара (EditStockItemModal) под продавцом: скрыты «Цена закупки (₽)», «Расчётная маржа» и редактирование IMEI
     await page.locator('[aria-label="Редактировать"]').first().click();
@@ -69,6 +97,7 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     const spotlightText = await spotlightDialog.innerText();
     expect(spotlightText).not.toContain('Мониторинг цен');
     expect(spotlightText).not.toContain('Аналитика');
+    expect(spotlightText).not.toContain('Настройки CRM');
     expect(spotlightText).not.toContain('92 900');
 
     const spotlightInput = spotlightDialog.locator('input').first();
@@ -86,7 +115,7 @@ test.describe('RBAC: строгая изоляция роли Продавец (
       expect(docsText).not.toMatch(/Сумма закупа/i);
     }
 
-    // 8. Под продавцом кнопка «+ Приёмка товара» также строго скрыта RequirePermission(canManageStock)
+    // 8. Под продавцом кнопка «+ Приёмка товара» и быстрое перемещение Shift+T строго скрыты
     const stockItemsTab = page.locator('.mantine-SegmentedControl-root').getByText(/Товары/i).first();
     if (await stockItemsTab.isVisible().catch(() => false)) {
       await stockItemsTab.click();
@@ -98,25 +127,45 @@ test.describe('RBAC: строгая изоляция роли Продавец (
   });
 });
 
-test.describe('RBAC: полные права Владельца (owner / Владелец) и редактирование товаров без ошибки 42501', () => {
-  test('позволяет владельцу (даже при роли "Владелец" / is_owner: true) редактировать серийный товар с закупочной ценой без ошибки «Нет прав / Недостаточно прав (units)» и быстро работать в POS с большим каталогом', async ({
+test.describe('RBAC: полные права Владельца (owner / Владелец) и отсутствие ложного «Нет прав» при гидратации', () => {
+  test('не показывает ложный экран «Нет прав» во время загрузки профиля и выдаёт владельцу 100% доступ ко всем разделам и операциям склада', async ({
     page,
   }) => {
     const controller = await setupMockCrm(page, {
-      role: 'admin',
+      role: 'owner',
+      startupDelayMs: 220,
       rawEmployeePatch: {
         role: 'Владелец',
         is_owner: true,
+        denied_access: ['stock', 'cost', 'settings', 'view:reports'],
       },
       extraCatalogProductsCount: 250,
     });
 
-    // 1. В шапке и навигации у владельца открыты Аналитика, Мониторинг цен и Настройки
+    // 0. Прямое открытие /settings с задержкой загрузки профиля (220ms): во время гидратации НЕТ ложного «Нет прав / Доступ ограничен»
+    await page.goto('http://icase.test/#settings', { waitUntil: 'commit' });
+    await page.waitForTimeout(80);
+    const hydratingText = await page.locator('body').innerText();
+    expect(hydratingText).not.toMatch(/Нет прав|Недостаточно прав|Доступ ограничен/i);
+
+    await expect(page.locator('main')).toContainText('Настройки системы и права доступа');
+    expect(await page.locator('body').innerText()).not.toMatch(/Нет прав|Доступ ограничен/i);
+
+    // 1. В шапке и навигации у владельца открыты Аналитика, Мониторинг цен, Настройки и все операции склада
+    await gotoCrmRoute(page, '/analytics');
+    await expect(page.locator('main')).toContainText('Динамика выручки и маржи');
+
+    await gotoCrmRoute(page, '/price-monitor');
+    await expect(page.locator('main')).toContainText('Мониторинг цен поставщиков');
+
     await gotoCrmRoute(page, '/stock');
     const navText = await page.locator('nav').innerText();
     expect(navText).toContain('Аналитика');
+    expect(navText).toContain('Мониторинг цен');
     expect(navText).toContain('Настройки');
     await expect(page.getByRole('button', { name: /\+ Приёмка товара/i })).toBeVisible();
+    await expect(page.getByTestId('open-quick-transfer-btn')).toBeVisible();
+    await expect(page.locator('[aria-label="Списать"]').first()).toBeVisible();
 
     // 2. Редактируем серийный Apple iPhone 16 Pro 256GB (изменяем розничную цену и цену закупки)
     const targetRow = page.locator('tr', { hasText: 'Apple iPhone 16 Pro 256GB' }).first();
@@ -136,7 +185,6 @@ test.describe('RBAC: полные права Владельца (owner / Вла�
     await costInput.fill('93500');
     await editDialog.getByRole('button', { name: /Сохранить изменения/i }).click();
 
-    // Модалка успешно закрывается, никаких ошибок 42501 / «Недостаточно прав» нет
     await expect(editDialog).toBeHidden({ timeout: 5_000 });
     expect(await page.locator('body').innerText()).not.toMatch(
       /Недостаточно прав для операции|Нет прав/i,

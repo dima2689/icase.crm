@@ -4,12 +4,22 @@ import type { AppSectionKey, StaffProfile, StaffRole } from '../api/types';
 export interface RawBackendUserRoleShape {
   role?: string | null;
   roles?: readonly string[] | string | null;
-  is_owner?: boolean | null;
-  isOwner?: boolean | null;
-  is_admin?: boolean | null;
-  isAdmin?: boolean | null;
-  is_superuser?: boolean | null;
-  isSuperuser?: boolean | null;
+  staff_role?: string | null;
+  staffRole?: string | null;
+  user_role?: string | null;
+  userRole?: string | null;
+  role_name?: string | null;
+  roleName?: string | null;
+  access_level?: string | null;
+  accessLevel?: string | null;
+  pointId?: string | null;
+  point_id?: string | null;
+  is_owner?: boolean | string | number | null;
+  isOwner?: boolean | string | number | null;
+  is_admin?: boolean | string | number | null;
+  isAdmin?: boolean | string | number | null;
+  is_superuser?: boolean | string | number | null;
+  isSuperuser?: boolean | string | number | null;
   is_active?: boolean | null;
   isActive?: boolean | null;
   permissions?: readonly string[] | null;
@@ -17,6 +27,10 @@ export interface RawBackendUserRoleShape {
   denied_access?: readonly string[] | null;
   user_metadata?: Record<string, unknown> | null;
   app_metadata?: Record<string, unknown> | null;
+  employee?: Record<string, unknown> | null;
+  staff?: Record<string, unknown> | null;
+  profile?: Record<string, unknown> | null;
+  user?: Record<string, unknown> | null;
 }
 
 const ROLE_PRIORITY: Record<StaffRole, number> = {
@@ -26,6 +40,23 @@ const ROLE_PRIORITY: Record<StaffRole, number> = {
   master: 2,
   seller: 1,
 };
+
+const CANONICAL_ROLE_LABELS: Record<StaffRole, string> = {
+  owner: 'Владелец',
+  manager: 'Управляющий',
+  seller: 'Продавец',
+  master: 'Мастер',
+  storekeeper: 'Кладовщик',
+};
+
+function isTruthyFlag(val: unknown): boolean {
+  if (val === true || val === 1) return true;
+  if (typeof val === 'string') {
+    const clean = val.trim().toLowerCase();
+    return clean === 'true' || clean === '1' || clean === 't' || clean === 'yes';
+  }
+  return false;
+}
 
 function mapSingleRoleToken(rawToken: unknown): StaffRole | null {
   const normalized = String(rawToken ?? '')
@@ -49,6 +80,8 @@ function mapSingleRoleToken(rawToken: unknown): StaffRole | null {
     case 'director':
     case 'директор':
     case 'руководитель':
+    case 'founder':
+    case 'ceo':
       return 'owner';
     case 'manager':
     case 'управляющий':
@@ -77,12 +110,12 @@ function mapSingleRoleToken(rawToken: unknown): StaffRole | null {
 
 function hasExplicitSuperFlags(obj: RawBackendUserRoleShape): boolean {
   if (
-    obj.is_owner === true ||
-    obj.isOwner === true ||
-    obj.is_admin === true ||
-    obj.isAdmin === true ||
-    obj.is_superuser === true ||
-    obj.isSuperuser === true
+    isTruthyFlag(obj.is_owner) ||
+    isTruthyFlag(obj.isOwner) ||
+    isTruthyFlag(obj.is_admin) ||
+    isTruthyFlag(obj.isAdmin) ||
+    isTruthyFlag(obj.is_superuser) ||
+    isTruthyFlag(obj.isSuperuser)
   ) {
     return true;
   }
@@ -98,6 +131,7 @@ function hasExplicitSuperFlags(obj: RawBackendUserRoleShape): boolean {
         token === 'owner' ||
         token === 'admin' ||
         token === 'superadmin' ||
+        token === 'super_admin' ||
         token === 'full_access'
       ) {
         return true;
@@ -108,10 +142,40 @@ function hasExplicitSuperFlags(obj: RawBackendUserRoleShape): boolean {
   return false;
 }
 
+function pushRoleCandidatesFromObject(
+  source: RawBackendUserRoleShape | null | undefined,
+  target: unknown[],
+): void {
+  if (!source || typeof source !== 'object') return;
+  for (const field of [
+    source.role,
+    source.staff_role,
+    source.staffRole,
+    source.user_role,
+    source.userRole,
+    source.role_name,
+    source.roleName,
+    source.access_level,
+    source.accessLevel,
+  ]) {
+    if (field != null) target.push(field);
+  }
+  if (Array.isArray(source.roles)) {
+    target.push(...source.roles);
+  } else if (typeof source.roles === 'string' && source.roles.trim()) {
+    target.push(...source.roles.split(/[,\s]+/));
+  }
+}
+
+function asNestedRoleShape(val: unknown): RawBackendUserRoleShape | null {
+  return val && typeof val === 'object' ? (val as RawBackendUserRoleShape) : null;
+}
+
 /**
  * Единая функция нормализации роли пользователя / сотрудника к каноническому `StaffRole`
  * ('owner' | 'manager' | 'storekeeper' | 'master' | 'seller').
- * Принимает как строковую роль, так и объект профиля/сессии (`role`, `roles`, `is_owner`, `is_admin`, `is_superuser`, `permissions`, `user_metadata`, `app_metadata`).
+ * Принимает строковую роль либо любой объект профиля/сессии (`role`, `roles`, `staff_role`, `user_role`,
+ * `is_owner`, `is_admin`, `is_superuser`, `permissions`, `user_metadata`, `app_metadata`, `employee`, `staff`).
  */
 export function normalizeUserRole(
   userOrRole: RawBackendUserRoleShape | StaffProfile | string | null | undefined,
@@ -127,34 +191,33 @@ export function normalizeUserRole(
   }
 
   const obj = userOrRole as RawBackendUserRoleShape;
+  const nestedSources = [
+    asNestedRoleShape(obj.employee),
+    asNestedRoleShape(obj.staff),
+    asNestedRoleShape(obj.profile),
+    asNestedRoleShape(obj.app_metadata),
+    asNestedRoleShape(obj.user_metadata),
+    asNestedRoleShape(obj.user),
+  ];
+
   if (hasExplicitSuperFlags(obj)) {
     return 'owner';
   }
-
-  const metaUser =
-    obj.user_metadata && typeof obj.user_metadata === 'object'
-      ? (obj.user_metadata as RawBackendUserRoleShape)
-      : null;
-  const metaApp =
-    obj.app_metadata && typeof obj.app_metadata === 'object'
-      ? (obj.app_metadata as RawBackendUserRoleShape)
-      : null;
-
-  if ((metaUser && hasExplicitSuperFlags(metaUser)) || (metaApp && hasExplicitSuperFlags(metaApp))) {
-    return 'owner';
+  for (const nested of nestedSources) {
+    if (nested && hasExplicitSuperFlags(nested)) {
+      return 'owner';
+    }
   }
 
   const candidates: unknown[] = [];
-  if (obj.role != null) candidates.push(obj.role);
-  if (Array.isArray(obj.roles)) {
-    candidates.push(...obj.roles);
-  } else if (typeof obj.roles === 'string' && obj.roles.trim()) {
-    candidates.push(...obj.roles.split(/[,\s]+/));
+  pushRoleCandidatesFromObject(obj, candidates);
+  for (const nested of nestedSources) {
+    pushRoleCandidatesFromObject(nested, candidates);
+    if (nested) {
+      pushRoleCandidatesFromObject(asNestedRoleShape(nested.app_metadata), candidates);
+      pushRoleCandidatesFromObject(asNestedRoleShape(nested.user_metadata), candidates);
+    }
   }
-  if (metaApp?.role != null) candidates.push(metaApp.role);
-  if (Array.isArray(metaApp?.roles)) candidates.push(...metaApp.roles);
-  if (metaUser?.role != null) candidates.push(metaUser.role);
-  if (Array.isArray(metaUser?.roles)) candidates.push(...metaUser.roles);
 
   let bestRole: StaffRole | null = null;
   for (const candidate of candidates) {
@@ -186,7 +249,26 @@ function isStaffRecordActive(
   if (raw.isActive === false || raw.is_active === false) {
     return false;
   }
+  const nestedEmp = asNestedRoleShape(raw.employee) ?? asNestedRoleShape(raw.staff);
+  if (nestedEmp && (nestedEmp.isActive === false || nestedEmp.is_active === false)) {
+    return false;
+  }
   return true;
+}
+
+function extractAssignedPointId(
+  staff: RawBackendUserRoleShape | StaffProfile | null | undefined,
+): string | null {
+  if (!staff || typeof staff !== 'object') return null;
+  const raw = staff as RawBackendUserRoleShape;
+  const candidate =
+    raw.pointId ??
+    raw.point_id ??
+    asNestedRoleShape(raw.employee)?.point_id ??
+    asNestedRoleShape(raw.staff)?.point_id ??
+    null;
+  const clean = candidate != null ? String(candidate).trim() : '';
+  return clean ? clean : null;
 }
 
 function extractDeniedTokens(
@@ -217,6 +299,7 @@ export type PermissionKey =
   | 'canViewCostPrice'
   | 'canManageStock'
   | 'canEditStock'
+  | 'canWriteOffStock'
   | 'canRefundReceipt'
   | 'canManageShifts'
   | 'canManageSettings'
@@ -224,7 +307,10 @@ export type PermissionKey =
   | 'canManageStaff'
   | 'canReceiveStock'
   | 'canTransferStock'
-  | 'canPerformCashOut';
+  | 'canPerformCashOut'
+  | 'canManageClients'
+  | 'canEditClientDiscount'
+  | 'canInstallRepairParts';
 
 export interface PermissionRule {
   /** Роли из `public.staff_role`, которым разрешено право по умолчанию */
@@ -236,12 +322,12 @@ export interface PermissionRule {
 }
 
 /**
- * Единая декларативная матрица прав доступа CRM (синхронизирована с PostgreSQL RLS и `0072_employee_access.sql`).
+ * Единая декларативная матрица прав доступа CRM (синхронизирована с PostgreSQL RLS, `0038_point_boundaries.sql` и `0072_employee_access.sql`).
  */
 export const PERMISSIONS: Record<PermissionKey, PermissionRule> = {
   canViewAnalytics: {
     allowedRoles: ['owner', 'manager'],
-    deniedByTokens: ['reports', 'analytics', 'view:analytics'],
+    deniedByTokens: ['reports', 'view:reports', 'analytics', 'view:analytics'],
     label: 'Доступ к разделу «Аналитика и дашборд руководителя»',
   },
   canViewCostPrice: {
@@ -258,6 +344,11 @@ export const PERMISSIONS: Record<PermissionKey, PermissionRule> = {
     allowedRoles: ['owner', 'manager', 'storekeeper'],
     deniedByTokens: ['stock'],
     label: 'Редактирование карточек товаров, цен и серийных экземпляров на складе',
+  },
+  canWriteOffStock: {
+    allowedRoles: ['owner', 'manager', 'storekeeper'],
+    deniedByTokens: ['stock', 'docPost', 'writeoff', 'cost'],
+    label: 'Списание товаров и брака со склада',
   },
   canReceiveStock: {
     allowedRoles: ['owner', 'manager', 'storekeeper', 'seller'],
@@ -276,7 +367,7 @@ export const PERMISSIONS: Record<PermissionKey, PermissionRule> = {
   },
   canManageShifts: {
     allowedRoles: ['owner', 'manager'],
-    deniedByTokens: ['shift', 'reports', 'allPoints'],
+    deniedByTokens: ['shift', 'reports', 'view:reports', 'allPoints'],
     label: 'История всех смен, сверка расхождений Z-отчётов и контроль кассиров',
   },
   canPerformCashOut: {
@@ -299,13 +390,38 @@ export const PERMISSIONS: Record<PermissionKey, PermissionRule> = {
     deniedByTokens: ['settings', 'print'],
     label: 'Создание и редактирование шаблонов печати в конструкторе pdfme',
   },
+  canManageClients: {
+    allowedRoles: ['owner', 'manager', 'seller', 'master'],
+    deniedByTokens: ['clientWrite', 'clients'],
+    label: 'Создание и редактирование карточек клиентов',
+  },
+  canEditClientDiscount: {
+    allowedRoles: ['owner', 'manager', 'seller', 'master'],
+    deniedByTokens: ['clientWrite', 'clients', 'price'],
+    label: 'Изменение персональной скидки клиента',
+  },
+  canInstallRepairParts: {
+    allowedRoles: ['owner', 'manager', 'master'],
+    deniedByTokens: ['repair'],
+    label: 'Списание запчастей со склада сервисного центра в ремонт',
+  },
 };
 
 export interface EvaluatedPermissions extends Record<PermissionKey, boolean> {
   role: StaffRole | null;
+  roleLabel: string;
+  /** Флаг загрузки / гидратации профиля (пока true — ложные экраны «Нет прав» подавляются) */
+  isLoading: boolean;
   isAuthenticated: boolean;
+  isOwner: boolean;
   isOwnerOrAdmin: boolean;
   isAdmin: boolean;
+  isSeller: boolean;
+  isMaster: boolean;
+  /** Сотрудник жёстко привязан к своей торговой точке (`0038_point_boundaries.sql`: seller/master с point_id) */
+  isBoundToAssignedPoint: boolean;
+  /** Разрешено ли переключать торговую точку в шапке и фильтрах */
+  canSwitchStore: boolean;
   /** Проверка возврата конкретного чека (чеки с Trade-In требуют роль owner/manager — `0040_return_review.sql`) */
   canRefundSpecificReceipt: (hasTradeIn?: boolean) => boolean;
   /** Проверка доступа к разделу навигации сайдбара / маршруту */
@@ -337,7 +453,7 @@ const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   shifts: ['shift', 'view:shifts'],
   clients: ['clients', 'view:clients'],
   'price-monitor': ['view:price-monitor'],
-  analytics: ['reports', 'analytics', 'view:analytics'],
+  analytics: ['reports', 'view:reports', 'analytics', 'view:analytics'],
   printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
 };
@@ -350,7 +466,7 @@ export function checkPermissionForStaff(
   const role = normalizeUserRole(staff);
   if (!role) return false;
 
-  // Владелец / суперадмин обладает полными правами без индивидуальных ограничений (см. 0072_employee_access.sql)
+  // Владелец / суперадмин обладает 100% правами без индивидуальных ограничений (см. 0072_employee_access.sql)
   if (role === 'owner') return true;
 
   const rule = PERMISSIONS[permission];
@@ -378,6 +494,8 @@ export function checkSectionAccessForStaff(
   if (role === 'owner') return true;
 
   if (section === 'price-monitor') {
+    const denied = extractDeniedTokens(staff);
+    if (denied.has('view:price-monitor')) return false;
     return (
       checkPermissionForStaff(staff, 'canViewCostPrice') ||
       checkPermissionForStaff(staff, 'canViewAnalytics')
@@ -399,16 +517,23 @@ export function checkSectionAccessForStaff(
 
 export function evaluatePermissions(
   staff: RawBackendUserRoleShape | StaffProfile | null | undefined,
+  isLoading = false,
 ): EvaluatedPermissions {
   const active = isStaffRecordActive(staff);
   const role = active ? normalizeUserRole(staff) : null;
+  const isOwner = role === 'owner';
   const isOwnerOrAdmin = role === 'owner' || role === 'manager';
+  const isSeller = role === 'seller';
+  const isMaster = role === 'master';
+  const assignedPointId = active ? extractAssignedPointId(staff) : null;
+  const isBoundToAssignedPoint = (isSeller || isMaster) && Boolean(assignedPointId);
 
   const flags: Record<PermissionKey, boolean> = {
     canViewAnalytics: checkPermissionForStaff(staff, 'canViewAnalytics'),
     canViewCostPrice: checkPermissionForStaff(staff, 'canViewCostPrice'),
     canManageStock: checkPermissionForStaff(staff, 'canManageStock'),
     canEditStock: checkPermissionForStaff(staff, 'canEditStock'),
+    canWriteOffStock: checkPermissionForStaff(staff, 'canWriteOffStock'),
     canReceiveStock: checkPermissionForStaff(staff, 'canReceiveStock'),
     canTransferStock: checkPermissionForStaff(staff, 'canTransferStock'),
     canRefundReceipt: checkPermissionForStaff(staff, 'canRefundReceipt'),
@@ -417,14 +542,24 @@ export function evaluatePermissions(
     canManageSettings: checkPermissionForStaff(staff, 'canManageSettings'),
     canManageStaff: checkPermissionForStaff(staff, 'canManageStaff'),
     canEditPrintTemplates: checkPermissionForStaff(staff, 'canEditPrintTemplates'),
+    canManageClients: checkPermissionForStaff(staff, 'canManageClients'),
+    canEditClientDiscount: checkPermissionForStaff(staff, 'canEditClientDiscount'),
+    canInstallRepairParts: checkPermissionForStaff(staff, 'canInstallRepairParts'),
   };
 
   return {
     ...flags,
     role,
+    roleLabel: role ? CANONICAL_ROLE_LABELS[role] : 'Сотрудник',
+    isLoading,
     isAuthenticated: Boolean(role),
+    isOwner,
     isOwnerOrAdmin,
     isAdmin: isOwnerOrAdmin,
+    isSeller,
+    isMaster,
+    isBoundToAssignedPoint,
+    canSwitchStore: !isBoundToAssignedPoint,
     hasPermission: (permission: PermissionKey) => flags[permission],
     canAccessSection: (section: AppSectionKey) => checkSectionAccessForStaff(staff, section),
     canRefundSpecificReceipt: (hasTradeIn = false) => {
@@ -435,15 +570,32 @@ export function evaluatePermissions(
   };
 }
 
-const PermissionsContext = createContext<StaffProfile | null>(null);
+interface PermissionsContextValue {
+  staff: StaffProfile | null;
+  isLoading: boolean;
+}
+
+const PermissionsContext = createContext<PermissionsContextValue>({
+  staff: null,
+  isLoading: false,
+});
 
 export interface PermissionsProviderProps {
   staff: StaffProfile | null;
+  isLoading?: boolean;
   children: ReactNode;
 }
 
-export function PermissionsProvider({ staff, children }: PermissionsProviderProps) {
-  return createElement(PermissionsContext.Provider, { value: staff }, children);
+export function PermissionsProvider({
+  staff,
+  isLoading = false,
+  children,
+}: PermissionsProviderProps) {
+  const ctxValue = useMemo<PermissionsContextValue>(
+    () => ({ staff, isLoading }),
+    [staff, isLoading],
+  );
+  return createElement(PermissionsContext.Provider, { value: ctxValue }, children);
 }
 
 /**
@@ -453,27 +605,39 @@ export function PermissionsProvider({ staff, children }: PermissionsProviderProp
 export function usePermissions(
   staffOverride?: RawBackendUserRoleShape | StaffProfile | null,
 ): EvaluatedPermissions {
-  const ctxStaff = useContext(PermissionsContext);
-  const effectiveStaff = staffOverride !== undefined ? staffOverride : ctxStaff;
+  const ctx = useContext(PermissionsContext);
+  const effectiveStaff = staffOverride !== undefined ? staffOverride : ctx.staff;
+  const effectiveLoading =
+    staffOverride !== undefined ? (staffOverride == null && ctx.isLoading) : ctx.isLoading;
 
-  return useMemo(() => evaluatePermissions(effectiveStaff), [effectiveStaff]);
+  return useMemo(
+    () => evaluatePermissions(effectiveStaff, effectiveLoading),
+    [effectiveStaff, effectiveLoading],
+  );
 }
 
 export interface RequirePermissionProps {
   permission: PermissionKey;
   fallback?: ReactNode;
+  loadingFallback?: ReactNode;
   children: ReactNode;
 }
 
 /**
  * Защитный компонент для маршрутов, вкладок, колонок и кнопок действий.
+ * Пока профиль пользователя грузится или гидратируется из кэша (`isLoading`),
+ * никогда не показывает ложный `fallback` («Нет прав» / «Доступ ограничен»).
  */
 export function RequirePermission({
   permission,
   fallback = null,
+  loadingFallback = null,
   children,
 }: RequirePermissionProps) {
   const perms = usePermissions();
+  if (perms.isLoading) {
+    return loadingFallback === null ? null : createElement(Fragment, null, loadingFallback);
+  }
   if (!perms.hasPermission(permission)) {
     return fallback === null ? null : createElement(Fragment, null, fallback);
   }

@@ -6,7 +6,7 @@ import { fetchPointCatalogAndStock, fetchShopSettings, fetchStores } from '../ap
 import { fetchAllStoreLocations } from '../features/locations/useVisibleLocations';
 import { fetchStockList } from '../api/stock';
 import type { StaffProfile, StorePoint } from '../api/types';
-import { checkPermissionForStaff, checkSectionAccessForStaff } from '../auth/permissions';
+import { checkPermissionForStaff, checkSectionAccessForStaff, normalizeUserRole } from '../auth/permissions';
 import {
   getOfflineCacheStatsSync,
   OFFLINE_CACHE_UPDATED_EVENT,
@@ -108,7 +108,7 @@ export async function warmAndRefreshOfflineCatalogs(params: {
   if (checkSectionAccessForStaff(staff, 'stock')) {
     tasks.push(
       queryClient.fetchQuery({
-        queryKey: ['stockList', staff.id, staff.role] as const,
+        queryKey: ['stockList', staff.id, normalizeUserRole(staff) ?? 'seller', allowCost] as const,
         queryFn: () => fetchStockList(staff),
         staleTime: 0,
       }),

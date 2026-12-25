@@ -160,7 +160,7 @@ export function ImeiHistoryDrawer({
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
   const allowTransfer = (perms.canManageStock || perms.canManageSettings) && perms.canTransferStock;
-  const allowWriteOff = perms.canViewCostPrice && perms.canManageStock;
+  const allowWriteOff = perms.canWriteOffStock;
   const statusInfo = row ? STOCK_STATUS_LABELS[row.status] : null;
   const isAvailableForAction = row?.status === 'in_stock' && row.qty > 0;
 

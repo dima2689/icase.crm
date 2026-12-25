@@ -183,11 +183,19 @@ const INITIAL_FORM_VALUES: SaleFormValues = {
   splitSbp: 0,
 };
 
-function sanitizeHydratedPosFormValues(raw: Partial<SaleFormValues> | null | undefined): SaleFormValues {
+function sanitizeHydratedPosFormValues(
+  raw: Partial<SaleFormValues> | null | undefined,
+  allowCost = false,
+): SaleFormValues {
   if (!raw || typeof raw !== 'object') return INITIAL_FORM_VALUES;
   const rawTrade = raw.tradeIn && typeof raw.tradeIn === 'object' ? raw.tradeIn : null;
   return {
-    items: Array.isArray(raw.items) ? raw.items : [],
+    items: Array.isArray(raw.items)
+      ? raw.items.map((it) => ({
+          ...it,
+          cost: allowCost ? (it.cost ?? null) : null,
+        }))
+      : [],
     customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
     customerName: typeof raw.customerName === 'string' ? raw.customerName : '',
     tradeIn: {
@@ -307,7 +315,7 @@ export function PosScreen({
     }
     return {
       storeId: saved.storeId ?? currentStore?.id ?? null,
-      formValues: sanitizeHydratedPosFormValues(saved.formValues),
+      formValues: sanitizeHydratedPosFormValues(saved.formValues, canViewCostPrice),
       activePreorderCheckout: saved.activePreorderCheckout ?? null,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1960,7 +1968,7 @@ export function PosScreen({
     );
     if (!restored) return;
 
-    const restoredForm = parkedCartToFormValues(restored);
+    const restoredForm = sanitizeHydratedPosFormValues(parkedCartToFormValues(restored), canViewCostPrice);
     reset(restoredForm);
     setActivePreorderCheckout(null);
     setEditingItemIndex(null);

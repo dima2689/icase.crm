@@ -24,7 +24,7 @@ import {
 import {
   checkPermissionForStaff,
   checkSectionAccessForStaff,
-  normalizeUserRole,
+  evaluatePermissions,
   PermissionsProvider,
   RequirePermission,
 } from './auth/permissions';
@@ -342,9 +342,9 @@ export function App() {
         requested.stockSubView === 'inventory' &&
         !checkPermissionForStaff(profile, 'canManageStock')
       ) {
-        setActiveSection('stock');
+        setActiveSection(defaultAllowed);
         setStockSubView('list');
-        syncUrlWithRoute('stock', 'list');
+        syncUrlWithRoute(defaultAllowed, 'list');
         if (notifyOnDeny) {
           notifications.show({
             color: 'orange',
@@ -377,8 +377,9 @@ export function App() {
         locCfg.defaultLocationId && pool.some((p) => p.id === locCfg.defaultLocationId)
           ? locCfg.defaultLocationId
           : null;
+      const profilePerms = evaluatePermissions(profile);
       const preferred =
-        normalizeUserRole(profile) === 'seller' && assigned && pool.some((p) => p.id === assigned)
+        profilePerms.isBoundToAssignedPoint && assigned && pool.some((p) => p.id === assigned)
           ? assigned
           : (saved && pool.some((p) => p.id === saved) ? saved : null) ||
             cfgDefault ||
@@ -431,6 +432,7 @@ export function App() {
         return;
       }
       if (event === 'SIGNED_IN') {
+        setBootstrapping(true);
         void hydrateSession();
       }
     });
@@ -471,6 +473,29 @@ export function App() {
       persistStoreId(nextId);
     }
   }, [staff, stores, selectedStoreId, defaultVisibleLocation]);
+
+  // Синхронная защита закрытых маршрутов на 0-м кадре рендера (без мелькания контента или пустых экранов)
+  const defaultAllowedSection = staff ? resolveDefaultSectionForProfile(staff) : 'pos';
+  const isSectionDenied = Boolean(staff && !checkSectionAccessForStaff(staff, activeSection));
+  const isInventoryDenied = Boolean(
+    staff &&
+      activeSection === 'stock' &&
+      stockSubView === 'inventory' &&
+      !checkPermissionForStaff(staff, 'canManageStock'),
+  );
+  const effectiveSection: AppSectionKey =
+    isSectionDenied || isInventoryDenied ? defaultAllowedSection : activeSection;
+  const effectiveStockSubView: 'list' | 'inventory' =
+    isSectionDenied || isInventoryDenied || effectiveSection !== 'stock' ? 'list' : stockSubView;
+
+  useEffect(() => {
+    if (!staff || bootstrapping) return;
+    if (isSectionDenied || isInventoryDenied) {
+      setActiveSection(defaultAllowedSection);
+      setStockSubView('list');
+      syncUrlWithRoute(defaultAllowedSection, 'list');
+    }
+  }, [staff, bootstrapping, isSectionDenied, isInventoryDenied, defaultAllowedSection]);
 
   const handleSelectStore = (storeId: string) => {
     setSelectedStoreId(storeId);
@@ -532,10 +557,12 @@ export function App() {
     );
   }
 
+
   if (!staff) {
     return <LoginScreen authError={authError} onSuccess={() => void hydrateSession()} />;
   }
 
+  const staffPerms = evaluatePermissions(staff);
   const resolvedCurrentStore =
     stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
 
@@ -554,7 +581,7 @@ export function App() {
       (row.pointId ? stores.find((s) => s.id === row.pointId) : undefined);
 
     if (matchingStore && currentStore?.id !== matchingStore.id) {
-      const sellerLocked = Boolean(normalizeUserRole(staff) === 'seller' && staff.pointId);
+      const sellerLocked = staffPerms.isBoundToAssignedPoint;
       if (sellerLocked && staff.pointId !== matchingStore.id) {
         notifications.show({
           color: 'orange',
@@ -646,7 +673,7 @@ export function App() {
     if (
       target.pointId &&
       stores.some((s) => s.id === target.pointId) &&
-      (normalizeUserRole(staff) !== 'seller' || !staff.pointId || staff.pointId === target.pointId)
+      (!staffPerms.isBoundToAssignedPoint || !staff.pointId || staff.pointId === target.pointId)
     ) {
       handleSelectStore(target.pointId);
     }
@@ -725,22 +752,22 @@ export function App() {
   };
 
   return (
-    <PermissionsProvider staff={staff}>
+    <PermissionsProvider staff={staff} isLoading={bootstrapping}>
       <CrmAppShell
         staff={staff}
         stores={stores}
         selectedStoreId={selectedStoreId}
         onSelectStore={handleSelectStore}
-        activeSection={activeSection}
+        activeSection={effectiveSection}
         onSelectSection={handleSelectSection}
         onSignOut={handleSignOut}
         onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
         onOpenSpotlight={openGlobalSpotlight}
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
-          const wrapRouteView = (node: React.ReactNode, title: string = SECTION_LABELS[activeSection]) => (
+          const wrapRouteView = (node: React.ReactNode, title: string = SECTION_LABELS[effectiveSection]) => (
             <CrmErrorBoundary
-              resetKey={`${activeSection}:${stockSubView}:${selectedStoreId ?? ''}`}
+              resetKey={`${effectiveSection}:${effectiveStockSubView}:${selectedStoreId ?? ''}`}
               sectionTitle={title}
             >
               <Suspense fallback={<RouteLoadingSkeleton title={title} />}>
@@ -749,7 +776,7 @@ export function App() {
             </CrmErrorBoundary>
           );
 
-          if (activeSection === 'summary' && canAccessSection(staff, 'summary')) {
+          if (effectiveSection === 'summary' && staffPerms.canAccessSection('summary')) {
             return wrapRouteView(
               <LazyDailySummaryPage
                 staff={staff}
@@ -779,7 +806,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'pos' && canAccessSection(staff, 'pos')) {
+          if (effectiveSection === 'pos' && staffPerms.canAccessSection('pos')) {
             return wrapRouteView(
               <LazyPosScreen
                 staff={staff}
@@ -797,7 +824,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'preorders' && canAccessSection(staff, 'preorders')) {
+          if (effectiveSection === 'preorders' && staffPerms.canAccessSection('preorders')) {
             return wrapRouteView(
               <LazyPreordersPage
                 staff={staff}
@@ -809,8 +836,8 @@ export function App() {
             );
           }
 
-          if (activeSection === 'stock' && canAccessSection(staff, 'stock')) {
-            if (stockSubView === 'inventory') {
+          if (effectiveSection === 'stock' && staffPerms.canAccessSection('stock')) {
+            if (effectiveStockSubView === 'inventory') {
               return (
                 <RequirePermission permission="canManageStock">
                   {wrapRouteView(
@@ -850,7 +877,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'repairs' && canAccessSection(staff, 'repairs')) {
+          if (effectiveSection === 'repairs' && staffPerms.canAccessSection('repairs')) {
             return wrapRouteView(
               <LazyRepairsPage
                 staff={staff}
@@ -871,7 +898,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'shifts' && canAccessSection(staff, 'shifts')) {
+          if (effectiveSection === 'shifts' && staffPerms.canAccessSection('shifts')) {
             return wrapRouteView(
               <LazyShiftsScreen
                 staff={staff}
@@ -882,7 +909,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'price-monitor') {
+          if (effectiveSection === 'price-monitor') {
             if (!canAccessSection(staff, 'price-monitor')) {
               return (
                 <RedirectToDefaultSection
@@ -904,7 +931,7 @@ export function App() {
             );
           }
 
-          if (activeSection === 'analytics') {
+          if (effectiveSection === 'analytics') {
             return (
               <RequirePermission
                 permission="canViewAnalytics"
@@ -929,13 +956,13 @@ export function App() {
             );
           }
 
-          if (activeSection === 'printing' && canAccessSection(staff, 'printing')) {
+          if (effectiveSection === 'printing' && staffPerms.canAccessSection('printing')) {
             return wrapRouteView(
               <LazyPrintingPage staff={staff} currentStore={currentStore} />,
             );
           }
 
-          if (activeSection === 'clients' && canAccessSection(staff, 'clients')) {
+          if (effectiveSection === 'clients' && staffPerms.canAccessSection('clients')) {
             return wrapRouteView(
               <LazyClientsPage
                 staff={staff}
@@ -949,9 +976,19 @@ export function App() {
             );
           }
 
-          if (activeSection === 'settings') {
+          if (effectiveSection === 'settings') {
             return (
-              <RequirePermission permission="canManageSettings">
+              <RequirePermission
+                permission="canManageSettings"
+                fallback={
+                  <RedirectToDefaultSection
+                    onRedirect={() => {
+                      const target = resolveDefaultSectionForProfile(staff);
+                      applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                    }}
+                  />
+                }
+              >
                 {wrapRouteView(
                   <LazySettingsPage
                     staff={staff}

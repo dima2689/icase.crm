@@ -1,3 +1,4 @@
+import { usePermissions } from '../../auth/permissions';
 import { useEffect, useMemo } from 'react';
 import {
   Alert,
@@ -23,7 +24,6 @@ import { Controller, useForm } from 'react-hook-form';
 import { AlertTriangle, ShieldAlert, UserPlus } from 'lucide-react';
 import { useCreateClient, useUpdateClient } from '../../api/clients';
 import {
-  canEditClientDiscount,
   type ClientRecord,
   type StaffProfile,
   type StorePoint,
@@ -74,7 +74,7 @@ export function ClientFormModal({
   onSelectDuplicate,
 }: ClientFormModalProps) {
   const { isMobile } = useResponsive();
-  const allowDiscountEdit = canEditClientDiscount(staff);
+  const { canEditClientDiscount: allowDiscountEdit } = usePermissions(staff);
 
   const createMutation = useCreateClient(staff, currentStore);
   const updateMutation = useUpdateClient(staff);

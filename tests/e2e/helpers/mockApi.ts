@@ -47,6 +47,7 @@ export interface SetupMockCrmOptions {
   rawEmployeePatch?: Record<string, unknown>;
   excludedPosCategoryIds?: string[];
   extraCatalogProductsCount?: number;
+  startupDelayMs?: number;
 }
 
 /**
@@ -475,6 +476,9 @@ export async function setupMockCrm(
 
       switch (fnName) {
         case 'pos_startup_context':
+          if (options.startupDelayMs && options.startupDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, options.startupDelayMs));
+          }
           await fulfillJson(route, {
             employee: db.activeEmployee,
             points: db.points,

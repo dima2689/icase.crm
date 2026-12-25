@@ -1033,7 +1033,8 @@ export async function transferStockBetweenWarehouses(
 
 export function useStockList(staff: StaffProfile, options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const queryKey = ['stockList', staff.id, normalizeUserRole(staff) ?? staff.role] as const;
+  const allowCost = canViewCost(staff);
+  const queryKey = ['stockList', staff.id, normalizeUserRole(staff) ?? 'seller', allowCost] as const;
   return useQuery({
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
@@ -2093,7 +2094,7 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
 
 export function useStockDocuments(staff: StaffProfile, enabled = true) {
   return useQuery({
-    queryKey: ['stockDocs', staff.id, normalizeUserRole(staff) ?? staff.role],
+    queryKey: ['stockDocs', staff.id, normalizeUserRole(staff) ?? 'seller'],
     queryFn: () => fetchStockDocuments(staff),
     enabled,
     staleTime: 60_000,

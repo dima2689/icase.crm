@@ -1,3 +1,4 @@
+import { usePermissions } from '../../auth/permissions';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
@@ -36,7 +37,6 @@ import {
 } from '../../features/notifications/telegramBotService';
 import { useShiftCashOutSummary } from '../../features/shifts/cashOutService';
 import {
-  canPerformCashOut,
   type ShiftRecord,
   type StaffProfile,
   type StorePoint,
@@ -211,7 +211,8 @@ export function CashOperationModal({
   const { isMobile } = useResponsive();
   const requestIdRef = useRef<string>(generateUuid());
   const cashOpMutation = useCashOperation();
-  const allowCashOut = canPerformCashOut(staff);
+  const perms = usePermissions(staff);
+  const allowCashOut = perms.canPerformCashOut;
   const { summary: drawerSummary } = useShiftCashOutSummary(shift, store?.id);
 
   const expectedCash = drawerSummary.currentCashInDrawer;
