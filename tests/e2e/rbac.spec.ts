@@ -97,3 +97,67 @@ test.describe('RBAC: строгая изоляция роли Продавец (
     await expect(page.getByTestId('quick-transfer-scan-input')).toHaveCount(0);
   });
 });
+
+test.describe('RBAC: полные права Владельца (owner / Владелец) и редактирование товаров без ошибки 42501', () => {
+  test('позволяет владельцу (даже при роли "Владелец" / is_owner: true) редактировать серийный товар с закупочной ценой без ошибки «Нет прав / Недостаточно прав (units)» и быстро работать в POS с большим каталогом', async ({
+    page,
+  }) => {
+    const controller = await setupMockCrm(page, {
+      role: 'admin',
+      rawEmployeePatch: {
+        role: 'Владелец',
+        is_owner: true,
+      },
+      extraCatalogProductsCount: 250,
+    });
+
+    // 1. В шапке и навигации у владельца открыты Аналитика, Мониторинг цен и Настройки
+    await gotoCrmRoute(page, '/stock');
+    const navText = await page.locator('nav').innerText();
+    expect(navText).toContain('Аналитика');
+    expect(navText).toContain('Настройки');
+    await expect(page.getByRole('button', { name: /\+ Приёмка товара/i })).toBeVisible();
+
+    // 2. Редактируем серийный Apple iPhone 16 Pro 256GB (изменяем розничную цену и цену закупки)
+    const targetRow = page.locator('tr', { hasText: 'Apple iPhone 16 Pro 256GB' }).first();
+    await expect(targetRow).toBeVisible();
+    await targetRow.locator('[aria-label="Редактировать"]').click();
+
+    const editDialog = page.getByRole('dialog', { name: /Редактировать товар на складе/i });
+    await expect(editDialog).toBeVisible();
+    await expect(editDialog).not.toContainText(/Нет прав|Недостаточно прав/i);
+
+    const priceInput = editDialog.getByLabel(/Розничная цена/i);
+    const costInput = editDialog.getByLabel(/Цена закупки/i);
+    await expect(priceInput).toBeVisible();
+    await expect(costInput).toBeVisible();
+
+    await priceInput.fill('116990');
+    await costInput.fill('93500');
+    await editDialog.getByRole('button', { name: /Сохранить изменения/i }).click();
+
+    // Модалка успешно закрывается, никаких ошибок 42501 / «Недостаточно прав» нет
+    await expect(editDialog).toBeHidden({ timeout: 5_000 });
+    expect(await page.locator('body').innerText()).not.toMatch(
+      /Недостаточно прав для операции|Нет прав/i,
+    );
+    await expect(page.locator('tr', { hasText: 'Apple iPhone 16 Pro 256GB' }).first()).toContainText(
+      '116 990',
+    );
+
+    // 3. Переходим в POS-кассу (/pos) с 250+ позициями: прогрессивное окно рендерит не более 60 карточек за раз и мгновенно фильтрует поиск без фриза
+    await gotoCrmRoute(page, '/pos');
+    const searchBox = page.getByPlaceholder(/Модель, штрихкод или IMEI/i);
+    await expect(searchBox).toBeVisible();
+    const initialCards = await page.locator('.pos-catalog-card').count();
+    expect(initialCards).toBeLessThanOrEqual(60);
+    expect(initialCards).toBeGreaterThan(10);
+
+    await searchBox.fill('iPhone 16 Pro');
+    await expect(page.locator('.pos-catalog-card').first()).toContainText('iPhone 16 Pro');
+    await page.locator('.pos-catalog-card').first().click();
+    await expect(page.locator('.pos-receipt-col')).toContainText('iPhone 16 Pro');
+
+    expect(controller.pageErrors).toEqual([]);
+  });
+});

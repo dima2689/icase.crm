@@ -316,7 +316,7 @@ export function InventoryPage({
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
-  const canPostDiscrepancies = perms.role === 'owner' || perms.role === 'manager';
+  const canPostDiscrepancies = perms.isOwnerOrAdmin;
 
   const stockQuery = useStockList(staff);
   const submitServerMutation = useSubmitInventoryAudit(staff);

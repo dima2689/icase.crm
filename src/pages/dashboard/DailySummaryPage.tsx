@@ -1,3 +1,4 @@
+import { isOwnerOrAdminUser, normalizeUserRole } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -208,8 +209,8 @@ export function DailySummaryPage({
   }, []);
 
   const canSwitchStore =
-    staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || visibleStores.length > 1;
-  const sellerLockedSingleStore = Boolean(staff.role === 'seller' && staff.pointId);
+    isOwnerOrAdminUser(staff) || !staff.pointId || visibleStores.length > 1;
+  const sellerLockedSingleStore = Boolean(normalizeUserRole(staff) === 'seller' && staff.pointId);
 
   // Строгий RBAC для маржи и редактирования дневного плана выручки
   const canSeeMargin = perms.canViewCostPrice && (perms.canViewCostPrice || perms.canViewAnalytics);

@@ -38,6 +38,29 @@ export const DEFAULT_CUSTOMER_DISPLAY_STATE: CustomerDisplayState = {
   totalKopeks: 0,
 };
 
+let lastPublishedSignature = '';
+let sharedPublisherChannel: BroadcastChannel | null = null;
+
+function getPublisherChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') {
+    return null;
+  }
+  if (!sharedPublisherChannel) {
+    try {
+      sharedPublisherChannel = new BroadcastChannel(CUSTOMER_DISPLAY_CHANNEL);
+    } catch {
+      sharedPublisherChannel = null;
+    }
+  }
+  return sharedPublisherChannel;
+}
+
+function buildStateSignature(state: CustomerDisplayState): string {
+  const { updatedAt: _ignoredUpdatedAt, ...comparable } = state;
+  void _ignoredUpdatedAt;
+  return JSON.stringify(comparable);
+}
+
 export function readCustomerDisplayState(): CustomerDisplayState {
   if (typeof window === 'undefined') return DEFAULT_CUSTOMER_DISPLAY_STATE;
   try {
@@ -58,6 +81,13 @@ export function readCustomerDisplayState(): CustomerDisplayState {
 
 export function publishCustomerDisplayState(state: CustomerDisplayState): void {
   if (typeof window === 'undefined') return;
+
+  const nextSignature = buildStateSignature(state);
+  if (nextSignature === lastPublishedSignature && state.status !== 'paid') {
+    return;
+  }
+  lastPublishedSignature = nextSignature;
+
   try {
     window.localStorage.setItem(CUSTOMER_DISPLAY_STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -65,13 +95,10 @@ export function publishCustomerDisplayState(state: CustomerDisplayState): void {
   }
 
   try {
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(CUSTOMER_DISPLAY_CHANNEL);
-      ch.postMessage(state);
-      ch.close();
-    }
+    const ch = getPublisherChannel();
+    ch?.postMessage(state);
   } catch {
-    // ignore environments without BroadcastChannel
+    sharedPublisherChannel = null;
   }
 }
 

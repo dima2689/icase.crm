@@ -252,9 +252,14 @@ export async function fetchPointCatalogAndStock(
     const uid = String(raw.id);
     const attrs = (raw.attrs && typeof raw.attrs === 'object' ? raw.attrs : {}) as {
       photos?: string[];
+      cost_override?: number;
     };
+    const attrCostOverride =
+      attrs.cost_override != null && Number.isFinite(Number(attrs.cost_override))
+        ? Number(attrs.cost_override)
+        : null;
     const resolvedUnitCost = allowCost
-      ? (unitCosts.get(uid) ?? prodCosts.get(pid) ?? null)
+      ? (attrCostOverride ?? unitCosts.get(uid) ?? prodCosts.get(pid) ?? null)
       : null;
 
     const unit: ProductUnit = {

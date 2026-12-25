@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../api/client';
 import { generateUuid } from '../../utils/format';
 import {
@@ -201,8 +201,14 @@ export function loadServicesCatalog(): ServiceItem[] {
 export function saveServicesCatalog(items: ServiceItem[], skipCloudPush = false): ServiceItem[] {
   const normalized = normalizeServicesCatalog(items);
   if (typeof window !== 'undefined') {
+    const nextJson = JSON.stringify(normalized);
+    let changed = true;
     try {
-      window.localStorage.setItem(SERVICES_CATALOG_STORAGE_KEY, JSON.stringify(normalized));
+      const prevJson = window.localStorage.getItem(SERVICES_CATALOG_STORAGE_KEY);
+      changed = prevJson !== nextJson;
+      if (changed) {
+        window.localStorage.setItem(SERVICES_CATALOG_STORAGE_KEY, nextJson);
+      }
     } catch {
       // ignore quota errors
     }
@@ -217,7 +223,9 @@ export function saveServicesCatalog(items: ServiceItem[], skipCloudPush = false)
       }
       pushCloudUiSetting('services_meta', metaPatch);
     }
-    notifyServicesCatalogUpdated();
+    if (changed) {
+      notifyServicesCatalogUpdated();
+    }
   }
   return normalized;
 }
@@ -315,7 +323,6 @@ export function upsertServiceItem(
 
   const saved = saveServicesCatalog(nextList);
 
-  // Асинхронная запись в общую таблицу public.services Supabase (доступна на всех кассах магазина)
   void supabase
     .from('services')
     .upsert(
@@ -345,7 +352,6 @@ export function deleteServiceItem(id: string): ServiceItem[] {
       try {
         const delRes = await supabase.from('services').delete().eq('id', id);
         if (delRes.error) {
-          // Если услуга уже связана с историческими ремонтами (FK), архивируем её флагом is_active = false
           await supabase.from('services').update({ is_active: false }).eq('id', id);
         }
       } catch {
@@ -370,15 +376,21 @@ export function useServicesCatalog() {
     return loadServicesCatalog();
   });
 
-  const refresh = useCallback(() => {
-    setServices(loadServicesCatalog());
+  const applyIfChanged = useCallback((nextList: ServiceItem[]) => {
+    setServices((prev) =>
+      JSON.stringify(prev) === JSON.stringify(nextList) ? prev : nextList,
+    );
   }, []);
+
+  const refresh = useCallback(() => {
+    applyIfChanged(loadServicesCatalog());
+  }, [applyIfChanged]);
 
   const syncFromCloud = useCallback(async () => {
     lastCloudSyncAt = Date.now();
     const synced = await syncServicesCatalogFromSupabase();
-    setServices(synced);
-  }, []);
+    applyIfChanged(synced);
+  }, [applyIfChanged]);
 
   useEffect(() => {
     if (Date.now() - lastCloudSyncAt > 1500) {
@@ -397,10 +409,16 @@ export function useServicesCatalog() {
     };
   }, [refresh, syncFromCloud]);
 
+  const activeServices = useMemo(() => services.filter((s) => s.isActive), [services]);
+  const pinnedServices = useMemo(
+    () => services.filter((s) => s.isActive && s.isPinned),
+    [services],
+  );
+
   return {
     services,
-    activeServices: services.filter((s) => s.isActive),
-    pinnedServices: services.filter((s) => s.isActive && s.isPinned),
+    activeServices,
+    pinnedServices,
     refresh,
     syncFromCloud,
     upsertService: upsertServiceItem,

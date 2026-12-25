@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Box, Button, Group, Text } from '@mantine/core';
 import Fuse from 'fuse.js';
 import {
@@ -483,7 +483,7 @@ export interface CrossSellChipsProps {
   onSelectSuggestion: (suggestion: CrossSellSuggestion) => void;
 }
 
-export function CrossSellChips({
+export const CrossSellChips = memo(function CrossSellChips({
   deviceLine,
   cartItems,
   catalogItems,
@@ -501,6 +501,10 @@ export function CrossSellChips({
     [deviceLine.name, deviceLine.kind, catalogItems],
   );
 
+  const inCartSignature = cartItems
+    .map((item) => `${item.productId ? String(item.productId) : ''}:${item.name.trim().toLowerCase()}`)
+    .join('');
+
   const inCartLookup = useMemo(() => {
     const productIds = new Set<string>();
     const lowerNames = new Set<string>();
@@ -511,7 +515,8 @@ export function CrossSellChips({
       lowerNames.add(item.name.trim().toLowerCase());
     }
     return { productIds, lowerNames };
-  }, [cartItems]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inCartSignature]);
 
   if (suggestions.length === 0) {
     return null;
@@ -591,4 +596,4 @@ export function CrossSellChips({
       </div>
     </Box>
   );
-}
+});

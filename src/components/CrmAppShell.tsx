@@ -182,7 +182,7 @@ export function CrmAppShell({
         : perms.canAccessSection(sec.key),
   );
   const canSwitchStore =
-    staff.role === 'owner' || staff.role === 'manager' || !staff.pointId || stores.length > 1;
+    perms.isOwnerOrAdmin || !staff.pointId || stores.length > 1;
   const canManageShift = perms.canAccessSection('shifts');
 
   const handleLogout = async () => {

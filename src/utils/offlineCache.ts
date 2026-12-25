@@ -8,20 +8,22 @@ const SNAPSHOT_IDB_KEY = 'tanstack_readonly_snapshot_v1';
 const STATS_IDB_KEY = 'offline_cache_stats_v1';
 const STARTUP_AUTH_PREFIX = 'startup_auth_ctx:';
 
+/** Интервал debounce для фоновой записи снимка QueryCache (4 секунды — не блокирует работу кассира в POS) */
+export const OFFLINE_PERSIST_DEBOUNCE_MS = 4_000;
+
 export const OFFLINE_CACHE_UPDATED_EVENT = 'crm-offline-cache-updated';
 
 /**
- * Разрешённые read-only справочники и каталоги для персистентного офлайн-кэша IndexedDB.
- * Чувствительные данные, смены, чеки, аналитика и мутации сюда НЕ попадают.
+ * Разрешённые долгоживущие read-only справочники и каталоги для персистентного офлайн-кэша IndexedDB.
+ * Эфемерные посимвольные поисковые запросы (`customerLookup`, `preorderCustomerSearch`), чеки, смены и мутации
+ * сюда НЕ попадают, чтобы ввод телефона клиента на кассе не вызывал перезапись всего каталога.
  */
 const ALLOWED_READONLY_ROOTS = new Set<string>([
   'posCatalog',
   'stockList',
   'stores',
   'shopSettings',
-  'customerLookup',
   'preorderCatalogModels',
-  'preorderCustomerSearch',
   'servicePriceCatalog',
   'serviceParts',
 ]);
@@ -64,7 +66,6 @@ const EMPTY_STATS: OfflineCacheStats = {
   approxBytes: 0,
 };
 
-// In-memory fallback на случай блокировки IndexedDB (приватный режим Safari/Firefox или sandbox)
 const memoryFallbackStore = new Map<string, unknown>();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let idbBlocked = false;
@@ -73,6 +74,7 @@ const hydratedDataByKeyHash = new Map<string, unknown>();
 let currentStats: OfflineCacheStats = { ...EMPTY_STATS };
 let isHydratingSnapshot = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPersistedSignature = '';
 
 function openOfflineDb(): Promise<IDBDatabase | null> {
   if (idbBlocked || typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
@@ -231,6 +233,38 @@ export function isEligibleOfflineQueryKey(queryKey: QueryKey): boolean {
   return false;
 }
 
+export function stripHeavyInlineBase64(value: unknown, depth = 0): unknown {
+  if (depth > 4 || value == null) return value;
+  if (typeof value === 'string') {
+    if (value.length > 2048 && value.startsWith('data:image/')) {
+      return '';
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 3) return value;
+    let mutated = false;
+    const out = value.map((entry) => {
+      const cleaned = stripHeavyInlineBase64(entry, depth + 1);
+      if (cleaned !== entry) mutated = true;
+      return cleaned;
+    });
+    return mutated ? out : value;
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    let mutated = false;
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const cleaned = stripHeavyInlineBase64(v, depth + 1);
+      if (cleaned !== v) mutated = true;
+      next[k] = cleaned;
+    }
+    return mutated ? next : value;
+  }
+  return value;
+}
+
 function emitOfflineCacheUpdated(stats: OfflineCacheStats): void {
   currentStats = stats;
   if (typeof window !== 'undefined') {
@@ -253,7 +287,6 @@ export function getOfflineCacheStatsSync(): OfflineCacheStats {
 function computeStatsFromRecords(
   records: PersistedQueryRecord[],
   lastSyncedAt: string | null,
-  approxBytes: number,
 ): OfflineCacheStats {
   const uniqueProductIds = new Set<string>();
   const uniqueCategoryNames = new Set<string>();
@@ -309,6 +342,11 @@ function computeStatsFromRecords(
   const storesCount = maxStores;
   const clientsCount = maxClients;
   const totalItemsCount = Math.max(catalogProductsCount, stockRowsCount) + clientsCount;
+  // Быстрая O(1) оценка размера без блокирующего JSON.stringify многомегабайтного снимка на главном потоке
+  const approxBytes =
+    records.length > 0
+      ? Math.max(512, catalogProductsCount * 420 + stockRowsCount * 480 + clientsCount * 220 + storesCount * 180)
+      : 0;
 
   return {
     lastSyncedAt,
@@ -324,27 +362,37 @@ function computeStatsFromRecords(
 }
 
 /**
- * Сохраняет текущие успешные read-only запросы из QueryClient в IndexedDB.
+ * Сохраняет текущие успешные read-only запросы из QueryClient в IndexedDB (без синхронного JSON.stringify).
  */
 export async function persistOfflineQuerySnapshot(
   queryClient: QueryClient,
-  options?: { updateSyncTimestamp?: boolean },
+  options?: { updateSyncTimestamp?: boolean; force?: boolean },
 ): Promise<OfflineCacheStats> {
   const allQueries = queryClient.getQueryCache().getAll();
   const records: PersistedQueryRecord[] = [];
+  const sigParts: string[] = [];
 
   for (const q of allQueries) {
     if (!isEligibleOfflineQueryKey(q.queryKey)) continue;
     if (q.state.status !== 'success' || q.state.data === undefined) continue;
     const hash = stableQueryKeyHash(q.queryKey);
-    hydratedDataByKeyHash.set(hash, q.state.data);
+    const updatedAt = q.state.dataUpdatedAt || 0;
+    sigParts.push(`${hash}@${updatedAt}`);
+    const sanitizedData = stripHeavyInlineBase64(q.state.data);
+    hydratedDataByKeyHash.set(hash, sanitizedData);
     records.push({
       queryHash: hash,
       queryKey: q.queryKey,
-      data: q.state.data,
-      dataUpdatedAt: q.state.dataUpdatedAt || Date.now(),
+      data: sanitizedData,
+      dataUpdatedAt: updatedAt || Date.now(),
     });
   }
+
+  const nextSignature = sigParts.sort().join('|');
+  if (!options?.force && !options?.updateSyncTimestamp && nextSignature === lastPersistedSignature) {
+    return currentStats;
+  }
+  lastPersistedSignature = nextSignature;
 
   const nextSyncedAt =
     options?.updateSyncTimestamp || (!currentStats.lastSyncedAt && records.length > 0)
@@ -358,15 +406,8 @@ export async function persistOfflineQuerySnapshot(
     queries: records,
   };
 
-  let approxBytes = 0;
-  try {
-    approxBytes = new Blob([JSON.stringify(snapshot)]).size;
-  } catch {
-    approxBytes = 0;
-  }
-
   await idbSet(SNAPSHOT_IDB_KEY, snapshot);
-  const nextStats = computeStatsFromRecords(records, nextSyncedAt, approxBytes);
+  const nextStats = computeStatsFromRecords(records, nextSyncedAt);
   await idbSet(STATS_IDB_KEY, nextStats);
   emitOfflineCacheUpdated(nextStats);
   return nextStats;
@@ -385,10 +426,20 @@ export function scheduleOfflineSnapshotPersist(
   }
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    void persistOfflineQuerySnapshot(queryClient, {
-      updateSyncTimestamp: shouldBumpSync,
-    });
-  }, 350);
+    const runPersist = () => {
+      void persistOfflineQuerySnapshot(queryClient, {
+        updateSyncTimestamp: shouldBumpSync,
+      });
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
+        runPersist,
+        { timeout: 2000 },
+      );
+    } else {
+      runPersist();
+    }
+  }, OFFLINE_PERSIST_DEBOUNCE_MS);
 }
 
 /**
@@ -425,18 +476,7 @@ export async function hydrateOfflineQueryCache(
       isHydratingSnapshot = false;
     }
 
-    let approxBytes = 0;
-    try {
-      approxBytes = new Blob([JSON.stringify(snapshot)]).size;
-    } catch {
-      approxBytes = 0;
-    }
-
-    const stats = computeStatsFromRecords(
-      snapshot.queries,
-      snapshot.lastSyncedAt ?? null,
-      approxBytes,
-    );
+    const stats = computeStatsFromRecords(snapshot.queries, snapshot.lastSyncedAt ?? null);
     emitOfflineCacheUpdated(stats);
     return stats;
   } catch {
@@ -446,8 +486,8 @@ export async function hydrateOfflineQueryCache(
 }
 
 /**
- * Подписывается на успешные обновления read-only запросов в QueryClient и автоматически
- * сохраняет свежий снимок в IndexedDB.
+ * Подписывается на успешные обновления read-only запросов в QueryClient и с 4-секундным debounce
+ * сохраняет свежий снимок в IndexedDB в idle-окне.
  */
 export function subscribeOfflineQueryCache(queryClient: QueryClient): () => void {
   return queryClient.getQueryCache().subscribe((event) => {
@@ -496,18 +536,13 @@ async function readSingleCachedQueryFromIdb<T>(queryHash: string): Promise<T | u
   return undefined;
 }
 
-/**
- * Обёртка для read-only справочных запросов (`networkMode: 'offlineFirst'`):
- * - при `!navigator.onLine` мгновенно отдаёт данные из кэша QueryClient / IndexedDB без ошибки сети;
- * - при обрыве соединения во время запроса (`Failed to fetch`) безопасно возвращает последний снимок;
- * - при успешном ответе сервера фиксирует живую синхронизацию в `IndexedDB`.
- */
 export async function withOfflineQueryFallback<T>(
   queryClient: QueryClient,
   queryKey: QueryKey,
   fetcher: () => Promise<T>,
 ): Promise<T> {
   const hash = stableQueryKeyHash(queryKey);
+  const eligible = isEligibleOfflineQueryKey(queryKey);
   const existingInClient = queryClient.getQueryData<T>(queryKey);
   const existingInMem =
     existingInClient !== undefined
@@ -518,34 +553,37 @@ export async function withOfflineQueryFallback<T>(
     if (existingInMem !== undefined) {
       return existingInMem;
     }
-    const fromIdb = await readSingleCachedQueryFromIdb<T>(hash);
-    if (fromIdb !== undefined) {
-      return fromIdb;
+    if (eligible) {
+      const fromIdb = await readSingleCachedQueryFromIdb<T>(hash);
+      if (fromIdb !== undefined) {
+        return fromIdb;
+      }
     }
   }
 
   try {
     const fresh = await fetcher();
-    hydratedDataByKeyHash.set(hash, fresh);
-    scheduleOfflineSnapshotPersist(queryClient, true);
+    if (eligible) {
+      hydratedDataByKeyHash.set(hash, fresh);
+      scheduleOfflineSnapshotPersist(queryClient, true);
+    }
     return fresh;
   } catch (err) {
     if (isLikelyNetworkOfflineError(err)) {
       if (existingInMem !== undefined) {
         return existingInMem;
       }
-      const fromIdb = await readSingleCachedQueryFromIdb<T>(hash);
-      if (fromIdb !== undefined) {
-        return fromIdb;
+      if (eligible) {
+        const fromIdb = await readSingleCachedQueryFromIdb<T>(hash);
+        if (fromIdb !== undefined) {
+          return fromIdb;
+        }
       }
     }
     throw err;
   }
 }
 
-/**
- * Очищает офлайн-кэш каталога в IndexedDB (не затрагивая авторизацию и настройки localStorage).
- */
 export async function clearOfflineCatalogCache(
   queryClient?: QueryClient,
 ): Promise<OfflineCacheStats> {
@@ -553,11 +591,11 @@ export async function clearOfflineCatalogCache(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+  lastPersistedSignature = '';
   hydratedDataByKeyHash.clear();
   await idbClear();
 
   if (queryClient && typeof navigator !== 'undefined' && navigator.onLine) {
-    // Сбрасываем in-memory кэш справочников и подтягиваем свежие данные, если сеть есть
     queryClient.removeQueries({
       predicate: (q) => isEligibleOfflineQueryKey(q.queryKey),
     });
@@ -568,9 +606,6 @@ export async function clearOfflineCatalogCache(
   return cleared;
 }
 
-/**
- * Кэширует стартовый контекст сотрудника и точек для безопасной перезагрузки страницы (F5) без интернета.
- */
 export async function saveCachedStartupAuthContext<T>(
   userId: string,
   context: T,
@@ -590,9 +625,6 @@ export async function loadCachedStartupAuthContext<T>(userId: string): Promise<T
   return wrapped?.context;
 }
 
-/**
- * Форматирует ISO-дату последней синхронизации в компактный вид «ДД.ММ ЧЧ:ММ».
- */
 export function formatOfflineSyncTimestamp(iso: string | null | undefined): string {
   if (!iso) return 'ранее в этой смене';
   const d = new Date(iso);

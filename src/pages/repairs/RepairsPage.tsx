@@ -1,3 +1,4 @@
+import { isOwnerOrAdminUser } from '../../auth/permissions';
 import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -119,7 +120,7 @@ export function RepairsPage({
     defaultLocation,
     archivedIdsSet,
   } = useVisibleLocations(storesProp);
-  const canViewAllPoints = staff.role === 'owner' || staff.role === 'manager' || !staff.pointId;
+  const canViewAllPoints = isOwnerOrAdminUser(staff) || !staff.pointId;
 
   const [pointFilter, setPointFilter] = usePersistedState<string>(
     'crm_page_repairs_point',

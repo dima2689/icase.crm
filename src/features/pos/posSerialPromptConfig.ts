@@ -231,7 +231,11 @@ export function usePosSerialPromptConfig(): {
   const [config, setConfig] = useState<PosSerialPromptConfig>(() => loadPosSerialPromptConfig());
 
   useEffect(() => {
-    const sync = () => setConfig(loadPosSerialPromptConfig());
+    const sync = () =>
+      setConfig((prev) => {
+        const next = loadPosSerialPromptConfig();
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      });
     const onStorage = (event: StorageEvent) => {
       if (!event.key || event.key === POS_SERIAL_PROMPT_CONFIG_STORAGE_KEY) {
         sync();

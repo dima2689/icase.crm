@@ -157,25 +157,30 @@ export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
   let convDirectHits = 0;
   let convTotalHits = 0;
 
-  if (isDifferentLayout) {
-    const convEval = scoreSingleQuery(items, fuse, converted);
-    convDirectHits = convEval.directHits;
-    convTotalHits = convEval.scores.size;
-    for (const [key, entry] of convEval.scores) {
-      const prev = bestScores.get(key);
-      if (!prev || entry.score < prev.score) {
-        bestScores.set(key, entry);
+  // Если прямой запрос уже дал уверенные точные совпадения (>= 5), пропускаем тяжёлые повторные прогоны Fuse по альтернативным раскладкам
+  if (rawEval.directHits < 5) {
+    if (isDifferentLayout) {
+      const convEval = scoreSingleQuery(items, fuse, converted);
+      convDirectHits = convEval.directHits;
+      convTotalHits = convEval.scores.size;
+      for (const [key, entry] of convEval.scores) {
+        const prev = bestScores.get(key);
+        if (!prev || entry.score < prev.score) {
+          bestScores.set(key, entry);
+        }
       }
     }
-  }
 
-  for (const variant of buildLayoutVariants(q)) {
-    if (variant === q || variant === converted) continue;
-    const varEval = scoreSingleQuery(items, fuse, variant);
-    for (const [key, entry] of varEval.scores) {
-      const prev = bestScores.get(key);
-      if (!prev || entry.score < prev.score) {
-        bestScores.set(key, entry);
+    if (rawEval.directHits === 0 && convDirectHits === 0) {
+      for (const variant of buildLayoutVariants(q)) {
+        if (variant === q || variant === converted) continue;
+        const varEval = scoreSingleQuery(items, fuse, variant);
+        for (const [key, entry] of varEval.scores) {
+          const prev = bestScores.get(key);
+          if (!prev || entry.score < prev.score) {
+            bestScores.set(key, entry);
+          }
+        }
       }
     }
   }

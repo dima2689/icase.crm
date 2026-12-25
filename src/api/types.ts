@@ -1,4 +1,4 @@
-import { checkPermissionForStaff, checkSectionAccessForStaff, evaluatePermissions } from '../auth/permissions';
+import { checkPermissionForStaff, checkSectionAccessForStaff, evaluatePermissions, normalizeUserRole } from '../auth/permissions';
 export type StaffRole = 'owner' | 'manager' | 'seller' | 'master' | 'storekeeper';
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
@@ -21,6 +21,11 @@ export interface StaffProfile {
   isActive: boolean;
   mustChangePassword: boolean;
   deniedAccess: string[];
+  roles?: string[];
+  is_owner?: boolean;
+  is_admin?: boolean;
+  is_superuser?: boolean;
+  permissions?: string[];
 }
 
 export interface StorePoint {
@@ -502,6 +507,10 @@ export function canReceiveStock(staff: StaffProfile): boolean {
   return checkPermissionForStaff(staff, 'canManageStock');
 }
 
+export function canEditStock(staff: StaffProfile): boolean {
+  return checkPermissionForStaff(staff, 'canEditStock');
+}
+
 export function canTransferStock(staff: StaffProfile): boolean {
   return checkPermissionForStaff(staff, 'canTransferStock');
 }
@@ -612,15 +621,17 @@ export interface AvailableServicePart {
 }
 
 export function canManageClient(staff: StaffProfile): boolean {
-  if (!['owner', 'manager', 'seller', 'master'].includes(staff.role)) return false;
-  if (staff.role === 'owner') return true;
-  return !staff.deniedAccess.includes('clientWrite');
+  const role = normalizeUserRole(staff);
+  if (!role || !['owner', 'manager', 'seller', 'master'].includes(role)) return false;
+  if (role === 'owner') return true;
+  return !(staff.deniedAccess ?? []).includes('clientWrite');
 }
 
 export function canEditClientDiscount(staff: StaffProfile): boolean {
-  if (staff.role === 'owner') return true;
+  const role = normalizeUserRole(staff);
+  if (role === 'owner') return true;
   if (!canManageClient(staff)) return false;
-  return !staff.deniedAccess.includes('price');
+  return !(staff.deniedAccess ?? []).includes('price');
 }
 
 export type ClientFilterSegment = 'all' | 'with_purchases' | 'with_repairs' | 'with_tradein';

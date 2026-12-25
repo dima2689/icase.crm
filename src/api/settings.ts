@@ -254,7 +254,7 @@ export async function fetchSettingsStaff(
   const mapped: SettingsStaffRecord[] = rawRows.map((row) => {
     const id = String(row.id ?? '');
     const meta = authMetaById.get(id);
-    const role = normalizeStaffRole(String(row.role ?? 'seller')) ?? 'seller';
+    const role = normalizeStaffRole(row as Record<string, unknown>) ?? 'seller';
     const pointId = row.point_id ? String(row.point_id) : null;
     const isActiveDb = row.is_active !== false;
     const isBannedAuth = Boolean(meta?.banned);
@@ -353,7 +353,7 @@ export async function updateStaffMember(
   }
 
   // Для самого владельца разрешено менять только ФИО и телефон через staff_me_update / staff
-  if (existing.role === 'owner') {
+  if (normalizeStaffRole(existing) === 'owner') {
     if (existing.id === currentStaff.id) {
       const { error } = await supabase.rpc('staff_me_update', {
         p_name: input.fullName.trim(),

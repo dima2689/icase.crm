@@ -44,9 +44,29 @@ const ASSET_EXTENSIONS = new Set([
 
 export interface SetupMockCrmOptions {
   role?: MockRole;
+  rawEmployeePatch?: Record<string, unknown>;
   excludedPosCategoryIds?: string[];
   extraCatalogProductsCount?: number;
 }
+
+/**
+ * Список колонок `public.units`, на которые у `authenticated` есть GRANT UPDATE в PostgreSQL
+ * (`db/schema.sql:1036–1044`, `0068_unit_publication.sql:51`). Любая другая колонка (`cost`, `status`, ...)
+ * в реальном PostgREST немедленно возвращает HTTP 403 `42501: permission denied for table units`.
+ */
+const GRANTED_UNITS_PATCH_COLUMNS = new Set([
+  'condition',
+  'battery_health',
+  'diagnostics',
+  'kit',
+  'price',
+  'note',
+  'imei',
+  'imei2',
+  'serial_no',
+  'attrs',
+  'on_site',
+]);
 
 export interface MockCrmController {
   db: ReturnType<typeof createMockDatabase>;
@@ -181,6 +201,13 @@ export async function setupMockCrm(
   const role: MockRole = options.role ?? 'admin';
   const excludedCategories = options.excludedPosCategoryIds ?? ['cat-acc'];
   const db = createMockDatabase(role);
+  if (options.rawEmployeePatch) {
+    Object.assign(db.activeEmployee as Record<string, unknown>, options.rawEmployeePatch);
+    const matchingStaff = db.staff.find((s) => s.id === db.activeEmployee.id);
+    if (matchingStaff) {
+      Object.assign(matchingStaff as Record<string, unknown>, options.rawEmployeePatch);
+    }
+  }
   if (options.extraCatalogProductsCount && options.extraCatalogProductsCount > 0) {
     for (let i = 1; i <= options.extraCatalogProductsCount; i += 1) {
       const padded = String(i).padStart(4, '0');
@@ -912,6 +939,20 @@ export async function setupMockCrm(
 
       if (method === 'PATCH') {
         const patch = (req.postData() ? req.postDataJSON() : {}) as Record<string, unknown>;
+        if (tableName === 'units') {
+          const forbiddenCol = Object.keys(patch).find((col) => !GRANTED_UNITS_PATCH_COLUMNS.has(col));
+          if (forbiddenCol) {
+            await fulfillJson(
+              route,
+              {
+                message: `permission denied for table units (ungranted column: ${forbiddenCol})`,
+                code: '42501',
+              },
+              403,
+            );
+            return;
+          }
+        }
         const matched = applyPostgrestFilters(rows, parsedUrl.searchParams);
         for (const target of matched) {
           Object.assign(target, patch);

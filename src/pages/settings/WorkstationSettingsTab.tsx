@@ -1,3 +1,4 @@
+import { normalizeUserRole } from '../../auth/permissions';
 import { useState } from 'react';
 import {
   Alert,
@@ -43,7 +44,7 @@ export function WorkstationSettingsTab({
     label: s.address ? `${s.name} — ${s.address}` : s.name,
   }));
 
-  const isSellerBoundToPoint = staff.role === 'seller' && Boolean(staff.pointId);
+  const isSellerBoundToPoint = normalizeUserRole(staff) === 'seller' && Boolean(staff.pointId);
 
   const handleDefaultPointChange = (nextStoreId: string | null) => {
     if (!nextStoreId) return;

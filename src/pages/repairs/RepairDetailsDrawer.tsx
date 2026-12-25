@@ -1,3 +1,4 @@
+import { isOwnerOrAdminUser, normalizeUserRole } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -181,7 +182,8 @@ export function RepairDetailsDrawer({
   }, [repair?.id, repair?.diagnosis]);
 
   const isClosed = repair?.status === 'done' || repair?.status === 'cancel';
-  const canInstallParts = ['owner', 'manager', 'master'].includes(staff.role);
+  const normalizedStaffRole = normalizeUserRole(staff);
+  const canInstallParts = Boolean(normalizedStaffRole && ['owner', 'manager', 'master'].includes(normalizedStaffRole));
 
   const services = repair?.services ?? [];
   const activeParts = (repair?.parts ?? []).filter((p) => !p.returned);
@@ -554,7 +556,7 @@ export function RepairDetailsDrawer({
                         placeholder="Укажите выявленную причину поломки и рекомендации…"
                         minRows={2}
                         autosize
-                        disabled={isClosed && !['owner', 'manager'].includes(staff.role)}
+                        disabled={isClosed && !isOwnerOrAdminUser(staff)}
                         value={diagnosisDraft}
                         onChange={(e) => setDiagnosisDraft(e.currentTarget.value)}
                       />
@@ -980,7 +982,7 @@ function CompleteRepairModal({
   const requireShift = settingsQuery.data?.requireShift ?? true;
   const completeMutation = useCompleteRepair();
 
-  const allowDiscount = ['owner', 'manager'].includes(staff.role);
+  const allowDiscount = isOwnerOrAdminUser(staff);
   const [issuedDone, setIssuedDone] = useState(false);
   const [issuedFinalPrice, setIssuedFinalPrice] = useState(baseTotal);
   const [printingWarranty, setPrintingWarranty] = useState(false);

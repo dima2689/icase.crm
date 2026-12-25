@@ -30,6 +30,15 @@ function resolveDefaultValue<T>(defaultValue: T | (() => T)): T {
     : defaultValue;
 }
 
+function safeSerialize(value: unknown): string | null {
+  try {
+    const serialized = JSON.stringify(value);
+    return typeof serialized === 'string' ? serialized : null;
+  } catch {
+    return null;
+  }
+}
+
 function isCompatiblePersistedShape<T>(parsed: unknown, fallback: T): parsed is T {
   if (parsed === undefined) return false;
   if (fallback === null || fallback === undefined) return true;
@@ -72,18 +81,27 @@ export function readPersistedState<T>(
   }
 }
 
+/**
+ * Безопасно записывает значение в Web Storage ТОЛЬКО при реальном изменении сериализованной строки.
+ * Возвращает сериализованную строку (либо null при ошибке сериализации).
+ */
 export function writePersistedState<T>(
   key: string,
   value: T,
   storageKind: PersistedStorageKind = 'session',
-): void {
+): string | null {
+  const serialized = safeSerialize(value);
+  if (serialized === null) return null;
   const store = resolveWebStorage(storageKind);
-  if (!store || !key) return;
+  if (!store || !key) return serialized;
   try {
-    store.setItem(key, JSON.stringify(value));
+    if (store.getItem(key) !== serialized) {
+      store.setItem(key, serialized);
+    }
   } catch {
     // Безопасно игнорируем QuotaExceededError или ограничения приватного режима
   }
+  return serialized;
 }
 
 /**
@@ -124,7 +142,9 @@ export function clearPersistedState(
 
 /**
  * Универсальный типизированный хук сохранения состояния в sessionStorage (по умолчанию) или localStorage.
- * Полностью совместим с сигнатурой React useState (включая setState(prev => ...)).
+ * - `defaultValue` хранится в ref и НИКОГДА не попадает в массив зависимостей `useEffect` / `useCallback`,
+ *   поэтому передача inline `[]` или `{}` никогда не вызывает лишних ререндеров.
+ * - Запись в storage и обновление React-состояния выполняются только при реальном изменении сериализованного JSON.
  */
 export function usePersistedState<T>(
   key: string,
@@ -135,9 +155,13 @@ export function usePersistedState<T>(
   const defaultValueRef = useRef(defaultValue);
   defaultValueRef.current = defaultValue;
 
-  const [state, setInternalState] = useState<T>(() =>
-    readPersistedState(key, defaultValue, storageKind),
-  );
+  const lastSerializedRef = useRef<string | null>(null);
+
+  const [state, setInternalState] = useState<T>(() => {
+    const initial = readPersistedState(key, defaultValue, storageKind);
+    lastSerializedRef.current = safeSerialize(initial);
+    return initial;
+  });
 
   const prevKeyRef = useRef<string>(key);
   const prevKindRef = useRef<PersistedStorageKind>(storageKind);
@@ -146,12 +170,18 @@ export function usePersistedState<T>(
     if (prevKeyRef.current !== key || prevKindRef.current !== storageKind) {
       prevKeyRef.current = key;
       prevKindRef.current = storageKind;
-      setInternalState(readPersistedState(key, defaultValueRef.current, storageKind));
+      const next = readPersistedState(key, defaultValueRef.current, storageKind);
+      const nextSerialized = safeSerialize(next);
+      if (nextSerialized !== lastSerializedRef.current) {
+        lastSerializedRef.current = nextSerialized;
+        setInternalState(next);
+      }
     }
   }, [key, storageKind]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+
     const handleClear = (event: Event) => {
       const detail = (
         event as CustomEvent<{ key?: string; storage?: PersistedStorageKind | 'both' }>
@@ -160,11 +190,48 @@ export function usePersistedState<T>(
       if (detail.storage && detail.storage !== 'both' && detail.storage !== storageKind) {
         return;
       }
-      setInternalState(resolveDefaultValue(defaultValueRef.current));
+      const fallback = resolveDefaultValue(defaultValueRef.current);
+      const fallbackSerialized = safeSerialize(fallback);
+      if (fallbackSerialized === lastSerializedRef.current) {
+        return;
+      }
+      lastSerializedRef.current = fallbackSerialized;
+      setInternalState(fallback);
+    };
+
+    const handleCrossTabStorage = (event: StorageEvent) => {
+      if (storageKind !== 'local') return;
+      if (event.key !== key) return;
+      if (event.newValue === lastSerializedRef.current) return;
+
+      if (event.newValue === null) {
+        const fallback = resolveDefaultValue(defaultValueRef.current);
+        const fallbackSerialized = safeSerialize(fallback);
+        if (fallbackSerialized !== lastSerializedRef.current) {
+          lastSerializedRef.current = fallbackSerialized;
+          setInternalState(fallback);
+        }
+        return;
+      }
+
+      const next = readPersistedState(key, defaultValueRef.current, 'local');
+      const nextSerialized = safeSerialize(next);
+      if (nextSerialized !== lastSerializedRef.current) {
+        lastSerializedRef.current = nextSerialized;
+        setInternalState(next);
+      }
     };
 
     window.addEventListener(PERSISTED_CLEAR_EVENT, handleClear);
-    return () => window.removeEventListener(PERSISTED_CLEAR_EVENT, handleClear);
+    if (storageKind === 'local') {
+      window.addEventListener('storage', handleCrossTabStorage);
+    }
+    return () => {
+      window.removeEventListener(PERSISTED_CLEAR_EVENT, handleClear);
+      if (storageKind === 'local') {
+        window.removeEventListener('storage', handleCrossTabStorage);
+      }
+    };
   }, [key, storageKind]);
 
   const setState: Dispatch<SetStateAction<T>> = useCallback(
@@ -172,7 +239,39 @@ export function usePersistedState<T>(
       setInternalState((prev) => {
         const nextValue =
           typeof action === 'function' ? (action as (prevState: T) => T)(prev) : action;
-        writePersistedState(key, nextValue, storageKind);
+
+        if (Object.is(prev, nextValue)) {
+          return prev;
+        }
+
+        const nextSerialized = safeSerialize(nextValue);
+        if (nextSerialized !== null && nextSerialized === lastSerializedRef.current) {
+          const store = resolveWebStorage(storageKind);
+          if (store && key) {
+            try {
+              if (store.getItem(key) !== nextSerialized) {
+                store.setItem(key, nextSerialized);
+              }
+            } catch {
+              // ignore quota errors
+            }
+          }
+          return prev;
+        }
+
+        lastSerializedRef.current = nextSerialized;
+        if (nextSerialized !== null) {
+          const store = resolveWebStorage(storageKind);
+          if (store && key) {
+            try {
+              if (store.getItem(key) !== nextSerialized) {
+                store.setItem(key, nextSerialized);
+              }
+            } catch {
+              // Безопасно игнорируем QuotaExceededError
+            }
+          }
+        }
         return nextValue;
       });
     },

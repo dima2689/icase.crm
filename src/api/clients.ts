@@ -6,6 +6,7 @@ import {
   fromKopeks,
   toKopeks,
 } from '../utils/format';
+import { isOwnerOrAdminUser } from '../auth/permissions';
 import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import {
   canEditClientDiscount,
@@ -876,7 +877,7 @@ function buildCustomerDbPayload(
   // Для владельца/управляющего без привязанной точки привязываем нового клиента к выбранной точке.
   if (
     options.isCreate &&
-    (staff.role === 'owner' || staff.role === 'manager') &&
+    isOwnerOrAdminUser(staff) &&
     !staff.pointId &&
     options.currentStore?.id
   ) {

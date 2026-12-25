@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { ActionIcon, Badge, Box, Button, Group, Text } from '@mantine/core';
 import { ChevronDown, ChevronUp, Plus, Sparkles, Wrench } from 'lucide-react';
 import type { CatalogItem } from '../../api/types';
@@ -78,7 +78,7 @@ function shortenAccessoryLabel(rawName: string): string {
   return `${trimmed.slice(0, 26).trimEnd()}…`;
 }
 
-export function CartCrossSellBar({
+export const CartCrossSellBar = memo(function CartCrossSellBar({
   cartItems,
   catalogItems,
   onAddCatalogAccessory,
@@ -316,7 +316,7 @@ export function CartCrossSellBar({
       )}
     </Box>
   );
-}
+});
 
 function bestItemRef(item: CatalogItem): CatalogItem {
   return item;

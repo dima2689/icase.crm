@@ -3,6 +3,7 @@ import { extractColorFromText, extractStorageFromText } from '../features/stock/
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { evaluatePermissions, normalizeUserRole } from '../auth/permissions';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import { cleanImeiDigits, generateUuid, toKopeks } from '../utils/format';
 import {
@@ -292,6 +293,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       photos?: string[];
       storage?: string;
       color?: string;
+      cost_override?: number;
     };
 
     const unitPrice =
@@ -299,8 +301,12 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
         ? Number(rawUnit.price)
         : Number(prod.price ?? 0);
 
+    const attrCostOverride =
+      attrs.cost_override != null && Number.isFinite(Number(attrs.cost_override))
+        ? Number(attrs.cost_override)
+        : null;
     const unitCost = allowCost
-      ? (unitCosts.get(uid) ?? prodCosts.get(pid) ?? (rawUnit.cost != null ? Number(rawUnit.cost) : null))
+      ? (attrCostOverride ?? unitCosts.get(uid) ?? prodCosts.get(pid) ?? (rawUnit.cost != null ? Number(rawUnit.cost) : null))
       : null;
 
     rows.push({
@@ -1027,7 +1033,7 @@ export async function transferStockBetweenWarehouses(
 
 export function useStockList(staff: StaffProfile, options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const queryKey = ['stockList', staff.id, staff.role] as const;
+  const queryKey = ['stockList', staff.id, normalizeUserRole(staff) ?? staff.role] as const;
   return useQuery({
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
@@ -1268,14 +1274,43 @@ export async function toggleProductSitePublication(
   return { selected: enabled, eligible: true };
 }
 
+export const GRANTED_UNIT_UPDATE_COLUMNS = new Set<string>([
+  'condition',
+  'battery_health',
+  'diagnostics',
+  'kit',
+  'price',
+  'note',
+  'imei',
+  'imei2',
+  'serial_no',
+  'attrs',
+  'on_site',
+]);
+
+export function filterGrantedUnitPatch(rawPatch: Record<string, unknown>): Record<string, unknown> {
+  const safePatch: Record<string, unknown> = {};
+  for (const [col, val] of Object.entries(rawPatch)) {
+    if (GRANTED_UNIT_UPDATE_COLUMNS.has(col) && val !== undefined) {
+      safePatch[col] = val;
+    }
+  }
+  return safePatch;
+}
+
 export async function updateStockItem(
   input: UpdateStockItemInput,
   staff: StaffProfile,
 ): Promise<{ priceChanged: boolean }> {
-  const allowCost = canViewCost(staff);
+  const perms = evaluatePermissions(staff);
+  const allowCost = perms.canViewCostPrice;
+  const canEditCatalogProduct = perms.canEditStock || perms.canManageStock || perms.isOwnerOrAdmin;
   const cleanName = input.model.trim();
   if (!cleanName) {
     throw new Error('Укажите название модели');
+  }
+  if (!canEditCatalogProduct) {
+    throw new Error('Редактирование карточек товаров доступно владельцу, управляющему или кладовщику');
   }
 
   const allowedMap = await resolveAllowedColumns();
@@ -1292,6 +1327,13 @@ export async function updateStockItem(
 
   const nextPrice = Math.max(0, Math.round(Number(input.price) * 100) / 100);
   const priceChanged = Math.abs(nextPrice - Number(input.row.price ?? 0)) >= 0.01;
+  const nextCost =
+    allowCost && input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)
+      ? Math.max(0, Math.round(Number(input.cost) * 100) / 100)
+      : null;
+  const costChanged =
+    nextCost !== null &&
+    (input.row.cost == null || Math.abs(nextCost - Number(input.row.cost)) >= 0.01);
   let qtyChanged = false;
 
   // 1. Обновление карточки товара (products) + автозаполнение brand/model при пустых полях
@@ -1346,8 +1388,8 @@ export async function updateStockItem(
       }
     }
   }
-  if (allowCost && input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)) {
-    productPatch.cost = Math.max(0, Math.round(Number(input.cost) * 100) / 100);
+  if (nextCost !== null && (!input.row.isSerialized || costChanged)) {
+    productPatch.cost = nextCost;
   }
 
   const { error: prodErr } = await supabase
@@ -1359,9 +1401,12 @@ export async function updateStockItem(
     throw mapBackendError(prodErr, 'products');
   }
 
-  // 2. Обновление экземпляра (units) для серийных товаров
+  // 2. Обновление экземпляра (units) для серийных товаров.
+  // ВАЖНО: В PostgreSQL на public.units выданы колоночные права UPDATE ТОЛЬКО на:
+  // (condition, battery_health, diagnostics, kit, price, note, imei, imei2, serial_no, attrs, on_site).
+  // Колонка units.cost НЕ имеет GRANT UPDATE для authenticated (её прямое включение вызывало 42501 permission denied у владельца!).
   if (input.row.isSerialized && input.row.unitId) {
-    const unitPatch: Record<string, unknown> = {
+    const rawUnitPatch: Record<string, unknown> = {
       price: nextPrice,
       condition: input.conditionLabel,
       battery_health:
@@ -1376,23 +1421,49 @@ export async function updateStockItem(
 
     if (allowCost) {
       if (input.imei !== undefined) {
-        unitPatch.imei = cleanImeiDigits(input.imei) || null;
+        const nextImei = cleanImeiDigits(input.imei) || null;
+        const prevImei = cleanImeiDigits(input.row.imei) || null;
+        if (nextImei !== prevImei) {
+          rawUnitPatch.imei = nextImei;
+        }
       }
       if (input.serialNo !== undefined) {
-        unitPatch.serial_no = input.serialNo.trim().toUpperCase() || null;
+        const nextSn = input.serialNo.trim().toUpperCase() || null;
+        const prevSn = (input.row.serialNo ?? '').trim().toUpperCase() || null;
+        if (nextSn !== prevSn) {
+          rawUnitPatch.serial_no = nextSn;
+        }
       }
-      if (input.cost !== undefined && input.cost !== null && Number.isFinite(input.cost)) {
-        unitPatch.cost = Math.max(0, Math.round(Number(input.cost) * 100) / 100);
+      if (costChanged && nextCost !== null) {
+        const { data: unitRow } = await supabase
+          .from('units')
+          .select('attrs')
+          .eq('id', input.row.unitId)
+          .maybeSingle();
+        const prevAttrs =
+          unitRow &&
+          typeof (unitRow as { attrs?: unknown }).attrs === 'object' &&
+          (unitRow as { attrs?: unknown }).attrs !== null &&
+          !Array.isArray((unitRow as { attrs?: unknown }).attrs)
+            ? ((unitRow as { attrs: Record<string, unknown> }).attrs)
+            : {};
+        rawUnitPatch.attrs = {
+          ...prevAttrs,
+          cost_override: nextCost,
+        };
       }
     }
 
-    const { error: unitErr } = await supabase
-      .from('units')
-      .update(unitPatch)
-      .eq('id', input.row.unitId);
+    const unitPatch = filterGrantedUnitPatch(rawUnitPatch);
+    if (Object.keys(unitPatch).length > 0) {
+      const { error: unitErr } = await supabase
+        .from('units')
+        .update(unitPatch)
+        .eq('id', input.row.unitId);
 
-    if (unitErr) {
-      throw mapBackendError(unitErr, 'units');
+      if (unitErr) {
+        throw mapBackendError(unitErr, 'units');
+      }
     }
   } else if (!input.row.isSerialized && input.qty !== undefined && Number.isFinite(input.qty)) {
     // 3. Корректировка остатка количественного товара строго через проводку save_stock_document
@@ -1700,15 +1771,14 @@ export interface SetStockUnitStatusInput {
 
 export async function setStockUnitStatus(input: SetStockUnitStatusInput): Promise<void> {
   if (!input.unitId) return;
-  const patch: Record<string, unknown> = {
-    status: input.status,
-  };
-  if (input.note !== undefined) {
-    patch.note = input.note.trim() || null;
-  }
+  const safePatch = filterGrantedUnitPatch({
+    note: input.note !== undefined ? input.note.trim() || null : undefined,
+  });
+  if (Object.keys(safePatch).length === 0) return;
+
   const { error } = await supabase
     .from('units')
-    .update(patch)
+    .update(safePatch)
     .eq('id', input.unitId);
 
   if (error) {
@@ -1785,11 +1855,14 @@ export async function importPriceListUpdates(
           throw mapBackendError(prodErr, 'products');
         }
 
-        // Синхронизируем цены у активных серийных экземпляров этого товара
-        if (entry.unitIds.length > 0) {
+        // Синхронизируем розничные цены у активных серийных экземпляров (без колонки cost, закрытой GRANT UPDATE на units)
+        const safeUnitPricePatch = filterGrantedUnitPatch({
+          price: productPatch.price,
+        });
+        if (entry.unitIds.length > 0 && Object.keys(safeUnitPricePatch).length > 0) {
           const { error: unitErr } = await supabase
             .from('units')
-            .update(productPatch)
+            .update(safeUnitPricePatch)
             .in('id', entry.unitIds);
           if (unitErr) {
             throw mapBackendError(unitErr, 'units');
@@ -2020,7 +2093,7 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
 
 export function useStockDocuments(staff: StaffProfile, enabled = true) {
   return useQuery({
-    queryKey: ['stockDocs', staff.id, staff.role],
+    queryKey: ['stockDocs', staff.id, normalizeUserRole(staff) ?? staff.role],
     queryFn: () => fetchStockDocuments(staff),
     enabled,
     staleTime: 60_000,

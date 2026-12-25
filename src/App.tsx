@@ -25,6 +25,7 @@ import {
 import {
   checkPermissionForStaff,
   checkSectionAccessForStaff,
+  normalizeUserRole,
   PermissionsProvider,
   RequirePermission,
 } from './auth/permissions';
@@ -372,7 +373,7 @@ export function App() {
           ? locCfg.defaultLocationId
           : null;
       const preferred =
-        profile.role === 'seller' && assigned && pool.some((p) => p.id === assigned)
+        normalizeUserRole(profile) === 'seller' && assigned && pool.some((p) => p.id === assigned)
           ? assigned
           : (saved && pool.some((p) => p.id === saved) ? saved : null) ||
             cfgDefault ||
@@ -548,7 +549,7 @@ export function App() {
       (row.pointId ? stores.find((s) => s.id === row.pointId) : undefined);
 
     if (matchingStore && currentStore?.id !== matchingStore.id) {
-      const sellerLocked = Boolean(staff.role === 'seller' && staff.pointId);
+      const sellerLocked = Boolean(normalizeUserRole(staff) === 'seller' && staff.pointId);
       if (sellerLocked && staff.pointId !== matchingStore.id) {
         notifications.show({
           color: 'orange',
@@ -640,7 +641,7 @@ export function App() {
     if (
       target.pointId &&
       stores.some((s) => s.id === target.pointId) &&
-      (staff.role !== 'seller' || !staff.pointId || staff.pointId === target.pointId)
+      (normalizeUserRole(staff) !== 'seller' || !staff.pointId || staff.pointId === target.pointId)
     ) {
       handleSelectStore(target.pointId);
     }

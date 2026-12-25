@@ -1,3 +1,4 @@
+import { normalizeUserRole } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -527,7 +528,7 @@ function EditStaffModal({
   }, [opened, target, reset]);
 
   const watchedRole = watch('role');
-  const isTargetOwner = target?.role === 'owner';
+  const isTargetOwner = normalizeUserRole(target) === 'owner';
 
   const pointOptions = useMemo(() => {
     const base = stores.map((s) => ({

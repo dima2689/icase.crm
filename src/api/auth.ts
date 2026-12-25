@@ -1,4 +1,5 @@
 import type { User } from '@supabase/supabase-js';
+import { normalizeUserRole } from '../auth/permissions';
 import {
   isLikelyNetworkOfflineError,
   loadCachedStartupAuthContext,
@@ -9,7 +10,12 @@ import type { StaffProfile, StaffRole, StorePoint } from './types';
 
 interface RawEmployeeRow {
   id: string;
-  role: StaffRole;
+  role?: StaffRole | string | null;
+  roles?: string[] | string | null;
+  is_owner?: boolean | null;
+  is_admin?: boolean | null;
+  is_superuser?: boolean | null;
+  permissions?: string[] | null;
   point_id: string | null;
   full_name: string | null;
   phone: string | null;
@@ -46,16 +52,60 @@ export function mapPointRow(row: RawPointRow): StorePoint {
 }
 
 function mapStaffRow(row: RawEmployeeRow, authUser: User): StaffProfile {
+  const normalizedRole =
+    normalizeUserRole({
+      role: row.role ?? null,
+      roles: row.roles ?? null,
+      is_owner: row.is_owner ?? null,
+      is_admin: row.is_admin ?? null,
+      is_superuser: row.is_superuser ?? null,
+      permissions: row.permissions ?? null,
+      user_metadata: (authUser.user_metadata as Record<string, unknown> | undefined) ?? null,
+      app_metadata: (authUser.app_metadata as Record<string, unknown> | undefined) ?? null,
+    }) ?? 'seller';
+
   return {
     id: row.id,
     email: row.email || authUser.email || '',
     fullName: row.full_name || authUser.user_metadata?.full_name || authUser.email || 'Сотрудник',
-    role: row.role,
+    role: normalizedRole,
     pointId: row.point_id ?? null,
     phone: row.phone ?? '',
     isActive: row.is_active !== false,
     mustChangePassword: Boolean(row.must_change_password),
-    deniedAccess: Array.isArray(row.denied_access) ? row.denied_access : [],
+    deniedAccess:
+      normalizedRole === 'owner'
+        ? []
+        : Array.isArray(row.denied_access)
+          ? row.denied_access
+          : [],
+  };
+}
+
+function sanitizeHydratedStartupAuthContext(
+  cached: StartupAuthContext,
+  authUser: User,
+): StartupAuthContext {
+  const normalizedRole =
+    normalizeUserRole({
+      ...cached.staff,
+      user_metadata: (authUser.user_metadata as Record<string, unknown> | undefined) ?? null,
+      app_metadata: (authUser.app_metadata as Record<string, unknown> | undefined) ?? null,
+    }) ?? 'seller';
+
+  return {
+    ...cached,
+    staff: {
+      ...cached.staff,
+      role: normalizedRole,
+      isActive: cached.staff.isActive !== false,
+      deniedAccess:
+        normalizedRole === 'owner'
+          ? []
+          : Array.isArray(cached.staff.deniedAccess)
+            ? cached.staff.deniedAccess
+            : [],
+    },
   };
 }
 
@@ -81,7 +131,7 @@ export async function fetchStartupAuthContext(authUser: User): Promise<StartupAu
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     const cachedOffline = await loadCachedStartupAuthContext<StartupAuthContext>(authUser.id);
     if (cachedOffline) {
-      return cachedOffline;
+      return sanitizeHydratedStartupAuthContext(cachedOffline, authUser);
     }
   }
 
@@ -141,7 +191,7 @@ export async function fetchStartupAuthContext(authUser: User): Promise<StartupAu
     if (isLikelyNetworkOfflineError(err)) {
       const cached = await loadCachedStartupAuthContext<StartupAuthContext>(authUser.id);
       if (cached) {
-        return cached;
+        return sanitizeHydratedStartupAuthContext(cached, authUser);
       }
     }
     throw err;

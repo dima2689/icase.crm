@@ -1,5 +1,5 @@
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -151,6 +151,7 @@ type PosSerialModalState =
   | { kind: 'edit-line'; lineIndex: number };
 
 const POS_ACTIVE_CART_STORAGE_KEY = 'crm_pos_active_cart_v1';
+const POS_CATALOG_PAGE_STEP = 60;
 
 interface PosPersistedCartDraftV1 {
   storeId: string | null;
@@ -257,7 +258,11 @@ export function PosScreen({
   const unitStatusMutation = useSetStockUnitStatus();
 
   useEffect(() => {
-    const refresh = () => setReservationsMap(loadStockReservationsMap());
+    const refresh = () =>
+      setReservationsMap((prev) => {
+        const next = loadStockReservationsMap();
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      });
     const onStorage = (e: StorageEvent) => {
       if (e.key === STOCK_RESERVATIONS_STORAGE_KEY) refresh();
     };
@@ -389,28 +394,42 @@ export function PosScreen({
   const watchedSplitCard = watch('splitCard');
   const watchedSplitSbp = watch('splitSbp');
 
-  const draftSignature = JSON.stringify({
-    storeId: currentStore?.id,
-    items: watchedItems.map((i) => [
-      i.isCustom,
-      i.customKind,
-      i.productId,
-      i.unitId,
-      i.name,
-      i.qty,
-      i.basePrice,
-      i.price,
-      i.discount,
-      i.comment,
-      i.imei,
-      i.serialNo,
-    ]),
-    tradeIn: watchedTradeIn,
-    prepaidDeposit: watchedPrepaidDeposit,
-    preorderId: activePreorderCheckout?.preorderId ?? null,
-    paymentMode: watchedPaymentMode,
-    split: [watchedSplitCash, watchedSplitCard, watchedSplitSbp],
-  });
+  const draftSignature = useMemo(
+    () =>
+      JSON.stringify({
+        storeId: currentStore?.id,
+        items: watchedItems.map((i) => [
+          i.isCustom,
+          i.customKind,
+          i.productId,
+          i.unitId,
+          i.name,
+          i.qty,
+          i.basePrice,
+          i.price,
+          i.discount,
+          i.comment,
+          i.imei,
+          i.serialNo,
+        ]),
+        tradeIn: watchedTradeIn,
+        prepaidDeposit: watchedPrepaidDeposit,
+        preorderId: activePreorderCheckout?.preorderId ?? null,
+        paymentMode: watchedPaymentMode,
+        split: [watchedSplitCash, watchedSplitCard, watchedSplitSbp],
+      }),
+    [
+      currentStore?.id,
+      watchedItems,
+      watchedTradeIn,
+      watchedPrepaidDeposit,
+      activePreorderCheckout?.preorderId,
+      watchedPaymentMode,
+      watchedSplitCash,
+      watchedSplitCard,
+      watchedSplitSbp,
+    ],
+  );
 
   if (draftSignature !== lastDraftSignatureRef.current && !createSaleMutation.isPending) {
     lastDraftSignatureRef.current = draftSignature;
@@ -436,18 +455,28 @@ export function PosScreen({
 
     if (!hasCartContent) {
       clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
-      return;
+      return undefined;
     }
 
-    writePersistedState<PosPersistedCartDraftV1>(
-      POS_ACTIVE_CART_STORAGE_KEY,
-      {
-        storeId: currentStore?.id ?? null,
-        formValues: currentVals,
-        activePreorderCheckout,
-      },
-      'local',
-    );
+    const flushDraft = () => {
+      const latestVals = getValues();
+      writePersistedState<PosPersistedCartDraftV1>(
+        POS_ACTIVE_CART_STORAGE_KEY,
+        {
+          storeId: currentStore?.id ?? null,
+          formValues: latestVals,
+          activePreorderCheckout,
+        },
+        'local',
+      );
+    };
+
+    const timerId = window.setTimeout(flushDraft, 250);
+    window.addEventListener('pagehide', flushDraft);
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener('pagehide', flushDraft);
+    };
   }, [
     draftSignature,
     watchedCustomerName,
@@ -680,35 +709,38 @@ export function PosScreen({
     0,
   );
 
-  // Синхронизация корзины с экраном покупателя (/customer-display)
+  // Синхронизация корзины с экраном покупателя (/customer-display) с лёгким debounce
   useEffect(() => {
-    const items = watchedItems.map((line) => {
-      const qty = Math.max(1, Number(line.qty) || 1);
-      const unitPriceKopeks = toKopeks(line.price);
-      const discountKopeks = Math.max(0, toKopeks(line.discount));
-      return {
-        id: line.lineId,
-        name: line.name,
-        qty,
-        unitPriceKopeks,
-        discountKopeks,
-        lineTotalKopeks: Math.max(0, unitPriceKopeks * qty - discountKopeks),
-        isService: line.kind === 'service',
-      };
-    });
-    publishCustomerDisplayState({
-      storeName: currentStore?.name || 'iCase',
-      updatedAt: Date.now(),
-      status: items.length > 0 ? 'active' : 'idle',
-      items,
-      grossKopeks: totals.grossKopeks,
-      discountKopeks: totals.lineDiscountKopeks,
-      tradeInEnabled: Boolean(watchedTradeIn.enabled && totals.tradeInKopeks > 0),
-      tradeInDevice: watchedTradeIn.device || '',
-      tradeInKopeks: totals.tradeInKopeks,
-      totalKopeks: totals.totalKopeks,
-      paymentMode: watchedPaymentMode,
-    });
+    const timerId = window.setTimeout(() => {
+      const items = watchedItems.map((line) => {
+        const qty = Math.max(1, Number(line.qty) || 1);
+        const unitPriceKopeks = toKopeks(line.price);
+        const discountKopeks = Math.max(0, toKopeks(line.discount));
+        return {
+          id: line.lineId,
+          name: line.name,
+          qty,
+          unitPriceKopeks,
+          discountKopeks,
+          lineTotalKopeks: Math.max(0, unitPriceKopeks * qty - discountKopeks),
+          isService: line.kind === 'service',
+        };
+      });
+      publishCustomerDisplayState({
+        storeName: currentStore?.name || 'iCase',
+        updatedAt: Date.now(),
+        status: items.length > 0 ? 'active' : 'idle',
+        items,
+        grossKopeks: totals.grossKopeks,
+        discountKopeks: totals.lineDiscountKopeks,
+        tradeInEnabled: Boolean(watchedTradeIn.enabled && totals.tradeInKopeks > 0),
+        tradeInDevice: watchedTradeIn.device || '',
+        tradeInKopeks: totals.tradeInKopeks,
+        totalKopeks: totals.totalKopeks,
+        paymentMode: watchedPaymentMode,
+      });
+    }, 100);
+    return () => window.clearTimeout(timerId);
   }, [
     currentStore?.name,
     watchedItems,
@@ -862,6 +894,56 @@ export function PosScreen({
 
   const visibleCatalog = catalogSearchOutcome.items;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
+
+  const [renderedCatalogLimit, setRenderedCatalogLimit] = useState<number>(POS_CATALOG_PAGE_STEP);
+  useEffect(() => {
+    setRenderedCatalogLimit(POS_CATALOG_PAGE_STEP);
+  }, [effectiveCatalogSearchQuery, quickFilter, selectedCategory, currentStore?.id]);
+
+  const renderedCatalog = useMemo(
+    () =>
+      visibleCatalog.length <= renderedCatalogLimit
+        ? visibleCatalog
+        : visibleCatalog.slice(0, renderedCatalogLimit),
+    [visibleCatalog, renderedCatalogLimit],
+  );
+
+  const handleCatalogScroll = useCallback(
+    (event: UIEvent<HTMLDivElement>) => {
+      if (renderedCatalogLimit >= visibleCatalog.length) return;
+      const target = event.currentTarget;
+      if (target.scrollTop + target.clientHeight >= target.scrollHeight - 360) {
+        setRenderedCatalogLimit((prev) =>
+          prev >= visibleCatalog.length
+            ? prev
+            : Math.min(visibleCatalog.length, prev + POS_CATALOG_PAGE_STEP),
+        );
+      }
+    },
+    [renderedCatalogLimit, visibleCatalog.length],
+  );
+
+  const crossSellCatalogPool = useMemo(
+    () =>
+      catalogItems.filter(
+        (it) =>
+          (it.kind === 'service' && it.price >= 0) ||
+          (it.kind === 'product' &&
+            it.availableQty > 0 &&
+            it.price > 0 &&
+            !isPrimaryDeviceForCrossSell({
+              name: it.name,
+              kind: it.kind,
+              categoryName: it.categoryName,
+            })),
+      ),
+    [catalogItems],
+  );
+
+  const quickServicePresets = useMemo<QuickServicePreset[]>(
+    () => pinnedServices.map((p) => ({ name: p.name, price: p.price })),
+    [pinnedServices],
+  );
 
   const addUnitToReceipt = (
     item: CatalogItem,
@@ -1545,6 +1627,29 @@ export function PosScreen({
       cost: null,
     });
   };
+
+  const crossSellHandlersRef = useRef({
+    onSelectSuggestion: handleSelectCrossSellSuggestion,
+    onAddQuickService: handleAddQuickCrossSellService,
+    onCatalogItemClick: handleCatalogItemClick,
+  });
+  crossSellHandlersRef.current = {
+    onSelectSuggestion: handleSelectCrossSellSuggestion,
+    onAddQuickService: handleAddQuickCrossSellService,
+    onCatalogItemClick: handleCatalogItemClick,
+  };
+
+  const stableHandleSelectCrossSellSuggestion = useCallback((suggestion: CrossSellSuggestion) => {
+    crossSellHandlersRef.current.onSelectSuggestion(suggestion);
+  }, []);
+
+  const stableHandleAddQuickCrossSellService = useCallback((service: QuickServicePreset) => {
+    crossSellHandlersRef.current.onAddQuickService(service);
+  }, []);
+
+  const stableHandleCatalogItemClick = useCallback((item: CatalogItem) => {
+    crossSellHandlersRef.current.onCatalogItemClick(item);
+  }, []);
 
   const adjustItemQty = (index: number, delta: number) => {
     const line = getValues(`items.${index}`);
@@ -2493,8 +2598,8 @@ export function PosScreen({
                     <CrossSellChips
                       deviceLine={liveItem}
                       cartItems={watchedItems}
-                      catalogItems={catalogItems}
-                      onSelectSuggestion={handleSelectCrossSellSuggestion}
+                      catalogItems={crossSellCatalogPool}
+                      onSelectSuggestion={stableHandleSelectCrossSellSuggestion}
                     />
                   </Stack>
                 </Paper>
@@ -2508,10 +2613,10 @@ export function PosScreen({
       {!watchedItems.some((it) => isPrimaryDeviceForCrossSell(it)) && (
         <CartCrossSellBar
           cartItems={watchedItems}
-          catalogItems={catalogItems}
-          onAddCatalogAccessory={handleCatalogItemClick}
-          onAddQuickService={handleAddQuickCrossSellService}
-          quickServices={pinnedServices.map((p) => ({ name: p.name, price: p.price }))}
+          catalogItems={crossSellCatalogPool}
+          onAddCatalogAccessory={stableHandleCatalogItemClick}
+          onAddQuickService={stableHandleAddQuickCrossSellService}
+          quickServices={quickServicePresets}
         />
       )}
 
@@ -3240,7 +3345,7 @@ export function PosScreen({
           </div>
 
           {/* Независимо прокручиваемый список товаров каталога (flex: 1, minHeight: 0, overflowY: auto, pb=96 на < md) */}
-          <div className="pos-catalog-scroll">
+          <div className="pos-catalog-scroll" onScroll={handleCatalogScroll}>
             {stockQuery.isError && (
               <Alert
                 mb="sm"
@@ -3329,8 +3434,9 @@ export function PosScreen({
                 </Stack>
               </Paper>
             ) : (
+              <>
               <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
-                {visibleCatalog.map((item) => {
+                {renderedCatalog.map((item) => {
                   const freeUnitsCount =
                     item.units.length > 0
                       ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
@@ -3506,6 +3612,24 @@ export function PosScreen({
                   );
                 })}
               </SimpleGrid>
+              {visibleCatalog.length > renderedCatalog.length && (
+                <Group justify="center" mt="sm" mb="xs">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    color="blue"
+                    onClick={() =>
+                      setRenderedCatalogLimit((prev) =>
+                        Math.min(visibleCatalog.length, prev + POS_CATALOG_PAGE_STEP),
+                      )
+                    }
+                  >
+                    Показать ещё ({renderedCatalog.length} из {visibleCatalog.length})
+                  </Button>
+                </Group>
+              )}
+              </>
             )}
           </div>
         </div>

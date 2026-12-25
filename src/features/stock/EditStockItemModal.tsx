@@ -166,8 +166,9 @@ export function EditStockItemModal({
 }: EditStockItemModalProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
-  const canEditProtected = perms.canViewCostPrice;
-  const canEditPhotos = perms.canManageStock || perms.canReceiveStock;
+  const canEditProtected = perms.canViewCostPrice || perms.isOwnerOrAdmin;
+  const canEditCatalog = perms.canEditStock || perms.canManageStock || perms.isOwnerOrAdmin;
+  const canEditPhotos = canEditCatalog || perms.canReceiveStock;
   const updateMutation = useUpdateStockItem(staff);
   const [autoSyncSitePhotos, setAutoSyncSitePhotos] = useState<boolean>(() => {
     const wpCfg = loadWpMediaConfig();
@@ -303,7 +304,12 @@ export function EditStockItemModal({
         oldPrice: values.oldPrice ?? null,
         cost: canEditProtected ? (values.cost ?? null) : undefined,
         qty: !row.isSerialized ? values.qty : undefined,
-        onSite: perms.canManageStock && row.warehouseZone !== 'service' ? values.onSite : undefined,
+        onSite:
+          canEditCatalog &&
+          row.warehouseZone !== 'service' &&
+          Boolean(values.onSite) !== Boolean(row.onSite)
+            ? Boolean(values.onSite)
+            : undefined,
       });
 
       // Автовыгрузка фото на сайт (СТРОГО только для Б/У товаров и никогда для Новых)
@@ -698,7 +704,7 @@ export function EditStockItemModal({
                 />
               )}
 
-              {perms.canManageStock && (
+              {canEditCatalog && (
                 <Paper withBorder radius="md" p="sm" bg="gray.0">
                   <Group justify="space-between" align="center" wrap="nowrap">
                     <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
