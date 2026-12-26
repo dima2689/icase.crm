@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { supabase } from '../../src/api/client';
+import * as wooSync from '../../src/api/woo';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MantineProvider } from '@mantine/core';
@@ -139,6 +141,7 @@ describe('Честное распознавание IMEI без выдуманн
             kind: 'retail',
             pointId: 'loc-main',
             pointName: 'ТЦ Союз',
+            isActive: true,
           },
         ]}
         categories={categories}
@@ -222,6 +225,7 @@ describe('Честное распознавание IMEI без выдуманн
             kind: 'retail',
             pointId: 'loc-main',
             pointName: 'ТЦ Союз',
+            isActive: true,
           },
         ]}
         categories={[
@@ -300,4 +304,288 @@ describe('Честное распознавание IMEI без выдуманн
     expect(upcHit?.storage).toBe('128GB');
     expect(upcHit?.color).toBe('White');
   });
+
+  it('сквозной 14-этапный конвейер приёмки: 3 ветки (Новое | Б/У | Аксессуар), блокировка дубля внутри накладной, единый save_stock_document с part_no/diagnostics и синк сайта', async () => {
+    await preloadGsmaTacDatabase();
+    const user = userEvent.setup({ delay: null });
+
+    const savedDocs: Array<Record<string, unknown>> = [];
+    const createdProducts: Array<Record<string, unknown>> = [];
+
+    const rpcSpy = vi.spyOn(supabase, 'rpc').mockImplementation((async (
+      fnName: string,
+      args?: Record<string, unknown>,
+    ) => {
+      if (fnName === 'save_stock_document') {
+        savedDocs.push(args ?? {});
+        return { data: { id: 'doc-mixed-1', num: 'ПН-777' }, error: null };
+      }
+      if (fnName === 'device_lookup') {
+        return { data: null, error: null };
+      }
+      return { data: [], error: null };
+    }) as unknown as typeof supabase.rpc);
+
+    const origFrom = supabase.from.bind(supabase);
+    const fromSpy = vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+      if (table === 'products') {
+        let filterCol = '';
+        let filterVal: unknown = null;
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: (col: string, val: unknown) => {
+            filterCol = col;
+            filterVal = val;
+            return chain;
+          },
+          ilike: () => chain,
+          limit: async () => ({ data: [], error: null }),
+          maybeSingle: async () => {
+            if (filterCol === 'id' && filterVal === 'glass-remax-15pm') {
+              return {
+                data: { id: 'glass-remax-15pm', track_serial: false, category_id: 'cat-glass' },
+                error: null,
+              };
+            }
+            return { data: null, error: null };
+          },
+          update: () => ({
+            eq: async () => ({ data: null, error: null }),
+          }),
+          insert: (payload: Record<string, unknown>) => {
+            createdProducts.push(payload);
+            const newId = `created-prod-${createdProducts.length}`;
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: { id: newId, track_serial: Boolean(payload.track_serial) },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+        return chain as ReturnType<typeof supabase.from>;
+      }
+      if (table === 'points') {
+        const pointsResult = {
+          data: [
+            {
+              id: 'loc-main',
+              name: 'ТЦ Союз',
+              address: 'пр. Циолковского, 76А',
+              phone: '+7 (986) 152-52-52',
+              cash_wh: 'wh-cash',
+              service_wh: 'wh-service',
+              single_shop: false,
+              sort: 1,
+              is_active: true,
+            },
+          ],
+          error: null,
+        };
+        const pointsChain: Record<string, unknown> = {
+          select: () => pointsChain,
+          eq: () => pointsChain,
+          order: () => pointsChain,
+          then: (onFulfilled: (val: typeof pointsResult) => unknown) =>
+            Promise.resolve(pointsResult).then(onFulfilled),
+        };
+        return pointsChain as ReturnType<typeof supabase.from>;
+      }
+      if (table === 'device_hints' || table === 'stock_doc_photos') {
+        const emptyChain: Record<string, unknown> = {
+          select: () => emptyChain,
+          order: () => emptyChain,
+          limit: async () => ({ data: [], error: null }),
+          insert: async () => ({ data: null, error: null }),
+        };
+        return emptyChain as ReturnType<typeof supabase.from>;
+      }
+      return origFrom(table as never);
+    }) as typeof supabase.from);
+
+    const wooSpy = vi
+      .spyOn(wooSync, 'triggerWooSyncInBackground')
+      .mockImplementation(() => undefined);
+
+    try {
+      const categories = [
+        { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+        { id: 'cat-used', name: 'Смартфоны Б/У', parentId: null, isDevice: true, isUsed: true },
+        { id: 'cat-glass', name: 'Стекла', parentId: null, isDevice: false, isUsed: false },
+      ];
+
+      renderWithProviders(
+        <BulkReceivingModal
+          opened
+          onClose={() => undefined}
+          staff={OWNER_STAFF}
+          currentStore={STORE_POINT}
+          defaultWarehouseId="wh-cash"
+          warehouses={[
+            {
+              id: 'wh-cash',
+              name: 'Витрина ТЦ Союз',
+              kind: 'retail',
+              pointId: 'loc-main',
+              pointName: 'ТЦ Союз',
+              isActive: true,
+            },
+          ]}
+          categories={categories}
+          suppliers={[]}
+          existingProducts={[
+            {
+              id: 'glass-remax-15pm',
+              name: 'Защитное стекло Remax iPhone 15 Pro Max',
+              categoryId: 'cat-glass',
+              brand: 'Remax',
+              model: 'iPhone 15 Pro Max',
+              memory: '',
+              color: '',
+              trackSerial: false,
+              barcode: '4601234567890',
+              condition: 'Новый',
+              price: 1500,
+              cost: 250,
+            },
+          ]}
+          existingRows={[]}
+          activeImeis={[]}
+        />,
+      );
+
+      // 1) Ветка «Новое»: скан MPN коробки MHDJ3RU/A + скан IMEI 350588700564529 -> добавление в накладную
+      const topScanner = screen.getByTestId('smart-box-scan-input');
+      await user.type(topScanner, 'MHDJ3RU/A{Enter}');
+      await waitFor(() => {
+        expect((screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement).value).toContain(
+          'iPhone 11',
+        );
+      });
+      expect((screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement).value).toBe(
+        '128GB',
+      );
+      expect((screen.getByRole('textbox', { name: 'Цвет' }) as HTMLInputElement).value).toBe(
+        'White',
+      );
+
+      await user.type(topScanner, '350588700564529');
+      const retailInput = screen.getByLabelText(/Розничная цена/i);
+      await user.clear(retailInput);
+      await user.type(retailInput, '42000');
+
+      await user.click(screen.getByTestId('add-to-invoice-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('staged-invoice-panel')).toBeTruthy();
+      });
+      expect(screen.getByTestId('staged-invoice-panel').textContent).toContain(
+        'Накладная (1 поз. · 1 шт.)',
+      );
+
+      // 2) Проверка дубликатов внутри формируемой накладной
+      await user.type(topScanner, '350588700564529');
+      await waitFor(() => {
+        expect(screen.getByTestId('imei-duplicate-warning').textContent).toContain(
+          'уже добавлен в текущую очередь накладной',
+        );
+      });
+
+      // 3) Ветка «Б/У»: переключение на Б/У, скан IMEI 350069706647923, диагностика + дефекты + АКБ
+      await user.click(screen.getByText('Б/У', { exact: true }));
+      const imeiField = screen.getByPlaceholderText(/15 цифр IMEI/i);
+      await user.clear(imeiField);
+      await user.type(imeiField, '350069706647923');
+
+      await waitFor(() => {
+        expect((screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement).value).toBe(
+          'iPhone 15 Pro Max',
+        );
+      });
+      await user.click(screen.getByRole('button', { name: '256' }));
+      await user.click(screen.getByRole('button', { name: 'Натуральный титан' }));
+
+      // Отмечаем чек-лист диагностики Б/У (FMI Off) и указываем дефект
+      await user.click(screen.getByRole('button', { name: /Чек-лист диагностики/i }));
+      await user.click(screen.getByTestId('inspection-mark-all-ok'));
+      await user.click(screen.getByTestId('inspection-fmi_off-ok'));
+      await user.click(screen.getByTestId('inspection-imei_match-ok'));
+      const notesInput = screen.getByPlaceholderText(/царапина на рамке/i);
+      await user.type(notesInput, 'Царапина на грани');
+
+      const retailUsed = screen.getByLabelText(/Розничная цена/i);
+      await user.clear(retailUsed);
+      await user.type(retailUsed, '88000');
+
+      await user.click(screen.getByTestId('add-to-invoice-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('staged-invoice-panel').textContent).toContain(
+          'Накладная (2 поз. · 2 шт.)',
+        );
+      });
+
+      // 4) Ветка «Аксессуар»: переключатель скрывает Память/Цвет, скан EAN 4601234567890 дважды инкрементирует количество
+      await user.click(screen.getByText('Аксессуар', { exact: true }));
+      expect(screen.queryByRole('textbox', { name: 'Память' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Цвет' })).toBeNull();
+
+      await user.type(topScanner, '4601234567890{Enter}');
+      await user.type(topScanner, '4601234567890{Enter}');
+      await waitFor(() => {
+        expect((screen.getByRole('textbox', { name: /Кол-во/i }) as HTMLInputElement).value).toBe('2');
+      });
+
+      await user.click(screen.getByTestId('add-to-invoice-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('staged-invoice-panel').textContent).toContain(
+          'Накладная (3 поз. · 4 шт.)',
+        );
+      });
+
+      // 5) Проведение всей смешанной накладной одним атомарным документом save_stock_document
+      await user.click(screen.getByTestId('post-invoice-submit-btn'));
+
+      await waitFor(() => {
+        expect(savedDocs.length).toBe(1);
+      });
+
+      const docCall = savedDocs[0];
+      const pLines = docCall.p_lines as Array<{
+        product_id: string;
+        qty: number;
+        new_units: Array<Record<string, unknown>>;
+      }>;
+      expect(pLines.length).toBe(3);
+
+      // Линия 1 (Новый iPhone 11): передан part_no 'MHDJ3RU/A' для серверного триггера units_learn (public.device_hints)
+      expect(pLines[0].new_units[0].imei).toBe('350588700564529');
+      expect(pLines[0].new_units[0].part_no).toBe('MHDJ3RU/A');
+
+      // Линия 2 (Б/У iPhone 15 Pro Max): сохранены АКБ и диагностика/дефекты
+      expect(pLines[1].new_units[0].imei).toBe('350069706647923');
+      expect(pLines[1].new_units[0].condition).toBe('Б/у отличное');
+      expect(String(pLines[1].new_units[0].diagnostics ?? '')).toContain('Царапина на грани');
+
+      // Линия 3 (Аксессуар): количественная позиция 2 шт.
+      expect(pLines[2].product_id).toBe('glass-remax-15pm');
+      expect(pLines[2].qty).toBe(2);
+      expect(pLines[2].new_units).toEqual([]);
+
+      // Синхронизация с сайтом вызвана со всеми 3 productIds (включая 2 только что созданные карточки смартфонов!)
+      expect(wooSpy).toHaveBeenCalledWith({
+        reason: 'receiving',
+        productIds: expect.arrayContaining([
+          'created-prod-1',
+          'created-prod-2',
+          'glass-remax-15pm',
+        ]),
+      });
+    } finally {
+      rpcSpy.mockRestore();
+      fromSpy.mockRestore();
+      wooSpy.mockRestore();
+    }
+  }, 15000);
 });

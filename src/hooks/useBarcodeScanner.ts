@@ -45,13 +45,18 @@ const RU_TO_EN_SCAN_MAP: Readonly<Record<string, string>> = {
  * Извлекает физический ASCII-символ клавиши сканера даже при включённой русской раскладке ОС.
  */
 export function decodePhysicalScannerChar(
-  event: Pick<KeyboardEvent, 'key' | 'code'>,
+  event: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey'>,
 ): string | null {
-  const { key, code } = event;
+  const { key, code, shiftKey } = event;
   if (!key || key.length !== 1) return null;
 
+  // Сохраняем '/' (включая Shift+Digit7 на русской раскладке ОС) и '-'/'_' без искажения в цифру
+  if (key === '/' || key === '-' || key === '_') {
+    return key;
+  }
+
   if (code) {
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (!shiftKey && /^Digit[0-9]$/.test(code)) return code.slice(5);
     if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
     if (/^Key[A-Z]$/.test(code)) return code.slice(3);
     if (code === 'Minus' || code === 'NumpadSubtract') return '-';
@@ -228,10 +233,27 @@ export function useBarcodeScanner({
         const leakedRaw = rawTypedBuffer;
         resetBuffer();
 
+        const activeEl = document.activeElement;
+        // Если фокус уже в специализированном поле сканера — оно само обрабатывает полный код без обрезки буфера
+        if (
+          activeEl &&
+          (activeEl.getAttribute('data-testid') === 'smart-box-scan-input' ||
+            activeEl.getAttribute('data-scanner-input') === 'true')
+        ) {
+          return;
+        }
+        // Защита от отсечения начала кода при быстром вводе в текстовое поле
+        if (
+          activeEl instanceof HTMLInputElement &&
+          activeEl.value.trim().length > candidate.length
+        ) {
+          return;
+        }
+
         if (candidate.length >= minLength && delta <= Math.max(maxInterKeyMs * 2.2, 95)) {
           event.preventDefault();
           event.stopPropagation();
-          rollbackLeakedInputSuffix(document.activeElement, leakedRaw);
+          rollbackLeakedInputSuffix(activeEl, leakedRaw);
           onScanRef.current(candidate);
         }
         return;

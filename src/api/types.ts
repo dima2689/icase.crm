@@ -449,6 +449,9 @@ export interface ReceiveStockLineInput {
   storage?: string;
   color?: string;
   note?: string;
+  diagnostics?: string;
+  boxEan?: string;
+  boxMpn?: string;
   purchasePrice: number;
   retailPrice: number;
   photoPaths?: string[];

@@ -745,10 +745,12 @@ async function resolveOrCreateProduct(line: {
   productId?: string | null;
   categoryId?: string | null;
   trackingType: 'imei' | 'serial' | 'quantity';
+  serialOrImei?: string;
   condition: 'new' | 'used';
   retailPrice: number;
   storage?: string;
   color?: string;
+  boxEan?: string;
 }): Promise<{ id: string; trackSerial: boolean }> {
   const desiredTrackSerial = line.trackingType !== 'quantity';
   if (line.productId) {
@@ -814,21 +816,56 @@ async function resolveOrCreateProduct(line: {
     }
   }
 
+  const rawCandidateBarcode = (
+    line.boxEan?.trim() ||
+    (!desiredTrackSerial ? line.serialOrImei?.trim() : '') ||
+    ''
+  );
+  let safeBarcodeToInsert: string | null = null;
+  if (/^\d{8,14}$/.test(rawCandidateBarcode)) {
+    const { data: byBarcode } = await supabase
+      .from('products')
+      .select('id,track_serial,is_archived')
+      .eq('barcode', rawCandidateBarcode)
+      .limit(1);
+    if (Array.isArray(byBarcode) && byBarcode.length > 0) {
+      const existingByBarcode = byBarcode[0] as {
+        id: string;
+        track_serial?: boolean;
+        is_archived?: boolean;
+      };
+      if (
+        !desiredTrackSerial &&
+        !existingByBarcode.is_archived &&
+        Boolean(existingByBarcode.track_serial) === false
+      ) {
+        return { id: String(existingByBarcode.id), trackSerial: false };
+      }
+    } else {
+      safeBarcodeToInsert = rawCandidateBarcode;
+    }
+  }
+
   const parsedAttrs = inferProductCatalogAttributes(cleanName, line.storage, line.color);
+  const insertPayload: Record<string, unknown> = {
+    name: cleanName,
+    category_id: line.categoryId || null,
+    brand: parsedAttrs.brand,
+    model: parsedAttrs.model,
+    memory: parsedAttrs.memory,
+    color: parsedAttrs.color,
+    condition: condDb,
+    is_archived: false,
+    track_serial: desiredTrackSerial,
+    price: toKopeks(line.retailPrice) / 100,
+  };
+  if (safeBarcodeToInsert) {
+    insertPayload.barcode = safeBarcodeToInsert;
+  }
+
   const { data: created, error } = await supabase
     .from('products')
-    .insert({
-      name: cleanName,
-      category_id: line.categoryId || null,
-      brand: parsedAttrs.brand,
-      model: parsedAttrs.model,
-      memory: parsedAttrs.memory,
-      color: parsedAttrs.color,
-      condition: condDb,
-      is_archived: false,
-      track_serial: desiredTrackSerial,
-      price: toKopeks(line.retailPrice) / 100,
-    })
+    .insert(insertPayload)
     .select('id,track_serial')
     .single();
 
@@ -843,7 +880,7 @@ async function resolveOrCreateProduct(line: {
 export async function receiveStockByImei(
   input: ReceiveStockInput,
   staff: StaffProfile,
-): Promise<{ docId: string; docNum: string }> {
+): Promise<{ docId: string; docNum: string; productIds: string[] }> {
   const allowCost = canViewCost(staff);
   const grouped = new Map<
     string,
@@ -887,6 +924,10 @@ export async function receiveStockByImei(
 
     if (isSerialized) {
       const rawCode = (line.serialOrImei || line.imei || '').trim();
+      const resolvedDiagnostics =
+        line.condition === 'used'
+          ? line.diagnostics?.trim() || line.note?.trim() || null
+          : null;
       const unitPayload: Record<string, unknown> = {
         imei: line.trackingType === 'imei' ? cleanImeiDigits(rawCode) : null,
         serial_no:
@@ -898,6 +939,8 @@ export async function receiveStockByImei(
           line.condition === 'used' && line.batteryHealth != null
             ? Number(line.batteryHealth)
             : null,
+        diagnostics: resolvedDiagnostics,
+        part_no: line.boxMpn?.trim() || null,
         note: line.note?.trim() || null,
         cost: costRub,
         price: retailRub,
@@ -969,7 +1012,8 @@ export async function receiveStockByImei(
     }
   }
 
-  return { docId, docNum };
+  const productIds = Array.from(new Set(Array.from(grouped.values()).map((g) => g.productId).filter(Boolean)));
+  return { docId, docNum, productIds };
 }
 
 export async function transferStockBetweenWarehouses(
@@ -1064,13 +1108,14 @@ export function useReceiveStock(staff: StaffProfile) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ReceiveStockInput) => receiveStockByImei(input, staff),
-    onSuccess: (_res, variables) => {
+    onSuccess: (res, variables) => {
       const receivedProductIds = Array.from(
-        new Set(
-          variables.lines
+        new Set([
+          ...(res.productIds ?? []),
+          ...variables.lines
             .map((l) => l.productId)
             .filter((pid): pid is string => Boolean(pid)),
-        ),
+        ]),
       );
       triggerWooSyncInBackground({
         reason: 'receiving',

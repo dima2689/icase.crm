@@ -926,6 +926,7 @@ export function lookupDeviceByCode(
           color,
           undefined,
           catalogItems,
+          categories,
         );
         const displayModel =
           matchedProd?.name ||
@@ -970,6 +971,7 @@ export function lookupDeviceByCode(
           color,
           undefined,
           catalogItems,
+          categories,
         );
         const displayModel =
           matchedProd?.name || formatSuggestedTacProductName({ brand: mpnDef.brand, model: mpnDef.model });
