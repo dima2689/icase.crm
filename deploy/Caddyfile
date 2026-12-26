@@ -41,7 +41,6 @@
 	}
 
 	@hidden path /.git* /deploy/* /db/* /supabase/* /docs/* /integrations/* /tests/* /*.md
-	# /bot-api/ — ограничить до ~30 req/min на IP если добавить плагин caddy-ratelimit (rate_limit /bot-api/* 30r/m)
 	respond @hidden 404
 
 	# Удалённые после деплоя старые чанки отдают чистый 404 (не подменяясь на index.html и не кэшируясь)
@@ -57,6 +56,7 @@
 			header_up X-Forwarded-Proto https
 		}
 	}
+
 	@price_monitor path /api/market-prices* /price-monitor /price-monitor/*
 	handle @price_monitor {
 		reverse_proxy icase-price-monitor:4090 {
@@ -74,7 +74,7 @@
 		file_server
 	}
 
-	# Хэшированные ассеты Vite из /js/* (кроме /js/config.js) и шрифты /fonts/* кэшируем на 30 дней (immutable)
+	# Хэшированные ассеты Vite из /assets/*, /js/* (кроме /js/config.js) и шрифты /fonts/* кэшируем на 30 дней (immutable)
 	@immutable_assets {
 		path /assets/* /js/* /fonts/*
 		not path /js/config.js
@@ -101,17 +101,23 @@
 {$ICASE_SITE_SCHEME:https}://{$API_DOMAIN} {
 	import common api
 	encode zstd gzip
-	# Studio и служебные пути наружу не открываем: Studio доступна только через SSH-туннель (127.0.0.1:3000)
+	request_body {
+		max_size 25MB
+	}
 	handle /api/webhooks/woocommerce/* {
 		rewrite * /functions/v1/site-api{uri}
 		reverse_proxy api-gw:8000 {
 			header_up X-Forwarded-Proto https
 		}
 	}
-		@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1
+	@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/* /graphql/v1
 	handle @api {
 		reverse_proxy api-gw:8000 {
 			header_up X-Forwarded-Proto https
+			transport http {
+				read_timeout 90s
+				write_timeout 90s
+			}
 		}
 	}
 	handle {

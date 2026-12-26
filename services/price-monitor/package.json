@@ -5,12 +5,14 @@
   "description": "Autonomous Telegram & Website supplier/competitor price parser and HTTP service for iCase CRM",
   "main": "dist/index.js",
   "scripts": {
+    "pretypecheck": "test -d node_modules/cheerio || npm install --no-audit --no-fund",
     "typecheck": "tsc --noEmit",
+    "prebuild": "test -d node_modules/cheerio || npm install --no-audit --no-fund",
     "build": "tsc",
-    "parse": "tsc && node dist/index.js",
-    "serve": "tsc && node dist/server.js",
+    "parse": "npm run build && node dist/index.js",
+    "serve": "npm run build && node dist/server.js",
     "start": "node dist/server.js",
-    "test": "tsc && node dist/selfTest.js"
+    "test": "npm run build && node dist/selfTest.js"
   },
   "engines": {
     "node": ">=18.0.0"
