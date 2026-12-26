@@ -1132,8 +1132,8 @@ function stripColorPhrases(raw: string): string {
 
 function normalizeGenerationAliases(raw: string): string {
   return raw
-    .replace(/\biphone\s+se\s*(?:\(?\s*(?:2nd|2-го)\s*(?:gen|поколения)?\s*\)?|\b2020\b)/giu, 'iphone se 2020')
-    .replace(/\biphone\s+se\s*(?:\(?\s*(?:3rd|3-го)\s*(?:gen|поколения)?\s*\)?|\b2022\b)/giu, 'iphone se 2022')
+    .replace(/\biphone\s+se\s*(?:\(?\s*(?:2nd|2-го)\s*(?:gen|поколения)?\s*\)?|(?<![a-zа-яё0-9])2020(?![a-zа-яё0-9]))/giu, 'iphone se 2020')
+    .replace(/\biphone\s+se\s*(?:\(?\s*(?:3rd|3-го)\s*(?:gen|поколения)?\s*\)?|(?<![a-zа-яё0-9])2022(?![a-zа-яё0-9]))/giu, 'iphone se 2022')
     .replace(/\bz\s*fold(\d+)\b/giu, 'z fold $1')
     .replace(/\bz\s*flip(\d+)\b/giu, 'z flip $1');
 }
@@ -1401,7 +1401,7 @@ export function resolveBestCategoryForDevice(params: {
 
   const fullLower = `${brand ?? ''} ${modelName ?? ''}`.toLowerCase();
   const isUsedCat = (c: { name: string; isUsed?: boolean }) =>
-    Boolean(c.isUsed) || /\bб\/?у\b|trade[\s-]*in|комисси/i.test(c.name);
+    Boolean(c.isUsed) || /(?<![a-zа-яё0-9])б\/?у(?![a-zа-яё0-9])|trade[\s-]*in|комисси/iu.test(c.name);
 
   const findInPool = (
     pool: ReadonlyArray<{ id: string; name: string; isDevice?: boolean; isUsed?: boolean }>,

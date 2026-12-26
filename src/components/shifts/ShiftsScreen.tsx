@@ -64,6 +64,11 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import {
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
+import { buildLayoutVariants } from '../../utils/search';
 import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
 import { CashOutModal } from '../../features/shifts/CashOutModal';
 import {
@@ -303,8 +308,13 @@ export function ShiftsScreen({
   ]);
 
   const filteredReceipts = useMemo(() => {
-    const q = debouncedSearch.trim().toLowerCase();
-    const qSerialNorm = normalizeSerialComparisonKey(debouncedSearch);
+    const rawTrimmed = debouncedSearch.trim();
+    const q = rawTrimmed.toLowerCase();
+    const qVariants = rawTrimmed
+      ? buildLayoutVariants(rawTrimmed).map((v) => v.toLowerCase())
+      : [];
+    const qSerialNorm = normalizeSerialComparisonKey(rawTrimmed);
+    const isSingleToken = !/\s/.test(rawTrimmed) && rawTrimmed.length >= 4;
     return allReceipts.filter((rec) => {
       if (paymentFilter !== 'all' && rec.paymentSummaryMode !== paymentFilter) {
         return false;
@@ -316,12 +326,18 @@ export function ShiftsScreen({
         return false;
       }
       if (q) {
+        const serialTokens = rec.allImeisText
+          ? rec.allImeisText.split(/[\s,;]+/).filter(Boolean)
+          : [];
         const serialHit =
           qSerialNorm.length >= 4 &&
           ((rec.allImeisText &&
             normalizeSerialComparisonKey(rec.allImeisText).includes(qSerialNorm)) ||
             (rec.tradeInImei &&
-              normalizeSerialComparisonKey(rec.tradeInImei).includes(qSerialNorm)));
+              (normalizeSerialComparisonKey(rec.tradeInImei).includes(qSerialNorm) ||
+                (isSingleToken && areSerialOrImeiCodesEquivalent(rawTrimmed, rec.tradeInImei)))) ||
+            (isSingleToken &&
+              serialTokens.some((tok) => areSerialOrImeiCodesEquivalent(rawTrimmed, tok))));
         if (serialHit) return true;
 
         const haystack = [
@@ -335,7 +351,7 @@ export function ShiftsScreen({
         ]
           .join(' ')
           .toLowerCase();
-        if (!haystack.includes(q)) return false;
+        if (!qVariants.some((variant) => haystack.includes(variant))) return false;
       }
       return true;
     });
@@ -1249,7 +1265,19 @@ export function ShiftsScreen({
                     ) : null
                   }
                   value={receiptSearch}
-                  onChange={(e) => setReceiptSearch(e.currentTarget.value)}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    if (isEsimEidBarcode(val)) {
+                      notifications.show({
+                        color: 'orange',
+                        title: 'Отсканирован EID (eSIM, 32 цифры)',
+                        message: 'Для поиска чека отсканируйте штрихкод IMEI (15 цифр) или S/N устройства',
+                      });
+                      setReceiptSearch('');
+                      return;
+                    }
+                    setReceiptSearch(val);
+                  }}
                 />
 
                 <Box className="crm-scroll-strip">

@@ -1419,8 +1419,8 @@ export function BulkReceivingModal({
             ? formatSuggestedTacProductName({
                 brand: tacHit.brand,
                 model: tacHit.model
-                  .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
-                  .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+                  .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-яё0-9])/giu, '')
+                  .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, '')
                   .replace(/\s+/g, ' ')
                   .trim(),
               })
@@ -2020,8 +2020,8 @@ export function BulkReceivingModal({
         extractStorageFromText(curProd?.memory) || extractStorageFromText(curProd?.name);
       if (curProdMem && curProdMem !== nextStorage) {
         const strippedTitle = watchedModelName
-          .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
-          .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+          .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-яё0-9])/giu, '')
+          .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, '')
           .replace(/\s+/g, ' ')
           .trim();
         setValue('modelId', '', { shouldValidate: false, shouldDirty: true });

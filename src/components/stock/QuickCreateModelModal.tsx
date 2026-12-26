@@ -25,6 +25,7 @@ import type {
 import {
   buildUniqueSelectOptions,
   inferReceivingPresetFromName,
+  isAccessoryOrSparePartName,
 } from '../../features/stock/tacDatabase';
 import { useResponsive } from '../../hooks/useResponsive';
 
@@ -53,17 +54,13 @@ function isDefaultSerializedDevice(
   const cat = categoryId ? categories.find((c) => String(c.id) === String(categoryId)) : undefined;
   const combined = `${cat?.name ?? ''} ${modelName}`.toLowerCase();
 
-  if (
-    /\b(чехол|стекло|пленк|плёнк|кабель|провод|адаптер|блок\s*питания|зарядк|ремешок|держател|переходник|наклейк)\b/i.test(
-      combined,
-    )
-  ) {
+  if (isAccessoryOrSparePartName(combined)) {
     return false;
   }
 
   if (
     cat?.isDevice ||
-    /\b(iphone|ipad|macbook|watch|смартфон|телефон|планшет|часы|ноутбук|samsung|galaxy|xiaomi|redmi|poco|pixel|dyson|playstation|ps5|xbox|airpods)\b/i.test(
+    /(?<![a-zа-яё0-9])(iphone|ipad|macbook|watch|смартфон|телефон|планшет|часы|ноутбук|samsung|galaxy|xiaomi|redmi|poco|pixel|dyson|playstation|ps5|xbox|airpods)(?![a-zа-яё0-9])/iu.test(
       combined,
     )
   ) {

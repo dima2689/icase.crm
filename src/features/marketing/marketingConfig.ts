@@ -275,23 +275,24 @@ export function markStockRowPublishedToTelegram(
 /* ── Извлечение памяти и цвета из карточки товара / названия модели ───────── */
 
 const COLOR_DICTIONARY: ReadonlyArray<{ pattern: RegExp; display: string; avito: string }> = [
-  { pattern: /\b(?:desert\s*titanium|пустынн\w*\s*титан)\b/i, display: 'Desert Titanium', avito: 'Золотой' },
-  { pattern: /\b(?:natural\s*titanium|натуральн\w*\s*титан)\b/i, display: 'Natural Titanium', avito: 'Серый' },
-  { pattern: /\b(?:black\s*titanium|ч[её]рн\w*\s*титан)\b/i, display: 'Black Titanium', avito: 'Чёрный' },
-  { pattern: /\b(?:white\s*titanium|бел\w*\s*титан)\b/i, display: 'White Titanium', avito: 'Белый' },
-  { pattern: /\b(?:blue\s*titanium|син\w*\s*титан)\b/i, display: 'Blue Titanium', avito: 'Синий' },
-  { pattern: /\b(?:space\s*black|midnight|black|ч[её]рн\w*|графит\w*|graphite)\b/i, display: 'Black', avito: 'Чёрный' },
-  { pattern: /\b(?:starlight|white|бел\w*|сияющ\w*)\b/i, display: 'White', avito: 'Белый' },
-  { pattern: /\b(?:silver|серебр\w*)\b/i, display: 'Silver', avito: 'Серебристый' },
-  { pattern: /\b(?:space\s*gray|space\s*grey|сер\w*|gray|grey|titanium)\b/i, display: 'Gray', avito: 'Серый' },
-  { pattern: /\b(?:ultramarine|sierra\s*blue|pacific\s*blue|teal|blue|син\w*|голуб\w*|бирюз\w*)\b/i, display: 'Blue', avito: 'Синий' },
-  { pattern: /\b(?:deep\s*purple|purple|lavender|violet|фиолетов\w*|пурпурн\w*|сиренев\w*)\b/i, display: 'Purple', avito: 'Фиолетовый' },
-  { pattern: /\b(?:alpine\s*green|midnight\s*green|mint|green|зел[её]н\w*|мятн\w*)\b/i, display: 'Green', avito: 'Зелёный' },
-  { pattern: /\b(?:rose\s*gold|pink|розов\w*)\b/i, display: 'Pink', avito: 'Розовый' },
-  { pattern: /\b(?:gold|золот\w*)\b/i, display: 'Gold', avito: 'Золотой' },
-  { pattern: /\b(?:yellow|ж[её]лт\w*)\b/i, display: 'Yellow', avito: 'Жёлтый' },
-  { pattern: /\b(?:product\s*red|coral|red|красн\w*|коралл\w*)\b/i, display: 'Red', avito: 'Красный' },
-  { pattern: /\b(?:orange|оранжев\w*)\b/i, display: 'Orange', avito: 'Оранжевый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:desert\s*titanium|пустынн[а-яё]*\s*титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Desert Titanium', avito: 'Золотой' },
+  { pattern: /(?<![a-zа-яё0-9])(?:natural\s*titanium|натуральн[а-яё]*\s*титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Natural Titanium', avito: 'Серый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:black\s*titanium|ч[её]рн[а-яё]*\s*титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Black Titanium', avito: 'Чёрный' },
+  { pattern: /(?<![a-zа-яё0-9])(?:white\s*titanium|бел[а-яё]*\s*титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'White Titanium', avito: 'Белый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:blue\s*titanium|син[а-яё]*\s*титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Blue Titanium', avito: 'Синий' },
+  { pattern: /(?<![a-zа-яё0-9])(?:cosmic\s*orange|космическ[а-яё]*\s*оранжев[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Cosmic Orange', avito: 'Оранжевый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:space\s*black|jet\s*black|midnight|т[её]мн[а-яё]*\s*ночь|black|ч[её]рн[а-яё]*|графит[а-яё]*|graphite)(?![a-zа-яё0-9])/iu, display: 'Black', avito: 'Чёрный' },
+  { pattern: /(?<![a-zа-яё0-9])(?:starlight|сияющ[а-яё]*\s*звезд[а-яё]*|white|бел[а-яё]*|сияющ[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'White', avito: 'Белый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:silver|серебр[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Silver', avito: 'Серебристый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:space\s*gray|space\s*grey|сер[а-яё]*|gray|grey|titanium|титан[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Gray', avito: 'Серый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:ultramarine|ультрамарин[а-яё]*|deep\s*blue|mist\s*blue|sierra\s*blue|pacific\s*blue|teal|blue|син[а-яё]*|голуб[а-яё]*|бирюз[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Blue', avito: 'Синий' },
+  { pattern: /(?<![a-zа-яё0-9])(?:deep\s*purple|purple|lavender|violet|фиолетов[а-яё]*|лаванд[а-яё]*|пурпурн[а-яё]*|сиренев[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Purple', avito: 'Фиолетовый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:alpine\s*green|midnight\s*green|sage|mint|green|зел[её]н[а-яё]*|шалфей[а-яё]*|мятн[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Green', avito: 'Зелёный' },
+  { pattern: /(?<![a-zа-яё0-9])(?:rose\s*gold|pink|розов[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Pink', avito: 'Розовый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:gold|золот[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Gold', avito: 'Золотой' },
+  { pattern: /(?<![a-zа-яё0-9])(?:yellow|ж[её]лт[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Yellow', avito: 'Жёлтый' },
+  { pattern: /(?<![a-zа-яё0-9])(?:product\s*red|coral|red|красн[а-яё]*|коралл[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Red', avito: 'Красный' },
+  { pattern: /(?<![a-zа-яё0-9])(?:orange|оранжев[а-яё]*)(?![a-zа-яё0-9])/iu, display: 'Orange', avito: 'Оранжевый' },
 ];
 
 export interface ParsedDeviceSpecs {
@@ -310,9 +311,9 @@ export function extractDeviceSpecs(row: Pick<StockRow, 'model' | 'memory' | 'col
   let avitoMemorySize = '';
 
   // Ищем объём накопителя (например 64GB, 128 ГБ, 256GB, 512 ГБ, 1TB, 1 ТБ, 2TB, либо 8/256)
-  const slashMemMatch = /\b\d{1,2}\s*\/\s*(64|128|256|512|1024)\s*(?:gb|гб)?\b/i.exec(sourceText);
-  const stdMemMatch = /\b(32|64|128|256|512|1024)\s*(gb|гб)\b/i.exec(sourceText);
-  const tbMatch = /\b(1|2)\s*(tb|тб)\b/i.exec(sourceText);
+  const slashMemMatch = /(?<![a-zа-яё0-9])\d{1,2}\s*\/\s*(64|128|256|512|1024)(?:\s*(?:gb|гб))?(?![a-zа-яё0-9])/iu.exec(sourceText);
+  const stdMemMatch = /(?<![a-zа-яё0-9])(32|64|128|256|512|1024)\s*(gb|гб)(?![a-zа-яё0-9])/iu.exec(sourceText);
+  const tbMatch = /(?<![a-zа-яё0-9])(1|2)\s*(tb|тб)(?![a-zа-яё0-9])/iu.exec(sourceText);
 
   if (tbMatch) {
     const num = tbMatch[1];

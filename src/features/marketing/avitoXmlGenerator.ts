@@ -1,5 +1,6 @@
 import type { StockRow } from '../../api/types';
 import { getUsedItemPhotoSummarySync } from '../stock/stockPhotoStorage';
+import { areColorsEquivalent, extractColorFromText } from '../stock/tacDatabase';
 import {
   extractDeviceSpecs,
   loadMarketingConfig,
@@ -168,15 +169,22 @@ export function buildAvitoTitle(row: StockRow): string {
   if (
     specs.storageDisplay &&
     !lowerBase.includes(specs.storageDisplay.toLowerCase().replace(/\s+/g, '')) &&
-    !/\b(32|64|128|256|512|1024)\s*(gb|гб)\b/i.test(base) &&
-    !/\b[12]\s*(tb|тб)\b/i.test(base)
+    !/(?<![a-zа-яё0-9])(32|64|128|256|512|1024)\s*(gb|гб)(?![a-zа-яё0-9])/iu.test(base) &&
+    !/(?<![a-zа-яё0-9])[12]\s*(tb|тб)(?![a-zа-яё0-9])/iu.test(base)
   ) {
     base = `${base} ${specs.storageDisplay}`.trim();
   }
 
+  const existingBaseColor = extractColorFromText(base);
+  const alreadyHasEquivalentColor =
+    lowerBase.includes(specs.colorDisplay.toLowerCase()) ||
+    (Boolean(existingBaseColor) &&
+      Boolean(specs.colorDisplay) &&
+      areColorsEquivalent(existingBaseColor, specs.colorDisplay));
+
   if (
     specs.colorDisplay &&
-    !lowerBase.includes(specs.colorDisplay.toLowerCase()) &&
+    !alreadyHasEquivalentColor &&
     base.length + 1 + specs.colorDisplay.length <= AVITO_TITLE_MAX_LEN
   ) {
     base = `${base} ${specs.colorDisplay}`.trim();

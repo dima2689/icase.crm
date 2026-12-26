@@ -91,6 +91,11 @@ import {
 } from '../../api/types';
 import { exportStockToExcel } from '../../utils/excelExport';
 import { formatMoney, toKopeks } from '../../utils/format';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
 import { buildLayoutVariants } from '../../utils/search';
 import {
   cleanScannedSerialOrImei,
@@ -616,10 +621,18 @@ export function StockScreen({
     if (!q && !showZeroCatalog) return [];
     if (!q) return zeroStockProducts.slice(0, 60);
     const variants = buildLayoutVariants(q).map((v) => v.toLowerCase());
+    const singleToken = !/\s/.test(q) && q.length >= 4;
     return zeroStockProducts
       .filter((p) => {
         const hay = `${p.name} ${p.brand} ${p.model} ${p.barcode}`.toLowerCase();
-        return variants.some((v) => hay.includes(v));
+        if (variants.some((v) => hay.includes(v))) return true;
+        if (
+          singleToken &&
+          areProductBarcodesEquivalent(q, p.barcode)
+        ) {
+          return true;
+        }
+        return false;
       })
       .slice(0, 40);
   }, [debouncedSearch, showZeroCatalog, zeroStockProducts]);
@@ -671,7 +684,7 @@ export function StockScreen({
   // Базовая фильтрация без учёта чипов Dead Stock (чтобы счётчики 30+ / 60+ всегда показывали точное число)
   const baseFilteredRows = useMemo(() => {
     const rawTrimmed = debouncedSearch.trim();
-    const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(rawTrimmed);
+    const hasExplicitSerialLabel = /^(?:\(s\)\s*)?(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)(?![a-zа-яё0-9])/iu.test(rawTrimmed);
     const strippedSerialQuery = cleanScannedSerialOrImei(rawTrimmed);
     const effectiveTextQuery =
       hasExplicitSerialLabel && strippedSerialQuery ? strippedSerialQuery : debouncedSearch;
@@ -699,6 +712,7 @@ export function StockScreen({
           row.sku,
           row.barcode,
           row.imei,
+          row.imei2 ?? '',
           row.serialNo,
           row.categoryName,
           row.pointName,
@@ -711,12 +725,20 @@ export function StockScreen({
         const serialMatched =
           serialNormQuery.length >= 4 &&
           ((row.imei && normalizeSerialComparisonKey(row.imei).includes(serialNormQuery)) ||
+            (row.imei2 && normalizeSerialComparisonKey(row.imei2).includes(serialNormQuery)) ||
             (row.serialNo && normalizeSerialComparisonKey(row.serialNo).includes(serialNormQuery)) ||
             (row.barcode && normalizeSerialComparisonKey(row.barcode).includes(serialNormQuery)) ||
-            (row.sku && normalizeSerialComparisonKey(row.sku).includes(serialNormQuery)));
+            (row.sku && normalizeSerialComparisonKey(row.sku).includes(serialNormQuery)) ||
+            (!/\s/.test(rawTrimmed) &&
+              (areSerialOrImeiCodesEquivalent(rawTrimmed, row.imei) ||
+                areSerialOrImeiCodesEquivalent(rawTrimmed, row.imei2) ||
+                areSerialOrImeiCodesEquivalent(rawTrimmed, row.serialNo) ||
+                areProductBarcodesEquivalent(rawTrimmed, row.barcode) ||
+                areProductBarcodesEquivalent(rawTrimmed, row.sku))));
         const digitMatched =
           digitsQuery.length >= 4 &&
           ((row.imei && row.imei.replace(/\D+/g, '').includes(digitsQuery)) ||
+            (row.imei2 && row.imei2.replace(/\D+/g, '').includes(digitsQuery)) ||
             (row.barcode && row.barcode.replace(/\D+/g, '').includes(digitsQuery)) ||
             (row.serialNo && row.serialNo.replace(/\D+/g, '').includes(digitsQuery)));
 
@@ -1944,7 +1966,19 @@ export function StockScreen({
               placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
               leftSection={<Search size={16} />}
               value={search}
-              onChange={(e) => setSearch(e.currentTarget.value)}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                if (isEsimEidBarcode(val)) {
+                  notifications.show({
+                    color: 'orange',
+                    title: 'Отсканирован EID (eSIM, 32 цифры)',
+                    message: 'Для поиска на складе отсканируйте штрихкод IMEI (15 цифр), S/N или EAN/UPC',
+                  });
+                  setSearch('');
+                  return;
+                }
+                setSearch(val);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();

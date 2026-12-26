@@ -101,7 +101,7 @@ export function inferProductCatalogAttributes(
     [/\b(xiaomi|redmi|poco)\b/i, 'Xiaomi'],
     [/\b(sony|playstation|ps5|dualsense|wh-1000|wf-1000)\b/i, 'Sony'],
     [/\b(google|pixel)\b/i, 'Google'],
-    [/\b(yandex|яндекс)\b/i, 'Яндекс'],
+    [/(?<![a-zа-яё0-9])(yandex|яндекс)(?![a-zа-яё0-9])/iu, 'Яндекс'],
     [/\b(jbl)\b/i, 'JBL'],
     [/\b(marshall)\b/i, 'Marshall'],
     [/\b(garmin)\b/i, 'Garmin'],
@@ -135,8 +135,8 @@ export function inferProductCatalogAttributes(
     modelText = modelText.replace(new RegExp(escapedMem, 'ig'), ' ');
   }
   modelText = modelText
-    .replace(/\b(64|128|256|512)\s*(gb|гб)\b/gi, ' ')
-    .replace(/\b(1|2)\s*(tb|тб)\b/gi, ' ')
+    .replace(/(?<![a-zа-яё0-9])(64|128|256|512|1024|2048)\s*(gb|гб)(?![a-zа-яё0-9])/giu, ' ')
+    .replace(/(?<![a-zа-яё0-9])(1|2)\s*(tb|тб)(?![a-zа-яё0-9])/giu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 

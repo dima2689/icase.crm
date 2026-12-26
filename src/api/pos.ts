@@ -58,7 +58,7 @@ export function parseWarrantyMonthsFromComment(comment?: string | null): number 
   const text = String(comment ?? '').trim().toLowerCase();
   if (!text || /без\s+гарант/i.test(text)) return 0;
 
-  const yearMatch = /(\d+)\s*(?:год|года|лет|г\b)/i.exec(text);
+  const yearMatch = /(\d+)\s*(?:год|года|лет|г(?:\.|(?![a-zа-яё0-9])))/iu.exec(text);
   if (yearMatch) {
     return Math.min(120, Math.max(0, Number(yearMatch[1]) * 12));
   }

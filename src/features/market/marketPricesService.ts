@@ -464,8 +464,8 @@ function isUsedConditionLabel(raw: string | undefined | null): boolean {
 
 function canonicalizeStorageToken(rawText: string): string {
   const norm = rawText
-    .replace(/(\d)\s*(?:гб|gb|g)\b/gi, '$1GB')
-    .replace(/(\d)\s*(?:тб|tb|t)\b/gi, '$1TB');
+    .replace(/(\d)\s*(?:гб|gb|g)(?![a-zа-яё0-9])/giu, '$1GB')
+    .replace(/(\d)\s*(?:тб|tb|t)(?![a-zа-яё0-9])/giu, '$1TB');
 
   const ramSsd = /\b(8|16|18|24|32|36|48|64)\s*\/\s*(256|512|1024)\s*(?:GB)?\b/i.exec(norm);
   if (ramSsd && /macbook/i.test(rawText)) {
@@ -476,7 +476,7 @@ function canonicalizeStorageToken(rawText: string): string {
   if (/\b1024\s*(?:GB)?\b/i.test(norm)) return '1TB';
   const gb = /\b(64|128|256|512)\s*GB\b/i.exec(norm);
   if (gb) return `${gb[1]}GB`;
-  const mm = /\b(40|41|42|44|45|46|49)\s*(?:mm|мм)\b/i.exec(rawText);
+  const mm = /(?<![a-zа-яё0-9])(40|41|42|44|45|46|49)\s*(?:mm|мм)(?![a-zа-яё0-9])/iu.exec(rawText);
   if (mm) return `${mm[1]}mm`;
   return '';
 }
@@ -915,7 +915,7 @@ function stripStorageForFamilyKey(cleanText: string): string {
   return cleanText
     .replace(/\b(?:64|128|256|512|1024)\s*gb\b/gi, ' ')
     .replace(/\b[124]\s*tb\b/gi, ' ')
-    .replace(/\b(?:40|41|42|44|45|46|49)\s*(?:mm|мм)\b/gi, ' ')
+    .replace(/(?<![a-zа-яё0-9])(?:40|41|42|44|45|46|49)\s*(?:mm|мм)(?![a-zа-яё0-9])/giu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

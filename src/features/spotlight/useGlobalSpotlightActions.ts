@@ -188,7 +188,7 @@ export function useGlobalSpotlightActions({
         ? classifyScannedCode(trimmed)
         : null;
     const hasExplicitSerialLabel =
-      /^(?:\(s\)\s*)?(?:s\/n|с\/н|imei|имей|sn|сн|mpn|ean|upc|ser(?:ial)?)\b/i.test(trimmed);
+      /^(?:\(s\)\s*)?(?:s\/n|с\/н|imei|имей|sn|сн|mpn|ean|upc|ser(?:ial)?)(?![a-zа-яё0-9])/iu.test(trimmed);
     const cleanedSerialCandidate =
       (classifiedScan &&
       (classifiedScan.type === 'imei' ||

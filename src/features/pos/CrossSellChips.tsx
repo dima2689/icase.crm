@@ -38,11 +38,13 @@ export interface CrossSellSuggestion {
   fallbackKind: 'goods' | 'service';
 }
 
+import { stripRecognizedColorsFromText } from '../stock/tacDatabase';
+
 const ACCESSORY_OR_SERVICE_EXCLUSION_REGEX =
   /(?:^|[\s(«"/-])(стекл|пленк|плёнк|гидрогел|hydrogel|чехол|чехл|кейс|case|bumper|накладк|кабел|шнур|провод|адаптер|блок\s*питан|сзу|азу|зарядн|зарядк|charger|power\s*bank|powerbank|повербанк|внешн\S*\s+аккум|ремешок|браслет|наушник|airpods|earpods|galaxy\s*buds|buds\s*\d|гарнитур|переходник|хаб|держател|стилус|apple\s*pencil|airtag|брелок|наклейк|поклейк|установк|перенос\s*данн|настройк|ремонт|замен\S+\s|диагностик|чистк|защит\S*\s+камер|линз)/i;
 
 const PRIMARY_DEVICE_REGEX =
-  /\b(iphone|ipad|macbook|apple\s*watch|watch\s*(?:series|ultra|se|\d{1,2})|galaxy\s*(?:s\d{2}|a\d{2}|m\d{2}|z\s*(?:fold|flip)|fold|flip|tab|watch)|xiaomi|redmi|poco|pixel\s*\d|honor|huawei|matepad|matebook|realme|oneplus|nothing\s*phone|thinkpad|zenbook|смартфон|телефон|планшет|ноутбук|ультрабук|смарт-час|умные\s*час)/i;
+  /(?<![a-zа-яё0-9])(iphone|ipad|macbook|apple\s*watch|watch\s*(?:series|ultra|se|\d{1,2})|galaxy\s*(?:s\d{2}|a\d{2}|m\d{2}|z\s*(?:fold|flip)|fold|flip|tab|watch)|xiaomi|redmi|poco|pixel\s*\d|honor|huawei|matepad|matebook|realme|oneplus|nothing\s*phone|thinkpad|zenbook|смартфон|телефон|планшет|ноутбук|ультрабук|смарт-час|умные\s*час)/iu;
 
 /**
  * Определяет, является ли строка корзины основным устройством
@@ -68,7 +70,9 @@ export function isPrimaryDeviceForCrossSell(item: {
   }
   if (
     item.categoryName &&
-    /\b(аксессуар|услуг|сервис|запчаст|кабел|чехл|стекл|заряд)/i.test(item.categoryName)
+    /(?<![a-zа-яё0-9])(аксессуар|услуг|сервис|запчаст|кабел|чехл|чехол|стекл|пленк|плёнк|заряд)/iu.test(
+      item.categoryName,
+    )
   ) {
     return false;
   }
@@ -77,13 +81,13 @@ export function isPrimaryDeviceForCrossSell(item: {
 }
 
 const COLOR_AND_META_STRIP_PATTERNS: readonly RegExp[] = [
-  /\((?:б\/?у|новый|new|used|витрина|обмен|trade[\s-]?in)[^)]*\)/gi,
-  /\b(?:б\/?у\s*отличное|б\/?у\s*идеал|б\/?у|новый)\b/gi,
-  /\b(?:\d{1,2}\s*\/\s*)?\d{2,4}\s*(?:gb|гб|tb|тб)\b/gi,
-  /\b(?:1|2)\s*(?:tb|тб)\b/gi,
-  /\b(?:dual\s*sim|nano[\s-]*sim|esim|sim\s*\+\s*esim|global|ростест|eac|ru\/a|zp\/a|ll\/a|ch\/a)\b/gi,
-  /\b(?:natural|blue|black|white|desert|Titanium|space\s*black|space\s*gray|space\s*grey|midnight|starlight|deep\s*purple|sierra\s*blue|alpine\s*green|pacific\s*blue|graphite|gold|silver|pink|yellow|green|teal|ultramarine|coral|red|purple|phantom\s*black|cream|lavender|violet|gray|grey|beige|orange|mint)\b/gi,
-  /\b(?:титанов\S*|черн\S*|чёрн\S*|бел\S*|син\S*|голуб\S*|зелен\S*|зелён\S*|фиолетов\S*|розов\S*|золот\S*|серебр\S*|сер\S*|бежев\S*|желт\S*|жёлт\S*|красн\S*)\b/gi,
+  /\((?:б\/?у|новый|new|used|витрина|обмен|trade[\s-]?in)[^)]*\)/giu,
+  /(?<![a-zа-яё0-9])(?:б\/?у\s*отличное|б\/?у\s*идеал|б\/?у|новый)(?![a-zа-яё0-9])/giu,
+  /(?<![a-zа-яё0-9])(?:\d{1,2}\s*\/\s*)?\d{2,4}\s*(?:gb|гб|tb|тб)(?![a-zа-яё0-9])/giu,
+  /(?<![a-zа-яё0-9])(?:1|2)\s*(?:tb|тб)(?![a-zа-яё0-9])/giu,
+  /(?<![a-zа-яё0-9])(?:dual\s*sim|nano[\s-]*sim|esim|sim\s*\+\s*esim|global|ростест|eac|рст|ru\/a|zp\/a|ll\/a|ch\/a)(?![a-zа-яё0-9])/giu,
+  /\b(?:natural|blue|black|white|desert|Titanium|space\s*black|space\s*gray|space\s*grey|midnight|starlight|deep\s*purple|sierra\s*blue|alpine\s*green|pacific\s*blue|graphite|gold|silver|pink|yellow|green|teal|ultramarine|coral|red|purple|phantom\s*black|cream|lavender|violet|gray|grey|beige|orange|mint|sage)\b/gi,
+  /(?<![a-zа-яё0-9])(?:натуральн[а-яё]*|пустынн[а-яё]*|титан[а-яё]*|черн[а-яё]*|чёрн[а-яё]*|бел[а-яё]*|син[а-яё]*|голуб[а-яё]*|зелен[а-яё]*|зелён[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[а-яё]*|бежев[а-яё]*|желт[а-яё]*|жёлт[а-яё]*|красн[а-яё]*|оранжев[а-яё]*|ультрамарин[а-яё]*|лаванд[а-яё]*|шалфей[а-яё]*)(?![a-zа-яё0-9])/giu,
 ];
 
 /**
@@ -105,6 +109,7 @@ export function extractBaseDeviceModel(rawName: string): string {
   working = working.replace(/^apple\s+(?=(?:iphone|ipad|macbook|watch)\b)/i, '');
   working = working.replace(/^samsung\s+(?=galaxy\b)/i, '');
 
+  working = stripRecognizedColorsFromText(working);
   for (const pattern of COLOR_AND_META_STRIP_PATTERNS) {
     working = working.replace(pattern, ' ');
   }

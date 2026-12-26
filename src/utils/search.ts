@@ -1,5 +1,9 @@
 import Fuse from 'fuse.js';
 import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+} from './barcodeClassifier';
+import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
 } from '../features/pos/posSerialPromptConfig';
@@ -99,7 +103,7 @@ export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
   const rawTrimmed = rawQuery.trim();
   if (!rawTrimmed) return { items, correctedQuery: null };
 
-  const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(rawTrimmed);
+  const hasExplicitSerialLabel = /^(?:\(s\)\s*)?(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)(?![a-zа-яё0-9])/iu.test(rawTrimmed);
   const strippedSerialQuery = cleanScannedSerialOrImei(rawTrimmed);
   const q = hasExplicitSerialLabel && strippedSerialQuery ? strippedSerialQuery : rawTrimmed;
   const serialKey = normalizeSerialComparisonKey(rawTrimmed);
@@ -115,10 +119,18 @@ export function searchCatalogEntriesWithHint<T extends SearchableCatalogEntry>(
     for (const item of items) {
       const barcodeNorm = item.barcode ? normalizeSerialComparisonKey(item.barcode) : '';
       const skuNorm = item.sku ? normalizeSerialComparisonKey(item.sku) : '';
-      const barcodeMatch = Boolean(barcodeNorm && barcodeNorm.includes(serialKey));
-      const skuMatch = Boolean(skuNorm && skuNorm.includes(serialKey));
-      const imeiMatch = item.imeis.some((im) =>
-        normalizeSerialComparisonKey(im).includes(serialKey),
+      const barcodeMatch = Boolean(
+        (barcodeNorm && barcodeNorm.includes(serialKey)) ||
+          areProductBarcodesEquivalent(rawTrimmed, item.barcode),
+      );
+      const skuMatch = Boolean(
+        (skuNorm && skuNorm.includes(serialKey)) ||
+          areProductBarcodesEquivalent(rawTrimmed, item.sku),
+      );
+      const imeiMatch = item.imeis.some(
+        (im) =>
+          normalizeSerialComparisonKey(im).includes(serialKey) ||
+          areSerialOrImeiCodesEquivalent(rawTrimmed, im),
       );
       if (barcodeMatch || skuMatch || imeiMatch) {
         bestScores.set(item.key, { item, score: 0 });

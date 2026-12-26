@@ -35,7 +35,13 @@ import {
   inferReceivingPresetFromName,
 } from '../../features/stock/tacDatabase';
 import { useResponsive } from '../../hooks/useResponsive';
+import {
+  classifyScannedCode,
+  isEsimEidBarcode,
+  isValidImeiLuhn,
+} from '../../utils/barcodeClassifier';
 import { generateUuid } from '../../utils/format';
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 
 interface QuickCreateProductModalProps {
   opened: boolean;
@@ -431,7 +437,31 @@ export function QuickCreateProductModal({
             label="Штрихкод EAN (опционально)"
             placeholder="Для быстрого сканирования коробки на кассе"
             value={barcode}
-            onChange={(e) => setBarcode(e.currentTarget.value)}
+            onChange={(e) => {
+              const raw = e.currentTarget.value;
+              if (isEsimEidBarcode(raw)) {
+                notifications.show({
+                  color: 'orange',
+                  title: 'Отсканирован EID (eSIM, 32 цифры)',
+                  message: 'Отсканируйте общий штрихкод модели (EAN-13 / UPC-A), а не EID экземпляра',
+                });
+                setBarcode('');
+                return;
+              }
+              const norm = normalizeScannerCode(raw);
+              const classified = classifyScannedCode(norm);
+              if (classified.type === 'imei' && isValidImeiLuhn(classified.value)) {
+                notifications.show({
+                  color: 'orange',
+                  title: 'Это индивидуальный IMEI устройства',
+                  message:
+                    'В карточку модели сохраняется только общий штрихкод EAN/UPC или Part Number. IMEI сканируется при приёмке экземпляра.',
+                });
+                setBarcode('');
+                return;
+              }
+              setBarcode(classified.type === 'mpn' ? classified.value : norm);
+            }}
           />
 
           <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}>

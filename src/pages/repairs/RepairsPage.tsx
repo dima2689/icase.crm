@@ -51,6 +51,12 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
+import { notifications } from '@mantine/notifications';
+import {
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
+import { buildLayoutVariants } from '../../utils/search';
 import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
@@ -206,17 +212,21 @@ export function RepairsPage({
   }, [repairsQuery.data, archivedIdsSet, pointFilter, visibleStoreIds]);
 
   const searchedRepairs = useMemo(() => {
-    const q = debouncedSearch.trim().toLowerCase();
+    const rawTrimmed = debouncedSearch.trim();
+    const q = rawTrimmed.toLowerCase();
     if (!q) return allRepairs;
+    const qVariants = buildLayoutVariants(rawTrimmed).map((v) => v.toLowerCase());
     const qDigits = q.replace(/\D+/g, '');
-    const qSerialNorm = normalizeSerialComparisonKey(debouncedSearch);
+    const qSerialNorm = normalizeSerialComparisonKey(rawTrimmed);
+    const isSingleToken = !/\s/.test(rawTrimmed) && rawTrimmed.length >= 4;
     return allRepairs.filter((rep) => {
       const phoneDigits = rep.customerPhone.replace(/\D+/g, '');
       if (qDigits.length >= 4 && phoneDigits.includes(qDigits)) return true;
       if (
         qSerialNorm.length >= 4 &&
         rep.imei &&
-        normalizeSerialComparisonKey(rep.imei).includes(qSerialNorm)
+        (normalizeSerialComparisonKey(rep.imei).includes(qSerialNorm) ||
+          (isSingleToken && areSerialOrImeiCodesEquivalent(rawTrimmed, rep.imei)))
       ) {
         return true;
       }
@@ -231,7 +241,7 @@ export function RepairsPage({
       ]
         .join(' ')
         .toLowerCase();
-      return haystack.includes(q);
+      return qVariants.some((variant) => haystack.includes(variant));
     });
   }, [allRepairs, debouncedSearch]);
 
@@ -596,7 +606,19 @@ export function RepairsPage({
                 ) : null
               }
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.currentTarget.value)}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                if (isEsimEidBarcode(val)) {
+                  notifications.show({
+                    color: 'orange',
+                    title: 'Отсканирован EID (eSIM, 32 цифры)',
+                    message: 'Для поиска ремонта отсканируйте штрихкод IMEI (15 цифр) или S/N устройства',
+                  });
+                  setSearchQuery('');
+                  return;
+                }
+                setSearchQuery(val);
+              }}
             />
 
             <Select

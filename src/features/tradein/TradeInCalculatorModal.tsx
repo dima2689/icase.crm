@@ -528,8 +528,8 @@ export function TradeInCalculatorModal({
             brand: tacMatch.brand,
             model: hasMultiVariants
               ? tacMatch.model
-                  .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
-                  .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+                  .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-яё0-9])/giu, '')
+                  .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, '')
                   .replace(/\s+/g, ' ')
                   .trim()
               : tacMatch.model,
@@ -730,7 +730,7 @@ export function TradeInCalculatorModal({
   const resolveUsedCategoryId = (fullTitle: string): string | null => {
     const categories = stockQuery.data?.categories ?? [];
     const dedicatedUsed = categories.find(
-      (c) => c.isUsed || /\bб\/?у\b|trade[\s-]?in/i.test(c.name),
+      (c) => c.isUsed || /(?<![a-zа-яё0-9])б\/?у(?![a-zа-яё0-9])|trade[\s-]?in/iu.test(c.name),
     );
     if (dedicatedUsed) return String(dedicatedUsed.id);
 
