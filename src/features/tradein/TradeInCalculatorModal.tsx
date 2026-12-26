@@ -64,8 +64,10 @@ import {
   extractStorageFromText,
   inferReceivingPresetFromName,
   lookupTacModel,
+  preloadGsmaTacDatabase,
   STORAGE_CHIP_OPTIONS,
 } from '../stock/tacDatabase';
+import { syncServerDeviceHints } from '../stock/serverDeviceLookup';
 import { parseUsedComment, UsedConditionChips } from '../stock/UsedConditionChips';
 import {
   createInitialInspectionState,
@@ -261,6 +263,12 @@ export function TradeInCalculatorModal({
     if (currentStore?.cashWh) return String(currentStore.cashWh);
     return warehouseOptions[0]?.value ?? '';
   }, [currentStore, operationalWarehouses, warehouseOptionSet, warehouseOptions]);
+
+  useEffect(() => {
+    if (!opened) return;
+    void preloadGsmaTacDatabase();
+    void syncServerDeviceHints();
+  }, [opened]);
 
   const activeCodeSet = useMemo(() => {
     const set = new Set<string>();

@@ -156,6 +156,8 @@ import {
   type StockReservationsMap,
 } from '../../features/stock/stockReservations';
 import { WriteOffModal } from '../../features/stock/WriteOffModal';
+import { preloadGsmaTacDatabase } from '../../features/stock/tacDatabase';
+import { syncServerDeviceHints } from '../../features/stock/serverDeviceLookup';
 const LazyBulkReceivingModal = lazyWithRetry(() =>
   import('./BulkReceivingModal').then((m) => ({
     default: m.BulkReceivingModal,
@@ -255,6 +257,10 @@ export function StockScreen({
   pendingSpotlightSearch,
   onConsumePendingSpotlightTarget,
 }: StockScreenProps) {
+  useEffect(() => {
+    void preloadGsmaTacDatabase();
+    void syncServerDeviceHints();
+  }, []);
   const { isMobile } = useResponsive();
   const stockQuery = useStockList(staff);
 

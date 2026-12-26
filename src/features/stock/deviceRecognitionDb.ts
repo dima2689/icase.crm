@@ -15,9 +15,15 @@ import {
   extractStorageFromText,
   findCatalogProductForTac,
   findSiblingProductForStorage,
+  formatSuggestedTacProductName,
+  getLoadedGsmaTacCount,
   inferBrandFromModelName,
-  inferReceivingPresetFromName,
+  inferCanonicalBaseStorageForModel,
+  lookupGsmaPackedTac,
+  lookupServerPartHint,
+  lookupServerTacHint,
   lookupTacModel,
+  resolveBestCategoryForDevice,
   type TacLookupResult,
 } from './tacDatabase';
 
@@ -450,6 +456,11 @@ export function lookupExpandedTac(tacOrImei: string): {
   if (digits.length < 8) return null;
   const tac = digits.slice(0, 8);
 
+  const serverHint = lookupServerTacHint(tac);
+  if (serverHint) {
+    return { tac, brand: serverHint.brand, model: serverHint.modelName };
+  }
+
   const jsonHit = EXPANDED_TAC_JSON[tac];
   if (jsonHit) {
     return { tac, brand: jsonHit.brand, model: jsonHit.model };
@@ -458,6 +469,11 @@ export function lookupExpandedTac(tacOrImei: string): {
   const tsHit = BUILTIN_TAC_DICTIONARY[tac];
   if (tsHit) {
     return { tac, brand: tsHit.brand, model: tsHit.model };
+  }
+
+  const gsmaHit = lookupGsmaPackedTac(tac);
+  if (gsmaHit) {
+    return gsmaHit;
   }
 
   const legacyHit = lookupTacModel(digits);
@@ -540,6 +556,7 @@ function resolveBestCatalogProduct(
     if (/\bpro\b/.test(lowerModel) !== /\bpro\b/.test(lowerName)) continue;
     if (/\bplus\b|\+/.test(lowerModel) !== /\bplus\b|\+/.test(lowerName)) continue;
     if (/\bultra\b/.test(lowerModel) !== /\bultra\b/.test(lowerName)) continue;
+    if (/\bmini\b/.test(lowerModel) !== /\bmini\b/.test(lowerName)) continue;
     return hit.item;
   }
 
@@ -549,6 +566,7 @@ function resolveBestCatalogProduct(
 function resolveBestCategoryId(
   preferredCategoryId: string | undefined,
   matchedProduct: CatalogProduct | null,
+  brand: string,
   modelTitle: string,
   categories: ReadonlyArray<CategoryRecord>,
 ): string | null {
@@ -562,15 +580,19 @@ function resolveBestCategoryId(
       return prodCat;
     }
   }
-  const inferred = inferReceivingPresetFromName(modelTitle, categories);
-  return inferred?.matchedCategoryId ? String(inferred.matchedCategoryId) : null;
+  return resolveBestCategoryForDevice({
+    brand,
+    modelName: modelTitle,
+    condition: 'new',
+    categories,
+  });
 }
 
 /**
  * Единый поиск устройства по классифицированному коду (EAN, MPN, IMEI):
- * 1. Самообучаемый кэш магазина (`crm_learned_ean_map_v1` / `crm_learned_tac_map_v1`) — высший приоритет
+ * 1. Самообучаемый кэш магазина (`crm_learned_ean_map_v1` / `crm_learned_tac_map_v1` + `device_hints` из PostgreSQL) — высший приоритет
  * 2. Прямое совпадение штрихкода / артикула в каталоге CRM
- * 3. Локальная база MPN (Apple/Samsung) и расширенная база `tacDatabase.json`
+ * 3. Локальная база MPN (Apple/Samsung), `tacDatabase.json` и полный справочник GSMA TAC (78 000+ кодов)
  * 4. Сопоставление с каталогом CRM (точное + `fuse.js`) с приведением ID строго к `String(id)`
  */
 export function lookupDeviceByCode(
@@ -588,8 +610,9 @@ export function lookupDeviceByCode(
     const learnedMap = loadLearnedEanMap();
     const learned = learnedMap[classified.value];
     if (learned) {
+      const brand = learned.brand || inferBrandFromModelName(learned.modelName);
       const matchedProd = resolveBestCatalogProduct(
-        learned.brand,
+        brand,
         learned.modelName,
         learned.storage,
         learned.color,
@@ -599,13 +622,14 @@ export function lookupDeviceByCode(
       const categoryId = resolveBestCategoryId(
         learned.categoryId || undefined,
         matchedProd,
+        brand,
         learned.modelName,
         categories,
       );
       const storage =
         learned.storage ||
         (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-        extractStorageFromText(learned.modelName);
+        inferCanonicalBaseStorageForModel(brand, learned.modelName);
       const color =
         learned.color ||
         (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
@@ -615,9 +639,13 @@ export function lookupDeviceByCode(
         source: 'learned_ean',
         codeType: classified.type,
         codeValue: classified.value,
-        brand: learned.brand || inferBrandFromModelName(learned.modelName),
+        brand,
         modelName: matchedProd?.name || learned.modelName,
-        modelId: matchedProd ? String(matchedProd.id) : learned.modelId ? String(learned.modelId) : null,
+        modelId: matchedProd
+          ? String(matchedProd.id)
+          : learned.modelId
+            ? String(learned.modelId)
+            : null,
         categoryId,
         storage,
         color,
@@ -627,6 +655,48 @@ export function lookupDeviceByCode(
         purchasePrice: learned.lastPurchasePrice ?? null,
         matchedProduct: matchedProd,
       };
+    }
+
+    // Серверная история артикулов Apple из public.device_hints ('part:MYNK3')
+    if (classified.type === 'mpn') {
+      const serverPart = lookupServerPartHint(classified.value);
+      if (serverPart) {
+        const matchedProd = resolveBestCatalogProduct(
+          serverPart.brand,
+          serverPart.modelName,
+          serverPart.storage ?? '',
+          serverPart.color ?? '',
+          serverPart.modelId,
+          catalogItems,
+        );
+        const categoryId = resolveBestCategoryId(
+          undefined,
+          matchedProd,
+          serverPart.brand,
+          serverPart.modelName,
+          categories,
+        );
+        return {
+          source: 'learned_ean',
+          codeType: 'mpn',
+          codeValue: classified.value,
+          brand: serverPart.brand,
+          modelName: matchedProd?.name || serverPart.modelName,
+          modelId: matchedProd ? String(matchedProd.id) : null,
+          categoryId,
+          storage:
+            serverPart.storage ||
+            (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
+            inferCanonicalBaseStorageForModel(serverPart.brand, serverPart.modelName),
+          color:
+            serverPart.color ||
+            (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
+            extractColorFromText(serverPart.modelName),
+          retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
+          purchasePrice: null,
+          matchedProduct: matchedProd,
+        };
+      }
     }
 
     // Прямое совпадение по полю barcode в каталоге CRM
@@ -668,13 +738,11 @@ export function lookupDeviceByCode(
           catalogItems,
         );
         const displayModel =
-          matchedProd?.name ||
-          (mpnDef.model.toLowerCase().startsWith(mpnDef.brand.toLowerCase())
-            ? mpnDef.model
-            : `${mpnDef.brand} ${mpnDef.model}`);
+          matchedProd?.name || formatSuggestedTacProductName({ brand: mpnDef.brand, model: mpnDef.model });
         const categoryId = resolveBestCategoryId(
           undefined,
           matchedProd,
+          mpnDef.brand,
           displayModel,
           categories,
         );
@@ -687,7 +755,10 @@ export function lookupDeviceByCode(
           modelName: displayModel,
           modelId: matchedProd ? String(matchedProd.id) : null,
           categoryId,
-          storage: storage || (matchedProd ? extractStorageFromText(matchedProd.name) : ''),
+          storage:
+            storage ||
+            (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
+            inferCanonicalBaseStorageForModel(mpnDef.brand, displayModel),
           color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
@@ -706,8 +777,9 @@ export function lookupDeviceByCode(
     const learnedTac = learnedTacMap[tac];
 
     if (learnedTac) {
+      const brand = learnedTac.brand || inferBrandFromModelName(learnedTac.modelName);
       const matchedProd = resolveBestCatalogProduct(
-        learnedTac.brand,
+        brand,
         learnedTac.modelName,
         learnedTac.storage ?? '',
         learnedTac.color ?? '',
@@ -717,6 +789,7 @@ export function lookupDeviceByCode(
       const categoryId = resolveBestCategoryId(
         learnedTac.categoryId || undefined,
         matchedProd,
+        brand,
         learnedTac.modelName,
         categories,
       );
@@ -725,7 +798,7 @@ export function lookupDeviceByCode(
         source: 'learned_tac',
         codeType: 'imei',
         codeValue: classified.value,
-        brand: learnedTac.brand || inferBrandFromModelName(learnedTac.modelName),
+        brand,
         modelName: matchedProd?.name || learnedTac.modelName,
         modelId: matchedProd
           ? String(matchedProd.id)
@@ -735,7 +808,8 @@ export function lookupDeviceByCode(
         categoryId,
         storage:
           learnedTac.storage ||
-          (matchedProd ? extractStorageFromText(matchedProd.name) : ''),
+          (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
+          inferCanonicalBaseStorageForModel(brand, learnedTac.modelName),
         color:
           learnedTac.color ||
           (matchedProd ? extractColorFromText(matchedProd.name) : ''),
@@ -747,24 +821,62 @@ export function lookupDeviceByCode(
       };
     }
 
+    const serverTac = lookupServerTacHint(tac);
+    if (serverTac) {
+      const matchedProd = resolveBestCatalogProduct(
+        serverTac.brand,
+        serverTac.modelName,
+        serverTac.storage ?? '',
+        serverTac.color ?? '',
+        serverTac.modelId,
+        catalogItems,
+      );
+      const categoryId = resolveBestCategoryId(
+        undefined,
+        matchedProd,
+        serverTac.brand,
+        serverTac.modelName,
+        categories,
+      );
+      return {
+        source: 'learned_tac',
+        codeType: 'imei',
+        codeValue: classified.value,
+        brand: serverTac.brand,
+        modelName: matchedProd?.name || serverTac.modelName,
+        modelId: matchedProd ? String(matchedProd.id) : null,
+        categoryId,
+        storage:
+          serverTac.storage ||
+          (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
+          inferCanonicalBaseStorageForModel(serverTac.brand, serverTac.modelName),
+        color:
+          serverTac.color ||
+          (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
+          extractColorFromText(serverTac.modelName),
+        retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
+        purchasePrice: null,
+        matchedProduct: matchedProd,
+      };
+    }
+
     const builtinTac = lookupExpandedTac(classified.value);
     if (builtinTac) {
+      const defaultStorage = inferCanonicalBaseStorageForModel(builtinTac.brand, builtinTac.model);
       const matchedProd = resolveBestCatalogProduct(
         builtinTac.brand,
         builtinTac.model,
-        '',
+        defaultStorage,
         '',
         undefined,
         catalogItems,
       );
       const displayModel =
-        matchedProd?.name ||
-        (builtinTac.model.toLowerCase().startsWith(builtinTac.brand.toLowerCase())
-          ? builtinTac.model
-          : `${builtinTac.brand} ${builtinTac.model}`);
+        matchedProd?.name || formatSuggestedTacProductName(builtinTac);
       const categoryId = resolveBestCategoryId(
         undefined,
         matchedProd,
+        builtinTac.brand,
         displayModel,
         categories,
       );
@@ -777,7 +889,8 @@ export function lookupDeviceByCode(
         modelName: displayModel,
         modelId: matchedProd ? String(matchedProd.id) : null,
         categoryId,
-        storage: matchedProd ? extractStorageFromText(matchedProd.name) : '',
+        storage:
+          (matchedProd ? extractStorageFromText(matchedProd.name) : '') || defaultStorage,
         color: matchedProd ? extractColorFromText(matchedProd.name) : '',
         retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
         purchasePrice: null,
@@ -798,7 +911,8 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
   const cleanModelName = String(input.modelName ?? '').trim();
   if (!cleanModelName) return;
 
-  const modelId = input.modelId != null && String(input.modelId).trim() ? String(input.modelId).trim() : '';
+  const modelId =
+    input.modelId != null && String(input.modelId).trim() ? String(input.modelId).trim() : '';
   const categoryId =
     input.categoryId != null && String(input.categoryId).trim()
       ? String(input.categoryId).trim()
@@ -892,8 +1006,9 @@ export function getBuiltinRecognitionStats(): {
     ...Object.keys(EXPANDED_TAC_JSON),
     ...Object.keys(BUILTIN_TAC_DICTIONARY),
   ]);
+  const loadedGsma = getLoadedGsmaTacCount();
   return {
-    tacCount: combinedTacKeys.size,
+    tacCount: Math.max(combinedTacKeys.size, loadedGsma),
     appleMpnStemsCount: Object.keys(APPLE_MPN_STEM_DICTIONARY).length,
     samsungMpnPrefixesCount: Object.keys(SAMSUNG_MODEL_PREFIX_MAP).length,
   };

@@ -106,13 +106,21 @@ import {
   findCatalogProductForTac,
   findSiblingProductForStorage,
   formatSuggestedTacProductName,
+  inferBrandFromModelName,
+  inferCanonicalBaseStorageForModel,
   inferReceivingPresetFromName,
   lookupQuickReceiveMemoryByModelId,
   lookupQuickReceiveMemoryByTac,
   lookupTacModel,
+  preloadGsmaTacDatabase,
+  resolveBestCategoryForDevice,
   saveQuickReceiveMemory,
   STORAGE_CHIP_OPTIONS,
 } from '../../features/stock/tacDatabase';
+import {
+  queryServerDeviceLookup,
+  syncServerDeviceHints,
+} from '../../features/stock/serverDeviceLookup';
 import {
   useBarcodeScanner,
 } from '../../hooks/useBarcodeScanner';
@@ -326,6 +334,8 @@ export function BulkReceivingModal({
 
   const smartScannerRef = useRef<HTMLInputElement | null>(null);
   const modelLockedByUserRef = useRef<boolean>(false);
+  const lastAutofilledCodeRef = useRef<string>('');
+  const [tacDbRevision, setTacDbRevision] = useState<number>(0);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const modelSelectRef = useRef<HTMLInputElement | null>(null);
   const retailInputRef = useRef<HTMLInputElement | null>(null);
@@ -831,6 +841,15 @@ export function BulkReceivingModal({
       const prodId = String(product.id);
       const modelMem = lookupQuickReceiveMemoryByModelId(prodId);
 
+      const activeCondition = (opts?.overrideCondition ?? getValues('condition') ?? 'new') as
+        | 'new'
+        | 'used';
+      const inferredCatId = resolveBestCategoryForDevice({
+        brand: product.brand,
+        modelName: product.name,
+        condition: activeCondition,
+        categories,
+      });
       const resolvedCatId =
         (opts?.overrideCategoryId && categoryIdSet.has(String(opts.overrideCategoryId))
           ? String(opts.overrideCategoryId)
@@ -840,7 +859,8 @@ export function BulkReceivingModal({
           : '') ||
         (modelMem?.categoryId && categoryIdSet.has(String(modelMem.categoryId))
           ? String(modelMem.categoryId)
-          : '');
+          : '') ||
+        (inferredCatId && categoryIdSet.has(String(inferredCatId)) ? String(inferredCatId) : '');
 
       setValue('modelId', String(prodId), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
       setValue('modelName', product.name, { shouldValidate: true, shouldDirty: true, shouldTouch: true });
@@ -866,6 +886,7 @@ export function BulkReceivingModal({
         extractStorageFromText(product.memory) ||
         extractStorageFromText(product.name) ||
         extractStorageFromText(modelMem?.storage) ||
+        inferCanonicalBaseStorageForModel(product.brand, product.name) ||
         '';
       if (resolvedStorage) {
         setValue('storage', resolvedStorage, { shouldValidate: true, shouldDirty: true });
@@ -902,6 +923,14 @@ export function BulkReceivingModal({
       }
 
       if (showCost) {
+        const bench =
+          canViewMarket && marketPricesQuery.data?.items?.length
+            ? findMarketBenchmarkForReceiving({
+                modelName: product.name,
+                storage: resolvedStorage,
+                marketItems: marketPricesQuery.data.items,
+              })
+            : null;
         const nextPurchase =
           (opts?.overridePurchasePrice && opts.overridePurchasePrice > 0
             ? opts.overridePurchasePrice
@@ -909,14 +938,24 @@ export function BulkReceivingModal({
           (modelMem?.lastPurchasePrice && modelMem.lastPurchasePrice > 0
             ? modelMem.lastPurchasePrice
             : null) ??
-          (product.cost != null && product.cost > 0 ? product.cost : null);
+          (product.cost != null && product.cost > 0 ? product.cost : null) ??
+          (bench?.matchedItem.bestSupplierPrice && bench.matchedItem.bestSupplierPrice > 0 ? bench.matchedItem.bestSupplierPrice : null);
 
         if (nextPurchase && nextPurchase > 0) {
           setValue('purchasePrice', nextPurchase, { shouldValidate: true, shouldDirty: true });
         }
       }
     },
-    [categoryIdSet, categoryMap, getValues, setValue, showCost],
+    [
+      canViewMarket,
+      categories,
+      categoryIdSet,
+      categoryMap,
+      getValues,
+      marketPricesQuery.data?.items,
+      setValue,
+      showCost,
+    ],
   );
 
   const appliedPresetRef = useRef<string>('');
@@ -1052,7 +1091,8 @@ export function BulkReceivingModal({
           comment: fv.comment ?? '',
           notes: fv.notes ?? '',
         });
-        modelLockedByUserRef.current = Boolean(String(fv.modelName ?? '').trim());
+        // Не блокируем автозаполнение нового IMEI старым черновиком из localStorage
+        modelLockedByUserRef.current = false;
       }
       window.setTimeout(() => {
         smartScannerRef.current?.focus();
@@ -1076,10 +1116,232 @@ export function BulkReceivingModal({
 
 
   /**
-   * 3-уровневое распознавание IMEI / S/N:
+   * Автозаполняет все поля формы приёмки, даже если карточки распознанной модели ещё нет в каталоге
+   * (карточка автоматически создастся при нажатии «Принять на склад»).
+   */
+  const applyInlineModelAutofill = useCallback(
+    (params: {
+      brand: string;
+      modelName: string;
+      trackingType: ReceivingTrackingType;
+      preferredCategoryId?: string | null;
+      storage?: string | null;
+      color?: string | null;
+      purchasePrice?: number | null;
+      retailPrice?: number | null;
+    }) => {
+      const cleanName = params.modelName.trim();
+      if (!cleanName) return;
+
+      setValue('modelId', '', { shouldValidate: false });
+      setValue('modelName', cleanName, {
+        shouldValidate: true,
+        shouldDirty: true,
+        shouldTouch: true,
+      });
+      setValue('trackingType', params.trackingType, { shouldValidate: true, shouldDirty: true });
+      if (params.trackingType !== 'quantity') {
+        setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
+      }
+
+      const activeCondition = (getValues('condition') ?? 'new') as 'new' | 'used';
+      const resolvedCatId =
+        (params.preferredCategoryId && categoryIdSet.has(String(params.preferredCategoryId))
+          ? String(params.preferredCategoryId)
+          : '') ||
+        resolveBestCategoryForDevice({
+          brand: params.brand,
+          modelName: cleanName,
+          condition: activeCondition,
+          categories,
+        }) ||
+        '';
+      if (resolvedCatId && categoryIdSet.has(String(resolvedCatId))) {
+        setValue('categoryId', String(resolvedCatId), {
+          shouldValidate: true,
+          shouldDirty: true,
+          shouldTouch: true,
+        });
+      }
+
+      const resolvedStorage =
+        extractStorageFromText(params.storage) ||
+        extractStorageFromText(cleanName) ||
+        inferCanonicalBaseStorageForModel(params.brand, cleanName) ||
+        '';
+      if (resolvedStorage) {
+        setValue('storage', resolvedStorage, { shouldValidate: true, shouldDirty: true });
+      }
+
+      const resolvedColor = params.color?.trim() || extractColorFromText(cleanName) || '';
+      if (resolvedColor) {
+        setValue('color', resolvedColor, { shouldValidate: true, shouldDirty: true });
+      }
+
+      const bench =
+        canViewMarket && marketPricesQuery.data?.items?.length
+          ? findMarketBenchmarkForReceiving({
+              modelName: cleanName,
+              storage: resolvedStorage,
+              marketItems: marketPricesQuery.data.items,
+            })
+          : null;
+
+      const nextRetail =
+        (params.retailPrice && params.retailPrice > 0 ? params.retailPrice : null) ??
+        (bench?.presetCompetitorMinus500 && bench.presetCompetitorMinus500 > 0
+          ? bench.presetCompetitorMinus500
+          : null) ??
+        (bench?.presetCostPlus10Pct && bench.presetCostPlus10Pct > 0
+          ? bench.presetCostPlus10Pct
+          : null);
+      if (nextRetail && nextRetail > 0) {
+        setValue('retailPrice', nextRetail, { shouldValidate: true, shouldDirty: true });
+      }
+
+      if (showCost) {
+        const nextPurchase =
+          (params.purchasePrice && params.purchasePrice > 0 ? params.purchasePrice : null) ??
+          (bench?.matchedItem.bestSupplierPrice && bench.matchedItem.bestSupplierPrice > 0
+            ? bench.matchedItem.bestSupplierPrice
+            : null);
+        if (nextPurchase && nextPurchase > 0) {
+          setValue('purchasePrice', nextPurchase, { shouldValidate: true, shouldDirty: true });
+        }
+      }
+    },
+    [
+      canViewMarket,
+      categories,
+      categoryIdSet,
+      getValues,
+      marketPricesQuery.data?.items,
+      setValue,
+      showCost,
+    ],
+  );
+
+  /**
+   * Серверное дообогащение по PostgreSQL RPC `public.device_lookup(p_code)` (`tac_db` + `device_hints` + `units`).
+   */
+  const enrichFromServerDeviceLookup = useCallback(
+    async (digitsOrCode: string, mode: ReceivingTrackingType) => {
+      const serverRes = await queryServerDeviceLookup(digitsOrCode);
+      if (!serverRes) return;
+
+      const currentEntered =
+        mode === 'imei'
+          ? cleanImeiDigits(getValues('serialOrImei') ?? '')
+          : normalizeTrackingCode(getValues('serialOrImei') ?? '');
+      if (currentEntered !== digitsOrCode) return;
+
+      if (serverRes.existingUnit?.productId) {
+        const existingProd = productById.get(String(serverRes.existingUnit.productId));
+        const alreadyActive =
+          activeCodeSet.has(digitsOrCode) ||
+          ['in_stock', 'reserved', 'in_repair'].includes(serverRes.existingUnit.status);
+        if (existingProd) {
+          applyProductAutofill(existingProd, {
+            forcedTrackingType: mode,
+            overrideStorage: serverRes.storage || undefined,
+            overrideColor: serverRes.color || undefined,
+            overrideCondition: alreadyActive ? undefined : 'used',
+            preserveCode: true,
+          });
+        } else if (serverRes.existingUnit.name) {
+          applyInlineModelAutofill({
+            brand: serverRes.brand,
+            modelName: serverRes.existingUnit.name,
+            trackingType: mode,
+            storage: serverRes.storage,
+            color: serverRes.color,
+          });
+        }
+        lastAutofilledCodeRef.current = digitsOrCode;
+        modelLockedByUserRef.current = false;
+        setDetectionStatus({
+          kind: 'crm_history',
+          label: serverRes.existingUnit.name || serverRes.modelName,
+          alreadyInStock: alreadyActive,
+        });
+        return;
+      }
+
+      if (!serverRes.modelName) return;
+
+      // Если локально модель уже нашлась — мягко дополняем только пустые Память и Цвет из серверной статистики
+      const curModelName = String(getValues('modelName') ?? '').trim();
+      if (curModelName) {
+        if (!String(getValues('storage') ?? '').trim() && serverRes.storage) {
+          setValue('storage', serverRes.storage, { shouldValidate: true, shouldDirty: true });
+        }
+        if (!String(getValues('color') ?? '').trim() && serverRes.color) {
+          setValue('color', serverRes.color, { shouldValidate: true, shouldDirty: true });
+        }
+        return;
+      }
+
+      const syntheticTacHit = {
+        tac: serverRes.tac || digitsOrCode.slice(0, 8),
+        brand: serverRes.brand,
+        model: serverRes.modelName,
+        source: 'custom' as const,
+        storage: serverRes.storage || undefined,
+        color: serverRes.color || undefined,
+      };
+      const catalogMatch = findCatalogProductForTac(syntheticTacHit, allProducts);
+      if (catalogMatch) {
+        applyProductAutofill(catalogMatch, {
+          forcedTrackingType: mode,
+          overrideStorage: serverRes.storage || undefined,
+          overrideColor: serverRes.color || undefined,
+          preserveCode: true,
+        });
+        lastAutofilledCodeRef.current = digitsOrCode;
+        modelLockedByUserRef.current = false;
+        setDetectionStatus({
+          kind: 'memory_tac',
+          tac: syntheticTacHit.tac,
+          label: catalogMatch.name,
+        });
+      } else {
+        const displayTitle = formatSuggestedTacProductName({
+          brand: serverRes.brand,
+          model: serverRes.modelName,
+        });
+        applyInlineModelAutofill({
+          brand: serverRes.brand,
+          modelName: displayTitle,
+          trackingType: mode,
+          storage: serverRes.storage,
+          color: serverRes.color,
+        });
+        lastAutofilledCodeRef.current = digitsOrCode;
+        modelLockedByUserRef.current = false;
+        setDetectionStatus({
+          kind: 'builtin_tac',
+          tac: syntheticTacHit.tac,
+          label: displayTitle,
+        });
+      }
+    },
+    [
+      activeCodeSet,
+      allProducts,
+      applyInlineModelAutofill,
+      applyProductAutofill,
+      getValues,
+      productById,
+      setValue,
+    ],
+  );
+
+  /**
+   * 4-уровневое распознавание IMEI / S/N с полным автозаполнением всех полей:
    * Уровень 1 -> Своя база CRM (остатки и история продаж)
-   * Уровень 2 -> Самообучаемая память `stock_quick_receive_memory` в localStorage
-   * Уровень 3 -> Встроенный словарь `tacDatabase.ts` + нечёткий поиск `fuse.js`
+   * Уровень 2 -> Самообучаемая память (`crm_learned_tac_map_v1`, `stock_quick_receive_memory`, `public.device_hints`)
+   * Уровень 3 -> Полный справочник GSMA TAC (78 000+ реальных кодов) + нечёткий поиск `fuse.js` или inline-автозаполнение новой карточки
+   * Уровень 4 -> Серверный RPC `public.device_lookup` (PostgreSQL `tac_db` + `device_hints` + `units`)
    */
   const runThreeLevelAutofill = useCallback(
     (rawCode: string, mode: ReceivingTrackingType): boolean => {
@@ -1115,20 +1377,22 @@ export function BulkReceivingModal({
               preserveCode: true,
             });
           } else {
-            setValue('modelName', historyRow.model, { shouldValidate: true, shouldDirty: true });
-            if (historyRow.categoryId && categoryIdSet.has(String(historyRow.categoryId))) {
-              setValue('categoryId', String(historyRow.categoryId), {
-                shouldValidate: true,
-                shouldDirty: true,
-              });
-            }
-            if (historyRow.price > 0) {
-              setValue('retailPrice', historyRow.price, {
-                shouldValidate: true,
-                shouldDirty: true,
-              });
-            }
+            applyInlineModelAutofill({
+              brand: inferBrandFromModelName(historyRow.model),
+              modelName: historyRow.model,
+              trackingType: 'imei',
+              preferredCategoryId: historyRow.categoryId,
+              storage: historyRow.memory || extractStorageFromText(historyRow.model),
+              color: historyRow.color || extractColorFromText(historyRow.model),
+              retailPrice: historyRow.price > 0 ? historyRow.price : null,
+              purchasePrice:
+                showCost && historyRow.cost != null && historyRow.cost > 0
+                  ? historyRow.cost
+                  : null,
+            });
           }
+          lastAutofilledCodeRef.current = digits;
+          modelLockedByUserRef.current = false;
           setDetectionStatus({
             kind: 'crm_history',
             label: historyRow.model,
@@ -1137,26 +1401,43 @@ export function BulkReceivingModal({
           return Boolean(matchedProd || historyRow.model);
         }
 
-        // Уровень 2: Самообучаемый кэш магазина (`crm_learned_tac_map_v1` / `stock_quick_receive_memory`) и расширенная база `tacDatabase.json`
+        // Уровень 2: Самообучаемый кэш магазина (`crm_learned_tac_map_v1`, `device_hints`, `stock_quick_receive_memory`)
         const tac = extractTacFromImei(digits) ?? '';
         const learnedOrExpanded = lookupDeviceByCode(digits, allProducts, categories);
-        if (learnedOrExpanded && learnedOrExpanded.source === 'learned_tac' && learnedOrExpanded.matchedProduct) {
-          applyProductAutofill(learnedOrExpanded.matchedProduct, {
-            forcedTrackingType: 'imei',
-            overrideCategoryId: learnedOrExpanded.categoryId ?? undefined,
-            overridePurchasePrice: learnedOrExpanded.purchasePrice ?? undefined,
-            overrideRetailPrice: learnedOrExpanded.retailPrice ?? undefined,
-            overrideStorage: learnedOrExpanded.storage || undefined,
-            overrideColor: learnedOrExpanded.color || undefined,
-            preserveCode: true,
-          });
+        if (learnedOrExpanded && learnedOrExpanded.source === 'learned_tac') {
+          if (learnedOrExpanded.matchedProduct) {
+            applyProductAutofill(learnedOrExpanded.matchedProduct, {
+              forcedTrackingType: 'imei',
+              overrideCategoryId: learnedOrExpanded.categoryId ?? undefined,
+              overridePurchasePrice: learnedOrExpanded.purchasePrice ?? undefined,
+              overrideRetailPrice: learnedOrExpanded.retailPrice ?? undefined,
+              overrideStorage: learnedOrExpanded.storage || undefined,
+              overrideColor: learnedOrExpanded.color || undefined,
+              preserveCode: true,
+            });
+          } else {
+            applyInlineModelAutofill({
+              brand: learnedOrExpanded.brand,
+              modelName: learnedOrExpanded.modelName,
+              trackingType: 'imei',
+              preferredCategoryId: learnedOrExpanded.categoryId,
+              storage: learnedOrExpanded.storage,
+              color: learnedOrExpanded.color,
+              purchasePrice: learnedOrExpanded.purchasePrice,
+              retailPrice: learnedOrExpanded.retailPrice,
+            });
+          }
+          lastAutofilledCodeRef.current = digits;
+          modelLockedByUserRef.current = false;
           setDetectionStatus({
             kind: 'memory_tac',
             tac,
-            label: learnedOrExpanded.matchedProduct.name,
+            label: learnedOrExpanded.matchedProduct?.name || learnedOrExpanded.modelName,
           });
+          void enrichFromServerDeviceLookup(digits, 'imei');
           return true;
         }
+
         const quickMem = lookupQuickReceiveMemoryByTac(digits);
         if (quickMem) {
           const memProd = quickMem.modelId ? productById.get(String(quickMem.modelId)) : undefined;
@@ -1170,16 +1451,40 @@ export function BulkReceivingModal({
               overrideColor: quickMem.color,
               preserveCode: true,
             });
+            lastAutofilledCodeRef.current = digits;
+            modelLockedByUserRef.current = false;
             setDetectionStatus({
               kind: 'memory_tac',
               tac,
               label: memProd.name,
             });
+            void enrichFromServerDeviceLookup(digits, 'imei');
+            return true;
+          }
+          if (quickMem.modelName) {
+            applyInlineModelAutofill({
+              brand: inferBrandFromModelName(quickMem.modelName),
+              modelName: quickMem.modelName,
+              trackingType: 'imei',
+              preferredCategoryId: quickMem.categoryId,
+              storage: quickMem.storage,
+              color: quickMem.color,
+              purchasePrice: quickMem.lastPurchasePrice,
+              retailPrice: quickMem.lastRetailPrice,
+            });
+            lastAutofilledCodeRef.current = digits;
+            modelLockedByUserRef.current = false;
+            setDetectionStatus({
+              kind: 'memory_tac',
+              tac,
+              label: quickMem.modelName,
+            });
+            void enrichFromServerDeviceLookup(digits, 'imei');
             return true;
           }
         }
 
-        // Уровень 3: Словарь TAC (`tacDatabase.ts`) + нечёткий поиск `fuse.js` по каталогу CRM
+        // Уровень 3: Словарь TAC (`tacDatabase.ts` + 78 000+ реальных GSMA TAC) -> сопоставление с каталогом ИЛИ полное автозаполнение новой карточки
         const tacHit = lookupTacModel(digits);
         if (tacHit) {
           const catalogMatch = findCatalogProductForTac(tacHit, allProducts);
@@ -1193,30 +1498,47 @@ export function BulkReceivingModal({
               overrideColor: tacHit.color,
               preserveCode: true,
             });
+            lastAutofilledCodeRef.current = digits;
+            modelLockedByUserRef.current = false;
             setDetectionStatus({
               kind: tacHit.source === 'custom' ? 'memory_tac' : 'builtin_tac',
               tac: tacHit.tac,
               label: catalogMatch.name,
             });
+            void enrichFromServerDeviceLookup(digits, 'imei');
             return true;
           }
 
           const suggestedName = formatSuggestedTacProductName(tacHit);
-          setDetectionStatus({
-            kind: 'unmatched',
-            tac: tacHit.tac,
-            suggestedName,
-            message: `По TAC ${tacHit.tac} распознан «${suggestedName}», но карточки ещё нет в каталоге`,
+          applyInlineModelAutofill({
+            brand: tacHit.brand,
+            modelName: suggestedName,
+            trackingType: 'imei',
+            preferredCategoryId: tacHit.customCategoryId,
+            storage: tacHit.storage,
+            color: tacHit.color,
+            purchasePrice: tacHit.lastPurchasePrice,
+            retailPrice: tacHit.lastRetailPrice,
           });
-          return false;
+          lastAutofilledCodeRef.current = digits;
+          modelLockedByUserRef.current = false;
+          setDetectionStatus({
+            kind: tacHit.source === 'custom' ? 'memory_tac' : 'builtin_tac',
+            tac: tacHit.tac,
+            label: suggestedName,
+          });
+          void enrichFromServerDeviceLookup(digits, 'imei');
+          return true;
         }
 
-        // 15-значный IMEI не найден ни на одном уровне -> показываем кнопку "+ Создать модель"
+        // Уровень 4: Асинхронный запрос в серверный PostgreSQL RPC `device_lookup` (на случай нового TAC в `tac_db` / `device_hints`)
+        void enrichFromServerDeviceLookup(digits, 'imei');
+
         setDetectionStatus({
           kind: 'unmatched',
           tac,
           suggestedName: '',
-          message: `Новый TAC ${tac} — выберите модель вручную или создайте карточку`,
+          message: `Новый TAC ${tac} — выберите модель вручную один раз, и CRM запомнит её`,
         });
         return false;
       }
@@ -1271,17 +1593,52 @@ export function BulkReceivingModal({
     [
       activeCodeSet,
       allProducts,
+      applyInlineModelAutofill,
       applyProductAutofill,
       categories,
-      categoryIdSet,
       crmHistoryByImei,
       crmHistoryBySerial,
+      enrichFromServerDeviceLookup,
       getValues,
       productById,
-      setValue,
       showCost,
     ],
   );
+
+  // Предзагрузка полного справочника 78 000+ GSMA TAC и серверной истории public.device_hints при открытии Приёмки
+  useEffect(() => {
+    if (!opened) return;
+    let cancelled = false;
+    void Promise.all([preloadGsmaTacDatabase(), syncServerDeviceHints()]).then(([gsmaCount, hintsCount]) => {
+      if (!cancelled && (gsmaCount > 0 || hintsCount > 0)) {
+        setTacDbRevision((prev) => prev + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [opened]);
+
+  // Если сотрудник ввёл IMEI в первые миллисекунды открытия модалки до распаковки GSMA-индекса — дозаполняем автоматически
+  useEffect(() => {
+    if (!opened || tacDbRevision === 0 || batchStreamMode) return;
+    if (watchedTrackingType !== 'imei') return;
+    const digits = cleanImeiDigits(watchedSerialOrImei);
+    if (digits.length !== 15) return;
+    const curModel = String(getValues('modelName') ?? '').trim();
+    if (!curModel || detectionStatus?.kind === 'unmatched') {
+      runThreeLevelAutofill(digits, 'imei');
+    }
+  }, [
+    opened,
+    tacDbRevision,
+    batchStreamMode,
+    watchedTrackingType,
+    watchedSerialOrImei,
+    detectionStatus?.kind,
+    getValues,
+    runThreeLevelAutofill,
+  ]);
 
   const processBatchQueueScan = useCallback(
     (rawCandidate: string): boolean => {
@@ -1533,11 +1890,15 @@ export function BulkReceivingModal({
         setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
         setValue('serialOrImei', classified.value, { shouldValidate: true, shouldDirty: true });
 
-        // Если модель ещё не заполнена Сканом №1 (например, Б/У без коробки) — автозаполняем по TAC
-        const alreadyHasModel =
-          (Boolean(scannedBoxState?.matched) || modelLockedByUserRef.current) &&
+        // Если модель не закреплена Сканом №1 коробки (или пользователем вручную перед сканом IMEI) — автозаполняем все поля по TAC
+        const lockedByBoxScan =
+          Boolean(scannedBoxState?.matched) &&
           (Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim()));
-        if (!alreadyHasModel) {
+        const lockedManuallyBeforeFirstImei =
+          modelLockedByUserRef.current &&
+          lastAutofilledCodeRef.current === '' &&
+          (Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim()));
+        if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
           runThreeLevelAutofill(classified.value, 'imei');
         }
         focusScannerInput();
@@ -1606,11 +1967,35 @@ export function BulkReceivingModal({
     const nextStorage = watchedStorage === chipVal ? '' : chipVal;
     setValue('storage', nextStorage, { shouldValidate: true, shouldDirty: true });
 
-    if (nextStorage && watchedModelId) {
+    if (!nextStorage) return;
+
+    if (watchedModelId) {
       const currentProd = productById.get(String(watchedModelId)) ?? null;
       const sibling = findSiblingProductForStorage(currentProd, nextStorage, allProducts);
       if (sibling && String(sibling.id) !== String(watchedModelId)) {
         applyProductAutofill(sibling, {
+          forcedTrackingType: watchedTrackingType,
+          overrideStorage: nextStorage,
+          preserveCode: true,
+        });
+      }
+      return;
+    }
+
+    if (watchedModelName.trim()) {
+      const brand = inferBrandFromModelName(watchedModelName);
+      const matchedForStorage = findCatalogProductForTac(
+        {
+          tac: '00000000',
+          brand,
+          model: watchedModelName,
+          source: 'builtin',
+          storage: nextStorage,
+        },
+        allProducts,
+      );
+      if (matchedForStorage && extractStorageFromText(matchedForStorage.name) === nextStorage) {
+        applyProductAutofill(matchedForStorage, {
           forcedTrackingType: watchedTrackingType,
           overrideStorage: nextStorage,
           preserveCode: true,
@@ -2550,6 +2935,7 @@ export function BulkReceivingModal({
       notes: '',
     });
     modelLockedByUserRef.current = false;
+    lastAutofilledCodeRef.current = '';
     setBatchStreamMode(false);
     setBatchQueue([]);
     setDetectionStatus(null);
@@ -3062,7 +3448,34 @@ export function BulkReceivingModal({
                     : 'Отсканируйте коробку (EAN / Артикул) или IMEI / S/N...'
                 }
                 value={smartBoxInput}
-                onChange={(e) => setSmartBoxInput(normalizeScannerCode(e.currentTarget.value))}
+                onChange={(e) => {
+                  const nextCode = normalizeScannerCode(e.currentTarget.value);
+                  setSmartBoxInput(nextCode);
+                  if (!batchStreamMode) {
+                    const liveClassified = classifySmartCode(nextCode);
+                    if (liveClassified.type === 'imei') {
+                      clearErrors('serialOrImei');
+                      setValue('trackingType', 'imei', { shouldValidate: true, shouldDirty: true });
+                      setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
+                      setValue('serialOrImei', liveClassified.value, {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                      });
+                      const lockedByBoxScan =
+                        Boolean(scannedBoxState?.matched) &&
+                        (Boolean(getValues('modelId')) ||
+                          Boolean(String(getValues('modelName') ?? '').trim()));
+                      const lockedManuallyBeforeFirstImei =
+                        modelLockedByUserRef.current &&
+                        lastAutofilledCodeRef.current === '' &&
+                        (Boolean(getValues('modelId')) ||
+                          Boolean(String(getValues('modelName') ?? '').trim()));
+                      if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
+                        runThreeLevelAutofill(liveClassified.value, 'imei');
+                      }
+                    }
+                  }
+                }}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text').trim();
                   if (pasted.length >= 6) {
@@ -3481,6 +3894,7 @@ export function BulkReceivingModal({
                               const selected = productById.get(String(val));
                               if (selected) {
                                 modelLockedByUserRef.current = true;
+                                lastAutofilledCodeRef.current = '';
                                 applyProductAutofill(selected, { preserveCode: true });
                                 setAutoModeReason(null);
                               }
@@ -3500,6 +3914,7 @@ export function BulkReceivingModal({
                                 onChange={(e) => {
                                   const nextText = e.currentTarget.value;
                                   modelLockedByUserRef.current = nextText.trim().length >= 2;
+                                  lastAutofilledCodeRef.current = '';
                                   setValue('modelId', '', {
                                     shouldValidate: false,
                                     shouldDirty: true,
@@ -3793,16 +4208,22 @@ export function BulkReceivingModal({
                                   if (watchedTrackingType === 'imei') {
                                     const digits = cleanImeiDigits(raw);
                                     field.onChange(digits);
-                                    const hasLockedModel =
-                                      (Boolean(scannedBoxState?.matched) ||
-                                        modelLockedByUserRef.current) &&
+                                    const lockedByBoxScan =
+                                      Boolean(scannedBoxState?.matched) &&
                                       (Boolean(getValues('modelId')) ||
                                         Boolean(String(getValues('modelName') ?? '').trim()));
+                                    const lockedManuallyBeforeFirstImei =
+                                      modelLockedByUserRef.current &&
+                                      lastAutofilledCodeRef.current === '' &&
+                                      (Boolean(getValues('modelId')) ||
+                                        Boolean(String(getValues('modelName') ?? '').trim()));
+                                    const keepExistingModel =
+                                      lockedByBoxScan || lockedManuallyBeforeFirstImei;
                                     if (digits.length === 15) {
-                                      if (!hasLockedModel) {
+                                      if (!keepExistingModel) {
                                         runThreeLevelAutofill(digits, 'imei');
                                       }
-                                    } else if (!hasLockedModel) {
+                                    } else if (!keepExistingModel) {
                                       setDetectionStatus(null);
                                     }
                                   } else {
